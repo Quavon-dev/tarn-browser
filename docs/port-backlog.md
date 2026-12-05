@@ -87,6 +87,213 @@ Reference: `crates/app/src/toast.rs`.
 - [ ] iOS — `mobile/app/src/ui`, the same queue and stack
 - [ ] Android — as iOS
 
+### Page swipe follows the Touchpad gestures switch (2026-12-05)
+
+What it does: turning off Settings › Browsing › Tabs › Touchpad gestures also stops the two-finger
+swipe over the page from going back and forward, not only the swipe between spaces.
+Shared API: `browser_core::prefs::GESTURES`.
+Reference: `crates/app/src/browser/context.rs` (`view.set_gestures`), `crates/engine/src/webview.rs`
+(`set_gestures`).
+
+- [x] macOS
+- [x] Windows
+- [ ] Linux — `linux/src/webview/mod.rs` turns `enable-back-forward-navigation-gestures` on whenever
+  the view is mapped; pass the switch to the component and keep it off while the switch is off
+- [x] iOS — touch clients have no Touchpad gestures switch; the edge swipe is how they go back
+- [x] Android — as iOS
+
+### Page translation (2026-12-05)
+
+What it does: on a page whose declared language is none of the user's, a notice offers to translate
+it on the device, never under Lockdown; nothing about the page leaves the device.
+Shared API: `engine::translation::{offer, language, Step, MAX_NODES, MAX_CHARS, BATCH}`.
+Reference: `crates/app/src/translate.rs`, `crates/engine/src/translation.rs` and
+`translation.swift` (Apple's Translation framework, installed language packs only).
+
+- [x] macOS
+- [x] Windows — a documented gap, `docs/windows-plan.md`
+- [x] Linux — a documented gap, `docs/nsh-plan.md`
+- [ ] iOS — Apple's Translation framework with installed language packs only, as on macOS; the
+  notice and the `Step` scripts in `mobile/app`
+- [ ] Android — `android.view.translation.TranslationManager` on-device translators (API 31 and
+  later, where the device has a translation service) in `mobile/android`; no model download, which
+  would be a new connection; the shared notice as iOS
+
+### Page snapshots in the recent-tab switcher (2026-12-05)
+
+What it does: Ctrl+Tab's switcher shows a small picture of each recent tab's page, not only its
+site icon and title.
+Shared API: `browser_core::switcher::Switcher`; the web view operation `snapshot`
+(`docs/shared-core.md` §1).
+Reference: `crates/app/src/switcher.rs` (`snapshot_png`).
+
+- [x] macOS
+- [x] Windows
+- [ ] Linux — `tarn_nsh_shared::switcher::Card` carries no picture; ask each card's view for a
+  `snapshot` as `linux/src/ui/switcher.rs` opens the strip and show it on the card
+- [ ] iOS — the same `nsh-shared` strip, where `mobile/app` shows it for a hardware keyboard
+- [ ] Android — as iOS
+
+### Pause and resume Read Aloud (2026-12-05)
+
+What it does: Read Aloud in Reader pauses and resumes where it stopped, instead of only stopping.
+Shared API: none; each client's speech service.
+Reference: `crates/app/src/reader.rs` (`paused`, `speech.pause`, `speech.resume`).
+
+- [x] macOS
+- [x] Windows
+- [ ] Linux — `linux/src/speech.rs` runs `spd-say`, which can only be stopped; speech-dispatcher's
+  own protocol (SSIP) has `PAUSE` and `RESUME`
+- [ ] iOS — `AVSpeechSynthesizer.pauseSpeaking` and `continueSpeaking` behind `mobile/app/src/platform.rs`
+  (`speak`, `stop_speaking`)
+- [ ] Android — `TextToSpeech` has no pause: remember the last spoken offset
+  (`UtteranceProgressListener.onRangeStart`) and speak again from there
+
+### Shield card tilt (2026-12-05)
+
+What it does: the Shield card in Settings leans towards the pointer and its near ridges rise off
+its face as it turns over.
+Shared API: `ui::tilt::{frame, Pose}` projects the card pixel by pixel into an RGBA frame, so any
+shell that shows an image can draw it; it sits in `crates/ui`, which the NSH clients do not build.
+Reference: `crates/app/src/shield_card.rs` (`frame`).
+
+- [x] macOS
+- [x] Windows
+- [ ] Linux — move `tilt` into a crate the NSH clients build, then show its frames in place of the
+  flat card in `linux/src/ui/settings.rs` (`shield_card`) while the pointer is over it
+- [ ] iOS — the same frames in `mobile/app`, following a drag on the card
+- [ ] Android — as iOS
+
+### Saving a PDF shown in the page (2026-12-05)
+
+What it does: a PDF opened as the page shows in the browser's viewer, and the viewer's save button
+saves the document on screen into Downloads with no new request, under the per-tab download limit.
+Shared API: `engine::downloads::pdf_name`.
+Reference: `crates/engine/src/delegates.rs` (`save_shown_pdf`).
+
+- [x] macOS
+- [ ] Windows — not checked against Chromium's PDF viewer
+- [ ] Linux — `linux/src/webview/mod.rs` (`decide_response`) shows a PDF inline when WebKitGTK says
+  it can (its PDF.js viewer, a build option of the distribution's WebKitGTK) and downloads it
+  otherwise; check on each packaged distribution that it shows, and that its save button reaches
+  `download-started` as a main-frame download, then record it in `docs/nsh-plan.md`
+- [ ] iOS — WKWebView shows the PDF; nothing saves the document it shows
+- [x] Android — a documented gap, `docs/mobile-plan.md`
+
+### Startup and frame trace (2026-12-05)
+
+What it does: for developers, `TARN_STARTUP_TRACE=1` prints when each startup step first finished
+and `TARN_FRAME_TRACE=1` how long frames, tab and space switches and palette queries took, so a
+change to startup or rendering can be compared before and after (`README.md`, "Startup timing").
+Shared API: `engine::startup::{mark, frame, span, frame_set, frames_traced}`.
+Reference: `crates/app/src/lib.rs`, `crates/app/src/filters.rs`, `crates/app/src/browser/events.rs`.
+
+- [x] macOS
+- [x] Windows
+- [ ] Linux — call `engine::startup` at the same steps in `linux/src` (`main`, store open, first
+  window, rules attached, first page commit) and around the shell's switches
+- [ ] iOS — the same marks in `mobile/app`, read from the Xcode console
+- [ ] Android — the same marks in `mobile/app`, read from `logcat`
+
+### Certificate exceptions on Linux (2026-12-05)
+
+What it does: the certificate error page offers, under its details and after a second confirmation,
+to continue to the site, for one host, port and certificate in one profile, as hard rule 7's
+certificate exception describes (threat model S7).
+Shared API: `browser_core::cert_error::{CertPage, Exception, exceptions}`,
+`store::Store::cert_exceptions`.
+Reference: `crates/app/src/blocking.rs`, `mobile/app/src/cert.rs`, `mobile/app/src/ui/cert.rs`.
+
+- [x] macOS
+- [x] Windows
+- [ ] Linux — `NetworkSession::allow_tls_certificate_for_host` (pinned `webkit6` 0.6.1) takes the
+  exact certificate and holds for one network session, and Tarn already keeps one per profile and a
+  separate one for the private space, so profile scope and never in a private space are possible.
+  Still missing: it names no port, so an exception would hold on every port of the host, and it
+  cannot be withdrawn, so a removed exception holds until the profile's session is replaced or
+  Tarn quits. Both must be answered before the way through ships (`docs/nsh-plan.md` §4)
+- [x] iOS
+- [x] Android
+
+### Links that arrive before the first window (2026-12-05)
+
+What it does: a link opened from another app while Tarn is still starting opens once its first
+window shows, instead of being lost.
+Shared API: `browser_core::incoming::admit_links`.
+Reference: `crates/app/src/browser.rs` (`open_urls`).
+
+- [x] macOS
+- [x] Windows
+- [ ] Linux — NSH 0.5's `command-line` handler (nsh-platform-linux `app.rs`) keeps only links of
+  the app's own `schemes` while no window is shown and emits no `SecondInstance` for them; Tarn
+  claims no schemes, since NSH would then make itself the default browser with `xdg-mime`. Needs an
+  NSH change upstream (queue every argument for the first window) or Tarn's own handler
+- [ ] iOS — not checked for a link that arrives during launch
+- [ ] Android — as iOS
+
+### The space swipe follows the fingers (2026-12-05)
+
+What it does: a two-finger swipe over the sidebar moves the space list with the fingers and springs
+back or on to the next space when they lift, instead of switching once a step is reached.
+Shared API: `browser_core::gesture::{SLOP, SWITCH_SHARE}`.
+Reference: `crates/app/src/gestures.rs` (`follow`).
+
+- [x] macOS
+- [x] Windows
+- [ ] Linux — `linux/src/browser/swipe.rs` ends a gesture after 200 ms without scrolling, because
+  NSH 0.5 drops GDK's scroll-stop event before `on_wheel` (`nsh-platform-linux` `input.rs` passes
+  `WheelInput::Stop` only to its own scroll views); needs that event in `WheelEvent` upstream, then
+  the list offset following the deltas
+- [x] iOS — touch clients swipe with their own gestures layout
+- [x] Android — as iOS
+
+### Inline completion wherever the caret is (2026-12-05)
+
+What it does: the address field completes to a visited page after any typed character, a paste
+included, not only after one character typed at the end.
+Shared API: `browser_core::suggest::edit`.
+Reference: `crates/app/src/address.rs`.
+
+- [x] macOS
+- [x] Windows
+- [ ] Linux — NSH inputs report the new text but not the caret or the kind of edit, so
+  `linux/src/ui.rs` completes only when one character was added at the end; needs the caret from
+  NSH (GTK's editable has it) upstream
+- [ ] iOS — check what `mobile/app`'s address field completes
+- [ ] Android — as iOS
+
+### Pop-ups animate out (2026-12-05)
+
+What it does: panels, suggestions, popovers and tooltips fade and sink away when they close, as
+they rise into place when they open.
+Shared API: `tarn_nsh_shared::motion::EXIT`, `browser_core::motion`.
+Reference: `crates/app/src/browser.rs` (`overlay_exit`); `mobile/app/src/ui/panels.rs` animates a
+sheet out with `EXIT` before it removes it.
+
+- [x] macOS
+- [x] Windows
+- [ ] Linux — NSH removes a view at once, so keep each pop-up in `linux/src/ui` mounted for `EXIT`
+  while it animates out, as `mobile/app/src/ui/panels.rs` does
+- [ ] iOS — sheets do; check the other pop-ups in `mobile/app/src/ui`
+- [ ] Android — as iOS
+
+### A tab keeps its live page when it moves to another window (2026-12-05)
+
+What it does: showing a tab in another window, Open in Tab of a link peek and Open in Tarn of the
+mini window move the live page with its back history and state, instead of loading it again.
+Shared API: none; the shell moves the native view.
+Reference: `crates/app/src/tear_off.rs`, `crates/app/src/link_peek.rs` (`link_peek_to_tab`).
+
+- [x] macOS
+- [x] Windows
+- [ ] Linux — an NSH native component cannot hand its `WebKitWebView` to another, so
+  `linux/src/ui.rs` (`open_window`), `linux/src/browser/link_peek.rs` and the mini window load the
+  page again; GTK 4 can reparent the widget, so this needs a way in NSH or `linux/src/webview` to
+  give one component's view to another
+- [ ] iOS — one window and no live peek (`docs/mobile-plan.md`); not checked whether Open in Tarn of
+  the iPad mini window (`mobile/ios/src/mini_window.rs`) keeps the page
+- [ ] Android — not checked whether Open in Tarn of the mini window keeps the page
+
 ### Switching to an empty space puts the cursor in its start field (2026-12-04)
 
 What it does: switching to a space with no tabs, such as a new private space, opens the start
