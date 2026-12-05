@@ -10,17 +10,16 @@ use std::cell::RefCell;
 use std::sync::Arc;
 use std::time::Duration;
 
-use browser_core::gesture::Follow;
+use browser_core::gesture::{Follow, still_bound};
 use browser_core::haptics::Event;
 use browser_core::tabs::TabKey;
 use nsh_base::button;
 use nsh_core::prelude::*;
-use serde_json::{Value, json};
+use serde_json::Value;
 use tarn_nsh_shared::haptics::play;
 use tarn_nsh_shared::motion as m;
 
 use super::{Screen, Ui, bars};
-use crate::shell::Effect;
 use crate::theme::{MARK_SIZE, Paint, TOUCH_TARGET, Theme, themed};
 
 pub(super) use bar::{bottom, scrolled};
@@ -29,6 +28,7 @@ pub(super) use pages::{PageSlide, Swiping, following};
 
 const MARK: f32 = MARK_SIZE * 1.3;
 const BREATH: Duration = Duration::from_millis(3200);
+const PAINTED: Duration = Duration::from_millis(600);
 
 thread_local! {
     static FOLLOW: RefCell<Follow<TabKey>> = RefCell::new(Follow::default());
@@ -149,29 +149,50 @@ pub(super) fn settle(value: AnimatedValue) {
 
 pub(super) fn remember(ui: Ui) {
     let Some((key, (width, height))) = super::capture::active_page(ui) else { return };
-    if !ui.gesture.get_untracked() || untracked(|| !page_shown(ui)) {
+    if untracked(|| !page_shown(ui)) {
         return;
     }
-    ui.act_on_screen(|s| {
-        let seq = s.next_seq();
-        s.stills.ask(key, seq);
-        vec![Effect::Command(key, "snapshotRect", json!({ "seq": seq, "x": 0, "y": 0, "width": width, "height": height }))]
+    ui.act_on_screen(|s| s.ask_still(key, (width, height)));
+}
+
+/// WebKit reports a load finished before it paints, so the still waits for the first frames.
+pub(super) fn loaded(ui: Ui, key: TabKey) {
+    spawn(async move {
+        timer(PAINTED).await;
+        if ui.read(|s| s.model.active == Some(key)) {
+            remember(ui);
+        }
     });
 }
 
 pub(super) fn answered(ui: Ui, key: TabKey, data: &Value) -> bool {
-    let ours = super::SHELL.with(|s| s.borrow_mut().as_mut().is_some_and(|s| s.stills.answer(key, data["seq"].as_u64(), data["png"].as_str())));
-    if ours {
-        ui.stills.update(|n| *n += 1);
+    let seq = data["seq"].as_u64();
+    if !super::SHELL.with(|s| s.borrow().as_ref().is_some_and(|s| s.stills.awaits(key, seq))) {
+        return false;
     }
-    ours
+    let png = data["png"].as_str().map(str::to_owned);
+    let area = ui.area.get_untracked().size;
+    let bound = still_bound(area.width.0, area.height.0);
+    spawn(async move {
+        let small = match png {
+            Some(png) => blocking(move || engine::still::fit(&png, bound)).await.ok().flatten(),
+            None => None,
+        };
+        if super::SHELL.with(|s| s.borrow_mut().as_mut().is_some_and(|s| s.stills.answer(key, seq, small.as_deref()))) {
+            ui.stills.update(|n| *n += 1);
+        }
+    });
+    true
 }
 
 pub(super) fn still(ui: Ui, key: TabKey) -> Option<Arc<str>> {
     ui.stills.get();
+    if ui.read(|s| key.private || s.model.private()) {
+        return None;
+    }
     super::SHELL.with(|s| s.borrow().as_ref().and_then(|s| s.stills.get(key)))
 }
 
-pub(super) fn keep_only(live: &[TabKey]) {
-    super::SHELL.with(|s| s.borrow_mut().as_mut().map(|s| s.stills.keep_only(live)));
+pub(super) fn keep_space_stills() {
+    super::SHELL.with(|s| s.borrow_mut().as_mut().map(super::AppShell::keep_space_stills));
 }

@@ -230,6 +230,9 @@ impl Ui {
         }
         // A picked element or a screenshot is stored, and a pop-up may open in another profile's space.
         self.run(|s| s.event(key, &e.name, &e.data, browser_core::now()), matches!(&*e.name, "picked" | "popup" | "screenshot"));
+        if &*e.name == "finished" {
+            gesture::loaded(self, key);
+        }
     }
 
     fn run(self, f: impl FnOnce(&mut AppShell) -> Vec<Effect>, changed: bool) {
@@ -1041,10 +1044,15 @@ pub fn App() -> impl IntoElement {
     untracked(sync_layout);
     effect(sync_layout);
     onboarding::watch(ui);
-    let live = computed(move || if ui.gesture.get() { ui.read(|s| s.model.visible_tab_order()) } else { Vec::new() });
+    let live = computed(move || ui.read(tab_ids));
     effect(move || {
-        let live = live.get();
-        untracked(|| gesture::keep_only(&live));
+        live.get();
+        untracked(gesture::keep_space_stills);
+    });
+    effect(move || {
+        if ui.screen.get() == Screen::Tabs {
+            untracked(|| gesture::remember(ui));
+        }
     });
     effect(move || {
         let mac = ui.mac.get();

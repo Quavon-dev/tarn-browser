@@ -726,6 +726,19 @@ impl<D: Platform> Shell<D> {
         }
     }
 
+    pub fn ask_still(&mut self, key: TabKey, (width, height): (f64, f64)) -> Vec<Effect> {
+        let seq = self.next_seq();
+        if !self.stills.ask(key, seq, key.private || self.model.private()) {
+            return Vec::new();
+        }
+        vec![Effect::Command(key, "snapshotRect", json!({ "seq": seq, "x": 0, "y": 0, "width": width, "height": height }))]
+    }
+
+    pub fn keep_space_stills(&mut self) {
+        let live: Vec<TabKey> = self.model.tabs.iter().map(|t| self.model.key(t)).collect();
+        self.stills.keep_only(&live);
+    }
+
     pub(crate) fn forget(&mut self, key: TabKey) {
         self.opened_files.remove(&key);
         self.scroll_back.remove(&key);

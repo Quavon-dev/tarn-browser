@@ -8,6 +8,10 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Changed
 
+- On iOS and Android, the tabs button of the Gestures bar is a rounded square that shows the current
+  page, with the tab count at its corner and a card edge behind it when more tabs are open, and the
+  tab overview shows each tab's page in both layouts. The pictures stay in memory, scaled down, and
+  are never taken in a private space or burner tab, where the button and cards are plain grey.
 - With the Glass style on, Linux, iOS and Android draw Liquid Glass on the controls that have it on
   macOS: the address field in every layout, the Gestures bar on phones and iPad included, the
   toolbar, sidebar and extension buttons, and on Linux the pinned tiles and the selected tab. The
