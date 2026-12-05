@@ -29,7 +29,9 @@ pub fn page(ui: Ui) -> impl IntoElement {
     });
     dynamic(move || {
         let browsing = ui.screen.get() == Screen::Browse && !ui.editing.get();
-        shown.get().filter(|_| browsing).map(|shown: Shown| untracked(|| card(ui, shown)))
+        let shown = shown.get().filter(|_| browsing)?;
+        let _redraw_on_theme_change = Theme::tokens();
+        Some(untracked(|| card(ui, shown)))
     })
 }
 
@@ -105,7 +107,9 @@ pub fn https_page(ui: Ui) -> impl IntoElement {
     let shown = computed(move || ui.read(|s| s.pages.get(&s.model.active?)?.https.clone()));
     dynamic(move || {
         let browsing = ui.screen.get() == Screen::Browse && !ui.editing.get();
-        shown.get().filter(|_| browsing).map(|page: HttpsPage| untracked(|| https_card(ui, &page)))
+        let page = shown.get().filter(|_| browsing)?;
+        let _redraw_on_theme_change = Theme::tokens();
+        Some(untracked(|| https_card(ui, &page)))
     })
 }
 
