@@ -1082,12 +1082,12 @@ fn pane_body(ui: Ui, pane: Pane, head: View) -> Option<View> {
                     })
                     .fold(ui.settings_folds, Fold::Connections, icons::LINK, None, move || {
                         let rows = settings_layout::connections(&settings_layout::Connections { filters: &filter_status, updates: None, translation: false });
-                        let rows = rows.into_iter().enumerate().map(|(ix, c)| match c.connection {
+                        let rows = rows.into_iter().map(|c| match c.connection {
                             Connection::FilterUpdates if filter_updates.is_some() => {
                                 described(switch(filter_updates == Some(true), c.name, toggle(shield::update::SETTING)), c.detail)
                             }
                             Connection::Downloads => described(switch(downloads, c.name, toggle(DOWNLOADS_SETTING)), c.detail),
-                            _ => list_row(ix, c.name, c.detail),
+                            _ => described(setting_row(c.name, view()), c.detail),
                         });
                         view().flex_col().child(group().children(rows)).child(note(settings_layout::CONNECTIONS_NOTE).pt_1())
                     })

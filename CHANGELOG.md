@@ -408,6 +408,9 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
+- Linux: the Site icons and AI requests rows in Settings › Protection › Connections Tarn makes show
+  their whole text instead of cutting it off.
+
 - Linux: in a window narrower than 640 px the sidebar folds away so the page keeps its room, and
   comes back when the window widens again. The sidebar button still opens it.
 
