@@ -53,6 +53,10 @@ All notable changes to Tarn are documented in this file. The format is based on
   who never picked a layout, with one bar at the bottom and swipes between tabs. Anyone who picked
   Touch keeps it, and Settings › Appearance › Layout still switches. A tablet's Mac layout falls
   back to Gestures while the window is too narrow for it.
+- On iOS and Android, swiping the Gestures bar sideways moves the page with your finger, and the
+  neighbouring tab slides in beside it, showing its last preview or its icon and title until it has
+  one; let go short of the switch and both spring back. With Reduce Motion the page cross-fades
+  instead of sliding.
 - Settings are shorter on every client. Six tabs replace the fourteen panes: your profile (Shield
   card, Shield level and default browser), Browsing, Appearance, Protection, Extensions & AI and
   Advanced. Each tab shows its main settings first; the rest sit in rows that open in place, and
@@ -65,6 +69,29 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Added
 
+- A long press on Back or Forward lists the pages that way in the tab, each with its title, site icon
+  or initial and site, and picking one goes there, on every client. On macOS, Windows and Linux a
+  right-click on the button does the same, and the command palette and the History menu have Show
+  Back History and Show Forward History. On iOS and Android the Gestures layout's page pill lists both
+  ways on a long press (it no longer copies the link there; Copy is in Share). Screen readers offer
+  Back History and Forward History as actions on Back, Forward and the page pill. The list is read from the tab when you ask and is
+  not kept, also in a private space.
+- On iOS and Android, the Gestures layout's deck of tab cards has a search field that narrows the
+  cards to tabs whose title or address match, a Close All button that closes the space's unpinned
+  tabs with Undo, and the space's name, marked when private, which opens Spaces to switch.
+- On iOS and Android, the Gestures layout's page pill goes Back with a short swipe to the right and
+  Forward with one to the left, and the page stays put while it does; a swipe on the rest of the
+  bar still switches tabs. VoiceOver and TalkBack offer Back and Forward as actions on the pill.
+- On iOS and Android, the Gestures layout's bar follows the page as in Safari: reading on tucks it
+  into the small handle with the site's name, and scrolling up a little or reaching the top or the end brings
+  it back, as do a new page, another tab, the keyboard, a menu and the deck. Small jitters do
+  nothing, and with Reduce Motion the bar fades instead of sliding. Tarn reads the scrolling from
+  the system's own scroll view, so the page learns nothing.
+- On iOS and Android, the Gestures layout teaches its swipes: once two tabs are open, a short tip by
+  the bar says to swipe the address to go back or forward and the bar's ends to switch tabs, and
+  after a few pages, to swipe up to see all tabs. Each shows once and fades after a few seconds or
+  at a touch, VoiceOver and TalkBack read it out instead, and Settings › Appearance › Shortcut tips
+  turns them off.
 - A new first run: after the opening glide, five short scenes ask what most people set once. Bring
   your bookmarks, history and sign-ins over from the browser you used, which is read only once you
   press Continue and then counts up what came over; pick a look (Night, Daylight or Dusk) with

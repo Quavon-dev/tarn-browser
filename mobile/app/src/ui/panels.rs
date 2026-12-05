@@ -51,6 +51,7 @@ fn title(screen: Screen) -> &'static str {
     match screen {
         Screen::Browse | Screen::Find => "",
         Screen::Share => "Share",
+        Screen::PageHistory => "Page History",
         Screen::Tabs => "Tabs",
         Screen::Menu => "Menu",
         Screen::Shield => "Shield",
@@ -104,7 +105,7 @@ fn sheet_body(ui: Ui, screen: Screen) -> Option<AnyElement> {
         Screen::Licences => sheets::licences(ui).into_element(),
         Screen::Licence(ix) => sheets::licence(ix).into_element(),
         Screen::Extensions => super::extensions::pane(ui),
-        Screen::Browse | Screen::Share | Screen::Find | Screen::Setup | Screen::ExtensionPopup => return None,
+        Screen::Browse | Screen::Share | Screen::PageHistory | Screen::Find | Screen::Setup | Screen::ExtensionPopup => return None,
     })
 }
 
@@ -113,7 +114,7 @@ fn deck_shown(ui: Ui) -> bool {
 }
 
 fn has_sheet(screen: Screen) -> bool {
-    !matches!(screen, Screen::Browse | Screen::Share | Screen::Find | Screen::Setup | Screen::ExtensionPopup)
+    !matches!(screen, Screen::Browse | Screen::Share | Screen::PageHistory | Screen::Find | Screen::Setup | Screen::ExtensionPopup)
 }
 
 /// The sheet on screen: it pops in, the next sheet pops in in its place, and the last fades out
@@ -164,7 +165,10 @@ pub(super) fn leave(ui: Ui, to: Screen) {
 }
 
 pub(super) fn typing_in_sheet(ui: Ui) -> bool {
-    keyboard_height().0 > 0. && !ui.editing.get() && !ui.mac.get() && !matches!(ui.screen.get(), Screen::Browse | Screen::Find | Screen::Share)
+    keyboard_height().0 > 0.
+        && !ui.editing.get()
+        && !ui.mac.get()
+        && !matches!(ui.screen.get(), Screen::Browse | Screen::Find | Screen::Share | Screen::PageHistory)
 }
 
 const GRABBER: f32 = 5.;

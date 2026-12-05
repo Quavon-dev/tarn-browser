@@ -13,7 +13,10 @@ use nsh_platform_ios::{ComponentContext, Components, NativeComponent};
 use objc2::rc::Retained;
 use objc2::runtime::{Bool, NSObjectProtocol, ProtocolObject};
 use objc2::{MainThreadMarker, msg_send, sel};
-use objc2_foundation::{NSError, NSInteger, NSOperationQueue, NSString, NSURL, NSURLCredential, NSURLCredentialPersistence, NSURLRequest};
+use objc2_foundation::{
+    NSError, NSInteger, NSKeyValueObservingOptions, NSObjectNSKeyValueObserverRegistration, NSOperationQueue, NSString, NSURL, NSURLCredential,
+    NSURLCredentialPersistence, NSURLRequest,
+};
 use objc2_ui_kit::{UIColor, UIControlEvents, UIRefreshControl, UIUserInterfaceStyle, UIView, UIViewAutoresizing};
 use objc2_web_kit::{
     WKContentRuleList, WKContentRuleListStore, WKContentWorld, WKNavigationAction, WKNavigationActionPolicy, WKNavigationType, WKPermissionDecision,
@@ -34,6 +37,7 @@ const MAX_DIALOGS: u32 = 10;
 /// The web view's properties the handler reports: the title, and the history a same-document
 /// navigation (`pushState`, a fragment) changes without a `committed`.
 const OBSERVED: [&str; 3] = ["title", "canGoBack", "canGoForward"];
+const SCROLLED: &str = "contentOffset";
 
 thread_local! {
     static NEXT_PROMPT: Cell<u64> = const { Cell::new(1) };
@@ -326,6 +330,10 @@ impl Inner {
         for path in OBSERVED {
             web.add_observer(&handler, &NSString::from_str(path), 1, std::ptr::null_mut());
         }
+        // SAFETY: `teardown` removes the observer before the built view drops the handler.
+        unsafe {
+            scroll.addObserver_forKeyPath_options_context(&handler, &NSString::from_str(SCROLLED), NSKeyValueObservingOptions::empty(), std::ptr::null_mut())
+        };
         self.root.addSubview(&web);
         *self.built.borrow_mut() = Some(Built {
             web,
@@ -374,6 +382,8 @@ impl Inner {
             }
             old.web.set_navigation_delegate(None);
             old.web.set_ui_delegate(None);
+            // SAFETY: the handler was added as this observer when the view was built.
+            unsafe { old.web.scroll_view().removeObserver_forKeyPath(&old.handler, &NSString::from_str(SCROLLED)) };
             old.web.scroll_view().setRefreshControl(None);
             old.web.stop_loading();
             old.web.removeFromSuperview();
@@ -604,6 +614,20 @@ impl Inner {
             "forward" if web.can_go_forward() => {
                 self.shell_history.set(true);
                 web.go_forward();
+            }
+            browser_core::page_history::READ => {
+                if let Some(back) = browser_core::page_history::read_args(args) {
+                    self.emit(browser_core::page_history::LIST, browser_core::page_history::event(back, &web.history_list(back)));
+                }
+            }
+            browser_core::page_history::GO => {
+                let target = browser_core::page_history::go_args(args).and_then(|(offset, url)| Some((web.back_forward_list().item_at(offset as isize)?, url)));
+                if let Some((item, _)) = target.filter(|(item, url)| item.page_url().as_ref() == Some(url)) {
+                    self.shell_history.set(true);
+                    if web.go_to_item(&item).is_none() {
+                        self.shell_history.set(false);
+                    }
+                }
             }
             "reload" | "reloadFromOrigin" => match web.current_url().filter(|u| self.opened_files.borrow().contains(u)) {
                 // A new content process needs the opened file's read grant again.

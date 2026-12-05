@@ -3,12 +3,14 @@
 
 mod bar;
 mod deck;
+mod hint;
+mod pages;
 
 use std::cell::RefCell;
 use std::sync::Arc;
 use std::time::Duration;
 
-use browser_core::gesture::Stills;
+use browser_core::gesture::Follow;
 use browser_core::haptics::Event;
 use browser_core::tabs::TabKey;
 use nsh_base::button;
@@ -21,14 +23,15 @@ use super::{Screen, Ui, bars};
 use crate::shell::Effect;
 use crate::theme::{MARK_SIZE, Paint, TOUCH_TARGET, Theme, themed};
 
-pub(super) use bar::bottom;
+pub(super) use bar::{bottom, scrolled};
 pub(super) use deck::{deck, top_of_face};
+pub(super) use pages::{PageSlide, Swiping, following};
 
 const MARK: f32 = MARK_SIZE * 1.3;
 const BREATH: Duration = Duration::from_millis(3200);
 
 thread_local! {
-    static STILLS: RefCell<Stills<TabKey>> = RefCell::new(Stills::default());
+    static FOLLOW: RefCell<Follow<TabKey>> = RefCell::new(Follow::default());
 }
 
 pub(super) fn spring() -> Spring {
@@ -144,13 +147,13 @@ pub(super) fn remember(ui: Ui) {
     }
     ui.act_on_screen(|s| {
         let seq = s.next_seq();
-        STILLS.with(|stills| stills.borrow_mut().ask(key, seq));
+        s.stills.ask(key, seq);
         vec![Effect::Command(key, "snapshotRect", json!({ "seq": seq, "x": 0, "y": 0, "width": width, "height": height }))]
     });
 }
 
 pub(super) fn answered(ui: Ui, key: TabKey, data: &Value) -> bool {
-    let ours = STILLS.with(|stills| stills.borrow_mut().answer(key, data["seq"].as_u64(), data["png"].as_str()));
+    let ours = super::SHELL.with(|s| s.borrow_mut().as_mut().is_some_and(|s| s.stills.answer(key, data["seq"].as_u64(), data["png"].as_str())));
     if ours {
         ui.stills.update(|n| *n += 1);
     }
@@ -159,9 +162,9 @@ pub(super) fn answered(ui: Ui, key: TabKey, data: &Value) -> bool {
 
 pub(super) fn still(ui: Ui, key: TabKey) -> Option<Arc<str>> {
     ui.stills.get();
-    STILLS.with(|stills| stills.borrow().get(key))
+    super::SHELL.with(|s| s.borrow().as_ref().and_then(|s| s.stills.get(key)))
 }
 
 pub(super) fn keep_only(live: &[TabKey]) {
-    STILLS.with(|stills| stills.borrow_mut().keep_only(live));
+    super::SHELL.with(|s| s.borrow_mut().as_mut().map(|s| s.stills.keep_only(live)));
 }

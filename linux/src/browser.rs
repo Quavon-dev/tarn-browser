@@ -877,6 +877,17 @@ impl Browser {
         self.command("forward", Value::Null);
     }
 
+    pub fn read_history(&mut self, back: bool) {
+        self.command(browser_core::page_history::READ, serde_json::json!({ "back": back }));
+    }
+
+    /// Goes to a page of the list `key` answered with, while that tab is still the active one.
+    pub fn go_to_history(&mut self, key: TabKey, entry: &browser_core::page_history::Entry) {
+        if self.model.active == Some(key) {
+            self.command(browser_core::page_history::GO, entry.go_args());
+        }
+    }
+
     pub fn reload(&mut self) {
         let dev = self.model.active.is_some_and(|k| self.is_dev_tab(k));
         self.command(if dev { "reloadFromOrigin" } else { "reload" }, Value::Null);

@@ -1628,3 +1628,29 @@ fn an_extension_sign_in_sheet_stops_at_its_redirect_and_loads_a_new_level_afresh
     assert!(shell.set_default_level(ShieldLevel::Lockdown));
     assert!(shell.ext.auth.is_none(), "its profile moving to Lockdown ends it");
 }
+
+#[test]
+fn a_closed_tabs_deck_still_never_reaches_the_tab_that_reuses_its_id() {
+    let png = "data:image/png;base64,AAAA";
+    for private in [false, true] {
+        let (_dir, mut shell) = open();
+        if private {
+            shell.enter_private();
+        }
+        shell.new_tab(Some("http://127.0.0.1:20001/a"));
+        shell.new_tab(Some("http://127.0.0.1:20001/b"));
+        let keys = shell.model.ephemeral_keys();
+        for (seq, key) in (1..).zip(&keys) {
+            shell.stills.ask(*key, seq);
+            assert!(shell.stills.answer(*key, Some(seq), Some(png)));
+            shell.stills.ask(*key, seq + 100);
+        }
+        shell.close_many(&keys);
+        let fresh = active(&shell);
+        let seq = 100 + 1 + keys.iter().position(|k| *k == fresh).expect("the new tab reuses a closed tab's id") as u64;
+        assert_eq!(shell.stills.get(fresh), None);
+        assert!(!shell.stills.answer(fresh, Some(seq), Some(png)), "the closed tab's late answer");
+        assert!(shell.undo_close());
+        assert!(shell.model.visible_tab_order().iter().all(|k| shell.stills.get(*k).is_none()));
+    }
+}

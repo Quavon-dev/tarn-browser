@@ -177,6 +177,7 @@ pub struct Shell<D: Platform> {
     /// Capture Element waiting for its pick: the tab, the request and the visible page in CSS pixels.
     pub capturing: Option<(TabKey, u64, (f64, f64))>,
     pub shots: HashMap<u64, crate::capture::Shot>,
+    pub stills: browser_core::gesture::Stills<TabKey>,
     pub player: browser_core::media::Player,
     /// Insert Snippet waiting for its answer: the tab and the request.
     pub inserting: Option<(TabKey, u64)>,
@@ -199,6 +200,8 @@ pub struct Shell<D: Platform> {
     /// What sleeping would lose on each background tab's committed page, read as the tab left the screen.
     pub(crate) kept: HashMap<TabKey, (String, engine::page_scripts::PageKeep)>,
     scroll_back: HashMap<TabKey, (String, (f64, f64))>,
+    /// Web pages finished loading since launch.
+    pub(crate) finished_loads: u32,
     pub saving_power: bool,
     pub(crate) seq: u64,
     pub themes: crate::themes::Themes,
@@ -267,6 +270,7 @@ impl<D: Platform> Shell<D> {
             picking: None,
             capturing: None,
             shots: HashMap::new(),
+            stills: Default::default(),
             player: Default::default(),
             inserting: None,
             snippet_page: None,
@@ -284,6 +288,7 @@ impl<D: Platform> Shell<D> {
             used: HashMap::new(),
             kept: HashMap::new(),
             scroll_back: HashMap::new(),
+            finished_loads: 0,
             saving_power: false,
             seq: 0,
             themes,
@@ -702,6 +707,7 @@ impl<D: Platform> Shell<D> {
     pub(crate) fn forget(&mut self, key: TabKey) {
         self.opened_files.remove(&key);
         self.scroll_back.remove(&key);
+        self.stills.forget(key);
         self.splits.leave(key);
         self.unmount(key);
         self.extension_tab_gone(key, true);

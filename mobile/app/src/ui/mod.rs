@@ -14,6 +14,7 @@ mod mac;
 mod media;
 mod menu;
 mod onboarding;
+mod page_history;
 mod panels;
 mod prompt;
 mod share;
@@ -82,6 +83,7 @@ pub enum Screen {
     Snippets,
     Assistant,
     Setup,
+    PageHistory,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -135,6 +137,14 @@ pub struct Ui {
     pub gesture: Signal<bool>,
     pub collapsed: Signal<bool>,
     pub stills: Signal<u64>,
+    pub swiping: Signal<Option<gesture::Swiping>>,
+    pub page_slide: gesture::PageSlide,
+    /// The back and forward lists a long press asked the active tab for, shown once, and how many
+    /// sides are still to answer.
+    page_history: Signal<Option<(TabKey, browser_core::page_history::List)>>,
+    asked_history: Signal<usize>,
+    /// The Gestures layout's tip shown by the bar.
+    pub hint: Signal<Option<browser_core::hints::Gesture>>,
     pub listing: Signal<bool>,
     pub page_overlay: Signal<Option<tarn_nsh_shared::page_overlay::Overlay>>,
     pub popovers: mac::popovers::Anchors,
@@ -179,12 +189,21 @@ impl Ui {
         if &*e.name == "pressed" && self.read(|s| s.model.active == Some(key)) {
             return;
         }
+        if &*e.name == "scrolled" {
+            if let Some(y) = e.data["y"].as_f64() {
+                gesture::scrolled(self, key, y as f32, e.data["end"].as_bool().unwrap_or(false));
+            }
+            return;
+        }
         pulled(&e.name);
         if &*e.name == browser_core::extensions::STORE_EVENT {
             extensions::store_link(self, key, e.data["id"].as_str().unwrap_or_default());
         }
         if &*e.name == "pong" {
             return self.run_quietly(|s| s.event(key, &e.name, &e.data, browser_core::now()));
+        }
+        if &*e.name == browser_core::page_history::LIST {
+            return page_history::answered(self, key, &e.data);
         }
         if &*e.name == "snapshotRect" {
             if gesture::answered(self, key, &e.data) {
@@ -382,7 +401,7 @@ impl Ui {
 
     fn browsing(self) -> bool {
         let screen = self.screen.get();
-        (matches!(screen, Screen::Browse | Screen::Find | Screen::Share) || self.mac.get() && mac::owns(screen))
+        (matches!(screen, Screen::Browse | Screen::Find | Screen::Share | Screen::PageHistory) || self.mac.get() && mac::owns(screen))
             && (!self.editing.get() || self.mac.get())
             && (!self.mac.get() || !self.switcher.with(|s| s.as_ref().is_some_and(|s| s.shown)))
             && self.read(|s| s.active_prompt().is_none() && s.external.is_none())
@@ -481,6 +500,7 @@ fn web_view(ui: Ui, item: ReadSignal<ViewProps>) -> impl IntoElement {
         .flex_1();
     let focused = move || ui.read(|s| s.model.active == Some(key)) || ui.dragging.get().is_some_and(|(_, over)| over == Some(key));
     view()
+        .bind_translate_x(&ui.page_slide.page())
         .style_with(move |s| match ui.panes.share(key).filter(|_| ui.wide()).or_else(|| ui.pane(key)) {
             Some((x, y, w, h)) => {
                 s.absolute().left(relative(x)).top(relative(y)).w(relative(w)).h(relative(h)).p(px(PANE_GAP)).border_1().border_color(if focused() {
@@ -925,6 +945,11 @@ pub fn App() -> impl IntoElement {
         gesture: signal(false),
         collapsed: signal(false),
         stills: signal(0),
+        swiping: signal(None),
+        page_slide: Default::default(),
+        page_history: signal(None),
+        asked_history: signal(0),
+        hint: signal(None),
         listing: signal(false),
         root: Owner::current(),
         page_overlay: signal(None),
@@ -1146,6 +1171,7 @@ pub fn App() -> impl IntoElement {
                 .child(media::bar(ui, false))
                 .child(start(ui))
                 .child(gesture_start(ui))
+                .child(gesture::following(ui))
                 .child(cert::page(ui))
                 .child(bars::suggestions(ui))
                 .child(prompt::prompt_panel(ui))
@@ -1160,6 +1186,7 @@ pub fn App() -> impl IntoElement {
         ))
         .child(onboarding::tour_layer(ui))
         .child(share::share_sheet(ui))
+        .child(page_history::sheet(ui))
         .child(extensions::sign_in(ui))
         .child(extensions::servers_prompt(ui))
         .child(extensions::backgrounds(ui))

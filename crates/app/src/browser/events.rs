@@ -24,6 +24,7 @@ impl Browser {
                 }
             }
             Event::LinkHovered(link) => return self.link_hovered(key, link.as_deref(), cx),
+            Event::Scrolled { .. } => return,
             Event::AssistantSelection(command) => return self.ask_selection(key, command, cx),
             Event::Committed { url, title, can_go_back, can_go_forward } => {
                 self.link_hovered(key, None, cx);

@@ -64,6 +64,7 @@ pub mod motion;
 pub mod notes;
 pub mod onboarding;
 pub mod open_file;
+pub mod page_history;
 pub mod page_ops;
 pub mod palette;
 pub mod permissions;

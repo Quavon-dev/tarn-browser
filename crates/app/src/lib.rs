@@ -32,6 +32,7 @@ mod menu_glyphs;
 mod menubar;
 mod mini_player;
 mod onboarding;
+mod page_history;
 mod peek;
 mod prefs;
 mod profiles;
@@ -176,6 +177,8 @@ pub(crate) fn command_action(command: browser_core::palette::Command) -> Option<
         C::TogglePin => &TogglePin,
         C::ToggleMute => &menubar::ToggleMute,
         C::ShowHistory => &menubar::ShowHistory,
+        C::BackHistory => &page_history::ShowBackHistory,
+        C::ForwardHistory => &page_history::ShowForwardHistory,
         C::RenameTab => &tabs::RenameTab,
         C::ResetTitle => &tabs::ResetTabTitle,
         C::ReturnToPinned => &tabs::ReturnToPinnedUrl,
@@ -454,6 +457,16 @@ impl Browser {
             .when(stop, |d| d.on_action(cx.listener(|b, _: &StopLoading, _, cx| b.stop_loading(cx))))
             .when(back, |d| d.on_action(cx.listener(|b, _: &Back, _, _| b.back())))
             .when(forward, |d| d.on_action(cx.listener(|b, _: &Forward, _, _| b.forward())))
+            .when(back, |d| {
+                d.on_action(cx.listener(|b, _: &page_history::ShowBackHistory, w, cx| {
+                    b.history_menu(true, w, cx);
+                }))
+            })
+            .when(forward, |d| {
+                d.on_action(cx.listener(|b, _: &page_history::ShowForwardHistory, w, cx| {
+                    b.history_menu(false, w, cx);
+                }))
+            })
             .when(!self.idle(&ZoomIn), |d| {
                 d.on_action(cx.listener(|b, _: &ZoomIn, _, cx| b.zoom(Some(1.1), cx)))
                     .on_action(cx.listener(|b, _: &ZoomOut, _, cx| b.zoom(Some(1.0 / 1.1), cx)))

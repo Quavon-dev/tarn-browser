@@ -44,6 +44,20 @@ impl<D: Platform> Shell<D> {
         }
     }
 
+    /// The Gestures layout's tip that fits now, if the profile's hint throttle allows one and no
+    /// notice shows; none in a private space or a burner tab.
+    pub fn gesture_hint(&self, typing: bool) -> Option<browser_core::hints::Gesture> {
+        if self.notice.is_some() {
+            return None;
+        }
+        let at = browser_core::hints::Moment { tabs: self.tab_count(), loads: self.finished_loads };
+        self.core.gesture_hint(self.model.profile(), at, browser_core::now(), typing)
+    }
+
+    pub fn gesture_learned(&self, gesture: browser_core::hints::Gesture) {
+        self.core.gesture_learned(self.model.profile(), gesture);
+    }
+
     pub fn notice_tone(&self) -> browser_core::toast::Tone {
         if self.can_undo() {
             return browser_core::toast::Tone::Undo;

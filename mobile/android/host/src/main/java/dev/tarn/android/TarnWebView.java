@@ -16,6 +16,7 @@ import android.view.ContextThemeWrapper;
 import android.view.MenuItem;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
 import android.webkit.GeolocationPermissions;
@@ -77,6 +78,7 @@ final class TarnWebView implements NshComponent {
     private static final long POPUP_WAIT_MS = 5_000;
     private static final int POPUP_BURST = Native.popupBurst();
     private static final int DOWNLOAD_BURST = Native.downloadBurst();
+    private static final int HISTORY_SHOWN = Native.historyShown();
     private static final long BURST_WINDOW_MS = Native.burstWindowMs();
     private static final long POLL_MS = 100;
     private static final long SCRIPT_WAIT_MS = 10_000;
@@ -156,6 +158,20 @@ final class TarnWebView implements NshComponent {
     private boolean documentStarted;
     private volatile boolean javaScriptOn;
     private boolean skipCache;
+    /** Mirrors {@code browser_core::gesture::scroll_due} and {@code by_user}. */
+    private static final long SCROLL_EVERY_MS = 100;
+    private static final long FLING_GAP_MS = 100;
+    private static final long FLING_MS = 2500;
+    private static final float AT_TOP = 4f;
+    private float downX;
+    private float downY;
+    private boolean holding;
+    private boolean dragged;
+    private long userScrolledAt;
+    private long releasedAt;
+    private float scrolledY = Float.NaN;
+    private boolean scrolledEnd;
+    private long scrolledAt;
 
     TarnWebView(NshComponentContext context, boolean noPersonalizedLearning) {
         this.context = context;
@@ -279,6 +295,12 @@ final class TarnWebView implements NshComponent {
         switch (name) {
             case "back" -> step(-1);
             case "forward" -> step(1);
+            case "readHistory" -> readHistory(Boolean.TRUE.equals(map.get("back")));
+            case "goToHistory" -> {
+                int offset = map.get("offset") instanceof Number n ? n.intValue() : 0;
+                String url = Prompts.text(map, "url");
+                if (offset != 0 && Math.abs(offset) <= HISTORY_SHOWN && url != null && Native.historyMatches(url, historyUrl(offset))) step(offset);
+            }
             case "reload" -> reload();
             case "reloadFromOrigin" -> {
                 web.getSettings().setCacheMode(WebSettings.LOAD_NO_CACHE);
@@ -788,10 +810,30 @@ final class TarnWebView implements NshComponent {
             linkMenu(menu, view);
             extensionMenu(menu, view);
         });
+        int slop = ViewConfiguration.get(view.getContext()).getScaledTouchSlop();
         view.setOnTouchListener((touched, event) -> {
-            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) emit("pressed");
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    downX = event.getX();
+                    downY = event.getY();
+                    holding = true;
+                    dragged = false;
+                    emit("pressed");
+                    break;
+                case MotionEvent.ACTION_MOVE:
+                    if (Math.hypot(event.getX() - downX, event.getY() - downY) > slop) dragged = true;
+                    break;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    holding = false;
+                    releasedAt = SystemClock.elapsedRealtime();
+                    break;
+                default:
+                    break;
+            }
             return false;
         });
+        view.setOnScrollChangeListener((scrolling, x, y, oldX, oldY) -> scrolled(y / scrolling.getResources().getDisplayMetrics().density, !scrolling.canScrollVertically(1)));
         view.setFindListener((activeMatch, matches, done) -> {
             if (!done) return;
             if (matches > 0) {
@@ -1201,6 +1243,20 @@ final class TarnWebView implements NshComponent {
         web.reload();
     }
 
+    private void readHistory(boolean back) {
+        WebBackForwardList list = web.copyBackForwardList();
+        List<Map<String, Object>> entries = new ArrayList<>();
+        for (int n = 1; n <= HISTORY_SHOWN; n++) {
+            WebHistoryItem item = list.getItemAtIndex(list.getCurrentIndex() + (back ? -n : n));
+            if (item == null || item.getUrl() == null) break;
+            Map<String, Object> entry = new LinkedHashMap<>();
+            entry.put("url", item.getUrl());
+            entry.put("title", item.getTitle() == null ? "" : item.getTitle());
+            entries.add(entry);
+        }
+        emit("historyList", "back", back, "entries", entries);
+    }
+
     private String historyUrl(int offset) {
         WebBackForwardList list = web.copyBackForwardList();
         WebHistoryItem item = list.getItemAtIndex(list.getCurrentIndex() + offset);
@@ -1364,6 +1420,19 @@ final class TarnWebView implements NshComponent {
         if (redirect == null || !Native.authStops(redirect, url)) return false;
         if (mainFrame) emit("authStop", "url", url);
         return true;
+    }
+
+    private void scrolled(float y, boolean end) {
+        long now = SystemClock.elapsedRealtime();
+        if (!(dragged && (holding || (now - releasedAt <= FLING_MS && now - userScrolledAt <= FLING_GAP_MS)))) return;
+        userScrolledAt = now;
+        boolean due = Float.isNaN(scrolledY)
+            || (y != scrolledY && (now - scrolledAt >= SCROLL_EVERY_MS || (y <= AT_TOP && scrolledY > AT_TOP) || (end && !scrolledEnd)));
+        if (!due) return;
+        scrolledY = y;
+        scrolledEnd = end;
+        scrolledAt = now;
+        emit("scrolled", "y", (double) y, "end", end);
     }
 
     private void emit(String event, Object... pairs) {
@@ -1550,6 +1619,7 @@ final class TarnWebView implements NshComponent {
         public void onPageStarted(WebView view, String url, Bitmap favicon) {
             Hooks.log("started " + url);
             documentStarted = true;
+            dragged = false;
             String answered = refusedFrame;
             refusedFrame = null;
             Page started = pending;

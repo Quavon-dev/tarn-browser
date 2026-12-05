@@ -28,7 +28,9 @@ pub(super) fn level_name(level: Option<ShieldLevel>) -> &'static str {
 }
 
 fn history_button(ui: Ui, asset: ImageAsset, name: &'static str, command: &'static str, can: fn(&Page) -> bool) -> impl IntoElement {
-    glass_icon_button(asset, name, move || ui.act_on_screen(|s| s.active_command(command, Value::Null)))
+    let back = command == "back";
+    let press = move || ui.act_on_screen(|s| s.active_command(command, Value::Null));
+    tarn_nsh_shared::controls::hold_icon_button(icon(asset, Theme::text), name, true, press, super::page_history::hold(ui, back))
         .disabled(move || !ui.read(|s| s.active_page().is_some_and(can)))
         .disabled_style(|s| s.opacity(0.35))
 }

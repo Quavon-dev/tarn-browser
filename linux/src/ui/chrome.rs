@@ -22,22 +22,20 @@ const SHIELD: f32 = PILL - 2. * PILL_INSET;
 
 /// Back, Forward and Reload, their tooltips on `side`, away from the page.
 pub(super) fn history(ui: Ui, side: Placement) -> View {
-    let button = |icon: &str, name: &str, press: fn(Ui)| icon_button_at(icon, name, side, move || press(ui));
     view()
         .flex_row()
         .items_center()
         .gap(px(2.))
-        .child(
-            button(icons::BACK, "Back", |ui| act(ui, |b| b.back()))
-                .disabled(move || !ui.snap.with(|s| s.can_back))
-                .disabled_style(|s| s.text_color(Theme::faint())),
-        )
-        .child(
-            button(icons::FORWARD, "Forward", |ui| act(ui, |b| b.forward()))
-                .disabled(move || !ui.snap.with(|s| s.can_forward))
-                .disabled_style(|s| s.text_color(Theme::faint())),
-        )
+        .child(listed(ui, icons::BACK, "Back", side, true, move || !ui.snap.with(|s| s.can_back)))
+        .child(listed(ui, icons::FORWARD, "Forward", side, false, move || !ui.snap.with(|s| s.can_forward)))
         .child(super::reload_button(ui))
+}
+
+/// Back (`true`) or Forward, whose long press or right-click lists that side.
+fn listed(ui: Ui, icon: &str, name: &str, side: Placement, back: bool, disabled: impl Fn() -> bool + 'static) -> View {
+    let press = move || act(ui, |b| if back { b.back() } else { b.forward() });
+    let hold = (browser_core::page_history::heading(back), move || super::page_history::ask(ui, back));
+    controls::hold_icon_button_at(icon, name, side, press, hold).disabled(disabled).disabled_style(|s| s.text_color(Theme::faint()))
 }
 
 pub(super) fn header(ui: Ui) -> View {

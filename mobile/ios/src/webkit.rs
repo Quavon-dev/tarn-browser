@@ -86,7 +86,50 @@ impl WebView {
         pub fn add_observer(&self, observer: &AnyObject, path: &NSString, options: usize, context: *mut std::ffi::c_void);
         #[unsafe(method(removeObserver:forKeyPath:))]
         pub fn remove_observer(&self, observer: &AnyObject, path: &NSString);
+        #[unsafe(method(backForwardList))]
+        pub fn back_forward_list(&self) -> Retained<BackForwardList>;
+        #[unsafe(method(goToBackForwardListItem:))]
+        pub fn go_to_item(&self, item: &BackForwardItem) -> Option<Retained<WKNavigation>>;
     );
+}
+
+extern_class!(
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "WKBackForwardList"]
+    pub struct BackForwardList;
+);
+
+extern_class!(
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "WKBackForwardListItem"]
+    pub struct BackForwardItem;
+);
+
+// SAFETY: the signatures match WKBackForwardList's and WKBackForwardListItem's headers; both are
+// main-thread classes.
+impl BackForwardList {
+    extern_methods!(
+        #[unsafe(method(itemAtIndex:))]
+        pub fn item_at(&self, index: isize) -> Option<Retained<BackForwardItem>>;
+    );
+}
+
+// SAFETY: as for `BackForwardList`.
+impl BackForwardItem {
+    extern_methods!(
+        #[unsafe(method(URL))]
+        pub fn url(&self) -> Retained<NSURL>;
+        #[unsafe(method(title))]
+        pub fn title(&self) -> Option<Retained<NSString>>;
+    );
+}
+
+impl BackForwardItem {
+    pub fn page_url(&self) -> Option<url::Url> {
+        self.url().absoluteString().and_then(|s| url::Url::parse(&s.to_string()).ok())
+    }
 }
 
 impl WebView {
@@ -94,6 +137,16 @@ impl WebView {
         let url = self.url().and_then(|u| u.absoluteString()).map(|s| s.to_string());
         let title = self.title().map(|t| t.to_string()).unwrap_or_default();
         serde_json::json!({ "url": url, "title": title, "canGoBack": self.can_go_back(), "canGoForward": self.can_go_forward() })
+    }
+
+    /// The back (`true`) or forward list, nearest page first, up to the first entry without an address.
+    pub fn history_list(&self, back: bool) -> Vec<engine::view_policy::HistoryItem> {
+        let (list, step) = (self.back_forward_list(), if back { -1 } else { 1 });
+        (1..)
+            .map_while(|n| list.item_at(step * n))
+            .take(browser_core::page_history::MAX_SHOWN)
+            .map_while(|item| Some(engine::view_policy::HistoryItem { url: item.page_url()?, title: item.title().map(|t| t.to_string()).unwrap_or_default() }))
+            .collect()
     }
 
     pub fn current_url(&self) -> Option<url::Url> {

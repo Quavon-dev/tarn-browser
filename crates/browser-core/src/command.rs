@@ -274,6 +274,8 @@ pub const GLYPHS: &[(&str, &str)] = &[
     ("Remove from Split View", "arrow-up-right"),
     ("Mute or Unmute Site", "volume-x"),
     ("Show History", "history"),
+    ("Show Back History", "history"),
+    ("Show Forward History", "history"),
     ("Reset Tab Title", "undo-2"),
     ("Return to Pinned URL", "undo-2"),
     ("Set Pinned URL", "pin"),

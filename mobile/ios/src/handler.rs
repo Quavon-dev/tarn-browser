@@ -5,6 +5,7 @@ use std::cell::Cell;
 use std::ffi::c_void;
 use std::ptr::NonNull;
 use std::rc::{Rc, Weak};
+use std::time::Instant;
 
 use block2::{DynBlock, RcBlock};
 use engine::cert::{Problem, bounded_chain};
@@ -19,7 +20,7 @@ use objc2_foundation::{
 };
 use objc2_ui_kit::{
     UIAction, UIContextMenuConfiguration, UIMenu, UIMenuBuilder, UIMenuElement, UIMenuElementAttributes, UIMenuElementState, UIMenuOptions, UIMenuRoot,
-    UIMenuSystem, UIResponder, UIView,
+    UIMenuSystem, UIResponder, UIScrollView, UIView,
 };
 use objc2_web_kit::{
     WKDownload, WKFrameInfo, WKMediaCaptureType, WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationResponse,
@@ -36,6 +37,7 @@ use crate::webkit::WebView;
 pub struct State {
     inner: Weak<Inner>,
     level: ShieldLevel,
+    scrolled: Cell<Option<((f32, bool), Instant)>>,
 }
 
 #[link(name = "Security", kind = "framework")]
@@ -425,6 +427,9 @@ define_class!(
 
         #[unsafe(method(observeValueForKeyPath:ofObject:change:context:))]
         fn observe(&self, path: Option<&NSString>, object: Option<&AnyObject>, _change: Option<&NSDictionary>, _context: *mut c_void) {
+            if let Some(scroll) = object.and_then(|o| o.downcast_ref::<UIScrollView>()) {
+                return self.scrolled(scroll);
+            }
             let Some(web) = object.and_then(|o| o.downcast_ref::<WebView>()) else { return };
             if path.is_some_and(|p| p.to_string() == "title") {
                 self.emit("title", json!({ "title": web.title().map(|t| t.to_string()).unwrap_or_default() }));
@@ -478,13 +483,28 @@ fn is_download(response: &WKNavigationResponse) -> bool {
 
 impl Handler {
     pub fn new(mtm: MainThreadMarker, inner: Weak<Inner>, level: ShieldLevel) -> Retained<Self> {
-        let this = Self::alloc(mtm).set_ivars(State { inner, level });
+        let this = Self::alloc(mtm).set_ivars(State { inner, level, scrolled: Cell::new(None) });
         // SAFETY: NSObject's designated initializer on a freshly allocated instance.
         unsafe { msg_send![super(this), init] }
     }
 
     fn inner(&self) -> Option<Rc<Inner>> {
         self.ivars().inner.upgrade()
+    }
+
+    fn scrolled(&self, scroll: &UIScrollView) {
+        if !(scroll.isTracking() || scroll.isDecelerating()) {
+            return;
+        }
+        let (offset, inset) = (scroll.contentOffset().y, scroll.adjustedContentInset());
+        let end = offset + scroll.bounds().size.height - inset.bottom >= scroll.contentSize().height - 1.;
+        let now = ((offset + inset.top) as f32, end);
+        let last = self.ivars().scrolled.get();
+        let since = last.map_or(0, |(_, at)| at.elapsed().as_millis() as u64);
+        if browser_core::gesture::scroll_due(last.map(|(now, _)| now), since, now) {
+            self.ivars().scrolled.set(Some((now, Instant::now())));
+            self.emit("scrolled", json!({ "y": now.0, "end": end }));
+        }
     }
 
     fn emit(&self, name: &str, data: serde_json::Value) {

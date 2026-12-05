@@ -21,6 +21,7 @@ use crate::settings::SettingsPane;
 
 #[derive(Clone)]
 pub enum Cmd {
+    GoToHistory(TabKey, i32, url::Url),
     Open(TabKey),
     Reload(TabKey),
     Duplicate(TabKey),
@@ -371,7 +372,7 @@ impl Browser {
         }
     }
 
-    fn show_menu(&mut self, items: Vec<Item<Cmd>>, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn show_menu(&mut self, items: Vec<Item<Cmd>>, window: &mut Window, cx: &mut Context<Self>) {
         cx.stop_propagation();
         // A button in the window's lower half, such as the sidebar's bottom edge, opens its menu upwards.
         let anchor = self.menu_at.take().filter(|b| b.size.width > px(0.));
@@ -457,6 +458,7 @@ impl Browser {
             }
             Cmd::Duplicate(key) => self.duplicate_tab(key, window, cx),
             Cmd::CopyLink(key, clean) => self.copy_link(key, clean, cx),
+            Cmd::GoToHistory(key, offset, url) => self.go_to_history(key, offset, &url),
             Cmd::TogglePin(key) => self.toggle_pin_tab(key, cx),
             Cmd::ToggleTile(key) => {
                 if let Some((kind, end)) = self.model.tile_toggle(key) {

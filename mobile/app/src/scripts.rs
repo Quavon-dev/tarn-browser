@@ -163,6 +163,7 @@ impl<D: Platform> Shell<D> {
         if !self.pages.get(&key).and_then(|p| p.committed.as_deref()).is_some_and(web) {
             return Vec::new();
         }
+        self.finished_loads = self.finished_loads.saturating_add(1);
         let offset = self.pages.get(&key).and_then(|p| p.committed.clone()).and_then(|url| self.scroll_back_to(key, &url));
         let mut effects: Vec<Effect> = offset.map(|(x, y)| Effect::Command(key, "scrollTo", json!({ "x": x, "y": y }))).into_iter().collect();
         if !D::page_world_scripts() {

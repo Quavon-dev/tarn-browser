@@ -90,6 +90,8 @@ pub enum Command {
     TogglePin,
     ToggleMute,
     ShowHistory,
+    BackHistory,
+    ForwardHistory,
     RenameTab,
     ResetTitle,
     ReturnToPinned,
@@ -145,7 +147,7 @@ pub enum Command {
     StopLiveFolder,
 }
 
-pub const COMMANDS: [(&str, &str, Command); 92] = [
+pub const COMMANDS: [(&str, &str, Command); 94] = [
     ("Settings", "preferences options", Command::Settings),
     ("Open File\u{2026}", "local disk html pdf image text document view", Command::OpenFile),
     ("New Tab Group", "group", Command::NewGroup),
@@ -185,6 +187,8 @@ pub const COMMANDS: [(&str, &str, Command); 92] = [
     ("Pin or Unpin Tab", "", Command::TogglePin),
     ("Mute or Unmute Site", "sound audio silence", Command::ToggleMute),
     ("Show History", "visited", Command::ShowHistory),
+    (crate::page_history::BACK_COMMAND, "previous pages back list go to visited", Command::BackHistory),
+    (crate::page_history::FORWARD_COMMAND, "next pages forward list go to visited", Command::ForwardHistory),
     ("Rename Tab", "title name", Command::RenameTab),
     ("Reset Tab Title", "rename name", Command::ResetTitle),
     ("Return to Pinned URL", "home back pinned", Command::ReturnToPinned),
@@ -279,6 +283,9 @@ pub struct State {
     pub side_panel: bool,
     /// Whether the folder of the active tab is live (`live_folder::active_folder`).
     pub live_folder: Option<bool>,
+    /// Whether the active tab can go back and forward.
+    pub back: bool,
+    pub forward: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -316,6 +323,8 @@ impl State {
             SleepOthers => tab && self.sleep_others,
             CloseAllTabs => self.unpinned,
             StopLoading => tab && self.loading,
+            BackHistory => tab && self.back,
+            ForwardHistory => tab && self.forward,
             ToastAction => self.toast.is_some(),
             SiteSettings | ReloadFromOrigin => tab && !self.no_page,
             ReloadInChromium | ReloadInWebKit => tab,
@@ -579,6 +588,14 @@ mod tests {
         }
         assert_eq!(crate::command::glyph("Ask Assistant"), "sparkles");
         assert_eq!(crate::command::glyph("Ask About This Page"), "sparkles");
+    }
+
+    #[test]
+    fn page_history_is_offered_only_where_the_tab_can_go_that_way() {
+        assert!(names("back history", State::default()).is_empty());
+        assert_eq!(names("back history", State { back: true, ..State::default() }), ["Show Back History"]);
+        assert_eq!(names("forward history", State { forward: true, ..State::default() }), ["Show Forward History"]);
+        assert!(names("forward history", State { forward: true, no_tab: true, ..State::default() }).is_empty());
     }
 
     #[test]
