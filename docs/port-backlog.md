@@ -33,7 +33,8 @@ Reference: `crates/app/src/sidebar.rs` (`bookmark_drag`, `DraggedBookmark`), `cr
 - [x] Windows — shared code, not yet built or run on Windows
 - [ ] Linux — drag and drop on the bookmark rows of `linux/src/ui/chrome.rs` (`bookmarks`), and
   Move Up and Move Down in the bookmark menu of `linux/src/ui/library.rs`
-- [ ] iOS — after "Bookmarks in the sidebar" reaches it: a long-press drag on the section's rows
+- [ ] iOS — after "Bookmarks in the sidebar" reaches it: a long-press drag on the section's rows,
+  and Move Up and Move Down in a bookmark's menu
 - [ ] Android — as iOS
 
 ### Switching to an empty space puts the cursor in its start field (2026-12-04)

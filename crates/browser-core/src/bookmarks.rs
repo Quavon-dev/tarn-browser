@@ -178,7 +178,7 @@ pub fn drop_place(folder: bool, children_below: bool, share: f32) -> Place {
 }
 
 pub fn drop_bookmark(store: &Store, bookmarks: &[Bookmark], id: Id, target: Id, place: Place) -> bool {
-    let Some(on) = bookmarks.iter().find(|b| b.id == target).filter(|_| id != target) else { return false };
+    let Some(on) = bookmarks.iter().find(|b| b.id == target).filter(|_| id != target && bookmarks.iter().any(|b| b.id == id)) else { return false };
     let first = |parent| bookmarks.iter().find(|b| b.parent_id == parent && b.id != id).map(|b| b.id);
     let mut siblings = bookmarks.iter().filter(|b| b.parent_id == on.parent_id && b.id != id).map(|b| b.id).skip_while(|b| *b != target);
     let (parent, before) = match place {
@@ -309,6 +309,9 @@ mod tests {
         assert_eq!((order(None), order(Some(folder))), (vec![folder], vec![inner, b, a]));
         assert!(!drop(folder, inner, Place::Before), "a folder never moves inside itself");
         assert!(!drop(b, b, Place::After));
+        let elsewhere = store.create_profile("Q", "uuid-q", false).unwrap().id;
+        let theirs = store.add_bookmark(elsewhere, None, Some("https://e.test/"), "", 1).unwrap().id;
+        assert!(!drop(theirs, folder, Place::Before), "a bookmark from another profile's list never moves here");
         assert_eq!((order(None), order(Some(folder))), (vec![folder], vec![inner, b, a]));
         let last = add(None, Some("https://d.test/"));
         assert!(to_top(&store, &store.bookmarks(p).unwrap(), last) && to_top(&store, &store.bookmarks(p).unwrap(), a));
