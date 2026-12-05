@@ -1009,7 +1009,7 @@ pub fn panel_view(ui: Ui) -> AnyElement {
             _ => scroll().flex_1().child(body).into_element(),
         };
         let column = view().flex_col().child(content);
-        let column = if panel == Panel::Setup { column.w_full() } else { column.w(px(width)) };
+        let column = if panel == Panel::Setup { column.w_full() } else { column.w(px(width)).max_w(relative(1.)) };
         let column = if footer { column.flex_shrink(1.).min_h(px(0.)) } else { column.flex_1() };
         let outside = matches!(panel, Panel::NewSpace | Panel::Space)
             .then(|| nsh_base::button().accessibility_label("Close").on_press(move || show(ui, Panel::None)).absolute().inset_0());
