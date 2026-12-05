@@ -408,6 +408,9 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
+- The warning after downloading a file that can run code now says to open it only if you trust the
+  site it came from, not just "the site".
+
 - The Shield card's mark no longer runs behind its counters, so the third number stays readable.
 
 - Downloads show a small file's size in bytes or KB instead of "0 MB", the same way on every client,
