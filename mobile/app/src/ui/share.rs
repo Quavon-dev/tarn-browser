@@ -71,10 +71,9 @@ fn sheet(ui: Ui) -> impl IntoElement {
     let copied = signal(false);
     let page = ui.read(|s| (s.share_url(), s.active_page().map(|p| browser_core::text::bounded_title(&p.title)).unwrap_or_default()));
     let (url, title) = page;
-    let host = url.as_deref().map(browser_core::command::display_host).unwrap_or_default();
-    let site = url.as_deref().and_then(browser_core::command::host_of).unwrap_or_else(|| host.clone());
+    let site = url.as_deref().map(browser_core::command::display_host).unwrap_or_default();
     let icon = url.as_deref().and_then(|u| ui.read(|s| s.site_icon(u)));
-    let shown_title = if title.trim().is_empty() { host.clone() } else { title };
+    let shown_title = if title.trim().is_empty() { site.clone() } else { title };
     let link = url.clone();
     let shared = url.clone();
     let copy = move || {
@@ -135,7 +134,7 @@ fn sheet(ui: Ui) -> impl IntoElement {
                             view()
                                 .flex_1()
                                 .child(label(shown_title).font_weight(FontWeight::SEMIBOLD).number_of_lines(1))
-                                .child(caption(host).number_of_lines(1)),
+                                .child(caption(super::bars::resting(ui)()).number_of_lines(1)),
                         )
                         .child(tarn_nsh_shared::controls::icon_button(glyph(glyphs::CLOSE, ICON), "Close", move || close(Screen::Browse))),
                 )

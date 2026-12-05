@@ -2245,6 +2245,37 @@ fn the_shown_page_is_pinged_and_offers_wait_and_reload_once_it_stops_answering()
 }
 
 #[test]
+fn a_page_waiting_on_its_own_dialog_is_not_hung() {
+    let (_dir, mut b) = browser();
+    let key = b.model.active.unwrap();
+    visit(&mut b, key, "https://slow.test/");
+    b.outbox.clear();
+    let silent = std::time::Instant::now() - engine::lifecycle::HANG_AFTER;
+    b.ping_page(silent, true);
+    b.on_event(key, "prompt", &json!({ "id": 1, "kind": "confirm", "origin": "https://slow.test", "message": "Sure?" }));
+    b.ping_page(silent, true);
+    assert_eq!(asked(&b, "ping").len(), 1, "no ping while the page's dialog waits");
+    assert!(!crate::snapshot::snapshot(&b, true).hung, "a dialog the user has not answered yet is no hang");
+    b.answer(1, true, false, "", "", "");
+    b.ping_page(silent, true);
+    assert_eq!(asked(&b, "ping").len(), 2, "pings start again once it is answered");
+}
+
+#[test]
+fn a_permission_prompt_does_not_hide_a_hung_page() {
+    let (_dir, mut b) = browser();
+    let key = b.model.active.unwrap();
+    visit(&mut b, key, "https://slow.test/");
+    b.outbox.clear();
+    let silent = std::time::Instant::now() - engine::lifecycle::HANG_AFTER;
+    b.ping_page(silent, true);
+    b.on_event(key, "prompt", &json!({ "id": 1, "kind": "camera", "origin": "https://slow.test" }));
+    assert_eq!(b.pages[&key].prompts.len(), 1, "the prompt waits for an answer");
+    b.ping_page(silent, true);
+    assert!(crate::snapshot::snapshot(&b, true).hung, "a permission prompt leaves the page's script running");
+}
+
+#[test]
 fn the_empty_command_bar_lists_sections_and_a_private_space_no_recent_or_frequent_rows() {
     use browser_core::command::Section;
     use browser_core::palette::State;

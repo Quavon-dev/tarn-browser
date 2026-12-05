@@ -461,6 +461,28 @@ All notable changes to Tarn are documented in this file. The format is based on
   card with the Glass style on, on every client.
 - In Settings, an open section under More, such as Themes, shows its content right below its
   heading instead of after every other section, on every client.
+- On iOS and Android, menu tiles grow with large text and wrap their label instead of cutting it off.
+- On iOS, Android and Linux, VoiceOver and TalkBack reach each button of a confirmation sheet on
+  its own, instead of reading the whole sheet as one button.
+- On iOS and Android, the welcome tour no longer promises to bring over bookmarks and history from
+  other browsers, which the system keeps out of reach; it says Tarn sets itself up like the one you
+  pick.
+- On iOS and Android, the page stays in view behind a site's dialog or permission prompt and, on
+  an iPad or Android tablet, behind the menu card, instead of going blank.
+- On every client, a page waiting for your answer to its own dialog, such as a confirm, no longer
+  shows "This page is not responding".
+- With Gestures, a tab you leave through New Tab shows a picture of its page in the tab deck, as
+  one you swipe away from does.
+- On iOS and Android, a finished download of a file that can run code shows the same warning as
+  on the desktop clients, with the warning icon, and it stays until you dismiss it; a long notice
+  wraps inside its pill instead of running off the screen.
+- On iPhone and Android phones the menu's chips wrap onto a second line instead of scrolling
+  sideways, so Close Private Space always shows in a private space, and their shadows are no
+  longer cut off.
+- In light mode, cards drawn before the theme loaded, such as the address field's suggestions on
+  iOS, Android and Linux, are light again instead of a dark card with dark text, and with Gestures
+  on an iPad or Android tablet the suggestions sit above the address field instead of at the top
+  of the screen.
 - On Linux, a finished download of a file that can run code shows a warning until you dismiss it,
   Settings › Protection › Connections Tarn makes lists every connection with its switch, as on the
   other desktop clients, Ctrl+Shift+A opens the Library and Ctrl+M minimises the window.

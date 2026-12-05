@@ -140,14 +140,22 @@ fn sheet(at: Confirmations, ask: Ask) -> AnyElement {
     });
     let row = view().flex_row().flex_wrap().justify_end().items_center().gap_2().children(buttons.collect::<Vec<_>>());
     let card = if ask.secure { secure_card(&ask.options) } else { themed_card(&ask.options) }.child(row);
-    let dim = view().absolute().inset_0().bg(DIM).bind_motion(&crate::motion::fade_in());
-    let mut layer = overlay().inset_0().on_press(|| {});
+    let dim = view().absolute().inset_0().bg(DIM).accessibility_elements_hidden(true).on_press(|| {}).bind_motion(&crate::motion::fade_in());
+    let mut layer = overlay().inset_0();
     if ask.options.close_on_escape.unwrap_or(false) {
         layer = layer.on_cancel(move || answer(None));
     }
     layer
         .child(dim)
-        .child(view().flex_1().items_center().justify_center().p_4().child(card.w(px(WIDTH)).max_w(relative(1.)).bind_motion(&crate::motion::popup_in())))
+        .child(
+            view()
+                .flex_1()
+                .items_center()
+                .justify_center()
+                .p_4()
+                .pointer_events(PointerEvents::BoxNone)
+                .child(card.w(px(WIDTH)).max_w(relative(1.)).bind_motion(&crate::motion::popup_in())),
+        )
         .into_element()
 }
 

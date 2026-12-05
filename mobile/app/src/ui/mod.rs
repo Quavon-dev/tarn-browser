@@ -399,6 +399,12 @@ impl Ui {
         if self.wide() { self.read(|s| s.pane_share(key)) } else { None }
     }
 
+    fn under_card(self) -> bool {
+        let screen = self.screen.get();
+        let prompted = screen == Screen::Browse && !self.editing.get() && self.read(|s| s.active_prompt().is_some() || s.external.is_some());
+        prompted || screen == Screen::Menu && menu::carded(self)
+    }
+
     fn browsing(self) -> bool {
         let screen = self.screen.get();
         (matches!(screen, Screen::Browse | Screen::Find | Screen::Share | Screen::PageHistory) || self.mac.get() && mac::owns(screen))
@@ -517,7 +523,7 @@ fn web_view(ui: Ui, item: ReadSignal<ViewProps>) -> impl IntoElement {
         })
         .style_when(
             move || {
-                !(ui.browsing() && (ui.pane(key).is_some() || ui.read(|s| s.model.active == Some(key) && !s.active_url().is_empty())))
+                !((ui.browsing() || ui.under_card()) && (ui.pane(key).is_some() || ui.read(|s| s.model.active == Some(key) && !s.active_url().is_empty())))
                     || ui.read(|s| s.model.active == Some(key) && s.pages.get(&key).is_some_and(|p| p.cert.is_some()))
             },
             |s| s.hidden(),
@@ -675,7 +681,7 @@ fn notice(ui: Ui) -> impl IntoElement {
         move |(_, local, _)| *local || ui.read(|s| s.model.private()),
         move |shown| {
             let live = move || message.with(Option::is_some);
-            view().flex_col().pointer_events(move || if live() { PointerEvents::Auto } else { PointerEvents::None }).child(dynamic(move || {
+            view().flex_col().px_3().pointer_events(move || if live() { PointerEvents::Auto } else { PointerEvents::None }).child(dynamic(move || {
                 let (m, local, tone) = shown.get();
                 Some({
                     let base = if local {
@@ -687,10 +693,9 @@ fn notice(ui: Ui) -> impl IntoElement {
                             .pr_2()
                             .py_2()
                     } else {
-                        tarn_nsh_shared::controls::toast(tone).self_center()
+                        tarn_nsh_shared::controls::toast(tone).self_center().max_w(relative(1.))
                     };
                     base.bind_motion(&tarn_nsh_shared::motion::popup_in())
-                        .mx_3()
                         .my_1()
                         .shadow(Theme::elevation(4., 14.))
                         .child(

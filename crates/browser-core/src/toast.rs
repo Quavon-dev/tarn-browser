@@ -77,6 +77,12 @@ pub fn download(name: &str, result: Result<(bool, bool), &str>, mark: &str) -> (
     }
 }
 
+/// The toast for a download that finished, `quarantined` or not: a warning when `mark` could not be
+/// set or the file's type can run code.
+pub fn finished(name: &str, quarantined: bool, mark: &str) -> (Tone, String) {
+    download(&crate::text::bounded_title(name), Ok((quarantined, engine::downloads::is_dangerous(name))), mark)
+}
+
 /// Adds a notice to those waiting, the first of which shows: a warning waits until dismissed,
 /// while a harmless notice gives way to the next one.
 pub fn push_notice<T>(queue: &mut Vec<T>, notice: T, warns: impl Fn(&T) -> bool) {
@@ -114,6 +120,16 @@ mod tests {
             assert!(warning.find("trust").unwrap() < warning.find(&long).unwrap(), "{warning}");
         }
         assert_eq!(download("a.pdf", Err("disk full"), "macOS quarantine"), (Tone::Warning, "Download failed: disk full".into()));
+    }
+
+    #[test]
+    fn a_finished_download_that_can_run_code_warns() {
+        assert_eq!(finished("a.zip", true, ""), (Tone::Success, "Downloaded “a.zip”".into()));
+        let (tone, text) = finished("photo.jpg.app", true, "");
+        assert_eq!(tone, Tone::Warning);
+        assert!(text.contains("can run code") && text.contains("photo.jpg.app"), "{text}");
+        assert!(finished("evil\u{202e}gpj.exe", true, "").1.contains("evilgpj.exe"), "the name is bounded");
+        assert_eq!(finished("a.pdf", false, "macOS quarantine"), download("a.pdf", Ok((false, false)), "macOS quarantine"));
     }
 
     #[test]

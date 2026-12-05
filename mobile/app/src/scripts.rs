@@ -570,7 +570,7 @@ impl<D: Platform> Shell<D> {
         }
         match state.as_str() {
             "started" => {
-                self.download_notice(format!("Downloading {name}…"), false);
+                self.download_notice(format!("Downloading {name}…"), browser_core::toast::Tone::Info);
                 if !id.is_empty() && at.is_none() {
                     let pausable = data.get("pausable").and_then(Value::as_bool).unwrap_or(false);
                     let path = text(data, "path");
@@ -607,7 +607,7 @@ impl<D: Platform> Shell<D> {
                     _ => TransferState::Saving,
                 };
                 if let Some(notice) = flagged {
-                    self.download_notice(notice, true);
+                    self.download_notice(notice, browser_core::toast::Tone::Warning);
                 }
             }
             "finished" | "failed" => {
@@ -620,10 +620,18 @@ impl<D: Platform> Shell<D> {
                 };
                 let path = Some(text(data, "path")).filter(|p| !p.is_empty()).unwrap_or(kept_path);
                 if state == "finished" {
-                    let warns = engine::downloads::is_dangerous(&name);
-                    self.download_notice(format!("Downloaded {name} to Files › Tarn › Downloads."), warns);
+                    match browser_core::toast::finished(&name, true, "") {
+                        (browser_core::toast::Tone::Warning, warning) => self.download_notice(warning, browser_core::toast::Tone::Warning),
+                        (tone, _) => {
+                            let shown = browser_core::text::bounded_title(&name);
+                            self.download_notice(format!("Downloaded {shown} to Files › Tarn › Downloads."), tone)
+                        }
+                    }
                 } else {
-                    self.download_notice(format!("{name} could not be downloaded: {}", text(data, "message")), true);
+                    self.download_notice(
+                        format!("{} could not be downloaded: {}", browser_core::text::bounded_title(&name), text(data, "message")),
+                        browser_core::toast::Tone::Warning,
+                    );
                 }
                 if let Some((private, profile)) = records {
                     let at = if state == "finished" { now } else { started };
