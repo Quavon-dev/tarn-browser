@@ -32,8 +32,9 @@ Every shell's web view offers the same operations and reports the same events. T
   for every view at once, left on the system's while the theme follows the system);
 - `page_colour`: the page's background colour (WebKit's `underPageBackgroundColor`, read on the
   main thread, no script on the page), which picks the text colour of Liquid Glass cards floating
-  over the page (`browser_core::theme::glass_ink`). Chromium answers none, so its cards keep the
-  theme's text. NSH components do not take it: no system glass of theirs lies over the page;
+  over the page (`browser_core::theme::glass_ink`). Not done yet with Chromium (port backlog).
+  NSH components do not take it: no system glass of theirs lies over the page (`docs/nsh-plan.md`,
+  `docs/mobile-plan.md`);
 - `clear_find`: removes the marks a `find` left, when the find bar closes or its text is
   emptied, and keeps the last match selected, as in Safari (macOS WebKit with WKWebView's private
   `_hideFindUI`, called only where the view responds to it; iOS `clearAllDecoratedFoundText`, where
@@ -182,6 +183,7 @@ Every shell's web view offers the same operations and reports the same events. T
 - `pressed`: Linux, iOS and Android, a pointer or touch press on the page, which still reaches the
   page, so a split pane takes the focus. macOS and Windows see the same press through the shell's
   mouse monitor (`engine::menu::EventMonitor::on_mouse_down`);
+- `PageColourChanged`: `page_colour` changed (macOS WebKit, observing `underPageBackgroundColor`);
 - `LinkHovered`: the link under the pointer as the page wrote it, `None` once the pointer leaves it,
   shown through `browser_core::link_status` at the page's bottom-left corner (macOS WebKit:
   WKUIDelegate's private `_webView:mouseDidMoveOverElement:withFlags:userInfo:`; Chromium:

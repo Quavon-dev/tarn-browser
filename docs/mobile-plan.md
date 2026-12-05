@@ -962,6 +962,10 @@ Its glass controls on iOS 26 and later use NSH's `glassEffect` (`UIGlassEffect`)
 shows on every other button. Android and iOS before 26 have no glass material, so Tarn draws the
 glass there (`browser_core::theme::drawn_glass`): a tinted fill with a sheen and light rims, without
 blur or refraction; Frosted and Clear are offered only where the system draws the glass.
+Gap: text on a card over the page does not follow the system's glass (`browser_core::theme::glass_ink`),
+because no system glass lies over the page: on iOS 26 `UIGlassEffect` is used only on controls over
+the shell's opaque bars, and pop-ups and toasts over the page have an opaque surface; Android has no
+system glass.
 
 ### Install script and portable build
 

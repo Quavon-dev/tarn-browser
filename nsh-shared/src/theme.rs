@@ -6,7 +6,7 @@ use std::sync::{PoisonError, RwLock};
 
 use browser_core::backdrop::Scene;
 use browser_core::effects::Style;
-use browser_core::theme::{self, Scheme, Tokens};
+use browser_core::theme::{self, GlassInk, Scheme, Tokens};
 use browser_core::type_scale;
 use nsh_core::element::{BoxShadow, Color};
 use nsh_core::prelude::*;
@@ -441,14 +441,19 @@ pub fn secure_lit((y, blur): (f32, f32)) -> Vec<BoxShadow> {
 /// How far a surface stands off what lies under it, as `Theme::elevation` takes it.
 pub const SURFACE_LIFT: (f32, f32) = (4., 12.);
 
+/// No system glass lies over the page here (`docs/nsh-plan.md`), so there is no ink to follow.
+fn ink(_: fn(&GlassInk) -> u32, theirs: impl FnOnce() -> u32) -> Rgba {
+    rgba(theirs())
+}
+
 pub struct Secure;
 
 impl Secure {
     fn base() -> &'static Tokens {
         if Theme::is_light() { &Tokens::LIGHT } else { &Tokens::DARK }
     }
-    fn pick(dark: u32, light: u32) -> Rgba {
-        rgba(if Theme::is_light() { light } else { dark })
+    fn pick(dark: u32, light: u32) -> u32 {
+        if Theme::is_light() { light } else { dark }
     }
     pub fn surface() -> Rgba {
         Theme::secure_fill(&SURFACE_FILL)
@@ -496,16 +501,16 @@ impl Secure {
         rgba(Self::base().faint)
     }
     pub fn shield_raised() -> Rgba {
-        Self::pick(theme::SHIELD_RAISED_DARK, theme::SHIELD_RAISED_LIGHT)
+        ink(|i| i.shield_raised, || Self::pick(theme::SHIELD_RAISED_DARK, theme::SHIELD_RAISED_LIGHT))
     }
     pub fn danger() -> Rgba {
-        Self::pick(theme::DANGER_DARK, theme::DANGER_LIGHT)
+        ink(|i| i.danger, || Self::pick(theme::DANGER_DARK, theme::DANGER_LIGHT))
     }
     pub fn warning() -> Rgba {
-        Self::pick(theme::WARNING_DARK, theme::WARNING_LIGHT)
+        ink(|i| i.warning, || Self::pick(theme::WARNING_DARK, theme::WARNING_LIGHT))
     }
     pub fn success() -> Rgba {
-        Self::pick(theme::SUCCESS_DARK, theme::SUCCESS_LIGHT)
+        ink(|i| i.success, || Self::pick(theme::SUCCESS_DARK, theme::SUCCESS_LIGHT))
     }
 }
 

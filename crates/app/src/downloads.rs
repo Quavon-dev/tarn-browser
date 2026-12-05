@@ -399,6 +399,13 @@ impl DownloadsWindow {
 
 impl Render for DownloadsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let under = ui::glass::page_under(self.main.window_id(), window.bounds());
+        ui::glass::over_page(browser_core::theme::GlassPopup::Focused, under, || self.card(window, cx))
+    }
+}
+
+impl DownloadsWindow {
+    fn card(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(browser) = self.browser.upgrade() else { return div().into_any_element() };
         let fit = rows_fit(f32::from(window.bounds().size.height));
         let changed = browser.read(cx).downloads_popover.changed;

@@ -109,7 +109,14 @@ impl QrWindow {
 }
 
 impl Render for QrWindow {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let under = self.main.and_then(|main| ui::glass::page_under(main.window_id(), window.bounds()));
+        ui::glass::over_page(browser_core::theme::GlassPopup::Focused, under, || self.card(window, cx))
+    }
+}
+
+impl QrWindow {
+    fn card(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let code = self.code.clone();
         let module = (CODE / (code.len() + 2 * QUIET) as f32).floor();
         let side = module * code.len() as f32;

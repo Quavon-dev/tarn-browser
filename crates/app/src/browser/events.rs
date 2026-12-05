@@ -353,6 +353,8 @@ impl Browser {
                 }
             }
             // A tab of another space is not closed from here; it sleeps, and loads again when shown.
+            Event::PageColourChanged if self.model.active != Some(key) => return,
+            Event::PageColourChanged => {}
             Event::Closed if self.model.tab(key).is_none() => self.hibernate(key, cx),
             Event::Closed => self.close_tab(key, window, cx),
         }

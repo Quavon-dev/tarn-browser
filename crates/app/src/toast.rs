@@ -516,7 +516,8 @@ impl ToastWindow {
 
 impl Render for ToastWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        Theme::over_page(|| self.stack(window, cx))
+        let under = ui::glass::page_under(self.main.window_id(), window.bounds());
+        ui::glass::over_page(browser_core::theme::GlassPopup::Small, under, || self.stack(window, cx))
     }
 }
 
@@ -539,7 +540,7 @@ impl ToastWindow {
             window.request_animation_frame();
         }
         let cards = stack.iter().zip(heights).enumerate().rev().map(|(depth, (toast, height))| {
-            let card = if toast.owner.is_some() { secure_card(toast, main) } else { card(toast, main) };
+            let card = if toast.owner.is_some() { Theme::with_ink(None, || secure_card(toast, main)) } else { card(toast, main) };
             let id = toast.serial;
             let place = Place { inner_width, total, front, tallest, height };
             let card = Rc::new(RefCell::new(Some(card)));

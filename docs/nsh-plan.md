@@ -500,6 +500,8 @@ apply, and Settings offers no Transparency. Gap: no blur behind the window, beca
 API to ask for one; a compositor set to blur translucent windows on its own may still do it.
 GTK 4 has no glass material like macOS 26's, so Liquid Glass is drawn by Tarn (`browser_core::theme::drawn_glass`):
 a tinted fill with a sheen and light rims, without blur or refraction; Frosted and Clear are not offered.
+Gap: text on a card over the page does not follow the system's glass (`browser_core::theme::glass_ink`),
+because there is no system glass: Tarn's drawn glass over the page keeps the theme's text readable itself.
 
 ### Agent control on Linux
 

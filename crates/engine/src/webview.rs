@@ -1158,7 +1158,7 @@ fn prewarming_pool() -> Option<Retained<objc2::runtime::AnyObject>> {
 
 /// `canGoBack`/`canGoForward` too, since `pushState` to the current URL changes only those;
 /// `fullscreenState` tells the shell when WebKit takes the view into its own window.
-const OBSERVED: [&str; 5] = ["title", "URL", "canGoBack", "canGoForward", "fullscreenState"];
+const OBSERVED: [&str; 6] = ["title", "URL", "canGoBack", "canGoForward", "fullscreenState", "underPageBackgroundColor"];
 
 fn observe(view: &WKWebView, delegate: &Delegate) {
     for key in OBSERVED {

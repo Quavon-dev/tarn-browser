@@ -658,6 +658,7 @@ pub fn icon_frame(id: impl Into<ElementId>, enabled: bool) -> Stateful<Div> {
 pub struct Tooltip {
     text: SharedString,
     keys: Option<SharedString>,
+    opener: Option<gpui::WindowId>,
 }
 
 impl Tooltip {
@@ -672,8 +673,11 @@ impl Tooltip {
 }
 
 impl Render for Tooltip {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().size_full().relative().child(self.card().absolute().top(px(POPOVER_INSET)).left(px(POPOVER_INSET)).shadow(Elevation::Popover.shadow()))
+    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let under = self.opener.and_then(|opener| crate::glass::page_under(opener, window.bounds()));
+        crate::glass::over_page(browser_core::theme::GlassPopup::Small, under, || {
+            div().size_full().relative().child(self.card().absolute().top(px(POPOVER_INSET)).left(px(POPOVER_INSET)).shadow(Elevation::Popover.shadow()))
+        })
     }
 }
 
@@ -740,7 +744,7 @@ impl Render for TooltipAnchor {
             let margin = px(POPOVER_INSET);
             let bounds = Bounds::new(window.bounds().origin + card.origin - point(margin, margin), card.size + gpui::size(margin * 2., margin * 2.));
             let (display, shell) = (window.display(cx).map(|d| d.id()), engine::Host::from_window(window));
-            let (tip, popup) = (tip.clone(), popup.clone());
+            let (tip, popup) = (Tooltip { opener: Some(window.window_handle().window_id()), ..tip.clone() }, popup.clone());
             cx.defer(move |cx| {
                 let (handle, host) = popup_window(cx, popup_options(bounds, display, false), [POPOVER_INSET; 4], Theme::radius_small(), |_, _| tip);
                 if let Some(host) = &host {
@@ -763,7 +767,7 @@ impl Render for TooltipAnchor {
 
 /// A tooltip for `.tooltip(...)`: a label and, optionally, its shortcut in muted text.
 pub fn tooltip(text: impl Into<SharedString>, keys: Option<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
-    let tip = Tooltip { text: text.into(), keys: keys.filter(|k| !k.is_empty()).map(|k| SharedString::from(self::keys(&k))) };
+    let tip = Tooltip { text: text.into(), keys: keys.filter(|k| !k.is_empty()).map(|k| SharedString::from(self::keys(&k))), opener: None };
     move |window, cx| cx.new(|cx| TooltipAnchor::new(tip.clone(), window, cx)).into()
 }
 

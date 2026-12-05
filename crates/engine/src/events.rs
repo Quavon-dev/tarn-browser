@@ -121,6 +121,8 @@ pub enum Event {
     /// script opened or one with a single page in its history.
     Closed,
     LinkHovered(Option<String>),
+    /// The page's background colour changed (`WebView::page_colour`).
+    PageColourChanged,
     /// A page entered (`true`) or left full screen for an element (a video). A Chromium page on
     /// Windows fills the shell's window, which the shell shows alone, filling the screen; WebKit
     /// shows it in a window of its own (`WebView::owns_fullscreen_window`).
