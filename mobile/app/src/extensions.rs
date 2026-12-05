@@ -549,7 +549,7 @@ impl<D: Platform> Shell<D> {
                 runtime::Effect::Unnotify { profile, install_id, id } => {
                     if self.ext.notification.as_ref().is_some_and(|(_, p, i, n)| (*p, i, n) == (profile, &install_id, &id)) {
                         if self.can_open_notification() {
-                            self.notice = self.download_notices.first().map(|n| n.0.clone());
+                            self.show_download_notice();
                         }
                         self.ext.notification = None;
                     }

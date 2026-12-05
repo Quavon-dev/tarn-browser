@@ -224,9 +224,9 @@ pub fn next_ping_check(input_idle: Duration, active: bool, awaiting: bool) -> Du
 /// The hung-page card's words, beside its Wait and Reload buttons.
 pub const HANG_NOTE: &str = "This page is not responding. Wait for it, or reload it in a new view.";
 
-/// Whether the prompt kinds a tab has waiting include its own alert, confirm or prompt, leave-page
-/// confirms included, which hold its script until answered, so its silence is no hang. A
-/// permission or sign-in prompt leaves the script running.
+/// Whether the prompt kinds a tab has waiting include its own alert, confirm or prompt, which hold
+/// its script until answered, so its silence is no hang. A permission or sign-in prompt leaves the
+/// script running.
 pub fn waits_on_dialog<'a>(kinds: impl IntoIterator<Item = &'a str>) -> bool {
     kinds.into_iter().any(|kind| matches!(kind, "alert" | "confirm" | "text"))
 }

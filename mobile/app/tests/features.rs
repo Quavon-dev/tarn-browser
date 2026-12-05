@@ -531,7 +531,7 @@ fn a_finished_download_that_can_run_code_warns() {
     visit(&mut shell, "https://a.test/", "A");
     let key = active(&shell);
     shell.event(key, "download", &json!({ "id": "1", "state": "finished", "name": "a.zip", "path": "/a.zip" }), 3);
-    assert_eq!(shell.notice_tone(), Tone::Info);
+    assert_eq!(shell.notice_tone(), Tone::Success);
     assert!(!shell.notice_held(), "a harmless download gives way");
     shell.event(key, "download", &json!({ "id": "2", "state": "finished", "name": "tool.exe", "path": "/tool.exe" }), 3);
     assert!(shell.notice.as_deref().is_some_and(|n| n.contains("can run code") && n.contains("tool.exe")));
