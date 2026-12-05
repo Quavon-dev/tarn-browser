@@ -408,6 +408,8 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
+- On iOS, Android and Linux, VoiceOver and TalkBack reach each button of a confirmation sheet on
+  its own, instead of reading the whole sheet as one button.
 - On iOS and Android, the welcome tour no longer promises to bring over bookmarks and history from
   other browsers, which the system keeps out of reach; it says Tarn sets itself up like the one you
   pick.
