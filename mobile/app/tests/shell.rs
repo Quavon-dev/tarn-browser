@@ -1217,6 +1217,33 @@ fn the_shown_page_is_pinged_and_offers_wait_and_reload_once_it_stops_answering()
 }
 
 #[test]
+fn a_page_waiting_on_its_own_dialog_is_not_hung() {
+    let (_dir, mut shell) = open();
+    finish(&mut shell, "https://slow.test/", "Slow");
+    let key = active(&shell);
+    let silent = std::time::Instant::now() - engine::lifecycle::HANG_AFTER;
+    shell.ping_page(silent, true);
+    shell.event(key, "prompt", &json!({ "id": 1, "kind": "confirm", "origin": "https://slow.test", "message": "Sure?" }), 3);
+    assert!(shell.ping_page(silent, true).is_empty(), "no ping while the page's dialog waits");
+    assert!(!shell.hung(), "a dialog the user has not answered yet is no hang");
+    shell.answer(Answer { accept: true, text: None, user: None, password: None, remember: false });
+    assert_eq!(shell.ping_page(silent, true).len(), 1, "pings start again once it is answered");
+}
+
+#[test]
+fn a_permission_prompt_does_not_hide_a_hung_page() {
+    let (_dir, mut shell) = open();
+    finish(&mut shell, "https://slow.test/", "Slow");
+    let key = active(&shell);
+    let silent = std::time::Instant::now() - engine::lifecycle::HANG_AFTER;
+    shell.ping_page(silent, true);
+    shell.event(key, "prompt", &json!({ "id": 1, "kind": "location", "origin": "https://slow.test" }), 3);
+    assert!(shell.active_prompt().is_some(), "the prompt waits for an answer");
+    shell.ping_page(silent, true);
+    assert!(shell.hung(), "a permission prompt leaves the page's script running");
+}
+
+#[test]
 fn only_the_active_tab_sets_the_find_count() {
     let (_dir, mut shell) = open();
     let first = active(&shell);

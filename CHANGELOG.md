@@ -408,6 +408,8 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
+- On every client, a page waiting for your answer to its own dialog, such as a confirm, no longer
+  shows "This page is not responding".
 - With Gestures, a tab you leave through New Tab shows a picture of its page in the tab deck, as
   one you swipe away from does.
 - On iOS and Android, a finished download of a file that can run code shows the same warning as

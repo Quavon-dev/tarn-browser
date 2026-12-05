@@ -70,7 +70,11 @@ impl Browser {
 
     /// Pings the shown page, as `engine::lifecycle::Hang` asks, every `PING_EVERY` while `active`.
     pub fn ping_page(&mut self, now: std::time::Instant, active: bool) {
-        match self.model.active.filter(|_| active) {
+        match self
+            .model
+            .active
+            .filter(|k| active && !engine::lifecycle::waits_on_dialog(self.pages.get(k).into_iter().flat_map(|p| &p.prompts).map(|p| p.kind.as_str())))
+        {
             Some(key) if self.hang.ping(key, now) => self.outbox.push((key, "ping", serde_json::json!({ "seq": 0 }))),
             Some(_) => {}
             None => self.hang.forget(),

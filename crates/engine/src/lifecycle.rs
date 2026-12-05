@@ -224,6 +224,13 @@ pub fn next_ping_check(input_idle: Duration, active: bool, awaiting: bool) -> Du
 /// The hung-page card's words, beside its Wait and Reload buttons.
 pub const HANG_NOTE: &str = "This page is not responding. Wait for it, or reload it in a new view.";
 
+/// Whether the prompt kinds a tab has waiting include its own alert, confirm or prompt, leave-page
+/// confirms included, which hold its script until answered, so its silence is no hang. A
+/// permission or sign-in prompt leaves the script running.
+pub fn waits_on_dialog<'a>(kinds: impl IntoIterator<Item = &'a str>) -> bool {
+    kinds.into_iter().any(|kind| matches!(kind, "alert" | "confirm" | "text"))
+}
+
 /// Whether the page a window shows has stopped answering. The shell offers a ping to the shown tab
 /// every `PING_EVERY`, reports each answer, and shows the hung-page card while `hung` names a tab.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -350,6 +357,15 @@ mod tests {
         assert_eq!(hang.hung(at(HANG_AFTER * 4 - PING)), None);
         hang.forget();
         assert_eq!(hang.hung(at(HANG_AFTER * 9)), None);
+    }
+
+    #[test]
+    fn only_the_page_s_own_dialog_holds_its_script() {
+        use super::waits_on_dialog;
+        assert!(waits_on_dialog(["alert"]) && waits_on_dialog(["confirm"]) && waits_on_dialog(["text"]));
+        assert!(waits_on_dialog(["location", "confirm"]), "a dialog queued behind a permission prompt still holds the script");
+        assert!(!waits_on_dialog(["location", "camera", "credentials", "certificate"]), "permission and sign-in prompts do not");
+        assert!(!waits_on_dialog([]));
     }
 
     const PING: std::time::Duration = super::PING_EVERY;

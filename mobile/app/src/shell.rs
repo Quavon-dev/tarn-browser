@@ -1252,7 +1252,8 @@ impl<D: Platform> Shell<D> {
 
     /// Pings the shown page, as `engine::lifecycle::Hang` asks, every `PING_EVERY` while `active`.
     pub fn ping_page(&mut self, now: std::time::Instant, active: bool) -> Vec<Effect> {
-        match self.model.active.filter(|_| active) {
+        match self.model.active.filter(|k| active && !engine::lifecycle::waits_on_dialog(self.prompts.iter().filter(|p| p.tab == *k).map(|p| p.kind.as_str())))
+        {
             Some(key) if self.hang.ping(key, now) => vec![Effect::Command(key, "ping", serde_json::json!({ "seq": 0 }))],
             Some(_) => Vec::new(),
             None => {
