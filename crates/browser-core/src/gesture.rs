@@ -83,8 +83,8 @@ pub struct Tap(Option<Press>);
 impl Tap {
     pub fn down(&mut self, id: u32, at: (f32, f32), ms: f64, fingers: usize) {
         match &mut self.0 {
-            Some(press) => press.spoiled = true,
-            None => self.0 = Some(Press { id, at, since: ms, spoiled: fingers > 1 }),
+            Some(press) if press.id != id && ms - press.since <= TAP_MS => press.spoiled = true,
+            _ => self.0 = Some(Press { id, at, since: ms, spoiled: fingers > 1 }),
         }
     }
 
@@ -220,6 +220,18 @@ mod tests {
         tap.down(4, (50., 50.), 0., 1);
         tap.cancel();
         assert_eq!(tap.up(4, (50., 50.), 60.), None, "a cancelled touch");
+    }
+
+    #[test]
+    fn a_touch_that_never_ended_does_not_spoil_later_taps() {
+        let mut tap = Tap::default();
+        tap.down(1, (100., 100.), 0., 1);
+        tap.down(2, (200., 200.), TAP_MS + 1., 1);
+        assert_eq!(tap.up(2, (200., 200.), TAP_MS + 50.), Some((200., 200.)), "a new id after the press went stale");
+
+        tap.down(3, (100., 100.), 0., 1);
+        tap.down(3, (150., 150.), 100., 1);
+        assert_eq!(tap.up(3, (150., 150.), 150.), Some((150., 150.)), "the same id going down again");
     }
 
     #[test]
