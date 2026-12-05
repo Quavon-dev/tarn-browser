@@ -964,7 +964,14 @@ pub fn App() -> impl IntoElement {
     });
     effect(move || {
         let appearance = ui.read_data(|s| s.themes.appearance);
-        untracked(|| set_color_scheme(appearance));
+        let shown = if dark() { nsh_core::platform::Appearance::Dark } else { nsh_core::platform::Appearance::Light };
+        untracked(|| {
+            // NSH restyles Android's status bar only when this appearance changes, so a system switch passes through the shown one.
+            if appearance == nsh_core::platform::Appearance::System {
+                set_color_scheme(shown);
+            }
+            set_color_scheme(appearance);
+        });
     });
     effect(move || {
         let light = !dark();

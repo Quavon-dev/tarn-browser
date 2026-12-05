@@ -408,6 +408,7 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
+- On Android, the status bar shows dark icons on light screens and light icons on dark ones, also after the system switches between them.
 - On Android, switching between light and dark no longer reloads the open page; the page switches its colours in place.
 - On Android, the private space uses the layout, logo and theme you picked, instead of the defaults.
 - On iOS and Android, menu tiles grow with large text and wrap their label instead of cutting it off.

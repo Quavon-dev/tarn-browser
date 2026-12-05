@@ -6,6 +6,7 @@
   "icon": "assets/brand/icon.png",
   "rust": ".",
   "root": "App",
+  "statusBar": { "foreground": "auto" },
   "ios": {
     "infoPlist": {
       "MinimumOSVersion": "17.0",
