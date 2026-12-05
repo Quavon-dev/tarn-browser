@@ -21,7 +21,7 @@ use ui::controls::tab_stop;
 use ui::motion::{animate_linear, on_pointer};
 use ui::theme::{MONO_FONT, TOOLBAR_HEIGHT, TRAFFIC_LIGHT_INSET, Theme};
 
-use super::{INTRO_ICON, Setup, alpha, mark, source_logo};
+use super::{INTRO_ICON, Setup, alpha, arrow_keys, mark, source_logo};
 use crate::browser::Browser;
 use crate::shield_card;
 
@@ -112,6 +112,10 @@ pub(super) struct Tour {
 }
 
 impl Tour {
+    pub(super) fn shown_look(&self) -> Look {
+        self.look.1
+    }
+
     pub(super) fn new() -> Tour {
         let now = Instant::now();
         Tour {
@@ -697,7 +701,8 @@ fn looks(s: &Setup, shown: Look, p: Paints, cx: &mut Context<Browser>) -> AnyEle
     let previews = Look::ALL
         .into_iter()
         .zip(lakes)
-        .map(|(look, lake)| {
+        .enumerate()
+        .map(|(ix, (look, lake))| {
             let on = look == shown;
             let black = Rgba { r: 0., g: 0., b: 0., a: 0.7 };
             let ring =
@@ -711,7 +716,7 @@ fn looks(s: &Setup, shown: Look, p: Paints, cx: &mut Context<Browser>) -> AnyEle
             let window = on_pointer(("tour-look-window", look as usize), preview_window(look, lake, p).shadow(shadow), move |e, hovered, _| {
                 e.top(px(-4. * hovered * k))
             });
-            tab_stop(div().id(("tour-look", look as usize)))
+            let card = tab_stop(div().id(("tour-look", look as usize)))
                 .w(p.u(280.))
                 .rounded(p.u(16.))
                 .cursor_pointer()
@@ -719,15 +724,18 @@ fn looks(s: &Setup, shown: Look, p: Paints, cx: &mut Context<Browser>) -> AnyEle
                 .text_color(if on { p.fg() } else { p.fg2() })
                 .child(window)
                 .child(div().mt(p.u(12.)).font_weight(FontWeight::MEDIUM).child(look.label()))
-                .on_click(cx.listener(move |b, _, window, cx| b.setup_choose(window, cx, |s| s.flow.choices.pick_look(look))))
+                .on_click(cx.listener(move |b, _, window, cx| b.setup_choose(window, cx, |s| s.flow.choices.pick_look(look))));
+            arrow_keys(card, ix, Look::ALL.len(), cx, |b, to, window, cx| b.setup_choose(window, cx, move |s| s.flow.choices.pick_look(Look::ALL[to])))
         })
         .collect::<Vec<_>>();
     let tabs = s.flow.offers_tabs().then(|| {
         let current = s.flow.choices.tabs;
         let placements = [browser_core::layout::TabPlacement::Side, browser_core::layout::TabPlacement::Top];
         let segments = placements.into_iter().enumerate().map(|(ix, placement)| {
-            p.segment(("tour-tabs", ix), tour::tabs_label(placement), placement == current)
-                .on_click(cx.listener(move |b, _, window, cx| b.setup_choose(window, cx, |s| s.flow.choices.tabs = placement)))
+            let segment = p
+                .segment(("tour-tabs", ix), tour::tabs_label(placement), placement == current)
+                .on_click(cx.listener(move |b, _, window, cx| b.setup_choose(window, cx, |s| s.flow.choices.tabs = placement)));
+            arrow_keys(segment, ix, placements.len(), cx, move |b, to, window, cx| b.setup_choose(window, cx, move |s| s.flow.choices.tabs = placements[to]))
         });
         p.rise(p.segmented(div().mt(p.u(22.))).children(segments), 4)
     });
@@ -980,7 +988,10 @@ fn shield(s: &Setup, p: Paints, cx: &mut Context<Browser>) -> AnyElement {
         )
         .child(p.rise(
             p.segmented(div().mt(p.u(22.))).children(ShieldLevel::ALL.into_iter().enumerate().map(|(ix, l)| {
-                p.segment(("tour-level", ix), setup::shield_label(l), l == level).on_click(cx.listener(move |b, _, window, cx| b.tour_level(l, window, cx)))
+                let segment = p
+                    .segment(("tour-level", ix), setup::shield_label(l), l == level)
+                    .on_click(cx.listener(move |b, _, window, cx| b.tour_level(l, window, cx)));
+                arrow_keys(segment, ix, ShieldLevel::ALL.len(), cx, |b, to, window, cx| b.tour_level(ShieldLevel::ALL[to], window, cx))
             })),
             4,
         ))
