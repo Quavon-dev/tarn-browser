@@ -71,6 +71,12 @@ impl Dialog {
 
 impl Render for Dialog {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        Theme::without_liquid(|| self.modal(cx))
+    }
+}
+
+impl Dialog {
+    fn modal(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let cancel = self.answers.iter().position(|(_, cancel)| *cancel);
         let buttons = self.answers.iter().enumerate().rev().map(|(ix, (label, is_cancel))| {
             let main = ix == 0 && !is_cancel;

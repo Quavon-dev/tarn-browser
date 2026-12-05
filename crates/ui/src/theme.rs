@@ -149,6 +149,14 @@ impl Theme {
     pub fn set_liquid(clearness: Option<u8>) {
         LIQUID.store(clearness.map_or(u32::MAX, |v| u32::from(v.min(100))), Ordering::Relaxed);
     }
+    /// Builds `f` without Liquid Glass, for an in-window modal: the platform draws its glass below
+    /// all of GPUI's drawing, so glass and its fills under a modal card would show through it.
+    pub fn without_liquid<R>(f: impl FnOnce() -> R) -> R {
+        let kept = LIQUID.swap(u32::MAX, Ordering::Relaxed);
+        let built = f();
+        LIQUID.store(kept, Ordering::Relaxed);
+        built
+    }
     /// Liquid Glass drawn by Tarn where the system has none, at `clearness` (0 to 100), or off.
     pub fn set_drawn_glass(clearness: Option<u8>) {
         *DRAWN.write().unwrap_or_else(PoisonError::into_inner) = drawn_for(&Self::tokens(), clearness);
