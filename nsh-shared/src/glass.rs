@@ -33,6 +33,12 @@ pub fn backdrop(radius: f32, color: impl Fn() -> Rgba + 'static) -> View {
     view().absolute().inset_0().rounded(px(radius)).glass(move || Some(color()), || false)
 }
 
+/// The label colour on `filled_backdrop(color)`: the system's glass shows only Liquid Glass's tint
+/// of `color`, drawn glass the opaque colour.
+pub fn on_filled(color: Rgba) -> Rgba {
+    Theme::on_fill(Theme::liquid_tint_of(color).filter(|_| available()).unwrap_or(color))
+}
+
 /// `backdrop` for a filled control, such as a primary button, which drawn glass keeps opaque.
 pub fn filled_backdrop(radius: f32, color: impl Fn() -> Rgba + 'static) -> View {
     view().absolute().inset_0().rounded(px(radius)).liquid_tinted(color)

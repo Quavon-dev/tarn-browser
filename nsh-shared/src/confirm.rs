@@ -133,7 +133,7 @@ fn sheet(at: Confirmations, ask: Ask) -> AnyElement {
             (true, primary, false) => secure_button(label, press, primary),
             (false, true, _) => accent_pill(label, press)
                 .style_with(|s| s.shadow(vec![glow(Theme::accent())]))
-                .children(keyed.then(|| key_cap_on("\u{21a9}", Theme::on_fill(Theme::accent())))),
+                .children(keyed.then(|| key_cap_on("\u{21a9}", crate::glass::on_filled(Theme::accent())))),
             (false, false, _) => pill(label, press),
         }
         .into_element()

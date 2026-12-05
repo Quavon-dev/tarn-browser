@@ -1057,7 +1057,6 @@ fn tour_page(ui: Ui) -> AnyElement {
     view()
         .absolute()
         .inset_0()
-        .p_safe_area()
         .bg_linear(deg(180.))
         .gradient_from(move || rgb(stage(0)))
         .gradient_to(move || rgb(stage(1)))

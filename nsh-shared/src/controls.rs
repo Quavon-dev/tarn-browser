@@ -189,7 +189,7 @@ pub(crate) fn pill_frame(name: String, press: impl Fn() + 'static, primary: bool
 
 pub(crate) fn pill_text(name: impl IntoReactive<SharedString>, primary: bool) -> Text {
     let text = label(name);
-    if primary { text.font_weight(FontWeight::MEDIUM).text_color(|| Theme::on_fill(Theme::accent())) } else { text }
+    if primary { text.font_weight(FontWeight::MEDIUM).text_color(|| crate::glass::on_filled(Theme::accent())) } else { text }
 }
 
 pub fn secure_button(name: impl Into<String>, press: impl Fn() + 'static, primary: bool) -> ButtonElement {

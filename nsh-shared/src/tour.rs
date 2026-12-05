@@ -670,7 +670,7 @@ pub fn tour(read: Read, hooks: Rc<Hooks>, client: Client, glided: bool) -> View 
             Scene::Card => card(read, &h, narrow, client, size),
         })
     });
-    view()
+    let content = view()
         .relative()
         .flex_1()
         .overflow_hidden()
@@ -681,7 +681,12 @@ pub fn tour(read: Read, hooks: Rc<Hooks>, client: Client, glided: bool) -> View 
                 size.set(next);
             }
         })
-        .child(tour_art::atmosphere(move || look_of(read)))
         .child(scenes)
-        .child(chrome(read, &hooks))
+        .child(chrome(read, &hooks));
+    view()
+        .relative()
+        .flex_1()
+        .overflow_hidden()
+        .child(tour_art::atmosphere(move || look_of(read)))
+        .child(view().absolute().inset_0().p_safe_area().child(content))
 }
