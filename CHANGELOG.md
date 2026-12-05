@@ -412,6 +412,8 @@ All notable changes to Tarn are documented in this file. The format is based on
   on the mark opens the address field, and so does a tap on open space, unless the backdrop reacts to
   taps: then koi and other creatures there are fed or startled instead. The bar's New Tab pill opens
   the address field too, over an empty tab when Settings › New tab opens is set to Empty tab.
+- On macOS and Windows, clicking a pinned tile on the start page no longer feeds or startles the
+  backdrop under it.
 - On iOS, Android and Linux touchscreens, a backdrop feeds or startles only on a quick one-finger
   tap: a drag or scroll, a long press or a two-finger touch over the start page no longer drops food
   or scatters it, and things that follow or avoid your finger still track it.
