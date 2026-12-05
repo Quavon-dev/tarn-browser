@@ -380,6 +380,12 @@ impl Ui {
         if self.wide() { self.read(|s| s.pane_share(key)) } else { None }
     }
 
+    fn under_card(self) -> bool {
+        let screen = self.screen.get();
+        let prompted = screen == Screen::Browse && !self.editing.get() && self.read(|s| s.active_prompt().is_some() || s.external.is_some());
+        prompted || screen == Screen::Menu && menu::carded(self)
+    }
+
     fn browsing(self) -> bool {
         let screen = self.screen.get();
         (matches!(screen, Screen::Browse | Screen::Find | Screen::Share) || self.mac.get() && mac::owns(screen))
@@ -496,7 +502,7 @@ fn web_view(ui: Ui, item: ReadSignal<ViewProps>) -> impl IntoElement {
         })
         .style_when(
             move || {
-                !(ui.browsing() && (ui.pane(key).is_some() || ui.read(|s| s.model.active == Some(key) && !s.active_url().is_empty())))
+                !((ui.browsing() || ui.under_card()) && (ui.pane(key).is_some() || ui.read(|s| s.model.active == Some(key) && !s.active_url().is_empty())))
                     || ui.read(|s| s.model.active == Some(key) && s.pages.get(&key).is_some_and(|p| p.cert.is_some()))
             },
             |s| s.hidden(),

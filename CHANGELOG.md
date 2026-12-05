@@ -408,6 +408,8 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
+- On iOS and Android, the page stays in view behind a site's dialog or permission prompt and, on
+  an iPad or Android tablet, behind the menu card, instead of going blank.
 - On every client, a page waiting for your answer to its own dialog, such as a confirm, no longer
   shows "This page is not responding".
 - With Gestures, a tab you leave through New Tab shows a picture of its page in the tab deck, as
