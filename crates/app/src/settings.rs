@@ -531,6 +531,14 @@ impl SettingsWindow {
         self.main.update(cx, |b, window, cx| f(b, window, cx)).ok();
     }
 
+    /// Brings the browser window forward for something that opens there, as File's items do.
+    fn in_browser(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut Browser, &mut Window, &mut Context<Browser>) + 'static) {
+        self.with_browser(cx, |_, window, cx| {
+            window.activate_window();
+            cx.defer_in(window, f);
+        });
+    }
+
     fn pref_row(
         &self,
         first: bool,
@@ -989,6 +997,12 @@ impl Render for SettingsWindow {
             .on_action(cx.listener(|_, _: &CloseOverlay, window, _| window.remove_window()))
             .on_action(cx.listener(|this, _: &NewProfile, _, cx| this.with_browser(cx, |b, w, cx| b.open_profile_editor(None, w, cx))))
             .on_action(cx.listener(|this, _: &EditProfile, _, cx| this.with_browser(cx, |b, w, cx| b.edit_current_profile(w, cx))))
+            .on_action(cx.listener(|this, _: &crate::NewTab, _, cx| this.in_browser(cx, |b, w, cx| b.new_tab_page(w, cx))))
+            .on_action(cx.listener(|this, _: &crate::BurnerTab, _, cx| this.in_browser(cx, |b, w, cx| b.open_burner(w, cx))))
+            .on_action(cx.listener(|this, _: &crate::PrivateSpace, _, cx| this.in_browser(cx, |b, w, cx| b.open_private_space(w, cx))))
+            .on_action(cx.listener(|this, _: &crate::ReopenClosedTab, _, cx| this.in_browser(cx, |b, w, cx| b.reopen_closed_tab(w, cx))))
+            .on_action(cx.listener(|this, _: &crate::OpenFile, _, cx| this.in_browser(cx, |b, w, cx| b.choose_file(w, cx))))
+            .on_action(cx.listener(|this, _: &crate::OpenLocation, _, cx| this.in_browser(cx, |b, w, cx| b.open_command(crate::CommandMode::Current, w, cx))))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 let keys = &event.keystroke;
                 if this.recording.is_some() {
