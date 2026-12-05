@@ -7,7 +7,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use browser_core::backdrop::{Input, Paint, Prim, Rect, Scene, Stage};
-use browser_core::gesture::axis;
+use browser_core::gesture::Tap;
 use nsh_core::canvas::{CanvasGradient, CanvasTextBaseline};
 use nsh_core::element::CanvasPaint;
 use nsh_core::prelude::*;
@@ -76,24 +76,39 @@ fn layer(scene: Scene, card: impl Fn() -> Rect + 'static, kept: &RefCell<Option<
     if !reacts {
         return view;
     }
-    let down = Cell::new(None::<(f32, f32)>);
+    let tap = Cell::new(Tap::default());
     view.on_mouse_move(move |e: &MouseEvent| pointer.set(Some((e.position.x.0, e.position.y.0))))
         .on_mouse_leave(move |_: &MouseEvent| pointer.set(None))
         .on_touch(move |e: &TouchEvent| {
             let Some(p) = e.points.iter().find(|p| p.changed) else { return };
-            let at = (p.location.x.0, p.location.y.0);
-            match e.phase {
-                TouchPhase::Start if p.pointer_type == PointerType::Mouse => click.set(Some((at, Instant::now()))),
-                _ if p.pointer_type == PointerType::Mouse => {}
-                TouchPhase::Start => down.set(Some(at)),
-                TouchPhase::Move => pointer.set(Some(at)),
-                phase => {
-                    if let Some(from) = down.take().filter(|from| phase == TouchPhase::End && axis(at.0 - from.0, at.1 - from.1).is_none()) {
-                        click.set(Some((from, Instant::now())));
+            if p.pointer_type == PointerType::Mouse {
+                if e.phase == TouchPhase::Start {
+                    click.set(Some(((p.location.x.0, p.location.y.0), Instant::now())));
+                }
+                return;
+            }
+            let mut t = tap.get();
+            for p in e.points.iter().filter(|p| p.changed) {
+                let at = (p.location.x.0, p.location.y.0);
+                match e.phase {
+                    TouchPhase::Start => t.down(p.id, at, e.timestamp, e.points.len()),
+                    TouchPhase::Move => {
+                        t.moved(p.id, at);
+                        pointer.set(Some(at));
                     }
-                    pointer.set(None);
+                    TouchPhase::End => {
+                        if let Some(from) = t.up(p.id, at, e.timestamp) {
+                            click.set(Some((from, Instant::now())));
+                        }
+                        pointer.set(None);
+                    }
+                    TouchPhase::Cancel => {
+                        t.cancel();
+                        pointer.set(None);
+                    }
                 }
             }
+            tap.set(t);
         })
 }
 

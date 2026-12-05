@@ -411,9 +411,9 @@ All notable changes to Tarn are documented in this file. The format is based on
 - On iOS and Android, the Gestures start page draws your backdrop, as the Touch layout does: koi
   and other creatures swim behind it and a tap on open space feeds or startles them. The mark and
   the bar's New Tab pill open the address field.
-- On iOS, Android and Linux touchscreens, a backdrop feeds or startles only on a tap: a drag
-  or scroll over the start page no longer drops food or scatters it, and things that follow or avoid
-  your finger still track it.
+- On iOS, Android and Linux touchscreens, a backdrop feeds or startles only on a quick one-finger
+  tap: a drag or scroll, a long press or a two-finger touch over the start page no longer drops food
+  or scatters it, and things that follow or avoid your finger still track it.
 - On Linux, iOS and Android, an installed backdrop or a theme's own backdrop is drawn in full, as on
   macOS and Windows, instead of at half strength; today's fog stays at half everywhere.
 - On Linux, a finished download of a file that can run code shows a warning until you dismiss it,
