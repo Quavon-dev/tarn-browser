@@ -432,6 +432,7 @@ fn dispatch(effects: Vec<Effect>) {
                 }
             }),
             Effect::PagePost(install_id, kind, json) => extensions::post(install_id, kind, json),
+            Effect::PageServers(install_id, servers) => extensions::servers(&install_id, servers),
             Effect::Open(url) => {
                 spawn(async move {
                     let _ = open_url(url).await;

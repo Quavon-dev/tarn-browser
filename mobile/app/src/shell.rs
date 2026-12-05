@@ -123,6 +123,7 @@ pub enum Effect {
     Command(TabKey, &'static str, Value),
     Open(String),
     PagePost(String, engine::tarn_ext::PageKind, String),
+    PageServers(String, Value),
 }
 
 #[derive(Clone, Debug, PartialEq)]

@@ -663,7 +663,10 @@ fn a_page_asks_for_a_server_and_its_open_pages_get_it_until_it_is_removed() {
     let out = s.shell.page_message(s.profile, ID, PageKind::Popup, &body, now);
     let asked = s.shell.servers_ask().cloned().unwrap_or_else(|| panic!("{out:?}"));
     assert!(asked.title.contains("Shop Helper") && asked.detail.contains("http://192.168.1.10:8080 (on your own network)"), "{asked:?}");
-    s.shell.answer_servers(s.profile, asked.request, true, now);
+    let answered = s.shell.answer_servers(s.profile, asked.request, true, now);
+    let servers = answered.iter().position(|e| matches!(e, Effect::PageServers(id, v) if id == ID && v["rules"].is_string()));
+    let reply = answered.iter().position(|e| matches!(e, Effect::PagePost(id, PageKind::Popup, json) if id == ID && json.contains("\"id\":1")));
+    assert!(servers.zip(reply).is_some_and(|(s, r)| s < r), "the pages get the server before the reply: {answered:?}");
     assert!(s.shell.servers_ask().is_none());
     assert!(s.shell.answer_servers(s.profile, asked.request, false, now).is_empty(), "an answer counts once");
     let prop = s.shell.page_servers_prop(s.profile, ID);

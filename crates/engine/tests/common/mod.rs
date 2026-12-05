@@ -189,7 +189,9 @@ pub fn fixture() -> tempfile::TempDir {
             "fetch.js",
             "const port = new URLSearchParams(location.search).get('port');\n\
              const read = u => fetch(u).then(r => r.text()).then(t => 'read:' + t, () => 'refused');\n\
-             Promise.all(['http://127.0.0.1:' + port + '/beacon?granted', 'http://localhost:' + port + '/beacon?other'].map(read)).then(r => chrome.runtime.sendMessage('fetched:' + r.join()));",
+             const go = () => Promise.all(['http://127.0.0.1:' + port + '/beacon?granted', 'http://localhost:' + port + '/beacon?other'].map(read)).then(r => chrome.runtime.sendMessage('fetched:' + r.join()));\n\
+             chrome.runtime.onMessage.addListener(m => { if (m === 'fetch') go(); });\n\
+             go();",
         ),
     ];
     for (name, text) in files {

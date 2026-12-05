@@ -40,7 +40,8 @@ All notable changes to Tarn are documented in this file. The format is based on
 - An extension's own pages (popup, options, background) can reach servers you allow them, such as
   a self-hosted Vaultwarden, also on your own network: the extension asks with
   `permissions.request`, or you add one under the extension in Settings › Extensions (Add Server
-  in the command palette on desktop), where each can be removed again. Only servers the extension
+  in the command palette on desktop), where each can be removed again. The page can use a server
+  as soon as you allow it, so a sign-in right after Allow goes through. Only servers the extension
   lists, one scheme, host and port each, or every server for an extension that lists all sites,
   which asks separately. Never in the private space, at Lockdown or for a site at Lockdown, and
   "Allow extensions on every site" never grants it. On macOS, Linux and iOS; on Android an

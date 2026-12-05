@@ -548,6 +548,8 @@ pub struct PageView {
     /// The change whose rules are attached; the page loads only while it is the latest.
     attached: Cell<u64>,
     pending: RefCell<Option<Url>>,
+    /// Messages for the page held until the latest change's rules are attached, in order.
+    held: RefCell<Vec<String>>,
     servers: RefCell<(Option<String>, Vec<String>)>,
 }
 
@@ -570,12 +572,20 @@ impl Drop for PageView {
     }
 }
 
-/// Calls `__tarnExtReceive(json)` in the main world of page `page`.
+/// Calls `__tarnExtReceive(json)` in the main world of page `page`; while its rules change, once
+/// the new ones are attached.
 pub fn post_page(page: u64, json: String) {
     on_gtk(move || {
         let Some(view) = PAGES.with_borrow(|p| p.get(&page).cloned().flatten()) else { return };
-        view.web.evaluate_javascript(&receive(&json), None, None, None::<&gio::Cancellable>, |_| {});
+        if view.attached.get() != view.changes.get() {
+            return view.held.borrow_mut().push(json);
+        }
+        evaluate(&view.web, &json);
     });
+}
+
+fn evaluate(web: &WebView, json: &str) {
+    web.evaluate_javascript(&receive(json), None, None, None::<&gio::Cancellable>, |_| {});
 }
 
 pub fn close_page(page: u64) {
@@ -710,12 +720,14 @@ fn attach_rules(id: u64, page: &PageView, level: ShieldLevel, lists: Vec<String>
         }
         let Some(found) = found else {
             page.web.stop_loading();
+            page.held.take();
             return failed(id);
         };
         page.replace_filters(&found);
         page.attached.set(change);
         if let Some(cors) = cors {
             set_cors(&page.web, &cors);
+            page.held.take().iter().for_each(|json| evaluate(&page.web, json));
             if let Some(url) = page.pending.take() {
                 page.web.load_uri(url.as_str());
             }
@@ -769,6 +781,7 @@ fn make_page(id: u64, spec: PageSpec) {
         changes: Cell::new(0),
         attached: Cell::new(0),
         pending: RefCell::new(Some(url)),
+        held: RefCell::default(),
         servers: RefCell::new((rules.clone(), cors.clone())),
     });
     PAGES.with_borrow_mut(|pages| pages.insert(id, Some(page.clone())));

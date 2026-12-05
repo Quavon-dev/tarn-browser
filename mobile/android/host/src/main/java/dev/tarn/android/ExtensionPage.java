@@ -97,6 +97,10 @@ final class ExtensionPage implements NshComponent {
 
     @Override
     public void command(String name, Object args) {
+        if ("servers".equals(name)) {
+            setProp(name, args);
+            return;
+        }
         if (!"extensionPost".equals(name) || !(args instanceof Map<?, ?> map)) return;
         String json = Prompts.text(map, "json");
         if (page != null && json != null && Objects.equals(world, Prompts.text(map, "world"))) page.postMessage(json);

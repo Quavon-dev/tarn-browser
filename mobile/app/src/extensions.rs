@@ -24,6 +24,8 @@ use crate::shell::{Effect, Load, Shell};
 
 pub const TICK: std::time::Duration = std::time::Duration::from_secs(5);
 pub const POST: &str = "extensionPost";
+/// An extension page's servers, as its `servers` prop: sent as a command too, so they reach it before later posts.
+pub const SERVERS: &str = "servers";
 pub const MESSAGE: &str = "extensionMessage";
 pub const FRAME: &str = "extensionFrame";
 /// `run_extension_script` in a tab's view, answered with `RUN_DONE`.
@@ -508,7 +510,11 @@ impl<D: Platform> Shell<D> {
                     }
                 }
                 runtime::Effect::EndAskServers { profile, request } => self.ext.servers_asks.retain(|a| (a.profile, a.request) != (profile, request)),
-                runtime::Effect::ServersChanged { profile, install_id } => self.refresh_servers(profile, Some(&install_id)),
+                runtime::Effect::ServersChanged { profile, install_id } => {
+                    self.refresh_servers(profile, Some(&install_id));
+                    let servers = self.page_servers_prop(profile, &install_id);
+                    effects.push(Effect::PageServers(install_id, servers));
+                }
                 runtime::Effect::EndAuthFlow { profile, request } => {
                     if self.ext.auth.as_ref().is_some_and(|a| (a.profile, a.request) == (profile, request)) {
                         self.ext.auth = None;
