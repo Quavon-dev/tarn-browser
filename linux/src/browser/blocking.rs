@@ -204,7 +204,16 @@ impl Browser {
         if let Some(page) = self.model.active.and_then(|k| self.pages.get_mut(&k)) {
             page.blocked = None;
             page.cert = None;
+            page.https = None;
         }
+    }
+
+    /// "Try HTTPS": loads the secure address as the user's own navigation; nothing here loads the
+    /// insecure one.
+    pub fn try_https(&mut self) {
+        let Some(key) = self.model.active else { return };
+        let Some(https) = self.pages.get_mut(&key).and_then(|p| p.https.take()) else { return };
+        self.load(key, https.url.as_str());
     }
 
     pub(super) fn on_cert_error(&mut self, key: TabKey, data: &Value) {
@@ -219,6 +228,7 @@ impl Browser {
         page.loading = false;
         page.error = None;
         page.blocked = None;
+        page.https = None;
         browser_core::suggest::typed_visit(&mut page.typed, error.url.as_str());
         page.cert = Some(CertPage::new(error));
     }

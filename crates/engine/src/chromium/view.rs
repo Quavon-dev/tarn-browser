@@ -948,7 +948,7 @@ wrap_request_handler! {
                 return 1;
             }
             if url.port().is_some() && nav_policy::level_action(site, left, site.filtered, shell, &url) == nav_policy::LevelAction::BlockInsecure {
-                emit(&tab, Event::Blocked { url, message: "This site is set to HTTPS only; the insecure link was blocked.".into(), category: None });
+                emit(&tab, Event::Blocked { url, message: nav_policy::HTTPS_ONLY_BLOCKED.into(), category: None });
                 return 1;
             }
             // Windows has no WebKit: a Lockdown site gets a Chromium view of its own without JavaScript,

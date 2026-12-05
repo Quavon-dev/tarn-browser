@@ -110,6 +110,9 @@ pub struct PageState {
     /// retrying cannot run the counters up.
     pub local_counted: bool,
     pub https_counted: bool,
+    /// The host the tab's load was last upgraded to HTTPS for, until a page commits: a failure of
+    /// that load shows the HTTPS page.
+    pub upgraded: Option<String>,
     /// The address the user last loaded in this tab, until a page commits; Reload loads it again
     /// while the view has no page.
     pub retry: Option<Url>,

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::*;
+use browser_core::https_page::HttpsPage;
 
 impl Browser {
     pub(super) fn on_event(&mut self, key: TabKey, event: Event, window: &mut Window, cx: &mut Context<Self>) {
@@ -58,7 +59,7 @@ impl Browser {
                 page.blocked = None;
                 page.cert = None;
                 page.visit = None;
-                (page.local_counted, page.https_counted) = (false, false);
+                (page.local_counted, page.https_counted, page.upgraded) = (false, false, None);
                 self.forget_article(key, window, cx);
                 let unfiltered = self.views.get(&key).is_some_and(|v| !v.is_chromium() && !v.filtered());
                 if unfiltered && !crate::blocking::site_host(&url).is_some_and(|h| self.site_paused_in(key, h)) {
@@ -94,6 +95,10 @@ impl Browser {
                     Some(_) => self.notify_offer(key, message, Some(Offer::Open(url))),
                     // Open Anyway loads it as the user's own navigation, which S10 lets through; the
                     // notice names the address, since the page chose it.
+                    None if message == nav_policy::HTTPS_ONLY_BLOCKED => match HttpsPage::refused(&url, self.level_for_tab(key, url.as_str())) {
+                        Some(https) => self.show_blocked_page(key, BlockedPage::Https(https)),
+                        None => self.notify_offer(key, message, None),
+                    },
                     None if message == nav_policy::LOCAL_NETWORK_BLOCKED => match nav_policy::open_anyway_notice(&url) {
                         Some(notice) => self.notify_offer(key, notice, Some(Offer::Open(url))),
                         None => self.notify_offer(key, message, None),
@@ -132,14 +137,19 @@ impl Browser {
             Event::Failed { url, code, message } => {
                 // The latches stay: a page can make a load fail at will while it keeps showing, and an
                 // undercount after a failed upgrade beats a counter a page can run up.
+                let level = url.as_ref().map(|u| self.level_for_tab(key, u.as_str()));
                 let page = self.pages.entry(key).or_default();
                 page.loading = false;
                 page.cert = None;
-                if let Some(url) = url {
+                let upgraded = page.upgraded.take();
+                if let Some(url) = &url {
                     suggest::typed_visit(&mut page.typed, url.as_str());
                 }
                 if !IGNORED_LOAD_ERRORS.contains(&code) {
-                    page.error = Some(message);
+                    match url.zip(level).and_then(|(u, l)| HttpsPage::failed(&u, upgraded.as_deref(), l, &message)) {
+                        Some(https) => self.show_blocked_page(key, BlockedPage::Https(https)),
+                        None => page.error = Some(message),
+                    }
                 }
                 self.find_loaded(key, cx);
             }
@@ -292,6 +302,9 @@ impl Browser {
             }
             Event::Protected(protection, target) => {
                 let page = self.pages.entry(key).or_default();
+                if protection == engine::Protection::HttpsUpgrade {
+                    page.upgraded.clone_from(&target);
+                }
                 let (latch, counter) = match protection {
                     engine::Protection::HttpsUpgrade => (&mut page.https_counted, Counter::HttpsUpgrades),
                     engine::Protection::LocalNetwork => (&mut page.local_counted, Counter::LocalBlocked),

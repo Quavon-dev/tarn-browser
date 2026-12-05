@@ -1306,6 +1306,32 @@ fn a_page_started_load_keeps_its_certificate_page_through_the_engines_error_page
 }
 
 #[test]
+fn a_plain_http_load_an_https_only_level_stops_shows_the_https_page() {
+    let (_dir, mut shell) = open();
+    finish(&mut shell, "https://a.test/", "A");
+    assert!(shell.set_default_level(ShieldLevel::Lockdown));
+    shell.navigate("http://plain.test/x");
+    let key = active(&shell);
+    shell.event(key, "shielded", &json!({ "kind": "https_upgrade", "url": "http://plain.test/x" }), 3);
+    shell.event(key, "failed", &json!({ "url": "https://plain.test/x", "message": "TLS handshake failed" }), 4);
+    let page = shell.active_page().unwrap();
+    assert_eq!((page.https.as_ref().map(|h| h.url.as_str()), page.error.as_ref()), (Some("https://plain.test/x"), None));
+    shell.event(key, "committed", &json!({ "url": "https://plain.test/x", "title": "", "canGoBack": true }), 5);
+    assert!(shell.active_page().unwrap().https.is_some(), "Android's own error page keeps it");
+    assert_eq!(shell.leave_cert_page(), vec![Effect::Command(key, "back", Value::Null)], "Android: back past its error page");
+    assert!(shell.active_page().unwrap().https.is_none());
+
+    shell.event(key, "blocked", &json!({ "url": "http://plain.test/y", "reason": "https_only" }), 6);
+    assert_eq!(shell.active_page().unwrap().https.as_ref().map(|h| h.url.as_str()), Some("https://plain.test/y"));
+    assert!(shell.notice.is_none());
+    shell.try_https();
+    let page = shell.active_page().unwrap();
+    assert!(page.https.is_none() && page.url == "https://plain.test/y" && page.loading);
+    shell.event(key, "failed", &json!({ "url": "https://plain.test/y", "message": "refused" }), 7);
+    assert!(shell.active_page().unwrap().https.is_none(), "typed as HTTPS: the engine's error");
+}
+
+#[test]
 fn suggestions_stay_empty_while_the_switch_is_off() {
     let (_dir, mut shell) = open();
     shell.navigate("https://docs.rs/");

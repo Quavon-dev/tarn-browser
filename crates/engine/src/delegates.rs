@@ -755,7 +755,7 @@ define_class!(
             }
             match nav_policy::level_action(site, state.level, state.filtered, from_shell, &url) {
                 nav_policy::LevelAction::BlockInsecure => {
-                    let message = "This site is set to HTTPS only; the insecure link was blocked.".to_owned();
+                    let message = nav_policy::HTTPS_ONLY_BLOCKED.to_owned();
                     self.emit(Event::Blocked { url, message, category: None });
                     handler.call((WKNavigationActionPolicy::Cancel, prefs));
                 }
@@ -1482,7 +1482,7 @@ impl Delegate {
             return;
         }
         let message = error.localizedDescription().to_string();
-        self.emit(Event::Failed { url, code: error.code(), message });
+        self.emit(Event::Failed { url: failing_url(error).or(url), code: error.code(), message });
     }
 
     /// The credential that answers a server-trust challenge for a certificate the user confirmed,

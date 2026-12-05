@@ -49,6 +49,7 @@ pub mod glyphs;
 pub mod haptics;
 pub mod hints;
 pub mod hover;
+pub mod https_page;
 pub mod icon;
 pub mod import;
 pub mod incoming;

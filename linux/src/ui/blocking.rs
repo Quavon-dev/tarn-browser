@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use browser_core::cert_error::{CertDetails, CertError, CertPage, Problem};
+use browser_core::https_page::HttpsPage;
 use browser_core::shield_card::date;
 use browser_core::site::{warning_heading, warning_reason, warning_source};
 use nsh_core::prelude::*;
@@ -62,6 +63,32 @@ pub(super) fn cert_page(ui: Ui) -> AnyElement {
                 .children(viewer.then(|| cert_viewer(&cert)));
             let card = lit_secure_surface(Theme::radius_card(), (18., 48.)).w(px(560.)).flex_col().text_size(px(TEXT)).child(body).child(actions);
             scroll().flex_1().child(view().flex_col().items_center().pt(px(72.)).pb_6().px_4().child(card)).into_element()
+        },
+    )
+    .into_element()
+}
+
+/// The page for a plain-HTTP load the site's Shield level kept from showing; no way to the
+/// insecure address.
+pub(super) fn https_page(ui: Ui) -> AnyElement {
+    when(
+        move || ui.snap.with(|s| s.https.is_some()) && ui.panel.get() == super::Panel::None && !ui.editing.get(),
+        move || {
+            let Some(page) = ui.snap.with(|s| s.https.clone()) else { return view().into_element() };
+            let actions = warning_band(true)
+                .child(secure_button(HttpsPage::GO_BACK, move || act(ui, Browser::leave_blocked), true))
+                .child(view().flex_1())
+                .child(secure_button(HttpsPage::TRY_HTTPS, move || act(ui, Browser::try_https), false));
+            let body = view()
+                .p_6()
+                .flex_col()
+                .gap_3()
+                .child(warning_head(icons::SHIELD, Secure::warning(), HttpsPage::HEADING.to_owned(), page.site()))
+                .child(text(page.reason()).text_color(Secure::muted()))
+                .children(page.detail().map(|d| text(d).text_size(px(TEXT_SMALL)).text_color(Secure::faint())))
+                .child(text(HttpsPage::SETTINGS_HINT).text_size(px(TEXT_SMALL)).text_color(Secure::faint()));
+            let card = lit_secure_surface(Theme::radius_card(), (18., 48.)).w(px(520.)).flex_col().text_size(px(TEXT)).child(body).child(actions);
+            view().flex_col().flex_1().items_center().pt(px(96.)).px_4().child(card).into_element()
         },
     )
     .into_element()

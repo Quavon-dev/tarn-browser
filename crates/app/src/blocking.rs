@@ -7,6 +7,7 @@
 use std::time::Instant;
 
 use browser_core::cert_error::{CertDetails, CertError, CertPage, Problem, Step};
+use browser_core::https_page::HttpsPage;
 use engine::nav_policy::PopupRule;
 use engine::{DataStore, FilterLists};
 use futures::channel::oneshot;
@@ -42,10 +43,10 @@ pub const GROUPS: [(&str, Pref, bool); 6] = [
 ];
 
 /// A page shown in place of a tab whose navigation the gate stopped.
-#[derive(Clone)]
-pub struct BlockedPage {
-    pub url: Url,
-    pub category: Category,
+#[derive(Clone, PartialEq)]
+pub enum BlockedPage {
+    Listed { url: Url, category: Category },
+    Https(HttpsPage),
 }
 
 /// What a blocking notice offers besides "Dismiss".
@@ -182,12 +183,16 @@ impl Browser {
     }
 
     pub(crate) fn show_blocked(&mut self, key: TabKey, url: Url, category: Category) {
+        self.show_blocked_page(key, BlockedPage::Listed { url, category });
+    }
+
+    pub(crate) fn show_blocked_page(&mut self, key: TabKey, blocked: BlockedPage) {
         if let Some(view) = self.views.get(&key) {
             view.stop();
         }
         let page = self.pages.entry(key).or_default();
-        let moved = page.blocked.as_ref().is_none_or(|b| b.url != url || b.category != category);
-        page.blocked = Some(BlockedPage { url, category });
+        let moved = page.blocked.as_ref() != Some(&blocked);
+        page.blocked = Some(blocked);
         page.cert = None;
         page.loading = false;
         if moved {
@@ -262,13 +267,13 @@ impl Browser {
 
     /// "Go Back" on the warning page: the navigation never happened, so the tab still shows the
     /// page it had, or nothing in a new tab. Chromium has already committed its own certificate
-    /// interstitial under the card, so there the tab steps to the page it came from, or closes
-    /// without one.
+    /// interstitial or error page under the card, so there the tab steps to the page it came from,
+    /// or closes without one.
     pub fn leave_blocked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(key) = self.model.active else { return };
         let Some(page) = self.pages.get_mut(&key) else { return };
-        page.blocked = None;
-        if page.cert.take().is_some()
+        let failed = matches!(page.blocked.take(), Some(BlockedPage::Https(HttpsPage { failure: Some(_), .. })));
+        if (page.cert.take().is_some() || failed)
             && let Some(view) = self.views.get(&key).filter(|v| cfg!(windows) || v.is_chromium())
         {
             if page.can_back {
@@ -286,18 +291,29 @@ impl Browser {
     /// quit, then loads it as the user's own navigation.
     pub fn visit_anyway(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(key) = self.model.active else { return };
-        let Some(blocked) = self.pages.get(&key).and_then(|p| p.blocked.clone()) else { return };
-        if blocked.category != Category::Malware || !self.layout_stable() {
+        let Some(BlockedPage::Listed { url, category: Category::Malware }) = self.pages.get(&key).and_then(|p| p.blocked.clone()) else { return };
+        if !self.layout_stable() {
             return;
         }
         let Some(rules) = self.profile_of(key).and_then(|p| self.loaded(key.private, p).map(|rt| rt.rules.clone())) else { return };
-        let Some(host) = site_host(&blocked.url) else { return };
+        let Some(host) = site_host(&url) else { return };
         rules.exceptions.borrow_mut().insert(host.to_owned());
         self.core.sync_shield();
         if let Some(page) = self.pages.get_mut(&key) {
             page.blocked = None;
         }
-        self.navigate(&blocked.url, window, cx);
+        self.navigate(&url, window, cx);
+    }
+
+    /// "Try HTTPS": loads the secure address as the user's own navigation; nothing here loads the
+    /// insecure one.
+    pub fn try_https(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(key) = self.model.active else { return };
+        let Some(BlockedPage::Https(https)) = self.pages.get(&key).and_then(|p| p.blocked.clone()) else { return };
+        if let Some(page) = self.pages.get_mut(&key) {
+            page.blocked = None;
+        }
+        self.navigate(&https.url, window, cx);
     }
 
     pub fn set_cert_step(&mut self, step: Step, cx: &mut Context<Self>) {
@@ -481,21 +497,48 @@ impl Browser {
 
 /// The warning page, drawn by the shell in place of the web view; nothing of the site is loaded.
 pub fn render_blocked(page: &BlockedPage, cx: &mut Context<Browser>) -> gpui::AnyElement {
-    let host = ui::text::bounded_origin(&page.url.origin().ascii_serialization());
-    let malware = page.category == Category::Malware;
+    let (url, category) = match page {
+        BlockedPage::Listed { url, category } => (url, *category),
+        BlockedPage::Https(https) => return render_https(https, cx),
+    };
+    let host = ui::text::bounded_origin(&url.origin().ascii_serialization());
+    let malware = category == Category::Malware;
     let color = if malware { Theme::danger() } else { Theme::warning() };
     let body = div()
         .p_6()
         .flex()
         .flex_col()
         .gap_3()
-        .child(warning_head(Icon::Shield, color, browser_core::site::warning_heading(page.category), host))
-        .child(div().text_color(Secure::muted()).child(browser_core::site::warning_reason(page.category, if cfg!(windows) { "PC" } else { "Mac" })))
-        .child(div().text_size(px(TEXT_SMALL)).text_color(Secure::faint()).child(browser_core::site::warning_source(page.category)));
+        .child(warning_head(Icon::Shield, color, browser_core::site::warning_heading(category), host))
+        .child(div().text_color(Secure::muted()).child(browser_core::site::warning_reason(category, if cfg!(windows) { "PC" } else { "Mac" })))
+        .child(div().text_size(px(TEXT_SMALL)).text_color(Secure::faint()).child(browser_core::site::warning_source(category)));
     let actions = warning_band()
         .child(secure_button("blocked-back", "Go Back", true).on_click(cx.listener(|b, _, w, cx| b.leave_blocked(w, cx))))
         .child(div().flex_1())
         .when(malware, |d| d.child(secure_button("blocked-visit", "Visit Anyway", false).on_click(cx.listener(|b, _, w, cx| b.visit_anyway(w, cx)))));
+    warning_card(body, actions)
+}
+
+/// The page for a plain-HTTP load a Shield level that allows only HTTPS kept from showing.
+fn render_https(page: &HttpsPage, cx: &mut Context<Browser>) -> gpui::AnyElement {
+    let secure = |id: &'static str, text: &'static str, primary: bool| tab_stop(secure_button(id, text, primary));
+    let body = div()
+        .p_6()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .child(warning_head(Icon::Shield, Theme::warning(), HttpsPage::HEADING, page.site()))
+        .child(div().text_color(Secure::muted()).child(page.reason()))
+        .children(page.detail().map(|d| div().text_size(px(TEXT_SMALL)).text_color(Secure::faint()).child(d)))
+        .child(div().text_size(px(TEXT_SMALL)).text_color(Secure::faint()).child(HttpsPage::SETTINGS_HINT));
+    let actions = warning_band()
+        .child(secure("https-back", HttpsPage::GO_BACK, true).on_click(cx.listener(|b, _, w, cx| b.leave_blocked(w, cx))))
+        .child(div().flex_1())
+        .child(secure("https-try", HttpsPage::TRY_HTTPS, false).on_click(cx.listener(|b, _, w, cx| b.try_https(w, cx))));
+    warning_card(body, actions)
+}
+
+fn warning_card(body: gpui::Div, actions: gpui::Div) -> gpui::AnyElement {
     let card = ui::controls::lit_secure_surface(Theme::radius_card(), Elevation::Modal.offset_blur())
         .w(px(520.))
         .max_w_full()

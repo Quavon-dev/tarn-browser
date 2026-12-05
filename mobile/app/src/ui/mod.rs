@@ -497,7 +497,7 @@ fn web_view(ui: Ui, item: ReadSignal<ViewProps>) -> impl IntoElement {
         .style_when(
             move || {
                 !(ui.browsing() && (ui.pane(key).is_some() || ui.read(|s| s.model.active == Some(key) && !s.active_url().is_empty())))
-                    || ui.read(|s| s.model.active == Some(key) && s.pages.get(&key).is_some_and(|p| p.cert.is_some()))
+                    || ui.read(|s| s.model.active == Some(key) && s.pages.get(&key).is_some_and(|p| p.cert.is_some() || p.https.is_some()))
             },
             |s| s.hidden(),
         )
@@ -1147,6 +1147,7 @@ pub fn App() -> impl IntoElement {
                 .child(start(ui))
                 .child(gesture_start(ui))
                 .child(cert::page(ui))
+                .child(cert::https_page(ui))
                 .child(bars::suggestions(ui))
                 .child(prompt::prompt_panel(ui))
                 .child(panels::panel(ui))

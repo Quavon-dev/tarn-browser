@@ -408,6 +408,11 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
+- A site at Strict or Lockdown that you open over plain HTTP no longer ends on a blank page or an
+  engine error such as a failed TLS handshake when it has no secure connection. Every client shows
+  a Tarn page that names the site, says its Shield level opens it only over HTTPS, and offers Go
+  Back and Try HTTPS. It never opens the insecure address; the site's level still changes only in
+  its site settings.
 - On Linux, a finished download of a file that can run code shows a warning until you dismiss it,
   Settings › Protection › Connections Tarn makes lists every connection with its switch, as on the
   other desktop clients, Ctrl+Shift+A opens the Library and Ctrl+M minimises the window.
