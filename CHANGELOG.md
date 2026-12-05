@@ -408,6 +408,8 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
+- The Shield card's mark no longer runs behind its counters, so the third number stays readable.
+
 - Downloads show a small file's size in bytes or KB instead of "0 MB", the same way on every client,
   and the Linux downloads list shows a row's whole details instead of cutting them off.
 
