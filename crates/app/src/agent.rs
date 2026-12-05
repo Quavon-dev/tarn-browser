@@ -26,7 +26,7 @@ use crate::browser::{Browser, TabKey, WindowStart, now};
 use crate::prefs::Pref;
 use store::Id;
 
-const TICK: Duration = Duration::from_millis(250);
+const TICK: Duration = Duration::from_millis(100);
 
 /// Whether the agent may use the user's profile or tabs here: not on Windows, whose views cannot
 /// turn passkeys off yet (`docs/port-backlog.md`).

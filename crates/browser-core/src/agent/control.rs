@@ -165,6 +165,8 @@ struct Running<K, C> {
     /// The token of the document the check before the screenshot ran in; the check after it must
     /// run in the same document.
     doc: Option<String>,
+    /// A wait's check has been sent and not answered yet, so the next tick sends none.
+    probing: bool,
 }
 
 struct Active<K, C> {
@@ -359,7 +361,7 @@ impl<K: Copy + PartialEq, C> Controller<K, C> {
             (Tool::TabOpen { .. }, _) => Outcome::Error("Tarn could not open the tab.".into()),
             (Tool::WaitFor { .. }, Raw::Script(raw)) if raw.is_empty() => {
                 if ctx.now < running.deadline {
-                    active.running = Some(running);
+                    active.running = Some(Running { probing: false, ..running });
                     return Vec::new();
                 }
                 Outcome::Text(TIMED_OUT.into())
@@ -468,7 +470,7 @@ impl<K: Copy + PartialEq, C> Controller<K, C> {
             }
             return out;
         }
-        if let Some(running) = active.running.as_ref() {
+        if let Some(running) = active.running.as_mut() {
             if t >= running.deadline {
                 let running = active.running.take().expect("checked above");
                 let outcome = match running.call.tool {
@@ -479,8 +481,10 @@ impl<K: Copy + PartialEq, C> Controller<K, C> {
             }
             let page = running.tab.and_then(|k| page_of(pages(active.session.as_ref(), ctx), k));
             if let Tool::WaitFor { text, .. } = &running.call.tool
+                && !running.probing
                 && (text.is_none() || allowed_here(active.session.as_ref(), page.as_ref()))
             {
+                running.probing = true;
                 let op = Op::Script(bound(AgentScript::Wait { text: text.as_deref() }.source(), &guard(page.as_ref())));
                 return vec![Effect::Run { run: running.run, tab: running.tab, op }];
             }
@@ -727,7 +731,7 @@ impl<K: Copy + PartialEq, C> Controller<K, C> {
         let run = self.next_run;
         let confirmed = if matches!(call.tool, Tool::UploadFile { .. }) { confirmed && call.sensitive_ok } else { confirmed };
         let Some(active) = self.active.as_mut() else { return Vec::new() };
-        active.running = Some(Running { run, tab, call, confirmed, deadline, origin, png: None, doc: None });
+        active.running = Some(Running { run, tab, call, confirmed, deadline, origin, png: None, doc: None, probing: true });
         vec![Effect::Run { run, tab, op }]
     }
 
@@ -1289,6 +1293,7 @@ mod tests {
         c.call(1, None, None, Tool::WaitFor { tab: 1, text: Some("secret".into()), ms: 5000 }, "w", &ctx(&allowed, 4000));
         let e = ans(&mut c, Choice::Allow, &ctx(&allowed, 4100));
         let run = runs(&e)[0].0;
+        assert!(c.raw(run, Raw::Script(String::new()), &ctx(&allowed, 4150)).is_empty(), "the first probe is answered, so the next tick may probe");
         let moved = [page(3, "https://other.test/")];
         assert!(runs(&c.tick(&ctx(&moved, 4200))).is_empty(), "no probe of the new site");
         let e = c.raw(run, Raw::Script(String::new()), &ctx(&moved, 4300));
@@ -1321,8 +1326,10 @@ mod tests {
         c.call(1, None, None, Tool::TabsList, "l", &ctx(&tabs, 2000));
         let e = c.call(1, None, None, Tool::WaitFor { tab: 1, text: None, ms: 1000 }, "w", &ctx(&tabs, 4000));
         let run = runs(&e)[0].0;
+        assert!(runs(&c.tick(&ctx(&tabs, 4050))).is_empty(), "no second check while the first is unanswered");
         assert!(c.raw(run, Raw::Script(String::new()), &ctx(&tabs, 4100)).is_empty());
         assert_eq!(runs(&c.tick(&ctx(&tabs, 4200)))[0].0, run);
+        assert!(runs(&c.tick(&ctx(&tabs, 4300))).is_empty());
         let e = c.raw(run, Raw::Script(String::new()), &ctx(&tabs, 5001));
         assert!(matches!(&replies(&e)[0].1, Outcome::Text(t) if t.contains("timed out")));
 

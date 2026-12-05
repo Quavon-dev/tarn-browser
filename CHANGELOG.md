@@ -16,6 +16,8 @@ All notable changes to Tarn are documented in this file. The format is based on
   macOS and Windows, ⌘1–6 (Ctrl+1–6) switches tabs.
 - On macOS, an AI agent's screenshots on a Retina screen are 1280 pixels wide instead of 2560:
   a quarter of the pixels, so they arrive faster and cost the agent less to read.
+- An AI agent waiting for a page to load or show some text learns it is there up to 150 ms
+  sooner. On macOS, Windows and Linux.
 
 ### Added
 

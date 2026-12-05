@@ -31,7 +31,7 @@ use crate::controls::{body, group, switch};
 use crate::theme::{Secure, Theme};
 
 pub const SWITCH: Switch = Switch { key: agent::SETTING, default: false };
-const TICK: Duration = Duration::from_millis(250);
+const TICK: Duration = Duration::from_millis(100);
 
 type Reply = std_mpsc::Sender<Outcome>;
 
