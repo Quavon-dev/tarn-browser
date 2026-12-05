@@ -298,12 +298,14 @@ impl Model {
     }
 
     /// The tab New Tab keeps, focusing its address field, instead of opening a second blank one:
-    /// the current tab while it shows no page (`url`, what it shows, is empty or `about:blank`),
-    /// unless it is pinned or in Split View. A first load under way counts as a page.
-    pub fn new_tab_reuses(&self, url: &str, splits: &crate::split::Splits<TabKey>) -> Option<TabKey> {
+    /// the current tab while it shows no page, unless it is pinned or in Split View. `committed` is
+    /// the page its view last committed and `pending` the load under way; a load of a real address,
+    /// or one stored for the tab, counts as a page while the view still shows `about:blank`.
+    pub fn new_tab_reuses(&self, committed: &str, pending: Option<&str>, splits: &crate::split::Splits<TabKey>) -> Option<TabKey> {
         let tab = self.active_tab()?;
         let key = self.key(tab);
-        ((url.is_empty() || url == "about:blank") && tab.kind != TabKind::Pinned && !splits.contains(key)).then_some(key)
+        let blank = |url: &str| url.is_empty() || url == "about:blank";
+        (blank(committed) && pending.is_none_or(blank) && blank(&tab.url) && tab.kind != TabKind::Pinned && !splits.contains(key)).then_some(key)
     }
 
     /// Reads every space of both stores; the current space stays current, or the index points past
@@ -2093,21 +2095,25 @@ mod tests {
     fn new_tab_keeps_a_blank_current_tab_unless_pinned_or_split() {
         let (_dir, core, mut model) = opened();
         let s = model.spaces[0].space.id;
-        let tab = |kind| TabKey { private: false, id: core.disk.create_tab(s, kind, None, "", "").unwrap().id };
-        let (blank, pinned, beside) = (tab(TabKind::Ephemeral), tab(TabKind::Pinned), tab(TabKind::Ephemeral));
+        let tab = |kind, url| TabKey { private: false, id: core.disk.create_tab(s, kind, None, url, "").unwrap().id };
+        let (blank, pinned, beside) = (tab(TabKind::Ephemeral, ""), tab(TabKind::Pinned, ""), tab(TabKind::Ephemeral, ""));
+        let opened = tab(TabKind::Ephemeral, "https://slow.test/");
         model.reload_space(&core);
         let mut splits = crate::split::Splits::default();
-        assert_eq!(model.new_tab_reuses("", &splits), None, "no current tab");
+        assert_eq!(model.new_tab_reuses("", None, &splits), None, "no current tab");
         model.active = Some(blank);
-        assert_eq!(model.new_tab_reuses("", &splits), Some(blank));
-        assert_eq!(model.new_tab_reuses("about:blank", &splits), Some(blank));
-        assert_eq!(model.new_tab_reuses("https://a.test/", &splits), None, "a page, or its first load");
+        assert_eq!(model.new_tab_reuses("", None, &splits), Some(blank));
+        assert_eq!(model.new_tab_reuses("about:blank", Some("about:blank"), &splits), Some(blank));
+        assert_eq!(model.new_tab_reuses("https://a.test/", None, &splits), None, "a page");
+        assert_eq!(model.new_tab_reuses("about:blank", Some("https://slow.test/"), &splits), None, "a first load under way");
+        model.active = Some(opened);
+        assert_eq!(model.new_tab_reuses("about:blank", None, &splits), None, "a tab opened at an address its view has not committed yet");
         model.active = Some(pinned);
-        assert_eq!(model.new_tab_reuses("", &splits), None);
+        assert_eq!(model.new_tab_reuses("", None, &splits), None);
         assert!(splits.join(blank, beside));
         model.active = Some(blank);
-        assert_eq!(model.new_tab_reuses("", &splits), None);
+        assert_eq!(model.new_tab_reuses("", None, &splits), None);
         model.active = Some(TabKey { private: true, id: blank.id });
-        assert_eq!(model.new_tab_reuses("", &splits), None, "a tab of another space is not the current one");
+        assert_eq!(model.new_tab_reuses("", None, &splits), None, "a tab of another space is not the current one");
     }
 }

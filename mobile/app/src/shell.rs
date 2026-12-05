@@ -328,7 +328,8 @@ impl<D: Platform> Shell<D> {
 
     /// Whether New Tab keeps the current tab, which shows no page, instead of opening another.
     pub fn new_tab_reuses(&self) -> bool {
-        self.model.new_tab_reuses(&self.active_url(), &self.splits).is_some()
+        let page = self.active_page();
+        self.model.new_tab_reuses(page.and_then(|p| p.committed.as_deref()).unwrap_or_default(), page.map(|p| p.url.as_str()), &self.splits).is_some()
     }
 
     pub fn tab_count(&self) -> usize {

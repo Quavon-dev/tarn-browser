@@ -948,8 +948,8 @@ impl Browser {
     /// Whether New Tab keeps the current tab, which shows no page, instead of opening another.
     pub fn new_tab_reuses(&self) -> bool {
         let page = self.active_page();
-        let url = page.map_or("", |p| p.load.as_ref().map(|l| l.0.as_str()).filter(|u| !u.is_empty() && *u != START_URL).unwrap_or(&p.url));
-        self.model.new_tab_reuses(url, &self.splits).is_some()
+        let pending = page.and_then(|p| p.load.as_ref()).map(|l| l.0.as_str());
+        self.model.new_tab_reuses(page.map_or("", |p| p.url.as_str()), pending, &self.splits).is_some()
     }
 
     pub fn site_host(&self) -> Option<String> {
