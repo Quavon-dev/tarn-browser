@@ -27,8 +27,10 @@ const PAGE_PILL_MAX: f32 = 440.;
 const INNER: f32 = 36.;
 const INNER_GLYPH: f32 = 16.;
 const HANDLE: f32 = 26.;
-const CARD: (f32, f32) = (22., 28.);
-const CARD_TILT: f32 = 0.16;
+const EDGE: (f32, f32) = (5., 4.);
+const BADGE: f32 = 18.;
+const SQUARE_RADIUS: f32 = 14.;
+const BADGE_TEXT: f32 = 11.;
 const SWAP_OUT: Duration = Duration::from_millis(120);
 const FADE: Duration = Duration::from_millis(160);
 
@@ -184,7 +186,6 @@ fn upright(ui: Ui, bar: View, rise: AnimatedValue, collapsed: bool) -> View {
                 Some(Swipe::Overview) => {
                     hint::done(ui, Gesture::Overview);
                     play(Event::Overview);
-                    remember(ui);
                     ui.show(Screen::Tabs);
                 }
                 Some(Swipe::Collapse) => fold(ui, true),
@@ -335,13 +336,13 @@ fn handle(ui: Ui) -> View {
 
 fn stack(ui: Ui) -> impl IntoElement {
     let count = computed(move || ui.read(|s| s.tab_count()));
-    glassy(round(move || SharedString::from(format!("Tabs {}", count.get()))))
+    let radius = Theme::radius_tile().min(SQUARE_RADIUS);
+    behind(held(move || SharedString::from(format!("Tabs {}", count.get()))).w(px(TOUCH_TARGET)).h(px(TOUCH_TARGET)).rounded(px(radius)).smooth_press(), radius)
         .on_press(move || {
             play(Event::Overview);
-            remember(ui);
             ui.toggle(Screen::Tabs);
         })
-        .child(dynamic(move || cards(count.get())))
+        .child(dynamic(move || thumb(ui, count.get(), radius)))
 }
 
 fn done(ui: Ui) -> impl IntoElement {
@@ -351,39 +352,65 @@ fn done(ui: Ui) -> impl IntoElement {
 }
 
 fn glassy(button: View) -> View {
-    tarn_nsh_shared::glass::behind(button, Theme::radius_control(TOUCH_TARGET), Theme::surface, || false)
+    behind(button, Theme::radius_control(TOUCH_TARGET))
 }
 
-fn cards(count: usize) -> View {
-    let (w, h) = CARD;
-    let behind = count.clamp(1, 3) - 1;
-    let card = || view().absolute().w(px(w)).h(px(h)).rounded(px(Theme::radius_small() + 1.));
-    let mut stack = view().w(px(TOUCH_TARGET)).h(px(TOUCH_TARGET)).relative();
-    for depth in (1..=behind).rev() {
-        let d = depth as f32;
-        stack = stack.child(
-            card()
-                .left(px((TOUCH_TARGET - w) / 2. - 3. * d))
-                .top(px((TOUCH_TARGET - h) / 2. + d))
-                .rotate(radians(-CARD_TILT * d))
-                .bg(Theme::surface())
-                .border_1()
-                .border_color(Theme::muted().opacity(0.6))
-                .shadow(Theme::elevation(1., 3.)),
-        );
-    }
-    stack.child(
-        card()
-            .left(px((TOUCH_TARGET - w) / 2. + 1.))
-            .top(px((TOUCH_TARGET - h) / 2.))
-            .bg(Theme::raised())
-            .border_2()
-            .border_color(Theme::text())
-            .shadow(Theme::elevation(1., 4.))
+fn behind(button: View, radius: f32) -> View {
+    tarn_nsh_shared::glass::behind(button, radius, Theme::surface, || false)
+}
+
+fn thumb(ui: Ui, count: usize, radius: f32) -> View {
+    let (private, still) = ui.read(|s| (s.model.private(), s.model.active));
+    let still = still.filter(|_| page_shown(ui)).and_then(|key| super::still(ui, key));
+    let number = |size: f32, color: Rgba| text(count.to_string()).text_size(px(size)).font_weight(FontWeight::BOLD).text_color(color);
+    let shot = view().absolute().inset_0().rounded(px(radius)).overflow_hidden().border_1().border_color(Theme::hairline()).shadow(Theme::elevation(1., 4.));
+    let shot = match &still {
+        Some(png) => {
+            let (width, height) = super::super::capture::active_page(ui).map_or((1., 1.), |(_, (w, h))| (w as f32, h as f32));
+            shot.bg(Theme::page()).child(image(SharedString::from(png.clone())).w_full().aspect_ratio(width / height.max(1.)))
+        }
+        None if private => shot.bg(Theme::control()).items_center().justify_center().child(number(TEXT_SMALL, Theme::muted())),
+        None => shot
+            .bg(if Theme::liquid().is_some() { Theme::clear() } else { Theme::surface() })
             .items_center()
             .justify_center()
-            .child(text(count.to_string()).text_size(px(TEXT_SMALL)).font_weight(FontWeight::BOLD).text_color(Theme::text())),
-    )
+            .child(number(TEXT_SMALL, Theme::text())),
+    };
+    let mut stack = view().w(px(TOUCH_TARGET)).h(px(TOUCH_TARGET)).relative().pointer_events(PointerEvents::None);
+    if count > 1 {
+        stack = stack.child(
+            view()
+                .absolute()
+                .top(px(EDGE.1))
+                .bottom(px(EDGE.1))
+                .left(px(-EDGE.0))
+                .right(px(EDGE.0))
+                .rounded(px((radius - 2.).max(0.)))
+                .bg(Theme::raised())
+                .border_1()
+                .border_color(Theme::muted().opacity(0.6)),
+        );
+    }
+    stack = stack.child(shot);
+    if still.is_some() {
+        stack = stack.child(
+            view()
+                .absolute()
+                .right(px(-6.))
+                .bottom(px(-5.))
+                .min_w(px(BADGE))
+                .h(px(BADGE))
+                .px(px(4.))
+                .rounded(px(BADGE / 2.))
+                .items_center()
+                .justify_center()
+                .bg(Theme::text())
+                .border_2()
+                .border_color(Theme::surface())
+                .child(number(BADGE_TEXT, Theme::surface())),
+        );
+    }
+    stack
 }
 
 fn menu_button(ui: Ui) -> impl IntoElement {

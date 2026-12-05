@@ -1734,6 +1734,68 @@ fn an_extension_sign_in_sheet_stops_at_its_redirect_and_loads_a_new_level_afresh
 }
 
 #[test]
+fn a_private_or_burner_tab_is_never_captured_and_a_space_keeps_only_its_own_stills() {
+    let png = "data:image/png;base64,AAAA";
+    let (_dir, mut shell) = open();
+    shell.new_tab(Some("http://127.0.0.1:20001/a"));
+    let normal = active(&shell);
+    let asked = shell.ask_still(normal, (390., 700.));
+    assert!(matches!(&asked[..], [Effect::Command(k, "snapshotRect", _)] if *k == normal));
+    let Effect::Command(_, _, args) = &asked[0] else { unreachable!() };
+    assert!(shell.stills.answer(normal, args["seq"].as_u64(), Some(png)));
+    shell.keep_space_stills();
+    assert!(shell.stills.get(normal).is_some(), "a tab of the space keeps its still");
+    shell.open_burner();
+    let burner = active(&shell);
+    assert!(shell.ask_still(burner, (390., 700.)).is_empty(), "a burner tab");
+    shell.keep_space_stills();
+    assert_eq!(shell.stills.get(normal), None, "another space's still goes");
+    shell.enter_private();
+    shell.new_tab(Some("http://127.0.0.1:20001/b"));
+    let private = active(&shell);
+    assert!(shell.ask_still(private, (390., 700.)).is_empty(), "a private tab");
+    assert_eq!(shell.stills.get(private), None);
+}
+
+#[test]
+fn closing_the_private_space_leaves_no_still_of_its_tabs() {
+    let png = "data:image/png;base64,AAAA";
+    let (_dir, mut shell) = open();
+    shell.enter_private();
+    shell.new_tab(Some("http://127.0.0.1:20001/a"));
+    let private = active(&shell);
+    shell.stills.ask(private, 1, false);
+    assert!(shell.stills.answer(private, Some(1), Some(png)));
+    shell.close_private();
+    assert_eq!(shell.stills.get(private), None);
+}
+
+#[test]
+fn a_tab_outside_the_visible_order_keeps_its_still_for_the_tab_sheet() {
+    let png = "data:image/png;base64,AAAA";
+    let (_dir, mut shell) = open();
+    for url in ["https://github.com/a", "https://gitlab.com/b", "https://example.com/c"] {
+        shell.new_tab(None);
+        shell.navigate(url);
+        finish(&mut shell, url, "");
+    }
+    shell.clean_up();
+    let groups: Vec<_> = shell.model.groups.iter().map(|g| g.id).collect();
+    for id in groups {
+        shell.model.toggle_group(&shell.core, id);
+    }
+    let order = shell.model.visible_tab_order();
+    let all: Vec<_> = shell.model.tabs.iter().map(|t| shell.model.key(t)).collect();
+    let hidden = *all.iter().find(|k| !order.contains(k)).expect("a tab in a group that is not on top");
+    for (seq, key) in (1..).zip(&all) {
+        shell.stills.ask(*key, seq, false);
+        shell.stills.answer(*key, Some(seq), Some(png));
+    }
+    shell.keep_space_stills();
+    assert!(shell.stills.get(hidden).is_some());
+}
+
+#[test]
 fn a_closed_tabs_deck_still_never_reaches_the_tab_that_reuses_its_id() {
     let png = "data:image/png;base64,AAAA";
     for private in [false, true] {
@@ -1745,9 +1807,9 @@ fn a_closed_tabs_deck_still_never_reaches_the_tab_that_reuses_its_id() {
         shell.new_tab(Some("http://127.0.0.1:20001/b"));
         let keys = shell.model.ephemeral_keys();
         for (seq, key) in (1..).zip(&keys) {
-            shell.stills.ask(*key, seq);
+            shell.stills.ask(*key, seq, false);
             assert!(shell.stills.answer(*key, Some(seq), Some(png)));
-            shell.stills.ask(*key, seq + 100);
+            shell.stills.ask(*key, seq + 100, false);
         }
         shell.close_many(&keys);
         let fresh = active(&shell);

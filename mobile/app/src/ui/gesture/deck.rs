@@ -303,6 +303,9 @@ pub(in crate::ui) fn top_of_face(ui: Ui, key: TabKey) -> impl IntoElement {
 }
 
 pub(super) fn placeholder(ui: Ui, key: TabKey, titled: bool) -> AnyElement {
+    if ui.read(|s| s.model.private()) {
+        return view().flex_1().bg(Theme::control()).into_element();
+    }
     let (url, icon, title) = ui.read(|s| {
         let url = s.tab_url(key);
         let icon = s.site_icon(&url);

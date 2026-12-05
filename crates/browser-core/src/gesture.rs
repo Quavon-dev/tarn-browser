@@ -204,6 +204,7 @@ pub const CLOSE_SHARE: f32 = 0.3;
 pub const DECK_REACH: i32 = 3;
 pub const DECK_GAP: f32 = 24.;
 pub const STILLS_KEPT: usize = 8;
+const STILL_SCALE: f32 = 2.;
 const PROJECTION: f32 = 0.12;
 const PNG: &str = "data:image/png;base64,";
 
@@ -246,10 +247,24 @@ impl<K> Default for Stills<K> {
     }
 }
 
+pub fn still_bound(width: f32, height: f32) -> (u32, u32) {
+    let side = |v: f32| (v.max(1.) * STILL_SCALE).ceil() as u32;
+    (side(width), side(height))
+}
+
 impl<K: Copy + PartialEq> Stills<K> {
-    pub fn ask(&mut self, key: K, seq: u64) {
+    pub fn ask(&mut self, key: K, seq: u64, private: bool) -> bool {
         self.asked.retain(|(k, _)| *k != key);
+        if private {
+            self.kept.retain(|(k, _)| *k != key);
+            return false;
+        }
         self.asked.push((key, seq));
+        true
+    }
+
+    pub fn awaits(&self, key: K, seq: Option<u64>) -> bool {
+        seq.is_some_and(|seq| self.asked.contains(&(key, seq)))
     }
 
     pub fn answer(&mut self, key: K, seq: Option<u64>, png: Option<&str>) -> bool {
@@ -456,11 +471,11 @@ mod tests {
         let mut stills = Stills::default();
         let png = "data:image/png;base64,AAAA";
         assert!(!stills.answer(1, Some(5), Some(png)), "never asked");
-        stills.ask(1, 5);
+        stills.ask(1, 5, false);
         assert!(!stills.answer(2, Some(5), Some(png)), "another tab's answer");
         assert!(stills.answer(1, Some(5), Some("data:text/html,<b>")), "answered, but not a PNG");
         assert_eq!(stills.get(1), None);
-        stills.ask(1, 6);
+        stills.ask(1, 6, false);
         assert!(stills.answer(1, Some(6), Some(png)));
         assert_eq!(stills.get(1).as_deref(), Some(png));
         let kept = stills.get(1).unwrap();
@@ -468,7 +483,7 @@ mod tests {
         stills.keep_only(&[2]);
         assert_eq!(stills.get(1), None);
         for key in 0..=STILLS_KEPT as u64 {
-            stills.ask(key, key);
+            stills.ask(key, key, false);
             stills.answer(key, Some(key), Some(png));
         }
         assert_eq!(stills.get(0), None, "the oldest goes past the limit");
@@ -479,16 +494,37 @@ mod tests {
     fn a_closed_tab_takes_its_still_and_its_pending_answer_along() {
         let mut stills = Stills::default();
         let png = "data:image/png;base64,AAAA";
-        stills.ask(1, 1);
+        stills.ask(1, 1, false);
         assert!(stills.answer(1, Some(1), Some(png)));
-        stills.ask(1, 2);
-        stills.ask(2, 3);
+        stills.ask(1, 2, false);
+        stills.ask(2, 3, false);
         assert!(stills.answer(2, Some(3), Some(png)));
         stills.forget(1);
         assert_eq!(stills.get(1), None, "a new tab that reuses the id starts without a still");
         assert!(!stills.answer(1, Some(2), Some(png)), "the closed tab's late answer is not taken");
         assert_eq!(stills.get(1), None);
         assert_eq!(stills.get(2).as_deref(), Some(png), "other tabs keep theirs");
+    }
+
+    #[test]
+    fn a_private_tab_is_never_asked_and_keeps_no_still() {
+        let mut stills = Stills::default();
+        let png = "data:image/png;base64,AAAA";
+        assert!(!stills.ask(1, 1, true));
+        assert!(!stills.awaits(1, Some(1)));
+        assert!(!stills.answer(1, Some(1), Some(png)), "an answer nobody asked for is dropped");
+        assert_eq!(stills.get(1), None);
+        assert!(stills.ask(2, 2, false));
+        assert!(stills.awaits(2, Some(2)));
+        assert!(stills.answer(2, Some(2), Some(png)));
+        assert!(!stills.ask(2, 3, true), "a tab seen in a private space drops what it had");
+        assert_eq!(stills.get(2), None);
+    }
+
+    #[test]
+    fn a_still_is_bounded_to_twice_the_page_area() {
+        assert_eq!(still_bound(390., 664.5), (780, 1329));
+        assert_eq!(still_bound(0., -4.), (2, 2));
     }
 
     #[test]
