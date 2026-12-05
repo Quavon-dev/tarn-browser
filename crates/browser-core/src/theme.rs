@@ -1107,9 +1107,11 @@ pub fn secure_fill(tokens: &Tokens, light: bool, slot: fn(&Tokens) -> u32) -> u3
 }
 
 /// An off switch's track: the faint colour, a quarter as strong in a light scheme, where faint
-/// text's dark grey would read as a dark, switched-on track.
+/// text's dark grey would read as a dark, switched-on track, and never under 3:1 against the surface.
 pub fn switch_off(tokens: &Tokens, light: bool) -> u32 {
-    if light { (tokens.faint & !0xff) | ((tokens.faint & 0xff) / 4) } else { tokens.faint }
+    let rgb = tokens.faint & !0xff;
+    let start = if light { (tokens.faint & 0xff) / 4 } else { tokens.faint & 0xff };
+    (start..=0xff).map(|a| rgb | a).find(|&c| contrast(c, tokens.surface) >= 3.).unwrap_or(rgb | 0xff)
 }
 
 /// WCAG contrast ratio of two colours; `fg`'s alpha is composited over `bg`.
@@ -1867,8 +1869,15 @@ mod tests {
     #[test]
     fn an_off_switch_is_a_light_track_in_a_light_scheme() {
         assert_eq!(switch_off(&Tokens::DARK, false), Tokens::DARK.faint);
-        let light = contrast(over(switch_off(&Tokens::LIGHT, true), Tokens::LIGHT.surface), Tokens::LIGHT.surface);
-        assert!((1.2..2.).contains(&light), "{light}");
+        for (id, css) in BUILT_IN.iter().chain(&RETIRED) {
+            let p = parse(css, Source::BuiltIn).unwrap();
+            let light = p.meta.scheme == Scheme::Light;
+            let track = switch_off(&p.tokens, light);
+            assert!(contrast(track, p.tokens.surface) >= 3., "{id}: {}", contrast(track, p.tokens.surface));
+            assert!(!light || track & 0xff < p.tokens.faint & 0xff, "{id}: lighter than faint text");
+        }
+        let faint = Tokens { faint: Tokens::LIGHT.faint & !0xff | 0x08, ..Tokens::LIGHT };
+        assert!(contrast(switch_off(&faint, true), faint.surface) >= 3., "a custom theme's faint colour cannot hide the track");
     }
 
     #[test]
