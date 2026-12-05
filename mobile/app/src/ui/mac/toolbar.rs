@@ -24,7 +24,7 @@ use url::Url;
 use super::super::{Screen, Ui, bars};
 use crate::theme::{TEXT_TITLE, TOOLBAR_HEIGHT, Theme, themed};
 
-const OFFERED: [Command; 41] = [
+const OFFERED: [Command; 43] = [
     Command::ReturnToPinned,
     Command::OpenFile,
     Command::ReopenClosedTab,
@@ -66,6 +66,8 @@ const OFFERED: [Command; 41] = [
     Command::SetUpTarn,
     Command::ShareSpace,
     Command::ImportSpace,
+    Command::AddQuickLink,
+    Command::ToggleQuickLinks,
 ];
 
 fn host(ui: Ui, excepted: impl Fn() -> bool) -> (String, bool) {
@@ -297,6 +299,7 @@ fn state(ui: Ui) -> State {
         back: s.active_page().is_some_and(|p| p.back),
         forward: s.active_page().is_some_and(|p| p.forward),
         no_page: s.active_url().is_empty(),
+        quick_links: s.switch_on(browser_core::quick_links::SHOW),
         ..State::default()
     })
 }
@@ -555,6 +558,11 @@ fn run(ui: Ui, command: Command) {
         }),
         Command::SidebarChats => ui.act(|s| {
             s.set_switch(browser_core::prefs::SIDEBAR_CHATS, !s.switch_on(browser_core::prefs::SIDEBAR_CHATS));
+            Vec::new()
+        }),
+        Command::AddQuickLink => ui.show(Screen::QuickLink(None)),
+        Command::ToggleQuickLinks => ui.act(|s| {
+            s.set_switch(browser_core::quick_links::SHOW, !s.switch_on(browser_core::quick_links::SHOW));
             Vec::new()
         }),
         Command::Ask => super::super::assistant::open(ui, false),

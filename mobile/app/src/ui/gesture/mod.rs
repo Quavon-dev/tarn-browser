@@ -120,7 +120,8 @@ pub(super) fn start(ui: Ui) -> impl IntoElement {
                             .child(view().bind_motion(&float).child(image(super::logo(ui)).w(px(MARK)).h(px(MARK)))),
                     ),
                 )
-                .child(themed(move || bars::private_badge(ui))),
+                .child(themed(move || bars::private_badge(ui)))
+                .child(themed(move || super::quick_links::row(ui, |v| v.w_full().max_w(px(super::SEARCH_WIDTH)).px(px(super::SEARCH_SIDE))))),
         ),
     )
 }

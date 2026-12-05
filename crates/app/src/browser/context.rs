@@ -83,6 +83,7 @@ pub enum Cmd {
     SwitchWebEngine(TabKey, WebEngine),
     ProfileShield(shield::ShieldLevel),
     Organize(browser_core::sidebar::Organize),
+    QuickLink(browser_core::quick_links::MenuCommand, usize),
 }
 
 impl Browser {
@@ -516,6 +517,7 @@ impl Browser {
             Cmd::SidebarChats(on) => self.set_pref(Pref::SidebarChats, on, cx),
             Cmd::SidebarBookmarks(on) => self.set_pref(Pref::SidebarBookmarks, on, cx),
             Cmd::ManageBookmarks => self.open_library(crate::library::Page::Bookmarks(None), None, window, cx),
+            Cmd::QuickLink(command, ix) => self.quick_link_command(command, ix, window, cx),
             Cmd::Settings => self.open_settings_pane(SettingsPane::Appearance, window, cx),
             Cmd::Rename(target) => self.begin_rename(target, window, cx),
             Cmd::ChangeIcon(target) => self.begin_icon(target, window, cx),

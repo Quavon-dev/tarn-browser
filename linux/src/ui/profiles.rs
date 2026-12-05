@@ -28,7 +28,7 @@ pub struct Form {
     level: ShieldLevel,
     engine: usize,
     share: Option<Id>,
-    error: Option<String>,
+    pub(super) error: Option<String>,
 }
 
 impl Default for Form {

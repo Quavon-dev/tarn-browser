@@ -95,6 +95,13 @@ All notable changes to Tarn are documented in this file. The format is based on
   after a few pages, to swipe up to see all tabs. Each shows once and fades after a few seconds or
   at a touch, VoiceOver and TalkBack read it out instead, and Settings › Appearance › Shortcut tips
   turns them off.
+- Quick links under the start page's search card: up to eight sites you choose, kept per profile
+  on this device, shown as tiles you click to open (Ctrl or ⌘-click and middle-click open a
+  background tab on desktop). A start page without links shows nothing new. Add one with Add Quick
+  Link in the command bar or the Add tile that appears when you point at or Tab to the row, and on
+  touch in Settings › Appearance or a tile's long-press sheet. Right-click, ⇧F10 or the Menu key on a
+  tile opens it in a new tab, edits, moves or removes it. Settings › Appearance and the command bar
+  show or hide the row. A private space shows none and saves nothing. Tarn makes no request for them.
 - A new first run: after the opening glide, five short scenes ask what most people set once. Bring
   your bookmarks, history and sign-ins over from the browser you used, which is read only once you
   press Continue and then counts up what came over; pick a look (Night, Daylight or Dusk) with

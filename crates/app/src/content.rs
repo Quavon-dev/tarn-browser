@@ -345,6 +345,10 @@ fn page_body(b: &mut Browser, window: &mut Window, blocked: Option<&crate::block
         None => body,
     };
 
+    let start = (b.command_mode.is_some() && !b.inline_editing()) || b.model.active.is_none();
+    if !start || !b.suggestions.is_empty() {
+        b.quick_links_hovered = false;
+    }
     if let Some(editor) = crate::profiles::render_editor(b, window, cx) {
         leaving(editor)
     } else if let Some(setup) = crate::onboarding::render(b, window, cx) {
@@ -353,8 +357,8 @@ fn page_body(b: &mut Browser, window: &mut Window, blocked: Option<&crate::block
         leaving(pop_in(div().flex_1().min_h_0().flex().flex_col().child(crate::shortcuts::render(&b.shortcuts_scroll, cx)), "shortcuts", reduce))
     } else if let Some(reader) = crate::reader::render(b, cx) {
         leaving(pop_in(div().flex_1().min_h_0().flex().flex_col().child(reader), "reader", reduce))
-    } else if (b.command_mode.is_some() && !b.inline_editing()) || b.model.active.is_none() {
-        leaving(start(b, reduce, cx))
+    } else if start {
+        leaving(self::start(b, window, reduce, cx))
     } else if let Some(split) = crate::split::render(b, window, cx) {
         split
     } else if let Some(blocked) = blocked {
@@ -896,12 +900,12 @@ pub(crate) fn pixmap_image(pixmap: resvg::tiny_skia::Pixmap) -> Option<Arc<Rende
 
 /// The card is built without Liquid Glass: the platform draws its glass below the start page's
 /// backdrop, which would show through the card.
-fn start(b: &Browser, reduce: bool, cx: &mut Context<Browser>) -> AnyElement {
+fn start(b: &Browser, window: &Window, reduce: bool, cx: &mut Context<Browser>) -> AnyElement {
     let mark = start_mark();
-    Theme::without_liquid(|| start_card(b, reduce, mark, cx))
+    Theme::without_liquid(|| start_card(b, window, reduce, mark, cx))
 }
 
-fn start_card(b: &Browser, reduce: bool, mark: AnyElement, cx: &mut Context<Browser>) -> AnyElement {
+fn start_card(b: &Browser, window: &Window, reduce: bool, mark: AnyElement, cx: &mut Context<Browser>) -> AnyElement {
     let typing = b.command_mode.is_some() && !b.inline_editing();
     let input: AnyElement =
         if typing { b.command.clone().into_any_element() } else { div().text_color(Theme::faint()).child("Search or enter address").into_any_element() };
@@ -1068,6 +1072,7 @@ fn start_card(b: &Browser, reduce: bool, mark: AnyElement, cx: &mut Context<Brow
             reduce,
         ))
         .children((!typing).then(|| pinned_tiles(b, cx)).flatten())
+        .children(crate::quick_links::row(b, typing, cx))
         .children(servers);
     b.search_fx.update(cx, |fx, _| fx.reduce = reduce);
     div()
@@ -1079,6 +1084,7 @@ fn start_card(b: &Browser, reduce: bool, mark: AnyElement, cx: &mut Context<Brow
         })
         .child(b.start_backdrop.clone())
         .child(column)
+        .children(crate::quick_links::card(b, window, cx))
         .into_any_element()
 }
 

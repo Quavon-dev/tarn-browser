@@ -986,6 +986,8 @@ pub fn panel_view(ui: Ui) -> AnyElement {
             Panel::Toolbar => toolbar_menu(ui),
             Panel::ShieldLevel => shield_menu(ui),
             Panel::PageHistory => super::page_history::panel(ui),
+            Panel::QuickLink(ix) => super::quick_links::card_panel(ui, ix),
+            Panel::QuickLinkMenu(ix) => super::quick_links::menu_panel(ui, ix),
         };
         let panel = ui.panel.get_untracked();
         let (width, side) = match panel {
@@ -996,7 +998,7 @@ pub fn panel_view(ui: Ui) -> AnyElement {
             Panel::NewSpace => (SPACE_CARD_WIDTH, Side::Centre),
             Panel::Downloads => (380., Side::Start),
             Panel::Sidebar | Panel::Organize | Panel::Chats | Panel::SidebarBookmarks | Panel::Profile(_) | Panel::SpaceMenu(_) => (320., Side::Start),
-            Panel::Toolbar | Panel::ShieldLevel => (320., Side::Centre),
+            Panel::Toolbar | Panel::ShieldLevel | Panel::QuickLinkMenu(_) => (320., Side::Centre),
             Panel::Settings => (PANEL_WIDTH + 200., Side::Centre),
             _ => (PANEL_WIDTH, Side::Centre),
         };

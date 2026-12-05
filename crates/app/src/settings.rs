@@ -1304,6 +1304,14 @@ impl SettingsWindow {
                             crate::shared::others(cx, |b, _, cx| b.set_tabs_on_top(ix == 1, cx));
                         },
                         cx,
+                    ))
+                    .child(self.pref_row(
+                        false,
+                        Pref::QuickLinks,
+                        browser_core::quick_links::SHOW_LABEL,
+                        browser_core::quick_links::SHOW_NOTE,
+                        s.prefs.get(Pref::QuickLinks),
+                        cx,
                     )),
             )
             .child(section("More"))

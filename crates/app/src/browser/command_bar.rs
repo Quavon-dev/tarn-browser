@@ -91,6 +91,7 @@ impl Browser {
         self.command_mode = None;
         self.history_text_search = None;
         self.profile_editor = None;
+        self.quick_link_card = None;
         self.shortcuts_open = false;
         self.tab_switcher = None;
         self.reader = self.reader.take().filter(|r| field || crate::reader::keeps_reader(covered, r.speaking()));
@@ -422,6 +423,7 @@ impl Browser {
             live_folder: browser_core::live_folder::active_folder(&self.model).map(|(_, live)| live),
             back: !idle(&crate::Back),
             forward: !idle(&crate::Forward),
+            quick_links: self.pref(crate::prefs::Pref::QuickLinks),
             ..Default::default()
         }
     }

@@ -145,9 +145,11 @@ pub enum Command {
     MakeLiveFolder,
     OpenLiveSource,
     StopLiveFolder,
+    AddQuickLink,
+    ToggleQuickLinks,
 }
 
-pub const COMMANDS: [(&str, &str, Command); 94] = [
+pub const COMMANDS: [(&str, &str, Command); 96] = [
     ("Settings", "preferences options", Command::Settings),
     ("Open File\u{2026}", "local disk html pdf image text document view", Command::OpenFile),
     ("New Tab Group", "group", Command::NewGroup),
@@ -242,6 +244,8 @@ pub const COMMANDS: [(&str, &str, Command); 94] = [
     (crate::live_folder::MAKE_LIVE, "folder feed rss atom github pull requests issues", Command::MakeLiveFolder),
     (crate::live_folder::OPEN_SOURCE, "live folder feed refresh update", Command::OpenLiveSource),
     (crate::live_folder::STOP, "live folder feed stop", Command::StopLiveFolder),
+    ("Add Quick Link\u{2026}", "start page new tab site tile favorite", Command::AddQuickLink),
+    ("Show or Hide Quick Links", "start page new tab sites tiles favorites", Command::ToggleQuickLinks),
 ];
 
 impl Command {
@@ -286,6 +290,7 @@ pub struct State {
     /// Whether the active tab can go back and forward.
     pub back: bool,
     pub forward: bool,
+    pub quick_links: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -308,7 +313,7 @@ impl State {
             TogglePin => tab && !self.pin_blocked,
             ToggleSplitView => tab && !self.split,
             CloseSplit | FocusNextPane | FocusPreviousPane | SwapPanes | RotateSplitLayout | RemoveFromSplitView => self.split,
-            SaveSnapshot | Snapshots | SetUpTarn | ShareSpace | ImportSpace => !self.private,
+            SaveSnapshot | Snapshots | SetUpTarn | ShareSpace | ImportSpace | AddQuickLink => !self.private,
             OpenInTarn => self.mini_window,
             CloseSidePanel => self.side_panel,
             MakeLiveFolder => self.live_folder == Some(false),
@@ -341,6 +346,7 @@ impl State {
         match command {
             Command::TogglePin => pick(self.pinned, "Unpin Tab", "Pin Tab"),
             Command::ToggleMute => pick(self.muted == Some(true), "Unmute Site", "Mute Site"),
+            Command::ToggleQuickLinks => pick(self.quick_links, "Hide Quick Links", "Show Quick Links"),
             Command::Reader if self.reader.is_some() => pick(self.reader == Some(true), "Hide Reader", "Show Reader"),
             Command::ToastAction => self.toast.clone().unwrap_or_default(),
             _ => command.label().to_owned(),
@@ -627,6 +633,12 @@ mod tests {
         assert_eq!(names("> mini window", State { mini_window: true, ..State::default() }), ["Open Mini Window in Tarn"]);
         let close = |state: State| names("> close side panel", state).iter().any(|n| n == "Close Side Panel");
         assert!(!close(State::default()) && close(State { side_panel: true, ..State::default() }), "only while a side panel shows");
+    }
+
+    #[test]
+    fn quick_links_are_named_by_their_state_and_added_outside_private_spaces() {
+        assert_eq!(names("> quick links", State { quick_links: true, ..State::default() }), ["Hide Quick Links", "Add Quick Link\u{2026}"]);
+        assert_eq!(names("> quick links", State { private: true, ..State::default() }), ["Show Quick Links"]);
     }
 
     #[test]
