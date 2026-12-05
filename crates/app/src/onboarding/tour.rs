@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use browser_core::backdrop::{Paint, Prim};
 use browser_core::onboarding::import_step::Kind;
 use browser_core::onboarding::tour::{
-    self, Block, EVERY_DETAIL, Look, LookColours, SAMPLE_HOST, SAMPLE_LABEL, SAMPLE_PAGE, SAMPLE_PICTURE, START_FRESH, Scene, WORDMARK,
+    self, Block, Bring, EVERY_DETAIL, Look, LookColours, Proceed, SAMPLE_HOST, SAMPLE_LABEL, SAMPLE_PAGE, SAMPLE_PICTURE, START_FRESH, Scene, WORDMARK,
 };
 use browser_core::onboarding::{self as setup, Client, Follow, Source, glide, lake};
 use gpui::{
@@ -48,7 +48,6 @@ const SETTLED: f32 = 0.94;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Import {
     Idle,
-    Running,
     /// Bookmarks, history and sign-ins brought over, and when the import finished.
     Done([usize; 3], Instant),
 }
@@ -618,7 +617,7 @@ fn bring(s: &Setup, p: Paints, cx: &mut Context<Browser>) -> AnyElement {
         let sheet = p.glass(div(), 18.).mt(p.u(18.)).w(p.u(520.)).p(p.u(6.)).flex().gap(p.u(4.)).children(items);
         ui::motion::rise_in(sheet, ("tour-sheet", c.source.map_or(0, |x| x as usize)), 8., p.reduce)
     });
-    let primary = if s.tour.import == Import::Running { "Importing…" } else { Scene::Bring.primary() };
+    let primary = if s.flow.bring() == Bring::Running { "Importing…" } else { Scene::Bring.primary() };
     column()
         .child(p.rise(p.h1(Scene::Bring.heading()), 1))
         .child(p.rise(p.sub(Scene::Bring.body()), 2))
@@ -1137,30 +1136,35 @@ impl Browser {
     /// Return and the main button of the scene: on Bring, the first press imports what was found.
     pub(super) fn tour_primary(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(s) = &self.setup else { return };
-        match (s.flow.scene(), s.tour.import) {
-            (Some(Scene::Bring), Import::Running) => {}
-            (Some(Scene::Bring), Import::Idle) if s.flow.import_from().is_some() => self.tour_import(window, cx),
-            _ => self.setup_continue(window, cx),
+        match s.flow.proceed() {
+            Proceed::Wait => {}
+            Proceed::Ask(source) => self.tour_import(source, window, cx),
+            Proceed::Next => self.setup_continue(window, cx),
         }
     }
 
     fn tour_pick(&mut self, source: Source, window: &mut Window, cx: &mut Context<Self>) {
-        if self.setup.as_ref().is_some_and(|s| s.tour.import == Import::Running) {
-            return;
-        }
-        if let Some(s) = &mut self.setup
-            && s.flow.choices.source != Some(source)
-        {
-            s.tour.import = Import::Idle;
-        }
         self.setup_act(window, cx, |s, t| s.flow.pick_source(t, source));
+        self.forget_import();
     }
 
     fn tour_fresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(s) = &mut self.setup {
+        self.setup_act(window, cx, |s, t| s.flow.start_fresh(t));
+        self.forget_import();
+    }
+
+    fn forget_import(&mut self) {
+        if let Some(s) = &mut self.setup
+            && s.flow.bring() == Bring::Unasked
+        {
             s.tour.import = Import::Idle;
         }
-        self.setup_act(window, cx, |s, t| s.flow.start_fresh(t));
+    }
+
+    fn set_bring(&mut self, bring: Bring) {
+        if let Some(s) = &mut self.setup {
+            s.flow.set_bring(bring);
+        }
     }
 
     fn tour_every_detail(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1187,9 +1191,8 @@ impl Browser {
 
     /// Imports what the picked browser holds, after the same question the Library asks; the
     /// sheet then counts up what came over.
-    fn tour_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn tour_import(&mut self, source: browser_core::import::Source, window: &mut Window, cx: &mut Context<Self>) {
         let Some((core, profile_id, _)) = self.setup_target() else { return };
-        let Some(source) = self.setup.as_ref().and_then(|s| s.flow.import_from().cloned()) else { return };
         let refusal = if core.importing.get() {
             Some("An import is already running.")
         } else if core.import_target(false, profile_id).is_err() {
@@ -1211,14 +1214,21 @@ impl Browser {
             let everything = match answer.await {
                 Ok(0) => true,
                 Ok(1) if cookies => false,
-                _ => return,
+                _ => {
+                    this.update(cx, |b, cx| {
+                        b.set_bring(Bring::Declined);
+                        cx.notify();
+                    })
+                    .ok();
+                    return;
+                }
             };
             if core.importing.replace(true) {
                 return;
             }
             let running = this.update(cx, |b, cx| {
+                b.set_bring(Bring::Running);
                 if let Some(s) = &mut b.setup {
-                    s.tour.import = Import::Running;
                     s.error = None;
                 }
                 cx.notify();
@@ -1231,6 +1241,7 @@ impl Browser {
             this.update(cx, |b, cx| {
                 cx.defer(|cx| crate::shared::each(cx, |b, window, cx| b.sync_shared(window, cx)));
                 let Some(s) = &mut b.setup else { return };
+                s.flow.import_ended(result.is_ok());
                 let count = |r: &Option<Result<browser_core::import::Outcome, browser_core::import::Error>>| {
                     r.as_ref().and_then(|r| r.as_ref().ok()).map_or(0, |o| o.imported)
                 };

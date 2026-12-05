@@ -708,6 +708,7 @@ pub struct Flow {
     pub space: Id,
     found: Vec<import::Source>,
     importable: bool,
+    bring: tour::Bring,
     /// The theme and accent as the current step or scene found them, which Skip puts back.
     colours_before: (crate::theme::Selection, usize),
 }
@@ -728,6 +729,7 @@ impl Flow {
             choices,
             found,
             importable,
+            bring: tour::Bring::Unasked,
             colours_before: (crate::theme::Selection::load(t.store), crate::prefs::accent_choice(t.store)),
             profile: t.profile,
             space: t.space,

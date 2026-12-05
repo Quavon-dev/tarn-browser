@@ -25,6 +25,26 @@ pub enum Scene {
     Card,
 }
 
+/// Where the Bring scene's import stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Bring {
+    Unasked,
+    /// The user cancelled the question, so Continue moves on without importing.
+    Declined,
+    Running,
+    Done,
+}
+
+/// What Continue does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Proceed {
+    Next,
+    /// An import runs; Continue waits for it.
+    Wait,
+    /// Ask to import from this profile, then import.
+    Ask(import::Source),
+}
+
 /// What the device is called in the tour's text.
 pub const DEVICE: &str = if cfg!(target_os = "macos") {
     "Mac"
@@ -310,12 +330,50 @@ impl Flow {
         self.moved(t, 0);
     }
 
+    /// Picks the browser to come from; another one asks again. While an import runs the pick
+    /// stays, so the counts shown are the picked browser's.
     pub fn pick_source<K: Keystrokes>(&mut self, t: &Target<K>, source: Source) -> Follow {
+        if !self.can_pick_source() {
+            return Follow::default();
+        }
+        if self.choices.source != Some(source) {
+            self.bring = Bring::Unasked;
+        }
         self.choose(t, |c| c.pick_source(source))
+    }
+
+    fn can_pick_source(&self) -> bool {
+        self.bring != Bring::Running
+    }
+
+    pub fn bring(&self) -> Bring {
+        self.bring
+    }
+
+    pub fn set_bring(&mut self, bring: Bring) {
+        self.bring = bring;
+    }
+
+    /// An import that ended shows its counts and Continue moves on; one that failed asks again.
+    pub fn import_ended(&mut self, imported: bool) {
+        self.bring = if imported { Bring::Done } else { Bring::Unasked };
+    }
+
+    /// On the Bring scene the first Continue asks to import from the picked browser; once the
+    /// question is answered, Cancel included, Continue moves on.
+    pub fn proceed(&self) -> Proceed {
+        match (self.scene, self.bring) {
+            (Some(Scene::Bring), Bring::Running) => Proceed::Wait,
+            (Some(Scene::Bring), Bring::Unasked) => self.import_from().cloned().map_or(Proceed::Next, Proceed::Ask),
+            _ => Proceed::Next,
+        }
     }
 
     /// "Start fresh instead": Tarn's own layout, nothing imported, on to the looks.
     pub fn start_fresh<K: Keystrokes>(&mut self, t: &Target<K>) -> Follow {
+        if !self.can_pick_source() {
+            return Follow::default();
+        }
         let follow = self.pick_source(t, Source::Fresh);
         if follow.error.is_none() {
             self.go(t, Scene::Look);
@@ -539,6 +597,37 @@ mod tests {
         f.choose(&t, |c| c.tabs = TabPlacement::Top);
         f.every_detail(&t);
         assert!(!f.steps.contains(&Step::Address), "the address field moves only beside side tabs");
+    }
+
+    #[test]
+    fn continue_asks_once_and_the_pick_holds_while_importing() {
+        let store = Store::open_in_memory().unwrap();
+        let (t, mut f) = tour(&store, Client::Desktop);
+        assert_eq!(f.proceed(), Proceed::Next, "Hello has nothing to import");
+        f.next(&t);
+        assert_eq!(f.proceed(), Proceed::Next, "nothing picked");
+        f.pick_source(&t, Source::BraveOrEdge);
+        let brave = f.import_from().cloned().unwrap();
+        assert_eq!(f.proceed(), Proceed::Ask(brave.clone()));
+        f.set_bring(Bring::Declined);
+        assert_eq!(f.proceed(), Proceed::Next, "after Cancel, Continue moves on");
+        f.pick_source(&t, Source::BraveOrEdge);
+        assert_eq!(f.proceed(), Proceed::Next, "the same browser does not ask again");
+        f.pick_source(&t, Source::Chrome);
+        f.pick_source(&t, Source::BraveOrEdge);
+        assert_eq!(f.proceed(), Proceed::Ask(brave), "another browser asks again");
+        f.set_bring(Bring::Running);
+        assert_eq!(f.proceed(), Proceed::Wait);
+        assert!(!f.can_pick_source());
+        f.pick_source(&t, Source::Chrome);
+        assert!(f.start_fresh(&t).error.is_none());
+        assert_eq!((f.choices.source, f.scene()), (Some(Source::BraveOrEdge), Some(Scene::Bring)), "no other browser while importing");
+        f.import_ended(false);
+        assert_eq!(f.proceed(), Proceed::Ask(f.import_from().cloned().unwrap()), "a failed import asks again");
+        f.import_ended(true);
+        assert_eq!(f.proceed(), Proceed::Next);
+        f.pick_source(&t, Source::Chrome);
+        assert_eq!(f.bring(), Bring::Unasked);
     }
 
     #[test]

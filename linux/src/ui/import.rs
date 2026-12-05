@@ -97,7 +97,14 @@ pub fn can_import(ui: Ui) -> bool {
     target(ui).is_some_and(|(private, id)| core().import_target(private, id).is_ok())
 }
 
-pub fn ask_import(ui: Ui, source: Source, then: impl FnOnce(Option<(Source, bool)>) + 'static) {
+pub enum Answer {
+    Import(Source, bool),
+    Cancelled,
+    /// The space changed while Tarn was asking.
+    Moved,
+}
+
+pub fn ask_import(ui: Ui, source: Source, then: impl FnOnce(Answer) + 'static) {
     if ASKING.with(|a| a.replace(true)) {
         return;
     }
@@ -111,9 +118,9 @@ pub fn ask_import(ui: Ui, source: Source, then: impl FnOnce(Option<(Source, bool
         let everything = match answer.as_deref() {
             Some("all") => true,
             Some("some") => false,
-            _ => return,
+            _ => return then(Answer::Cancelled),
         };
-        then((target(ui) == asked).then_some((source, everything)));
+        then(if target(ui) == asked { Answer::Import(source, everything) } else { Answer::Moved });
     });
 }
 

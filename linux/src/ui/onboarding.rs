@@ -9,6 +9,7 @@ use browser_core::command::ENGINES;
 use browser_core::frame::Preset;
 use browser_core::layout::TabPlacement;
 use browser_core::onboarding::glide;
+use browser_core::onboarding::tour::{Bring, Proceed};
 use browser_core::onboarding::{
     self as setup, ANGLES, APPS, Bar, Choices, Client, Flow, Follow, SAMPLE_TABS, Scene, Source, Step, Target, import_step, privacy,
 };
@@ -22,6 +23,7 @@ use tarn_nsh_shared::motion::{animates, popping, reduced};
 use tarn_nsh_shared::tour::{self, Hooks, Shown};
 use tarn_nsh_shared::tour_art::turning_card;
 
+use super::import::Answer;
 use super::tools::note;
 use super::{Panel, Ui, act, read, show};
 use crate::browser::Browser;
@@ -49,7 +51,6 @@ pub struct Setup {
     pages: Vec<String>,
     /// The glide played, so Hello stands where it landed.
     glided: bool,
-    importing: bool,
     /// What the Bring scene's import brought of each kind.
     brought: Option<Vec<usize>>,
 }
@@ -59,7 +60,7 @@ impl PartialEq for Setup {
     fn eq(&self, o: &Self) -> bool {
         let shown = |s: &Setup| {
             let flow = (s.flow.scene(), s.flow.at, s.flow.steps.clone(), s.flow.choices.clone(), s.flow.editing(), s.flow.hue_shade());
-            (flow, s.error.clone(), s.intro, s.glided, s.importing, s.brought.clone())
+            (flow, s.flow.bring(), s.error.clone(), s.intro, s.glided, s.brought.clone())
         };
         shown(self) == shown(o)
     }
@@ -107,7 +108,7 @@ pub fn open(ui: Ui) -> bool {
         return false;
     };
     let icons = Source::ALL.iter().map(|s| installed_icon(s.desktop_icons())).chain((0..APPS.len()).map(|ix| installed_icon(setup::app_icons(ix).1))).collect();
-    ui.setup.set(Some(Setup { flow, error: None, intro: None, icons, pages, glided: false, importing: false, brought: None }));
+    ui.setup.set(Some(Setup { flow, error: None, intro: None, icons, pages, glided: false, brought: None }));
     let start = ui.snap.with_untracked(|s| !s.tab || s.blank);
     if start && ui.panel.get_untracked() != Panel::Setup {
         show(ui, Panel::Setup);
@@ -224,47 +225,42 @@ pub fn follow(ui: Ui) {
 
 /// Continue; on the Bring scene the first press asks, then imports from the browser picked.
 pub fn next(ui: Ui) {
-    let bring = ui.setup.with_untracked(|s| {
-        s.as_ref().filter(|s| s.flow.scene() == Some(Scene::Bring) && s.brought.is_none()).map(|s| (s.importing, s.flow.import_from().cloned()))
-    });
-    match bring {
-        Some((true, _)) => {}
-        Some((false, Some(_))) if !super::import::can_import(ui) => {
-            ui.setup.update(|s| s.iter_mut().for_each(|s| s.error = Some("Switch to a space of a normal profile to import into it.".into())));
-        }
-        Some((false, Some(source))) => super::import::ask_import(ui, source, move |answer| {
-            let still = ui.setup.with_untracked(|s| s.as_ref().is_some_and(|s| s.flow.scene() == Some(Scene::Bring) && s.brought.is_none() && !s.importing));
+    let set = move |f: &dyn Fn(&mut Setup)| ui.setup.update(|s| s.iter_mut().for_each(f));
+    match ui.setup.with_untracked(|s| s.as_ref().map(|s| s.flow.proceed())) {
+        Some(Proceed::Wait) | None => {}
+        Some(Proceed::Ask(_)) if !super::import::can_import(ui) => set(&|s| s.error = Some("Switch to a space of a normal profile to import into it.".into())),
+        Some(Proceed::Ask(source)) => super::import::ask_import(ui, source.clone(), move |answer| {
+            let still = ui.setup.with_untracked(|s| s.as_ref().is_some_and(|s| s.flow.proceed() == Proceed::Ask(source)));
             match answer {
-                Some((source, everything)) if still => bring_over(ui, source, everything),
-                None if still => {
-                    ui.setup.update(|s| s.iter_mut().for_each(|s| s.error = Some("Nothing was imported: the space changed while Tarn was asking.".into())))
-                }
+                Answer::Import(source, everything) if still => bring_over(ui, source, everything),
+                Answer::Cancelled if still => set(&|s| s.flow.set_bring(Bring::Declined)),
+                Answer::Moved if still => set(&|s| s.error = Some("Nothing was imported: the space changed while Tarn was asking.".into())),
                 _ => {}
             }
         }),
-        _ => run(ui, |s, t| s.flow.next(t)),
+        Some(Proceed::Next) => run(ui, |s, t| s.flow.next(t)),
     }
 }
 
 fn bring_over(ui: Ui, source: browser_core::import::Source, everything: bool) {
     let kinds = ui.setup.with_untracked(|s| s.as_ref().map(|s| s.flow.bring_kinds())).unwrap_or_default();
     let set = move |f: &dyn Fn(&mut Setup)| ui.setup.update(|s| s.iter_mut().for_each(f));
-    set(&|s| s.importing = true);
+    set(&|s| s.flow.set_bring(Bring::Running));
     let started = super::import::import_all(ui, source, everything, move |report| {
         let (brought, error) = match report {
-            Ok(Some(report)) => (import_step::brought(&kinds, &report), None),
-            Ok(None) => (vec![0; kinds.len()], Some(browser_core::import::summary("", None))),
-            Err(refused) => (vec![0; kinds.len()], Some(refused)),
+            Ok(Some(report)) => (Some(import_step::brought(&kinds, &report)), None),
+            Ok(None) => (Some(vec![0; kinds.len()]), Some(browser_core::import::summary("", None))),
+            Err(refused) => (None, Some(refused)),
         };
         set(&|s| {
-            s.importing = false;
-            s.brought = Some(brought.clone());
+            s.flow.import_ended(brought.is_some());
+            s.brought.clone_from(&brought);
             s.error.clone_from(&error);
         });
     });
     if !started {
         set(&|s| {
-            s.importing = false;
+            s.flow.set_bring(Bring::Unasked);
             s.error = Some("An import is already running.".into());
         });
     }
@@ -1251,7 +1247,7 @@ fn shown(s: &Setup) -> Option<Shown> {
         source: s.flow.choices.source,
         kinds: s.flow.bring_kinds(),
         brought: s.brought.clone(),
-        importing: s.importing,
+        importing: s.flow.bring() == Bring::Running,
         shield: s.flow.choices.shield,
         error: s.error.clone(),
     })
@@ -1264,6 +1260,15 @@ fn card(ui: Ui) -> Option<browser_core::shield_card::Card> {
         browser_core::shield_card::read(t.store, t.profile, false, name, t.now)
     })
     .flatten()
+}
+
+/// Picks a browser or starts fresh, and drops the counts once the core asks again.
+fn forget_import(s: &mut Setup, pick: impl FnOnce(&mut Flow) -> Follow) -> Follow {
+    let follow = pick(&mut s.flow);
+    if s.flow.bring() == Bring::Unasked {
+        s.brought = None;
+    }
+    follow
 }
 
 /// The tour's scenes, the glide over them on the first launch.
@@ -1280,18 +1285,8 @@ fn tour_panel(ui: Ui) -> AnyElement {
                 Follow::default()
             })
         }),
-        source: Box::new(move |source| {
-            run(ui, |s, t| {
-                s.brought = None;
-                s.flow.pick_source(t, source)
-            })
-        }),
-        fresh: Box::new(move || {
-            run(ui, |s, t| {
-                s.brought = None;
-                s.flow.start_fresh(t)
-            })
-        }),
+        source: Box::new(move |source| run(ui, |s, t| forget_import(s, |f| f.pick_source(t, source)))),
+        fresh: Box::new(move || run(ui, |s, t| forget_import(s, |f| f.start_fresh(t)))),
         look: Box::new(move |look| choose(ui, |c| c.pick_look(look))),
         tabs: Box::new(move |tabs| choose(ui, |c| c.tabs = tabs)),
         level: Box::new(move |level| choose(ui, |c| c.shield = level)),
