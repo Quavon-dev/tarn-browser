@@ -71,10 +71,10 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 - A long press on Back or Forward lists the pages that way in the tab, each with its title, site icon
   or initial and site, and picking one goes there, on every client. On macOS, Windows and Linux a
-  right-click on the button does the same, and the command palette has Show Back History and Show
-  Forward History. On iOS and Android the Gestures layout's page pill lists both ways on a long press
-  (it no longer copies the link there; Copy is in Share), and VoiceOver and TalkBack offer Back
-  History and Forward History as actions on it. The list is read from the tab when you ask and is
+  right-click on the button does the same, and the command palette and the History menu have Show
+  Back History and Show Forward History. On iOS and Android the Gestures layout's page pill lists both
+  ways on a long press (it no longer copies the link there; Copy is in Share). Screen readers offer
+  Back History and Forward History as actions on Back, Forward and the page pill. The list is read from the tab when you ask and is
   not kept, also in a private space.
 - On iOS and Android, the Gestures layout's deck of tab cards has a search field that narrows the
   cards to tabs whose title or address match, a Close All button that closes the space's unpinned
