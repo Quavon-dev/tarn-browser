@@ -16,6 +16,7 @@ import android.view.ContextThemeWrapper;
 import android.view.MenuItem;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
 import android.webkit.GeolocationPermissions;
@@ -156,10 +157,17 @@ final class TarnWebView implements NshComponent {
     private boolean documentStarted;
     private volatile boolean javaScriptOn;
     private boolean skipCache;
-    /** Mirrors {@code browser_core::gesture::scroll_due}. */
+    /** Mirrors {@code browser_core::gesture::scroll_due} and {@code by_user}. */
     private static final long SCROLL_EVERY_MS = 100;
+    private static final long FLING_GAP_MS = 100;
+    private static final long FLING_MS = 2500;
     private static final float AT_TOP = 4f;
-    private boolean touchedSinceLoad;
+    private float downX;
+    private float downY;
+    private boolean holding;
+    private boolean dragged;
+    private long userScrolledAt;
+    private long releasedAt;
     private float scrolledY = Float.NaN;
     private boolean scrolledEnd;
     private long scrolledAt;
@@ -795,10 +803,26 @@ final class TarnWebView implements NshComponent {
             linkMenu(menu, view);
             extensionMenu(menu, view);
         });
+        int slop = ViewConfiguration.get(view.getContext()).getScaledTouchSlop();
         view.setOnTouchListener((touched, event) -> {
-            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
-                touchedSinceLoad = true;
-                emit("pressed");
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    downX = event.getX();
+                    downY = event.getY();
+                    holding = true;
+                    dragged = false;
+                    emit("pressed");
+                    break;
+                case MotionEvent.ACTION_MOVE:
+                    if (Math.hypot(event.getX() - downX, event.getY() - downY) > slop) dragged = true;
+                    break;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    holding = false;
+                    releasedAt = SystemClock.elapsedRealtime();
+                    break;
+                default:
+                    break;
             }
             return false;
         });
@@ -1378,8 +1402,9 @@ final class TarnWebView implements NshComponent {
     }
 
     private void scrolled(float y, boolean end) {
-        if (!touchedSinceLoad) return;
         long now = SystemClock.elapsedRealtime();
+        if (!(dragged && (holding || (now - releasedAt <= FLING_MS && now - userScrolledAt <= FLING_GAP_MS)))) return;
+        userScrolledAt = now;
         boolean due = Float.isNaN(scrolledY)
             || (y != scrolledY && (now - scrolledAt >= SCROLL_EVERY_MS || (y <= AT_TOP && scrolledY > AT_TOP) || (end && !scrolledEnd)));
         if (!due) return;
@@ -1573,7 +1598,7 @@ final class TarnWebView implements NshComponent {
         public void onPageStarted(WebView view, String url, Bitmap favicon) {
             Hooks.log("started " + url);
             documentStarted = true;
-            touchedSinceLoad = false;
+            dragged = false;
             String answered = refusedFrame;
             refusedFrame = null;
             Page started = pending;

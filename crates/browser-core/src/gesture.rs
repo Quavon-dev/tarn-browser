@@ -101,9 +101,15 @@ pub const TUCK: f32 = 32.;
 pub const REVEAL: f32 = 16.;
 pub const AT_TOP: f32 = 4.;
 pub const SCROLL_EVERY_MS: u64 = 100;
+pub const FLING_GAP_MS: u64 = 100;
+pub const FLING_MS: u64 = 2500;
 
 pub fn scroll_due(last: Option<(f32, bool)>, since_ms: u64, (y, end): (f32, bool)) -> bool {
     last.is_none_or(|(last, was_end)| y != last && (since_ms >= SCROLL_EVERY_MS || (y <= AT_TOP && last > AT_TOP) || (end && !was_end)))
+}
+
+pub fn by_user(dragged: bool, holding: bool, since_release_ms: u64, since_last_ms: u64) -> bool {
+    dragged && (holding || (since_release_ms <= FLING_MS && since_last_ms <= FLING_GAP_MS))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -448,6 +454,16 @@ mod tests {
         assert_eq!(follow.scrolled(500. + TUCK, false, false), Some(true));
         follow.folded();
         assert_eq!(follow.scrolled(520., false, false), None, "the user's own swipe up starts afresh too");
+    }
+
+    #[test]
+    fn only_a_drag_and_the_fling_after_it_count_as_the_users_scroll() {
+        assert!(by_user(true, true, 0, 900), "dragging the page");
+        assert!(by_user(true, false, 16, 16), "its fling, frame after frame");
+        assert!(!by_user(true, false, 300, FLING_GAP_MS + 1), "the fling ended: a script's scroll after it");
+        assert!(!by_user(true, false, FLING_MS + 1, 16), "a page scrolling itself every frame after a drag");
+        assert!(!by_user(false, true, 0, 0), "a tap that jumps to a fragment");
+        assert!(!by_user(false, false, 0, 0), "find in page or a page's own scrolling");
     }
 
     #[test]
