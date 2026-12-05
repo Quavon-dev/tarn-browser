@@ -313,6 +313,11 @@ mod tests {
         take_looks(&private, &set.to_string());
         assert!(private.themes().unwrap().is_empty(), "withdrawn content is refused whatever hash it claims");
         assert!(lib::withdrawn(&private, &lib::sha256(withdrawn.as_bytes()), None), "the withdrawals come along");
+        let mut copy: serde_json::Value = serde_json::from_str(&looks(&main)).unwrap();
+        copy[crate::theme::DARK_SETTING]["sha256"] = lib::sha256(withdrawn.as_bytes()).into();
+        let other = Store::open_in_memory().unwrap();
+        take_looks(&other, &copy.to_string());
+        assert!(other.themes().unwrap().is_empty(), "a file that names a withdrawn original is refused whatever its content");
     }
 
     #[test]
