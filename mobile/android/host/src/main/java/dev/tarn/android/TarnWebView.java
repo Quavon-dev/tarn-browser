@@ -3,6 +3,7 @@
 
 package dev.tarn.android;
 
+import android.content.res.TypedArray;
 import android.graphics.Bitmap;
 import android.net.Uri;
 import android.net.http.SslCertificate;
@@ -212,7 +213,10 @@ final class TarnWebView implements NshComponent {
             case "zaps" -> zaps = parseZaps(value);
             case "sortDownloads" -> sortDownloads = Boolean.TRUE.equals(value);
             case "safeBrowsing" -> safeBrowsing = !Boolean.FALSE.equals(value);
-            case "dark" -> dark = Boolean.TRUE.equals(value);
+            case "dark" -> {
+                dark = Boolean.TRUE.equals(value);
+                pull.setProgressBackgroundColorSchemeColor(floating(dark));
+            }
             case "accent" -> {
                 if (value instanceof List<?> rgba && rgba.size() == 4 && rgba.stream().allMatch(c -> c instanceof Number)) {
                     float[] c = new float[4];
@@ -711,6 +715,16 @@ final class TarnWebView implements NshComponent {
             if (skipCache) web.getSettings().setCacheMode(WebSettings.LOAD_NO_CACHE);
             skipCache = false;
             shellLoad(loadUrl, loadOpener, loadFile);
+        }
+    }
+
+    private int floating(boolean dark) {
+        int theme = dark ? android.R.style.Theme_Material_NoActionBar : android.R.style.Theme_Material_Light_NoActionBar;
+        TypedArray attrs = new ContextThemeWrapper(context.getContext(), theme).obtainStyledAttributes(new int[] {android.R.attr.colorBackgroundFloating});
+        try {
+            return attrs.getColor(0, android.graphics.Color.WHITE);
+        } finally {
+            attrs.recycle();
         }
     }
 
