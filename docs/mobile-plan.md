@@ -1044,7 +1044,7 @@ pulling the page down from its top reloads it (`pullReload`). Which swipe
 switches tabs, opens or leaves the deck, tucks the bar away or closes a card is decided in the shared core, so
 a client that adds the layout reuses those thresholds rather than tuning its own. Deck previews are page
 captures held in memory only, a few at a time, taken when the deck opens or a sideways swipe starts, and dropped
-with their tab, on a space change or when the layout is left. While a sideways swipe runs, the page's capture
+with their tab, on a space change or when the layout is left. While a sideways swipe runs, the live page
 follows the finger and the neighbour's capture slides in beside it (`browser_core::gesture::pages`); a neighbour
 with no capture shows its icon and title instead, and with Reduce Motion the switch cross-fades.
 

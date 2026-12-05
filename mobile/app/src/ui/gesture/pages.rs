@@ -13,10 +13,42 @@ use crate::theme::Theme;
 pub struct Swiping {
     pub slide: AnimatedValue,
     pub fade: AnimatedValue,
-    pub shown: Option<TabKey>,
+    pub live: AnimatedValue,
+    pub pin: AnimatedValue,
     pub previous: Option<TabKey>,
     pub next: Option<TabKey>,
     pub turn: u64,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct PageSlide {
+    pub slide: AnimatedValue,
+    back: AnimatedValue,
+    ahead: AnimatedValue,
+}
+
+impl Default for PageSlide {
+    fn default() -> Self {
+        PageSlide { slide: animated_value(0.), back: animated_value(0.), ahead: animated_value(0.) }
+    }
+}
+
+impl PageSlide {
+    pub fn page(self) -> AnimatedNode {
+        let reach = 100_000.;
+        let right = self.slide.interpolate(&[0., reach], &[0., reach]).mul(&self.back);
+        right.add(&self.slide.interpolate(&[-reach, 0.], &[-reach, 0.]).mul(&self.ahead))
+    }
+
+    pub(super) fn lead(self, previous: bool, next: bool) {
+        self.back.set(moves::follow(1., previous));
+        self.ahead.set(moves::follow(1., next));
+    }
+
+    pub(super) fn stay(self) {
+        self.back.set(0.);
+        self.ahead.set(0.);
+    }
 }
 
 pub(in crate::ui) fn following(ui: Ui) -> impl IntoElement {
@@ -27,16 +59,11 @@ fn pages(ui: Ui, s: Swiping) -> View {
     let width = untracked(|| ui.area.get().size.width.0).max(1.);
     let (previous, next) = (s.previous.is_some(), s.next.is_some());
     let ends = [-width, 0., width].map(|dx| moves::pages(dx, width, previous, next));
-    let at = move |side: usize| s.slide.interpolate(&[-width, 0., width], &ends.map(|e| e[side]));
-    let reduced = m::reduced();
-    let place = move |pane: View, side: usize| if reduced { pane } else { pane.bind_translate_x(&at(side)) };
-    let shown = s.shown.map(|key| {
-        place(view().absolute().inset_0().child(dynamic(move || super::still(ui, key).map(|png| view().flex_1().bg(Theme::page).child(capture(png))))), 1)
+    let dx = s.slide.mul(&s.live).add(&s.pin);
+    let beside = [(0, s.previous), (2, s.next)].into_iter().filter(|_| !m::reduced()).filter_map(|(side, key)| {
+        let at = dx.interpolate(&[-width, 0., width], &ends.map(|e| e[side]));
+        Some(view().absolute().inset_0().bg(Theme::surface).child(beside(ui, key?)).bind_translate_x(&at))
     });
-    let beside = [(0, s.previous), (2, s.next)]
-        .into_iter()
-        .filter(|_| !reduced)
-        .filter_map(|(side, key)| Some(place(view().absolute().inset_0().bg(Theme::surface).child(beside(ui, key?)), side)));
     view()
         .absolute()
         .inset_0()
@@ -44,7 +71,7 @@ fn pages(ui: Ui, s: Swiping) -> View {
         .pointer_events(PointerEvents::None)
         .accessibility_elements_hidden(true)
         .bind_opacity(&s.fade)
-        .children(shown.into_iter().chain(beside).collect::<Vec<_>>())
+        .children(beside.collect::<Vec<_>>())
 }
 
 fn capture(png: std::sync::Arc<str>) -> impl IntoElement {

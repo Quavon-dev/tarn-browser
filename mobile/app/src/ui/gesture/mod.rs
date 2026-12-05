@@ -22,7 +22,7 @@ use crate::theme::{MARK_SIZE, Paint, TOUCH_TARGET, Theme, themed};
 
 pub(super) use bar::bottom;
 pub(super) use deck::{deck, top_of_face};
-pub(super) use pages::{Swiping, following};
+pub(super) use pages::{PageSlide, Swiping, following};
 
 const MARK: f32 = MARK_SIZE * 1.3;
 const BREATH: Duration = Duration::from_millis(3200);

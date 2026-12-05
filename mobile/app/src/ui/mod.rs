@@ -136,6 +136,7 @@ pub struct Ui {
     pub collapsed: Signal<bool>,
     pub stills: Signal<u64>,
     pub swiping: Signal<Option<gesture::Swiping>>,
+    pub page_slide: gesture::PageSlide,
     pub listing: Signal<bool>,
     pub page_overlay: Signal<Option<tarn_nsh_shared::page_overlay::Overlay>>,
     pub popovers: mac::popovers::Anchors,
@@ -481,6 +482,7 @@ fn web_view(ui: Ui, item: ReadSignal<ViewProps>) -> impl IntoElement {
         .flex_1();
     let focused = move || ui.read(|s| s.model.active == Some(key)) || ui.dragging.get().is_some_and(|(_, over)| over == Some(key));
     view()
+        .bind_translate_x(&ui.page_slide.page())
         .style_with(move |s| match ui.panes.share(key).filter(|_| ui.wide()).or_else(|| ui.pane(key)) {
             Some((x, y, w, h)) => {
                 s.absolute().left(relative(x)).top(relative(y)).w(relative(w)).h(relative(h)).p(px(PANE_GAP)).border_1().border_color(if focused() {
@@ -926,6 +928,7 @@ pub fn App() -> impl IntoElement {
         collapsed: signal(false),
         stills: signal(0),
         swiping: signal(None),
+        page_slide: Default::default(),
         listing: signal(false),
         root: Owner::current(),
         page_overlay: signal(None),

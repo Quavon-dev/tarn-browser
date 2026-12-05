@@ -68,12 +68,13 @@ fn sideways(ui: Ui, row: View, slide: AnimatedValue) -> View {
     let width = Rc::new(Cell::new(0.));
     let laid = width.clone();
     let (fade, turns) = (animated_value(1.), Rc::new(Cell::new(0)));
+    let (live, pin) = (animated_value(1.), animated_value(0.));
     row.on_layout(move |b: &Bounds<Points>| laid.set(b.size.width.0))
         .claim_touches(TouchClaim::on_pan(PanActivation::horizontal(px(moves::SLOP), px(moves::SLOP))))
         .pan_values(Some(&slide), None)
         .on_pan_start(move |_: &PanEvent| {
             turns.set(turns.get() + 1);
-            follow(ui, slide, fade, turns.get());
+            follow(ui, Swiping { slide, fade, live, pin, previous: None, next: None, turn: turns.get() });
         })
         .on_pan_end(move |e: &PanEvent| {
             let swipe = (!e.cancelled)
@@ -85,19 +86,24 @@ fn sideways(ui: Ui, row: View, slide: AnimatedValue) -> View {
         })
 }
 
-fn follow(ui: Ui, slide: AnimatedValue, fade: AnimatedValue, turn: u64) {
+fn follow(ui: Ui, swiping: Swiping) {
     remember(ui);
     let (active, previous, next) = ui.read(|s| {
         let (order, active) = (s.model.visible_tab_order(), s.model.active);
         (active, moves::neighbour(&order, active, Swipe::Previous), moves::neighbour(&order, active, Swipe::Next))
     });
-    fade.set(1.);
-    let shown = active.filter(|_| page_shown(ui));
-    ui.swiping.set(Some(Swiping { slide, fade, shown, previous, next, turn }));
+    swiping.fade.set(1.);
+    swiping.live.set(1.);
+    swiping.pin.set(0.);
+    if page_shown(ui) && !m::reduced() && active.is_some_and(|key| ui.pane(key).is_none()) {
+        ui.page_slide.lead(previous.is_some(), next.is_some());
+    }
+    ui.swiping.set(Some(Swiping { previous, next, ..swiping }));
 }
 
 fn followed(ui: Ui, turn: u64) {
     if ui.swiping.get_untracked().is_some_and(|s| s.turn == turn) {
+        ui.page_slide.stay();
         ui.swiping.set(None);
     }
 }
@@ -148,17 +154,22 @@ fn switch(ui: Ui, swipe: Swipe, slide: AnimatedValue, width: f32) {
         } else {
             slide.timing(away, m::ms(SWAP_OUT), Easing::EaseIn).await;
         }
+        ui.page_slide.stay();
+        if let Some(s) = following {
+            s.pin.set(if reduced { 0. } else { away });
+            s.live.set(0.);
+        }
         ui.act(|s| {
             s.activate(key);
             Vec::new()
         });
-        if let Some(s) = following {
-            s.fade.timing(0., m::ms(FADE), Easing::EaseOut).await;
-            followed(ui, s.turn);
-        }
         if !reduced {
             slide.set(-away * 0.6);
             settle(slide);
+        }
+        if let Some(s) = following {
+            s.fade.timing(0., m::ms(FADE), Easing::EaseOut).await;
+            followed(ui, s.turn);
         }
     });
 }
@@ -175,7 +186,12 @@ fn fold(ui: Ui, collapse: bool) {
 }
 
 fn full(ui: Ui) -> View {
-    let (slide, rise) = (animated_value(0.), animated_value(0.));
+    let (slide, rise) = (ui.page_slide.slide, animated_value(0.));
+    cleanup(move || {
+        ui.page_slide.stay();
+        slide.set(0.);
+        ui.swiping.set(None);
+    });
     let overview = computed(move || super::overview(ui));
     let page = computed(move || page_shown(ui) && !overview.get());
     let near = computed(move || {
