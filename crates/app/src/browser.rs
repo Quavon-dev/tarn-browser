@@ -758,6 +758,9 @@ impl Browser {
                 b.menu.reset();
                 b.sync_shared(window, cx);
                 b.follow_space_theme(window, cx);
+                if b.model.active.is_none() && !b.overlay_open() && b.setup.is_none() {
+                    b.open_command(CommandMode::NewTab, window, cx);
+                }
             } else if b.inline_editing() && !b.command.read(cx).menu_open() {
                 b.close_command(window, cx);
             }

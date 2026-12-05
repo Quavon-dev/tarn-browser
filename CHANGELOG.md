@@ -468,6 +468,8 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
+- On macOS and Windows, a window with no tab open takes your typing in its start card when you come
+  back to it, as it does when Tarn starts in front.
 - On iOS and Android the address field opens the full keyboard with a space bar, so you can type a
   search as well as an address. It used to open the URL keyboard, which on iOS has no space bar.
 - Sync picks up changes from your other devices within seconds on macOS, Windows and Linux, as
