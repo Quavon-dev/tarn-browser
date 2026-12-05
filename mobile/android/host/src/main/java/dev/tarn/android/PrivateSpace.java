@@ -15,12 +15,15 @@ import android.widget.EditText;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.security.SecureRandom;
 import java.util.List;
 import java.util.regex.Pattern;
 
 final class PrivateSpace {
     static final String EXTRA_SESSION = "dev.tarn.android.session";
+    private static final String LOOKS_FILE = "looks.json";
     private static final String TAG = "tarn";
     private static final Pattern SESSION = Pattern.compile("^[0-9a-f]{32}$");
     private static final String PROCESS_SUFFIX = ":private";
@@ -48,17 +51,31 @@ final class PrivateSpace {
         return new File(root(context), session);
     }
 
+    static File files(Context context, String session) {
+        return new File(sessionDir(context, session), "files");
+    }
+
     private static File tokens(Context context) {
         return new File(context.getNoBackupFilesDir(), "private-tokens");
     }
 
-    static void open(Context context) {
+    static void open(Context context, String looks) {
         if (!running(context)) sweep(context, false);
         String session = newSession();
         if (!issueToken(context, session)) return;
+        writeLooks(files(context, session), looks);
         context.startActivity(new Intent(context, PrivateActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 .putExtra(EXTRA_SESSION, session));
+    }
+
+    private static void writeLooks(File files, String looks) {
+        try {
+            if (!files.isDirectory() && !files.mkdirs()) return;
+            Files.write(new File(files, LOOKS_FILE).toPath(), looks.getBytes(StandardCharsets.UTF_8));
+        } catch (IOException e) {
+            Log.w(TAG, "private space opens with its own looks", e);
+        }
     }
 
     private static boolean issueToken(Context context, String session) {

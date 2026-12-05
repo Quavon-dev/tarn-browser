@@ -633,6 +633,129 @@ pub fn reset(store: &Store) -> Result<(), String> {
     Selection { dark: ThemeRef::DARK, light: ThemeRef::LIGHT, match_system: true }.save(store).map_err(|e| e.to_string())
 }
 
+/// An installed theme, effect or backdrop that a look setting names, as another store installs it.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct Carried {
+    id: Id,
+    source: String,
+    css: String,
+    repo_id: i64,
+    owner_id: i64,
+    tag: String,
+    sha256: String,
+    #[serde(default)]
+    page_css: bool,
+    #[serde(default)]
+    your_colours: bool,
+}
+
+/// What `prefs::looks` sends for the look setting `key` set to `value`: the value itself, or the
+/// file it names. Nothing for a file that is gone or withdrawn.
+pub(crate) fn carry(store: &Store, key: &str, value: String) -> Option<serde_json::Value> {
+    let your_colours = store.setting(YOUR_COLOURS_THEME).ok().flatten().and_then(|v| v.parse::<Id>().ok());
+    let carried = match key {
+        theme::DARK_SETTING | theme::LIGHT_SETTING => match ThemeRef::parse(&value) {
+            Some(ThemeRef::Stored(id)) => store.theme(id).ok().flatten().map(|t| Carried {
+                id,
+                source: t.source,
+                css: t.css,
+                repo_id: t.repo_id,
+                owner_id: t.owner_id,
+                tag: t.tag,
+                sha256: t.sha256,
+                page_css: t.page_css,
+                your_colours: your_colours == Some(id),
+            }),
+            _ => return Some(value.into()),
+        },
+        SEARCH_EFFECT_SETTING => match EffectChoice::parse(&value) {
+            Some(EffectChoice::Installed(id)) => store.effect(id).ok().flatten().map(|e| Carried {
+                id,
+                source: e.source,
+                css: e.css,
+                repo_id: e.repo_id,
+                owner_id: e.owner_id,
+                tag: e.tag,
+                sha256: e.sha256,
+                page_css: false,
+                your_colours: false,
+            }),
+            _ => return Some(value.into()),
+        },
+        BACKDROP_SETTING => match BackdropChoice::parse(&value) {
+            Some(BackdropChoice::Installed(id)) => store.backdrop(id).ok().flatten().map(|b| Carried {
+                id,
+                source: b.source,
+                css: b.css,
+                repo_id: b.repo_id,
+                owner_id: b.owner_id,
+                tag: b.tag,
+                sha256: b.sha256,
+                page_css: false,
+                your_colours: false,
+            }),
+            _ => return Some(value.into()),
+        },
+        _ => return Some(value.into()),
+    }?;
+    if carried_withdrawn(store, &carried) {
+        return None;
+    }
+    serde_json::to_value(carried).ok()
+}
+
+fn carried_withdrawn(store: &Store, carried: &Carried) -> bool {
+    withdrawn(store, &carried.sha256, u64::try_from(carried.repo_id).ok().filter(|r| *r > 0)) || withdrawn(store, &sha256(carried.css.as_bytes()), None)
+}
+
+/// Installs a file `carry` sent for `key`, parsed and checked as any install is, and returns the
+/// setting's value that names it. `themes` maps the sending store's theme ids to this store's, so a
+/// theme named twice is installed once.
+pub(crate) fn take_carried(store: &Store, key: &str, value: serde_json::Value, themes: &mut std::collections::HashMap<Id, Id>) -> Option<String> {
+    let carried: Carried = serde_json::from_value(value).ok()?;
+    if carried_withdrawn(store, &carried) {
+        return None;
+    }
+    let Carried { id, source, css, repo_id, owner_id, tag, sha256, page_css, your_colours } = carried;
+    let origin = Origin { repo_id, owner_id, tag, sha256 };
+    let now = crate::now();
+    match key {
+        theme::DARK_SETTING | theme::LIGHT_SETTING => {
+            let taken = match themes.get(&id) {
+                Some(taken) => *taken,
+                None => {
+                    let taken = theme::save(store, 0, &source, &css, origin, now).ok()?;
+                    set_page_css(store, taken, page_css).ok()?;
+                    if your_colours {
+                        store.set_setting(YOUR_COLOURS_THEME, &taken.to_string()).ok()?;
+                    }
+                    themes.insert(id, taken);
+                    taken
+                }
+            };
+            Some(ThemeRef::Stored(taken).key())
+        }
+        SEARCH_EFFECT_SETTING => crate::effect_file::save(store, 0, &source, &css, origin, now).ok().map(|id| EffectChoice::Installed(id).key()),
+        BACKDROP_SETTING => crate::backdrop_file::save(store, 0, &source, &css, origin, now).ok().map(|id| BackdropChoice::Installed(id).key()),
+        _ => None,
+    }
+}
+
+/// The withdrawn file hashes and repositories of `store`, as `take_withdrawals` merges them.
+pub(crate) fn withdrawals(store: &Store) -> serde_json::Value {
+    remember_withdrawn_repos(store);
+    serde_json::json!([revoked(store), store.setting(REVOKED_REPOS_SETTING).ok().flatten().unwrap_or_default()])
+}
+
+pub(crate) fn take_withdrawals(store: &Store, value: &serde_json::Value) {
+    let (Some(hashes), Some(repos)) = (value[0].as_str(), value[1].as_str()) else { return };
+    let hashes = shield::revocations::merge(hashes, &shield::revocations::Revocations::default());
+    merge_revocations(store, &shield::revocations::Revocations { sha256: hashes.lines().map(str::to_owned).collect() });
+    let stored = store.setting(REVOKED_REPOS_SETTING).ok().flatten().unwrap_or_default();
+    let all: BTreeSet<u64> = stored.lines().chain(repos.lines()).filter_map(|l| l.parse().ok()).collect();
+    store.set_setting(REVOKED_REPOS_SETTING, &all.iter().map(u64::to_string).collect::<Vec<_>>().join("\n")).ok();
+}
+
 pub const YOUR_COLOURS_SETTING: &str = "your_colours";
 const YOUR_COLOURS_THEME: &str = "your_colours.theme";
 pub const YOUR_COLOURS_NAME: &str = "Your Colours";

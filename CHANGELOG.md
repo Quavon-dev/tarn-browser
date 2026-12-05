@@ -461,6 +461,9 @@ All notable changes to Tarn are documented in this file. The format is based on
   card with the Glass style on, on every client.
 - In Settings, an open section under More, such as Themes, shows its content right below its
   heading instead of after every other section, on every client.
+- On Android, the status bar shows dark icons on light screens and light icons on dark ones, also after the system switches between them.
+- On Android, switching between light and dark no longer reloads the open page; the page switches its colours in place.
+- On Android, the private space uses the layout, logo and theme you picked, instead of the defaults.
 - On iOS and Android, menu tiles grow with large text and wrap their label instead of cutting it off.
 - On iOS, Android and Linux, VoiceOver and TalkBack reach each button of a confirmation sheet on
   its own, instead of reading the whole sheet as one button.

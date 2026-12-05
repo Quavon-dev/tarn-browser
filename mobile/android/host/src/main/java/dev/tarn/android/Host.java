@@ -377,8 +377,8 @@ final class Host {
         MAIN.post(() -> Stores.release(app, session));
     }
 
-    static void openPrivateSpace() {
-        MAIN.post(() -> PrivateSpace.open(app));
+    static void openPrivateSpace(String looks) {
+        MAIN.post(() -> PrivateSpace.open(app, looks));
     }
 
     static void closePrivateSpace() {

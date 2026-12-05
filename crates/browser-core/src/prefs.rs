@@ -199,6 +199,72 @@ pub fn accented(tokens: Tokens, store: &Store) -> Tokens {
     }
 }
 
+/// The settings that say only how Tarn looks. Android's private space runs in a process with a
+/// store of its own, which takes these from the main store when it opens (`looks`, `take_looks`).
+pub const LOOKS: [&str; 22] = [
+    crate::layout::SETTING,
+    crate::layout::TABS_SETTING,
+    ORIGINAL_LOGO.key,
+    REDUCE_MOTION.key,
+    HAPTICS.key,
+    COMPACT.key,
+    COMPACT_TOOLBAR.key,
+    ACCENT,
+    crate::theme::DARK_SETTING,
+    crate::theme::LIGHT_SETTING,
+    crate::theme::MATCH_SYSTEM_SETTING,
+    crate::theme_library::SEARCH_EFFECT_SETTING,
+    crate::theme_library::BACKDROP_SETTING,
+    crate::theme_library::DESIGN_SETTING,
+    crate::theme_library::TRANSPARENCY_SETTING,
+    crate::theme_library::CORNERS_SETTING,
+    crate::theme_library::CLASSIC_CORNERS_SETTING,
+    crate::theme_library::GLASS_BLUR.key,
+    crate::theme_library::LIQUID_CLEARNESS_SETTING,
+    crate::theme_library::LIQUID_CLEAR.key,
+    crate::theme_library::YOUR_COLOURS_SETTING,
+    crate::frame::SETTING,
+];
+const MAX_LOOK: usize = 256;
+const WITHDRAWN: &str = "theme.withdrawn";
+/// The most `looks` writes: each carried file at its limit with every byte escaped, both withdrawal
+/// lists from a filter bundle and the catalog, and the listed settings.
+pub const MAX_LOOKS_BYTES: usize = 6 * (2 * crate::theme::MAX_THEME_BYTES + crate::effect_file::MAX_EFFECT_BYTES + crate::backdrop_file::MAX_BACKDROP_BYTES)
+    + 2 * 2 * 65 * shield::revocations::MAX_HASHES
+    + LOOKS.len() * (MAX_LOOK + 64);
+
+/// The look settings of `store`, with the installed theme, effect and backdrop they name and the
+/// files and repositories withdrawn from it.
+pub fn looks(store: &Store) -> String {
+    let mut set: serde_json::Map<String, serde_json::Value> =
+        LOOKS.iter().filter_map(|key| Some(((*key).to_owned(), crate::theme_library::carry(store, key, store.setting(key).ok().flatten()?)?))).collect();
+    set.insert(WITHDRAWN.to_owned(), crate::theme_library::withdrawals(store));
+    serde_json::Value::Object(set).to_string()
+}
+
+/// Takes the listed settings of `looks`, installing the files they carry as any install would,
+/// after merging the withdrawals it carries.
+pub fn take_looks(store: &Store, json: &str) {
+    if json.len() > MAX_LOOKS_BYTES {
+        return;
+    }
+    let Ok(serde_json::Value::Object(mut set)) = serde_json::from_str(json) else { return };
+    if let Some(withdrawn) = set.remove(WITHDRAWN) {
+        crate::theme_library::take_withdrawals(store, &withdrawn);
+    }
+    let mut themes = std::collections::HashMap::new();
+    for (key, value) in set.into_iter().filter(|(key, _)| LOOKS.contains(&key.as_str())) {
+        let value = match value {
+            serde_json::Value::String(value) => Some(value).filter(|v| v.len() <= MAX_LOOK),
+            serde_json::Value::Object(_) => crate::theme_library::take_carried(store, &key, value, &mut themes),
+            _ => None,
+        };
+        if let Some(value) = value {
+            store.set_setting(&key, &value).ok();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -211,6 +277,93 @@ mod tests {
         assert!(!SIDEBAR_TOOLBAR.on(&store), "someone who picked a toolbar before keeps it");
         assert!(SIDEBAR_CARDS.on(&store) && SIDEBAR_CHATS.on(&store), "the sidebar is the same with every toolbar");
         assert_eq!(stored_default(&store, GESTURES), GESTURES.default);
+    }
+
+    #[test]
+    fn only_how_tarn_looks_goes_to_another_store() {
+        let main = Store::open_in_memory().unwrap();
+        crate::layout::Layout::Touch.save(&main).unwrap();
+        assert!(ORIGINAL_LOGO.set(&main, true) && set_accent_choice(&main, 3));
+        main.set_setting(crate::theme::DARK_SETTING, "koi").unwrap();
+        main.set_setting(NEW_TAB_START_PAGE.key, "on").unwrap();
+        let private = Store::open_in_memory().unwrap();
+        take_looks(&private, &looks(&main));
+        assert_eq!(crate::layout::Layout::load(&private), crate::layout::Layout::Touch);
+        assert!(ORIGINAL_LOGO.on(&private) && accent_choice(&private) == 3);
+        assert_eq!(private.setting(crate::theme::DARK_SETTING).unwrap().as_deref(), Some("koi"));
+        assert!(!NEW_TAB_START_PAGE.on(&private), "behaviour stays the private store's own");
+        take_looks(&private, &format!(r#"{{"{}":"on","{}":"{}"}}"#, NEW_TAB_START_PAGE.key, ACCENT, "x".repeat(MAX_LOOK + 1)));
+        assert!(!NEW_TAB_START_PAGE.on(&private) && accent_choice(&private) == 3, "an unlisted key or an overlong value is dropped");
+        take_looks(&private, "not json");
+        take_looks(&private, &format!(r#"{{"{}":"{}"}}{}"#, crate::layout::SETTING, crate::layout::Layout::Gesture.key(), " ".repeat(MAX_LOOKS_BYTES)));
+        assert_eq!(crate::layout::Layout::load(&private), crate::layout::Layout::Touch, "an oversized file is refused");
+    }
+
+    #[test]
+    fn the_other_store_refuses_a_withdrawn_file_on_its_own() {
+        use crate::theme_library as lib;
+        let main = Store::open_in_memory().unwrap();
+        let withdrawn = "@tarn-theme { name: Gone; scheme: dark; } :root { --tarn-accent: #660000; }";
+        lib::add(&main, withdrawn, 1).unwrap();
+        lib::merge_revocations(&main, &shield::revocations::Revocations { sha256: vec![lib::sha256(withdrawn.as_bytes())] });
+        lib::add(&main, "@tarn-theme { name: Mine; scheme: dark; } :root { --tarn-accent: #224466; }", 1).unwrap();
+        let mut set: serde_json::Value = serde_json::from_str(&looks(&main)).unwrap();
+        set[crate::theme::DARK_SETTING]["css"] = withdrawn.into();
+        let private = Store::open_in_memory().unwrap();
+        take_looks(&private, &set.to_string());
+        assert!(private.themes().unwrap().is_empty(), "withdrawn content is refused whatever hash it claims");
+        assert!(lib::withdrawn(&private, &lib::sha256(withdrawn.as_bytes()), None), "the withdrawals come along");
+        let mut copy: serde_json::Value = serde_json::from_str(&looks(&main)).unwrap();
+        copy[crate::theme::DARK_SETTING]["sha256"] = lib::sha256(withdrawn.as_bytes()).into();
+        let other = Store::open_in_memory().unwrap();
+        take_looks(&other, &copy.to_string());
+        assert!(other.themes().unwrap().is_empty(), "a file that names a withdrawn original is refused whatever its content");
+    }
+
+    #[test]
+    fn a_carried_theme_keeps_its_website_styles_and_your_colours() {
+        use crate::theme_library as lib;
+        let main = Store::open_in_memory().unwrap();
+        let tint = lib::Tint { colours: vec![0x224466], intensity: 60, angle: 135, light: false };
+        let id = lib::set_your_colours(&main, &tint, 1).unwrap();
+        lib::set_page_css(&main, id, false).unwrap();
+        crate::theme::Selection { dark: crate::theme::ThemeRef::Stored(id), light: crate::theme::ThemeRef::Stored(id), match_system: true }
+            .save(&main)
+            .unwrap();
+        let private = Store::open_in_memory().unwrap();
+        take_looks(&private, &looks(&main));
+        let themes = private.themes().unwrap();
+        assert_eq!(themes.len(), 1, "one theme named twice is installed once");
+        assert!(!themes[0].page_css);
+        assert!(lib::your_colours_active(&private));
+        let selection = crate::theme::Selection::load(&private);
+        assert_eq!((selection.dark, selection.light), (crate::theme::ThemeRef::Stored(themes[0].id), crate::theme::ThemeRef::Stored(themes[0].id)));
+    }
+
+    #[test]
+    fn installed_looks_go_to_another_store_as_files_it_installs_again() {
+        use crate::theme_library as lib;
+        let main = Store::open_in_memory().unwrap();
+        let theme = "@tarn-theme { name: Mine; scheme: dark; } :root { --tarn-accent: #224466; }";
+        lib::add(&main, theme, 1).unwrap();
+        lib::add_effect(&main, ":root { --tarn-effect: flames }", 1).unwrap();
+        lib::add_backdrop(&main, "@tarn-backdrop { name: Rain; } @tarn-layer particles { motion: fall; colors: #8ab4ff; }", 1).unwrap();
+        lib::set_blur(&main, false).unwrap();
+        main.set_setting(lib::YOUR_COLOURS_SETTING, "224466;60;135;dark").unwrap();
+        let private = Store::open_in_memory().unwrap();
+        take_looks(&private, &looks(&main));
+        let active = lib::current(&private, false, false);
+        assert_eq!((active.parsed.meta.name.as_str(), active.notice), ("Mine", None));
+        assert_eq!((lib::effect_notice(&private), lib::backdrop_notice(&private)), (None, None));
+        assert_eq!(private.backdrop(1).unwrap().unwrap().name, "Rain");
+        assert!(!lib::GLASS_BLUR.on(&private));
+        assert_eq!(private.setting(lib::YOUR_COLOURS_SETTING).unwrap().as_deref(), Some("224466;60;135;dark"));
+        lib::merge_revocations(&main, &shield::revocations::Revocations { sha256: vec![lib::sha256(theme.as_bytes())] });
+        let fresh = Store::open_in_memory().unwrap();
+        take_looks(&fresh, &looks(&main));
+        let active = lib::current(&fresh, false, false);
+        assert_eq!((active.id, active.notice), (crate::theme::ThemeRef::DARK, None), "a withdrawn theme stays behind");
+        assert!(fresh.themes().unwrap().is_empty());
     }
 
     #[test]

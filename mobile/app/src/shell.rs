@@ -27,6 +27,8 @@ pub const LIVE_TABS_DEFAULT: usize = 1;
 pub const FILTER_SWITCHES: [(&str, &str, bool); 4] =
     [("block_ads", "Ads", true), ("block_trackers", "Trackers", true), ("block_annoyances", "Cookie banners", true), ("block_malware", "Malware", true)];
 pub const BURNER_PREFIX: &str = "burner:";
+/// What Android's main process writes into a new private session's data folder before starting it: `prefs::looks` of the main store.
+pub const LOOKS_FILE: &str = "looks.json";
 
 /// Whether the user typed input into the tab's committed page, as read when the tab left the screen; sleeping would lose it.
 fn types_in(kept: &HashMap<TabKey, (String, engine::page_scripts::PageKeep)>, pages: &HashMap<TabKey, Page>, key: TabKey) -> bool {
@@ -225,6 +227,15 @@ pub(crate) fn downloads_sink() -> Rc<dyn Fn(engine::Event)> {
 impl<D: Platform> Shell<D> {
     pub fn open(dir: &Path) -> Self {
         let core = Core::open(dir, false);
+        if D::private_process()
+            && let Ok(file) = std::fs::File::open(dir.join(LOOKS_FILE))
+        {
+            let mut looks = String::new();
+            if std::io::Read::read_to_string(&mut std::io::Read::take(file, browser_core::prefs::MAX_LOOKS_BYTES as u64 + 1), &mut looks).is_ok() {
+                browser_core::prefs::take_looks(&core.disk, &looks);
+            }
+            std::fs::remove_file(dir.join(LOOKS_FILE)).ok();
+        }
         let mut model = Model::new(browser_core::settings::live_tabs_or(&core.disk, LIVE_TABS_DEFAULT));
         model.reload_spaces(&core);
         let ix = if D::private_process() {
@@ -911,7 +922,7 @@ impl<D: Platform> Shell<D> {
     }
 
     pub fn enter_private(&mut self) {
-        if let Some(started) = D::open_private_space() {
+        if let Some(started) = D::open_private_space(&browser_core::prefs::looks(&self.core.disk)) {
             if !started {
                 self.toast_as(browser_core::toast::Tone::Warning, "The private space could not be opened.".into());
             }
