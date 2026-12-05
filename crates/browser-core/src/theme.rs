@@ -1438,6 +1438,20 @@ pub fn drawn_glass(t: &Tokens, clearness: u8, behind: Behind) -> DrawnGlass {
     DrawnGlass { tint: tint(opacity), rim, rim_low, sheen }
 }
 
+/// The haze the system's Liquid Glass lays over what it shows, dark then light, as measured on
+/// macOS 26 at the default clearness over a white and a near-black page.
+const SYSTEM_GLASS_VEIL: [u32; 2] = [0x8e8e8e2f, 0xcbcbcb6c];
+
+pub fn glass_ink(t: &Tokens, tint: u32, under: u32) -> Option<[u32; 3]> {
+    let veil = if luminance(t.surface) > 0.5 { SYSTEM_GLASS_VEIL[1] } else { SYSTEM_GLASS_VEIL[0] };
+    let glass = over(veil, over(tint, under | 0xff));
+    if contrast(t.text, glass) >= 4.5 {
+        return None;
+    }
+    let ink = [Tokens::LIGHT, Tokens::DARK].into_iter().max_by(|a, b| contrast(a.text, glass).total_cmp(&contrast(b.text, glass)))?;
+    Some([ink.text, ink.muted, ink.faint])
+}
+
 /// Moves each text colour towards white or black until it reaches its floor on every background
 /// it sits on. When no colour can (light and dark backgrounds mixed), the text and background
 /// colours go back to the scheme's defaults. Returns what it changed.
@@ -1945,6 +1959,27 @@ mod tests {
         for bg in [t.tokens.panel_row, t.tokens.surface] {
             assert!(contrast(t.tokens.text, over(t.tokens.well, over(bg, t.tokens.backdrop.from | 0xff))) >= 4.5);
         }
+    }
+
+    #[test]
+    fn text_on_liquid_glass_turns_dark_over_a_bright_page_and_light_over_a_dark_one() {
+        let tint = |t: &Tokens| t.surface & 0xffffff00 | 0x45;
+        let (dark, light) = (Tokens::DARK, Tokens::LIGHT);
+        assert_eq!(glass_ink(&dark, tint(&dark), 0x111111ff), None);
+        assert_eq!(glass_ink(&dark, tint(&dark), 0xffffffff), Some([light.text, light.muted, light.faint]));
+        assert_eq!(glass_ink(&light, tint(&light), 0xffffffff), None);
+        assert_eq!(glass_ink(&light, tint(&light), 0x111111ff), None, "the light glass stays light enough for dark text");
+        for t in [dark, light] {
+            let veil = if luminance(t.surface) > 0.5 { SYSTEM_GLASS_VEIL[1] } else { SYSTEM_GLASS_VEIL[0] };
+            for grey in (0..=255).step_by(15) {
+                let under = grey << 24 | grey << 16 | grey << 8 | 0xff;
+                let glass = over(veil, over(tint(&t), under));
+                let shown = glass_ink(&t, tint(&t), under).map_or(t.text, |[text, ..]| text);
+                let best = [t.text, light.text, dark.text].map(|c| contrast(c, glass)).into_iter().fold(0., f32::max);
+                assert!(contrast(shown, glass) >= 4.5 || contrast(shown, glass) >= best, "{under:08x}");
+            }
+        }
+        assert_eq!(glass_ink(&dark, dark.surface | 0xff, 0xffffffff), None, "opaque glass keeps the theme's text");
     }
 
     #[test]

@@ -269,6 +269,9 @@ impl Browser {
             window.focus(&self.focus_handle(cx));
         }
         let start = (self.command_mode.is_some() && !self.inline_editing()) || self.model.active.is_none();
+        if self.shell_active(window) {
+            ui::theme::Theme::set_page_colour(if start { None } else { self.active_view().and_then(|v| v.page_colour()) });
+        }
         let watch = self.watch.element(start, [self.start_backdrop.entity_id(), self.search_fx.entity_id()], window, cx);
         let mut root = self.root_shell(cx);
         root = self.root_tab_actions(root, cx);

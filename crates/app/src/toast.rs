@@ -516,6 +516,12 @@ impl ToastWindow {
 
 impl Render for ToastWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        Theme::over_page(|| self.stack(window, cx))
+    }
+}
+
+impl ToastWindow {
+    fn stack(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(browser) = self.browser.upgrade() else { return div().into_any_element() };
         let b = browser.read(cx);
         let stack = b.toast_stack();

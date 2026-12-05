@@ -308,7 +308,13 @@ impl CardWindow {
 }
 
 impl Render for CardWindow {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        Theme::over_page(|| self.card(window, cx))
+    }
+}
+
+impl CardWindow {
+    fn card(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let (title, place, state) = self.lines.clone();
         let card = popover(Theme::radius_panel(), POPOVER_INSET)
             .px_3()

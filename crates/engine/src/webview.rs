@@ -1060,6 +1060,14 @@ impl WebView {
         unsafe { self.view.pageZoom() }
     }
 
+    pub fn page_colour(&self) -> Option<u32> {
+        // SAFETY: main-thread read of a live web view's colour, converted to a new sRGB colour it owns.
+        let color = unsafe { self.view.underPageBackgroundColor().colorUsingColorSpace(&objc2_app_kit::NSColorSpace::sRGBColorSpace()) }?;
+        let byte = |v: f64| (v.clamp(0., 1.) * 255.).round() as u32;
+        let (r, g, b, a) = (color.redComponent(), color.greenComponent(), color.blueComponent(), color.alphaComponent());
+        Some(byte(r) << 24 | byte(g) << 16 | byte(b) << 8 | byte(a))
+    }
+
     pub fn set_zoom(&self, zoom: f64) {
         // SAFETY: main-thread call on a live web view.
         unsafe { self.view.setPageZoom(zoom.clamp(MIN_ZOOM, 3.0)) };

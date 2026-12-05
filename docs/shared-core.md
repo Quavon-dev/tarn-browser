@@ -30,6 +30,10 @@ Every shell's web view offers the same operations and reports the same events. T
   `dark` prop, iOS the view's `overrideUserInterfaceStyle`, Android the theme of the context the
   view is made with; Linux: the app's NSH colour scheme, which WebKitGTK takes from GTK's settings
   for every view at once, left on the system's while the theme follows the system);
+- `page_colour`: the page's background colour (WebKit's `underPageBackgroundColor`, read on the
+  main thread, no script on the page), which picks the text colour of Liquid Glass cards floating
+  over the page (`browser_core::theme::glass_ink`). Chromium answers none, so its cards keep the
+  theme's text. NSH components do not take it: no system glass of theirs lies over the page;
 - `clear_find`: removes the marks a `find` left, when the find bar closes or its text is
   emptied, and keeps the last match selected, as in Safari (macOS WebKit with WKWebView's private
   `_hideFindUI`, called only where the view responds to it; iOS `clearAllDecoratedFoundText`, where

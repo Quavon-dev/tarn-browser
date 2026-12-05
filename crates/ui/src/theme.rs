@@ -70,6 +70,15 @@ const MONOGRAM: [u32; 10] = [0xff453a, 0xff9f0a, 0xe6b800, 0x30d158, 0x40c8e0, 0
 static LIQUID: AtomicU32 = AtomicU32::new(u32::MAX);
 static LIQUID_CLEAR: AtomicBool = AtomicBool::new(false);
 static DRAWN: RwLock<Option<(u8, [DrawnGlass; 2])>> = RwLock::new(None);
+static PAGE: AtomicU32 = AtomicU32::new(0);
+
+thread_local! {
+    static INK: std::cell::Cell<Option<[u32; 3]>> = const { std::cell::Cell::new(None) };
+}
+
+fn ink(ix: usize, theirs: impl FnOnce() -> u32) -> Rgba {
+    rgba(INK.get().map_or_else(theirs, |ink| ink[ix]))
+}
 
 /// `style`'s weight as GPUI takes it.
 pub fn weight(style: type_scale::Style) -> FontWeight {
@@ -163,6 +172,17 @@ impl Theme {
     /// Liquid Glass is on, the system's or the drawn one.
     pub fn glass_on() -> bool {
         Self::liquid().is_some() || Self::drawn_clearness().is_some()
+    }
+    pub fn set_page_colour(colour: Option<u32>) {
+        PAGE.store(colour.unwrap_or(0), Ordering::Relaxed);
+    }
+    pub fn over_page<R>(build: impl FnOnce() -> R) -> R {
+        let page = PAGE.load(Ordering::Relaxed);
+        let ink = Theme::liquid_tint().filter(|_| page != 0).and_then(|tint| theme::glass_ink(&Theme::tokens(), pack(tint), page));
+        let before = INK.replace(ink);
+        let built = build();
+        INK.set(before);
+        built
     }
     /// The theme's surface, as strong as Liquid Glass is tinted.
     pub fn liquid_tint() -> Option<Rgba> {
@@ -279,13 +299,13 @@ impl Theme {
         get(|t| rgba(t.ring))
     }
     pub fn text() -> Rgba {
-        get(|t| rgba(t.text))
+        ink(0, || get(|t| t.text))
     }
     pub fn muted() -> Rgba {
-        get(|t| rgba(t.muted))
+        ink(1, || get(|t| t.muted))
     }
     pub fn faint() -> Rgba {
-        get(|t| rgba(t.faint))
+        ink(2, || get(|t| t.faint))
     }
     /// A sleeping tab's title: muted, so it reads apart from awake tabs in full text colour.
     pub fn asleep() -> Rgba {

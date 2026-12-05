@@ -21,6 +21,18 @@ Reference: <files of the clients that have it, e.g. crates/app/...>.
 
 ## Open
 
+### Text on Liquid Glass over the page with Chromium (2026-12-05)
+
+What it does: on macOS 26, the text and icons of toasts, the command bar and the tab hover card
+turn dark while the glass under them turns light over a bright page, and light over a dark one.
+Shared API: `browser_core::theme::glass_ink`, through `ui::theme::Theme::{set_page_colour,
+over_page}`.
+Reference: `crates/engine/src/webview.rs` (`page_colour`), `crates/app/src/lib.rs`
+(`render_root`).
+
+- [ ] macOS — with the Chromium engine `engine::WebView::page_colour` answers none, so the cards
+  keep the theme's text; Chromium needs the page's background colour without a script on the page
+
 ### Gliding highlights on iPad and phone tabs (2026-12-04)
 
 What it does: the selected tab's highlight glides to the newly selected tab, its leading edge
