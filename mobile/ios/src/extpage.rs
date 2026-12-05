@@ -16,8 +16,9 @@ use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message, 
 use objc2_foundation::{NSArray, NSData, NSDictionary, NSError, NSHTTPURLResponse, NSObject, NSString, NSURL, NSURLRequest};
 use objc2_ui_kit::{UIView, UIViewAutoresizing};
 use objc2_web_kit::{
-    WKContentRuleList, WKContentRuleListStore, WKContentWorld, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKScriptMessage,
-    WKScriptMessageHandler, WKURLSchemeHandler, WKURLSchemeTask, WKUserContentController, WKUserScript, WKUserScriptInjectionTime, WKWebViewConfiguration,
+    WKContentRuleList, WKContentRuleListStore, WKContentWorld, WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate,
+    WKScriptMessage, WKScriptMessageHandler, WKURLSchemeHandler, WKURLSchemeTask, WKUserContentController, WKUserScript, WKUserScriptInjectionTime,
+    WKWebViewConfiguration,
 };
 use serde_json::{Value, json};
 use shield::ShieldLevel;
@@ -25,7 +26,7 @@ use shield::rules::builtin_rules;
 use url::Url;
 
 use crate::data::{StoreKind, store_kind};
-use crate::ext_scripts::{HANDLER, MESSAGE, PAGE_FAILED, POST, page_script};
+use crate::ext_scripts::{HANDLER, MESSAGE, PAGE_FAILED, POST, SERVERS, page_script};
 use crate::webkit::WebView;
 use crate::{stores, tarn_ext};
 
@@ -69,6 +70,9 @@ pub(crate) struct Page {
     attached: Cell<u64>,
     /// What to load once the latest change's rules are attached.
     pending: RefCell<Option<Retained<NSURL>>>,
+    /// Messages for the page held until the latest change's rules are attached, in order; they
+    /// belong to the document that is showing, so a new document drops them when it commits.
+    held: RefCell<Vec<String>>,
 }
 
 thread_local! {
@@ -261,6 +265,7 @@ impl Page {
         self.attached.set(change);
         if let Some(built) = self.built.borrow().as_ref() {
             set_cors(&built.web, cors);
+            self.held.take().iter().for_each(|script| self.evaluate(built, script));
         }
         self.load_pending();
     }
@@ -285,6 +290,7 @@ impl Page {
 
     fn teardown(&self) {
         self.pending.take();
+        self.held.take();
         if let Some(old) = self.built.borrow_mut().take() {
             // SAFETY: main thread; the handler was added under this name in the page world.
             unsafe { old.controller.removeScriptMessageHandlerForName_contentWorld(&NSString::from_str(HANDLER), &WKContentWorld::pageWorld(self.mtm)) };
@@ -316,10 +322,24 @@ impl Page {
             return;
         }
         let Some(json) = args.get("json").and_then(Value::as_str) else { return };
+        let script = engine::tarn_ext::reply(None, json);
+        if self.attached.get() != self.changes.get() {
+            return self.held.borrow_mut().push(script);
+        }
+        self.evaluate(built, &script);
+    }
+
+    fn evaluate(&self, built: &Built, script: &str) {
         // SAFETY: main thread (marker); the extension's own page runs in the page world.
         let world = unsafe { WKContentWorld::pageWorld(self.mtm) };
-        built.web.evaluate(&NSString::from_str(&engine::tarn_ext::reply(None, json)), None, &world, None);
+        built.web.evaluate(&NSString::from_str(script), None, &world, None);
     }
+}
+
+fn servers(value: Option<&Value>) -> Servers {
+    let rules = value.and_then(|v| v.get("rules")).and_then(Value::as_str).map(str::to_owned);
+    let cors = value.and_then(|v| v.get("cors")).and_then(Value::as_array).map(|c| c.iter().filter_map(Value::as_str).map(str::to_owned).collect());
+    (rules, cors.unwrap_or_default())
 }
 
 pub(crate) struct DelegateState {
@@ -343,6 +363,13 @@ define_class!(
             let origin = self.ivars().page.upgrade().and_then(|p| p.origin());
             let allowed = origin.zip(url).is_some_and(|(origin, url)| engine::tarn_ext::page_loads(&url, &origin, main));
             handler.call((if allowed { WKNavigationActionPolicy::Allow } else { WKNavigationActionPolicy::Cancel },));
+        }
+
+        #[unsafe(method(webView:didCommitNavigation:))]
+        fn committed(&self, _web: &WebView, _navigation: Option<&WKNavigation>) {
+            if let Some(page) = self.ivars().page.upgrade() {
+                page.held.take();
+            }
         }
     }
 
@@ -445,10 +472,8 @@ impl NativeComponent for TarnExtPage {
             *self.0.groups.borrow_mut() = crate::filter_lists::groups(value);
             return self.0.apply_lists();
         }
-        if name == "servers" {
-            let rules = value.and_then(|v| v.get("rules")).and_then(Value::as_str).map(str::to_owned);
-            let cors = value.and_then(|v| v.get("cors")).and_then(Value::as_array).map(|c| c.iter().filter_map(Value::as_str).map(str::to_owned).collect());
-            return self.0.set_servers((rules, cors.unwrap_or_default()));
+        if name == SERVERS {
+            return self.0.set_servers(servers(value));
         }
         let text = value.and_then(Value::as_str).unwrap_or_default().to_owned();
         {
@@ -466,8 +491,10 @@ impl NativeComponent for TarnExtPage {
     }
 
     fn command(&mut self, name: &str, args: &Value) {
-        if name == POST {
-            self.0.post(args);
+        match name {
+            POST => self.0.post(args),
+            SERVERS => self.0.set_servers(servers(Some(args))),
+            _ => {}
         }
     }
 }
@@ -495,6 +522,7 @@ pub fn register(components: &Components) {
                 changes: Cell::new(0),
                 attached: Cell::new(0),
                 pending: RefCell::default(),
+                held: RefCell::default(),
             });
             PAGES.with_borrow_mut(|p| p.push(Rc::downgrade(&page)));
             Box::new(TarnExtPage(page))

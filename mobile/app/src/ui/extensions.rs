@@ -21,7 +21,7 @@ use tarn_nsh_shared::extensions::{CommandRow, Host, extensions};
 use tarn_nsh_shared::theme::Secure;
 
 use super::{SHELL, Screen, Ui, glyph_row, label};
-use crate::extensions::{MESSAGE, PAGE_FAILED, POST, PageView, TICK};
+use crate::extensions::{MESSAGE, PAGE_FAILED, POST, PageView, SERVERS, TICK};
 use crate::platform::ext;
 use crate::theme::{TEXT_TITLE, TOUCH_TARGET, Theme};
 
@@ -38,6 +38,10 @@ pub(super) fn post(install_id: String, kind: PageKind, json: String) {
             view.command(POST, json!({ "world": crate::extensions::world(&install_id), "frame": Value::Null, "json": json }));
         }
     });
+}
+
+pub(super) fn servers(install_id: &str, servers: Value) {
+    PAGES.with(|p| p.borrow().iter().filter(|((i, _), _)| i == install_id).for_each(|(_, view)| view.command(SERVERS, servers.clone())));
 }
 
 #[derive(Clone, Copy)]
@@ -235,7 +239,7 @@ fn page_view(ui: Ui, page: PageView, hidden: bool) -> impl IntoElement {
         .prop("bootstrap", json!(page.bootstrap))
         .prop("level", json!(page.level))
         .prop("lists", move || json!(ui.read_data(|s| shield::groups::switched_on(|k| s.core.disk.setting(k).ok().flatten()))))
-        .prop("servers", move || ui.read_data(|s| s.page_servers_prop(profile, &servers_of)))
+        .prop(SERVERS, move || ui.read_data(|s| s.page_servers_prop(profile, &servers_of)))
         .prop("url", json!(page.url))
         .on_native_event(move |e: &NativeEvent| match &*e.name {
             MESSAGE => ui.act(|s| s.page_message(profile, &install_id, kind, &e.data, Instant::now())),

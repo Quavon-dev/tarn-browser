@@ -453,6 +453,9 @@ pub(crate) struct PageState {
     resources: Resources,
     sink: RefCell<Rc<dyn Fn(Event)>>,
     closed: Rc<dyn Fn()>,
+    /// Messages for the page held until the latest change's rules are attached, in order; they
+    /// belong to the document that is showing, so a new document drops them when it commits.
+    held: Rc<RefCell<Vec<Retained<NSString>>>>,
 }
 
 fn respond(task: &ProtocolObject<dyn WKURLSchemeTask>, url: &NSURL, resource: crate::tarn_ext::Resource) {
@@ -545,6 +548,11 @@ define_class!(
                 sink(Event::OpenTab { url, from: None, background: false, split: false });
             }
             handler.call((WKNavigationActionPolicy::Cancel,));
+        }
+
+        #[unsafe(method(webView:didCommitNavigation:))]
+        fn did_commit(&self, _web_view: &WKWebView, _navigation: Option<&WKNavigation>) {
+            self.ivars().held.take();
         }
 
         #[unsafe(method(webView:didFinishNavigation:))]
@@ -648,6 +656,7 @@ pub struct ExtensionPage {
     attached: Rc<std::cell::Cell<u64>>,
     /// What to load once the latest change's rules are attached.
     pending: Rc<RefCell<Option<Retained<NSURL>>>>,
+    held: Rc<RefCell<Vec<Retained<NSString>>>>,
     /// The rules and CORS patterns given last.
     servers: RefCell<(Option<String>, Vec<String>)>,
 }
@@ -660,7 +669,8 @@ impl ExtensionPage {
         let PageSpec { world, origin, bootstrap, resources, inspectable, rules, cors } = spec;
         let servers = RefCell::new((rules.clone(), cors.clone()));
         let (builtin, list) = page_rules(data, level, &origin, rules);
-        let state = PageState { world, origin, resources, sink: RefCell::new(sink), closed };
+        let held = Rc::default();
+        let state = PageState { world, origin, resources, sink: RefCell::new(sink), closed, held: Rc::clone(&held) };
         let this = PageDelegate::alloc(mtm).set_ivars(state);
         // SAFETY: NSObject's designated initialiser on a freshly allocated instance.
         let delegate: Retained<PageDelegate> = unsafe { msg_send![super(this), init] };
@@ -690,7 +700,8 @@ impl ExtensionPage {
             view.setNavigationDelegate(Some(ProtocolObject::from_ref(&*delegate)));
             view.setUIDelegate(Some(ProtocolObject::from_ref(&*delegate)));
             view.setInspectable(inspectable);
-            let page = ExtensionPage { view, delegate, rules: Rc::default(), changes: Rc::default(), attached: Rc::default(), pending: Rc::default(), servers };
+            let page =
+                ExtensionPage { view, delegate, rules: Rc::default(), changes: Rc::default(), attached: Rc::default(), pending: Rc::default(), held, servers };
             page.attach(&builtin, list, Some(cors));
             Some(page)
         }
@@ -719,7 +730,8 @@ impl ExtensionPage {
     /// list nothing loads, and a page that had rules closes.
     fn attach(&self, gate: &crate::load_gate::LoadGate, list: crate::data_store::BuiltinList, cors: Option<Vec<String>>) {
         let (weak, current, closed) = (ObjcWeak::from_retained(&self.view), self.rules.clone(), self.delegate.ivars().closed.clone());
-        let (changes, change, attached, pending) = (self.changes.clone(), self.changes.get() + 1, self.attached.clone(), self.pending.clone());
+        let (changes, change, attached, pending, held) =
+            (self.changes.clone(), self.changes.get() + 1, self.attached.clone(), self.pending.clone(), self.held.clone());
         self.changes.set(change);
         gate.then(move |result| {
             let latest = if cors.is_some() { changes.get() == change } else { attached.get() < change };
@@ -739,6 +751,7 @@ impl ExtensionPage {
                         attached.set(change);
                         if let Some(cors) = cors {
                             set_cors(&view, &cors);
+                            held.take().iter().for_each(|script| view.evaluateJavaScript_completionHandler(script, None));
                             if let Some(url) = pending.take() {
                                 view.loadRequest(&objc2_foundation::NSURLRequest::requestWithURL(&url));
                             }
@@ -746,6 +759,9 @@ impl ExtensionPage {
                     }
                     _ => {
                         view.stopLoading();
+                        if cors.is_some() {
+                            held.take();
+                        }
                         if current.take().is_some() {
                             closed();
                         }
@@ -769,8 +785,12 @@ impl ExtensionPage {
         }
     }
 
+    /// Calls the page's receiver with `json`; while its rules change, once the new ones are attached.
     pub fn post(&self, json: &str) {
         let script = NSString::from_str(&format!("globalThis.{RECEIVE} && globalThis.{RECEIVE}({})", js_string(json)));
+        if self.attached.get() != self.changes.get() {
+            return self.held.borrow_mut().push(script);
+        }
         // SAFETY: main-thread call on a live web view; the page is the extension's own.
         unsafe { self.view.evaluateJavaScript_completionHandler(&script, None) };
     }

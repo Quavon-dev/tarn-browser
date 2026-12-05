@@ -392,10 +392,10 @@ mod window {
         assert_eq!(requested(&format!("127.0.0.1:{port} /sub?from-extension")), 0, "the web frame was never requested");
         drop(page);
 
+        let answer = || page_messages.borrow().iter().find_map(|(_, _, j)| j.contains("fetched:").then(|| j.clone()));
         let fetched = |page: &ExtensionPage| {
             page_messages.borrow_mut().clear();
             page.load(&Url::parse(&format!("tarn-extension://{origin}/fetch.html?port={port}")).unwrap());
-            let answer = || page_messages.borrow().iter().find_map(|(_, _, j)| j.contains("fetched:").then(|| j.clone()));
             spin(10.0, &|| answer().is_some());
             answer().expect("the page reports its fetches")
         };
@@ -417,8 +417,12 @@ mod window {
         let plain = page_with((None, Vec::new()));
         assert!(fetched(&plain).contains("fetched:refused,refused"), "without a grant a page reaches no local server");
         assert_eq!(requested(&format!("127.0.0.1:{port} /beacon?granted")), 0, "the private-network rule stopped it before the server");
+        page_messages.borrow_mut().clear();
         plain.set_servers(&data, ShieldLevel::Standard, grant.0.clone(), &grant.1);
-        spin(2.0, &|| false);
+        plain.post(&json!({"event": "runtime.onMessage", "delivery": 1, "message": "fetch", "sender": {}}).to_string());
+        spin(10.0, &|| answer().is_some());
+        let at_once = answer().expect("the page reports the fetch it was told to make");
+        assert!(at_once.contains("fetched:read:vault,refused"), "a message sent right after a grant finds it in place: {at_once}");
         assert!(fetched(&plain).contains("fetched:read:vault,refused"), "a grant reaches the open page, for its server only");
         plain.set_servers(&data, ShieldLevel::Standard, None, &[]);
         spin(2.0, &|| false);
