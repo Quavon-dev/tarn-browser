@@ -1107,11 +1107,25 @@ pub fn secure_fill(tokens: &Tokens, light: bool, slot: fn(&Tokens) -> u32) -> u3
 }
 
 /// An off switch's track: the faint colour, a quarter as strong in a light scheme, where faint
-/// text's dark grey would read as a dark, switched-on track, and never under 3:1 against the surface.
+/// text's dark grey would read as a dark, switched-on track, made as opaque as it needs to keep
+/// 3:1 on every background a switch sits on (the surface or panel, a card on it, a hovered row),
+/// or moved towards white or black where even opaque it would not.
 pub fn switch_off(tokens: &Tokens, light: bool) -> u32 {
+    let surface = tokens.surface | 0xff;
+    let backgrounds: Vec<u32> = [surface, over(tokens.panel, surface)]
+        .into_iter()
+        .flat_map(|base| {
+            let card = over(tokens.panel_row, base);
+            [base, card, over(tokens.hover, card)]
+        })
+        .collect();
     let rgb = tokens.faint & !0xff;
     let start = if light { (tokens.faint & 0xff) / 4 } else { tokens.faint & 0xff };
-    (start..=0xff).map(|a| rgb | a).find(|&c| contrast(c, tokens.surface) >= 3.).unwrap_or(rgb | 0xff)
+    (start..=0xff)
+        .map(|a| rgb | a)
+        .find(|&c| backgrounds.iter().all(|&bg| contrast(c, bg) >= 3.))
+        .or_else(|| readable(rgb | 0xff, &backgrounds, 3.))
+        .unwrap_or(rgb | 0xff)
 }
 
 /// WCAG contrast ratio of two colours; `fg`'s alpha is composited over `bg`.
@@ -1868,16 +1882,29 @@ mod tests {
 
     #[test]
     fn an_off_switch_is_a_light_track_in_a_light_scheme() {
+        fn worst(track: u32, t: &Tokens) -> f32 {
+            let surface = t.surface | 0xff;
+            [surface, over(t.panel, surface)]
+                .into_iter()
+                .flat_map(|base| {
+                    let card = over(t.panel_row, base);
+                    [base, card, over(t.hover, card)]
+                })
+                .map(|bg| contrast(track, bg))
+                .fold(f32::INFINITY, f32::min)
+        }
         assert_eq!(switch_off(&Tokens::DARK, false), Tokens::DARK.faint);
         for (id, css) in BUILT_IN.iter().chain(&RETIRED) {
             let p = parse(css, Source::BuiltIn).unwrap();
             let light = p.meta.scheme == Scheme::Light;
             let track = switch_off(&p.tokens, light);
-            assert!(contrast(track, p.tokens.surface) >= 3., "{id}: {}", contrast(track, p.tokens.surface));
+            assert!(worst(track, &p.tokens) >= 3., "{id}: {}", worst(track, &p.tokens));
             assert!(!light || track & 0xff < p.tokens.faint & 0xff, "{id}: lighter than faint text");
         }
         let faint = Tokens { faint: Tokens::LIGHT.faint & !0xff | 0x08, ..Tokens::LIGHT };
-        assert!(contrast(switch_off(&faint, true), faint.surface) >= 3., "a custom theme's faint colour cannot hide the track");
+        assert!(worst(switch_off(&faint, true), &faint) >= 3., "a custom theme's faint colour cannot hide the track");
+        let close = Tokens { faint: Tokens::LIGHT.surface | 0xff, ..Tokens::LIGHT };
+        assert!(worst(switch_off(&close, true), &close) >= 3., "nor can a faint colour as light as the surface");
     }
 
     #[test]
