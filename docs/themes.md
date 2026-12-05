@@ -192,8 +192,9 @@ or sent. Reduce Motion draws one still frame without reactions, and the backdrop
 while the window is inactive or idle, as the fog does.
 
 Whatever a backdrop file draws, what overlaps the start card is dimmed and a scrim is drawn behind the
-card, so the card stays readable (today's fog thins around the card by itself and is left as it is); a
-frame has at most 6 000 primitives, the deepest dropped first.
+card, so the card stays readable (today's fog thins around the card by itself and is left as it is). Every
+client draws today's fog at half strength and any other backdrop in full; a frame has at
+most 6 000 primitives, the deepest dropped first.
 Parsing lives in `browser_core::backdrop_file`, drawing in `browser_core::backdrop`, the same on
 every client.
 

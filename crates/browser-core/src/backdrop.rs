@@ -20,6 +20,7 @@ pub const MAX_COLORS: usize = 4;
 pub const CARD_PAD: f32 = 24.;
 pub const CARD_DIM: f32 = 0.3;
 pub const SCRIM: f32 = 0.5;
+pub const FOG_STRENGTH: f32 = 0.5;
 /// Advance and line height of the monospace text prims, per pixel of font size.
 pub const CELL: (f32, f32) = (0.602, 1.1);
 pub const FOG_SIZE: f32 = 10.;
@@ -263,6 +264,11 @@ impl Scene {
 
     pub fn reacts(&self) -> bool {
         self.layers.iter().any(Layer::reacts)
+    }
+
+    pub fn strength(&self) -> f32 {
+        let todays_fog = !self.layers.is_empty() && self.layers.iter().all(|l| !l.dims);
+        if todays_fog { FOG_STRENGTH } else { 1. }
     }
 
     /// Whether frames change over time, so shells keep redrawing.
@@ -1117,6 +1123,14 @@ mod tests {
         assert_eq!((tiles(6.), tiles(3.)), (3000, 0), "the nearest copy is kept whole and the farthest goes first");
         assert_eq!(quotas(&[1, 9000, 10], 6000), [1, 5989, 10]);
         assert_eq!(quotas(&[4000, 4000], 6000), [3000, 3000]);
+    }
+
+    #[test]
+    fn todays_fog_is_drawn_at_half_strength_and_a_backdrop_file_in_full() {
+        assert_eq!(Scene::fog(&Tokens::DARK).strength(), FOG_STRENGTH);
+        assert_eq!(Scene { layers: vec![Layer::new(Kind::named("glyphs").unwrap())] }.strength(), 1.);
+        assert_eq!(Scene { layers: vec![Layer::new(Kind::named("creature").unwrap())] }.strength(), 1.);
+        assert_eq!(Scene::default().strength(), 1.);
     }
 
     #[test]

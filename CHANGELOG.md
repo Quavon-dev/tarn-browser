@@ -414,6 +414,8 @@ All notable changes to Tarn are documented in this file. The format is based on
 - On iOS, Android and Linux touchscreens, a backdrop feeds or startles only on a tap: a drag
   or scroll over the start page no longer drops food or scatters it, and things that follow or avoid
   your finger still track it.
+- On Linux, iOS and Android, an installed backdrop or a theme's own backdrop is drawn in full, as on
+  macOS and Windows, instead of at half strength; today's fog stays at half everywhere.
 - On Linux, a finished download of a file that can run code shows a warning until you dismiss it,
   Settings › Protection › Connections Tarn makes lists every connection with its switch, as on the
   other desktop clients, Ctrl+Shift+A opens the Library and Ctrl+M minimises the window.

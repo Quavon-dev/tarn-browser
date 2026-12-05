@@ -20,9 +20,6 @@ const FONT: &str = "Menlo";
 #[cfg(not(target_os = "ios"))]
 const FONT: &str = "monospace";
 
-/// How strongly the start page shows the theme's backdrop, so the card stays the focus.
-const STRENGTH: f32 = 0.5;
-
 pub fn rect(b: &Bounds<Points>) -> Rect {
     Rect::new(b.origin.x.0, b.origin.y.0, b.size.width.0, b.size.height.0)
 }
@@ -30,7 +27,7 @@ pub fn rect(b: &Bounds<Points>) -> Rect {
 /// The theme's backdrop over the whole parent, with the start card at `card` in the same coordinates.
 pub fn backdrop(card: impl Fn() -> Rect + Copy + 'static) -> View {
     let kept = Rc::new(RefCell::new(None::<Rc<RefCell<Stage>>>));
-    view().absolute().inset_0().opacity(STRENGTH).pointer_events(PointerEvents::BoxNone).child(themed(move || {
+    view().absolute().inset_0().pointer_events(PointerEvents::BoxNone).child(themed(move || {
         let scene = Theme::scene();
         (!scene.layers.is_empty()).then(|| layer(scene, card, &kept))
     }))
@@ -43,6 +40,7 @@ fn layer(scene: Scene, card: impl Fn() -> Rect + 'static, kept: &RefCell<Option<
     let click = signal(None::<((f32, f32), Instant)>);
     let reacts = scene.reacts();
     let moving = scene.moves();
+    let strength = scene.strength();
     crate::motion::while_active(scene.period(), move || moving, move |held| elapsed.set(held));
     let stage = match &*kept.borrow() {
         Some(stage) if stage.borrow().scene() == &scene => stage.clone(),
@@ -65,6 +63,7 @@ fn layer(scene: Scene, card: impl Fn() -> Rect + 'static, kept: &RefCell<Option<
         .absolute()
         .inset_0()
         .overflow_hidden()
+        .opacity(strength)
         .pointer_events(if reacts { PointerEvents::Auto } else { PointerEvents::None })
         .accessibility_elements_hidden(true)
         .on_layout(move |b: &Bounds<Points>| {
