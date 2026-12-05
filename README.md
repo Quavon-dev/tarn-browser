@@ -17,10 +17,22 @@ Linux, iOS and Android.
 [![Licence: GPL-3.0-or-later](https://img.shields.io/badge/licence-GPL--3.0--or--later-blue.svg)](LICENSE)
 ![Platforms](https://img.shields.io/badge/platforms-macOS%20%C2%B7%20Windows%20%C2%B7%20Linux%20%C2%B7%20iOS%20%C2%B7%20Android-1f75b0.svg)
 
-<picture>
-  <source media="(prefers-color-scheme: light)" srcset="docs/media/hero-light.png" />
-  <img src="docs/media/hero.png" alt="Tarn on macOS in the Glass style: vertical tabs in the sidebar beside a page, with the address field and Shield badge above them" width="100%" />
-</picture>
+<table>
+  <tr>
+    <td width="50%"><picture>
+      <source media="(prefers-color-scheme: light)" srcset="docs/media/hero-solid-light.png" />
+      <img src="docs/media/hero-solid.png" alt="Tarn on macOS in the Solid style: vertical tabs in the sidebar beside a page, with the address field and Shield badge above them" width="100%" />
+    </picture></td>
+    <td width="50%"><picture>
+      <source media="(prefers-color-scheme: light)" srcset="docs/media/hero-light.png" />
+      <img src="docs/media/hero.png" alt="Tarn on macOS in the Liquid Glass style: vertical tabs in the sidebar beside a page, with the address field and Shield badge above them" width="100%" />
+    </picture></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><b>Solid</b></sub></td>
+    <td align="center"><sub><b>Liquid Glass</b></sub></td>
+  </tr>
+</table>
 
 </div>
 
@@ -39,30 +51,50 @@ Linux, iOS and Android.
 
 ## Screenshots
 
+<sub>Each pair shows the Solid style on the left and Liquid Glass on the right.</sub>
+
 <table>
   <tr>
-    <td width="50%"><img src="docs/media/address-bar.png" alt="The address field suggesting a search and open tabs to switch to" /></td>
-    <td width="50%"><img src="docs/media/command-bar.png" alt="App actions with their shortcuts listed in the command bar" /></td>
+    <td width="50%"><img src="docs/media/address-bar-solid.png" alt="The address field suggesting a search and open tabs to switch to, in the Solid style" /></td>
+    <td width="50%"><img src="docs/media/address-bar.png" alt="The address field suggesting a search and open tabs to switch to, in the Liquid Glass style" /></td>
   </tr>
   <tr>
-    <td align="center"><sub><b>One field</b> · addresses, search and Switch to Tab</sub></td>
-    <td align="center"><sub><b>Commands</b> · type <code>&gt;</code> or an action name</sub></td>
+    <td colspan="2" align="center"><sub><b>One field</b> · addresses, search and Switch to Tab</sub></td>
   </tr>
   <tr>
-    <td><img src="docs/media/site-settings.png" alt="Site card with the connection, the Shield level, pop-ups, mute, dark mode and zoom for this site" /></td>
-    <td><img src="docs/media/reader.png" alt="A WebKit blog post in Reader view" /></td>
+    <td><img src="docs/media/command-bar-solid.png" alt="App actions with their shortcuts listed in the command bar, in the Solid style" /></td>
+    <td><img src="docs/media/command-bar.png" alt="App actions with their shortcuts listed in the command bar, in the Liquid Glass style" /></td>
   </tr>
   <tr>
-    <td align="center"><sub><b>Site settings</b> · Shield level and permissions per site</sub></td>
-    <td align="center"><sub><b>Reader</b> · <kbd>⌥⌘R</kbd>, with Read Aloud</sub></td>
+    <td colspan="2" align="center"><sub><b>Commands</b> · type <code>&gt;</code> or an action name</sub></td>
   </tr>
   <tr>
-    <td><img src="docs/media/split-view.png" alt="Two tabs side by side in Split View" /></td>
-    <td><img src="docs/media/shortcuts.png" alt="The keyboard shortcut sheet" /></td>
+    <td><img src="docs/media/site-settings-solid.png" alt="Site card with the connection, the Shield level, pop-ups, mute, dark mode and zoom for this site, in the Solid style" /></td>
+    <td><img src="docs/media/site-settings.png" alt="Site card with the connection, the Shield level, pop-ups, mute, dark mode and zoom for this site, in the Liquid Glass style" /></td>
   </tr>
   <tr>
-    <td align="center"><sub><b>Split View</b> · <kbd>⌃⌘N</kbd></sub></td>
-    <td align="center"><sub><b>Shortcut sheet</b> · <kbd>⌘/</kbd></sub></td>
+    <td colspan="2" align="center"><sub><b>Site settings</b> · Shield level and permissions per site</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/media/reader-solid.png" alt="A WebKit blog post in Reader view, in the Solid style" /></td>
+    <td><img src="docs/media/reader.png" alt="A WebKit blog post in Reader view, in the Liquid Glass style" /></td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center"><sub><b>Reader</b> · <kbd>⌥⌘R</kbd>, with Read Aloud</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/media/split-view-solid.png" alt="Two tabs side by side in Split View, in the Solid style" /></td>
+    <td><img src="docs/media/split-view.png" alt="Two tabs side by side in Split View, in the Liquid Glass style" /></td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center"><sub><b>Split View</b> · <kbd>⌃⌘N</kbd></sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/media/shortcuts-solid.png" alt="The keyboard shortcut sheet, in the Solid style" /></td>
+    <td><img src="docs/media/shortcuts.png" alt="The keyboard shortcut sheet, in the Liquid Glass style" /></td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center"><sub><b>Shortcut sheet</b> · <kbd>⌘/</kbd></sub></td>
   </tr>
 </table>
 
@@ -87,7 +119,7 @@ Linux, iOS and Android.
 <details>
 <summary><b>Demo</b></summary>
 
-<img src="docs/media/demo.gif" alt="Tarn demo: the address field switching to an open tab, Split View opening, link peek, Reader, the Shield site card, the shortcut sheet and the Ember theme" width="100%" />
+<img src="docs/media/demo.gif" alt="Tarn demo in the Liquid Glass style: the address field switching to an open tab, a link peek, Reader, the Shield site card, Split View, the shortcut sheet and the Appearance settings" width="100%" />
 
 <sub><a href="https://raw.githubusercontent.com/Quavon-dev/tarn-browser/main/docs/media/demo.mp4">Download the demo video (MP4)</a></sub>
 
