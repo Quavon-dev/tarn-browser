@@ -345,8 +345,9 @@ fn page_body(b: &mut Browser, window: &mut Window, blocked: Option<&crate::block
         None => body,
     };
 
-    let start = (b.command_mode.is_some() && !b.inline_editing()) || b.model.active.is_none();
-    if !start || !b.suggestions.is_empty() {
+    let typing = b.command_mode.is_some() && !b.inline_editing();
+    let start = typing || b.model.active.is_none();
+    if !start || (typing && !b.suggestions.is_empty()) {
         b.quick_links_hovered = false;
     }
     if let Some(editor) = crate::profiles::render_editor(b, window, cx) {
