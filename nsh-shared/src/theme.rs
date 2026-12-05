@@ -650,28 +650,38 @@ mod tests {
 
     #[test]
     fn every_placeholder_takes_the_checked_faint_colour() {
-        let sources = [
-            include_str!("appearance.rs"),
-            include_str!("controls.rs"),
-            include_str!("extensions.rs"),
-            include_str!("../../linux/src/ui.rs"),
-            include_str!("../../linux/src/ui/tools.rs"),
-            include_str!("../../mobile/app/src/ui/bars.rs"),
-            include_str!("../../mobile/app/src/ui/controls.rs"),
-            include_str!("../../mobile/app/src/ui/panels.rs"),
-            include_str!("../../mobile/app/src/ui/prompt.rs"),
-            include_str!("../../mobile/app/src/ui/mac/sidebar.rs"),
-            include_str!("../../mobile/app/src/ui/mac/toolbar.rs"),
-        ];
-        for source in sources {
-            for (ix, _) in source.match_indices(".placeholder(") {
-                let next = &source[ix..source[ix..].find(";").map_or(source.len(), |end| ix + end)];
+        fn rust_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(dir).unwrap().map(Result::unwrap) {
+                let path = entry.path();
+                if path.is_dir() {
+                    rust_files(&path, out);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    out.push(path);
+                }
+            }
+        }
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let mut files = Vec::new();
+        for dir in ["nsh-shared/src", "linux/src", "mobile/app/src"] {
+            rust_files(&root.join(dir), &mut files);
+        }
+        let mut seen = 0;
+        for file in files {
+            let source = std::fs::read_to_string(&file).unwrap();
+            for (ix, _) in source.match_indices(".placeholder(").filter(|(ix, _)| !source[..*ix].ends_with('"')) {
+                let bounds = [";", "fn ", ".placeholder("];
+                let start = bounds.iter().filter_map(|b| source[..ix].rfind(b).map(|at| at + b.len())).max().unwrap_or(0);
+                let end = bounds.iter().filter_map(|b| source[ix + 1..].find(b).map(|at| ix + 1 + at)).min().unwrap_or(source.len());
+                let chain = &source[start..end];
+                seen += 1;
                 assert!(
-                    next.contains(".placeholder_color(Theme::faint)") || next.contains(".placeholder_color(Secure::faint)"),
-                    "{}",
-                    &next[..next.len().min(80)]
+                    chain.contains(".placeholder_color(Theme::faint)") || chain.contains(".placeholder_color(Secure::faint)"),
+                    "{}: {}",
+                    file.display(),
+                    &source[ix..end.min(ix + 80)]
                 );
             }
         }
+        assert!(seen > 10, "{seen}");
     }
 }
