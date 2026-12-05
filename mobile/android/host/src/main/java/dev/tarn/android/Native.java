@@ -97,6 +97,8 @@ final class Native {
 
     static native int popupBurst();
 
+    static native int historyShown();
+
     static native int downloadBurst();
 
     static native String readerScript(String page, boolean probe);

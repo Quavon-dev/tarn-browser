@@ -16,15 +16,15 @@ use shield::ShieldLevel;
 use tarn_nsh_shared::icons as glyphs;
 use tarn_nsh_shared::motion::Opening;
 use tarn_nsh_shared::toolbar::{
-    address_text, badge_color, capsule, chip_button, extension_button, picked_fill, row, row_address, row_detail, row_glyph, row_keys, row_name, row_section,
-    row_site, rows, search_slot, shield_chip, tool_button, tools,
+    address_text, badge_color, capsule, chip_button, extension_button, hold_tool_button, picked_fill, row, row_address, row_detail, row_glyph, row_keys,
+    row_name, row_section, row_site, rows, search_slot, shield_chip, tool_button, tools,
 };
 use url::Url;
 
 use super::super::{Screen, Ui, bars};
 use crate::theme::{TEXT_TITLE, TOOLBAR_HEIGHT, Theme, themed};
 
-const OFFERED: [Command; 39] = [
+const OFFERED: [Command; 41] = [
     Command::ReturnToPinned,
     Command::OpenFile,
     Command::ReopenClosedTab,
@@ -57,6 +57,8 @@ const OFFERED: [Command; 39] = [
     Command::Ask,
     Command::AskPage,
     Command::ShowHistory,
+    Command::BackHistory,
+    Command::ForwardHistory,
     Command::ShowDownloads,
     Command::Settings,
     Command::SyncSettings,
@@ -107,7 +109,9 @@ fn reload_button(ui: Ui) -> impl IntoElement {
 }
 
 fn history_button(ui: Ui, glyph: &'static str, name: &'static str, command: &'static str, can: fn(&crate::shell::Page) -> bool) -> impl IntoElement {
-    tool_button(glyph, name, Placement::Right, move || ui.act_on_screen(|s| s.active_command(command, Value::Null)))
+    let back = command == "back";
+    let press = move || ui.act_on_screen(|s| s.active_command(command, Value::Null));
+    hold_tool_button(glyph, name, Placement::Right, press, super::super::page_history::hold(ui, back))
         .disabled(move || !ui.read(|s| s.active_page().is_some_and(can)))
         .disabled_style(|s| s.text_color(Theme::faint()))
 }
@@ -290,6 +294,8 @@ fn state(ui: Ui) -> State {
         private: s.model.private(),
         assistant: s.model.assistant_offered(&s.core, Some(&s.active_url()).filter(|u| !u.is_empty()).map(String::as_str)),
         returns: s.model.active.and_then(|k| s.return_url(k)).is_some(),
+        back: s.active_page().is_some_and(|p| p.back),
+        forward: s.active_page().is_some_and(|p| p.forward),
         ..State::default()
     })
 }
@@ -505,6 +511,8 @@ fn run(ui: Ui, command: Command) {
         Command::Snapshots => ui.show(Screen::Spaces),
         Command::ReadingList => ui.show(Screen::ReadingList),
         Command::ShowHistory => ui.show(Screen::History),
+        Command::BackHistory => super::super::page_history::ask(ui, Some(true)),
+        Command::ForwardHistory => super::super::page_history::ask(ui, Some(false)),
         Command::ShowDownloads => ui.show(Screen::Downloads),
         Command::Settings => ui.show(Screen::Settings),
         Command::SyncSettings => super::sidebar::open_settings(ui, tarn_nsh_shared::panes::Pane::Sync),

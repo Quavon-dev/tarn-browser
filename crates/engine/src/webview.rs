@@ -1018,6 +1018,38 @@ impl WebView {
         unsafe { self.history_step(item_url(self.view.backForwardList().forwardItem()), |view| view.goForward()) };
     }
 
+    /// The back (`true`) or forward list, nearest page first, up to the first entry without a
+    /// readable address, so each item's position is its distance from the current page.
+    pub fn history_list(&self, back: bool) -> Vec<crate::view_policy::HistoryItem> {
+        let step: isize = if back { -1 } else { 1 };
+        // SAFETY: main-thread reads of a live web view's back-forward list and its items.
+        unsafe {
+            let list = self.view.backForwardList();
+            (1..)
+                .map_while(|n| list.itemAtIndex(step * n))
+                .map_while(|item| {
+                    Some(crate::view_policy::HistoryItem { url: to_url(Some(item.URL()))?, title: item.title().map(|t| t.to_string()).unwrap_or_default() })
+                })
+                .collect()
+        }
+    }
+
+    /// Goes to the page `offset` entries back (negative) or forward, as the user's Back does, if
+    /// that entry still holds `url`.
+    pub fn go_to_history(&self, offset: i32, url: &Url) {
+        if offset == 0 {
+            return;
+        }
+        // SAFETY: main-thread calls on a live web view and an item of its own back-forward list.
+        unsafe {
+            let Some(item) = self.view.backForwardList().itemAtIndex(offset as isize) else { return };
+            let urls = item_url(Some(item.clone()));
+            if urls.first() == Some(url) {
+                self.history_step(urls, |view| view.goToBackForwardListItem(&item));
+            }
+        }
+    }
+
     pub fn reload_from_origin(&self) {
         // SAFETY: main-thread calls on a live web view.
         unsafe { self.history_step(to_url(self.view.URL()).into_iter().collect(), |view| view.reloadFromOrigin()) };

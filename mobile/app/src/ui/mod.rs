@@ -14,6 +14,7 @@ mod mac;
 mod media;
 mod menu;
 mod onboarding;
+mod page_history;
 mod panels;
 mod prompt;
 mod share;
@@ -82,6 +83,7 @@ pub enum Screen {
     Snippets,
     Assistant,
     Setup,
+    PageHistory,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -137,6 +139,10 @@ pub struct Ui {
     pub stills: Signal<u64>,
     pub swiping: Signal<Option<gesture::Swiping>>,
     pub page_slide: gesture::PageSlide,
+    /// The back and forward lists a long press asked the active tab for, shown once, and how many
+    /// sides are still to answer.
+    page_history: Signal<Option<(TabKey, browser_core::page_history::List)>>,
+    asked_history: Signal<usize>,
     /// The Gestures layout's tip shown by the bar.
     pub hint: Signal<Option<browser_core::hints::Gesture>>,
     pub listing: Signal<bool>,
@@ -195,6 +201,9 @@ impl Ui {
         }
         if &*e.name == "pong" {
             return self.run_quietly(|s| s.event(key, &e.name, &e.data, browser_core::now()));
+        }
+        if &*e.name == browser_core::page_history::LIST {
+            return page_history::answered(self, key, &e.data);
         }
         if &*e.name == "snapshotRect" {
             if gesture::answered(self, key, &e.data) {
@@ -392,7 +401,7 @@ impl Ui {
 
     fn browsing(self) -> bool {
         let screen = self.screen.get();
-        (matches!(screen, Screen::Browse | Screen::Find | Screen::Share) || self.mac.get() && mac::owns(screen))
+        (matches!(screen, Screen::Browse | Screen::Find | Screen::Share | Screen::PageHistory) || self.mac.get() && mac::owns(screen))
             && (!self.editing.get() || self.mac.get())
             && (!self.mac.get() || !self.switcher.with(|s| s.as_ref().is_some_and(|s| s.shown)))
             && self.read(|s| s.active_prompt().is_none() && s.external.is_none())
@@ -937,6 +946,8 @@ pub fn App() -> impl IntoElement {
         stills: signal(0),
         swiping: signal(None),
         page_slide: Default::default(),
+        page_history: signal(None),
+        asked_history: signal(0),
         hint: signal(None),
         listing: signal(false),
         root: Owner::current(),
@@ -1175,6 +1186,7 @@ pub fn App() -> impl IntoElement {
         ))
         .child(onboarding::tour_layer(ui))
         .child(share::share_sheet(ui))
+        .child(page_history::sheet(ui))
         .child(extensions::sign_in(ui))
         .child(extensions::servers_prompt(ui))
         .child(extensions::backgrounds(ui))

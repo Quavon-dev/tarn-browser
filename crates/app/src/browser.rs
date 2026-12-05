@@ -33,6 +33,8 @@ mod events;
 mod profile;
 mod views;
 
+pub(crate) use context::Cmd;
+
 const MAX_SUGGESTIONS: usize = 8;
 type FaviconMemo = HashMap<String, Option<Arc<Image>>>;
 /// Visits found by their page text, listed after the title and address matches.
@@ -450,6 +452,7 @@ pub struct Browser {
     pub(crate) app_menu_anchor: Rc<Cell<Bounds<Pixels>>>,
     /// The button the next menu drops from; without one it opens at the pointer.
     pub(crate) menu_at: Option<Bounds<Pixels>>,
+    pub(crate) history_press: crate::page_history::Press,
     pub(crate) link_peek: crate::link_peek::LinkPeek,
     pub(crate) auth: Option<crate::auth_window::AuthFlow>,
     /// The extension whose side panel this window shows beside the sidebar, and its width.
@@ -701,6 +704,7 @@ impl Browser {
             share_menu: Default::default(),
             app_menu_anchor: Default::default(),
             menu_at: None,
+            history_press: Default::default(),
             link_peek: Default::default(),
             auth: None,
             side_panel: None,

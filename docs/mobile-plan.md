@@ -50,6 +50,8 @@ after the device owner's check, and there is no remote debugging.
 | prop | `active` | bool | Foreground tab; background views may be suspended |
 | prop | `burstsOf` | string | The `tab` of the opener a popup tab came from: the view shares that tab's prompt and popup limits (S23). Linux only so far; iOS and Android still need it |
 | command | `back`, `forward`, `reload`, `stop` | none | |
+| command | `readHistory` | `{back}` | Answered by `historyList` with the back (`true`) or forward list, read now and not kept (`browser_core::page_history`). iOS: `backForwardList`; Android: `copyBackForwardList` |
+| command | `goToHistory` | `{offset, url}` | Goes to the entry `offset` away as Back does, only while it still holds `url` (`page_history::go_args`). iOS: `goToBackForwardListItem:`; Android: the same checks as Back, then `goBackOrForward` |
 | command | `find` | `{text, backwards}` | Emits `found` |
 | command | `clearFind` | none | Removes the highlight a `find` left, when the find bar closes or its text is emptied: iOS removes the marks (`clearAllDecoratedFoundText`; the current match was only marked, so nothing stays selected), Android `clearMatches()`, which clears it (gap below). Emits nothing |
 | prop | `dark` | bool | The colour scheme pages see (`prefers-color-scheme`), from the shell's theme, not the system's: iOS the web view's `overrideUserInterfaceStyle`, Android the theme of the context the WebView is made with (see the differences below). Default false |
@@ -67,6 +69,7 @@ after the device owner's check, and there is no remote debugging.
 | event | `prompt` | `{id, kind, origin, topOrigin?, message?, default?, realm?, insecure?}` | `kind`: alert, confirm, text, camera, microphone, location, protected media (Android), credentials |
 | event | `download` | `{state, name, path?, message?, url?, quarantined?}` | `state`: started, finished, failed; `finished` carries the download's `url` (without user name and password; empty for `blob:` and `data:` on iOS and Linux, which Android sends unchanged) and whether the file was marked with its origin (`quarantined`). Names are sanitised (`engine::downloads`); downloads are never opened automatically |
 | event | `found` | `{matched, current?}` | The number of matches, 0 for none; `current` (from 1) is the highlighted match, on iOS and Android (`browser_core::find::count_label` shows "1 of 2") |
+| event | `historyList` | `{back, entries}` | The list `readHistory` asked for, nearest page first, each `{url, title}`, at most `page_history::MAX_SHOWN`; an entry without an address ends it |
 | event | `history` | `{canGoBack, canGoForward}` | The back/forward list changed without a commit: a same-document navigation (`pushState`, a fragment). iOS observes `canGoBack`/`canGoForward`, Android sends it from `doUpdateVisitedHistory` |
 | event | `pressed` | none | A touch went down on the page; it still reaches the page. A split pane on a tablet takes the focus. iOS reports it from the component's view (`hitTest:withEvent:` for touches, not hover), Android from the web view's touch listener |
 | event | `pullReload` | none | The user pulled the page down from its top; the shell reloads the tab as its Reload button does, and the spinner stops when the load finishes, fails or stops. iOS: a `UIRefreshControl` on the web view's scroll view; Android: a `SwipeRefreshLayout` around the WebView that starts only for a touch beginning at the page's top that the page hands past it (`onOverScrolled`), so a page scrolling an element of its own, or one with `overscroll-behavior` off, keeps the gesture. Android plays Tarn's Refresh haptic when haptics are on; gap on iOS: `UIRefreshControl` plays the system's own haptic, which has no switch, even with Tarn's haptics off |
@@ -1042,7 +1045,10 @@ so every Tabs action stays reachable, and other long presses reach what the bar 
 deck shows the current space only: above it, the space's name opens Spaces, a field narrows the cards by title
 and address (`browser_core::find::matches`), and Close All closes the space's unpinned tabs with Undo. The bar
 has no Back or Forward buttons: a short swipe that starts on the page pill goes Back (right) or Forward (left), a
-swipe on the rest of the bar switches tabs, and screen readers get Back and Forward as actions on the pill.
+swipe on the rest of the bar switches tabs, and screen readers get Back and Forward as actions on the pill. A long
+press on the pill lists the tab's back and forward pages (`browser_core::page_history`), which screen readers reach as
+the pill's Back History and Forward History actions; the Touch and Mac layouts list one side on a long press on Back
+or Forward, and the Mac layout also on a secondary click and from the command palette.
 In every layout,
 pulling the page down from its top reloads it (`pullReload`). Which swipe
 steps through history, switches tabs, opens or leaves the deck, tucks the bar away or closes a card is decided in the shared core, so

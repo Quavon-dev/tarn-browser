@@ -99,6 +99,41 @@ pub fn glass_icon_button<M>(icon: impl IntoElement, name: impl IntoProp<Option<S
     button.child(crate::glass::backdrop(radius, Theme::surface)).child(icon)
 }
 
+/// `icon_button`, or with `glass` `glass_icon_button`, that also answers a long press and a
+/// secondary click. It is a view, as a `Button` keeps every press to itself, so a hold on one
+/// never reaches a view around it.
+pub fn hold_icon_button(
+    icon: impl IntoElement,
+    name: impl Into<SharedString>,
+    glass: bool,
+    press: impl Fn() + 'static,
+    hold: impl Fn() + Clone + 'static,
+) -> View {
+    let m = metrics();
+    let touch = density() == Density::Touch;
+    let radius = if touch { Theme::radius_control(m.target) } else { Theme::radius_row() };
+    let secondary = hold.clone();
+    view()
+        .accessible(true)
+        .role(AccessibilityRole::Button)
+        .label(name.into())
+        .on_press(press)
+        .on_long_press(hold)
+        .on_context_menu(move |_: &ContextMenuEvent| secondary())
+        .smooth()
+        .hover(|s| s.bg(Theme::hover()))
+        .active(|s| pressed(s.bg(Theme::pressed())))
+        .focus_visible(|s| s.ring(px(2.)).ring_color(Theme::accent_text()))
+        .w(px(m.target))
+        .h(px(m.target))
+        .items_center()
+        .justify_center()
+        .rounded(px(radius))
+        .text_color(move || if touch { Theme::text() } else { Theme::muted() })
+        .when(glass, |v| v.child(crate::glass::backdrop(radius, Theme::surface)))
+        .child(icon)
+}
+
 fn icon_frame<M>(name: impl IntoProp<Option<SharedString>, M>, press: impl Fn() + 'static) -> (ButtonElement, f32) {
     let m = metrics();
     let button = pressable(name, press).w(px(m.target)).h(px(m.target)).items_center().justify_center();

@@ -165,18 +165,18 @@ pub(crate) fn history(b: &Browser, page: &PageState, cx: &mut Context<Browser>) 
     .flex_none()
     .items_center()
     .gap(px(2.))
-    .child(
-        icon_button("back", Icon::Back, page.can_back)
-            .when(page.can_back, tab_stop)
-            .tooltip(crate::shortcuts::tip("Back", &crate::Back))
-            .on_click(cx.listener(|b, _, _, _| b.back())),
-    )
-    .child(
-        icon_button("forward", Icon::Forward, page.can_forward)
-            .when(page.can_forward, tab_stop)
-            .tooltip(crate::shortcuts::tip("Forward", &crate::Forward))
-            .on_click(cx.listener(|b, _, _, _| b.forward())),
-    )
+    .child(crate::page_history::button(
+        b,
+        icon_button("back", Icon::Back, page.can_back).when(page.can_back, tab_stop).tooltip(crate::shortcuts::tip("Back", &crate::Back)),
+        true,
+        cx,
+    ))
+    .child(crate::page_history::button(
+        b,
+        icon_button("forward", Icon::Forward, page.can_forward).when(page.can_forward, tab_stop).tooltip(crate::shortcuts::tip("Forward", &crate::Forward)),
+        false,
+        cx,
+    ))
     .child(tab_stop(reload_button(b, page, cx)))
 }
 

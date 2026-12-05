@@ -461,16 +461,18 @@ fn page_pill(ui: Ui, origin: Rc<Origin>) -> impl IntoElement {
             light();
             ui.edit_address();
         })
-        .on_long_press(move || {
-            ui.copy_link(None, true);
-        })
+        .on_long_press(move || super::super::page_history::ask(ui, None))
         .accessibility_actions(
-            [("back", "Back"), ("forward", "Forward")].map(|(name, label)| AccessibilityActionDef { name: name.into(), label: Some(label.into()) }).to_vec(),
+            [("back", "Back"), ("forward", "Forward")]
+                .map(|(name, label)| AccessibilityActionDef { name: name.into(), label: Some(label.into()) })
+                .into_iter()
+                .chain(super::super::page_history::actions())
+                .collect(),
         )
         .on_accessibility_action(move |action: &str| match action {
             "back" => go(ui, Step::Back),
             "forward" => go(ui, Step::Forward),
-            _ => {}
+            other => super::super::page_history::act_on(ui, other),
         })
         .child(
             view().flex_row().items_center().justify_center().gap_1().min_w_0().child(bars::private_label(ui)).child(

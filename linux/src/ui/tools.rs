@@ -33,6 +33,7 @@ const QR_SIZE: f32 = 204.;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
     Copy(String),
+    PageHistory(bool),
     CloseDuplicates,
     ZapElement,
     CaptureArea,
@@ -127,6 +128,8 @@ fn command_for(command: palette::Command) -> Option<Command> {
         C::TogglePin => Command::Key(Action::TogglePin),
         C::ToggleMute => Command::ToggleMute,
         C::ShowHistory => Command::Key(Action::ShowHistory),
+        C::BackHistory => Command::PageHistory(true),
+        C::ForwardHistory => Command::PageHistory(false),
         C::RenameTab => Command::RenameTab,
         C::ResetTitle => Command::ResetTitle,
         C::ReturnToPinned => Command::ReturnToPinned,
@@ -296,6 +299,8 @@ fn state(ui: Ui) -> Option<(palette::State, Vec<(String, SpaceCommand)>)> {
         mini_window,
         side_panel: ui.ext_side.with_untracked(Option::is_some),
         live_folder: active_folder(ui).map(|(_, live)| live),
+        back: ui.snap.with_untracked(|s| s.can_back),
+        forward: ui.snap.with_untracked(|s| s.can_forward),
         ..palette::State::default()
     };
     Some((state, spaces))
@@ -312,6 +317,7 @@ pub fn run(ui: Ui, command: Command) {
             set_clipboard(text);
             act(ui, |b| b.show_toast_as(browser_core::toast::Tone::Success, "Copied", None));
         }
+        Command::PageHistory(back) => super::page_history::ask(ui, back),
         Command::CloseDuplicates => act(ui, Browser::close_duplicates),
         Command::ZapElement => act(ui, Browser::zap_element),
         Command::OpenInTarn => super::link_peek::to_tab(ui),

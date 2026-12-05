@@ -615,6 +615,20 @@ impl Inner {
                 self.shell_history.set(true);
                 web.go_forward();
             }
+            browser_core::page_history::READ => {
+                if let Some(back) = browser_core::page_history::read_args(args) {
+                    self.emit(browser_core::page_history::LIST, browser_core::page_history::event(back, &web.history_list(back)));
+                }
+            }
+            browser_core::page_history::GO => {
+                let target = browser_core::page_history::go_args(args).and_then(|(offset, url)| Some((web.back_forward_list().item_at(offset as isize)?, url)));
+                if let Some((item, _)) = target.filter(|(item, url)| item.page_url().as_ref() == Some(url)) {
+                    self.shell_history.set(true);
+                    if web.go_to_item(&item).is_none() {
+                        self.shell_history.set(false);
+                    }
+                }
+            }
             "reload" | "reloadFromOrigin" => match web.current_url().filter(|u| self.opened_files.borrow().contains(u)) {
                 // A new content process needs the opened file's read grant again.
                 Some(url) => self.load(&url, None, true),

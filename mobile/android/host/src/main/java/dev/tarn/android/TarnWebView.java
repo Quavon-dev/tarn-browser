@@ -78,6 +78,7 @@ final class TarnWebView implements NshComponent {
     private static final long POPUP_WAIT_MS = 5_000;
     private static final int POPUP_BURST = Native.popupBurst();
     private static final int DOWNLOAD_BURST = Native.downloadBurst();
+    private static final int HISTORY_SHOWN = Native.historyShown();
     private static final long BURST_WINDOW_MS = Native.burstWindowMs();
     private static final long POLL_MS = 100;
     private static final long SCRIPT_WAIT_MS = 10_000;
@@ -294,6 +295,12 @@ final class TarnWebView implements NshComponent {
         switch (name) {
             case "back" -> step(-1);
             case "forward" -> step(1);
+            case "readHistory" -> readHistory(Boolean.TRUE.equals(map.get("back")));
+            case "goToHistory" -> {
+                int offset = map.get("offset") instanceof Number n ? n.intValue() : 0;
+                String url = Prompts.text(map, "url");
+                if (offset != 0 && Math.abs(offset) <= HISTORY_SHOWN && url != null && url.equals(historyUrl(offset))) step(offset);
+            }
             case "reload" -> reload();
             case "reloadFromOrigin" -> {
                 web.getSettings().setCacheMode(WebSettings.LOAD_NO_CACHE);
@@ -1234,6 +1241,20 @@ final class TarnWebView implements NshComponent {
         startNavigation(url, current == null ? levelFor(url) : current.level(), true, url, false);
         fileAccess(isFile(url) ? url : null);
         web.reload();
+    }
+
+    private void readHistory(boolean back) {
+        WebBackForwardList list = web.copyBackForwardList();
+        List<Map<String, Object>> entries = new ArrayList<>();
+        for (int n = 1; n <= HISTORY_SHOWN; n++) {
+            WebHistoryItem item = list.getItemAtIndex(list.getCurrentIndex() + (back ? -n : n));
+            if (item == null || item.getUrl() == null) break;
+            Map<String, Object> entry = new LinkedHashMap<>();
+            entry.put("url", item.getUrl());
+            entry.put("title", item.getTitle() == null ? "" : item.getTitle());
+            entries.add(entry);
+        }
+        emit("historyList", "back", back, "entries", entries);
     }
 
     private String historyUrl(int offset) {

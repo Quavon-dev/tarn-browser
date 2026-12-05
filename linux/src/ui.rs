@@ -15,6 +15,7 @@ mod import;
 mod library;
 mod link_peek;
 mod onboarding;
+mod page_history;
 mod panels;
 mod peek;
 mod profiles;
@@ -147,6 +148,7 @@ pub enum Panel {
     Profile(Option<store::Id>),
     Toolbar,
     ShieldLevel,
+    PageHistory,
 }
 
 #[derive(Clone, Copy)]
@@ -204,6 +206,8 @@ pub struct Ui {
     css_host: Signal<String>,
     css_error: Signal<Option<String>>,
     qr: Signal<Option<(Vec<Vec<bool>>, String)>>,
+    /// The back or forward list a long press on Back or Forward asked a tab for, shown once.
+    page_history: Signal<Option<(TabKey, bool, browser_core::page_history::List)>>,
     keys_rev: Signal<u64>,
     shortcut_edit: Signal<Option<crate::shortcuts::Action>>,
     shortcut_text: Signal<String>,
@@ -698,6 +702,9 @@ fn web_views(ui: Ui) -> View {
                         }
                         if &*event.name == "pong" {
                             return pong(ui, key, &event.data);
+                        }
+                        if &*event.name == browser_core::page_history::LIST {
+                            return page_history::answered(ui, key, &event.data);
                         }
                         if &*event.name == "jsonText" {
                             return devtools::json_text(ui, key, event.data.clone());
@@ -3350,6 +3357,7 @@ fn ui_for(window: u64, mut browser: Browser) -> Ui {
         css_host: signal(String::new()),
         css_error: signal(None),
         qr: signal(None),
+        page_history: signal(None),
         keys_rev: signal(0),
         shortcut_edit: signal(None),
         shortcut_text: signal(String::new()),

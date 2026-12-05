@@ -28,8 +28,16 @@ pub fn icon_button(icon: &str, name: &str, on: impl Fn() + 'static) -> nsh_base:
 
 /// An icon button whose tooltip goes on `side`: one that would land on the page is hidden behind the web view.
 pub fn icon_button_at(icon: &str, name: &str, side: Placement, on: impl Fn() + 'static) -> nsh_base::ButtonElement {
-    let glyph = view().size_full().items_center().justify_center().tooltip(tip(name, side)).child(icons::icon(icon, icon_size()));
-    tarn_nsh_shared::controls::icon_button(glyph, name.to_owned(), on)
+    tarn_nsh_shared::controls::icon_button(glyph(icon, name, side), name.to_owned(), on)
+}
+
+/// `icon_button_at` that also answers a long press and a right-click.
+pub fn hold_icon_button_at(icon: &str, name: &str, side: Placement, on: impl Fn() + 'static, hold: impl Fn() + Clone + 'static) -> View {
+    tarn_nsh_shared::controls::hold_icon_button(glyph(icon, name, side), name.to_owned(), false, on, hold)
+}
+
+fn glyph(icon: &str, name: &str, side: Placement) -> View {
+    view().size_full().items_center().justify_center().tooltip(tip(name, side)).child(icons::icon(icon, icon_size()))
 }
 
 pub fn row<M>(name: impl IntoProp<Option<SharedString>, M>, on: impl Fn() + 'static) -> nsh_base::ButtonElement {

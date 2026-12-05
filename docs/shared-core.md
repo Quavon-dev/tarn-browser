@@ -15,6 +15,19 @@ Every shell's web view offers the same operations and reports the same events. T
 - create for a profile's data store at a Shield level;
 - adopt a popup and move to another host (`adopt`, `rehost`);
 - `load`, `back`, `forward`, `reload`, `reload_from_origin`, `stop`;
+- `history_list` and `go_to_history`: the tab's back or forward list, nearest page first, each
+  entry's address and title, read only when the user asks to see it (a long press or a right-click
+  on Back or Forward, the Gestures page pill, Show Back History and Show Forward History in the
+  palette) and never stored, so a private space shows its tab's own in-memory list and nothing leaves
+  the device; `go_to_history` goes to the entry an offset away as the user's Back does, under the
+  same checks, and only while that entry still holds the address the list showed.
+  `browser_core::page_history` makes what every shell shows: at most `MAX_SHOWN` pages, a bounded
+  title or the host. macOS WebKit: `WKBackForwardList` and `goToBackForwardListItem:`; Chromium:
+  its navigation entries and DevTools' `Page.navigateToHistoryEntry`, so nothing runs in the page;
+  only Chromium's own list, so on Windows the pages of a restored tab past it, which Back still
+  reaches, are not listed; Linux: WebKitGTK's `back_forward_list`; iOS: `backForwardList`; Android:
+  `copyBackForwardList` and `goBackOrForward`. NSH components: `readHistory` `{back}`, answered by
+  `historyList` `{back, entries}`, and `goToHistory` `{offset, url}`;
 - `load_file`: a file the user picked with Open File; `load` refuses `file:` URLs, and the gate
   lets a main-frame `file:` navigation through only for this load or the user's Back, Forward or
   Reload onto a file the view opened this way (`nav_policy::file_open`, `Source::FileOpen`). NSH components take it as the
