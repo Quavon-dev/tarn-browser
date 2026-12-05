@@ -1,12 +1,13 @@
 // SPDX-FileCopyrightText: The Tarn contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::f32::consts::TAU;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use browser_core::backdrop::{Input, Paint, Prim, Rect, Scene, Stage};
+use browser_core::gesture::axis;
 use nsh_core::canvas::{CanvasGradient, CanvasTextBaseline};
 use nsh_core::element::CanvasPaint;
 use nsh_core::prelude::*;
@@ -76,16 +77,23 @@ fn layer(scene: Scene, card: impl Fn() -> Rect + 'static, kept: &RefCell<Option<
     if !reacts {
         return view;
     }
+    let down = Cell::new(None::<(f32, f32)>);
     view.on_mouse_move(move |e: &MouseEvent| pointer.set(Some((e.position.x.0, e.position.y.0))))
         .on_mouse_leave(move |_: &MouseEvent| pointer.set(None))
         .on_touch(move |e: &TouchEvent| {
             let Some(p) = e.points.iter().find(|p| p.changed) else { return };
             let at = (p.location.x.0, p.location.y.0);
             match e.phase {
-                TouchPhase::Start => click.set(Some((at, Instant::now()))),
+                TouchPhase::Start if p.pointer_type == PointerType::Mouse => click.set(Some((at, Instant::now()))),
                 _ if p.pointer_type == PointerType::Mouse => {}
+                TouchPhase::Start => down.set(Some(at)),
                 TouchPhase::Move => pointer.set(Some(at)),
-                _ => pointer.set(None),
+                phase => {
+                    if let Some(from) = down.take().filter(|from| phase == TouchPhase::End && axis(at.0 - from.0, at.1 - from.1).is_none()) {
+                        click.set(Some((from, Instant::now())));
+                    }
+                    pointer.set(None);
+                }
             }
         })
 }
