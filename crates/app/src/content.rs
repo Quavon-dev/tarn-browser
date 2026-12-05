@@ -1189,6 +1189,7 @@ fn pinned_tiles(b: &Browser, cx: &mut Context<Browser>) -> Option<gpui::Div> {
                 .gap(px(7.))
                 .rounded(px(Theme::radius_tile()))
                 .cursor_pointer()
+                .occlude()
                 .child(hover_fill(Theme::radius_tile()))
                 .child(div().size(px(40.)).flex().items_center().justify_center().child(crate::sidebar::tab_icon(b, &t.url, 40., false)))
                 .child(div().w_full().flex().justify_center().text_size(px(TEXT_SMALL)).text_color(Theme::muted()).child(div().one_line(title.clone())))
