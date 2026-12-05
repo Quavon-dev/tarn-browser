@@ -93,25 +93,29 @@ pub(super) fn start(ui: Ui) -> impl IntoElement {
         }
     });
     let placed = signal(browser_core::backdrop::Rect::default());
-    view().flex_1().relative().child(tarn_nsh_shared::backdrop::backdrop(move || placed.get())).child(
+    let open = move || {
+        light();
+        ui.edit_address();
+    };
+    let address = move || button().accessibility_label("Search or enter an address").on_press(open);
+    let open_space = view()
+        .absolute()
+        .inset_0()
+        .pointer_events(PointerEvents::BoxNone)
+        .child(themed(move || (!Theme::scene().reacts()).then(|| address().absolute().inset(px(0.)))));
+    view().flex_1().relative().child(tarn_nsh_shared::backdrop::backdrop(move || placed.get())).child(open_space).child(
         view().flex_1().items_center().justify_center().gap_4().pointer_events(PointerEvents::BoxNone).child(
             view()
                 .items_center()
                 .gap_4()
                 .on_layout(move |b: &Bounds<Points>| placed.set(tarn_nsh_shared::backdrop::rect(b)))
                 .child(
-                    button()
-                        .accessibility_label("Search or enter an address")
-                        .on_press(move || {
-                            light();
-                            ui.edit_address();
-                        })
-                        .child(
-                            view()
-                                .pointer_events(PointerEvents::None)
-                                .bind_motion(&arrive())
-                                .child(view().bind_motion(&float).child(image(super::logo(ui)).w(px(MARK)).h(px(MARK)))),
-                        ),
+                    address().child(
+                        view()
+                            .pointer_events(PointerEvents::None)
+                            .bind_motion(&arrive())
+                            .child(view().bind_motion(&float).child(image(super::logo(ui)).w(px(MARK)).h(px(MARK)))),
+                    ),
                 )
                 .child(themed(move || bars::private_badge(ui))),
         ),

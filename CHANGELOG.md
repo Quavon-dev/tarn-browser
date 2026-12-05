@@ -408,9 +408,10 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
-- On iOS and Android, the Gestures start page draws your backdrop, as the Touch layout does: koi
-  and other creatures swim behind it and a tap on open space feeds or startles them. The mark and
-  the bar's New Tab pill open the address field.
+- On iOS and Android, the Gestures start page draws your backdrop, as the Touch layout does. A tap
+  on the mark opens the address field, and so does a tap on open space, unless the backdrop reacts to
+  taps: then koi and other creatures there are fed or startled instead. The bar's New Tab pill opens
+  the address field too, over an empty tab when Settings › New tab opens is set to Empty tab.
 - On iOS, Android and Linux touchscreens, a backdrop feeds or startles only on a quick one-finger
   tap: a drag or scroll, a long press or a two-finger touch over the start page no longer drops food
   or scatters it, and things that follow or avoid your finger still track it.
