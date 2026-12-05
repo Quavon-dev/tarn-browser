@@ -408,6 +408,9 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
+- On Linux, Tab moves through the first-run tour's tiles and buttons with a focus ring, and Space
+  picks the focused one; before, the keys went to the blank page behind the tour.
+
 - In the first-run tour, picking a browser that Tarn found no profile of, or cannot import from, now
   says that Continue takes only its layout and imports nothing, instead of moving on without a word.
   Where a profile was found, Continue still asks before anything is read.
