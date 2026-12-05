@@ -205,8 +205,8 @@ pub fn memory_size(bytes: u64) -> String {
 pub fn file_size(bytes: u64) -> String {
     match bytes {
         0..1_000 => format!("{bytes} bytes"),
-        1_000..1_000_000 => format!("{:.0} KB", bytes as f64 / 1e3),
-        1_000_000..1_000_000_000 => format!("{:.1} MB", bytes as f64 / 1e6),
+        1_000..999_500 => format!("{:.0} KB", bytes as f64 / 1e3),
+        999_500..999_950_000 => format!("{:.1} MB", bytes as f64 / 1e6),
         _ => format!("{:.2} GB", bytes as f64 / 1e9),
     }
 }
@@ -427,6 +427,14 @@ mod tests {
         assert_eq!(file_size(12_400), "12 KB");
         assert_eq!(file_size(1_500_000), "1.5 MB");
         assert_eq!(file_size(3_000_000_000), "3.00 GB");
+    }
+
+    #[test]
+    fn a_size_that_rounds_up_to_the_next_unit_reads_in_that_unit() {
+        assert_eq!(file_size(999_499), "999 KB");
+        assert_eq!(file_size(999_500), "1.0 MB");
+        assert_eq!(file_size(999_949_999), "999.9 MB");
+        assert_eq!(file_size(999_950_000), "1.00 GB");
     }
 
     #[test]
