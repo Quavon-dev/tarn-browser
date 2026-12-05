@@ -756,6 +756,7 @@ pub fn field(name: &'static str, value: impl Fn() -> String + 'static, set: impl
         .on_change(move |v: &str| set(v))
         .label(name)
         .placeholder(name)
+        .placeholder_color(Theme::faint)
         .w_full()
         .px(px(8.))
         .py(px(6.))

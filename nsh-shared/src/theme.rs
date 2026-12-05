@@ -647,4 +647,31 @@ mod tests {
         let square = Tokens { control_radius: 8., ..Tokens::DARK };
         assert_eq!((control_radius(&square, 26.), control_radius(&square, 10.)), (8., 5.));
     }
+
+    #[test]
+    fn every_placeholder_takes_the_checked_faint_colour() {
+        let sources = [
+            include_str!("appearance.rs"),
+            include_str!("controls.rs"),
+            include_str!("extensions.rs"),
+            include_str!("../../linux/src/ui.rs"),
+            include_str!("../../linux/src/ui/tools.rs"),
+            include_str!("../../mobile/app/src/ui/bars.rs"),
+            include_str!("../../mobile/app/src/ui/controls.rs"),
+            include_str!("../../mobile/app/src/ui/panels.rs"),
+            include_str!("../../mobile/app/src/ui/prompt.rs"),
+            include_str!("../../mobile/app/src/ui/mac/sidebar.rs"),
+            include_str!("../../mobile/app/src/ui/mac/toolbar.rs"),
+        ];
+        for source in sources {
+            for (ix, _) in source.match_indices(".placeholder(") {
+                let next = &source[ix..source[ix..].find(";").map_or(source.len(), |end| ix + end)];
+                assert!(
+                    next.contains(".placeholder_color(Theme::faint)") || next.contains(".placeholder_color(Secure::faint)"),
+                    "{}",
+                    &next[..next.len().min(80)]
+                );
+            }
+        }
+    }
 }

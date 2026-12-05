@@ -413,6 +413,11 @@ All notable changes to Tarn are documented in this file. The format is based on
   sidebar, the window's backdrop and a settings row on its panel, and lightens or darkens them
   until the title reaches 4.5:1 and the space name 3:1, on every client. A picked accent now
   recolours a selection taken from the theme's accent on Linux, iOS and Android too.
+- Secondary text, placeholders and the shortcuts and details in menus and pop-ups stay readable on
+  a selected, hovered or pressed row and in pop-ups too: Tarn now checks them there at 4.5:1, as it
+  does text. The Tarn, Lake and Lake Light themes draw secondary text and placeholders slightly
+  brighter (darker in Lake Light) to reach it. On Linux, iOS and Android every text field's
+  placeholder now uses the theme's placeholder colour instead of a fixed grey.
 - High Contrast keeps its white outlines around groups, cards, buttons and the start page's search
   card with the Glass style on, on every client.
 - In Settings, an open section under More, such as Themes, shows its content right below its
