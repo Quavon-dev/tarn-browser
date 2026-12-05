@@ -416,7 +416,11 @@ fn glass_or_default(design: Option<&str>, system_glass: bool) -> bool {
 
 pub fn style_note(translucent: bool, system_glass: bool) -> String {
     let window = if translucent { "makes the window translucent over your desktop" } else { "softens the panels" };
-    let controls = if system_glass { "gives buttons and tabs the system's Liquid Glass" } else { "makes buttons and tabs look like glass" };
+    let controls = if system_glass {
+        "gives buttons, tabs and the address field the system's Liquid Glass"
+    } else {
+        "makes buttons, tabs and the address field look like glass"
+    };
     format!("Glass {window} and {controls}.")
 }
 

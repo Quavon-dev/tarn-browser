@@ -1177,6 +1177,7 @@ fn start_shield(level: shield::ShieldLevel) -> Stateful<gpui::Div> {
         .items_center()
         .gap_1p5()
         .rounded(px(Theme::radius_control(28.)))
+        .bg(Secure::chip())
         .map(|d| crate::toolbar::secure_field(d, Theme::radius_control(28.)))
         .cursor_pointer()
         .relative()

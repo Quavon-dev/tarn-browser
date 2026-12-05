@@ -212,6 +212,7 @@ pub(crate) fn sidebar_address(b: &Browser, cx: &mut Context<Browser>) -> Div {
             .gap(px(FIELD_GAP))
             .rounded(px(pill / 2.))
             .font_family(SYSTEM_FONT)
+            .bg(Secure::chip())
             .map(|d| secure_field(d, pill / 2.))
             .whitespace_nowrap()
             .cursor_pointer()
@@ -542,6 +543,7 @@ fn origin_chip(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
         .items_center()
         .gap_2()
         .rounded(px(radius))
+        .bg(Secure::chip())
         .map(|d| secure_field(d, radius))
         .font_family(SYSTEM_FONT)
         .cursor_pointer()
@@ -606,7 +608,10 @@ fn compact_chip() -> (f32, f32) {
 }
 
 pub(crate) fn secure_field<E: Styled + ParentElement>(el: E, radius: f32) -> E {
-    el.bg(Secure::chip()).child(div().absolute().inset_0().rounded(px(radius)).bg(Secure::well()).border_t_1().border_color(Secure::well_edge()))
+    match Theme::glass_on() {
+        true => ui::glass::secure(el, radius, Secure::chip()),
+        false => el.bg(Secure::chip()).child(div().absolute().inset_0().rounded(px(radius)).bg(Secure::well()).border_t_1().border_color(Secure::well_edge())),
+    }
 }
 
 fn compact_address(b: &Browser, site: &Site, title: Option<String>, cx: &mut Context<Browser>) -> Stateful<Div> {
@@ -624,6 +629,7 @@ fn compact_address(b: &Browser, site: &Site, title: Option<String>, cx: &mut Con
         .items_center()
         .gap_2p5()
         .rounded(px(radius))
+        .bg(Secure::chip())
         .map(|d| secure_field(d, radius))
         .whitespace_nowrap()
         .cursor_pointer()
@@ -733,6 +739,28 @@ mod tests {
     /// Security UI draws only from `Secure` and the colours that delegate to it (threat model
     /// S29), so a theme reaches only its fills, through `secure_fill`; layout values from `Theme`
     /// are fine.
+    /// The address field and origin chip take their glass edge from `Secure`, never the theme's
+    /// outline (threat model S29).
+    #[test]
+    fn secure_glass_takes_no_theme_edge() {
+        let body = |source: &str, name: &str| {
+            let source = source.replace("\r\n", "\n");
+            let start = source.find(name).unwrap_or_else(|| panic!("{name} not found"));
+            source[start..start + source[start..].find("\n}\n").unwrap()].to_owned()
+        };
+        let field = body(include_str!("toolbar.rs"), "pub(crate) fn secure_field<");
+        assert!(field.contains("ui::glass::secure(") && !field.contains("glass::tinted("), "the address field takes the secure glass");
+        let glass = include_str!("../../ui/src/glass.rs");
+        assert!(body(glass, "pub fn secure<").contains("gpui::transparent_black())"), "the secure glass has no edge");
+        for name in ["fn tinted_with_edge<", "fn clear<", "fn drawn<"] {
+            let body = body(glass, name);
+            for line in body.lines().filter(|l| l.contains("border_color(")) {
+                assert!(!line.contains("Theme::") && !line.contains("edge()"), "{name} sets a themed border: {line}");
+            }
+            assert!(!body.contains("Theme::ring") && !body.contains("Theme::outlined"), "{name} reads the theme's outline");
+        }
+    }
+
     #[test]
     fn security_ui_uses_no_themable_colour() {
         let allowed = ["radius_", "elevation(", "warning(", "danger(", "success(", "on_accent("];
@@ -748,7 +776,6 @@ mod tests {
                     "fn compact_address(",
                     "fn private_mark(",
                     "fn request_indicator(",
-                    "fn secure_field<",
                 ]
                 .as_slice(),
             ),
@@ -789,7 +816,6 @@ mod tests {
                 }
                 assert!(!body.contains(" surface(") && !body.contains(" button("), "{name} uses a themable control");
                 assert!(!body.contains("hover_fill(") && !body.contains("state_fill("), "{name} uses a themable fill; give it Secure colours");
-                assert!(!body.contains("glass") && !body.contains("liquid"), "{name} sits on glass; give it an opaque Secure fill");
                 checked += 1;
             }
         }
