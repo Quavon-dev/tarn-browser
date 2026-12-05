@@ -409,7 +409,7 @@ fn page_detail(url: &str) -> String {
 pub fn sections(state: &State, offered: impl Fn(Command) -> bool, data: &Data) -> Vec<(Section, Vec<Entry>)> {
     let command = |c: Command| Entry { item: Item::Command(c), label: state.name(c), detail: String::new() };
     let usable = |c: &&Command| state.shows(**c) && offered(**c);
-    let now: Vec<Entry> = NOW.iter().filter(usable).take(NOW_ROWS).map(|c| command(*c)).collect();
+    let now: Vec<Entry> = NOW.iter().filter(|_| !state.no_page).filter(usable).take(NOW_ROWS).map(|c| command(*c)).collect();
     let tab = |t: &Tab| Entry { item: Item::Tab(t.id), label: display_title(&t.custom_title, &t.title, &t.url), detail: "Switch to Tab".to_owned() };
     let mut shown: HashSet<&str> = HashSet::new();
     let mut favorites: Vec<Entry> = Vec::new();
@@ -719,6 +719,8 @@ mod tests {
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].0, Section::QuickActions);
         assert!(found[0].1.iter().all(|e| !matches!(e.item, Item::Command(Command::Settings | Command::ReopenClosedTab | Command::Ask))));
+        let blank = sections(&State { no_page: true, ..State::default() }, |_| true, &data);
+        assert!(blank.iter().all(|(s, _)| *s != Section::Now), "a blank new tab has no page to copy, bookmark, pin or read");
         assert!(sectioned("  ") && !sectioned("a"));
     }
 

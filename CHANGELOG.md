@@ -408,6 +408,9 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
+- The command bar on a blank new tab no longer offers Copy Link, Bookmark Tab, Pin Tab or Show
+  Reader, which have no page to act on.
+
 - The warning after downloading a file that can run code now says to open it only if you trust the
   site it came from, not just "the site".
 

@@ -290,6 +290,7 @@ fn state(ui: Ui) -> State {
         private: s.model.private(),
         assistant: s.model.assistant_offered(&s.core, Some(&s.active_url()).filter(|u| !u.is_empty()).map(String::as_str)),
         returns: s.model.active.and_then(|k| s.return_url(k)).is_some(),
+        no_page: s.active_url().is_empty(),
         ..State::default()
     })
 }
