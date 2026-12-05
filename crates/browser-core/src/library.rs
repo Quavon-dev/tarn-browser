@@ -201,9 +201,10 @@ pub fn memory_size(bytes: u64) -> String {
     if mb < 1000. { format!("{mb:.0} MB") } else { format!("{:.1} GB", mb / 1024.) }
 }
 
-/// A file's size: "7 bytes", "12 KB", "1.5 MB", "3.00 GB".
+/// A file's size: "1 byte", "7 bytes", "12 KB", "1.5 MB", "3.00 GB".
 pub fn file_size(bytes: u64) -> String {
     match bytes {
+        1 => "1 byte".to_owned(),
         0..1_000 => format!("{bytes} bytes"),
         1_000..999_500 => format!("{:.0} KB", bytes as f64 / 1e3),
         999_500..999_950_000 => format!("{:.1} MB", bytes as f64 / 1e6),
@@ -431,6 +432,8 @@ mod tests {
 
     #[test]
     fn a_size_that_rounds_up_to_the_next_unit_reads_in_that_unit() {
+        assert_eq!(file_size(1), "1 byte");
+        assert_eq!(file_size(2), "2 bytes");
         assert_eq!(file_size(999_499), "999 KB");
         assert_eq!(file_size(999_500), "1.0 MB");
         assert_eq!(file_size(999_949_999), "999.9 MB");

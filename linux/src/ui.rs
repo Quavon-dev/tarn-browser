@@ -3573,8 +3573,10 @@ fn browser_window(ui: Ui) -> AnyElement {
             if !beside && ui.sidebar.get() {
                 ui.floated.replace(true);
                 ui.sidebar.set(false);
+                act(ui, |b| b.sidebar_moved(slide_time()));
             } else if beside && ui.floated.replace(false) {
                 ui.sidebar.set(true);
+                act(ui, |b| b.sidebar_moved(slide_time()));
             }
         });
     });
