@@ -140,14 +140,6 @@ All notable changes to Tarn are documented in this file. The format is based on
   Solid, existing installs that never picked one included: toolbar buttons, pills, segmented
   controls, the selected tab, pinned sites and group cards use the system's Liquid Glass, with the
   same Clearness as on macOS. The address field keeps its solid fill.
-- Settings › Appearance › Liquid Glass, off by default, on macOS 26 and later: buttons, switches,
-  menus, text fields, the address field, the active tab, pinned sites, group cards, tooltips, the find
-  bar, the command bar and every pop-up use the system's Liquid Glass; pop-ups and the command bar
-  float over the page as glass. Clearness sets how much of what sits behind shows through, from
-  tinted with the theme's colours to clear. The window and the sidebar look as before.
-- Settings › Appearance › Liquid Glass on iOS 26 and later, off by default: toolbar buttons, the
-  address field, pills, segmented controls, the selected tab, pinned sites and group cards use the
-  system's Liquid Glass, with the same Clearness as on macOS.
 - Backdrops can hold creatures: animals that Tarn simulates as a flock and draws on the start
   page's cell grid, built from parts and animated by short maths formulas, so anyone can write new
   ones as a file. They can shy away from your pointer or come to a click. On every client.
