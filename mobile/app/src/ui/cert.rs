@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use browser_core::cert_error::{CertDetails, CertError, CertPage, Problem, Step};
+use browser_core::https_page::HttpsPage;
 use browser_core::shield_card::date;
 use browser_core::toast::Tone;
 use nsh_core::prelude::*;
@@ -95,6 +96,31 @@ fn card(ui: Ui, (page, may_continue): Shown) -> View {
         .children(way_through)
         .children(viewer.then(|| viewer_list(ui, &cert)));
     let card = lit_secure_surface(Theme::radius_card(), (18., 48.)).w_full().max_w(px(CARD_WIDTH)).test_id("cert-error").child(body).child(actions);
+    view().absolute().inset_0().z_index(2).paint(Theme::backdrop()).child(scroll().flex_1().child(view().items_center().px_4().pt_6().pb_6().child(card)))
+}
+
+/// The page for a plain-HTTP load the site's Shield level kept from showing; no way to the
+/// insecure address.
+pub fn https_page(ui: Ui) -> impl IntoElement {
+    let shown = computed(move || ui.read(|s| s.pages.get(&s.model.active?)?.https.clone()));
+    dynamic(move || {
+        let browsing = ui.screen.get() == Screen::Browse && !ui.editing.get();
+        shown.get().filter(|_| browsing).map(|page: HttpsPage| untracked(|| https_card(ui, &page)))
+    })
+}
+
+fn https_card(ui: Ui, page: &HttpsPage) -> View {
+    let actions = warning_band(ui.mac.get_untracked())
+        .child(secure_button(HttpsPage::GO_BACK, move || ui.act_on_screen(|s| s.leave_cert_page()), true))
+        .child(secure_button(HttpsPage::TRY_HTTPS, move || ui.act_on_screen(|s| s.try_https()), false));
+    let body = view()
+        .p_5()
+        .gap_3()
+        .child(warning_head(glyphs::SHIELD, Secure::warning(), HttpsPage::HEADING.to_owned(), page.site()))
+        .child(label(page.reason()).text_color(Secure::muted))
+        .children(page.detail().map(|d| small(d).text_color(Secure::faint)))
+        .child(small(HttpsPage::SETTINGS_HINT).text_color(Secure::faint));
+    let card = lit_secure_surface(Theme::radius_card(), (18., 48.)).w_full().max_w(px(CARD_WIDTH)).test_id("https-required").child(body).child(actions);
     view().absolute().inset_0().z_index(2).paint(Theme::backdrop()).child(scroll().flex_1().child(view().items_center().px_4().pt_6().pb_6().child(card)))
 }
 

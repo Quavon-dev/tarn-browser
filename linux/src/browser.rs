@@ -32,6 +32,7 @@ use std::rc::Rc;
 
 use browser_core::closed::{Closed, ClosedGroup, ClosedTab};
 use browser_core::command::{ENGINES, Input, classify_input, engine_key};
+use browser_core::https_page::{Failure, HttpsPage, Upgrade};
 use browser_core::prefs::{self, Switch};
 use browser_core::prompts::Prompt;
 use browser_core::suggest;
@@ -70,6 +71,9 @@ pub struct Page {
     pub paused: bool,
     pub blocked: Option<blocking::BlockedPage>,
     pub cert: Option<browser_core::cert_error::CertPage>,
+    /// The page for a plain-HTTP load the site's Shield level kept from showing.
+    pub https: Option<browser_core::https_page::HttpsPage>,
+    pub upgrade: Upgrade,
     pub zoom: f64,
     pub found: Option<u64>,
     pub error: Option<String>,
@@ -556,6 +560,8 @@ impl Browser {
         page.paused = paused;
         page.blocked = None;
         page.cert = None;
+        page.https = None;
+        page.upgrade.clear();
         page.error = None;
         page.found = None;
         if page.url.is_empty() {
@@ -1203,10 +1209,18 @@ impl Browser {
                 }
             }
             "failed" => {
+                let url = Url::parse(&text("url")).ok();
+                let level = url.as_ref().map(|u| self.level_for(key, u.as_str()));
                 let page = self.pages.entry(key).or_default();
                 page.loading = false;
                 suggest::typed_visit(&mut page.typed, &text("url"));
-                page.error = Some(text("message"));
+                let failure = Failure::from_event(data["domain"].as_str(), None, &text("message"));
+                let https = url.zip(level).and_then(|(u, l)| page.upgrade.failed(&u, l, failure, &text("message")));
+                page.upgrade.clear();
+                match https {
+                    Some(https) => page.https = Some(https),
+                    None => page.error = Some(text("message")),
+                }
             }
             "certificate_error" => self.on_cert_error(key, data),
             "blocked" if data["popup"].as_bool() == Some(true) => {
@@ -1233,7 +1247,7 @@ impl Browser {
                     page.loading = false;
                     suggest::typed_visit(&mut page.typed, &text("url"));
                 }
-                self.on_blocked(key, &text("url"), &text("reason"));
+                self.on_blocked(key, &text("url"), &text("reason"), data["user"].as_bool() == Some(true));
             }
             "external" => self.notice = Some(Notice::External { url: text("url"), origin: text("origin") }),
             "popup" | link_peek::PEEK_EVENT if self.model.agent_profile.is_some() => {}
@@ -1322,6 +1336,8 @@ impl Browser {
         } else {
             page.error = None;
             page.cert = None;
+            page.https = None;
+            page.upgrade.clear();
             let host = Url::parse(&url).ok().and_then(|u| u.host_str().map(|h| h.trim_end_matches('.').to_ascii_lowercase()));
             page.prompts.retain(|p| {
                 let keep = p.kind == extensions::PROMPT_KIND && host.as_deref() == Some(p.origin.as_str());
@@ -1361,9 +1377,17 @@ impl Browser {
         }
     }
 
-    fn on_blocked(&mut self, key: TabKey, url: &str, reason: &str) {
+    fn on_blocked(&mut self, key: TabKey, url: &str, reason: &str, user: bool) {
         let message = match reason {
             "rebuild" => return self.load(key, url),
+            "https_only" if user => {
+                let refused = Url::parse(url).ok().and_then(|u| HttpsPage::refused(&u, self.level_for(key, u.as_str())));
+                if let (Some(https), Some(page)) = (refused, self.pages.get_mut(&key)) {
+                    page.https = Some(https);
+                    return;
+                }
+                "This site is set to HTTPS only; the insecure address was blocked."
+            }
             "https_only" => "This site is set to HTTPS only; the insecure address was blocked.",
             "shield" => "Shield blocked this address.",
             "local_network" => {

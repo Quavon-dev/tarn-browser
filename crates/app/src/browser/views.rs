@@ -526,6 +526,7 @@ impl Browser {
         let page = self.pages.entry(key).or_default();
         page.retry = Some(url.clone());
         page.loads += 1;
+        page.upgrade.clear();
         match self.views.get(&key).cloned() {
             Some(view) if view.is_chromium() && self.level_for(url.as_str()) == ShieldLevel::Lockdown => self.rebuild_view(key, url, cx),
             Some(view) => view.load(url),

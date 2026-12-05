@@ -341,6 +341,9 @@ impl Browser {
             _ => return,
         };
         let kind = data["kind"].as_str().unwrap_or_default().to_owned();
+        if counter == Counter::HttpsUpgrades {
+            self.pages.entry(key).or_default().upgrade.record(Url::parse(url).ok().as_ref().and_then(Url::host_str));
+        }
         if !self.counted.entry(key).or_default().insert(kind) {
             return;
         }

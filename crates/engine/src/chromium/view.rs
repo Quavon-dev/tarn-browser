@@ -83,6 +83,9 @@ struct Tab {
     silenced: Rc<Cell<bool>>,
     /// The page and certificates of the last refused certificate, for the error page that follows.
     cert_failure: RefCell<Option<CertFailure>>,
+    /// The main-frame URL whose load failed since the last navigation began, for the error page
+    /// Chromium may commit after it.
+    failed_load: RefCell<Option<Url>>,
     /// The URLs a back, forward or reload the shell asked for may go to, and whether the main frame's current
     /// navigation was started by the user (shell, click or history), which its redirects keep.
     history_step: RefCell<Vec<Url>>,
@@ -737,7 +740,8 @@ wrap_load_handler! {
             }
             let (can_go_back, can_go_forward) = history_flags(&tab);
             let title = tab.title.borrow().clone();
-            emit(&tab, Event::Committed { url, title, can_go_back, can_go_forward });
+            let error_page = tab.failed_load.take().is_some_and(|failed| failed == url);
+            emit(&tab, Event::Committed { url, title, can_go_back, can_go_forward, error_page });
         }
 
         fn on_load_end(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, _http_status_code: i32) {
@@ -774,6 +778,7 @@ wrap_load_handler! {
             if code == sys::cef_errorcode_t::ERR_ABORTED {
                 return;
             }
+            tab.failed_load.replace(url.clone());
             emit(&tab, Event::Failed { url, code: code as isize, message: crate::page::bounded(&string(error_text)) });
         }
     }
@@ -847,6 +852,7 @@ wrap_request_handler! {
                 }
                 return i32::from(refused);
             }
+            tab.failed_load.take();
             if super::outdated() {
                 emit(&tab, Event::WebEngineOutdated);
                 return 1;
@@ -948,7 +954,7 @@ wrap_request_handler! {
                 return 1;
             }
             if url.port().is_some() && nav_policy::level_action(site, left, site.filtered, shell, &url) == nav_policy::LevelAction::BlockInsecure {
-                emit(&tab, Event::Blocked { url, message: "This site is set to HTTPS only; the insecure link was blocked.".into(), category: None });
+                emit(&tab, if user_started { Event::HttpsRefused(url) } else { Event::Blocked { url, message: nav_policy::HTTPS_ONLY_BLOCKED.into(), category: None } });
                 return 1;
             }
             // Windows has no WebKit: a Lockdown site gets a Chromium view of its own without JavaScript,
@@ -2478,6 +2484,7 @@ impl WebView {
             recent_prompts: RefCell::default(),
             silenced: Rc::default(),
             cert_failure: RefCell::default(),
+            failed_load: RefCell::default(),
             history_step: RefCell::default(),
             user_started: Cell::new(false),
             navigating: RefCell::new(None),

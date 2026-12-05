@@ -35,6 +35,9 @@ pub enum Event {
         title: String,
         can_go_back: bool,
         can_go_forward: bool,
+        /// Chromium's own error page for the load whose `Failed` came just before; what the shell
+        /// shows for that failure stays.
+        error_page: bool,
     },
     Finished {
         url: Url,
@@ -110,6 +113,9 @@ pub enum Event {
     /// (`WebView::set_agent_gate`): an agent's tab to a site the agent may not use yet, or a
     /// sign-in window at its extension's redirect.
     AgentHeld(Url),
+    /// The user's own main-frame navigation to a plain-HTTP address that its site's level refuses;
+    /// a page's own gets `Blocked` with `nav_policy::HTTPS_ONLY_BLOCKED`.
+    HttpsRefused(Url),
     /// A link to another app's scheme; the shell must ask before handing it off. `origin` is the
     /// frame that started it, `None` for the shell's own loads and opaque origins.
     ExternalScheme {

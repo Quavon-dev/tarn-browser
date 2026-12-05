@@ -501,7 +501,7 @@ impl Inner {
                 if download { WKNavigationActionPolicy::Download } else { WKNavigationActionPolicy::Allow }
             }
             LevelAction::BlockInsecure => {
-                self.emit("blocked", json!({ "url": url.as_str(), "reason": "https_only" }));
+                self.emit("blocked", json!({ "url": url.as_str(), "reason": "https_only", "user": user_started }));
                 WKNavigationActionPolicy::Cancel
             }
             LevelAction::Rebuild => {

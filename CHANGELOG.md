@@ -551,6 +551,12 @@ All notable changes to Tarn are documented in this file. The format is based on
   says that Continue takes only its layout and imports nothing, instead of moving on without a word.
   Where a profile was found, Continue still asks before anything is read.
 
+- A site at Strict or Lockdown that you open over plain HTTP, by typing it, from another app or
+  with Try HTTPS, no longer ends on a blank page or an engine error when it does not answer over
+  HTTPS. Tarn shows a page that names the site, says its Shield level opens it only over HTTPS,
+  and offers Go Back and Try HTTPS. It never opens the insecure address; the site's level still
+  changes only in its site settings. Back and Forward onto such an address on macOS, Windows and
+  iOS, and a link peek, still show the engine's error.
 - On Linux, a finished download of a file that can run code shows a warning until you dismiss it,
   Settings › Protection › Connections Tarn makes lists every connection with its switch, as on the
   other desktop clients, Ctrl+Shift+A opens the Library and Ctrl+M minimises the window.

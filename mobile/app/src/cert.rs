@@ -64,6 +64,18 @@ impl<D: Platform> Shell<D> {
         if back { self.active_command("back", Value::Null) } else { Vec::new() }
     }
 
+    /// "Try HTTPS": loads the secure address as the user's own navigation, whose failure shows this
+    /// page again; nothing here loads the insecure one.
+    pub fn try_https(&mut self) -> Vec<Effect> {
+        let Some(key) = self.model.active else { return Vec::new() };
+        let Some(https) = self.pages.get_mut(&key).and_then(|p| p.https.take()) else { return Vec::new() };
+        self.load_in(key, https.url.as_str(), None);
+        if let Some(page) = self.pages.get_mut(&key) {
+            page.upgrade.retry(&https);
+        }
+        Vec::new()
+    }
+
     pub fn toggle_cert_viewer(&mut self) {
         if let Some(page) = self.model.active.and_then(|k| self.pages.get_mut(&k)).and_then(|p| p.cert.as_mut()) {
             page.toggle_viewer();

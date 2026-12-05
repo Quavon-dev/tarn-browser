@@ -2819,7 +2819,8 @@ fn hang_bar(ui: Ui) -> AnyElement {
 
 fn content(ui: Ui) -> View {
     let covered = move || {
-        ui.snap.with(|s| s.blank || s.reader.is_some() || s.blocked.is_some() || s.cert.is_some() || s.json.is_some() || s.switcher.is_some())
+        ui.snap
+            .with(|s| s.blank || s.reader.is_some() || s.blocked.is_some() || s.cert.is_some() || s.https.is_some() || s.json.is_some() || s.switcher.is_some())
             || ui.panel.get() != Panel::None
             || ui.editing.get()
     };
@@ -2839,6 +2840,7 @@ fn content(ui: Ui) -> View {
         .child(themed(move || start_card(ui)))
         .child(themed(move || blocking::page(ui)))
         .child(themed(move || blocking::cert_page(ui)))
+        .child(themed(move || blocking::https_page(ui)))
         .child(switcher::layer(ui))
         .child(
             web_views(ui)

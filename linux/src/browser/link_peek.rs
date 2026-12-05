@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: The Tarn contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use browser_core::https_page::{Failure, HttpsPage, Upgrade};
 use browser_core::tabs::TabKey;
 use serde_json::{Value, json};
 use shield::{Category, ShieldLevel};
@@ -127,9 +128,12 @@ impl Browser {
             PEEK_EVENT => self.reload_peek(&text("url"), Some(true)),
             "blocked" if text("reason") == "rebuild" => self.reload_peek(&text("url"), None),
             // A mini window has no page to warn over, so the refused address opens as the tab that shows the warning.
-            "blocked" if self.mini_window() && text("reason") == "listed" && Category::parse(&text("category")).is_some_and(Category::warns) => {
+            "blocked" | "failed" if self.mini_window() && self.mini_needs_tab(name, data) => {
                 if let Some(peek) = self.link_peek.as_mut() {
-                    (peek.url, peek.link) = (text("url"), true);
+                    if name == "blocked" {
+                        peek.url = text("url");
+                    }
+                    peek.link = true;
                 }
                 self.link_peek_to_tab();
             }
@@ -148,6 +152,24 @@ impl Browser {
             }
             "title" => peek.title = text("title"),
             _ => {}
+        }
+    }
+
+    /// A warning or an HTTPS page the mini window's load needs; the tab shows it.
+    fn mini_needs_tab(&self, name: &str, data: &Value) -> bool {
+        let text = |k: &str| data[k].as_str().unwrap_or_default().to_owned();
+        let Some(peek) = self.link_peek.as_ref() else { return false };
+        let url = Url::parse(&text("url")).ok();
+        let level = |u: &Url| self.core.level(peek.profile.0, peek.profile.1, Some(u)).unwrap_or(ShieldLevel::Lockdown);
+        match (name, text("reason").as_str()) {
+            ("blocked", "listed") => Category::parse(&text("category")).is_some_and(Category::warns),
+            ("blocked", "https_only") => url.is_some_and(|u| HttpsPage::refused(&u, level(&u)).is_some()),
+            ("failed", _) => {
+                let failure = Failure::from_event(data["domain"].as_str(), None, &text("message"));
+                let asked = Url::parse(&peek.url).ok();
+                url.zip(asked).is_some_and(|(u, asked)| Upgrade::asked(&asked).failed(&u, level(&u), failure, "").is_some())
+            }
+            _ => false,
         }
     }
 

@@ -720,3 +720,37 @@ fn only_entering_lockdown_in_a_profile_that_keeps_data_wipes_it() {
     b.private_space();
     assert!(!b.shield_wipes_data(ShieldLevel::Lockdown), "a private space keeps nothing");
 }
+
+#[test]
+fn a_plain_http_load_an_https_only_level_stops_shows_the_https_page() {
+    let (_dir, mut b) = browser();
+    let key = active(&b);
+    b.set_default_level(ShieldLevel::Lockdown);
+    let refused = json!({ "url": "https://plain.test/a", "message": "Could not connect: Connection refused", "domain": "g-io-error-quark" });
+    b.on_event(key, "shielded", &json!({ "kind": "https_upgrade", "url": "https://plain.test/a" }));
+    b.on_event(key, "failed", &refused);
+    let page = b.pages[&key].https.clone().expect("the HTTPS page");
+    assert_eq!((page.url.as_str(), b.pages[&key].error.as_ref()), ("https://plain.test/a", None));
+    let seq = b.pages[&key].load.as_ref().unwrap().1;
+    b.try_https();
+    assert_eq!(b.pages[&key].load.as_ref().map(|(u, s)| (u.as_str(), *s > seq)), Some(("https://plain.test/a", true)));
+    assert!(b.pages[&key].https.is_none());
+
+    b.on_event(key, "failed", &refused);
+    assert!(b.pages[&key].https.as_ref().is_some_and(|p| p.detail().is_some_and(|d| d.ends_with("refused"))), "Try HTTPS failed again");
+    b.load(key, "https://plain.test/a");
+    b.on_event(key, "failed", &refused);
+    assert!(b.pages[&key].https.is_none(), "typed as HTTPS: the engine's error");
+    for domain in ["WebKitPolicyError", "g-resolver-error-quark"] {
+        b.load(key, "http://plain.test/a");
+        b.on_event(key, "shielded", &json!({ "kind": "https_upgrade", "url": "https://plain.test/a" }));
+        b.on_event(key, "failed", &json!({ "url": "https://plain.test/a", "message": "x", "domain": domain }));
+        assert!(b.pages[&key].https.is_none(), "a content rule or no network: the engine's error, {domain}");
+    }
+    b.on_event(key, "blocked", &json!({ "url": "http://plain.test/b", "reason": "https_only" }));
+    assert!(b.pages[&key].https.is_none() && b.notice.is_some(), "the page's own navigation: a notice");
+    b.on_event(key, "blocked", &json!({ "url": "http://plain.test/b", "reason": "https_only", "user": true }));
+    assert_eq!(b.pages[&key].https.as_ref().map(|p| p.url.as_str()), Some("https://plain.test/b"));
+    b.leave_blocked();
+    assert!(b.pages[&key].https.is_none());
+}

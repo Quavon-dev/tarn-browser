@@ -1078,10 +1078,10 @@ final class TarnWebView implements NshComponent {
         if (Native.levelAction(target, site, viewLevel, true) == Native.REBUILD) viewLevel = site;
         int action = Native.levelAction(target, site, viewLevel, true);
         if (action == Native.BLOCK_INSECURE) {
-            block(target, "https_only");
+            blockInsecure(target, true);
             return;
         }
-        String allowed = documentVerdict(target, site);
+        String allowed = documentVerdict(target, site, true);
         if (allowed == null) return;
         if (leavesJavaScriptOff(action)) {
             if (!rebuildKeeping(viewLevel)) return;
@@ -1161,7 +1161,7 @@ final class TarnWebView implements NshComponent {
         return true;
     }
 
-    private String documentVerdict(String target, int site) {
+    private String documentVerdict(String target, int site, boolean user) {
         if (!isWeb(target)) return target;
         int verdict = Native.stricter(Native.verdict(target, target, Native.MAIN_FRAME, site),
                 extensionVerdict(target, target, site, Native.MAIN_FRAME));
@@ -1172,7 +1172,7 @@ final class TarnWebView implements NshComponent {
         if (verdict == Native.VERDICT_MAKE_HTTPS) {
             String secure = "https" + target.substring("http".length());
             if (!upgraded.add(secure)) {
-                block(target, "https_only");
+                blockInsecure(target, user);
                 return null;
             }
             Hooks.log("upgraded " + target + " -> " + secure);
@@ -1204,7 +1204,7 @@ final class TarnWebView implements NshComponent {
             blockLocal(target);
             return false;
         }
-        String allowed = documentVerdict(target, pageLevel);
+        String allowed = documentVerdict(target, pageLevel, false);
         if (allowed == null) return false;
         setJavaScript(leavesJavaScriptOff(action) ? Native.CONTINUE_NO_JS : action);
         fileAccess(null);
@@ -1233,8 +1233,12 @@ final class TarnWebView implements NshComponent {
         if (isWeb(url)) {
             int verdict = Native.stricter(Native.verdict(url, url, Native.MAIN_FRAME, site),
                     extensionVerdict(url, url, site, Native.MAIN_FRAME));
+            if (verdict == Native.VERDICT_BLOCK) {
+                block(url, "shield");
+                return;
+            }
             if (verdict != Native.VERDICT_ALLOW) {
-                block(url, verdict == Native.VERDICT_BLOCK ? "shield" : "https_only");
+                blockInsecure(url, true);
                 return;
             }
         }
@@ -1441,6 +1445,12 @@ final class TarnWebView implements NshComponent {
     private void block(String url, String reason) {
         refusedUrl = url;
         emit("blocked", "url", url, "reason", reason);
+        emit("stopped");
+    }
+
+    private void blockInsecure(String url, boolean user) {
+        refusedUrl = url;
+        emit("blocked", "url", url, "reason", "https_only", "user", user);
         emit("stopped");
     }
 

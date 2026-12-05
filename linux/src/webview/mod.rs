@@ -764,7 +764,8 @@ fn apply_verdict(
             if reason == "local_network" {
                 state.shielded("local_network", uri);
             }
-            state.emit("blocked", json!({ "url": uri, "reason": reason }))
+            let user = reason == "https_only" && main_frame && (nav.from_shell || nav.user_step || nav.user_link);
+            state.emit("blocked", if user { json!({ "url": uri, "reason": reason, "user": true }) } else { json!({ "url": uri, "reason": reason }) })
         }
         Verdict::Rebuild => state.emit("blocked", json!({ "url": uri, "reason": "rebuild" })),
         Verdict::External => {
@@ -1293,7 +1294,7 @@ fn connect(state: &Rc<State>, web: &WebView) {
             s.failed.set(true);
             s.main_pending.set(false);
             if !err.matches(NetworkError::Cancelled) && !err.matches(PolicyError::FrameLoadInterruptedByPolicyChange) {
-                s.emit("failed", json!({ "url": uri, "message": err.message() }));
+                s.emit("failed", json!({ "url": uri, "message": err.message(), "domain": err.domain().as_str().as_str() }));
             } else {
                 s.emit("stopped", json!({}));
             }

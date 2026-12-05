@@ -54,6 +54,9 @@ pub struct Page {
     pub cert: Option<browser_core::cert_error::CertPage>,
     /// "Trust Certificate" waits for the owner check.
     pub cert_asking: bool,
+    /// The page for a plain-HTTP load the site's Shield level kept from showing.
+    pub https: Option<browser_core::https_page::HttpsPage>,
+    pub upgrade: browser_core::https_page::Upgrade,
     /// The engine committed its own error page for the failed load (Android), so it is a history
     /// entry Go Back leaves; iOS commits none.
     pub engine_error_page: bool,
@@ -514,6 +517,8 @@ impl<D: Platform> Shell<D> {
         page.url = url.to_owned();
         page.error = None;
         page.cert = None;
+        page.https = None;
+        page.upgrade.clear();
         page.engine_error_page = false;
         page.loading = true;
         page.awaiting_commit = true;
@@ -1314,6 +1319,7 @@ impl<D: Platform> Shell<D> {
         if let Some(page) = self.model.active.and_then(|k| self.pages.get_mut(&k)) {
             page.error = None;
             page.cert = None;
+            page.https = None;
         }
         Vec::new()
     }

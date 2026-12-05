@@ -540,6 +540,11 @@ impl<D: Platform> Shell<D> {
             _ => return,
         };
         let url = Url::parse(&text(data, "url")).ok();
+        if counter == Counter::HttpsUpgrades
+            && let Some(page) = self.pages.get_mut(&key)
+        {
+            page.upgrade.record(url.as_ref().and_then(Url::host_str));
+        }
         if counter == Counter::PopupsBlocked && url.as_ref().is_none_or(shield::rules::local_target) {
             return;
         }
