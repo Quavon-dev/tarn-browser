@@ -107,7 +107,15 @@ impl<D: Platform> Shell<D> {
 
     pub(crate) fn download_notice(&mut self, text: String, warns: bool) {
         browser_core::toast::push_notice(&mut self.download_notices, (text, warns), |n| n.1);
+        self.show_download_notice();
+    }
+
+    fn show_download_notice(&mut self) {
         self.notice = self.download_notices.first().map(|n| n.0.clone());
+        self.tone = self
+            .download_notices
+            .first()
+            .map(|(text, warns)| (text.clone(), if *warns { browser_core::toast::Tone::Warning } else { browser_core::toast::Tone::Info }));
     }
 
     pub fn notice_held(&self) -> bool {
@@ -122,7 +130,7 @@ impl<D: Platform> Shell<D> {
         if self.download_notices.first().is_some_and(|(text, _)| self.notice.as_ref() == Some(text)) {
             self.download_notices.remove(0);
         }
-        self.notice = self.download_notices.first().map(|n| n.0.clone());
+        self.show_download_notice();
     }
 
     pub fn undo_close(&mut self) -> bool {

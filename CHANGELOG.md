@@ -408,6 +408,9 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
+- On iOS and Android, a finished download of a file that can run code shows the same warning as
+  on the desktop clients, with the warning icon, and it stays until you dismiss it; a long notice
+  wraps inside its pill instead of running off the screen.
 - On iPhone and Android phones the menu's chips wrap onto a second line instead of scrolling
   sideways, so Close Private Space always shows in a private space, and their shadows are no
   longer cut off.

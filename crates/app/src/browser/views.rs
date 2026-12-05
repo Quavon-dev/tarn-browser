@@ -281,7 +281,7 @@ impl Browser {
         let (tone, text) = match result {
             Ok((path, quarantined)) => {
                 let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                browser_core::toast::download(&ui::text::bounded_title(&name), Ok((*quarantined, engine::downloads::is_dangerous(&name))), mark)
+                browser_core::toast::finished(&name, *quarantined, mark)
             }
             Err(message) => browser_core::toast::download("", Err(&ui::text::bounded_title(message)), mark),
         };

@@ -619,8 +619,10 @@ impl<D: Platform> Shell<D> {
                 };
                 let path = Some(text(data, "path")).filter(|p| !p.is_empty()).unwrap_or(kept_path);
                 if state == "finished" {
-                    let warns = engine::downloads::is_dangerous(&name);
-                    self.download_notice(format!("Downloaded {name} to Files › Tarn › Downloads."), warns);
+                    match browser_core::toast::finished(&name, true, "") {
+                        (browser_core::toast::Tone::Warning, warning) => self.download_notice(warning, true),
+                        _ => self.download_notice(format!("Downloaded {name} to Files › Tarn › Downloads."), false),
+                    }
                 } else {
                     self.download_notice(format!("{name} could not be downloaded: {}", text(data, "message")), true);
                 }

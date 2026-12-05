@@ -654,7 +654,7 @@ fn notice(ui: Ui) -> impl IntoElement {
         move |(_, local, _)| *local || ui.read(|s| s.model.private()),
         move |shown| {
             let live = move || message.with(Option::is_some);
-            view().flex_col().pointer_events(move || if live() { PointerEvents::Auto } else { PointerEvents::None }).child(dynamic(move || {
+            view().flex_col().px_3().pointer_events(move || if live() { PointerEvents::Auto } else { PointerEvents::None }).child(dynamic(move || {
                 let (m, local, tone) = shown.get();
                 Some({
                     let base = if local {
@@ -666,10 +666,9 @@ fn notice(ui: Ui) -> impl IntoElement {
                             .pr_2()
                             .py_2()
                     } else {
-                        tarn_nsh_shared::controls::toast(tone).self_center()
+                        tarn_nsh_shared::controls::toast(tone).self_center().max_w(relative(1.))
                     };
                     base.bind_motion(&tarn_nsh_shared::motion::popup_in())
-                        .mx_3()
                         .my_1()
                         .shadow(Theme::elevation(4., 14.))
                         .child(
