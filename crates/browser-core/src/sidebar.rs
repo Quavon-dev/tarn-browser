@@ -496,7 +496,7 @@ pub fn neighbour_space(model: &Model, step: Step, allowed: impl Fn(&SpaceRef) ->
 }
 
 /// How many dots the sidebar's bottom bar shows before the rest become "+N".
-pub const SPACE_DOTS: usize = 8;
+pub const SPACE_DOTS: usize = 5;
 
 /// The dots of the sidebar's bottom bar: `dots` are `model.spaces` indices in order, `current`
 /// is where the current space sits among them, and `more` counts the spaces left out.
@@ -523,6 +523,17 @@ fn dots_for(shown: &[usize], current: usize, cap: usize) -> SpaceDots {
         dots.push(current);
     }
     SpaceDots { current: dots.iter().position(|&ix| ix == current), more: shown.len() - dots.len(), dots }
+}
+
+/// What the dot of the space `name` says to a screen reader and in its tooltip.
+pub fn space_dot_label(name: &str, current: bool) -> String {
+    let name = crate::text::bounded_title(name);
+    if current { format!("{name}, current space") } else { format!("Go to {name}") }
+}
+
+/// What the "+N" after the dots says to a screen reader and in its tooltip.
+pub fn more_spaces_label(more: usize) -> String {
+    format!("{more} more {}", if more == 1 { "space" } else { "spaces" })
 }
 
 /// How many of a profile's latest chats the sidebar lists.
@@ -1155,5 +1166,13 @@ mod tests {
         assert_eq!(space_dots(&model).dots, vec![0, 2]);
         model.space_ix = 1;
         assert_eq!(space_dots(&model), SpaceDots { dots: vec![0, 1, 2], current: Some(1), more: 0 });
+    }
+
+    #[test]
+    fn space_dot_labels_name_the_space_and_the_count() {
+        assert_eq!(space_dot_label("Work", false), "Go to Work");
+        assert_eq!(space_dot_label("Work", true), "Work, current space");
+        assert_eq!(more_spaces_label(1), "1 more space");
+        assert_eq!(more_spaces_label(3), "3 more spaces");
     }
 }

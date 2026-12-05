@@ -246,11 +246,11 @@ pub fn space_dots(dots: Vec<SpaceDot>, more: usize, pick: impl Fn(usize) + Clone
             (false, true) => Theme::profile_color(&d.color).unwrap_or(Theme::space_label()),
             (false, false) => Theme::faint(),
         };
-        let name = browser_core::text::bounded_title(&d.name);
+        let name = browser_core::sidebar::space_dot_label(&d.name, d.current);
         let pick = pick.clone();
         let ix = d.ix;
         view().tooltip(tip(&name, Placement::Top)).child(
-            crate::controls::pressable(format!("Space {name}"), move || pick(ix))
+            crate::controls::pressable(name.clone(), move || pick(ix))
                 .h(px(20.))
                 .px(px(3.))
                 .items_center()
@@ -260,7 +260,7 @@ pub fn space_dots(dots: Vec<SpaceDot>, more: usize, pick: impl Fn(usize) + Clone
         )
     };
     let more = (more > 0).then(|| {
-        crate::controls::pressable("More spaces".to_owned(), open)
+        crate::controls::pressable(browser_core::sidebar::more_spaces_label(more), open)
             .h(px(20.))
             .px_1()
             .items_center()

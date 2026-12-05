@@ -616,7 +616,7 @@ fn space_dots(b: &Browser, cx: &mut Context<Browser>) -> Option<Div> {
             .items_center()
             .rounded(px(Theme::radius_row()))
             .cursor_pointer()
-            .tooltip(tooltip(SharedString::from(bounded_title(&space.space.name)), None))
+            .tooltip(tooltip(SharedString::from(browser_core::sidebar::space_dot_label(&space.space.name, current)), None))
             .on_click(cx.listener(move |b, _, w, cx| b.switch_space(ix, w, cx)))
             .child(div().w(px(if current { 16. } else { 6. })).h(px(6.)).rounded(px(3.)).bg(color))
     });
@@ -631,7 +631,7 @@ fn space_dots(b: &Browser, cx: &mut Context<Browser>) -> Option<Div> {
             .cursor_pointer()
             .text_size(px(TEXT_SMALL))
             .text_color(Theme::faint())
-            .tooltip(tooltip("More spaces", None))
+            .tooltip(tooltip(SharedString::from(browser_core::sidebar::more_spaces_label(shown.more)), None))
             .on_click(cx.listener(|b, _, w, cx| b.space_menu(b.model.space_ix, w, cx)))
             .child(format!("+{}", shown.more))
     });
