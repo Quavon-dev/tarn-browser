@@ -33,6 +33,12 @@ pub fn backdrop(radius: f32, color: impl Fn() -> Rgba + 'static) -> View {
     view().absolute().inset_0().rounded(px(radius)).glass(move || Some(color()), || false)
 }
 
+/// The label colour on `filled_backdrop(color)`: the system's glass shows only Liquid Glass's tint
+/// of `color`, drawn glass the opaque colour.
+pub fn on_filled(color: Rgba) -> Rgba {
+    Theme::on_fill(Theme::liquid_tint_of(color).filter(|_| available()).unwrap_or(color))
+}
+
 /// `backdrop` for a filled control, such as a primary button, which drawn glass keeps opaque.
 pub fn filled_backdrop(radius: f32, color: impl Fn() -> Rgba + 'static) -> View {
     view().absolute().inset_0().rounded(px(radius)).liquid_tinted(color)
@@ -51,6 +57,19 @@ pub fn behind(shown: View, radius: f32, color: impl Fn() -> Rgba + Clone + 'stat
         .child(view().absolute().inset_0().rounded(px(radius)).glass(move || Some(color()), filled))
 }
 
+/// `behind` for the address field: the glass tinted with a fixed `Secure` fill, opaque where Tarn
+/// draws it, and without the theme's outline, so the field keeps its own edge (threat model S29).
+pub fn secure<E: ParentElement>(shown: E, radius: impl Fn() -> f32 + 'static, color: impl Fn() -> Rgba + Clone + 'static) -> E {
+    let clear = color.clone();
+    shown
+        .style_with(move |s| match Theme::liquid_tint_of(clear()) {
+            Some(tint) if available() => s.bg(Rgba { a: 0., ..tint }).shadow(Vec::new()),
+            Some(tint) => s.bg(Rgba { a: 0., ..tint }),
+            None => s,
+        })
+        .child(view().absolute().inset_0().rounded(move || px(radius())).style_with(move |s| glassy(s, Some(color()), true, false)))
+}
+
 /// The system's Liquid Glass under a view while it is on (iOS 26 and later), in place of its
 /// fill and edge; nothing changes while it is off. For a button, use `backdrop`.
 pub trait Liquid: Styled + Sized {
@@ -67,21 +86,25 @@ pub trait Liquid: Styled + Sized {
     /// Glass tinted with `color` while it is `Some`; drawn glass keeps a control see-through and
     /// paints it opaque while `filled` holds, as GPUI's `glass::control` and `glass::tinted` do.
     fn glass(self, color: impl Fn() -> Option<Rgba> + 'static, filled: impl Fn() -> bool + 'static) -> Self {
-        self.style_with(move |s| match color().and_then(Theme::liquid_tint_of) {
-            Some(tint) if available() => s
-                .glass_effect(if Theme::liquid_clear() { GlassEffect::Clear } else { GlassEffect::Regular })
-                .glass_tint_color(Some(AdaptiveColor::from(tint)))
-                .bg(Rgba { a: 0., ..tint })
-                .border_color(Rgba { a: 0., ..tint }),
-            Some(_) => drawn(s, color().unwrap_or_else(Theme::surface), filled(), Behind::Window, (2., 6.)),
-            None => s,
-        })
+        self.style_with(move |s| glassy(s, color(), filled(), true))
     }
 
     /// Drawn Liquid Glass over the web page while it is on and the system draws none, such as a
     /// pop-up's card; nothing changes otherwise.
     fn glass_over_page(self) -> Self {
-        self.style_with(|s| if Theme::liquid().is_some() && !available() { drawn(s, Theme::surface(), false, Behind::Page, SURFACE_LIFT) } else { s })
+        self.style_with(|s| if Theme::liquid().is_some() && !available() { drawn(s, Theme::surface(), false, Behind::Page, SURFACE_LIFT, true) } else { s })
+    }
+}
+
+fn glassy(s: StyleRefinement, color: Option<Rgba>, filled: bool, outlined: bool) -> StyleRefinement {
+    match color.and_then(Theme::liquid_tint_of) {
+        Some(tint) if available() => s
+            .glass_effect(if Theme::liquid_clear() { GlassEffect::Clear } else { GlassEffect::Regular })
+            .glass_tint_color(Some(AdaptiveColor::from(tint)))
+            .bg(Rgba { a: 0., ..tint })
+            .border_color(Rgba { a: 0., ..tint }),
+        Some(_) => drawn(s, color.unwrap_or_else(Theme::surface), filled, Behind::Window, (2., 6.), outlined),
+        None => s,
     }
 }
 
@@ -111,7 +134,7 @@ fn fill(color: Rgba, filled: bool, g: DrawnGlass) -> u32 {
     if filled { packed(color) } else { packed(Rgba { a: color.a * (g.tint & 0xff) as f32 / 255., ..color }) }
 }
 
-fn drawn(s: StyleRefinement, color: Rgba, filled: bool, behind: Behind, (y, blur): (f32, f32)) -> StyleRefinement {
+fn drawn(s: StyleRefinement, color: Rgba, filled: bool, behind: Behind, (y, blur): (f32, f32), outlined: bool) -> StyleRefinement {
     let g = cached(&DRAWN, Theme::tokens(), Theme::liquid().unwrap_or(0), behind);
     let tint = fill(color, filled, g);
     let rim =
@@ -120,7 +143,7 @@ fn drawn(s: StyleRefinement, color: Rgba, filled: bool, behind: Behind, (y, blur
     let top = over(sheen, tint) & 0xffffff00 | (tint & 0xff);
     s.paint(crate::theme::Gradient { angle: 180., from: rgba(top), to: rgba(tint) })
         .border_color(Theme::clear())
-        .shadow([rim(g.rim, 1.), rim(g.rim_low, -1.)].into_iter().chain(outline()).chain(Theme::elevation(y, blur)))
+        .shadow([rim(g.rim, 1.), rim(g.rim_low, -1.)].into_iter().chain(outline().filter(|_| outlined)).chain(Theme::elevation(y, blur)))
 }
 
 /// The theme's outline around a glass control, where it keeps one (`Theme::outlined`).

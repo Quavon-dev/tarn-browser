@@ -11,9 +11,10 @@ use store::Id;
 use super::panels::{heading, menu_row, popover};
 use super::{Panel, Ui, act, assistant, extensions, show, site_tile};
 use crate::browser::Browser;
-use crate::controls::{self, body, group, icon_button, icon_button_at, small, title};
+use crate::controls::{self, body, group, icon_button, small, title};
 use crate::icons;
 use crate::theme::{SYSTEM_FONT, Secure, TOOLBAR_HEIGHT, Theme, themed};
+use tarn_nsh_shared::toolbar::tool_button;
 
 const PILL: f32 = 36.;
 /// How far the shield sits from the pill's edge on every side, so their curves run parallel.
@@ -35,7 +36,7 @@ pub(super) fn history(ui: Ui, side: Placement) -> View {
 fn listed(ui: Ui, icon: &str, name: &str, side: Placement, back: bool, disabled: impl Fn() -> bool + 'static) -> View {
     let press = move || act(ui, |b| if back { b.back() } else { b.forward() });
     let hold = (browser_core::page_history::heading(back), move || super::page_history::ask(ui, back));
-    controls::hold_icon_button_at(icon, name, side, press, hold).disabled(disabled).disabled_style(|s| s.text_color(Theme::faint()))
+    tarn_nsh_shared::toolbar::hold_tool_button(icon, name, side, press, hold).disabled(disabled).disabled_style(|s| s.text_color(Theme::faint()))
 }
 
 pub(super) fn header(ui: Ui) -> View {
@@ -44,7 +45,7 @@ pub(super) fn header(ui: Ui) -> View {
         .items_center()
         .h(px(TOOLBAR_HEIGHT - 8.))
         .pl_1()
-        .child(icon_button_at(icons::SIDEBAR, "Hide Sidebar", Placement::Right, move || super::toggle_sidebar(ui)))
+        .child(tool_button(icons::SIDEBAR, "Hide Sidebar", Placement::Right, move || super::toggle_sidebar(ui)))
         .child(view().flex_1())
         .child(history(ui, Placement::Bottom));
     let chrome = computed(move || ui.snap.with(|s| s.chrome));
@@ -92,6 +93,7 @@ fn address(ui: Ui) -> View {
         .border_1()
         .border_color(move || if ui.editing.get() { Theme::accent_text() } else { Theme::clear() })
         .font_family(SYSTEM_FONT)
+        .map(|v| tarn_nsh_shared::glass::secure(v, || PILL / 2., Secure::chip))
         .on_layout(move |_: &Bounds<Points>| tarn_nsh_shared::request::remeasure(ui.pointer))
         .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
         .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))

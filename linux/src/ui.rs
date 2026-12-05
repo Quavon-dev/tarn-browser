@@ -55,6 +55,8 @@ use browser_core::command::{ENGINES, Input, Section, classify_input, search_engi
 use browser_core::{Core, suggest};
 use store::SavedWindow;
 use tarn_nsh_shared::controls::{secure_button, secure_surface};
+use tarn_nsh_shared::glass::Liquid;
+use tarn_nsh_shared::toolbar::tool_button;
 
 use crate::data::Data;
 
@@ -815,7 +817,8 @@ fn tiles(ui: Ui) -> View {
                 .px_0()
                 .justify_center()
                 .rounded(radius)
-                .style_with(move |s| tarn_nsh_shared::sidebar::tile_depth(s, active()))
+                .style_with(move |s| if Theme::liquid().is_some() { s.bg(Theme::clear()) } else { tarn_nsh_shared::sidebar::tile_depth(s, active()) })
+                .child(view().absolute().inset_0().rounded(radius).glass(move || Some(if active() { Theme::lifted() } else { Theme::surface() }), active))
                 .child(dynamic(move || {
                     let host = item.with(|r| r.host.clone());
                     let glyph = look.get().1.glyph();
@@ -1668,6 +1671,7 @@ fn address(ui: Ui) -> View {
         .border_color(move || if ui.editing.get() { Theme::accent_text() } else { Theme::clear() })
         .font_family(SYSTEM_FONT)
         .text_color(Secure::faint)
+        .map(|v| tarn_nsh_shared::glass::secure(v, Theme::radius_row, Secure::chip))
         .on_layout(move |_: &Bounds<Points>| tarn_nsh_shared::request::remeasure(ui.pointer))
         .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
         .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
@@ -1723,7 +1727,7 @@ fn toolbar(ui: Ui) -> View {
                 .flex_row()
                 .items_center()
                 .gap(px(2.))
-                .child(controls::icon_button_at(icons::SIDEBAR, "Toggle sidebar", Placement::Right, move || toggle_sidebar(ui)))
+                .child(tool_button(icons::SIDEBAR, "Toggle sidebar", Placement::Right, move || toggle_sidebar(ui)))
                 .child(chrome::history(ui, Placement::Right))
         };
         view().flex_row().items_center().gap(px(2.)).child(when(here, buttons)).child(private_mark(ui))
@@ -1733,7 +1737,7 @@ fn toolbar(ui: Ui) -> View {
         let name = if split_shown.get() { "Close Split View" } else { "Open Split View" };
         let tip = shortcut_of(ui, Action::ToggleSplitView).map_or_else(|| name.to_owned(), |keys| format!("{name} ({keys})"));
         let no_tab = move || !ui.snap.with(|s| s.tab);
-        let split = controls::icon_button_at(icons::SPLIT_ADD, &tip, Placement::Left, move || act(ui, Browser::toggle_split))
+        let split = tool_button(icons::SPLIT_ADD, &tip, Placement::Left, move || act(ui, Browser::toggle_split))
             .disabled(no_tab)
             .disabled_style(|s| s.text_color(Theme::faint()));
         view()
@@ -1765,6 +1769,7 @@ fn compact_address(ui: Ui) -> View {
     let hovered = signal(false);
     let has_host = computed(move || !ui.snap.with(|s| s.host.is_empty()));
     let field = controls::pressable("Address", move || open_palette(ui))
+        .flex_row()
         .flex_1()
         .min_w(px(0.))
         .h(px(COMPACT_FIELD))
@@ -1795,6 +1800,13 @@ fn compact_address(ui: Ui) -> View {
             })
         }))
         .child(request_mark(ui));
+    let field = view()
+        .flex_row()
+        .flex_1()
+        .min_w(px(0.))
+        .rounded(px(Theme::radius_row()))
+        .map(|v| tarn_nsh_shared::glass::secure(v, Theme::radius_row, Secure::chip))
+        .child(field);
     view()
         .flex_row()
         .flex_1()
@@ -2007,7 +2019,7 @@ fn reload_button(ui: Ui) -> AnyElement {
     dynamic(move || {
         let (loading, reloaded) = state.get();
         if !loading && !reloaded {
-            return controls::icon_button_at(icons::RELOAD, "Reload", Placement::Right, reload)
+            return tool_button(icons::RELOAD, "Reload", Placement::Right, reload)
                 .disabled(move || ui.snap.with(no_page))
                 .disabled_style(|s| s.text_color(Theme::faint()))
                 .into_element();
@@ -2015,9 +2027,9 @@ fn reload_button(ui: Ui) -> AnyElement {
         let press = move || if ui.snap.with_untracked(|s| s.loading) { act(ui, |b| b.stop()) } else { reload() };
         let name = if loading { "Stop Loading" } else { "Reload" };
         if tarn_nsh_shared::motion::reduced() {
-            return controls::icon_button_at(icons::CLOSE, name, Placement::Right, press).into_element();
+            return tool_button(icons::CLOSE, name, Placement::Right, press).into_element();
         }
-        tarn_nsh_shared::controls::icon_button(tarn_nsh_shared::motion::spinner(16., icons::icon(icons::RELOAD, 16.)), name, press)
+        tarn_nsh_shared::controls::glass_icon_button(tarn_nsh_shared::motion::spinner(16., icons::icon(icons::RELOAD, 16.)), name, press)
             .text_color(Theme::text())
             .into_element()
     })
@@ -3754,6 +3766,19 @@ fn hide_closed_main(windows: &[Ui]) {
 
 #[cfg(test)]
 mod tests {
+    /// Every address field's glass keeps the field's own edge and Secure tint (threat model S29).
+    #[test]
+    fn address_fields_take_the_secure_glass() {
+        let sources = [(include_str!("ui.rs"), ["fn address(", "fn compact_address("].as_slice()), (include_str!("ui/chrome.rs"), ["fn address("].as_slice())];
+        for (source, names) in sources {
+            for name in names {
+                let start = source.find(name).unwrap_or_else(|| panic!("{name} not found"));
+                let body = &source[start..start + source[start..].find("\n}\n").unwrap()];
+                assert!(body.contains("glass::secure(") && !body.contains("glass::behind("), "{name} takes the secure glass");
+            }
+        }
+    }
+
     #[test]
     fn links_go_to_the_focused_usable_window_else_the_first() {
         assert_eq!(super::link_window(&[1, 2, 3], 2), Some(2));

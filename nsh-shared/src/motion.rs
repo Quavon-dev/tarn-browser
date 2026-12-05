@@ -11,7 +11,8 @@ use nsh_core::platform::Lifecycle;
 use nsh_core::prelude::*;
 use nsh_core::{LayoutAnimation, LayoutCurve, LayoutTransition};
 
-use crate::theme::Paint;
+use crate::glass::Liquid;
+use crate::theme::{Paint, Theme};
 
 static REDUCED: AtomicBool = AtomicBool::new(false);
 static EPOCH: LazyLock<Instant> = LazyLock::new(Instant::now);
@@ -854,6 +855,8 @@ impl Track {
             .rounded(px(radius))
             .bg(fill)
             .raised()
+            .style_with(|s| if Theme::liquid().is_some() { s.bg(Theme::clear()) } else { s })
+            .glass(|| Some(Theme::lifted()), || false)
             .pointer_events(PointerEvents::None)
             .opacity(move || f32::from(u8::from(rect.get().is_some())))
             .transition_opacity()

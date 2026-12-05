@@ -932,8 +932,8 @@ impl SettingsWindow {
     fn theme_details(&self, card: &Card, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let mut details =
             group().child(row(true).child(div().flex_1().min_w_0().flex().flex_col().child(card.name.clone()).child(badge_line(card.badge.clone()))));
-        if !card.adjusted.is_empty() {
-            details = details.child(row(false).child(label(format!("Made readable: {} (its contrast was too low).", card.adjusted.join(", ")))));
+        if let Some(note) = card.readable_note() {
+            details = details.child(row(false).child(label(note)));
         }
         for warning in card.warnings.iter().take(5) {
             details = details.child(row(false).child(div().text_size(px(TEXT_SMALL)).text_color(Theme::muted()).child(bounded_title(warning))));

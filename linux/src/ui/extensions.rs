@@ -133,6 +133,7 @@ pub(super) fn buttons(ui: Ui) -> AnyElement {
                 .rounded(px(Theme::radius_small()))
                 .smooth()
                 .hover(|s| s.bg(Theme::hover()))
+                .child(tarn_nsh_shared::glass::backdrop(Theme::radius_small(), Theme::surface))
                 .child(match &button.icon {
                     Some(path) => image(path.clone()).w(px(16.)).h(px(16.)).into_element(),
                     None => tarn_nsh_shared::controls::site_tile(None, &letter.to_lowercase(), 16.).into_element(),

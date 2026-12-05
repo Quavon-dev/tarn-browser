@@ -335,7 +335,7 @@ fn handle(ui: Ui) -> View {
 
 fn stack(ui: Ui) -> impl IntoElement {
     let count = computed(move || ui.read(|s| s.tab_count()));
-    round(move || SharedString::from(format!("Tabs {}", count.get())))
+    glassy(round(move || SharedString::from(format!("Tabs {}", count.get()))))
         .on_press(move || {
             play(Event::Overview);
             remember(ui);
@@ -345,12 +345,13 @@ fn stack(ui: Ui) -> impl IntoElement {
 }
 
 fn done(ui: Ui) -> impl IntoElement {
-    round("Back to Page")
-        .bg(Theme::control())
-        .border_1()
-        .border_color(Theme::hairline())
+    glassy(round("Back to Page").bg(Theme::control()).border_1().border_color(Theme::hairline()))
         .on_press(move || back_to_page(ui))
         .child(view().text_color(Theme::text()).child(glyphs::icon(glyphs::CHEVRON_DOWN, ICON)))
+}
+
+fn glassy(button: View) -> View {
+    tarn_nsh_shared::glass::behind(button, Theme::radius_control(TOUCH_TARGET), Theme::surface, || false)
 }
 
 fn cards(count: usize) -> View {
@@ -386,10 +387,7 @@ fn cards(count: usize) -> View {
 }
 
 fn menu_button(ui: Ui) -> impl IntoElement {
-    round("Menu")
-        .bg(Theme::control())
-        .border_1()
-        .border_color(Theme::hairline())
+    glassy(round("Menu").bg(Theme::control()).border_1().border_color(Theme::hairline()))
         .on_press(move || {
             light();
             ui.toggle(Screen::Menu);
@@ -415,9 +413,14 @@ fn plus_pill(ui: Ui) -> impl IntoElement {
         .items_center()
         .justify_center()
         .rounded(px(Theme::radius_control(TOUCH_TARGET)))
-        .bg(Theme::control())
+        .bg(move || if Theme::liquid().is_some() { Theme::clear() } else { Theme::control() })
         .border_1()
-        .border_color(move || if bars::mode_name(ui).is_some() { Secure::warning() } else { Theme::hairline() })
+        .border_color(move || match (bars::mode_name(ui).is_some(), Theme::liquid().is_some()) {
+            (true, _) => Secure::warning(),
+            (false, true) => Theme::clear(),
+            (false, false) => Theme::hairline(),
+        })
+        .child(tarn_nsh_shared::glass::backdrop(Theme::radius_control(TOUCH_TARGET), Theme::surface))
         .smooth_press()
         .bind_motion(&m::pop_in())
         .on_press(move || new_tab(ui))
@@ -503,6 +506,7 @@ fn page_pill(ui: Ui, origin: Rc<Origin>) -> impl IntoElement {
         .border_1()
         .border_color(move || if bars::mode_name(ui).is_some() { Secure::warning() } else { Secure::hairline() })
         .font_family(crate::theme::SYSTEM_FONT)
+        .map(|v| tarn_nsh_shared::glass::secure(v, || TOUCH_TARGET / 2., Secure::chip))
         .bind_motion(&m::pop_in())
         .child(
             inner(
