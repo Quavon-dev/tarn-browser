@@ -1413,7 +1413,7 @@ impl Store {
     pub fn bookmarks(&self, profile_id: Id) -> Result<Vec<Bookmark>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, profile_id, parent_id, url, title, position, created_at FROM bookmarks
-             WHERE profile_id = ?1 ORDER BY parent_id, position",
+             WHERE profile_id = ?1 ORDER BY parent_id, position, id",
         )?;
         let rows = stmt.query_map([profile_id], bookmark_row)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -1448,6 +1448,27 @@ impl Store {
         if changed == 0 {
             return Err(Error::Invalid("bookmark folder"));
         }
+        Ok(())
+    }
+
+    pub fn place_bookmark(&self, id: Id, parent_id: Option<Id>, before: Option<Id>) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        self.move_bookmark(id, parent_id)?;
+        let mut order: Vec<Id> = tx
+            .prepare(
+                "SELECT b.id FROM bookmarks b JOIN bookmarks m ON m.id = ?1
+                 WHERE b.profile_id = m.profile_id AND b.parent_id IS ?2 AND b.id != ?1 ORDER BY b.position, b.id",
+            )?
+            .query_map(params![id, parent_id], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        order.insert(before.and_then(|b| order.iter().position(|o| *o == b)).unwrap_or(order.len()), id);
+        {
+            let mut renumber = tx.prepare("UPDATE bookmarks SET position = ?2 WHERE id = ?1 AND position IS NOT ?2")?;
+            for (pos, id) in order.iter().enumerate() {
+                renumber.execute(params![id, pos as i64])?;
+            }
+        }
+        tx.commit()?;
         Ok(())
     }
 
@@ -3471,8 +3492,28 @@ mod tests {
         };
         moved_on(&|s| s.rename_bookmark(mark, "AA").unwrap());
         moved_on(&|s| s.rename_bookmark(mark, "AAA").unwrap());
+        moved_on(&|s| s.place_bookmark(folder, None, Some(mark)).unwrap());
         moved_on(&|s| s.move_bookmark(mark, Some(folder)).unwrap());
         moved_on(&|s| s.delete_bookmark(mark).unwrap());
+    }
+
+    #[test]
+    fn a_placed_bookmark_lands_before_its_neighbour_and_never_inside_itself() {
+        let store = Store::open_in_memory().unwrap();
+        let p = store.create_profile("P", "uuid", false).unwrap().id;
+        let add = |parent, url: Option<&str>| store.add_bookmark(p, parent, url, "", 1).unwrap().id;
+        let (a, b, folder) = (add(None, Some("https://a.test/")), add(None, Some("https://b.test/")), add(None, None));
+        let inner = add(Some(folder), None);
+        let order = |parent: Option<Id>| store.bookmarks(p).unwrap().into_iter().filter(|m| m.parent_id == parent).map(|m| m.id).collect::<Vec<_>>();
+        store.place_bookmark(folder, None, Some(a)).unwrap();
+        assert_eq!(order(None), [folder, a, b]);
+        store.place_bookmark(a, Some(folder), Some(inner)).unwrap();
+        assert_eq!((order(None), order(Some(folder))), (vec![folder, b], vec![a, inner]));
+        store.place_bookmark(b, None, None).unwrap();
+        assert_eq!(order(None), [folder, b]);
+        assert!(store.place_bookmark(folder, Some(inner), None).is_err());
+        assert!(store.place_bookmark(b, Some(a), None).is_err());
+        assert_eq!((order(None), order(Some(folder))), (vec![folder, b], vec![a, inner]));
     }
 
     #[test]

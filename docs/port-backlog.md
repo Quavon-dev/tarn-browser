@@ -21,6 +21,22 @@ Reference: <files of the clients that have it, e.g. crates/app/...>.
 
 ## Open
 
+### Drag bookmarks in the sidebar (2026-12-05)
+
+What it does: a sidebar bookmark or folder can be dragged above or below another, into a folder
+or onto the Bookmarks header to move it to the top of the list; the Library's bookmark menu has
+Move Up and Move Down.
+Shared API: `browser_core::bookmarks::{children_below, drop_place, drop_bookmark, step, to_top, Place}`, `store::Store::place_bookmark`.
+Reference: `crates/app/src/sidebar.rs` (`bookmark_drag`, `DraggedBookmark`), `crates/app/src/library/actions.rs` (`step_item`).
+
+- [x] macOS
+- [x] Windows — shared code, not yet built or run on Windows
+- [ ] Linux — drag and drop on the bookmark rows of `linux/src/ui/chrome.rs` (`bookmarks`), and
+  Move Up and Move Down in the bookmark menu of `linux/src/ui/library.rs`
+- [ ] iOS — after "Bookmarks in the sidebar" reaches it: a long-press drag on the section's rows,
+  and Move Up and Move Down in a bookmark's menu
+- [ ] Android — as iOS
+
 ### Switching to an empty space puts the cursor in its start field (2026-12-04)
 
 What it does: switching to a space with no tabs, such as a new private space, opens the start

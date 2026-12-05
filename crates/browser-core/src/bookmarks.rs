@@ -108,6 +108,14 @@ fn sidebar_level(bookmarks: &[Bookmark], open: &HashSet<Id>, folder: Option<Id>,
     }
 }
 
+pub fn children_below(rows: &[SidebarRow]) -> Vec<bool> {
+    let depth = |row: Option<&SidebarRow>| match row {
+        Some(SidebarRow::Mark { depth, .. }) => Some(*depth),
+        _ => None,
+    };
+    (0..rows.len()).map(|ix| matches!((depth(rows.get(ix)), depth(rows.get(ix + 1))), (Some(at), Some(below)) if below > at)).collect()
+}
+
 pub fn search<'a>(bookmarks: &'a [Bookmark], query: &str, limit: usize) -> Vec<&'a Bookmark> {
     let hit = |b: &Bookmark| b.url.as_deref().is_some_and(|u| query.is_empty() || fuzzy_score(query, &format!("{} {u}", b.title)).is_some());
     bookmarks.iter().filter(|b| hit(b)).take(limit).collect()
@@ -149,6 +157,49 @@ pub fn save_for_later(store: &Store, profile_id: Id, bookmarks: &[Bookmark], url
     let title = crate::text::clean_title(title);
     bookmarks.iter().any(|b| b.parent_id == Some(folder) && b.url.as_deref() == Some(url))
         || store.add_bookmark(profile_id, Some(folder), Some(url), if title.is_empty() { url } else { &title }, at).is_ok()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    Before,
+    Into,
+    First,
+    After,
+}
+
+/// Below a folder's row whose children are listed under it, a drop lands as its first child.
+pub fn drop_place(folder: bool, children_below: bool, share: f32) -> Place {
+    match (folder, children_below) {
+        (true, true) if share >= 0.25 => Place::First,
+        (true, false) if crate::split::drops_into(share) => Place::Into,
+        _ if crate::tabs::drops_below(share) => Place::After,
+        _ => Place::Before,
+    }
+}
+
+pub fn drop_bookmark(store: &Store, bookmarks: &[Bookmark], id: Id, target: Id, place: Place) -> bool {
+    let Some(on) = bookmarks.iter().find(|b| b.id == target).filter(|_| id != target && bookmarks.iter().any(|b| b.id == id)) else { return false };
+    let first = |parent| bookmarks.iter().find(|b| b.parent_id == parent && b.id != id).map(|b| b.id);
+    let mut siblings = bookmarks.iter().filter(|b| b.parent_id == on.parent_id && b.id != id).map(|b| b.id).skip_while(|b| *b != target);
+    let (parent, before) = match place {
+        Place::Into => (Some(target), None),
+        Place::First => (Some(target), first(Some(target))),
+        Place::Before => (on.parent_id, Some(target)),
+        Place::After => (on.parent_id, siblings.nth(1)),
+    };
+    store.place_bookmark(id, parent, before).is_ok()
+}
+
+pub fn to_top(store: &Store, bookmarks: &[Bookmark], id: Id) -> bool {
+    bookmarks.iter().find(|b| b.parent_id.is_none() && b.id != id).is_some_and(|top| drop_bookmark(store, bookmarks, id, top.id, Place::Before))
+}
+
+pub fn step(bookmarks: &[Bookmark], id: Id, up: bool) -> Option<(Id, Place)> {
+    let parent = bookmarks.iter().find(|b| b.id == id)?.parent_id;
+    let siblings: Vec<Id> = bookmarks.iter().filter(|b| b.parent_id == parent).map(|b| b.id).collect();
+    let at = siblings.iter().position(|s| *s == id)?;
+    let next = if up { at.checked_sub(1)? } else { at + 1 };
+    siblings.get(next).map(|n| (*n, if up { Place::Before } else { Place::After }))
 }
 
 pub fn reading_list_pages(bookmarks: Vec<Bookmark>) -> Vec<Bookmark> {
@@ -229,6 +280,64 @@ mod tests {
         assert_eq!(inside, ["A", "b.test"]);
         let sub = new_folder(&store, p, Some(folder), 1).unwrap();
         assert_eq!(store.bookmarks(p).unwrap().iter().find(|b| b.id == sub).map(|b| (b.parent_id, b.title.clone())), Some((Some(folder), NEW_FOLDER.into())));
+    }
+
+    #[test]
+    fn a_dragged_bookmark_lands_before_after_or_into_the_row_it_is_dropped_on() {
+        assert_eq!([0.1, 0.5, 0.9].map(|share| drop_place(true, false, share)), [Place::Before, Place::Into, Place::After]);
+        assert_eq!(
+            [0.1, 0.5, 0.9].map(|share| drop_place(true, true, share)),
+            [Place::Before, Place::First, Place::First],
+            "an open folder's children follow it"
+        );
+        assert_eq!([0.1, 0.5, 0.9].map(|share| drop_place(false, false, share)), [Place::Before, Place::After, Place::After]);
+        let (store, p) = store();
+        let add = |parent, url: Option<&str>| store.add_bookmark(p, parent, url, "", 1).unwrap().id;
+        let (a, folder, b) = (add(None, Some("https://a.test/")), add(None, None), add(None, Some("https://b.test/")));
+        let inner = add(Some(folder), Some("https://c.test/"));
+        let order = |parent: Option<Id>| store.bookmarks(p).unwrap().into_iter().filter(|m| m.parent_id == parent).map(|m| m.id).collect::<Vec<_>>();
+        let drop = |id, target, place| drop_bookmark(&store, &store.bookmarks(p).unwrap(), id, target, place);
+        assert!(drop(b, a, Place::Before));
+        assert_eq!(order(None), [b, a, folder]);
+        assert!(drop(b, a, Place::After));
+        assert_eq!(order(None), [a, b, folder]);
+        assert!(drop(a, folder, Place::Into));
+        assert_eq!((order(None), order(Some(folder))), (vec![b, folder], vec![inner, a]));
+        assert!(drop(folder, b, Place::Before));
+        assert_eq!(order(None), [folder, b]);
+        assert!(drop(b, inner, Place::After));
+        assert_eq!((order(None), order(Some(folder))), (vec![folder], vec![inner, b, a]));
+        assert!(!drop(folder, inner, Place::Before), "a folder never moves inside itself");
+        assert!(!drop(b, b, Place::After));
+        let elsewhere = store.create_profile("Q", "uuid-q", false).unwrap().id;
+        let theirs = store.add_bookmark(elsewhere, None, Some("https://e.test/"), "", 1).unwrap().id;
+        assert!(!drop(theirs, folder, Place::Before), "a bookmark from another profile's list never moves here");
+        assert_eq!((order(None), order(Some(folder))), (vec![folder], vec![inner, b, a]));
+        let last = add(None, Some("https://d.test/"));
+        assert!(to_top(&store, &store.bookmarks(p).unwrap(), last) && to_top(&store, &store.bookmarks(p).unwrap(), a));
+        assert_eq!(order(None), [a, last, folder]);
+        let marks = store.bookmarks(p).unwrap();
+        assert_eq!((step(&marks, a, true), step(&marks, a, false)), (None, Some((last, Place::After))));
+        assert_eq!(step(&marks, folder, false), None);
+        let (target, place) = step(&marks, folder, true).unwrap();
+        assert!(drop(folder, target, place));
+        assert_eq!(order(None), [a, folder, last]);
+        assert!(drop(last, folder, Place::First));
+        assert_eq!((order(None), order(Some(folder))), (vec![a, folder], vec![last, inner, b]));
+    }
+
+    #[test]
+    fn only_a_folder_with_its_children_listed_under_it_has_children_below() {
+        let mut marks = vec![mark(1, None, None), mark(2, Some(1), Some("https://a.test/")), mark(3, None, None)];
+        let open = HashSet::from([1, 3]);
+        assert_eq!(children_below(&sidebar_rows(&marks, &open)), [true, false, false], "an open empty folder lists nothing under it");
+        for id in 10..=10 + SIDEBAR_DEPTH as Id {
+            marks.push(mark(id, Some(if id == 10 { 3 } else { id - 1 }), None));
+        }
+        let open: HashSet<Id> = marks.iter().map(|m| m.id).collect();
+        let rows = sidebar_rows(&marks, &open);
+        assert!(matches!(rows.last(), Some(SidebarRow::More { .. })));
+        assert!(!children_below(&rows)[rows.len() - 2], "children behind a More row are not listed");
     }
 
     #[test]

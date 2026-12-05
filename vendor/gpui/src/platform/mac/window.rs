@@ -1561,7 +1561,12 @@ impl PlatformWindow for MacWindow {
                     }
                 })
                 .collect();
-            ordered.sort_by(|(ka, a), (kb, b)| ka.cmp(kb).then(area(b).total_cmp(&area(a))));
+            // By what shows: a card taller than the window must still lie above the window's fill.
+            let shown = |r: &crate::GlassRegion| {
+                let v = r.bounds.intersect(&r.clip).size;
+                f32::from(v.width).max(0.) * f32::from(v.height).max(0.)
+            };
+            ordered.sort_by(|(ka, a), (kb, b)| ka.cmp(kb).then(shown(b).total_cmp(&shown(a))));
             ordered
         };
         let ordered = sorted(regions);
