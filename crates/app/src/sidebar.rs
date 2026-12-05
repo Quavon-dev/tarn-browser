@@ -479,7 +479,7 @@ fn content(b: &mut Browser, inset: f32, window: Option<&Window>, cx: &mut Contex
     let shown = other.as_ref().map_or(0., |(_, shown, _)| *shown);
     let (other_title, other_list) = other.map(|(title, _, list)| (title, list)).unzip();
     let titles = div()
-        .flex_1()
+        .flex_initial()
         .min_w_0()
         .h_full()
         .relative()
@@ -591,8 +591,51 @@ fn footer(b: &Browser, titles: Div, cx: &mut Context<Browser>) -> Div {
         .items_center()
         .gap_1()
         .child(div().w(px(30.)).flex_none().child(crate::downloads::header_button(b, cx)))
-        .child(div().flex_1().min_w_0().h_full().flex().justify_center().child(titles))
+        .child(div().flex_1().min_w_0().h_full().flex().items_center().justify_center().gap_1().children(space_dots(b, cx)).child(titles))
         .child(div().w(px(30.)).flex_none().child(avatar_button))
+}
+
+/// One dot per space to switch to, the current one a pill, and "+N" for those left out.
+fn space_dots(b: &Browser, cx: &mut Context<Browser>) -> Option<Div> {
+    let shown = browser_core::sidebar::space_dots(&b.model, browser_core::sidebar::SPACE_DOTS, |_| true);
+    if shown.dots.is_empty() {
+        return None;
+    }
+    let dots = shown.dots.iter().enumerate().map(|(at, &ix)| {
+        let space = &b.model.spaces[ix];
+        let current = shown.current == Some(at);
+        let color = if current || space.private { Theme::space_mark(&space.space.color, space.private) } else { Theme::faint() };
+        keyboard_row(div().id(("space-dot", ix)), move |b, w, cx| b.space_menu(ix, w, cx), cx)
+            .h(px(20.))
+            .px(px(3.))
+            .flex()
+            .items_center()
+            .rounded(px(Theme::radius_row()))
+            .cursor_pointer()
+            .relative()
+            .child(hover_fill(Theme::radius_row()))
+            .tooltip(tooltip(SharedString::from(browser_core::sidebar::space_dot_label(&space.space.name, current)), None))
+            .on_click(cx.listener(move |b, _, w, cx| b.switch_space(ix, w, cx)))
+            .child(div().w(px(if current { 16. } else { 6. })).h(px(6.)).rounded(px(3.)).bg(color))
+    });
+    let dots: Vec<_> = dots.collect();
+    let more = (shown.more > 0).then(|| {
+        tab_stop(div().id("space-dots-more"))
+            .h(px(20.))
+            .px_1()
+            .flex()
+            .items_center()
+            .rounded(px(Theme::radius_row()))
+            .cursor_pointer()
+            .relative()
+            .child(hover_fill(Theme::radius_row()))
+            .text_size(px(TEXT_SMALL))
+            .text_color(Theme::faint())
+            .tooltip(tooltip(SharedString::from(browser_core::sidebar::more_spaces_label(shown.more)), None))
+            .on_click(cx.listener(|b, _, w, cx| b.space_menu(b.model.space_ix, w, cx)))
+            .child(format!("+{}", shown.more))
+    });
+    Some(div().flex_none().flex().items_center().children(dots).children(more))
 }
 
 /// Keyed by the space, so the two lists of a slide keep apart their scroll and row animations.
@@ -846,10 +889,9 @@ fn title(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
         .child(crate::address::measure(at.clone()))
         .on_click(cx.listener(move |b, _, w, cx| menu(b, Some(at.get()), w, cx)))
         .on_mouse_down(MouseButton::Right, cx.listener(move |b, _, w, cx| menu(b, None, w, cx)))
-        .text_size(px(14.))
-        .font_weight(FontWeight::BOLD)
+        .text_size(px(TEXT))
         .px_2()
-        .when_some(glyph.filter(|_| private), |d, (glyph, color)| d.child(icon(glyph, 14., color)))
+        .when_some(glyph.filter(|_| private), |d, (glyph, color)| d.child(icon(glyph, ICON_SMALL, color)))
         .child(name(b, RenameTarget::Space(space_id), &space_name, cx))
         .when(!renaming, |d| d.child(icon(Icon::ChevronUp, ICON_SMALL, Theme::muted())))
 }

@@ -781,6 +781,10 @@ impl<D: Platform> Shell<D> {
         space.private || !D::private_process()
     }
 
+    pub fn space_dots(&self) -> browser_core::sidebar::SpaceDots {
+        browser_core::sidebar::space_dots(&self.model, browser_core::sidebar::SPACE_DOTS_TARGETS, Self::shows)
+    }
+
     pub fn neighbour_space(&self, step: browser_core::sidebar::Step) -> Option<usize> {
         browser_core::sidebar::neighbour_space(&self.model, step, Self::shows)
     }

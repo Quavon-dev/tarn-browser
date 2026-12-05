@@ -6,7 +6,7 @@ use nsh_base::{ButtonElement, button};
 use nsh_core::element::StyleRefinement;
 use nsh_core::prelude::*;
 
-use crate::controls::{icon_button, tip};
+use crate::controls::{icon_button, target_size, tip};
 use crate::icons;
 use crate::theme::{PROFILE_COLORS, TEXT, TEXT_SMALL, TOOLBAR_HEIGHT, Theme};
 
@@ -226,4 +226,44 @@ mod tests {
         assert_eq!(group_color("", 1), rgb(PROFILE_COLORS[1].1));
         assert_eq!(group_color("nope", -9), rgb(PROFILE_COLORS[9 % PROFILE_COLORS.len()].1));
     }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SpaceDot {
+    pub ix: usize,
+    pub name: String,
+    pub color: String,
+    pub private: bool,
+    pub current: bool,
+}
+
+/// The spaces as dots beside the space switcher, the current one a pill; `more` spaces left out
+/// show as "+N", which opens the space menu like the switcher.
+pub fn space_dots(dots: Vec<SpaceDot>, more: usize, pick: impl Fn(usize) + Clone + 'static, open: impl Fn() + 'static) -> View {
+    let dot = move |d: SpaceDot| {
+        let color = if d.current || d.private { Theme::space_mark(&d.color, d.private) } else { Theme::faint() };
+        let name = browser_core::sidebar::space_dot_label(&d.name, d.current);
+        let pick = pick.clone();
+        let ix = d.ix;
+        view().tooltip(tip(&name, Placement::Top)).child(
+            crate::controls::pressable(name.clone(), move || pick(ix))
+                .w(px(target_size()))
+                .h(px(target_size()))
+                .items_center()
+                .justify_center()
+                .rounded(px(Theme::radius_small()))
+                .child(view().w(px(if d.current { 16. } else { 6. })).h(px(6.)).rounded(px(3.)).bg(color)),
+        )
+    };
+    let more = (more > 0).then(|| {
+        crate::controls::pressable(browser_core::sidebar::more_spaces_label(more), open)
+            .min_w(px(target_size()))
+            .h(px(target_size()))
+            .px_1()
+            .items_center()
+            .justify_center()
+            .rounded(px(Theme::radius_small()))
+            .child(text(format!("+{more}")).text_size(px(TEXT_SMALL)).text_color(Theme::faint))
+    });
+    view().flex_row().flex_none().items_center().children(dots.into_iter().map(dot)).children(more)
 }

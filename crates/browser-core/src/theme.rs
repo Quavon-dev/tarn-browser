@@ -1164,6 +1164,9 @@ const FLOORS: [(&str, f32); 4] = [("text", 4.5), ("muted", 4.5), ("space-label",
 /// The accent's contrast floor where it is drawn as text or a focus ring (`Tokens::accent_text`).
 pub const ACCENT_TEXT_FLOOR: f32 = 4.5;
 
+/// The contrast a mark that is not text needs on every background (`Tokens::mark`).
+pub const MARK_FLOOR: f32 = 3.;
+
 fn text_slot<'a>(t: &'a mut Tokens, name: &str) -> &'a mut u32 {
     match name {
         "text" => &mut t.text,
@@ -1288,6 +1291,22 @@ impl Tokens {
     /// `ACCENT_TEXT_FLOOR` on every background, otherwise lightened or darkened until it does.
     pub fn accent_text(&self) -> u32 {
         readable(self.accent | 0xff, &self.text_backgrounds(), ACCENT_TEXT_FLOOR).unwrap_or(self.text)
+    }
+
+    /// A small mark in `color` (`0xRRGGBBAA`), such as the current space's dot: the colour itself
+    /// while it keeps `MARK_FLOOR` on every background, otherwise lightened or darkened until it does.
+    pub fn mark(&self, color: u32) -> u32 {
+        readable(color | 0xff, &self.text_backgrounds(), MARK_FLOOR).unwrap_or(self.space_label)
+    }
+
+    /// A space's dot where it stands out: the private space's warning colour, the space's own
+    /// colour (`0xRRGGBB`), or the space label's colour, each kept readable as a `mark`.
+    pub fn space_mark(&self, color: Option<u32>, private: bool, light: bool) -> u32 {
+        match (private, color) {
+            (true, _) => self.mark(if light { WARNING_LIGHT } else { WARNING_DARK }),
+            (false, Some(rgb)) => self.mark(rgb << 8 | 0xff),
+            (false, None) => self.space_label,
+        }
     }
 }
 
@@ -2051,6 +2070,26 @@ mod tests {
             let t = parse(css, Source::Official).unwrap().tokens;
             assert_eq!(t.selected, t.accent & 0xffffff00 | 0x52, "{id}");
         }
+    }
+
+    #[test]
+    fn a_mark_keeps_three_to_one_on_every_background_in_every_built_in_theme_and_glass() {
+        let colours = [0x8e8e93ff, 0x30d158ff, 0x0a84ffff, 0x5e5ce6ff, 0xff9f0aff, 0xff375fff, 0x101010ff, 0xf8f8f8ff, 0xffff00ff];
+        for (id, _) in BUILT_IN {
+            let solid = built_in_tokens(id);
+            let see_through = glass(&solid, Glass { transparency: 100, ..Glass::default() }, Backing::Clear).0;
+            for t in [solid, see_through] {
+                let backgrounds = t.text_backgrounds();
+                for c in colours {
+                    let m = t.mark(c);
+                    assert!(backgrounds.iter().all(|bg| contrast(m, *bg) >= MARK_FLOOR), "{id} {c:08x} -> {m:08x}");
+                }
+            }
+        }
+        assert_eq!(Tokens::DARK.mark(0x0a84ffff), 0x0a84ffff, "a colour that already reads stays as it is");
+        assert_eq!(Tokens::DARK.space_mark(None, false, false), Tokens::DARK.space_label);
+        assert_eq!(Tokens::DARK.space_mark(Some(0x0a84ff), true, false), WARNING_DARK, "the private space keeps its warning colour");
+        assert_eq!(Tokens::LIGHT.space_mark(Some(0x5e5ce6), false, true), Tokens::LIGHT.mark(0x5e5ce6ff));
     }
 
     #[test]

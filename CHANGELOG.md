@@ -102,6 +102,13 @@ All notable changes to Tarn are documented in this file. The format is based on
   touch in Settings › Appearance or a tile's long-press sheet. Right-click, ⇧F10 or the Menu key on a
   tile opens it in a new tab, edits, moves or removes it. Settings › Appearance and the command bar
   show or hide the row. A private space shows none and saves nothing. Tarn makes no request for them.
+- The sidebar's bottom bar shows your spaces as dots beside the space name, the current one a
+  wider pill in the space's colour, lightened or darkened where it would not stand out. Click a dot
+  to go to that space; past five spaces (three on Linux and in the Mac layout on tablets, where each
+  dot is a full-size target) the rest show as "+N", which opens the space menu, and the current
+  space always keeps a dot. With one space only the name shows. The space name there is now set in
+  the regular text size instead of bold, to leave the dots room. On macOS, Windows, Linux and in the
+  Mac layout on iPad and Android tablets.
 - A new first run: after the opening glide, five short scenes ask what most people set once. Bring
   your bookmarks, history and sign-ins over from the browser you used, which is read only once you
   press Continue and then counts up what came over; pick a look (Night, Daylight or Dusk) with

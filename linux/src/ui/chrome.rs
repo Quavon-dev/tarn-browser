@@ -333,8 +333,38 @@ pub(super) fn footer(ui: Ui) -> View {
         .h(px(44.))
         .px_1()
         .child(view().min_w(px(30.)).child(super::downloads_button(ui)))
-        .child(view().flex_row().flex_1().min_w(px(0.)).justify_center().child(themed(move || space_switcher(ui))))
+        .child(
+            view()
+                .flex_row()
+                .flex_1()
+                .min_w(px(0.))
+                .items_center()
+                .justify_center()
+                .child(themed(move || space_dots(ui)))
+                .child(themed(move || space_switcher(ui))),
+        )
         .child(view().w(px(30.)).child(avatar(ui)))
+}
+
+fn space_dots(ui: Ui) -> View {
+    let (shown, spaces) = ui.snap.with(|s| (s.space_dots.clone(), s.spaces.clone()));
+    let dots: Vec<_> = shown
+        .dots
+        .iter()
+        .filter_map(|&ix| spaces.iter().find(|s| s.ix == ix))
+        .map(|s| tarn_nsh_shared::sidebar::SpaceDot { ix: s.ix, name: s.name.clone(), color: s.color.clone(), private: s.private, current: s.current })
+        .collect();
+    let more = shown.more + shown.dots.len() - dots.len();
+    let pick = move |ix| {
+        tarn_nsh_shared::motion::space_switch();
+        act(ui, |b| b.switch_space_by_user(ix));
+    };
+    let open = move || {
+        if let Some(key) = ui.snap.with_untracked(|s| s.space) {
+            show(ui, Panel::SpaceMenu(key));
+        }
+    };
+    tarn_nsh_shared::sidebar::space_dots(dots, more, pick, open)
 }
 
 fn space_switcher(ui: Ui) -> nsh_base::ButtonElement {
@@ -353,7 +383,7 @@ fn space_switcher(ui: Ui) -> nsh_base::ButtonElement {
             let (private, burner) = ui.snap.with(|s| (s.private, s.burner));
             private.then(|| view().text_color(Theme::warning()).child(icons::icon(if burner { icons::FLAME } else { icons::HAND }, 14.)))
         }))
-        .child(text(name).text_size(px(14.)).font_weight(FontWeight::BOLD).text_color(Theme::text()).truncate())
+        .child(text(name).text_size(px(13.)).text_color(Theme::text()).truncate())
         .child(view().text_color(Theme::muted()).child(icons::icon(icons::CHEVRON_UP, 12.)))
 }
 

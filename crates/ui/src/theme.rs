@@ -399,6 +399,12 @@ impl Theme {
     pub fn profile_color(name: &str) -> Option<Rgba> {
         browser_core::space_card::color_rgb(name, &PROFILE_COLORS).map(rgb)
     }
+    /// The dot of a space where it stands out (`Tokens::space_mark`).
+    pub fn space_mark(color: &str, private: bool) -> Rgba {
+        let color = browser_core::space_card::color_rgb(color, &PROFILE_COLORS);
+        let light = Theme::is_light();
+        get(|t| rgba(t.space_mark(color, private, light)))
+    }
 
     /// A stable colour per host, so a site keeps its tint across tiles, rows and sessions.
     pub fn monogram(host: &str) -> Rgba {
