@@ -109,6 +109,8 @@ All notable changes to Tarn are documented in this file. The format is based on
 - On macOS and Windows, View Page Source, in the command bar and the View menu, shows the active
   tab's markup in place of the page until you close it or leave the page. It reads the page as the
   tab holds it, so nothing is requested again, and shows nothing at Lockdown.
+- On Android 13 and later, Tarn's launcher icon follows themed icons: with themed icons on, the
+  home screen shows the Tarn mark, or the original logo when you picked it, in the system's colours.
 - Bookmarks in the sidebar, on by default and folded until you open them: every bookmark and
   folder of the profile, folders opening in place and pages opening in a tab. View › Bookmarks in
   Sidebar, the command palette, the section's menu and Settings › Appearance hide them. A profile
