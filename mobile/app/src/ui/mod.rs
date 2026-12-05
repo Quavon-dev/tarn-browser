@@ -958,9 +958,9 @@ pub fn App() -> impl IntoElement {
                     })
                 });
             }
-            set_interval(engine::lifecycle::PING_EVERY, move || ui.run_quietly(|s| s.ping_page(Instant::now(), true)));
+            set_interval(engine::lifecycle::PING_EVERY, move || ui.run_quietly(|s| s.ping_page(nsh_core::time::now(), true)));
         } else {
-            untracked(|| ui.run_quietly(|s| s.ping_page(Instant::now(), false)));
+            untracked(|| ui.run_quietly(|s| s.ping_page(nsh_core::time::now(), false)));
         }
     });
     set_interval(DEVICE_POLL, move || {

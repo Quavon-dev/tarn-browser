@@ -1263,11 +1263,11 @@ impl<D: Platform> Shell<D> {
     }
 
     pub fn hung(&self) -> bool {
-        self.hang.hung_on(self.model.active, std::time::Instant::now())
+        self.hang.hung_on(self.model.active, nsh_core::time::now())
     }
 
     pub fn wait_for_page(&mut self) -> Vec<Effect> {
-        self.hang.wait(std::time::Instant::now());
+        self.hang.wait(nsh_core::time::now());
         Vec::new()
     }
 
