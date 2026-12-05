@@ -101,6 +101,16 @@ impl Browser {
         self.reload_bookmarks(cx);
     }
 
+    pub fn drop_bookmark(&mut self, id: Id, target: Id, place: bookmarks::Place, cx: &mut Context<Self>) {
+        bookmarks::drop_bookmark(self.store(self.model.private()), &self.bookmarks, id, target, place);
+        self.reload_bookmarks(cx);
+    }
+
+    pub fn bookmark_to_top(&mut self, id: Id, cx: &mut Context<Self>) {
+        bookmarks::to_top(self.store(self.model.private()), &self.bookmarks, id);
+        self.reload_bookmarks(cx);
+    }
+
     pub fn delete_bookmark(&mut self, id: Id, cx: &mut Context<Self>) {
         self.store(self.model.private()).delete_bookmark(id).ok();
         self.reload_bookmarks(cx);

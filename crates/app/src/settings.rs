@@ -127,6 +127,11 @@ fn label(text: impl Into<SharedString>) -> gpui::Div {
     div().flex_1().one_line(text.into())
 }
 
+/// The hover and pressed fill of a card that is one row, inside its border.
+fn card_fill() -> ui::motion::Hover<gpui::Div> {
+    ui::motion::hover_fill((Theme::radius_group() - 1.).max(0.))
+}
+
 /// A section title with a button at its right end.
 fn heading(title: impl Into<SharedString>, action: impl IntoElement) -> Div {
     section(title).flex().items_center().justify_between().gap_3().child(action)
@@ -657,7 +662,7 @@ impl SettingsWindow {
         let head = tab_stop(row(true).id(info.title))
             .cursor_pointer()
             .gap_3()
-            .child(press_fill(Theme::radius_row()))
+            .child(card_fill())
             .child(icon(glyph, 16., Theme::muted()))
             .child(text_block(info.title, summary.unwrap_or_else(|| info.summary.to_owned())).flex_1())
             .child(icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }, 14., Theme::faint()))
@@ -671,12 +676,7 @@ impl SettingsWindow {
                 cx.notify();
             }));
         let anchor = self.anchor.as_ref().filter(|(f, _)| *f == fold).map(|(_, a)| a.clone());
-        div()
-            .id(SharedString::from(format!("fold-{}", info.title)))
-            .pt_2()
-            .anchor_scroll(anchor)
-            .child(group().child(head))
-            .children(content.map(|c| div().pl_3().child(c)))
+        div().id(SharedString::from(format!("fold-{}", info.title))).pt_2().anchor_scroll(anchor).child(group().child(head)).children(content)
     }
 
     /// A pane kept under More: its row opens it below, and a second click closes it.
@@ -687,7 +687,7 @@ impl SettingsWindow {
         tab_stop(row(true).id(info.name))
             .cursor_pointer()
             .gap_3()
-            .child(press_fill(Theme::radius_row()))
+            .child(card_fill())
             .child(icon(pane_icon(pane), 16., Theme::muted()))
             .child(text_block(info.name, info.summary).flex_1())
             .child(icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }, 14., Theme::faint()))
@@ -956,7 +956,7 @@ impl Render for SettingsWindow {
             for &pane in more {
                 items.push(div().pt_2().child(group().child(self.more_row(pane, cx))).into_any_element());
                 if pane == current {
-                    items.push(div().pl_3().child(self.pane_body(pane, window, cx)).into_any_element());
+                    items.push(self.pane_body(pane, window, cx));
                 }
             }
         }

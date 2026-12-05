@@ -151,6 +151,43 @@ pub fn save_for_later(store: &Store, profile_id: Id, bookmarks: &[Bookmark], url
         || store.add_bookmark(profile_id, Some(folder), Some(url), if title.is_empty() { url } else { &title }, at).is_ok()
 }
 
+/// Where a bookmark dragged over another lands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    Before,
+    Into,
+    After,
+}
+
+/// The place for a drop at `share` of a row's height, 0 at its top: a folder takes the middle half,
+/// and an open one all below its top quarter, as its children follow it.
+pub fn drop_place(folder: bool, open: bool, share: f32) -> Place {
+    let into = folder && (crate::split::drops_into(share) || (open && share >= 0.25));
+    match (into, crate::tabs::drops_below(share)) {
+        (true, _) => Place::Into,
+        (false, true) => Place::After,
+        (false, false) => Place::Before,
+    }
+}
+
+/// Moves bookmark `id` before, into or after `target`; false when it cannot go there, such as
+/// into itself or a folder inside it.
+pub fn drop_bookmark(store: &Store, bookmarks: &[Bookmark], id: Id, target: Id, place: Place) -> bool {
+    let Some(on) = bookmarks.iter().find(|b| b.id == target).filter(|_| id != target) else { return false };
+    let mut siblings = bookmarks.iter().filter(|b| b.parent_id == on.parent_id && b.id != id).map(|b| b.id).skip_while(|b| *b != target);
+    let (parent, before) = match place {
+        Place::Into => (Some(target), None),
+        Place::Before => (on.parent_id, Some(target)),
+        Place::After => (on.parent_id, siblings.nth(1)),
+    };
+    store.place_bookmark(id, parent, before).is_ok()
+}
+
+/// Moves bookmark `id` to the top of the list, outside every folder.
+pub fn to_top(store: &Store, bookmarks: &[Bookmark], id: Id) -> bool {
+    store.place_bookmark(id, None, bookmarks.iter().find(|b| b.parent_id.is_none() && b.id != id).map(|b| b.id)).is_ok()
+}
+
 pub fn reading_list_pages(bookmarks: Vec<Bookmark>) -> Vec<Bookmark> {
     let Some(folder) = reading_list(&bookmarks) else { return Vec::new() };
     bookmarks.into_iter().filter(|b| b.parent_id == Some(folder) && b.url.is_some()).collect()
@@ -229,6 +266,39 @@ mod tests {
         assert_eq!(inside, ["A", "b.test"]);
         let sub = new_folder(&store, p, Some(folder), 1).unwrap();
         assert_eq!(store.bookmarks(p).unwrap().iter().find(|b| b.id == sub).map(|b| (b.parent_id, b.title.clone())), Some((Some(folder), NEW_FOLDER.into())));
+    }
+
+    #[test]
+    fn a_dragged_bookmark_lands_before_after_or_into_the_row_it_is_dropped_on() {
+        assert_eq!([0.1, 0.5, 0.9].map(|share| drop_place(true, false, share)), [Place::Before, Place::Into, Place::After]);
+        assert_eq!(
+            [0.1, 0.5, 0.9].map(|share| drop_place(true, true, share)),
+            [Place::Before, Place::Into, Place::Into],
+            "an open folder's children follow it"
+        );
+        assert_eq!([0.1, 0.5, 0.9].map(|share| drop_place(false, false, share)), [Place::Before, Place::After, Place::After]);
+        let (store, p) = store();
+        let add = |parent, url: Option<&str>| store.add_bookmark(p, parent, url, "", 1).unwrap().id;
+        let (a, folder, b) = (add(None, Some("https://a.test/")), add(None, None), add(None, Some("https://b.test/")));
+        let inner = add(Some(folder), Some("https://c.test/"));
+        let order = |parent: Option<Id>| store.bookmarks(p).unwrap().into_iter().filter(|m| m.parent_id == parent).map(|m| m.id).collect::<Vec<_>>();
+        let drop = |id, target, place| drop_bookmark(&store, &store.bookmarks(p).unwrap(), id, target, place);
+        assert!(drop(b, a, Place::Before));
+        assert_eq!(order(None), [b, a, folder]);
+        assert!(drop(b, a, Place::After));
+        assert_eq!(order(None), [a, b, folder]);
+        assert!(drop(a, folder, Place::Into));
+        assert_eq!((order(None), order(Some(folder))), (vec![b, folder], vec![inner, a]));
+        assert!(drop(folder, b, Place::Before));
+        assert_eq!(order(None), [folder, b]);
+        assert!(drop(b, inner, Place::After));
+        assert_eq!((order(None), order(Some(folder))), (vec![folder], vec![inner, b, a]));
+        assert!(!drop(folder, inner, Place::Before), "a folder never moves inside itself");
+        assert!(!drop(b, b, Place::After));
+        assert_eq!((order(None), order(Some(folder))), (vec![folder], vec![inner, b, a]));
+        let last = add(None, Some("https://d.test/"));
+        assert!(to_top(&store, &store.bookmarks(p).unwrap(), last) && to_top(&store, &store.bookmarks(p).unwrap(), a));
+        assert_eq!(order(None), [a, last, folder]);
     }
 
     #[test]
