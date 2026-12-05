@@ -66,6 +66,16 @@ pub struct Tokens {
     pub hover: u32,
     pub pressed: u32,
     pub hairline: u32,
+    /// The fill of a selected row, segment or tab.
+    pub selected: u32,
+    /// The light along the top edge of a raised control or card.
+    pub lit: u32,
+    /// The fill of a sunken control: a text field, a segmented track, an off switch.
+    pub well: u32,
+    /// The shade along the top inside edge of a sunken control.
+    pub well_edge: u32,
+    /// The thin outer edge of a raised control or card, in place of an outline.
+    pub ring: u32,
     pub text: u32,
     pub muted: u32,
     pub faint: u32,
@@ -73,6 +83,8 @@ pub struct Tokens {
     pub fog: [u32; 4],
     /// small, row, group, tile, panel, card.
     pub radius: [f32; 6],
+    /// Buttons, segmented controls, tabs in a bar and toasts: `PILL` for a capsule, else 0 to 24.
+    pub control_radius: f32,
     pub shadow: f32,
     pub fog_mode: Fog,
     /// The decoration around the search field (`crate::effects`) and its colour; `None` means the
@@ -89,29 +101,35 @@ pub struct Tokens {
 
 impl Tokens {
     pub const DARK: Tokens = Tokens {
-        backdrop: Gradient { angle: 160., from: 0x10243aff, to: 0x0c1d31ff },
-        sidebar: Gradient { angle: 180., from: 0x173a5aff, to: 0x112d48ff },
-        sidebar_edge: 0x8ed1f729,
-        space_label: 0x8ed1f7ff,
-        surface: 0x173350ff,
-        surface_edge: 0x8ed1f72e,
-        page: 0x0e2134ff,
-        panel: 0x10243aff,
-        panel_nav: 0x153049ff,
-        panel_row: 0x1a3854ff,
-        separator: 0x8ed1f71f,
-        control: 0xffffff1c,
-        raised: 0x8ed1f714,
-        group: 0x8ed1f717,
-        hover: 0x8ed1f71a,
-        pressed: 0x8ed1f733,
-        hairline: 0x8ed1f71f,
-        text: 0xf4f9fdff,
-        muted: 0xd9ecfabf,
-        faint: 0xd9ecfa9a,
-        accent: 0x1f75b0ff,
-        fog: [0x2a5478ff, 0x4f8bb8ff, 0xe3f3fdff, 0x8ed1f7ff],
+        backdrop: Gradient { angle: 160., from: 0x0f141bff, to: 0x0c1117ff },
+        sidebar: Gradient { angle: 180., from: 0x131a24ff, to: 0x10161fff },
+        sidebar_edge: 0xb4cdeb14,
+        space_label: 0x9fb0c4ff,
+        surface: 0x262e39ff,
+        surface_edge: 0xb4cdeb1a,
+        page: 0x0d1218ff,
+        panel: 0x121820ff,
+        panel_nav: 0x212833ff,
+        panel_row: 0x1a222dff,
+        separator: 0xb4cdeb14,
+        control: 0xb4cdeb17,
+        raised: 0xb4cdeb0f,
+        group: 0xb4cdeb0d,
+        hover: 0xb4cdeb10,
+        pressed: 0xb4cdeb24,
+        hairline: 0xb4cdeb17,
+        selected: 0xb4cdeb21,
+        lit: 0xffffff17,
+        well: 0x0000003d,
+        well_edge: 0x00000073,
+        ring: 0x00000059,
+        text: 0xe8eef5ff,
+        muted: 0xc8d3e0b8,
+        faint: 0xc8d3e0a6,
+        accent: 0x336ccdff,
+        fog: [0x22344aff, 0x46678cff, 0xdfe8f2ff, 0x8fb3dfff],
         radius: [6., 9., 12., 14., 12., 16.],
+        control_radius: PILL,
         shadow: 1.,
         fog_mode: Fog::On,
         search_effect: Effect::None,
@@ -123,29 +141,35 @@ impl Tokens {
     };
 
     pub const LIGHT: Tokens = Tokens {
-        backdrop: Gradient { angle: 160., from: 0xeef3f8ff, to: 0xe2eaf2ff },
-        sidebar: Gradient { angle: 180., from: 0xe4edf6ff, to: 0xd9e5f0ff },
-        sidebar_edge: 0x1567a326,
-        space_label: 0x1567a3ff,
+        backdrop: Gradient { angle: 160., from: 0xf1f4f7ff, to: 0xe9edf2ff },
+        sidebar: Gradient { angle: 180., from: 0xf5f7faff, to: 0xeef1f5ff },
+        sidebar_edge: 0x14284617,
+        space_label: 0x4a5868ff,
         surface: 0xffffffff,
-        surface_edge: 0x1567a32e,
-        page: 0xf7fafcff,
-        panel: 0xf1f5f9ff,
-        panel_nav: 0xe7eef5ff,
+        surface_edge: 0x1428461f,
+        page: 0xf8f9fbff,
+        panel: 0xf4f6f9ff,
+        panel_nav: 0xedf0f4ff,
         panel_row: 0xffffffff,
-        separator: 0x1567a31f,
-        control: 0x0f22360f,
+        separator: 0x14284617,
+        control: 0x1428460d,
         raised: 0xffffffb3,
-        group: 0x1567a30d,
-        hover: 0x1567a314,
-        pressed: 0x1567a329,
-        hairline: 0x1567a31f,
-        text: 0x0f2236ff,
-        muted: 0x1b3550c7,
-        faint: 0x1b3550b8,
-        accent: 0x1f75b0ff,
-        fog: [0xd6e4f1ff, 0xaac7e1ff, 0x4f7fa8ff, 0x1f75b0ff],
+        group: 0x1428460a,
+        hover: 0x1428460d,
+        pressed: 0x1428461f,
+        hairline: 0x1428461a,
+        selected: 0x14284614,
+        lit: 0xffffffe6,
+        well: 0x1428460e,
+        well_edge: 0x1428461f,
+        ring: 0x1428461a,
+        text: 0x0f1b28ff,
+        muted: 0x17263acc,
+        faint: 0x17263ab3,
+        accent: 0x2563c4ff,
+        fog: [0xdde4ecff, 0xb5c4d6ff, 0x56708fff, 0x2563c4ff],
         radius: [6., 9., 12., 14., 12., 16.],
+        control_radius: PILL,
         shadow: 0.6,
         fog_mode: Fog::On,
         search_effect: Effect::None,
@@ -171,7 +195,7 @@ impl Tokens {
 
 type Slot = fn(&mut Tokens) -> &mut u32;
 
-const COLORS: [(&str, Slot); 23] = [
+const COLORS: [(&str, Slot); 28] = [
     ("sidebar-edge", |t| &mut t.sidebar_edge),
     ("space-label", |t| &mut t.space_label),
     ("surface", |t| &mut t.surface),
@@ -187,6 +211,11 @@ const COLORS: [(&str, Slot); 23] = [
     ("hover", |t| &mut t.hover),
     ("pressed", |t| &mut t.pressed),
     ("hairline", |t| &mut t.hairline),
+    ("selected", |t| &mut t.selected),
+    ("lit", |t| &mut t.lit),
+    ("well", |t| &mut t.well),
+    ("well-edge", |t| &mut t.well_edge),
+    ("ring", |t| &mut t.ring),
     ("text", |t| &mut t.text),
     ("muted", |t| &mut t.muted),
     ("faint", |t| &mut t.faint),
@@ -198,6 +227,9 @@ const COLORS: [(&str, Slot); 23] = [
 ];
 
 const RADII: [&str; 6] = ["small", "row", "group", "tile", "panel", "card"];
+
+/// A control radius that makes a capsule of any height.
+pub const PILL: f32 = f32::INFINITY;
 
 /// Security colours and anything else no theme may set (`ui::theme::Secure`).
 const FIXED: [&str; 3] = ["danger", "warning", "success"];
@@ -436,11 +468,17 @@ fn parse_inner(css: &str, source: Source, readable: bool) -> Result<Parsed, Them
             _ => warnings.push("Only :root, @tarn-theme, @tarn-site and @tarn-layer are read; another rule was ignored.".to_owned()),
         }
     }
-    let mut tokens = Tokens::of(meta.scheme);
+    let base = Tokens::of(meta.scheme);
+    let mut tokens = Tokens { selected: 0, ..base };
     let (mut font, mut named) = (None, EffectNamed::default());
     for body in root {
         read_tokens(body, &mut tokens, &mut font, &mut named, &mut warnings);
     }
+    tokens.selected = match tokens.selected {
+        0 if tokens.accent == base.accent => base.selected,
+        0 => accent_selection(tokens.accent),
+        s => s & 0xffffff00 | (s & 0xff).min(MAX_SELECTED_ALPHA),
+    };
     let adjusted = if readable { enforce_contrast(&mut tokens, meta.scheme) } else { Vec::new() };
     let mut sheets = Vec::new();
     let (mut rules, mut any_bytes) = (0, 0);
@@ -511,6 +549,13 @@ fn read_tokens(body: &[Node], tokens: &mut Tokens, font: &mut Option<String>, na
             })
         } else if key == "backdrop" || key == "sidebar" {
             gradient(value).map(|g| *if key == "backdrop" { &mut tokens.backdrop } else { &mut tokens.sidebar } = g).is_some()
+        } else if key == "radius-control" {
+            match text_value(value).as_deref() {
+                Some("pill") => Some(PILL),
+                _ => px(value).map(|v| v.clamp(0., 24.)),
+            }
+            .map(|v| tokens.control_radius = v)
+            .is_some()
         } else if let Some(i) = key.strip_prefix("radius-").and_then(|r| RADII.iter().position(|n| *n == r)) {
             px(value).map(|v| tokens.radius[i] = v.clamp(0., 24.)).is_some()
         } else if key == "shadow" {
@@ -1046,7 +1091,7 @@ pub const SHIELD_RAISED_LIGHT: u32 = 0x1567a3ff;
 
 /// The fill of a piece of security UI, such as the address field (`|t| t.panel_nav`) or a prompt
 /// (`|t| t.surface`): the theme's own only while it is opaque and every fixed colour drawn on it
-/// stays at least as readable, also under the fixed hover, pressed and button tints, as on Tarn's
+/// stays at least as readable, also under the fixed well, hover, pressed and button tints, as on Tarn's
 /// own fill (4.5:1 suffices), so a theme can recolour security UI but never hide what it says
 /// (threat model S29).
 pub fn secure_fill(tokens: &Tokens, light: bool, slot: fn(&Tokens) -> u32) -> u32 {
@@ -1056,7 +1101,7 @@ pub fn secure_fill(tokens: &Tokens, light: bool, slot: fn(&Tokens) -> u32) -> u3
         (&Tokens::DARK, [WARNING_DARK, DANGER_DARK, SUCCESS_DARK, SHIELD_RAISED_DARK])
     };
     let (fill, own) = (slot(tokens), slot(base));
-    let states = |fill: u32| [fill, over(base.hover, fill), over(base.pressed, fill), over(base.control, fill)];
+    let states = |fill: u32| [fill, over(base.well, fill), over(base.hover, fill), over(base.pressed, fill), over(base.control, fill)];
     let readable = |fg: u32| states(fill).into_iter().zip(states(own)).all(|(on, own)| contrast(fg, on) >= contrast(fg, own).min(4.5));
     if fill & 0xff == 0xff && [base.text, base.muted, base.faint, base.accent].into_iter().chain(fixed).all(readable) { fill } else { own }
 }
@@ -1107,15 +1152,38 @@ fn readable(fg: u32, backgrounds: &[u32], floor: f32) -> Option<u32> {
     std::iter::once(fg).chain(toward(0xffffff00)).chain(toward(0)).find(|c| passes(*c))
 }
 
+const MAX_SELECTED_ALPHA: u32 = 0x66;
+
+/// The selection fill of a theme that sets none: its accent, as before `--tarn-selected` existed.
+pub(crate) fn accent_selection(accent: u32) -> u32 {
+    accent & 0xffffff00 | 0x52
+}
+
 impl Tokens {
+    /// Replaces the accent with `rgb` (`0xRRGGBB`), the user's pick; a selection fill taken from
+    /// the old accent follows it.
+    pub fn set_accent(&mut self, rgb: u32) {
+        self.replace_accent(rgb << 8 | 0xff);
+    }
+
+    fn replace_accent(&mut self, accent: u32) {
+        if self.selected == accent_selection(self.accent) {
+            self.selected = accent_selection(accent);
+        }
+        self.accent = accent;
+    }
+
     /// Every background text sits on: opaque over the backdrop, or, in the Glass design, over the
     /// backdrop over a white and a black desktop.
     fn text_backgrounds(&self) -> Vec<u32> {
-        if self.see_through {
-            return self.text_backgrounds_over_desktops();
-        }
-        let base = self.backdrop.from | 0xff;
-        self.layers().iter().map(|bg| over(*bg, base)).collect()
+        let plain = if self.see_through {
+            self.text_backgrounds_over_desktops()
+        } else {
+            let base = self.backdrop.from | 0xff;
+            self.layers().iter().map(|bg| over(*bg, base)).collect()
+        };
+        let wells: Vec<u32> = plain.iter().map(|bg| over(self.well, *bg)).collect();
+        [plain, wells].concat()
     }
 
     /// The sidebar as Classic draws it, for a card over the page, where nothing may show through.
@@ -1253,17 +1321,31 @@ pub fn tinted(base: &Tokens, colours: [u32; 2], intensity: u8, angle: f32, schem
     let (a, b) = (shade(colours[0]), shade(colours[1]));
     let glow = toward(colours[0] << 8 | 0xff, 0xffffffff, 0.45);
     let mut t = *base;
+    t.set_accent(colours[0]);
     t.backdrop = Gradient { angle, from: toward(base.backdrop.from, a, k), to: toward(base.backdrop.to, b, k) };
     t.sidebar = Gradient { angle, from: toward(base.sidebar.from, a, k * 0.9), to: toward(base.sidebar.to, b, k * 0.9) };
     for slot in [&mut t.surface, &mut t.page, &mut t.panel, &mut t.panel_nav, &mut t.panel_row] {
         *slot = toward(*slot, a, k * 0.5);
     }
-    for slot in [&mut t.sidebar_edge, &mut t.surface_edge, &mut t.separator, &mut t.raised, &mut t.group, &mut t.hover, &mut t.pressed, &mut t.hairline] {
+    let follows_accent = t.selected == accent_selection(t.accent);
+    for slot in [
+        &mut t.sidebar_edge,
+        &mut t.surface_edge,
+        &mut t.separator,
+        &mut t.raised,
+        &mut t.group,
+        &mut t.hover,
+        &mut t.pressed,
+        &mut t.hairline,
+        &mut t.selected,
+    ] {
         *slot = toward(*slot, glow, k * 0.6);
+    }
+    if follows_accent {
+        t.selected = accent_selection(t.accent);
     }
     t.space_label = toward(t.space_label, glow, k * 0.5);
     t.fog = [toward(t.fog[0], a, k), toward(t.fog[1], b, k), t.fog[2], toward(t.fog[3], glow, k)];
-    t.accent = colours[0] << 8 | 0xff;
     t
 }
 
@@ -1274,6 +1356,9 @@ pub fn tinted(base: &Tokens, colours: [u32; 2], intensity: u8, angle: f32, schem
 pub fn glass(tokens: &Tokens, glass: Glass, can: Backing) -> (Tokens, Backing, u8) {
     let mut t = *tokens;
     t.radius = glass.corners.apply(t.radius);
+    if glass.corners == Corners::Square {
+        t.control_radius = t.control_radius.min(t.radius[0]);
+    }
     for edge in [&mut t.sidebar_edge, &mut t.surface_edge, &mut t.hairline, &mut t.separator] {
         *edge = soften(*edge);
     }
@@ -1304,6 +1389,55 @@ pub fn glass(tokens: &Tokens, glass: Glass, can: Backing) -> (Tokens, Backing, u
     (t, Backing::Opaque, 0)
 }
 
+/// Liquid Glass where the system draws none: what the shell paints under a glass control.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DrawnGlass {
+    pub tint: u32,
+    pub rim: u32,
+    pub rim_low: u32,
+    pub sheen: u32,
+}
+
+const DRAWN_GLASS_MOST_CLEAR: f32 = 0.45;
+
+/// What a drawn glass control lies over.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Behind {
+    /// The window's own backdrop and sidebar, such as a toolbar button.
+    Window,
+    /// A web page of any colour, such as a pop-up or the command bar.
+    Page,
+}
+
+/// The surface as glass letting `clearness` percent of the most a drawn glass may show through,
+/// held back until every text colour stays readable on what lies `behind`: Tarn's backdrop and
+/// sidebar, also over a white and a black desktop while the window is see-through, or a white
+/// and a black page.
+pub fn drawn_glass(t: &Tokens, clearness: u8, behind: Behind) -> DrawnGlass {
+    let light = luminance(t.surface) > 0.5;
+    let mut opacity = 1. - f32::from(clearness.min(100)) / 100. * DRAWN_GLASS_MOST_CLEAR;
+    let tint = |opacity: f32| t.surface & 0xffffff00 | (opacity * 255.).round() as u32;
+    let desktops = [0xffffffff, 0x000000ff];
+    let unders: Vec<u32> = match behind {
+        Behind::Window if t.see_through => {
+            let windows: Vec<u32> = [t.backdrop.from, t.backdrop.to].iter().flat_map(|e| desktops.map(|d| over(*e, d))).collect();
+            let sidebars = windows.iter().flat_map(|w| [t.sidebar.from, t.sidebar.to].map(|s| over(s, *w)));
+            windows.iter().copied().chain(sidebars).collect()
+        }
+        Behind::Window => [t.backdrop.from, t.backdrop.to, t.sidebar.from, t.sidebar.to].iter().map(|c| over(*c, t.backdrop.from | 0xff)).collect(),
+        Behind::Page => desktops.to_vec(),
+    };
+    let readable_on = |tint: u32| {
+        let backgrounds: Vec<u32> = unders.iter().map(|u| over(tint, *u)).collect();
+        [t.text, t.muted, t.faint].iter().all(|fg| readable(*fg, &backgrounds, 4.5) == Some(*fg))
+    };
+    while opacity < 1. && !readable_on(tint(opacity)) {
+        opacity = (opacity + 0.02).min(1.);
+    }
+    let (rim, rim_low, sheen) = if light { (0xffffffe6, 0x14284614, 0xffffff99) } else { (0xffffff33, 0xffffff0d, 0xffffff1a) };
+    DrawnGlass { tint: tint(opacity), rim, rim_low, sheen }
+}
+
 /// Moves each text colour towards white or black until it reaches its floor on every background
 /// it sits on. When no colour can (light and dark backgrounds mixed), the text and background
 /// colours go back to the scheme's defaults. Returns what it changed.
@@ -1324,6 +1458,7 @@ fn enforce_contrast(t: &mut Tokens, scheme: Scheme) -> Vec<String> {
                 (t.page, t.panel, t.panel_nav, t.panel_row, t.surface, t.sidebar, t.backdrop) =
                     (d.page, d.panel, d.panel_nav, d.panel_row, d.surface, d.sidebar, d.backdrop);
                 (t.text, t.muted, t.space_label, t.faint) = (d.text, d.muted, d.space_label, d.faint);
+                (t.well, t.well_edge) = (d.well, d.well_edge);
                 return vec!["text and backgrounds".to_owned()];
             }
         }
@@ -1374,6 +1509,10 @@ fn tokens_css(meta: &Meta, tokens: &Tokens, font: Option<&str>) -> String {
     for (name, r) in RADII.iter().zip(tokens.radius) {
         out.push_str(&format!("  --tarn-radius-{name}: {r}px;\n"));
     }
+    match tokens.control_radius {
+        PILL => out.push_str("  --tarn-radius-control: pill;\n"),
+        r => out.push_str(&format!("  --tarn-radius-control: {r}px;\n")),
+    }
     out.push_str(&format!("  --tarn-shadow: {};\n", tokens.shadow));
     let fog = match tokens.fog_mode {
         Fog::On => "on",
@@ -1404,10 +1543,12 @@ fn tokens_css(meta: &Meta, tokens: &Tokens, font: Option<&str>) -> String {
 
 /// Themes compiled into the app: id, CSS. The first is the default dark theme, the second the
 /// default light one.
-pub const BUILT_IN: [(&str, &str); 3] = [
+pub const BUILT_IN: [(&str, &str); 5] = [
     ("tarn", include_str!("../themes/tarn.css")),
     ("tarn-light", include_str!("../themes/tarn-light.css")),
     ("high-contrast", include_str!("../themes/high-contrast.css")),
+    ("lake", include_str!("../themes/lake.css")),
+    ("lake-light", include_str!("../themes/lake-light.css")),
 ];
 
 /// Themes that moved to the official catalog, byte for byte as published there, so a pick of one
@@ -1450,7 +1591,8 @@ impl ThemeRef {
 }
 
 /// Which theme shows in dark and in light appearance, and whether macOS's appearance picks
-/// between them; off by default, so the dark theme always shows.
+/// between them. A new install and Reset Appearance turn it on; unset, it is off and the dark
+/// theme always shows, so an install from before keeps its look.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Selection {
     pub dark: ThemeRef,
@@ -1686,6 +1828,7 @@ pub fn set_color(store: &Store, id: Id, token: &str, value: &str, now: i64) -> R
         "sidebar-from" => parsed.tokens.sidebar.from = color,
         "sidebar-to" => parsed.tokens.sidebar.to = color,
         "search-color" => parsed.tokens.search_color = Some(color),
+        "accent" => parsed.tokens.replace_accent(color),
         name => *COLORS.iter().find(|(n, _)| *n == name).ok_or("Not a theme colour.")?.1(&mut parsed.tokens) = color,
     }
     save(store, id, "yours", &to_css(&parsed), Origin::default(), now).map(drop)
@@ -1731,8 +1874,21 @@ mod tests {
         let reference = include_str!("../../../docs/themes.md");
         let reference = &reference[reference.find("## Authoring reference").unwrap()..];
         let names = COLORS.iter().map(|(n, _)| (*n).to_owned()).chain(RADII.iter().map(|r| format!("radius-{r}"))).chain(
-            ["backdrop", "sidebar", "shadow", "fog", "font", "search-effect", "search-color", "effect", "effect-colors", "effect-intensity", "effect-speed"]
-                .map(String::from),
+            [
+                "radius-control",
+                "backdrop",
+                "sidebar",
+                "shadow",
+                "fog",
+                "font",
+                "search-effect",
+                "search-color",
+                "effect",
+                "effect-colors",
+                "effect-intensity",
+                "effect-speed",
+            ]
+            .map(String::from),
         );
         for name in names {
             assert!(reference.contains(&format!("`--tarn-{name}`")), "--tarn-{name} is missing from the authoring reference");
@@ -1764,6 +1920,89 @@ mod tests {
         for (id, _) in BUILT_IN.iter().chain(&RETIRED) {
             assert_glass_readable(&built_in_tokens(id), id);
         }
+    }
+
+    #[test]
+    fn a_theme_without_a_selection_fill_keeps_its_accent_tint() {
+        let red = parse(":root { --tarn-accent: #c0392b; }", Source::Unverified).unwrap().tokens;
+        assert_eq!(red.selected, 0xc0392b52);
+        let mut picked = red;
+        picked.set_accent(0x0a7aff);
+        assert_eq!((picked.accent, picked.selected), (0x0a7affff, 0x0a7aff52));
+        let mut slate = Tokens::DARK;
+        slate.set_accent(0x0a7aff);
+        assert_eq!(slate.selected, Tokens::DARK.selected);
+        for (id, css) in RETIRED {
+            let t = parse(css, Source::Official).unwrap().tokens;
+            assert_eq!(t.selected, t.accent & 0xffffff00 | 0x52, "{id}");
+        }
+    }
+
+    #[test]
+    fn a_sunken_fill_never_hides_the_text_typed_into_it() {
+        let t = parse(":root { --tarn-well: #e8eef5; }", Source::Unverified).unwrap();
+        assert!(!t.adjusted.is_empty());
+        for bg in [t.tokens.panel_row, t.tokens.surface] {
+            assert!(contrast(t.tokens.text, over(t.tokens.well, over(bg, t.tokens.backdrop.from | 0xff))) >= 4.5);
+        }
+    }
+
+    #[test]
+    fn drawn_glass_shows_what_is_behind_but_keeps_text_readable() {
+        for t in [Tokens::DARK, Tokens::LIGHT] {
+            assert_eq!(drawn_glass(&t, 0, Behind::Window).tint & 0xff, 0xff);
+            let window = drawn_glass(&t, 70, Behind::Window);
+            assert!((0xa8..0xc0).contains(&(window.tint & 0xff)), "{:08x}", window.tint);
+            let page = drawn_glass(&t, 100, Behind::Page);
+            for under in [0xffffffff, 0x000000ff] {
+                for fg in [t.text, t.muted, t.faint] {
+                    assert!(contrast(fg, over(page.tint, under)) >= 4.5, "{fg:08x} over {under:08x}");
+                }
+            }
+        }
+        let pale = Tokens { surface: 0xf4f9fdff, text: 0xffffffff, ..Tokens::DARK };
+        assert_eq!(drawn_glass(&pale, 100, Behind::Window).tint & 0xff, 0xff, "glass that cannot keep text readable stays opaque");
+    }
+
+    #[test]
+    fn drawn_glass_on_a_see_through_window_keeps_text_readable_over_any_desktop() {
+        let clear = |g: Gradient| Gradient { from: g.from & 0xffffff00 | 0x20, to: g.to & 0xffffff00 | 0x20, ..g };
+        let glassy = glass(&Tokens::DARK, Glass { transparency: 100, ..Glass::default() }, Backing::Clear).0;
+        let thin = Tokens { see_through: true, backdrop: clear(Tokens::DARK.backdrop), sidebar: clear(Tokens::DARK.sidebar), ..Tokens::DARK };
+        for t in [glassy, thin] {
+            assert!(t.see_through);
+            let g = drawn_glass(&t, 100, Behind::Window);
+            for desktop in [0xffffffff, 0x000000ff] {
+                for end in [t.backdrop.from, t.backdrop.to] {
+                    let window = over(end, desktop);
+                    for under in [window, over(t.sidebar.from, window), over(t.sidebar.to, window)] {
+                        for fg in [t.text, t.muted, t.faint] {
+                            assert!(contrast(fg, over(g.tint, under)) >= 4.5, "{fg:08x} on {:08x} over {under:08x}", g.tint);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_selection_fill_never_hides_the_row_it_marks() {
+        let t = parse(":root { --tarn-selected: #e8eef5; }", Source::Unverified).unwrap().tokens;
+        assert_eq!(t.selected, 0xe8eef566);
+        let t = parse(":root { --tarn-selected: #e8eef533; }", Source::Unverified).unwrap().tokens;
+        assert_eq!(t.selected, 0xe8eef533);
+    }
+
+    #[test]
+    fn a_tint_reaches_the_selection_fill() {
+        let t = tinted(&Tokens::DARK, [0xc0392b, 0x8e44ad], 100, 160., Scheme::Dark);
+        assert_ne!(t.selected, Tokens::DARK.selected);
+        assert_eq!(t.accent, 0xc0392bff);
+        let lake = parse(BUILT_IN[3].1, Source::BuiltIn).unwrap().tokens;
+        let mut t = tinted(&lake, [0xc0392b, 0x8e44ad], 100, 160., Scheme::Dark);
+        assert_eq!(t.selected, 0xc0392b52);
+        t.set_accent(0x0a7aff);
+        assert_eq!(t.selected, 0x0a7aff52, "a tinted theme selecting in its accent follows a picked one");
     }
 
     #[test]
@@ -1857,7 +2096,7 @@ mod tests {
         assert_eq!((backing, effective, t.see_through), (Backing::Opaque, 0, false));
         assert_eq!((t.backdrop, t.text, t.panel), (classic.backdrop, classic.text, classic.panel));
         assert_eq!(t.radius, [10., 13., 16., 20., 22., 24.]);
-        assert_eq!(t.hairline & 0xff, (0x1f as f32 * 0.6).round() as u32);
+        assert_eq!(t.hairline & 0xff, ((classic.hairline & 0xff) as f32 * 0.6).round() as u32);
         assert_eq!(t.shadow, 1.15);
         let (theme_corners, ..) = glass(&classic, Glass { corners: Corners::Theme, ..Glass::default() }, Backing::Opaque);
         assert_eq!(theme_corners.radius, classic.radius);
@@ -1871,6 +2110,18 @@ mod tests {
         assert_eq!(t.shadow, 1.5);
         assert_eq!(Corners::Square.apply(hostile.radius), [2., 3., 4., 5., 6., 8.], "Square is the one choice that sharpens a theme");
         assert_eq!(Corners::Theme.apply(hostile.radius), hostile.radius);
+    }
+
+    #[test]
+    fn controls_are_pills_until_a_theme_or_square_corners_say_otherwise() {
+        assert_eq!((Tokens::DARK.control_radius, Tokens::LIGHT.control_radius), (PILL, PILL));
+        let theme = |value: &str| parse(&format!("@tarn-theme {{ name: R; }} :root {{ --tarn-radius-control: {value}; }}"), Source::Yours).unwrap().tokens;
+        assert_eq!((theme("8px").control_radius, theme("90px").control_radius, theme("0").control_radius), (8., 24., 0.));
+        assert_eq!((theme("pill").control_radius, theme("round").control_radius), (PILL, PILL), "an unknown value keeps the default");
+        let squared = |t: &Tokens| glass(t, Glass { corners: Corners::Square, ..Glass::default() }, Backing::Opaque).0.control_radius;
+        assert_eq!((squared(&Tokens::DARK), squared(&theme("1px"))), (2., 1.));
+        let rounder = glass(&theme("8px"), Glass { corners: Corners::Rounder, ..Glass::default() }, Backing::Opaque).0;
+        assert_eq!(rounder.control_radius, 8.);
     }
 
     #[test]
@@ -1973,6 +2224,27 @@ mod tests {
     }
 
     #[test]
+    fn a_theme_fill_stays_readable_under_the_well_security_chips_draw_at_rest() {
+        for (light, base, fixed) in [
+            (false, Tokens::DARK, [WARNING_DARK, DANGER_DARK, SUCCESS_DARK, SHIELD_RAISED_DARK]),
+            (true, Tokens::LIGHT, [WARNING_LIGHT, DANGER_LIGHT, SUCCESS_LIGHT, SHIELD_RAISED_LIGHT]),
+        ] {
+            let own = over(base.well, base.panel_nav);
+            for v in 0..52u32 * 52 * 52 {
+                let c = |i: u32| (v / 52u32.pow(i) % 52) * 5;
+                let fill = c(0) << 24 | c(1) << 16 | c(2) << 8 | 0xff;
+                if secure_fill(&Tokens { panel_nav: fill, ..base }, light, |t| t.panel_nav) != fill {
+                    continue;
+                }
+                for fg in [base.text, base.muted, base.faint, base.accent].into_iter().chain(fixed) {
+                    let floor = contrast(fg, own).min(4.5);
+                    assert!(contrast(fg, over(base.well, fill)) >= floor, "{fill:08x} accepted, but {fg:08x} fades under the well");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn security_ui_takes_a_theme_fill_only_where_its_fixed_colours_stay_readable() {
         let field = |t: &Tokens, light| secure_fill(t, light, |t| t.panel_nav);
         let card = |t: &Tokens, light| secure_fill(t, light, |t| t.surface);
@@ -2045,6 +2317,7 @@ mod tests {
             (0xffffffff, 0x654321ff, 0x000000aa),
             "edits keep the colours as written, not the readable fallback"
         );
+        assert_eq!(written.selected, 0x65432152, "a selection taken from the accent follows an edited accent");
         assert!(set_color(&store, copy, "accent", "url(x)", 2).is_err());
         assert!(set_color(&store, copy, "danger", "#000", 2).is_err());
 
@@ -2064,7 +2337,7 @@ mod tests {
         Selection { dark: ThemeRef::Stored(got), light: ThemeRef::Stored(got), match_system: true }.save(&store).unwrap();
         remove(&store, got).unwrap();
         assert_eq!(Selection::load(&store), Selection { dark: ThemeRef::DARK, light: ThemeRef::LIGHT, match_system: true });
-        assert!(editable_colors(&Tokens::DARK).iter().any(|(n, c)| *n == "accent" && *c == 0x1f75b0ff));
+        assert!(editable_colors(&Tokens::DARK).iter().any(|(n, c)| *n == "accent" && *c == Tokens::DARK.accent));
     }
 
     #[test]

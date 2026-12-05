@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use tarn_nsh_shared::haptics::play;
 use tarn_nsh_shared::motion as m;
 
-use super::{Screen, Ui, bars, icons};
+use super::{Screen, Ui, bars};
 use crate::shell::Effect;
 use crate::theme::{MARK_SIZE, Paint, TOUCH_TARGET, Theme, themed};
 
@@ -110,7 +110,7 @@ pub(super) fn start(ui: Ui) -> impl IntoElement {
                     view()
                         .pointer_events(PointerEvents::None)
                         .bind_motion(&arrive())
-                        .child(view().bind_motion(&float).child(image(icons::MARK).w(px(MARK)).h(px(MARK)))),
+                        .child(view().bind_motion(&float).child(image(super::logo(ui)).w(px(MARK)).h(px(MARK)))),
                 )
                 .child(themed(move || bars::private_badge(ui))),
         )
@@ -121,7 +121,7 @@ pub(super) fn held(name: impl IntoReactive<SharedString>) -> View {
 }
 
 pub(super) fn round(name: impl IntoReactive<SharedString>) -> View {
-    held(name).w(px(TOUCH_TARGET)).h(px(TOUCH_TARGET)).items_center().justify_center().rounded_full().smooth_press()
+    held(name).w(px(TOUCH_TARGET)).h(px(TOUCH_TARGET)).items_center().justify_center().rounded(px(Theme::radius_control(TOUCH_TARGET))).smooth_press()
 }
 
 pub(super) trait PressStyle: Interactive + Styled + Sized {
@@ -132,24 +132,6 @@ pub(super) trait PressStyle: Interactive + Styled + Sized {
 }
 
 impl<T: Interactive + Styled> PressStyle for T {}
-
-pub(super) fn menu_actions(ui: Ui) -> impl IntoElement {
-    themed(move || {
-        super::surface(Theme::radius_panel())
-            .flex_row()
-            .justify_around()
-            .items_center()
-            .min_h(px(TOUCH_TARGET + 8.))
-            .child(bars::back(ui))
-            .child(bars::forward(ui))
-            .child(bars::reload(ui))
-            .child(
-                super::icon_button(icons::SHARE, "Share", move || ui.show(Screen::Share))
-                    .disabled(move || ui.read(|s| s.share_url().is_none()))
-                    .disabled_style(|s| s.opacity(0.35)),
-            )
-    })
-}
 
 pub(super) fn settle(value: AnimatedValue) {
     drop(value.spring(0., spring()));

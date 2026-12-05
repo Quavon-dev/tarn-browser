@@ -128,6 +128,20 @@ pub fn strip(model: &Model) -> Strip {
     Strip { pinned, tabs }
 }
 
+/// The most pinned tabs the start page shows under its card.
+pub const START_PINS: usize = 6;
+
+impl Strip {
+    /// The pinned tabs the start page shows: the first `START_PINS` in the sidebar's order.
+    pub fn start_pins(&self) -> &[TabKey] {
+        &self.pinned[..self.pinned.len().min(START_PINS)]
+    }
+}
+
+pub fn start_pins(model: &Model) -> Vec<TabKey> {
+    strip(model).start_pins().to_vec()
+}
+
 /// What the sidebar says under "New tab" in a space without a tab or folder, where it leaves out
 /// the rule and Tidy.
 pub const EMPTY_SPACE_HINT: &str = "Tabs you open here stay in this space.";
@@ -715,6 +729,24 @@ mod tests {
         assert_eq!(shown, open, "collapsing hides nothing from the strip");
         assert_eq!(shown.pinned, [top, deep]);
         assert_eq!(shown.tabs, [grouped]);
+    }
+
+    #[test]
+    fn the_start_page_shows_the_first_six_pinned_tabs_in_sidebar_order() {
+        let (_dir, core, mut model) = opened();
+        let folder = new_folder(&mut model, &core, None).unwrap();
+        let _loose = tab(&core, &mut model, TabKind::Ephemeral, None);
+        let tile = tab(&core, &mut model, TabKind::Tile, None);
+        let filed: Vec<TabKey> = (0..2).map(|_| tab(&core, &mut model, TabKind::Pinned, Some(folder))).collect();
+        let pinned: Vec<TabKey> = (0..4).map(|_| tab(&core, &mut model, TabKind::Pinned, None)).collect();
+        model.toggle_folder(folder);
+        let shown = start_pins(&model);
+        assert_eq!(shown.len(), START_PINS);
+        assert_eq!(shown, strip(&model).pinned[..START_PINS], "the sidebar's order, folders and tiles included");
+        assert_eq!(shown[0], tile);
+        assert!(pinned.iter().all(|k| shown.contains(k)));
+        assert!(shown.contains(&filed[0]), "a pinned tab in a closed folder counts");
+        assert!(!shown.contains(&filed[1]), "the seventh and later stay off");
     }
 
     #[test]

@@ -179,6 +179,7 @@ Gaps, with their reason:
 | **Secrets** (API token, sync key) | Keychain | Android Keystore | Secret Service (libsecret) |
 | **Data directory** | App container | App-private storage | `$XDG_DATA_HOME/tarn`, mode `0700` |
 | **Default browser** | `com.apple.developer.web-browser` entitlement | `ROLE_BROWSER` via `RoleManager` | `.desktop` file, set through GIO as the XDG default (`mimeapps.list`) for http, https and HTML; Settings › your profile offers Make Default when the installed `de.quavon.tarn.desktop` is not the default. Gap: not in the Flatpak, whose sandbox keeps its own `mimeapps.list` and no portal sets the default browser |
+| **App icon choice** (Settings › Appearance › Logo) | `setAlternateIconName`; not built yet, as NSH's packager cannot declare the alternate icon (`docs/port-backlog.md`) | A launcher `activity-alias` per icon, switched with `PackageManager` once the user leaves Tarn; launchers built on Launcher3 (Pixel, AOSP) remove a home-screen shortcut to the entry that goes, so the user places Tarn there again | The window icon through GTK, where the desktop shows one (X11, KDE Plasma). Gap: the launcher, and GNOME on Wayland, take the icon from the installed `de.quavon.tarn.desktop`, which is system-wide, so a per-user choice cannot change it |
 | **Updates** | App Store | Play Store, plus a signed APK on GitHub | Distribution packages; engine updates come from the distribution |
 | **Nightly channel** | Gap: the App Store installs only what Apple reviewed; nightlies go to TestFlight's external `Nightly` group | Gap: the Play Store decides which build installs; nightlies go to its open testing track | Gap: the package manager installs from the repositories the user added; `linux-repo.yml` publishes releases only |
 | **System share** (share menu More…) | `UIActivityViewController` | `ACTION_SEND` chooser | Gap: Linux desktops have no system share sheet: xdg-desktop-portal has no share portal, and neither GTK 4 nor NSH has a share API, so the share menu leaves More… out |
@@ -268,9 +269,8 @@ tests use a test-signed bundle and no network).
   | Find, zoom 125 % | Pass: 5 matches | `find.png`, `zoom-125.png`, `find-zoom.txt` |
   | AT-SPI tree | Pass for names: every button, segment and switch is named; switches are checkable (`check box`) | `atspi-tree.txt`, `settings.png` |
 
-*Design:* the Linux app follows the macOS app (`crates/ui/src/theme.rs`): navy
-backdrop gradient in the brand mark's lake blues, an inset sidebar card with the blue gradient,
-lake-blue 16 % edge and elevation shadow, a Safari-style address capsule that shows the host at rest (`Not Secure — host`
+*Design:* the Linux app follows the macOS app (`crates/ui/src/theme.rs`): the built-in theme's
+slate backdrop gradient, an inset sidebar card with its gradient, a faint cool edge and elevation shadow, a Safari-style address capsule that shows the host at rest (`Not Secure — host`
 in amber for http, long hosts cut at the start), a Spotlight-style start card with the brand mark over
 the theme's backdrop, the drifting ASCII fog by default (`tarn_nsh_shared::backdrop`, a canvas redrawn every `browser_core::backdrop::Scene::period` that holds its frame after `browser_core::effects::IDLE`
 without input, one still frame under the desktop's reduced motion), an accent edge on the active tab row, an accent-tinted New Tab
@@ -444,8 +444,8 @@ scripts, styles and zaps; nothing under Lockdown; no private or burner data on d
 `linux/evidence/feature-*.png`. Deviations: no download pause/resume (gap: WebKitGTK's `WebKitDownload` offers only `cancel`, with no
 resume data and no way to continue the same transfer; fetching the URL again would be a new download,
 not a resume), Read Aloud only
-with `spd-say` (no pause), the Shield card (the Mac's glacier lake from `browser_core::shield_card`, words drawn as native
-text over its SVG landscape since NSH's SVG renderer draws no text) flips and takes a New Design but does not tilt, and Share card saves its front as a PNG through the save dialog (the
+with `spd-say` (no pause), the Shield card (the Mac's deep-water card from `browser_core::shield_card`, words drawn as native
+text over its SVG since NSH's SVG renderer draws no text) flips and takes a New Design but does not tilt, and Share card saves its front as a PNG through the save dialog (the
 desktop's image loaders draw the SVG); Settings is a sheet with grouped navigation (You: Profile, Profiles; Browser:
 General, Appearance, Tabs, Search, Privacy, Permissions, Shortcuts) over scrolling panes, without the Mac's cross-fade,
 and the History, Downloads, Reading List and Archived Tabs panels replace the page, so they neither grow in nor slide; memory per tab only where the web
@@ -498,7 +498,8 @@ windows get NSH's `transparent` attribute and the theme's backdrop lets the desk
 transparency the core keeps readable. Without a compositor only the rounder corners and softer edges
 apply, and Settings offers no Transparency. Gap: no blur behind the window, because GTK 4 and NSH have no
 API to ask for one; a compositor set to blur translucent windows on its own may still do it.
-Gap: no Liquid Glass, as GTK 4 has no glass material like macOS 26's; Settings does not offer it.
+GTK 4 has no glass material like macOS 26's, so Liquid Glass is drawn by Tarn (`browser_core::theme::drawn_glass`):
+a tinted fill with a sheen and light rims, without blur or refraction; Frosted and Clear are not offered.
 
 ### Agent control on Linux
 

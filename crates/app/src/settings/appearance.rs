@@ -14,7 +14,7 @@ use gpui::{
     Subscription, Window, div, prelude::FluentBuilder, px, rgba,
 };
 use store::Id;
-use ui::controls::{button, field, group, note, radio, row, section, secure_button, swatch, switch_row, tab_stop, wide_row};
+use ui::controls::{Depth, button, field, group, last_row, note, radio, row, row_fill, section, secure_button, swatch, switch_row, tab_stop, wide_row};
 use ui::motion::hover_fill;
 use ui::text::bounded_title;
 use ui::text_input::{TextInput, TextInputEvent};
@@ -48,11 +48,19 @@ type ColorEditor = (Id, Vec<(&'static str, Entity<TextInput>)>, Vec<Subscription
 /// Cards cached for a pane revision and theme generation.
 type Cards = ((u32, u32), Rc<Vec<Card>>);
 
+/// Which Check for Updates is running, so only its button spins.
+#[derive(Clone, Copy, PartialEq)]
+enum Check {
+    Catalog,
+    Theme(Id),
+}
+
 pub(super) struct Pane {
     /// The official theme index, fetched or cached; `None` while this build has no catalog key.
     catalog: Option<shield::catalog::Index>,
     repo: Entity<TextInput>,
     busy: bool,
+    checking: Option<Check>,
     pending: Option<Pending>,
     focused: Option<ThemeRef>,
     colors: Option<ColorEditor>,
@@ -84,6 +92,7 @@ impl Pane {
             repo,
             clearness_track: Rc::default(),
             busy: false,
+            checking: None,
             pending: None,
             focused: None,
             colors: None,
@@ -192,6 +201,7 @@ impl SettingsWindow {
             return;
         }
         self.set_busy(true, cx);
+        self.appearance.checking = existing.map(|(id, _)| Check::Theme(id));
         self.appearance.pending = None;
         self.appearance.message = Some((false, "Asking GitHub\u{2026}".to_owned()));
         cx.notify();
@@ -241,6 +251,7 @@ impl SettingsWindow {
         let last = fetch::last_catalog(&core.disk);
         let now = (browser_core::now() / 1000) as u64;
         self.set_busy(true, cx);
+        self.appearance.checking = Some(Check::Catalog);
         self.appearance.message = Some((false, "Asking GitHub\u{2026}".to_owned()));
         cx.notify();
         let task =
@@ -303,6 +314,7 @@ impl SettingsWindow {
 
     fn set_busy(&mut self, busy: bool, cx: &mut Context<Self>) {
         self.appearance.busy = busy;
+        self.appearance.checking = None;
         crate::shared::core(cx).themes.borrow_mut().store_busy = busy;
     }
 
@@ -355,6 +367,11 @@ impl SettingsWindow {
         Some(div().child(section("Confirm")).child(card).into_any_element())
     }
 
+    /// The last check ended without an error.
+    fn checked_well(&self) -> bool {
+        !self.appearance.message.as_ref().is_some_and(|(error, _)| *error)
+    }
+
     fn official_section(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !crate::themes::catalog_configured() {
             return None;
@@ -376,9 +393,16 @@ impl SettingsWindow {
         let mut list = group();
         if official_installed {
             list = list.child(
-                row(true)
-                    .child(text_block("Updates", "Tarn asks GitHub for the official list only when you click."))
-                    .child(button("theme-catalog", "Check for Updates", false).on_click(cx.listener(|this, _, _, cx| this.fetch_official_catalog(cx)))),
+                row(true).child(text_block("Updates", "Tarn asks GitHub for the official list only when you click.")).child(
+                    ui::controls::progress_button(
+                        "theme-catalog",
+                        "Check for Updates",
+                        false,
+                        self.appearance.checking == Some(Check::Catalog),
+                        self.checked_well(),
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.fetch_official_catalog(cx))),
+                ),
             );
         }
         for (ix, official) in rows.into_iter().enumerate() {
@@ -613,19 +637,14 @@ impl SettingsWindow {
         let mut rows = vec![
             wide_row(
                 first,
-                text_block(
-                    "Style",
-                    if cfg!(target_os = "macos") {
-                        "Glass is translucent over your desktop, with softer panels."
-                    } else {
-                        "Glass gives rounder, softer panels."
-                    },
-                ),
+                text_block("Style", library::style_note(cfg!(target_os = "macos"), crate::themes::liquid_available())),
                 Self::picks("design", on, [("Solid", false), ("Glass", true)], library::set_glass_on, cx),
             )
             .into_any_element(),
         ];
-        rows.extend(self.liquid_rows(cx));
+        if on {
+            rows.extend(self.liquid_rows(cx));
+        }
         let picked = if on { glass.corners } else { library::classic_corners(&core.disk) };
         let corners = browser_core::theme::Corners::ALL.map(|c| (c.label(), c));
         let corners = wide_row(
@@ -664,21 +683,9 @@ impl SettingsWindow {
     }
 
     fn liquid_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        if !crate::themes::liquid_available() {
-            return Vec::new();
-        }
         let disk = &crate::shared::core(cx).disk;
-        let on = library::LIQUID_GLASS.on(disk);
-        let mut rows = vec![
-            switch_row("liquid-glass", false, text_block("Liquid Glass", "Buttons, the address field and tabs use the system's Liquid Glass."), on)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    let saved = library::LIQUID_GLASS.set(&crate::shared::core(cx).disk, !on);
-                    this.report(if saved { Ok(()) } else { Err("The setting could not be saved.".to_owned()) }, "", cx);
-                    this.appearance.message = this.appearance.message.take().filter(|(error, _)| *error);
-                }))
-                .into_any_element(),
-        ];
-        if on {
+        let mut rows = Vec::new();
+        if crate::themes::liquid_available() {
             let clear = library::LIQUID_CLEAR.on(disk);
             rows.push(
                 wide_row(
@@ -688,16 +695,16 @@ impl SettingsWindow {
                 )
                 .into_any_element(),
             );
-            let value = library::liquid_clearness(disk);
-            rows.push(
-                wide_row(
-                    false,
-                    text_block("Tint", format!("{} %: how strongly the theme's colours tint the glass.", 100 - value)),
-                    self.clearness_slider(value, cx),
-                )
-                .into_any_element(),
-            );
         }
+        let value = library::liquid_clearness(disk);
+        rows.push(
+            wide_row(
+                false,
+                text_block("Tint", format!("{} %: how strongly the theme's colours tint the glass.", 100 - value)),
+                self.clearness_slider(value, cx),
+            )
+            .into_any_element(),
+        );
         rows
     }
 
@@ -708,7 +715,9 @@ impl SettingsWindow {
             return;
         }
         match library::set_liquid_clearness(disk, value) {
-            Ok(()) => ui::theme::Theme::set_liquid(Some(value)),
+            Ok(()) => {
+                crate::themes::apply_glass(disk);
+            }
             Err(e) => self.appearance.message = Some((true, e)),
         }
         cx.refresh_windows();
@@ -868,10 +877,11 @@ impl SettingsWindow {
         }
         let (choose, remove) = (s.choose, s.remove);
         let mut list = group();
+        let last = choices.len() - 1;
         for (ix, (((choice, body), removal), usable)) in choices.into_iter().zip(removable).zip(usable).enumerate() {
             let mut item = row(ix == 0).id(("choice", ix)).child(radio(usable && choice == s.chosen)).child(body);
             if usable {
-                item = tab_stop(item.cursor_pointer().child(hover_fill(0.)).on_click(cx.listener(move |this, _, _, cx| {
+                item = tab_stop(item.cursor_pointer().child(row_fill(ix == 0, ix == last)).on_click(cx.listener(move |this, _, _, cx| {
                     let saved = choose(&crate::shared::core(cx).disk, choice);
                     this.report(saved, "", cx);
                     this.appearance.message = this.appearance.message.take().filter(|(error, _)| *error);
@@ -960,25 +970,32 @@ impl SettingsWindow {
             .gap_1()
             .p_2()
             .rounded(px(Theme::radius_group()))
-            .border_1()
-            .border_color(if focused { Theme::accent() } else { Theme::surface_edge() })
             .bg(Theme::panel_row())
+            .raised(Theme::radius_group())
+            .when(focused, |d| d.border_color(Theme::accent()))
             .cursor_pointer()
             .relative()
             .child(hover_fill(Theme::radius_group()))
             .child(
-                div().h(px(46.)).flex().rounded(px(Theme::radius_row())).overflow_hidden().child(div().w(px(36.)).h_full().bg(rgba(sidebar))).child(
-                    div()
-                        .flex_1()
-                        .h_full()
-                        .bg(rgba(surface))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .gap_1()
-                        .child(div().w(px(22.)).h(px(10.)).rounded_full().bg(rgba(accent)))
-                        .child(div().w(px(30.)).h(px(4.)).rounded_full().bg(rgba(text))),
-                ),
+                div()
+                    .h(px(46.))
+                    .flex()
+                    .rounded(px(Theme::radius_row()))
+                    .overflow_hidden()
+                    .child(div().w(px(36.)).h_full().rounded_l(px(Theme::radius_row())).bg(rgba(sidebar)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .h_full()
+                            .rounded_r(px(Theme::radius_row()))
+                            .bg(rgba(surface))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .gap_1()
+                            .child(div().w(px(22.)).h(px(10.)).rounded_full().bg(rgba(accent)))
+                            .child(div().w(px(30.)).h(px(4.)).rounded_full().bg(rgba(text))),
+                    ),
             )
             .child(div().one_line(card.name.clone()))
             .child(badge_line(if in_use.is_empty() { card.badge.clone() } else { format!("{} · {}", in_use.join(", "), card.badge) }))
@@ -1034,8 +1051,9 @@ impl SettingsWindow {
                 );
         }
         if let (Some(stored), Some(repo_id)) = (card.stored, card.repo_id) {
+            let busy = self.appearance.checking == Some(Check::Theme(stored));
             actions = actions.child(
-                button("theme-update", "Check for Updates", false)
+                ui::controls::progress_button(SharedString::from(format!("theme-update-{stored}")), "Check for Updates", false, busy, self.checked_well())
                     .on_click(cx.listener(move |this, _, _, cx| this.fetch_github(None, Some((stored, repo_id)), cx))),
             );
         }
@@ -1125,7 +1143,7 @@ impl SettingsWindow {
             page = page.child(
                 div().pt_3().child(
                     group().child(
-                        switch_row(
+                        last_row(switch_row(
                             "theme-pages-profile",
                             true,
                             text_block(
@@ -1133,7 +1151,7 @@ impl SettingsWindow {
                                 format!("In the {} profile, for themes that bring them. Never in private spaces, burner tabs or Lockdown; pages pick up changes as they load.", bounded_title(&profile.name)),
                             ),
                             on,
-                        )
+                        ))
                         .on_click(cx.listener(move |this, _, _, cx| {
                                 let core = crate::shared::core(cx);
                                 let saved = core.disk.set_setting(&browser_core::theme::pages_setting(id), if on { "off" } else { "on" }).map_err(|e| e.to_string());

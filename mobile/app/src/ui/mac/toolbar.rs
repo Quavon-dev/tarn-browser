@@ -13,12 +13,11 @@ use nsh_core::keymap::When;
 use nsh_core::prelude::*;
 use serde_json::Value;
 use shield::ShieldLevel;
-use tarn_nsh_shared::controls::key_caps;
 use tarn_nsh_shared::icons as glyphs;
 use tarn_nsh_shared::motion::Opening;
 use tarn_nsh_shared::toolbar::{
-    address_text, badge_color, capsule, chip_button, extension_button, picked_fill, row, row_address, row_detail, row_glyph, row_name, row_section, row_site,
-    rows, search_slot, shield_chip, tool_button, tools,
+    address_text, badge_color, capsule, chip_button, extension_button, picked_fill, row, row_address, row_detail, row_glyph, row_keys, row_name, row_section,
+    row_site, rows, search_slot, shield_chip, tool_button, tools,
 };
 use url::Url;
 
@@ -66,14 +65,6 @@ const OFFERED: [Command; 39] = [
     Command::ShareSpace,
     Command::ImportSpace,
 ];
-
-fn level_name(level: ShieldLevel) -> &'static str {
-    match level {
-        ShieldLevel::Standard => "Standard",
-        ShieldLevel::Strict => "Strict",
-        ShieldLevel::Lockdown => "Lockdown",
-    }
-}
 
 fn host(ui: Ui, excepted: impl Fn() -> bool) -> (String, bool) {
     let (host, insecure) = ui.read(|s| Url::parse(&s.active_url()).ok().map(|u| address(&u)).unwrap_or_default());
@@ -171,11 +162,11 @@ fn navigation(ui: Ui) -> View {
 
 fn shield(ui: Ui) -> impl IntoElement {
     let level = move || ui.read(|s| s.site_level()).unwrap_or(ShieldLevel::Standard);
-    let raised = move || (level() != ShieldLevel::Standard).then(|| level_name(level()).to_owned());
+    let raised = move || (level() != ShieldLevel::Standard).then(|| level().label().to_owned());
     let total = move || ui.read(|s| s.site_shield_total());
     let shown = tarn_nsh_shared::motion::rolling(move || ui.read(|s| s.active_host()), move || total().max(0) as u64);
     let count = move || (total() > 0).then(|| browser_core::shield_card::thousands(shown()));
-    let name = move || SharedString::from(format!("Site settings: Shield {}, {} stopped on this site", level_name(level()), total().max(0)));
+    let name = move || SharedString::from(format!("Site settings: Shield {}, {} stopped on this site", level().label(), total().max(0)));
     shield_chip(name, raised, count, move || ui.toggle(Screen::Shield)).element_ref(&ui.popovers.shield)
 }
 
@@ -185,6 +176,7 @@ fn address_field(ui: Ui) -> impl IntoElement {
     let capsule = capsule(open)
         .test_id("capsule")
         .relative()
+        .on_layout(move |_: &Bounds<Points>| tarn_nsh_shared::request::remeasure(ui.pointer))
         .child(themed(move || {
             dynamic(move || {
                 if ui.read(|s| s.active_host().is_none()) {
@@ -194,6 +186,7 @@ fn address_field(ui: Ui) -> impl IntoElement {
             })
         }))
         .child(address_text("Search or enter address", move || host(ui, excepted), move || open_palette(ui)))
+        .child(super::super::prompt::request_mark(ui))
         .child(themed(move || {
             dynamic(move || {
                 ui.read(|s| s.active_page().is_some_and(|p| p.article))
@@ -723,7 +716,7 @@ fn command_rows(ui: Ui, opening: Opening) -> impl IntoElement {
                         .and_then(shortcuts::for_command)
                         .filter(|a| super::input::offered(*a))
                         .and_then(|a| shortcuts::keys_for(a, super::input::keyboard()))
-                        .map(|k| key_caps(&k)),
+                        .map(|k| row_keys(&k, move || picked(ui, ix + 1))),
                 )
         });
         view().flex_col().gap(px(tarn_nsh_shared::toolbar::TOOL_GAP)).children(shown.then(|| row_section("Commands"))).children(items)
@@ -768,7 +761,7 @@ fn action_rows(ui: Ui, item: Item, name: String) -> impl IntoElement {
             .bg(move || picked_fill(ui.picked.get() == Some(ix)))
             .child(row_glyph(glyph, move || ui.picked.get() == Some(ix)))
             .child(row_name(label, Theme::text()))
-            .children(keys.as_deref().filter(|_| action == palette::Action::Run).map(key_caps))
+            .children(keys.as_deref().filter(|_| action == palette::Action::Run).map(|k| row_keys(k, move || ui.picked.get() == Some(ix))))
     });
     view().flex_col().gap(px(tarn_nsh_shared::toolbar::TOOL_GAP)).child(row_section(&name)).children(rows_.collect::<Vec<_>>())
 }
@@ -778,7 +771,7 @@ fn section_rows(ui: Ui, sectioned: &Sectioned, opening: Opening) -> impl IntoEle
     let mut list = view().flex_col().gap(px(tarn_nsh_shared::toolbar::TOOL_GAP));
     for (ix, (section, entry)) in sectioned.iter().enumerate() {
         if ix == 0 || sectioned[ix - 1].0 != *section {
-            list = list.child(row_section(section.title()));
+            list = list.child(row_section(&browser_core::type_scale::sentence_case(section.title())));
         }
         let item = entry.item.clone();
         let row_ =
@@ -791,7 +784,7 @@ fn section_rows(ui: Ui, sectioned: &Sectioned, opening: Opening) -> impl IntoEle
                     shortcuts::for_command(*c)
                         .filter(|a| super::input::offered(*a))
                         .and_then(|a| shortcuts::keys_for(a, super::input::keyboard()))
-                        .map(|k| key_caps(&k)),
+                        .map(|k| row_keys(&k, move || ui.picked.get() == Some(ix))),
                 ),
             Item::Tab(_) | Item::Bookmark(_) | Item::History(_) => {
                 let url = match &entry.item {
@@ -885,7 +878,7 @@ pub(super) fn palette(ui: Ui) -> impl IntoElement {
                 });
                 tarn_nsh_shared::toolbar::palette(
                     palette_field(ui, completed, sectioned.clone(), caret),
-                    move || ui.address.with(|a| listing(a)),
+                    (move || ui.address.with(|a| listing(a)), move || ui.actions.with(Option::is_some)),
                     list,
                     move || close_palette(ui),
                 )

@@ -22,7 +22,7 @@ const ASCII: std::ops::Range<u8> = 0x20..0x7f;
 
 /// The printable ASCII glyphs of the mono font at one size, shaped once a frame, so glyph runs that
 /// change every frame are painted glyph by glyph instead of shaped again.
-struct Alphabet {
+pub(crate) struct Alphabet {
     size: f32,
     glyphs: [Option<(FontId, GlyphId)>; ASCII.end as usize - ASCII.start as usize],
     baseline: Pixels,
@@ -71,6 +71,7 @@ impl StartBackdrop {
 impl gpui::Render for StartBackdrop {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scene = Theme::scene();
+        let today_fog = !scene.layers.is_empty() && scene.layers.iter().all(|l| !l.dims);
         let reacts = !self.reduce && scene.reacts();
         let run = !self.reduce && scene.moves();
         let elapsed = self.motion.elapsed(run, scene.period(), window, cx);
@@ -117,6 +118,7 @@ impl gpui::Render for StartBackdrop {
         )
         .absolute()
         .size_full()
+        .opacity(if today_fog { 0.5 } else { 1. })
     }
 }
 
@@ -155,7 +157,7 @@ fn listen(
     });
 }
 
-fn paint(prim: &Prim, origin: Point<Pixels>, alphabet: &mut Option<Alphabet>, window: &mut Window, cx: &mut App) {
+pub(crate) fn paint(prim: &Prim, origin: Point<Pixels>, alphabet: &mut Option<Alphabet>, window: &mut Window, cx: &mut App) {
     let at = |(x, y): (f32, f32)| origin + point(px(x), px(y));
     let area = |r: Rect| Bounds::new(at((r.x, r.y)), size(px(r.w), px(r.h)));
     match prim {
@@ -176,7 +178,7 @@ fn paint(prim: &Prim, origin: Point<Pixels>, alphabet: &mut Option<Alphabet>, wi
                 *alphabet = Some(Alphabet::new(*size, window));
             }
             let Some(a) = alphabet.as_ref() else { return };
-            for (col, b) in text.bytes().enumerate() {
+            for (col, b) in text.bytes().enumerate().filter(|(_, b)| *b != b' ') {
                 if let Some((font, glyph)) = a.glyphs[usize::from(b - ASCII.start)] {
                     let at = at(*origin) + point(px(col as f32 * size * CELL.0), a.baseline);
                     let _ = window.paint_glyph(at, font, glyph, px(*size), rgba(*color).into());

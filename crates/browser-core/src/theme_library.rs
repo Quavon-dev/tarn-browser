@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 use std::io::Read;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use store::{Id, Store};
 
@@ -23,7 +24,6 @@ pub const CORNERS_SETTING: &str = "design.corners";
 /// Classic's corners, apart from Glass's, so each design keeps its own.
 pub const CLASSIC_CORNERS_SETTING: &str = "design.classic_corners";
 pub const GLASS_BLUR: Switch = Switch { key: "design.blur", default: true };
-pub const LIQUID_GLASS: Switch = Switch { key: "design.liquid", default: false };
 pub const LIQUID_CLEARNESS_SETTING: &str = "design.liquid.clearness";
 /// Liquid Glass in the system's clear style instead of frosted.
 pub const LIQUID_CLEAR: Switch = Switch { key: "design.liquid.clear", default: false };
@@ -396,8 +396,28 @@ pub struct Look {
     pub transparency: u8,
 }
 
+static SYSTEM_GLASS: AtomicBool = AtomicBool::new(false);
+
+pub fn set_system_glass(on: bool) {
+    SYSTEM_GLASS.store(on, Ordering::Relaxed);
+}
+
+pub fn system_glass() -> bool {
+    SYSTEM_GLASS.load(Ordering::Relaxed)
+}
+
 pub fn glass_on(store: &Store) -> bool {
-    store.setting(DESIGN_SETTING).ok().flatten().as_deref() == Some("glass")
+    glass_or_default(store.setting(DESIGN_SETTING).ok().flatten().as_deref(), system_glass())
+}
+
+fn glass_or_default(design: Option<&str>, system_glass: bool) -> bool {
+    design.map_or(system_glass, |d| d == "glass")
+}
+
+pub fn style_note(translucent: bool, system_glass: bool) -> String {
+    let window = if translucent { "makes the window translucent over your desktop" } else { "softens the panels" };
+    let controls = if system_glass { "gives buttons and tabs the system's Liquid Glass" } else { "makes buttons and tabs look like glass" };
+    format!("Glass {window} and {controls}.")
 }
 
 pub fn set_glass_on(store: &Store, on: bool) -> Result<(), String> {
@@ -419,7 +439,7 @@ pub fn transparency_note(requested: u8, reached: u8, safe: bool) -> String {
     match reached {
         _ if safe => "Safe mode keeps the window opaque until Tarn restarts.".to_owned(),
         0 if requested > 0 => "This theme's text cannot stay readable over the desktop, so the window stays opaque.".to_owned(),
-        r if r < requested => format!("Held at {r} % so text stays readable on light and dark desktops."),
+        r if r < requested => format!("Set to {requested} %, held at {r} % so text stays readable on light and dark desktops."),
         _ => "How much of the desktop shows through.".to_owned(),
     }
 }
@@ -610,7 +630,7 @@ pub fn reset(store: &Store) -> Result<(), String> {
     for key in [DESIGN_SETTING, TRANSPARENCY_SETTING, CORNERS_SETTING, CLASSIC_CORNERS_SETTING, GLASS_BLUR.key, crate::frame::SETTING] {
         store.delete_setting(key).map_err(|e| e.to_string())?;
     }
-    Selection { dark: ThemeRef::DARK, light: ThemeRef::LIGHT, match_system: false }.save(store).map_err(|e| e.to_string())
+    Selection { dark: ThemeRef::DARK, light: ThemeRef::LIGHT, match_system: true }.save(store).map_err(|e| e.to_string())
 }
 
 pub const YOUR_COLOURS_SETTING: &str = "your_colours";
@@ -758,9 +778,9 @@ mod tests {
     }
 
     #[test]
-    fn liquid_glass_starts_off_and_keeps_its_clearness_in_range() {
+    fn glass_starts_off_and_keeps_its_clearness_in_range() {
         let (_d, s) = store();
-        assert!(!LIQUID_GLASS.on(&s));
+        assert!(!glass_on(&s), "Solid until the user picks Glass");
         assert!(!LIQUID_CLEAR.on(&s), "frosted until the user picks clear");
         set_liquid_clear(&s, true).unwrap();
         assert!(LIQUID_CLEAR.on(&s));
@@ -951,10 +971,10 @@ mod tests {
     }
 
     #[test]
-    fn a_new_profile_offers_three_built_in_themes() {
+    fn a_new_profile_offers_the_built_in_themes() {
         let (_d, s) = store();
         let names: Vec<String> = cards(&s).into_iter().filter(|c| c.badge == "Built in").map(|c| c.name).collect();
-        assert_eq!(names, ["Tarn", "Tarn Light", "High Contrast"]);
+        assert_eq!(names, ["Tarn", "Tarn Light", "High Contrast", "Lake", "Lake Light"]);
     }
 
     #[test]
@@ -968,7 +988,7 @@ mod tests {
         select(&s, ThemeRef::BuiltIn("high-contrast"), Scheme::Dark).unwrap();
         assert_eq!(current(&s, false, false).id, ThemeRef::BuiltIn("high-contrast"));
         reset(&s).unwrap();
-        assert_eq!(Selection::load(&s), Selection { dark: ThemeRef::DARK, light: ThemeRef::LIGHT, match_system: false });
+        assert_eq!(Selection::load(&s), Selection { dark: ThemeRef::DARK, light: ThemeRef::LIGHT, match_system: true });
     }
 
     #[test]
@@ -1080,6 +1100,15 @@ mod tests {
     }
 
     #[test]
+    fn glass_is_the_style_where_the_system_draws_liquid_glass_until_one_is_picked() {
+        assert!(glass_or_default(None, true));
+        assert!(!glass_or_default(None, false));
+        assert!(!glass_or_default(Some("classic"), true));
+        assert!(glass_or_default(Some("glass"), false));
+        assert!(!glass_or_default(Some("other"), true));
+    }
+
+    #[test]
     fn look_is_classic_unless_glass_is_on_and_safe_mode_is_not() {
         let (_d, s) = store();
         let active = current(&s, false, false);
@@ -1097,7 +1126,7 @@ mod tests {
         assert!(transparency_note(60, 0, true).starts_with("Safe mode"));
         assert!(transparency_note(60, 0, false).contains("stays opaque"));
         assert_eq!(transparency_note(0, 0, false), "How much of the desktop shows through.");
-        assert!(transparency_note(80, 40, false).starts_with("Held at 40 %"));
+        assert!(transparency_note(80, 40, false).starts_with("Set to 80 %, held at 40 %"));
         assert_eq!(transparency_note(60, 60, false), "How much of the desktop shows through.");
     }
 

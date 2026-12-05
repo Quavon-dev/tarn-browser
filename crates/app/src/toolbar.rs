@@ -19,18 +19,11 @@ use crate::browser::{Browser, CommandMode, PageState};
 use crate::prefs::Pref;
 use crate::sidebar::SIDEBAR_MARGIN;
 
-pub fn shield_badge(level: ShieldLevel) -> &'static str {
-    match level {
-        ShieldLevel::Standard => "Standard",
-        ShieldLevel::Strict => "Strict",
-        ShieldLevel::Lockdown => "Lockdown",
-    }
-}
-
 pub fn render(b: &Browser, cx: &mut Context<Browser>) -> AnyElement {
     let folded = if b.sidebar_chrome() { b.sidebar_shown() } else { 0. };
     let lights = if b.lights_hidden() { 0. } else { TRAFFIC_LIGHT_INSET };
-    let inset = (lights - (b.sidebar_width + SIDEBAR_MARGIN) * b.sidebar_shown()).max(8.);
+    let room = lights - (b.sidebar_width + SIDEBAR_MARGIN) * b.sidebar_shown();
+    let inset = room.max(8.);
     // The strip the folded toolbar leaves, which it shrinks towards so the page does not jump.
     let strip = if b.devtools_on() {
         TOOLBAR_HEIGHT
@@ -40,11 +33,11 @@ pub fn render(b: &Browser, cx: &mut Context<Browser>) -> AnyElement {
         SIDEBAR_MARGIN
     };
     let (bar, height) = if folded >= 1. {
-        (div().justify_end().gap_2().when(b.devtools_on(), |d| d.child(devtools(b, cx))).children(app_menu_button(b, cx)), strip)
+        (div().justify_end().gap_2().pr_2().when(b.devtools_on(), |d| d.child(devtools(b, cx))).children(app_menu_button(b, cx)), strip)
     } else if b.pref(Pref::CompactToolbar) || b.pref(Pref::SidebarToolbar) {
-        (render_compact(b, cx).pl(px(inset)), strip + (TOOLBAR_HEIGHT - strip) * (1. - folded))
+        (render_compact(b, cx).pl(px(room.max(crate::content::page_left(b)))).pr(px(Theme::frame())), strip + (TOOLBAR_HEIGHT - strip) * (1. - folded))
     } else {
-        (render_classic(b, inset, cx).pl_2(), TOOLBAR_HEIGHT)
+        (render_classic(b, inset, cx).pl_2().pr_2(), TOOLBAR_HEIGHT)
     };
     bar.h(px(height))
         // Level with the traffic lights, which macOS centres lower than the bar's middle, as the sidebar header is.
@@ -54,7 +47,6 @@ pub fn render(b: &Browser, cx: &mut Context<Browser>) -> AnyElement {
         })
         .when(folded > 0. && folded < 1., |d| d.overflow_hidden().opacity(1. - folded))
         .flex_none()
-        .pr_2()
         .flex()
         .items_center()
         .text_size(px(TEXT))
@@ -147,42 +139,45 @@ fn navigation(b: &Browser, page: &PageState, cx: &mut Context<Browser>) -> Div {
         .flex()
         .flex_none()
         .items_center()
-        .gap(px(if Theme::liquid().is_some() { 6. } else { 2. }))
+        .gap(px(if Theme::glass_on() { 6. } else { 2. }))
         .when(here, |d| d.child(sidebar_toggle(b, cx)).child(history(b, page, cx)))
         .children(private_mark(b))
 }
 
 pub(crate) fn sidebar_toggle(b: &Browser, cx: &mut Context<Browser>) -> Stateful<Div> {
     let tip = if b.sidebar_open { "Hide Sidebar" } else { "Show Sidebar" };
-    let button = match Theme::liquid() {
-        Some(_) => ui::controls::round_button("toggle-sidebar", 32.).child(ui::icon::icon(Icon::Sidebar, 16., Theme::muted())),
-        None => icon_button("toggle-sidebar", Icon::Sidebar, true),
+    let button = match Theme::glass_on() {
+        true => ui::controls::round_button("toggle-sidebar", GLASS_CONTROL).child(ui::icon::icon(Icon::Sidebar, 16., Theme::muted())),
+        false => icon_button("toggle-sidebar", Icon::Sidebar, true),
     };
     button.tooltip(crate::shortcuts::tip(tip, &crate::ToggleSidebar)).on_click(cx.listener(|b, _, _, cx| b.toggle_sidebar(cx)))
 }
 
 /// Back, Forward and Reload.
 pub(crate) fn history(b: &Browser, page: &PageState, cx: &mut Context<Browser>) -> Div {
-    let glass = Theme::liquid().is_some();
-    ui::glass::control(div().when(glass, |d| d.h(px(32.)).px(px(2.)).rounded(px(16.))), 16.)
-        .occlude()
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(px(2.))
-        .child(
-            icon_button("back", Icon::Back, page.can_back)
-                .when(page.can_back, tab_stop)
-                .tooltip(crate::shortcuts::tip("Back", &crate::Back))
-                .on_click(cx.listener(|b, _, _, _| b.back())),
-        )
-        .child(
-            icon_button("forward", Icon::Forward, page.can_forward)
-                .when(page.can_forward, tab_stop)
-                .tooltip(crate::shortcuts::tip("Forward", &crate::Forward))
-                .on_click(cx.listener(|b, _, _, _| b.forward())),
-        )
-        .child(tab_stop(reload_button(b, page, cx)))
+    let glass = Theme::glass_on();
+    ui::glass::control(
+        div().when(glass, |d| d.h(px(GLASS_CONTROL)).px(px(2.)).rounded(px(Theme::radius_control(GLASS_CONTROL)))),
+        Theme::radius_control(GLASS_CONTROL),
+    )
+    .occlude()
+    .flex()
+    .flex_none()
+    .items_center()
+    .gap(px(2.))
+    .child(
+        icon_button("back", Icon::Back, page.can_back)
+            .when(page.can_back, tab_stop)
+            .tooltip(crate::shortcuts::tip("Back", &crate::Back))
+            .on_click(cx.listener(|b, _, _, _| b.back())),
+    )
+    .child(
+        icon_button("forward", Icon::Forward, page.can_forward)
+            .when(page.can_forward, tab_stop)
+            .tooltip(crate::shortcuts::tip("Forward", &crate::Forward))
+            .on_click(cx.listener(|b, _, _, _| b.forward())),
+    )
+    .child(tab_stop(reload_button(b, page, cx)))
 }
 
 /// The address field as a pill in the sidebar, with the extension buttons beside it.
@@ -194,33 +189,34 @@ pub(crate) fn sidebar_address(b: &Browser, cx: &mut Context<Browser>) -> Div {
     let mute = mute_button(b, cx).map(IntoElement::into_any_element);
     let engine = engine_badge(b, cx);
     let marked = site.url.as_ref().is_some_and(|u| b.is_bookmarked(u.as_str()));
-    let trailing_shown =
-        reader.is_some() || mute.is_some() || engine.is_some() || site.controls && (b.address_hovered == Some("sidebar") || b.share_menu.is_open() || marked);
+    let trailing_shown = b.active_prompt().is_some_and(|p| p.kind.is_permission())
+        || reader.is_some()
+        || mute.is_some()
+        || engine.is_some()
+        || site.controls && (b.address_hovered == Some("sidebar") || b.share_menu.is_open() || marked);
     // Row-reversed, so a host too wide for the pill loses its start, not its registrable domain.
     let host = div().flex_auto().min_w_0().overflow_hidden().flex();
     let host = if browser_core::command::cuts_start(&text) { host.flex_row_reverse().child(div().flex_1()) } else { host };
     let host = host.child(div().flex_none().text_color(color).child(text));
+    let pill = pill();
     let field =
         tab_stop(div().id("address"))
             .occlude()
             .flex_1()
             .min_w_0()
-            .h(px(PILL))
-            .pl(px(if site.controls { PILL_INSET - 1. } else { 12. }))
+            .h(px(pill))
+            .pl(px(if site.controls { PILL_INSET } else { 12. }))
             .pr(px(CHIP_INSET + 2.))
             .flex()
             .items_center()
             .gap(px(FIELD_GAP))
-            .rounded(px(PILL / 2.))
+            .rounded(px(pill / 2.))
             .font_family(SYSTEM_FONT)
-            .bg(Secure::chip())
-            .border_1()
-            .border_color(Secure::hairline())
-            .map(|d| ui::glass::tinted(d, PILL / 2., Secure::chip()))
+            .map(|d| secure_field(d, pill / 2.))
             .whitespace_nowrap()
             .cursor_pointer()
             .relative()
-            .child(hover_fill_with(PILL / 2., Secure::hover(), Secure::pressed()))
+            .child(hover_fill_with(pill / 2., Secure::hover(), Secure::pressed()))
             .on_click(cx.listener(|b, _, window, cx| open_address(b, window, cx)))
             .on_mouse_down(MouseButton::Right, cx.listener(|b, _, w, cx| b.address_menu(w, cx)))
             .child(measure(b.address.field.clone()))
@@ -228,7 +224,7 @@ pub(crate) fn sidebar_address(b: &Browser, cx: &mut Context<Browser>) -> Div {
             // Round, to sit inside the round field.
             .map(|d| {
                 if site.controls {
-                    d.child(shield_button(b, &site, 999., PILL - 2. * PILL_INSET, cx))
+                    d.child(shield_button(b, &site, 999., pill - 2. * PILL_INSET, cx))
                 } else {
                     d.child(icon(Icon::Search, 16., Secure::muted()))
                 }
@@ -242,6 +238,7 @@ pub(crate) fn sidebar_address(b: &Browser, cx: &mut Context<Browser>) -> Div {
                     .flex_none()
                     .items_center()
                     .when(!trailing_shown, |d| d.ml(px(-FIELD_GAP)))
+                    .children(request_indicator(b))
                     .when(site.controls, |d| d.child(share_button(b, "sidebar", cx)).child(bookmark_button(b, &site, "sidebar", cx)))
                     .children(reader)
                     .children(mute)
@@ -380,10 +377,10 @@ fn shield_button(b: &Browser, site: &Site, radius: f32, size: f32, cx: &mut Cont
         .child(measure(b.site_popover.anchor.clone()))
         .when(!open, |d| {
             let stopped = count.map(|n| format!(" · {} stopped on this site", browser_core::shield_card::thousands(n.unsigned_abs()))).unwrap_or_default();
-            d.tooltip(tooltip(format!("Shield: {}{stopped} — Site Settings", shield_badge(level)), None))
+            d.tooltip(tooltip(format!("Shield: {}{stopped} — Site Settings", level.label()), None))
         })
         .child(icon(if level == ShieldLevel::Standard { Icon::Shield } else { Icon::ShieldCheck }, SHIELD_GLYPH, shield_color))
-        .when(level != ShieldLevel::Standard, |d| d.child(div().font_weight(FontWeight::MEDIUM).child(shield_badge(level))))
+        .when(level != ShieldLevel::Standard, |d| d.child(div().font_weight(FontWeight::MEDIUM).child(level.label())))
         .when_some(count, |d, n| {
             let id = ElementId::Name(format!("shield-count-{}", site.host.as_deref().unwrap_or_default()).into());
             d.child(rolling(id, n.unsigned_abs(), div(), |d, n| d.child(browser_core::shield_card::thousands(n))))
@@ -481,6 +478,16 @@ fn reader_button(b: &Browser, cx: &mut Context<Browser>) -> Option<impl IntoElem
     })))
 }
 
+fn request_indicator(b: &Browser) -> Option<Div> {
+    let prompt = b.active_prompt().filter(|p| p.kind.is_permission())?;
+    let glyph = Icon::named(browser_core::glyphs::glyph(crate::content::kind_name(&prompt.kind))).unwrap_or(Icon::Info);
+    Some(div().size(px(24.)).flex().flex_none().items_center().justify_center().relative().child(measure(b.address.request.clone())).child(icon(
+        glyph,
+        ICON,
+        Secure::accent(),
+    )))
+}
+
 fn mute_button(b: &Browser, cx: &mut Context<Browser>) -> Option<impl IntoElement> {
     let key = b.model.active.filter(|k| b.tab_muted(*k))?;
     Some(chip_button("unmute", Icon::VolumeX, true).tooltip(tooltip("Unmute Site", None)).on_click(cx.listener(move |b, _, _, cx| {
@@ -513,6 +520,7 @@ fn engine_badge(b: &Browser, cx: &mut Context<Browser>) -> Option<Stateful<Div>>
 
 const FIELD: f32 = 30.;
 const CHIP_INSET: f32 = 3.;
+const GLASS_CONTROL: f32 = 32.;
 const CHIP: f32 = FIELD - 2. - 2. * CHIP_INSET;
 /// A chip's corners, inset from the field's by the chip's margin.
 fn chip_radius() -> f32 {
@@ -523,24 +531,22 @@ fn origin_chip(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
     let site = site(b);
     forget_share_anchor(b, &site);
     let (lead, text, color) = address_parts(&site);
+    let (height, radius, chip) = origin_size();
     tab_stop(div().id("origin"))
         .occlude()
         .w_full()
         .max_w(px(560.))
-        .h(px(FIELD))
+        .h(px(height))
         .px(px(CHIP_INSET))
         .flex()
         .items_center()
         .gap_2()
-        .rounded(px(Theme::radius_row()))
-        .bg(Secure::chip())
-        .border_1()
-        .border_color(Secure::hairline())
-        .map(|d| ui::glass::tinted(d, Theme::radius_row(), Secure::chip()))
+        .rounded(px(radius))
+        .map(|d| secure_field(d, radius))
         .font_family(SYSTEM_FONT)
         .cursor_pointer()
         .relative()
-        .child(hover_fill_with(Theme::radius_row(), Secure::hover(), Secure::pressed()))
+        .child(hover_fill_with(radius, Secure::hover(), Secure::pressed()))
         .when(b.inline_editing(), |d| d.bg(Secure::pressed()))
         .on_click(cx.listener(|b, _, window, cx| open_address(b, window, cx)))
         .on_mouse_down(MouseButton::Right, cx.listener(|b, _, w, cx| b.address_menu(w, cx)))
@@ -549,7 +555,7 @@ fn origin_chip(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
         .child(address_hover(b, "origin", cx))
         // Both sides share the spare room equally, so the host stays centred in the chip.
         .child(div().flex_1().flex().items_center().map(|d| match site.controls {
-            true => d.child(shield_button(b, &site, chip_radius(), CHIP, cx)),
+            true => d.child(shield_button(b, &site, radius - CHIP_INSET, chip, cx)),
             false => d.child(div().w(px(28.)).flex().justify_center().child(icon(Icon::Search, ICON, Secure::faint()))),
         }))
         .children(lead)
@@ -561,6 +567,7 @@ fn origin_chip(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
                 .flex()
                 .items_center()
                 .justify_end()
+                .children(request_indicator(b))
                 .when(site.controls, |d| d.child(share_button(b, "origin", cx)).child(bookmark_button(b, &site, "origin", cx)))
                 .children(reader_button(b, cx))
                 .children(mute_button(b, cx))
@@ -572,61 +579,81 @@ fn render_compact(b: &Browser, cx: &mut Context<Browser>) -> Div {
     let page = b.model.active.map(|k| b.page(k)).unwrap_or_default();
     let site = site(b);
     forget_share_anchor(b, &site);
-    let (lead, text, color) = address_parts(&site);
     let title = b.model.active_tab().map(|t| bounded_title(&t.title)).filter(|t| !t.is_empty() && site.controls);
     div()
         .gap(px(2.))
         .child(navigation(b, &page, cx))
-        .child(
-            div().flex_1().min_w_0().relative().flex().child(measure(b.address.slot.clone())).child(
-                tab_stop(div().id("address"))
-                    .occlude()
-                    .flex_1()
-                    .min_w_0()
-                    .h(px(CHIP + 2. * CHIP_INSET))
-                    .mx_1()
-                    .pl(px(if site.controls { CHIP_INSET } else { 8. }))
-                    .pr(px(CHIP_INSET))
-                    .flex()
-                    .items_center()
-                    .gap_2p5()
-                    .rounded(px(Theme::radius_row()))
-                    .map(|d| ui::glass::tinted(d, Theme::radius_row(), Secure::chip()))
-                    .whitespace_nowrap()
-                    .cursor_pointer()
-                    .relative()
-                    .child(hover_fill(Theme::radius_row()))
-                    .on_click(cx.listener(|b, _, window, cx| open_address(b, window, cx)))
-                    .on_mouse_down(MouseButton::Right, cx.listener(|b, _, w, cx| b.address_menu(w, cx)))
-                    .on_scroll_wheel(cx.listener(|b, e, w, cx| b.toolbar_swipe(e, true, w, cx)))
-                    .relative()
-                    .child(measure(b.address.field.clone()))
-                    .child(address_hover(b, "compact", cx))
-                    .when(site.controls, |d| d.child(shield_button(b, &site, chip_radius(), CHIP, cx)))
-                    .children(lead)
-                    .child(tail_first(div(), text, color))
-                    .when_some(title, |d, title| {
-                        d.child(div().flex_none().text_color(Theme::faint()).child("—")).child(
-                            div().min_w_0().max_w(px(360.)).overflow_hidden().text_ellipsis().text_size(px(TEXT_SMALL)).text_color(Theme::muted()).child(title),
-                        )
-                    })
-                    .child(
-                        div()
-                            .flex_1()
-                            .flex()
-                            .items_center()
-                            .justify_end()
-                            .when(site.controls, |d| d.child(share_button(b, "compact", cx)).child(bookmark_button(b, &site, "compact", cx)))
-                            .children(reader_button(b, cx))
-                            .children(mute_button(b, cx))
-                            .children(engine_badge(b, cx)),
-                    ),
-            ),
-        )
+        .child(div().flex_1().min_w_0().relative().flex().child(measure(b.address.slot.clone())).child(compact_address(b, &site, title, cx)))
         .when(b.devtools_on(), |d| d.child(devtools(b, cx)))
         .children(crate::extensions::buttons(b, cx))
-        .child(page_actions(b))
         .children(app_menu_button(b, cx))
+}
+
+fn pill() -> f32 {
+    if Theme::glass_on() { GLASS_CONTROL } else { PILL }
+}
+
+fn origin_size() -> (f32, f32, f32) {
+    if Theme::glass_on() {
+        (GLASS_CONTROL, Theme::radius_control(GLASS_CONTROL), GLASS_CONTROL - 2. * CHIP_INSET)
+    } else {
+        (FIELD, Theme::radius_row(), FIELD - 2. * CHIP_INSET)
+    }
+}
+
+fn compact_chip() -> (f32, f32) {
+    if Theme::glass_on() { (GLASS_CONTROL - 2. * CHIP_INSET, Theme::radius_control(GLASS_CONTROL)) } else { (CHIP, Theme::radius_row()) }
+}
+
+pub(crate) fn secure_field<E: Styled + ParentElement>(el: E, radius: f32) -> E {
+    el.bg(Secure::chip()).child(div().absolute().inset_0().rounded(px(radius)).bg(Secure::well()).border_t_1().border_color(Secure::well_edge()))
+}
+
+fn compact_address(b: &Browser, site: &Site, title: Option<String>, cx: &mut Context<Browser>) -> Stateful<Div> {
+    let (lead, text, color) = address_parts(site);
+    let (chip, radius) = compact_chip();
+    tab_stop(div().id("address"))
+        .occlude()
+        .flex_1()
+        .min_w_0()
+        .h(px(chip + 2. * CHIP_INSET))
+        .when(!b.nav_in_sidebar(), |d| d.ml_1())
+        .pl(px(if site.controls { CHIP_INSET } else { 8. }))
+        .pr(px(CHIP_INSET))
+        .flex()
+        .items_center()
+        .gap_2p5()
+        .rounded(px(radius))
+        .map(|d| secure_field(d, radius))
+        .whitespace_nowrap()
+        .cursor_pointer()
+        .relative()
+        .child(hover_fill_with(radius, Secure::hover(), Secure::pressed()))
+        .on_click(cx.listener(|b, _, window, cx| open_address(b, window, cx)))
+        .on_mouse_down(MouseButton::Right, cx.listener(|b, _, w, cx| b.address_menu(w, cx)))
+        .on_scroll_wheel(cx.listener(|b, e, w, cx| b.toolbar_swipe(e, true, w, cx)))
+        .relative()
+        .child(measure(b.address.field.clone()))
+        .child(address_hover(b, "compact", cx))
+        .when(site.controls, |d| d.child(shield_button(b, site, radius - CHIP_INSET, chip, cx)))
+        .children(lead)
+        .child(tail_first(div(), text, color))
+        .when_some(title, |d, title| {
+            d.child(div().flex_none().text_color(Secure::faint()).child("—"))
+                .child(div().min_w_0().max_w(px(360.)).overflow_hidden().text_ellipsis().text_size(px(TEXT_SMALL)).text_color(Secure::muted()).child(title))
+        })
+        .child(
+            div()
+                .flex_1()
+                .flex()
+                .items_center()
+                .justify_end()
+                .children(request_indicator(b))
+                .when(site.controls, |d| d.child(share_button(b, "compact", cx)).child(bookmark_button(b, site, "compact", cx)))
+                .children(reader_button(b, cx))
+                .children(mute_button(b, cx))
+                .children(engine_badge(b, cx)),
+        )
 }
 
 fn open_address(b: &mut Browser, window: &mut gpui::Window, cx: &mut Context<Browser>) {
@@ -668,16 +695,16 @@ fn devtools(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
         .child(
             tab_stop(div().id("responsive"))
                 .h(px(26.))
-                .px_2()
+                .px_2p5()
                 .flex()
                 .items_center()
                 .gap_1p5()
-                .rounded(px(Theme::radius_row()))
+                .rounded(px(Theme::radius_control(26.)))
                 .cursor_pointer()
                 .text_size(px(TEXT_SMALL))
                 .text_color(if preset.is_some() { Theme::accent() } else { Theme::muted() })
                 .relative()
-                .child(hover_fill(Theme::radius_row()))
+                .child(hover_fill(Theme::radius_control(26.)))
                 .tooltip(tooltip("Responsive Size", None))
                 .child(icon(Icon::Smartphone, 14., if preset.is_some() { Theme::accent() } else { Theme::muted() }))
                 .when_some(preset, |d, p| d.child(SharedString::from(format!("{} {}×{}", p.name, p.width, p.height))))
@@ -710,11 +737,44 @@ mod tests {
     fn security_ui_uses_no_themable_colour() {
         let allowed = ["radius_", "elevation(", "warning(", "danger(", "success(", "on_accent("];
         let sources = [
-            (include_str!("toolbar.rs"), ["fn address_text(", "fn address_parts(", "fn shield_button(", "fn origin_chip(", "fn sidebar_address("].as_slice()),
-            (include_str!("content.rs"), ["fn floating(", "fn banner(", "fn prompt_card(", "fn start_shield("].as_slice()),
-            (include_str!("blocking.rs"), ["pub fn render_blocked(", "pub fn render_cert_error(", "fn cert_viewer("].as_slice()),
+            (
+                include_str!("toolbar.rs"),
+                [
+                    "fn address_text(",
+                    "fn address_parts(",
+                    "fn shield_button(",
+                    "fn origin_chip(",
+                    "fn sidebar_address(",
+                    "fn compact_address(",
+                    "fn private_mark(",
+                    "fn request_indicator(",
+                    "fn secure_field<",
+                ]
+                .as_slice(),
+            ),
+            (include_str!("content.rs"), ["fn floating(", "fn banner(", "fn prompt_card(", "fn prompt_tail(", "fn start_shield("].as_slice()),
+            (
+                include_str!("blocking.rs"),
+                ["pub fn render_blocked(", "pub fn render_cert_error(", "fn cert_viewer(", "fn warning_head(", "fn warning_band("].as_slice(),
+            ),
             (include_str!("link_peek.rs"), ["fn peek_origin("].as_slice()),
-            (include_str!("toast.rs"), ["fn secure_card("].as_slice()),
+            (include_str!("toast.rs"), ["fn secure_card(", "fn pill("].as_slice()),
+            (
+                include_str!("../../ui/src/controls.rs"),
+                [
+                    "pub fn tinted_tile(",
+                    "pub fn glowing_tile(",
+                    "pub fn key_cap_on(",
+                    "fn cap(",
+                    "fn faded(",
+                    "pub fn glow(",
+                    "fn ring(",
+                    "pub fn arc(",
+                    "pub fn lit_secure_surface(",
+                ]
+                .as_slice(),
+            ),
+            (include_str!("site_settings.rs"), ["fn stopped_chip("].as_slice()),
             (include_str!("settings/appearance.rs"), ["fn badge_line("].as_slice()),
         ];
         let mut checked = 0;
@@ -729,6 +789,7 @@ mod tests {
                 }
                 assert!(!body.contains(" surface(") && !body.contains(" button("), "{name} uses a themable control");
                 assert!(!body.contains("hover_fill(") && !body.contains("state_fill("), "{name} uses a themable fill; give it Secure colours");
+                assert!(!body.contains("glass") && !body.contains("liquid"), "{name} sits on glass; give it an opaque Secure fill");
                 checked += 1;
             }
         }

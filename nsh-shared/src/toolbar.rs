@@ -6,10 +6,11 @@ use nsh_base::ButtonElement;
 use nsh_core::element::IntoProp;
 use nsh_core::prelude::*;
 
-use crate::controls::{glass_icon_button, glyph_tile, key_hint, pressable, site_tile, tip};
+use crate::controls::{glass_icon_button, pressable, site_tile, tip, typeset};
 use crate::icons;
 use crate::motion::{fading, popping, popping_up};
 use crate::theme::{Paint, SYSTEM_FONT, Secure, TEXT, TEXT_SMALL, Theme};
+use browser_core::type_scale;
 
 pub const FIELD: f32 = 30.;
 pub const CHIP_INSET: f32 = 3.;
@@ -24,6 +25,7 @@ pub const PALETTE_DIM: u32 = 0x0000_0059;
 const INPUT_ROW: f32 = 52.;
 const FOOTER: f32 = 36.;
 const ROW_GLYPH: f32 = 28.;
+const QUIET_GLYPH: f32 = 15.;
 const ROW_PAD: f32 = 6.;
 const DETAIL_WIDTH: f32 = 260.;
 const EXTENSION: f32 = 26.;
@@ -48,7 +50,7 @@ pub fn tools() -> View {
     view().flex_row().items_center().gap(px(TOOL_GAP))
 }
 
-pub fn capsule(open: impl Fn() -> bool + Copy + 'static) -> View {
+pub fn capsule(open: impl Fn() -> bool + 'static) -> View {
     view()
         .flex_row()
         .flex_1()
@@ -58,11 +60,9 @@ pub fn capsule(open: impl Fn() -> bool + Copy + 'static) -> View {
         .h(px(FIELD))
         .rounded(px(Theme::radius_row()))
         .bg(move || if open() { Secure::pressed() } else { Secure::chip() })
-        .border_1()
-        .border_color(Secure::hairline)
+        .shadow(crate::theme::secure_sink())
         .font_family(SYSTEM_FONT)
         .text_color(Secure::faint)
-        .map(|v| crate::glass::behind(v, Theme::radius_row(), move || if open() { Secure::pressed() } else { Secure::chip() }))
 }
 
 pub fn address_text(name: &'static str, host: impl Fn() -> (String, bool) + Copy + 'static, press: impl Fn() + 'static) -> ButtonElement {
@@ -170,15 +170,30 @@ pub fn row<M>(name: impl IntoProp<Option<SharedString>, M>, press: impl Fn() + '
     pressable(name, press).flex_row().items_center().gap_3().mx(px(ROW_PAD)).h(px(PALETTE_ROW)).px(px(ROW_PAD)).rounded(px(Theme::radius_row()))
 }
 
-pub fn row_glyph(glyph: &str, picked: impl Fn() -> bool + Copy + 'static) -> View {
-    glyph_tile(
-        glyph,
-        ROW_GLYPH,
-        move || if picked() { Theme::accent() } else { Theme::control() },
+/// A row's icon on its own, without a box behind it.
+pub fn row_glyph(glyph: &str, picked: impl Fn() -> bool + 'static) -> View {
+    view().w(px(ROW_GLYPH)).items_center().text_color(move || if picked() { Theme::text() } else { Theme::faint() }).child(icons::icon(glyph, QUIET_GLYPH))
+}
+
+/// A row's shortcut as one grey label, written the way the keyboard shows it.
+pub fn row_keys(keys: &str, picked: impl Fn() -> bool + 'static) -> Text {
+    typeset(keys.to_owned(), type_scale::DETAIL).text_color(move || if picked() { Theme::muted() } else { Theme::faint() }).accessibility_elements_hidden(true)
+}
+
+/// What the keys do, said once under the list (`browser_core::palette::footer_hints`), while
+/// the on-screen keyboard is hidden. The command bar shows on Linux and in the Mac layout,
+/// which only tablets offer; there, with the field focused, the on-screen keyboard is hidden
+/// only while a hardware keyboard is in use.
+pub fn palette_footer(on_actions: impl Fn() -> bool + Copy + 'static) -> AnyElement {
+    when(
+        || keyboard_height().0 == 0.,
         move || {
-            if picked() { Theme::on_fill(Theme::accent()) } else { Theme::muted() }
+            dynamic(move || {
+                crate::grouped::hint_row(browser_core::palette::footer_hints(on_actions())).px_4().h(px(FOOTER)).border_t_1().border_color(Theme::hairline)
+            })
         },
     )
+    .into_element()
 }
 
 pub fn row_site(icon: Option<String>, host: &str) -> View {
@@ -186,7 +201,7 @@ pub fn row_site(icon: Option<String>, host: &str) -> View {
 }
 
 pub fn row_section(name: &str) -> View {
-    view().px(px(12.)).pt_2().pb_1().child(crate::controls::caps_label(name))
+    view().px(px(12.)).pt_2().pb_1().child(crate::controls::small_label(name))
 }
 
 pub fn row_detail(content: impl IntoReactive<SharedString>) -> Text {
@@ -217,14 +232,19 @@ fn commands_badge() -> View {
         .gap_1()
         .h(px(22.))
         .px_2()
-        .rounded(px(Theme::radius_small()))
+        .rounded(px(Theme::radius_control(22.)))
         .bg(Theme::accent_soft)
         .text_color(Theme::space_label)
         .child(icons::icon(icons::COMMAND, 11.))
         .child(small("Commands").text_color(Theme::space_label))
 }
 
-pub fn palette(field: impl IntoElement, listing: impl Fn() -> bool + 'static, list: impl IntoElement, close: impl Fn() + 'static) -> View {
+pub fn palette(
+    field: impl IntoElement,
+    (listing, on_actions): (impl Fn() -> bool + 'static, impl Fn() -> bool + Copy + 'static),
+    list: impl IntoElement,
+    close: impl Fn() + 'static,
+) -> View {
     let head = view()
         .flex_row()
         .items_center()
@@ -237,29 +257,16 @@ pub fn palette(field: impl IntoElement, listing: impl Fn() -> bool + 'static, li
         .child(icons::icon(icons::SEARCH, TOOL_GLYPH))
         .child(field)
         .child(when(listing, commands_badge));
-    let footer = view()
-        .flex_row()
-        .items_center()
-        .gap_4()
-        .px_4()
-        .h(px(FOOTER))
-        .border_t_1()
-        .border_color(Theme::hairline)
-        .child(key_hint("↵", "Run"))
-        .child(key_hint("↑+↓", "Move"))
-        .child(view().flex_1())
-        .child(key_hint("Esc", "Close"));
     let card = view()
         .flex_col()
         .w(px(PALETTE_WIDTH))
         .max_w(relative(1.))
         .rounded(px(Theme::radius_card()))
-        .surface()
-        .shadow(Theme::elevation(18., 48.))
+        .lifted((18., 48.))
         .overflow_hidden()
         .child(head)
         .child(scroll().flex_shrink(1.).keyboard_taps(KeyboardTaps::Handled).child(list))
-        .child(footer);
+        .child(palette_footer(on_actions));
     let dim = nsh_base::button().accessibility_label("Close").on_press(close).absolute().inset_0().bg(rgba(PALETTE_DIM));
     view()
         .absolute()
@@ -269,6 +276,47 @@ pub fn palette(field: impl IntoElement, listing: impl Fn() -> bool + 'static, li
         .px_4()
         .child(fading(dim))
         .child(view().flex_grow(1.))
-        .child(popping_up(card))
+        .child(if crate::motion::from_origin() { crate::motion::Grow::from_press().bind(card) } else { popping_up(card) })
         .child(view().flex_grow(6.))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn security_ui_takes_no_glass() {
+        let sources = [
+            (include_str!("toolbar.rs"), ["pub fn capsule(", "pub fn address_text(", "pub fn shield_chip("].as_slice()),
+            (
+                include_str!("controls.rs"),
+                [
+                    "pub fn secure_button(",
+                    "pub fn secure_icon_pill(",
+                    "pub fn lit_secure_surface(",
+                    "pub fn tinted_tile(",
+                    "pub fn glowing_tile(",
+                    "pub fn key_cap_on(",
+                    "pub fn return_hint(",
+                    "pub fn warning_head(",
+                    "pub fn warning_band(",
+                    "pub fn stopped_chip(",
+                ]
+                .as_slice(),
+            ),
+            (include_str!("request.rs"), ["pub fn request_mark(", "pub fn pointing_card(", "fn tail_view("].as_slice()),
+            (include_str!("confirm.rs"), ["fn secure_card(", "fn head("].as_slice()),
+        ];
+        for (source, functions) in sources {
+            let source = source.replace("\r\n", "\n");
+            for name in functions {
+                let start = source.find(name).unwrap_or_else(|| panic!("{name} not found"));
+                let body = &source[start..start + source[start..].find("\n}\n").unwrap()];
+                for themable in ["glass", "liquid", "sunken("] {
+                    assert!(!body.contains(themable), "{name} uses {themable}; give it an opaque Secure fill");
+                }
+                for call in body.split("Theme::").skip(1) {
+                    assert!(["radius_", "on_fill("].iter().any(|a| call.starts_with(a)), "{name} calls Theme::{}", &call[..call.len().min(24)]);
+                }
+            }
+        }
+    }
 }

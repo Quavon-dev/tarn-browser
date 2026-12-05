@@ -1,9 +1,13 @@
 # Trademark policy
 
-"Tarn", the Tarn logo (`crates/ui/brand/mark.svg`, `mobile/app/assets/brand/mark.svg`) and the Tarn
-app icon (`packaging/Tarn.icns`, `mobile/app/assets/brand/icon.png`,
-`mobile/android/host/src/main/res/drawable-nodpi/ic_launcher_art.png` and the icon
-`linux/packaging/install.sh` installs from the logo) are trademarks of Quavon UG
+"Tarn", the Tarn logo and the original Tarn logo (`crates/ui/brand/mark.svg`,
+`crates/ui/brand/mark-original.svg`, `mobile/app/assets/brand/mark.svg`,
+`mobile/app/assets/brand/mark-original.svg`) and the Tarn app icons (`packaging/Tarn.icns`,
+`packaging/Tarn-original.icns`, `packaging/windows/tarn.ico`, `packaging/windows/tarn-original.ico`,
+`mobile/app/assets/brand/icon.png`, `mobile/app/assets/brand/icon-original.png`,
+`mobile/android/host/src/main/res/drawable-nodpi/ic_launcher_art.png`,
+`mobile/android/host/src/main/res/drawable-nodpi/ic_launcher_art_original.png` and the icons
+`linux/packaging/install.sh` installs from the logos) are trademarks of Quavon UG
 (haftungsbeschränkt). The source code license ([`LICENSE`](LICENSE)) covers the code, not these
 marks: as section 7(e) of the GNU General Public License version 3 allows, it grants no rights under
 trademark law.

@@ -38,6 +38,11 @@ pub const MINI_WINDOW_NOTE: (&str, &str) = (
     "A small window shows a link from mail, a chat or another app; Open in Tarn moves it into a tab.",
     "Several links at once open as tabs. The page opens in the space it would open in as a tab, with that space's Shield and privacy.",
 );
+/// The app's mark: Tarn's own by default, or the original one, in the app and as its icon wherever
+/// the platform lets a running app choose it.
+pub const ORIGINAL_LOGO: Switch = Switch { key: "original_logo", default: false };
+pub const LOGO_CHOICES: [&str; 2] = ["Tarn", "Original"];
+pub const LOGO_NOTE: &str = "The mark on the start page and in setup, and the app's icon wherever the system lets Tarn change it.";
 /// A loopback link from another app opens as typed (`incoming::app_link`), on every client that
 /// receives links.
 pub const LOCALHOST_FROM_APPS: Switch = Switch { key: crate::incoming::LOCALHOST_FROM_APPS, default: true };
@@ -214,6 +219,7 @@ mod tests {
         assert!(GESTURES.on(&store) && !REDUCE_MOTION.on(&store) && !NEW_TAB_START_PAGE.on(&store) && !CLOSE_SELECTS_PREVIOUS.on(&store));
         assert!(TEAR_OFF_TEMPORARY.on(&store) && !COMPACT.on(&store) && HAPTICS.on(&store));
         assert!(HAPTICS.set(&store, false) && !HAPTICS.on(&store));
+        assert!(!ORIGINAL_LOGO.on(&store), "Tarn's own mark until the user picks the original");
         assert!(GESTURES.set(&store, false) && CLOSE_SELECTS_PREVIOUS.set(&store, true));
         assert!(!GESTURES.on(&store) && CLOSE_SELECTS_PREVIOUS.on(&store));
         assert_eq!(store.setting("close_selects_previous").unwrap().as_deref(), Some("on"));

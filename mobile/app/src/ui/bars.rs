@@ -7,6 +7,7 @@ use nsh_core::keymap::When;
 use nsh_core::prelude::*;
 use serde_json::Value;
 use shield::ShieldLevel;
+use tarn_nsh_shared::motion::Grows;
 
 use super::controls::icon;
 use super::{Screen, Ui, accent_pill, address_caption, detail_row, glass_icon_button, icons, label, pill, small, surface};
@@ -23,11 +24,7 @@ const CHIP_GLYPH: f32 = 15.;
 const BURNER: &str = "Burner";
 
 pub(super) fn level_name(level: Option<ShieldLevel>) -> &'static str {
-    match level {
-        Some(ShieldLevel::Standard) | None => "Standard",
-        Some(ShieldLevel::Strict) => "Strict",
-        Some(ShieldLevel::Lockdown) => "Lockdown",
-    }
+    level.unwrap_or_default().label()
 }
 
 fn history_button(ui: Ui, asset: ImageAsset, name: &'static str, command: &'static str, can: fn(&Page) -> bool) -> impl IntoElement {
@@ -83,6 +80,7 @@ pub(super) fn open_new_tab(ui: Ui) {
         });
     }
     ui.show(Screen::Browse);
+    tarn_nsh_shared::motion::opening_new_tab();
     ui.new_tab.set(!empty);
     ui.edit_address();
 }
@@ -106,7 +104,7 @@ fn shield_button(ui: Ui) -> impl IntoElement {
         .gap_1()
         .items_center()
         .justify_center()
-        .rounded(px(Theme::radius_row()))
+        .rounded(px(Theme::radius_control(TOUCH_TARGET)))
         .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Theme::pressed)))
         .on_press(move || ui.show(Screen::Shield))
         .child(dynamic(move || {
@@ -334,8 +332,10 @@ pub fn top_bar(ui: Ui) -> impl IntoElement {
                         .border_1()
                         .border_color(move || pill_edge(ui))
                         .font_family(SYSTEM_FONT)
+                        .on_layout(move |_: &Bounds<Points>| tarn_nsh_shared::request::remeasure(ui.pointer))
                         .child(themed(move || dynamic(move || (!ui.editing.get()).then(|| shield_button(ui)))))
                         .child(address_input(ui))
+                        .child(dynamic(move || (!ui.editing.get()).then(|| super::prompt::request_mark(ui))))
                         .child(page_actions(ui)),
                 )
                 .child(cancel_button(ui))
@@ -350,7 +350,7 @@ pub fn page_error(ui: Ui) -> impl IntoElement {
     dynamic(move || {
         let error = ui.read(|s| s.active_page().and_then(|p| p.error.clone()));
         error.filter(|_| ui.screen.get() == Screen::Browse && !ui.editing.get()).map(|e| {
-            surface(Theme::radius_panel())
+            surface(Theme::radius_control(TOUCH_TARGET + 16.))
                 .flex_row()
                 .items_center()
                 .gap_2()
@@ -371,7 +371,7 @@ pub fn page_hang(ui: Ui) -> impl IntoElement {
     dynamic(move || {
         let hung = ui.read(|s| s.hung() && s.active_page().is_none_or(|p| p.error.is_none()));
         (hung && ui.screen.get() == Screen::Browse && !ui.editing.get()).then(|| {
-            surface(Theme::radius_panel())
+            surface(Theme::radius_control(TOUCH_TARGET + 16.))
                 .flex_row()
                 .items_center()
                 .gap_2()
@@ -388,7 +388,7 @@ pub fn page_hang(ui: Ui) -> impl IntoElement {
     })
 }
 
-fn shield_glyph(burner: bool, level: Option<ShieldLevel>, private: bool) -> (&'static str, fn() -> Rgba) {
+pub(super) fn shield_glyph(burner: bool, level: Option<ShieldLevel>, private: bool) -> (&'static str, fn() -> Rgba) {
     match (burner, level) {
         (true, _) => (glyphs::FLAME, Secure::warning),
         (false, Some(ShieldLevel::Strict | ShieldLevel::Lockdown)) => (glyphs::SHIELD_CHECK, if private { Secure::warning } else { Secure::accent }),
@@ -464,8 +464,10 @@ pub(super) fn address_pill(ui: Ui) -> impl IntoElement {
         .border_1()
         .border_color(move || pill_edge(ui))
         .font_family(SYSTEM_FONT)
+        .on_layout(move |_: &Bounds<Points>| tarn_nsh_shared::request::remeasure(ui.pointer))
         .child(measured(left, themed(move || dynamic(move || (!ui.editing.get()).then(|| shield_chip(ui))))))
         .child(address_input(ui))
+        .child(dynamic(move || (!ui.editing.get()).then(|| super::prompt::request_mark(ui))))
         .child(measured(right, page_actions(ui).into_element()))
 }
 
@@ -481,6 +483,14 @@ fn menu_button(ui: Ui) -> impl IntoElement {
     tarn_nsh_shared::controls::glass_icon_button(view().text_color(Theme::text).child(glyphs::icon(glyphs::ELLIPSIS, ICON)), "Menu", move || {
         ui.toggle(Screen::Menu)
     })
+    .element_ref(&ui.popovers.menu)
+}
+
+pub(super) fn hold_menu(ui: Ui) {
+    if ui.read(|s| s.share_url().is_some()) {
+        tarn_nsh_shared::haptics::play(browser_core::haptics::Event::LongPress);
+        ui.show(Screen::Share);
+    }
 }
 
 pub fn bottom_bar(ui: Ui) -> impl IntoElement {
@@ -494,7 +504,15 @@ pub fn bottom_bar(ui: Ui) -> impl IntoElement {
                 .border_t_1()
                 .border_color(Theme::hairline)
                 .style_with(move |s| if ui.editing.get() { super::above_keyboard(s) } else { s.pb_safe_area() })
-                .child(view().flex_row().items_center().gap_1().child(view().flex_1().child(address_pill(ui))).child(cancel_button(ui)))
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap_1()
+                        .rises(tarn_nsh_shared::motion::Rise::new(move || ui.editing.get(), false))
+                        .child(view().flex_1().child(address_pill(ui)))
+                        .child(cancel_button(ui)),
+                )
                 .child(themed(move || {
                     view()
                         .flex_row()
@@ -598,7 +616,8 @@ fn section_rows(ui: Ui, sectioned: &super::mac::Sectioned, rise: impl Fn(usize) 
     let mut list = view().flex_col();
     for (ix, (section, entry)) in sectioned.iter().enumerate() {
         if ix == 0 || sectioned[ix - 1].0 != *section {
-            list = list.child(view().px_3().pt_2().pb_1().child(tarn_nsh_shared::controls::caps_label(section.title())));
+            list = list
+                .child(view().px_3().pt_2().pb_1().child(tarn_nsh_shared::controls::small_label(&browser_core::type_scale::sentence_case(section.title()))));
         }
         let glyph = match &entry.item {
             browser_core::palette::Item::Command(_) => glyphs::glyph(browser_core::command::glyph(&entry.label)),
@@ -632,10 +651,11 @@ fn section_rows(ui: Ui, sectioned: &super::mac::Sectioned, rise: impl Fn(usize) 
 pub fn suggestions(ui: Ui) -> impl IntoElement {
     let opening = tarn_nsh_shared::motion::Opening::default();
     let rise = move |ix: usize| opening.row(ix);
-    let open = computed(move || ui.editing.get() && !ui.mac.get());
-    let paged = move || ui.editing.get() && ui.actions.with(Option::is_some);
-    let sectioned = move || ui.editing.get() && !paged() && ui.address.with(|a| browser_core::palette::sectioned(a));
-    let action_list = dynamic(move || ui.actions.get().filter(|_| ui.editing.get()).map(|(item, name, _)| action_rows(ui, item, name)));
+    let sinks = tarn_nsh_shared::motion::Rise::new(move || ui.editing.get() && !ui.mac.get(), true);
+    let open = computed(move || sinks.visible());
+    let paged = move || sinks.visible() && ui.actions.with(Option::is_some);
+    let sectioned = move || sinks.visible() && !paged() && ui.address.with(|a| browser_core::palette::sectioned(a));
+    let action_list = dynamic(move || ui.actions.get().filter(|_| sinks.visible()).map(|(item, name, _)| action_rows(ui, item, name)));
     // Built before the rows below, once per opening, so the rows built as the field opens rise in
     // and rows a keystroke brings show at once.
     let section_list = dynamic(move || {
@@ -645,8 +665,8 @@ pub fn suggestions(ui: Ui) -> impl IntoElement {
             dynamic(move || sectioned().then(|| section_rows(ui, &listed, rise)))
         })
     });
-    let found = move || if ui.editing.get() && !paged() { ui.suggest.get() } else { Vec::new() };
-    let answers = move || if ui.editing.get() && !paged() { ui.address.with(|a| browser_core::palette::answers(a)) } else { Vec::new() };
+    let found = move || if sinks.visible() && !paged() { ui.suggest.get() } else { Vec::new() };
+    let answers = move || if sinks.visible() && !paged() { ui.address.with(|a| browser_core::palette::answers(a)) } else { Vec::new() };
     let answer_rows = each(
         answers,
         |a: &browser_core::palette::Answer| a.label.clone(),
@@ -695,7 +715,9 @@ pub fn suggestions(ui: Ui) -> impl IntoElement {
     );
     view()
         .flex_1()
-        .style_when(move || !ui.editing.get() || ui.mac.get(), |s| s.hidden())
+        .style_when(move || !sinks.visible(), |s| s.hidden())
+        .pointer_events(move || if ui.editing.get() { PointerEvents::Auto } else { PointerEvents::None })
+        .rises(sinks)
         .style_when(move || !ui.wide() || ui.gesture.get(), |s| s.justify_end())
         .child(list.keyboard_taps(KeyboardTaps::Handled))
 }

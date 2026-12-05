@@ -674,10 +674,11 @@ impl Browser {
         self.answer_prompt(false, false, window, cx);
     }
 
-    /// Enter answers an alert or confirm whose card holds the focus; permission and download
-    /// warnings stay mouse-only, behind their click guard.
+    /// Enter answers the prompt in front with its main button when its card holds the focus and
+    /// `prompts::return_answers` allows its kind: an alert or a confirm. Every other prompt is
+    /// answered only through its buttons, behind their click guard.
     pub(crate) fn prompt_key(&mut self, event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let simple = self.active_prompt().is_some_and(|p| matches!(p.kind, PromptKind::Alert | PromptKind::Confirm));
+        let simple = self.active_prompt().is_some_and(|p| browser_core::prompts::return_answers(crate::content::kind_name(&p.kind)));
         let plain = !event.keystroke.modifiers.modified();
         if event.keystroke.key == "enter" && !event.is_held && plain && simple && !self.overlay_open() && self.focus.is_focused(window) {
             cx.stop_propagation();

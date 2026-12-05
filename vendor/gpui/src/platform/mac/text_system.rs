@@ -330,7 +330,7 @@ impl MacTextSystemState {
     fn raster_bounds(&self, params: &RenderGlyphParams) -> Result<Bounds<DevicePixels>> {
         let font = &self.fonts[params.font_id.0];
         let scale = Transform2F::from_scale(params.scale_factor);
-        Ok(font
+        let bounds: Bounds<DevicePixels> = font
             .raster_bounds(
                 params.glyph_id.0,
                 params.font_size.into(),
@@ -338,7 +338,13 @@ impl MacTextSystemState {
                 HintingOptions::None,
                 font_kit::canvas::RasterizationOptions::GrayscaleAa,
             )?
-            .into())
+            .into();
+        if bounds.size.width.0 == 0 || bounds.size.height.0 == 0 {
+            return Ok(bounds);
+        }
+        // font-kit measures the default instance of a variable font, so heavier weights overflow it.
+        let pad = DevicePixels((f32::from(params.font_size) * params.scale_factor / 16.).ceil() as i32);
+        Ok(Bounds { origin: point(bounds.origin.x - pad, bounds.origin.y - pad), size: size(bounds.size.width + pad + pad, bounds.size.height + pad + pad) })
     }
 
     fn rasterize_glyph(

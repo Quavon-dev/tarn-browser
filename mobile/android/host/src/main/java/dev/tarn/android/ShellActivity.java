@@ -51,6 +51,12 @@ abstract class ShellActivity extends Activity {
         Host.activity = this;
     }
 
+    @Override
+    protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        Host.applyAppIcon();
+    }
+
     boolean chooseFiles(ValueCallback<Uri[]> callback, WebChromeClient.FileChooserParams params) {
         if (chosen != null) chosen.onReceiveValue(null);
         chosen = callback;

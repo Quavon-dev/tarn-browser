@@ -3,6 +3,7 @@
 
 use crate::motion::Smooth;
 use nsh_base::{ButtonElement, button};
+use nsh_core::element::StyleRefinement;
 use nsh_core::prelude::*;
 
 use crate::controls::{icon_button, tip};
@@ -28,6 +29,11 @@ pub const TILE_ICON: f32 = 22.;
 pub const FOOTER_HEIGHT: f32 = 36.;
 pub const MENU_WIDTH: f32 = 230.;
 pub const MENU_ROW: f32 = 24.;
+
+/// A pinned tile's fill: raised while it is the active tab, sunken otherwise.
+pub fn tile_depth(s: StyleRefinement, active: bool) -> StyleRefinement {
+    if active { s.bg(Theme::lifted()).shadow(Theme::raise()) } else { s.bg(Theme::well()).shadow(Theme::sink()) }
+}
 
 pub fn tile_grid(width: f32) -> (usize, f32) {
     browser_core::tabs::tile_grid(width - 2. - 2. * TILE_GAP, TILE_SPACING)
@@ -95,42 +101,84 @@ pub fn divider() -> View {
     view().h(px(1.)).mx_2().my(px(6.)).bg(Theme::hairline)
 }
 
-pub fn menu_item(name: impl Into<String>, enabled: bool, press: impl Fn() + 'static) -> ButtonElement {
+/// The rows of a menu Tarn draws itself, built by `build`: they rise in one after another as it
+/// opens, and one highlight glides between them under the pointer.
+pub fn menu_list<E: IntoElement>(build: impl FnOnce() -> E) -> View {
+    let list = MenuList { ring: crate::motion::Ring::default(), count: stored(0) };
+    provide_context(Some(list));
+    let rows = build();
+    provide_context(None::<MenuList>);
+    view().relative().on_mouse_leave(move |_: &MouseEvent| list.ring.hide()).child(list.ring.layer(Theme::hover, Theme::radius_small())).child(rows)
+}
+
+#[derive(Clone, Copy)]
+struct MenuList {
+    ring: crate::motion::Ring,
+    count: Stored<usize>,
+}
+
+/// `row` as one of a `menu_list`'s, lit by its highlight; outside one it lights itself.
+fn in_menu(row: ButtonElement, live: bool) -> View {
+    let Some(list) = use_context::<Option<MenuList>>().flatten() else {
+        let row = if live { row.smooth().hover(|s| s.bg(Theme::hover())) } else { row };
+        return view().flex_col().child(row.flex_grow(1.));
+    };
+    let ix = list.count.with(|c| std::mem::replace(c, *c + 1));
+    let item = ix as u64;
+    let frame = stored(None::<[f32; 4]>);
+    cleanup(move || list.ring.gone(item));
+    view()
+        .flex_col()
+        .bind_motion(&crate::motion::stagger_in(ix))
+        .on_layout(move |b: &Bounds<Points>| {
+            let rect = [b.origin.x.0, b.origin.y.0, b.size.width.0, b.size.height.0];
+            if frame.with(|f| f.replace(rect)) != Some(rect) {
+                list.ring.moved(item, rect);
+            }
+        })
+        .on_mouse_enter(move |_: &MouseEvent| match frame.with(|f| *f) {
+            Some(rect) if live => list.ring.to(item, rect),
+            _ => list.ring.hide(),
+        })
+        .on_mouse_leave(move |_: &MouseEvent| list.ring.leave(item))
+        .child(row.flex_grow(1.))
+}
+
+pub fn menu_item(name: impl Into<String>, enabled: bool, press: impl Fn() + 'static) -> View {
     let name: String = name.into();
     let item = button()
         .accessibility_label(name.clone())
         .disabled(!enabled)
         .flex_row()
         .items_center()
-        .h(px(MENU_ROW))
+        .min_h(px(MENU_ROW))
         .px_2()
         .rounded(px(Theme::radius_small()))
         .text_color(if enabled { Theme::text } else { Theme::faint })
         .child(text(name).text_size(px(TEXT)).flex_1().truncate());
-    if enabled { item.on_press(press).smooth().hover(|s| s.bg(Theme::accent()).text_color(Theme::on_fill(Theme::accent()))) } else { item }
+    in_menu(if enabled { item.on_press(press) } else { item }, enabled)
 }
 
-pub fn menu_check(name: impl Into<String>, checked: bool, press: impl Fn() + 'static) -> ButtonElement {
+pub fn menu_check(name: impl Into<String>, checked: bool, press: impl Fn() + 'static) -> View {
     let name: String = name.into();
-    button()
+    let row = button()
         .accessibility_label(name.clone())
         .selected(checked)
         .on_press(press)
         .flex_row()
         .items_center()
         .gap_1()
-        .h(px(MENU_ROW))
+        .min_h(px(MENU_ROW))
         .px_1()
         .rounded(px(Theme::radius_small()))
         .text_color(Theme::text)
-        .smooth()
-        .hover(|s| s.bg(Theme::accent()).text_color(Theme::on_fill(Theme::accent())))
         .child(view().w(px(14.)).items_center().children(checked.then(|| icons::icon(icons::CHECK, 12.))))
-        .child(text(name).text_size(px(TEXT)).flex_1().truncate())
+        .child(text(name).text_size(px(TEXT)).flex_1().truncate());
+    in_menu(row, true)
 }
 
 pub fn menu_heading(name: impl Into<String>) -> View {
-    view().h(px(MENU_ROW)).px_2().justify_center().child(text(name.into()).text_size(px(TEXT_SMALL)).font_weight(FontWeight::SEMIBOLD).text_color(Theme::faint))
+    view().h(px(MENU_ROW)).px_2().justify_center().child(crate::controls::small_label(&name.into()))
 }
 
 pub fn menu_separator() -> View {

@@ -8,14 +8,76 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Changed
 
+- Tarn looks more finished on every client. Buttons, tiles and the selected row look raised, with a
+  light top edge and a soft shadow, and fields and switches look sunken, without outlines. Text
+  follows one tighter scale with headings in sentence case. The command bar is quieter: no boxes
+  behind icons, one grey shortcut label, "…" only on the highlighted row, and a footer that says what
+  Return and → do. The start page shows your pinned tabs under the search card, and hides them while
+  you type. Style › Glass now also turns the controls to glass on every client: the system's Liquid
+  Glass on macOS and iOS 26, a see-through glass Tarn draws on Windows, Linux, Android and older
+  systems; there is no separate Liquid Glass switch. Settings groups the
+  rows of each section on one raised card, as System Settings does, with sunken pickers and the
+  selected tab as a raised pill; on iPad and phones the same groups open as a pushed list. The
+  Library has a sunken search field, sentence-case sections with space between them, a quiet count
+  beside each page (bookmarks, Reading List, downloads in progress, snapshots, memory used) and a
+  footer that says what Return does, and what the remove key does on a bookmark, snapshot or
+  History row. First-run setup shows its options in one raised group, with radio dots for a pick
+  and switches for what Tarn may do, a glowing main button, a quiet footer and its preview on a
+  soft accent light, where the Shield step shows a floating card of what Shield does; its tiles,
+  swatches, sliders and summary share that look, and the import step plays your old browser's
+  saved pages flying into Tarn's sidebar; nothing is read or imported until you choose. On iOS
+  and Android, pop-ups, menus and cards grow out of the button that opened them and shrink back
+  into it, and a new tab and its address field come up from the bottom; with Reduce Motion
+  everything shows in place.
+- The site pop-up is more compact: the green count in its header says how much Shield stopped on
+  the site, and the line under the Shield level starts with it. Permission prompts show the site in
+  bold, a tile tinted in the colour of what is asked, and point at a new request mark in the address
+  field. The answer Return gives shows a Return key. Confirmations are drawn by Tarn on Linux, iOS and
+  Android too, over a dimmed window. Notifications are pills whose close button is ringed by the time
+  left, which stops while the pointer rests on them; on macOS and Windows the close button is new. The assistant floats with raised chips, a sunken composer and a Send
+  button that lights up once there is something to send. Certificate and dangerous-site pages have
+  a lit card, a tinted warning tile with the site under the heading, and their buttons on a quiet
+  band; their colours and the way through stay as they were.
+- Tarn's own look is calmer on every client: the Tarn and Tarn Light themes use a neutral slate
+  palette with a quieter blue accent, and selected rows, segments and tabs share one neutral
+  fill. The previous blue look stays as the built-in Lake and Lake Light themes, with slightly
+  deeper panels so security colours stay readable on them, and Settings › Appearance still
+  changes the accent and the theme. Themes can set the selection fill with `--tarn-selected`;
+  other themes keep selecting in their accent.
+- The page menu on iOS and Android is shorter and starts with the page: its site, Shield level and
+  a star that saves it to the Reading List, then Share, Copy Link, Reader and Find as big buttons
+  and the tab actions as one row. Capture and the less used items sit one step deeper, under
+  Capture and More. On iPad and wide windows it opens as a card above the menu button, and in the
+  Gestures layout holding the menu button opens Share.
+- On iOS and Android, Gestures is the main layout: a new install starts in it, and so does anyone
+  who never picked a layout, with one bar at the bottom and swipes between tabs. Anyone who picked
+  Touch keeps it, and Settings › Appearance › Layout still switches. A tablet's Mac layout falls
+  back to Gestures while the window is too narrow for it.
 - Settings are shorter on every client. Six tabs replace the fourteen panes: your profile (Shield
   card, Shield level and default browser), Browsing, Appearance, Protection, Extensions & AI and
   Advanced. Each tab shows its main settings first; the rest sit in rows that open in place, and
   Search opens the row that holds what you typed. Privacy is now Protection, and the site
   permissions and certificate exceptions moved into its Sites row. No setting was removed. On
   macOS and Windows, ⌘1–6 (Ctrl+1–6) switches tabs.
+- Buttons, segmented controls, choice buttons, chips and toasts are pill-shaped on every client;
+  fields, rows, menus and cards keep their rounded corners. A theme can give controls other corners
+  with `--tarn-radius-control` (`pill` or `0` to `24px`), and Square corners keep them square.
 
 ### Added
+
+- A new first run: after the opening glide, five short scenes ask what most people set once. Bring
+  your bookmarks, history and sign-ins over from the browser you used, which is read only once you
+  press Continue and then counts up what came over; pick a look (Night, Daylight or Dusk) with
+  tabs on the side or on top; see Shield stop trackers on a sample page built into Tarn and pick
+  Standard, Strict or Lockdown; then meet your Shield card. From there, Start browsing keeps every
+  choice, or Set up every detail opens the full step-by-step setup, whose last step now shows your
+  Shield card. Return goes on, ← goes back and Esc skips the rest, keeping what you already picked
+  and Tarn's defaults for everything else. A new install follows the system's light or dark
+  appearance until you pick a look.
+
+- Pull to reload on iOS and Android: pulling a page down from its very top reloads it, with the
+  platform's own spinner in the theme's accent, in every layout. Pulling further down the page
+  just scrolls.
 
 - On macOS and Windows, View Page Source, in the command bar and the View menu, shows the active
   tab's markup in place of the page until you close it or leave the page. It reads the page as the
@@ -33,6 +95,16 @@ All notable changes to Tarn are documented in this file. The format is based on
   back. On macOS and Windows, bookmarking the shown tab briefly turns its star into a check mark, as
   Copy Link in the share menu already did. With Reduce Motion the count and progress jump and the
   check mark simply appears.
+- Controls move with more care on every client. The selected segment, tab, Settings section and menu
+  row glide to their new place, stretching toward it first, and a hover highlight follows the
+  pointer from row to row; tabs on iPad and phones do not glide yet. A switch's knob widens while
+  you hold it, buttons spring back when released, rows in a group or folder rise one after another
+  as it opens, and menus fill in from the top. On every client, Sync Now and the Check for Updates
+  buttons for official themes and for a theme from GitHub turn into a spinner while they work and
+  then into a check mark; Check for Updates under Extensions and Check Now for Tarn's own updates on
+  macOS and Windows do not yet. On macOS and Windows several notifications stack, the newest in
+  front; pointing at them spreads the stack and holds them. With Reduce Motion everything appears in
+  place.
 - Haptics on iOS and Android: a tap under the finger for a switch, a closed tab, Reload, a long
   press, a copied link and an address Tarn does not open, on top of the Gestures layout's own.
   Settings › Appearance › Motion › Haptics turns them off; they also follow the system's setting.
@@ -50,14 +122,19 @@ All notable changes to Tarn are documented in this file. The format is based on
 - On macOS and Windows the link preview and the small window for links from other apps move when
   you drag their title, and resize from their right edge, bottom edge and bottom-right corner.
 - On macOS and Windows an extension's sign-in window moves when you drag its title.
-- Settings › Appearance › Liquid Glass, off by default, on macOS 26 and later: buttons, switches,
-  menus, text fields, the address field, the active tab, pinned sites, group cards, tooltips, the find
-  bar, the command bar and every pop-up use the system's Liquid Glass; pop-ups and the command bar
-  float over the page as glass. Clearness sets how much of what sits behind shows through, from
-  tinted with the theme's colours to clear. The window and the sidebar look as before.
-- Settings › Appearance › Liquid Glass on iOS 26 and later, off by default: toolbar buttons, the
-  address field, pills, segmented controls, the selected tab, pinned sites and group cards use the
-  system's Liquid Glass, with the same Clearness as on macOS.
+- Settings › Appearance › Style › Glass on macOS 26 and later, where it is the default until you
+  pick Solid, with the window translucent over the desktop: buttons, switches, menus, text fields,
+  the active tab, pinned sites, group cards, tooltips, the find bar, the command bar and every pop-up
+  use the system's Liquid Glass; pop-ups and the command bar float over the page as glass. The
+  address field keeps its solid fill, so a theme cannot make "Not Secure" hard to read. Clearness
+  sets how much of what sits behind shows through, from tinted with the theme's colours to clear.
+  Glass becomes the style for every install that never picked one, existing ones included; if you
+  had turned on the earlier Liquid Glass switch, you get Glass, and if you had turned it off, your
+  style stays as it was.
+- Settings › Appearance › Style › Glass on iOS 26 and later, where it is the default until you pick
+  Solid, existing installs that never picked one included: toolbar buttons, pills, segmented
+  controls, the selected tab, pinned sites and group cards use the system's Liquid Glass, with the
+  same Clearness as on macOS. The address field keeps its solid fill.
 - Backdrops can hold creatures: animals that Tarn simulates as a flock and draws on the start
   page's cell grid, built from parts and animated by short maths formulas, so anyone can write new
   ones as a file. They can shy away from your pointer or come to a click. On every client.
@@ -262,6 +339,27 @@ All notable changes to Tarn are documented in this file. The format is based on
   hint; on macOS and Windows the Shield card fades in, as it already did on iOS and Android;
   on every client the find bar shakes when the page has no match. Reduce Motion keeps all of it
   still.
+- A new app icon and logo: a bold blue peak over a light lake with a white outline, on a warm
+  white tile. It replaces the old mountain-lake picture in the Dock, the taskbar, the start page
+  and setup, on every client.
+- A new first-launch intro on every client: the view glides low over a lake towards a range of
+  ASCII mountains, tilts up and stops; a line of light traces the middle peak, which is Tarn's
+  logo, rises onto the new icon with the line "The calm, private browser.", and setup follows. A click, a tap, Return or Esc skips it, and it does
+  not play with reduced motion. It replaces the dive into the logo on macOS and Windows and the
+  night-sky intro on Linux, iOS and Android.
+- Settings › Appearance › Logo switches between the new logo, the default, and the original one, on
+  every client: on the start page and in setup, and as the app's icon in the Dock while Tarn runs,
+  on Tarn's windows and their taskbar buttons on Windows (a pinned button keeps the installed icon),
+  in the Android app list once you leave Tarn (some launchers then remove Tarn's home-screen
+  shortcut, which can be placed again), and on Linux windows where the desktop shows a window icon.
+  The iOS home-screen icon stays the new one for now, and with Liquid Glass the start page draws the
+  original logo without the glass outline.
+- The Shield card in Settings › Profile has a new design: deep blue water with Tarn's mark engraved
+  in it, the profile's name, its Shield level and three counters on the front, and on the back the
+  date it started counting, four stamps (its years, then 100, 1K and 10K stopped, faint until
+  reached) and the way to the next one. Change Design moves the mark and the light a little. The
+  card looks the same in light and dark themes, and Share Card and Save as Image show the new front.
+  On every client.
 - Settings on Linux, iOS and Android are grouped more simply. Linux splits Appearance into Layout,
   Window and Sidebar, puts motion and shortcut tips in one section, and moves the filter-list
   update switch into the Shield group. iOS and Android show the two tab memory choices in one card,
@@ -321,6 +419,9 @@ All notable changes to Tarn are documented in this file. The format is based on
   within seconds too, and also syncs each time Tarn comes back to the foreground. On macOS,
   Settings › Sync now finds Google Drive's My Drive under the name your system's language gives
   it, when it is the only folder Google Drive shows there; on Windows it also offers iCloud Drive.
+- On Linux, a finished download of a file that can run code shows a warning until you dismiss it,
+  Settings › Protection › Connections Tarn makes lists every connection with its switch, as on the
+  other desktop clients, Ctrl+Shift+A opens the Library and Ctrl+M minimises the window.
 - First-run setup offers only browsers that exist for your system: Safari only on macOS and iOS,
   Dia only on macOS, Zen only on computers and Arc everywhere but Linux. On Windows and Linux its
   window previews no longer draw macOS's window buttons.

@@ -7,7 +7,7 @@ use gpui::{
     prelude::FluentBuilder,
 };
 use store::{Id, Snippet};
-use ui::controls::{empty_state, group, icon_text_button, note, row, row_action, section, switch_row, text_block, text_lines};
+use ui::controls::{empty_state, group, icon_text_button, last_row, note, row, row_action, section, switch_row, text_block, text_lines};
 use ui::icon::Icon;
 use ui::text_input::{TextInput, TextInputEvent};
 
@@ -132,13 +132,14 @@ impl SettingsWindow {
         let pane = &self.snippets;
         let focused = |input: &Entity<TextInput>| input.focus_handle(cx).is_focused(window);
         let expand = EXPAND.on(&crate::shared::core(cx).disk);
-        let toggle =
-            group().child(switch_row("snippet-expand", true, text_block("Expand ;name in the address and command bar", EXPAND_NOTE), expand).on_click(
-                cx.listener(move |_, _, _, cx| {
+        let toggle = group().child(
+            last_row(switch_row("snippet-expand", true, text_block("Expand ;name in the address and command bar", EXPAND_NOTE), expand)).on_click(cx.listener(
+                move |_, _, _, cx| {
                     EXPAND.set(&crate::shared::core(cx).disk, !expand);
                     cx.notify();
-                }),
-            ));
+                },
+            )),
+        );
         let editing = pane.editing.is_some();
         let open = editing || pane.adding;
         let add = || icon_text_button("snippet-add", Icon::Plus, "Add Snippet").on_click(cx.listener(|this, _, window, cx| this.add_snippet(window, cx)));

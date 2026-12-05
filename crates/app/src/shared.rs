@@ -157,6 +157,7 @@ pub(crate) fn start(cx: &mut App) -> bool {
     let mut filters = crate::filters::Status::default();
     filters.updates = core.disk.setting(crate::filters::SETTING).ok().flatten().as_deref() != Some("off");
     let prefs = Cell::new(Prefs::load(&core.disk));
+    show_logo(prefs.get().get(crate::prefs::Pref::OriginalLogo));
     #[cfg(any(feature = "chromium", windows))]
     allow_google_requests(prefs.get());
     let (reports, mut update_reports) = mpsc::unbounded();
@@ -179,6 +180,7 @@ pub(crate) fn start(cx: &mut App) -> bool {
     });
     browser_core::theme_fetch::merge_cached_catalog(&core.disk, &crate::themes::catalog_dir());
     crate::themes::remember_withdrawn_repos(&core);
+    browser_core::theme_library::set_system_glass(crate::themes::liquid_available());
     crate::themes::apply(&core, crate::themes::system_light(cx));
     if !core.chromium_allowed() {
         core.default_web_engine.set(store::WebEngine::WebKit);
@@ -607,9 +609,24 @@ pub(crate) fn open_window(
         window_min_size: Some(size(px(720.), px(480.))),
         ..Default::default()
     };
-    cx.open_window(options, |window, cx| cx.new(|cx| Browser::new(row, torn, start, window, cx)))
-        .inspect_err(|e| eprintln!("tarn: could not open window: {e}"))
-        .ok()
+    let opened = cx.open_window(options, |window, cx| cx.new(|cx| Browser::new(row, torn, start, window, cx)));
+    #[cfg(windows)]
+    engine::menu::set_app_icon(crate::content::original_logo().then_some(ORIGINAL_ICON));
+    opened.inspect_err(|e| eprintln!("tarn: could not open window: {e}")).ok()
+}
+
+#[cfg(target_os = "macos")]
+const ORIGINAL_ICON: &[u8] = include_bytes!("../../../packaging/Tarn-original.icns");
+#[cfg(windows)]
+const ORIGINAL_ICON: &[u8] = include_bytes!("../../../packaging/windows/tarn-original.ico");
+
+/// Draws the mark the user chose in the app and shows it as the app's icon.
+pub(crate) fn show_logo(original: bool) {
+    crate::content::set_original_logo(original);
+    if original {
+        std::thread::spawn(|| std::sync::LazyLock::force(&crate::content::MARK_IMAGES[1]));
+    }
+    engine::menu::set_app_icon(original.then_some(ORIGINAL_ICON));
 }
 
 /// Whether `window` is the one in use: active itself, or holding the keyboard in a Chromium page,

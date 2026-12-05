@@ -53,6 +53,7 @@ after the device owner's check, and there is no remote debugging.
 | command | `find` | `{text, backwards}` | Emits `found` |
 | command | `clearFind` | none | Removes the highlight a `find` left, when the find bar closes or its text is emptied: iOS removes the marks (`clearAllDecoratedFoundText`; the current match was only marked, so nothing stays selected), Android `clearMatches()`, which clears it (gap below). Emits nothing |
 | prop | `dark` | bool | The colour scheme pages see (`prefers-color-scheme`), from the shell's theme, not the system's: iOS the web view's `overrideUserInterfaceStyle`, Android the theme of the context the WebView is made with (see the differences below). Default false |
+| prop | `accent` | `[r, g, b, a]` | The theme's accent (0 to 1), which the pull-to-reload spinner takes. Default the platform's colour |
 | prop | `splitLinks` | bool | Whether a link's long-press menu offers Open Link in Split View next to Open Link in New Tab (both take the pop-up checks of `popup`): true while the layout is wide enough for splits. iOS adds both to WebKit's menu (`webView:contextMenuConfigurationForElement:completionHandler:`), Android shows them as the WebView's context menu. Default false |
 | command | `answer` | `{id, accept, text?, user?, password?, silence?}` | Answers a `prompt`; an unanswered prompt is declined when the component is destroyed. `silence: true` ("Block requests from this page") declines it and every other pending prompt, and the page's later dialogs and permission requests, until its next navigation (S23). Linux only so far; iOS and Android still need it |
 | command | `zoom` | `{factor}` | 0.5 to 3.0 (`engine::view_policy::zoom_factor`); 1.0 is the page's own size |
@@ -68,6 +69,7 @@ after the device owner's check, and there is no remote debugging.
 | event | `found` | `{matched, current?}` | The number of matches, 0 for none; `current` (from 1) is the highlighted match, on iOS and Android (`browser_core::find::count_label` shows "1 of 2") |
 | event | `history` | `{canGoBack, canGoForward}` | The back/forward list changed without a commit: a same-document navigation (`pushState`, a fragment). iOS observes `canGoBack`/`canGoForward`, Android sends it from `doUpdateVisitedHistory` |
 | event | `pressed` | none | A touch went down on the page; it still reaches the page. A split pane on a tablet takes the focus. iOS reports it from the component's view (`hitTest:withEvent:` for touches, not hover), Android from the web view's touch listener |
+| event | `pullReload` | none | The user pulled the page down from its top; the shell reloads the tab as its Reload button does, and the spinner stops when the load finishes, fails or stops. iOS: a `UIRefreshControl` on the web view's scroll view; Android: a `SwipeRefreshLayout` around the WebView that starts only for a touch beginning at the page's top that the page hands past it (`onOverScrolled`), so a page scrolling an element of its own, or one with `overscroll-behavior` off, keeps the gesture. Android plays Tarn's Refresh haptic when haptics are on; gap on iOS: `UIRefreshControl` plays the system's own haptic, which has no switch, even with Tarn's haptics off |
 | event | `crashed` | none | The content process ended; the shell reloads at most once per minute |
 
 Store ids: an ephemeral store lives as long as the shell holds its `Data` (until the private space closes, Clear
@@ -396,6 +398,10 @@ decisions come from `browser_core::tarn_ext`.
 - **Gap: playing media on Android.** Android has no isolated world that runs as the user's gesture, so the
   `media` command's `play` is refused where the page's media needs one (`setMediaPlaybackRequiresUserGesture`);
   pause and seek work.
+- **Gap: importing from another browser.** iOS and Android keep each app's data inside its own
+  sandbox, so Tarn cannot find or read another browser's bookmarks, history or cookies there;
+  the tour's Bring scene keeps the browser the user picks but shows no import sheet and brings
+  nothing over.
 - **Gap: other browsers' icons in setup on iOS.** iOS keeps an installed app's icon out of
   another app's sandbox, so setup's browser and app tiles show the brand's glyph (or its letter)
   in place of the installed icon. Android could read installed icons through `PackageManager`
@@ -592,8 +598,8 @@ v3, with host tests in `app/tests/features.rs` and `site_ui.rs`:
   for Later; Reading List sheet;
 - Find in Tabs sheet (titles and addresses at once, text rows above them as tabs answer);
 - Settings: one sheet grouped under the desktop's pane names (Profile, General, Search, Privacy;
-  `tarn_nsh_shared::panes`); the Shield card is the Mac's glacier lake (`browser_core::shield_card`, the
-  landscape as SVG and its words as native text, scaled to the sheet), Flip and New Design, "Last 7 days"
+  `tarn_nsh_shared::panes`); the Shield card is the Mac's deep-water card (`browser_core::shield_card`, the
+  card as SVG and its words as native text, scaled to the sheet), Flip and New Design, "Last 7 days"
   per counter in faint tracks and the sites protected most (no tilt, NSH has no 3D transform); Cookie banners filter switch (`block_annoyances`), "Search the text of visited
   pages" (`history_text`, History gets a search field), "Sort downloads into folders" (`sort_downloads`), "Search shortcuts" (`search_shortcuts`);
 - Downloads sheet: running transfers with progress, Pause/Resume/Cancel, Keep/Delete for flagged ones.
@@ -947,14 +953,15 @@ the simulator's keychain; evidence in
 `mobile/evidence/themes-github/`. Android carries theme sheets in the page world, as it does
 site CSS (S28/S29).
 The Glass design (Settings › Appearance › Design; Glass Design in the command bar of the tablet's
-Mac layout) gives rounder corners and softer edges only: the core is asked for `Backing::Opaque`, so
+Mac layout) gives rounder corners, softer edges and glass controls, but no see-through window: the core is asked for `Backing::Opaque`, so
 Settings offers Corners but no Transparency or Blur. Gap on iOS: a full-screen app has nothing of the
 home screen behind it, and the web views draw above the NSH views, so there is nothing to see through.
 Android could show the wallpaper instead (port backlog).
-Liquid Glass on iOS 26 and later uses NSH's `glassEffect` (`UIGlassEffect`) through
+Its glass controls on iOS 26 and later use NSH's `glassEffect` (`UIGlassEffect`) through
 `tarn_nsh_shared::glass`; a button takes it as a `backdrop` child, as glass set on a button itself
-shows on every other button. Gap on Android: it has no glass material, so Settings does not offer
-Liquid Glass there.
+shows on every other button. Android and iOS before 26 have no glass material, so Tarn draws the
+glass there (`browser_core::theme::drawn_glass`): a tinted fill with a sheen and light rims, without
+blur or refraction; Frosted and Clear are offered only where the system draws the glass.
 
 ### Install script and portable build
 
@@ -973,8 +980,8 @@ Google Play's open testing track (`docs/release.md`, "Store submission").
 
 ## 5. Design
 
-The mobile app looks like the macOS app: dark appearance (`nsh.json` `"appearance": "dark"`), the navy
-backdrop gradient in the brand mark's lake blues, flat opaque surface cards, the Tarn accent (`#1f75b0`, the default) and the eight macOS accents, the profile colours, the
+The mobile app looks like the macOS app: dark appearance (`nsh.json` `"appearance": "dark"`), the built-in
+theme's slate backdrop gradient, flat opaque surface cards, the theme's accent (the default), the Tarn accent and the eight macOS accents, the profile colours, the
 same radii and text sizes, and the same Lucide icons. `nsh-shared/src/theme.rs` (shared with the Linux app; `mobile/app/src/theme.rs` re-exports it and adds the touch sizes) holds the tokens of
 `crates/ui/src/theme.rs` under the same names (`Theme::backdrop`, `surface`, `surface_edge`, `control`, `pressed`, `text`, `muted`, `faint`, `accent`, `warning`, `elevation`, `RADIUS_*`,
 `TEXT*`, `TOOLBAR_HEIGHT`, `ROW_HEIGHT`, `ACCENTS`, `PROFILE_COLORS`), so they can move into a shared
@@ -1009,22 +1016,29 @@ there is no motion yet, no tooltips (touch) and no accent picker (the stored mac
 macOS icon set has no share or ellipsis glyph, so Share uses `arrow-up-right` and Menu uses `sidebar`.
 Permission prompts offer Allow Once, Deny and Always Allow instead of the Mac's Allow and Deny with a Remember
 toggle, which would be a second tap target on a phone; Always Allow is what Remember saves.
+The Return hint on a prompt's or a confirmation's answer shows only in the Mac layout, where a keyboard is the main input.
+There is no Library pop-up: History, Downloads and the Reading List are sheets pushed from the menu, and the
+menu's Downloads and Reading List rows carry the Library's quiet counts of downloads in progress and saved pages
+(`browser_core::library::Counts`). Bookmarks and Memory have no page of their own on mobile, so their counts have
+no row to sit on. The sheets' rows take no keyboard selection, so the desktop Library's footer of what Return and
+⌘⌫ do has nothing to describe there.
 Settings › Browsing › Suggestions turns the history rows and the address field's inline completion off, as on macOS;
 both are computed on the device from local history.
 Screenshots: `mobile/ios/evidence/design/` (phone and iPad).
 
 ### Layout: Touch, Gestures or Mac
 
-Settings › Appearance › Layout chooses Touch (the default, the layout above), Gestures or Mac, stored as
+Settings › Appearance › Layout chooses Gestures (the default), Touch (the layout above) or Mac, stored as
 `layout.tablet` and decided by `browser_core::layout::effective`. Mac is offered on a tablet (shorter side at
 least 600 pt) whose window is at least 700 pt wide. It switches the shared controls to desktop density and
 arranges the app like the macOS client: sidebar, toolbar and a Settings window (`mobile/app/src/ui/mac/`); the
-page area and its web views stay mounted across a switch. Phones and narrow multitasking windows offer Touch
-and Gestures; a stored Mac shows as Touch there, and Settings marks Touch, until the window is wide enough.
+page area and its web views stay mounted across a switch. Phones and narrow multitasking windows offer Gestures
+and Touch; a stored Mac shows as Gestures there, and Settings marks Gestures, until the window is wide enough.
 
 Gestures, offered on every size, replaces the top and bottom bars with one bar at the bottom and gives the
 page the rest of the screen. Its deck of cards is the Tabs screen; a long press on a card opens the Tabs list,
-so every Tabs action stays reachable, and other long presses reach what the bar leaves out. Which swipe
+so every Tabs action stays reachable, and other long presses reach what the bar leaves out. In every layout,
+pulling the page down from its top reloads it (`pullReload`). Which swipe
 switches tabs, opens or leaves the deck, tucks the bar away or closes a card is decided in the shared core, so
 a client that adds the layout reuses those thresholds rather than tuning its own. Deck previews are page
 captures held in memory only, a few at a time, taken when the deck opens or a swipe leaves a tab, and dropped

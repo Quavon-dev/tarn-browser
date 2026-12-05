@@ -12,6 +12,7 @@ mod filters;
 mod gesture;
 mod mac;
 mod media;
+mod menu;
 mod onboarding;
 mod panels;
 mod prompt;
@@ -33,15 +34,16 @@ use nsh_core::prelude::*;
 use nsh_core::{LayoutAnimation, LayoutCurve, LayoutTransition};
 use serde_json::{Value, json};
 use tarn_nsh_shared::controls::Density;
-use tarn_nsh_shared::motion::Shares;
+use tarn_nsh_shared::motion::{Grows, Shares};
 
 use crate::data::{Data, Platform};
 use crate::shell::{Effect, Shell, ViewProps};
-use crate::theme::{MARK_SIZE, Paint, Secure, Theme, WIDE_LAYOUT, themed};
+use crate::theme::{Paint, Secure, TOUCH_TARGET, Theme, WIDE_LAYOUT, themed};
 pub use controls::{
     accent_pill, address_caption, caption, command_glyph, command_row, detail_row, framed, glass_icon_button, glyph_icon, glyph_row, heading, icon_button,
     icons, label, pill, row, section, segmented, small, surface, switch_row, text_field,
 };
+use tarn_nsh_shared::controls::START_MARK;
 
 pub type AppShell = Shell<Data>;
 /// Where the panes on screen stood before an action, and where it puts them.
@@ -80,6 +82,13 @@ pub enum Screen {
     Snippets,
     Assistant,
     Setup,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum MenuPage {
+    Main,
+    Capture,
+    More,
 }
 
 thread_local! {
@@ -129,12 +138,15 @@ pub struct Ui {
     pub listing: Signal<bool>,
     pub page_overlay: Signal<Option<tarn_nsh_shared::page_overlay::Overlay>>,
     pub popovers: mac::popovers::Anchors,
+    pub pointer: tarn_nsh_shared::request::Pointer,
+    pub confirmations: tarn_nsh_shared::confirm::Confirmations,
     pub switcher: Signal<Option<browser_core::switcher::Switcher>>,
     pub chat: tarn_nsh_shared::assistant::Chat,
     /// The Settings pane open now; its tab is the one Settings shows.
     pub settings_pane: Signal<tarn_nsh_shared::panes::Pane>,
     pub settings_folds: Signal<Vec<tarn_nsh_shared::panes::Fold>>,
     pub opener: Signal<Screen>,
+    pub menu_page: Signal<MenuPage>,
     pub settings_query: Signal<String>,
     pub setup: Signal<Option<onboarding::State>>,
     /// Moves when sync's state changes: a round ended, or sync was turned on or off.
@@ -167,6 +179,7 @@ impl Ui {
         if &*e.name == "pressed" && self.read(|s| s.model.active == Some(key)) {
             return;
         }
+        pulled(&e.name);
         if &*e.name == browser_core::extensions::STORE_EVENT {
             extensions::store_link(self, key, e.data["id"].as_str().unwrap_or_default());
         }
@@ -250,6 +263,9 @@ impl Ui {
         if matches!(screen, Screen::Extensions | Screen::Qr) && current != screen {
             self.opener.set(current);
         }
+        if screen != Screen::Menu && panels::parent(self, screen) != Some(Screen::Menu) {
+            self.menu_page.set(MenuPage::Main);
+        }
         let in_settings = std::iter::successors(Some(screen), |&s| panels::parent(self, s)).any(|s| s == Screen::Settings);
         if !in_settings {
             panels::leave_settings(self);
@@ -270,7 +286,7 @@ impl Ui {
                 Vec::new()
             });
         }
-        if screen != self.screen.get_untracked() && !untracked(tarn_nsh_shared::motion::reduced) {
+        if screen == Screen::Browse && screen != self.screen.get_untracked() && !untracked(tarn_nsh_shared::motion::reduced) {
             let fade = LayoutTransition::new(LayoutCurve::EaseOut, tarn_nsh_shared::motion::FADE.as_secs_f32() * 1000.);
             animate_layout(LayoutAnimation { create: Some(fade), ..LayoutAnimation::default() });
         }
@@ -397,6 +413,9 @@ fn open_shell() {
             std::fs::create_dir_all(&dir).ok();
             let mut shell = AppShell::open(&dir);
             shell.mini_windows = !Data::private_process() && crate::platform::mini_windows();
+            if !Data::private_process() {
+                crate::platform::set_app_icon(shell.switch_on(browser_core::prefs::ORIGINAL_LOGO));
+            }
             *s.borrow_mut() = Some(shell);
         }
     });
@@ -487,6 +506,13 @@ fn web_view(ui: Ui, item: ReadSignal<ViewProps>) -> impl IntoElement {
         .child(page)
 }
 
+/// iOS's refresh control plays its own haptic; Android's does not.
+fn pulled(name: &str) {
+    if cfg!(target_os = "android") && name == "pullReload" {
+        tarn_nsh_shared::haptics::play(browser_core::haptics::Event::Refresh);
+    }
+}
+
 fn page_props(page: NativeView, ui: Ui, item: impl Fn() -> ViewProps + Copy + 'static) -> NativeView {
     page.prop("tab", move || json!(item().tab))
         .prop("profile", move || json!(item().profile))
@@ -500,6 +526,10 @@ fn page_props(page: NativeView, ui: Ui, item: impl Fn() -> ViewProps + Copy + 's
         .prop("safeBrowsing", move || json!(item().safe_browsing))
         .prop("certExceptions", move || engine::cert::Exception::list_to_json(&item().cert_exceptions))
         .prop("dark", move || json!(!Theme::is_light()))
+        .prop("accent", move || {
+            let accent = Theme::accent();
+            json!([accent.r, accent.g, accent.b, accent.a])
+        })
         .prop("splitLinks", move || json!(ui.wide()))
         .prop("assistantMenu", move || json!(item().assistant))
         .prop("extensionMenu", move || item().extension_menu)
@@ -527,6 +557,7 @@ fn mini_window(ui: Ui) -> impl IntoElement {
                 .prop("miniTitle", move || json!(heading.get().0))
                 .prop("miniSite", move || json!(heading.get().1))
                 .on_native_event(move |e: &NativeEvent| {
+                    pulled(&e.name);
                     let mut commands = Vec::new();
                     let moves = matches!(&*e.name, crate::mini_window::EVENT | "blocked");
                     ui.run(
@@ -590,20 +621,25 @@ fn pane_header(ui: Ui, key: TabKey) -> impl IntoElement {
         }))
 }
 
+const NOTICE_TIME: Duration = Duration::from_secs(5);
+
 /// The notice: it pops in, a new one pops in in its place, and the last fades out once dismissed;
 /// in a private space, or as the offer to open a local file, it goes at once.
 fn notice(ui: Ui) -> impl IntoElement {
     let message = computed(move || ui.read(|s| s.notice.clone().map(|m| (m, s.can_open_anyway(), s.notice_tone()))));
     let shown = computed(move || ui.read(|s| (s.notice.clone(), s.undo.clone())));
     let timer: Rc<RefCell<Option<Spawned<()>>>> = Rc::default();
+    let clock = signal(None);
     effect(move || {
         if let Some(old) = timer.borrow_mut().take() {
             old.cancel();
         }
+        clock.set(None);
         if let (Some(shown), _) = shown.get()
             && !untracked(|| ui.read(|s| s.notice_held()))
         {
-            *timer.borrow_mut() = Some(set_timeout(Duration::from_secs(5), move || {
+            clock.set(Some(browser_core::toast::Countdown::start(NOTICE_TIME, std::time::Instant::now())));
+            *timer.borrow_mut() = Some(set_timeout(NOTICE_TIME, move || {
                 ui.act(|s| {
                     if s.notice.as_ref() == Some(&shown) {
                         s.dismiss_notice();
@@ -623,7 +659,13 @@ fn notice(ui: Ui) -> impl IntoElement {
                 let (m, local, tone) = shown.get();
                 Some({
                     let base = if local {
-                        tarn_nsh_shared::controls::secure_surface(Theme::radius_panel()).flex_row().items_center().gap_2().pl_4().pr_2().py_2()
+                        tarn_nsh_shared::controls::secure_surface(Theme::radius_control(TOUCH_TARGET + 16.))
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .pl_4()
+                            .pr_2()
+                            .py_2()
                     } else {
                         tarn_nsh_shared::controls::toast(tone).self_center()
                     };
@@ -686,12 +728,19 @@ fn notice(ui: Ui) -> impl IntoElement {
                                 })
                             })
                         }))
-                        .child(icon_button(icons::CLOSE, "Dismiss", move || {
-                            ui.act(|s| {
-                                s.dismiss_notice();
-                                std::mem::take(&mut s.ext.queued)
-                            })
-                        }))
+                        .child({
+                            let dismiss = move || {
+                                ui.act(|s| {
+                                    s.dismiss_notice();
+                                    std::mem::take(&mut s.ext.queued)
+                                })
+                            };
+                            if local {
+                                icon_button(icons::CLOSE, "Dismiss", dismiss)
+                            } else {
+                                tarn_nsh_shared::controls::toast_close(move || clock.get(), dismiss)
+                            }
+                        })
                 })
             }))
         },
@@ -702,28 +751,85 @@ fn start_shown(ui: Ui) -> bool {
     ui.read(|s| s.active_url().is_empty()) && ui.read(|s| s.model.active).and_then(|a| ui.pane(a)).is_none() && ui.browsing()
 }
 
-fn start(ui: Ui) -> impl IntoElement {
+fn logo(ui: Ui) -> impl Fn() -> ImageAsset {
+    move || if ui.read_data(|s| s.switch_on(browser_core::prefs::ORIGINAL_LOGO)) { icons::MARK_ORIGINAL } else { icons::MARK }
+}
+
+/// A start page that came up from the bottom for a new tab sinks back down when it goes.
+fn start_rise(ui: Ui, gesture: bool) -> tarn_nsh_shared::motion::Rise {
+    tarn_nsh_shared::motion::Rise::new(move || start_shown(ui) && ui.gesture.get() == gesture, true)
+}
+
+fn gesture_start(ui: Ui) -> impl IntoElement {
+    let rise = start_rise(ui, true);
     when(
-        move || start_shown(ui) && !ui.gesture.get(),
+        move || rise.visible(),
         move || {
-            let placed = signal(browser_core::backdrop::Rect::default());
-            view().flex_1().relative().items_center().justify_center().gap_3().child(tarn_nsh_shared::backdrop::backdrop(move || placed.get())).child(
-                view()
-                    .w_full()
-                    .max_w(px(SEARCH_WIDTH))
-                    .items_center()
-                    .gap_3()
-                    .pointer_events(PointerEvents::BoxNone)
-                    .on_layout(move |b: &Bounds<Points>| {
-                        let r = tarn_nsh_shared::backdrop::rect(b);
-                        placed.set(browser_core::backdrop::Rect::new(r.x + SEARCH_SIDE, r.y, r.w - 2. * SEARCH_SIDE, r.h));
-                    })
-                    .child(image(icons::MARK).w(px(MARK_SIZE)).h(px(MARK_SIZE)))
-                    .child(themed(move || bars::private_badge(ui)))
-                    .child(themed(move || search_card(ui))),
-            )
+            view()
+                .flex_1()
+                .rises(rise)
+                .pointer_events(move || if start_shown(ui) { PointerEvents::Auto } else { PointerEvents::None })
+                .child(gesture::start(ui))
         },
     )
+}
+
+fn start(ui: Ui) -> impl IntoElement {
+    let rise = start_rise(ui, false);
+    when(
+        move || rise.visible(),
+        move || {
+            let placed = signal(browser_core::backdrop::Rect::default());
+            view()
+                .flex_1()
+                .relative()
+                .items_center()
+                .justify_center()
+                .gap_3()
+                .rises(rise)
+                .pointer_events(move || if start_shown(ui) { PointerEvents::Auto } else { PointerEvents::None })
+                .child(tarn_nsh_shared::backdrop::backdrop(move || placed.get()))
+                .child(
+                    view()
+                        .w_full()
+                        .max_w(px(SEARCH_WIDTH))
+                        .items_center()
+                        .gap_3()
+                        .pointer_events(PointerEvents::BoxNone)
+                        .on_layout(move |b: &Bounds<Points>| {
+                            let r = tarn_nsh_shared::backdrop::rect(b);
+                            placed.set(browser_core::backdrop::Rect::new(r.x + SEARCH_SIDE, r.y, r.w - 2. * SEARCH_SIDE, r.h));
+                        })
+                        .child(image(logo(ui)).w(px(START_MARK)).h(px(START_MARK)))
+                        .child(themed(move || bars::private_badge(ui)))
+                        .child(themed(move || search_card(ui)))
+                        .child(themed(move || view().w_full().px(px(SEARCH_SIDE)).children(start_pins(ui)))),
+                )
+        },
+    )
+}
+
+fn start_pins(ui: Ui) -> Option<View> {
+    if ui.editing.get() {
+        return None;
+    }
+    let pins = ui.read(|s| {
+        browser_core::sidebar::start_pins(&s.model)
+            .into_iter()
+            .filter_map(|key| {
+                let tab = s.model.tab(key)?;
+                let host = url::Url::parse(&tab.url).ok().and_then(|u| u.host_str().map(str::to_owned)).unwrap_or_default();
+                let open: Box<dyn Fn()> = Box::new(move || {
+                    ui.act(|s| {
+                        s.activate(key);
+                        Vec::new()
+                    })
+                });
+                Some((browser_core::command::display_title(&tab.custom_title, &tab.title, &tab.url), host, None, open))
+            })
+            .collect()
+    });
+    tarn_nsh_shared::controls::start_pins(pins)
 }
 
 fn search_card(ui: Ui) -> impl IntoElement {
@@ -772,6 +878,10 @@ fn back(ui: Ui) -> bool {
             can
         }
         Screen::Settings if panels::settings_back(ui) => true,
+        Screen::Menu if ui.menu_page.get_untracked() != MenuPage::Main => {
+            ui.menu_page.set(MenuPage::Main);
+            true
+        }
         screen if ui.mac.get_untracked() && mac::owns(screen) => {
             ui.show(mac::back_from(screen));
             true
@@ -787,6 +897,7 @@ fn back(ui: Ui) -> bool {
 pub fn App() -> impl IntoElement {
     // Before the shell opens, so its first theme already knows whether glass can be drawn.
     tarn_nsh_shared::glass::set_available(cfg!(target_os = "ios") && os_version().0 >= 26);
+    tarn_nsh_shared::motion::set_from_origin(true);
     open_shell();
     let ui = Ui {
         rev: signal(0),
@@ -818,11 +929,14 @@ pub fn App() -> impl IntoElement {
         root: Owner::current(),
         page_overlay: signal(None),
         popovers: mac::popovers::Anchors::default(),
+        pointer: tarn_nsh_shared::request::pointer(prompt::RADIUS),
+        confirmations: tarn_nsh_shared::confirm::confirmations(),
         switcher: signal(None),
         chat: tarn_nsh_shared::assistant::Chat::new(),
         settings_pane: signal(tarn_nsh_shared::panes::Pane::Profile),
         settings_folds: signal(Vec::new()),
         opener: signal(Screen::Browse),
+        menu_page: signal(MenuPage::Main),
         settings_query: signal(String::new()),
         setup: signal(None),
         synced: signal(0),
@@ -984,6 +1098,7 @@ pub fn App() -> impl IntoElement {
     extensions::start(ui);
     filters::start(ui);
     space_share::opened(ui);
+    let confirmations = tarn_nsh_shared::confirm::layer(ui.confirmations);
     tarn_nsh_shared::motion::watching(view())
         .flex_1()
         .pt_safe_area()
@@ -1010,11 +1125,15 @@ pub fn App() -> impl IntoElement {
                         None => s,
                     }
                 })
-                .on_layout(move |bounds: &Bounds<Points>| ui.area.set(*bounds))
+                .on_layout(move |bounds: &Bounds<Points>| {
+                    ui.area.set(*bounds);
+                    tarn_nsh_shared::request::remeasure(ui.pointer);
+                })
                 .child(
                     view()
                         .z_index(1)
                         .style_when(move || ui.browsing() || gesture::overview(ui), |s| s.absolute().top(px(0.)).left(px(0.)).right(px(0.)))
+                        .style_when(move || gesture::overview(ui), move |s| s.top(px(panels::header_height(ui))))
                         .child(notice(ui))
                         .child(sheets::picking_banner(ui))
                         .child(bars::page_error(ui))
@@ -1026,21 +1145,24 @@ pub fn App() -> impl IntoElement {
                 .child(capture::layer(ui))
                 .child(media::bar(ui, false))
                 .child(start(ui))
-                .child(when(move || start_shown(ui) && ui.gesture.get(), move || gesture::start(ui)))
+                .child(gesture_start(ui))
                 .child(cert::page(ui))
                 .child(bars::suggestions(ui))
                 .child(prompt::prompt_panel(ui))
                 .child(panels::panel(ui))
-                .child(panels::sheets(ui)),
+                .child(panels::sheets(ui))
+                .child(menu::card(ui)),
             move || {
                 view()
                     .style_when(move || panels::typing_in_sheet(ui), |s| s.hidden())
                     .child(when(move || ui.gesture.get(), move || gesture::bottom(ui)).otherwise(move || bars::bottom_bar(ui)))
             },
         ))
+        .child(onboarding::tour_layer(ui))
         .child(share::share_sheet(ui))
         .child(extensions::sign_in(ui))
         .child(extensions::servers_prompt(ui))
         .child(extensions::backgrounds(ui))
         .child(mini_window(ui))
+        .child(confirmations)
 }

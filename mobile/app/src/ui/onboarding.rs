@@ -3,39 +3,45 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::time::Instant;
 
 use browser_core::command::ENGINES;
 use browser_core::frame::Preset;
 use browser_core::layout::TabPlacement;
-use browser_core::onboarding::intro::{self, DUSK, LAKE, Layer, NIGHT};
+use browser_core::onboarding::glide;
 use browser_core::onboarding::privacy::{self, Choice, Group};
-use browser_core::onboarding::{self as setup, ANGLES, APPS, Bar, Client, Flow, Follow, Pace, SAMPLE_TABS, Source, Step, Target};
+use browser_core::onboarding::{self as setup, ANGLES, APPS, Bar, Client, Flow, Follow, Look, SAMPLE_TABS, Source, Step, Target};
 use browser_core::theme_library::Tint;
 use nsh_core::prelude::*;
 use shield::ShieldLevel;
-use tarn_nsh_shared::controls::{described, group, pressable, segmented};
+use tarn_nsh_shared::controls::{group, pressable, segmented};
+use tarn_nsh_shared::grouped::{self, Mark};
+use tarn_nsh_shared::tour::{self, Hooks, Shown};
+use tarn_nsh_shared::tour_art::turning_card;
 
 use super::mac::TouchKeys;
-use super::{Screen, Ui, accent_pill, caption, icons, label, pill, small};
+use super::{Screen, Ui, caption, icons, pill, small};
 use crate::data::Platform;
 use crate::shell::Shell;
 use crate::theme::{Paint, TEXT_HEADING, TOUCH_TARGET, Theme};
 
-const KNOB: f32 = 22.;
-const INTRO: std::time::Duration = intro::DURATION;
+const HEADING: f32 = 28.;
+const UP_NEXT: f32 = 0.75;
 
 #[derive(Clone)]
 pub struct State {
     flow: Flow,
     error: Option<String>,
     /// The first-launch intro plays over the card.
-    intro: bool,
+    intro: Option<Instant>,
+    /// The glide played, so Hello stands where it landed.
+    glided: bool,
 }
 
 impl PartialEq for State {
     fn eq(&self, o: &Self) -> bool {
         let f = (&self.flow, &o.flow);
-        (f.0.at, &f.0.steps, &f.0.choices) == (f.1.at, &f.1.steps, &f.1.choices)
+        (f.0.scene(), f.0.at, &f.0.steps, &f.0.choices, self.glided) == (f.1.scene(), f.1.at, &f.1.steps, &f.1.choices, o.glided)
             && (f.0.editing(), f.0.hue_shade(), &self.error, self.intro) == (f.1.editing(), f.1.hue_shade(), &o.error, o.intro)
     }
 }
@@ -76,11 +82,12 @@ pub fn open(ui: Ui) {
     let Some(flow) = ui.read_data(|s| {
         let (profile, space) = s.setup_target()?;
         setup::begin(&s.core.disk).ok();
-        Some(Flow::new(&Target { store: &s.core.disk, keys: &TouchKeys::current(), profile, space, now: browser_core::now() }, client(ui), Vec::new(), false))
+        let t = Target { store: &s.core.disk, keys: &TouchKeys::current(), profile, space, now: browser_core::now() };
+        Some(Flow::new(&t, client(ui), Vec::new(), false))
     }) else {
         return;
     };
-    ui.setup.set(Some(State { flow, error: None, intro: false }));
+    ui.setup.set(Some(State { flow, error: None, intro: None, glided: false }));
     ui.show(Screen::Setup);
 }
 
@@ -107,17 +114,18 @@ pub fn watch(ui: Ui) {
         untracked(|| open(ui));
         let first = untracked(|| ui.read_data(|s| setup::take_intro(&s.core.disk)));
         if first && !tarn_nsh_shared::motion::reduced() {
-            set_intro(ui, true);
-            drop(set_timeout(INTRO, move || set_intro(ui, false)));
+            std::thread::spawn(glide::warm);
+            set_intro(ui, Some(Instant::now()));
+            ui.setup.update(|s| s.iter_mut().for_each(|s| s.glided = true));
         }
     }
 }
 
 /// The system's back during the intro ends only the intro.
 pub fn end_intro(ui: Ui) -> bool {
-    let playing = ui.screen.get_untracked() == Screen::Setup && ui.setup.with_untracked(|s| s.as_ref().is_some_and(|s| s.intro));
+    let playing = ui.screen.get_untracked() == Screen::Setup && ui.setup.with_untracked(|s| s.as_ref().is_some_and(|s| s.intro.is_some()));
     if playing {
-        set_intro(ui, false);
+        set_intro(ui, None);
     }
     playing
 }
@@ -140,8 +148,8 @@ pub fn close(ui: Ui) {
     }
 }
 
-fn set_intro(ui: Ui, on: bool) {
-    ui.setup.update(|s| s.iter_mut().for_each(|s| s.intro = on));
+fn set_intro(ui: Ui, start: Option<Instant>) {
+    ui.setup.update(|s| s.iter_mut().for_each(|s| s.intro = start));
 }
 
 /// Runs a setup action against the shell's store, then follows what it wrote.
@@ -203,10 +211,6 @@ fn hex(colour: u32) -> Rgba {
     rgba(colour << 8 | 0xff)
 }
 
-fn alpha(colour: Rgba, a: f32) -> Rgba {
-    Rgba { a, ..colour }
-}
-
 fn monogram(letter: char, colour: u32, size: f32) -> View {
     view()
         .w(px(size))
@@ -234,14 +238,14 @@ fn site_icon(ui: Ui, url: &str) -> Option<String> {
     untracked(|| ui.read(|s| s.site_icon(url)))
 }
 
-fn mark(size: f32) -> View {
-    view().flex_none().child(image(icons::MARK).w(px(size)).h(px(size)))
+fn mark(ui: Ui, size: f32) -> View {
+    view().flex_none().child(image(super::logo(ui)).w(px(size)).h(px(size)))
 }
 
 /// iOS and Android keep other apps' icons out of reach, so a browser shows its brand's glyph.
-fn source_logo(source: Source, size: f32) -> View {
+fn source_logo(ui: Ui, source: Source, size: f32) -> View {
     if source == Source::Fresh {
-        return mark(size);
+        return mark(ui, size);
     }
     logo(None, source.brand(), source.monogram(), size)
 }
@@ -256,78 +260,34 @@ fn engine_logo(ui: Ui, ix: usize, size: f32) -> View {
     logo(ENGINES.get(ix).and_then(|e| site_icon(ui, e.site())), setup::engine_brand(ix), setup::engine_mark(ix), size)
 }
 
-fn check_badge(on: Rc<dyn Fn() -> bool>) -> View {
-    let (fill, edge, shown) = (on.clone(), on.clone(), on);
-    view()
-        .w(px(20.))
-        .h(px(20.))
-        .flex_none()
-        .rounded_full()
-        .items_center()
-        .justify_center()
-        .bg(move || if fill() { Theme::accent() } else { rgba(0) })
-        .border_1()
-        .border_color(move || if edge() { Theme::accent() } else { Theme::faint() })
-        .child(image(icons::CHECK).w(px(12.)).h(px(12.)).tint_color(Theme::on_accent).opacity(move || if shown() { 1_f32 } else { 0. }))
-}
-
-/// A choice list: the first and last rows round their own corners, since the list's rounding
-/// does not clip a selected row's fill.
+/// A choice list: one raised group, a radio dot on the left of each row.
 fn options<T: PartialEq + Copy + 'static>(ui: Ui, list: Vec<(T, Option<View>, String, String)>, read: fn(&State) -> T, set: fn(&mut State, T)) -> View {
-    let count = list.len();
-    let corner = px((Theme::radius_group() - 1.).max(0_f32));
-    view().rounded(px(Theme::radius_group())).bg(Theme::panel_row).border_1().border_color(Theme::surface_edge).children(list.into_iter().enumerate().map(
-        move |(ix, (value, lead, title, note))| {
-            let on = picked(ui, read, value);
-            let (selected, fill) = (on.clone(), on.clone());
-            let row = pressable(title.clone(), move || choose(ui, |s| set(s, value)))
-                .selected(move || selected())
-                .flex_row()
-                .items_center()
-                .gap_3()
-                .px_4()
-                .py_2()
-                .min_h(px(if note.is_empty() { TOUCH_TARGET + 4. } else { 60. }))
-                .bg(move || if fill() { Theme::accent_soft() } else { rgba(0) })
-                .children(lead)
-                .child(
-                    view()
-                        .flex_1()
-                        .gap_1()
-                        .items_start()
-                        .child(label(title).font_weight(FontWeight::MEDIUM))
-                        .children((!note.is_empty()).then(|| small(note).text_color(Theme::muted))),
-                )
-                .child(check_badge(on));
-            let row = if ix == 0 { row.rounded_t(corner) } else { row.border_t_1().border_color(Theme::separator) };
-            if ix + 1 == count { row.rounded_b(corner) } else { row }.into_element()
-        },
-    ))
+    grouped::option_group().children(list.into_iter().map(move |(value, lead, title, note)| {
+        let on = picked(ui, read, value);
+        let chosen = computed(move || on());
+        grouped::option_row(title, note, lead.map(IntoElement::into_element), (Mark::Radio, move || chosen.get()), move || choose(ui, |s| set(s, value)))
+            .into_element()
+    }))
 }
 
 fn tile(name: String, logo: View, on: Rc<dyn Fn() -> bool>, press: impl Fn() + 'static) -> AnyElement {
-    let (selected, fill, edge, badge) = (on.clone(), on.clone(), on.clone(), on.clone());
-    pressable(name.clone(), press)
-        .selected(move || selected())
-        .relative()
+    let chosen = computed(move || on());
+    let button = pressable(name.clone(), press)
+        .selected(move || chosen.get())
         .w(relative(if window().width.0 < 380. { 0.3 } else { 0.225 }))
         .h(px(92.))
         .items_center()
         .justify_center()
         .gap_2()
         .px_1()
-        .rounded(px(Theme::radius_tile()))
-        .bg(move || if fill() { Theme::accent_soft() } else { Theme::control() })
-        .border_1()
-        .border_color(move || if edge() { Theme::accent() } else { Theme::control() })
         .child(logo)
-        .child(small(name).text_color(Theme::text).text_center().number_of_lines(2u32))
-        .child(view().absolute().top(px(6.)).right(px(6.)).opacity(move || if badge() { 1_f32 } else { 0. }).child(check_badge(on)))
-        .into_element()
+        .child(small(name).text_color(Theme::text).text_center().number_of_lines(2u32));
+    grouped::tile(button, move || chosen.get()).into_element()
 }
 
-fn segments<T: PartialEq + Copy + 'static>(ui: Ui, list: Vec<(String, T)>, read: fn(&State) -> T, set: fn(&mut State, T)) -> View {
+fn segments<T: PartialEq + Copy + 'static>(ui: Ui, id: &'static str, list: Vec<(String, T)>, read: fn(&State) -> T, set: fn(&mut State, T)) -> View {
     segmented(
+        id,
         list.into_iter()
             .map(|(name, value)| {
                 let on = picked(ui, read, value);
@@ -341,25 +301,19 @@ fn tint(s: &mut State) -> &mut Tint {
     s.flow.choices.tint.get_or_insert_with(Tint::default)
 }
 
-/// A track blended through the colours `stop` gives for `0..count`; the end pieces round their own corners.
+/// A track blended through the colours `stop` gives for `0..count`, sunk into the surface; the end
+/// pieces round their own corners.
 fn track(count: usize, stop: impl Fn(usize) -> u32 + Copy + 'static) -> View {
-    view().flex_row().h(px(8.)).children((0..count - 1).map(move |ix| {
-        let piece = view().flex_1().h(px(8.)).bg_linear(deg(90.)).gradient_from(move || hex(stop(ix))).gradient_to(move || hex(stop(ix + 1)));
-        let piece = if ix == 0 { piece.rounded_tl(px(4.)).rounded_bl(px(4.)) } else { piece };
-        if ix + 2 == count { piece.rounded_tr(px(4.)).rounded_br(px(4.)) } else { piece }.into_element()
-    }))
+    let (height, end) = (grouped::SLIDER_TRACK, grouped::SLIDER_TRACK / 2.);
+    grouped::slider_track(view().flex_row().h(px(height)).children((0..count - 1).map(move |ix| {
+        let piece = view().flex_1().h(px(height)).bg_linear(deg(90.)).gradient_from(move || hex(stop(ix))).gradient_to(move || hex(stop(ix + 1)));
+        let piece = if ix == 0 { piece.rounded_tl(px(end)).rounded_bl(px(end)) } else { piece };
+        if ix + 2 == count { piece.rounded_tr(px(end)).rounded_br(px(end)) } else { piece }.into_element()
+    })))
 }
 
-/// A slider: a slim rounded track and a round knob filled with the value's own colour, in a
-/// band tall enough to touch.
-fn slider(
-    name: &'static str,
-    step: f32,
-    value: impl Fn() -> f32 + Copy + 'static,
-    knob: impl Fn() -> Rgba + 'static,
-    track: View,
-    set: impl Fn(f32) + Copy + 'static,
-) -> View {
+/// A slider: a sunken track and a raised white knob, in a band tall enough to touch.
+fn slider(name: &'static str, step: f32, value: impl Fn() -> f32 + Copy + 'static, track: View, set: impl Fn(f32) + Copy + 'static) -> View {
     let width = Rc::new(Cell::new(0f32));
     let measured = width.clone();
     let at = move |e: &ResponderEvent| set((e.location.x.0 / width.get().max(1.)).clamp(0., 1.));
@@ -384,23 +338,17 @@ fn slider(
         .on_responder_move(at)
         .child(track)
         .child(
-            view()
+            grouped::slider_knob()
                 .absolute()
-                .top(px((TOUCH_TARGET - KNOB) / 2.))
+                .top(px((TOUCH_TARGET - grouped::SLIDER_KNOB) / 2.))
                 .left(move || relative(value().clamp(0., 1.)))
-                .ml(px(-KNOB / 2.))
-                .w(px(KNOB))
-                .h(px(KNOB))
-                .rounded_full()
-                .bg(knob)
-                .border_2()
-                .border_color(|| rgba(0xffffffff))
-                .shadow(Theme::elevation(1., 4.)),
+                .ml(px(-grouped::SLIDER_KNOB / 2.)),
         )
 }
 
+/// A small heading over a control or a group of rows.
 fn labelled(name: impl IntoReactive<SharedString>, control: impl IntoElement) -> View {
-    view().gap_1().child(small(name).text_color(Theme::muted)).child(control)
+    view().gap_1().child(small(name).text_color(Theme::muted).font_weight(FontWeight::SEMIBOLD)).child(control)
 }
 
 fn colours_row(ui: Ui) -> AnyElement {
@@ -440,6 +388,7 @@ fn colours_row(ui: Ui) -> AnyElement {
 }
 
 fn colour_body(ui: Ui) -> View {
+    let editing_colour = move || read(ui, |s| s.flow.choices.tint.as_ref().and_then(|t| t.colours.get(s.flow.editing()).copied()));
     let swatches = view().flex_row().flex_wrap().gap_2().children(crate::theme::ACCENTS.iter().map(|(name, colour)| {
         let colour = *colour;
         tarn_nsh_shared::controls::tab_stop(nsh_base::button())
@@ -449,31 +398,27 @@ fn colour_body(ui: Ui) -> View {
             .h(px(32.))
             .rounded_full()
             .bg(hex(colour))
-            .border_1()
-            .border_color(Theme::hairline)
+            .style_with(move |s| s.shadow(grouped::swatch_ring(editing_colour() == Some(colour), Theme::panel())))
             .into_element()
     }));
     let picker = move || read(ui, |s| s.flow.hue_shade());
-    let picked_colour = move || {
-        let (hue, shade) = picker();
-        hex(setup::colour(hue, shade))
-    };
     let at = move |bar: Bar| move || read(ui, |s| s.flow.bar(bar));
     let set = move |bar: Bar| move |v: f32| act(ui, |s, t| s.flow.set_bar(t, bar, v));
-    let hue = slider("Colour", 0.05, at(Bar::Hue), picked_colour, track(13, move |ix| setup::colour(ix as f32 * 30., picker().1)), set(Bar::Hue));
-    let shade = slider("Shade", 0.05, at(Bar::Shade), picked_colour, track(5, move |ix| setup::colour(picker().0, ix as f32 / 4.)), set(Bar::Shade));
+    let hue = slider("Colour", 0.05, at(Bar::Hue), track(13, move |ix| setup::colour(ix as f32 * 30., picker().1)), set(Bar::Hue));
+    let shade = slider("Shade", 0.05, at(Bar::Shade), track(5, move |ix| setup::colour(picker().0, ix as f32 / 4.)), set(Bar::Shade));
     let intensity = move || read(ui, |s| s.flow.choices.tint.as_ref().map_or(60, |t| t.intensity));
     let base = move || read(ui, |s| s.flow.choices.tint.as_ref().and_then(|t| t.colours.first().copied())).unwrap_or(0x8c8c8c);
-    let strength =
-        slider("Intensity", 0.05, at(Bar::Intensity), move || hex(base()), track(2, move |ix| if ix == 0 { 0x3a3a3c } else { base() }), set(Bar::Intensity));
+    let strength = slider("Intensity", 0.05, at(Bar::Intensity), track(2, move |ix| if ix == 0 { 0x3a3a3c } else { base() }), set(Bar::Intensity));
     let direction = segments(
         ui,
+        "tint-angle",
         ANGLES.iter().map(|(a, n)| (n.to_string(), *a)).collect(),
         |s| s.flow.choices.tint.as_ref().map_or(135, |t| t.angle),
         |s, a| tint(s).angle = a,
     );
     let scheme = segments(
         ui,
+        "tint-scheme",
         vec![("Dark".to_owned(), false), ("Light".to_owned(), true)],
         |s| s.flow.choices.tint.as_ref().is_some_and(|t| t.light),
         |s, l| tint(s).light = l,
@@ -496,37 +441,31 @@ fn plain<T>(list: impl IntoIterator<Item = (T, &'static str, &'static str)>) -> 
 
 fn body(ui: Ui, step: Step) -> AnyElement {
     match step {
-        Step::Welcome => {
-            options(ui, plain(Pace::ALL.map(|p| (p, p.label(), p.note()))), |s| s.flow.choices.pace, |s, v| s.flow.choices.pace = v).into_element()
-        }
         Step::NewTab => options(ui, plain(setup::NEW_TAB), |s| s.flow.choices.start_page, |s, v| s.flow.choices.start_page = v).into_element(),
-        Step::Habits => group()
+        Step::Habits => grouped::option_group()
             .children(setup::habits(client(ui)).map(|(ix, habit)| {
                 let on = move || ui.setup.with(|s| s.as_ref().is_some_and(|s| s.flow.choices.habits[ix]));
-                described(super::switch_row(habit.title, on, move || choose(ui, |s| s.flow.choices.habits[ix] = !s.flow.choices.habits[ix])), habit.note)
-                    .into_element()
+                let flip = move || choose(ui, |s| s.flow.choices.habits[ix] = !s.flow.choices.habits[ix]);
+                grouped::option_row(habit.title.to_owned(), habit.note.to_owned(), None, (Mark::OnOff, on), flip).into_element()
             }))
             .into_element(),
         Step::Privacy => view()
             .gap_4()
             .children(privacy_groups(client(ui)).map(|(g, rows)| {
-                view()
-                    .gap_2()
-                    .child(caption(g.title()))
-                    .child(group().children(rows.into_iter().map(|(ix, choice)| {
+                labelled(
+                    g.title(),
+                    grouped::option_group().children(rows.into_iter().map(|(ix, choice)| {
                         let on = move || ui.setup.with(|s| s.as_ref().is_some_and(|s| s.flow.choices.privacy[ix]));
-                        described(
-                            super::switch_row(choice.name, on, move || choose(ui, |s| s.flow.choices.privacy[ix] = !s.flow.choices.privacy[ix])),
-                            choice.note,
-                        )
-                        .into_element()
-                    })))
-                    .into_element()
+                        let flip = move || choose(ui, |s| s.flow.choices.privacy[ix] = !s.flow.choices.privacy[ix]);
+                        grouped::option_row(choice.name.to_owned(), choice.note.to_owned(), None, (Mark::OnOff, on), flip).into_element()
+                    })),
+                )
+                .into_element()
             }))
             .into_element(),
         Step::Source | Step::Import => {
             let tiles = view().flex_row().flex_wrap().gap_2().children(Source::ALL.into_iter().filter(|s| s.here()).map(|source| {
-                tile(source.label().to_owned(), source_logo(source, 36.), picked(ui, |s| s.flow.choices.source, Some(source)), move || {
+                tile(source.label().to_owned(), source_logo(ui, source, 36.), picked(ui, |s| s.flow.choices.source, Some(source)), move || {
                     choose(ui, |s| s.flow.choices.pick_source(source))
                 })
             }));
@@ -574,7 +513,6 @@ fn body(ui: Ui, step: Step) -> AnyElement {
                                 "Thickness",
                                 f32::from(browser_core::frame::STEPS[1] - browser_core::frame::STEPS[0]) / f32::from(browser_core::frame::MAX),
                                 move || read(ui, |s| s.flow.bar(Bar::Thickness)),
-                                Theme::accent,
                                 track(2, |_| 0),
                                 move |v| act(ui, |s, t| s.flow.set_bar(t, Bar::Thickness, v)),
                             ),
@@ -609,23 +547,10 @@ fn body(ui: Ui, step: Step) -> AnyElement {
         Step::Ready => {
             let lines =
                 ui.setup.with_untracked(|s| s.as_ref().map(|s| s.flow.choices.summary(&s.flow.steps, |c| c.offered(s.flow.client)))).unwrap_or_default();
-            view()
-                .rounded(px(Theme::radius_group()))
-                .bg(Theme::panel_row)
-                .border_1()
-                .border_color(Theme::surface_edge)
+            grouped::option_group()
                 .children(lines.into_iter().enumerate().map(|(ix, line)| {
                     let (what, value) = line.split_once(": ").map_or((line.clone(), String::new()), |(a, b)| (a.to_owned(), b.to_owned()));
-                    let row = view()
-                        .flex_row()
-                        .items_center()
-                        .gap_3()
-                        .px_4()
-                        .min_h(px(TOUCH_TARGET))
-                        .child(image(icons::CHECK).w(px(14.)).h(px(14.)).tint_color(Theme::accent_text))
-                        .child(caption(what).flex_1())
-                        .child(label(value).number_of_lines(1u32).max_w(relative(0.6)));
-                    if ix > 0 { row.border_t_1().border_color(Theme::separator) } else { row }.into_element()
+                    grouped::summary_row(what, value, ix == 0).into_element()
                 }))
                 .into_element()
         }
@@ -642,25 +567,6 @@ fn title(content: impl Into<SharedString>, size: f32) -> nsh_core::element::Text
 
 fn tiny(content: &str) -> nsh_core::element::Text {
     text(content.to_owned()).text_size(px(10.)).text_color(Theme::text).number_of_lines(1u32)
-}
-
-/// A soft light behind the preview's subject: rings of the accent, faintest outside.
-fn glow(size: f32) -> View {
-    let ring = |scale: f32, a: f32| {
-        view().w(px(size * scale)).h(px(size * scale)).rounded_full().items_center().justify_center().bg(move || alpha(Theme::accent(), a))
-    };
-    view()
-        .absolute()
-        .top(relative(0.5))
-        .left(relative(0.5))
-        .mt(px(-size / 2.))
-        .ml(px(-size / 2.))
-        .pointer_events(PointerEvents::None)
-        .child(ring(1., 0.04).child(ring(0.72, 0.05).child(ring(0.46, 0.07))))
-}
-
-fn stage(subject: View, glow_size: f32) -> View {
-    view().relative().items_center().child(glow(glow_size)).child(subject)
 }
 
 fn sample_tab(ui: Ui, ix: usize, active: bool) -> View {
@@ -854,124 +760,17 @@ fn mini_window(ui: Ui, c: &setup::Choices, width: f32, active: usize) -> View {
         .pt_2()
         .rounded(px(Theme::radius_card()))
         .paint(Theme::backdrop())
-        .border_1()
-        .border_color(Theme::surface_edge)
-        .shadow(Theme::elevation(6., 18.))
+        .shadow(grouped::floating())
         .overflow_hidden()
         .child(body)
 }
 
-type Track = Box<dyn Fn(f32) -> f32>;
-
-/// A motion sampled from each track over `0..=1` in tenths of a second, once or looping.
-fn keyed(duration: std::time::Duration, repeat: bool, channels: Vec<(MotionChannel, Track)>) -> Motion {
-    let steps = (duration.as_millis() / 100).max(1) as usize;
-    let timing = KeyframeTiming::new(tarn_nsh_shared::motion::ms(duration)).easing(Easing::Linear);
-    let mut spec = MotionSpec::new(if repeat { timing.infinite() } else { timing });
-    for (channel, f) in channels {
-        spec = spec.values(channel, (0..=steps).map(|i| f(i as f32 / steps as f32)));
-    }
-    if tarn_nsh_shared::motion::reduced() { motion() } else { motion().entering(spec) }
-}
-
-/// The first-launch intro over the card, as `browser_core::onboarding::intro` choreographs it,
-/// sized for a phone. A tap ends it.
-fn intro_veil(ui: Ui) -> AnyElement {
-    const W: f32 = 340.;
-    const H: f32 = 440.;
-    const HORIZON: f32 = 196.;
-    const C: f32 = W / 2.;
-    let white = |a: f32| move || alpha(hex(0xffffff), a);
-    let lake = |a: f32| move || alpha(hex(LAKE), a);
-    let posed = |layer: Layer, size: MotionChannel, element: View| {
-        element.bind_motion(&keyed(
-            INTRO,
-            false,
-            vec![
-                (MotionChannel::Opacity, Box::new(move |t| intro::pose(layer, t).opacity) as Track),
-                (MotionChannel::TranslateY, Box::new(move |t| intro::pose(layer, t).rise)),
-                (size, Box::new(move |t| intro::pose(layer, t).scale)),
-            ],
-        ))
-    };
-    let stars = (0..intro::STARS).map(|ix| {
-        let (x, y, size, bright) = intro::star(ix);
-        view().absolute().left(px(x * W)).top(px(y * (HORIZON - 20.))).w(px(size)).h(px(size)).rounded_full().bg(white(bright))
-    });
-    let stars = posed(Layer::Stars, MotionChannel::Scale, view().absolute().inset_0().children(stars));
-    let half = |from: f32, to: f32| view().flex_1().h_full().bg_linear(deg(90.)).gradient_from(lake(from)).gradient_to(lake(to));
-    let beam = |height: f32, a: f32| view().absolute().left(px(0.)).w(px(W * 1.1)).h(px(height)).flex_row().child(half(0., a)).child(half(a, 0.));
-    let horizon = posed(
-        Layer::Horizon,
-        MotionChannel::ScaleX,
-        view().absolute().left(px(-W * 0.05)).top(px(HORIZON - 13.)).w(px(W * 1.1)).h(px(26.)).justify_center().child(beam(26., 0.08)).child(beam(2., 1.)),
-    );
-    let disc = |size: f32| view().absolute().left(px(C - size / 2.)).top(px(-size / 2.)).w(px(size)).h(px(size)).rounded_full();
-    let glow = (1..=12usize).map(|ix| posed(Layer::Glow, MotionChannel::Scale, disc(28. * ix as f32).bg(lake(0.035))));
-    let ripples = (0..intro::RIPPLES).map(|ix| posed(Layer::Ripple(ix), MotionChannel::Scale, disc(400.).border_1().border_color(lake(1.))));
-    let water = view().absolute().left(px(0.)).top(px(HORIZON + 1.)).w(px(W)).h(px(H - HORIZON)).overflow_hidden().children(glow).children(ripples);
-    let mark = posed(
-        Layer::Mark,
-        MotionChannel::Scale,
-        view().absolute().left(px(C - 48.)).top(px(HORIZON - 124.)).shadow(Theme::elevation(8., 24.)).child(mark(96.)),
-    );
-    let letters = intro::NAME.chars().enumerate().map(|(ix, letter)| {
-        posed(
-            Layer::Letter(ix),
-            MotionChannel::Scale,
-            view().child(text(letter.to_string()).text_size(px(46.)).font_weight(FontWeight::SEMIBOLD).text_color(white(1.))),
-        )
-    });
-    let name = view().absolute().left(px(0.)).w(px(W)).top(px(HORIZON + 34.)).flex_row().justify_center().gap(px(2.)).children(letters);
-    let promises = intro::PROMISES.iter().enumerate().map(|(ix, promise)| {
-        let chip = view()
-            .flex_row()
-            .items_center()
-            .gap(px(4.))
-            .px(px(9.))
-            .py(px(4.))
-            .rounded_full()
-            .bg(white(0.06))
-            .border_1()
-            .border_color(white(0.1))
-            .child(image(icons::CHECK).w(px(11.)).h(px(11.)).tint_color(lake(1.)))
-            .child(text(promise.to_string()).text_size(px(11.)).text_color(white(0.75)));
-        posed(Layer::Promise(ix), MotionChannel::Scale, chip)
-    });
-    let words = view()
-        .absolute()
-        .left(px(0.))
-        .w(px(W))
-        .top(px(HORIZON + 104.))
-        .items_center()
-        .gap_3()
-        .child(posed(Layer::Tagline, MotionChannel::Scale, view().child(text(intro::TAGLINE).text_size(px(16.)).text_color(white(0.82)))))
-        .child(view().flex_row().gap(px(6.)).children(promises));
-    let scene =
-        view().relative().w(px(W)).h(px(H)).pointer_events(PointerEvents::None).child(stars).child(water).child(horizon).child(mark).child(name).child(words);
-    let hint = posed(
-        Layer::Hint,
-        MotionChannel::Scale,
-        view()
-            .absolute()
-            .left(px(0.))
-            .right(px(0.))
-            .bottom(px(24.))
-            .items_center()
-            .pointer_events(PointerEvents::None)
-            .child(text("Tap to skip").text_size(px(12.)).text_color(white(0.6))),
-    );
-    pressable("Skip Intro", move || set_intro(ui, false))
+/// The first-launch glide over the card. A tap ends it.
+fn intro_veil(ui: Ui, start: Instant) -> AnyElement {
+    pressable("Skip Intro", move || set_intro(ui, None))
         .absolute()
         .inset_0()
-        .items_center()
-        .justify_center()
-        .bg_linear(deg(180.))
-        .gradient_from(move || hex(NIGHT))
-        .gradient_to(move || hex(DUSK))
-        .child(scene)
-        .child(hint)
-        .bind_motion(&keyed(INTRO, false, vec![(MotionChannel::Opacity, Box::new(|t| intro::pose(Layer::Veil, t).opacity))]))
+        .child(tarn_nsh_shared::glide::glide(start, "Tap to skip", move || set_intro(ui, None)))
         .into_element()
 }
 
@@ -998,7 +797,7 @@ fn chip(logo: View, size: f32) -> View {
         .child(logo)
 }
 
-/// Tarn's lake at the centre and the browsers and sites you use on two rings around it, turning
+/// Tarn's lake at the centre and the browsers and sites you use circling it on two orbits, turning
 /// slowly in opposite directions; each chip turns back so its logo stays upright.
 fn constellation(ui: Ui, big: bool) -> View {
     let size = if big { 400. } else { 300. };
@@ -1014,9 +813,6 @@ fn constellation(ui: Ui, big: bool) -> View {
             .top(px(c - radius))
             .w(px(radius * 2.))
             .h(px(radius * 2.))
-            .rounded_full()
-            .border_1()
-            .border_color(|| alpha(Theme::text(), 0.07))
             .children(chips.into_iter().enumerate().map(|(ix, (chip, chip_size))| {
                 let angle = (start + ix as f32 * 360. / count).to_radians();
                 view()
@@ -1031,61 +827,29 @@ fn constellation(ui: Ui, big: bool) -> View {
     };
     let (outer, inner) = (54. * k, 36. * k);
     let browsers =
-        Source::ALL.into_iter().filter(|s| *s != Source::Fresh && s.here()).map(|source| (chip(source_logo(source, outer * 0.63), outer), outer)).collect();
+        Source::ALL.into_iter().filter(|s| *s != Source::Fresh && s.here()).map(|source| (chip(source_logo(ui, source, outer * 0.63), outer), outer)).collect();
     let sites = [0usize, 7, 5, 10, 11, 3].into_iter().map(|app| (chip(app_logo(ui, app, inner * 0.56), inner), inner)).collect();
-    let lake = |d: f32, a: f32| view().absolute().left(px(c - d / 2.)).top(px(c - d / 2.)).w(px(d)).h(px(d)).rounded_full().bg(move || alpha(hex(LAKE), a));
     let centre = 96. * k;
     view()
         .relative()
         .w(px(size))
         .h(px(size))
-        .child(lake(220. * k, 0.05))
-        .child(lake(150. * k, 0.07))
         .child(ring(104. * k, sites, 90, false))
         .child(ring(168. * k, browsers, 120, true))
-        .child(view().absolute().left(px(c - centre / 2.)).top(px(c - centre / 2.)).shadow(Theme::elevation(6., 18.)).child(mark(centre)))
+        .child(view().absolute().left(px(c - centre / 2.)).top(px(c - centre / 2.)).shadow(Theme::elevation(6., 18.)).child(mark(ui, centre)))
 }
 
 /// Where you come from, a trail of light, and Tarn.
-fn from_to(source: Option<Source>, big: bool) -> View {
+fn from_to(ui: Ui, source: Option<Source>, big: bool) -> View {
     let size = if big { 88. } else { 56. };
     let trail = view().flex_row().items_center().gap_1().children((0..if big { 7 } else { 4 }).map(|ix| {
         let dot = 4. + ix as f32 * 0.5;
         view().w(px(dot)).h(px(dot)).rounded_full().bg(Theme::accent_text).opacity(0.25 + ix as f32 * 0.1).into_element()
     }));
-    let from = source
-        .map(|source| view().flex_row().items_center().gap_3().child(view().shadow(Theme::elevation(6., 18.)).child(source_logo(source, size))).child(trail));
-    view().flex_row().items_center().gap_3().children(from).child(view().shadow(Theme::elevation(6., 18.)).child(mark(size * 1.1)))
-}
-
-fn shield_rings(big: bool) -> View {
-    let core = if big { 116. } else { 84. };
-    let ring = |grow: f32, a: f32| {
-        let size = core + grow;
-        view()
-            .absolute()
-            .top(px(-grow / 2.))
-            .left(px(-grow / 2.))
-            .w(px(size))
-            .h(px(size))
-            .rounded_full()
-            .border_1()
-            .border_color(move || alpha(Theme::accent_text(), a))
-            .into_element()
-    };
-    view().relative().w(px(core)).h(px(core)).children([ring(core * 1.6, 0.12), ring(core * 1.0, 0.22), ring(core * 0.45, 0.36)]).child(
-        view()
-            .w(px(core))
-            .h(px(core))
-            .rounded_full()
-            .items_center()
-            .justify_center()
-            .bg(Theme::accent_soft)
-            .border_1()
-            .border_color(|| alpha(Theme::accent(), 0.6))
-            .shadow(Theme::elevation(6., 18.))
-            .child(image(icons::SHIELD).w(px(core * 0.48)).h(px(core * 0.48)).tint_color(Theme::accent_text)),
-    )
+    let from = source.map(|source| {
+        view().flex_row().items_center().gap_3().child(view().shadow(Theme::elevation(6., 18.)).child(source_logo(ui, source, size))).child(trail)
+    });
+    view().flex_row().items_center().gap_3().children(from).child(view().shadow(Theme::elevation(6., 18.)).child(mark(ui, size * 1.1)))
 }
 
 fn search_field(lead: View, words: String, big: bool) -> View {
@@ -1106,7 +870,11 @@ fn search_field(lead: View, words: String, big: bool) -> View {
 }
 
 fn check_list(rows: impl IntoIterator<Item = (&'static str, bool)>, big: bool) -> View {
-    group().w(px(if big { 340. } else { 280. })).p_3().gap_2().children(rows.into_iter().map(|(what, on)| {
+    group().w(px(if big { 340. } else { 280. })).p_3().gap_2().children(check_rows(rows))
+}
+
+fn check_rows(rows: impl IntoIterator<Item = (&'static str, bool)>) -> impl Iterator<Item = AnyElement> {
+    rows.into_iter().map(|(what, on)| {
         view()
             .flex_row()
             .items_center()
@@ -1118,7 +886,7 @@ fn check_list(rows: impl IntoIterator<Item = (&'static str, bool)>, big: bool) -
             })
             .child(small(what).text_color(if on { Theme::text } else { Theme::faint }))
             .into_element()
-    }))
+    })
 }
 
 fn preview(ui: Ui, step: Step, big: bool) -> AnyElement {
@@ -1133,30 +901,27 @@ fn preview(ui: Ui, step: Step, big: bool) -> AnyElement {
                 .gap_3()
                 .child(title(heading, if big { 30. } else { 22. }))
                 .child(preview_pill(c.source.map_or_else(|| "Private by default".to_owned(), Source::style)));
-            let subject = if Source::browser(c.source).is_some() { from_to(c.source, big) } else { constellation(ui, big) };
-            stage(centre.gap_6().child(subject).child(words), if big { 520. } else { 340. }).into_element()
+            let subject = if Source::browser(c.source).is_some() { from_to(ui, c.source, big) } else { constellation(ui, big) };
+            centre.gap_6().child(subject).child(words).into_element()
         }
         Step::Search => {
             let engine = ENGINES.get(c.engine).unwrap_or(&ENGINES[0]).name;
             let field = search_field(engine_logo(ui, c.engine, 22.), format!("Search with {engine}"), big)
                 .child(image(icons::SEARCH).w(px(16.)).h(px(16.)).tint_color(Theme::faint));
-            stage(centre.child(field).child(small("Nothing is sent until you search").text_color(Theme::muted)), if big { 480. } else { 320. }).into_element()
-        }
-        Step::Welcome => {
-            stage(centre.gap_6().child(constellation(ui, big)).child(preview_pill(c.pace.label().to_owned())), if big { 520. } else { 340. }).into_element()
+            centre.child(field).child(small("Nothing is sent until you search").text_color(Theme::muted)).into_element()
         }
         Step::NewTab => {
             let subject = if c.start_page {
                 view()
                     .items_center()
                     .gap_4()
-                    .child(mark(if big { 56. } else { 44. }))
+                    .child(mark(ui, if big { 56. } else { 44. }))
                     .child(view().flex_row().gap_3().children(shown_pins(&c).into_iter().take(4).map(|ix| chip(app_logo(ui, ix, 22.), 40.).into_element())))
             } else {
                 search_field(view().child(image(icons::SEARCH).w(px(16.)).h(px(16.)).tint_color(Theme::faint)), "Search or enter an address".to_owned(), big)
             };
             let note = setup::new_tab_label(c.start_page);
-            stage(centre.gap_6().child(subject).child(preview_pill(note.to_owned())), if big { 480. } else { 320. }).into_element()
+            centre.gap_6().child(subject).child(preview_pill(note.to_owned())).into_element()
         }
         Step::Habits => centre
             .gap_6()
@@ -1168,20 +933,31 @@ fn preview(ui: Ui, step: Step, big: bool) -> AnyElement {
             .child(title(Step::Privacy.title(), if big { 26. } else { 20. }))
             .child(check_list(privacy_groups(client(ui)).flat_map(|(_, rows)| rows).map(|(ix, choice)| (choice.name, c.privacy[ix])), big))
             .into_element(),
-        Step::Shield => centre
+        Step::Shield => {
+            let heading = view()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .pb_1()
+                .child(image(icons::SHIELD).w(px(16.)).h(px(16.)).tint_color(Theme::accent_text))
+                .child(text(setup::SHIELD_CARD).flex_1().font_weight(FontWeight::SEMIBOLD).text_color(Theme::text))
+                .child(preview_pill(setup::shield_label(c.shield).to_owned()));
+            view()
+                .w(px(if big { 320. } else { 280. }))
+                .p_4()
+                .gap_2()
+                .rounded(px(Theme::radius_card()))
+                .bg(Theme::raised)
+                .shadow(grouped::floating())
+                .child(heading)
+                .children(check_rows(setup::shield_rows(c.shield)))
+                .into_element()
+        }
+        Step::Ready => centre
             .gap_6()
-            .child(shield_rings(big))
-            .child(title(setup::shield_label(c.shield), if big { 26. } else { 20. }))
-            .child(check_list(setup::shield_rows(c.shield), big))
+            .children(card(ui).map(|card| turning_card(card, if big { 1. } else { 0.8 }, false)))
+            .child(view().flex_row().items_center().gap_3().child(mark(ui, 28.)).child(title("Ready when you are", 20.)))
             .into_element(),
-        Step::Ready => stage(
-            centre
-                .gap_6()
-                .child(mini_window(ui, &c, window_width, 1))
-                .child(view().flex_row().items_center().gap_3().child(mark(28.)).child(title("Ready when you are", 20.))),
-            if big { 560. } else { 360. },
-        )
-        .into_element(),
         _ => {
             let note = match step {
                 Step::Tabs => if c.tabs == TabPlacement::Top { "Tabs across the top" } else { "Tabs in the sidebar" }.to_owned(),
@@ -1198,26 +974,106 @@ fn preview(ui: Ui, step: Step, big: bool) -> AnyElement {
     }
 }
 
-fn progress(at: usize, count: usize) -> View {
-    view()
-        .flex_row()
-        .gap_1()
-        .children((0..count).map(|ix| view().flex_1().h(px(4.)).rounded_full().bg(if ix <= at { Theme::accent } else { Theme::control }).into_element()))
-}
-
 /// What the next step asks, readable below the current one, so the column is never empty.
 fn up_next(step: Step) -> View {
     view()
         .pt_8()
         .gap_1()
+        .opacity(UP_NEXT)
         .child(small("Up next").font_weight(FontWeight::SEMIBOLD))
         .child(text(step.title()).text_size(px(TEXT_HEADING)).font_weight(FontWeight::MEDIUM).text_color(Theme::muted))
         .child(small(step.note()))
 }
 
-/// Setup in the page area: on a tablet the questions sit beside a live preview; a phone stacks
-/// them with a compact preview and keeps the buttons at the bottom.
+/// Every detail in the page area, once the tour hands over to it.
 pub fn page(ui: Ui) -> impl IntoElement {
+    let touring = computed(move || ui.setup.with(|s| s.as_ref().map(|s| s.flow.scene().is_some())));
+    dynamic(move || (touring.get() == Some(false)).then(|| steps_page(ui)))
+}
+
+/// The tour's scenes over the whole screen while setup shows them; every detail stays a page.
+pub fn tour_layer(ui: Ui) -> impl IntoElement {
+    let touring = computed(move || ui.screen.get() == Screen::Setup && ui.setup.with(|s| s.as_ref().is_some_and(|s| s.flow.scene().is_some())));
+    dynamic(move || touring.get().then(|| tour_page(ui)))
+}
+
+/// The setup profile's Shield card.
+fn card(ui: Ui) -> Option<browser_core::shield_card::Card> {
+    ui.read_data(|s| {
+        let (profile, _) = s.setup_target()?;
+        let name = engine::view_policy::title(&s.core.disk.profile(profile).ok()?.name);
+        browser_core::shield_card::read(&s.core.disk, profile, false, name, browser_core::now())
+    })
+}
+
+fn shown(ui: Ui) -> Option<Shown> {
+    let opened_in = ui.setup.with(|s| s.as_ref().map(|s| (s.flow.profile, s.flow.space)));
+    if opened_in.is_none() || ui.read_data(|s| s.setup_target()) != opened_in {
+        return None;
+    }
+    ui.setup.with(|s| {
+        let s = s.as_ref()?;
+        Some(Shown {
+            scene: s.flow.scene()?,
+            look: s.flow.shown_look(!dark()),
+            tabs: s.flow.offers_tabs().then_some(s.flow.choices.tabs),
+            source: s.flow.choices.source,
+            kinds: s.flow.bring_kinds(),
+            brought: None,
+            importing: false,
+            shield: s.flow.choices.shield,
+            error: s.error.clone(),
+        })
+    })
+}
+
+/// The tour's scenes: stacked on a phone, centred as on desktop on a tablet; the glide over them
+/// on the first launch.
+fn tour_page(ui: Ui) -> AnyElement {
+    let read = computed(move || shown(ui));
+    let glided = ui.setup.with_untracked(|s| s.as_ref().is_some_and(|s| s.glided));
+    let playing = computed(move || ui.setup.with(|s| s.as_ref().and_then(|s| s.intro)));
+    let hooks = Hooks {
+        next: Box::new(move || act(ui, |s, t| s.flow.next(t))),
+        skip: Box::new(move || act(ui, |s, t| s.flow.skip(t))),
+        go: Box::new(move |scene| {
+            act(ui, move |s, t| {
+                s.flow.go(t, scene);
+                Follow::default()
+            })
+        }),
+        source: Box::new(move |source| act(ui, move |s, t| s.flow.pick_source(t, source))),
+        fresh: Box::new(move || act(ui, |s, t| s.flow.start_fresh(t))),
+        look: Box::new(move |look| act(ui, move |s, t| s.flow.choose(t, |c| c.pick_look(look)))),
+        tabs: Box::new(move |tabs| act(ui, move |s, t| s.flow.choose(t, |c| c.tabs = tabs))),
+        level: Box::new(move |level| act(ui, move |s, t| s.flow.choose(t, |c| c.shield = level))),
+        every_detail: Box::new(move || {
+            act(ui, |s, t| {
+                s.flow.every_detail(t);
+                Follow::default()
+            })
+        }),
+        logo: Box::new(move |source, size| source_logo(ui, source, size).into_element()),
+        mark: Box::new(move |size| mark(ui, size).into_element()),
+        card: Box::new(move || card(ui)),
+        below_levels: None,
+    };
+    let stage = move |ix: usize| read.with(|s| s.as_ref().map_or(Look::Night, |s| s.look)).colours().stage[ix];
+    view()
+        .absolute()
+        .inset_0()
+        .p_safe_area()
+        .bg_linear(deg(180.))
+        .gradient_from(move || rgb(stage(0)))
+        .gradient_to(move || rgb(stage(1)))
+        .child(tour::tour(read, Rc::new(hooks), client(ui), glided))
+        .child(dynamic(move || playing.get().map(|start| intro_veil(ui, start))))
+        .into_element()
+}
+
+/// Every detail: on a tablet the questions sit beside a live preview; a phone stacks them with a
+/// compact preview and keeps the buttons at the bottom.
+fn steps_page(ui: Ui) -> AnyElement {
     let shown = computed(move || {
         let opened_in = ui.setup.with(|s| s.as_ref().map(|s| (s.flow.profile, s.flow.space)));
         if opened_in.is_none() || ui.read_data(|s| s.setup_target()) != opened_in {
@@ -1244,10 +1100,10 @@ pub fn page(ui: Ui) -> impl IntoElement {
                 "Close Setup",
                 move || close(ui),
             )))
-            .child(progress(at, count));
+            .child(grouped::step_bar(count, at));
         let questions = view()
             .gap_2()
-            .child(text(step.title()).text_size(px(TEXT_HEADING + 6.)).font_weight(FontWeight::BOLD).text_color(Theme::text))
+            .child(text(step.title()).text_size(px(if wide { HEADING } else { TEXT_HEADING + 6. })).font_weight(FontWeight::BOLD).text_color(Theme::text))
             .child(caption(step.note()))
             .child(view().pt_2().child(body(ui, step)))
             .children(error.map(|e| small(e).text_color(Theme::warning)))
@@ -1255,32 +1111,38 @@ pub fn page(ui: Ui) -> impl IntoElement {
             .children((!wide).then(|| {
                 view()
                     .mt_4()
-                    .py_6()
+                    .pt_6()
+                    .pb_12()
                     .items_center()
                     .overflow_hidden()
+                    .relative()
                     .rounded(px(Theme::radius_card()))
-                    .bg(Theme::panel)
+                    .bg(grouped::stage_fill())
+                    .child(grouped::stage_light())
                     .child(dynamic(move || preview(ui, step, false)))
             }));
-        let footer = view()
-            .flex_row()
-            .items_center()
-            .gap_2()
-            .pt_2()
-            .border_t_1()
-            .border_color(Theme::separator)
-            .children((at > 0).then(|| {
-                super::icon_button(icons::BACK, "Back", move || {
-                    act(ui, |s, t| {
-                        s.flow.back(t);
-                        Follow::default()
-                    })
+        let footer = grouped::band()
+            .px_4()
+            .child(grouped::raised_button(super::icon_button(icons::BACK, "Back", move || {
+                act(ui, |s, t| {
+                    s.flow.back(t);
+                    Follow::default()
                 })
-            }))
-            .child(accent_pill(primary, move || act(ui, |s, t| s.flow.next(t))).flex_1())
+            })))
+            .child(grouped::glow_pill(primary, move || act(ui, |s, t| s.flow.next(t))).flex_1())
             .children((at + 1 < count).then(|| pill("Skip", move || act(ui, |s, t| s.flow.skip(t)))));
-        let column =
-            view().flex_1().gap_3().p_4().child(header).child(scroll().key(format!("setup-{at}")).flex_1().child(view().pb_4().child(questions))).child(footer);
+        let column = view()
+            .flex_1()
+            .child(
+                view().flex_1().gap_3().px_4().pt_4().child(header).child(
+                    view()
+                        .relative()
+                        .flex_1()
+                        .child(scroll().key(format!("setup-{at}")).flex_1().child(view().pb_6().child(questions)))
+                        .child(grouped::band_fade()),
+                ),
+            )
+            .child(footer);
         let card = super::surface(Theme::radius_card()).flex_1().mx_2().mt_1().mb_2().overflow_hidden().bind_motion(&tarn_nsh_shared::motion::popup_in());
         let card = if wide {
             card.flex_row().child(column.max_w(px(520.))).child(
@@ -1290,16 +1152,19 @@ pub fn page(ui: Ui) -> impl IntoElement {
                     .items_center()
                     .justify_center()
                     .overflow_hidden()
+                    .relative()
                     .rounded(px(Theme::radius_card()))
-                    .bg(Theme::panel)
-                    .border_1()
-                    .border_color(Theme::surface_edge)
+                    .bg(grouped::stage_fill())
+                    .child(grouped::stage_light())
                     .child(dynamic(move || preview(ui, step, true))),
             )
         } else {
             card.child(column)
         };
-        Some(if intro { card.relative().child(intro_veil(ui)) } else { card })
+        Some(match intro {
+            Some(start) => card.relative().child(intro_veil(ui, start)),
+            None => card,
+        })
     })
 }
 
@@ -1322,12 +1187,21 @@ mod tests {
             follow
         };
         step(&mut shell, &mut |f, t| {
-            assert_eq!(f.step(), Step::Welcome);
+            assert_eq!(f.scene(), Some(setup::Scene::Hello));
             f.next(t)
         });
-        step(&mut shell, &mut |f, t| f.choose(t, |c| c.pick_source(Source::Chrome)));
+        step(&mut shell, &mut |f, t| f.pick_source(t, Source::Chrome));
         assert_eq!((shell.tab_placement, browser_core::frame::margin(&shell.core.disk)), (TabPlacement::Top, 0));
-        let mut shield = None;
+        let mut shield = step(&mut shell, &mut |f, t| {
+            f.go(t, setup::Scene::Shield);
+            let picked = f.choose(t, |c| c.shield = ShieldLevel::Lockdown);
+            assert_eq!(picked.shield, Some(ShieldLevel::Lockdown), "Lockdown asks on its own scene");
+            f.sync_shield(t);
+            assert_eq!(f.choices.shield, ShieldLevel::default(), "a cancelled question shows the level the profile kept");
+            f.every_detail(t);
+            picked
+        })
+        .shield;
         let mut finished = false;
         while !finished {
             let follow = step(&mut shell, &mut |f, t| match f.step() {
@@ -1355,13 +1229,6 @@ mod tests {
                 Step::Apps => {
                     f.choose(t, |c| c.apps = vec![0, 5]);
                     f.next(t)
-                }
-                Step::Shield => {
-                    let picked = f.choose(t, |c| c.shield = ShieldLevel::Lockdown);
-                    assert_eq!(picked.shield, Some(ShieldLevel::Lockdown), "Lockdown asks on its own step");
-                    f.sync_shield(t);
-                    assert_eq!(f.choices.shield, ShieldLevel::default(), "a cancelled question shows the level the profile kept");
-                    Follow { shield: picked.shield, ..f.next(t) }
                 }
                 _ => f.next(t),
             });

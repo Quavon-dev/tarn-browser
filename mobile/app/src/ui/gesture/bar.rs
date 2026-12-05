@@ -11,6 +11,7 @@ use nsh_core::prelude::*;
 use tarn_nsh_shared::haptics::play;
 use tarn_nsh_shared::icons as glyphs;
 use tarn_nsh_shared::motion as m;
+use tarn_nsh_shared::motion::Grows;
 
 use super::super::{Screen, Ui, above_keyboard, bars, small};
 use super::{PressStyle, held, light, page_shown, remember, round, settle};
@@ -33,8 +34,9 @@ pub(in crate::ui) fn bottom(ui: Ui) -> impl IntoElement {
         Handle,
         Full,
     }
+    let typed = m::Rise::new(move || ui.editing.get(), true);
     let mode = computed(move || {
-        if ui.editing.get() {
+        if typed.visible() {
             Mode::Typing
         } else if ui.collapsed.get() && page_shown(ui) {
             Mode::Handle
@@ -43,13 +45,13 @@ pub(in crate::ui) fn bottom(ui: Ui) -> impl IntoElement {
         }
     });
     dynamic(move || match (m::reduced(), mode.get()).1 {
-        Mode::Typing => typing(ui).into_element(),
+        Mode::Typing => typing(ui, typed).into_element(),
         Mode::Handle => handle(ui).into_element(),
         Mode::Full => full(ui).into_element(),
     })
 }
 
-fn typing(ui: Ui) -> View {
+fn typing(ui: Ui, typed: m::Rise) -> View {
     view()
         .px_2()
         .pt_2()
@@ -57,7 +59,7 @@ fn typing(ui: Ui) -> View {
         .bg(Theme::surface)
         .border_t_1()
         .border_color(Theme::hairline)
-        .bind_motion(&m::fade_in())
+        .rises(typed)
         .child(view().flex_row().items_center().gap_1().child(view().flex_1().child(bars::address_pill(ui))).child(bars::cancel_button(ui)))
 }
 
@@ -265,10 +267,8 @@ fn menu_button(ui: Ui) -> impl IntoElement {
             light();
             ui.toggle(Screen::Menu);
         })
-        .on_long_press(move || {
-            play(Event::LongPress);
-            ui.show(Screen::Settings);
-        })
+        .element_ref(&ui.popovers.menu)
+        .on_long_press(move || bars::hold_menu(ui))
         .child(view().text_color(Theme::text()).child(glyphs::icon(glyphs::ELLIPSIS, ICON)))
 }
 
@@ -287,7 +287,7 @@ fn plus_pill(ui: Ui) -> impl IntoElement {
         .h(px(TOUCH_TARGET))
         .items_center()
         .justify_center()
-        .rounded_full()
+        .rounded(px(Theme::radius_control(TOUCH_TARGET)))
         .bg(Theme::control())
         .border_1()
         .border_color(move || if bars::mode_name(ui).is_some() { Secure::warning() } else { Theme::hairline() })

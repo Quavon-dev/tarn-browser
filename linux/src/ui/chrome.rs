@@ -86,9 +86,11 @@ fn address(ui: Ui) -> View {
         .pr(px(4.))
         .rounded(px(PILL / 2.))
         .bg(Secure::chip)
+        .shadow(tarn_nsh_shared::theme::secure_sink())
         .border_1()
-        .border_color(move || if ui.editing.get() { Theme::accent_text() } else { Secure::hairline() })
+        .border_color(move || if ui.editing.get() { Theme::accent_text() } else { Theme::clear() })
         .font_family(SYSTEM_FONT)
+        .on_layout(move |_: &Bounds<Points>| tarn_nsh_shared::request::remeasure(ui.pointer))
         .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
         .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
         .on_context_menu(move |_: &ContextMenuEvent| super::address_menu(ui))
@@ -100,6 +102,7 @@ fn address(ui: Ui) -> View {
             }
         }))
         .child(shown)
+        .child(super::request_mark(ui))
         .child(super::reader_chip(ui))
         .child(super::share_chip(ui, hovered));
     view().flex_row().items_center().gap_1().px(px(2.)).child(pill).child(themed(move || extensions::buttons(ui)))
@@ -387,47 +390,27 @@ fn avatar(ui: Ui) -> AnyElement {
 
 /// `id` is `None` for a private space's profile, which is not edited from here.
 pub(super) fn profile_menu(ui: Ui, id: Option<Id>) -> AnyElement {
-    let keys = |action| super::shortcut_of(ui, action);
-    let close_then = move |f: fn(Ui)| {
-        move || {
-            ui.panel.set(Panel::None);
-            f(ui);
+    let run = move |command| {
+        use browser_core::menus::Command as C;
+        match command {
+            C::Settings => show(ui, Panel::Settings),
+            C::Library => show(ui, Panel::Library),
+            C::NewSpace => show(ui, Panel::NewSpace),
+            C::EditProfile(id) => {
+                ui.panel.set(Panel::None);
+                super::profiles::open_profile_card(ui, Some(id));
+            }
+            C::NewProfile => {
+                ui.panel.set(Panel::None);
+                super::profiles::open_profile_card(ui, None);
+            }
+            _ => {}
         }
     };
-    let edit = id.map(|_| menu_row("Edit Profile…", None, move || super::open_settings(ui, tarn_nsh_shared::panes::Pane::Profile)));
     popover()
         .child(heading(ui, title("Profile")))
-        .child(
-            group()
-                .child(menu_row("Settings…", None, move || show(ui, Panel::Settings)))
-                .child(menu_row("Show Library", None, move || show(ui, Panel::Library))),
-        )
-        .child(group().children(edit).child(menu_row("New Profile…", None, close_then(|ui| super::profiles::open_profile_card(ui, None)))).child(menu_row(
-            "New Space…",
-            keys(crate::shortcuts::Action::NewSpace),
-            move || show(ui, Panel::NewSpace),
-        )))
+        .children(super::panels::menu_rows(ui, browser_core::menus::profile(id), std::rc::Rc::new(run)))
         .into_element()
-}
-
-/// The spaces to switch to, listed first in the space menu at the sidebar's bottom edge.
-pub(super) fn space_rows(ui: Ui) -> View {
-    let spaces = ui.snap.with_untracked(|s| s.spaces.iter().filter(|x| x.shown).cloned().collect::<Vec<_>>());
-    group().children(spaces.into_iter().map(|space| {
-        let ix = space.ix;
-        // The label names the profile too, so two profiles' spaces called Home tell apart.
-        let name = space.label;
-        controls::row(name.clone(), move || {
-            ui.panel.set(Panel::None);
-            tarn_nsh_shared::motion::space_switch();
-            act(ui, |b| b.switch_space_by_user(ix));
-        })
-        .px_2()
-        .gap(px(10.))
-        .child(view().w(px(16.)).items_center().text_color(Theme::accent_text()).children(space.current.then(|| icons::icon(icons::CHECK, 14.))))
-        .child(body(browser_core::text::bounded_title(&name)).flex_1().truncate())
-        .into_element()
-    }))
 }
 
 /// The page toolbar while the sidebar holds it: only the developer buttons stay above the page.

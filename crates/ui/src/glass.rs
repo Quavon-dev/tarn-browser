@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: The Tarn contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use gpui::{IntoElement, ParentElement, Rgba, Styled, px};
+use browser_core::theme::{Behind, DrawnGlass};
+use gpui::{IntoElement, ParentElement, Rgba, Styled, div, linear_color_stop, linear_gradient, px};
 
 use crate::theme::Theme;
 
@@ -63,18 +64,47 @@ fn flat(c: Rgba) -> browser_core::theme::Gradient {
 
 /// A control drawn on Liquid Glass when it is on.
 pub fn control<E: Styled + ParentElement>(el: E, radius: f32) -> E {
-    match Theme::liquid_tint() {
-        Some(tint) => el.bg(gpui::transparent_black()).border_color(gpui::transparent_black()).child(glass_backing(radius, Some(tint), Theme::control())),
-        None => el,
+    glass(el, radius, Behind::Window)
+}
+
+/// `control` for a card over the web page, such as a pop-up or the command bar, whose drawn glass
+/// keeps its text readable over a page of any colour.
+pub fn floating<E: Styled + ParentElement>(el: E, radius: f32) -> E {
+    glass(el, radius, Behind::Page)
+}
+
+fn glass<E: Styled + ParentElement>(el: E, radius: f32, behind: Behind) -> E {
+    match (Theme::liquid_tint(), Theme::drawn_glass(behind)) {
+        (Some(tint), _) => clear(el).child(glass_backing(radius, Some(tint), Theme::control())),
+        (None, Some(g)) => drawn(el, radius, g, gpui::rgba(g.tint)),
+        (None, None) => el,
     }
+}
+
+/// Clears the fill, edge and shadow the glass replaces; a shadow left under the clear fill shows as a grey stain.
+fn clear<E: Styled>(el: E) -> E {
+    el.bg(gpui::transparent_black()).border_color(gpui::transparent_black()).shadow(Vec::new())
 }
 
 /// A control on Liquid Glass tinted with `color` when it is on, such as a filled button.
 pub fn tinted<E: Styled + ParentElement>(el: E, radius: f32, color: Rgba) -> E {
-    match Theme::liquid_tint_of(color) {
-        Some(tint) => el.bg(gpui::transparent_black()).border_color(gpui::transparent_black()).child(glass_backing(radius, Some(tint), color)),
-        None => el,
+    match (Theme::liquid_tint_of(color), Theme::drawn_glass(Behind::Window)) {
+        (Some(tint), _) => clear(el).child(glass_backing(radius, Some(tint), color)),
+        (None, Some(g)) => drawn(el, radius, g, color),
+        (None, None) => el,
     }
+}
+
+/// Glass where the system draws none: the tinted fill, a sheen fading down from the top, a light
+/// rim along the top and a low one along the bottom.
+fn drawn<E: Styled + ParentElement>(el: E, radius: f32, g: DrawnGlass, fill: Rgba) -> E {
+    let layer = || div().absolute().inset_0().rounded(px(radius));
+    let sheen = linear_gradient(180., linear_color_stop(gpui::rgba(g.sheen), 0.), linear_color_stop(gpui::transparent_black(), 0.6));
+    el.bg(fill)
+        .border_color(gpui::transparent_black())
+        .child(layer().bg(sheen))
+        .child(layer().border_t_1().border_color(gpui::rgba(g.rim)))
+        .child(layer().border_b_1().border_color(gpui::rgba(g.rim_low)))
 }
 
 /// A card in `fill` with an optional shadow (offset and blur): a GPUI fill, or with Liquid Glass

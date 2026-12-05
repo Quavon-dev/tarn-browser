@@ -6,8 +6,9 @@ use gpui::{
     div, prelude::FluentBuilder, px,
 };
 use ui::controls::{icon_button, tab_stop, tooltip};
+use ui::glide::spot;
 use ui::icon::Icon;
-use ui::motion::{TAB_IN, TAB_OUT, animate_linear, hover_fill, phase, spring};
+use ui::motion::{TAB_IN, TAB_OUT, animate_linear, phase, spring};
 use ui::text::{OneLine, bounded_title};
 use ui::theme::{TEXT, Theme};
 
@@ -69,26 +70,39 @@ pub fn render(b: &mut Browser, window: &mut Window, cx: &mut Context<Browser>) -
     }
     let pinned = pinned.into_iter().map(|(_, chip)| chip);
     let tabs = tabs.into_iter().map(|(_, _, tab)| tab);
-    div()
-        .id("tab-strip")
-        .track_scroll(&b.strip_scroll)
-        .flex_none()
-        .flex()
-        .items_center()
-        .gap_1()
-        .px(px(SIDEBAR_MARGIN))
-        .pb(px(SIDEBAR_MARGIN))
-        .overflow_x_scroll()
-        .text_size(px(TEXT))
-        .children(pinned)
-        .when(separator, |d| d.child(div().flex_none().w(px(1.)).h(px(Theme::tab_row() - 10.)).mx_1().bg(Theme::separator())))
-        .children(tabs)
-        .child(
-            tab_stop(icon_button("strip-new-tab", Icon::Plus, true))
-                .tooltip(crate::shortcuts::tip("New Tab", &crate::NewTab))
-                .on_click(cx.listener(|b, _, window, cx| b.new_tab_page(window, cx))),
-        )
-        .into_any_element()
+    let strip = tab_track(
+        "strip-glide",
+        div()
+            .id("tab-strip")
+            .track_scroll(&b.strip_scroll)
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap_1()
+            .px(px(SIDEBAR_MARGIN))
+            .pb(px(SIDEBAR_MARGIN))
+            .overflow_x_scroll()
+            .text_size(px(TEXT)),
+    )
+    .children(pinned)
+    .when(separator, |d| d.child(div().flex_none().w(px(1.)).h(px(Theme::tab_row() - 10.)).mx_1().bg(Theme::separator())))
+    .children(tabs)
+    .child(
+        tab_stop(icon_button("strip-new-tab", Icon::Plus, true))
+            .tooltip(crate::shortcuts::tip("New Tab", &crate::NewTab))
+            .on_click(cx.listener(|b, _, window, cx| b.new_tab_page(window, cx))),
+    );
+    strip.into_any_element()
+}
+
+/// Tabs in a row or a list: the active tab's pill and the pointer's highlight glide from tab to tab.
+pub(crate) fn tab_track<E: IntoElement + 'static>(id: &'static str, tabs: E) -> ui::glide::Track<E> {
+    let radius = Theme::radius_row();
+    ui::glide::track(id, tabs)
+        .pill(move || {
+            ui::glass::control(ui::controls::Depth::raised(div().rounded(px(radius)).bg(Theme::lifted()).shadow(Theme::lifted_shadow()), radius), radius)
+        })
+        .hover(move || div().rounded(px(radius)).bg(Theme::hover()))
 }
 
 fn chip(b: &Browser, key: TabKey, pinned: bool, cx: &mut Context<Browser>) -> Option<AnyElement> {
@@ -105,11 +119,7 @@ fn chip(b: &Browser, key: TabKey, pinned: bool, cx: &mut Context<Browser>) -> Op
         .rounded(px(Theme::radius_row()))
         .cursor_pointer()
         .relative()
-        .border_1()
-        .border_color(if active { Theme::surface_edge() } else { gpui::transparent_black().into() })
-        .when(active, |d| ui::glass::control(d, Theme::radius_row()))
-        .child(ui::motion::state_fill(active, Theme::selected(), Theme::radius_row()))
-        .when(!active, |d| d.child(hover_fill(Theme::radius_row())))
+        .child(spot(active, Theme::radius_row()))
         .when(!pinned, |d| d.child(hover_watch(b, hovered, move |b, on| hover_key(&mut b.strip_hovered, key, on), cx)))
         .child(tab_icon(b, &t.url, ui::icon::ICON_MEDIUM, asleep))
         .on_click(cx.listener(move |b, _, window, cx| b.switch_to(key, window, cx)))

@@ -37,6 +37,7 @@ fn the_mac_layout_offers_assistant_tabs_on_top_density_and_capture() {
     app.set_viewport(Size::new(Points(1376.), Points(1032.))).unwrap();
     app.wait_for("label:Menu").unwrap();
     app.press("label:Menu").unwrap();
+    app.press("label:More").unwrap();
     app.wait_for("label:Settings").unwrap();
     app.press("label:Settings").unwrap();
     app.press("label:Appearance").unwrap();
@@ -48,12 +49,12 @@ fn the_mac_layout_offers_assistant_tabs_on_top_density_and_capture() {
     assert!(!app.screen().matches("label:Play").unwrap(), "no mini-player without media");
 
     palette(&mut app, "");
-    app.wait_for("QUICK ACTIONS").unwrap();
+    app.wait_for("Quick actions").unwrap();
     app.press_key("right").unwrap();
     app.wait_for("label:Run").unwrap();
-    assert!(!app.screen().shows("QUICK ACTIONS"), "the actions page replaces the list");
+    assert!(!app.screen().shows("Quick actions"), "the actions page replaces the list");
     app.press_key("left").unwrap();
-    app.wait_for("QUICK ACTIONS").unwrap();
+    app.wait_for("Quick actions").unwrap();
     app.press_key("escape").unwrap();
     app.wait_for_gone("id:palette-field", WAIT).unwrap();
 

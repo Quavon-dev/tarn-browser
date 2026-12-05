@@ -12,6 +12,13 @@ pub const H: u32 = 216;
 const FONT: &str = "Helvetica Neue, Helvetica, Arial, sans-serif";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Stamp {
+    pub text: String,
+    pub caption: Option<&'static str>,
+    pub earned: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Card {
     pub name: String,
     pub level: ShieldLevel,
@@ -19,7 +26,7 @@ pub struct Card {
     pub since: Option<String>,
     pub days: Option<i64>,
     pub counters: [(&'static str, i64); 3],
-    pub stamps: Vec<String>,
+    pub stamps: [Stamp; 4],
     pub week: Vec<store::ShieldDay>,
     pub sites: Vec<(String, i64)>,
 }
@@ -71,8 +78,7 @@ pub fn read(store: &store::Store, profile_id: store::Id, private: bool, name: St
     let profile = store.profile(profile_id).ok()?;
     let stats = store.shield_stats(profile_id).ok()?;
     let created = (!private && stats.created_at > 0).then_some(stats.created_at);
-    let year = |ms: i64| date(ms).get(..4).and_then(|y| y.parse::<i64>().ok());
-    let total = stats.tracking_params + stats.https_upgrades + stats.local_blocked;
+    let total = [stats.tracking_params, stats.https_upgrades, stats.local_blocked].iter().map(|n| (*n).max(0)).sum();
     Some(Card {
         name,
         level: profile.shield_level,
@@ -84,7 +90,7 @@ pub fn read(store: &store::Store, profile_id: store::Id, private: bool, name: St
             ("Pages upgraded to HTTPS", stats.https_upgrades),
             ("Local network visits blocked", stats.local_blocked),
         ],
-        stamps: stamps(created.and_then(year), year(now).unwrap_or_default(), total),
+        stamps: stamps(created.map(date).as_deref(), &date(now), total),
         week: store.shield_week(profile_id).unwrap_or_default(),
         sites: store.shield_sites(profile_id, 5).unwrap_or_default(),
     })
@@ -111,9 +117,13 @@ pub fn day_totals(week: &[store::ShieldDay]) -> Vec<(&'static str, i64)> {
         .collect()
 }
 
-fn weekday(iso: &str) -> Option<usize> {
+fn ymd(iso: &str) -> Option<(i64, i64, i64)> {
     let mut parts = iso.splitn(3, '-').map(|p| p.parse::<i64>().ok());
-    let (y, m, d) = (parts.next()??, parts.next()??, parts.next()??);
+    Some((parts.next()??, parts.next()??, parts.next()??))
+}
+
+fn weekday(iso: &str) -> Option<usize> {
+    let (y, m, d) = ymd(iso)?;
     let (y, m) = if m <= 2 { (y - 1, m + 12) } else { (y, m) };
     let days = 365 * y + y / 4 - y / 100 + y / 400 + (153 * (m - 3) + 2) / 5 + d - 307;
     Some(days.rem_euclid(7) as usize)
@@ -160,10 +170,46 @@ pub fn site_level_line(site: Option<ShieldLevel>, profile: ShieldLevel) -> Strin
     }
 }
 
-pub fn stamps(created_year: Option<i64>, this_year: i64, total: i64) -> Vec<String> {
-    let mut out: Vec<String> = created_year.map(|y| (y..=this_year).map(|y| y.to_string()).collect()).unwrap_or_default();
-    out.extend([(100, "100"), (1_000, "1K"), (10_000, "10K")].into_iter().filter(|(n, _)| total >= *n).map(|(_, l)| format!("{l} ✓")));
-    out
+pub fn stopped_chip(stopped: i64) -> Option<String> {
+    (stopped > 0).then(|| thousands(stopped.unsigned_abs()))
+}
+
+pub fn site_shield_line(site: Option<ShieldLevel>, profile: ShieldLevel, stopped: i64) -> String {
+    match stopped_chip(stopped) {
+        Some(count) => format!("{count} stopped here. {}", site_level_line(site, profile)),
+        None => site_level_line(site, profile),
+    }
+}
+
+pub const MILESTONES: [(i64, &str); 3] = [(100, "100"), (1_000, "1K"), (10_000, "10K")];
+
+pub fn stamps(created: Option<&str>, today: &str, total: i64) -> [Stamp; 4] {
+    let today = ymd(today).unwrap_or_default();
+    let first = match created.and_then(ymd) {
+        Some((year, month, day)) => match today.0 - year - i64::from((today.1, today.2) < (month, day)) {
+            1 => Stamp { text: "1".to_owned(), caption: Some("YEAR"), earned: true },
+            full if full > 1 => Stamp { text: full.to_string(), caption: Some("YEARS"), earned: true },
+            _ => Stamp { text: year.to_string(), caption: None, earned: true },
+        },
+        None => Stamp { text: today.0.to_string(), caption: None, earned: false },
+    };
+    let [hundred, thousand, ten_thousand] = MILESTONES.map(|(n, label)| Stamp { text: label.to_owned(), caption: None, earned: total >= n });
+    [first, hundred, thousand, ten_thousand]
+}
+
+pub fn stamps_text(stamps: &[Stamp]) -> String {
+    stamps
+        .iter()
+        .enumerate()
+        .filter_map(|(ix, s)| match (ix, s.caption, s.earned) {
+            (0, Some(caption), _) => Some(format!("{} {}", s.text, caption.to_lowercase())),
+            (0, None, true) => Some(s.text.clone()),
+            (0, None, false) => None,
+            (_, _, true) => Some(format!("{} stopped", s.text)),
+            (_, _, false) => Some(format!("{} not reached yet", s.text)),
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 pub fn long_date(iso: &str) -> String {
@@ -186,199 +232,73 @@ impl Draw {
         z ^ (z >> 31)
     }
 
-    fn below(&mut self, n: u64) -> u32 {
-        (self.next() % n) as u32
+    fn within(&mut self, low: f32, high: f32) -> f32 {
+        low + (high - low) * (self.next() % 1001) as f32 / 1000.
     }
 }
 
-pub struct Scene {
-    pub sky: &'static str,
-    pub glow: &'static str,
-    pub far: &'static str,
-    pub far_low: &'static str,
-    pub snow: &'static str,
-    pub band: &'static str,
-    pub near: &'static str,
-    pub lake: &'static str,
-    pub deep: &'static str,
-    pub shallow: &'static str,
-    pub ink: &'static str,
-    pub dark: bool,
+const PEAK: &str = "M50 21C53.4 21 55.6 23.2 57.6 26.4L79 63.2C81.4 67 78.5 71.8 74 71.8C68 71.8 68 67.6 62 67.6S56 71.8 50 71.8S44 67.6 38 67.6S32 71.8 26 71.8C21.5 71.8 18.6 67 21 63.2L42.4 26.4C44.4 23.2 46.6 21 50 21Z";
+const WATERLINE: &str =
+    "M2 61.8C8 61.8 8 57.6 14 57.6S20 61.8 26 61.8S32 57.6 38 57.6S44 61.8 50 61.8S56 57.6 62 57.6S68 61.8 74 61.8S80 57.6 86 57.6S92 61.8 98 61.8";
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Look {
+    shift: (f32, f32),
+    scale: f32,
+    light: f32,
+    sweep: f32,
 }
 
-const DAWN: Scene = Scene {
-    sky: "#F7E9DD",
-    glow: "#D9CCE0",
-    far: "#7F86A8",
-    far_low: "#A9ADC8",
-    snow: "#FBF6F6",
-    band: "#465272",
-    near: "#BCC0D6",
-    lake: "#2C86C8",
-    deep: "#0E4C82",
-    shallow: "#6DB8E6",
-    ink: "#1E2440",
-    dark: false,
-};
-
-const NIGHT: Scene = Scene {
-    sky: "#06121F",
-    glow: "#143A60",
-    far: "#1D3150",
-    far_low: "#2D4A70",
-    snow: "#93ABCF",
-    band: "#0F2038",
-    near: "#304C74",
-    lake: "#15609B",
-    deep: "#04162A",
-    shallow: "#2E8BCB",
-    ink: "#EAF3FB",
-    dark: true,
-};
-
-pub fn scene(dark: bool) -> &'static Scene {
-    if dark { &NIGHT } else { &DAWN }
-}
-
-const LAKE: u32 = 112;
-pub const RIDGES: (u32, u32) = (88, 48);
-
-fn behind_labels(x: u32, y: u32) -> bool {
-    x < 300 && (16..72).contains(&y)
-}
-
-/// The name, level and promise sit left of the first value and above the second.
-const LABELS: (u32, u32) = (262, 72);
-
-type Point = (f32, f32);
-
-fn quad((a, c, b): (Point, Point, Point), t: f32) -> Point {
-    let u = 1. - t;
-    (u * u * a.0 + 2. * u * t * c.0 + t * t * b.0, u * u * a.1 + 2. * u * t * c.1 + t * t * b.1)
-}
-
-fn clear_of_labels(curve: (Point, Point, Point)) -> bool {
-    (0..=64).map(|i| quad(curve, i as f32 / 64.)).all(|(x, y)| x >= LABELS.0 as f32 || y >= LABELS.1 as f32)
-}
-
-/// The far ridge from the left edge up to the left peak, and on to the main peak.
-fn ridge((lx, ly): (u32, u32), (px, py): (u32, u32), deep: u32) -> [(Point, Point, Point); 2] {
-    let p = |x: u32, y: u32| (x as f32, y as f32);
-    [(p(0, ly + 22), p(lx / 2, ly + 8), p(lx, ly)), (p(lx, ly), p((lx + px) / 2, ly.max(py) + deep), p(px, py))]
-}
-
-fn sky(s: &Scene, draw: &mut Draw, (px, py): (u32, u32), ly: u32) -> String {
-    let mut out = format!(
-        r##"<defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{}"/><stop offset="1" stop-color="{}"/></linearGradient><linearGradient id="far" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{}"/><stop offset="1" stop-color="{}"/></linearGradient><linearGradient id="lake" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{}"/><stop offset="1" stop-color="{}"/></linearGradient><linearGradient id="aurora" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#62E6C4" stop-opacity="0"/><stop offset="1" stop-color="#62E6C4" stop-opacity="0.28"/></linearGradient><linearGradient id="fade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="black" stop-opacity="0"/><stop offset="1" stop-color="black" stop-opacity="0.28"/></linearGradient></defs><rect width="{W}" height="{H}" fill="url(#sky)"/>"##,
-        s.sky, s.glow, s.far, s.far_low, s.lake, s.deep
-    );
-    if s.dark {
-        for _ in 0..30 {
-            let (x, y) = (8 + draw.below(344), 6 + draw.below(70));
-            let (r, o) = (["0.6", "0.8", "1.1"][draw.below(3) as usize], 35 + draw.below(55));
-            if behind_labels(x, y) {
-                continue;
-            }
-            let _ = write!(out, r#"<circle cx="{x}" cy="{y}" r="{r}" fill="white" fill-opacity="0.{o}"/>"#);
-        }
-        let _ =
-            write!(out, r#"<path d="M0 {} Q80 {} 170 {} Q250 {} 360 {} V{} H0 Z" fill="url(#aurora)"/>"#, ly + 4, ly - 36, ly - 14, ly + 6, py - 14, ly + 26);
-        let mx = px.clamp(LABELS.0 + 20, 300);
-        let _ = write!(out, r#"<circle cx="{mx}" cy="34" r="10" fill="{}"/><circle cx="{}" cy="30.5" r="9" fill="{}"/>"#, s.ink, mx + 4, s.sky);
-    } else {
-        let (sx, sy) = ((px + 40).min(330), py + 14);
-        let _ = write!(
-            out,
-            r#"<circle cx="{sx}" cy="{sy}" r="30" fill="white" fill-opacity="0.35"/><circle cx="{sx}" cy="{sy}" r="18" fill="white" fill-opacity="0.55"/>"#
-        );
-    }
-    out
-}
-
-pub fn landscape(seed: i64, dark: bool) -> (&'static Scene, String, String) {
-    let (s, sky, far, near) = parts(seed, dark);
-    (s, sky + &far, near)
-}
-
-fn parts(seed: i64, dark: bool) -> (&'static Scene, String, String, String) {
+fn look(seed: i64) -> Look {
     let mut draw = Draw(seed as u64);
-    let s = scene(dark);
-    let (px, mut py) = (LABELS.0 + draw.below(56), 40 + draw.below(20));
-    let (lx, mut ly) = (96 + draw.below(70), 64 + draw.below(14));
-    let (deep, edge, band) = (18 + draw.below(10), 76 + draw.below(14), 92 + draw.below(8));
-    while !clear_of_labels(ridge((lx, ly), (px, py), deep)[0]) {
-        ly += 2;
+    let shift = (draw.within(-14., 14.), draw.within(-10., 10.));
+    Look { shift, scale: draw.within(0.92, 1.08), light: draw.within(0.08, 0.24), sweep: draw.within(105., 125.) }
+}
+
+fn outline(look: &Look, back: bool) -> String {
+    let (w, h) = (W as f32, H as f32);
+    let size = 0.84 * w * look.scale;
+    let left = 1.22 * w - size + look.shift.0;
+    let top = -0.3 * h + look.shift.1;
+    let k = size / 100.;
+    let (place, opacity) = if back {
+        (format!("translate({:.1} {top:.1}) scale({:.3} {k:.3})", w - left, -k), 0.55)
+    } else {
+        (format!("translate({left:.1} {top:.1}) scale({k:.3})"), 1.)
+    };
+    format!(
+        r##"<g opacity="{opacity}" transform="{place}" fill="none" stroke="#FFFFFF"><defs><clipPath id="peak"><path d="{PEAK}"/></clipPath></defs><path d="{PEAK}" stroke-opacity="0.22" stroke-width="0.7"/><g clip-path="url(#peak)"><path d="{WATERLINE}" stroke-opacity="0.22" stroke-width="0.7"/><path d="{WATERLINE}" transform="translate(0 5)" stroke-opacity="0.132" stroke-width="0.5"/></g></g>"##
+    )
+}
+
+fn material(look: &Look, back: bool, engraved: bool) -> String {
+    let (w, h) = (W as f32, H as f32);
+    let (light, angle, glare) = if back { (1. - look.light, 360. - look.sweep, 0.14) } else { (look.light, look.sweep, 0.16) };
+    let (sin, cos) = f32::to_radians(angle).sin_cos();
+    let reach = (w * sin.abs() + h * cos.abs()) / 2.;
+    let (dx, dy) = (sin * reach, -cos * reach);
+    let water = H * 58 / 100;
+    let mut out = format!(
+        r##"<defs><radialGradient id="deep" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate({:.1} 0) scale({:.1} {:.1})"><stop offset="0" stop-color="#5AA8F0"/><stop offset="0.45" stop-color="#2457C9"/><stop offset="1" stop-color="#13286E"/></radialGradient><linearGradient id="water" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#9FE3FF" stop-opacity="0"/><stop offset="1" stop-color="#9FE3FF" stop-opacity="0.18"/></linearGradient><linearGradient id="sweep" gradientUnits="userSpaceOnUse" x1="{:.1}" y1="{:.1}" x2="{:.1}" y2="{:.1}"><stop offset="0.35" stop-color="#FFFFFF" stop-opacity="0"/><stop offset="0.48" stop-color="#FFFFFF" stop-opacity="{glare}"/><stop offset="0.6" stop-color="#FFFFFF" stop-opacity="0"/></linearGradient><linearGradient id="rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFFFFF" stop-opacity="0.35"/><stop offset="0.06" stop-color="#FFFFFF" stop-opacity="0.12"/><stop offset="1" stop-color="#FFFFFF" stop-opacity="0.12"/></linearGradient></defs><rect width="{W}" height="{H}" fill="url(#deep)"/>"##,
+        light * w,
+        1.2 * w,
+        1.2 * h,
+        w / 2. - dx,
+        h / 2. - dy,
+        w / 2. + dx,
+        h / 2. + dy,
+    );
+    if engraved {
+        out.push_str(&outline(look, back));
     }
-    while !clear_of_labels(ridge((lx, ly), (px, py), deep)[1]) {
-        py += 2;
-    }
-    let cut = ly.max(py) + deep;
-    let (left, right) = (124 + draw.below(30), 206 + draw.below(30));
-    let l = LAKE;
-    let sky = sky(s, &mut draw, (px, py), ly);
-    let mut far = String::new();
     let _ = write!(
-        far,
-        r#"<path d="M0 {y0} Q{c0} {c0y} {lx} {ly} Q{dip} {cut} {px} {py} Q{c1} {c1y} 360 {edge} V{l} H0 Z" fill="url(#far)"/>"#,
-        y0 = ly + 22,
-        c0 = lx / 2,
-        c0y = ly + 8,
-        dip = (lx + px) / 2,
-        c1 = px + 36,
-        c1y = py + 22
+        out,
+        r#"<rect y="{water}" width="{W}" height="{}" fill="url(#water)"/><rect width="{W}" height="{H}" fill="url(#sweep)"/><rect x="0.5" y="0.5" width="{}" height="{}" rx="17.5" fill="none" stroke="url(#rim)"/>"#,
+        H - water,
+        W - 1,
+        H - 1
     );
-    let _ = write!(
-        far,
-        r#"<path d="M{px} {py} Q{} {} {} {} Q{} {} {} {} Q{} {} {px} {py} Z" fill="{}"/>"#,
-        px + 30,
-        py + 16,
-        px + 64,
-        py + 38,
-        px + 28,
-        py + 30,
-        px + 8,
-        py + 32,
-        px + 4,
-        py + 14,
-        s.snow
-    );
-    let _ = write!(far, r#"<path d="M{lx} {ly} Q{} {} {} {} Q{} {} {lx} {ly} Z" fill="{}"/>"#, lx + 18, ly + 10, lx + 34, ly + 22, lx + 14, ly + 18, s.snow);
-    let _ = write!(far, r#"<path d="M0 {} Q90 {band} 180 96 Q270 94 360 {l} V{} H0 Z" fill="{}"/>"#, l + 2, l + 10, s.band);
-    let _ = write!(far, r#"<rect y="{l}" width="360" height="{}" fill="url(#lake)"/>"#, H - l);
-    let _ = write!(
-        far,
-        r#"<path d="M0 {l} H360 V{} Q270 {} 180 {} Q90 {} 0 {} Z" fill="{}" fill-opacity="0.75"/>"#,
-        l + 9,
-        l + 14,
-        l + 9,
-        l + 5,
-        l + 12,
-        s.shallow
-    );
-    for (x, y, w) in [(40, l + 18, 46), (210, l + 17, 60), (120, l + 20, 30), (286, l + 20, 34)] {
-        let _ = write!(far, r#"<path d="M{x} {y} h{w}" stroke="white" stroke-opacity="0.14" stroke-linecap="round"/>"#);
-    }
-    let near = format!(
-        r#"<path d="M0 94 Q{} 90 {} {} Q{} {} {left} {} Q70 {} 0 {} Z" fill="{fill}"/><path d="M360 90 Q{} 94 {} {} Q{} {} {right} {} Q290 {} 360 {} Z" fill="{fill}"/>"#,
-        left / 2,
-        left - 34,
-        l - 4,
-        left - 18,
-        l + 6,
-        l + 8,
-        l + 10,
-        l + 16,
-        (360 + right) / 2,
-        right + 34,
-        l - 6,
-        right + 16,
-        l + 4,
-        l + 8,
-        l + 10,
-        l + 14,
-        fill = s.near,
-    );
-    (s, sky, far, near)
+    out
 }
 
 fn escape(text: &str) -> String {
@@ -433,120 +353,147 @@ fn labels_svg(labels: &[Label]) -> String {
     out
 }
 
-pub fn tint(level: ShieldLevel, dark: bool) -> (&'static str, u32) {
-    match (level, dark) {
-        (ShieldLevel::Standard, false) => ("#4C5D75", 60),
-        (ShieldLevel::Standard, true) => ("#B7BCCC", 60),
-        (ShieldLevel::Strict, false) => ("#1567A3", 42),
-        (ShieldLevel::Strict, true) => ("#8ED1F7", 42),
-        (ShieldLevel::Lockdown, false) => ("#9A5A0E", 64),
-        (ShieldLevel::Lockdown, true) => ("#F2C14E", 64),
+const BASE: &str = "#2457C9";
+const INK: &str = "#FFFFFF";
+const MUTED: &str = "#E6F2FF";
+const INSET: u32 = 22;
+const STAMP_ROW: u32 = 96;
+const STAMP_GAP: u32 = 85;
+const TILTS: [i32; 4] = [-8, 6, -4, 9];
+
+fn pill_width(level: ShieldLevel) -> u32 {
+    match level {
+        ShieldLevel::Standard => 60,
+        ShieldLevel::Strict => 42,
+        ShieldLevel::Lockdown => 64,
     }
 }
 
-pub fn face(sky: &str, body: &str) -> String {
+fn count_size(count: &str) -> f32 {
+    match count.len() {
+        ..=7 => 26.,
+        8..=9 => 20.,
+        10..=12 => 16.,
+        _ => 12.,
+    }
+}
+
+pub fn face(base: &str, body: &str) -> String {
     format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}"><defs><clipPath id="card"><rect width="{W}" height="{H}" rx="18"/></clipPath></defs><g clip-path="url(#card)"><rect width="{W}" height="{H}" fill="{sky}"/>{body}</g></svg>"#
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}"><defs><clipPath id="card"><rect width="{W}" height="{H}" rx="18"/></clipPath></defs><g clip-path="url(#card)"><rect width="{W}" height="{H}" fill="{base}"/>{body}</g></svg>"#
     )
 }
 
-pub fn front_svg(card: &Card, near: bool, dark: bool) -> String {
-    let (sky, shapes, labels) = front(card, near, dark);
-    face(sky, &(shapes + &labels_svg(&labels)))
+pub fn front_svg(card: &Card, engraved: bool) -> String {
+    let (base, shapes, labels) = front(card, engraved);
+    face(base, &(shapes + &labels_svg(&labels)))
 }
 
-pub fn back_svg(card: &Card, dark: bool) -> String {
-    let (sky, shapes, labels) = back(card, dark);
-    face(sky, &(shapes + &labels_svg(&labels)))
+pub fn back_svg(card: &Card) -> String {
+    let (base, shapes, labels) = back(card);
+    face(base, &(shapes + &labels_svg(&labels)))
 }
 
-const SHIELD: &str = "M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z";
-
-fn level_marks(level: ShieldLevel) -> &'static str {
-    match level {
-        ShieldLevel::Standard => "M12 12h.01",
-        ShieldLevel::Strict => "M9 12h6",
-        ShieldLevel::Lockdown => "M9 10h6M9 14h6",
-    }
+pub fn engraving_svg(card: &Card) -> String {
+    format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}">{}</svg>"#, outline(&look(card.seed), false))
 }
 
-pub fn front(card: &Card, near: bool, dark: bool) -> (&'static str, String, Vec<Label>) {
-    let (s, mut out, ridges) = landscape(card.seed, dark);
+pub fn front(card: &Card, engraved: bool) -> (&'static str, String, Vec<Label>) {
+    let mut out = material(&look(card.seed), false, engraved);
     let mut labels = Vec::new();
-    if near {
-        out.push_str(&ridges);
-    }
-    let _ = write!(
-        out,
-        r#"<rect y="150" width="{W}" height="{}" fill="url(#fade)"/><path d="M20 190 H340" stroke="white" stroke-opacity="0.16"/><g transform="translate(318 18) scale(0.92)" fill="none" stroke="{}" stroke-opacity="0.8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="{SHIELD}"/><path d="{}"/></g>"#,
-        H - 150,
-        s.ink,
-        level_marks(card.level)
-    );
     let mut name: String = card.name.chars().take(22).collect();
     if card.name.chars().count() > 22 {
         name.push('…');
     }
-    let (level, promise) = motto(card.level);
-    let (color, pill) = tint(card.level, s.dark);
-    text(&mut labels, (20, 38), ("start", 20., 700, s.ink, 1.), &name);
-    let _ = write!(out, r#"<rect x="20" y="49" width="{pill}" height="18" rx="9" fill="{color}"/>"#);
-    text(&mut labels, (20 + pill / 2, 62), ("middle", 11., 600, s.sky, 1.), level);
-    text(&mut labels, (20 + pill + 7, 62), ("start", 11., 400, s.ink, 0.72), promise);
-    for (ix, ((_, n), (first, second))) in card.counters.iter().zip(SHORT).enumerate() {
-        let x = 20 + ix as u32 * 112;
+    let pill = pill_width(card.level);
+    text(&mut labels, (INSET, 38), ("start", 20., 700, INK, 1.), &name);
+    let _ = write!(out, r#"<rect x="{INSET}" y="49" width="{pill}" height="18" rx="9" fill="{INK}" fill-opacity="0.2"/>"#);
+    text(&mut labels, (INSET + pill / 2, 62), ("middle", 11., 600, INK, 1.), motto(card.level).0);
+    for (ix, ((_, n), name)) in card.counters.iter().zip(SHORT.map(|(name, _)| name)).enumerate() {
+        let x = INSET + ix as u32 * 107;
         let count = thousands((*n).max(0) as u64);
-        text(&mut labels, (x, 154), ("start", if count.len() > 6 { 16. } else { 24. }, 700, "white", if *n > 0 { 1. } else { 0.45 }), &count);
-        text(&mut labels, (x, 168), ("start", 10.5, 400, "#CFE8F8", 0.85), first);
-        text(&mut labels, (x, 180), ("start", 10.5, 400, "#CFE8F8", 0.85), second);
+        text(&mut labels, (x, 160), ("start", count_size(&count), 700, INK, if *n > 0 { 1. } else { 0.45 }), &count);
+        text(&mut labels, (x, 176), ("start", 10., 500, MUTED, 0.72), name);
     }
-    if let (Some(days), Some(since)) = (card.days, &card.since) {
-        text(&mut labels, (20, 204), ("start", 11., 400, "white", 0.8), &protected_text(days, since));
-    }
-    text(&mut labels, (340, 204), ("end", 9., 700, "white", 0.6), "TARN SHIELD");
-    (s.sky, out, labels)
+    text(&mut labels, (W - INSET, 200), ("end", 9., 700, INK, 0.85), "TARN SHIELD");
+    (BASE, out, labels)
 }
 
-pub fn back(card: &Card, dark: bool) -> (&'static str, String, Vec<Label>) {
+fn stamp_text(out: &mut Vec<Label>, (x, y): (u32, u32), tilt: i32, below: f32, (size, weight, opacity): (f32, u32, f32), body: &str) {
+    let (sin, cos) = (tilt as f32).to_radians().sin_cos();
+    let pivot = below - 4.;
+    let (px, py) = (x as f32 - sin * pivot, y as f32 + cos * pivot);
+    out.push(Label {
+        x: px.round() as u32,
+        y: (py + 4.).round() as u32,
+        anchor: "middle",
+        size,
+        weight,
+        fill: INK,
+        opacity,
+        rotate: tilt,
+        text: body.to_owned(),
+    });
+}
+
+pub fn next_milestone(total: i64) -> (String, f32) {
+    match MILESTONES.into_iter().find(|(n, _)| total < *n) {
+        Some((n, label)) => (format!("{} more to {label}", thousands((n - total.max(0)) as u64)), total.max(0) as f32 / n as f32),
+        None => ("Every milestone reached".to_owned(), 1.),
+    }
+}
+
+pub fn back(card: &Card) -> (&'static str, String, Vec<Label>) {
+    let mut out = material(&look(card.seed), true, true);
     let mut labels = Vec::new();
-    const TILTS: [i32; 5] = [-9, 6, -4, 10, -7];
-    let (s, sky, far, near) = parts(card.seed, dark);
-    let mut out = format!(r#"{sky}<g transform="translate(0 120) scale(1 0.5)">{far}{near}</g>"#);
     let total: i64 = card.counters.iter().map(|(_, n)| (*n).max(0)).sum();
-    let (color, _) = tint(card.level, s.dark);
-    text(&mut labels, (20, 36), ("start", 15., 700, s.ink, 1.), "Stamps");
-    text(&mut labels, (340, 36), ("end", 11., 400, s.ink, 0.7), &format!("{} protected", thousands(total as u64)));
-    let shown = &card.stamps[card.stamps.len().saturating_sub(10)..];
-    for (ix, stamp) in shown.iter().enumerate() {
-        let (x, y) = (52 + ix as u32 % 5 * 64, 74 + ix as u32 / 5 * 48);
+    text(&mut labels, (INSET, 34), ("start", 15., 700, INK, 1.), "Stamps");
+    if let Some(since) = &card.since {
+        text(&mut labels, (W - INSET, 33), ("end", 10., 400, MUTED, 0.72), &format!("Since {since}"));
+    }
+    for (ix, (stamp, tilt)) in card.stamps.iter().zip(TILTS).enumerate() {
+        let (x, y) = (52 + ix as u32 * STAMP_GAP, STAMP_ROW);
+        let (ring, ink) = if stamp.earned { (0.9, 1.) } else { (0.25, 0.32) };
+        let inner =
+            if stamp.earned { format!(r#"<circle cx="{x}" cy="{y}" r="23.5" fill="none" stroke="{INK}" stroke-opacity="0.22"/>"#) } else { String::new() };
         let _ = write!(
             out,
-            r#"<g transform="rotate({} {x} {y})"><circle cx="{x}" cy="{y}" r="21" fill="{}" stroke="{color}" stroke-width="1.6" stroke-dasharray="3 2.5"/><circle cx="{x}" cy="{y}" r="16.5" fill="none" stroke="{color}" stroke-opacity="0.5" stroke-width="0.8"/></g>"#,
-            TILTS[ix % 5],
-            s.sky,
+            r#"<g transform="rotate({tilt} {x} {y})"><circle cx="{x}" cy="{y}" r="28.2" fill="{INK}" fill-opacity="{}" stroke="{INK}" stroke-opacity="{ring}" stroke-width="1.6" stroke-dasharray="3.5 2.5"/>{inner}</g>"#,
+            if stamp.earned { 0.08 } else { 0. }
         );
-        labels.push(Label { x, y: y + 4, anchor: "middle", size: 11., weight: 700, fill: color, opacity: 1., rotate: TILTS[ix % 5], text: stamp.clone() });
+        let size = if stamp.text.chars().count() > 3 { 14. } else { 17. };
+        match stamp.caption {
+            Some(caption) => {
+                stamp_text(&mut labels, (x, y), tilt, 3., (size, 700, ink), &stamp.text);
+                stamp_text(&mut labels, (x, y), tilt, 13., (6.5, 600, ink * 0.75), caption);
+            }
+            None => stamp_text(&mut labels, (x, y), tilt, (size * 0.36).round(), (size, 700, ink), &stamp.text),
+        }
     }
-    if shown.is_empty() {
-        text(&mut labels, (180, 100), ("middle", 12., 400, s.ink, 0.55), "No stamps yet");
-    }
-    let next = [(100, "100"), (1_000, "1K"), (10_000, "10K")].into_iter().find(|(n, _)| total < *n);
-    let (note, part) = match next {
-        Some((n, label)) => (format!("{} more to the {label} stamp", thousands((n - total) as u64)), total as f32 / n as f32),
-        None => ("Every milestone reached".to_owned(), 1.),
-    };
-    text(&mut labels, (20, 196), ("start", 10.5, 400, "white", 0.85), &note);
+    let (note, part) = next_milestone(total);
+    text(&mut labels, (INSET, 185), ("start", 9.5, 400, MUTED, 0.72), &note);
+    text(&mut labels, (W - INSET, 185), ("end", 8.5, 700, INK, 0.85), &format!("{} STOPPED", thousands(total as u64)));
+    let line = W - 2 * INSET;
     let _ = write!(
         out,
-        r#"<rect x="20" y="202" width="320" height="4" rx="2" fill="white" fill-opacity="0.2"/><rect x="20" y="202" width="{:.1}" height="4" rx="2" fill="white"/>"#,
-        (320. * part).max(4.)
+        r#"<rect x="{INSET}" y="191" width="{line}" height="3" rx="1.5" fill="{INK}" fill-opacity="0.2"/><rect x="{INSET}" y="191" width="{:.1}" height="3" rx="1.5" fill="{INK}"/>"#,
+        (line as f32 * part).max(line as f32 * 0.02)
     );
-    (s.sky, out, labels)
+    (BASE, out, labels)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_site_pop_up_counts_what_shield_stopped_only_once_it_stopped_something() {
+        assert_eq!(stopped_chip(0), None);
+        assert_eq!(stopped_chip(-3), None);
+        assert_eq!(stopped_chip(1_280).as_deref(), Some("1,280"));
+        assert_eq!(site_shield_line(Some(ShieldLevel::Standard), ShieldLevel::Strict, 128), "128 stopped here. Trackers blocked, links cleaned.");
+        assert_eq!(site_shield_line(None, ShieldLevel::Strict, 0), "Follows the profile: Strict — no cross-site referrers.");
+    }
 
     #[cfg(unix)]
     #[test]
@@ -572,81 +519,76 @@ mod tests {
             name: name.to_owned(),
             level: ShieldLevel::Strict,
             seed: 42,
-            since: Some("2026-01-02".into()),
+            since: Some("2 Jan 2024".into()),
             days: Some(316),
-            counters: [("Tracking parameters removed", 12), ("Pages upgraded to HTTPS", 3), ("Local network visits blocked", 0)],
-            stamps: stamps(Some(2025), 2026, 150),
+            counters: [("Tracking parameters removed", 120), ("Pages upgraded to HTTPS", 30), ("Local network visits blocked", 0)],
+            stamps: stamps(Some("2024-01-02"), "2026-11-14", 150),
             week: Vec::new(),
             sites: Vec::new(),
         }
     }
 
-    #[test]
-    fn the_seed_shapes_the_ridges_and_the_theme_picks_dawn_or_night() {
-        assert_eq!(landscape(7, false).1, landscape(7, false).1);
-        assert_ne!(landscape(7, false).1, landscape(8, false).1);
-        assert_ne!(landscape(7, false).2, landscape(8, false).2);
-        let (dawn, night) = (landscape(7, false), landscape(7, true));
-        assert!(!dawn.0.dark && night.0.dark && dawn.0.sky != night.0.sky);
-        let shapes = |svg: &str| svg.split(r#" d=""#).skip(1).map(|d| d.split('"').next().unwrap_or_default().to_owned()).collect::<Vec<_>>();
-        assert!(!shapes(&dawn.2).is_empty() && shapes(&dawn.2) == shapes(&night.2), "dawn and night share the near ridge's shape");
-        assert!(night.1.contains("url(#aurora)") && !dawn.1.contains("url(#aurora)"));
-        let front = front_svg(&card("Personal"), true, true);
-        assert!(front.contains("TARN SHIELD") && front.contains("M9 12h6"));
-        assert!(front_svg(&Card { level: ShieldLevel::Lockdown, ..card("Personal") }, true, true).contains("M9 10h6M9 14h6"));
-        let back = back_svg(&card("Personal"), false);
-        assert!(back.contains("Stamps") && back.matches(r#"fill="url(#sky)""#).count() == 1);
+    fn texts(labels: &[Label]) -> Vec<&str> {
+        labels.iter().map(|l| l.text.as_str()).collect()
     }
 
     #[test]
-    fn no_star_sits_behind_the_name_or_the_level() {
-        for seed in 0..64 {
-            let sky = landscape(seed, true).1;
-            for star in sky.split(r#"<circle cx=""#).skip(1).filter(|c| c.contains(r#"fill="white""#)) {
-                let num = |key: &str| star.split(key).nth(1).and_then(|v| v.split('"').next()).and_then(|v| v.parse::<u32>().ok());
-                if let (Some(x), Some(y)) = (star.split('"').next().and_then(|v| v.parse::<u32>().ok()), num(r#"cy=""#)) {
-                    assert!(!behind_labels(x, y), "seed {seed}: star at {x},{y}");
-                }
-            }
+    fn the_seed_varies_the_deep_card_within_a_small_range() {
+        assert_eq!(front_svg(&card("Personal"), true), front_svg(&card("Personal"), true));
+        assert_ne!(front(&Card { seed: 7, ..card("Personal") }, true).1, front(&Card { seed: 8, ..card("Personal") }, true).1);
+        for seed in [0, 1, 7, 99, -5, i64::MIN, i64::MAX] {
+            let l = look(seed);
+            assert!((-14. ..=14.).contains(&l.shift.0) && (-10. ..=10.).contains(&l.shift.1), "seed {seed}: {l:?}");
+            assert!((0.92..=1.08).contains(&l.scale) && (0.08..=0.24).contains(&l.light) && (105. ..=125.).contains(&l.sweep), "seed {seed}: {l:?}");
+        }
+        let (with, without) = (front(&card("Personal"), true).1, front(&card("Personal"), false).1);
+        assert!(with.contains(PEAK) && !without.contains(PEAK) && engraving_svg(&card("Personal")).contains(PEAK));
+        assert!(back_svg(&card("Personal")).contains(r#"opacity="0.55""#), "the back shows the mark mirrored and fainter");
+    }
+
+    #[test]
+    fn the_front_names_the_profile_its_level_and_three_counters_and_nothing_more() {
+        let (_, _, labels) = front(&card("Personal"), true);
+        assert_eq!(texts(&labels), ["Personal", "Strict", "120", "Parameters", "30", "HTTPS", "0", "Local visits", "TARN SHIELD"]);
+        assert!(labels.iter().filter(|l| l.text.chars().all(|c| c.is_ascii_digit())).all(|l| l.size == 26.));
+        let big = Card { counters: [("", 1_234_567), ("", 12_345_678_901), ("", 0)], ..card("Personal") };
+        let sizes: Vec<f32> = front(&big, true).2.iter().filter(|l| l.text.starts_with('1')).map(|l| l.size).collect();
+        assert_eq!(sizes, [20., 12.]);
+        assert_eq!((count_size("999,999,999"), count_size("1,000,000,000")), (16., 12.));
+        for l in labels {
+            assert!(l.x <= W && l.y <= H, "{l:?}");
         }
     }
 
     #[test]
-    fn no_ridge_sun_moon_or_wave_sits_behind_a_label() {
-        const COUNTERS_TOP: u32 = 136;
-        for seed in 0..512 {
-            for dark in [false, true] {
-                let (_, sky, far, _) = parts(seed, dark);
-                let outline = far.split('"').nth(1).unwrap();
-                let n: Vec<u32> = outline.split(|c: char| !c.is_ascii_digit()).filter_map(|v| v.parse().ok()).collect();
-                let deep = n[7] - n[5].max(n[9]);
-                assert_eq!(&n[..10], &[0, n[5] + 22, n[4] / 2, n[5] + 8, n[4], n[5], (n[4] + n[8]) / 2, n[7], n[8], n[9]]);
-                assert!(ridge((n[4], n[5]), (n[8], n[9]), deep).into_iter().all(clear_of_labels), "seed {seed}: {outline}");
-                for circle in sky.split("<circle ").skip(1) {
-                    let num = |key: &str| circle.split(key).nth(1).and_then(|v| v.split('"').next()).and_then(|v| v.parse::<f32>().ok()).unwrap();
-                    let (x, y, r) = (num(r#"cx=""#), num(r#"cy=""#), num(r#" r=""#));
-                    assert!(r < 5. || x - r >= LABELS.0 as f32 || y - r >= LABELS.1 as f32, "seed {seed}: circle at {x},{y}");
-                }
-                for wave in far.split("<path ").filter(|p| p.contains(r#"stroke-opacity="0.14""#)) {
-                    let y: u32 = wave.split(' ').nth(1).and_then(|v| v.parse().ok()).unwrap();
-                    assert!(y + 1 < COUNTERS_TOP, "wave at {y}");
-                }
-            }
+    fn the_back_holds_four_stamps_the_date_and_the_way_to_the_next_milestone() {
+        let (_, shapes, labels) = back(&card("Personal"));
+        assert_eq!(shapes.matches(r#"<g transform="rotate("#).count(), 4);
+        assert_eq!(texts(&labels), ["Stamps", "Since 2 Jan 2024", "2", "YEARS", "100", "1K", "10K", "850 more to 1K", "150 STOPPED"]);
+        let at = |text: &str| labels.iter().find(|l| l.text == text).unwrap().clone();
+        assert!((at("2").rotate, at("100").rotate, at("1K").rotate, at("10K").rotate) == (-8, 6, -4, 9));
+        assert!(at("100").opacity == 1. && at("1K").opacity < 0.5, "an earned stamp is bright, one still to come faint");
+        for (ix, label) in ["2", "100", "1K", "10K"].into_iter().enumerate() {
+            let centre = 52 + ix as u32 * STAMP_GAP;
+            let l = at(label);
+            assert!(l.x.abs_diff(centre) <= 3 && l.y.abs_diff(STAMP_ROW + 6) <= 4, "{l:?}");
         }
-        assert!(!clear_of_labels(((0., 90.), (100., 40.), (200., 90.))));
+        let caption = at("YEARS");
+        assert!(caption.y > at("2").y && caption.y < STAMP_ROW + 23, "the caption sits inside the inner ring: {caption:?}");
+        let private = Card { since: None, days: None, stamps: stamps(None, "2026-11-14", 0), ..card("Private") };
+        let labels = back(&private).2;
+        assert!(!texts(&labels).iter().any(|t| t.starts_with("Since")) && texts(&labels).contains(&"2026"));
+        let done = Card { counters: [("", 20_000), ("", 0), ("", 0)], stamps: stamps(Some("2012-01-02"), "2026-11-14", 20_000), ..card("Old") };
+        let labels = texts(&back(&done).2).join("|");
+        assert!(labels.contains("14|YEARS") && labels.contains("Every milestone reached") && labels.contains("20,000 STOPPED"));
     }
 
     #[test]
-    fn the_card_escapes_its_text_and_fits_a_private_profile_and_many_stamps() {
-        let svg = front_svg(&card("<script>&\"x\u{7}"), true, false);
+    fn the_card_escapes_its_text_and_shortens_a_long_name() {
+        let svg = front_svg(&card("<script>&\"x\u{7}"), true);
         assert!(svg.contains("&lt;script&gt;&amp;&quot;x<") && !svg.contains('\u{7}'));
-        let private = Card { since: None, days: None, stamps: Vec::new(), ..card("Private") };
-        assert!(!front_svg(&private, true, false).contains("Protected for") && back_svg(&private, true).contains("No stamps yet"));
-        let old = Card { stamps: stamps(Some(2012), 2026, 20_000), counters: [("", 1_234_567), ("", 0), ("", 0)], ..card("A name far too long for the card") };
-        let (front, back) = (front_svg(&old, true, true), back_svg(&old, false));
-        assert!(front.contains(r#"font-size="16""#) && front.contains("A name far too long fo…"));
-        assert_eq!(back.matches("<g transform=\"rotate").count(), 10);
-        assert!(back.contains("10K ✓") && !back.contains(">2012<") && back.contains("Every milestone reached"));
+        assert!(front_svg(&card("A name far too long for the card"), true).contains("A name far too long fo…"));
+        assert!(!front_svg(&card("Personal"), true).contains("Protected"), "since when moved to the back");
     }
 
     #[test]
@@ -656,9 +598,14 @@ mod tests {
         let profile = store.create_profile("Personal", "u", false).unwrap();
         let card = read(&store, profile.id, false, "Personal".into(), crate::now()).unwrap();
         assert_eq!((card.name.as_str(), card.days), ("Personal", Some(1)));
-        assert!(card.since.is_some() && card.stamps.len() == 1);
+        let year = date(crate::now())[..4].to_owned();
+        assert!(card.since.is_some() && card.stamps[0] == Stamp { text: year.clone(), caption: None, earned: true });
         let private = read(&store, profile.id, true, "Private".into(), crate::now()).unwrap();
-        assert!(private.since.is_none() && private.days.is_none() && private.stamps.is_empty());
+        assert!(private.since.is_none() && private.days.is_none() && !private.stamps[0].earned && private.stamps[0].text == year);
+        store.count(profile.id, store::Counter::TrackingParams, 150, None).unwrap();
+        store.count(profile.id, store::Counter::HttpsUpgrades, -500, None).unwrap();
+        let card = read(&store, profile.id, false, "Personal".into(), crate::now()).unwrap();
+        assert!(card.stamps[1].earned, "a negative counter does not cancel what another one counted");
         assert_eq!(date(0), "1970-01-01");
         assert_eq!(date(951_782_400_000), "2000-02-29");
         assert_eq!(date(1_794_441_600_000), "2026-11-12");
@@ -688,7 +635,24 @@ mod tests {
         assert_eq!(protected_text(2, "17 Nov 2026"), "Protected for 2 days · since 17 Nov 2026");
         assert_eq!(long_date("2025-03-02"), "2 Mar 2025");
         assert_eq!(long_date("bad"), "bad");
-        assert_eq!(stamps(Some(2024), 2026, 0), ["2024", "2025", "2026"]);
-        assert_eq!(stamps(None, 2026, 1_500), ["100 ✓", "1K ✓"]);
+        let stamp = |text: &str, caption, earned| Stamp { text: text.to_owned(), caption, earned };
+        assert_eq!(
+            stamps(Some("2026-01-05"), "2026-11-14", 99),
+            [stamp("2026", None, true), stamp("100", None, false), stamp("1K", None, false), stamp("10K", None, false)]
+        );
+        assert_eq!(stamps(Some("2025-12-31"), "2026-01-01", 0)[0], stamp("2025", None, true), "a day is not a year");
+        assert_eq!(stamps(Some("2025-12-31"), "2026-12-31", 0)[0], stamp("1", Some("YEAR"), true));
+        assert_eq!(stamps(Some("2024-12-03"), "2026-12-02", 1_000)[..3], [stamp("1", Some("YEAR"), true), stamp("100", None, true), stamp("1K", None, true)]);
+        assert_eq!(stamps(Some("2023-12-03"), "2026-12-03", 0)[0], stamp("3", Some("YEARS"), true));
+        assert_eq!(stamps(None, "2026-11-14", 1_500)[0], stamp("2026", None, false));
+        assert_eq!(stamps(Some("2024-02-29"), "2025-02-28", 0)[0], stamp("2024", None, true));
+        assert_eq!(stamps(Some("2024-02-29"), "2025-03-01", 0)[0], stamp("1", Some("YEAR"), true));
+        assert_eq!(stamps(Some("2026-12-05"), "2026-12-03", 0)[0], stamp("2026", None, true), "a clock behind the creation date shows no years");
+        assert_eq!(stamps_text(&stamps(Some("2025-01-02"), "2026-11-14", 0))[..6], *"1 year");
+        assert_eq!(stamps_text(&stamps(Some("2023-03-01"), "2026-11-14", 150)), "3 years, 100 stopped, 1K not reached yet, 10K not reached yet");
+        assert_eq!(stamps_text(&stamps(None, "2026-11-14", 0)), "100 not reached yet, 1K not reached yet, 10K not reached yet");
+        assert_eq!(next_milestone(1_240), ("8,760 more to 10K".to_owned(), 0.124));
+        assert_eq!(next_milestone(0).0, "100 more to 100");
+        assert_eq!(next_milestone(10_000).0, "Every milestone reached");
     }
 }

@@ -21,6 +21,46 @@ Reference: <files of the clients that have it, e.g. crates/app/...>.
 
 ## Open
 
+### Gliding highlights on iPad and phone tabs (2026-12-04)
+
+What it does: the selected tab's highlight glides to the newly selected tab, its leading edge
+first, and a hover highlight follows the pointer from tab to tab, as in the desktop sidebars.
+Reduce Motion moves them at once.
+Shared API: `browser_core::motion::{Span, Glide}`, through `tarn_nsh_shared::motion::Track`
+(`Track::row`, `Track::around`).
+Reference: `crates/app/src/sidebar.rs`, `crates/app/src/tab_strip.rs`, `linux/src/ui.rs`
+(`sidebar_rows`, `tab_strip`).
+
+- [ ] iOS — the iPad sidebar's tab rows and the phone tab switcher in `mobile/app/src/ui`
+- [ ] Android — as iOS
+
+### Progress on the other Check for Updates buttons (2026-12-04)
+
+What it does: Check for Updates under Extensions and Check Now for Tarn's own updates turn into a
+spinner while they check and into a check mark once the check worked, like Sync Now.
+Shared API: `browser_core::motion::Progress`, through `ui::controls::progress_button`.
+Reference: `crates/app/src/settings/appearance.rs` (`Check`, `checked_well`).
+
+- [ ] macOS — Extensions needs a busy and result state for one check across the catalog fetch and
+  the queued updates (`crates/app/src/extensions.rs`, `check_extension_updates`); Check Now needs
+  Sparkle to report when a check it was asked for ends, which `platform::updater::Report` lacks on
+  macOS
+- [ ] Windows — Extensions as macOS; Check Now can follow `Report::{UpToDate, CheckFailed,
+  UpdateReady}`
+
+### Stacked notifications (2026-12-04)
+
+What it does: when several notifications are waiting, they stack with the newest in front and the
+older ones peeking above it, smaller and dimmer; pointing at the stack spreads it and holds every
+notification until the pointer leaves. Reduce Motion shows the stack without moving it.
+Shared API: `browser_core::motion::{stacked, STACK_SHOWN}`; the queue of held notifications still
+lives in the macOS shell and moves into `browser-core` with the first NSH port.
+Reference: `crates/app/src/toast.rs`.
+
+- [ ] Linux — `linux/src` holds a single toast; needs the shared queue and the stack drawing
+- [ ] iOS — `mobile/app/src/ui`, the same queue and stack
+- [ ] Android — as iOS
+
 ### Switching to an empty space puts the cursor in its start field (2026-12-04)
 
 What it does: switching to a space with no tabs, such as a new private space, opens the start
@@ -147,6 +187,19 @@ Reference: `crates/app/src/sidebar.rs` (`bookmarks`), `crates/app/src/library.rs
   and `Command::SidebarBookmarks` in `OFFERED`
 - [ ] Android — the same in `mobile/app`
 
+### Page menu with the page on top (2026-12-04)
+
+What it does: the page menu starts with the site, its Shield level and a star that saves it, then
+Share, Copy Link, Reader and Find as big buttons and the tab actions as one row; Capture and the
+less used items sit one step deeper, under Capture and More. On wide windows it is a card under or
+above the menu button.
+Shared API: none beyond what the old menu called; the structure is in `mobile/app/src/ui/menu.rs`.
+Reference: `mobile/app/src/ui/menu.rs`, `mobile/app/tests/page_menu.rs`.
+
+- [ ] Linux — its own page menu in `linux/src/ui/panels.rs` and `linux/src/ui/tools.rs`
+- [x] iOS
+- [x] Android
+
 ### Haptics on desktop trackpads (2026-12-03)
 
 What it does: a haptic trackpad answers a toggle, a closed tab, Reload, a copy or a rejected
@@ -224,17 +277,33 @@ Reference: `crates/engine/src/tarn_webkit.rs` (`ExtensionPage::set_servers`), `c
 - [x] iOS
 - [x] Android — private network only; cross-origin reads are a gap (`docs/mobile-plan.md`)
 
+### Original logo as the iOS home-screen icon (2026-12-04)
+
+What it does: Settings › Appearance › Logo › Original also puts the original icon on the home
+screen, as it already does in the Dock, the Windows taskbar and on Android.
+Shared API: `browser_core::prefs::ORIGINAL_LOGO`; `mobile/app/src/platform.rs` `set_app_icon`.
+Reference: Android's launcher aliases in `mobile/android/host/src/main/AndroidManifest.xml`, switched
+from `mobile/android/rust/src/system.rs`.
+
+- [ ] iOS — the bundle must declare the alternate icon (`CFBundleAlternateIcons`, from
+  `mobile/app/assets/brand/icon-original.png`); NSH's packager 0.5.0 refuses `CFBundleIcons` in
+  `ios.infoPlist`, so it needs packager support or a step after packaging; then call
+  `UIApplication.setAlternateIconName` from `mobile/ios/src/system.rs` and from `set_app_icon`
+
 ### Liquid Glass start page (2026-12-03)
 
-What it does: with Liquid Glass on, the start page's search card is glass and the logo is drawn as
-light contours on a glass tile (`GLASS_MARK_IMAGE`, the brand mark without its sky).
-Shared API: `browser_core::theme_library::{LIQUID_GLASS, LIQUID_CLEAR}`.
+What it does: with the Glass style on, the start page's search card is glass and the logo is drawn as
+light contours on a glass tile (`GLASS_MARK_IMAGE`, the brand mark without its tile). With
+Settings › Appearance › Logo › Original the start page shows the original logo as it is, since it
+has no separate tile to leave out.
+Shared API: `browser_core::theme_library::{glass_on, LIQUID_CLEAR}`.
 Reference: `crates/app/src/content.rs` (`start_mark`, `contours`, the start card).
 
 - [x] macOS
 - [ ] iOS — the start card and logo in `mobile/app` through `tarn_nsh_shared::glass`
-- Windows, Linux and Android have no glass material: documented gaps in `docs/windows-plan.md` §8,
-  `docs/nsh-plan.md` and `docs/mobile-plan.md`.
+- [ ] Windows — the start card in drawn glass (`ui::glass::floating`), as the other controls already are
+- [ ] Linux — the same through `tarn_nsh_shared::glass`
+- [ ] Android — the same through `tarn_nsh_shared::glass`
 
 ### Chrome extension APIs no client has yet (2026-12-03)
 
@@ -353,20 +422,6 @@ Reference: `crates/app/src/tabs.rs` (`ping_page`), `engine::input_idle` (macOS a
 - [ ] Linux — call `ping_while_used` in `linux/src/browser/tab_actions.rs` with the session's idle time
 - [ ] iOS — gate the ping in `mobile/app/src/shell.rs` on the time since the last touch
 - [ ] Android — as iOS
-
-### Dive intro on first launch (2026-11-29)
-
-What it does: the first-launch intro falls into the Tarn mark. Its four parts (mountains, ridge,
-foreground, lake) zoom and part around the lake, the view dives through the surface into water
-that darkens, and one line appears before setup.
-Shared API: `browser_core::onboarding::dive` (`pose`, `place`, `zoom`, `water`, `spot`, `FOCUS`,
-`DURATION`, `LINE`). Remove `onboarding::intro` once every client draws the dive.
-Reference: `crates/app/src/onboarding.rs` (`intro`, `mark_parts`, `render_layers`).
-
-- [x] Windows: the same code in `crates/app`
-- [ ] Linux: `linux/src/ui/onboarding.rs` needs the mark's parts as images and the `dive` poses
-- [ ] iOS: `mobile/app/src/ui/onboarding.rs`, the same
-- [ ] Android: the same
 
 ### Icons for apps pinned in first-run setup (2026-11-29)
 
@@ -523,7 +578,7 @@ Shared API: none; layout only.
 Reference: `crates/app/src/toolbar.rs` (`share_button`, `on_hover`), `linux/src/ui.rs` (`share_chip`).
 
 - [x] Windows — same code in `crates/app`
-- [x] Linux — Share only; its address field has no star
+- [ ] Linux — Share sits in the address field (`share_chip`); the bookmark star is still missing there
 - [ ] iOS — the desktop-style toolbar in `mobile/app/src/ui/mac/toolbar.rs` (iPad with a pointer)
   still shows Share as its own button
 - [ ] Android — the same toolbar on tablets with a pointer
@@ -551,8 +606,9 @@ Shared API: the clients' existing `find` / `clear_find` (`clearFind`) operations
 Reference: `crates/app/src/browser/views.rs` (`activate`) and the `find_after_load` handling in
 `crates/app/src/browser/events.rs`.
 
-- [ ] Linux — `linux/src/ui.rs`: on a tab switch with `ui.finding` set, `clear_find` the old tab and
-  `find_typed` the text in the new one.
+- [ ] Linux — `linux/src/ui.rs` already clears the old tab and searches the new one on a switch;
+  still missing: searching again once a tab that was asleep, or that navigated, has loaded (the
+  `find_after_load` of macOS).
 - [ ] iOS — `mobile/app/src/ui/panels.rs` (`find`): the same when the active tab changes while the
   find panel shows.
 - [ ] Android — as iOS, shared `mobile/app` code.
@@ -718,19 +774,6 @@ Reference: `crates/app/src/capture_overlay.rs`, `linux/src/ui/capture.rs`.
 - [ ] iOS — needs the Settings › Advanced › Developer pane first (entry below); then a two-tap distance on the
   shared overlay in `mobile/app`, with `State::developer` from `devkit::SETTING`
 - [ ] Android — same as iOS
-
-### Mini-player while the sidebar is hidden (2026-11-22)
-
-What it does: the mini-player of a tab left playing stays reachable when the sidebar is hidden,
-as on macOS, where the floating sidebar shows it.
-Shared API: `browser_core::media::Player`; `tarn_nsh_shared::mini_player`.
-Reference: `crates/app/src/mini_player.rs`, `crates/app/src/sidebar.rs`.
-
-- [x] Windows — same code in `crates/app`
-- [ ] Linux — `linux/src/ui.rs` draws the mini-player and runs its poll timer in the sidebar only;
-  show it (and keep the timer) while the sidebar is hidden
-- [x] iOS — above the bottom bar on phones, in the sidebar on iPad
-- [x] Android — above the bottom bar
 
 ### Springy previews, chevrons and the floating sidebar (2026-11-21)
 

@@ -18,19 +18,21 @@ fn a_tablet_switches_to_the_mac_layout_and_back() {
     let mut app = Headless::start(config).unwrap();
     app.wait_for("label:Tabs 1").unwrap();
     app.press("label:Menu").unwrap();
+    app.press("label:More").unwrap();
     app.wait_for("label:Settings").unwrap();
     app.press("label:Settings").unwrap();
     app.wait_for("label:Appearance").unwrap();
     app.scroll("label:Appearance", Points(800.)).unwrap();
     app.press("label:Appearance").unwrap();
-    app.wait_for("label:Match system appearance: Off").unwrap();
+    app.wait_for("label:Match system appearance: On").unwrap();
     assert!(!app.screen().matches("label:Mac").unwrap(), "a phone offers no layout choice");
     app.press("Done").unwrap();
-    app.wait_for_gone("label:Match system appearance: Off", WAIT).unwrap();
+    app.wait_for_gone("label:Match system appearance: On", WAIT).unwrap();
 
     app.set_viewport(Size::new(Points(1032.), Points(1376.))).unwrap();
     app.wait_for("label:Menu").unwrap();
     app.press("label:Menu").unwrap();
+    app.press("label:More").unwrap();
     app.wait_for("label:Settings").unwrap();
     app.press("label:Settings").unwrap();
     app.press("label:Appearance").unwrap();
@@ -69,6 +71,7 @@ fn a_tablet_switches_to_the_mac_layout_and_back() {
     app.wait_for_gone("label:Mac", WAIT).unwrap();
 
     app.press("label:Menu").unwrap();
+    app.press("label:More").unwrap();
     app.wait_for("label:Settings").unwrap();
     app.press("label:Settings").unwrap();
     app.press("label:Appearance").unwrap();

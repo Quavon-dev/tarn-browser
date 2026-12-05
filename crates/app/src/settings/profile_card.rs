@@ -67,57 +67,12 @@ fn protected_sites(card: &Card) -> Div {
 }
 
 impl SettingsWindow {
-    fn card_frame(&mut self, card: &Card, reduce: bool, window: &mut Window, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
-        const RATES: [f32; 5] = [12., 12., 8., 6.5, 25.];
-        let m = &mut self.motion;
-        let key = (card.clone(), !Theme::is_light());
-        if m.faces.as_ref().is_none_or(|(k, _)| *k != key) && m.drawing.as_ref() != Some(&key) {
-            m.drawing = Some(key.clone());
-            let card = key;
-            cx.spawn(async move |this, cx| {
-                let made = cx.background_spawn({
-                    let (card, dark) = card.clone();
-                    async move { shield_card::faces(&card, dark) }
-                });
-                let Some(faces) = made.await else { return };
-                this.update(cx, |this, cx| {
-                    if this.motion.drawing.as_ref() == Some(&card) {
-                        this.motion.drawing = None;
-                        this.motion.faces = Some((card, Arc::new(faces)));
-                        cx.notify();
-                    }
-                })
-                .ok();
-            })
-            .detach();
-        }
-        let faces = m.faces.as_ref()?.1.clone();
-        let flip = if m.flipped { 1. } else { 0. };
-        let goal = if reduce || !m.hover { [0., 0., 0., flip, 0.] } else { [m.aim.0, m.aim.1, 1., flip, if m.pressed { 1. } else { 0. }] };
-        let passed = m.stepped.replace(Instant::now()).map_or(0.05, |t| t.elapsed().as_secs_f32()).min(0.05);
-        for ((at, goal), rate) in m.at.iter_mut().zip(goal).zip(RATES) {
-            *at = if reduce || (goal - *at).abs() < 0.002 { goal } else { *at + (goal - *at) * (1. - (-passed * rate).exp()) };
-        }
-        if m.at != goal {
-            window.request_animation_frame();
-        }
-        if m.drawn.as_ref().is_none_or(|(at, from, _)| *at != m.at || !Arc::ptr_eq(from, &faces)) {
-            let [across, down, glow, flip, press] = m.at;
-            let image =
-                Arc::new(RenderImage::new([image::Frame::new(shield_card::frame(&faces, &ui::tilt::Pose { tilt: (across, down), glow, flip, press }))]));
-            if let Some((_, _, old)) = m.drawn.replace((m.at, faces, image)) {
-                cx.drop_image(old, Some(window));
-            }
-        }
-        m.drawn.as_ref().map(|(_, _, image)| image.clone())
-    }
-
     pub(super) fn profile_tab(&mut self, s: &Snapshot, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let level = s.profile.as_ref().map(|p| p.shield_level).unwrap_or_default();
         let name = s.profile.as_ref().map(|p| bounded_title(&p.name)).unwrap_or_default();
-        let picker = segmented().children(ShieldLevel::ALL.into_iter().enumerate().map(|(ix, l)| {
+        let picker = segmented("profile-shield-level").children(ShieldLevel::ALL.into_iter().enumerate().map(|(ix, l)| {
             let name = name.clone();
-            tab_stop(segment(("shield-level", ix), shield_badge(l), l == level)).on_click(cx.listener(move |this, _, window, cx| {
+            tab_stop(segment(("shield-level", ix), l.label(), l == level)).on_click(cx.listener(move |this, _, window, cx| {
                 if l != level {
                     this.set_level(l, &name, window, cx);
                 }
@@ -133,87 +88,37 @@ impl SettingsWindow {
         });
         let side = group().child(wide_row(true, text_block("Shield level", level_description(level)), picker)).children(default_browser);
         let import = browser_core::import::available().then(|| {
-            div().pt_2().child(
-                group().child(
-                    row(true)
-                        .gap_3()
-                        .child(icon(Icon::Download, 16., Theme::muted()))
-                        .child(
-                            text_block(
-                                "Import browser data",
-                                if cfg!(windows) {
-                                    "History and bookmarks from Chrome, Edge, Brave, Arc or Firefox."
-                                } else {
-                                    "Sign-ins, history and bookmarks from Chrome, Edge, Brave, Arc, Dia or Firefox."
-                                },
-                            )
-                            .flex_1(),
+            let open = cx.listener(|this, _, _, cx| this.with_browser(cx, |b, w, cx| b.open_library(crate::library::Page::Import, None, w, cx)));
+            FoldRow::Row(Box::new(move |first| {
+                row(first)
+                    .gap_3()
+                    .child(icon(Icon::Download, 16., Theme::muted()))
+                    .child(
+                        text_block(
+                            "Import browser data",
+                            if cfg!(windows) {
+                                "History and bookmarks from Chrome, Edge, Brave, Arc or Firefox."
+                            } else {
+                                "Sign-ins, history and bookmarks from Chrome, Edge, Brave, Arc, Dia or Firefox."
+                            },
                         )
-                        .child(button("import-browser-data", "Import…", false).on_click(
-                            cx.listener(|this, _, _, cx| this.with_browser(cx, |b, w, cx| b.open_library(crate::library::Page::Import, None, w, cx))),
-                        )),
-                ),
-            )
+                        .flex_1(),
+                    )
+                    .child(button("import-browser-data", "Import…", false).on_click(open))
+            }))
         });
         let Some(card) = s.card.clone() else {
             if s.profile.is_none() {
-                return note("No profile is open.").into_any_element();
+                return div()
+                    .child(note("No profile is open."))
+                    .child(section("More"))
+                    .child(self.folds(SettingsPane::Profile, import.into_iter().collect(), cx))
+                    .into_any_element();
             }
-            return div().child(side).children(import).into_any_element();
+            return div().child(side).child(section("More")).child(self.folds(SettingsPane::Profile, import.into_iter().collect(), cx)).into_any_element();
         };
         let target = s.profile.as_ref().map(|p| (s.private, p.id));
-        let frame = self.card_frame(&card, s.reduce, window, cx);
-        let [_, _, glow, flip, _] = self.motion.at;
-        let facing = (flip * std::f32::consts::PI).cos().abs();
-        let (width, height, margin) = (shield_card::W as f32, shield_card::H as f32, shield_card::MARGIN as f32);
-        let bounds = self.motion.bounds.clone();
-        let face = div()
-            .id("shield-card")
-            .relative()
-            .w(px(width))
-            .h(px(height))
-            .cursor_pointer()
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .h_full()
-                    .left(px(width / 2. * (1. - facing)))
-                    .w(px(width * facing))
-                    .rounded(px(18.))
-                    .shadow(Theme::elevation(5. + 5. * glow, 9. + 7. * glow)),
-            )
-            .children(frame.map(|f| {
-                ui::motion::fade_in(
-                    img(f).absolute().left(px(-margin)).top(px(-margin)).w(px(width + 2. * margin)).h(px(height + 2. * margin)),
-                    "shield-card-in",
-                    s.reduce,
-                )
-            }))
-            .child(canvas(move |at, _, _| bounds.set(at), |_, _, _, _| {}).absolute().size_full())
-            .on_mouse_move(cx.listener(|this, moved: &MouseMoveEvent, _, cx| {
-                let card = this.motion.bounds.get();
-                let from_centre = moved.position - card.center();
-                this.motion.aim = ((from_centre.x / (card.size.width / 2.)).clamp(-1., 1.), (from_centre.y / (card.size.height / 2.)).clamp(-1., 1.));
-                cx.notify();
-            }))
-            .on_hover(cx.listener(|this, over: &bool, _, cx| {
-                this.motion.hover = *over;
-                this.motion.pressed &= *over;
-                cx.notify();
-            }))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    this.motion.pressed = true;
-                    cx.notify();
-                }),
-            )
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.motion.pressed = false;
-                this.motion.flipped ^= true;
-                cx.notify();
-            }));
+        let face = shield_card::face(self, "shield-card", &card, s.reduce, window, cx, |this: &mut Self| Some(&mut this.motion));
         let counted = {
             let kept = if s.private {
                 "Counts stay in memory and are gone once the private space closes.".to_owned()
@@ -238,8 +143,7 @@ impl SettingsWindow {
             .child(self.hero(&card, face, target, side, cx))
             .children(self.card_notice.clone().map(|n| note(n).pt_2()))
             .child(section("More"))
-            .child(self.fold(Fold::Week, Icon::Gauge, None, week, cx))
-            .children(import)
+            .child(self.folds(SettingsPane::Profile, [FoldRow::Fold(Fold::Week, Icon::Gauge, None, week)].into_iter().chain(import).collect(), cx))
             .into_any_element()
     }
 
@@ -305,10 +209,9 @@ impl SettingsWindow {
         let at = self.motion.bounds.get();
         cx.spawn(async move |this, cx| {
             let name = engine::downloads::sanitize_filename(&format!("Tarn Shield {}.png", card.name));
-            let dark = !Theme::is_light();
             let written = cx
                 .background_spawn(async move {
-                    let png = shield_card::card_png(&card, dark)?;
+                    let png = shield_card::card_png(&card)?;
                     let path = browser_core::shield_card::export_path(&name).ok()?;
                     std::fs::write(&path, png).ok()?;
                     url::Url::from_file_path(path).ok()

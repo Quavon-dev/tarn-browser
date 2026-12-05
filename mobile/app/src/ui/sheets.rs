@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: The Tarn contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use browser_core::shield_card::{Card, H, Label, W, back, day_totals, face, front, front_svg, thousands};
+use browser_core::shield_card::{Card, H, Label, W, back, day_totals, face, front, front_svg, stamps_text, thousands};
 use browser_core::space_card::SpaceDraft;
 use browser_core::tabs::TabKey;
 use browser_core::theme::ThemeRef;
@@ -79,7 +79,7 @@ pub fn insert_snippet(ui: Ui) -> impl IntoElement {
 }
 
 pub fn reader(ui: Ui) -> impl IntoElement {
-    let size = signal(TEXT_TITLE + 2.);
+    let size = signal(TEXT_TITLE);
     let speaking = signal(false);
     cleanup(crate::platform::stop_speaking);
     let article = move || ui.read(|s| s.reader.clone());
@@ -90,8 +90,8 @@ pub fn reader(ui: Ui) -> impl IntoElement {
                 .flex_row()
                 .flex_wrap()
                 .gap_2()
-                .child(pill("A−", move || size.update(|s| *s = (*s - 2.).max(TEXT_TITLE - 2.))).accessibility_label("Smaller Text"))
-                .child(pill("A+", move || size.update(|s| *s = (*s + 2.).min(TEXT_TITLE + 12.))).accessibility_label("Larger Text"))
+                .child(pill("A−", move || size.update(|s| *s = (*s - 2.).max(TEXT_TITLE - 4.))).accessibility_label("Smaller Text"))
+                .child(pill("A+", move || size.update(|s| *s = (*s + 2.).min(TEXT_TITLE + 10.))).accessibility_label("Larger Text"))
                 .child(dynamic(move || {
                     if speaking.get() {
                         accent_pill("Stop Reading", move || {
@@ -364,7 +364,7 @@ pub fn site(ui: Ui) -> impl IntoElement {
                             }) as Box<dyn Fn()>,
                         )
                     }));
-                    view().gap_2().child(section("Open new tabs of this site in")).child(segmented(options))
+                    view().gap_2().child(section("Open new tabs of this site in")).child(segmented("site-route", options))
                 })
             }))
             .child(dynamic(move || {
@@ -376,6 +376,7 @@ pub fn site(ui: Ui) -> impl IntoElement {
 
 /// A remembered answer of the site or a frame in it, with Allow, Ask, Deny and Remove.
 fn site_permission(ui: Ui, row: browser_core::permissions::PermissionRow) -> View {
+    let id = format!("permission-{}-{}", row.origin, row.kind);
     let options = browser_core::permissions::DECISIONS
         .iter()
         .map(|&(decision, name)| {
@@ -399,7 +400,7 @@ fn site_permission(ui: Ui, row: browser_core::permissions::PermissionRow) -> Vie
             Vec::new()
         })
     });
-    view().gap_1().child(view().flex_row().items_center().child(label(row.label).flex_1()).child(remove)).child(segmented(options))
+    view().gap_1().child(view().flex_row().items_center().child(label(row.label).flex_1()).child(remove)).child(segmented(id, options))
 }
 
 pub fn move_tab(ui: Ui, key: TabKey) -> impl IntoElement {
@@ -694,7 +695,7 @@ fn schedule(draft: Signal<SpaceDraft>) -> View {
     view()
         .gap_2()
         .child(section("Schedule"))
-        .child(segmented(days))
+        .child(segmented("schedule-days", days))
         .child(stepper("From", true))
         .child(stepper("To", false))
         .child(caption("On these days and hours each window switches to this space, unless you changed space in the last hour. No days, no schedule."))
@@ -909,8 +910,8 @@ fn top_sites(ui: Ui, card: &Card) -> View {
     group().p_3().gap_1().child(label("Most protected sites").font_weight(FontWeight::SEMIBOLD)).children(rows).children(empty)
 }
 
-fn share_card(ui: Ui, card: &Card, dark: bool) {
-    let drawing = front_svg(card, true, dark);
+fn share_card(ui: Ui, card: &Card) {
+    let drawing = front_svg(card, true);
     spawn(async move {
         let shared = browser_core::shield_card::export_path(CARD_FILE);
         if let Some(shared) = shared.ok().filter(|path| std::fs::write(path, &drawing).is_ok())
@@ -972,14 +973,13 @@ pub fn shield_card(ui: Ui) -> impl IntoElement {
             let (card, private) = card.get()?;
             let turned = flipped.get();
             let fade = if shown_side.with(|s| s.replace(turned)) == Some(turned) { motion() } else { tarn_nsh_shared::motion::fade_in() };
-            let dark = !Theme::is_light();
             let room = card_room(ui);
             let wide = room >= W as f32 + HERO_GAP + HERO_COLUMN;
             let scale = (room / W as f32).min(1.);
-            let (sky, shapes, labels) = if turned { back(&card, dark) } else { front(&card, true, dark) };
+            let (base, shapes, labels) = if turned { back(&card) } else { front(&card, true) };
             let counts = card.counters.iter().map(|(name, n)| format!("{name}: {}", thousands((*n).max(0) as u64))).collect::<Vec<_>>().join(", ");
             let name = if turned {
-                format!("Shield card, stamps side: {}. Tap to turn.", card.stamps.join(", "))
+                format!("Shield card, stamps side: {}. Tap to turn.", stamps_text(&card.stamps))
             } else {
                 format!("Shield card of {}: {counts}. Tap to turn.", card.name)
             };
@@ -994,7 +994,7 @@ pub fn shield_card(ui: Ui) -> impl IntoElement {
                 .shadow(Theme::elevation(6., 18.))
                 .active(|s| tarn_nsh_shared::motion::pressed(s.opacity(0.85)))
                 .bind_motion(&fade)
-                .child(picture(&face(sky, &shapes), W as f32, H as f32, &shield_words(&labels), scale));
+                .child(picture(&face(base, &shapes), W as f32, H as f32, &shield_words(&labels), scale));
             let design = move || {
                 ui.act(|s| {
                     if let Some((private, id)) = s.model.profile() {
@@ -1006,7 +1006,7 @@ pub fn shield_card(ui: Ui) -> impl IntoElement {
             let actions = view()
                 .gap_2()
                 .child(pill_grid(vec![icon_pill(glyphs::RELOAD, "Flip", flip), icon_pill(glyphs::PALETTE, "Change Design", design)]))
-                .child((!private).then(|| icon_pill(glyphs::SHARE, "Share Card", move || share_card(ui, &shared, dark))));
+                .child((!private).then(|| icon_pill(glyphs::SHARE, "Share Card", move || share_card(ui, &shared))));
             let column = view()
                 .flex_1()
                 .min_w(px(0.))

@@ -5,11 +5,11 @@ use browser_core::cert_error::{CertDetails, CertError, CertPage, Problem, Step};
 use browser_core::shield_card::date;
 use browser_core::toast::Tone;
 use nsh_core::prelude::*;
-use tarn_nsh_shared::controls::{group, list_row, pill, row_action, section_with, secure_button, secure_ghost, secure_surface};
+use tarn_nsh_shared::controls::{group, list_row, lit_secure_surface, pill, row_action, section_with, secure_button, secure_ghost, warning_band, warning_head};
 use tarn_nsh_shared::icons as glyphs;
 
 use super::{Screen, Ui, framed, label, small};
-use crate::theme::{Paint, Secure, TEXT_HEADING, Theme};
+use crate::theme::{Paint, Secure, Theme};
 
 const CARD_WIDTH: f32 = 560.;
 const FIELD_WIDTH: f32 = 84.;
@@ -45,7 +45,7 @@ fn card(ui: Ui, (page, may_continue): Shown) -> View {
             })
         }
     };
-    let actions = if mac { view().flex_row().flex_wrap().items_center().gap_2() } else { view().gap_2() };
+    let actions = warning_band(mac);
     let actions = if step == Step::Confirm {
         actions.child(secure_button("Cancel", go(Step::Details), true)).child(secure_button("Trust Certificate", move || trust(ui), false))
     } else {
@@ -86,26 +86,15 @@ fn card(ui: Ui, (page, may_continue): Shown) -> View {
                 .child(small("Tarn asks for your device passcode, Face ID or fingerprint next.").text_color(Secure::faint)),
         ),
     };
-    let card = secure_surface(Theme::radius_card())
-        .w_full()
-        .max_w(px(CARD_WIDTH))
+    let body = view()
         .p_5()
         .gap_3()
-        .test_id("cert-error")
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .gap_2()
-                .child(view().text_color(tint).child(glyphs::icon(glyphs::TRIANGLE_ALERT, 22.)))
-                .child(text(cert.heading()).flex_1().text_size(px(TEXT_HEADING)).font_weight(FontWeight::BOLD)),
-        )
-        .child(label(cert.site()).font_weight(FontWeight::BOLD).number_of_lines(2))
+        .child(warning_head(glyphs::TRIANGLE_ALERT, tint(), cert.heading().to_owned(), cert.site()))
         .child(label(cert.reason(if mac { "device" } else { "phone" })).text_color(Secure::muted))
         .children((!revoked).then(|| small(CertError::WARNING).text_color(Secure::faint)))
         .children(way_through)
-        .children(viewer.then(|| viewer_list(ui, &cert)))
-        .child(actions);
+        .children(viewer.then(|| viewer_list(ui, &cert)));
+    let card = lit_secure_surface(Theme::radius_card(), (18., 48.)).w_full().max_w(px(CARD_WIDTH)).test_id("cert-error").child(body).child(actions);
     view().absolute().inset_0().z_index(2).paint(Theme::backdrop()).child(scroll().flex_1().child(view().items_center().px_4().pt_6().pb_6().child(card)))
 }
 

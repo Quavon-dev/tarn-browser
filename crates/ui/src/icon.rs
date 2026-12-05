@@ -180,6 +180,7 @@ pub fn space_icon(name: &str) -> Icon {
 }
 
 pub const MARK: &str = "brand/mark.svg";
+pub const MARK_ORIGINAL: &str = "brand/mark-original.svg";
 
 /// The asset path of a brand glyph named by `browser_core::onboarding`.
 pub fn brand_path(slug: &str) -> String {
@@ -228,7 +229,11 @@ pub struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
-        let mark = (path == MARK).then_some(include_bytes!("../brand/mark.svg").as_slice());
+        let mark = match path {
+            MARK => Some(include_bytes!("../brand/mark.svg").as_slice()),
+            MARK_ORIGINAL => Some(include_bytes!("../brand/mark-original.svg").as_slice()),
+            _ => None,
+        };
         Ok(bytes(path).or(mark).or_else(|| brand(path)).map(Cow::Borrowed))
     }
 
@@ -248,7 +253,7 @@ mod tests {
             let text = std::str::from_utf8(&data).unwrap();
             assert!(text.starts_with("<svg") && text.trim_end().ends_with("</svg>"), "{icon:?}");
         }
-        assert!(Assets.load(MARK).unwrap().is_some());
+        assert!(Assets.load(MARK).unwrap().is_some() && Assets.load(MARK_ORIGINAL).unwrap().is_some());
         for slug in browser_core::onboarding::brands() {
             assert!(Assets.load(&brand_path(slug)).unwrap().is_some(), "{slug}");
         }

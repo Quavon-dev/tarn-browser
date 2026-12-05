@@ -51,6 +51,35 @@ pub fn meaning(kind: &str) -> Option<&'static str> {
     })
 }
 
+/// Return answers a prompt of `kind` with its main button, which then shows the key: only an
+/// alert or a confirm. A permission, a download warning or a resend is answered only through its
+/// buttons, behind their click guard, so a page cannot have a keypress grant it.
+pub fn return_answers(kind: &str) -> bool {
+    matches!(kind, "alert" | "confirm")
+}
+
+pub const TAIL: f32 = 6.;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Tail {
+    Top(f32),
+    Bottom(f32),
+}
+
+pub fn tail((centre, top, bottom): (f32, f32, f32), (left, right, card_top, card_bottom): (f32, f32, f32, f32), radius: f32) -> Option<Tail> {
+    let x = centre - left;
+    if x < radius + TAIL || x > right - left - radius - TAIL {
+        return None;
+    }
+    if bottom <= card_top {
+        Some(Tail::Top(x))
+    } else if top >= card_bottom {
+        Some(Tail::Bottom(x))
+    } else {
+        None
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Prompt {
     pub id: u64,
@@ -133,6 +162,24 @@ impl Prompt {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn return_answers_only_an_alert_or_a_confirm() {
+        assert!(return_answers("alert") && return_answers("confirm"));
+        for kind in ["camera", "microphone", "location", PROTECTED_MEDIA, "credentials", "malicious download", "resend form", "certificate"] {
+            assert!(!return_answers(kind), "{kind}");
+        }
+    }
+
+    #[test]
+    fn a_prompt_tail_points_at_the_request_only_from_the_facing_edge() {
+        let card = (100., 500., 60., 140.);
+        assert_eq!(tail((460., 20., 44.), card, 14.), Some(Tail::Top(360.)));
+        assert_eq!(tail((300., 700., 730.), card, 14.), Some(Tail::Bottom(200.)));
+        assert_eq!(tail((60., 20., 44.), card, 14.), None, "beside the card, as in a sidebar");
+        assert_eq!(tail((495., 20., 44.), card, 14.), None, "past the rounded corner");
+        assert_eq!(tail((300., 80., 100.), card, 14.), None, "level with the card");
+    }
 
     #[test]
     fn guarded_clicks_wait_for_a_stable_layout() {

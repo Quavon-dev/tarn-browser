@@ -76,9 +76,16 @@ impl Browser {
         }
     }
 
-    pub fn has_reading_list(&self) -> bool {
-        let Some((private, id)) = self.model.profile() else { return false };
-        browser_core::bookmarks::top_folder(&self.core.store(private).bookmarks(id).unwrap_or_default(), super::tools::READING_LIST).is_some()
+    /// What the Library's home says beside each of its pages, and whether it lists the Reading List.
+    pub fn library_home(&self) -> (library::Counts, bool) {
+        let marks = self.model.profile().map(|(private, id)| self.core.store(private).bookmarks(id).unwrap_or_default()).unwrap_or_default();
+        let stage = |state: &str| match state {
+            "started" => library::DownloadStage::Saving,
+            "flagged" => library::DownloadStage::Held,
+            _ => library::DownloadStage::Ended,
+        };
+        let counts = library::Counts::new(&marks, self.downloads.iter().map(|d| stage(&d.state)), self.snapshots().len(), self.memory_used());
+        (counts, browser_core::bookmarks::reading_list(&marks).is_some())
     }
 
     pub fn open_url(&mut self, url: &str) {

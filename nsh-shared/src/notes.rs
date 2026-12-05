@@ -125,7 +125,7 @@ pub fn pane<H: Host>(host: H) -> AnyElement {
             view()
                 .gap_2()
                 .child(top)
-                .when(has_notes, |v| v.child(signal_field("Search notes", query)).child(segmented(sorts)))
+                .when(has_notes, |v| v.child(signal_field("Search notes", query)).child(segmented("notes-sort", sorts)))
                 .child(list)
                 .child(dynamic(move || (has_notes && !editing.get()).then(|| view().flex_row().child(add()))))
                 .child(editor),

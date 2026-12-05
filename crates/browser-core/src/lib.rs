@@ -59,6 +59,7 @@ pub mod link_status;
 pub mod live_folder;
 pub mod measure;
 pub mod media;
+pub mod menus;
 pub mod motion;
 pub mod notes;
 pub mod onboarding;
@@ -97,6 +98,7 @@ pub mod theme_fetch;
 pub mod theme_library;
 pub mod tls;
 pub mod toast;
+pub mod type_scale;
 pub mod undo;
 pub mod windows;
 

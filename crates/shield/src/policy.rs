@@ -20,6 +20,14 @@ impl ShieldLevel {
         }
     }
 
+    pub fn label(self) -> &'static str {
+        match self {
+            ShieldLevel::Standard => "Standard",
+            ShieldLevel::Strict => "Strict",
+            ShieldLevel::Lockdown => "Lockdown",
+        }
+    }
+
     pub fn parse(s: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|l| l.as_str() == s)
     }
@@ -73,6 +81,7 @@ mod tests {
         assert_eq!(ShieldLevel::effective(ShieldLevel::Strict, None), ShieldLevel::Strict);
         for l in ShieldLevel::ALL {
             assert_eq!(ShieldLevel::parse(l.as_str()), Some(l));
+            assert_eq!(l.label().to_lowercase(), l.as_str());
         }
         assert_eq!(ShieldLevel::parse("off"), None);
     }

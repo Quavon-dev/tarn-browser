@@ -132,6 +132,17 @@ pub fn picture(markup: &str, width: f32, height: f32, words: &[Words], scale: f3
         .children(labels)
 }
 
+/// One side of the Shield card, `back` for its stamps, drawn at `scale`.
+pub fn side(card: &browser_core::shield_card::Card, back: bool, scale: f32) -> View {
+    use browser_core::shield_card::{H, W, face, front};
+    let (base, shapes, labels) = if back { browser_core::shield_card::back(card) } else { front(card, true) };
+    let words: Vec<Words> = labels
+        .iter()
+        .map(|l| Words { x: l.x, y: l.y, anchor: l.anchor, size: l.size, weight: l.weight, fill: l.fill, opacity: l.opacity, text: &l.text })
+        .collect();
+    picture(&face(base, &shapes), W as f32, H as f32, &words, scale)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

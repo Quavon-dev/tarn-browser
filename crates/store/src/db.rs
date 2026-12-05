@@ -386,6 +386,9 @@ const MIGRATIONS: &[&str] = &[
          origin TEXT NOT NULL,
          PRIMARY KEY (profile_id, install_id, origin)
      );",
+    "INSERT INTO settings (key, value) SELECT 'design', CASE value WHEN 'on' THEN 'glass' ELSE 'classic' END FROM settings WHERE key = 'design.liquid'
+         ON CONFLICT (key) DO UPDATE SET value = CASE excluded.value WHEN 'glass' THEN 'glass' ELSE settings.value END;
+     DELETE FROM settings WHERE key = 'design.liquid';",
 ];
 /// Tables that belong to no profile: never exported, reset or synced with one.
 #[cfg(test)]
@@ -2829,6 +2832,32 @@ mod tests {
         }
         conn.pragma_update(None, "user_version", at as i64).unwrap();
         Store { conn, settings_rev: Default::default(), chats_rev: Default::default(), history_revs: Default::default() }
+    }
+
+    #[test]
+    fn the_liquid_glass_switch_becomes_the_glass_style() {
+        let cases = [
+            (Some("glass"), Some("on"), Some("glass")),
+            (Some("glass"), Some("off"), Some("glass")),
+            (Some("classic"), Some("on"), Some("glass")),
+            (Some("classic"), Some("off"), Some("classic")),
+            (None, Some("on"), Some("glass")),
+            (None, Some("off"), Some("classic")),
+            (Some("glass"), None, Some("glass")),
+            (Some("classic"), None, Some("classic")),
+            (None, None, None),
+        ];
+        for (design, liquid, expected) in cases {
+            let mut s = store_before("'design.liquid'");
+            for (key, value) in [("design", design), ("design.liquid", liquid)] {
+                if let Some(value) = value {
+                    s.conn.execute("INSERT INTO settings (key, value) VALUES (?1, ?2)", [key, value]).unwrap();
+                }
+            }
+            s.migrate().unwrap();
+            assert_eq!(s.setting("design").unwrap().as_deref(), expected, "{design:?} {liquid:?}");
+            assert_eq!(s.setting("design.liquid").unwrap(), None);
+        }
     }
 
     #[test]

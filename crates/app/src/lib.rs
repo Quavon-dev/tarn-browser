@@ -333,7 +333,8 @@ impl Browser {
             )
             .children(assistant::render(self, window, cx))
             .child(watch)
-            .children(onboarding::intro_overlay(self, window.viewport_size(), cx))
+            .children(onboarding::tour_overlay(self, window, cx))
+            .children(onboarding::intro_overlay(self, window, cx))
             .into_any_element()
     }
 
@@ -792,7 +793,7 @@ pub fn run() {
     engine::menu::disable_saved_application_state();
     // macOS hands links from other apps to the default browser as an event, also at a cold launch.
     let (urls, mut opened) = futures::channel::mpsc::unbounded();
-    std::thread::spawn(|| std::sync::LazyLock::force(&content::MARK_IMAGE));
+    std::thread::spawn(|| std::sync::LazyLock::force(&content::MARK_IMAGES[0]));
     let app = Application::new().with_assets(ui::icon::Assets);
     #[cfg(windows)]
     let links = urls.clone();
@@ -825,7 +826,7 @@ pub fn run() {
             }
             let disk = &shared::core(cx).disk;
             if browser_core::onboarding::intro_due(disk) && !browser_core::prefs::REDUCE_MOTION.on(disk) {
-                onboarding::prerender_intro_layers();
+                onboarding::warm_intro();
             }
             shared::open_windows(cx);
             if browser_core::onboarding::needed(&shared::core(cx).disk) {
@@ -841,12 +842,10 @@ pub fn run() {
                         first = b.setup.is_none();
                         if !first && !over_link && browser_core::onboarding::take_intro(&b.core.disk) {
                             b.play_setup_intro();
-                            b.warm_intro_layers(cx);
                         }
                     }
                 });
             }
-            onboarding::drop_prerender();
             // A jump-list entry that started Tarn arrives as its arguments, not from a running instance.
             #[cfg(windows)]
             if let [flag, index] = std::env::args().skip(1).collect::<Vec<_>>().as_slice()

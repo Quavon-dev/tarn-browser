@@ -6,12 +6,12 @@ use browser_core::shield_card::date;
 use browser_core::site::{warning_heading, warning_reason, warning_source};
 use nsh_core::prelude::*;
 use shield::Category;
-use tarn_nsh_shared::controls::{secure_button, secure_ghost, secure_surface};
+use tarn_nsh_shared::controls::{lit_secure_surface, secure_button, secure_ghost, warning_band, warning_head};
 
 use super::{Ui, act};
 use crate::browser::Browser;
 use crate::icons;
-use crate::theme::{Secure, TEXT, TEXT_SMALL, TEXT_TITLE, Theme};
+use crate::theme::{Secure, TEXT, TEXT_SMALL, Theme};
 
 /// The warning page, drawn by the shell in place of the web view; nothing of the site is loaded.
 pub(super) fn page(ui: Ui) -> AnyElement {
@@ -22,30 +22,18 @@ pub(super) fn page(ui: Ui) -> AnyElement {
             let origin = url::Url::parse(&blocked.url).map(|u| browser_core::text::bounded_origin(&u.origin().ascii_serialization())).unwrap_or_default();
             let malware = blocked.category == Category::Malware;
             let color = if malware { Secure::danger() } else { Secure::warning() };
-            let mut buttons =
-                view().flex_row().items_center().pt_2().child(secure_button("Go Back", move || act(ui, Browser::leave_blocked), true)).child(view().flex_1());
+            let mut buttons = warning_band(true).child(secure_button("Go Back", move || act(ui, Browser::leave_blocked), true)).child(view().flex_1());
             if malware {
                 buttons = buttons.child(secure_button("Visit Anyway", move || act(ui, Browser::visit_anyway), false));
             }
-            let card = secure_surface(Theme::radius_card())
-                .w(px(520.))
+            let body = view()
                 .p_6()
                 .flex_col()
                 .gap_3()
-                .text_size(px(TEXT))
-                .shadow(Theme::elevation(18., 48.))
-                .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .gap_2()
-                        .child(view().text_color(color).child(icons::icon(icons::SHIELD, 22.)))
-                        .child(text(warning_heading(blocked.category)).text_size(px(TEXT_TITLE)).font_weight(FontWeight::SEMIBOLD)),
-                )
-                .child(text(origin).font_weight(FontWeight::SEMIBOLD).truncate())
+                .child(warning_head(icons::SHIELD, color, warning_heading(blocked.category).to_owned(), origin))
                 .child(text(warning_reason(blocked.category, "computer")).text_color(Secure::muted()))
-                .child(text(warning_source(blocked.category)).text_size(px(TEXT_SMALL)).text_color(Secure::faint()))
-                .child(buttons);
+                .child(text(warning_source(blocked.category)).text_size(px(TEXT_SMALL)).text_color(Secure::faint()));
+            let card = lit_secure_surface(Theme::radius_card(), (18., 48.)).w(px(520.)).flex_col().text_size(px(TEXT)).child(body).child(buttons);
             view().flex_col().flex_1().items_center().pt(px(96.)).px_4().child(card).into_element()
         },
     )
@@ -60,34 +48,19 @@ pub(super) fn cert_page(ui: Ui) -> AnyElement {
         move || {
             let Some(CertPage { error: cert, viewer, .. }) = ui.snap.with(|s| s.cert.clone()) else { return view().into_element() };
             let color = if cert.problem == Problem::Revoked { Secure::danger() } else { Secure::warning() };
-            let actions = view()
-                .flex_row()
-                .items_center()
-                .gap_2()
-                .pt_2()
+            let actions = warning_band(true)
                 .child(secure_button("Go Back", move || act(ui, Browser::leave_blocked), true))
                 .child(view().flex_1())
                 .child(secure_button(if viewer { "Hide Certificate" } else { "Show Certificate" }, move || act(ui, Browser::toggle_cert_viewer), false));
-            let card = secure_surface(Theme::radius_card())
-                .w(px(560.))
+            let body = view()
                 .p_6()
                 .flex_col()
                 .gap_3()
-                .text_size(px(TEXT))
-                .shadow(Theme::elevation(18., 48.))
-                .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .gap_2()
-                        .child(view().text_color(color).child(icons::icon(icons::TRIANGLE_ALERT, 22.)))
-                        .child(text(cert.heading()).text_size(px(TEXT_TITLE)).font_weight(FontWeight::SEMIBOLD)),
-                )
-                .child(text(cert.site()).font_weight(FontWeight::SEMIBOLD).truncate())
+                .child(warning_head(icons::TRIANGLE_ALERT, color, cert.heading().to_owned(), cert.site()))
                 .child(text(cert.reason("computer")).text_color(Secure::muted()))
                 .children((cert.problem != Problem::Revoked).then(|| text(CertError::WARNING).text_size(px(TEXT_SMALL)).text_color(Secure::faint())))
-                .children(viewer.then(|| cert_viewer(&cert)))
-                .child(actions);
+                .children(viewer.then(|| cert_viewer(&cert)));
+            let card = lit_secure_surface(Theme::radius_card(), (18., 48.)).w(px(560.)).flex_col().text_size(px(TEXT)).child(body).child(actions);
             scroll().flex_1().child(view().flex_col().items_center().pt(px(72.)).pb_6().px_4().child(card)).into_element()
         },
     )

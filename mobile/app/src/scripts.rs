@@ -73,6 +73,17 @@ pub enum TransferState {
     Flagged(String),
 }
 
+impl TransferState {
+    pub fn stage(&self) -> browser_core::library::DownloadStage {
+        use browser_core::library::DownloadStage;
+        match self {
+            TransferState::Saving => DownloadStage::Saving,
+            TransferState::Paused => DownloadStage::Paused,
+            TransferState::Flagged(_) => DownloadStage::Held,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Transfer {
     pub id: String,

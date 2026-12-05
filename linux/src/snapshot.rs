@@ -152,6 +152,8 @@ pub struct Snapshot {
     pub rows: Vec<Row>,
     /// Tabs on top: the strip's tabs, pinned ones first (`browser_core::sidebar::strip`); empty at the side.
     pub strip: Vec<Row>,
+    /// The pinned tabs under the start card (`browser_core::sidebar::start_pins`).
+    pub start_pins: Vec<Row>,
     pub tabs_top: bool,
     /// The tile grid above the pinned tabs.
     pub tiles: Vec<Row>,
@@ -187,6 +189,7 @@ pub struct Snapshot {
     /// Whether Clean Up has loose tabs to sort.
     pub cleanable: bool,
     pub compact: bool,
+    pub original_logo: bool,
     pub link_peek: Option<PeekItem>,
     pub mini_window: Option<PeekItem>,
     /// The recent-tab switcher's cards (host and title) and the selected one.
@@ -266,14 +269,16 @@ fn tab_rows(b: &Browser, heavy: &HashSet<TabKey>, zone: Zone, depth: usize, rows
     }
 }
 
-fn strip_rows(b: &Browser, heavy: &HashSet<TabKey>) -> Vec<Row> {
-    if !b.tabs_on_top() {
-        return Vec::new();
-    }
+/// The strip's rows, empty at the side, and the pinned rows under the start card.
+fn strip_rows(b: &Browser, heavy: &HashSet<TabKey>) -> (Vec<Row>, Vec<Row>) {
     let strip = browser_core::sidebar::strip(&b.model);
     let muted = b.muted_sites();
     let row = |k: &TabKey, pinned: bool| Some(Row { pinned, ..tab_row(b, heavy, b.model.tab(*k)?, 0, &muted) });
-    strip.pinned.iter().filter_map(|k| row(k, true)).chain(strip.tabs.iter().filter_map(|k| row(k, false))).collect()
+    let start = strip.start_pins().iter().filter_map(|k| row(k, true)).collect();
+    if !b.tabs_on_top() {
+        return (Vec::new(), start);
+    }
+    (strip.pinned.iter().filter_map(|k| row(k, true)).chain(strip.tabs.iter().filter_map(|k| row(k, false))).collect(), start)
 }
 
 fn tab_list(b: &Browser, heavy: &HashSet<TabKey>, zone: Zone, depth: usize, rows: &mut Vec<Row>) {
@@ -539,6 +544,7 @@ pub fn snapshot_with(b: &Browser, web_shown: bool, heavy: &HashSet<TabKey>) -> S
     let overridden = profile_id.is_some_and(|p| b.core.has_override(private, p, &host));
     let split = b.shown_split().filter(|_| !b.page_fullscreen.is_on());
     let blank = key.is_some() && split.is_none() && (page.url.is_empty() || page.url == crate::browser::START_URL) && page.error.is_none();
+    let (strip, start_pins) = strip_rows(b, heavy);
     Snapshot {
         spaces: (0..b.model.spaces.len())
             .map(|ix| {
@@ -566,7 +572,8 @@ pub fn snapshot_with(b: &Browser, web_shown: bool, heavy: &HashSet<TabKey>) -> S
         secure: !page.url.starts_with("http:"),
         private,
         rows: rows_with(b, heavy),
-        strip: strip_rows(b, heavy),
+        strip,
+        start_pins,
         tabs_top: b.tabs_on_top(),
         tiles: tiles_with(b, heavy),
         views: views(b, web_shown && !blank),
@@ -603,6 +610,7 @@ pub fn snapshot_with(b: &Browser, web_shown: bool, heavy: &HashSet<TabKey>) -> S
         downloading: downloading(b),
         cleanable: browser_core::sidebar::cleanable(&b.model),
         compact: b.compact_toolbar() || b.pref(browser_core::prefs::SIDEBAR_TOOLBAR),
+        original_logo: b.pref(browser_core::prefs::ORIGINAL_LOGO),
         link_peek,
         mini_window,
         switcher: b.switcher.as_ref().filter(|open| open.shown).map(|open| {

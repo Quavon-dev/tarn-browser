@@ -14,9 +14,9 @@ use nsh_core::prelude::*;
 use shield::catalog::Index;
 use store::{Id, InstalledExtension, Store};
 
-use crate::controls::{accent_pill, confirm, group, label, pill, secure_button, switch_row, target_size};
+use crate::controls::{accent_pill, confirm, group, label, pill, secure_button, secure_confirm, switch_row, target_size};
 use crate::icons;
-use crate::panes::{Fold, fold};
+use crate::panes::{Fold, Folds};
 use crate::theme::{Secure, TEXT_SMALL, Theme};
 
 /// What a client gives the Extensions pane.
@@ -429,7 +429,7 @@ fn servers<H: Host>(pane: Pane<H>, r: &InstalledExtension, (granted, every): (Ve
         let r = r.clone();
         controls = controls.child(pill("Allow Every Server\u{2026}", move || {
             let r = r.clone();
-            confirm(title.clone(), detail.clone(), "Allow", move || pane.set_server(&r, EVERY, true));
+            secure_confirm(title.clone(), detail.clone(), "Allow", move || pane.set_server(&r, EVERY, true));
         }));
     }
     out.child(controls)
@@ -606,8 +606,15 @@ fn body<H: Host>(pane: Pane<H>, folds: Signal<Vec<Fold>>) -> View {
                 ),
         )
         .child(section("More"))
-        .children(install::catalog_configured().then(|| fold(folds, Fold::OfficialExtensions, icons::SHIELD_CHECK, None, move || official(pane, &pane.rows()))))
-        .child(fold(folds, Fold::ExtensionAccess, icons::LOCK, None, move || access(pane)))
+        .child({
+            let more = Folds::default();
+            let more = if install::catalog_configured() {
+                more.fold(folds, Fold::OfficialExtensions, icons::SHIELD_CHECK, None, move || official(pane, &pane.rows()))
+            } else {
+                more
+            };
+            more.fold(folds, Fold::ExtensionAccess, icons::LOCK, None, move || access(pane)).view()
+        })
 }
 
 fn access<H: Host>(pane: Pane<H>) -> View {

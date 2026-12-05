@@ -42,6 +42,13 @@ impl Host for Looks {
     fn safe(self) -> bool {
         false
     }
+    fn set_logo(self, original: bool) -> bool {
+        self.0.act(|s| {
+            s.set_switch(browser_core::prefs::ORIGINAL_LOGO, original);
+            Vec::new()
+        });
+        self.with_store(|s| browser_core::prefs::ORIGINAL_LOGO.on(s) == original)
+    }
     fn open_link(self, url: &'static str) {
         self.0.act(|s| {
             s.new_tab(Some(url));

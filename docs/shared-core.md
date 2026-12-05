@@ -168,6 +168,9 @@ Every shell's web view offers the same operations and reports the same events. T
   needs its window (a prompt, an overlay, another tab) and for a tab that is not the active one.
   iOS and Android WebView open their own full-screen window;
 - `DownloadFinished`, `DownloadFailed`, `DownloadsActive`;
+- `pullReload`: iOS and Android, the user pulled the page down from its top; the shell reloads that
+  tab as its Reload button does (`docs/mobile-plan.md` §2). macOS, Windows and Linux have no such
+  gesture and send none;
 - `Closed`: the page closed its window (`window.close()`), which the engine allows only for a
   window a script opened or one with a single page in its history; the shell closes its tab, peek
   or window. macOS and Windows only so far; NSH components are to send `closed`

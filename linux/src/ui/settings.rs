@@ -1,15 +1,15 @@
 // SPDX-FileCopyrightText: The Tarn contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use browser_core::shield_card::{Card, H, SHORT, W, back, day_totals, face, front, front_svg, thousands};
+use browser_core::shield_card::{Card, H, SHORT, W, back, day_totals, face, front, front_svg, stamps_text, thousands};
 use nsh_core::file_dialog::{FileFilter, SaveDialog};
 use nsh_core::prelude::*;
 use shield::{Category, ShieldLevel};
 use tarn_nsh_shared::controls::{described, described_more, empty, list_row, row_action, section_with};
 use tarn_nsh_shared::motion::Smooth;
-use tarn_nsh_shared::panes::{self, Fold, Hit, Pane, TABS};
+use tarn_nsh_shared::panes::{self, Fold, Folds, Hit, Pane, TABS};
 
-use super::panels::{capitalised, levels};
+use super::panels::levels;
 use super::tools::note;
 use super::{Panel, Ui, WINDOWS, act, confirmed, in_other_windows, read};
 use crate::browser::pages::{HISTORY_TEXT, SORT_DOWNLOADS};
@@ -17,7 +17,7 @@ use crate::browser::{Browser, Notice};
 use crate::controls::{accent_pill, choices, group, group_row, icon_pill, label, pill, pill_grid, segmented, small, switch};
 use crate::icons;
 use crate::shortcuts;
-use crate::theme::Theme;
+use crate::theme::{Paint, Theme};
 use crate::webview;
 use browser_core::closed::ARCHIVE_AFTER;
 use browser_core::command::ENGINES;
@@ -26,9 +26,12 @@ use browser_core::prefs::{
     CLOSE_SELECTS_PREVIOUS, GESTURES, MINI_WINDOW, MINI_WINDOW_CHOICES, MINI_WINDOW_NOTE, NEW_TAB_START_PAGE, SHIELD_SITES, TEAR_OFF_TEMPORARY,
 };
 use browser_core::settings::{self as prefs, LIVE_TABS, LIVE_TABS_KEY, SEARCH_SHORTCUTS, SLEEP_AFTER_DEFAULT, SLEEP_AFTER_KEY, SUGGESTIONS};
+use browser_core::settings_layout::{self, Connection, SiteSection};
+use browser_core::theme_fetch::DOWNLOADS_SETTING;
 
 const SEARCH_WIDTH: f32 = 180.;
 const CONTENT_WIDTH: f32 = 720.;
+const TAB_HEIGHT: f32 = 52.;
 const CARD_SCALE: u32 = 3;
 
 #[derive(Clone, Copy)]
@@ -112,22 +115,21 @@ fn flip(ui: Ui) {
 fn shield_card(ui: Ui, card: Card) -> AnyElement {
     super::themed(move || {
         let flipped = ui.card_back.get_untracked();
-        let dark = !Theme::is_light();
-        let (sky, shapes, labels) = if flipped { back(&card, dark) } else { front(&card, true, dark) };
+        let (base, shapes, labels) = if flipped { back(&card) } else { front(&card, true) };
         let counts = card.counters.iter().map(|(name, n)| format!("{name}: {}", thousands((*n).max(0) as u64))).collect::<Vec<_>>().join(", ");
-        let name = if flipped { format!("Shield card, stamps side: {}", card.stamps.join(", ")) } else { format!("Shield card of {}: {counts}", card.name) };
+        let name = if flipped { format!("Shield card, stamps side: {}", stamps_text(&card.stamps)) } else { format!("Shield card of {}: {counts}", card.name) };
         crate::controls::pressable(name, move || flip(ui))
             .w(px(W as f32))
             .h(px(H as f32))
             .flex_none()
             .rounded(px(Theme::radius_card()))
             .shadow(Theme::elevation(10., 30.))
-            .child(tarn_nsh_shared::card::picture(&face(sky, &shapes), W as f32, H as f32, &words(&labels), 1.))
+            .child(tarn_nsh_shared::card::picture(&face(base, &shapes), W as f32, H as f32, &words(&labels), 1.))
     })
 }
 
 fn save_card(ui: Ui, card: Card) {
-    let svg = front_svg(&card, true, !Theme::is_light());
+    let svg = front_svg(&card, true);
     let dialog =
         SaveDialog::new().file_name("Tarn Shield card.png").filter(FileFilter::new("PNG image", ["png"])).directory(crate::webview::session::downloads_dir());
     ui.root.run(|| {
@@ -193,7 +195,12 @@ fn hero(ui: Ui, card: Card, level: ShieldLevel, private: bool) -> View {
             )
             .child(view().flex_row().gap_3().children(numbers))
             .child(
-                view().flex_row().items_center().gap_2().child(label(level_name).flex_1()).child(segmented(levels(), level, move |l| super::pick_level(ui, l))),
+                view()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .child(label(level_name).flex_1())
+                    .child(segmented("default-shield", levels(), level, move |l| super::pick_level(ui, l))),
             )
             .child(super::lockdown_confirm(ui))
             .child(actions),
@@ -244,7 +251,7 @@ fn shortcut_rows(ui: Ui) -> View {
     out = out.child(group().child(described(
         setting_row(
             browser_core::onboarding::CTRL_TAB,
-            segmented(modes, mode, move |m| {
+            segmented("ctrl-tab", modes, mode, move |m| {
                 let result = read(ui, |b| shortcuts::set_ctrl_tab(&b.core.disk, m)).unwrap_or(Ok(()));
                 ui.shortcut_error.set(result.err());
                 ui.keys_rev.update(|r| *r += 1);
@@ -360,7 +367,12 @@ fn permissions(ui: Ui) -> View {
         };
         let forget = set.clone();
         list_row(ix, p.site.clone(), p.label.clone())
-            .child(segmented(vec![(true, "Allow".to_owned()), (false, "Block".to_owned())], p.allowed, move |allow| set(Some(allow))))
+            .child(segmented(
+                format!("permission-{}-{}", p.origin, p.kind),
+                vec![(true, "Allow".to_owned()), (false, "Block".to_owned())],
+                p.allowed,
+                move |allow| set(Some(allow)),
+            ))
             .child(row_action(icons::TRASH, format!("Forget {} for {}", p.label, p.site), move || forget(None)))
             .into_element()
     }))
@@ -373,7 +385,7 @@ fn overrides(ui: Ui) -> View {
     }
     group().children(rows.into_iter().enumerate().map(|(ix, (host, level))| {
         let name = engine::view_policy::title(&host);
-        list_row(ix, name.clone(), capitalised(level.as_str()))
+        list_row(ix, name.clone(), level.label())
             .child(row_action(icons::TRASH, format!("Remove the override for {name}"), move || remove_override(ui, host.clone())))
             .into_element()
     }))
@@ -455,8 +467,8 @@ fn data_row(name: &str, detail: &str, action: AnyElement) -> View {
         .px_3()
         .py_2()
         .min_h(px(40.))
-        .border_b_1()
-        .border_color(Theme::separator())
+        .relative()
+        .child(tarn_nsh_shared::grouped::rule())
         .child(view().flex_1().min_w(px(200.)).child(label(name.to_owned())).when(!detail.is_empty(), |v| v.child(small(detail.to_owned()))))
         .child(action)
 }
@@ -572,13 +584,14 @@ fn tab_button(name: String, glyph: &'static str, selected: bool, dimmed: bool, o
         .flex_col()
         .items_center()
         .gap_1()
+        .justify_center()
         .min_w(px(76.))
         .max_w(px(140.))
-        .px(px(10.))
-        .pt(px(6.))
-        .pb(px(4.))
-        .rounded(px(Theme::radius_row()))
-        .bg(if selected { Theme::selected() } else { rgba(0) })
+        .h(px(TAB_HEIGHT))
+        .px(px(12.))
+        .rounded(px(Theme::radius_control(TAB_HEIGHT)))
+        .bg(if selected { Theme::lifted() } else { rgba(0) })
+        .when(selected, |r| r.raised())
         .smooth()
         .hover(|s| s.bg(Theme::hover()))
         .when(dimmed, |r| r.opacity(0.4))
@@ -633,8 +646,6 @@ fn bar(ui: Ui, current: Pane) -> View {
         .flex_col()
         .gap_1()
         .pb_2()
-        .border_b_1()
-        .border_color(Theme::hairline())
         .child(
             view()
                 .flex_row()
@@ -672,31 +683,31 @@ fn results(ui: Ui, current: Pane) -> AnyElement {
                 .gap(px(2.))
                 .pt_4()
                 .pb_4()
-                .child(tarn_nsh_shared::controls::caps_label("Found"))
+                .child(tarn_nsh_shared::controls::small_label("Found"))
                 .child(group().p_1().children(rows.collect::<Vec<_>>())),
         )
     })
     .into_element()
 }
 
-fn disclosure(name: &'static str, glyph: &'static str, summary: String, open: bool, toggle: impl Fn() + 'static) -> View {
-    let head = crate::controls::pressable(name, toggle)
+fn disclosure(name: &'static str, glyph: &'static str, summary: String, open: bool, toggle: impl Fn() + 'static) -> nsh_base::ButtonElement {
+    crate::controls::pressable(name, toggle)
         .flex_row()
         .items_center()
         .gap_3()
         .px_3()
         .py_2()
         .min_h(px(48.))
-        .rounded(px(Theme::radius_group()))
+        .relative()
         .smooth()
         .hover(|s| s.bg(Theme::hover()))
+        .child(tarn_nsh_shared::grouped::rule())
         .child(crate::icons::icon(glyph, 16.))
         .child(view().flex_col().flex_1().min_w(px(0.)).child(label(name)).child(small(summary)))
-        .child(crate::icons::icon(if open { icons::CHEVRON_DOWN } else { icons::CHEVRON_RIGHT }, 14.));
-    view().pt_2().child(group().child(head))
+        .child(crate::icons::icon(if open { icons::CHEVRON_DOWN } else { icons::CHEVRON_RIGHT }, 14.))
 }
 
-fn more_row(ui: Ui, pane: Pane, current: Pane) -> View {
+fn more_row(ui: Ui, pane: Pane, current: Pane) -> nsh_base::ButtonElement {
     let info = panes::info(pane);
     let open = pane == current;
     let main = panes::first(panes::tab_of(pane));
@@ -705,6 +716,14 @@ fn more_row(ui: Ui, pane: Pane, current: Pane) -> View {
         ui.settings_search_fold.set(None);
         open_pane(ui, if open { main } else { pane })
     })
+}
+
+/// The More heading over `folds`, joined by the tab's More panes when `pane` is its last main pane.
+fn more(ui: Ui, pane: Pane, folds: Folds) -> View {
+    let tab = &TABS[panes::tab_of(pane)];
+    let current = ui.settings_pane.get_untracked();
+    let panes = if tab.main.last() == Some(&pane) { tab.more } else { &[] };
+    view().flex_col().child(section_with("More", "")).child(panes.iter().fold(folds, |f, &p| f.row(more_row(ui, p, current))).view())
 }
 
 pub fn settings_panel(ui: Ui) -> AnyElement {
@@ -722,14 +741,8 @@ pub fn settings_panel(ui: Ui) -> AnyElement {
         let head = if ix == 0 { view() } else { captioned(panes::name(pane), "").pt_5() };
         body = body.children(pane_body(ui, pane, head));
     }
-    if !tab.more.is_empty() && !matches!(tab.main[0], Pane::Search | Pane::General) {
-        body = body.child(section_with("More", ""));
-    }
-    for &pane in tab.more {
-        body = body.child(more_row(ui, pane, current));
-        if pane == current {
-            body = body.children(pane_body(ui, pane, view().flex_col()).map(|b| b.pl_3()));
-        }
+    if tab.more.contains(&current) {
+        body = body.children(pane_body(ui, current, view().flex_col()).map(|b| b.pl_3()));
     }
     view()
         .flex_col()
@@ -738,9 +751,7 @@ pub fn settings_panel(ui: Ui) -> AnyElement {
         .p_4()
         .rounded(px(Theme::radius_card()))
         .bg(Theme::panel())
-        .border_1()
-        .border_color(Theme::surface_edge())
-        .shadow(Theme::elevation(18., 48.))
+        .shadow(Theme::raise().into_iter().chain(Theme::elevation(18., 48.)).collect::<Vec<_>>())
         .child(bar(ui, current))
         .child(
             scroll().flex_1().child(
@@ -792,9 +803,8 @@ fn pane_body(ui: Ui, pane: Pane, head: View) -> Option<View> {
                     .gap_1()
                     .h(px(24.))
                     .px_2()
-                    .rounded(px(Theme::radius_small()))
-                    .border_1()
-                    .border_color(Theme::hairline())
+                    .rounded(px(Theme::radius_control(24.)))
+                    .sunken()
                     .text_color(Theme::muted())
                     .child(crate::icons::icon(crate::icons::LOCK, 11.))
                     .child(small(kept));
@@ -803,10 +813,10 @@ fn pane_body(ui: Ui, pane: Pane, head: View) -> Option<View> {
                     .gap_4()
                     .child(view().flex_row().child(view().flex_1()).child(chip))
                     .child(hero(ui, card.clone(), level, private))
-                    .child(panes::fold(ui.settings_folds, Fold::Week, icons::GAUGE, None, move || week(ui, &card)))
                     .child(overview(ui))
+                    .child(more(ui, pane, Folds::default().fold(ui.settings_folds, Fold::Week, icons::GAUGE, None, move || week(ui, &card))))
             }
-            None => body.child(note("No profile is open.")),
+            None => body.child(note("No profile is open.")).child(more(ui, pane, Folds::default())),
         },
         Pane::General => body
             .child(
@@ -815,18 +825,21 @@ fn pane_body(ui: Ui, pane: Pane, head: View) -> Option<View> {
                         .child(pill("Start\u{2026}", move || super::onboarding::reopen(ui))),
                 ),
             )
-            .child(section_with("More", ""))
-            .child(panes::fold(ui.settings_folds, Fold::About, icons::INFO, None, move || {
-                view()
-                    .flex_row()
-                    .flex_wrap()
-                    .gap_2()
-                    .child(link_pill(ui, browser_core::LICENCE, browser_core::LICENCE_URL))
-                    .child(link_pill(ui, "Source code", browser_core::SOURCE_URL))
-                    .child(link_pill(ui, "Privacy notice", browser_core::PRIVACY_URL))
-                    .child(link_pill(ui, "Imprint", browser_core::IMPRINT_URL))
-                    .child(link_pill(ui, "Open-source licences", browser_core::LINUX_LICENCES_URL))
-            })),
+            .child(more(
+                ui,
+                pane,
+                Folds::default().fold(ui.settings_folds, Fold::About, icons::INFO, None, move || {
+                    view()
+                        .flex_row()
+                        .flex_wrap()
+                        .gap_2()
+                        .child(link_pill(ui, browser_core::LICENCE, browser_core::LICENCE_URL))
+                        .child(link_pill(ui, "Source code", browser_core::SOURCE_URL))
+                        .child(link_pill(ui, "Privacy notice", browser_core::PRIVACY_URL))
+                        .child(link_pill(ui, "Imprint", browser_core::IMPRINT_URL))
+                        .child(link_pill(ui, "Open-source licences", browser_core::LINUX_LICENCES_URL))
+                }),
+            )),
         Pane::Appearance => body.child(view().pt_3().child(super::appearance::pane(ui))),
         Pane::Tabs => {
             let archive_options: Vec<(usize, String)> = ARCHIVE_AFTER.iter().enumerate().map(|(ix, (name, _))| (ix, (*name).to_owned())).collect();
@@ -836,8 +849,6 @@ fn pane_body(ui: Ui, pane: Pane, head: View) -> Option<View> {
                     Some(more) => described_more(row, note.to_owned(), more.to_owned()),
                     None => described(row, note.to_owned()),
                 }
-                .border_b_1()
-                .border_color(Theme::separator())
             };
             body.child(captioned("Memory", "Sleeping tabs reload when you return; pinned tabs and tabs playing media stay awake."))
                 .child(
@@ -913,43 +924,47 @@ fn pane_body(ui: Ui, pane: Pane, head: View) -> Option<View> {
                 )
                 .child(section_with("Suggestions", ""))
                 .child(group().child(described(switch(suggestions, "Suggest open tabs and history", toggle(SUGGESTIONS)), prefs::SUGGESTIONS_NOTE)))
-                .child(section_with("More", ""))
-                .child(panes::fold(ui.settings_folds, Fold::SearchMore, icons::ZAP, None, move || {
-                    group().child(described(switch(shortcuts, "Search shortcuts", toggle_off(SEARCH_SHORTCUTS)), prefs::SEARCH_SHORTCUTS_NOTE)).child(
-                        described_more(
-                            switch(history_text, "Search the text of visited pages", toggle_off(HISTORY_TEXT)),
-                            "Keeps up to 4 KB of each page's text on this computer.",
-                            prefs::HISTORY_TEXT_MORE,
-                        ),
-                    )
-                }))
-                .child(panes::fold(ui.settings_folds, Fold::Links, icons::LINK, None, move || {
-                    group()
-                        .child(described_more(
-                            setting_row(
-                                "Open links from other apps in",
-                                choices(
-                                    "Open links from other apps in",
-                                    vec![(true, MINI_WINDOW_CHOICES[0].to_owned()), (false, MINI_WINDOW_CHOICES[1].to_owned())],
-                                    read(ui, |b| b.pref(MINI_WINDOW)).unwrap_or(MINI_WINDOW.default),
-                                    move |on| act(ui, move |b| b.set_pref(MINI_WINDOW, on)),
+                .child(more(
+                    ui,
+                    pane,
+                    Folds::default()
+                        .fold(ui.settings_folds, Fold::SearchMore, icons::ZAP, None, move || {
+                            group().child(described(switch(shortcuts, "Search shortcuts", toggle_off(SEARCH_SHORTCUTS)), prefs::SEARCH_SHORTCUTS_NOTE)).child(
+                                described_more(
+                                    switch(history_text, "Search the text of visited pages", toggle_off(HISTORY_TEXT)),
+                                    "Keeps up to 4 KB of each page's text on this computer.",
+                                    prefs::HISTORY_TEXT_MORE,
                                 ),
-                            ),
-                            MINI_WINDOW_NOTE.0,
-                            MINI_WINDOW_NOTE.1,
-                        ))
-                        .child(described_more(
-                            switch(localhost, "Open localhost links from other apps", toggle(LOCALHOST_FROM_APPS)),
-                            "A link to this computer opens like a typed address and may lead elsewhere on your network. Off: Tarn refuses it.",
-                            format!("{} Applies to every profile.", prefs::LOCALHOST_MORE),
-                        ))
-                }))
-                .child(panes::fold(ui.settings_folds, Fold::Downloads, icons::FILE_DOWN, None, move || {
-                    group().child(described(
-                        switch(sort, "Sort downloads into folders", toggle_off(SORT_DOWNLOADS)),
-                        "Images, Videos, Audio, Documents, Archives and Installers inside Downloads.",
-                    ))
-                }))
+                            )
+                        })
+                        .fold(ui.settings_folds, Fold::Links, icons::LINK, None, move || {
+                            group()
+                                .child(described_more(
+                                    setting_row(
+                                        "Open links from other apps in",
+                                        choices(
+                                            "Open links from other apps in",
+                                            vec![(true, MINI_WINDOW_CHOICES[0].to_owned()), (false, MINI_WINDOW_CHOICES[1].to_owned())],
+                                            read(ui, |b| b.pref(MINI_WINDOW)).unwrap_or(MINI_WINDOW.default),
+                                            move |on| act(ui, move |b| b.set_pref(MINI_WINDOW, on)),
+                                        ),
+                                    ),
+                                    MINI_WINDOW_NOTE.0,
+                                    MINI_WINDOW_NOTE.1,
+                                ))
+                                .child(described_more(
+                                    switch(localhost, "Open localhost links from other apps", toggle(LOCALHOST_FROM_APPS)),
+                                    "A link to this computer opens like a typed address and may lead elsewhere on your network. Off: Tarn refuses it.",
+                                    format!("{} Applies to every profile.", prefs::LOCALHOST_MORE),
+                                ))
+                        })
+                        .fold(ui.settings_folds, Fold::Downloads, icons::FILE_DOWN, None, move || {
+                            group().child(described(
+                                switch(sort, "Sort downloads into folders", toggle_off(SORT_DOWNLOADS)),
+                                "Images, Videos, Audio, Documents, Archives and Installers inside Downloads.",
+                            ))
+                        }),
+                ))
         }
         Pane::Privacy => {
             let (shield_sites, zoom_rows, sites) = read(ui, |b| {
@@ -966,6 +981,7 @@ fn pane_body(ui: Ui, pane: Pane, head: View) -> Option<View> {
                 }
             };
             let (filter_updates, filter_status) = read(ui, Browser::filter_updates).unwrap_or_default();
+            let downloads = read(ui, |b| b.setting_on(DOWNLOADS_SETTING)).unwrap_or(true);
             let filter = |on: bool, name: &str, note: &str, toggle: Box<dyn Fn()>| described(switch(on, name, toggle), note.to_owned());
             let lists = [
                 on("ads"),
@@ -976,111 +992,126 @@ fn pane_body(ui: Ui, pane: Pane, head: View) -> Option<View> {
                 sets.contains(&Category::Malware),
                 sets.contains(&Category::Adult),
             ];
-            let blocking = browser_core::settings_layout::blocking_summary(lists.iter().filter(|on| **on).count(), lists.len());
+            let blocking = settings_layout::blocking_summary(lists.iter().filter(|on| **on).count(), lists.len());
             let [ads, trackers, annoyances, youtube, popups, malware, adult] = lists;
-            body.child(panes::fold(ui.settings_folds, Fold::Blocking, icons::SHIELD_CHECK, blocking, move || {
-                view()
-                    .flex_col()
-                    .child(
-                        group()
-                            .child(switch(ads, "Block ads", toggle("block_ads")))
-                            .child(switch(trackers, "Block trackers", toggle("block_trackers")))
-                            .child(filter(
-                                annoyances,
-                                "Block cookie banners",
-                                "EasyList Cookie and uBlock Cookie Notices hide consent pop-ups. Nothing is accepted or refused for you.",
-                                Box::new(toggle("block_annoyances")),
-                            ))
-                            .child(filter(
-                                youtube,
-                                "Block YouTube ads",
-                                "Removes ads from YouTube's player data and hides ad slots. If videos stop playing, turn this off.",
-                                Box::new(toggle(shield::groups::YOUTUBE_SETTING)),
-                            ))
-                            .child(filter(
-                                popups,
-                                "Block pop-ups and ad redirects",
-                                "Pages open windows only when you click, never to known pop-up ad sites, and cannot send you to one.",
-                                Box::new(toggle_set(Category::Popups)),
-                            ))
-                            .child(filter(
-                                malware,
-                                "Block dangerous sites",
-                                "Malware, phishing and scam sites get a warning page.",
-                                Box::new(toggle_set(Category::Malware)),
-                            ))
-                            .child(filter(
-                                adult,
-                                "Block adult content",
-                                "Adult sites get a warning page with no way past it.",
-                                Box::new(toggle_set(Category::Adult)),
-                            )),
-                    )
-                    .child(note("Filter lists apply to pages loaded after a change; they need the signed list bundle.").pt_1())
-                    .children(browser_core::onboarding::privacy::choice(SHIELD_SITES).map(|c| {
-                        view().flex_col().child(section_with("Shield card", "")).child(group().child(described(
-                            switch(shield_sites, c.name, move || act(ui, |b| b.set_choice(SHIELD_SITES, !b.pref(SHIELD_SITES)))),
-                            c.note,
-                        )))
-                    }))
-            }))
-            .child(panes::fold(ui.settings_folds, Fold::Sites, icons::GLOBE, browser_core::settings_layout::sites_summary(sites), move || {
-                view()
-                    .flex_col()
-                    .child(captioned("Site overrides", "Shield levels you set for single sites."))
-                    .child(overrides(ui))
-                    .child(section_with("Muted sites", ""))
-                    .child(site_list(ui, muted.clone(), "No muted sites. Mute Site in a tab's panel or the command bar silences one.", icons::VOLUME_2, "Unmute", |b, host| b.unmute_site(host)))
-                    .child(section_with("Sites without ad, tracker and cookie-banner blocking", ""))
-                    .child(site_list(
-                        ui,
-                        paused.clone(),
-                        "Blocking runs on every site. Turn it off for one with the Shield button in the address bar.",
-                        icons::SHIELD_CHECK,
-                        "Turn blocking on for",
-                        |b, host| b.set_site_paused(host, false),
-                    ))
-                    .child(
+            body.child(
+                Folds::default()
+                    .fold(ui.settings_folds, Fold::Blocking, icons::SHIELD_CHECK, blocking, move || {
                         view()
-                            .flex_row()
-                            .items_end()
-                            .child(section_with("Site zoom levels", "").flex_1())
-                            .children(has_zooms.then(|| confirmed(ui, "zooms".to_owned(), "Reset All", move || remove_zoom(ui, None)))),
-                    )
-                    .child(zooms(ui, zoom_rows.clone()))
-                    .child(section_with("Hidden elements", ""))
-                    .child(hidden(ui, private))
-                    .child(captioned("Site answers", "A site you forget asks again next time; Lockdown sites never ask."))
-                    .child(permissions(ui))
-            }))
-            .child(panes::fold(ui.settings_folds, Fold::Connections, icons::LINK, None, move || {
-                let line = format!("GitHub, once a day. {filter_status}");
-                let updates = match filter_updates {
-                    Some(on) => described(switch(on, "Download filter-list updates", toggle(shield::update::SETTING)), line),
-                    None => list_row(0, "Filter-list updates", line),
-                };
-                view().flex_col().child(group().child(updates)).child(
-                    note("Pages you open connect wherever they link to; this list covers Tarn itself. GitHub sees your IP address when Tarn checks for filter lists; turning updates off keeps the installed lists.")
-                        .pt_1(),
-                )
-            }))
-                .child(captioned("Your data", "Files you downloaded stay in Downloads."))
-                .child(
-                    group()
-                        .children((!private).then(|| data_row("Export this profile's data", "As JSON", pill("Export…", move || export_profile(ui)).into_element())))
-                        .child(data_row(
-                            "Clear browsing history",
-                            "Also site icons, zoom levels, protected sites and hidden elements",
-                            super::clear_history_choice(ui, "Clear…"),
-                        ))
-                        .child(data_row("Clear the download list", "", confirmed(ui, "download list".to_owned(), "Clear", move || act(ui, |b| b.clear_downloads()))))
-                        .child(data_row("Clear cookies and website data", "", confirmed(ui, "data".to_owned(), "Clear", clear_data)))
-                        .child(data_row(
-                            "Delete everything in this profile",
-                            "Spaces, tabs, history, cookies, site data and site settings. Cookies and site data shared with another profile are deleted there too.",
-                            confirmed(ui, "delete".to_owned(), "Delete", move || delete_profile_data(ui)),
-                        )),
-                )
+                            .flex_col()
+                            .child(
+                                group()
+                                    .child(switch(ads, "Block ads", toggle("block_ads")))
+                                    .child(switch(trackers, "Block trackers", toggle("block_trackers")))
+                                    .child(filter(
+                                        annoyances,
+                                        "Block cookie banners",
+                                        "EasyList Cookie and uBlock Cookie Notices hide consent pop-ups. Nothing is accepted or refused for you.",
+                                        Box::new(toggle("block_annoyances")),
+                                    ))
+                                    .child(filter(
+                                        youtube,
+                                        "Block YouTube ads",
+                                        "Removes ads from YouTube's player data and hides ad slots. If videos stop playing, turn this off.",
+                                        Box::new(toggle(shield::groups::YOUTUBE_SETTING)),
+                                    ))
+                                    .child(filter(
+                                        popups,
+                                        "Block pop-ups and ad redirects",
+                                        "Pages open windows only when you click, never to known pop-up ad sites, and cannot send you to one.",
+                                        Box::new(toggle_set(Category::Popups)),
+                                    ))
+                                    .child(filter(
+                                        malware,
+                                        "Block dangerous sites",
+                                        "Malware, phishing and scam sites get a warning page.",
+                                        Box::new(toggle_set(Category::Malware)),
+                                    ))
+                                    .child(filter(
+                                        adult,
+                                        "Block adult content",
+                                        "Adult sites get a warning page with no way past it.",
+                                        Box::new(toggle_set(Category::Adult)),
+                                    )),
+                            )
+                            .child(note("Filter lists apply to pages loaded after a change; they need the signed list bundle.").pt_1())
+                            .children(browser_core::onboarding::privacy::choice(SHIELD_SITES).map(|c| {
+                                view().flex_col().child(section_with("Shield card", "")).child(group().child(described(
+                                    switch(shield_sites, c.name, move || act(ui, |b| b.set_choice(SHIELD_SITES, !b.pref(SHIELD_SITES)))),
+                                    c.note,
+                                )))
+                            }))
+                    })
+                    .fold(ui.settings_folds, Fold::Sites, icons::GLOBE, settings_layout::sites_summary(sites), move || {
+                        view()
+                            .flex_col()
+                            .child(captioned(SiteSection::Overrides.title(), "Shield levels you set for single sites."))
+                            .child(overrides(ui))
+                            .child(section_with(SiteSection::Paused.title(), ""))
+                            .child(site_list(
+                                ui,
+                                paused.clone(),
+                                "Blocking runs on every site. Turn it off for one with the Shield button in the address bar.",
+                                icons::SHIELD_CHECK,
+                                "Turn blocking on for",
+                                |b, host| b.set_site_paused(host, false),
+                            ))
+                            .child(
+                                view()
+                                    .flex_row()
+                                    .items_end()
+                                    .child(section_with(SiteSection::Zooms.title(), "").flex_1())
+                                    .children(has_zooms.then(|| confirmed(ui, "zooms".to_owned(), "Reset All", move || remove_zoom(ui, None)))),
+                            )
+                            .child(zooms(ui, zoom_rows.clone()))
+                            .child(section_with(SiteSection::Muted.title(), ""))
+                            .child(site_list(
+                                ui,
+                                muted.clone(),
+                                "No muted sites. Mute Site in a tab's panel or the command bar silences one.",
+                                icons::VOLUME_2,
+                                "Unmute",
+                                |b, host| b.unmute_site(host),
+                            ))
+                            .child(section_with(SiteSection::Hidden.title(), ""))
+                            .child(hidden(ui, private))
+                            .child(captioned(SiteSection::Answers.title(), settings_layout::ANSWERS_NOTE))
+                            .child(permissions(ui))
+                    })
+                    .fold(ui.settings_folds, Fold::Connections, icons::LINK, None, move || {
+                        let rows = settings_layout::connections(&settings_layout::Connections { filters: &filter_status, updates: None, translation: false });
+                        let rows = rows.into_iter().enumerate().map(|(ix, c)| match c.connection {
+                            Connection::FilterUpdates if filter_updates.is_some() => {
+                                described(switch(filter_updates == Some(true), c.name, toggle(shield::update::SETTING)), c.detail)
+                            }
+                            Connection::Downloads => described(switch(downloads, c.name, toggle(DOWNLOADS_SETTING)), c.detail),
+                            _ => list_row(ix, c.name, c.detail),
+                        });
+                        view().flex_col().child(group().children(rows)).child(note(settings_layout::CONNECTIONS_NOTE).pt_1())
+                    })
+                    .view(),
+            )
+            .child(captioned("Your data", "Files you downloaded stay in Downloads."))
+            .child(
+                group()
+                    .children((!private).then(|| data_row("Export this profile's data", "As JSON", pill("Export…", move || export_profile(ui)).into_element())))
+                    .child(data_row(
+                        "Clear browsing history",
+                        "Also site icons, zoom levels, protected sites and hidden elements",
+                        super::clear_history_choice(ui, "Clear…"),
+                    ))
+                    .child(data_row(
+                        "Clear the download list",
+                        "",
+                        confirmed(ui, "download list".to_owned(), "Clear", move || act(ui, |b| b.clear_downloads())),
+                    ))
+                    .child(data_row("Clear cookies and website data", "", confirmed(ui, "data".to_owned(), "Clear", clear_data)))
+                    .child(data_row(
+                        "Delete everything in this profile",
+                        "Spaces, tabs, history, cookies, site data and site settings. Cookies and site data shared with another profile are deleted there too.",
+                        confirmed(ui, "delete".to_owned(), "Delete", move || delete_profile_data(ui)),
+                    )),
+            )
         }
         Pane::Profiles => body
             .child(view().flex_row().gap_2().pt_3().child(pill("Memory", move || super::show(ui, Panel::Memory))).child(accent_pill(
@@ -1096,9 +1127,11 @@ fn pane_body(ui: Ui, pane: Pane, head: View) -> Option<View> {
         Pane::Shortcuts => body.child(view().pt_3().child(shortcut_rows(ui))),
         Pane::Snippets => body.child(view().pt_3().child(tarn_nsh_shared::snippets::pane(Notes(ui)))),
         Pane::Notes => body.child(view().pt_3().child(tarn_nsh_shared::notes::pane(Notes(ui)))),
-        Pane::Ai => body
-            .child(view().pt_3().child(tarn_nsh_shared::assistant::settings_pane(super::assistant::Host(ui), ui.chat, ui.settings_folds)))
-            .child(panes::fold(ui.settings_folds, Fold::AgentControl, icons::CODE, None, move || super::agent::settings(ui))),
+        Pane::Ai => {
+            body.child(view().pt_3().child(tarn_nsh_shared::assistant::settings_pane(super::assistant::Host(ui), ui.chat, ui.settings_folds, move |more| {
+                more.fold(ui.settings_folds, Fold::AgentControl, icons::CODE, None, move || super::agent::settings(ui))
+            })))
+        }
         Pane::Extensions => body.child(view().pt_3().child(super::extensions::pane(ui))),
         Pane::Developer => super::devtools::pane(ui, body),
         Pane::Sync => body.child(view().pt_3().child(super::sync::pane(ui))),

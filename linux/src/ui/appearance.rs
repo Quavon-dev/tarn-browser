@@ -49,6 +49,10 @@ impl Host for Looks {
     fn system_light(self) -> bool {
         !dark()
     }
+    fn set_logo(self, original: bool) -> bool {
+        super::set_pref(browser_core::prefs::ORIGINAL_LOGO, original);
+        self.with_store(|s| browser_core::prefs::ORIGINAL_LOGO.on(s) == original)
+    }
     fn open_link(self, url: &'static str) {
         self.0.panel.set(super::Panel::None);
         super::act(self.0, |b| {
@@ -133,7 +137,7 @@ fn layout(ui: Ui) -> Layout {
                 "Design",
                 DESIGN_NOTE.0,
                 Some(DESIGN_NOTE.1),
-                segmented(options(&["Sidebar", "Classic", "Compact"]), toolbar, move |ix| {
+                segmented("toolbar", options(&["Sidebar", "Classic", "Compact"]), toolbar, move |ix| {
                     super::set_pref(SIDEBAR_TOOLBAR, ix == 0);
                     if ix > 0 {
                         super::set_pref(COMPACT_TOOLBAR, ix == 2);
@@ -144,7 +148,7 @@ fn layout(ui: Ui) -> Layout {
                 "Tabs",
                 "In the sidebar, or in a strip across the top with the sidebar hidden.",
                 None,
-                segmented([(false, "Sidebar".to_owned()), (true, "Top".to_owned())].to_vec(), top, super::set_tabs_on_top),
+                segmented("tabs-on-top", [(false, "Sidebar".to_owned()), (true, "Top".to_owned())].to_vec(), top, super::set_tabs_on_top),
             ),
             frame_row(ui),
         ],
@@ -153,7 +157,7 @@ fn layout(ui: Ui) -> Layout {
                 "Pinned sites",
                 TileShape::NOTE,
                 None,
-                segmented(options(&TileShape::NAMES), TileShape::new(on(SMALL_TILES), on(WIDE_TILES)).index(), |ix| {
+                segmented("tile-shape", options(&TileShape::NAMES), TileShape::new(on(SMALL_TILES), on(WIDE_TILES)).index(), |ix| {
                     TileShape::from_index(ix).switches().into_iter().for_each(|(switch, on)| super::set_pref(switch, on));
                 }),
             ),
@@ -161,7 +165,7 @@ fn layout(ui: Ui) -> Layout {
                 "Groups and folders",
                 GROUPS_NOTE.0,
                 Some(GROUPS_NOTE.1),
-                segmented([(true, "Cards".to_owned()), (false, "Classic".to_owned())].to_vec(), on(SIDEBAR_CARDS), set(SIDEBAR_CARDS)),
+                segmented("sidebar-cards", [(true, "Cards".to_owned()), (false, "Classic".to_owned())].to_vec(), on(SIDEBAR_CARDS), set(SIDEBAR_CARDS)),
             ),
             toggle(SIDEBAR_CHATS, "Chats", "Your latest assistant chats under the pinned sites, while the profile's AI is on.", None),
             toggle(SIDEBAR_BOOKMARKS, "Bookmarks", "The profile's bookmarks and folders, folded until you open them.", None),
@@ -172,7 +176,7 @@ fn layout(ui: Ui) -> Layout {
                 "Tab previews",
                 PREVIEWS_NOTE.0,
                 Some(PREVIEWS_NOTE.1),
-                segmented(options(&["Page", "Title", "Off"]), previews, move |ix| {
+                segmented("tab-previews", options(&["Page", "Title", "Off"]), previews, move |ix| {
                     super::set_pref(HOVER_CARDS, ix < 2);
                     super::set_pref(PAGE_PREVIEWS, ix == 0);
                     super::peek::hide(ui);
@@ -197,7 +201,7 @@ fn frame_row(ui: Ui) -> View {
         Err(e) => super::act(ui, |b| b.show_toast_as(browser_core::toast::Tone::Warning, e, None)),
     };
     let presets = Preset::ALL.iter().map(|p| (p.margin(), p.label().to_owned())).collect();
-    let row = choice("Frame", Preset::of(margin).note(), None, segmented(presets, Preset::of(margin).margin(), set));
+    let row = choice("Frame", Preset::of(margin).note(), None, segmented("frame", presets, Preset::of(margin).margin(), set));
     if margin == 0 {
         return row;
     }

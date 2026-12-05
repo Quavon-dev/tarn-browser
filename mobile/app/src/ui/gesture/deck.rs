@@ -12,7 +12,7 @@ use nsh_core::prelude::*;
 use tarn_nsh_shared::haptics::play;
 use tarn_nsh_shared::motion as m;
 
-use super::super::{Screen, Ui, icons, label};
+use super::super::{Screen, Ui, label};
 use super::{held, light, settle, spring};
 use crate::theme::{TEXT, TOUCH_TARGET, Theme};
 
@@ -247,7 +247,7 @@ fn placeholder(ui: Ui, key: TabKey) -> AnyElement {
         (url, icon)
     });
     let tile = if url.is_empty() {
-        image(icons::MARK).w(px(PLACEHOLDER_ICON)).h(px(PLACEHOLDER_ICON)).into_element()
+        image(super::super::logo(ui)).w(px(PLACEHOLDER_ICON)).h(px(PLACEHOLDER_ICON)).into_element()
     } else {
         let host = browser_core::command::host_of(&url).unwrap_or_default();
         tarn_nsh_shared::controls::site_tile(icon, &host, PLACEHOLDER_ICON).into_element()

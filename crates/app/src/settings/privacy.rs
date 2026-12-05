@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::*;
-use browser_core::settings_layout::Fold;
-use ui::controls::{empty_state, row_action};
+use browser_core::settings_layout::{self, Connection, Fold, SiteSection};
+use ui::controls::{empty_state, last_row, row_action};
 
 impl SettingsWindow {
     fn site_answers(
@@ -30,7 +30,7 @@ impl SettingsWindow {
                     row(ix == 0)
                         .child(text_block(bounded_title(&p.site), p.label.clone()))
                         .child(
-                            segmented()
+                            segmented(("site-permission", ix))
                                 .child(segment(("allow", ix), "Allow", p.allowed).on_click(set(Some(true), p.origin.clone(), p.kind.clone())))
                                 .child(segment(("block", ix), "Block", !p.allowed).on_click(set(Some(false), p.origin.clone(), p.kind.clone()))),
                         )
@@ -55,15 +55,11 @@ impl SettingsWindow {
                 )))
             })
         });
-        div()
-            .child(section("Camera, microphone, location and pop-ups"))
-            .child(body)
-            .child(note("This profile's answers to sites. A site you forget asks again next time; Lockdown sites never ask."))
-            .when_some(certificates, |d, list| {
-                d.child(section("Trusted Certificates")).child(list).child(note(
-                    "Certificates you trusted on a certificate error page. These sites show as not secure; one you remove shows the error page again.",
-                ))
-            })
+        div().child(section(SiteSection::Answers.title())).child(body).child(note(settings_layout::ANSWERS_NOTE)).when_some(certificates, |d, list| {
+            d.child(section(SiteSection::Certificates.title()))
+                .child(list)
+                .child(note("Certificates you trusted on a certificate error page. These sites show as not secure; one you remove shows the error page again."))
+        })
     }
 
     pub(super) fn privacy(&self, s: Snapshot, cx: &mut Context<Self>) -> AnyElement {
@@ -78,7 +74,7 @@ impl SettingsWindow {
             let mut list = group();
             for (ix, (host, l)) in s.overrides.into_iter().enumerate() {
                 list = list.child(
-                    row(ix == 0).child(label(bounded_title(&host))).child(value(shield_badge(l))).child(
+                    row(ix == 0).child(label(bounded_title(&host))).child(value(l.label())).child(
                         row_action(("remove-override", ix), Icon::Trash, "Remove")
                             .on_click(cx.listener(move |this, _, _, cx| this.with_browser(cx, |b, w, cx| b.remove_site_override(&host, w, cx)))),
                     ),
@@ -225,14 +221,14 @@ impl SettingsWindow {
                 on(Pref::BlockMalware),
                 cx,
             ))
-            .child(self.pref_row(
+            .child(last_row(self.pref_row(
                 false,
                 Pref::BlockAdult,
                 "Block adult content",
                 format!("Pornographic and other adult websites, with no way past the warning page.{}", count("adult", "domains")),
                 on(Pref::BlockAdult),
                 cx,
-            ));
+            )));
         let paused = if s.paused.is_empty() {
             empty_state(Icon::ShieldCheck, "Blocking runs on every site. Turn it off for one site with the Shield button in the address bar.")
         } else {
@@ -251,37 +247,29 @@ impl SettingsWindow {
         let updates = s.filters.updates;
         let filter_state = s.filters.summary();
         let connection = |first: bool, name: &'static str, detail: String| row(first).child(text_block(name, detail));
-        let connections = group()
-            .child(if filters::configured() {
-                switch_row("filter-updates", true, text_block("Filter-list updates", format!("GitHub, once a day. {filter_state}")), updates)
+        let listed = settings_layout::connections(&settings_layout::Connections {
+            filters: &filter_state,
+            updates: Some((s.updater, s.update_checks)),
+            translation: cfg!(feature = "translation"),
+        });
+        let last = listed.len().saturating_sub(1);
+        let connections = listed.into_iter().enumerate().fold(group(), |list, (ix, c)| {
+            let first = ix == 0;
+            list.child(match c.connection {
+                Connection::FilterUpdates if filters::configured() => switch_row("filter-updates", first, text_block(c.name, c.detail), updates)
+                    .when(ix == last, last_row)
                     .on_click(cx.listener(move |this, _, _, cx| this.with_browser(cx, |b, _, cx| b.set_filter_updates(!updates, cx))))
-                    .into_any_element()
-            } else {
-                connection(true, "Filter-list updates", format!("GitHub, once a day. {filter_state}")).into_any_element()
+                    .into_any_element(),
+                Connection::Downloads => {
+                    let on = s.extension_downloads;
+                    switch_row("extension-downloads", first, text_block(c.name, c.detail), on)
+                        .when(ix == last, last_row)
+                        .on_click(cx.listener(move |this, _, _, cx| this.with_browser(cx, |b, _, cx| b.set_extension_downloads(!on, cx))))
+                        .into_any_element()
+                }
+                _ => connection(first, c.name, c.detail).into_any_element(),
             })
-            .child({
-                let on = s.extension_downloads;
-                switch_row(
-                    "extension-downloads",
-                    false,
-                    text_block(
-                        "Extension and theme downloads",
-                        "GitHub, only when you click Install, Check for updates or Show official extensions in Extensions or Appearance settings. GitHub learns your address and the repository.",
-                    ),
-                    on,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| this.with_browser(cx, |b, _, cx| b.set_extension_downloads(!on, cx))))
-            })
-            .child(connection(false, "Site icons", "The site you are on, or a server it already loaded from such as its CDN (without cookies), through the tab's web engine with its Shield rules; never under Lockdown.".into()))
-            .child(connection(false, "Update checks", match (s.updater, s.update_checks) {
-                (false, _) => "Not set up in this build; Tarn does not check for updates.".into(),
-                (true, true) => "GitHub, once a day. Turn off in General.".into(),
-                (true, false) => "Off; only Check for Updates in the Tarn menu or Check Now in General asks GitHub.".into(),
-            }))
-            .when(cfg!(feature = "translation"), |d| {
-                d.child(connection(false, "Translation", "None. Pages are translated on this Mac with the language packs installed in System Settings; Tarn never downloads them.".into()))
-            })
-            .child(connection(false, "AI requests", "Anthropic (with your API key or through your Claude Code CLI), OpenAI through your Codex CLI, or Ollama on this computer, only when you press Send, Retry, a command or Group with Assistant in a profile whose assistant is on in Settings › Extensions & AI; never from a private space, a burner tab or a Lockdown page.".into()));
+        });
 
         let mut data = group();
         if !s.private {
@@ -325,17 +313,17 @@ impl SettingsWindow {
                 })),
             ));
         let shield_sites = browser_core::onboarding::privacy::choice(browser_core::prefs::SHIELD_SITES)
-            .map(|c| group().child(self.pref_row(true, Pref::ShieldSites, c.name, c.note, on(Pref::ShieldSites), cx)));
+            .map(|c| group().child(last_row(self.pref_row(true, Pref::ShieldSites, c.name, c.note, on(Pref::ShieldSites), cx))));
 
         let lists = [Pref::BlockAds, Pref::BlockTrackers, Pref::BlockAnnoyances, Pref::YouTubeAds, Pref::BlockPopups, Pref::BlockMalware, Pref::BlockAdult];
         let lists_on = lists.iter().filter(|p| on(**p)).count();
-        let sites_summary = browser_core::settings_layout::sites_summary(site_count);
+        let sites_summary = settings_layout::sites_summary(site_count);
         div()
             .child(section("Protection"))
-            .child(self.fold(
+            .child(self.folds(SettingsPane::Privacy, [Some(FoldRow::Fold(
                 Fold::Blocking,
                 Icon::ShieldCheck,
-                Some(browser_core::settings_layout::blocking_summary(lists_on, lists.len())),
+                Some(settings_layout::blocking_summary(lists_on, lists.len())),
                 (!self.folded(Fold::Blocking)).then(|| {
                     div()
                         .pt_2()
@@ -344,44 +332,39 @@ impl SettingsWindow {
                         .when_some(shield_sites, |d, list| d.child(section("Shield card")).child(list))
                         .into_any_element()
                 }),
-                cx,
-            ))
-            .child(self.fold(
+            )),
+            Some(FoldRow::Fold(
                 Fold::Sites,
                 Icon::Globe,
                 Some(sites_summary),
                 (!self.folded(Fold::Sites)).then(|| {
                     div()
-                        .child(section("Shield overrides"))
+                        .child(section(SiteSection::Overrides.title()))
                         .child(sites)
-                        .child(section("Without ad, tracker and cookie-banner blocking"))
+                        .child(section(SiteSection::Paused.title()))
                         .child(paused)
-                        .child(heading("Zoom levels", div().children(reset_zooms)))
+                        .child(heading(SiteSection::Zooms.title(), div().children(reset_zooms)))
                         .child(zooms)
-                        .child(section("Muted"))
+                        .child(section(SiteSection::Muted.title()))
                         .child(muted)
-                        .child(section("Hidden elements"))
+                        .child(section(SiteSection::Hidden.title()))
                         .child(zapped)
                         .children(answers)
                         .into_any_element()
                 }),
-                cx,
-            ))
-            .when(!cfg!(windows), |d| {
-                d.child(self.fold(
+            )),
+            (!cfg!(windows)).then(|| FoldRow::Fold(
                     Fold::Passkeys,
                     Icon::KeyRound,
                     None,
                     (!self.folded(Fold::Passkeys)).then(|| {
                         group()
                             .mt_2()
-                            .child(self.pref_row(true, Pref::Passkeys, "Passkeys and security keys", browser_core::settings::PASSKEYS_NOTE, on(Pref::Passkeys), cx))
+                            .child(last_row(self.pref_row(true, Pref::Passkeys, "Passkeys and security keys", browser_core::settings::PASSKEYS_NOTE, on(Pref::Passkeys), cx)))
                             .into_any_element()
                     }),
-                    cx,
-                ))
-            })
-            .child(self.fold(
+            )),
+            Some(FoldRow::Fold(
                 Fold::Connections,
                 Icon::Link,
                 None,
@@ -389,11 +372,10 @@ impl SettingsWindow {
                     div()
                         .pt_2()
                         .child(connections)
-                        .child(note("Pages you open connect wherever they link to; this list covers Tarn itself. GitHub sees your IP address when Tarn checks for filter lists; turning updates off keeps the installed lists."))
+                        .child(note(settings_layout::CONNECTIONS_NOTE))
                         .into_any_element()
                 }),
-                cx,
-            ))
+            ))].into_iter().flatten().collect(), cx))
             .child(section("Your data"))
             .child(data)
             .child(note(s.notice.clone().unwrap_or_else(|| {
@@ -429,7 +411,7 @@ impl SettingsWindow {
             .child(section("Developer tools"))
             .child(
                 group().child(
-                    switch_row("developer-tools", true, label(format!("{inspector}, JSON viewer, responsive sizes and local servers")), on)
+                    last_row(switch_row("developer-tools", true, label(format!("{inspector}, JSON viewer, responsive sizes and local servers")), on))
                         .on_click(cx.listener(move |this, _, _, cx| this.with_browser(cx, |b, w, cx| b.set_developer(!on, w, cx)))),
                 ),
             )

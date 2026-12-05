@@ -78,7 +78,8 @@ write third-party-licenses-android.txt $'Android System WebView and the system l
 Java libraries (releaseRuntimeClasspath of mobile/android/host), each under the Apache License 2.0, its text at the end:
 androidx.webkit:webkit 1.18.0, androidx.annotation:annotation 1.8.1, androidx.annotation:annotation-jvm 1.8.1,
 androidx.annotation:annotation-experimental 1.3.0, androidx.arch.core:core-common 2.0.0, androidx.collection:collection 1.0.0,
-androidx.core:core 1.1.0, androidx.lifecycle:lifecycle-common 2.0.0, androidx.lifecycle:lifecycle-runtime 2.0.0,
+androidx.core:core 1.1.0, androidx.interpolator:interpolator 1.0.0, androidx.lifecycle:lifecycle-common 2.0.0,
+androidx.lifecycle:lifecycle-runtime 2.0.0, androidx.swiperefreshlayout:swiperefreshlayout 1.1.0,
 androidx.versionedparcelable:versionedparcelable 1.1.0 (Copyright The Android Open Source Project);
 org.jetbrains.kotlin:kotlin-stdlib 1.7.10, org.jetbrains.kotlin:kotlin-stdlib-common 1.7.10, org.jetbrains:annotations 13.0
 (Copyright JetBrains s.r.o. and Kotlin Programming Language contributors); org.jspecify:jspecify 1.0.0 (Copyright The JSpecify Authors).' \

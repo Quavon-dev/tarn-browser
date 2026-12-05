@@ -55,10 +55,11 @@ pub enum Pref {
     ChromiumNetworkTime,
     ShieldSites,
     MiniWindow,
+    OriginalLogo,
 }
 
 impl Pref {
-    pub const ALL: [Pref; 44] = [
+    pub const ALL: [Pref; 45] = [
         Pref::CompactToolbar,
         Pref::SidebarToolbar,
         Pref::SidebarChats,
@@ -103,6 +104,7 @@ impl Pref {
         Pref::ChromiumNetworkTime,
         Pref::ShieldSites,
         Pref::MiniWindow,
+        Pref::OriginalLogo,
     ];
 
     pub(crate) fn key(self) -> &'static str {
@@ -151,6 +153,7 @@ impl Pref {
             Pref::ChromiumNetworkTime => browser_core::prefs::CHROMIUM_NETWORK_TIME.key,
             Pref::ShieldSites => browser_core::prefs::SHIELD_SITES.key,
             Pref::MiniWindow => browser_core::prefs::MINI_WINDOW.key,
+            Pref::OriginalLogo => browser_core::prefs::ORIGINAL_LOGO.key,
         }
     }
 
@@ -331,6 +334,10 @@ impl Browser {
             if pref == Pref::Gestures {
                 #[cfg(windows)]
                 engine::set_swipe_navigation(on);
+            }
+            if pref == Pref::OriginalLogo {
+                crate::shared::show_logo(on);
+                cx.refresh_windows();
             }
             if pref == Pref::AgentControl {
                 crate::agent::set_enabled(on, cx);
@@ -616,6 +623,7 @@ mod tests {
             (Pref::ChromiumNetworkTime, prefs::CHROMIUM_NETWORK_TIME),
             (Pref::ShieldSites, prefs::SHIELD_SITES),
             (Pref::MiniWindow, prefs::MINI_WINDOW),
+            (Pref::OriginalLogo, prefs::ORIGINAL_LOGO),
         ] {
             assert_eq!((pref.key(), pref.default()), (switch.key, switch.default), "{pref:?}");
         }

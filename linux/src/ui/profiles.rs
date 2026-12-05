@@ -119,8 +119,8 @@ fn profile_card(ui: Ui, editing: Option<Id>) -> View {
         body = body
             .child(field(ui, "First Space", ui.card_space))
             .child(section("Protection and Search"))
-            .child(segmented(levels(), form.level, move |level| update(ui, move |f| f.level = level)))
-            .child(segmented(engines, form.engine, move |ix| update(ui, move |f| f.engine = ix)))
+            .child(segmented("profile-shield", levels(), form.level, move |level| update(ui, move |f| f.level = level)))
+            .child(segmented("profile-engine", engines, form.engine, move |ix| update(ui, move |f| f.engine = ix)))
             .child(note("How strictly this profile blocks trackers, and where it searches. Both can be changed later in Settings."));
         if !others.is_empty() {
             let first = others.first().map(|p| p.id);
@@ -200,46 +200,61 @@ pub fn card_panel(ui: Ui, editing: Option<Id>) -> AnyElement {
 }
 
 pub fn space_menu(ui: Ui, key: SpaceKey) -> AnyElement {
-    let Some((name, current, deletable)) = read(ui, |b| {
+    let labels: Vec<(usize, String)> =
+        ui.snap.with_untracked(|s| s.spaces.iter().filter(|x| x.shown).map(|x| (x.ix, browser_core::text::bounded_title(&x.label))).collect());
+    let Some((name, state)) = read(ui, |b| {
         let ix = b.model.spaces.iter().position(|s| (s.private, s.space.id) == key)?;
         let s = &b.model.spaces[ix];
         let name = if s.private { "Private".to_owned() } else { engine::view_policy::title(&s.space.name) };
-        Some((name, ix == b.model.space_ix, b.model.can_delete_space(ix)))
+        let current = ix == b.model.space_ix;
+        Some((
+            name,
+            browser_core::menus::Space {
+                current,
+                ix,
+                switchable: if current { labels } else { Vec::new() },
+                private: s.private,
+                importable: !b.model.private(),
+                hidden: s.space.hidden,
+                hideable: b.model.can_hide_space(ix),
+                deletable: b.model.can_delete_space(ix),
+            },
+        ))
     })
     .flatten() else {
         return view().into_element();
     };
-    let rename = current.then(|| menu_row("Rename", None, move || show(ui, Panel::Space)));
-    // The switcher at the sidebar's bottom edge lists the spaces to go to first.
-    let spaces = current.then(|| super::chrome::space_rows(ui));
+    let deletable = state.deletable;
+    let items = browser_core::menus::space(&state)
+        .into_iter()
+        .filter(|i| !matches!(i, browser_core::menus::Item::Command { command: browser_core::menus::Command::DeleteSpace, .. }))
+        .collect();
+    let run = move |command| {
+        use browser_core::menus::Command as C;
+        match command {
+            C::SwitchSpace(ix) => {
+                ui.panel.set(Panel::None);
+                tarn_nsh_shared::motion::space_switch();
+                act(ui, |b| b.switch_space_by_user(ix));
+            }
+            C::RenameSpace => show(ui, Panel::Space),
+            C::EditSpace => edit_space(ui, key),
+            C::NewSpace => show(ui, Panel::NewSpace),
+            C::ShareSpace => share_space(ui, key),
+            C::ImportSpace => import_space(ui),
+            C::HideSpace(hidden) => {
+                ui.panel.set(Panel::None);
+                act(ui, |b| b.set_space_hidden(key, hidden));
+                super::sync_others(ui);
+            }
+            _ => {}
+        }
+    };
     popover()
         .child(heading(ui, title(format!("Space “{name}”")).truncate()))
-        .children(spaces)
-        .children(rename.map(|r| group().child(r)))
-        .child(space_actions_with(ui, key, deletable))
+        .children(super::panels::menu_rows(ui, items, std::rc::Rc::new(run)))
+        .children(deletable.then(|| delete_row(ui, key)))
         .into_element()
-}
-
-fn space_actions_with(ui: Ui, key: SpaceKey, deletable: bool) -> View {
-    let (hidden, hideable) = read(ui, |b| {
-        let ix = b.model.spaces.iter().position(|s| (s.private, s.space.id) == key);
-        (ix.is_some_and(|ix| b.model.spaces[ix].space.hidden), ix.is_some_and(|ix| b.model.can_hide_space(ix)))
-    })
-    .unwrap_or_default();
-    let hide = (hidden || hideable).then(|| {
-        menu_row(if hidden { "Show Space" } else { "Hide Space" }, None, move || {
-            ui.panel.set(Panel::None);
-            act(ui, |b| b.set_space_hidden(key, !hidden));
-            super::sync_others(ui);
-        })
-    });
-    let rows = group()
-        .child(menu_row("Edit Space…", None, move || edit_space(ui, key)))
-        .child(menu_row("New Space…", super::shortcut_of(ui, crate::shortcuts::Action::NewSpace), move || show(ui, Panel::NewSpace)))
-        .children((!key.0).then(|| menu_row("Share Space…", None, move || share_space(ui, key))))
-        .child(menu_row("Import Space…", None, move || import_space(ui)))
-        .children(hide);
-    view().flex_col().gap_2().child(rows).children(deletable.then(|| delete_row(ui, key)))
 }
 
 #[derive(Clone, Copy)]
@@ -258,6 +273,9 @@ impl tarn_nsh_shared::space_share::Host for SharedSpaces {
     }
     fn say(self, text: &str) {
         act(self.0, |b| b.show_toast(text, None));
+    }
+    fn confirmations(self) -> tarn_nsh_shared::confirm::Confirmations {
+        self.0.confirmations
     }
 }
 
@@ -381,7 +399,7 @@ pub fn profiles_pane(ui: Ui) -> View {
             if p.is_dev {
                 row = row.child(small("Developer"));
             }
-            row = row.child(small(super::panels::capitalised(p.shield_level.as_str())));
+            row = row.child(small(p.shield_level.label()));
             if !p.is_private {
                 row = row.child(pill("Edit…", move || open_profile_card(ui, Some(id))));
             }

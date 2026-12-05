@@ -50,6 +50,9 @@ fn press_in_view(app: &mut Headless, selector: &str) {
 
 fn from_menu(app: &mut Headless, entry: &str) {
     app.press("label:Menu").unwrap();
+    if matches!(entry, "Extensions" | "Settings") {
+        app.press("label:More").unwrap();
+    }
     app.wait_for(&format!("label:{entry}")).unwrap();
     press_in_view(app, &format!("label:{entry}"));
 }
@@ -68,13 +71,19 @@ fn phone_sheets_go_back_to_their_opener_and_show_what_applies() {
     config.clock = nsh_core::time::Clock::manual(std::time::SystemTime::now());
     let mut app = Headless::start(config).unwrap();
     app.wait_for("label:Tabs 1").unwrap();
+    app.press("label:New Tab").unwrap();
     app.type_text("id:address", "example.com").unwrap();
     app.submit("id:address").unwrap();
-    app.wait_for("label:Share").unwrap();
-    assert!(app.screen().matches("label:Reload").unwrap() || app.screen().matches("label:Stop Loading").unwrap(), "the phone's bottom bar reloads");
+    app.wait_for("label:Address: example.com").unwrap();
+    app.press("label:Menu").unwrap();
+    app.wait_for("label:Share…").unwrap();
+    assert!(app.screen().matches("label:Reload").unwrap() || app.screen().matches("label:Stop Loading").unwrap(), "the phone's Menu reloads");
+    app.press("label:Menu").unwrap();
+    app.wait_for_gone("label:Share…", WAIT).unwrap();
 
     from_menu(&mut app, "Extensions");
     app.wait_for("label:Back to Menu").unwrap();
+    app.wait_for_gone("label:Spaces and Profiles", WAIT).expect("Extensions opens as its own sheet, not More");
     done(&mut app, "label:Back to Menu");
 
     from_menu(&mut app, "Settings");
@@ -97,7 +106,7 @@ fn phone_sheets_go_back_to_their_opener_and_show_what_applies() {
     app.wait_for("label:Back to Menu").unwrap();
     done(&mut app, "label:Back to Menu");
 
-    app.press("label:Share").unwrap();
+    from_menu(&mut app, "Share…");
     app.wait_for("label:QR Code").unwrap();
     app.press("label:QR Code").unwrap();
     app.wait_for("label:Back to Share").unwrap();
@@ -113,6 +122,10 @@ fn phone_sheets_go_back_to_their_opener_and_show_what_applies() {
 
     assert!(!app.screen().shows("Private"), "a normal space is not labelled private");
     from_menu(&mut app, "Private Space");
+    app.wait_for("label:New Tab").unwrap();
+    app.press("label:New Tab").unwrap();
+    app.type_text("id:address", "example.com").unwrap();
+    app.submit("id:address").unwrap();
     app.wait_for("Private").expect("the address bar says it is a private space");
     assert!(app.screen().matches("label:Shield: Private, Standard").unwrap(), "the Shield button names the private space");
 }

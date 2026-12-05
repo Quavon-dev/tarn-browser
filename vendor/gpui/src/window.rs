@@ -2918,12 +2918,26 @@ impl Window {
         let opacity = self.element_opacity();
         for shadow in shadows {
             let shadow_bounds = (bounds + shadow.offset).dilate(shadow.spread_radius);
+            let shadow_radii = corner_radii.map(|r| if *r > Pixels::ZERO { (*r + shadow.spread_radius).max(Pixels::ZERO) } else { *r });
+            if shadow.blur_radius == Pixels::ZERO && shadow.offset.is_zero() && shadow.spread_radius > Pixels::ZERO {
+                self.next_frame.scene.insert_primitive(Quad {
+                    order: 0,
+                    bounds: shadow_bounds.scale(scale_factor),
+                    content_mask: content_mask.scale(scale_factor),
+                    background: crate::transparent_black().into(),
+                    border_color: shadow.color.opacity(opacity),
+                    corner_radii: shadow_radii.scale(scale_factor),
+                    border_widths: Edges::all(shadow.spread_radius).scale(scale_factor),
+                    border_style: BorderStyle::default(),
+                });
+                continue;
+            }
             self.next_frame.scene.insert_primitive(Shadow {
                 order: 0,
                 blur_radius: shadow.blur_radius.scale(scale_factor),
                 bounds: shadow_bounds.scale(scale_factor),
                 content_mask: content_mask.scale(scale_factor),
-                corner_radii: corner_radii.scale(scale_factor),
+                corner_radii: shadow_radii.scale(scale_factor),
                 color: shadow.color.opacity(opacity),
             });
         }

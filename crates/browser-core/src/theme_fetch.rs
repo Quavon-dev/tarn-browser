@@ -530,6 +530,10 @@ pub fn summary(download: &Download, previous: Option<&store::InstalledTheme>) ->
             .into_iter()
             .zip(editable_colors(&after.tokens))
             .filter(|(a, b)| a.1 != b.1 && (a.0 != "search-color" || before.tokens.search_color != after.tokens.search_color))
+            .filter(|(a, _)| {
+                let follows = |t: &crate::theme::Tokens| t.selected == crate::theme::accent_selection(t.accent);
+                a.0 != "selected" || !follows(&before.tokens) || !follows(&after.tokens)
+            })
             .map(|(a, _)| a.0)
             .collect();
         if !changed.is_empty() {

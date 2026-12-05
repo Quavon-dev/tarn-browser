@@ -199,6 +199,22 @@ const DANGEROUS: &[&str] = &[
     "xll",
     "vhd",
     "vhdx",
+    "desktop",
+    "appimage",
+    "run",
+    "bin",
+    "deb",
+    "rpm",
+    "snap",
+    "flatpak",
+    "flatpakref",
+    "flatpakrepo",
+    "so",
+    "ksh",
+    "fish",
+    "apk",
+    "apks",
+    "xapk",
 ];
 
 /// Names Windows maps to devices whatever their extension.
@@ -507,6 +523,9 @@ mod tests {
         assert!(is_dangerous("share.afploc") && is_dangerous("server.SMBLOC") && is_dangerous("mount.nfsloc"));
         assert!(!is_dangerous("report.pdf"));
         assert!(!is_dangerous("archive.tar.gz"));
+        for name in ["Tarn.AppImage", "evil.desktop", "setup.run", "pkg.deb", "pkg.rpm", "app.flatpakref", "lib.so", "app.apk"] {
+            assert!(is_dangerous(name), "{name}");
+        }
         let spoofed = sanitize_filename("invoice\u{202E}fdp.app");
         assert_eq!(spoofed, "invoicefdp.app");
         assert!(is_dangerous(&spoofed));

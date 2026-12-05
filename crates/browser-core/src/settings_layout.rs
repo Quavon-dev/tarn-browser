@@ -73,7 +73,7 @@ pub const PANES: [PaneInfo; 14] = [
         pane: Pane::Appearance,
         name: "Appearance",
         summary: "Theme, accent and layout.",
-        words: "theme dark light match system accent colour color layout touch gestures rows design toolbar tabs top",
+        words: "theme dark light match system accent colour color logo icon mark original layout touch gestures rows design toolbar tabs top",
     },
     PaneInfo { pane: Pane::Privacy, name: "Protection", summary: "Blocking, sites and your data.", words: "privacy history clear export delete data" },
     PaneInfo {
@@ -334,6 +334,115 @@ pub fn sites_summary(settings: usize) -> String {
     }
 }
 
+/// The lists Protection › Sites shows, in order, with their headings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SiteSection {
+    Overrides,
+    Paused,
+    Zooms,
+    Muted,
+    Hidden,
+    Answers,
+    Certificates,
+}
+
+impl SiteSection {
+    pub const ALL: [SiteSection; 7] = [
+        SiteSection::Overrides,
+        SiteSection::Paused,
+        SiteSection::Zooms,
+        SiteSection::Muted,
+        SiteSection::Hidden,
+        SiteSection::Answers,
+        SiteSection::Certificates,
+    ];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            SiteSection::Overrides => "Shield overrides",
+            SiteSection::Paused => "Without ad, tracker and cookie-banner blocking",
+            SiteSection::Zooms => "Zoom levels",
+            SiteSection::Muted => "Muted",
+            SiteSection::Hidden => "Hidden elements",
+            SiteSection::Answers => "Camera, microphone, location and pop-ups",
+            SiteSection::Certificates => "Trusted Certificates",
+        }
+    }
+}
+
+pub const ANSWERS_NOTE: &str = "This profile's answers to sites. A site you forget asks again next time; Lockdown sites never ask.";
+
+/// A request Tarn makes on its own, as Protection › Connections Tarn makes lists it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Connection {
+    FilterUpdates,
+    Downloads,
+    SiteIcons,
+    UpdateChecks,
+    Translation,
+    Ai,
+}
+
+pub struct ConnectionRow {
+    pub connection: Connection,
+    pub name: &'static str,
+    pub detail: String,
+}
+
+/// What a client has: `updates` is whether this build can check for updates and whether it does.
+pub struct Connections<'a> {
+    pub filters: &'a str,
+    pub updates: Option<(bool, bool)>,
+    pub translation: bool,
+}
+
+pub const CONNECTIONS_NOTE: &str = "Pages you open connect wherever they link to; this list covers Tarn itself. GitHub sees your IP address when Tarn checks for filter lists; turning updates off keeps the installed lists.";
+
+pub fn connections(c: &Connections) -> Vec<ConnectionRow> {
+    let row = |connection, name, detail: &str| Some(ConnectionRow { connection, name, detail: detail.to_owned() });
+    [
+        row(Connection::FilterUpdates, "Filter-list updates", &format!("GitHub, once a day. {}", c.filters)),
+        row(
+            Connection::Downloads,
+            "Extension and theme downloads",
+            "GitHub, only when you click Install, Check for updates or Show official extensions in Extensions or Appearance settings. GitHub learns your address and the repository.",
+        ),
+        row(
+            Connection::SiteIcons,
+            "Site icons",
+            "The site you are on, or a server it already loaded from such as its CDN (without cookies), through the tab's web engine with its Shield rules; never under Lockdown.",
+        ),
+        c.updates.and_then(|updates| {
+            row(
+                Connection::UpdateChecks,
+                "Update checks",
+                match updates {
+                    (false, _) => "Not set up in this build; Tarn does not check for updates.",
+                    (true, true) => "GitHub, once a day. Turn off in General.",
+                    (true, false) => "Off; only Check for Updates in the Tarn menu or Check Now in General asks GitHub.",
+                },
+            )
+        }),
+        c.translation
+            .then(|| {
+                row(
+                    Connection::Translation,
+                    "Translation",
+                    "None. Pages are translated on this Mac with the language packs installed in System Settings; Tarn never downloads them.",
+                )
+            })
+            .flatten(),
+        row(
+            Connection::Ai,
+            "AI requests",
+            "Anthropic (with your API key or through your Claude Code CLI), OpenAI through your Codex CLI, or Ollama on this computer, only when you press Send, Retry, a command or Group with Assistant in a profile whose assistant is on in Settings › Extensions & AI; never from a private space, a burner tab or a Lockdown page.",
+        ),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -392,5 +501,24 @@ mod tests {
         assert_eq!(blocking_summary(6, 7), "6 of 7 kinds of blocking on.");
         assert_eq!(sites_summary(1), "1 setting for a site.");
         assert_eq!(sites_summary(0), "Nothing set for a site yet.");
+    }
+
+    #[test]
+    fn connections_list_what_the_client_has() {
+        let kinds = |c: &Connections| connections(c).into_iter().map(|r| r.connection).collect::<Vec<_>>();
+        let linux = Connections { filters: "Up to date.", updates: None, translation: false };
+        assert_eq!(kinds(&linux), [Connection::FilterUpdates, Connection::Downloads, Connection::SiteIcons, Connection::Ai]);
+        assert_eq!(connections(&linux)[0].detail, "GitHub, once a day. Up to date.");
+        let mac = Connections { filters: "", updates: Some((true, false)), translation: true };
+        let rows = connections(&mac);
+        assert_eq!(rows.len(), 6);
+        assert!(rows.iter().any(|r| r.connection == Connection::UpdateChecks && r.detail.starts_with("Off;")));
+    }
+
+    #[test]
+    fn site_sections_have_one_heading_each() {
+        let titles: std::collections::HashSet<_> = SiteSection::ALL.iter().map(|s| s.title()).collect();
+        assert_eq!(titles.len(), SiteSection::ALL.len());
+        assert_eq!(SiteSection::ALL[0].title(), "Shield overrides");
     }
 }

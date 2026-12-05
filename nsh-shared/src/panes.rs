@@ -34,42 +34,71 @@ pub fn icon(pane: Pane) -> &'static str {
     }
 }
 
-pub fn fold<V: IntoElement>(
-    open: Signal<Vec<Fold>>,
-    fold: Fold,
-    glyph: &'static str,
-    summary: impl IntoReactive<Option<SharedString>>,
-    content: impl Fn() -> V + 'static,
-) -> View {
-    let info = fold_info(fold);
-    let shown = computed(move || open.with(|f| f.contains(&fold)));
-    let flip = move || {
-        open.update(|f| match f.iter().position(|o| *o == fold) {
-            Some(ix) => drop(f.remove(ix)),
-            None => f.push(fold),
-        })
-    };
-    let touch = density() == Density::Touch;
-    let summary = summary.into_reactive().map(move |s| s.unwrap_or_else(|| info.summary.into()));
-    let head = pressable(info.title, flip)
-        .flex_row()
-        .items_center()
-        .gap_3()
-        .px_3()
-        .py_2()
-        .min_h(px(if touch { 44. } else { 48. }))
-        .rounded(px(Theme::radius_group()))
-        .child(view().text_color(Theme::muted).child(icons::icon(glyph, icon_size())))
-        .child(view().flex_col().flex_1().min_w(px(0.)).child(label(info.title)).child(hint(summary).text_color(if touch {
-            Theme::faint
-        } else {
-            Theme::muted
-        })))
-        .child(dynamic(move || {
-            Some(view().text_color(Theme::faint).child(icons::icon(if shown.get() { icons::CHEVRON_DOWN } else { icons::CHEVRON_RIGHT }, 14.)))
-        }));
-    let body = dynamic(move || shown.get().then(|| untracked(|| view().flex_col().pt_2().pl(px(if touch { 8. } else { 12. })).child(content()))));
-    view().flex_col().when(!touch, |v| v.pt_2()).child(group().overflow_hidden().child(head)).child(body)
+/// One group of rows that each open what they summarise below it; a row added with
+/// [`Folds::row`] brings its own `grouped::rule`.
+#[derive(Default)]
+pub struct Folds {
+    heads: Vec<AnyElement>,
+    bodies: Vec<AnyElement>,
+}
+
+impl Folds {
+    pub fn fold<V: IntoElement>(
+        mut self,
+        open: Signal<Vec<Fold>>,
+        fold: Fold,
+        glyph: &'static str,
+        summary: impl IntoReactive<Option<SharedString>>,
+        content: impl Fn() -> V + 'static,
+    ) -> Self {
+        let info = fold_info(fold);
+        let shown = computed(move || open.with(|f| f.contains(&fold)));
+        let flip = move || {
+            open.update(|f| match f.iter().position(|o| *o == fold) {
+                Some(ix) => drop(f.remove(ix)),
+                None => f.push(fold),
+            })
+        };
+        let touch = density() == Density::Touch;
+        let summary = summary.into_reactive().map(move |s| s.unwrap_or_else(|| info.summary.into()));
+        let head = pressable(info.title, flip)
+            .flex_row()
+            .items_center()
+            .gap_3()
+            .px_3()
+            .py_2()
+            .min_h(px(if touch { 44. } else { 48. }))
+            .relative()
+            .child(crate::grouped::rule())
+            .child(view().text_color(Theme::muted).child(icons::icon(glyph, icon_size())))
+            .child(view().flex_col().flex_1().min_w(px(0.)).child(label(info.title)).child(hint(summary).text_color(if touch {
+                Theme::faint
+            } else {
+                Theme::muted
+            })))
+            .child(dynamic(move || {
+                Some(view().text_color(Theme::faint).child(icons::icon(if shown.get() { icons::CHEVRON_DOWN } else { icons::CHEVRON_RIGHT }, 14.)))
+            }));
+        self.heads.push(head.into_element());
+        self.bodies.push(
+            dynamic(move || shown.get().then(|| untracked(|| view().flex_col().pt_2().pl(px(if touch { 8. } else { 12. })).child(content())))).into_element(),
+        );
+        self
+    }
+
+    pub fn row(mut self, row: impl IntoElement) -> Self {
+        self.heads.push(row.into_element());
+        self
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.heads.is_empty()
+    }
+
+    pub fn view(self) -> View {
+        let touch = density() == Density::Touch;
+        view().flex_col().when(!touch, |v| v.pt_2()).child(group().children(self.heads)).children(self.bodies)
+    }
 }
 
 #[cfg(test)]

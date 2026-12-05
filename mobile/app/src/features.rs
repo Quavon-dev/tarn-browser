@@ -45,6 +45,9 @@ impl<D: Platform> Shell<D> {
     }
 
     pub fn notice_tone(&self) -> browser_core::toast::Tone {
+        if self.can_undo() {
+            return browser_core::toast::Tone::Undo;
+        }
         self.tone.as_ref().filter(|(text, _)| self.notice.as_ref() == Some(text)).map_or_else(Default::default, |(_, tone)| *tone)
     }
 
@@ -507,6 +510,11 @@ impl<D: Platform> Shell<D> {
         saved
     }
 
+    pub fn bookmarks(&self) -> Vec<Bookmark> {
+        let Some(id) = self.profile_id() else { return Vec::new() };
+        self.store().bookmarks(id).unwrap_or_default()
+    }
+
     pub fn reading_list(&self) -> Vec<Bookmark> {
         let Some(id) = self.profile_id() else { return Vec::new() };
         bookmarks::reading_list_pages(self.store().bookmarks(id).unwrap_or_default())
@@ -630,6 +638,9 @@ impl<D: Platform> Shell<D> {
 
     pub fn set_switch(&mut self, switch: browser_core::prefs::Switch, on: bool) {
         switch.set(&self.core.disk, on);
+        if switch == browser_core::prefs::ORIGINAL_LOGO && !D::private_process() {
+            crate::platform::set_app_icon(on);
+        }
     }
 
     pub fn set_choice(&mut self, switch: browser_core::prefs::Switch, on: bool) {
