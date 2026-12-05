@@ -315,11 +315,6 @@ impl Theme {
         let packed = |c: Rgba| b(c.r) << 24 | b(c.g) << 16 | b(c.b) << 8 | b(c.a);
         rgba(browser_core::theme::on_fill(packed(fill), packed(Self::surface())))
     }
-    pub fn set_accent(color: u32) {
-        if update(|t| t.set_accent(color)) {
-            changed();
-        }
-    }
     /// The start page backdrop to draw, today's fog from the theme until the core chooses.
     pub fn scene() -> Scene {
         track();
@@ -581,7 +576,6 @@ mod tests {
             "pub fn asleep() -> Rgba {\n        Self::muted()",
             "rgba(t.accent_text())",
             "rgba(t.selected)",
-            "set_accent(color)",
             "t.accent & 0xffffff00 | 0x47",
             "rgb(0xf4f9fd)",
             "shadow(0.18, y * 3., blur * 3.), shadow(0.28, y, blur), shadow(0.25, 1., 2.)",
@@ -633,7 +627,7 @@ mod tests {
             }
             assert!(contrast(hex(Secure::success()), hex(bg)) >= 3.);
         }
-        Theme::set_accent(0x0a7aff);
+        Theme::set_tokens(Tokens::LIGHT.with_accent(0x0a7aff), Scheme::Light, Some("Inter".into()));
         assert_eq!((hex(Theme::accent()), hex(Theme::selected()), hex(Theme::accent_soft())), (0x0a7affff, Tokens::LIGHT.selected, 0x0a7aff47));
         assert_eq!(Theme::search_effect().colors(), [0x0a7affff], "before the core chooses, the theme's effect in the accent");
         Theme::set_search_effect(Effect::Glow.into());

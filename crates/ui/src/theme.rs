@@ -320,14 +320,6 @@ impl Theme {
         let packed = |c: Rgba| b(c.r) << 24 | b(c.g) << 16 | b(c.b) << 8 | b(c.a);
         rgba(browser_core::theme::on_fill(packed(fill), packed(Self::surface())))
     }
-    /// Replaces the theme's accent with `color` (`0xRRGGBB`), the user's pick in Settings.
-    pub fn set_accent(color: u32) {
-        let mut tokens = TOKENS.write().unwrap_or_else(PoisonError::into_inner);
-        tokens.set_accent(color);
-        ACCENT_TEXT.store(tokens.accent_text(), Ordering::Relaxed);
-        drop(tokens);
-        GENERATION.fetch_add(1, Ordering::Relaxed);
-    }
     /// The search bar effect to draw, `browser_core::theme_library::search_effect`.
     pub fn search_effect() -> Style {
         SEARCH_EFFECT.read().unwrap_or_else(PoisonError::into_inner).unwrap_or_else(|| Style::from_theme(&Self::tokens()))
@@ -578,7 +570,7 @@ mod tests {
         Theme::set_tokens(Tokens::LIGHT, Scheme::Light, Some("Inter".into()));
         assert_eq!(Theme::font(), "Inter");
         readable();
-        Theme::set_accent(0x0a7aff);
+        Theme::set_tokens(Tokens::LIGHT.with_accent(0x0a7aff), Scheme::Light, Some("Inter".into()));
         assert_eq!(hex(Theme::accent()), 0x0a7affff);
         assert_eq!(hex(Theme::selected()), Tokens::LIGHT.selected, "a picked accent leaves the selection fill to the theme");
         Theme::set_tokens(Tokens::DARK, Scheme::Dark, None);

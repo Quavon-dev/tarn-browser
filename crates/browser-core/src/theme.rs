@@ -1163,23 +1163,19 @@ pub(crate) fn accent_selection(accent: u32) -> u32 {
 }
 
 impl Tokens {
-    /// Replaces the accent with `rgb` (`0xRRGGBB`), the user's pick; a selection fill taken from
-    /// the old accent follows it while the row text stays readable on it, moved as the contrast
-    /// check moves it, and otherwise stays as it was.
-    pub fn set_accent(&mut self, rgb: u32) {
-        let (before, accent) = (*self, rgb << 8 | 0xff);
-        self.replace_accent(accent);
-        for (name, floor) in FLOORS.into_iter().filter(|(name, _)| ON_ROWS.contains(name)) {
-            let backgrounds = self.backgrounds_for(name);
-            let slot = text_slot(self, name);
-            match readable(*slot, &backgrounds, floor) {
-                Some(c) => *slot = c,
-                None => {
-                    *self = Tokens { accent, ..before };
-                    return;
-                }
-            }
-        }
+    /// The theme's tokens with `rgb` (`0xRRGGBB`), the user's pick, as the accent. A selection
+    /// fill taken from the theme's accent follows it while the row text, moved as the contrast
+    /// check moves it, stays readable on it; otherwise the selection and text stay the theme's.
+    pub fn with_accent(&self, rgb: u32) -> Tokens {
+        let accent = rgb << 8 | 0xff;
+        let mut t = *self;
+        t.replace_accent(accent);
+        let rows = FLOORS.into_iter().filter(|(name, _)| ON_ROWS.contains(name)).try_for_each(|(name, floor)| {
+            let backgrounds = t.backgrounds_for(name);
+            let slot = text_slot(&mut t, name);
+            readable(*slot, &backgrounds, floor).map(|c| *slot = c)
+        });
+        if rows.is_some() { t } else { Tokens { accent, ..*self } }
     }
 
     fn replace_accent(&mut self, accent: u32) {
@@ -1365,14 +1361,13 @@ pub fn tinted(base: &Tokens, colours: [u32; 2], intensity: u8, angle: f32, schem
     };
     let (a, b) = (shade(colours[0]), shade(colours[1]));
     let glow = toward(colours[0] << 8 | 0xff, 0xffffffff, 0.45);
-    let mut t = *base;
-    t.set_accent(colours[0]);
+    let follows_accent = base.selected == accent_selection(base.accent);
+    let mut t = Tokens { accent: colours[0] << 8 | 0xff, ..*base };
     t.backdrop = Gradient { angle, from: toward(base.backdrop.from, a, k), to: toward(base.backdrop.to, b, k) };
     t.sidebar = Gradient { angle, from: toward(base.sidebar.from, a, k * 0.9), to: toward(base.sidebar.to, b, k * 0.9) };
     for slot in [&mut t.surface, &mut t.page, &mut t.panel, &mut t.panel_nav, &mut t.panel_row] {
         *slot = toward(*slot, a, k * 0.5);
     }
-    let follows_accent = t.selected == accent_selection(t.accent);
     for slot in [
         &mut t.sidebar_edge,
         &mut t.surface_edge,
@@ -1973,11 +1968,9 @@ mod tests {
     fn a_theme_without_a_selection_fill_keeps_its_accent_tint() {
         let red = parse(":root { --tarn-accent: #c0392b; }", Source::Unverified).unwrap().tokens;
         assert_eq!(red.selected, 0xc0392b52);
-        let mut picked = red;
-        picked.set_accent(0x0a7aff);
+        let picked = red.with_accent(0x0a7aff);
         assert_eq!((picked.accent, picked.selected), (0x0a7affff, 0x0a7aff52));
-        let mut slate = Tokens::DARK;
-        slate.set_accent(0x0a7aff);
+        let slate = Tokens::DARK.with_accent(0x0a7aff);
         assert_eq!(slate.selected, Tokens::DARK.selected);
         for (id, css) in RETIRED {
             let t = parse(css, Source::Official).unwrap().tokens;
@@ -2046,10 +2039,9 @@ mod tests {
         assert_ne!(t.selected, Tokens::DARK.selected);
         assert_eq!(t.accent, 0xc0392bff);
         let lake = parse(BUILT_IN[3].1, Source::BuiltIn).unwrap().tokens;
-        let mut t = tinted(&lake, [0xc0392b, 0x8e44ad], 100, 160., Scheme::Dark);
+        let t = tinted(&lake, [0xc0392b, 0x8e44ad], 100, 160., Scheme::Dark);
         assert_eq!(t.selected, 0xc0392b52);
-        t.set_accent(0x0a7aff);
-        assert_eq!(t.selected, 0x0a7aff52, "a tinted theme selecting in its accent follows a picked one");
+        assert_eq!(t.with_accent(0x0a7aff).selected, 0x0a7aff52, "a tinted theme selecting in its accent follows a picked one");
     }
 
     #[test]
@@ -2166,9 +2158,9 @@ mod tests {
 
     #[test]
     fn a_picked_accent_keeps_the_selected_row_readable() {
-        let mut t = parse(":root { --tarn-accent: #3070c0; --tarn-text: #b0b0b0; }", Source::Yours).unwrap().tokens;
-        assert_eq!(t.selected, accent_selection(t.accent));
-        t.set_accent(0xffffff);
+        let theme = parse(":root { --tarn-accent: #3070c0; --tarn-text: #b0b0b0; }", Source::Yours).unwrap().tokens;
+        assert_eq!(theme.selected, accent_selection(theme.accent));
+        let mut t = theme.with_accent(0xffffff);
         assert_eq!(t.selected, accent_selection(0xffffffff));
         for (name, floor) in FLOORS {
             let backgrounds = t.backgrounds_for(name);
@@ -2561,6 +2553,29 @@ mod tests {
         let t = p.tokens;
         let row = over(t.pressed, over(t.panel_row, t.panel | 0xff));
         assert!(contrast(t.text, row) >= 4.5, "{:08x} on {row:08x}", t.text);
+    }
+
+    const REFUSES_PALE: &str = ":root { --tarn-accent: #202020; --tarn-sidebar: #626262; --tarn-backdrop: #626262; --tarn-text: #ffffff; \
+                                --tarn-space-label: #ffffff; --tarn-muted: #ffffff; --tarn-faint: #ffffff; }";
+
+    #[test]
+    fn a_refused_accent_leaves_the_selection_following_later_picks() {
+        let theme = parse(REFUSES_PALE, Source::Yours).unwrap().tokens;
+        assert_eq!(theme.selected, accent_selection(theme.accent));
+        let refused = theme.with_accent(0xffffff);
+        assert_eq!(refused, Tokens { accent: 0xffffffff, ..theme }, "white text cannot be read on a white selection here");
+        assert_eq!(theme.with_accent(0x0a7aff).selected, accent_selection(0x0a7affff));
+        let tint = tinted(&theme, [0xffffff, 0xffffff], 0, 160., Scheme::Dark);
+        assert_eq!(tint.selected, accent_selection(0xffffffff), "a tint selects in its colour; parsing it checks what is drawn");
+    }
+
+    #[test]
+    fn text_moved_for_one_accent_returns_for_the_next() {
+        let theme =
+            parse(":root { --tarn-accent: #202020; --tarn-sidebar: #4a4a4a; --tarn-backdrop: #4a4a4a; --tarn-text: #d8d8d8; }", Source::Yours).unwrap().tokens;
+        let moved = theme.with_accent(0x8c8c8c);
+        assert_ne!(moved.text, theme.text);
+        assert_eq!(theme.with_accent(0x202020).text, theme.text);
     }
 
     #[test]

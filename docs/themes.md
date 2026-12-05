@@ -110,9 +110,11 @@ colour's wash slides.
 
 - **Contrast:** text, muted text, the space name and placeholders are moved until they are
   readable on every background they sit on, text and the space name also under the selected,
-  hover and pressed fills of the sidebar, the backdrop and settings rows (a row on its panel), also
-  after you pick an accent; muted text is not checked under those fills. If no colour works, text,
-  backgrounds and those fills return to the defaults. Settings lists what was adjusted.
+  hover and pressed fills of the sidebar, the backdrop and settings rows (a row on its panel);
+  muted text is not checked under those fills. If no colour works, text, backgrounds and those
+  fills return to the defaults. Settings lists what was adjusted. When you pick an accent, a
+  selection fill taken from the theme's accent follows it only while text and the space name can
+  stay readable on it; otherwise the theme's own fill stays.
 - **Safe mode:** hold Shift while Tarn opens its first window to use the built-in theme without
   website styles for that run.
 - **Bad stored theme:** a theme that no longer parses falls back to the built-in theme of the same

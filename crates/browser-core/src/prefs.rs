@@ -194,7 +194,7 @@ pub fn accent(store: &Store) -> Option<u32> {
 
 pub fn accented(tokens: Tokens, store: &Store) -> Tokens {
     match accent(store) {
-        Some(color) => Tokens { accent: color << 8 | 0xff, ..tokens },
+        Some(color) => tokens.with_accent(color),
         None => tokens,
     }
 }
@@ -241,6 +241,19 @@ mod tests {
         }
         assert_eq!((TileShape::Wide.height(53.), TileShape::Compact.height(53.)), (38., 34.));
         assert_eq!(TileShape::new(true, true), TileShape::Compact, "compact, the older switch, wins");
+    }
+
+    #[test]
+    fn a_picked_accent_moves_a_selection_taken_from_the_theme_accent() {
+        let store = Store::open_in_memory().unwrap();
+        let css = ":root { --tarn-accent: #202020; --tarn-sidebar: #626262; --tarn-backdrop: #626262; --tarn-text: #ffffff; --tarn-space-label: #ffffff; \
+                   --tarn-muted: #ffffff; --tarn-faint: #ffffff; }";
+        let theme = crate::theme::parse(css, crate::theme::Source::Yours).unwrap().tokens;
+        assert_eq!(theme.selected, crate::theme::accent_selection(theme.accent));
+        store.set_setting(ACCENT, "Yellow").unwrap();
+        assert_eq!(accented(theme, &store).selected, theme.selected, "white text cannot be read on a yellow selection here");
+        store.set_setting(ACCENT, "Purple").unwrap();
+        assert_eq!(accented(theme, &store).selected, crate::theme::accent_selection(0xa550a7ff));
     }
 
     #[test]
