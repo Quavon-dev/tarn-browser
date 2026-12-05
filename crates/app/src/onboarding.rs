@@ -351,14 +351,18 @@ impl Browser {
         let in_tour = s.flow.scene().is_some();
         let picking_look = s.flow.scene() == Some(Scene::Look);
         let k = &e.keystroke;
+        let look = Look::ALL.iter().position(|l| *l == s.tour.shown_look()).unwrap_or(0);
+        let next_look = (picking_look && !on_control && !k.modifiers.modified())
+            .then(|| browser_core::focus::arrow_choice(&k.key, look, Look::ALL.len()))
+            .flatten()
+            .filter(|_| matches!(k.key.as_str(), "left" | "right"));
+        if let Some(to) = next_look {
+            self.setup_choose(window, cx, |s| s.flow.choices.pick_look(Look::ALL[to]));
+            return cx.stop_propagation();
+        }
         match k.key.as_str() {
             "enter" if !on_control && !k.modifiers.modified() => self.tour_primary(window, cx),
-            "left" | "right" if picking_look && !on_control && !k.modifiers.modified() => {
-                let at = Look::ALL.iter().position(|l| *l == s.tour.shown_look()).unwrap_or(0);
-                let Some(to) = browser_core::focus::arrow_choice(&k.key, at, Look::ALL.len()) else { return cx.stop_propagation() };
-                self.setup_choose(window, cx, |s| s.flow.choices.pick_look(Look::ALL[to]));
-            }
-            "left" if in_tour && !on_control && !k.modifiers.modified() => self.setup_back(window, cx),
+            "left" if in_tour && (!on_control || picking_look) && !k.modifiers.modified() => self.setup_back(window, cx),
             "[" if k.modifiers.platform || k.modifiers.control => self.setup_back(window, cx),
             "left" if k.modifiers.alt => self.setup_back(window, cx),
             _ => return,
