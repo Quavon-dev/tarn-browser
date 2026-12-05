@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use browser_core::library::file_size as bytes;
 use gpui::{
     Bounds, Context, FocusHandle, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render, StatefulInteractiveElement, Styled,
     Subscription, WeakEntity, Window, WindowHandle, div, point, prelude::FluentBuilder, px, size, svg,
@@ -98,15 +99,6 @@ fn transfer_subtitle(t: &Transfer) -> String {
         None => bytes(t.done),
     };
     if t.paused { format!("Paused · {size}") } else { size }
-}
-
-pub(crate) fn bytes(n: u64) -> String {
-    match n {
-        0..1_000 => format!("{n} bytes"),
-        1_000..1_000_000 => format!("{:.0} KB", n as f64 / 1e3),
-        1_000_000..1_000_000_000 => format!("{:.1} MB", n as f64 / 1e6),
-        _ => format!("{:.2} GB", n as f64 / 1e9),
-    }
 }
 
 /// Saved share of the downloads saving with a known size, for the toolbar ring.

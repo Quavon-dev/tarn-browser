@@ -408,6 +408,9 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
+- Downloads show a small file's size in bytes or KB instead of "0 MB", the same way on every client,
+  and the Linux downloads list shows a row's whole details instead of cutting them off.
+
 - Linux: the Site icons and AI requests rows in Settings › Protection › Connections Tarn makes show
   their whole text instead of cutting it off.
 
