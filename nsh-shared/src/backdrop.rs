@@ -100,7 +100,9 @@ fn layer(scene: Scene, reacts: bool, card: impl Fn() -> Rect + 'static, kept: &R
                         if let Some(from) = t.up(p.id, at, e.timestamp) {
                             click.set(Some((from, Instant::now())));
                         }
-                        pointer.set(None);
+                        if e.points.iter().all(|q| q.changed) {
+                            pointer.set(None);
+                        }
                     }
                     TouchPhase::Cancel => {
                         t.cancel();
