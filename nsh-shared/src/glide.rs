@@ -12,8 +12,6 @@ use nsh_core::prelude::*;
 use crate::backdrop::paint;
 use crate::theme::Theme;
 
-const FRAME: Duration = Duration::from_micros(16_667);
-
 /// The first-launch glide over the whole parent, as `browser_core::onboarding::glide` lays it out,
 /// from `start` to the end of `glide::DURATION`, when it calls `end`; `hint` tells how to skip it.
 /// It keeps the system's appearance it starts in.
@@ -23,7 +21,7 @@ pub fn glide(start: Instant, hint: &'static str, end: impl Fn() + 'static) -> Vi
     let t = signal(0f32);
     let ticker: Rc<RefCell<Option<Spawned<()>>>> = Rc::default();
     let held = ticker.clone();
-    *ticker.borrow_mut() = Some(set_interval(FRAME, move || {
+    *ticker.borrow_mut() = Some(crate::motion::paced(Duration::ZERO, move || {
         let now = (start.elapsed().as_secs_f32() / glide::DURATION.as_secs_f32()).min(1.);
         let gone = !t.try_set(now);
         if (gone || now >= 1.)
