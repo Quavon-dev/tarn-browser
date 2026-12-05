@@ -307,7 +307,7 @@ fn material(look: &Look, back: bool, engraved: bool) -> String {
         h / 2. + dy,
     );
     if engraved {
-        out.push_str(&if back { outline(look, true) } else { clear_of_counters(&outline(look, false)) });
+        out.push_str(&outline(look, back));
     }
     let _ = write!(
         out,
@@ -317,11 +317,6 @@ fn material(look: &Look, back: bool, engraved: bool) -> String {
         H - 1
     );
     out
-}
-
-/// `shapes` above the counters' row, so the mark never runs behind a number.
-fn clear_of_counters(shapes: &str) -> String {
-    format!(r#"<defs><clipPath id="clear"><rect width="{W}" height="{COUNTER_ROW}"/></clipPath></defs><g clip-path="url(#clear)">{shapes}</g>"#)
 }
 
 fn escape(text: &str) -> String {
@@ -380,7 +375,6 @@ const BASE: &str = "#2457C9";
 const INK: &str = "#FFFFFF";
 const MUTED: &str = "#E6F2FF";
 const INSET: u32 = 22;
-const COUNTER_ROW: u32 = 132;
 const STAMP_ROW: u32 = 96;
 const STAMP_GAP: u32 = 85;
 const TILTS: [i32; 4] = [-8, 6, -4, 9];
@@ -568,16 +562,6 @@ mod tests {
         let (with, without) = (front(&card("Personal"), true).1, front(&card("Personal"), false).1);
         assert!(with.contains(PEAK) && !without.contains(PEAK) && engraving_svg(&card("Personal")).contains(PEAK));
         assert!(back_svg(&card("Personal")).contains(r#"opacity="0.55""#), "the back shows the mark mirrored and fainter");
-    }
-
-    #[test]
-    fn the_mark_never_runs_behind_a_counter() {
-        let (_, shapes, labels) = front(&card("Personal"), true);
-        assert!(shapes.contains(r#"<g clip-path="url(#clear)">"#) && shapes.contains(PEAK));
-        let counters: Vec<&Label> = labels.iter().filter(|l| l.y == 160 || l.y == 176).collect();
-        assert_eq!(counters.len(), 6);
-        assert!(counters.iter().all(|l| l.y - l.size as u32 >= COUNTER_ROW), "{counters:?}");
-        assert!(!front(&card("Personal"), false).1.contains("clear") && !back_svg(&card("Personal")).contains("clear"));
     }
 
     #[test]
