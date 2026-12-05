@@ -644,17 +644,21 @@ pub(crate) fn window_in_use(window: &gpui::Window) -> bool {
 pub(crate) const WINDOW_BUTTONS: (f64, f64) = (20., 20.);
 
 /// Keeps the window's own buttons at `at`: AppKit lays its title bar out again when the window
-/// resizes, becomes active or leaves full screen. The last bounds change of leaving full screen
+/// resizes, becomes active or leaves full screen, at times after the change is reported, so the
+/// buttons are placed again on the next frame. The last bounds change of leaving full screen
 /// arrives while the window still counts as full screen, so the buttons are placed again once
 /// the transition is over.
 pub(crate) fn keep_window_buttons<T: 'static>(at: (f64, f64), window: &mut gpui::Window, cx: &mut gpui::Context<T>) -> [gpui::Subscription; 2] {
-    let place = move |window: &mut gpui::Window| {
+    let now = move |window: &mut gpui::Window| {
         if let Some(host) = engine::Host::from_window(window) {
             host.place_window_buttons(at.0, at.1);
         }
     };
+    let place = move |window: &mut gpui::Window| {
+        now(window);
+        window.on_next_frame(move |window, _| now(window));
+    };
     place(window);
-    window.on_next_frame(move |window, _| place(window));
     let bounds = cx.observe_window_bounds(window, move |_, window, cx| {
         place(window);
         if window.is_fullscreen() {
