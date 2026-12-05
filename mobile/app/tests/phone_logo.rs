@@ -15,7 +15,9 @@ fn the_original_logo_pref_shows_the_original_mark() {
     Shell::<Memory>::open(dir.path()).set_switch(browser_core::prefs::ORIGINAL_LOGO, true);
     // SAFETY: this binary has one test, and it sets the variable before the engine starts.
     unsafe { std::env::set_var("TARN_DATA_DIR", dir.path()) };
-    let mut app = Headless::start(EngineConfig::new(Root::of::<tarn_mobile::App>())).unwrap();
+    let mut config = EngineConfig::new(Root::of::<tarn_mobile::App>());
+    config.clock = nsh_core::time::Clock::manual(std::time::SystemTime::now());
+    let mut app = Headless::start(config).unwrap();
     let marks = Arc::new(Mutex::new(Vec::new()));
     let seen = marks.clone();
     app.observe(move |_, batch| {
