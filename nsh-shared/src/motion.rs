@@ -936,6 +936,9 @@ impl Slide {
             self.held.set(Some(browser_core::layout::sliding_width(width, at, full, true)));
         }
         self.at.to(end, SLIDE);
+        if !self.at.moving() && self.held.get_untracked().is_some() {
+            self.held.set(None);
+        }
     }
 
     /// Puts the sidebar at `shown` at once.
