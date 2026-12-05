@@ -6,7 +6,7 @@ use std::f32::consts::TAU;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use browser_core::backdrop::{Input, Paint, Prim, Rect, Scene, Stage};
+use browser_core::backdrop::{Input, Paint, Prim, Rect, Scene, Stage, feather_steps};
 use nsh_core::canvas::{CanvasGradient, CanvasTextBaseline};
 use nsh_core::element::CanvasPaint;
 use nsh_core::prelude::*;
@@ -134,7 +134,8 @@ pub(crate) fn paint(p: Painter, prim: &Prim, page: Rgba) -> Painter {
             p.stroke_style(rgba(color)).line_width(width).begin_path().move_to(from.0, from.1).line_to(to.0, to.1).stroke()
         }
         Prim::Text { origin, ref text, size, color } => p.font(&format!("{size}px {FONT}")).fill_style(rgba(color)).fill_text(text, origin.0, origin.1),
-        Prim::Scrim { rect, radius, alpha } => p.fill_style(Rgba { a: alpha, ..page }).begin_path().round_rect(bounds(rect), Points(radius)).fill(),
+        Prim::Scrim { rect, radius, alpha, feather } => feather_steps(rect, radius, alpha, feather)
+            .fold(p, |p, (rect, radius, alpha)| p.fill_style(Rgba { a: alpha, ..page }).begin_path().round_rect(bounds(rect), Points(radius)).fill()),
     }
 }
 

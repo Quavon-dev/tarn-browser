@@ -802,79 +802,29 @@ pub(crate) fn mark_image(path: &str, side: u32) -> Option<Arc<RenderImage>> {
     pixmap_image(crate::shield_card::rasterize(std::str::from_utf8(&svg).ok()?, side, false)?)
 }
 
-/// The mark as contours without its tile, set on Liquid Glass, which takes the tile's place: light
-/// lines on dark glass, dark lines on light glass.
+/// The mark as one outline without its tile, shown on Liquid Glass: light on a dark page, dark on a
+/// light one.
 static GLASS_MARK_IMAGES: LazyLock<[Option<Arc<RenderImage>>; 2]> = LazyLock::new(|| [glass_mark(255.), glass_mark(40.)]);
 
 fn glass_mark(ink: f32) -> Option<Arc<RenderImage>> {
     let svg = ui::icon::Assets.load(MARK).ok()??;
     let svg = std::str::from_utf8(&svg).ok()?;
-    let tile = r##"<rect id="tile" width="100" height="100" fill="url(#tileG)"/>"##;
-    svg.contains(tile).then_some(())?;
-    let pixmap = crate::shield_card::rasterize(&svg.replace(tile, ""), 192, false)?;
-    pixmap_image(contours(&pixmap, ink)?)
-}
-
-/// The shapes as contours in `ink` on a faint frost, for the mark drawn as glass. Edges along the
-/// mark's own rounded outline are left out, and lines are thickened so they read at small sizes.
-fn contours(src: &resvg::tiny_skia::Pixmap, ink: f32) -> Option<resvg::tiny_skia::Pixmap> {
-    let (w, h) = (src.width() as usize, src.height() as usize);
-    let side = w as f32;
-    let radius = mark_radius(side);
-    let inside = |x: usize, y: usize| {
-        let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
-        let (cx, cy) = (px.clamp(radius, side - radius), py.clamp(radius, side - radius));
-        let corner = radius - ((px - cx).powi(2) + (py - cy).powi(2)).sqrt();
-        corner.min(px).min(py).min(side - px).min(side - py)
-    };
-    let px = |x: usize, y: usize| {
-        let p = &src.data()[(y * w + x) * 4..][..4];
-        let a = f32::from(p[3]) / 255.;
-        let l = if a > 0. { (0.3 * f32::from(p[0]) + 0.59 * f32::from(p[1]) + 0.11 * f32::from(p[2])) / a } else { 0. };
-        (a, l)
-    };
-    let mut lines = vec![0f32; w * h];
-    for y in 1..h - 1 {
-        for x in 1..w - 1 {
-            if inside(x, y) < 3. {
-                continue;
-            }
-            let (a, l) = px(x, y);
-            let edge = [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)]
-                .iter()
-                .map(|&(nx, ny)| {
-                    let (na, nl) = px(nx, ny);
-                    ((na - a).abs() * 255.).max((nl * na - l * a).abs() * 0.9)
-                })
-                .fold(0., f32::max);
-            lines[y * w + x] = (edge / 40.).clamp(0., 1.);
-        }
-    }
-    let mut out = resvg::tiny_skia::Pixmap::new(src.width(), src.height())?;
-    let data = out.data_mut();
-    for y in 1..h - 1 {
-        for x in 1..w - 1 {
-            let thick = (y - 1..=y + 1).flat_map(|yy| (x - 1..=x + 1).map(move |xx| (xx, yy))).map(|(xx, yy)| lines[yy * w + xx]).fold(0., f32::max);
-            let line = lines[y * w + x].max(thick * 0.75);
-            let alpha = (px(x, y).0 * 0.14).max(line * 0.9);
-            let (v, a) = ((alpha * ink).round() as u8, (alpha * 255.).round() as u8);
-            data[(y * w + x) * 4..][..4].copy_from_slice(&[v, v, v, a]);
-        }
-    }
-    Some(out)
-}
-
-/// The corner radius of a mark `side` units wide: its app-icon corners, 230 of 1024.
-fn mark_radius(side: f32) -> f32 {
-    side * 230. / 1024.
+    let path = |start: &str| svg.split_once(start).and_then(|(_, rest)| rest.split_once('"')).map(|(d, _)| d);
+    let shape = path(r#"<path id="shape" d=""#)?;
+    let water = svg.split_once(r#"" fill="url(#water)""#).and_then(|(before, _)| before.rsplit_once(r#"d=""#)).map(|(_, d)| d);
+    let wave = water.and_then(|d| d.strip_suffix("V82H2Z"))?;
+    let c = ink.round() as u8;
+    let glass = format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 100 100"><defs><clipPath id="s"><path d="{shape}"/></clipPath></defs><g transform="translate(50 50) scale(1.5) translate(-50 -46.4)" fill="none" stroke="#{c:02x}{c:02x}{c:02x}" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="{shape}" fill="#{c:02x}{c:02x}{c:02x}" fill-opacity=".12"/><path d="{wave}" clip-path="url(#s)"/></g></svg>"##
+    );
+    pixmap_image(crate::shield_card::rasterize(&glass, 192, false)?)
 }
 
 fn start_mark() -> gpui::AnyElement {
     const SIDE: f32 = 40.;
+    const GLASS_SIDE: f32 = 48.;
     match (Theme::liquid(), GLASS_MARK_IMAGES[usize::from(Theme::is_light())].clone()) {
-        (Some(_), Some(mark)) if !original_logo() => {
-            ui::glass::control(div().relative().size(px(SIDE)).flex_none(), mark_radius(SIDE)).child(img(mark).size_full()).into_any_element()
-        }
+        (Some(_), Some(mark)) if !original_logo() => img(mark).size(px(GLASS_SIDE)).flex_none().into_any_element(),
         _ => chosen_mark().w(px(SIDE)).h(px(SIDE)).flex_none().into_any_element(),
     }
 }
@@ -1315,7 +1265,7 @@ fn the_start_page_mark_is_drawn_ready() {
 
 #[test]
 fn the_glass_mark_is_drawn_from_the_brand_mark() {
-    assert!(glass_mark(255.).is_some() && glass_mark(40.).is_some(), "the mark's tile is found and left out");
+    assert!(glass_mark(255.).is_some() && glass_mark(40.).is_some(), "the mark's outline and water line are found");
 }
 
 #[test]

@@ -19,6 +19,9 @@ type Reaction = (Option<(f32, f32)>, Option<((f32, f32), Instant)>);
 type Frame = Option<(((f32, f32), Rect, f32, u32, Input), Vec<Prim>)>;
 
 const ASCII: std::ops::Range<u8> = 0x20..0x7f;
+/// The least a scrim's shadow covers inside its edge, 3.5 sigma in: GPUI's four-sample blur never
+/// reaches 1, so the alpha is raised by this much and the guard is never dimmed less than asked.
+const SCRIM_EDGE_COVERAGE: f32 = 0.998;
 
 /// The printable ASCII glyphs of the mono font at one size, shaped once a frame, so glyph runs that
 /// change every frame are painted glyph by glyph instead of shaped again.
@@ -189,7 +192,16 @@ pub(crate) fn paint(prim: &Prim, origin: Point<Pixels>, alphabet: &mut Option<Al
             let line = window.text_system().shape_line(text.clone().into(), px(*size), &[run(text.len(), *color)], Some(px(size * CELL.0)));
             let _ = line.paint(at(*origin), px(size * CELL.1), window, cx);
         }
-        Prim::Scrim { rect, radius, alpha } => window.paint_quad(gpui::fill(area(*rect), Rgba { a: *alpha, ..Theme::page() }).corner_radii(px(*radius))),
+        Prim::Scrim { rect, radius, alpha, feather } => window.paint_shadows(
+            area(*rect),
+            px(*radius).into(),
+            &[gpui::BoxShadow {
+                color: Rgba { a: (alpha / SCRIM_EDGE_COVERAGE).min(1.), ..Theme::page() }.into(),
+                offset: point(px(0.), px(0.)),
+                blur_radius: px(feather / 7.),
+                spread_radius: px(feather / 2.),
+            }],
+        ),
     }
 }
 
