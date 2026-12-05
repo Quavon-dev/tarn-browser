@@ -176,6 +176,7 @@ pub struct Shell<D: Platform> {
     /// Capture Element waiting for its pick: the tab, the request and the visible page in CSS pixels.
     pub capturing: Option<(TabKey, u64, (f64, f64))>,
     pub shots: HashMap<u64, crate::capture::Shot>,
+    pub stills: browser_core::gesture::Stills<TabKey>,
     pub player: browser_core::media::Player,
     /// Insert Snippet waiting for its answer: the tab and the request.
     pub inserting: Option<(TabKey, u64)>,
@@ -266,6 +267,7 @@ impl<D: Platform> Shell<D> {
             picking: None,
             capturing: None,
             shots: HashMap::new(),
+            stills: Default::default(),
             player: Default::default(),
             inserting: None,
             snippet_page: None,
@@ -701,6 +703,7 @@ impl<D: Platform> Shell<D> {
     pub(crate) fn forget(&mut self, key: TabKey) {
         self.opened_files.remove(&key);
         self.scroll_back.remove(&key);
+        self.stills.forget(key);
         self.splits.leave(key);
         self.unmount(key);
         self.extension_tab_gone(key, true);

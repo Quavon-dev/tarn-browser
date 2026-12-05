@@ -140,6 +140,11 @@ impl<K: Copy + PartialEq> Stills<K> {
         self.kept.retain(|(k, _)| live.contains(k));
         self.asked.retain(|(k, _)| live.contains(k));
     }
+
+    pub fn forget(&mut self, key: K) {
+        self.kept.retain(|(k, _)| *k != key);
+        self.asked.retain(|(k, _)| *k != key);
+    }
 }
 
 #[cfg(test)]
@@ -266,5 +271,21 @@ mod tests {
         }
         assert_eq!(stills.get(0), None, "the oldest goes past the limit");
         assert_eq!(stills.get(STILLS_KEPT as u64).as_deref(), Some(png));
+    }
+
+    #[test]
+    fn a_closed_tab_takes_its_still_and_its_pending_answer_along() {
+        let mut stills = Stills::default();
+        let png = "data:image/png;base64,AAAA";
+        stills.ask(1, 1);
+        assert!(stills.answer(1, Some(1), Some(png)));
+        stills.ask(1, 2);
+        stills.ask(2, 3);
+        assert!(stills.answer(2, Some(3), Some(png)));
+        stills.forget(1);
+        assert_eq!(stills.get(1), None, "a new tab that reuses the id starts without a still");
+        assert!(!stills.answer(1, Some(2), Some(png)), "the closed tab's late answer is not taken");
+        assert_eq!(stills.get(1), None);
+        assert_eq!(stills.get(2).as_deref(), Some(png), "other tabs keep theirs");
     }
 }
