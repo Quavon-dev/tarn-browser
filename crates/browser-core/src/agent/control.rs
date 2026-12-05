@@ -17,7 +17,7 @@ pub const ASK_USER_TIMEOUT_MS: i64 = 10 * 60 * 1000;
 pub const MAX_TEXT_CHARS: usize = 40_000;
 const TIMED_OUT: &str = "Still not there; the wait timed out.";
 const BUSY_ASKING: &str = "Tarn is already asking the user something; try again shortly.";
-const NO_SHOT: &str = "Take a screenshot of this tab first: x and y are pixels of the latest one.";
+const NO_SHOT: &str = "No screenshot of this tab yet; take a new screenshot: x and y are pixels of the latest one.";
 
 /// A tab the agent may use, as the shell sees it now.
 #[derive(Clone, Debug, PartialEq)]

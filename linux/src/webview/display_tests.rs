@@ -279,6 +279,53 @@ fn an_allowed_upload_reaches_the_pages_file_field_and_nothing_else_in_a_view() {
 }
 
 #[test]
+#[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
+fn a_point_acts_only_in_its_screenshots_view_and_asks_like_a_click() {
+    on_display_thread(a_point_acts_only_in_its_screenshots_view_and_asks_like_a_click_in_a_view);
+}
+
+fn a_point_acts_only_in_its_screenshots_view_and_asks_like_a_click_in_a_view() {
+    use engine::agent_scripts::{Act, AgentScript};
+    let window = gtk::Window::new();
+    let state = view(ShieldLevel::Standard, "burner:0123456789abcdef0123456789abcdef");
+    window.set_child(Some(state.container()));
+    window.set_default_size(800, 600);
+    window.present();
+    let web = open(&state);
+    assert!(spin_until(|| web.is_mapped(), 10), "the page is on screen, where it has a size");
+    let html = "<html><body style=\"margin:0;height:3000px\"><form style=\"margin:0\" onsubmit=\"document.title = 'sent'; return false\">\
+        <button style=\"display:block;width:200px;height:100px\">Pay</button></form>\
+        <div id=\"d\" style=\"width:200px;height:100px\" onclick=\"this.textContent = 'hit'\"></div>\
+        <iframe style=\"display:block;width:200px;height:100px;border:0\"></iframe></body></html>";
+    state.events.borrow_mut().clear();
+    web.load_html(html, Some("http://page.test/"));
+    assert!(spin_until(|| event(&state, "finished").is_some(), 30), "the page loaded");
+    let run = |seq: u32, body: String| ask(&state, "agent", json!({ "seq": seq, "body": body }), "agentAnswer")["text"].as_str().unwrap_or_default().to_owned();
+    let shot = run(1, AgentScript::Sensitive { signed_in: false }.source());
+    let doc = shot.strip_prefix("0:").expect("no secret field").to_owned();
+    let width = run(2, "return String(innerWidth);".into()).parse::<u32>().unwrap();
+    let point =
+        |y: u32, confirmed: bool| AgentScript::Act { target: 0, act: Act::Point { x: 10, y, to: None, width, doc: &doc }, confirmed, submits: true }.source();
+    assert_eq!(run(3, point(150, false)), "ok");
+    assert_eq!(run(4, "return document.getElementById('d').textContent;".into()), "hit", "the element at the point heard the click");
+    assert_eq!(run(5, point(250, false)), "error:the point is inside a frame Tarn cannot reach");
+    assert_eq!(run(6, point(50, false)), "confirm", "a form's button asks first");
+    let cover = "const b = document.createElement('button'); b.id = 'o'; b.style.cssText = 'position:fixed;left:0;top:0;width:50px;height:100px';\
+        document.forms[0].append(b); return 'x';";
+    assert_eq!(run(11, cover.into()), "x");
+    assert!(
+        run(12, point(50, true)).starts_with("error:the page changed since the user was asked"),
+        "an allowed point clicks only what the user was asked about"
+    );
+    assert_eq!(run(13, "const t = document.title; document.getElementById('o').remove(); return t;".into()), "", "nothing was sent");
+    assert_eq!(run(14, point(50, false)), "confirm");
+    assert_eq!(run(7, point(50, true)), "ok");
+    assert_eq!(run(8, "return document.title;".into()), "sent");
+    assert_eq!(run(9, "scrollTo(0, 40); return 'x';".into()), "x");
+    assert!(run(10, point(150, false)).starts_with("error:the page changed, scrolled or resized"), "a scroll since the screenshot refuses the point");
+}
+
+#[test]
 fn the_agent_gate_reports_only_a_known_main_frame_navigation() {
     let state = State::default();
     let away = Url::parse("https://other.test/away").unwrap();

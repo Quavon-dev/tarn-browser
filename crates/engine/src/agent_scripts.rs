@@ -182,7 +182,7 @@ const run = () => { switch (act.kind) {
         return 'ok';
     }
     case 'point': {
-        if (act.doc !== st.doc + '|' + VIEW()) return 'error:the page changed, scrolled or resized since the screenshot; take a new one';
+        if (act.doc !== st.doc + '|' + VIEW()) return 'error:the page changed, scrolled or resized since the screenshot; take a new screenshot';
         const scale = innerWidth / act.width;
         const at = (x, y) => ({ clientX: x * scale, clientY: y * scale });
         const hit = p => {
@@ -195,6 +195,9 @@ const run = () => { switch (act.kind) {
         const start = hit(from), end = hit(to);
         if (!start || !end) return 'error:the point is outside the visible page; take a new screenshot';
         if ([start, end].some(e => /^(iframe|frame|embed|object)$/.test(e.localName))) return 'error:the point is inside a frame Tarn cannot reach';
+        const asked = st.point && st.point.map(r => r.deref());
+        if (confirmed && !(asked && asked[0] === start && asked[1] === end)) return 'error:the page changed since the user was asked; take a new screenshot';
+        if (!confirmed) st.point = [new WeakRef(start), new WeakRef(end)];
         if (guard(submitter(start) || submitter(end))) return 'confirm';
         flash(start);
         const send = (t, p, kind, buttons) => {

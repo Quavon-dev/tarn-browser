@@ -418,6 +418,7 @@ impl Cli {
             ("ask_user", "tarn ask"),
             ("wait_for", "tarn wait"),
             ("take a new snapshot", "run tarn snap"),
+            ("take a new screenshot", "run tarn shot"),
             ("start a new session with a new session token", "run tarn stop, then try again"),
         ]
         .iter()
