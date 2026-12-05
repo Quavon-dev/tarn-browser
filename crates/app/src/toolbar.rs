@@ -212,7 +212,6 @@ pub(crate) fn sidebar_address(b: &Browser, cx: &mut Context<Browser>) -> Div {
             .gap(px(FIELD_GAP))
             .rounded(px(pill / 2.))
             .font_family(SYSTEM_FONT)
-            .bg(Secure::chip())
             .map(|d| secure_field(d, pill / 2.))
             .whitespace_nowrap()
             .cursor_pointer()
@@ -543,7 +542,6 @@ fn origin_chip(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
         .items_center()
         .gap_2()
         .rounded(px(radius))
-        .bg(Secure::chip())
         .map(|d| secure_field(d, radius))
         .font_family(SYSTEM_FONT)
         .cursor_pointer()
@@ -608,10 +606,7 @@ fn compact_chip() -> (f32, f32) {
 }
 
 pub(crate) fn secure_field<E: Styled + ParentElement>(el: E, radius: f32) -> E {
-    match Theme::glass_on() {
-        true => ui::glass::tinted(el, radius, Secure::chip()),
-        false => el.bg(Secure::chip()).child(div().absolute().inset_0().rounded(px(radius)).bg(Secure::well()).border_t_1().border_color(Secure::well_edge())),
-    }
+    el.bg(Secure::chip()).child(div().absolute().inset_0().rounded(px(radius)).bg(Secure::well()).border_t_1().border_color(Secure::well_edge()))
 }
 
 fn compact_address(b: &Browser, site: &Site, title: Option<String>, cx: &mut Context<Browser>) -> Stateful<Div> {
@@ -629,7 +624,6 @@ fn compact_address(b: &Browser, site: &Site, title: Option<String>, cx: &mut Con
         .items_center()
         .gap_2p5()
         .rounded(px(radius))
-        .bg(Secure::chip())
         .map(|d| secure_field(d, radius))
         .whitespace_nowrap()
         .cursor_pointer()
@@ -754,6 +748,7 @@ mod tests {
                     "fn compact_address(",
                     "fn private_mark(",
                     "fn request_indicator(",
+                    "fn secure_field<",
                 ]
                 .as_slice(),
             ),
@@ -794,6 +789,7 @@ mod tests {
                 }
                 assert!(!body.contains(" surface(") && !body.contains(" button("), "{name} uses a themable control");
                 assert!(!body.contains("hover_fill(") && !body.contains("state_fill("), "{name} uses a themable fill; give it Secure colours");
+                assert!(!body.contains("glass") && !body.contains("liquid"), "{name} sits on glass; give it an opaque Secure fill");
                 checked += 1;
             }
         }

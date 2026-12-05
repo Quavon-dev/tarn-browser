@@ -50,7 +50,7 @@ pub fn tools() -> View {
     view().flex_row().items_center().gap(px(TOOL_GAP))
 }
 
-pub fn capsule(open: impl Fn() -> bool + Copy + 'static) -> View {
+pub fn capsule(open: impl Fn() -> bool + 'static) -> View {
     view()
         .flex_row()
         .flex_1()
@@ -63,7 +63,6 @@ pub fn capsule(open: impl Fn() -> bool + Copy + 'static) -> View {
         .shadow(crate::theme::secure_sink())
         .font_family(SYSTEM_FONT)
         .text_color(Secure::faint)
-        .map(|v| crate::glass::behind(v, Theme::radius_row(), move || if open() { Secure::pressed() } else { Secure::chip() }, || true))
 }
 
 pub fn address_text(name: &'static str, host: impl Fn() -> (String, bool) + Copy + 'static, press: impl Fn() + 'static) -> ButtonElement {
@@ -311,8 +310,7 @@ mod tests {
             for name in functions {
                 let start = source.find(name).unwrap_or_else(|| panic!("{name} not found"));
                 let body = &source[start..start + source[start..].find("\n}\n").unwrap()];
-                let themables = if *name == "pub fn capsule(" { ["sunken("].as_slice() } else { ["glass", "liquid", "sunken("].as_slice() };
-                for themable in themables {
+                for themable in ["glass", "liquid", "sunken("] {
                     assert!(!body.contains(themable), "{name} uses {themable}; give it an opaque Secure fill");
                 }
                 for call in body.split("Theme::").skip(1) {
