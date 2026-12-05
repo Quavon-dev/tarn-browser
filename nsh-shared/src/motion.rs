@@ -479,7 +479,7 @@ impl Tween {
         }
         self.run.with(|r| r.1 = true);
         self.value.set(from);
-        let leg = Leg { from, to: end, start: Instant::now(), duration };
+        let leg = Leg { from, to: end, start: nsh_core::time::now(), duration };
         self.owner.run(|| self.step(leg, id));
     }
 
