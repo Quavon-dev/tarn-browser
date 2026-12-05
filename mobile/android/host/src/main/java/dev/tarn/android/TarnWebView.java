@@ -666,7 +666,7 @@ final class TarnWebView implements NshComponent {
             UNSENT.clear();
             for (Map<String, Object> data : held) emitMap("download", data);
         }
-        if (web != null && dark != builtDark) {
+        if (web != null && dark != builtDark && !retheme()) {
             rebuildOnCurrentPage();
         }
         if (web == null || !Objects.equals(store, builtStore)) {
@@ -699,8 +699,7 @@ final class TarnWebView implements NshComponent {
             emit("failed", "url", loadUrl == null ? "" : loadUrl, "message", "This profile's data store is not available here");
             return false;
         }
-        int theme = dark ? android.R.style.Theme_Material_NoActionBar : android.R.style.Theme_Material_Light_NoActionBar;
-        PageView view = new PageView(new ContextThemeWrapper(context.getContext(), theme), noPersonalizedLearning);
+        PageView view = new PageView(new ContextThemeWrapper(context.getContext(), theme(dark)), noPersonalizedLearning);
         view.setAssistantMenu(() -> assistantMenu, this::askSelection);
         view.setExtensionMenu(new PageView.ExtensionMenu() {
             private Map<String, Object> ctx;
@@ -954,6 +953,26 @@ final class TarnWebView implements NshComponent {
 
     private boolean leavesJavaScriptOff(int action) {
         return !javaScriptOn && action == Native.CONTINUE_JS && (top != null || pending != null);
+    }
+
+    private static int theme(boolean dark) {
+        return dark ? android.R.style.Theme_Material_NoActionBar : android.R.style.Theme_Material_Light_NoActionBar;
+    }
+
+    private boolean retheme() {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) return false;
+        web.getContext().getTheme().applyStyle(theme(dark), true);
+        WebSettings settings = web.getSettings();
+        boolean allowed = WebSettingsCompat.isAlgorithmicDarkeningAllowed(settings);
+        WebSettingsCompat.setAlgorithmicDarkeningAllowed(settings, !allowed);
+        WebSettingsCompat.setAlgorithmicDarkeningAllowed(settings, allowed);
+        builtDark = dark;
+        PageView view = web;
+        boolean wanted = dark;
+        if (javaScriptOn) view.evaluateJavascript("matchMedia('(prefers-color-scheme: dark)').matches", result -> {
+            if (web == view && builtDark == wanted && String.valueOf(!wanted).equals(result)) rebuildOnCurrentPage();
+        });
+        return true;
     }
 
     private void rebuildOnCurrentPage() {

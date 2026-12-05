@@ -90,9 +90,16 @@ Platform differences left in the contract, and why:
   them for the same text, as Android's `findNext`. A Lockdown page is searched the same way, since
   no script runs;
 - `dark` on Android: Android System WebView takes the page's colour scheme from the theme of the
-  context the view is made with and offers no setter for it, so a theme change rebuilds an open
-  view on its committed page, as after a crash; its back and forward list starts again. iOS
-  switches the same view;
+  context the view is made with and offers no setter for it. A theme change restyles that context
+  and turns algorithmic darkening off and on again, which makes WebView read the scheme again: on
+  Android 16's emulator (WebView 810305003) the page's `prefers-color-scheme` flipped both ways
+  without a reload. This is WebView behaviour, not API, so where scripts run the shell then asks
+  the page for the scheme and rebuilds if it did not switch. The question runs in the page's own
+  world, so a page that overrides `matchMedia` can at worst cause one rebuild per switch and learns
+  nothing it could not read itself; with scripts off (Lockdown) nothing is asked, and a missed
+  switch keeps the old scheme until the page loads again. A WebView without algorithmic
+  darkening support always rebuilds; a rebuild reopens the committed page, as after a crash, and
+  its back and forward list starts again. iOS switches the same view;
 - `found.matched` on iOS: WebKit says only whether anything matched; the count is the page's visible text
   searched case-insensitively in the shell's isolated world (frames are not counted, at least 1 when
   WebKit found a match); Android and Linux report the engine's count;
