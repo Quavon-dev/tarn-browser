@@ -67,7 +67,8 @@ pub enum AgentScript<'a> {
         text: Option<&'a str>,
     },
     /// Answers "1:" while a password, payment or one-time-code field holds a value, else "0:",
-    /// followed by a token of the document, which a new document does not share.
+    /// followed by a token of the document, which a new document does not share, and of its
+    /// viewport size and scroll position.
     Sensitive {
         signed_in: bool,
     },
@@ -89,6 +90,7 @@ const sensitive = el => {
     if (password) st.password.add(el);
     return hit;
 };
+const VIEW = () => [innerWidth, innerHeight, Math.round(scrollX), Math.round(scrollY)].join();
 const ours = el => st.filled.has(el) && st.filled.get(el) === el.value;
 const userField = el => /^(input|select|textarea)$/.test(el.localName) && !(el.localName === 'input' && /^(checkbox|radio|submit|button|reset|image|file|range|color|hidden)$/.test(el.type)) && !ours(el);
 const foreignFrame = (root = document) => [...root.querySelectorAll('iframe,frame')].some(f => { let d = null; try { d = f.contentDocument; } catch (e) {} return !d || foreignFrame(d); });
@@ -180,7 +182,7 @@ const run = () => { switch (act.kind) {
         return 'ok';
     }
     case 'point': {
-        if (act.doc !== st.doc) return 'error:the page changed since the screenshot; take a new one';
+        if (act.doc !== st.doc + '|' + VIEW()) return 'error:the page changed, scrolled or resized since the screenshot; take a new one';
         const scale = innerWidth / act.width;
         const at = (x, y) => ({ clientX: x * scale, clientY: y * scale });
         const hit = p => {
@@ -305,7 +307,7 @@ impl AgentScript<'_> {
                 format!("const target = {target}, confirmed = {confirmed}, submits = {submits}, act = {act};\n{COMMON}\n{ACT}")
             }
             AgentScript::Sensitive { signed_in } => format!(
-                "const signedIn = {signed_in};\n{COMMON}\nreturn (filledSensitive(signedIn && userField) || (signedIn && foreignFrame()) ? '1:' : '0:') + st.doc;"
+                "const signedIn = {signed_in};\n{COMMON}\nreturn (filledSensitive(signedIn && userField) || (signedIn && foreignFrame()) ? '1:' : '0:') + st.doc + '|' + VIEW();"
             ),
             AgentScript::Wait { text } => format!(
                 "const want = {};\nreturn document.readyState === 'complete' && (!want || (document.body && document.body.innerText.includes(want))) ? '1' : '';",
@@ -351,6 +353,8 @@ mod tests {
         );
         let click = AgentScript::Act { target: 0, act: Act::Point { x: 1, y: 2, to: None, width: 1280, doc: "d" }, confirmed: false, submits: false }.source();
         assert!(click.contains("act = { kind: 'point', x: 1, y: 2, to: null, width: 1280, doc: \"d\" };"));
+        assert!(click.contains("if (act.doc !== st.doc + '|' + VIEW()) return 'error:"), "a point holds only in the view of its screenshot");
+        assert!(AgentScript::Sensitive { signed_in: false }.source().ends_with(" + st.doc + '|' + VIEW();"));
     }
 
     #[test]

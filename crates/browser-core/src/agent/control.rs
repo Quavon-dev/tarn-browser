@@ -375,7 +375,7 @@ impl<K: Copy + PartialEq, C> Controller<K, C> {
             (Tool::Screenshot { tab }, Raw::Script(raw)) if raw.starts_with("0:") && running.png.is_some() => {
                 if raw.get(2..) == running.doc.as_deref() {
                     let png = running.png.clone().unwrap_or_default();
-                    if let (Some(session), Some(width), Some(doc)) = (active.session.as_mut(), png_width(&png), running.doc.clone()) {
+                    if let (Some(session), Some(width), Some(doc)) = (active.session.as_mut(), super::png_size(&png).map(|(w, _)| w), running.doc.clone()) {
                         session.shots.insert(*tab, (width, doc));
                     }
                     Outcome::Image(png)
@@ -742,12 +742,6 @@ impl<K: Copy + PartialEq, C> Controller<K, C> {
         }
         vec![Effect::Reply(call.token, outcome), Effect::Show(false)]
     }
-}
-
-/// The width of a base64 PNG, read from its header.
-fn png_width(png: &str) -> Option<u32> {
-    let head = engine::agent_scripts::unbase64(png.get(..32)?)?;
-    Some(u32::from_be_bytes(head.get(16..20)?.try_into().ok()?)).filter(|w| *w > 0)
 }
 
 /// Whether the session may use the site `page` shows now; a page without a site counts as allowed.

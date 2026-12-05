@@ -169,7 +169,11 @@ pub fn serve(mut reader: impl BufRead, mut writer: impl Write, mut call: impl Fn
 pub fn result(id: &Value, modern: bool, outcome: &Outcome) -> String {
     let (content, is_error) = match outcome {
         Outcome::Text(text) => (json!([{ "type": "text", "text": text }]), false),
-        Outcome::Image(data) => (json!([{ "type": "image", "data": data, "mimeType": "image/png" }]), false),
+        Outcome::Image(data) => {
+            let size = super::png_size(data).map_or_else(String::new, |(w, h)| format!("{w}×{h} pixels. "));
+            let note = format!("{size}click_at and drag take pixels of this image, until the page scrolls, resizes or changes.");
+            (json!([{ "type": "image", "data": data, "mimeType": "image/png" }, { "type": "text", "text": note }]), false)
+        }
         Outcome::Error(text) => (json!([{ "type": "text", "text": text }]), true),
     };
     response(id, modern, json!({ "content": content, "isError": is_error }))
@@ -575,6 +579,9 @@ mod tests {
         assert_eq!(ok["result"]["resultType"], "complete");
         let img: Value = serde_json::from_str(&result(&json!("a"), false, &Outcome::Image("iVBOR".into()))).unwrap();
         assert_eq!(img["result"]["content"][0]["mimeType"], "image/png");
+        let shot = "iVBORw0KGgoAAAANSUhEUgAABQAAAALQCAYAAAA=";
+        let img: Value = serde_json::from_str(&result(&json!("b"), false, &Outcome::Image(shot.into()))).unwrap();
+        assert!(img["result"]["content"][1]["text"].as_str().unwrap().starts_with("1280×720 pixels. click_at"));
         assert!(img["result"].get("resultType").is_none());
         let err: Value = serde_json::from_str(&result(&json!(2), false, &Outcome::Error("denied".into()))).unwrap();
         assert_eq!(err["result"]["isError"], true);

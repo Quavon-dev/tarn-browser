@@ -236,6 +236,13 @@ impl Tool {
     }
 }
 
+/// The width and height of a base64 PNG, read from its header.
+pub fn png_size(png: &str) -> Option<(u32, u32)> {
+    let head = engine::agent_scripts::unbase64(png.get(..32)?)?;
+    let at = |i: usize| head.get(i..i + 4).and_then(|b| b.try_into().ok()).map(u32::from_be_bytes).filter(|n| *n > 0);
+    Some((at(16)?, at(20)?))
+}
+
 /// A file the agent asked to upload, checked before the user is asked about it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Upload {
