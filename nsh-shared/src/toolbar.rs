@@ -69,7 +69,7 @@ pub fn capsule(open: impl Fn() -> bool + Copy + 'static) -> View {
         .shadow(crate::theme::secure_sink())
         .font_family(SYSTEM_FONT)
         .text_color(Secure::faint)
-        .map(|v| crate::glass::behind(v, Theme::radius_row(), move || if open() { Secure::pressed() } else { Secure::chip() }, || true))
+        .map(|v| crate::glass::secure(v, Theme::radius_row, move || if open() { Secure::pressed() } else { Secure::chip() }))
 }
 
 pub fn address_text(name: &'static str, host: impl Fn() -> (String, bool) + Copy + 'static, press: impl Fn() + 'static) -> ButtonElement {
@@ -162,6 +162,7 @@ pub fn extension_button(name: String, icon: Option<String>, badge: Option<(Strin
         .items_center()
         .justify_center()
         .rounded(px(Theme::radius_small()))
+        .child(crate::glass::backdrop(Theme::radius_small(), Theme::surface))
         .child(view().size_full().items_center().justify_center().tooltip(tip(&name, Placement::Bottom)).child(match icon {
             Some(path) => image(path).w(px(EXTENSION_GLYPH)).h(px(EXTENSION_GLYPH)).into_element(),
             None => site_tile(None, &letter, EXTENSION_GLYPH).into_element(),
@@ -289,6 +290,24 @@ pub fn palette(
 
 #[cfg(test)]
 mod tests {
+    /// The address field's glass is tinted with its `Secure` fill and takes no theme outline
+    /// (threat model S29), as the Mac's `ui::glass::secure` does.
+    #[test]
+    fn the_address_field_takes_the_secure_glass() {
+        let body = |source: &str, name: &str| {
+            let source = source.replace("\r\n", "\n");
+            let start = source.find(name).unwrap_or_else(|| panic!("{name} not found"));
+            source[start..start + source[start..].find("\n}\n").unwrap()].to_owned()
+        };
+        let capsule = body(include_str!("toolbar.rs"), "pub fn capsule(");
+        assert!(capsule.contains("glass::secure(") && !capsule.contains("glass::behind("), "the capsule takes the secure glass");
+        let secure = body(include_str!("glass.rs"), "pub fn secure<");
+        assert!(
+            secure.ends_with("true, false)))") && !secure.contains("border_color(") && !secure.contains("Theme::ring"),
+            "the secure glass keeps the field's edge"
+        );
+    }
+
     #[test]
     fn security_ui_takes_no_glass() {
         let sources = [

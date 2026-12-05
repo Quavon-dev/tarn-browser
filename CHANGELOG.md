@@ -8,6 +8,10 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Changed
 
+- With the Glass style on, Linux, iOS and Android draw Liquid Glass on the controls that have it on
+  macOS: the address field in every layout, the Gestures bar on phones and iPad included, the
+  toolbar, sidebar and extension buttons, and on Linux the pinned tiles and the selected tab. The
+  address field keeps Tarn's own security colours on its glass. Solid does not change.
 - The Glass style no longer makes the window see-through on its own: Settings › Appearance has a
   separate See-through window switch, off until you turn it on, on macOS and Linux. Glass now has at
   most two more rows: Frosted or Clear where the system draws the glass, and that switch. The Tint,

@@ -53,6 +53,7 @@ fn tabs(ui: Ui) -> impl IntoElement {
         .rounded_full()
         .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Theme::pressed)))
         .on_press(move || ui.toggle(Screen::Tabs))
+        .child(tarn_nsh_shared::glass::backdrop(TOUCH_TARGET / 2., Theme::surface))
         .child(
             view()
                 .min_w(px(BADGE_SIZE))
@@ -331,10 +332,11 @@ pub fn top_bar(ui: Ui) -> impl IntoElement {
                         .h(px(TOUCH_TARGET))
                         .pl_1()
                         .rounded(move || px(Theme::radius_group()))
-                        .bg(move || if ui.editing.get() { Theme::raised() } else { Secure::chip() })
+                        .bg(move || pill_fill(ui))
                         .border_1()
                         .border_color(move || pill_edge(ui))
                         .font_family(SYSTEM_FONT)
+                        .map(|v| tarn_nsh_shared::glass::secure(v, Theme::radius_group, move || pill_glass(ui)))
                         .on_layout(move |_: &Bounds<Points>| tarn_nsh_shared::request::remeasure(ui.pointer))
                         .child(themed(move || dynamic(move || (!ui.editing.get()).then(|| shield_button(ui)))))
                         .child(address_input(ui))
@@ -463,15 +465,24 @@ pub(super) fn address_pill(ui: Ui) -> impl IntoElement {
         .px(px(CHIP_INSET))
         .gap_1()
         .rounded(px(PILL_RADIUS))
-        .bg(move || if ui.editing.get() { Theme::raised() } else { Secure::chip() })
+        .bg(move || pill_fill(ui))
         .border_1()
         .border_color(move || pill_edge(ui))
         .font_family(SYSTEM_FONT)
+        .map(|v| tarn_nsh_shared::glass::secure(v, || PILL_RADIUS, move || pill_glass(ui)))
         .on_layout(move |_: &Bounds<Points>| tarn_nsh_shared::request::remeasure(ui.pointer))
         .child(measured(left, themed(move || dynamic(move || (!ui.editing.get()).then(|| shield_chip(ui))))))
         .child(address_input(ui))
         .child(dynamic(move || (!ui.editing.get()).then(|| super::prompt::request_mark(ui))))
         .child(measured(right, page_actions(ui).into_element()))
+}
+
+fn pill_fill(ui: Ui) -> Rgba {
+    if ui.editing.get() { Theme::raised() } else { Secure::chip() }
+}
+
+fn pill_glass(ui: Ui) -> Rgba {
+    if ui.editing.get() { Secure::pressed() } else { Secure::chip() }
 }
 
 fn pill_edge(ui: Ui) -> Rgba {
@@ -723,4 +734,23 @@ pub fn suggestions(ui: Ui) -> impl IntoElement {
         .rises(sinks)
         .style_when(move || !ui.wide() || ui.gesture.get(), |s| s.justify_end())
         .child(list.keyboard_taps(KeyboardTaps::Handled))
+}
+
+#[cfg(test)]
+mod tests {
+    /// Every address field's glass keeps the field's own edge and Secure tint (threat model S29).
+    #[test]
+    fn address_fields_take_the_secure_glass() {
+        let sources = [
+            (include_str!("bars.rs"), ["pub fn top_bar(", "pub(super) fn address_pill("].as_slice()),
+            (include_str!("gesture/bar.rs"), ["fn page_pill("].as_slice()),
+        ];
+        for (source, names) in sources {
+            for name in names {
+                let start = source.find(name).unwrap_or_else(|| panic!("{name} not found"));
+                let body = &source[start..start + source[start..].find("\n}\n").unwrap()];
+                assert!(body.contains("glass::secure(") && !body.contains("glass::behind("), "{name} takes the secure glass");
+            }
+        }
+    }
 }

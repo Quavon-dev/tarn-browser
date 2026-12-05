@@ -21,18 +21,21 @@ Reference: <files of the clients that have it, e.g. crates/app/...>.
 
 ## Open
 
-### Glass sidebar controls (2026-12-05)
+### Glass group cards, find bar, start card and top-strip tab (2026-12-05)
 
-What it does: with the Glass style on, the sidebar's toolbar buttons and its address field are
-glass controls, as the pop-ups, buttons and segmented controls already are.
-Shared API: `tarn_nsh_shared::controls::glass_icon_button`, `tarn_nsh_shared::glass::behind`.
-Reference: `crates/app/src/toolbar.rs` (`Theme::glass_on`).
+What it does: with the Glass style on, the group cards, the find bar, the start page's search card
+and the selected tab in the top strip are Liquid Glass, as on macOS.
+Shared API: `tarn_nsh_shared::glass::{behind, backdrop, Liquid}`.
+Reference: `crates/app/src/sidebar.rs` (group card, `ui::glass::tinted`), `crates/app/src/content.rs`
+(`find_bar`, the start card), `crates/app/src/tab_strip.rs` (`tab_track`); the Linux top strip and
+sidebar list through `tarn_nsh_shared::motion::Track`.
 
 - [x] macOS
 - [x] Windows
-- [ ] Linux — the sidebar's toolbar buttons and address field in `linux/src/ui.rs`
-- [ ] iOS — the Mac layout's toolbar in `mobile/app/src/ui/mac/toolbar.rs`, where only the spinning
-  reload button is glass; check its other buttons and the address capsule
+- [ ] Linux — group cards in `linux/src/ui/groups.rs`, the find bar and the start card in
+  `linux/src/ui.rs`
+- [ ] iOS — the Mac layout's selected top-strip chip in `mobile/app/src/ui/mac/sidebar.rs`, the find
+  bar and the start card
 - [ ] Android — as iOS
 
 ### Arrow keys in first-run setup (2026-12-05)
