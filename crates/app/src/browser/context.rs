@@ -380,9 +380,8 @@ impl Browser {
         let above = anchor.is_some_and(|b| b.center().y > window.viewport_size().height / 2.);
         let at = anchor.and_then(|b| if above { Some((f32::from(b.origin.x).into(), f32::from(b.top()).into())) } else { below(b) });
         let main = self.peek.main.filter(|_| self.peek.is_window(window));
-        // Windows' menu belongs to the window it opened from, so a click in the floating sidebar closes it.
-        let own = main.is_some() && cfg!(windows);
-        let Some(host) = (if own { engine::Host::from_window(window) } else { self.host.clone() }) else { return };
+        // The anchor is in the floating sidebar's own window, which sits below the toolbar.
+        let Some(host) = (if main.is_some() { engine::Host::from_window(window) } else { self.host.clone() }) else { return };
         self.menu_open += 1;
         cx.spawn_in(window, async move |this, cx| {
             let cmd = ui::menu::show(&host, crate::menu_glyphs::with_glyphs(items), at, above, cx).await;

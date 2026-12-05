@@ -147,6 +147,10 @@ All notable changes to Tarn are documented in this file. The format is based on
   platform's own spinner in the theme's accent, in every layout. Pulling further down the page
   just scrolls.
 
+- Drag a bookmark or folder in the sidebar to move it: drop it above or below another to reorder,
+  on a folder to file it there, or on the Bookmarks header to bring it to the top of the list.
+  From the keyboard, a bookmark's menu in the Library (Shift-F10) has Move Up and Move Down. On
+  macOS and Windows.
 - On macOS and Windows, View Page Source, in the command bar and the View menu, shows the active
   tab's markup in place of the page until you close it or leave the page. It reads the page as the
   tab holds it, so nothing is requested again, and shows nothing at Lockdown.
@@ -489,6 +493,12 @@ All notable changes to Tarn are documented in this file. The format is based on
   back to it, as it does when Tarn starts in front.
 - On iOS and Android the address field opens the full keyboard with a space bar, so you can type a
   search as well as an address. It used to open the URL keyboard, which on iOS has no space bar.
+- On macOS, menus opened from the sidebar that slides in, such as the profile and space menus,
+  open right at their button instead of 52 points above it, and with Liquid Glass on a Settings
+  card taller than the window keeps its background.
+- In Settings on macOS and Windows, what a row opens below it lines up with that row, the Shield
+  level picker spans its card, an extension's name no longer breaks one letter per line, and
+  pressing a row that opens in place fills the whole row.
 - Sync picks up changes from your other devices within seconds on macOS, Windows and Linux, as
   soon as their file in the sync folder changes, instead of up to a minute later; one made while
   sync is being turned on can still take a minute. On iOS and Android it sends your own changes

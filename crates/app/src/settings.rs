@@ -135,6 +135,10 @@ fn label(text: impl Into<SharedString>) -> gpui::Div {
     div().flex_1().one_line(text.into())
 }
 
+fn card_fill() -> ui::motion::Hover<gpui::Div> {
+    ui::motion::hover_fill((Theme::radius_group() - 1.).max(0.))
+}
+
 /// A section title with a button at its right end.
 fn heading(title: impl Into<SharedString>, action: impl IntoElement) -> Div {
     section(title).flex().items_center().justify_between().gap_3().child(action)
@@ -982,7 +986,7 @@ impl Render for SettingsWindow {
         if searching && found.is_empty() {
             items = vec![note("No settings match.").pt_6().into_any_element()];
         } else if more.contains(&current) {
-            items.push(div().pl_3().child(self.pane_body(current, window, cx)).into_any_element());
+            items.push(self.pane_body(current, window, cx));
         }
 
         let content = fade_in(

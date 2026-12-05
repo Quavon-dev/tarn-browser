@@ -264,6 +264,10 @@ impl LibraryWindow {
             Cmd::Move(id, parent) => {
                 self.browser.update(cx, |b, cx| b.move_bookmark(id, parent, cx)).ok();
             }
+            Cmd::Place(id, target, place) => {
+                self.browser.update(cx, |b, cx| b.drop_bookmark(id, target, place, cx)).ok();
+                self.select(Named::Bookmark(id), cx);
+            }
             Cmd::Delete(named) => self.delete(named, window, cx),
             Cmd::Restore(saved, new_space) => self.restore(saved, new_space, window, cx),
             Cmd::NewFolder => self.new_folder(window, cx),
@@ -323,6 +327,7 @@ impl LibraryWindow {
         if let Some(url) = history {
             items.extend([MenuItem::Separator, MenuItem::action("Remove from History", Cmd::RemoveHistory(url))]);
         }
+        let searching = !self.query.read(cx).text().trim().is_empty();
         if let Some(Named::Bookmark(id)) = named {
             let parent = b.bookmarks.iter().find(|bm| bm.id == id).and_then(|bm| bm.parent_id);
             let mut folders = vec![MenuItem::action("Bookmarks", Cmd::Move(id, None)).checked(parent.is_none()).enabled(parent.is_some())];
@@ -335,6 +340,8 @@ impl LibraryWindow {
                 MenuItem::Separator,
                 MenuItem::action("Rename", Cmd::Rename(Named::Bookmark(id))),
                 MenuItem::Submenu("Move to Folder".into(), folders),
+                step_item("Move Up", &b.bookmarks, id, true, searching),
+                step_item("Move Down", &b.bookmarks, id, false, searching),
                 MenuItem::action("New Folder", Cmd::NewFolder),
                 MenuItem::Separator,
                 MenuItem::action("Delete", Cmd::Delete(Named::Bookmark(id))),
@@ -387,4 +394,10 @@ pub(crate) async fn run_import(
     };
     core.importing.set(false);
     report
+}
+
+fn step_item(title: &str, marks: &[Bookmark], id: Id, up: bool, searching: bool) -> MenuItem<Cmd> {
+    let step = bookmarks::step(marks, id, up).filter(|_| !searching);
+    let (target, place) = step.unwrap_or((id, bookmarks::Place::Before));
+    MenuItem::action(title, Cmd::Place(id, target, place)).enabled(step.is_some())
 }

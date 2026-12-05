@@ -351,6 +351,7 @@ impl SettingsWindow {
                     .child(
                         div()
                             .flex_1()
+                            .flex_basis(px(0.))
                             .min_w_0()
                             .flex()
                             .flex_col()

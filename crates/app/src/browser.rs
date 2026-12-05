@@ -485,6 +485,7 @@ pub struct Browser {
     pub(crate) chats_open: bool,
     pub(crate) bookmarks_open: bool,
     pub(crate) bookmark_folders_open: browser_core::bookmarks::SidebarFolders,
+    pub(crate) bookmark_drop: Option<(Id, browser_core::bookmarks::Place)>,
     pub reader: Option<crate::reader::Reader>,
     pub reader_layout: crate::reader::Layout,
     /// This window's row; its engine is the window engine.
@@ -734,6 +735,7 @@ impl Browser {
             chats_open: true,
             bookmarks_open: false,
             bookmark_folders_open: Default::default(),
+            bookmark_drop: None,
             reader: None,
             reader_layout: Default::default(),
             saved,

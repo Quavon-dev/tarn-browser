@@ -70,9 +70,9 @@ impl SettingsWindow {
     pub(super) fn profile_tab(&mut self, s: &Snapshot, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let level = s.profile.as_ref().map(|p| p.shield_level).unwrap_or_default();
         let name = s.profile.as_ref().map(|p| bounded_title(&p.name)).unwrap_or_default();
-        let picker = segmented("profile-shield-level").children(ShieldLevel::ALL.into_iter().enumerate().map(|(ix, l)| {
+        let picker = segmented("profile-shield-level").w_full().children(ShieldLevel::ALL.into_iter().enumerate().map(|(ix, l)| {
             let name = name.clone();
-            tab_stop(segment(("shield-level", ix), l.label(), l == level)).on_click(cx.listener(move |this, _, window, cx| {
+            tab_stop(segment(("shield-level", ix), l.label(), l == level).flex_1().justify_center()).on_click(cx.listener(move |this, _, window, cx| {
                 if l != level {
                     this.set_level(l, &name, window, cx);
                 }
@@ -86,7 +86,9 @@ impl SettingsWindow {
             };
             row(false).child(text_block("Default browser", "Links from other apps open in Tarn.")).child(state)
         });
-        let side = group().child(wide_row(true, text_block("Shield level", level_description(level)), picker)).children(default_browser);
+        let side = group()
+            .child(row(true).flex_col().items_start().child(text_block("Shield level", level_description(level)).flex_none().w_full()).child(picker))
+            .children(default_browser);
         let import = browser_core::import::available().then(|| {
             let open = cx.listener(|this, _, _, cx| this.with_browser(cx, |b, w, cx| b.open_library(crate::library::Page::Import, None, w, cx)));
             FoldRow::Row(Box::new(move |first| {
