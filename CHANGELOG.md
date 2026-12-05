@@ -408,6 +408,10 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
+- In light mode, cards drawn before the theme loaded, such as the address field's suggestions on
+  iOS, Android and Linux, are light again instead of a dark card with dark text, and with Gestures
+  on an iPad or Android tablet the suggestions sit above the address field instead of at the top
+  of the screen.
 - On Linux, a finished download of a file that can run code shows a warning until you dismiss it,
   Settings › Protection › Connections Tarn makes lists every connection with its switch, as on the
   other desktop clients, Ctrl+Shift+A opens the Library and Ctrl+M minimises the window.

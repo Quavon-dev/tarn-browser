@@ -520,7 +520,7 @@ pub trait Paint: Styled + Sized {
 
     /// `surface` standing `(y, blur)` off what lies under it, as `Theme::elevation` takes them.
     fn lifted(self, (y, blur): (f32, f32)) -> Self {
-        self.bg(Theme::surface()).style_with(move |s| s.shadow(Theme::raise().into_iter().chain(Theme::elevation(y, blur))))
+        self.bg(Theme::surface).style_with(move |s| s.shadow(Theme::raise().into_iter().chain(Theme::elevation(y, blur))))
     }
 
     /// Pressable: a top light, an outer edge and a soft shadow, with no outline.
