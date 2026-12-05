@@ -408,15 +408,16 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
-- In light themes a switch that is off shows a light track, on every client; it looked switched on.
-  The Shield card's "Since" date is your local date, not the date in UTC.
-- On macOS and Windows, New Tab, Open Location, Open File, the private space, a burner tab and
-  Reopen Closed Tab work from the menu bar and their shortcuts while Settings is in front. First-run
-  setup keeps Tab inside it, and arrow keys pick a look, the tab placement and the Shield level. On
-  macOS, the shortcuts overlay and long menus scroll inside their panel, and with Liquid Glass the
-  Lockdown confirmation in Settings, the start page's search card and two stacked notifications no
-  longer show what lies behind them through their glass. A tab set to Chromium says so when
-  Chromium cannot start and the tab opens in WebKit.
+- In light themes a switch that is off shows a grey track, on every client; it looked switched on.
+  In every theme the track keeps 3:1 contrast with its background. The Shield card's "Since" date
+  is your local date, not the date in UTC.
+- While Settings is in front, New Tab, Open Location, Open File, the private space, a burner tab and
+  Reopen Closed Tab work from their shortcuts on macOS and Windows, and from the menu bar on macOS,
+  in the browser window you used last. On both, first-run setup keeps Tab inside it, and arrow keys
+  pick a look, the tab placement and the Shield level. On macOS, the shortcuts overlay scrolls
+  inside its panel, and with Liquid Glass the Lockdown confirmation in Settings, the start page's
+  search card and two stacked notifications no longer show what lies behind them through their
+  glass. A tab set to Chromium says once when Chromium cannot start and tabs open in WebKit.
 - On Linux, a finished download of a file that can run code shows a warning until you dismiss it,
   Settings › Protection › Connections Tarn makes lists every connection with its switch, as on the
   other desktop clients, Ctrl+Shift+A opens the Library and Ctrl+M minimises the window.
