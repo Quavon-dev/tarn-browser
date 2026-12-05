@@ -409,9 +409,11 @@ All notable changes to Tarn are documented in this file. The format is based on
 ### Fixed
 
 - In light themes a switch that is off shows a grey track, on every client; it looked switched on.
-  In every theme the track keeps 3:1 contrast with the window, the card and the hovered row it sits
-  on; where a custom theme's colour cannot, the track turns lighter or darker until it does. The
-  Shield card's "Since" date is your local date, not the date in UTC.
+  On a solid background the track keeps 3:1 contrast with the window, the card and its row,
+  hovered, pressed or focused; where a custom theme's colours allow no such track, it takes the
+  lighter or darker shade closest to 3:1 that still sets off the knob. Over Liquid Glass the
+  contrast depends on what shows through the glass. The Shield card's "Since" date is your local
+  date, not the date in UTC.
 - While Settings is in front, New Tab, Open Location, Open File, the private space, a burner tab and
   Reopen Closed Tab work from their shortcuts on macOS and Windows, and from the menu bar on macOS,
   in the browser window you used last. On both, first-run setup keeps Tab inside it, and arrow keys

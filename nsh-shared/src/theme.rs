@@ -253,7 +253,7 @@ impl Theme {
         get(|t| rgba(t.selected))
     }
     pub fn lifted() -> Rgba {
-        if Self::is_light() { Self::surface() } else { Self::pressed() }
+        rgba(browser_core::theme::lifted(&Self::tokens(), Self::is_light()))
     }
     pub fn pressed() -> Rgba {
         get(|t| rgba(t.pressed))

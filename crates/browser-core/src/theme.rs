@@ -1106,26 +1106,40 @@ pub fn secure_fill(tokens: &Tokens, light: bool, slot: fn(&Tokens) -> u32) -> u3
     if fill & 0xff == 0xff && [base.text, base.muted, base.faint, base.accent].into_iter().chain(fixed).all(readable) { fill } else { own }
 }
 
+/// Text, glyphs and a switch's knob on the accent: white in every theme, as on macOS.
+pub const ON_ACCENT: u32 = 0xf4f9fdff;
+
+/// The fill of a row the keyboard is on: the surface in a light scheme, the pressed tint in a dark one.
+pub fn lifted(tokens: &Tokens, light: bool) -> u32 {
+    if light { tokens.surface } else { tokens.pressed }
+}
+
 /// An off switch's track: the faint colour, a quarter as strong in a light scheme, where faint
 /// text's dark grey would read as a dark, switched-on track, made as opaque as it needs to keep
-/// 3:1 on every background a switch sits on (the surface or panel, a card on it, a hovered row),
-/// or moved towards white or black where even opaque it would not.
+/// 3:1 on every background a switch sits on (the surface or panel, a card on it, its row hovered,
+/// pressed or lifted), or else the blend towards white or black closest to 3:1 on all of them
+/// and against the knob.
 pub fn switch_off(tokens: &Tokens, light: bool) -> u32 {
     let surface = tokens.surface | 0xff;
     let backgrounds: Vec<u32> = [surface, over(tokens.panel, surface)]
         .into_iter()
         .flat_map(|base| {
             let card = over(tokens.panel_row, base);
-            [base, card, over(tokens.hover, card)]
+            let rows = [tokens.hover, tokens.pressed, lifted(tokens, light)].map(|fill| over(fill, card));
+            [base, card].into_iter().chain(rows)
         })
         .collect();
     let rgb = tokens.faint & !0xff;
     let start = if light { (tokens.faint & 0xff) / 4 } else { tokens.faint & 0xff };
-    (start..=0xff)
-        .map(|a| rgb | a)
-        .find(|&c| backgrounds.iter().all(|&bg| contrast(c, bg) >= 3.))
-        .or_else(|| readable(rgb | 0xff, &backgrounds, 3.))
-        .unwrap_or(rgb | 0xff)
+    (start..=0xff).map(|a| rgb | a).find(|&c| backgrounds.iter().all(|&bg| contrast(c, bg) >= 3.)).unwrap_or_else(|| {
+        let score = |c: u32| backgrounds.iter().map(|&bg| contrast(c, bg).min(contrast(ON_ACCENT, over(c, bg)))).fold(3., f32::min);
+        (0..=0xff)
+            .step_by(4)
+            .flat_map(|a| [over(0xffffff00 | a, rgb | 0xff), over(a, rgb | 0xff)])
+            .map(|c| (c, score(c)))
+            .fold((rgb | 0xff, f32::MIN), |best, next| if next.1 > best.1 { next } else { best })
+            .0
+    })
 }
 
 /// WCAG contrast ratio of two colours; `fg`'s alpha is composited over `bg`.
@@ -1139,9 +1153,8 @@ pub fn contrast(fg: u32, bg: u32) -> f32 {
 /// theme's accent, which may be translucent: white as on macOS while it keeps 3:1 there,
 /// otherwise the light scheme's text.
 pub fn on_fill(fill: u32, behind: u32) -> u32 {
-    const WHITE: u32 = 0xf4f9fdff;
     let fill = over(fill, behind | 0xff);
-    if contrast(WHITE, fill) >= 3. { WHITE } else { Tokens::LIGHT.text }
+    if contrast(ON_ACCENT, fill) >= 3. { ON_ACCENT } else { Tokens::LIGHT.text }
 }
 
 /// Text colours and the contrast each needs on every background: body text, secondary text, the
@@ -1882,29 +1895,42 @@ mod tests {
 
     #[test]
     fn an_off_switch_is_a_light_track_in_a_light_scheme() {
-        fn worst(track: u32, t: &Tokens) -> f32 {
+        fn drawn_on(t: &Tokens, light: bool) -> Vec<u32> {
             let surface = t.surface | 0xff;
             [surface, over(t.panel, surface)]
                 .into_iter()
                 .flat_map(|base| {
                     let card = over(t.panel_row, base);
-                    [base, card, over(t.hover, card)]
+                    let rows = [t.hover, t.pressed, lifted(t, light)].map(|fill| over(fill, card));
+                    [base, card].into_iter().chain(rows)
                 })
-                .map(|bg| contrast(track, bg))
-                .fold(f32::INFINITY, f32::min)
+                .collect()
         }
+        let worst = |track: u32, t: &Tokens, light: bool| drawn_on(t, light).into_iter().map(|bg| contrast(track, bg)).fold(f32::INFINITY, f32::min);
+        let knob =
+            |track: u32, t: &Tokens, light: bool| drawn_on(t, light).into_iter().map(|bg| contrast(ON_ACCENT, over(track, bg))).fold(f32::INFINITY, f32::min);
         assert_eq!(switch_off(&Tokens::DARK, false), Tokens::DARK.faint);
         for (id, css) in BUILT_IN.iter().chain(&RETIRED) {
             let p = parse(css, Source::BuiltIn).unwrap();
             let light = p.meta.scheme == Scheme::Light;
             let track = switch_off(&p.tokens, light);
-            assert!(worst(track, &p.tokens) >= 3., "{id}: {}", worst(track, &p.tokens));
+            assert!(worst(track, &p.tokens, light) >= 3., "{id}: {}", worst(track, &p.tokens, light));
             assert!(!light || track & 0xff < p.tokens.faint & 0xff, "{id}: lighter than faint text");
         }
         let faint = Tokens { faint: Tokens::LIGHT.faint & !0xff | 0x08, ..Tokens::LIGHT };
-        assert!(worst(switch_off(&faint, true), &faint) >= 3., "a custom theme's faint colour cannot hide the track");
+        assert!(worst(switch_off(&faint, true), &faint, true) >= 3., "a custom theme's faint colour cannot hide the track");
         let close = Tokens { faint: Tokens::LIGHT.surface | 0xff, ..Tokens::LIGHT };
-        assert!(worst(switch_off(&close, true), &close) >= 3., "nor can a faint colour as light as the surface");
+        assert!(worst(switch_off(&close, true), &close, true) >= 3., "nor can a faint colour as light as the surface");
+        let pressed = Tokens { pressed: 0xffffff59, ..Tokens::DARK };
+        assert!(worst(switch_off(&pressed, false), &pressed, false) >= 3., "nor a row held or raised under the keyboard");
+        let grey = Tokens { surface: 0x909090ff, panel: 0x90909000, panel_row: 0, hover: 0, pressed: 0, faint: 0xc0c0c080, ..Tokens::DARK };
+        let track = switch_off(&grey, false);
+        assert!(worst(track, &grey, false) >= 3. && knob(track, &grey, false) >= 3., "white would hide the knob: {track:08x}");
+        let split = Tokens { surface: 0x000000ff, panel: 0x777777ff, panel_row: 0xffffffff, hover: 0, pressed: 0, faint: 0x30303080, ..Tokens::DARK };
+        let track = switch_off(&split, false);
+        let score = |c: u32| worst(c, &split, false).min(knob(c, &split, false));
+        let best = (0..=0xffu32).map(|v| score(v << 24 | v << 16 | v << 8 | 0xff)).fold(0., f32::max);
+        assert!(score(track) >= best - 0.15, "no colour keeps 3:1, so the closest that the knob still stands out on: {track:08x} {} < {best}", score(track));
     }
 
     #[test]

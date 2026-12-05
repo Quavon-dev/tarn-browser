@@ -262,7 +262,7 @@ impl Theme {
         get(|t| rgba(t.selected))
     }
     pub fn lifted() -> Rgba {
-        if Self::is_light() { Self::surface() } else { Self::pressed() }
+        rgba(browser_core::theme::lifted(&Self::tokens(), Self::is_light()))
     }
     /// Only under the opaque light-theme card: through a translucent fill it reads as a stain.
     pub fn lifted_shadow() -> Vec<BoxShadow> {
