@@ -1106,6 +1106,12 @@ pub fn secure_fill(tokens: &Tokens, light: bool, slot: fn(&Tokens) -> u32) -> u3
     if fill & 0xff == 0xff && [base.text, base.muted, base.faint, base.accent].into_iter().chain(fixed).all(readable) { fill } else { own }
 }
 
+/// An off switch's track: the faint colour, a quarter as strong in a light scheme, where faint
+/// text's dark grey would read as a dark, switched-on track.
+pub fn switch_off(tokens: &Tokens, light: bool) -> u32 {
+    if light { (tokens.faint & !0xff) | ((tokens.faint & 0xff) / 4) } else { tokens.faint }
+}
+
 /// WCAG contrast ratio of two colours; `fg`'s alpha is composited over `bg`.
 pub fn contrast(fg: u32, bg: u32) -> f32 {
     let bg = bg | 0xff;
@@ -1857,6 +1863,13 @@ impl Active {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_off_switch_is_a_light_track_in_a_light_scheme() {
+        assert_eq!(switch_off(&Tokens::DARK, false), Tokens::DARK.faint);
+        let light = contrast(over(switch_off(&Tokens::LIGHT, true), Tokens::LIGHT.surface), Tokens::LIGHT.surface);
+        assert!((1.2..2.).contains(&light), "{light}");
+    }
 
     #[test]
     fn labels_on_a_fill_keep_three_to_one() {

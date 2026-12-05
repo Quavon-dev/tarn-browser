@@ -471,8 +471,8 @@ pub fn switch(on: bool) -> Div {
         .p(px(2.))
         .relative()
         .rounded_full()
-        .bg(if on { Theme::accent_text() } else { Theme::faint() })
-        .when(!on, |d| crate::glass::tinted(d, 10., Theme::faint()).child(well_top(11.)))
+        .bg(if on { Theme::accent_text() } else { Theme::switch_off() })
+        .when(!on, |d| crate::glass::tinted(d, 10., Theme::switch_off()).child(well_top(11.)))
         .when(on, |d| d.justify_end())
         .child(knob(Theme::on_accent()))
 }
@@ -490,8 +490,8 @@ fn held_switch(id: impl Into<ElementId>, on: bool, held: f32) -> gpui::AnyElemen
     let stretch = if crate::motion::reduced() { 0. } else { crate::motion::KNOB_STRETCH * held };
     crate::motion::transition(id, on as u8 as f32, crate::motion::SLIDE_TO, track, move |track, t| {
         let track = match Theme::glass_on() {
-            true => crate::glass::tinted(track, 10., Theme::faint()).child(div().absolute().inset_0().rounded_full().bg(Theme::accent_text()).opacity(t)),
-            false => track.bg(crate::motion::mix(Theme::faint(), Theme::accent_text(), t)),
+            true => crate::glass::tinted(track, 10., Theme::switch_off()).child(div().absolute().inset_0().rounded_full().bg(Theme::accent_text()).opacity(t)),
+            false => track.bg(crate::motion::mix(Theme::switch_off(), Theme::accent_text(), t)),
         };
         track
             .child(well_top(11.).opacity(1. - t))

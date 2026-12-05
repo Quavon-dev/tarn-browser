@@ -261,6 +261,9 @@ impl Theme {
     pub fn hairline() -> Rgba {
         get(|t| rgba(t.hairline))
     }
+    pub fn switch_off() -> Rgba {
+        rgba(browser_core::theme::switch_off(&Self::tokens(), Self::is_light()))
+    }
     pub fn well() -> Rgba {
         get(|t| rgba(t.well))
     }

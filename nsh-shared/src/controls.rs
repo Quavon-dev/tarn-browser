@@ -524,7 +524,7 @@ pub fn switch_track(on: impl Fn() -> bool + Copy + 'static, stretch: impl Fn() -
         .p(px((height - m.thumb) / 2.))
         .rounded_full()
         .flex_row()
-        .bg(move || if on() { Theme::accent_text() } else { Theme::faint() })
+        .bg(move || if on() { Theme::accent_text() } else { Theme::switch_off() })
         .style_with(move |s| if on() { s } else { s.shadow(Theme::sink()) })
         .transition_colors()
         .duration(move || transition_ms(POP))

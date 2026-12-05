@@ -277,6 +277,9 @@ impl Theme {
     pub fn lit() -> Rgba {
         get(|t| rgba(t.lit))
     }
+    pub fn switch_off() -> Rgba {
+        rgba(browser_core::theme::switch_off(&Self::tokens(), Self::is_light()))
+    }
     pub fn well() -> Rgba {
         get(|t| rgba(t.well))
     }
