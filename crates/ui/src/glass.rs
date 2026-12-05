@@ -132,6 +132,16 @@ pub fn set_page(window: WindowId, page: Option<(Bounds<Pixels>, u32)>) {
     });
 }
 
+/// A new colour for the page `window` shows, before the window draws again, so pop-ups drawn
+/// first already follow it.
+pub fn set_page_colour(window: WindowId, colour: u32) {
+    PAGES.with_borrow_mut(|pages| {
+        if let Some(page) = pages.get_mut(&window) {
+            page.1 = colour;
+        }
+    });
+}
+
 /// The colour of the page `opener` shows under `at`, both on screen.
 pub fn page_under(opener: WindowId, at: Bounds<Pixels>) -> Option<u32> {
     PAGES.with_borrow(|pages| pages.get(&opener).filter(|(page, _)| page.contains(&at.center())).map(|(_, colour)| *colour))

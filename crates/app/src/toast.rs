@@ -540,15 +540,17 @@ impl ToastWindow {
             window.request_animation_frame();
         }
         let cards = stack.iter().zip(heights).enumerate().rev().map(|(depth, (toast, height))| {
-            let card = if toast.owner.is_some() { Theme::with_ink(None, || secure_card(toast, main)) } else { card(toast, main) };
             let id = toast.serial;
             let place = Place { inner_width, total, front, tallest, height };
-            let card = Rc::new(RefCell::new(Some(card)));
-            let deck = transition(("toast-depth", id), depth as f32, SETTLE, div().absolute().inset_0(), move |deck, at| {
-                let card = card.borrow_mut().take().expect("laid out once");
-                deck.child(transition(("toast-spread", id), spread as u8 as f32, SETTLE, card, move |card, open| place.card(card, at, open)))
-            });
-            let deck = div().absolute().inset_0().child(deck);
+            let secure = toast.owner.is_some();
+            let build = || {
+                let card = Rc::new(RefCell::new(Some(if secure { secure_card(toast, main) } else { card(toast, main) })));
+                transition(("toast-depth", id), depth as f32, SETTLE, div().absolute().inset_0(), move |deck, at| {
+                    let card = card.borrow_mut().take().expect("laid out once");
+                    deck.child(transition(("toast-spread", id), spread as u8 as f32, SETTLE, card, move |card, open| place.card(card, at, open)))
+                })
+            };
+            let deck = div().absolute().inset_0().child(if secure { ui::glass::on_fill(build).into_any_element() } else { build().into_any_element() });
             let (closing, id) = (toast.closing, id as usize);
             if closing {
                 animate(deck, ("toast-out", id), EXIT, reduce, |el, t| shifted(el.opacity(1. - t), POPUP_TRAVEL * t)).into_any_element()
