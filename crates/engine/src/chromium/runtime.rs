@@ -307,6 +307,10 @@ pub(crate) fn running() -> bool {
     STATE.get() == State::Running
 }
 
+pub(crate) fn failed() -> bool {
+    STATE.get() == State::Failed
+}
+
 /// Sets whether Chromium may check the time with `clients2.google.com`; read when Chromium starts.
 /// Its AI Mode check with `www.google.com`, which carries the user's language and country, is
 /// always off.

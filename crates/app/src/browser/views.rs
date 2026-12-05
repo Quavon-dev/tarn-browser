@@ -201,6 +201,10 @@ impl Browser {
             .then(|| self.runtime(private, profile_id))
             .flatten()
             .and_then(|rt| WebView::chromium(&host, &rt.data, &data_dir().join("Chromium"), &rt.own_store, developer || rt.profile.is_dev, sink.clone()));
+        #[cfg(feature = "chromium")]
+        if wants_chromium && chromium.is_none() && engine::chromium::failed() {
+            self.notify_offer(key, "Chromium could not start, so this tab is open in WebKit.".to_owned(), None);
+        }
         #[cfg(not(feature = "chromium"))]
         let chromium = None;
         #[cfg(feature = "chromium")]
