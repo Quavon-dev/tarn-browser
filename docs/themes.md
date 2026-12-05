@@ -235,7 +235,8 @@ a backdrop's four layers are creatures.
   edges, schooling and a startle radius. It runs in fixed, seeded steps of 1/60 s in the core, so
   the same input gives the same frames, and starts over when the backdrop changes; a resize keeps
   it.
-- **Reactions.** `react` works as for other layers; `click: food` draws the flock to a click or tap.
+- **Reactions.** `react` works as for other layers; a click or tap startles the flock (`click: startle`, the default,
+  with `startle` and `startle-time`), or `click: food` draws the flock to it.
 
 Formulas are maths only (the `AGENTS.md` exception "Formulas in backdrops"): numbers, `+ - * / % ^`,
 comparisons, `and`, `or`, `not`, a fixed set of functions (`sin`, `cos`, `atan2`, `min`, `max`,
