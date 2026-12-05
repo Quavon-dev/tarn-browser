@@ -206,7 +206,8 @@ fn tile(name: &'static str, spoken: &'static str, glyph: &'static str, can: impl
     button()
         .accessibility_label(spoken)
         .flex_1()
-        .h(px(TILE_HEIGHT))
+        .min_h(px(TILE_HEIGHT))
+        .py_1()
         .items_center()
         .justify_center()
         .gap_1p5()
@@ -219,7 +220,7 @@ fn tile(name: &'static str, spoken: &'static str, glyph: &'static str, can: impl
         .disabled_style(|s| s.opacity(DISABLED))
         .on_press(press)
         .child(glyph_icon(glyph))
-        .child(small(name).text_color(Theme::text).number_of_lines(1))
+        .child(small(name).text_color(Theme::text).text_center().number_of_lines(2))
 }
 
 fn pills(ui: Ui) -> impl IntoElement {
