@@ -408,6 +408,9 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
+- On iOS and Android, the Gestures start page draws your backdrop, as the Touch layout does: koi
+  and other creatures swim behind it and a tap on open space feeds or startles them. The mark and
+  the bar's New Tab pill open the address field.
 - On Linux, a finished download of a file that can run code shows a warning until you dismiss it,
   Settings › Protection › Connections Tarn makes lists every connection with its switch, as on the
   other desktop clients, Ctrl+Shift+A opens the Library and Ctrl+M minimises the window.
