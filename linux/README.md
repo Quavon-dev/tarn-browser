@@ -168,8 +168,8 @@ Same store schema and setting keys as macOS (`block_annoyances`, `history_text`,
   window full screen on F11, and back and forward by a two-finger swipe over the page
   (`docs/nsh-plan.md`, P2).
 
-Not ported: Picture in Picture (WebKitGTK has none), on-device translation and the startup trace
-(macOS-only).
+Not ported: Picture in Picture and on-device translation (WebKitGTK has neither, `docs/nsh-plan.md`);
+the startup trace is not built yet (`docs/port-backlog.md`).
 
 ## Build and test (Docker; no Linux desktop is needed)
 
