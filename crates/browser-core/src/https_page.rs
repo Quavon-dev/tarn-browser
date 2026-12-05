@@ -33,14 +33,19 @@ impl HttpsPage {
     }
 
     /// A main-frame load that failed after Tarn upgraded it to HTTPS: `upgraded` is the host of
-    /// the tab's last upgrade since a page committed. A certificate error has its own page.
+    /// the tab's last upgrade since a page committed. WebKit's own upgrade (iOS) reports the
+    /// failure under the plain-HTTP address. A certificate error has its own page.
     pub fn failed(url: &Url, upgraded: Option<&str>, level: ShieldLevel, message: &str) -> Option<Self> {
         let upgraded = upgraded.is_some_and(|h| url.host_str().is_some_and(|u| u.eq_ignore_ascii_case(h.trim_end_matches('.'))));
-        (url.scheme() == "https" && upgraded && level.policy().https_only).then(|| Self {
-            url: url.clone(),
-            level,
-            failure: Some(crate::text::bounded_title(message)),
-        })
+        if !upgraded || !level.policy().https_only {
+            return None;
+        }
+        let url = match url.scheme() {
+            "https" => url.clone(),
+            "http" => engine::view_policy::https(url)?,
+            _ => return None,
+        };
+        Some(Self { url, level, failure: Some(crate::text::bounded_title(message)) })
     }
 
     /// `host` or `host:port` when the port is not the scheme's default.
@@ -95,7 +100,9 @@ mod tests {
         assert_eq!(HttpsPage::failed(&secure, None, ShieldLevel::Lockdown, "x"), None, "typed as HTTPS");
         assert_eq!(HttpsPage::failed(&secure, Some("other.test"), ShieldLevel::Lockdown, "x"), None);
         assert_eq!(HttpsPage::failed(&secure, Some("news.test"), ShieldLevel::Standard, "x"), None);
-        assert_eq!(HttpsPage::failed(&u("http://news.test/"), Some("news.test"), ShieldLevel::Lockdown, "x"), None);
+        let plain = HttpsPage::failed(&u("http://news.test/a"), Some("news.test"), ShieldLevel::Lockdown, "x").unwrap();
+        assert_eq!(plain.url.as_str(), "https://news.test/a", "Try HTTPS never loads the plain address WebKit reported");
+        assert_eq!(HttpsPage::failed(&u("ftp://news.test/"), Some("news.test"), ShieldLevel::Lockdown, "x"), None);
     }
 
     #[test]

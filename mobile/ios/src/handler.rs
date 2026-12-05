@@ -506,7 +506,11 @@ impl Handler {
             return self.emit("stopped", json!({}));
         }
         let info = error.userInfo();
-        let url = info.objectForKey(&NSString::from_str("NSErrorFailingURLStringKey")).and_then(|v| v.downcast::<NSString>().ok()).map(|s| s.to_string());
+        let url = info
+            .objectForKey(&NSString::from_str("NSErrorFailingURLStringKey"))
+            .and_then(|v| v.downcast::<NSString>().ok())
+            .or_else(|| info.objectForKey(&NSString::from_str("NSErrorFailingURLKey")).and_then(|v| v.downcast::<NSURL>().ok()?.absoluteString()))
+            .map(|s| s.to_string());
         // NSURLErrorSecureConnectionFailed through NSURLErrorServerCertificateNotYetValid; the
         // error carries the server trust that failed.
         if domain == "NSURLErrorDomain"

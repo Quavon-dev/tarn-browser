@@ -1332,6 +1332,10 @@ fn a_plain_http_load_an_https_only_level_stops_shows_the_https_page() {
     shell.navigate("https://plain.test/y");
     shell.event(key, "failed", &json!({ "url": "https://plain.test/y", "message": "refused" }), 8);
     assert!(shell.active_page().unwrap().https.is_none(), "typed as HTTPS: the engine's error");
+    shell.navigate("http://plain.test/z");
+    shell.event(key, "shielded", &json!({ "kind": "https_upgrade", "url": "http://plain.test/z" }), 9);
+    shell.event(key, "failed", &json!({ "url": "http://plain.test/z", "message": "refused" }), 10);
+    assert_eq!(shell.active_page().unwrap().https.as_ref().map(|h| h.url.as_str()), Some("https://plain.test/z"), "iOS reports the plain address");
 }
 
 #[test]
