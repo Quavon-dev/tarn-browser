@@ -408,6 +408,7 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
+- On Android, the private space uses the layout, logo and theme you picked, instead of the defaults.
 - On iOS and Android, menu tiles grow with large text and wrap their label instead of cutting it off.
 - On iOS, Android and Linux, VoiceOver and TalkBack reach each button of a confirmation sheet on
   its own, instead of reading the whole sheet as one button.

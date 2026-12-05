@@ -684,6 +684,7 @@ fn an_external_choice_goes_away_when_another_tab_is_shown() {
 
 thread_local! {
     static HANDED_OFF: std::cell::RefCell<Vec<&'static str>> = const { std::cell::RefCell::new(Vec::new()) };
+    static LOOKS: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
 }
 
 macro_rules! test_platform {
@@ -721,8 +722,9 @@ macro_rules! test_platform {
                 $private_process
             }
 
-            fn open_private_space() -> Option<bool> {
+            fn open_private_space(looks: &str) -> Option<bool> {
                 HANDED_OFF.with(|h| h.borrow_mut().push("open"));
+                LOOKS.set(looks.to_owned());
                 Some(true)
             }
 
@@ -748,6 +750,22 @@ fn a_private_space_in_another_process_is_opened_there() {
     assert!(!shell.model.private(), "the main process stays where it was");
     assert!(shell.spaces().iter().all(|s| !s.private));
     assert_eq!(HANDED_OFF.with(|h| h.take()), vec!["open"]);
+}
+
+#[test]
+fn the_private_process_looks_as_the_main_one_did_when_it_opened() {
+    let main_dir = tempfile::tempdir().unwrap();
+    let mut main = Shell::<MainProcess>::open(main_dir.path());
+    main.set_layout(browser_core::layout::Layout::Touch);
+    assert!(browser_core::prefs::ORIGINAL_LOGO.set(&main.core.disk, true));
+    main.enter_private();
+    assert_eq!(HANDED_OFF.with(|h| h.take()), vec!["open"]);
+    let private_dir = tempfile::tempdir().unwrap();
+    std::fs::write(private_dir.path().join(tarn_mobile::shell::LOOKS_FILE), LOOKS.take()).unwrap();
+    let private = Shell::<PrivateProcess>::open(private_dir.path());
+    assert_eq!(private.layout, browser_core::layout::Layout::Touch);
+    assert!(private.switch_on(browser_core::prefs::ORIGINAL_LOGO));
+    assert!(!private_dir.path().join(tarn_mobile::shell::LOOKS_FILE).exists(), "read once");
 }
 
 #[test]

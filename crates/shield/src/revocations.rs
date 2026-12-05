@@ -16,7 +16,7 @@ use crate::bundle::{Kind, VerifiedBundle};
 pub const CATEGORY: &str = "themes";
 /// The list's file name in the bundle.
 pub const FILE: &str = "theme-revocations.json";
-const MAX_HASHES: usize = 10_000;
+pub const MAX_HASHES: usize = 10_000;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
