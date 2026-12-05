@@ -318,6 +318,24 @@ impl Browser {
         }
     }
 
+    /// Tab and Shift-Tab stay among setup's controls while it shows, off the browser under it;
+    /// false when setup is not showing.
+    pub(crate) fn setup_tab(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(scope) = self.setup.as_ref().filter(|_| self.setup_shown()).map(|s| s.focus.clone()) else { return false };
+        for _ in 0..64 {
+            if back {
+                window.focus_prev();
+            } else {
+                window.focus_next();
+            }
+            if scope.contains_focused(window, cx) {
+                return true;
+            }
+        }
+        window.focus(&scope);
+        true
+    }
+
     /// Return continues, unless a control has the keyboard, which keeps its own Return.
     pub(crate) fn setup_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let Some(s) = self.setup.as_ref().filter(|_| self.setup_shown()) else { return };
@@ -328,7 +346,7 @@ impl Browser {
             cx.notify();
             return cx.stop_propagation();
         }
-        let on_control = window.focused(cx).is_some_and(|f| f != s.focus && f != self.focus);
+        let on_control = s.focus.contains_focused(window, cx) && !s.focus.is_focused(window);
         let in_tour = s.flow.scene().is_some();
         let k = &e.keystroke;
         match k.key.as_str() {

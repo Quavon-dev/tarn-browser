@@ -17,6 +17,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, canvas, div, linear_color_stop, linear_gradient, point, prelude::FluentBuilder, px, relative, size,
 };
 use shield::ShieldLevel;
+use ui::controls::tab_stop;
 use ui::motion::{animate_linear, on_pointer};
 use ui::theme::{MONO_FONT, TOOLBAR_HEIGHT, TRAFFIC_LIGHT_INSET, Theme};
 
@@ -306,8 +307,7 @@ impl Paints {
     fn cta(&self, id: &'static str, label: &str, cx: &mut Context<Browser>, act: fn(&mut Browser, &mut Window, &mut Context<Browser>)) -> AnyElement {
         let glow = Rgba { r: 90. / 255., g: 168. / 255., b: 240. / 255., a: 0.6 };
         let k = self.k;
-        let button = div()
-            .id(id)
+        let button = tab_stop(div().id(id))
             .mt(self.u(34.))
             .h(self.u(46.))
             .px(self.u(24.))
@@ -328,7 +328,7 @@ impl Paints {
     }
 
     fn ghost(&self, id: &'static str, label: &str, cx: &mut Context<Browser>, act: fn(&mut Browser, &mut Window, &mut Context<Browser>)) -> AnyElement {
-        let text = div().id(id).mt(self.u(14.)).text_size(self.u(13.)).cursor_pointer().child(label.to_owned());
+        let text = tab_stop(div().id(id)).mt(self.u(14.)).text_size(self.u(13.)).cursor_pointer().child(label.to_owned());
         ui::motion::hover_text(id, text, self.fg2(), self.fg()).on_click(cx.listener(move |b, _, window, cx| act(b, window, cx))).into_any_element()
     }
 
@@ -337,8 +337,7 @@ impl Paints {
     }
 
     fn segment(&self, id: (&'static str, usize), label: &str, on: bool) -> gpui::Stateful<gpui::Div> {
-        div()
-            .id(id)
+        tab_stop(div().id(id))
             .px(self.u(16.))
             .py(self.u(7.))
             .rounded(self.u(9.))
@@ -438,7 +437,7 @@ fn chrome(p: Paints, scene: Scene, lights: bool, cx: &mut Context<Browser>) -> i
         .text_color(p.fg())
         .child(mark(22.))
         .child(WORDMARK);
-    let skip = ui::motion::hover_text("tour-skip", div().id("tour-skip").text_size(px(12.)).cursor_pointer().child(tour::SKIP), p.fg2(), p.fg())
+    let skip = ui::motion::hover_text("tour-skip", tab_stop(div().id("tour-skip")).text_size(px(12.)).cursor_pointer().child(tour::SKIP), p.fg2(), p.fg())
         .on_click(cx.listener(|b, _, window, cx| b.setup_skip(window, cx)));
     let dots = Scene::ALL.into_iter().map(|at| {
         let on = at == scene;
@@ -575,8 +574,7 @@ fn bring(s: &Setup, p: Paints, cx: &mut Context<Browser>) -> AnyElement {
             .child(source_logo(s, source, 56. * p.k))
             .child(source.label());
         let k = p.k;
-        let tile = div()
-            .id(("tour-source", source as usize))
+        let tile = tab_stop(div().id(("tour-source", source as usize)))
             .cursor_pointer()
             .child(tile)
             .on_click(cx.listener(move |b, _, window, cx| b.tour_pick(source, window, cx)));
@@ -696,31 +694,38 @@ fn preview_window(look: Look, lake: Vec<Prim>, p: Paints) -> gpui::Div {
 
 fn looks(s: &Setup, shown: Look, p: Paints, cx: &mut Context<Browser>) -> AnyElement {
     let lakes = s.tour.lakes.clone().unwrap_or_default();
-    let previews = Look::ALL.into_iter().zip(lakes).map(|(look, lake)| {
-        let on = look == shown;
-        let black = Rgba { r: 0., g: 0., b: 0., a: 0.7 };
-        let ring = |c: Rgba, spread: f32| gpui::BoxShadow { color: c.into(), offset: point(px(0.), px(0.)), blur_radius: px(0.), spread_radius: p.u(spread) };
-        let shadow = if on {
-            vec![ring(white(0.85), 2.), ring(Rgba { r: 90. / 255., g: 168. / 255., b: 240. / 255., a: 0.25 }, 6.)]
-        } else {
-            vec![gpui::BoxShadow { color: black.into(), offset: point(px(0.), p.u(24.)), blur_radius: p.u(50.), spread_radius: p.u(-26.) }]
-        };
-        let k = p.k;
-        let window =
-            on_pointer(("tour-look-window", look as usize), preview_window(look, lake, p).shadow(shadow), move |e, hovered, _| e.top(px(-4. * hovered * k)));
-        div()
-            .id(("tour-look", look as usize))
-            .w(p.u(280.))
-            .cursor_pointer()
-            .text_size(p.u(13.))
-            .text_color(if on { p.fg() } else { p.fg2() })
-            .child(window)
-            .child(div().mt(p.u(12.)).font_weight(FontWeight::MEDIUM).child(look.label()))
-            .on_click(cx.listener(move |b, _, window, cx| b.setup_choose(window, cx, |s| s.flow.choices.pick_look(look))))
-    });
+    let previews = Look::ALL
+        .into_iter()
+        .zip(lakes)
+        .map(|(look, lake)| {
+            let on = look == shown;
+            let black = Rgba { r: 0., g: 0., b: 0., a: 0.7 };
+            let ring =
+                |c: Rgba, spread: f32| gpui::BoxShadow { color: c.into(), offset: point(px(0.), px(0.)), blur_radius: px(0.), spread_radius: p.u(spread) };
+            let shadow = if on {
+                vec![ring(white(0.85), 2.), ring(Rgba { r: 90. / 255., g: 168. / 255., b: 240. / 255., a: 0.25 }, 6.)]
+            } else {
+                vec![gpui::BoxShadow { color: black.into(), offset: point(px(0.), p.u(24.)), blur_radius: p.u(50.), spread_radius: p.u(-26.) }]
+            };
+            let k = p.k;
+            let window = on_pointer(("tour-look-window", look as usize), preview_window(look, lake, p).shadow(shadow), move |e, hovered, _| {
+                e.top(px(-4. * hovered * k))
+            });
+            tab_stop(div().id(("tour-look", look as usize)))
+                .w(p.u(280.))
+                .rounded(p.u(16.))
+                .cursor_pointer()
+                .text_size(p.u(13.))
+                .text_color(if on { p.fg() } else { p.fg2() })
+                .child(window)
+                .child(div().mt(p.u(12.)).font_weight(FontWeight::MEDIUM).child(look.label()))
+                .on_click(cx.listener(move |b, _, window, cx| b.setup_choose(window, cx, |s| s.flow.choices.pick_look(look))))
+        })
+        .collect::<Vec<_>>();
     let tabs = s.flow.offers_tabs().then(|| {
         let current = s.flow.choices.tabs;
-        let segments = [browser_core::layout::TabPlacement::Side, browser_core::layout::TabPlacement::Top].into_iter().enumerate().map(|(ix, placement)| {
+        let placements = [browser_core::layout::TabPlacement::Side, browser_core::layout::TabPlacement::Top];
+        let segments = placements.into_iter().enumerate().map(|(ix, placement)| {
             p.segment(("tour-tabs", ix), tour::tabs_label(placement), placement == current)
                 .on_click(cx.listener(move |b, _, window, cx| b.setup_choose(window, cx, |s| s.flow.choices.tabs = placement)))
         });
