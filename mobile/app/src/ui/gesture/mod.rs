@@ -95,28 +95,34 @@ pub(super) fn start(ui: Ui) -> impl IntoElement {
             float.stop();
         }
     });
-    view()
-        .flex_1()
-        .relative()
-        .child(button().accessibility_label("Search or enter an address").absolute().inset(px(0.)).on_press(move || {
-            light();
-            ui.edit_address();
-        }))
-        .child(
+    let placed = signal(browser_core::backdrop::Rect::default());
+    let open = move || {
+        light();
+        ui.edit_address();
+    };
+    let open_space = view()
+        .absolute()
+        .inset_0()
+        .pointer_events(PointerEvents::BoxNone)
+        .accessibility_elements_hidden(true)
+        .child(themed(move || (!Theme::scene().takes_input(m::reduced())).then(|| button().on_press(open).absolute().inset(px(0.)))));
+    view().flex_1().relative().child(tarn_nsh_shared::backdrop::backdrop(move || placed.get())).child(open_space).child(
+        view().flex_1().items_center().justify_center().gap_4().pointer_events(PointerEvents::BoxNone).child(
             view()
-                .flex_1()
                 .items_center()
-                .justify_center()
                 .gap_4()
-                .pointer_events(PointerEvents::BoxNone)
+                .on_layout(move |b: &Bounds<Points>| placed.set(tarn_nsh_shared::backdrop::rect(b)))
                 .child(
-                    view()
-                        .pointer_events(PointerEvents::None)
-                        .bind_motion(&arrive())
-                        .child(view().bind_motion(&float).child(image(super::logo(ui)).w(px(MARK)).h(px(MARK)))),
+                    button().accessibility_label("Search or enter an address").on_press(open).child(
+                        view()
+                            .pointer_events(PointerEvents::None)
+                            .bind_motion(&arrive())
+                            .child(view().bind_motion(&float).child(image(super::logo(ui)).w(px(MARK)).h(px(MARK)))),
+                    ),
                 )
                 .child(themed(move || bars::private_badge(ui))),
-        )
+        ),
+    )
 }
 
 pub(super) fn held(name: impl IntoReactive<SharedString>) -> View {

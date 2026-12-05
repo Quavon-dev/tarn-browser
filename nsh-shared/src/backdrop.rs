@@ -1,12 +1,13 @@
 // SPDX-FileCopyrightText: The Tarn contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::f32::consts::TAU;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use browser_core::backdrop::{Input, Paint, Prim, Rect, Scene, Stage};
+use browser_core::gesture::Tap;
 use nsh_core::canvas::{CanvasGradient, CanvasTextBaseline};
 use nsh_core::element::CanvasPaint;
 use nsh_core::prelude::*;
@@ -19,9 +20,6 @@ const FONT: &str = "Menlo";
 #[cfg(not(target_os = "ios"))]
 const FONT: &str = "monospace";
 
-/// How strongly the start page shows the theme's backdrop, so the card stays the focus.
-const STRENGTH: f32 = 0.5;
-
 pub fn rect(b: &Bounds<Points>) -> Rect {
     Rect::new(b.origin.x.0, b.origin.y.0, b.size.width.0, b.size.height.0)
 }
@@ -29,19 +27,20 @@ pub fn rect(b: &Bounds<Points>) -> Rect {
 /// The theme's backdrop over the whole parent, with the start card at `card` in the same coordinates.
 pub fn backdrop(card: impl Fn() -> Rect + Copy + 'static) -> View {
     let kept = Rc::new(RefCell::new(None::<Rc<RefCell<Stage>>>));
-    view().absolute().inset_0().opacity(STRENGTH).pointer_events(PointerEvents::BoxNone).child(themed(move || {
+    view().absolute().inset_0().pointer_events(PointerEvents::BoxNone).child(themed(move || {
         let scene = Theme::scene();
-        (!scene.layers.is_empty()).then(|| layer(scene, card, &kept))
+        let reacts = scene.takes_input(crate::motion::reduced());
+        (!scene.layers.is_empty()).then(|| layer(scene, reacts, card, &kept))
     }))
 }
 
-fn layer(scene: Scene, card: impl Fn() -> Rect + 'static, kept: &RefCell<Option<Rc<RefCell<Stage>>>>) -> View {
+fn layer(scene: Scene, reacts: bool, card: impl Fn() -> Rect + 'static, kept: &RefCell<Option<Rc<RefCell<Stage>>>>) -> View {
     let size = signal((0f32, 0f32));
     let elapsed = signal(Duration::ZERO);
     let pointer = signal(None::<(f32, f32)>);
     let click = signal(None::<((f32, f32), Instant)>);
-    let reacts = scene.reacts();
     let moving = scene.moves();
+    let strength = scene.strength();
     crate::motion::while_active(scene.period(), move || moving, move |held| elapsed.set(held));
     let stage = match &*kept.borrow() {
         Some(stage) if stage.borrow().scene() == &scene => stage.clone(),
@@ -64,6 +63,7 @@ fn layer(scene: Scene, card: impl Fn() -> Rect + 'static, kept: &RefCell<Option<
         .absolute()
         .inset_0()
         .overflow_hidden()
+        .opacity(strength)
         .pointer_events(if reacts { PointerEvents::Auto } else { PointerEvents::None })
         .accessibility_elements_hidden(true)
         .on_layout(move |b: &Bounds<Points>| {
@@ -76,17 +76,39 @@ fn layer(scene: Scene, card: impl Fn() -> Rect + 'static, kept: &RefCell<Option<
     if !reacts {
         return view;
     }
+    let tap = Cell::new(Tap::default());
     view.on_mouse_move(move |e: &MouseEvent| pointer.set(Some((e.position.x.0, e.position.y.0))))
         .on_mouse_leave(move |_: &MouseEvent| pointer.set(None))
         .on_touch(move |e: &TouchEvent| {
             let Some(p) = e.points.iter().find(|p| p.changed) else { return };
-            let at = (p.location.x.0, p.location.y.0);
-            match e.phase {
-                TouchPhase::Start => click.set(Some((at, Instant::now()))),
-                _ if p.pointer_type == PointerType::Mouse => {}
-                TouchPhase::Move => pointer.set(Some(at)),
-                _ => pointer.set(None),
+            if p.pointer_type == PointerType::Mouse {
+                if e.phase == TouchPhase::Start {
+                    click.set(Some(((p.location.x.0, p.location.y.0), Instant::now())));
+                }
+                return;
             }
+            let mut t = tap.get();
+            for p in e.points.iter().filter(|p| p.changed) {
+                let at = (p.location.x.0, p.location.y.0);
+                match e.phase {
+                    TouchPhase::Start => t.down(p.id, at, e.timestamp, e.points.len()),
+                    TouchPhase::Move => {
+                        t.moved(p.id, at);
+                        pointer.set(Some(at));
+                    }
+                    TouchPhase::End => {
+                        if let Some(from) = t.up(p.id, at, e.timestamp) {
+                            click.set(Some((from, Instant::now())));
+                        }
+                        pointer.set(e.points.iter().find(|q| !q.changed).map(|q| (q.location.x.0, q.location.y.0)));
+                    }
+                    TouchPhase::Cancel => {
+                        t.cancel();
+                        pointer.set(None);
+                    }
+                }
+            }
+            tap.set(t);
         })
 }
 

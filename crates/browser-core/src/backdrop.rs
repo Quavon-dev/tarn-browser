@@ -20,6 +20,7 @@ pub const MAX_COLORS: usize = 4;
 pub const CARD_PAD: f32 = 24.;
 pub const CARD_DIM: f32 = 0.3;
 pub const SCRIM: f32 = 0.5;
+pub const FOG_STRENGTH: f32 = 0.5;
 /// Advance and line height of the monospace text prims, per pixel of font size.
 pub const CELL: (f32, f32) = (0.602, 1.1);
 pub const FOG_SIZE: f32 = 10.;
@@ -263,6 +264,16 @@ impl Scene {
 
     pub fn reacts(&self) -> bool {
         self.layers.iter().any(Layer::reacts)
+    }
+
+    /// Whether shells give it the pointer and taps: it reacts, and motion is not reduced, which draws one still frame.
+    pub fn takes_input(&self, reduce: bool) -> bool {
+        !reduce && self.reacts()
+    }
+
+    pub fn strength(&self) -> f32 {
+        let todays_fog = !self.layers.is_empty() && self.layers.iter().all(|l| !l.dims);
+        if todays_fog { FOG_STRENGTH } else { 1. }
     }
 
     /// Whether frames change over time, so shells keep redrawing.
@@ -1120,6 +1131,14 @@ mod tests {
     }
 
     #[test]
+    fn todays_fog_is_drawn_at_half_strength_and_a_backdrop_file_in_full() {
+        assert_eq!(Scene::fog(&Tokens::DARK).strength(), FOG_STRENGTH);
+        assert_eq!(Scene { layers: vec![Layer::new(Kind::named("glyphs").unwrap())] }.strength(), 1.);
+        assert_eq!(Scene { layers: vec![Layer::new(Kind::named("creature").unwrap())] }.strength(), 1.);
+        assert_eq!(Scene::default().strength(), 1.);
+    }
+
+    #[test]
     fn glyphs_keep_the_fog_frame_rate_and_still_scenes_stop() {
         use std::time::Duration;
         assert_eq!(Scene::fog(&Tokens::DARK).period(), Duration::from_secs_f32(fog::FRAME));
@@ -1234,6 +1253,7 @@ mod tests {
         let still_frame = still(&scene, SIZE, CARD);
         assert_eq!(still_frame, frame(&scene, SIZE, CARD, STILL, &Input::default()));
         assert_eq!(still_frame, still(&scene, SIZE, CARD));
+        assert!(scene.takes_input(false) && !scene.takes_input(true), "reduced motion takes no pointer or taps");
     }
 
     #[test]

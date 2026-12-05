@@ -1048,7 +1048,10 @@ and Touch; a stored Mac shows as Gestures there, and Settings marks Gestures, un
 
 Gestures, offered on every size, replaces the top and bottom bars with one bar at the bottom and gives the
 page the rest of the screen. Its deck of cards is the Tabs screen; a long press on a card opens the Tabs list,
-so every Tabs action stays reachable, and other long presses reach what the bar leaves out. Like the Tabs list, the
+so every Tabs action stays reachable, and other long presses reach what the bar leaves out. Its start page draws
+the theme's backdrop as Touch does, with the mark as the start card: a tap on the mark or the bar's New Tab pill
+opens the address field, and so does a tap on open space unless the backdrop takes taps (it reacts and Reduce
+Motion is off), which then go to it. Like the Tabs list, the
 deck shows the current space only: above it, the space's name opens Spaces, a field narrows the cards by title
 and address (`browser_core::find::matches`), and Close All closes the space's unpinned tabs with Undo. The bar
 has no Back or Forward buttons: a short swipe that starts on the page pill goes Back (right) or Forward (left), a

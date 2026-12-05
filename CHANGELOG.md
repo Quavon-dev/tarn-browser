@@ -486,6 +486,17 @@ All notable changes to Tarn are documented in this file. The format is based on
   iOS, Android and Linux, are light again instead of a dark card with dark text, and with Gestures
   on an iPad or Android tablet the suggestions sit above the address field instead of at the top
   of the screen.
+- On iOS and Android, the Gestures start page draws your backdrop, as the Touch layout does. A tap
+  on the mark opens the address field, and so does a tap on open space, unless the backdrop reacts to
+  taps and Reduce Motion is off: then koi and other creatures there are fed or startled instead. The bar's New Tab pill opens
+  the address field too, over an empty tab when Settings › New tab opens is set to Empty tab.
+- On macOS and Windows, clicking a pinned tile on the start page no longer feeds or startles the
+  backdrop under it.
+- On iOS, Android and Linux touchscreens, a backdrop feeds or startles only on a quick one-finger
+  tap: a drag or scroll, a long press or a two-finger touch over the start page no longer drops food
+  or scatters it, and things that follow or avoid your finger still track it.
+- On Linux, iOS and Android, an installed backdrop or a theme's own backdrop is drawn in full, as on
+  macOS and Windows, instead of at half strength; today's fog stays at half everywhere.
 - On Linux, a finished download of a file that can run code shows a warning until you dismiss it,
   Settings › Protection › Connections Tarn makes lists every connection with its switch, as on the
   other desktop clients, Ctrl+Shift+A opens the Library and Ctrl+M minimises the window.

@@ -197,8 +197,9 @@ or sent. Reduce Motion draws one still frame without reactions, and the backdrop
 while the window is inactive or idle, as the fog does.
 
 Whatever a backdrop file draws, what overlaps the start card is dimmed and a scrim is drawn behind the
-card, so the card stays readable (today's fog thins around the card by itself and is left as it is); a
-frame has at most 6 000 primitives, the deepest dropped first.
+card, so the card stays readable (today's fog thins around the card by itself and is left as it is). Every
+client draws today's fog at half strength and any other backdrop in full; a frame has at
+most 6 000 primitives, the deepest dropped first.
 Parsing lives in `browser_core::backdrop_file`, drawing in `browser_core::backdrop`, the same on
 every client.
 
@@ -240,7 +241,9 @@ a backdrop's four layers are creatures.
   edges, schooling and a startle radius. It runs in fixed, seeded steps of 1/60 s in the core, so
   the same input gives the same frames, and starts over when the backdrop changes; a resize keeps
   it.
-- **Reactions.** `react` works as for other layers; `click: food` draws the flock to a click or tap.
+- **Reactions.** `react` works as for other layers. In a layer with a `react`, a click or tap startles the flock
+  (`click: startle`, the default, with `startle` and `startle-time`); `click: food` draws the flock to it, with or
+  without a `react`. A layer with neither takes no pointer or clicks.
 
 Formulas are maths only (the `AGENTS.md` exception "Formulas in backdrops"): numbers, `+ - * / % ^`,
 comparisons, `and`, `or`, `not`, a fixed set of functions (`sin`, `cos`, `atan2`, `min`, `max`,

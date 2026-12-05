@@ -161,6 +161,45 @@ impl<K: Copy + PartialEq> Follow<K> {
     }
 }
 
+pub const TAP_MS: f64 = 500.;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Press {
+    id: u32,
+    at: (f32, f32),
+    since: f64,
+    spoiled: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Tap(Option<Press>);
+
+impl Tap {
+    pub fn down(&mut self, id: u32, at: (f32, f32), ms: f64, fingers: usize) {
+        match &mut self.0 {
+            Some(press) if press.id != id && ms - press.since <= TAP_MS => press.spoiled = true,
+            _ => self.0 = Some(Press { id, at, since: ms, spoiled: fingers > 1 }),
+        }
+    }
+
+    pub fn moved(&mut self, id: u32, (x, y): (f32, f32)) {
+        if let Some(press) = self.0.as_mut().filter(|p| p.id == id && axis(x - p.at.0, y - p.at.1).is_some()) {
+            press.spoiled = true;
+        }
+    }
+
+    pub fn up(&mut self, id: u32, at: (f32, f32), ms: f64) -> Option<(f32, f32)> {
+        self.moved(id, at);
+        let press = self.0.filter(|p| p.id == id)?;
+        self.0 = None;
+        (!press.spoiled && ms - press.since <= TAP_MS).then_some(press.at)
+    }
+
+    pub fn cancel(&mut self) {
+        self.0 = None;
+    }
+}
+
 pub const CLOSE_SHARE: f32 = 0.3;
 pub const DECK_REACH: i32 = 3;
 pub const DECK_GAP: f32 = 24.;
@@ -251,6 +290,51 @@ mod tests {
         assert_eq!(axis(SLOP, 0.), None);
         assert_eq!(axis(-30., 12.), Some(Axis::Sideways));
         assert_eq!(axis(5., -40.), Some(Axis::Upright));
+    }
+
+    #[test]
+    fn a_tap_is_one_quick_finger_that_never_leaves_the_slop() {
+        let mut tap = Tap::default();
+        tap.down(1, (100., 100.), 0., 1);
+        tap.moved(1, (104., 97.));
+        assert_eq!(tap.up(1, (103., 98.), 120.), Some((100., 100.)));
+        assert_eq!(tap.up(1, (103., 98.), 130.), None);
+
+        tap.down(1, (100., 100.), 0., 1);
+        tap.moved(1, (160., 100.));
+        tap.moved(1, (101., 100.));
+        assert_eq!(tap.up(1, (100., 100.), 200.), None, "a drag that returns");
+
+        tap.down(1, (100., 100.), 0., 1);
+        assert_eq!(tap.up(1, (100., 100.), TAP_MS + 1.), None, "a hold");
+
+        tap.down(1, (100., 100.), 0., 1);
+        tap.down(2, (300., 400.), 40., 2);
+        assert_eq!(tap.up(2, (300., 400.), 80.), None, "the second finger");
+        assert_eq!(tap.up(1, (100., 100.), 90.), None, "the first of two");
+
+        tap.down(3, (50., 50.), 0., 2);
+        assert_eq!(tap.up(3, (50., 50.), 60.), None, "while another finger is down");
+
+        tap.down(4, (50., 50.), 0., 1);
+        tap.cancel();
+        assert_eq!(tap.up(4, (50., 50.), 60.), None, "a cancelled touch");
+    }
+
+    #[test]
+    fn a_touch_that_never_ended_does_not_spoil_later_taps() {
+        let mut tap = Tap::default();
+        tap.down(1, (100., 100.), 0., 1);
+        tap.down(2, (200., 200.), TAP_MS + 1., 1);
+        assert_eq!(tap.up(2, (200., 200.), TAP_MS + 50.), Some((200., 200.)), "a new id after the press went stale");
+
+        tap.down(3, (100., 100.), 0., 1);
+        tap.down(3, (150., 150.), 100., 1);
+        assert_eq!(tap.up(3, (150., 150.), 150.), Some((150., 150.)), "the same id going down again");
+
+        tap.down(4, (100., 100.), 0., 1);
+        tap.down(5, (200., 200.), TAP_MS + 1., 2);
+        assert_eq!(tap.up(5, (200., 200.), TAP_MS + 50.), None, "a stale press with its finger still down");
     }
 
     #[test]
