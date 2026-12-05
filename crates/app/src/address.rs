@@ -313,7 +313,15 @@ impl Palette {
 }
 
 impl Render for Palette {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let under =
+            ui::glass::page_under(self.main.window_id(), window.bounds()).map(|page| browser_core::theme::over(ui::theme::pack(Theme::scrim(DIM)), page));
+        ui::glass::over_page(browser_core::theme::GlassPopup::Large, under, || self.card(window, cx))
+    }
+}
+
+impl Palette {
+    fn card(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(browser) = self.browser.upgrade() else { return div().into_any_element() };
         let b = browser.read(cx);
         let main = self.main;

@@ -176,6 +176,7 @@ impl Browser {
         let reduce = self.pref(Pref::ReduceMotion);
         let browser = cx.entity().downgrade();
         let leaving = self.hover_card.leaving.take();
+        let opener = window.window_handle().window_id();
         cx.defer(move |cx| {
             if let Some(old) = leaving {
                 old.update(cx, |_, window, _| window.remove_window()).ok();
@@ -187,6 +188,7 @@ impl Browser {
                 shot,
                 closing: None,
                 opened: Instant::now(),
+                opener,
             });
             if let Some(host) = host {
                 host.ignore_mouse();
@@ -295,6 +297,7 @@ pub struct CardWindow {
     /// Where the entrance stood when the card closed: its opacity and how far it was still ahead.
     closing: Option<(f32, f32)>,
     opened: Instant,
+    opener: gpui::WindowId,
 }
 
 impl CardWindow {
@@ -308,7 +311,14 @@ impl CardWindow {
 }
 
 impl Render for CardWindow {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let under = ui::glass::page_under(self.opener, window.bounds());
+        ui::glass::over_page(browser_core::theme::GlassPopup::Large, under, || self.card(window, cx))
+    }
+}
+
+impl CardWindow {
+    fn card(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let (title, place, state) = self.lines.clone();
         let card = popover(Theme::radius_panel(), POPOVER_INSET)
             .px_3()

@@ -47,6 +47,20 @@ Reference: `crates/app/src/onboarding.rs` (`arrow_keys`, `setup_tab`), `crates/a
 - [ ] Linux — the looks have it (`tour_arrow` in `linux/src/ui/onboarding.rs`); the tab placements
   and Shield levels still need it; check that Tab cannot leave the tour
 
+### Text on Liquid Glass over the page with Chromium (2026-12-05)
+
+What it does: on macOS 26, the text and icons of cards on Liquid Glass over the page (toasts, the
+command bar, the tab hover card, tooltips, and the downloads, share, QR code and site pop-ups) turn
+dark while the glass under them turns light over a bright page, and light over a dark one; their
+warning and status colours stay readable on it.
+Shared API: `browser_core::theme::glass_ink`, through `ui::glass::{set_page, page_under,
+over_page}`.
+Reference: `crates/engine/src/webview.rs` (`page_colour`), `crates/engine/src/delegates.rs`
+(`PageColourChanged`), `crates/app/src/lib.rs` (`render_root`).
+
+- [ ] macOS with the Chromium engine: `engine::WebView::page_colour` and `Event::PageColourChanged`,
+  the page's background colour without a script on the page; until then the cards keep the theme's text
+
 ### Gliding highlights on iPad and phone tabs (2026-12-04)
 
 What it does: the selected tab's highlight glides to the newly selected tab, its leading edge

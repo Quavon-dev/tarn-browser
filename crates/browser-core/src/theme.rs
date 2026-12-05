@@ -1533,6 +1533,196 @@ pub fn drawn_glass(t: &Tokens, clearness: u8, behind: Behind) -> DrawnGlass {
     DrawnGlass { tint: tint(opacity), rim, rim_low, sheen }
 }
 
+/// The system's Liquid Glass under a Tarn pop-up over a grey page, as measured on screen on
+/// macOS 26 with Tarn's own surface as the tint: by kind of pop-up (`GlassPopup`), scheme (dark,
+/// light) and style (frosted, clear), at clearness 0, 30, 70 and 100, the grey of the glass over a
+/// page of grey 17, 128 and 255. The system does not blend the tint over the page, and draws a
+/// large or focused pop-up's glass differently from a small one's, so this is measured rather than
+/// derived; another theme's tint is not modelled.
+const SYSTEM_GLASS: [[[[[u8; 3]; 4]; 2]; 2]; 3] = [
+    [
+        [[[61, 150, 203], [54, 143, 195], [45, 134, 186], [38, 127, 180]], [[28, 42, 58], [31, 64, 102], [34, 94, 162], [37, 116, 207]]],
+        [[[117, 165, 218], [124, 171, 223], [133, 181, 233], [140, 188, 240]], [[246, 255, 255], [198, 232, 255], [133, 190, 253], [83, 158, 244]]],
+    ],
+    [
+        [[[60, 134, 138], [53, 127, 130], [44, 118, 121], [37, 111, 114]], [[28, 42, 58], [31, 64, 102], [34, 94, 162], [37, 116, 207]]],
+        [[[117, 165, 218], [124, 171, 223], [133, 181, 233], [140, 188, 240]], [[246, 255, 255], [198, 232, 255], [133, 190, 253], [83, 158, 244]]],
+    ],
+    [
+        [[[48, 57, 57], [47, 73, 76], [46, 97, 101], [46, 115, 120]], [[31, 50, 68], [36, 81, 124], [43, 122, 198], [48, 154, 255]]],
+        [[[255, 255, 255], [228, 249, 255], [182, 224, 255], [146, 204, 253]], [[234, 255, 255], [178, 231, 255], [104, 187, 255], [48, 154, 255]]],
+    ],
+];
+const SYSTEM_GLASS_CLEARNESS: [f32; 4] = [0., 30., 70., 100.];
+const SYSTEM_GLASS_UNDER: [f32; 3] = [17., 128., 255.];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SystemGlass {
+    pub popup: GlassPopup,
+    pub light: bool,
+    pub clear: bool,
+    pub clearness: u8,
+}
+
+/// The kind of pop-up window the glass is in, which the system draws differently.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GlassPopup {
+    /// A small one that does not take the keyboard, such as a toast or a tooltip.
+    Small,
+    /// A large one that does not take the keyboard, such as the command bar or the tab hover card.
+    Large,
+    /// One that takes the keyboard, such as the site or downloads popover.
+    Focused,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GlassInk {
+    pub text: u32,
+    pub muted: u32,
+    pub faint: u32,
+    pub accent_text: u32,
+    pub hairline: u32,
+    pub ring: u32,
+    pub warning: u32,
+    pub danger: u32,
+    pub success: u32,
+    pub shield_raised: u32,
+    /// The card is drawn on the theme's opaque fill instead of the glass, in the theme's and the
+    /// scheme's own colours: on this glass the security colours could not be told apart.
+    pub opaque: bool,
+}
+
+/// The fixed security colours, dark then light: warning, danger, success, raised Shield.
+const TONES: [[u32; 2]; 4] =
+    [[WARNING_DARK, WARNING_LIGHT], [DANGER_DARK, DANGER_LIGHT], [SUCCESS_DARK, SUCCESS_LIGHT], [SHIELD_RAISED_DARK, SHIELD_RAISED_LIGHT]];
+const TONE_FLOOR: f32 = 4.5;
+/// Below this contrast of black or white on the glass, the security colours that reach
+/// `TONE_FLOOR` there come closer than 0.04 in OKLab, so the card turns opaque.
+const GLASS_ROOM: f32 = 5.5;
+
+fn srgb(l: f32) -> f32 {
+    255. * if l <= 0.003_130_8 { l * 12.92 } else { 1.055 * l.powf(1. / 2.4) - 0.055 }
+}
+
+fn between(xs: &[f32], x: f32) -> (usize, f32) {
+    let i = xs.windows(2).position(|w| x <= w[1]).unwrap_or(xs.len() - 2);
+    (i, (x - xs[i]) / (xs[i + 1] - xs[i]))
+}
+
+/// The glass over a page in `under`; a translucent page colour shows over the white an engine
+/// draws beneath a page.
+pub fn system_glass(glass: SystemGlass, under: u32) -> u32 {
+    let table = SYSTEM_GLASS[glass.popup as usize][usize::from(glass.light)][usize::from(glass.clear)];
+    let (u, ku) = between(&SYSTEM_GLASS_UNDER, srgb(luminance(over(under, 0xffffffff))));
+    let at = |row: [u8; 3]| f32::from(row[u]) + (f32::from(row[u + 1]) - f32::from(row[u])) * ku;
+    let (c, kc) = between(&SYSTEM_GLASS_CLEARNESS, f32::from(glass.clearness.min(100)));
+    let grey = (at(table[c]) + (at(table[c + 1]) - at(table[c])) * kc).round().clamp(0., 255.) as u32;
+    grey << 24 | grey << 16 | grey << 8 | 0xff
+}
+
+/// `fg` on `glass`, moved towards black or white, whichever reads better there, and made opaque
+/// step by step until it reaches `floor`; one of the two reaches 4.5:1 on any colour.
+fn on_glass(fg: u32, glass: u32, floor: f32) -> u32 {
+    let target = if contrast(0x000000ff, glass) >= contrast(0xffffffff, glass) { 0x000000ff } else { 0xffffffff };
+    let mix = |k: f32| {
+        let at = |shift: u32| ((fg >> shift & 0xff) as f32 * (1. - k) + (target >> shift & 0xff) as f32 * k).round() as u32;
+        at(24) << 24 | at(16) << 16 | at(8) << 8 | at(0)
+    };
+    (0..=20).map(|step| mix(step as f32 / 20.)).find(|c| contrast(*c, glass) >= floor).unwrap_or(target)
+}
+
+fn oklab(c: u32) -> [f32; 3] {
+    let [r, g, b] = [24, 16, 8].map(|shift| channel(c >> shift & 0xff));
+    let [l, m, s] = [
+        0.412_221_46 * r + 0.536_332_55 * g + 0.051_445_995 * b,
+        0.211_903_5 * r + 0.680_699_5 * g + 0.107_396_96 * b,
+        0.088_302_46 * r + 0.281_718_85 * g + 0.629_978_7 * b,
+    ]
+    .map(f32::cbrt);
+    [
+        0.210_454_26 * l + 0.793_617_8 * m - 0.004_072_047 * s,
+        1.977_998_5 * l - 2.428_592_2 * m + 0.450_593_7 * s,
+        0.025_904_037 * l + 0.782_771_77 * m - 0.808_675_77 * s,
+    ]
+}
+
+/// The most saturated colour of OKLCH `hue` at OKLab lightness `l` that sRGB can show.
+fn oklch_in_gamut(l: f32, hue: f32) -> u32 {
+    let linear = |chroma: f32| {
+        let (a, b) = (chroma * hue.cos(), chroma * hue.sin());
+        let [l, m, s] =
+            [l + 0.396_337_78 * a + 0.215_803_76 * b, l - 0.105_561_346 * a - 0.063_854_17 * b, l - 0.089_484_18 * a - 1.291_485_5 * b].map(|v| v * v * v);
+        [
+            4.076_741_7 * l - 3.307_711_6 * m + 0.230_969_94 * s,
+            -1.268_438 * l + 2.609_757_4 * m - 0.341_319_38 * s,
+            -0.004_196_086_3 * l - 0.703_418_6 * m + 1.707_614_7 * s,
+        ]
+    };
+    let (mut inside, mut outside) = (0., 0.4);
+    for _ in 0..16 {
+        let mid = (inside + outside) / 2.;
+        if linear(mid).iter().all(|v| (0. ..=1.).contains(v)) { inside = mid } else { outside = mid }
+    }
+    let [r, g, b] = linear(inside).map(|v| srgb(v.clamp(0., 1.)).round() as u32);
+    r << 24 | g << 16 | b << 8 | 0xff
+}
+
+/// `fg`'s hue on `glass` at the lightness, darker or lighter, whichever reads better there, that
+/// reaches `floor` (at most 4.5:1, which black or white reaches on any colour), as saturated as
+/// sRGB allows, so colours of different hues stay apart wherever the glass leaves room.
+fn keep_hue_on_glass(fg: u32, glass: u32, floor: f32) -> u32 {
+    let [l, a, b] = oklab(fg);
+    let hue = b.atan2(a);
+    let (mut short, mut reads) = (l, if contrast(0x000000ff, glass) >= contrast(0xffffffff, glass) { 0. } else { 1. });
+    for _ in 0..16 {
+        let mid = (short + reads) / 2.;
+        if contrast(oklch_in_gamut(mid, hue), glass) >= floor { reads = mid } else { short = mid }
+    }
+    oklch_in_gamut(reads, hue)
+}
+
+/// A fixed security colour on `glass`: the scheme's own where it reaches `TONE_FLOOR`, else the other
+/// scheme's, else the hue of the better of the two at a lightness that does (`keep_hue_on_glass`).
+/// No theme or page picks it.
+fn tone_on_glass([dark, light]: [u32; 2], light_scheme: bool, glass: u32) -> u32 {
+    let (own, other) = if light_scheme { (light, dark) } else { (dark, light) };
+    let best = if contrast(own, glass) >= contrast(other, glass) { own } else { other };
+    [own, other].into_iter().find(|c| contrast(*c, glass) >= TONE_FLOOR).unwrap_or_else(|| keep_hue_on_glass(best, glass, TONE_FLOOR))
+}
+
+/// The text and security colours of a control on the system's Liquid Glass over a page in
+/// `under`, when the theme's own would not reach their floors there: the built-in scheme that
+/// reads best on the glass, each colour moved further only where it still falls short, and the
+/// security colours by `tone_on_glass`. `None` keeps the theme's and the scheme's.
+pub fn glass_ink(t: &Tokens, style: SystemGlass, under: u32) -> Option<GlassInk> {
+    let glass = system_glass(style, under);
+    let opaque = contrast(0x000000ff, glass).max(contrast(0xffffffff, glass)) < GLASS_ROOM;
+    let tones = TONES.map(|pair| tone_on_glass(pair, style.light, glass));
+    let own_tones = TONES.map(|[dark, light]| if style.light { light } else { dark });
+    let floor = |name: &str| FLOORS.iter().find(|(n, _)| *n == name).map_or(4.5, |(_, f)| *f);
+    let (text, muted, faint) = (floor("text"), floor("muted"), floor("faint"));
+    let reads = |c: &Tokens| contrast(c.text, glass) >= text && contrast(c.muted, glass) >= muted && contrast(c.faint, glass) >= faint;
+    let accent = t.accent_text();
+    if !opaque && reads(t) && contrast(accent, glass) >= ACCENT_TEXT_FLOOR && tones == own_tones {
+        return None;
+    }
+    let ink =
+        if reads(t) { *t } else { [Tokens::LIGHT, Tokens::DARK].into_iter().max_by(|a, b| contrast(a.text, glass).total_cmp(&contrast(b.text, glass)))? };
+    Some(GlassInk {
+        text: on_glass(ink.text, glass, text),
+        muted: on_glass(ink.muted, glass, muted),
+        faint: on_glass(ink.faint, glass, faint),
+        accent_text: on_glass(accent, glass, ACCENT_TEXT_FLOOR),
+        hairline: ink.hairline,
+        ring: ink.ring,
+        warning: tones[0],
+        danger: tones[1],
+        success: tones[2],
+        shield_raised: tones[3],
+        opaque,
+    })
+}
+
 /// Moves each text colour towards white or black until it reaches its floor on every background
 /// it sits on. When no colour can (light and dark backgrounds mixed), the text and background
 /// colours go back to the scheme's defaults. Returns what it changed.
@@ -2101,6 +2291,166 @@ mod tests {
         assert!(!t.adjusted.is_empty());
         for bg in [t.tokens.panel_row, t.tokens.surface] {
             assert!(contrast(t.tokens.text, over(t.tokens.well, over(bg, t.tokens.backdrop.from | 0xff))) >= 4.5);
+        }
+    }
+
+    #[test]
+    fn system_glass_matches_what_was_measured_and_follows_the_page_between() {
+        let frosted = |light, clearness| SystemGlass { popup: GlassPopup::Small, light, clear: false, clearness };
+        assert_eq!(system_glass(frosted(false, 70), 0xffffffff), 0xbababaff);
+        assert_eq!(system_glass(frosted(true, 0), 0x111111ff), 0x757575ff);
+        assert_eq!(system_glass(SystemGlass { popup: GlassPopup::Small, light: true, clear: true, clearness: 100 }, 0x808080ff), 0x9e9e9eff);
+        assert_eq!(system_glass(SystemGlass { popup: GlassPopup::Large, ..frosted(false, 70) }, 0xffffffff), 0x797979ff);
+        assert_eq!(system_glass(SystemGlass { popup: GlassPopup::Focused, ..frosted(false, 0) }, 0xffffffff), 0x393939ff);
+        let at = |grey: u32, clearness| system_glass(frosted(false, clearness), grey << 24 | grey << 16 | grey << 8 | 0xff) >> 24;
+        assert!((0..255).all(|g| at(g, 50) <= at(g + 1, 50)));
+        assert!(at(200, 50) < at(200, 30) && at(200, 50) > at(200, 70));
+    }
+
+    #[test]
+    fn text_on_liquid_glass_turns_dark_over_a_bright_page_and_light_over_a_dark_one() {
+        let (dark, light) = (Tokens::DARK, Tokens::LIGHT);
+        let frosted = |light, clearness| SystemGlass { popup: GlassPopup::Small, light, clear: false, clearness };
+        let over_dark = glass_ink(&dark, frosted(false, 70), 0x111111ff);
+        assert!(over_dark.is_none_or(|i| (i.text, i.hairline) == (dark.text, dark.hairline)), "the theme's own scheme where its text reads");
+        let ink = glass_ink(&dark, frosted(false, 70), 0xffffffff).unwrap();
+        assert_eq!((ink.text, ink.hairline, ink.ring), (light.text, light.hairline, light.ring));
+        assert!(glass_ink(&light, frosted(true, 70), 0xffffffff).is_none_or(|i| (i.text, i.hairline) == (light.text, light.hairline)));
+    }
+
+    #[test]
+    fn warning_and_status_colours_on_liquid_glass_over_a_bright_page_stay_readable() {
+        let style = SystemGlass { popup: GlassPopup::Small, light: false, clear: false, clearness: 70 };
+        let glass = system_glass(style, 0xffffffff);
+        assert!(contrast(WARNING_DARK, glass) < 1.5 && contrast(WARNING_LIGHT, glass) < TONE_FLOOR, "the case this covers");
+        let ink = glass_ink(&Tokens::DARK, style, 0xffffffff).unwrap();
+        for (tone, [dark, light]) in [ink.warning, ink.danger, ink.success, ink.shield_raised].into_iter().zip(TONES) {
+            assert!(contrast(tone, glass) >= TONE_FLOOR, "{tone:08x}");
+            let hue = |c: u32| {
+                let (r, g, b) = ((c >> 24 & 0xff) as f32, (c >> 16 & 0xff) as f32, (c >> 8 & 0xff) as f32);
+                if r >= g && r >= b {
+                    0
+                } else if g >= b {
+                    1
+                } else {
+                    2
+                }
+            };
+            assert_eq!(hue(tone), hue(light), "{tone:08x} keeps the hue of {dark:08x}/{light:08x}");
+        }
+        let over_dark = glass_ink(&Tokens::DARK, style, 0x111111ff);
+        assert!(over_dark.is_none_or(|i| [i.warning, i.danger, i.success] == [WARNING_DARK, DANGER_DARK, SUCCESS_DARK]));
+    }
+
+    #[test]
+    fn a_translucent_page_colour_is_seen_over_white_under_the_glass() {
+        let style = SystemGlass { popup: GlassPopup::Focused, light: false, clear: false, clearness: 70 };
+        assert_eq!(system_glass(style, 0x00000000), system_glass(style, 0xffffffff));
+        assert_eq!(system_glass(style, 0x00000080), system_glass(style, 0x7f7f7fff));
+    }
+
+    #[test]
+    fn warning_and_status_colours_on_liquid_glass_stay_apart_wherever_black_or_white_reaches_6_to_1() {
+        let apart = |x: u32, y: u32| oklab(x).into_iter().zip(oklab(y)).map(|(a, b)| (a - b).powi(2)).sum::<f32>().sqrt();
+        let mut checked = std::collections::HashSet::new();
+        for (id, css) in BUILT_IN.iter().chain(&RETIRED) {
+            let parsed = parse(css, Source::BuiltIn).unwrap();
+            let (t, light) = (parsed.tokens, parsed.meta.scheme == Scheme::Light);
+            for (popup, clear) in [GlassPopup::Small, GlassPopup::Large, GlassPopup::Focused].into_iter().flat_map(|p| [(p, false), (p, true)]) {
+                for clearness in (0..=100).step_by(5) {
+                    for grey in 0..=255 {
+                        let under = grey << 24 | grey << 16 | grey << 8 | 0xff;
+                        let style = SystemGlass { popup, light, clear, clearness };
+                        let glass = system_glass(style, under);
+                        if !checked.insert((*id, glass)) {
+                            continue;
+                        }
+                        let tones = glass_ink(&t, style, under)
+                            .map_or(TONES.map(|pair| pair[usize::from(light)]), |i| [i.warning, i.danger, i.success, i.shield_raised]);
+                        let room = contrast(0x000000ff, glass).max(contrast(0xffffffff, glass)) >= 6.;
+                        for (ix, x) in tones.iter().enumerate() {
+                            assert!(contrast(*x, glass) >= TONE_FLOOR, "{x:08x}: {id} on {glass:08x}");
+                            for y in &tones[ix + 1..] {
+                                let d = apart(*x, *y);
+                                assert!(if room { d >= 0.04 } else { d > 0. }, "{x:08x} and {y:08x} {d}: {id} on {glass:08x}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_card_over_glass_where_warning_and_status_colours_would_blur_turns_opaque() {
+        let apart = |x: u32, y: u32| oklab(x).into_iter().zip(oklab(y)).map(|(a, b)| (a - b).powi(2)).sum::<f32>().sqrt();
+        let mut checked = std::collections::HashSet::new();
+        for (id, css) in BUILT_IN.iter().chain(&RETIRED) {
+            let parsed = parse(css, Source::BuiltIn).unwrap();
+            let (t, light) = (parsed.tokens, parsed.meta.scheme == Scheme::Light);
+            for (popup, clear) in [GlassPopup::Small, GlassPopup::Large, GlassPopup::Focused].into_iter().flat_map(|p| [(p, false), (p, true)]) {
+                for clearness in 0..=100 {
+                    for grey in 0..=255 {
+                        let under = grey << 24 | grey << 16 | grey << 8 | 0xff;
+                        let style = SystemGlass { popup, light, clear, clearness };
+                        let glass = system_glass(style, under);
+                        if !checked.insert((*id, glass)) {
+                            continue;
+                        }
+                        let tones = match glass_ink(&t, style, under) {
+                            Some(ink) if ink.opaque => continue,
+                            Some(ink) => [ink.warning, ink.danger, ink.success, ink.shield_raised],
+                            None => TONES.map(|pair| pair[usize::from(light)]),
+                        };
+                        for (ix, x) in tones.iter().enumerate() {
+                            assert!(contrast(*x, glass) >= TONE_FLOOR, "{x:08x}: {id} on {glass:08x}");
+                            for y in &tones[ix + 1..] {
+                                assert!(apart(*x, *y) >= 0.04, "{x:08x} and {y:08x}: {id} on {glass:08x}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_text_colour_on_liquid_glass_reaches_its_floor_over_any_grey_at_any_clearness() {
+        for (id, css) in BUILT_IN.iter().chain(&RETIRED) {
+            let parsed = parse(css, Source::BuiltIn).unwrap();
+            let (t, light) = (parsed.tokens, parsed.meta.scheme == Scheme::Light);
+            for (popup, clear) in [GlassPopup::Small, GlassPopup::Large, GlassPopup::Focused].into_iter().flat_map(|p| [(p, false), (p, true)]) {
+                for clearness in (0..=100).step_by(5) {
+                    for grey in (0..=255).step_by(5) {
+                        let under = grey << 24 | grey << 16 | grey << 8 | 0xff;
+                        let style = SystemGlass { popup, light, clear, clearness };
+                        let glass = system_glass(style, under);
+                        let [warning, danger, success, shield_raised] = TONES.map(|pair| pair[usize::from(light)]);
+                        let ink = glass_ink(&t, style, under).unwrap_or(GlassInk {
+                            text: t.text,
+                            muted: t.muted,
+                            faint: t.faint,
+                            accent_text: t.accent_text(),
+                            hairline: t.hairline,
+                            ring: t.ring,
+                            warning,
+                            danger,
+                            success,
+                            shield_raised,
+                            opaque: false,
+                        });
+                        let at = format!("{id} {popup:?} clear {clear} at {clearness} over {under:08x}");
+                        for (name, colour) in [("text", ink.text), ("muted", ink.muted), ("faint", ink.faint)] {
+                            let floor = FLOORS.iter().find(|(n, _)| *n == name).unwrap().1;
+                            assert!(contrast(colour, glass) >= floor, "{name}: {at}");
+                        }
+                        assert!(contrast(ink.accent_text, glass) >= ACCENT_TEXT_FLOOR, "accent: {at}");
+                        for (name, tone) in [("warning", ink.warning), ("danger", ink.danger), ("success", ink.success), ("shield", ink.shield_raised)] {
+                            assert!(contrast(tone, glass) >= TONE_FLOOR, "{name}: {at}");
+                        }
+                    }
+                }
+            }
         }
     }
 

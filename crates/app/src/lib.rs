@@ -275,6 +275,10 @@ impl Browser {
             window.focus(&self.focus_handle(cx));
         }
         let start = (self.command_mode.is_some() && !self.inline_editing()) || self.model.active.is_none();
+        let page = self.active_view().filter(|_| !start).and_then(|v| v.page_colour());
+        let content = self.address.content.get();
+        let on_screen = gpui::Bounds::new(window.bounds().origin + content.origin, content.size);
+        ui::glass::set_page(window.window_handle().window_id(), page.map(|colour| (on_screen, colour)));
         let watch = self.watch.element(start, [self.start_backdrop.entity_id(), self.search_fx.entity_id()], window, cx);
         let mut root = self.root_shell(cx);
         root = self.root_tab_actions(root, cx);

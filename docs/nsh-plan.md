@@ -507,6 +507,8 @@ GTK 4 has no glass material like macOS 26's, so Liquid Glass is drawn by Tarn (`
 a tinted fill with a sheen and light rims, without blur or refraction; Frosted and Clear are not offered.
 It reaches the buttons, segmented controls and pop-ups of `tarn_nsh_shared`; the sidebar's toolbar
 buttons, address field and the start page's card are not glass on Linux yet (`docs/port-backlog.md`).
+Gap: text on a card over the page does not follow the system's glass (`browser_core::theme::glass_ink`),
+because there is no system glass: Tarn's drawn glass over the page keeps the theme's text readable itself.
 
 ### Agent control on Linux
 

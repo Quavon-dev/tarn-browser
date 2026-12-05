@@ -278,7 +278,14 @@ fn display_url(url: &str) -> String {
 }
 
 impl Render for ShareMenuWindow {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let under = self.main.and_then(|main| ui::glass::page_under(main.window_id(), window.bounds()));
+        ui::glass::over_page(browser_core::theme::GlassPopup::Focused, under, || self.card(window, cx))
+    }
+}
+
+impl ShareMenuWindow {
+    fn card(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let reduce = self.reduce(cx);
         let favicon = self.browser.upgrade().map(|b| crate::sidebar::site_icon(b.read(cx), &self.url, 28.)).unwrap_or_else(|| div().into_any_element());
         let mut ix = 0;

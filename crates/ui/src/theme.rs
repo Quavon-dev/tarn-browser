@@ -6,7 +6,7 @@ use std::sync::{Arc, PoisonError, RwLock};
 
 use browser_core::backdrop::Scene;
 use browser_core::effects::Style;
-use browser_core::theme::{self, Behind, DrawnGlass, Scheme, Tokens};
+use browser_core::theme::{self, Behind, DrawnGlass, GlassInk, GlassPopup, Scheme, SystemGlass, Tokens};
 pub use browser_core::type_scale;
 use gpui::{Background, BoxShadow, FontWeight, Rgba, SharedString, linear_color_stop, linear_gradient, point, px, rgb, rgba};
 
@@ -70,6 +70,18 @@ const MONOGRAM: [u32; 10] = [0xff453a, 0xff9f0a, 0xe6b800, 0x30d158, 0x40c8e0, 0
 static LIQUID: AtomicU32 = AtomicU32::new(u32::MAX);
 static LIQUID_CLEAR: AtomicBool = AtomicBool::new(false);
 static DRAWN: RwLock<Option<(u8, [DrawnGlass; 2])>> = RwLock::new(None);
+
+thread_local! {
+    static INK: std::cell::Cell<Option<GlassInk>> = const { std::cell::Cell::new(None) };
+}
+
+fn glass_ink() -> Option<GlassInk> {
+    INK.get().filter(|ink| !ink.opaque)
+}
+
+fn ink(pick: fn(&GlassInk) -> u32, theirs: impl FnOnce() -> u32) -> Rgba {
+    rgba(glass_ink().as_ref().map_or_else(theirs, pick))
+}
 
 /// `style`'s weight as GPUI takes it.
 pub fn weight(style: type_scale::Style) -> FontWeight {
@@ -176,6 +188,21 @@ impl Theme {
     pub fn outlined() -> bool {
         get(|t| t.outlined())
     }
+    /// The text colours on the system's Liquid Glass over a page in `under`, while it is on.
+    pub fn glass_ink(popup: GlassPopup, under: Option<u32>) -> Option<GlassInk> {
+        let glass = SystemGlass { popup, light: Theme::is_light(), clear: Theme::liquid_clear(), clearness: Theme::liquid()? };
+        theme::glass_ink(&Theme::tokens(), glass, under?)
+    }
+    pub fn with_ink<R>(ink: Option<GlassInk>, f: impl FnOnce() -> R) -> R {
+        let before = INK.replace(ink);
+        let out = f();
+        INK.set(before);
+        out
+    }
+    /// A card over the page is drawn on its opaque fill instead of the glass (`GlassInk::opaque`).
+    pub fn opaque_over_page() -> bool {
+        INK.get().is_some_and(|ink| ink.opaque)
+    }
     /// The theme's surface, as strong as Liquid Glass is tinted.
     pub fn liquid_tint() -> Option<Rgba> {
         Theme::liquid_tint_of(Theme::surface())
@@ -276,7 +303,7 @@ impl Theme {
         get(|t| rgba(t.pressed))
     }
     pub fn hairline() -> Rgba {
-        get(|t| rgba(t.hairline))
+        ink(|i| i.hairline, || get(|t| t.hairline))
     }
     pub fn lit() -> Rgba {
         get(|t| rgba(t.lit))
@@ -291,16 +318,16 @@ impl Theme {
         get(|t| rgba(t.well_edge))
     }
     pub fn ring() -> Rgba {
-        get(|t| rgba(t.ring))
+        ink(|i| i.ring, || get(|t| t.ring))
     }
     pub fn text() -> Rgba {
-        get(|t| rgba(t.text))
+        ink(|i| i.text, || get(|t| t.text))
     }
     pub fn muted() -> Rgba {
-        get(|t| rgba(t.muted))
+        ink(|i| i.muted, || get(|t| t.muted))
     }
     pub fn faint() -> Rgba {
-        get(|t| rgba(t.faint))
+        ink(|i| i.faint, || get(|t| t.faint))
     }
     /// A sleeping tab's title: muted, so it reads apart from awake tabs in full text colour.
     pub fn asleep() -> Rgba {
@@ -312,9 +339,10 @@ impl Theme {
     /// The accent as text, a focus ring or a caret, adjusted to stay readable on the theme
     /// (`Tokens::accent_text`).
     pub fn accent_text() -> Rgba {
-        match ACCENT_TEXT.load(Ordering::Relaxed) {
-            0 => get(|t| rgba(t.accent_text())),
-            cached => rgba(cached),
+        match (glass_ink(), ACCENT_TEXT.load(Ordering::Relaxed)) {
+            (Some(ink), _) => rgba(ink.accent_text),
+            (None, 0) => get(|t| rgba(t.accent_text())),
+            (None, cached) => rgba(cached),
         }
     }
     pub fn accent_soft() -> Rgba {
@@ -454,8 +482,8 @@ impl Secure {
     fn base() -> &'static Tokens {
         if Theme::is_light() { &Tokens::LIGHT } else { &Tokens::DARK }
     }
-    fn pick(dark: u32, light: u32) -> Rgba {
-        rgba(if Theme::is_light() { light } else { dark })
+    fn pick(dark: u32, light: u32) -> u32 {
+        if Theme::is_light() { light } else { dark }
     }
     pub fn surface() -> Rgba {
         Theme::secure_fill(&SURFACE_FILL)
@@ -505,16 +533,16 @@ impl Secure {
     }
     /// The Shield glyph when a site runs at Strict or Lockdown.
     pub fn shield_raised() -> Rgba {
-        Self::pick(theme::SHIELD_RAISED_DARK, theme::SHIELD_RAISED_LIGHT)
+        ink(|i| i.shield_raised, || Self::pick(theme::SHIELD_RAISED_DARK, theme::SHIELD_RAISED_LIGHT))
     }
     pub fn danger() -> Rgba {
-        Self::pick(theme::DANGER_DARK, theme::DANGER_LIGHT)
+        ink(|i| i.danger, || Self::pick(theme::DANGER_DARK, theme::DANGER_LIGHT))
     }
     pub fn warning() -> Rgba {
-        Self::pick(theme::WARNING_DARK, theme::WARNING_LIGHT)
+        ink(|i| i.warning, || Self::pick(theme::WARNING_DARK, theme::WARNING_LIGHT))
     }
     pub fn success() -> Rgba {
-        Self::pick(theme::SUCCESS_DARK, theme::SUCCESS_LIGHT)
+        ink(|i| i.success, || Self::pick(theme::SUCCESS_DARK, theme::SUCCESS_LIGHT))
     }
 }
 
@@ -532,6 +560,67 @@ mod tests {
     fn hex(c: Rgba) -> u32 {
         let b = |v: f32| (v * 255.).round() as u32;
         b(c.r) << 24 | b(c.g) << 16 | b(c.b) << 8 | b(c.a)
+    }
+
+    #[test]
+    fn text_on_glass_over_the_page_takes_the_ink_only_inside_its_scope() {
+        let ink = GlassInk {
+            text: 0x010203ff,
+            muted: 0x040506ff,
+            faint: 0x070809ff,
+            accent_text: 0x0a0b0cff,
+            hairline: 0x0d0e0f1a,
+            ring: 0x10111259,
+            warning: 0x131415ff,
+            danger: 0x161718ff,
+            success: 0x191a1bff,
+            shield_raised: 0x1c1d1eff,
+            opaque: false,
+        };
+        let inked = [ink.text, ink.muted, ink.faint, ink.accent_text, ink.hairline, ink.ring, ink.warning, ink.danger, ink.success, ink.shield_raised];
+        let read = || {
+            [
+                Theme::text(),
+                Theme::muted(),
+                Theme::faint(),
+                Theme::accent_text(),
+                Theme::hairline(),
+                Theme::ring(),
+                Theme::warning(),
+                Theme::danger(),
+                Theme::success(),
+                Secure::shield_raised(),
+            ]
+            .map(hex)
+        };
+        let (inside, nested) = Theme::with_ink(Some(ink), || (read(), Theme::with_ink(None, read)));
+        assert_eq!(inside, inked);
+        assert!(nested.iter().zip(inked).all(|(a, b)| *a != b), "a card without ink inside one with it keeps the theme's");
+        assert!(read().iter().zip(inked).all(|(a, b)| *a != b), "the ink ends with its scope");
+    }
+
+    #[test]
+    fn a_card_that_turns_opaque_over_the_page_keeps_the_theme_colours_and_no_glass() {
+        let theirs = [Theme::text(), Theme::muted(), Theme::accent_text(), Theme::warning(), Secure::shield_raised()].map(hex);
+        let ink = GlassInk {
+            text: 0x010203ff,
+            muted: 0x040506ff,
+            faint: 0x070809ff,
+            accent_text: 0x0a0b0cff,
+            hairline: 0x0d0e0f1a,
+            ring: 0x10111259,
+            warning: 0x131415ff,
+            danger: 0x161718ff,
+            success: 0x191a1bff,
+            shield_raised: 0x1c1d1eff,
+            opaque: true,
+        };
+        let inside = Theme::with_ink(Some(ink), || {
+            assert!(Theme::opaque_over_page());
+            [Theme::text(), Theme::muted(), Theme::accent_text(), Theme::warning(), Secure::shield_raised()].map(hex)
+        });
+        assert_eq!(inside, theirs);
+        assert!(!Theme::opaque_over_page());
     }
 
     #[test]

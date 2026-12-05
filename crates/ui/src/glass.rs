@@ -2,7 +2,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use browser_core::theme::{Behind, DrawnGlass};
-use gpui::{IntoElement, ParentElement, Rgba, Styled, div, linear_color_stop, linear_gradient, px};
+use std::cell::RefCell;
+use std::collections::HashMap;
+
+use browser_core::theme::{GlassInk, GlassPopup};
+use gpui::{
+    AnyElement, App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement, LayoutId, ParentElement, Pixels, Rgba, Styled, Window,
+    WindowId, div, linear_color_stop, linear_gradient, px,
+};
 
 use crate::theme::Theme;
 
@@ -74,6 +81,9 @@ pub fn floating<E: Styled + ParentElement>(el: E, radius: f32) -> E {
 }
 
 fn glass<E: Styled + ParentElement>(el: E, radius: f32, behind: Behind) -> E {
+    if behind == Behind::Page && Theme::opaque_over_page() {
+        return el;
+    }
     match (Theme::liquid_tint(), Theme::drawn_glass(behind)) {
         (Some(tint), _) => clear(el, edge()).child(glass_backing(radius, Some(tint), Theme::control())),
         (None, Some(g)) => drawn(el, radius, g, gpui::rgba(g.tint), edge()),
@@ -125,4 +135,118 @@ fn drawn<E: Styled + ParentElement>(el: E, radius: f32, g: DrawnGlass, fill: Rgb
 /// on a platform one, so controls on it show their glass.
 pub fn card<E: Styled + ParentElement>(el: E, radius: f32, fill: Rgba, shadow: Option<(f32, f32)>) -> E {
     el.panel_fill(radius, fill, shadow, flat(fill))
+}
+
+thread_local! {
+    static PAGES: RefCell<HashMap<WindowId, (Bounds<Pixels>, u32)>> = RefCell::new(HashMap::new());
+}
+
+/// Where `window` shows its page on screen and the page's colour, or that it shows none.
+pub fn set_page(window: WindowId, page: Option<(Bounds<Pixels>, u32)>) {
+    PAGES.with_borrow_mut(|pages| match page {
+        Some(page) => pages.insert(window, page),
+        None => pages.remove(&window),
+    });
+}
+
+/// A new colour for the page `window` shows, before the window draws again, so pop-ups drawn
+/// first already follow it. Returns whether it changed; a window showing no page keeps none.
+pub fn set_page_colour(window: WindowId, colour: u32) -> bool {
+    PAGES.with_borrow_mut(|pages| match pages.get_mut(&window) {
+        Some(page) if page.1 == colour => false,
+        Some(page) => {
+            page.1 = colour;
+            true
+        }
+        None => false,
+    })
+}
+
+/// The colour of the page `opener` shows under `at`, both on screen.
+pub fn page_under(opener: WindowId, at: Bounds<Pixels>) -> Option<u32> {
+    PAGES.with_borrow(|pages| pages.get(&opener).filter(|(page, _)| page.contains(&at.center())).map(|(_, colour)| *colour))
+}
+
+/// A card on Liquid Glass over a page in `under`: its text colours follow the glass
+/// (`Theme::glass_ink`) while it is built, laid out and painted.
+pub fn over_page<E: IntoElement>(popup: GlassPopup, under: Option<u32>, build: impl FnOnce() -> E) -> Inked {
+    let ink = Theme::glass_ink(popup, under);
+    Inked { ink, element: Some(Theme::with_ink(ink, || build().into_any_element())) }
+}
+
+/// Part of such a card drawn on an opaque fill of the theme's: it keeps the theme's colours.
+pub fn on_fill<E: IntoElement>(build: impl FnOnce() -> E) -> Inked {
+    Inked { ink: None, element: Some(Theme::with_ink(None, || build().into_any_element())) }
+}
+
+pub struct Inked {
+    ink: Option<GlassInk>,
+    element: Option<AnyElement>,
+}
+
+impl IntoElement for Inked {
+    type Element = Self;
+
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+impl Element for Inked {
+    type RequestLayoutState = AnyElement;
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, window: &mut Window, cx: &mut App) -> (LayoutId, AnyElement) {
+        let mut element = self.element.take().expect("laid out once");
+        (Theme::with_ink(self.ink, || element.request_layout(window, cx)), element)
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        element: &mut AnyElement,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        Theme::with_ink(self.ink, || element.prepaint(window, cx));
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        element: &mut AnyElement,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        Theme::with_ink(self.ink, || element.paint(window, cx));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_page_colour_counts_as_changed_only_when_it_differs() {
+        let window = WindowId::from(7);
+        assert!(!set_page_colour(window, 0xffffffff), "a window showing no page");
+        set_page(window, Some((Bounds::default(), 0xffffffff)));
+        assert!(!set_page_colour(window, 0xffffffff));
+        assert!(set_page_colour(window, 0x111111ff));
+        assert_eq!(page_under(window, Bounds::default()), Some(0x111111ff));
+        assert!(!set_page_colour(window, 0x111111ff));
+    }
 }

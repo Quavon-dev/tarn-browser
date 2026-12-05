@@ -316,6 +316,10 @@ impl WebView {
         self.view.zoom()
     }
 
+    pub fn page_colour(&self) -> Option<u32> {
+        None
+    }
+
     pub fn set_zoom(&self, zoom: f64) {
         self.view.set_zoom(zoom);
     }

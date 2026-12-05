@@ -374,6 +374,17 @@ impl Browser {
                 }
             }
             // A tab of another space is not closed from here; it sleeps, and loads again when shown.
+            Event::PageColourChanged if self.model.active != Some(key) => return,
+            Event::PageColourChanged => {
+                let colour = self.views.get(&key).and_then(|v| v.page_colour());
+                if colour.is_some_and(|c| ui::glass::set_page_colour(window.window_handle().window_id(), c)) && !self.page_colour_redraw {
+                    self.page_colour_redraw = true;
+                    cx.on_next_frame(window, |b, _, cx| {
+                        b.page_colour_redraw = false;
+                        cx.refresh_windows();
+                    });
+                }
+            }
             Event::Closed if self.model.tab(key).is_none() => self.hibernate(key, cx),
             Event::Closed => self.close_tab(key, window, cx),
         }

@@ -569,6 +569,10 @@ define_class!(
                 }
                 return;
             }
+            if key_path.is_some_and(|k| k.to_string() == "underPageBackgroundColor") {
+                self.emit(Event::PageColourChanged);
+                return;
+            }
             if key_path.is_some_and(|k| matches!(k.to_string().as_str(), "URL" | "canGoBack" | "canGoForward")) {
                 // Loads report their URL through `Committed`; this catches same-document changes
                 // such as pushState.

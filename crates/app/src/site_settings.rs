@@ -633,8 +633,8 @@ impl SiteSettingsWindow {
             .justify_between()
             .text_size(px(TEXT_SMALL))
             .child(
-                link("more-site", "More site settings", Theme::accent())
-                    .child(icon(if more { Icon::ChevronDown } else { Icon::ChevronRight }, 12., Theme::accent()))
+                link("more-site", "More site settings", Theme::accent_text())
+                    .child(icon(if more { Icon::ChevronDown } else { Icon::ChevronRight }, 12., Theme::accent_text()))
                     .on_click(cx.listener(|this, _, window, cx| this.toggle_more(window, cx))),
             )
             .child(link("clear-site", if armed { "Click again to clear" } else { "Clear site data…" }, Secure::danger()).on_click(cx.listener(
@@ -669,6 +669,13 @@ fn stopped_chip(count: String) -> gpui::Div {
 
 impl Render for SiteSettingsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let under = ui::glass::page_under(self.main.window_id(), window.bounds());
+        ui::glass::over_page(browser_core::theme::GlassPopup::Focused, under, || self.card(window, cx))
+    }
+}
+
+impl SiteSettingsWindow {
+    fn card(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(browser) = self.browser.upgrade() else { return div().into_any_element() };
         let b = browser.read(cx);
         let reduce = ui::motion::reduced();
@@ -707,31 +714,34 @@ impl Render for SiteSettingsWindow {
             .collect();
         let dark_host = host.clone();
         let typing = self.css.focus_handle(cx).is_focused(window);
-        let list = group()
-            .flex_none()
-            .child(self.popups(&origin, popups, cx))
-            .child(Self::switch_item(setting_id("mute-site", format!("{profile}/{}", key.id)), Icon::VolumeX, "Mute this site", muted).on_click(cx.listener(
-                move |this, _, _, cx| {
-                    this.browser.update(cx, |b, cx| b.toggle_site_muted(key, cx)).ok();
-                },
-            )))
-            .child(Self::switch_item(setting_id("dark-site", format!("{profile}/{host}")), Icon::Moon, "Dark mode for this site", dark).on_click(cx.listener(
-                move |this, _, _, cx| {
-                    let host = dark_host.clone();
-                    this.on_main(cx, move |b, w, cx| b.set_site_dark(&host, !dark, w, cx));
-                },
-            )))
-            .child(self.zoom(percent, cx))
-            .when(excepted, |d| {
-                let url = url.clone();
-                d.child(Self::item(false, Icon::KeyRound, "Trusted certificate").child(tab_stop(button("forget-cert", "Remove", false)).on_click(cx.listener(
-                    move |this, _, _, cx| {
-                        let url = url.clone();
-                        this.browser.update(cx, |b, cx| b.forget_cert_exception(key, &url, cx)).ok();
-                    },
-                ))))
-            })
-            .children(permission_rows);
+        let list = ui::glass::on_fill(|| {
+            group()
+                .flex_none()
+                .text_color(Theme::text())
+                .child(self.popups(&origin, popups, cx))
+                .child(Self::switch_item(setting_id("mute-site", format!("{profile}/{}", key.id)), Icon::VolumeX, "Mute this site", muted).on_click(
+                    cx.listener(move |this, _, _, cx| {
+                        this.browser.update(cx, |b, cx| b.toggle_site_muted(key, cx)).ok();
+                    }),
+                ))
+                .child(Self::switch_item(setting_id("dark-site", format!("{profile}/{host}")), Icon::Moon, "Dark mode for this site", dark).on_click(
+                    cx.listener(move |this, _, _, cx| {
+                        let host = dark_host.clone();
+                        this.on_main(cx, move |b, w, cx| b.set_site_dark(&host, !dark, w, cx));
+                    }),
+                ))
+                .child(self.zoom(percent, cx))
+                .when(excepted, |d| {
+                    let url = url.clone();
+                    d.child(Self::item(false, Icon::KeyRound, "Trusted certificate").child(tab_stop(button("forget-cert", "Remove", false)).on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            let url = url.clone();
+                            this.browser.update(cx, |b, cx| b.forget_cert_exception(key, &url, cx)).ok();
+                        }),
+                    )))
+                })
+                .children(permission_rows)
+        });
         let rows = div()
             .id("site-rows")
             .flex_1()

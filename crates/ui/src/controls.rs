@@ -355,7 +355,8 @@ pub fn raised_surface(radius: f32, shadow: (f32, f32)) -> Div {
 
 /// `surface` without its fill under Liquid Glass, for a card that is glass itself.
 pub fn glass_surface(radius: f32) -> Div {
-    div().rounded(px(radius)).bg(Theme::surface()).raised(radius).font_family(Theme::font()).overflow_hidden()
+    let card = div().rounded(px(radius)).bg(Theme::surface()).font_family(Theme::font()).overflow_hidden();
+    if Theme::opaque_over_page() { card.raised_in(radius, Theme::ring(), Theme::lit()) } else { card.raised(radius) }
 }
 
 /// The transparent margin a pop-up window keeps around its card, room for the card's shadow.
@@ -365,7 +366,11 @@ pub const POPOVER_INSET: f32 = 16.;
 /// top edge and `POPOVER_INSET` from the others.
 pub fn popover(radius: f32, top: f32) -> Div {
     let card = glass_surface(radius).absolute().top(px(top)).left(px(POPOVER_INSET)).right(px(POPOVER_INSET)).bottom(px(POPOVER_INSET));
-    if Theme::liquid().is_some() { crate::glass::floating(card, radius) } else { crate::glass::floating(card, radius).shadow(Elevation::Popover.shadow()) }
+    if Theme::liquid().is_some() && !Theme::opaque_over_page() {
+        crate::glass::floating(card, radius)
+    } else {
+        crate::glass::floating(card, radius).shadow(Elevation::Popover.shadow())
+    }
 }
 
 /// Opens a pop-up window at `bounds` without the system frame and shadow, clipped to its card
@@ -665,11 +670,12 @@ pub fn icon_frame(id: impl Into<ElementId>, enabled: bool) -> Stateful<Div> {
 pub struct Tooltip {
     text: SharedString,
     keys: Option<SharedString>,
+    opener: Option<gpui::WindowId>,
 }
 
 impl Tooltip {
     fn card(&self) -> Div {
-        let card = div().relative().px_2().py(px(3.)).flex().gap_1p5().rounded(px(Theme::radius_small())).bg(Theme::surface()).raised(Theme::radius_small());
+        let card = glass_surface(Theme::radius_small()).relative().px_2().py(px(3.)).flex().gap_1p5();
         crate::glass::floating(card, Theme::radius_small())
             .text_size(px(TEXT_SMALL))
             .text_color(Theme::text())
@@ -679,8 +685,11 @@ impl Tooltip {
 }
 
 impl Render for Tooltip {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().size_full().relative().child(self.card().absolute().top(px(POPOVER_INSET)).left(px(POPOVER_INSET)).shadow(Elevation::Popover.shadow()))
+    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let under = self.opener.and_then(|opener| crate::glass::page_under(opener, window.bounds()));
+        crate::glass::over_page(browser_core::theme::GlassPopup::Small, under, || {
+            div().size_full().relative().child(self.card().absolute().top(px(POPOVER_INSET)).left(px(POPOVER_INSET)).shadow(Elevation::Popover.shadow()))
+        })
     }
 }
 
@@ -747,7 +756,7 @@ impl Render for TooltipAnchor {
             let margin = px(POPOVER_INSET);
             let bounds = Bounds::new(window.bounds().origin + card.origin - point(margin, margin), card.size + gpui::size(margin * 2., margin * 2.));
             let (display, shell) = (window.display(cx).map(|d| d.id()), engine::Host::from_window(window));
-            let (tip, popup) = (tip.clone(), popup.clone());
+            let (tip, popup) = (Tooltip { opener: Some(window.window_handle().window_id()), ..tip.clone() }, popup.clone());
             cx.defer(move |cx| {
                 let (handle, host) = popup_window(cx, popup_options(bounds, display, false), [POPOVER_INSET; 4], Theme::radius_small(), |_, _| tip);
                 if let Some(host) = &host {
@@ -770,7 +779,7 @@ impl Render for TooltipAnchor {
 
 /// A tooltip for `.tooltip(...)`: a label and, optionally, its shortcut in muted text.
 pub fn tooltip(text: impl Into<SharedString>, keys: Option<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
-    let tip = Tooltip { text: text.into(), keys: keys.filter(|k| !k.is_empty()).map(|k| SharedString::from(self::keys(&k))) };
+    let tip = Tooltip { text: text.into(), keys: keys.filter(|k| !k.is_empty()).map(|k| SharedString::from(self::keys(&k))), opener: None };
     move |window, cx| cx.new(|cx| TooltipAnchor::new(tip.clone(), window, cx)).into()
 }
 

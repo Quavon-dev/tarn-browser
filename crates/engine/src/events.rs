@@ -135,6 +135,8 @@ pub enum Event {
         y: f32,
         end: bool,
     },
+    /// The page's background colour changed (`WebView::page_colour`).
+    PageColourChanged,
     /// A page entered (`true`) or left full screen for an element (a video). A Chromium page on
     /// Windows fills the shell's window, which the shell shows alone, filling the screen; WebKit
     /// shows it in a window of its own (`WebView::owns_fullscreen_window`).

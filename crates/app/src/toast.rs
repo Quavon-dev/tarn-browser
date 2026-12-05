@@ -516,6 +516,13 @@ impl ToastWindow {
 
 impl Render for ToastWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let under = ui::glass::page_under(self.main.window_id(), window.bounds());
+        ui::glass::over_page(browser_core::theme::GlassPopup::Small, under, || self.stack(window, cx))
+    }
+}
+
+impl ToastWindow {
+    fn stack(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(browser) = self.browser.upgrade() else { return div().into_any_element() };
         let b = browser.read(cx);
         let stack = b.toast_stack();
@@ -533,16 +540,18 @@ impl Render for ToastWindow {
             window.request_animation_frame();
         }
         let cards = stack.iter().zip(heights).enumerate().rev().map(|(depth, (toast, height))| {
-            let build = || if toast.owner.is_some() { secure_card(toast, main) } else { card(toast, main) };
-            let card = if stacked_up { Theme::without_liquid(build) } else { build() };
             let id = toast.serial;
             let place = Place { inner_width, total, front, tallest, height };
-            let card = Rc::new(RefCell::new(Some(card)));
-            let deck = transition(("toast-depth", id), depth as f32, SETTLE, div().absolute().inset_0(), move |deck, at| {
-                let card = card.borrow_mut().take().expect("laid out once");
-                deck.child(transition(("toast-spread", id), spread as u8 as f32, SETTLE, card, move |card, open| place.card(card, at, open)))
-            });
-            let deck = div().absolute().inset_0().child(deck);
+            let secure = toast.owner.is_some();
+            let build = || {
+                let card = Rc::new(RefCell::new(Some(if secure { secure_card(toast, main) } else { card(toast, main) })));
+                transition(("toast-depth", id), depth as f32, SETTLE, div().absolute().inset_0(), move |deck, at| {
+                    let card = card.borrow_mut().take().expect("laid out once");
+                    deck.child(transition(("toast-spread", id), spread as u8 as f32, SETTLE, card, move |card, open| place.card(card, at, open)))
+                })
+            };
+            let build = || if secure { ui::glass::on_fill(build).into_any_element() } else { build().into_any_element() };
+            let deck = div().absolute().inset_0().child(if stacked_up { Theme::without_liquid(build) } else { build() });
             let (closing, id) = (toast.closing, id as usize);
             if closing {
                 animate(deck, ("toast-out", id), EXIT, reduce, |el, t| shifted(el.opacity(1. - t), POPUP_TRAVEL * t)).into_any_element()
