@@ -223,69 +223,63 @@ fn tile(name: &'static str, spoken: &'static str, glyph: &'static str, can: impl
 }
 
 fn pills(ui: Ui) -> impl IntoElement {
-    let row = move || {
-        view()
-            .flex_row()
-            .gap_2()
-            .child(when(
-                move || !ui.read(|s| s.in_burner() || <crate::data::Data as crate::data::Platform>::private_process()),
+    view()
+        .flex_row()
+        .gap_2()
+        .child(when(
+            move || !ui.read(|s| s.in_burner() || <crate::data::Data as crate::data::Platform>::private_process()),
+            move || {
+                icon_pill(glyphs::FLAME, "New Burner Tab", move || {
+                    ui.act(|s| {
+                        s.open_burner();
+                        Vec::new()
+                    });
+                    ui.show(Screen::Browse);
+                })
+            },
+        ))
+        .child(when(
+            move || ui.read(|s| !s.model.closed_tabs.is_empty()),
+            move || {
+                icon_pill(glyphs::UNDO_2, "Reopen Closed Tab", move || {
+                    ui.act(|s| {
+                        if !s.reopen_closed() {
+                            s.notice = Some("No closed tab to reopen.".into());
+                        }
+                        Vec::new()
+                    });
+                    ui.show(Screen::Browse);
+                })
+            },
+        ))
+        .child(when(
+            move || ui.read(|s| s.model.assistant_offered(&s.core, Some(&s.active_url()).filter(|u| !u.is_empty()).map(String::as_str))),
+            move || icon_pill(glyphs::SPARKLES, "Ask Assistant", move || super::assistant::open(ui, false)),
+        ))
+        .child(
+            when(
+                move || ui.read(|s| s.model.private()),
                 move || {
-                    icon_pill(glyphs::FLAME, "New Burner Tab", move || {
+                    icon_pill(glyphs::HAND, "Close Private Space", move || {
                         ui.act(|s| {
-                            s.open_burner();
+                            s.close_private();
                             Vec::new()
                         });
                         ui.show(Screen::Browse);
                     })
                 },
-            ))
-            .child(when(
-                move || ui.read(|s| !s.model.closed_tabs.is_empty()),
-                move || {
-                    icon_pill(glyphs::UNDO_2, "Reopen Closed Tab", move || {
-                        ui.act(|s| {
-                            if !s.reopen_closed() {
-                                s.notice = Some("No closed tab to reopen.".into());
-                            }
-                            Vec::new()
-                        });
-                        ui.show(Screen::Browse);
-                    })
-                },
-            ))
-            .child(when(
-                move || ui.read(|s| s.model.assistant_offered(&s.core, Some(&s.active_url()).filter(|u| !u.is_empty()).map(String::as_str))),
-                move || icon_pill(glyphs::SPARKLES, "Ask Assistant", move || super::assistant::open(ui, false)),
-            ))
-            .child(
-                when(
-                    move || ui.read(|s| s.model.private()),
-                    move || {
-                        icon_pill(glyphs::HAND, "Close Private Space", move || {
-                            ui.act(|s| {
-                                s.close_private();
-                                Vec::new()
-                            });
-                            ui.show(Screen::Browse);
-                        })
-                    },
-                )
-                .otherwise(move || {
-                    icon_pill(glyphs::HAND, "Private Space", move || {
-                        ui.act(|s| {
-                            s.enter_private();
-                            Vec::new()
-                        });
-                        ui.show(Screen::Browse);
-                    })
-                }),
             )
-    };
-    let wide = computed(move || ui.wide());
-    dynamic(move || {
-        let wide = wide.get();
-        untracked(|| if wide { row().flex_wrap().into_element() } else { scroll().horizontal().scrollbar(false).child(row()).into_element() })
-    })
+            .otherwise(move || {
+                icon_pill(glyphs::HAND, "Private Space", move || {
+                    ui.act(|s| {
+                        s.enter_private();
+                        Vec::new()
+                    });
+                    ui.show(Screen::Browse);
+                })
+            }),
+        )
+        .flex_wrap()
 }
 
 /// The Library's quiet count of what `shelf` holds, at the end of its menu row.
