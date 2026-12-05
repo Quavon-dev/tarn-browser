@@ -622,13 +622,19 @@ fn layout_choice(ui: Ui) -> impl IntoElement {
                     })
                     .collect(),
             ))
-            .child(
-                caption(
-                    "Gestures keeps one slim bar at the bottom: swipe it sideways to switch tabs, up to see every tab, and down to give the page the room.",
-                )
-                .number_of_lines(0)
-                .px_1(),
-            )
+            .child(when(
+                move || {
+                    let size = window();
+                    browser_core::layout::effective(ui.read_data(|s| s.layout), size.width.0, size.height.0) == Layout::Gesture
+                },
+                || {
+                    caption(
+                        "Gestures keeps one slim bar at the bottom: swipe it sideways to switch tabs, up to see every tab, and down to give the page the room.",
+                    )
+                    .number_of_lines(0)
+                    .px_1()
+                },
+            ))
             .child(mac.then(|| {
                 caption("Mac arranges Tarn like the Mac app, with a sidebar, a toolbar and desktop-sized controls for a pointer and keyboard.")
                     .number_of_lines(0)
