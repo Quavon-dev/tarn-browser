@@ -77,13 +77,21 @@ pub fn date(ms: i64) -> String {
 pub fn read(store: &store::Store, profile_id: store::Id, private: bool, name: String, now: i64) -> Option<Card> {
     let profile = store.profile(profile_id).ok()?;
     let stats = store.shield_stats(profile_id).ok()?;
+    let local = |ms: i64| store.local_date(ms).unwrap_or_else(|_| date(ms));
+    Some(Card {
+        week: store.shield_week(profile_id).unwrap_or_default(),
+        sites: store.shield_sites(profile_id, 5).unwrap_or_default(),
+        ..from_stats(name, profile.shield_level, stats, private, now, local)
+    })
+}
+
+fn from_stats(name: String, level: ShieldLevel, stats: store::ShieldStats, private: bool, now: i64, local: impl Fn(i64) -> String) -> Card {
     let created = (!private && stats.created_at > 0).then_some(stats.created_at);
     let total = [stats.tracking_params, stats.https_upgrades, stats.local_blocked].iter().map(|n| (*n).max(0)).sum();
-    let local = |ms: i64| store.local_date(ms).unwrap_or_else(|_| date(ms));
-    let (first, today) = (created.map(local), local(now));
-    Some(Card {
+    let (first, today) = (created.map(&local), local(now));
+    Card {
         name,
-        level: profile.shield_level,
+        level,
         seed: stats.seed,
         since: first.as_deref().map(long_date),
         days: first.as_deref().map(|f| days_on(f, &today)),
@@ -93,9 +101,9 @@ pub fn read(store: &store::Store, profile_id: store::Id, private: bool, name: St
             ("Local network visits blocked", stats.local_blocked),
         ],
         stamps: stamps(first.as_deref(), &today, total),
-        week: store.shield_week(profile_id).unwrap_or_default(),
-        sites: store.shield_sites(profile_id, 5).unwrap_or_default(),
-    })
+        week: Vec::new(),
+        sites: Vec::new(),
+    }
 }
 
 pub fn sites_empty(store: &store::Store) -> &'static str {
@@ -602,6 +610,17 @@ mod tests {
     }
 
     #[test]
+    fn the_card_dates_by_the_local_calendar() {
+        let created = 1_796_437_800_000;
+        assert_eq!(date(created), "2026-12-05");
+        let pacific = |ms: i64| date(ms - 8 * 3_600_000);
+        let stats = store::ShieldStats { created_at: created, ..Default::default() };
+        let card = |now| from_stats("Personal".into(), ShieldLevel::Standard, stats, false, now, pacific);
+        assert_eq!((card(created).since.as_deref(), card(created).days), (Some("4 Dec 2026"), Some(1)));
+        assert_eq!(card(created + 22 * 3_600_000).days, Some(2), "local midnight starts the second day");
+    }
+
+    #[test]
     fn a_profile_reads_its_card_and_a_private_one_shows_no_dates() {
         let dir = tempfile::tempdir().unwrap();
         let store = store::Store::open(dir.path()).unwrap();
@@ -616,7 +635,6 @@ mod tests {
         store.count(profile.id, store::Counter::HttpsUpgrades, -500, None).unwrap();
         let card = read(&store, profile.id, false, "Personal".into(), crate::now()).unwrap();
         assert!(card.stamps[1].earned, "a negative counter does not cancel what another one counted");
-        assert_eq!(card.since, Some(long_date(&store.local_date(store.shield_stats(profile.id).unwrap().created_at).unwrap())), "the local date");
         assert_eq!(date(0), "1970-01-01");
         assert_eq!(date(951_782_400_000), "2000-02-29");
         assert_eq!(date(1_794_441_600_000), "2026-11-12");
