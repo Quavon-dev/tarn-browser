@@ -87,6 +87,19 @@ fn the_command_card_opens_what_was_typed_in_a_new_tab() {
 }
 
 #[test]
+fn new_tab_keeps_the_blank_tab_it_is_pressed_on() {
+    let (_dir, mut b) = browser();
+    let first = b.model.active.unwrap();
+    assert!(b.new_tab_reuses(), "the start page's blank tab");
+    b.load(first, "https://first.test/");
+    assert!(!b.new_tab_reuses(), "a first load under way");
+    b.new_tab(START_URL);
+    let blank = b.model.active.unwrap();
+    assert!(b.splits.join(first, blank));
+    assert!(!b.new_tab_reuses(), "a blank pane in Split View");
+}
+
+#[test]
 fn a_download_outlives_its_tab_and_is_cancelled_by_id() {
     let (_dir, mut b) = browser();
     let key = b.model.active.unwrap();

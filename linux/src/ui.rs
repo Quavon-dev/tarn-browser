@@ -602,10 +602,12 @@ fn new_tab(ui: Ui) {
         ui.new_tab_card.set(true);
         return;
     }
-    animate_next(POP);
-    act(ui, |b| {
-        b.new_tab(START_URL);
-    });
+    if !read(ui, Browser::new_tab_reuses).unwrap_or(false) {
+        animate_next(POP);
+        act(ui, |b| {
+            b.new_tab(START_URL);
+        });
+    }
     ui.command.set(String::new());
     ui.command_ref.focus();
 }

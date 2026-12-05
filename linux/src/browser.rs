@@ -580,7 +580,7 @@ impl Browser {
     pub fn navigate_in(&mut self, text: &str, new_tab: bool) {
         let Some((private, profile)) = self.profile_of_space() else { return };
         let blank = self.active_page().is_none_or(|p| p.url.is_empty() || p.url == START_URL);
-        let new_tab = new_tab && !blank;
+        let new_tab = new_tab && !self.new_tab_reuses();
         let input = match self.typed_input(text) {
             Some(Input::Navigate(url)) => Some(Input::Navigate(self.core.clean_counted_url(Some((private, profile)), url))),
             input => input,
@@ -943,6 +943,13 @@ impl Browser {
 
     pub fn active_page(&self) -> Option<&Page> {
         self.model.active.and_then(|k| self.pages.get(&k))
+    }
+
+    /// Whether New Tab keeps the current tab, which shows no page, instead of opening another.
+    pub fn new_tab_reuses(&self) -> bool {
+        let page = self.active_page();
+        let url = page.map_or("", |p| p.load.as_ref().map(|l| l.0.as_str()).filter(|u| !u.is_empty() && *u != START_URL).unwrap_or(&p.url));
+        self.model.new_tab_reuses(url, &self.splits).is_some()
     }
 
     pub fn site_host(&self) -> Option<String> {

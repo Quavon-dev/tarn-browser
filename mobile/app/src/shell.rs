@@ -326,6 +326,11 @@ impl<D: Platform> Shell<D> {
         self.active_page().map(|p| p.url.clone()).filter(|u| !u.is_empty()).or_else(|| self.model.active_tab().map(|t| t.url.clone())).unwrap_or_default()
     }
 
+    /// Whether New Tab keeps the current tab, which shows no page, instead of opening another.
+    pub fn new_tab_reuses(&self) -> bool {
+        self.model.new_tab_reuses(&self.active_url(), &self.splits).is_some()
+    }
+
     pub fn tab_count(&self) -> usize {
         self.model.tabs.len()
     }

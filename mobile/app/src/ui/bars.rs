@@ -70,9 +70,10 @@ fn new_tab(ui: Ui) -> impl IntoElement {
 }
 
 /// Opens the address field over the current page; the tab is created once the user opens
-/// something from it, or at once when Settings asks for an empty tab.
+/// something from it, or at once when Settings asks for an empty tab. A blank tab is kept.
 pub(super) fn open_new_tab(ui: Ui) {
-    let empty = ui.read(|s| s.setting_on(browser_core::prefs::NEW_TAB_START_PAGE.key));
+    let reuse = ui.read(|s| s.new_tab_reuses());
+    let empty = !reuse && ui.read(|s| s.setting_on(browser_core::prefs::NEW_TAB_START_PAGE.key));
     if empty {
         ui.act(|s| {
             s.new_tab(None);
@@ -81,7 +82,7 @@ pub(super) fn open_new_tab(ui: Ui) {
     }
     ui.show(Screen::Browse);
     tarn_nsh_shared::motion::opening_new_tab();
-    ui.new_tab.set(!empty);
+    ui.new_tab.set(!reuse && !empty);
     ui.edit_address();
 }
 

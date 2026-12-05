@@ -8,6 +8,9 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Changed
 
+- New Tab on a tab that shows no page yet keeps that tab and puts the cursor in its address field
+  instead of opening a second blank tab, on every client and from every New Tab button, shortcut,
+  menu and command. A pinned tab or one in Split View still gets a new tab beside it.
 - Tarn looks more finished on every client. Buttons, tiles and the selected row look raised, with a
   light top edge and a soft shadow, and fields and switches look sunken, without outlines. Text
   follows one tighter scale with headings in sentence case. The command bar is quieter: no boxes
