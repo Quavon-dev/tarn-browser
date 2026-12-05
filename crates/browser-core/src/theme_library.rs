@@ -525,6 +525,12 @@ pub struct Card {
     pub repo_id: Option<u64>,
 }
 
+impl Card {
+    pub fn readable_note(&self) -> Option<String> {
+        (!self.adjusted.is_empty()).then(|| format!("Made readable: {} (its contrast was too low).", self.adjusted.join(", ")))
+    }
+}
+
 pub use crate::text::bounded_title as shown;
 
 pub fn badge(source: &str) -> String {
@@ -902,6 +908,15 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(dir.path()).unwrap();
         (dir, store)
+    }
+
+    #[test]
+    fn a_card_names_what_was_made_readable() {
+        let (_dir, store) = store();
+        let mut card = cards(&store).remove(0);
+        assert_eq!(card.readable_note(), None);
+        card.adjusted = vec!["muted".into(), "faint".into()];
+        assert_eq!(card.readable_note().as_deref(), Some("Made readable: muted, faint (its contrast was too low)."));
     }
 
     #[test]

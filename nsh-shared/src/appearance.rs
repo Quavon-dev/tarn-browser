@@ -485,7 +485,7 @@ fn details<H: Host>(pane: Pane<H>, card: &Card) -> View {
             .child(switch_row("Styles for websites", move || on, move || pane.quietly(pane.host.with_store(|s| library::set_page_css(s, stored, !on)))))
             .child(view().px_3().pb_2().child(badge(library::shown(&detail))));
     }
-    let readable = (!card.adjusted.is_empty()).then(|| format!("Made readable: {} (its contrast was too low).", card.adjusted.join(", ")));
+    let readable = card.readable_note();
     for line in card.warnings.iter().chain(&readable) {
         out = out.child(view().px_3().child(small(library::shown(line))));
     }
