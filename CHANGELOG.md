@@ -413,7 +413,8 @@ All notable changes to Tarn are documented in this file. The format is based on
   QR code and site pop-ups. The glass turns light there, and their text and icons now turn dark with
   it, and back to light over a dark page, as the system's own controls do, in Frosted and Clear and
   at every clearness. Their warning and status colours, such as the site pop-up's "Not secure", stay
-  readable on that glass too.
+  readable on that glass too. Over a mid-grey page, where those colours would look alike on the
+  glass, the card is drawn opaque instead.
 - On Linux, a finished download of a file that can run code shows a warning until you dismiss it,
   Settings › Protection › Connections Tarn makes lists every connection with its switch, as on the
   other desktop clients, Ctrl+Shift+A opens the Library and Ctrl+M minimises the window.

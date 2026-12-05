@@ -1492,12 +1492,18 @@ pub struct GlassInk {
     pub danger: u32,
     pub success: u32,
     pub shield_raised: u32,
+    /// The card is drawn on the theme's opaque fill instead of the glass, in the theme's and the
+    /// scheme's own colours: on this glass the security colours could not be told apart.
+    pub opaque: bool,
 }
 
 /// The fixed security colours, dark then light: warning, danger, success, raised Shield.
 const TONES: [[u32; 2]; 4] =
     [[WARNING_DARK, WARNING_LIGHT], [DANGER_DARK, DANGER_LIGHT], [SUCCESS_DARK, SUCCESS_LIGHT], [SHIELD_RAISED_DARK, SHIELD_RAISED_LIGHT]];
 const TONE_FLOOR: f32 = 4.5;
+/// Below this contrast of black or white on the glass, the security colours that reach
+/// `TONE_FLOOR` there come closer than 0.04 in OKLab, so the card turns opaque.
+const GLASS_ROOM: f32 = 5.5;
 
 fn srgb(l: f32) -> f32 {
     255. * if l <= 0.003_130_8 { l * 12.92 } else { 1.055 * l.powf(1. / 2.4) - 0.055 }
@@ -1595,13 +1601,14 @@ fn tone_on_glass([dark, light]: [u32; 2], light_scheme: bool, glass: u32) -> u32
 /// security colours by `tone_on_glass`. `None` keeps the theme's and the scheme's.
 pub fn glass_ink(t: &Tokens, style: SystemGlass, under: u32) -> Option<GlassInk> {
     let glass = system_glass(style, under);
+    let opaque = contrast(0x000000ff, glass).max(contrast(0xffffffff, glass)) < GLASS_ROOM;
     let tones = TONES.map(|pair| tone_on_glass(pair, style.light, glass));
     let own_tones = TONES.map(|[dark, light]| if style.light { light } else { dark });
     let floor = |name: &str| FLOORS.iter().find(|(n, _)| *n == name).map_or(4.5, |(_, f)| *f);
     let (text, muted, faint) = (floor("text"), floor("muted"), floor("faint"));
     let reads = |c: &Tokens| contrast(c.text, glass) >= text && contrast(c.muted, glass) >= muted && contrast(c.faint, glass) >= faint;
     let accent = t.accent_text();
-    if reads(t) && contrast(accent, glass) >= ACCENT_TEXT_FLOOR && tones == own_tones {
+    if !opaque && reads(t) && contrast(accent, glass) >= ACCENT_TEXT_FLOOR && tones == own_tones {
         return None;
     }
     let ink =
@@ -1617,6 +1624,7 @@ pub fn glass_ink(t: &Tokens, style: SystemGlass, under: u32) -> Option<GlassInk>
         danger: tones[1],
         success: tones[2],
         shield_raised: tones[3],
+        opaque,
     })
 }
 
@@ -2217,6 +2225,39 @@ mod tests {
     }
 
     #[test]
+    fn a_card_over_glass_where_warning_and_status_colours_would_blur_turns_opaque() {
+        let apart = |x: u32, y: u32| oklab(x).into_iter().zip(oklab(y)).map(|(a, b)| (a - b).powi(2)).sum::<f32>().sqrt();
+        let mut checked = std::collections::HashSet::new();
+        for (id, css) in BUILT_IN.iter().chain(&RETIRED) {
+            let parsed = parse(css, Source::BuiltIn).unwrap();
+            let (t, light) = (parsed.tokens, parsed.meta.scheme == Scheme::Light);
+            for (popup, clear) in [GlassPopup::Small, GlassPopup::Large, GlassPopup::Focused].into_iter().flat_map(|p| [(p, false), (p, true)]) {
+                for clearness in 0..=100 {
+                    for grey in 0..=255 {
+                        let under = grey << 24 | grey << 16 | grey << 8 | 0xff;
+                        let style = SystemGlass { popup, light, clear, clearness };
+                        let glass = system_glass(style, under);
+                        if !checked.insert((*id, glass)) {
+                            continue;
+                        }
+                        let tones = match glass_ink(&t, style, under) {
+                            Some(ink) if ink.opaque => continue,
+                            Some(ink) => [ink.warning, ink.danger, ink.success, ink.shield_raised],
+                            None => TONES.map(|pair| pair[usize::from(light)]),
+                        };
+                        for (ix, x) in tones.iter().enumerate() {
+                            assert!(contrast(*x, glass) >= TONE_FLOOR, "{x:08x}: {id} on {glass:08x}");
+                            for y in &tones[ix + 1..] {
+                                assert!(apart(*x, *y) >= 0.04, "{x:08x} and {y:08x}: {id} on {glass:08x}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn every_text_colour_on_liquid_glass_reaches_its_floor_over_any_grey_at_any_clearness() {
         for (id, css) in BUILT_IN.iter().chain(&RETIRED) {
             let parsed = parse(css, Source::BuiltIn).unwrap();
@@ -2239,6 +2280,7 @@ mod tests {
                             danger,
                             success,
                             shield_raised,
+                            opaque: false,
                         });
                         let at = format!("{id} {popup:?} clear {clear} at {clearness} over {under:08x}");
                         for (name, colour) in [("text", ink.text), ("muted", ink.muted), ("faint", ink.faint)] {

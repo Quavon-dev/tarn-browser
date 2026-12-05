@@ -294,6 +294,8 @@ pub struct Browser {
     pub(crate) views: HashMap<TabKey, Rc<WebView>>,
     /// `Theme::generation` the views' corner radius was set for.
     theme_generation: u32,
+    /// Every window redraws on the next frame for a new page colour.
+    page_colour_redraw: bool,
     pub pages: HashMap<TabKey, PageState>,
     pub command: Entity<TextInput>,
     pub command_mode: Option<CommandMode>,
@@ -582,6 +584,7 @@ impl Browser {
             model: browser_core::tabs::Model::new(live_tabs),
             views: HashMap::new(),
             theme_generation: ui::theme::Theme::generation(),
+            page_colour_redraw: false,
             pages: HashMap::new(),
             command,
             command_mode: None,

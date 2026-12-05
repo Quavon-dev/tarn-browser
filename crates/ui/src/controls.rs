@@ -350,7 +350,8 @@ pub fn raised_surface(radius: f32, shadow: (f32, f32)) -> Div {
 
 /// `surface` without its fill under Liquid Glass, for a card that is glass itself.
 pub fn glass_surface(radius: f32) -> Div {
-    div().rounded(px(radius)).bg(Theme::surface()).raised(radius).font_family(Theme::font()).overflow_hidden()
+    let card = div().rounded(px(radius)).bg(Theme::surface()).font_family(Theme::font()).overflow_hidden();
+    if Theme::opaque_over_page() { card.raised_in(radius, Theme::ring(), Theme::lit()) } else { card.raised(radius) }
 }
 
 /// The transparent margin a pop-up window keeps around its card, room for the card's shadow.
@@ -360,7 +361,11 @@ pub const POPOVER_INSET: f32 = 16.;
 /// top edge and `POPOVER_INSET` from the others.
 pub fn popover(radius: f32, top: f32) -> Div {
     let card = glass_surface(radius).absolute().top(px(top)).left(px(POPOVER_INSET)).right(px(POPOVER_INSET)).bottom(px(POPOVER_INSET));
-    if Theme::liquid().is_some() { crate::glass::floating(card, radius) } else { crate::glass::floating(card, radius).shadow(Elevation::Popover.shadow()) }
+    if Theme::liquid().is_some() && !Theme::opaque_over_page() {
+        crate::glass::floating(card, radius)
+    } else {
+        crate::glass::floating(card, radius).shadow(Elevation::Popover.shadow())
+    }
 }
 
 /// Opens a pop-up window at `bounds` without the system frame and shadow, clipped to its card
@@ -663,7 +668,7 @@ pub struct Tooltip {
 
 impl Tooltip {
     fn card(&self) -> Div {
-        let card = div().relative().px_2().py(px(3.)).flex().gap_1p5().rounded(px(Theme::radius_small())).bg(Theme::surface()).raised(Theme::radius_small());
+        let card = glass_surface(Theme::radius_small()).relative().px_2().py(px(3.)).flex().gap_1p5();
         crate::glass::floating(card, Theme::radius_small())
             .text_size(px(TEXT_SMALL))
             .text_color(Theme::text())

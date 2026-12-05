@@ -75,8 +75,12 @@ thread_local! {
     static INK: std::cell::Cell<Option<GlassInk>> = const { std::cell::Cell::new(None) };
 }
 
+fn glass_ink() -> Option<GlassInk> {
+    INK.get().filter(|ink| !ink.opaque)
+}
+
 fn ink(pick: fn(&GlassInk) -> u32, theirs: impl FnOnce() -> u32) -> Rgba {
-    rgba(INK.get().as_ref().map_or_else(theirs, pick))
+    rgba(glass_ink().as_ref().map_or_else(theirs, pick))
 }
 
 /// `style`'s weight as GPUI takes it.
@@ -182,6 +186,10 @@ impl Theme {
         let out = f();
         INK.set(before);
         out
+    }
+    /// A card over the page is drawn on its opaque fill instead of the glass (`GlassInk::opaque`).
+    pub fn opaque_over_page() -> bool {
+        INK.get().is_some_and(|ink| ink.opaque)
     }
     /// The theme's surface, as strong as Liquid Glass is tinted.
     pub fn liquid_tint() -> Option<Rgba> {
@@ -316,7 +324,7 @@ impl Theme {
     /// The accent as text, a focus ring or a caret, adjusted to stay readable on the theme
     /// (`Tokens::accent_text`).
     pub fn accent_text() -> Rgba {
-        match (INK.get(), ACCENT_TEXT.load(Ordering::Relaxed)) {
+        match (glass_ink(), ACCENT_TEXT.load(Ordering::Relaxed)) {
             (Some(ink), _) => rgba(ink.accent_text),
             (None, 0) => get(|t| rgba(t.accent_text())),
             (None, cached) => rgba(cached),
@@ -554,6 +562,7 @@ mod tests {
             danger: 0x161718ff,
             success: 0x191a1bff,
             shield_raised: 0x1c1d1eff,
+            opaque: false,
         };
         let inked = [ink.text, ink.muted, ink.faint, ink.accent_text, ink.hairline, ink.ring, ink.warning, ink.danger, ink.success, ink.shield_raised];
         let read = || {
@@ -575,6 +584,30 @@ mod tests {
         assert_eq!(inside, inked);
         assert!(nested.iter().zip(inked).all(|(a, b)| *a != b), "a card without ink inside one with it keeps the theme's");
         assert!(read().iter().zip(inked).all(|(a, b)| *a != b), "the ink ends with its scope");
+    }
+
+    #[test]
+    fn a_card_that_turns_opaque_over_the_page_keeps_the_theme_colours_and_no_glass() {
+        let theirs = [Theme::text(), Theme::muted(), Theme::accent_text(), Theme::warning(), Secure::shield_raised()].map(hex);
+        let ink = GlassInk {
+            text: 0x010203ff,
+            muted: 0x040506ff,
+            faint: 0x070809ff,
+            accent_text: 0x0a0b0cff,
+            hairline: 0x0d0e0f1a,
+            ring: 0x10111259,
+            warning: 0x131415ff,
+            danger: 0x161718ff,
+            success: 0x191a1bff,
+            shield_raised: 0x1c1d1eff,
+            opaque: true,
+        };
+        let inside = Theme::with_ink(Some(ink), || {
+            assert!(Theme::opaque_over_page());
+            [Theme::text(), Theme::muted(), Theme::accent_text(), Theme::warning(), Secure::shield_raised()].map(hex)
+        });
+        assert_eq!(inside, theirs);
+        assert!(!Theme::opaque_over_page());
     }
 
     #[test]

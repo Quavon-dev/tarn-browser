@@ -81,6 +81,9 @@ pub fn floating<E: Styled + ParentElement>(el: E, radius: f32) -> E {
 }
 
 fn glass<E: Styled + ParentElement>(el: E, radius: f32, behind: Behind) -> E {
+    if behind == Behind::Page && Theme::opaque_over_page() {
+        return el;
+    }
     match (Theme::liquid_tint(), Theme::drawn_glass(behind)) {
         (Some(tint), _) => clear(el).child(glass_backing(radius, Some(tint), Theme::control())),
         (None, Some(g)) => drawn(el, radius, g, gpui::rgba(g.tint)),
@@ -133,13 +136,16 @@ pub fn set_page(window: WindowId, page: Option<(Bounds<Pixels>, u32)>) {
 }
 
 /// A new colour for the page `window` shows, before the window draws again, so pop-ups drawn
-/// first already follow it.
-pub fn set_page_colour(window: WindowId, colour: u32) {
-    PAGES.with_borrow_mut(|pages| {
-        if let Some(page) = pages.get_mut(&window) {
+/// first already follow it. Returns whether it changed; a window showing no page keeps none.
+pub fn set_page_colour(window: WindowId, colour: u32) -> bool {
+    PAGES.with_borrow_mut(|pages| match pages.get_mut(&window) {
+        Some(page) if page.1 == colour => false,
+        Some(page) => {
             page.1 = colour;
+            true
         }
-    });
+        None => false,
+    })
 }
 
 /// The colour of the page `opener` shows under `at`, both on screen.
@@ -212,5 +218,21 @@ impl Element for Inked {
         cx: &mut App,
     ) {
         Theme::with_ink(self.ink, || element.paint(window, cx));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_page_colour_counts_as_changed_only_when_it_differs() {
+        let window = WindowId::from(7);
+        assert!(!set_page_colour(window, 0xffffffff), "a window showing no page");
+        set_page(window, Some((Bounds::default(), 0xffffffff)));
+        assert!(!set_page_colour(window, 0xffffffff));
+        assert!(set_page_colour(window, 0x111111ff));
+        assert_eq!(page_under(window, Bounds::default()), Some(0x111111ff));
+        assert!(!set_page_colour(window, 0x111111ff));
     }
 }
