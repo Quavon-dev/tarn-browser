@@ -613,9 +613,7 @@ fn body(ui: Ui, s: &Setup) -> View {
         ),
         Step::Colour => colour_body(ui, s),
         Step::Design => {
-            options(ui, vec![(true, "Glass".into(), "Rounder, softer panels".into()), (false, "Classic".into(), "Flat and quiet".into())], c.glass, |c, v| {
-                c.glass = v
-            })
+            options(ui, browser_core::theme_library::STYLES.map(|(v, name, about)| (v, name.into(), about.into())).to_vec(), c.glass, |c, v| c.glass = v)
         }
         Step::CtrlTab => options(ui, CtrlTab::ALL.map(|m| (m, m.label().into(), m.note().into())).to_vec(), c.ctrl_tab, |c, v| c.ctrl_tab = v),
         Step::Frame => {
@@ -1194,7 +1192,7 @@ fn preview(ui: Ui, s: &Setup) -> View {
             let caption = match step {
                 Step::Tabs => if c.tabs == TabPlacement::Top { "Tabs across the top" } else { "Tabs in the sidebar" }.to_owned(),
                 Step::Address => if c.address_in_sidebar { "Address field in the sidebar" } else { "Address field above the page" }.to_owned(),
-                Step::Design => if c.glass { "Glass" } else { "Classic" }.to_owned(),
+                Step::Design => browser_core::theme_library::style_name(c.glass).to_owned(),
                 Step::Frame => format!("{} · {} pt", Preset::of(c.margin).label(), c.margin),
                 _ => c.tint.as_ref().map_or("Theme colours", |_| browser_core::theme_library::YOUR_COLOURS_NAME).to_owned(),
             };

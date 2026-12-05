@@ -609,7 +609,7 @@ impl Choices {
         if has(Step::Colour) && self.tint.is_some() {
             lines.push(format!("Colours: {}", theme_library::YOUR_COLOURS_NAME));
         }
-        lines.push(format!("Design: {}", if self.glass { "Glass" } else { "Classic" }));
+        lines.push(format!("Style: {}", theme_library::style_name(self.glass)));
         if has(Step::CtrlTab) {
             lines.push(format!("{CTRL_TAB}: {}", self.ctrl_tab.label()));
         }

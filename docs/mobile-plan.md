@@ -966,7 +966,7 @@ the simulator's keychain; evidence in
 site CSS (S28/S29).
 The Glass design (Settings › Appearance › Design; Glass Design in the command bar of the tablet's
 Mac layout) gives rounder corners, softer edges and glass controls, but no see-through window: the core is asked for `Backing::Opaque`, so
-Settings offers Corners but no Transparency or Blur. Gap on iOS: a full-screen app has nothing of the
+Settings offers Corners but no See-through window. Gap on iOS: a full-screen app has nothing of the
 home screen behind it, and the web views draw above the NSH views, so there is nothing to see through.
 Android could show the wallpaper instead (port backlog).
 Its glass controls on iOS 26 and later use NSH's `glassEffect` (`UIGlassEffect`) through

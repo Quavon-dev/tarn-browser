@@ -130,7 +130,7 @@ impl Theme {
     /// Glass controls follow the Glass style: the system's Liquid Glass where it draws one, else Tarn's own.
     pub fn set_liquid_from(store: &store::Store) {
         use browser_core::theme_library as library;
-        Theme::set_liquid(library::glass_on(store).then(|| library::liquid_clearness(store)));
+        Theme::set_liquid(library::glass_on(store).then_some(library::LIQUID_CLEARNESS));
         Theme::set_liquid_clear(library::LIQUID_CLEAR.on(store));
     }
     pub fn set_liquid(clearness: Option<u8>) {

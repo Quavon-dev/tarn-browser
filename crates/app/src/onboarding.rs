@@ -784,16 +784,7 @@ fn body(b: &Browser, s: &Setup, step: Step, cx: &mut Context<Browser>) -> AnyEle
             cx,
         ),
         Step::Colour => colour_body(s, cx),
-        Step::Design => choices(
-            [
-                (true, "Glass", if cfg!(target_os = "macos") { "Panels catch the light; the desktop shows through" } else { "Rounder, softer panels" }),
-                (false, "Classic", "Flat and quiet"),
-            ],
-            c.glass,
-            "setup-design",
-            |s, v| s.flow.choices.glass = v,
-            cx,
-        ),
+        Step::Design => choices(browser_core::theme_library::STYLES, c.glass, "setup-design", |s, v| s.flow.choices.glass = v, cx),
         Step::CtrlTab => choices(CtrlTab::ALL.map(|m| (m, m.label(), m.note())), c.ctrl_tab, "setup-ctrl-tab", |s, v| s.flow.choices.ctrl_tab = v, cx),
         Step::Frame => {
             use browser_core::frame::Preset;
@@ -1776,7 +1767,7 @@ fn preview(b: &Browser, s: &Setup, card: Option<AnyElement>, reduce: bool) -> An
         Step::Tabs | Step::Colour | Step::Design | Step::Frame => {
             let label = match s.flow.step() {
                 Step::Tabs => if c.tabs == TabPlacement::Top { "Tabs across the top" } else { "Tabs in the sidebar" }.to_owned(),
-                Step::Design => if c.glass { "Glass" } else { "Classic" }.to_owned(),
+                Step::Design => browser_core::theme_library::style_name(c.glass).to_owned(),
                 Step::Frame => format!("{} · {} pt", browser_core::frame::Preset::of(c.margin).label(), c.margin),
                 _ => c.tint.as_ref().map_or("Theme colours", |_| browser_core::theme_library::YOUR_COLOURS_NAME).to_owned(),
             };
