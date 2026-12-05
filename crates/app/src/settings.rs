@@ -127,7 +127,6 @@ fn label(text: impl Into<SharedString>) -> gpui::Div {
     div().flex_1().one_line(text.into())
 }
 
-/// The hover and pressed fill of a card that is one row, inside its border.
 fn card_fill() -> ui::motion::Hover<gpui::Div> {
     ui::motion::hover_fill((Theme::radius_group() - 1.).max(0.))
 }

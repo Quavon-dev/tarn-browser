@@ -1451,8 +1451,6 @@ impl Store {
         Ok(())
     }
 
-    /// Moves a bookmark or folder into `parent_id` as `move_bookmark` does, before its child `before`
-    /// or at the end when `before` is `None` or not in it.
     pub fn place_bookmark(&self, id: Id, parent_id: Option<Id>, before: Option<Id>) -> Result<()> {
         let tx = self.conn.unchecked_transaction()?;
         self.move_bookmark(id, parent_id)?;
@@ -3494,6 +3492,7 @@ mod tests {
         };
         moved_on(&|s| s.rename_bookmark(mark, "AA").unwrap());
         moved_on(&|s| s.rename_bookmark(mark, "AAA").unwrap());
+        moved_on(&|s| s.place_bookmark(folder, None, Some(mark)).unwrap());
         moved_on(&|s| s.move_bookmark(mark, Some(folder)).unwrap());
         moved_on(&|s| s.delete_bookmark(mark).unwrap());
     }

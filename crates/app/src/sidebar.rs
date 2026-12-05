@@ -192,7 +192,6 @@ impl Render for DraggedBookmark {
     }
 }
 
-/// Whether a drag is on that the tab drop zones take; a bookmark drag lands only among bookmarks.
 fn dragging_tabs(cx: &gpui::App) -> bool {
     cx.has_active_drag() && !cx.active_drag_is::<DraggedBookmark>()
 }
@@ -763,9 +762,10 @@ fn bookmarks(b: &Browser, cx: &mut Context<Browser>) -> Option<Div> {
         )));
     let header = ui::motion::hover_text("bookmarks-header", header, Theme::muted(), Theme::text());
     let rows = if b.bookmarks_open { sidebar_rows(&b.bookmarks, b.bookmark_folders_open.open()) } else { Vec::new() };
+    let child_follows = browser_core::bookmarks::children_below(&rows);
     let rows = rows.into_iter().enumerate().map(|(ix, row)| {
         let mark = match &row {
-            SidebarRow::Mark { bookmark, open, .. } => Some((bookmark.id, *open, bookmark.url.is_none())),
+            SidebarRow::Mark { bookmark, .. } => Some((bookmark.id, child_follows[ix], bookmark.url.is_none())),
             SidebarRow::More { .. } => None,
         };
         let (depth, leading, title, row_id, open): (usize, AnyElement, String, _, _) = match row {
@@ -808,13 +808,12 @@ fn bookmarks(b: &Browser, cx: &mut Context<Browser>) -> Option<Div> {
                 }
                 BookmarkOpen::Library(folder) => b.open_library(crate::library::Page::Bookmarks(*folder), None, window, cx),
             }))
-            .when_some(mark, |d, (id, open, folder)| bookmark_drag(b, d, id, open, folder, shown, cx))
+            .when_some(mark, |d, (id, children_below, folder)| bookmark_drag(b, d, id, children_below, folder, shown, cx))
     });
     Some(div().flex().flex_col().gap(px(Theme::row_gap())).mt_1().child(header).children(rows.collect::<Vec<_>>()))
 }
 
-/// Lets a sidebar bookmark be dragged, and dropped on before, after or, for a folder, into.
-fn bookmark_drag(b: &Browser, row: Stateful<Div>, id: Id, open: bool, folder: bool, title: SharedString, cx: &mut Context<Browser>) -> Stateful<Div> {
+fn bookmark_drag(b: &Browser, row: Stateful<Div>, id: Id, children_below: bool, folder: bool, title: SharedString, cx: &mut Context<Browser>) -> Stateful<Div> {
     use browser_core::bookmarks::{Place, drop_place, subtree};
     row.on_drag(DraggedBookmark { id, title }, |d, _, _, cx| cx.new(|_| d.clone()))
         .map(|d| match b.bookmark_drop.filter(|(t, _)| *t == id).map(|(_, place)| place) {
@@ -822,13 +821,13 @@ fn bookmark_drag(b: &Browser, row: Stateful<Div>, id: Id, open: bool, folder: bo
             Some(Place::Into) => d.bg(Theme::accent_soft()),
             Some(place) => {
                 let line = div().absolute().left(px(6.)).right(px(6.)).h(px(2.)).rounded_full().bg(Theme::accent());
-                d.child(if place == Place::After { line.bottom_0() } else { line.top_0() })
+                d.child(if place == Place::Before { line.top_0() } else { line.bottom_0() })
             }
         })
         .on_drag_move(cx.listener(move |b, e: &DragMoveEvent<DraggedBookmark>, _, cx| {
             let share = (e.event.position.y - e.bounds.origin.y) / e.bounds.size.height;
             let over = e.bounds.contains(&e.event.position) && !subtree(&b.bookmarks, e.drag(cx).id).contains(&id);
-            let target = if over { Some((id, drop_place(folder, open, share))) } else { b.bookmark_drop.filter(|(t, _)| *t != id) };
+            let target = if over { Some((id, drop_place(folder, children_below, share))) } else { b.bookmark_drop.filter(|(t, _)| *t != id) };
             if b.bookmark_drop != target {
                 b.bookmark_drop = target;
                 cx.notify();

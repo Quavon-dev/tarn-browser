@@ -108,6 +108,14 @@ fn sidebar_level(bookmarks: &[Bookmark], open: &HashSet<Id>, folder: Option<Id>,
     }
 }
 
+pub fn children_below(rows: &[SidebarRow]) -> Vec<bool> {
+    let depth = |row: Option<&SidebarRow>| match row {
+        Some(SidebarRow::Mark { depth, .. }) => Some(*depth),
+        _ => None,
+    };
+    (0..rows.len()).map(|ix| matches!((depth(rows.get(ix)), depth(rows.get(ix + 1))), (Some(at), Some(below)) if below > at)).collect()
+}
+
 pub fn search<'a>(bookmarks: &'a [Bookmark], query: &str, limit: usize) -> Vec<&'a Bookmark> {
     let hit = |b: &Bookmark| b.url.as_deref().is_some_and(|u| query.is_empty() || fuzzy_score(query, &format!("{} {u}", b.title)).is_some());
     bookmarks.iter().filter(|b| hit(b)).take(limit).collect()
@@ -151,41 +159,47 @@ pub fn save_for_later(store: &Store, profile_id: Id, bookmarks: &[Bookmark], url
         || store.add_bookmark(profile_id, Some(folder), Some(url), if title.is_empty() { url } else { &title }, at).is_ok()
 }
 
-/// Where a bookmark dragged over another lands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
     Before,
     Into,
+    First,
     After,
 }
 
-/// The place for a drop at `share` of a row's height, 0 at its top: a folder takes the middle half,
-/// and an open one all below its top quarter, as its children follow it.
-pub fn drop_place(folder: bool, open: bool, share: f32) -> Place {
-    let into = folder && (crate::split::drops_into(share) || (open && share >= 0.25));
-    match (into, crate::tabs::drops_below(share)) {
-        (true, _) => Place::Into,
-        (false, true) => Place::After,
-        (false, false) => Place::Before,
+/// Below a folder's row whose children are listed under it, a drop lands as its first child.
+pub fn drop_place(folder: bool, children_below: bool, share: f32) -> Place {
+    match (folder, children_below) {
+        (true, true) if share >= 0.25 => Place::First,
+        (true, false) if crate::split::drops_into(share) => Place::Into,
+        _ if crate::tabs::drops_below(share) => Place::After,
+        _ => Place::Before,
     }
 }
 
-/// Moves bookmark `id` before, into or after `target`; false when it cannot go there, such as
-/// into itself or a folder inside it.
 pub fn drop_bookmark(store: &Store, bookmarks: &[Bookmark], id: Id, target: Id, place: Place) -> bool {
     let Some(on) = bookmarks.iter().find(|b| b.id == target).filter(|_| id != target) else { return false };
+    let first = |parent| bookmarks.iter().find(|b| b.parent_id == parent && b.id != id).map(|b| b.id);
     let mut siblings = bookmarks.iter().filter(|b| b.parent_id == on.parent_id && b.id != id).map(|b| b.id).skip_while(|b| *b != target);
     let (parent, before) = match place {
         Place::Into => (Some(target), None),
+        Place::First => (Some(target), first(Some(target))),
         Place::Before => (on.parent_id, Some(target)),
         Place::After => (on.parent_id, siblings.nth(1)),
     };
     store.place_bookmark(id, parent, before).is_ok()
 }
 
-/// Moves bookmark `id` to the top of the list, outside every folder.
 pub fn to_top(store: &Store, bookmarks: &[Bookmark], id: Id) -> bool {
-    store.place_bookmark(id, None, bookmarks.iter().find(|b| b.parent_id.is_none() && b.id != id).map(|b| b.id)).is_ok()
+    bookmarks.iter().find(|b| b.parent_id.is_none() && b.id != id).is_some_and(|top| drop_bookmark(store, bookmarks, id, top.id, Place::Before))
+}
+
+pub fn step(bookmarks: &[Bookmark], id: Id, up: bool) -> Option<(Id, Place)> {
+    let parent = bookmarks.iter().find(|b| b.id == id)?.parent_id;
+    let siblings: Vec<Id> = bookmarks.iter().filter(|b| b.parent_id == parent).map(|b| b.id).collect();
+    let at = siblings.iter().position(|s| *s == id)?;
+    let next = if up { at.checked_sub(1)? } else { at + 1 };
+    siblings.get(next).map(|n| (*n, if up { Place::Before } else { Place::After }))
 }
 
 pub fn reading_list_pages(bookmarks: Vec<Bookmark>) -> Vec<Bookmark> {
@@ -273,7 +287,7 @@ mod tests {
         assert_eq!([0.1, 0.5, 0.9].map(|share| drop_place(true, false, share)), [Place::Before, Place::Into, Place::After]);
         assert_eq!(
             [0.1, 0.5, 0.9].map(|share| drop_place(true, true, share)),
-            [Place::Before, Place::Into, Place::Into],
+            [Place::Before, Place::First, Place::First],
             "an open folder's children follow it"
         );
         assert_eq!([0.1, 0.5, 0.9].map(|share| drop_place(false, false, share)), [Place::Before, Place::After, Place::After]);
@@ -299,6 +313,28 @@ mod tests {
         let last = add(None, Some("https://d.test/"));
         assert!(to_top(&store, &store.bookmarks(p).unwrap(), last) && to_top(&store, &store.bookmarks(p).unwrap(), a));
         assert_eq!(order(None), [a, last, folder]);
+        let marks = store.bookmarks(p).unwrap();
+        assert_eq!((step(&marks, a, true), step(&marks, a, false)), (None, Some((last, Place::After))));
+        assert_eq!(step(&marks, folder, false), None);
+        let (target, place) = step(&marks, folder, true).unwrap();
+        assert!(drop(folder, target, place));
+        assert_eq!(order(None), [a, folder, last]);
+        assert!(drop(last, folder, Place::First));
+        assert_eq!((order(None), order(Some(folder))), (vec![a, folder], vec![last, inner, b]));
+    }
+
+    #[test]
+    fn only_a_folder_with_its_children_listed_under_it_has_children_below() {
+        let mut marks = vec![mark(1, None, None), mark(2, Some(1), Some("https://a.test/")), mark(3, None, None)];
+        let open = HashSet::from([1, 3]);
+        assert_eq!(children_below(&sidebar_rows(&marks, &open)), [true, false, false], "an open empty folder lists nothing under it");
+        for id in 10..=10 + SIDEBAR_DEPTH as Id {
+            marks.push(mark(id, Some(if id == 10 { 3 } else { id - 1 }), None));
+        }
+        let open: HashSet<Id> = marks.iter().map(|m| m.id).collect();
+        let rows = sidebar_rows(&marks, &open);
+        assert!(matches!(rows.last(), Some(SidebarRow::More { .. })));
+        assert!(!children_below(&rows)[rows.len() - 2], "children behind a More row are not listed");
     }
 
     #[test]

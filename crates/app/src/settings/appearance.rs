@@ -965,7 +965,7 @@ impl SettingsWindow {
             .bg(Theme::panel_row())
             .cursor_pointer()
             .relative()
-            .child(hover_fill(Theme::radius_group()))
+            .child(super::card_fill())
             .child(
                 div().h(px(46.)).flex().rounded(px(Theme::radius_row())).overflow_hidden().child(div().w(px(36.)).h_full().bg(rgba(sidebar))).child(
                     div()

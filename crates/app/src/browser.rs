@@ -477,7 +477,6 @@ pub struct Browser {
     pub(crate) chats_open: bool,
     pub(crate) bookmarks_open: bool,
     pub(crate) bookmark_folders_open: browser_core::bookmarks::SidebarFolders,
-    /// The sidebar bookmark a dragged bookmark is over, and where it would land.
     pub(crate) bookmark_drop: Option<(Id, browser_core::bookmarks::Place)>,
     pub reader: Option<crate::reader::Reader>,
     pub reader_layout: crate::reader::Layout,

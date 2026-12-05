@@ -18,7 +18,9 @@ All notable changes to Tarn are documented in this file. The format is based on
 ### Added
 
 - Drag a bookmark or folder in the sidebar to move it: drop it above or below another to reorder,
-  on a folder to file it there, or on the Bookmarks header to bring it to the top of the list. On macOS and Windows.
+  on a folder to file it there, or on the Bookmarks header to bring it to the top of the list.
+  From the keyboard, a bookmark's menu in the Library (Shift-F10) has Move Up and Move Down. On
+  macOS and Windows.
 - On macOS and Windows, View Page Source, in the command bar and the View menu, shows the active
   tab's markup in place of the page until you close it or leave the page. It reads the page as the
   tab holds it, so nothing is requested again, and shows nothing at Lockdown.
