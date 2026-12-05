@@ -109,8 +109,9 @@ colour's wash slides.
 ## Safety nets
 
 - **Contrast:** text, muted text, the space name and placeholders are moved until they are
-  readable on every background they sit on; if no colour works, text and backgrounds return to the
-  defaults. Settings lists what was adjusted.
+  readable on every background they sit on, text and the space name also under the selected and
+  hover fills of the sidebar and settings rows; if no colour works, text and backgrounds return to
+  the defaults. Settings lists what was adjusted.
 - **Safe mode:** hold Shift while Tarn opens its first window to use the built-in theme without
   website styles for that run.
 - **Bad stored theme:** a theme that no longer parses falls back to the built-in theme of the same

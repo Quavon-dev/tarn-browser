@@ -1126,6 +1126,9 @@ pub fn on_fill(fill: u32, behind: u32) -> u32 {
 /// space name and placeholders.
 const FLOORS: [(&str, f32); 4] = [("text", 4.5), ("muted", 4.5), ("space-label", 3.), ("faint", 4.5)];
 
+/// The text colours a selected or hovered tab, space or settings row carries.
+const ON_ROWS: [&str; 2] = ["text", "space-label"];
+
 /// The accent's contrast floor where it is drawn as text or a focus ring (`Tokens::accent_text`).
 pub const ACCENT_TEXT_FLOOR: f32 = 4.5;
 
@@ -1176,14 +1179,30 @@ impl Tokens {
     /// Every background text sits on: opaque over the backdrop, or, in the Glass design, over the
     /// backdrop over a white and a black desktop.
     fn text_backgrounds(&self) -> Vec<u32> {
-        let plain = if self.see_through {
-            self.text_backgrounds_over_desktops()
-        } else {
-            let base = self.backdrop.from | 0xff;
-            self.layers().iter().map(|bg| over(*bg, base)).collect()
-        };
+        let plain = self.plain_backgrounds(&self.layers());
         let wells: Vec<u32> = plain.iter().map(|bg| over(self.well, *bg)).collect();
         [plain, wells].concat()
+    }
+
+    /// The backgrounds the text colour `name` sits on; row text also under the selected and hover
+    /// fills of the sidebar, the backdrop and settings panels.
+    fn backgrounds_for(&self, name: &str) -> Vec<u32> {
+        let all = self.text_backgrounds();
+        if !ON_ROWS.contains(&name) {
+            return all;
+        }
+        let rows = self.plain_backgrounds(&[self.panel, self.sidebar.from, self.sidebar.to, self.backdrop.from, self.backdrop.to]);
+        let filled = [self.selected, self.hover].into_iter().flat_map(|f| rows.iter().map(move |bg| over(f, *bg)));
+        all.into_iter().chain(filled).collect()
+    }
+
+    fn plain_backgrounds(&self, layers: &[u32]) -> Vec<u32> {
+        if self.see_through {
+            self.text_backgrounds_over_desktops(layers)
+        } else {
+            let base = self.backdrop.from | 0xff;
+            layers.iter().map(|bg| over(*bg, base)).collect()
+        }
     }
 
     /// The sidebar as Classic draws it, for a card over the page, where nothing may show through.
@@ -1197,16 +1216,15 @@ impl Tokens {
     }
 
     /// Over a desktop, plus the opaque sidebar a card over the page paints.
-    fn text_backgrounds_over_desktops(&self) -> Vec<u32> {
+    fn text_backgrounds_over_desktops(&self, layers: &[u32]) -> Vec<u32> {
         let desktops = [0xffffffff, 0x000000ff];
-        let layers = self.layers();
         let ends = [self.backdrop.from, self.backdrop.to];
         let mut bases: Vec<u32> = ends.iter().map(|e| e | 0xff).chain(ends.iter().flat_map(|e| desktops.iter().map(move |d| over(*e, *d)))).collect();
         bases.sort_unstable();
         bases.dedup();
         let card = self.sidebar_card();
         let cards = [card.from, card.to];
-        bases.iter().copied().chain(bases.iter().flat_map(|base| layers.map(|bg| over(bg, *base)))).chain(cards).collect()
+        bases.iter().copied().chain(bases.iter().flat_map(|base| layers.iter().map(|bg| over(*bg, *base)))).chain(cards).collect()
     }
 
     /// The accent where it is text or a focus ring: the accent itself while it keeps
@@ -1375,12 +1393,12 @@ pub fn glass(tokens: &Tokens, glass: Glass, can: Backing) -> (Tokens, Backing, u
         let (from, to) = (over(t.backdrop.from, 0x000000ff), over(t.backdrop.to, 0x000000ff));
         c.backdrop = Gradient { from: fade(from, from, backdrop), to: fade(to, to, backdrop), ..t.backdrop };
         c.sidebar = Gradient { from: fade(t.sidebar.from, from, sidebar), to: fade(t.sidebar.to, to, sidebar), ..t.sidebar };
-        let backgrounds = c.text_backgrounds();
         let readable_text = FLOORS.iter().try_for_each(|(name, floor)| {
+            let backgrounds = c.backgrounds_for(name);
             let slot = text_slot(&mut c, name);
             readable(*slot, &backgrounds, *floor).map(|r| *slot = r)
         });
-        if readable_text.is_some() && readable(c.accent | 0xff, &backgrounds, ACCENT_TEXT_FLOOR).is_some() {
+        if readable_text.is_some() && readable(c.accent | 0xff, &c.text_backgrounds(), ACCENT_TEXT_FLOOR).is_some() {
             let backing = if glass.blur && can == Backing::Blurred { Backing::Blurred } else { Backing::Clear };
             return (c, backing, percent);
         }
@@ -1442,9 +1460,9 @@ pub fn drawn_glass(t: &Tokens, clearness: u8, behind: Behind) -> DrawnGlass {
 /// it sits on. When no colour can (light and dark backgrounds mixed), the text and background
 /// colours go back to the scheme's defaults. Returns what it changed.
 fn enforce_contrast(t: &mut Tokens, scheme: Scheme) -> Vec<String> {
-    let backgrounds = t.text_backgrounds();
     let mut adjusted = Vec::new();
     for (name, floor) in FLOORS {
+        let backgrounds = t.backgrounds_for(name);
         let slot = text_slot(t, name);
         let original = *slot;
         match readable(original, &backgrounds, floor) {
@@ -1458,7 +1476,7 @@ fn enforce_contrast(t: &mut Tokens, scheme: Scheme) -> Vec<String> {
                 (t.page, t.panel, t.panel_nav, t.panel_row, t.surface, t.sidebar, t.backdrop) =
                     (d.page, d.panel, d.panel_nav, d.panel_row, d.surface, d.sidebar, d.backdrop);
                 (t.text, t.muted, t.space_label, t.faint) = (d.text, d.muted, d.space_label, d.faint);
-                (t.well, t.well_edge) = (d.well, d.well_edge);
+                (t.well, t.well_edge, t.selected, t.hover) = (d.well, d.well_edge, d.selected, d.hover);
                 return vec!["text and backgrounds".to_owned()];
             }
         }
@@ -2074,13 +2092,14 @@ mod tests {
                     }
                     assert!(t.see_through, "{id}");
                     assert_eq!(backing, if blur && can == Backing::Blurred { Backing::Blurred } else { Backing::Clear });
-                    let backgrounds = t.text_backgrounds();
                     for (name, floor) in FLOORS {
+                        let backgrounds = t.backgrounds_for(name);
                         let text = *text_slot(&mut t, name);
                         for bg in &backgrounds {
                             assert!(contrast(text, *bg) >= floor, "{id} {name} on {bg:08x} at {effective}");
                         }
                     }
+                    let backgrounds = t.text_backgrounds();
                     for bg in &backgrounds {
                         assert!(contrast(t.accent_text(), *bg) >= ACCENT_TEXT_FLOOR, "{id} accent on {bg:08x}");
                     }
@@ -2440,6 +2459,18 @@ mod tests {
         }
         let light = parse("@tarn-theme { scheme: light } :root { --tarn-text: #eeeeee }", Source::Yours).unwrap();
         assert!(contrast(light.tokens.text, light.tokens.page) >= 4.5 && luminance(light.tokens.text) < 0.2, "darkened on light");
+    }
+
+    #[test]
+    fn text_stays_readable_on_the_selected_and_hover_fills() {
+        let css = ":root { --tarn-sidebar: #4a1670; --tarn-backdrop: #4a1670; --tarn-text: #523070; --tarn-muted: #4d2a6a; }";
+        let t = parse(css, Source::Yours).unwrap().tokens;
+        for fill in [t.selected, t.hover] {
+            for bg in [t.sidebar.from, t.sidebar.to, t.backdrop.from, t.panel] {
+                let under = over(fill, bg);
+                assert!(contrast(t.text, under) >= 4.5 && contrast(t.space_label, under) >= 3., "{:08x} on {under:08x}", t.text);
+            }
+        }
     }
 
     #[test]
