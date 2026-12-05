@@ -55,7 +55,7 @@ impl<D: Platform> Shell<D> {
     }
 
     pub fn gesture_learned(&self, gesture: browser_core::hints::Gesture) {
-        self.core.gesture_learned(self.model.profile(), gesture, browser_core::now());
+        self.core.gesture_learned(self.model.profile(), gesture);
     }
 
     pub fn notice_tone(&self) -> browser_core::toast::Tone {

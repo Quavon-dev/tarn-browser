@@ -118,10 +118,11 @@ impl Throttle<'_> {
         })
     }
 
-    /// The user made `gesture` on their own, so its tip is no longer needed.
-    pub fn learned(&self, gesture: Gesture, now: i64) {
+    /// The user made `gesture` on their own, so its tip is no longer needed; recorded as shown at
+    /// time zero, so it keeps no other tip waiting.
+    pub fn learned(&self, gesture: Gesture) {
         if self.untaught(gesture) {
-            self.store.count_hint(self.profile, gesture.key(), now).ok();
+            self.store.count_hint(self.profile, gesture.key(), 0).ok();
         }
     }
 }
@@ -145,9 +146,9 @@ impl<D: WebsiteData> Core<D> {
     }
 
     /// `Throttle::learned` for `profile`; nothing in a private space.
-    pub fn gesture_learned(&self, profile: Option<(bool, Id)>, gesture: Gesture, now: i64) {
+    pub fn gesture_learned(&self, profile: Option<(bool, Id)>, gesture: Gesture) {
         if let Some((false, profile)) = profile {
-            Throttle { store: &self.disk, profile }.learned(gesture, now);
+            Throttle { store: &self.disk, profile }.learned(gesture);
         }
     }
 }
@@ -209,12 +210,29 @@ mod tests {
         let q = store.create_profile("Q", "v", false).unwrap().id;
         let other = Throttle { store: &store, profile: q };
         assert!(other.untaught(Gesture::Overview), "per profile");
-        other.learned(Gesture::Overview, born);
+        other.learned(Gesture::Overview);
         assert!(!other.untaught(Gesture::Overview), "doing the swipe counts as shown");
         assert!(other.untaught(Gesture::Switch));
         FEATURE_HINTS.set(&store, false);
         assert!(!other.untaught(Gesture::Switch));
         assert_eq!(other.gesture(everything, born, false), None, "one switch turns them off");
+    }
+
+    #[test]
+    fn doing_a_swipe_on_your_own_keeps_no_other_tip_waiting() {
+        let store = Store::open_in_memory().unwrap();
+        let p = store.create_profile("P", "u", false).unwrap().id;
+        let born = store.hint_counts(p, "").unwrap().0;
+        let hints = Throttle { store: &store, profile: p };
+        let at = born + DAY;
+        hints.learned(Gesture::Switch);
+        assert!(!hints.untaught(Gesture::Switch));
+        assert_eq!(hints.gesture(Moment { tabs: 2, loads: LOADS }, at, false), Some(Gesture::Overview), "the other gesture tip");
+        assert!(!hints.offer("Reader", at + 1, false), "a tip that showed still spaces the next");
+        let q = store.create_profile("Q", "v", false).unwrap().id;
+        let other = Throttle { store: &store, profile: q };
+        other.learned(Gesture::Overview);
+        assert!(other.offer("Reader", at + DAY, false), "a shortcut hint");
     }
 
     #[test]
@@ -238,7 +256,7 @@ mod tests {
         let tabs = Moment { tabs: 2, ..Moment::default() };
         assert_eq!(core.gesture_hint(Some((true, p)), tabs, later, false), None);
         assert!(!core.gesture_untaught(Some((true, p)), Gesture::Switch));
-        core.gesture_learned(Some((true, p)), Gesture::Switch, later);
+        core.gesture_learned(Some((true, p)), Gesture::Switch);
         assert!(core.gesture_untaught(Some((false, p)), Gesture::Switch), "a private space records nothing");
         assert_eq!(core.gesture_hint(None, tabs, later, false), None);
     }

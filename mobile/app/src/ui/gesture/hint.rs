@@ -41,7 +41,9 @@ fn show(ui: Ui, gesture: Gesture) {
 }
 
 pub(super) fn done(ui: Ui, gesture: Gesture) {
-    ui.hint.set(None);
+    if ui.hint.get_untracked() == Some(gesture) {
+        ui.hint.set(None);
+    }
     ui.read(|s| s.gesture_learned(gesture));
 }
 

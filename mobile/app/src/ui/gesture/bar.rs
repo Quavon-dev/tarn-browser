@@ -115,6 +115,7 @@ fn sideways(ui: Ui, row: View, slide: AnimatedValue, origin: Rc<Origin>) -> View
                 Some(Across::Switch(swipe)) => switch(ui, swipe, slide, width.get()),
                 Some(Across::Step(step)) => {
                     settle(slide);
+                    hint::done(ui, Gesture::Switch);
                     go(ui, step);
                 }
                 None => spring_back(ui, slide),
