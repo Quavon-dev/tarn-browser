@@ -12,6 +12,8 @@ use serde_json::{Value, json};
 use super::Browser;
 use super::pages::Request;
 
+pub const SOURCE_MAX_CHARS: usize = 512 * 1024;
+
 impl Browser {
     pub fn developer(&self) -> bool {
         self.core.disk.setting(devkit::SETTING).ok().flatten().as_deref() == Some("on")
@@ -77,6 +79,32 @@ impl Browser {
         if self.pages.get(&key).is_some_and(|p| p.url == url) {
             self.json_pages.insert(key, (url.to_owned(), Rc::new(tree)));
         }
+    }
+
+    /// Shows the active tab's source in place of its page, or the page again when it shows.
+    pub fn view_source(&mut self) {
+        let Some(key) = self.model.active else { return };
+        if self.active_source().is_some() {
+            self.source_pages.remove(&key);
+            return;
+        }
+        self.ask(key, Request::Source(key), "readSource", json!({ "maxChars": SOURCE_MAX_CHARS }));
+    }
+
+    pub(super) fn show_source(&mut self, key: TabKey, url: &str, text: &str) {
+        if text.is_empty() {
+            return self.show_toast("Tarn can't read this page's source.", None);
+        }
+        if self.pages.get(&key).is_some_and(|p| p.url == url) {
+            self.source_pages.insert(key, (url.to_owned(), Rc::from(text)));
+        }
+    }
+
+    /// The active tab's source and whether it was cut after `SOURCE_MAX_CHARS`, while the tab still shows the page it was read from.
+    pub fn active_source(&self) -> Option<(Rc<str>, bool)> {
+        let key = self.model.active?;
+        let (url, text) = self.source_pages.get(&key)?;
+        self.pages.get(&key).is_some_and(|p| p.url == *url).then(|| (text.clone(), text.encode_utf16().count() >= SOURCE_MAX_CHARS))
     }
 
     pub fn active_json(&self) -> Option<Rc<Tree>> {
@@ -149,10 +177,12 @@ impl Browser {
 
     pub(super) fn forget_devtools_page(&mut self, key: TabKey) {
         self.json_pages.remove(&key);
+        self.source_pages.remove(&key);
     }
 
     pub(super) fn forget_devtools(&mut self, key: TabKey) {
         self.json_pages.remove(&key);
+        self.source_pages.remove(&key);
         self.responsive_zoom.remove(&key);
     }
 }

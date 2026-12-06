@@ -101,6 +101,7 @@ pub enum Command {
     ToggleQuickLinks,
     Notes,
     SnippetList,
+    ViewSource,
 }
 
 fn command_for(command: palette::Command) -> Option<Command> {
@@ -185,7 +186,8 @@ fn command_for(command: palette::Command) -> Option<Command> {
         C::CompactToolbar => Command::CompactToolbar,
         C::ShowLibrary => Command::Key(Action::ToggleLibrary),
         C::Share => Command::Share,
-        C::ReloadInChromium | C::ReloadInWebKit | C::PictureInPicture | C::ToggleInspector | C::MoveInspector | C::ViewSource => return None,
+        C::ReloadInChromium | C::ReloadInWebKit | C::PictureInPicture | C::ToggleInspector | C::MoveInspector => return None,
+        C::ViewSource => Command::ViewSource,
         C::AddQuickLink => Command::AddQuickLink,
         C::ToggleQuickLinks => Command::ToggleQuickLinks,
         C::OpenInTarn => Command::OpenInTarn,
@@ -335,6 +337,7 @@ pub fn run(ui: Ui, command: Command) {
         }
         Command::PageHistory(back) => super::page_history::ask(ui, back),
         Command::CloseDuplicates => act(ui, Browser::close_duplicates),
+        Command::ViewSource => act(ui, Browser::view_source),
         Command::ZapElement => act(ui, Browser::zap_element),
         Command::OpenInTarn => super::link_peek::to_tab(ui),
         Command::CloseSidePanel => super::extensions::close_side(ui),

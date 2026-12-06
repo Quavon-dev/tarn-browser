@@ -387,8 +387,11 @@ fn section_rows(name: &'static str, rows: Vec<AnyElement>) -> Option<View> {
     (!rows.is_empty()).then(|| view().flex_col().gap(px(1.)).child(section(name)).children(rows))
 }
 
-fn library_links(ui: Ui, reading_list: bool, private: bool, counts: Counts) -> View {
+fn library_links(ui: Ui, reading_list: bool, private: bool, counts: Counts, query: &str) -> Option<View> {
     let link = |glyph: &'static str, name: &'static str, shelf: Shelf, panel: Panel| {
+        if !browser_core::library::matches(query, name, "") {
+            return None;
+        }
         let row = super::panels::named_row(glyph, name, None, move || super::show(ui, panel)).relative().child(tarn_nsh_shared::grouped::rule());
         let row = match shelf {
             Shelf::Memory => row.child(dynamic(move || ui.memory_used.get().map(grouped::quiet_count))),
@@ -406,7 +409,8 @@ fn library_links(ui: Ui, reading_list: bool, private: bool, counts: Counts) -> V
         (!private).then(|| link("pencil", "Notes", Shelf::Notes, Panel::Notes)).flatten(),
         (!private).then(|| link("file-text", "Snippets", Shelf::Snippets, Panel::SnippetList)).flatten(),
     ];
-    view().flex_col().pt_3().child(section(LIBRARY)).child(crate::controls::group().children(links.into_iter().flatten()))
+    let links: Vec<_> = links.into_iter().flatten().collect();
+    (!links.is_empty()).then(|| view().flex_col().pt_3().child(section(LIBRARY)).child(crate::controls::group().children(links)))
 }
 
 fn library_results(ui: Ui, history: &[store::HistoryEntry], home: (Counts, bool, bool), query: &str) -> View {
@@ -414,7 +418,8 @@ fn library_results(ui: Ui, history: &[store::HistoryEntry], home: (Counts, bool,
     let Some(found) = read(ui, |b| b.library_search(query, history)) else {
         return view();
     };
-    let nothing = !query.is_empty() && found.is_empty();
+    let shelves = library_links(ui, reading_list, private, counts, query);
+    let nothing = !query.is_empty() && found.is_empty() && shelves.is_none();
     let tabs: Vec<AnyElement> = found
         .tabs
         .into_iter()
@@ -455,7 +460,7 @@ fn library_results(ui: Ui, history: &[store::HistoryEntry], home: (Counts, bool,
         .children(section_rows("History", links(found.history)))
         .children(section_rows("Downloads", downloads))
         .children(nothing.then(|| super::panels::no_results(query)))
-        .child(library_links(ui, reading_list, private, counts))
+        .children(shelves)
 }
 
 #[derive(Clone, Copy)]

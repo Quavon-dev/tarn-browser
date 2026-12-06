@@ -53,7 +53,6 @@ pub fn open_profile_card(ui: Ui, editing: Option<Id>) {
     }
     ui.form.set(Form { color: profile.as_ref().and_then(|p| color_index(&p.color)).unwrap_or(DEFAULT_COLOR), ..Form::default() });
     ui.card_name.set(profile.map(|p| p.name).unwrap_or_default());
-    ui.card_space.set("Home".to_owned());
     open(ui, editing);
 }
 
@@ -117,7 +116,6 @@ fn profile_card(ui: Ui, editing: Option<Id>) -> View {
     if editing.is_none() {
         let engines: Vec<(usize, String)> = ENGINES.iter().enumerate().map(|(ix, e)| (ix, e.name.to_owned())).collect();
         body = body
-            .child(field(ui, "First Space", ui.card_space))
             .child(section("Protection and Search"))
             .child(segmented("profile-shield", levels(), form.level, move |level| update(ui, move |f| f.level = level)))
             .child(segmented("profile-engine", engines, form.engine, move |ix| update(ui, move |f| f.engine = ix)))
@@ -167,7 +165,7 @@ fn footer(ui: Ui, confirm_name: &'static str) -> View {
 fn confirm(ui: Ui) {
     let Panel::Card(editing) = ui.panel.get_untracked() else { return };
     let form = ui.form.get_untracked();
-    let (name, space) = (ui.card_name.get_untracked(), ui.card_space.get_untracked());
+    let name = ui.card_name.get_untracked();
     if name_too_long(&name) {
         return;
     }
@@ -176,7 +174,7 @@ fn confirm(ui: Ui) {
         result = match editing {
             Some(id) if b.edit_profile(id, &name, PROFILE_COLORS[form.color].0) => Ok(()),
             Some(_) => Err("Choose a name no other profile has.".to_owned()),
-            None => b.create_profile(&new_profile(&form, &name, [space.as_str(), "", ""])),
+            None => b.create_profile(&new_profile(&form, &name, [name.as_str(), "", ""])),
         };
     });
     match result {

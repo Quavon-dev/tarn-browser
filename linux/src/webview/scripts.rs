@@ -99,6 +99,11 @@ pub fn command(state: &Rc<State>, name: &str, args: &JsonValue) -> bool {
             let body = page.as_ref().filter(|_| max > 0).and_then(|p| page_scripts::json_text_script(p, max));
             run(state, body, move |s, url, text| s.emit("jsonText", json!({ "seq": seq, "url": url, "text": text })));
         }
+        "readSource" => {
+            let max = args["maxChars"].as_u64().unwrap_or(0).min(crate::browser::SOURCE_MAX_CHARS as u64) as usize;
+            let body = page.as_ref().filter(|_| max > 0).and_then(|p| page_scripts::page_source_script(p, max));
+            run(state, body, move |s, url, text| s.emit("pageSource", json!({ "seq": seq, "url": url, "text": text })));
+        }
         "readLiveItems" => {
             let body = page.as_ref().and_then(page_scripts::live_items_script);
             run(state, body, move |s, url, text| s.emit("liveItems", json!({ "seq": seq, "url": url, "text": text })));

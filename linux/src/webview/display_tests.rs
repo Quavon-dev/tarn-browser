@@ -1259,6 +1259,7 @@ fn a_screenshot_saves_a_new_png_under_the_given_name_only() {
 
 fn a_screenshot_saves_a_new_png_under_the_given_name_only_in_a_view() {
     let state = view(ShieldLevel::Standard, "private:display-snapshot");
+    state.gestures.set(true);
     let window = gtk::Window::builder().default_width(400).default_height(300).child(state.container()).build();
     window.present();
     let web = open(&state);
@@ -1270,6 +1271,11 @@ fn a_screenshot_saves_a_new_png_under_the_given_name_only_in_a_view() {
     assert!(spin_until(|| !WebViewExt::settings(&web).unwrap().enables_back_forward_navigation_gestures(), 10), "and not once the page is off screen");
     window.set_child(Some(state.container()));
     assert!(spin_until(|| web.is_mapped(), 10), "the page is back on screen");
+    state.gestures.set(false);
+    window.set_child(None::<&gtk::Widget>);
+    window.set_child(Some(state.container()));
+    assert!(spin_until(|| web.is_mapped(), 10));
+    assert!(!WebViewExt::settings(&web).unwrap().enables_back_forward_navigation_gestures(), "nor while Touchpad gestures is off");
     state.events.borrow_mut().clear();
     screenshot(&state, &web, &json!({ "seq": 3, "name": "../tarn-display-snapshot.png" }));
     assert!(spin_until(|| event(&state, "screenshot").is_some(), 20), "the screenshot answered");

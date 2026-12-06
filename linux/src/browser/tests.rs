@@ -99,6 +99,7 @@ fn profiles_have_separate_stores_and_the_private_space_is_ephemeral() {
     let (_dir, mut b) = browser();
     let a = b.store_prop(active(&b));
     b.new_profile();
+    assert_eq!(b.model.current_space().unwrap().space.name, "Profile 2");
     let other = b.store_prop(active(&b));
     assert!(matches!(StoreKey::parse(&a), Some(StoreKey::Persistent(_))));
     assert!(matches!(StoreKey::parse(&other), Some(StoreKey::Persistent(_))));
@@ -753,4 +754,11 @@ fn a_plain_http_load_an_https_only_level_stops_shows_the_https_page() {
     assert_eq!(b.pages[&key].https.as_ref().map(|p| p.url.as_str()), Some("https://plain.test/b"));
     b.leave_blocked();
     assert!(b.pages[&key].https.is_none());
+}
+
+#[test]
+fn switching_to_an_empty_space_puts_the_cursor_in_its_start_field() {
+    let (_dir, mut b) = browser();
+    b.private_space();
+    assert!(b.start_field);
 }

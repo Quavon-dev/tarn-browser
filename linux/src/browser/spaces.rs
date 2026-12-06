@@ -37,6 +37,7 @@ impl Browser {
             self.switched_at = Some(now());
         }
         self.switch_space(ix);
+        self.start_field = self.new_tab_reuses();
     }
 
     /// Adds or updates a shared space (`Core::import_space`) and shows it.

@@ -114,7 +114,10 @@ parts, and `tarn-frame resize` or `tarn-frame move` each time a web view's nativ
 or only position. Render times cover
 building the element tree; GPUI's layout and paint show in `interval`. Every client also prints
 `tab-switch`, `space-switch` and `palette-query` for each switch and each query typed into the
-address or command field. The output carries section names and numbers only.
+address or command field. Linux prints the startup steps without the built-in and YouTube rule
+steps, which it attaches with the filter lists, and in place of render times an `update` for each
+change to the shell's state; NSH's own layout and drawing are not timed. The output carries
+section names and numbers only.
 `cargo run --release -p engine --example frame-summary < log` prints each section's count, median
 and 95th percentile.
 

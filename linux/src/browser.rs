@@ -5,6 +5,7 @@ pub mod blocking;
 pub mod bookmarks;
 mod capture;
 mod devtools;
+pub use devtools::SOURCE_MAX_CHARS;
 pub mod extensions;
 mod fullscreen;
 mod groups;
@@ -163,6 +164,7 @@ pub struct Browser {
     pub find_query: String,
     pub counted: HashMap<TabKey, HashSet<String>>,
     pub switched_at: Option<i64>,
+    pub start_field: bool,
     pub processes: HashMap<TabKey, i32>,
     pub samples: crate::memory::Samples,
     pub used: HashMap<TabKey, std::time::Instant>,
@@ -208,6 +210,7 @@ pub struct Browser {
     window_mode: nsh_core::desktop::WindowMode,
     restore_mode: nsh_core::desktop::WindowMode,
     pub json_pages: HashMap<TabKey, (String, Rc<devkit::json_view::Tree>)>,
+    pub source_pages: HashMap<TabKey, (String, Rc<str>)>,
     pub local_servers: Option<Vec<u16>>,
     responsive: Option<usize>,
     responsive_zoom: HashMap<TabKey, f64>,
@@ -292,6 +295,7 @@ impl Browser {
             find_query: String::new(),
             counted: HashMap::new(),
             switched_at: None,
+            start_field: false,
             processes: HashMap::new(),
             samples: Default::default(),
             used: HashMap::new(),
@@ -329,6 +333,7 @@ impl Browser {
             window_mode: Default::default(),
             restore_mode: Default::default(),
             json_pages: HashMap::new(),
+            source_pages: HashMap::new(),
             local_servers: None,
             responsive: None,
             responsive_zoom: HashMap::new(),
@@ -382,6 +387,7 @@ impl Browser {
     pub fn private_space(&mut self) {
         if let Some(ix) = self.model.private_space(&self.core) {
             self.switch_space(ix);
+            self.start_field = self.new_tab_reuses();
         }
     }
 
@@ -1273,7 +1279,7 @@ impl Browser {
                 }
             }
             link_peek::PEEK_EVENT => self.open_link_peek(key, &text("url")),
-            "article" | "pageText" | "textFound" | "picked" | "mediaState" | "pageKeep" | "liveItems" => self.on_script_event(key, name, data),
+            "article" | "pageText" | "textFound" | "picked" | "mediaState" | "pageKeep" | "liveItems" | "pageSource" => self.on_script_event(key, name, data),
             "iconLinks" => self.on_icon_event(key, data, None),
             "shielded" => self.on_shielded(key, data),
             "process" => {
@@ -1290,6 +1296,7 @@ impl Browser {
                 }
             }
             "pong" => self.hang.answered(key),
+            "closed" if self.model.tab(key).is_some() => self.close_tab(key),
             "crashed" => {
                 self.hovered_link.set(key, None);
                 self.on_crash(key);

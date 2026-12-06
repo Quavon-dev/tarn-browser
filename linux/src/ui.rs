@@ -302,6 +302,7 @@ fn act_quietly(ui: Ui, f: impl FnOnce(&mut Browser)) {
 }
 
 fn act_dyn(ui: Ui, f: &mut dyn FnMut(&mut Browser), rebuild: bool) {
+    let _span = engine::startup::span("update");
     let shown = ui.panel.get_untracked() == Panel::None && !ui.editing.get_untracked();
     let overlay = ui.panel.get_untracked() != Panel::None || ui.ext_popup.with_untracked(Option::is_some) || ui.find_tabs.get_untracked();
     let (address, find) = (ui.editing.get_untracked(), ui.finding.get_untracked());
@@ -330,10 +331,12 @@ fn act_dyn(ui: Ui, f: &mut dyn FnMut(&mut Browser), rebuild: bool) {
         let forgotten = std::mem::take(&mut b.forgotten);
         let groups = std::mem::take(&mut b.forgotten_groups);
         let regrouped = b.regrouped_space.take();
+        let start_field = std::mem::take(&mut b.start_field);
         let shown = shown
             && !b.switcher.as_ref().is_some_and(|s| s.shown)
             && b.reader.as_ref().is_none_or(|r| b.model.active != Some(r.key))
-            && b.active_json().is_none();
+            && b.active_json().is_none()
+            && b.active_source().is_none();
         b.heavy_shown = b.heavy_tabs();
         let snap = snapshot::snapshot_with(b, shown, &b.heavy_shown);
         let now = tabs(b);
@@ -359,9 +362,11 @@ fn act_dyn(ui: Ui, f: &mut dyn FnMut(&mut Browser), rebuild: bool) {
         for (_, other) in windows.iter_mut().filter(|(w, _)| **w != ui.window) {
             groups.iter().for_each(|(private, id)| other.model.closed_tabs.forget_group(*private, *id));
         }
-        Some((done, regrouped, pages, panes_move, gone, rebacked))
+        Some((done, regrouped, pages, panes_move, gone, rebacked, start_field))
     });
-    let Some(((icons, commands, released, retired, cancelled, kept, snap, moved, forgotten, mode), regrouped, pages, panes_move, gone, rebacked)) = done else {
+    let Some(((icons, commands, released, retired, cancelled, kept, snap, moved, forgotten, mode), regrouped, pages, panes_move, gone, rebacked, start_field)) =
+        done
+    else {
         return;
     };
     if rebacked {
@@ -407,6 +412,9 @@ fn act_dyn(ui: Ui, f: &mut dyn FnMut(&mut Browser), rebuild: bool) {
     send_commands(ui, commands);
     if rebuild {
         ui.rev.update(|r| *r += 1);
+    }
+    if start_field {
+        new_tab(ui);
     }
     for other in WINDOWS.with_borrow(Vec::clone).into_iter().filter(|o| o.window != ui.window) {
         if let Some(key) = moved
@@ -685,6 +693,7 @@ fn web_views(ui: Ui) -> View {
                     .prop("burstsOf", move || JsonValue::from(item.with(|v| v.opener.clone())))
                     .prop("sortDownloads", move || JsonValue::from(item.with(|v| v.sort_downloads)))
                     .prop("muted", move || JsonValue::from(item.with(|v| v.muted)))
+                    .prop("gestures", move || JsonValue::from(item.with(|v| v.gestures)))
                     .prop("assistantMenu", move || item.with(|v| v.assistant.clone()))
                     .prop("extensionMenu", move || item.with(|v| v.extension_menu.clone()))
                     .prop("agentSites", move || item.with(|v| v.agent_sites.clone()))
@@ -2855,6 +2864,7 @@ fn content(ui: Ui) -> View {
         .child(when(move || !ui.editing.get(), move || panels::panel_view(ui)))
         .child(themed(move || tools::reader_view(ui)))
         .child(themed(move || devtools::json_view(ui)))
+        .child(themed(move || devtools::source_view(ui)))
         .child(themed(move || start_card(ui)))
         .child(themed(move || blocking::page(ui)))
         .child(themed(move || blocking::cert_page(ui)))
@@ -3124,6 +3134,7 @@ fn core() -> Rc<Core<Data>> {
     CORE.with_borrow_mut(|core| {
         core.get_or_insert_with(|| {
             let opened = Browser::open_core(&crate::data::root());
+            engine::startup::mark("store open");
             crate::data::wipe_retired(&crate::data::root(), &opened.disk);
             crate::filter_updates::start(opened.clone());
             window_icon(browser_core::prefs::ORIGINAL_LOGO.on(&opened.disk));
@@ -3509,6 +3520,7 @@ fn browser_window(ui: Ui) -> AnyElement {
     let here = current_window();
     keep_placement(ui, here.clone());
     WINDOW_REFS.with_borrow_mut(|refs| refs.insert(ui.window, here.clone()));
+    engine::startup::mark("first window render");
     match_backing(ui);
     here.on_focus_change(move |focused| {
         if focused {

@@ -59,12 +59,15 @@ struct Store {
     rules: Vec<(String, String)>,
 }
 
+type OnSize = Rc<dyn Fn(f64, f64)>;
+
 thread_local! {
     static SINK: RefCell<Option<UnboundedSender<Event>>> = const { RefCell::new(None) };
     static STORES: RefCell<HashMap<String, Store>> = RefCell::default();
     static HOLDS: RefCell<LoadHolds<String>> = RefCell::default();
     static PAGES: RefCell<HashMap<u64, Option<Rc<PageView>>>> = RefCell::default();
     static SHOWN: RefCell<HashMap<u64, glib::WeakRef<gtk::Box>>> = RefCell::default();
+    static SIZED: RefCell<HashMap<u64, OnSize>> = RefCell::default();
     static NEXT_REQUEST: Cell<u64> = const { Cell::new(0) };
     static SCHEME_READY: Cell<bool> = const { Cell::new(false) };
 }
@@ -592,6 +595,7 @@ fn evaluate(web: &WebView, json: &str) {
 pub fn close_page(page: u64) {
     on_gtk(move || {
         SHOWN.with_borrow_mut(|s| s.remove(&page));
+        SIZED.with_borrow_mut(|s| s.remove(&page));
         drop(PAGES.with_borrow_mut(|p| p.remove(&page)));
     });
 }
@@ -602,6 +606,36 @@ fn place(page: u64, view: &PageView) {
         view.web.set_hexpand(true);
         view.web.set_vexpand(true);
         container.append(&view.web);
+    }
+}
+
+/// Tells `sized` the width and height page `page` asks for (`page_scripts::popup_size`) each time
+/// it has loaded.
+pub fn on_size(page: u64, sized: impl Fn(f64, f64) + 'static) {
+    SIZED.with_borrow_mut(|s| s.insert(page, Rc::new(sized)));
+}
+
+fn measure(id: u64, web: &WebView) {
+    // A second look catches a popup whose script fills it in just after the load.
+    for delay in [0, 300] {
+        let web = web.downgrade();
+        glib::timeout_add_local_once(std::time::Duration::from_millis(delay), move || {
+            let Some(web) = web.upgrade() else { return };
+            web.call_async_javascript_function(
+                engine::page_scripts::POPUP_SIZE_SCRIPT,
+                None,
+                Some(super::scripts::WORLD),
+                None,
+                None::<&gio::Cancellable>,
+                move |result| {
+                    let answer = result.ok().filter(|v| v.is_string()).map(|v| v.to_str().to_string()).unwrap_or_default();
+                    let sized = SIZED.with_borrow(|s| s.get(&id).cloned());
+                    if let (Some((width, height)), Some(sized)) = (engine::page_scripts::popup_size(&answer), sized) {
+                        sized(width, height);
+                    }
+                },
+            );
+        });
     }
 }
 
@@ -688,6 +722,7 @@ pub fn open_page(page: u64, spec: PageSpec) {
 /// The page could not be made: it goes, and the shell hears so.
 fn failed(id: u64) {
     SHOWN.with_borrow_mut(|s| s.remove(&id));
+    SIZED.with_borrow_mut(|s| s.remove(&id));
     drop(PAGES.with_borrow_mut(|p| p.remove(&id)));
     tell(Event::PageFailed { page: id });
 }
@@ -812,6 +847,9 @@ fn make_page(id: u64, spec: PageSpec) {
         if event == webkit6::LoadEvent::Committed && !web.uri().is_some_and(|u| loads(&u, &base, true)) {
             web.stop_loading();
             on_gtk(move || failed(id));
+        }
+        if event == webkit6::LoadEvent::Finished {
+            measure(id, web);
         }
     });
     let viewer = web.downgrade();
