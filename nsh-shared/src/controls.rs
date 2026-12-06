@@ -162,7 +162,14 @@ fn pill_button(name: String, glyph: Option<&str>, press: impl Fn() + 'static, pr
 pub(crate) fn pill_frame(name: String, press: impl Fn() + 'static, primary: bool) -> ButtonElement {
     let m = metrics();
     let button = if primary {
-        tab_stop(button().accessibility_label(name).on_press(press).smooth().hover(|s| s.opacity(0.88)).active(|s| pressed(s.opacity(0.7))))
+        tab_stop(
+            button()
+                .accessibility_label(name)
+                .on_press(press)
+                .smooth()
+                .hover(|s| if Theme::liquid().is_some() { s.opacity(0.88) } else { s.bg(Theme::accent_hover()) })
+                .active(|s| pressed(if Theme::liquid().is_some() { s.opacity(0.7) } else { s.bg(Theme::accent_pressed()) })),
+        )
     } else {
         pressable(name, press)
     }
@@ -189,7 +196,7 @@ pub(crate) fn pill_frame(name: String, press: impl Fn() + 'static, primary: bool
 
 pub(crate) fn pill_text(name: impl IntoReactive<SharedString>, primary: bool) -> Text {
     let text = label(name);
-    if primary { text.font_weight(FontWeight::MEDIUM).text_color(|| crate::glass::on_filled(Theme::accent())) } else { text }
+    if primary { text.font_weight(FontWeight::MEDIUM).text_color(crate::glass::on_accent) } else { text }
 }
 
 pub fn secure_button(name: impl Into<String>, press: impl Fn() + 'static, primary: bool) -> ButtonElement {
@@ -478,7 +485,7 @@ pub fn select(name: impl Into<String>, options: Vec<Segment>) -> View {
         .justify_center()
         .rounded(px(Theme::radius_control(18.)))
         .bg(Theme::accent)
-        .text_color(|| Theme::on_fill(Theme::accent()))
+        .text_color(Theme::accent_label)
         .child(icons::icon(icons::CHEVRONS_UP_DOWN, 11.));
     let button = pressable(move || Some(SharedString::from(format!("{name}: {}", spoken()))), move || open.set(true))
         .element_ref(&anchor)

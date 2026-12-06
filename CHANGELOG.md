@@ -93,6 +93,12 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Added
 
+- Themes can set the colour of text and check marks on the accent (`--tarn-on-accent`) and the
+  accent's colour on a primary button under the pointer and while pressed (`--tarn-accent-hover`,
+  `--tarn-accent-pressed`), on every client. Without them a primary button in the Solid style turns a
+  shade lighter under the pointer and a shade darker when pressed, in the accent's own colour; Glass
+  keeps its light and dark veil. A colour that would leave the label under 3:1 is replaced, as
+  Settings › Appearance notes. Switch knobs stay white.
 - A long press on Back or Forward lists the pages that way in the tab, each with its title, site icon
   or initial and site, and picking one goes there, on every client. On macOS, Windows and Linux a
   right-click on the button does the same, and the command palette and the History menu have Show

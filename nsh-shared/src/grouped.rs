@@ -125,7 +125,9 @@ fn marker(mark: Mark, chosen: impl Fn() -> bool + Copy + 'static) -> View {
             .rounded(px(DOT / 4.))
             .bg(move || if chosen() { Theme::accent() } else { Theme::clear() })
             .style_with(move |s| s.shadow(if chosen() { vec![halo()] } else { vec![ring()] }))
-            .child(view().text_color(Theme::on_accent).opacity(move || f32::from(u8::from(chosen()))).child(crate::icons::icon(crate::icons::CHECK, DOT - 5.))),
+            .child(
+                view().text_color(Theme::accent_label).opacity(move || f32::from(u8::from(chosen()))).child(crate::icons::icon(crate::icons::CHECK, DOT - 5.)),
+            ),
     }
 }
 
@@ -150,7 +152,7 @@ pub fn tile(button: ButtonElement, chosen: impl Fn() -> bool + Copy + 'static) -
         .items_center()
         .justify_center()
         .bg(Theme::accent)
-        .text_color(Theme::on_accent)
+        .text_color(Theme::accent_label)
         .opacity(move || f32::from(u8::from(chosen())))
         .child(crate::icons::icon(crate::icons::CHECK, TICK - 6.));
     button

@@ -466,7 +466,8 @@ fn engine_logo(b: &Browser, ix: usize, size: f32) -> AnyElement {
 /// A raised tile with a logo; the chosen one takes the accent's wash, a ring and a small check.
 fn tile(id: (&'static str, usize), label: &str, mark: AnyElement, on: bool) -> Stateful<gpui::Div> {
     let wash = linear_gradient(180., linear_color_stop(alpha(Theme::accent(), 0.16), 0.), linear_color_stop(alpha(Theme::accent(), 0.05), 1.));
-    let tick = div().size(px(16.)).rounded_full().bg(Theme::accent()).flex().items_center().justify_center().child(icon(Icon::Check, 10., Theme::on_accent()));
+    let tick =
+        div().size(px(16.)).rounded_full().bg(Theme::accent()).flex().items_center().justify_center().child(icon(Icon::Check, 10., Theme::accent_label()));
     tab_stop(div().id(id))
         .relative()
         .h(px(92.))
@@ -576,7 +577,7 @@ fn radio_dot(on: bool) -> gpui::Div {
 fn check_box(on: bool) -> gpui::Div {
     let square = div().size(px(MARK)).flex_none().rounded(px(4.)).flex().items_center().justify_center();
     if on {
-        halo(square.bg(Theme::accent()).child(icon(Icon::Check, 11., Theme::on_accent())), 4.)
+        halo(square.bg(Theme::accent()).child(icon(Icon::Check, 11., Theme::accent_label())), 4.)
     } else {
         square.mt(px(MARK_TOP)).border(px(1.5)).border_color(alpha(Theme::text(), 0.35))
     }

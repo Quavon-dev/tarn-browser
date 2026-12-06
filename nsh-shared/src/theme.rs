@@ -309,8 +309,20 @@ impl Theme {
     pub fn accent_soft() -> Rgba {
         get(|t| rgba(t.accent & 0xffffff00 | 0x47))
     }
+    /// White in every theme: a switch's knob and text on the fixed security accent.
     pub fn on_accent() -> Rgba {
         rgb(0xf4f9fd)
+    }
+    /// Text and glyphs on the theme's accent (`Tokens::on_accent`).
+    pub fn accent_label() -> Rgba {
+        get(|t| rgba(t.on_accent()))
+    }
+    /// A primary control's fill under the pointer and while pressed (`Tokens::accent_hover`).
+    pub fn accent_hover() -> Rgba {
+        get(|t| rgba(t.accent_hover()))
+    }
+    pub fn accent_pressed() -> Rgba {
+        get(|t| rgba(t.accent_pressed()))
     }
     /// Text and glyphs on `fill`, such as the accent a theme sets: white unless that drops under 3:1 there.
     pub fn on_fill(fill: Rgba) -> Rgba {
@@ -626,6 +638,7 @@ mod tests {
         assert_eq!(Theme::warning(), dark[2]);
         assert_eq!((hex(Theme::accent()), Theme::radius_card(), Theme::search_effect().kind), (0xd9ecfaff, 3., Effect::Flames));
         assert_eq!(hex(Theme::on_fill(Theme::accent())), Tokens::LIGHT.text, "a pale accent takes a dark label");
+        assert_eq!(hex(Theme::accent_label()), Tokens::LIGHT.text, "the theme's label on its accent follows the core");
         assert_eq!(Theme::on_fill(Secure::accent()), Theme::on_accent(), "the secure accent keeps white");
         for bg in [Secure::chip(), Secure::surface()] {
             for fg in [Secure::text(), Secure::warning(), Secure::danger(), Secure::shield_raised()] {

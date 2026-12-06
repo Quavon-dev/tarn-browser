@@ -348,9 +348,20 @@ impl Theme {
     pub fn accent_soft() -> Rgba {
         get(|t| rgba(t.accent & 0xffffff00 | 0x47))
     }
-    /// Text and glyphs drawn on the accent: white in every theme, as on macOS.
+    /// White in every theme, as on macOS: a switch's knob and text on the fixed security accent.
     pub fn on_accent() -> Rgba {
         rgb(0xf4f9fd)
+    }
+    /// Text and glyphs on the theme's accent (`Tokens::on_accent`).
+    pub fn accent_label() -> Rgba {
+        get(|t| rgba(t.on_accent()))
+    }
+    /// A primary control's fill under the pointer and while pressed (`Tokens::accent_hover`).
+    pub fn accent_hover() -> Rgba {
+        get(|t| rgba(t.accent_hover()))
+    }
+    pub fn accent_pressed() -> Rgba {
+        get(|t| rgba(t.accent_pressed()))
     }
     /// Text and glyphs on `fill`, a user or theme colour such as the accent: white unless
     /// that drops under 3:1 there, a translucent fill taken over the surface.
