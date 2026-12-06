@@ -459,7 +459,10 @@ snapshots and the startup and frame trace is not wired yet. Those not built yet 
 service and WebKitGTK has none, and fetching a translation model would be a new connection
 (`AGENTS.md` hard rule 8), so Linux offers no Translate notice. Gap: no web process started ahead for a new tab. WebKitGTK 6
 (2.54) has no API to prewarm a web process; WebKit's prewarming of the macOS client is not exposed by
-`WebKitWebContext` or `WebKitNetworkSession`, so a new tab waits for its process to start.
+`WebKitWebContext` or `WebKitNetworkSession`, so a new tab waits for its process to start. Gap: no
+Move Inspector to Other Side. WebKitGTK's `WebKitWebInspector` docks the inspector in the view or
+opens it in a window of its own (`attach`, `detach`) and offers no side to dock on; Show or Hide
+Inspector is offered.
 
 **P3: iOS app.**
 - Phone and tablet layouts: tab switcher, bottom toolbar, sheets for settings and Shield.

@@ -1065,6 +1065,11 @@ fn save_pdf(state: &Rc<State>, web: &WebView, args: &JsonValue) {
     operation.print();
 }
 
+fn toggle_inspector(state: &Rc<State>) {
+    let Some(inspector) = state.web().and_then(|w| w.inspector()) else { return };
+    if inspector.web_view().is_some() { inspector.close() } else { inspector.show() }
+}
+
 fn find(state: &Rc<State>, args: &JsonValue) {
     let Some(web) = state.web() else { return };
     let Some(finder) = web.find_controller() else { return };
@@ -1620,6 +1625,7 @@ impl NativeComponent for TarnWebView {
             "answer" => return answer(state, args),
             "find" => return find(state, args),
             "clearFind" => return clear_find(state),
+            "toggleInspector" => return toggle_inspector(state),
             "downloadCancel" => return session::cancel(args["id"].as_str().unwrap_or_default()),
             "downloadKeep" => return session::keep(args["id"].as_str().unwrap_or_default(), args["keep"].as_bool() == Some(true)),
             "downloadPause" | "downloadResume" => return,
