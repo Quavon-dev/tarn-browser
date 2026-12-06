@@ -8,6 +8,9 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Changed
 
+- A new tab opens the start page by default on every client, with your theme's backdrop, pinned
+  tabs and quick links, and setup picks it for every browser you come from. Settings › New tab
+  opens still switches back to going straight to typing; a choice you already made stays.
 - On iOS and Android, the tabs button of the Gestures bar is a rounded square that shows the current
   page, with the tab count at its corner and a card edge behind it when more tabs are open, and the
   tab overview shows each tab's page in both layouts. The pictures stay in memory, scaled down, and

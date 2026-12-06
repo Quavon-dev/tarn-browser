@@ -55,6 +55,7 @@ fn the_mac_layout_answers_the_macos_keys() {
     for (address, n) in [("example.net", 1), ("example.org", 2)] {
         app.press_key("mod+t").unwrap();
         app.wait_for("id:palette-field").unwrap();
+        tabs(&mut app, n);
         app.type_text("id:palette-field", address).unwrap();
         app.submit("id:palette-field").unwrap();
         tabs(&mut app, n);

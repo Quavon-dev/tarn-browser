@@ -15,7 +15,7 @@ pub const GESTURES: Switch = Switch { key: "gestures", default: true };
 pub const REDUCE_MOTION: Switch = Switch { key: "reduce_motion", default: false };
 /// Touch clients play a haptic for taps, toggles, closed tabs, copies and rejected addresses.
 pub const HAPTICS: Switch = Switch { key: "haptics", default: true };
-pub const NEW_TAB_START_PAGE: Switch = Switch { key: "new_tab_start_page", default: false };
+pub const NEW_TAB_START_PAGE: Switch = Switch { key: "new_tab_start_page", default: true };
 pub const CLOSE_SELECTS_PREVIOUS: Switch = Switch { key: "close_selects_previous", default: false };
 pub const TEAR_OFF_TEMPORARY: Switch = Switch { key: "tear_off_temporary", default: true };
 /// A playing video moves into Picture in Picture when its tab leaves the screen, and back after.
@@ -283,15 +283,15 @@ mod tests {
         crate::layout::Layout::Touch.save(&main).unwrap();
         assert!(ORIGINAL_LOGO.set(&main, true) && set_accent_choice(&main, 3));
         main.set_setting(crate::theme::DARK_SETTING, "koi").unwrap();
-        main.set_setting(NEW_TAB_START_PAGE.key, "on").unwrap();
+        main.set_setting(NEW_TAB_START_PAGE.key, "off").unwrap();
         let private = Store::open_in_memory().unwrap();
         take_looks(&private, &looks(&main));
         assert_eq!(crate::layout::Layout::load(&private), crate::layout::Layout::Touch);
         assert!(ORIGINAL_LOGO.on(&private) && accent_choice(&private) == 3);
         assert_eq!(private.setting(crate::theme::DARK_SETTING).unwrap().as_deref(), Some("koi"));
-        assert!(!NEW_TAB_START_PAGE.on(&private), "behaviour stays the private store's own");
-        take_looks(&private, &format!(r#"{{"{}":"on","{}":"{}"}}"#, NEW_TAB_START_PAGE.key, ACCENT, "x".repeat(MAX_LOOK + 1)));
-        assert!(!NEW_TAB_START_PAGE.on(&private) && accent_choice(&private) == 3, "an unlisted key or an overlong value is dropped");
+        assert!(NEW_TAB_START_PAGE.on(&private), "behaviour stays the private store's own");
+        take_looks(&private, &format!(r#"{{"{}":"off","{}":"{}"}}"#, NEW_TAB_START_PAGE.key, ACCENT, "x".repeat(MAX_LOOK + 1)));
+        assert!(NEW_TAB_START_PAGE.on(&private) && accent_choice(&private) == 3, "an unlisted key or an overlong value is dropped");
         take_looks(&private, "not json");
         take_looks(&private, &format!(r#"{{"{}":"{}"}}{}"#, crate::layout::SETTING, crate::layout::Layout::Gesture.key(), " ".repeat(MAX_LOOKS_BYTES)));
         assert_eq!(crate::layout::Layout::load(&private), crate::layout::Layout::Touch, "an oversized file is refused");
@@ -367,7 +367,7 @@ mod tests {
     #[test]
     fn switches_read_their_default_until_set() {
         let store = Store::open_in_memory().unwrap();
-        assert!(GESTURES.on(&store) && !REDUCE_MOTION.on(&store) && !NEW_TAB_START_PAGE.on(&store) && !CLOSE_SELECTS_PREVIOUS.on(&store));
+        assert!(GESTURES.on(&store) && !REDUCE_MOTION.on(&store) && NEW_TAB_START_PAGE.on(&store) && !CLOSE_SELECTS_PREVIOUS.on(&store));
         assert!(TEAR_OFF_TEMPORARY.on(&store) && !COMPACT.on(&store) && HAPTICS.on(&store));
         assert!(HAPTICS.set(&store, false) && !HAPTICS.on(&store));
         assert!(!ORIGINAL_LOGO.on(&store), "Tarn's own mark until the user picks the original");

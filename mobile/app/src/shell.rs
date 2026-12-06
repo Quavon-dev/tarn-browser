@@ -685,7 +685,12 @@ impl<D: Platform> Shell<D> {
         let closed = tabs
             .iter()
             .map(|(key, tab)| ClosedTab {
-                url: self.pages.get(key).and_then(|p| p.committed.clone()).unwrap_or(tab.url.clone()),
+                url: self
+                    .pages
+                    .get(key)
+                    .and_then(|p| p.committed.clone())
+                    .or_else(|| self.loads.get(key).filter(|l| l.opener.is_none() && !l.file).map(|l| l.url.clone()))
+                    .unwrap_or(tab.url.clone()),
                 title: tab.title.clone(),
                 state: None,
                 position: tab.position,

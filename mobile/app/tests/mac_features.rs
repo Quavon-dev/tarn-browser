@@ -6,9 +6,10 @@ use nsh_engine::{EngineConfig, Root};
 use nsh_testing::{Headless, WAIT};
 
 fn palette(app: &mut Headless, typed: &str) {
-    app.press_key("mod+t").unwrap();
+    app.press_key("mod+l").unwrap();
     app.wait_for("id:palette-field").unwrap();
     if !typed.is_empty() {
+        app.clear("id:palette-field").unwrap();
         app.type_text("id:palette-field", typed).unwrap();
     }
 }

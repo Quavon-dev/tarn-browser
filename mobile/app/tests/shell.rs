@@ -227,6 +227,18 @@ fn tabs_open_close_and_reopen() {
 }
 
 #[test]
+fn an_empty_tab_closed_while_its_first_page_loads_reopens_at_that_page() {
+    let (_dir, mut shell) = open();
+    shell.navigate("https://a.test/");
+    let empty = shell.new_tab(None).unwrap();
+    shell.navigate("https://b.test/");
+    shell.close_tab(empty);
+    assert!(shell.reopen_closed());
+    let reopened = active(&shell);
+    assert_eq!(shell.views().iter().find(|v| v.key == reopened).unwrap().load.as_ref().unwrap().url, "https://b.test/");
+}
+
+#[test]
 fn what_new_tab_opens_gets_a_tab_and_nothing_else_does() {
     let (_dir, mut shell) = open();
     shell.navigate("https://a.test/");
