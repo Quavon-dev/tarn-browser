@@ -77,6 +77,7 @@ enum Pending {
     Dialog(ScriptDialog),
     Permission(PermissionRequest),
     Credentials(AuthenticationRequest),
+    Resend(webkit6::PolicyDecision, Box<dyn FnOnce()>),
 }
 
 #[derive(Clone, PartialEq)]
@@ -278,6 +279,7 @@ fn decline(pending: Pending) {
         }
         Pending::Permission(request) => request.deny(),
         Pending::Credentials(request) => request.cancel(),
+        Pending::Resend(decision, _) => decision.ignore(),
     }
 }
 
@@ -864,11 +866,39 @@ fn decide_navigation(state: &Rc<State>, web: &WebView, decision: &webkit6::Polic
         file_open,
     };
     let verdict = policy::navigation(&state.levels.borrow(), state.level.get(), &nav);
+    if let (NavigationType::FormResubmitted, Verdict::Allow { javascript }) = (nav_type, &verdict) {
+        ask_to_resend(state, web, decision, &action, &nav, *javascript, main_frame);
+        return true;
+    }
     let ignore = apply_verdict(state, web, &action, &nav, &uri, main_frame, verdict);
     if ignore {
         decision.ignore();
     }
     ignore
+}
+
+fn ask_to_resend(
+    state: &Rc<State>,
+    web: &WebView,
+    decision: &webkit6::PolicyDecision,
+    action: &webkit6::NavigationAction,
+    nav: &Navigation,
+    javascript: bool,
+    main_frame: bool,
+) {
+    let url = nav.url;
+    if !nav.user_step || !may_prompt(state) {
+        decision.ignore();
+        state.emit("blocked", json!({ "url": url.as_str(), "reason": "resend" }));
+        return;
+    }
+    let (weak, web, action, url) = (Rc::downgrade(state), web.clone(), action.clone(), url.clone());
+    let allow = Box::new(move || {
+        if let Some(state) = weak.upgrade() {
+            allow_navigation(&state, &web, &action, &url, javascript, main_frame);
+        }
+    });
+    prompt(state, Pending::Resend(decision.clone(), allow), json!({ "kind": "resend form", "origin": state.origin(), "message": "" }));
 }
 
 fn prompt(state: &Rc<State>, pending: Pending, data: JsonValue) {
@@ -1003,6 +1033,10 @@ fn answer(state: &Rc<State>, args: &JsonValue) {
             let user = args["user"].as_str().unwrap_or_default();
             let password = args["password"].as_str().unwrap_or_default();
             request.authenticate(Some(&Credential::new(user, password, CredentialPersistence::None)));
+        }
+        Pending::Resend(decision, allow) => {
+            allow();
+            decision.use_();
         }
     }
 }

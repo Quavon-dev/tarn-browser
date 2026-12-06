@@ -1245,6 +1245,7 @@ impl Browser {
                     });
                 }
             }
+            "blocked" if text("reason") == "resend" => self.show_toast(nav_policy::RESEND_STOPPED, None),
             "blocked" if text("reason") == "listed" => {
                 let page = self.pages.entry(key).or_default();
                 page.loading = false;

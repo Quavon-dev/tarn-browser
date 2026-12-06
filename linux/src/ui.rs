@@ -2736,17 +2736,19 @@ fn prompt_bar(ui: Ui) -> AnyElement {
             "alert" => ("OK", None),
             "credentials" => ("Sign In", Some("Cancel")),
             "camera" | "microphone" | "location" => ("Allow Once", Some("Deny")),
+            "resend form" => ("Send Again", Some("Cancel")),
             _ => ("OK", Some("Cancel")),
         };
+        let resend = prompt.kind == "resend form";
         let remember = prompt.is_permission() && read(ui, |b| b.remembers(&prompt)).unwrap_or(false);
         let buttons = view()
             .flex_row()
             .items_center()
             .gap_2()
-            .child(tarn_nsh_shared::controls::secure_ghost("Block requests from this page", move || silence_prompt(ui, id)))
+            .children((!resend).then(|| tarn_nsh_shared::controls::secure_ghost("Block requests from this page", move || silence_prompt(ui, id))))
             .children(decline.map(|name| tarn_nsh_shared::controls::secure_ghost(name, move || reply(false))))
             .child(
-                secure_button(accept, move || reply(true), !remember)
+                secure_button(accept, move || reply(true), !remember && !resend)
                     .child(browser_core::prompts::return_answers(&prompt.kind).then(tarn_nsh_shared::controls::return_hint).flatten()),
             )
             .children(remember.then(|| secure_button("Always Allow", move || always_allow(ui, id), true)));
