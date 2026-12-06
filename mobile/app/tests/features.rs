@@ -157,6 +157,25 @@ fn web_inspector_follows_the_developer_switch_and_the_developer_profile() {
 }
 
 #[test]
+fn deleting_a_profiles_last_space_deletes_the_profile() {
+    let (_dir, mut shell) = open();
+    assert!(add_profile(&mut shell, "Work"));
+    visit(&mut shell, "https://work.test/", "Work");
+    let space = shell.model.current_space().unwrap().clone();
+    let ix = shell.model.space_ix;
+    let profile = shell.model.profile_deleted_with(ix).expect("the profile's last space");
+    let store = shell.profile_props().unwrap().profile;
+    shell.delete_space_or_profile(false, space.space.id, None);
+    assert!(shell.core.disk.profiles().unwrap().iter().any(|p| p.id == profile), "nothing happens unless the user was told");
+    shell.delete_space_or_profile(false, space.space.id, Some(profile));
+    assert!(shell.core.disk.profiles().unwrap().iter().all(|p| p.id != profile));
+    assert!(shell.model.current_space().is_some_and(|s| s.space.profile_id != profile));
+    assert!(shell.views().iter().all(|v| v.profile != store), "its pages are gone");
+    let last = shell.model.space_ix;
+    assert_eq!(shell.model.profile_deleted_with(last), None, "the last profile stays");
+}
+
+#[test]
 fn closing_the_active_tab_goes_to_the_next_or_the_previous_one() {
     let (_dir, mut shell) = open();
     shell.new_tab(Some("https://b.test/"));

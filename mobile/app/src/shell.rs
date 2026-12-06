@@ -900,6 +900,39 @@ impl<D: Platform> Shell<D> {
         }
     }
 
+    /// Deletes the space, or with its profile's last space the profile (`Model::profile_deleted_with`),
+    /// only as the user was told (`profile`): nothing when that changed since.
+    pub fn delete_space_or_profile(&mut self, private: bool, id: Id, profile: Option<Id>) {
+        let ix = self.model.spaces.iter().position(|s| (s.private, s.space.id) == (private, id));
+        if ix.map(|ix| self.model.profile_deleted_with(ix)) != Some(profile) {
+            return;
+        }
+        match profile {
+            Some(profile) => drop(self.delete_profile(profile)),
+            None => self.delete_space(private, id),
+        }
+    }
+
+    /// Deletes a profile with its spaces and tabs; its website data is emptied unless another
+    /// profile shares it. Never the last profile.
+    pub fn delete_profile(&mut self, id: Id) -> bool {
+        let Some(deleted) = browser_core::profiles::delete(&self.core.disk, id) else { return false };
+        for key in self.tabs_gone() {
+            self.forget(key);
+        }
+        self.core.profiles.borrow_mut().remove(&(false, id));
+        if !deleted.still_used {
+            D::wipe_persistent(&deleted.store);
+        }
+        self.model.reload_spaces(&self.core);
+        if self.model.current_space().is_none()
+            && let Some(ix) = self.model.spaces.iter().position(Self::shows)
+        {
+            self.switch_space(ix);
+        }
+        true
+    }
+
     /// Adds or updates a shared space (`Core::import_space`) and shows it; the tabs an update
     /// removed are let go.
     pub fn import_space(&mut self, profile: Id, shared: &browser_core::space_share::Shared, update: Option<Id>) {
