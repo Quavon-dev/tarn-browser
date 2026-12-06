@@ -41,6 +41,9 @@ fn recent_tab(ui: Ui, forward: bool) {
         ui.show(Screen::Browse);
     }
     let first = open.as_ref().is_some_and(|s| s.opened == presses);
+    if first {
+        crate::ui::gesture::remember(ui);
+    }
     ui.switcher.set(open);
     ui.root.run(|| {
         if first {
@@ -80,11 +83,16 @@ fn strip(ui: Ui, open: Switcher) -> View {
         ui.read(|s| {
             let card = |key: &TabKey| {
                 let url = s.tab_url(*key);
-                tarn_nsh_shared::switcher::Card { icon: s.site_icon(&url), host: super::sidebar::host(&url), title: s.tab_title(*key) }
+                tarn_nsh_shared::switcher::Card { icon: s.site_icon(&url), host: super::sidebar::host(&url), title: s.tab_title(*key), snapshot: None }
             };
-            keys.iter().map(card).collect()
+            keys.iter().map(card).collect::<Vec<_>>()
         })
     });
+    let cards = cards
+        .into_iter()
+        .zip(&keys)
+        .map(|(card, key)| tarn_nsh_shared::switcher::Card { snapshot: crate::ui::gesture::still(ui, *key).map(|png| png.to_string()), ..card })
+        .collect();
     let selected = keys.iter().position(|k| *k == open.selected()).unwrap_or(0);
     let pick = move |ix: usize| {
         if let Some(key) = keys.get(ix).copied() {

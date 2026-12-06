@@ -53,7 +53,7 @@ pub(super) fn layer(ui: Ui) -> AnyElement {
         let (cards, selected) = open.get()?;
         let cards = cards
             .into_iter()
-            .map(|(host, title)| Card { icon: ui.icons.with_untracked(|i| i.find(&host)).map(|icon| icon.to_string()), host, title })
+            .map(|(host, title)| Card { icon: ui.icons.with_untracked(|i| i.find(&host)).map(|icon| icon.to_string()), host, title, snapshot: None })
             .collect();
         let pick = move |ix| {
             act(ui, |b| {
