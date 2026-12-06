@@ -244,16 +244,20 @@ pub fn closed_group(model: &Model, id: Id) -> Option<ClosedGroup> {
 }
 
 pub fn rename_tab<D: WebsiteData>(model: &mut Model, core: &Core<D>, key: TabKey, typed: &str, page_title: &str) -> bool {
-    let typed = crate::text::bounded_title(typed);
-    if typed.is_empty() || model.tab(key).is_none_or(|t| t.kind == TabKind::Tile) {
+    if model.tab(key).is_none_or(|t| t.kind == TabKind::Tile) {
         return false;
     }
-    let custom = if typed == crate::text::bounded_title(page_title) { "" } else { typed.as_str() };
-    let saved = core.store(key.private).set_tab_custom_title(key.id, custom).is_ok();
+    let custom = crate::tabs::custom_title(&crate::text::bounded_title(typed), page_title);
+    let saved = core.store(key.private).set_tab_custom_title(key.id, &custom).is_ok();
     if saved {
         model.reload_space(core);
     }
     saved
+}
+
+/// Whether Sleep Tab may put `key` to sleep: it is awake, not `on_screen` and in no split.
+pub fn sleepable(model: &Model, splits: &Splits<TabKey>, key: TabKey, on_screen: bool) -> bool {
+    !on_screen && !splits.contains(key) && model.lifecycle.live().any(|k| k == key)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -1043,13 +1047,28 @@ mod tests {
         assert!(rename_tab(&mut model, &core, key, "  Mail  ", "Inbox"));
         let shown = |model: &Model, title: &str, url: &str| crate::command::display_title(&model.tab(key).unwrap().custom_title, title, url);
         assert_eq!(shown(&model, "Inbox", ""), "Mail");
-        assert!(!rename_tab(&mut model, &core, key, "   ", "Inbox"), "a blank name is ignored");
+        assert!(rename_tab(&mut model, &core, key, "   ", "Inbox"));
+        assert_eq!(model.tab(key).unwrap().custom_title, "", "a blank name gives the page title back");
+        assert!(rename_tab(&mut model, &core, key, "Mail", "Inbox"));
         assert!(rename_tab(&mut model, &core, key, "Inbox", "Inbox"));
         assert_eq!(model.tab(key).unwrap().custom_title, "", "the page title again follows the page");
         assert_eq!(shown(&model, "", ""), "New Tab");
         assert_eq!(shown(&model, "", "data:text/html,x"), "data:", "a page without a title shows its label, never its whole address");
         let tile = tab(&core, &mut model, TabKind::Tile, None);
         assert!(!rename_tab(&mut model, &core, tile, "Tile", ""), "tiles show no title");
+    }
+
+    #[test]
+    fn only_an_awake_tab_off_screen_and_outside_a_split_may_sleep() {
+        let (_dir, core, mut model) = opened();
+        let (a, b) = (tab(&core, &mut model, TabKind::Ephemeral, None), tab(&core, &mut model, TabKind::Ephemeral, None));
+        let mut splits = Splits::default();
+        assert!(!sleepable(&model, &splits, a, false), "a sleeping tab");
+        model.lifecycle.activate(a);
+        assert!(sleepable(&model, &splits, a, false));
+        assert!(!sleepable(&model, &splits, a, true), "a tab on screen");
+        splits.join(a, b);
+        assert!(!sleepable(&model, &splits, a, false), "a tab in a split");
     }
 
     #[test]

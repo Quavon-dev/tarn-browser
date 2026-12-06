@@ -3,7 +3,7 @@
 
 use browser_core::command::host_tail;
 use browser_core::tabs::TabKey;
-use store::{Id, TabKind};
+use store::Id;
 use url::Url;
 
 use super::{Browser, START_URL};
@@ -53,14 +53,9 @@ impl Browser {
     }
 
     pub fn rename_tab(&mut self, key: TabKey, typed: &str) {
-        let typed = typed.trim();
-        if typed.is_empty() {
-            return self.reset_tab_title(key);
-        }
-        let Some(tab) = self.model.tab(key).filter(|t| t.kind != TabKind::Tile) else { return };
+        let Some(tab) = self.model.tab(key) else { return };
         let title = self.pages.get(&key).map(|p| p.title.clone()).filter(|t| !t.is_empty()).unwrap_or_else(|| tab.title.clone());
-        self.core.store(key.private).set_tab_custom_title(key.id, &browser_core::tabs::custom_title(typed, &title)).ok();
-        self.model.reload_space(&self.core);
+        browser_core::sidebar::rename_tab(&mut self.model, &self.core, key, typed, &title);
     }
 
     pub fn reset_tab_title(&mut self, key: TabKey) {
@@ -96,19 +91,19 @@ impl Browser {
         self.command("reloadFresh", serde_json::Value::Null);
     }
 
-    pub fn sleeping(&self, key: TabKey) -> bool {
-        self.model.active != Some(key) && !self.elsewhere.contains(&key) && !self.model.lifecycle.live().any(|k| k == key)
+    pub fn sleepable(&self, key: TabKey) -> bool {
+        browser_core::sidebar::sleepable(&self.model, &self.splits, key, self.model.active == Some(key) || self.elsewhere.contains(&key))
     }
 
     pub fn sleep_tabs(&mut self, keys: Vec<TabKey>) {
-        let awake: Vec<TabKey> = keys.into_iter().filter(|k| !self.sleeping(*k) && !self.elsewhere.contains(k) && !self.in_split(*k)).collect();
+        let awake: Vec<TabKey> = keys.into_iter().filter(|k| self.sleepable(*k)).collect();
         for key in awake {
             self.sleep_tab(key);
         }
     }
 
     pub fn can_sleep_others(&self, key: TabKey) -> bool {
-        self.model.other_tabs(key).into_iter().any(|k| !self.sleeping(k) && !self.elsewhere.contains(&k) && self.model.active != Some(k) && !self.in_split(k))
+        self.model.other_tabs(key).into_iter().any(|k| self.sleepable(k))
     }
 
     pub fn sleep_inactive_tabs(&mut self) {
@@ -230,6 +225,12 @@ mod tests {
     use shield::ShieldLevel;
 
     use super::*;
+
+    impl Browser {
+        fn sleeping(&self, key: TabKey) -> bool {
+            self.model.active != Some(key) && !self.elsewhere.contains(&key) && !self.model.lifecycle.live().any(|k| k == key)
+        }
+    }
 
     fn browser() -> (tempfile::TempDir, Browser) {
         let dir = tempfile::tempdir().unwrap();

@@ -80,9 +80,8 @@ impl<D: Platform> Shell<D> {
         (true, Vec::new())
     }
 
-    /// Whether Sleep Tab can put `key` to sleep: it is awake, off screen and outside a split.
     pub fn sleepable(&self, key: TabKey) -> bool {
-        self.model.lifecycle.live().any(|k| k == key) && !self.visible_tabs().contains(&key) && !self.splits.contains(key)
+        bar::sleepable(&self.model, &self.splits, key, self.visible_tabs().contains(&key))
     }
 
     pub fn sleep_tabs(&mut self, keys: Vec<TabKey>) {
@@ -112,11 +111,7 @@ impl<D: Platform> Shell<D> {
 
     pub fn rename_tab(&mut self, key: TabKey, typed: &str) {
         let page = self.page_shown_title(key);
-        if typed.trim().is_empty() {
-            self.run_tab_command(key, Command::ResetTitle);
-        } else {
-            bar::rename_tab(&mut self.model, &self.core, key, typed, &page);
-        }
+        bar::rename_tab(&mut self.model, &self.core, key, typed, &page);
     }
 
     /// The profile's recently closed tabs, newest first: serial, title and address.
