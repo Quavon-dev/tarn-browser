@@ -1243,6 +1243,7 @@ pub fn App() -> impl IntoElement {
                 .child(bars::suggestions(ui))
                 .child(prompt::prompt_panel(ui))
                 .child(panels::panel(ui))
+                .child(extensions::popup(ui))
                 .child(panels::sheets(ui))
                 .child(menu::card(ui)),
             move || {

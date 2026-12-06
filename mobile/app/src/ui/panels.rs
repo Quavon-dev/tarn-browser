@@ -75,14 +75,13 @@ fn shown_screen(ui: Ui) -> Memo<Option<Screen>> {
     })
 }
 
-/// Find in page, setup and an extension's pop-up, which are not sheets.
+/// Find in page and setup, which are not sheets; an extension's pop-up is `extensions::popup`.
 pub fn panel(ui: Ui) -> impl IntoElement {
     let screen = shown_screen(ui);
     dynamic(move || match screen.get()? {
         Screen::Find => Some(find(ui).into_element()),
         Screen::Tabs if deck_shown(ui) => Some(super::gesture::deck(ui).into_element()),
         Screen::Setup => Some(super::onboarding::page(ui).into_element()),
-        Screen::ExtensionPopup => Some(super::extensions::popup(ui).into_element()),
         _ => None,
     })
 }
