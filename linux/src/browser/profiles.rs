@@ -138,7 +138,7 @@ impl Browser {
             level: shield::ShieldLevel::Standard,
             engine: browser_core::command::ENGINES[0].name,
             share: None,
-            space: ["Home", "", ""],
+            space: [&name, "", ""],
         };
         self.create_profile(&new).ok();
     }

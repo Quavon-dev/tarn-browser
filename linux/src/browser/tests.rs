@@ -99,6 +99,7 @@ fn profiles_have_separate_stores_and_the_private_space_is_ephemeral() {
     let (_dir, mut b) = browser();
     let a = b.store_prop(active(&b));
     b.new_profile();
+    assert_eq!(b.model.current_space().unwrap().space.name, "Profile 2");
     let other = b.store_prop(active(&b));
     assert!(matches!(StoreKey::parse(&a), Some(StoreKey::Persistent(_))));
     assert!(matches!(StoreKey::parse(&other), Some(StoreKey::Persistent(_))));
