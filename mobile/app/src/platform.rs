@@ -36,6 +36,10 @@ mod system {
         SPOKEN.with(|s| s.borrow_mut().clear());
     }
 
+    pub fn pause_speaking() {}
+
+    pub fn resume_speaking() {}
+
     pub fn confirm_owner(_: &str) -> u64 {
         0
     }
@@ -260,6 +264,14 @@ pub async fn pick_folder() -> Option<String> {
 
 pub fn stop_speaking() {
     drop(run_on_main_thread(system::stop_speaking));
+}
+
+pub fn pause_speaking() {
+    drop(run_on_main_thread(system::pause_speaking));
+}
+
+pub fn resume_speaking() {
+    drop(run_on_main_thread(system::resume_speaking));
 }
 
 /// Whether other apps hand Tarn web links: only on Android.

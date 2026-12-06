@@ -81,6 +81,7 @@ pub fn insert_snippet(ui: Ui) -> impl IntoElement {
 pub fn reader(ui: Ui) -> impl IntoElement {
     let size = signal(TEXT_TITLE);
     let speaking = signal(false);
+    let paused = signal(false);
     cleanup(crate::platform::stop_speaking);
     let article = move || ui.read(|s| s.reader.clone());
     view()
@@ -93,10 +94,23 @@ pub fn reader(ui: Ui) -> impl IntoElement {
                 .child(pill("A−", move || size.update(|s| *s = (*s - 2.).max(TEXT_TITLE - 4.))).accessibility_label("Smaller Text"))
                 .child(pill("A+", move || size.update(|s| *s = (*s + 2.).min(TEXT_TITLE + 10.))).accessibility_label("Larger Text"))
                 .child(dynamic(move || {
+                    speaking.get().then(|| {
+                        pill(if paused.get() { "Resume" } else { "Pause" }, move || {
+                            if paused.get_untracked() {
+                                crate::platform::resume_speaking();
+                            } else {
+                                crate::platform::pause_speaking();
+                            }
+                            paused.update(|p| *p = !*p);
+                        })
+                    })
+                }))
+                .child(dynamic(move || {
                     if speaking.get() {
                         accent_pill("Stop Reading", move || {
                             crate::platform::stop_speaking();
                             speaking.set(false);
+                            paused.set(false);
                         })
                     } else {
                         pill("Read Aloud", move || {

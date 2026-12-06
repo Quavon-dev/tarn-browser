@@ -121,6 +121,24 @@ pub fn stop_speaking() {
     });
 }
 
+pub fn pause_speaking() {
+    let _ = SYNTHESIZER.try_with(|s| {
+        if let Some(speaker) = s.borrow().as_ref() {
+            // SAFETY: the synthesizer was made on this (main) thread and lives in its thread-local.
+            let _: bool = unsafe { msg_send![&**speaker, pauseSpeakingAtBoundary: BOUNDARY_IMMEDIATE] };
+        }
+    });
+}
+
+pub fn resume_speaking() {
+    let _ = SYNTHESIZER.try_with(|s| {
+        if let Some(speaker) = s.borrow().as_ref() {
+            // SAFETY: the synthesizer was made on this (main) thread and lives in its thread-local.
+            let _: bool = unsafe { msg_send![&**speaker, continueSpeaking] };
+        }
+    });
+}
+
 /// Asks the device's owner with Face ID, Touch ID or the passcode; the check's number for
 /// `owner_answer`, or 0 when it could not start.
 pub fn confirm_owner(reason: &str) -> u64 {

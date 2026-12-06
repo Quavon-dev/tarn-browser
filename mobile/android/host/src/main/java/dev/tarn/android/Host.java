@@ -21,6 +21,7 @@ import android.os.CancellationSignal;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
 import android.speech.tts.TextToSpeech;
+import android.speech.tts.UtteranceProgressListener;
 import android.speech.tts.Voice;
 import android.os.Handler;
 import android.os.Looper;
@@ -52,6 +53,10 @@ final class Host {
     static Activity activity;
     private static TextToSpeech speech;
     private static String pendingSpeech;
+    private static String spokenText;
+    private static String pausedText;
+    private static int spokenRound;
+    private static int spokenAt;
     private static final int SPEECH_PENDING = 0;
     private static final int SPEECH_STARTED = 1;
     private static final int SPEECH_FAILED = 2;
@@ -228,8 +233,9 @@ final class Host {
                     if (status != TextToSpeech.SUCCESS) {
                         speech = null;
                         speechState = SPEECH_FAILED;
-                    } else if (waiting != null) {
-                        say(waiting);
+                    } else {
+                        speech.setOnUtteranceProgressListener(new Progress());
+                        if (waiting != null) say(waiting);
                     }
                 });
                 return;
@@ -240,6 +246,10 @@ final class Host {
 
     private static void say(String text) {
         speech.stop();
+        spokenText = text;
+        pausedText = null;
+        spokenAt = 0;
+        spokenRound++;
         Bundle params = new Bundle();
         params.putString(TextToSpeech.Engine.KEY_FEATURE_NETWORK_SYNTHESIS, "false");
         params.putString(TextToSpeech.Engine.KEY_FEATURE_EMBEDDED_SYNTHESIS, "true");
@@ -257,7 +267,7 @@ final class Host {
         for (int at = 0; at < text.length(); ) {
             int end = Math.min(text.length(), at + max);
             if (end < text.length() && Character.isHighSurrogate(text.charAt(end - 1))) end--;
-            speech.speak(text.substring(at, end), at == 0 ? TextToSpeech.QUEUE_FLUSH : TextToSpeech.QUEUE_ADD, params, "tarn-" + at);
+            speech.speak(text.substring(at, end), at == 0 ? TextToSpeech.QUEUE_FLUSH : TextToSpeech.QUEUE_ADD, params, "tarn-" + spokenRound + "-" + at);
             at = end;
         }
     }
@@ -269,8 +279,46 @@ final class Host {
     static void stopSpeaking(String ignored) {
         MAIN.post(() -> {
             pendingSpeech = null;
+            spokenText = null;
+            pausedText = null;
             if (speech != null) speech.stop();
         });
+    }
+
+    /** TextToSpeech cannot pause: stop, and keep the text from the word it was speaking. */
+    static void pauseSpeaking(String ignored) {
+        MAIN.post(() -> {
+            if (speech == null || spokenText == null || pausedText != null) return;
+            pausedText = spokenText.substring(Math.min(spokenAt, spokenText.length()));
+            speech.stop();
+        });
+    }
+
+    static void resumeSpeaking(String ignored) {
+        MAIN.post(() -> {
+            if (speech == null || pausedText == null) return;
+            say(pausedText);
+        });
+    }
+
+    private static final class Progress extends UtteranceProgressListener {
+        @Override
+        public void onStart(String id) {}
+
+        @Override
+        public void onDone(String id) {}
+
+        @Override
+        public void onError(String id) {}
+
+        @Override
+        public void onRangeStart(String id, int start, int end, int frame) {
+            String[] parts = id.split("-");
+            if (parts.length != 3) return;
+            MAIN.post(() -> {
+                if (Integer.parseInt(parts[1]) == spokenRound) spokenAt = Integer.parseInt(parts[2]) + start;
+            });
+        }
     }
 
     /** Starts owner check number n (above 0) and returns it, or 0 while another runs. */
