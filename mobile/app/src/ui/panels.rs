@@ -290,7 +290,7 @@ fn card_span(ui: Ui, panes: usize) -> Points {
 fn tabs(ui: Ui) -> impl IntoElement {
     let cards = move || {
         ui.read(|s| {
-            let keys: Vec<TabKey> = s.model.tabs.iter().map(|t| s.model.key(t)).collect();
+            let keys: Vec<TabKey> = s.model.tabs.iter().filter(|t| t.kind != store::TabKind::Tile).map(|t| s.model.key(t)).collect();
             let card = |key: TabKey| {
                 let t = s.model.tab(key)?;
                 let page = s.pages.get(&key);
@@ -356,6 +356,7 @@ fn tabs(ui: Ui) -> impl IntoElement {
     view()
         .gap_3()
         .child(caption(move || ui.read(|s| s.model.current_space().map(|c| c.space.name.clone()).unwrap_or_default())).text_color(Theme::space_label))
+        .child(tiles(ui))
         .child(list)
         .child(
             view()
@@ -409,6 +410,70 @@ fn tabs(ui: Ui) -> impl IntoElement {
         )
 }
 
+/// The tiles above the cards, one row while they fit, then as few rows as fit, filled evenly.
+fn tiles(ui: Ui) -> View {
+    let keys = computed(move || ui.read(|s| s.model.tabs.iter().filter(|t| t.kind == store::TabKind::Tile).map(|t| s.model.key(t)).collect::<Vec<TabKey>>()));
+    let width = move || browser_core::tabs::tile_row(window().width.0.min(SHEET_WIDTH) - GAP * 4.0, GAP, keys.with(Vec::len)).1;
+    view().flex_row().flex_wrap().gap(px(GAP)).child(each(
+        move || keys.get(),
+        |k: &TabKey| *k,
+        move |key, _| {
+            let key = key.get_untracked();
+            let current = move || ui.read(|s| s.model.active == Some(key));
+            let url = move || ui.read(|s| s.tab_url(key));
+            view()
+                .accessible(true)
+                .role(AccessibilityRole::Button)
+                .label(move || SharedString::from(ui.read(|s| s.tab_title(key))))
+                .w(move || px(width()))
+                .h(px(TOUCH_TARGET))
+                .items_center()
+                .justify_center()
+                .rounded(px(Theme::radius_tile()))
+                .bg(move || if current() { Theme::selected() } else { Theme::surface() })
+                .border_2()
+                .border_color(move || if current() { Theme::accent_text() } else { Theme::surface_edge() })
+                .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Theme::panel_row())))
+                .on_press(move || {
+                    ui.act(|s| {
+                        s.activate(key);
+                        Vec::new()
+                    });
+                    ui.show(Screen::Browse);
+                })
+                .on_long_press(move |_: &PressEvent| tile_menu(ui, key))
+                .test_id("tile")
+                .child(dynamic(move || {
+                    let url = url();
+                    let host = browser_core::command::host_of(&url).unwrap_or_default();
+                    tarn_nsh_shared::controls::site_tile(ui.read(|s| s.site_icon(&url)), &host, TAB_ICON)
+                }))
+        },
+    ))
+}
+
+fn tile_menu(ui: Ui, key: TabKey) {
+    tarn_nsh_shared::haptics::play(browser_core::haptics::Event::LongPress);
+    let answer = alert_dialog()
+        .title(browser_core::text::bounded_title(&ui.read(|s| s.tab_title(key))))
+        .action_sheet()
+        .action("remove", "Remove from Tiles")
+        .cancel("cancel", "Cancel")
+        .show();
+    spawn(async move {
+        if answer.await.ok().and_then(|a| a.action).as_deref() == Some("remove") {
+            toggle_tile(ui, key);
+        }
+    });
+}
+
+fn toggle_tile(ui: Ui, key: TabKey) {
+    ui.act(|s| {
+        browser_core::sidebar::toggle_tile(&mut s.model, &s.core, key);
+        Vec::new()
+    });
+}
+
 fn tab_card(ui: Ui, key: TabKey, title: String, url: String) -> View {
     let current = move || ui.read(|s| s.model.active == Some(key));
     let movable = move || ui.read(|s| !s.in_burner() && !s.move_targets(key).is_empty());
@@ -437,6 +502,10 @@ fn tab_card(ui: Ui, key: TabKey, title: String, url: String) -> View {
                         .text_color(move || if ui.read(|s| s.model.lifecycle.live().any(|l| l == key)) { Theme::text() } else { Theme::asleep() }),
                 )
                 .child(dynamic(move || movable().then(|| icon_button(icons::CHEVRON_RIGHT, "Move to Space", move || ui.show(Screen::Move(key))))))
+                .child(dynamic(move || {
+                    ui.read(|s| !s.in_burner())
+                        .then(|| tarn_nsh_shared::controls::icon_button(glyph_icon(glyphs::LAYOUT_GRID), "Add to Tiles", move || toggle_tile(ui, key)))
+                }))
                 .child(dynamic(move || {
                     let menu = ui.read(|s| s.splits.menu(s.model.active, key));
                     (ui.wide() && menu.enabled).then(|| {

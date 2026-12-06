@@ -124,6 +124,15 @@ fn phone_snippets_assistant_tabs_capture_and_density() {
     app.long_press("label:example.org").unwrap();
     app.wait_for("label:Clean Up").unwrap();
     assert!(!app.screen().matches("label:Group with Assistant").unwrap(), "Group with Assistant waits for AI in Settings");
+    app.press("label:Add to Tiles >> nth=0").unwrap();
+    app.wait_for_gone("label:Add to Tiles >> nth=1", WAIT).expect("a tile leaves the cards for the grid above them");
+    app.on_dialog(|d| match d.buttons.iter().find(|b| b.text == "Remove from Tiles") {
+        Some(b) => nsh_testing::DialogAnswer::Press(b.text.clone()),
+        None => nsh_testing::default_answer(d).unwrap(),
+    });
+    app.long_press("id:tile").unwrap();
+    app.wait_for("label:Add to Tiles >> nth=1").expect("Remove from Tiles makes it a card again");
+    assert!(!app.screen().matches("id:tile").unwrap());
     app.press("Done").unwrap();
 
     app.press("label:Menu").unwrap();
