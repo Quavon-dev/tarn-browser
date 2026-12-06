@@ -15,7 +15,7 @@ impl Browser {
     }
 
     fn tab_host(&self, key: TabKey) -> Option<String> {
-        Url::parse(&self.tab_url(key)?).ok()?.host_str().map(str::to_owned)
+        browser_core::site::mute_host(&self.tab_url(key)?)
     }
 
     pub fn duplicate_tab(&mut self, key: TabKey) {
@@ -182,7 +182,7 @@ impl Browser {
 
     pub fn muted_with(&self, key: TabKey, saved: &[String]) -> bool {
         let Some(host) = self.tab_host(key) else { return false };
-        saved.contains(&host) || self.pages.get(&key).is_some_and(|p| p.muted_host.as_deref() == Some(host.as_str()))
+        browser_core::site::site_muted(&host, saved, self.pages.get(&key).and_then(|p| p.muted_host.as_deref()))
     }
 
     pub fn tab_muted(&self, key: TabKey) -> bool {
@@ -214,20 +214,14 @@ impl Browser {
     }
 
     fn set_site_muted(&mut self, private: bool, profile: Id, host: &str, muted: bool, save: bool) {
-        if save {
-            self.core.store(private).set_site_muted(profile, host, muted).ok();
-        }
         let keys: Vec<TabKey> = self
             .pages
             .keys()
             .copied()
             .filter(|k| k.private == private && self.model.profile_of(&self.core, *k) == Some(profile) && self.tab_host(*k).as_deref() == Some(host))
             .collect();
-        for key in keys {
-            if let Some(page) = self.pages.get_mut(&key) {
-                page.muted_host = (muted && !save).then(|| host.to_owned());
-            }
-        }
+        let tabs = self.pages.iter_mut().filter(|(k, _)| keys.contains(k)).map(|(_, p)| &mut p.muted_host);
+        browser_core::site::set_site_muted(self.core.store(private), profile, host, muted, save, tabs);
     }
 }
 

@@ -205,9 +205,8 @@ pub struct Ui {
     address_ref: ElementRef,
     command_ref: ElementRef,
     find_ref: ElementRef,
-    answer_text: Signal<String>,
-    answer_user: Signal<String>,
-    answer_password: Signal<String>,
+    answers: Answers,
+    peek_answers: Answers,
     find_tabs: Signal<bool>,
     css: Signal<Option<String>>,
     site_more: Signal<bool>,
@@ -2699,26 +2698,40 @@ fn notice_bar(ui: Ui) -> AnyElement {
     })
 }
 
-pub(super) fn take_answers(ui: Ui) -> (String, String, String) {
-    let answers = (ui.answer_text.get_untracked(), ui.answer_user.get_untracked(), ui.answer_password.get_untracked());
-    ui.answer_text.set(String::new());
-    ui.answer_user.set(String::new());
-    ui.answer_password.set(String::new());
-    answers
+/// What is typed into a prompt card's fields; the tab's prompt bar and the link peek each have their own.
+#[derive(Clone, Copy)]
+pub(super) struct Answers {
+    text: Signal<String>,
+    user: Signal<String>,
+    password: Signal<String>,
+}
+
+impl Answers {
+    fn new() -> Self {
+        Answers { text: signal(String::new()), user: signal(String::new()), password: signal(String::new()) }
+    }
+
+    pub(super) fn take(self) -> (String, String, String) {
+        let answers = (self.text.get_untracked(), self.user.get_untracked(), self.password.get_untracked());
+        self.text.set(String::new());
+        self.user.set(String::new());
+        self.password.set(String::new());
+        answers
+    }
 }
 
 fn answer_prompt(ui: Ui, id: u64, accept: bool) {
-    let (t, u, p) = take_answers(ui);
+    let (t, u, p) = ui.answers.take();
     act(ui, |b| b.answer(id, accept, false, &t, &u, &p));
 }
 
 fn always_allow(ui: Ui, id: u64) {
-    take_answers(ui);
+    ui.answers.take();
     act(ui, |b| b.answer(id, true, true, "", "", ""));
 }
 
 fn silence_prompt(ui: Ui, id: u64) {
-    take_answers(ui);
+    ui.answers.take();
     act(ui, |b| b.silence(id));
 }
 
@@ -2738,7 +2751,7 @@ fn prompt_enter(ui: Ui, prompt: Memo<Option<browser_core::prompts::Prompt>>) -> 
 /// A page's question: its origin, what it asks and its fields, with Block, the answers and, for a
 /// permission the site may keep, Always Allow.
 pub(super) fn prompt_card(
-    ui: Ui,
+    answers: Answers,
     prompt: &browser_core::prompts::Prompt,
     reply: impl Fn(bool) + Copy + 'static,
     silence: impl Fn() + 'static,
@@ -2747,13 +2760,13 @@ pub(super) fn prompt_card(
     let ask = prompt.ask();
     let glyph = icons::glyph(browser_core::glyphs::glyph(&prompt.kind));
     let message = prompt.message.clone().filter(|m| !m.is_empty()).or_else(|| browser_core::prompts::meaning(&prompt.kind).map(str::to_owned));
-    if prompt.kind == "text" && ui.answer_text.get_untracked().is_empty() {
-        ui.answer_text.set(prompt.default.clone().unwrap_or_default());
+    if prompt.kind == "text" && answers.text.get_untracked().is_empty() {
+        answers.text.set(prompt.default.clone().unwrap_or_default());
     }
     let fields: Vec<AnyElement> = match prompt.kind.as_str() {
-        "text" => vec![text_field(ui.answer_text, "Answer", 320.).into_element()],
+        "text" => vec![text_field(answers.text, "Answer", 320.).into_element()],
         "credentials" => {
-            vec![text_field(ui.answer_user, "User name", 320.).into_element(), text_field(ui.answer_password, "Password", 320.).masked(true).into_element()]
+            vec![text_field(answers.user, "User name", 320.).into_element(), text_field(answers.password, "Password", 320.).masked(true).into_element()]
         }
         _ => Vec::new(),
     };
@@ -2820,7 +2833,7 @@ fn prompt_bar(ui: Ui) -> AnyElement {
         }
         let remember = prompt.is_permission() && read(ui, |b| b.remembers(&prompt)).unwrap_or(false);
         let always = remember.then_some(move || always_allow(ui, id));
-        let card = prompt_card(ui, &prompt, move |accept| answer_prompt(ui, id, accept), move || silence_prompt(ui, id), always);
+        let card = prompt_card(ui.answers, &prompt, move |accept| answer_prompt(ui, id, accept), move || silence_prompt(ui, id), always);
         let card = if prompt.is_permission() { tarn_nsh_shared::request::pointing_card(ui.pointer, card) } else { card };
         Some(tarn_nsh_shared::motion::popping_up(view().mb_2().child(card)))
     });
@@ -3458,9 +3471,8 @@ fn ui_for(window: u64, mut browser: Browser) -> Ui {
         address_ref: element_ref(),
         command_ref: element_ref(),
         find_ref: element_ref(),
-        answer_text: signal(String::new()),
-        answer_user: signal(String::new()),
-        answer_password: signal(String::new()),
+        answers: Answers::new(),
+        peek_answers: Answers::new(),
         find_tabs: signal(false),
         css: signal(None),
         site_more: signal(false),
@@ -3888,6 +3900,17 @@ mod tests {
                 assert!(body.contains("glass::secure(") && !body.contains("glass::behind("), "{name} takes the secure glass");
             }
         }
+    }
+
+    #[test]
+    fn the_peeks_answers_leave_the_tabs_prompt_alone() {
+        let runtime = nsh_core::element::Runtime::default();
+        let _entered = runtime.enter();
+        let (tab, peek) = (super::Answers::new(), super::Answers::new());
+        tab.user.set("me".to_owned());
+        peek.text.set("peeked".to_owned());
+        assert_eq!(peek.take().0, "peeked");
+        assert_eq!(tab.take().1, "me", "answering the peek keeps what the tab's prompt has typed");
     }
 
     #[test]

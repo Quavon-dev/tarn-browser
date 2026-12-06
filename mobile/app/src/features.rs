@@ -628,7 +628,7 @@ impl<D: Platform> Shell<D> {
     }
 
     fn tab_host(&self, key: TabKey) -> Option<String> {
-        Url::parse(&self.tab_url(key)).ok().filter(|u| matches!(u.scheme(), "http" | "https")).and_then(|u| u.host_str().map(str::to_owned))
+        browser_core::site::mute_host(&self.tab_url(key))
     }
 
     /// The profile's muted sites, saved per profile.
@@ -639,7 +639,7 @@ impl<D: Platform> Shell<D> {
     pub fn tab_muted(&self, key: TabKey) -> bool {
         let Some(host) = self.tab_host(key) else { return false };
         let saved = self.model.profile_of(&self.core, key).and_then(|p| self.core.store(key.private).muted_sites(p).ok()).unwrap_or_default();
-        saved.contains(&host) || self.pages.get(&key).is_some_and(|p| p.muted_host.as_deref() == Some(host.as_str()))
+        browser_core::site::site_muted(&host, &saved, self.pages.get(&key).and_then(|p| p.muted_host.as_deref()))
     }
 
     /// Whether Mute Site is offered for the tab: on a web page, but not at Lockdown, where no
@@ -664,20 +664,14 @@ impl<D: Platform> Shell<D> {
     }
 
     fn set_site_muted(&mut self, private: bool, profile: Id, host: &str, muted: bool, save: bool) -> Vec<crate::shell::Effect> {
-        if save {
-            self.core.store(private).set_site_muted(profile, host, muted).ok();
-        }
         let keys: Vec<TabKey> = self
             .pages
             .keys()
             .copied()
             .filter(|k| k.private == private && self.model.profile_of(&self.core, *k) == Some(profile) && self.tab_host(*k).as_deref() == Some(host))
             .collect();
-        for key in &keys {
-            if let Some(page) = self.pages.get_mut(key) {
-                page.muted_host = (muted && !save).then(|| host.to_owned());
-            }
-        }
+        let tabs = self.pages.iter_mut().filter(|(k, _)| keys.contains(k)).map(|(_, p)| &mut p.muted_host);
+        browser_core::site::set_site_muted(self.core.store(private), profile, host, muted, save, tabs);
         keys.into_iter().map(|key| crate::shell::Effect::Command(key, "mute", serde_json::json!({ "muted": muted }))).collect()
     }
 

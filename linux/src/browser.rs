@@ -5,7 +5,6 @@ pub mod blocking;
 pub mod bookmarks;
 mod capture;
 mod devtools;
-pub use devtools::SOURCE_MAX_CHARS;
 pub mod extensions;
 mod fullscreen;
 mod groups;
