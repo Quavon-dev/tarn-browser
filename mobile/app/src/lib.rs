@@ -14,6 +14,7 @@ pub mod platform;
 pub mod scripts;
 pub mod shell;
 pub mod snippets;
+pub mod tab_actions;
 pub mod theme;
 pub mod themes;
 pub mod ui;

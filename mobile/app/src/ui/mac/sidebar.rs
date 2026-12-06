@@ -218,100 +218,26 @@ fn menu_entries(bar: Bar, target: Target) -> Vec<AnyElement> {
 
 fn tab_items(bar: Bar, key: TabKey) -> Vec<AnyElement> {
     let ui = bar.ui;
-    let Some(tab) = ui.read(|s| {
-        let t = s.model.tab(key)?;
-        Some(tab_menu::Tab {
-            kind: t.kind,
-            active: s.model.active == Some(key),
-            has_link: s.web_link_of(key).is_some(),
-            engine: None,
-            split: s.splits.menu(s.model.active, key),
-            split_view: ui.wide(),
-            burner: s.model.burner_shown(),
-            custom_title: !t.custom_title.is_empty(),
-            drift: s.return_url(key).and_then(|u| u.host_str().map(browser_core::text::bounded_title)),
-            drifted: s.model.pinned_drift(key, &s.tab_url(key)).is_some(),
-            grouped: t.group_id.is_some(),
-            muted: s.can_mute(key).then(|| s.tab_muted(key)),
-            sleepable: false,
-            sleep_others: false,
-            others: !bar::other_unpinned(&s.model, key).is_empty(),
-            below: !bar::tabs_below(&s.model, key).is_empty(),
-            spaces: if s.in_burner() { Vec::new() } else { s.move_targets(key) },
-            groups: s.model.groups.iter().filter(|g| Some(g.id) != t.group_id).map(|g| (g.id, g.name.clone())).collect(),
-        })
-    }) else {
-        return Vec::new();
-    };
+    let Some(tab) = ui.read(|s| s.tab_menu(key, ui.wide())) else { return Vec::new() };
     tab_entries(bar, key, tab_menu::items(&tab, offered))
 }
 
 fn offered(command: tab_menu::Command) -> bool {
     use tab_menu::Command as C;
-    !matches!(command, C::SwitchEngine | C::RotateSplit | C::CloseSplit | C::Sleep | C::SleepOthers)
+    !matches!(command, C::SwitchEngine | C::RotateSplit | C::CloseSplit)
 }
 
 fn tab_entries(bar: Bar, key: TabKey, items: Vec<tab_menu::Item>) -> Vec<AnyElement> {
     items
         .into_iter()
         .flat_map(|entry| match entry {
-            tab_menu::Item::Command(command, label, enabled, _) => vec![item(bar, label, enabled, move |ui| run_tab(bar, ui, key, command))],
+            tab_menu::Item::Command(command, label, enabled, _) => {
+                vec![item(bar, label, enabled, move |ui| ui.run_tab_command(key, command, move || bar.renaming.set(Some(key))))]
+            }
             tab_menu::Item::Submenu(name, inner) => std::iter::once(menu_heading(name).into_element()).chain(tab_entries(bar, key, inner)).collect(),
             tab_menu::Item::Separator => vec![menu_separator().into_element()],
         })
         .collect()
-}
-
-fn run_tab(bar: Bar, ui: Ui, key: TabKey, command: tab_menu::Command) {
-    use tab_menu::Command as C;
-    match command {
-        C::Reload => ui.act(|s| s.active_command("reload", serde_json::Value::Null)),
-        C::Open => activate(ui, key),
-        C::Duplicate => {
-            act(ui, |s| {
-                let url = s.tab_url(key);
-                s.new_tab(Some(&url));
-            });
-            ui.show(Screen::Browse);
-        }
-        C::CopyLink => ui.copy_link(Some(key), false),
-        C::CopyCleanLink => ui.copy_link(Some(key), true),
-        C::Split => {
-            act(ui, |s| s.split_with(key));
-            ui.show(Screen::Browse);
-        }
-        C::LeaveSplit => act(ui, |s| s.leave_split(key)),
-        C::TogglePin => act(ui, |s| s.toggle_pin(key)),
-        C::ToggleTile => act(ui, |s| {
-            bar::toggle_tile(&mut s.model, &s.core, key);
-        }),
-        C::Rename => bar.renaming.set(Some(key)),
-        C::ToggleMute => ui.act(|s| s.toggle_site_muted(key)),
-        C::ResetTitle => act(ui, |s| {
-            s.core.store(key.private).set_tab_custom_title(key.id, "").ok();
-            s.model.reload_space(&s.core);
-        }),
-        C::MoveToSpace(ix) => act(ui, |s| {
-            s.move_tab(key, ix);
-        }),
-        C::AddToGroup(id) => act(ui, |s| {
-            bar::set_group(&mut s.model, &s.core, key, Some(id));
-        }),
-        C::NewGroup => act(ui, |s| {
-            bar::new_group(&mut s.model, &s.core, Some(key));
-        }),
-        C::RemoveFromGroup => act(ui, |s| {
-            bar::set_group(&mut s.model, &s.core, key, None);
-        }),
-        C::Unload => act(ui, |s| s.unload_tab(key)),
-        C::Close => act(ui, |s| s.close_or_unload(key)),
-        C::CloseOthers => act(ui, |s| s.close_many(&bar::other_unpinned(&s.model, key))),
-        C::CloseBelow => act(ui, |s| s.close_many(&bar::tabs_below(&s.model, key))),
-        C::ReturnToPinned => act(ui, |s| s.return_to_pinned(key)),
-        C::SetPinnedUrl => act(ui, |s| s.set_pinned_url(key)),
-        C::Bookmark => super::super::bookmarks::bookmark_tab(ui, Some(key)),
-        C::SwitchEngine | C::RotateSplit | C::CloseSplit | C::Sleep | C::SleepOthers => {}
-    }
 }
 
 fn change_icon(bar: Bar, target: Target) -> AnyElement {
@@ -955,10 +881,7 @@ fn rename_field(bar: Bar, key: TabKey) -> AnyElement {
         let changed = name != start_name.get();
         bar.renaming.set(None);
         if commit && changed {
-            act(ui, |s| {
-                let page = s.page_shown_title(key);
-                bar::rename_tab(&mut s.model, &s.core, key, &name, &page);
-            });
+            act(ui, |s| s.rename_tab(key, &name));
         }
     };
     on_key_with("escape", KeyOptions { when: When::Always, ..KeyOptions::default() }, move |_| done(false));

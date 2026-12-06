@@ -137,6 +137,18 @@ fn the_phone_shell_opens_tabs_spaces_and_settings() {
     app.wait_for("label:Close Tab").unwrap();
     assert!(app.screen().shows("Clean Up"), "the phone Tabs sheet sorts two loose tabs");
     assert!(!app.screen().shows("Group with Assistant"), "Group with Assistant waits for AI in Settings");
+    assert!(app.screen().shows("Close All Tabs"), "the phone Tabs sheet closes all unpinned tabs");
+    app.on_dialog(|d| match d.buttons.iter().find(|b| b.text == "Rename") {
+        Some(b) => nsh_testing::DialogAnswer::Press(b.text.clone()),
+        None => nsh_testing::default_answer(d).unwrap(),
+    });
+    app.press("label:Tab Actions >> nth=1").unwrap();
+    app.wait_for("label:Tab name").expect("Rename in a card's actions opens a field for the name");
+    app.clear("label:Tab name").unwrap();
+    app.type_text("label:Tab name", "Mail").unwrap();
+    app.submit("label:Tab name").unwrap();
+    app.wait_for_gone("label:Tab name", WAIT).expect("Return saves the name");
+    assert!(app.screen().shows("Mail"), "the card shows the new name");
     app.press("label:Close Tab >> nth=1").unwrap();
     app.press("label:Back to Page").unwrap();
     app.wait_for("label:Tabs 1").unwrap();

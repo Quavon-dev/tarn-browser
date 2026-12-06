@@ -384,6 +384,28 @@ fn tabs(ui: Ui) -> impl IntoElement {
                     })
                 }))
                 .child(dynamic(move || {
+                    ui.read(|s| !s.model.ephemeral_keys().is_empty()).then(|| {
+                        pill("Close All Tabs", move || {
+                            tarn_nsh_shared::haptics::play(browser_core::haptics::Event::TabClosed);
+                            ui.act(|s| {
+                                let keys = s.model.ephemeral_keys();
+                                s.close_many(&keys);
+                                Vec::new()
+                            })
+                        })
+                    })
+                }))
+                .child(dynamic(move || {
+                    ui.read(|s| s.can_sleep_inactive()).then(|| {
+                        pill("Sleep Inactive Tabs", move || {
+                            ui.act(|s| {
+                                s.sleep_inactive_tabs();
+                                Vec::new()
+                            })
+                        })
+                    })
+                }))
+                .child(dynamic(move || {
                     ui.read(|s| browser_core::sidebar::cleanable(&s.model)).then(|| {
                         pill("Clean Up", move || {
                             tarn_nsh_shared::motion::resort();
@@ -476,6 +498,59 @@ fn toggle_tile(ui: Ui, key: TabKey) {
     });
 }
 
+fn tab_menu(ui: Ui, key: TabKey) {
+    use browser_core::tab_menu::Command as C;
+    tarn_nsh_shared::haptics::play(browser_core::haptics::Event::LongPress);
+    let Some(tab) = ui.read(|s| s.tab_menu(key, ui.wide())) else { return };
+    let items = browser_core::tab_menu::items(&tab, |c| !matches!(c, C::Open | C::SwitchEngine | C::RotateSplit | C::CloseSplit));
+    tab_sheet(ui, key, ui.read(|s| s.tab_title(key)), items);
+}
+
+/// The tab menu as an action sheet; a submenu opens a sheet of its own.
+fn tab_sheet(ui: Ui, key: TabKey, title: String, items: Vec<browser_core::tab_menu::Item>) {
+    use browser_core::tab_menu::Item;
+    let mut dialog = alert_dialog().title(browser_core::text::bounded_title(&title)).action_sheet();
+    let mut picks = Vec::new();
+    for item in items {
+        let label = match &item {
+            Item::Command(_, label, true, _) => label.clone(),
+            Item::Submenu(name, inner) if inner.iter().any(|i| matches!(i, Item::Command(_, _, true, _))) => format!("{name}…"),
+            _ => continue,
+        };
+        dialog = dialog.action(picks.len().to_string(), label);
+        picks.push(item);
+    }
+    let answer = dialog.cancel("cancel", "Cancel").show();
+    spawn(async move {
+        match answer.await.ok().and_then(|a| a.action).and_then(|ix| ix.parse::<usize>().ok()).and_then(|ix| picks.into_iter().nth(ix)) {
+            Some(Item::Command(command, ..)) => ui.run_tab_command(key, command, move || ui.renaming.set(Some(key))),
+            Some(Item::Submenu(name, inner)) => tab_sheet(ui, key, name.to_owned(), inner),
+            _ => {}
+        }
+    });
+}
+
+fn rename_field(ui: Ui, key: TabKey) -> AnyElement {
+    let draft = signal(untracked(|| ui.read(|s| s.tab_title(key))));
+    let done = move || {
+        if ui.renaming.get_untracked() == Some(key) {
+            let typed = draft.get_untracked();
+            ui.renaming.set(None);
+            ui.act(|s| {
+                s.rename_tab(key, &typed);
+                Vec::new()
+            });
+        }
+    };
+    text_field("Name", "Tab name")
+        .auto_focus(true)
+        .flex_1()
+        .value(move || draft.get())
+        .on_change(move |v: &str| draft.set(v.to_owned()))
+        .on_submit(move |_: &str| done())
+        .into_element()
+}
+
 fn tab_card(ui: Ui, key: TabKey, title: String, url: String) -> View {
     let current = move || ui.read(|s| s.model.active == Some(key));
     let movable = move || ui.read(|s| !s.in_burner() && !s.move_targets(key).is_empty());
@@ -485,6 +560,7 @@ fn tab_card(ui: Ui, key: TabKey, title: String, url: String) -> View {
                 .flex_row()
                 .items_center()
                 .pl_3()
+                .on_long_press(move |_: &PressEvent| tab_menu(ui, key))
                 .child(dynamic(move || ui.read(|s| s.in_burner()).then(|| icon(icons::FLAME, Secure::warning))))
                 .child(dynamic({
                     let url = url.clone();
@@ -496,13 +572,18 @@ fn tab_card(ui: Ui, key: TabKey, title: String, url: String) -> View {
                         tarn_nsh_shared::controls::site_tile(ui.read(|s| s.site_icon(&url)), &host, TAB_ICON).mr_2().into_element()
                     }
                 }))
-                .child(
-                    label(title.clone())
+                .child(dynamic(move || {
+                    if ui.renaming.get() == Some(key) {
+                        return rename_field(ui, key);
+                    }
+                    label(move || SharedString::from(ui.read(|s| s.tab_title(key))))
                         .font_weight(FontWeight::SEMIBOLD)
                         .number_of_lines(1)
                         .flex_1()
-                        .text_color(move || if ui.read(|s| s.model.lifecycle.live().any(|l| l == key)) { Theme::text() } else { Theme::asleep() }),
-                )
+                        .text_color(move || if ui.read(|s| s.model.lifecycle.live().any(|l| l == key)) { Theme::text() } else { Theme::asleep() })
+                        .into_element()
+                }))
+                .child(tarn_nsh_shared::controls::icon_button(glyph_icon(glyphs::ELLIPSIS), "Tab Actions", move || tab_menu(ui, key)))
                 .child(dynamic(move || movable().then(|| icon_button(icons::CHEVRON_RIGHT, "Move to Space", move || ui.show(Screen::Move(key))))))
                 .child(dynamic(move || {
                     ui.read(|s| !s.in_burner())
@@ -1798,6 +1879,21 @@ fn history(ui: Ui) -> impl IntoElement {
     view()
         .gap_2()
         .child(text_field("Search history", "Search history").value(move || query.get()).on_change(search).auto_capitalize(AutoCapitalize::None))
+        .child(dynamic(move || {
+            let closed = ui.read(|s| s.recently_closed());
+            (!closed.is_empty() && query.get().trim().is_empty()).then(|| {
+                view().gap_1().child(section("Recently Closed")).child(framed(group().children(closed.into_iter().map(|(serial, name, url)| {
+                    let host = browser_core::command::host_of(&url).unwrap_or_default();
+                    detail_row(Some(icons::GLOBE), name, Some(caption(host).number_of_lines(1).into_element()), move || {
+                        ui.show(Screen::Browse);
+                        ui.act(|s| {
+                            s.reopen_chosen(serial);
+                            Vec::new()
+                        });
+                    })
+                }))))
+            })
+        }))
         .child(dynamic(move || {
             let (count, q) = (found.with(Vec::len), query.get());
             Some(match (count, q.trim().is_empty()) {
