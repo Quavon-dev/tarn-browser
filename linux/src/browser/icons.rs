@@ -58,7 +58,7 @@ impl Browser {
     pub(super) fn request_favicon(&mut self, key: TabKey, url: &Url) {
         let lockdown = self.level_for(key, url.as_str()) == ShieldLevel::Lockdown;
         let (Some(id), Some(host)) = (self.model.profile_of(&self.core, key), favicon::icon_host(url, lockdown)) else { return };
-        if !self.core.keeps_records(key.private, id) {
+        if !self.core.keeps_records(key.private, id) || self.model.agent_profile.is_some() {
             return;
         }
         let profile = (key.private, id);

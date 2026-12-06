@@ -104,7 +104,11 @@ fn bridge() {
 }
 
 fn tab_view(f: &Fixture, profile: &str, level: ShieldLevel) -> Rc<State> {
-    let state = Rc::new(State { container: Some(gtk::Box::new(gtk::Orientation::Vertical, 0)), ..State::default() });
+    view_with(f, profile, level, false)
+}
+
+fn view_with(f: &Fixture, profile: &str, level: ShieldLevel, no_extensions: bool) -> Rc<State> {
+    let state = Rc::new(State { container: Some(gtk::Box::new(gtk::Orientation::Vertical, 0)), no_extensions: Cell::new(no_extensions), ..State::default() });
     state.level.set(level);
     *state.levels.borrow_mut() = Levels::parse(&json!({}), level);
     *state.profile.borrow_mut() = profile.to_owned();
@@ -162,6 +166,27 @@ fn shut_out(state: &State, f: &Fixture, url: &str, why: &str) {
     spin_until(|| false, 1);
     assert_eq!(data(&web, "tarnExt"), "undefined", "{why}: nothing runs in the next document");
     assert_eq!(eval(&web, "return String(window.blockedRan);", None), "1", "{why}: nor do the install's rules");
+}
+
+#[test]
+#[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
+fn an_agent_windows_view_in_the_users_profile_runs_no_extension_and_offers_no_passkeys() {
+    on_display_thread(an_agent_windows_view_in_the_users_profile_runs_no_extension_and_offers_no_passkeys_in_a_view);
+}
+
+fn an_agent_windows_view_in_the_users_profile_runs_no_extension_and_offers_no_passkeys_in_a_view() {
+    let f = fixture("file");
+    bridge();
+    grant(&f, "127.0.0.1", true, true);
+    let state = view_with(&f, &f.core.disk.profile(f.profile).unwrap().data_store_uuid, ShieldLevel::Standard, true);
+    spin_until(|| false, 3);
+    assert!(state.ext.filters.borrow().is_empty() && state.ext.worlds.borrow().is_empty(), "the granted install is not attached");
+    let web = open(&state, &server().url);
+    spin_until(|| false, 1);
+    assert_eq!(data(&web, "tarnExt"), "undefined", "its content script does not run");
+    assert_eq!(eval(&web, "return String(window.blockedRan);", None), "1", "nor do its rules");
+    let webauthn = "return typeof PublicKeyCredential + ' ' + typeof navigator.credentials;";
+    assert_eq!(eval(&web, webauthn, None), "undefined undefined", "WebKitGTK offers pages no passkeys");
 }
 
 #[test]

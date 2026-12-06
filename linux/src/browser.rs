@@ -215,9 +215,10 @@ pub struct Browser {
     responsive_zoom: HashMap<TabKey, f64>,
     text_rows: usize,
     burner_return: Option<(bool, Id)>,
-    /// In an AI agent's window: the sites its tabs' page-started navigations may reach (`None`
-    /// lets everything through), and its bar.
+    /// In an AI agent's window, or for `agent_tabs` while an agent uses the user's tabs: the sites
+    /// their page-started navigations may reach (`None` lets everything through), and its bar.
     pub agent_sites: Option<Vec<String>>,
+    pub agent_tabs: HashSet<TabKey>,
     pub agent_banner: Option<browser_core::agent::control::Banner>,
     chat_rows: std::cell::RefCell<browser_core::sidebar::ChatList>,
     pub bookmarks_open: bool,
@@ -260,11 +261,15 @@ impl Browser {
         browser
     }
 
-    /// A window for an AI agent (S31), kept to a throwaway profile's space and never saved; its
-    /// gate lets nothing through until the agent's session says otherwise.
-    pub fn new_agent(core: Rc<Core<Data>>, window: SavedWindow, themes: themes::Themes) -> Option<Browser> {
+    /// A window for an AI agent (S31), kept to a throwaway profile's space, or to a temporary
+    /// space of the user's `profile`, and never saved; its gate lets nothing through until the
+    /// agent's session says otherwise.
+    pub fn new_agent(core: Rc<Core<Data>>, window: SavedWindow, themes: themes::Themes, profile: Option<Id>) -> Option<Browser> {
         let mut browser = Browser::unlaunched(core, window, HashSet::new(), themes);
-        let ix = browser.model.open_agent(&browser.core)?;
+        let ix = match profile {
+            Some(profile) => browser.model.open_agent_in(&browser.core, profile)?,
+            None => browser.model.open_agent(&browser.core)?,
+        };
         browser.agent_sites = Some(Vec::new());
         browser.switch_space(ix);
         browser.apply_theme();
@@ -340,6 +345,7 @@ impl Browser {
             burner_return: None,
             agent_sites: None,
             agent_banner: None,
+            agent_tabs: HashSet::new(),
             chat_rows: Default::default(),
             bookmarks_open: false,
             bookmark_folders_open: Default::default(),
@@ -1239,7 +1245,7 @@ impl Browser {
                 if matches!(self.notice, None | Some(Notice::Message(_))) {
                     let url = Url::parse(&text("url")).ok();
                     let message = nav_policy::popup_blocked_notice(url.as_ref());
-                    let offer = url.filter(|u| self.model.agent_profile.is_none() && nav_policy::decide(u, Source::Typed) == Decision::Allow);
+                    let offer = url.filter(|u| !self.agent_controls(key) && nav_policy::decide(u, Source::Typed) == Decision::Allow);
                     self.notice = Some(match offer {
                         Some(url) => Notice::NewTab { key, url: url.into(), message },
                         None => Notice::Message(message),
@@ -1263,7 +1269,7 @@ impl Browser {
                 self.on_blocked(key, &text("url"), &text("reason"), data["user"].as_bool() == Some(true));
             }
             "external" => self.notice = Some(Notice::External { url: text("url"), origin: text("origin") }),
-            "popup" | link_peek::PEEK_EVENT if self.model.agent_profile.is_some() => {}
+            "popup" | link_peek::PEEK_EVENT if self.agent_controls(key) => {}
             "popup" => {
                 let url = text("url");
                 let split = data["split"].as_bool() == Some(true) && (self.model.active == Some(key) || self.in_split(key)) && !self.model.burner_shown();
@@ -1379,7 +1385,7 @@ impl Browser {
         let mut visit = None;
         if let (Some(profile), Some(parsed)) = (profile, parsed.as_ref()) {
             if finished {
-                if self.core.keeps_records(key.private, profile) {
+                if self.core.keeps_records(key.private, profile) && self.model.agent_profile.is_none() {
                     visit = store.add_history(profile, &url, &page_title, now(), typed).ok();
                 }
             } else if let Some(zoom) = browser_core::site::site_host(parsed).and_then(|h| store.site_zoom(profile, h).ok().flatten()) {
@@ -1506,16 +1512,29 @@ impl Browser {
         crate::extensions::window_closed(self.window.id);
     }
 
-    /// Deletes everything of an agent window's profile and releases its website data, as `burn`.
+    /// Deletes everything of an agent window's throwaway profile and releases its website data,
+    /// as `burn`; a window in the user's profile only lets go of its tabs.
     pub fn burn_agent(&mut self) {
         let Some(profile) = self.model.agent_profile else { return };
-        if let Some(store) = self.core.profiles.borrow().get(&(true, profile)).map(|rt| rt.data.key.burner()) {
+        let throwaway = self.model.private();
+        if let Some(store) = self.core.profiles.borrow().get(&(true, profile)).filter(|_| throwaway).map(|rt| rt.data.key.burner()) {
             self.released.push(store);
         }
         let keys: Vec<TabKey> = self.model.tabs.iter().map(|t| self.model.key(t)).collect();
         keys.into_iter().for_each(|key| self.forget_tab(key));
-        self.favicons.forget(&(true, profile));
+        if throwaway {
+            self.favicons.forget(&(true, profile));
+        }
         self.model.burn_agent(&self.core);
+    }
+
+    pub fn agent_controls(&self, key: TabKey) -> bool {
+        self.model.agent_profile.is_some() || self.agent_tabs.contains(&key)
+    }
+
+    /// The `agentSites` prop of `key`'s view: the agent's gate on the tabs it controls.
+    pub fn agent_gate(&self, key: TabKey) -> Option<Vec<String>> {
+        self.agent_sites.clone().filter(|_| self.agent_controls(key))
     }
 
     /// A new tab whose first load counts as a link, so Shield judges every hop of it (S10), or as
@@ -1548,7 +1567,7 @@ impl Browser {
     }
 
     pub fn tear_off(&mut self, key: TabKey) -> Option<(SavedWindow, Torn)> {
-        if self.model.agent_profile.is_some() {
+        if self.agent_controls(key) {
             return None;
         }
         let tab = self.model.tab(key).cloned()?;

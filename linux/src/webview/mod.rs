@@ -144,8 +144,10 @@ struct State {
     extension_menu: RefCell<browser_core::tarn_ext::router::PageMenu>,
     processes: RefCell<std::collections::HashSet<i32>>,
     process: Cell<Option<i32>>,
-    /// The sites an AI agent's window lets page-started navigations reach; `None` is no gate.
+    /// The sites an AI agent lets page-started navigations of a tab it controls reach; `None` is no gate.
     agent_sites: RefCell<Option<HashSet<String>>>,
+    /// The view belongs to an AI agent's window, where no extension runs (`extensions` false).
+    no_extensions: Cell<bool>,
     /// The redirect an extension's sign-in window stops at; `None` outside one.
     auth_redirect: RefCell<Option<String>>,
     #[cfg(test)]
@@ -1579,6 +1581,10 @@ impl NativeComponent for TarnWebView {
         let value = value.unwrap_or(&null);
         match name {
             "tab" => return *state.tab.borrow_mut() = value.as_str().unwrap_or_default().to_owned(),
+            "extensions" => {
+                state.no_extensions.set(value.as_bool() == Some(false));
+                return ext::attach(state);
+            }
             "burstsOf" => {
                 let opener = value.as_str().filter(|tab| !tab.is_empty() && *tab != *state.tab.borrow());
                 let shared = opener.and_then(|tab| {

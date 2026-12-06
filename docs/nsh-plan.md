@@ -543,7 +543,15 @@ inside a frame still counts as the main frame's, as it does for the existing gat
 its seq. Checked by display tests (an agent script answers; a refused navigation does not load; only a known
 main-frame one is reported) and by `browser::tests` (the agent window refuses pop-ups, Ctrl-click tabs,
 peeks, tear-off and permission prompts, and burns its profile on close); the window, bar and switch are not
-run against an agent.
+run against an agent. Let agents use your profile and Let agents use your tabs work as on macOS: Use My Logins
+opens the agent's window in a temporary space of the front window's profile (`Browser::new_agent`), whose
+views run no extension (the `extensions` prop) and whose visits are not recorded; Use My Tabs gates each tab
+of the user's the agent used (`Browser::agent_tabs`, its `agentSites`), shows the bar in every window of the
+user's and never reaches a private space's tab. Unlike macOS, a tab the agent used opens no pop-ups,
+Ctrl-click tabs or link peeks, so no new tab leaves the gate. Passkeys need no switch (WebKitGTK exposes no
+WebAuthn, checked by a display test), and Linux keeps no saved passwords or autofill. Checked by
+`browser::feature_tests` and that display test; the switches and the bar in the user's windows are not run
+against an agent.
 
 ## 7. Testing
 

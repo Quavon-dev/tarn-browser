@@ -153,7 +153,7 @@ fn settle(store: &str) {
 }
 
 fn view_store(state: &State) -> Option<String> {
-    StoreKey::parse(&state.profile.borrow()).and_then(|key| store_of(&key, &state.tab.borrow(), state.level.get()))
+    StoreKey::parse(&state.profile.borrow()).filter(|_| !state.no_extensions.get()).and_then(|key| store_of(&key, &state.tab.borrow(), state.level.get()))
 }
 
 /// Whether the view's load waits for its store's hold.

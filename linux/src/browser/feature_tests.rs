@@ -2568,3 +2568,68 @@ fn a_page_that_closes_its_window_closes_its_tab() {
     assert!(b.model.tab(key).is_none());
     assert!(b.model.tab(first).is_some());
 }
+
+#[test]
+fn an_agent_window_in_the_users_profile_signs_in_but_keeps_no_history_runs_no_extension_and_leaves_the_profile() {
+    let (_dir, user) = browser();
+    let mine = user.model.active.unwrap();
+    let profile = user.model.profile().unwrap().1;
+    let level = user.core.store(false).profile(profile).unwrap().shield_level;
+    let mut b = Browser::new_agent(user.core.clone(), SavedWindow::default(), user.themes.clone(), Some(profile)).unwrap();
+    let key = b.model.active.unwrap();
+    assert_eq!(b.model.profile(), Some((false, profile)), "the agent's tabs are in the user's profile");
+    assert_eq!(b.store_prop(key), user.store_prop(mine), "with its cookies and logins");
+    assert_eq!(b.agent_sites, Some(Vec::new()), "the gate starts closed");
+    assert_eq!(b.agent_gate(key), Some(Vec::new()));
+    assert!(b.agent_controls(key));
+    visit(&mut b, key, "https://site.test/");
+    assert!(b.core.store(false).history(profile, 10).unwrap().is_empty(), "the agent leaves no history");
+    assert!(asked(&b, "readIconLinks").is_empty(), "nor favicons");
+    assert_eq!(b.core.store(false).profile(profile).unwrap().shield_level, level, "the profile keeps the level the user set");
+    let view = crate::snapshot::views(&b, true).into_iter().find(|v| v.key == key).unwrap();
+    assert!(!view.extensions, "no extension runs in the agent's window");
+    assert!(b.extension_buttons().is_empty() && b.extension_keys().is_empty() && b.extension_menu(key).is_null());
+    let tabs = b.model.tabs.len();
+    b.on_event(key, "popup", &json!({ "url": "https://pop.test/", "link": true }));
+    b.on_event(key, link_peek::PEEK_EVENT, &json!({ "url": "https://peek.test/" }));
+    assert!(b.model.tabs.len() == tabs && b.link_peek.is_none(), "no pop-up, Ctrl-click tab or peek");
+    assert!(b.tear_off(key).is_none(), "no tear-off");
+    b.on_event(key, "prompt", &json!({ "id": 1, "kind": "camera", "origin": "https://cam.test" }));
+    assert_eq!(b.outbox.pop().unwrap(), (key, "answer", json!({ "id": 1, "accept": false })), "a permission prompt is denied");
+    let space = b.model.current_space().unwrap().space.id;
+    b.close_window();
+    assert!(b.model.agent_profile.is_none() && b.released.is_empty(), "the user's website data stays");
+    assert!(b.core.store(false).profile(profile).is_ok() && b.core.store(false).tab(mine.id).is_ok(), "and so do the profile and its tabs");
+    assert!(b.core.store(false).temporary_space(space).is_err() && b.core.store(false).tab(key.id).is_err(), "the agent's space and tabs go");
+}
+
+#[test]
+fn a_tab_an_agent_uses_is_gated_and_opens_nothing_on_its_own_until_released() {
+    let (_dir, mut b) = browser();
+    let used = b.model.active.unwrap();
+    let other = b.new_tab("https://other.test/").unwrap();
+    let profile = b.model.profile().unwrap().1;
+    b.agent_sites = Some(vec!["a.test".into()]);
+    b.agent_tabs.insert(used);
+    assert_eq!(b.agent_gate(used), Some(vec!["a.test".to_owned()]), "the agent's tab carries its gate");
+    assert_eq!(b.agent_gate(other), None, "a tab it never used does not");
+    let view = |b: &Browser, key| crate::snapshot::views(b, true).into_iter().find(|v| v.key == key).map(|v| (v.agent_sites, v.extensions));
+    assert_eq!(view(&b, other), Some((Value::Null, true)));
+    let tabs = b.model.tabs.len();
+    b.on_event(used, "popup", &json!({ "url": "https://pop.test/", "link": true }));
+    b.on_event(used, link_peek::PEEK_EVENT, &json!({ "url": "https://peek.test/" }));
+    assert!(b.model.tabs.len() == tabs && b.link_peek.is_none(), "the agent's tab opens no pop-up, tab or peek");
+    assert!(b.tear_off(used).is_none(), "nor tears off out of the gate");
+    b.on_event(used, "blocked", &json!({ "url": "https://pop.test/", "reason": "shield", "popup": true }));
+    assert!(matches!(b.notice, Some(Notice::Message(_))), "a blocked pop-up there offers no new tab: {:?}", b.notice);
+    b.notice = None;
+    visit(&mut b, used, "https://a.test/");
+    assert_eq!(b.core.store(false).history(profile, 10).unwrap().len(), 1, "the user's tab keeps its history as before");
+    b.on_event(other, "popup", &json!({ "url": "https://pop.test/", "link": true }));
+    assert_eq!(b.model.tabs.len(), tabs + 1, "another tab opens pop-ups as before");
+    b.agent_sites = None;
+    b.agent_tabs.clear();
+    assert_eq!(b.agent_gate(used), None, "released, the tab is the user's again");
+    b.on_event(used, "popup", &json!({ "url": "https://pop.test/", "link": true }));
+    assert_eq!(b.model.tabs.len(), tabs + 2);
+}

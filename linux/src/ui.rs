@@ -700,6 +700,7 @@ fn web_views(ui: Ui) -> View {
                 let rect = move || item.with(|v| split::view_rect(ui, key, v.active, v.pane));
                 native(webview::NAME)
                     .prop("tab", JsonValue::from(format!("{}-{}", key.private, key.id)))
+                    .prop("extensions", JsonValue::from(item.with_untracked(|v| v.extensions)))
                     .prop("profile", move || JsonValue::from(item.with(|v| v.profile.clone())))
                     .prop("level", move || JsonValue::from(item.with(|v| v.level.clone())))
                     .prop("levels", move || item.with(|v| v.levels.clone()))
@@ -3509,10 +3510,10 @@ fn themes(core: &Core<Data>) -> crate::browser::themes::Themes {
         .unwrap_or_else(|| crate::browser::themes::Themes::open(&core.disk, &crate::data::root().join("filters")))
 }
 
-/// Opens an AI agent's window (S31); false when its throwaway profile could not be made.
-fn open_agent_window(opening: u64) -> bool {
+/// Opens an AI agent's window (S31); false when its profile or space could not be made.
+fn open_agent_window(opening: u64, profile: Option<store::Id>) -> bool {
     let core = core();
-    let Some(browser) = Browser::new_agent(core.clone(), SavedWindow::default(), themes(&core)) else { return false };
+    let Some(browser) = Browser::new_agent(core.clone(), SavedWindow::default(), themes(&core), profile) else { return false };
     let browser = Cell::new(Some(browser));
     let mut attributes = WindowAttributes::default();
     attributes.close_on_press = Some(false);
