@@ -26,6 +26,8 @@ pub const ASK_SELECTION: &str = "Ask Assistant about Selection";
 pub const ASSISTANT_COMMANDS: &str = "Ask Assistant to";
 /// The most commands that menu lists.
 pub const MAX_MENU_COMMANDS: usize = 32;
+/// The editable field's menu entry that opens the snippet list (`Event::InsertSnippet`).
+pub const INSERT_SNIPPET: &str = "Insert Snippet\u{2026}";
 
 /// The `assistantMenu` prop: the command names, at most `MAX_MENU_COMMANDS`; anything but a list
 /// hides the entries.

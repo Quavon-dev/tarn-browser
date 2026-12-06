@@ -1850,6 +1850,7 @@ const FIRST_EXTENSION: i32 = FIRST_COMMAND + crate::view_policy::MAX_MENU_COMMAN
 const MAX_EXTENSION_ENTRIES: usize = 1024;
 const MAX_EXTENSION_GROUPS: usize = 64;
 const EXTENSION_GROUPS: i32 = FIRST_EXTENSION + MAX_EXTENSION_ENTRIES as i32;
+const INSERT_SNIPPET: i32 = EXTENSION_GROUPS + MAX_EXTENSION_GROUPS as i32;
 
 /// Where the menu opened, as Chromium reports it; `frame_url` names a subframe only.
 fn menu_context(p: &ContextMenuParams) -> MenuContext {
@@ -1942,6 +1943,12 @@ wrap_context_menu_handler! {
             if let Ok(at) = usize::try_from(model.index_of(sys::IDC_CONTENT_CONTEXT_OPENLINKNEWTAB)) {
                 model.insert_item_at(at + 1, OPEN_LINK_IN_SPLIT_VIEW, Some(&CefString::from("Open Link in Split View")));
             }
+            if params.is_some_and(|p| p.is_editable() != 0) {
+                if model.count() > 0 {
+                    model.add_separator();
+                }
+                model.add_item(INSERT_SNIPPET, Some(&CefString::from(crate::view_policy::INSERT_SNIPPET)));
+            }
             if let Some(commands) = commands {
                 if model.count() > 0 {
                     model.add_separator();
@@ -1992,6 +1999,11 @@ wrap_context_menu_handler! {
                     return 1;
                 }
                 return 0;
+            }
+            if command_id == INSERT_SNIPPET {
+                let Some(tab) = tab(self.id) else { return 0 };
+                emit(&tab, Event::InsertSnippet);
+                return 1;
             }
             if command_id != OPEN_LINK_IN_SPLIT_VIEW {
                 return 0;
