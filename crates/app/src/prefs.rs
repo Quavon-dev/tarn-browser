@@ -57,10 +57,11 @@ pub enum Pref {
     MiniWindow,
     OriginalLogo,
     QuickLinks,
+    Haptics,
 }
 
 impl Pref {
-    pub const ALL: [Pref; 46] = [
+    pub const ALL: [Pref; 47] = [
         Pref::CompactToolbar,
         Pref::SidebarToolbar,
         Pref::SidebarChats,
@@ -107,6 +108,7 @@ impl Pref {
         Pref::MiniWindow,
         Pref::OriginalLogo,
         Pref::QuickLinks,
+        Pref::Haptics,
     ];
 
     pub(crate) fn key(self) -> &'static str {
@@ -157,6 +159,7 @@ impl Pref {
             Pref::MiniWindow => browser_core::prefs::MINI_WINDOW.key,
             Pref::OriginalLogo => browser_core::prefs::ORIGINAL_LOGO.key,
             Pref::QuickLinks => browser_core::quick_links::SHOW.key,
+            Pref::Haptics => browser_core::prefs::HAPTICS.key,
         }
     }
 
@@ -189,6 +192,7 @@ impl Pref {
                 | Pref::ShieldSites
                 | Pref::MiniWindow
                 | Pref::QuickLinks
+                | Pref::Haptics
                 | Pref::NewTabStartPage
         )
     }
@@ -636,6 +640,7 @@ mod tests {
             (Pref::MiniWindow, prefs::MINI_WINDOW),
             (Pref::OriginalLogo, prefs::ORIGINAL_LOGO),
             (Pref::QuickLinks, browser_core::quick_links::SHOW),
+            (Pref::Haptics, prefs::HAPTICS),
         ] {
             assert_eq!((pref.key(), pref.default()), (switch.key, switch.default), "{pref:?}");
         }

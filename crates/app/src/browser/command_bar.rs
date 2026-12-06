@@ -641,6 +641,7 @@ impl Browser {
             }
             Target::Copy(text) => {
                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()));
+                crate::haptics::play(browser_core::haptics::Event::Copied, cx);
                 self.close_command(window, cx);
                 return self.show_toast_as(browser_core::toast::Tone::Success, "Copied", None, cx);
             }
@@ -655,6 +656,7 @@ impl Browser {
             }
             Target::Input(Input::Rejected) => {
                 self.rejected += 1;
+                crate::haptics::play(browser_core::haptics::Event::Rejected, cx);
                 return cx.notify();
             }
         };

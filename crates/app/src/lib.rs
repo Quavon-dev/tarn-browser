@@ -23,6 +23,7 @@ mod filters;
 mod find_tabs;
 mod gestures;
 mod groups;
+mod haptics;
 mod hover_card;
 mod library;
 mod link_peek;

@@ -953,6 +953,7 @@ impl Browser {
     }
 
     pub fn reload(&mut self, cx: &mut Context<Self>) {
+        crate::haptics::play(browser_core::haptics::Event::Refresh, cx);
         let dev = self.model.active.is_some_and(|k| self.is_dev_tab(k));
         self.reload_page(dev, cx);
     }

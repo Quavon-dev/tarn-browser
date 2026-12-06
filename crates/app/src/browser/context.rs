@@ -619,6 +619,7 @@ impl Browser {
         let Some(url) = self.tab_url(key) else { return };
         let (url, removed) = if clean { shield::url_clean::clean_link(&url) } else { (url, 0) };
         cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
+        crate::haptics::play(browser_core::haptics::Event::Copied, cx);
         if let Some(profile_id) = self.profile_of(key).filter(|_| removed > 0) {
             let host = Url::parse(&url).ok().and_then(|u| u.host_str().map(str::to_owned));
             self.count_shield(key.private, profile_id, Counter::TrackingParams, removed, host.as_deref(), cx);

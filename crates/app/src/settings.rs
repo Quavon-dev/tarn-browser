@@ -542,8 +542,10 @@ impl SettingsWindow {
         on: bool,
         cx: &mut Context<Self>,
     ) -> ui::motion::Hover<Stateful<Div>> {
-        switch_row(title, first, self.described(title, detail, cx), on)
-            .on_click(cx.listener(move |this, _, _, cx| this.with_browser(cx, |b, _, cx| b.set_pref(pref, !on, cx))))
+        switch_row(title, first, self.described(title, detail, cx), on).on_click(cx.listener(move |this, _, _, cx| {
+            crate::haptics::play(browser_core::haptics::Event::Toggle, cx);
+            this.with_browser(cx, |b, _, cx| b.set_pref(pref, !on, cx))
+        }))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1075,6 +1077,7 @@ fn default_browser() -> Option<bool> {
 }
 
 /// The traffic lights sit in the top 30 pt; the tabs below them.
+const HAPTICS_NOTE: &str = "A tap on a haptic trackpad for switches, closed tabs, Reload, copies and addresses Tarn does not open.";
 const TAB_BAR_HEIGHT: f32 = 84.;
 const TAB_HEIGHT: f32 = 52.;
 const SEARCH_WIDTH: f32 = 150.;
@@ -1468,14 +1471,21 @@ impl SettingsWindow {
                         (!self.folded(Fold::Motion)).then(|| {
                             div()
                                 .pt_2()
-                                .child(group().child(reduce_motion).child(last_row(self.pref_row(
-                                    false,
-                                    Pref::FeatureHints,
-                                    "Shortcut tips",
-                                    browser_core::hints::NOTE,
-                                    s.prefs.get(Pref::FeatureHints),
-                                    cx,
-                                ))))
+                                .child(
+                                    group()
+                                        .child(reduce_motion)
+                                        .when(cfg!(target_os = "macos"), |g| {
+                                            g.child(self.pref_row(false, Pref::Haptics, "Haptics", HAPTICS_NOTE, s.prefs.get(Pref::Haptics), cx))
+                                        })
+                                        .child(last_row(self.pref_row(
+                                            false,
+                                            Pref::FeatureHints,
+                                            "Shortcut tips",
+                                            browser_core::hints::NOTE,
+                                            s.prefs.get(Pref::FeatureHints),
+                                            cx,
+                                        ))),
+                                )
                                 .into_any_element()
                         }),
                     ),
