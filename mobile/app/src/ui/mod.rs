@@ -582,6 +582,7 @@ fn page_props(page: NativeView, ui: Ui, item: impl Fn() -> ViewProps + Copy + 's
         .prop("sortDownloads", move || json!(item().sort_downloads))
         .prop("safeBrowsing", move || json!(item().safe_browsing))
         .prop("certExceptions", move || engine::cert::Exception::list_to_json(&item().cert_exceptions))
+        .prop("siteExceptions", move || json!(item().site_exceptions))
         .prop("dark", move || json!(!Theme::is_light()))
         .prop("accent", move || {
             let accent = Theme::accent();
@@ -1238,6 +1239,7 @@ pub fn App() -> impl IntoElement {
                 .child(gesture::following(ui))
                 .child(cert::page(ui))
                 .child(cert::https_page(ui))
+                .child(cert::warning_page(ui))
                 .child(bars::suggestions(ui))
                 .child(prompt::prompt_panel(ui))
                 .child(panels::panel(ui))

@@ -142,6 +142,7 @@ final class TarnWebView implements NshComponent {
     private Extensions extensions;
     private volatile String ruleStore;
     private volatile String certExceptions = "[]";
+    private volatile String siteExceptions = "[]";
     /** The redirect an extension's sign-in sheet stops at; null outside one. */
     private volatile String authRedirect;
     // WebView remembers a proceeded certificate per profile; it forgets on the first apply and
@@ -239,6 +240,10 @@ final class TarnWebView implements NshComponent {
             }
             case "extensionMenu" -> {
                 extensionMenu = value instanceof Map<?, ?> map ? new JSONObject(map).toString() : "null";
+                return;
+            }
+            case "siteExceptions" -> {
+                siteExceptions = value instanceof List<?> list ? new JSONArray(list).toString() : "[]";
                 return;
             }
             case "certExceptions" -> {
@@ -1433,7 +1438,7 @@ final class TarnWebView implements NshComponent {
 
     /** {@code popup}: a window the page asked for, refused while this view's own load goes on. */
     private boolean listed(String url, boolean fromShell, boolean popup) {
-        String category = isWeb(url) ? Native.listed(url, fromShell) : null;
+        String category = isWeb(url) ? Native.listed(url, fromShell, siteExceptions) : null;
         if (category == null) return false;
         emit("blocked", "url", url, "reason", "listed", "category", category, "popup", popup);
         emit("shielded", "kind", "listed", "url", url);
@@ -1588,7 +1593,7 @@ final class TarnWebView implements NshComponent {
         public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
             String target = request.getUrl().toString();
             if (authStopped(target, request.isForMainFrame())) return true;
-            if (!request.isForMainFrame()) return isWeb(target) && Native.listed(target, false) != null;
+            if (!request.isForMainFrame()) return isWeb(target) && Native.listed(target, false, siteExceptions) != null;
             if (!request.isRedirect() && request.hasGesture() && storeLink(target)) return true;
             return !pageNavigation(target, request.isRedirect());
         }

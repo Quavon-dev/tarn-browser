@@ -62,6 +62,8 @@ pub struct Page {
     pub cert_asking: bool,
     /// The page for a plain-HTTP load the site's Shield level kept from showing.
     pub https: Option<browser_core::https_page::HttpsPage>,
+    /// The warning page a listed site's load shows in place of the page: its address and list.
+    pub blocked: Option<(String, shield::Category)>,
     pub upgrade: browser_core::https_page::Upgrade,
     /// The engine committed its own error page for the failed load (Android), so it is a history
     /// entry Go Back leaves; iOS commits none.
@@ -93,6 +95,7 @@ pub struct ViewProps {
     pub sort_downloads: bool,
     pub safe_browsing: bool,
     pub cert_exceptions: Vec<browser_core::cert_error::Exception>,
+    pub site_exceptions: Vec<String>,
     pub load: Option<Load>,
     /// The selection menu's assistant commands; none where the assistant may not see the page.
     pub assistant: Option<Vec<String>>,
@@ -112,6 +115,8 @@ pub struct ProfileProps {
     pub sort_downloads: bool,
     pub safe_browsing: bool,
     pub cert_exceptions: Vec<browser_core::cert_error::Exception>,
+    /// Malware hosts the user chose Visit Anyway for, until quit.
+    pub site_exceptions: Vec<String>,
     pub assistant: Option<Vec<String>>,
 }
 
@@ -182,6 +187,8 @@ pub struct Shell<D: Platform> {
     pub assistant_pages: Vec<(browser_core::assistant::Origin, browser_core::assistant::Pill, Option<String>)>,
     pub transfers: Vec<crate::scripts::Transfer>,
     pub transfers_moved: std::time::Instant,
+    /// When the warning page last showed; Visit Anyway ignores presses in the moments after.
+    pub warning_shown: std::time::Instant,
     pub reader: Option<crate::scripts::Reader>,
     /// View Page Source: the tab and the markup it held.
     pub source: Option<(TabKey, String)>,
@@ -289,6 +296,7 @@ impl<D: Platform> Shell<D> {
             assistant_pages: Vec::new(),
             transfers: Vec::new(),
             transfers_moved: std::time::Instant::now(),
+            warning_shown: std::time::Instant::now(),
             reader: None,
             source: None,
             find_tabs: crate::scripts::FindTabs::default(),
@@ -420,6 +428,11 @@ impl<D: Platform> Shell<D> {
             sort_downloads: self.setting_on(crate::scripts::SORT_DOWNLOADS),
             safe_browsing: browser_core::onboarding::privacy::BLOCK_DANGEROUS.on(&self.core.disk),
             cert_exceptions: self.cert_exceptions_of(private, profile_id),
+            site_exceptions: {
+                let mut hosts: Vec<String> = rt.rules.exceptions.borrow().iter().cloned().collect();
+                hosts.sort();
+                hosts
+            },
             assistant: None,
         })
     }
@@ -449,6 +462,7 @@ impl<D: Platform> Shell<D> {
                 sort_downloads: props.sort_downloads,
                 safe_browsing: props.safe_browsing,
                 cert_exceptions: props.cert_exceptions.clone(),
+                site_exceptions: props.site_exceptions.clone(),
                 load: self.loads.get(&key).filter(|_| !self.filters_held).cloned(),
                 assistant: self.model.assistant_menu_for(&self.core, props.assistant.as_ref(), &self.tab_url(key)),
                 extension_menu: self.extension_menu(key),
@@ -530,6 +544,7 @@ impl<D: Platform> Shell<D> {
         page.error = None;
         page.cert = None;
         page.https = None;
+        page.blocked = None;
         page.upgrade.clear();
         page.engine_error_page = false;
         page.loading = true;
@@ -1386,6 +1401,7 @@ impl<D: Platform> Shell<D> {
             page.error = None;
             page.cert = None;
             page.https = None;
+            page.blocked = None;
         }
         Vec::new()
     }

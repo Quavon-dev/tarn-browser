@@ -79,6 +79,8 @@ pub(crate) struct Props {
     pub(crate) split_links: bool,
     /// The certificates the user confirmed in this profile (threat model S7).
     pub(crate) cert_exceptions: engine::cert::Exceptions,
+    /// The malware hosts the user chose Visit Anyway for in this profile.
+    site_rules: browser_core::site::SiteRules,
     /// The commands a selection's edit menu offers after Ask Assistant about Selection; none hides both.
     pub(crate) assistant_menu: Option<Vec<String>>,
     /// What the tab's extensions add to its long-press and selection menus.
@@ -93,7 +95,7 @@ impl Props {
     }
 
     pub(crate) fn verdict(&self, url: &Url) -> nav_policy::Site {
-        crate::filter_lists::site(self.site(url), url)
+        crate::filter_lists::site(self.site(url), &self.site_rules, url)
     }
 }
 
@@ -796,6 +798,11 @@ impl NativeComponent for TarnWebView {
                 }
                 "certExceptions" => {
                     props.cert_exceptions.set(engine::cert::Exception::list_from_json(value.unwrap_or(&Value::Null)));
+                    return;
+                }
+                "siteExceptions" => {
+                    let hosts = value.and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect();
+                    props.site_rules = browser_core::site::SiteRules { exceptions: std::rc::Rc::new(std::cell::RefCell::new(hosts)), ..Default::default() };
                     return;
                 }
                 "sortDownloads" => props.sort_downloads = value.and_then(Value::as_bool).unwrap_or(false),

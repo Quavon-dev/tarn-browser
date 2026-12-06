@@ -65,6 +65,7 @@ impl<D: Platform> Shell<D> {
             sort_downloads: props.sort_downloads,
             safe_browsing: props.safe_browsing,
             cert_exceptions: props.cert_exceptions,
+            site_exceptions: props.site_exceptions,
             load: (!self.filters_held).then(|| mini.load.clone()),
             assistant: None,
             extension_menu: Value::Null,

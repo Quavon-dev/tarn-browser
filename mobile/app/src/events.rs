@@ -254,6 +254,7 @@ impl<D: Platform> Shell<D> {
             page.error = None;
             page.cert = None;
             page.https = None;
+            page.blocked = None;
             page.upgrade.clear();
             page.engine_error_page = false;
         }

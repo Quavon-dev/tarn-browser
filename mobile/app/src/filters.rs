@@ -110,7 +110,14 @@ impl<D: Platform> Shell<D> {
             page.loading = false;
         }
         let by_page = self.by_page.contains(&key);
-        if category.warns() {
+        if category.warns() && !popup && self.model.tab(key).is_some() {
+            if let Some(page) = self.pages.get_mut(&key) {
+                page.blocked = Some((parsed.to_string(), category));
+            }
+            if self.model.active == Some(key) {
+                browser_core::prompts::restart(&mut self.warning_shown, std::time::Instant::now());
+            }
+        } else if category.warns() {
             let message = engine::nav_policy::blocked_message(category, &parsed);
             self.notice = Some(format!("{}. {message} {}", warning_heading(category), warning_reason(category, "device")));
         } else if popup || by_page {
@@ -123,7 +130,50 @@ impl<D: Platform> Shell<D> {
     }
 }
 
+impl<D: Platform> Shell<D> {
+    /// "Visit Anyway" on a malware warning: lets this exact host through in the tab's profile until
+    /// quit, then loads it as the user's own navigation. Presses in the first moments after the
+    /// page showed are ignored.
+    pub fn visit_anyway(&mut self) {
+        let Some(key) = self.model.active else { return };
+        let Some((url, category)) = self.pages.get(&key).and_then(|p| p.blocked.clone()) else { return };
+        if category != Category::Malware || !browser_core::prompts::stable(self.warning_shown, std::time::Instant::now()) {
+            return;
+        }
+        let Some(profile) = self.model.profile_of(&self.core, key) else { return };
+        let Some(host) = Url::parse(&url).ok().and_then(|u| browser_core::site::site_host(&u).map(str::to_owned)) else { return };
+        let Some(rules) = self.core.profiles.borrow().get(&(key.private, profile)).map(|rt| rt.rules.clone()) else { return };
+        rules.exceptions.borrow_mut().insert(host);
+        self.load_in(key, &url, None);
+    }
+}
+
 pub struct SetsChange {
     pub keep: Vec<Category>,
     pub read: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use crate::data::Memory;
+    use crate::shell::Shell;
+
+    #[test]
+    fn a_malware_load_shows_the_warning_page_and_visit_anyway_lets_the_host_through() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut shell = Shell::<Memory>::open(dir.path());
+        let key = shell.new_tab(Some("https://ok.test/")).unwrap();
+        shell.listed(key, "https://evil.test/x", "malware", false);
+        assert_eq!(shell.pages[&key].blocked.as_ref().map(|(u, _)| u.as_str()), Some("https://evil.test/x"));
+        shell.visit_anyway();
+        assert!(shell.profile_props().unwrap().site_exceptions.is_empty(), "a press as the page appears is ignored");
+        shell.warning_shown = Instant::now() - Duration::from_secs(5);
+        shell.visit_anyway();
+        assert_eq!(shell.profile_props().unwrap().site_exceptions, ["evil.test"]);
+        assert!(shell.pages[&key].blocked.is_none(), "the page loads again");
+        shell.listed(key, "https://adult.test/", "adult", true);
+        assert!(shell.pages[&key].blocked.is_none(), "a refused pop-up keeps the notice");
+    }
 }
