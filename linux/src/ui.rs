@@ -228,6 +228,8 @@ pub struct Ui {
     reader_width: Signal<usize>,
     reader_speed: Signal<usize>,
     speaking: Signal<bool>,
+    /// Where Read Aloud stopped while it is paused.
+    speech_paused: Signal<Option<(TabKey, usize)>>,
     toast_timer: Signal<u64>,
     toast_clock: Signal<Option<browser_core::toast::Countdown>>,
     pointer: tarn_nsh_shared::request::Pointer,
@@ -3477,6 +3479,7 @@ fn ui_for(window: u64, mut browser: Browser) -> Ui {
         reader_width: signal(0),
         reader_speed: signal(0),
         speaking: signal(false),
+        speech_paused: signal(None),
         toast_timer: signal(0),
         toast_clock: signal(None),
         pointer: tarn_nsh_shared::request::pointer(PROMPT_RADIUS),
@@ -3630,8 +3633,10 @@ fn browser_window(ui: Ui) -> AnyElement {
     });
     drop(set_interval(engine::lifecycle::PING_EVERY, move || ping(ui)));
     drop(set_interval(SAMPLE_TICK, move || {
-        if ui.speaking.get_untracked() && !crate::speech::speaking() {
+        let reading = ui.snap.with_untracked(|s| s.reader.as_ref().map(|r| r.key));
+        if ui.speaking.get_untracked() && ui.speech_paused.get_untracked().is_none_or(|(key, _)| Some(key) != reading) && !crate::speech::speaking() {
             ui.speaking.set(false);
+            ui.speech_paused.set(None);
         }
         sample(ui);
     }));

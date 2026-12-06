@@ -292,6 +292,7 @@ impl Browser {
                 Block::Paragraph(t) => (t, false),
             })
             .collect();
+        self.close_reader();
         self.reader = Some(ReaderView { key, title: engine::view_policy::title(&title), byline, blocks });
     }
 

@@ -902,7 +902,7 @@ pub fn reader_view(ui: Ui) -> AnyElement {
                 let reader = ui.snap.with(|s| s.reader.clone())?;
                 let (size, width, speed) = (ui.reader_size.get(), ui.reader_width.get(), ui.reader_speed.get());
                 let size_px = READER_SIZES[size];
-                let speaking = ui.speaking.get();
+                let (speaking, paused) = (ui.speaking.get(), ui.speech_paused.get());
                 let mut tools = view()
                     .flex_row()
                     .flex_wrap()
@@ -917,18 +917,30 @@ pub fn reader_view(ui: Ui) -> AnyElement {
                         move |ix| ui.reader_width.set(ix),
                     ));
                 if speech::available() {
-                    let full = reader.text();
+                    let (full, key) = (reader.text(), reader.key);
+                    let label = match (speaking, paused) {
+                        (false, _) => "Read Aloud",
+                        (true, Some(_)) => "Resume",
+                        (true, None) => "Pause",
+                    };
                     tools = tools
-                        .child(pill(if speaking { "Stop" } else { "Read Aloud" }, move || {
-                            if ui.speaking.get_untracked() {
-                                speech::stop();
-                                ui.speaking.set(false);
-                            } else if speech::speak(&full, SPEEDS[ui.reader_speed.get_untracked()]) {
+                        .child(pill(label, move || {
+                            let from = match (ui.speaking.get_untracked(), ui.speech_paused.get_untracked()) {
+                                (true, None) => {
+                                    ui.speech_paused.set(Some((key, speech::heard())));
+                                    return speech::stop();
+                                }
+                                (_, paused) => paused.filter(|(k, _)| *k == key).map_or(0, |(_, at)| at),
+                            };
+                            ui.speech_paused.set(None);
+                            if speech::speak(&full, from, SPEEDS[ui.reader_speed.get_untracked()]) {
                                 ui.speaking.set(true);
                             } else {
+                                ui.speaking.set(false);
                                 act(ui, |b| b.show_toast_as(browser_core::toast::Tone::Warning, "This computer could not start speaking", None));
                             }
                         }))
+                        .children(speaking.then(|| pill("Stop", move || stop_reading(ui))))
                         .child(pill(format!("{}×", SPEEDS[speed]), move || ui.reader_speed.update(|s| *s = (*s + 1) % SPEEDS.len())));
                 }
                 tools = tools
@@ -967,8 +979,14 @@ pub fn reader_view(ui: Ui) -> AnyElement {
     .into_element()
 }
 
-pub fn close_reader(ui: Ui) {
+fn stop_reading(ui: Ui) {
+    speech::stop();
     ui.speaking.set(false);
+    ui.speech_paused.set(None);
+}
+
+pub fn close_reader(ui: Ui) {
+    stop_reading(ui);
     act(ui, Browser::close_reader);
 }
 
