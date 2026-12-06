@@ -9,6 +9,8 @@ use url::Url;
 pub const MAX_INCOMING: usize = 10;
 pub const INCOMING_WINDOW: Duration = Duration::from_secs(10);
 pub const LOCALHOST_FROM_APPS: &str = "localhost_from_apps";
+pub const PRIVATE_WINDOW_ARG: &str = "--private-window";
+pub const BURNER_WINDOW_ARG: &str = "--burner-window";
 
 pub fn admit(seen: &mut Vec<Instant>, now: Instant, n: usize) -> usize {
     seen.retain(|at| now.duration_since(*at) < INCOMING_WINDOW);

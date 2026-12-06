@@ -115,6 +115,7 @@ thread_local! {
     static INCOMING: RefCell<Vec<std::time::Instant>> = const { RefCell::new(Vec::new()) };
     static PENDING_LINKS: RefCell<Vec<(Vec<String>, usize)>> = const { RefCell::new(Vec::new()) };
     static LAUNCH_ARGS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    static PENDING_MODE: Cell<Option<fn(&mut Browser)>> = const { Cell::new(None) };
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -3609,8 +3610,13 @@ fn browser_window(ui: Ui) -> AnyElement {
     for (urls, dropped) in PENDING_LINKS.take() {
         deliver_links(ui, &urls, dropped);
     }
+    if let Some(mode) = PENDING_MODE.take() {
+        act(ui, mode);
+    }
     let launch = LAUNCH_ARGS.take();
-    if !launch.is_empty() {
+    if let Some(mode) = window_mode(&launch) {
+        act(ui, mode);
+    } else if !launch.is_empty() {
         open_app_links(launch);
     }
     if browser_core::onboarding::needed(&core().disk)
@@ -3754,10 +3760,25 @@ pub fn App() -> impl IntoElement {
     view().size_full().child(when(move || ui.open.get(), move || browser_window(ui)))
 }
 
+fn window_mode(args: &[String]) -> Option<fn(&mut Browser)> {
+    match args {
+        [arg] if arg == browser_core::incoming::PRIVATE_WINDOW_ARG => Some(Browser::private_space),
+        [arg] if arg == browser_core::incoming::BURNER_WINDOW_ARG => Some(Browser::open_burner),
+        _ => None,
+    }
+}
+
 fn open_app_links(args: Vec<String>) {
     let windows = WINDOWS.with_borrow(Vec::clone);
     hide_closed_main(&windows);
     let now = std::time::Instant::now();
+    if let Some(mode) = window_mode(&args) {
+        if INCOMING.with_borrow_mut(|seen| browser_core::incoming::admit(seen, now, 1)) == 1 {
+            PENDING_MODE.set(Some(mode));
+            open_browser_window(Browser::window_row(&core(), SavedWindow::default()), None);
+        }
+        return;
+    }
     let (urls, dropped) = if args.is_empty() {
         if INCOMING.with_borrow_mut(|seen| browser_core::incoming::admit(seen, now, 1)) == 0 {
             return;
@@ -3828,6 +3849,15 @@ mod tests {
                 assert!(body.contains("glass::secure(") && !body.contains("glass::behind("), "{name} takes the secure glass");
             }
         }
+    }
+
+    #[test]
+    fn only_the_desktop_entrys_window_actions_open_a_private_or_burner_window() {
+        let args = |a: &[&str]| a.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        assert!(super::window_mode(&args(&["--private-window"])).is_some());
+        assert!(super::window_mode(&args(&["--burner-window"])).is_some());
+        assert!(super::window_mode(&args(&["--private-window", "https://a.test/"])).is_none(), "links still open as links");
+        assert!(super::window_mode(&args(&["https://a.test/"])).is_none());
     }
 
     #[test]
