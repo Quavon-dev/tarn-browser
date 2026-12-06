@@ -172,6 +172,13 @@ impl<D: Platform> Shell<D> {
         self.tone = shown;
     }
 
+    /// The download notices of the tab in front waiting behind the notice shown, nearest first.
+    pub fn notices_behind(&self) -> Vec<(String, browser_core::toast::Tone)> {
+        let active = self.model.active;
+        let waiting = self.download_notices.iter().filter(|n| n.2.is_none_or(|tab| Some(tab) == active));
+        browser_core::toast::behind(waiting, |n| self.notice.as_ref() == Some(&n.0)).into_iter().map(|n| (n.0.clone(), n.1)).collect()
+    }
+
     pub fn is_download_notice(&self) -> bool {
         self.front_download().is_some_and(|(text, ..)| self.notice.as_ref() == Some(text))
     }
@@ -846,3 +853,4 @@ impl<D: Platform> Shell<D> {
         Vec::new()
     }
 }
+

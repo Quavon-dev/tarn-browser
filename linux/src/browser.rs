@@ -426,7 +426,7 @@ impl Browser {
     }
 
     pub fn toasts_behind(&self) -> Vec<Toast> {
-        self.toasts_waiting.iter().take(browser_core::motion::STACK_SHOWN - 1).cloned().collect()
+        browser_core::toast::behind(self.toasts_waiting.iter().cloned(), |_| false)
     }
 
     pub fn expire_toast(&mut self, serial: u64) {
