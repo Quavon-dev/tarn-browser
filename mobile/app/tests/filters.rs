@@ -285,3 +285,11 @@ fn a_set_that_cannot_be_read_back_says_so_without_failing_the_update() {
     shell.sets_unread("signature check failed");
     assert!(shell.notice.as_deref().is_some_and(|n| n.contains("signature check failed")), "{:?}", shell.notice);
 }
+
+#[test]
+fn every_listed_site_switch_is_offered_with_the_desktop_default() {
+    for (_, key, default) in browser_core::site::SET_SWITCHES {
+        let offered = tarn_mobile::shell::FILTER_SWITCHES.iter().find(|(k, ..)| *k == key);
+        assert_eq!(offered.map(|(.., d)| *d), Some(default), "{key}");
+    }
+}

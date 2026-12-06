@@ -371,11 +371,11 @@ impl<D: Platform> Shell<D> {
         self.model.reload_space(&self.core);
     }
 
-    pub fn choose_space(&mut self, ix: usize, now: i64) {
+    pub fn choose_space(&mut self, ix: usize, now: i64) -> bool {
         if ix != self.model.space_ix {
             self.switched_at = Some(now);
         }
-        self.switch_space(ix);
+        self.switch_space(ix)
     }
 
     pub fn follow_schedule(&mut self, weekday: u8, hour: u8, now: i64) -> bool {
@@ -465,6 +465,22 @@ impl<D: Platform> Shell<D> {
                 true
             }
         }
+    }
+
+    pub fn space_rule_rows(&self) -> Vec<(Id, String, String)> {
+        let Some((false, profile)) = self.model.profile() else { return Vec::new() };
+        let name = |id| {
+            self.model
+                .spaces
+                .iter()
+                .find(|s| !s.private && s.space.id == id && s.space.profile_id == profile)
+                .map(|s| engine::view_policy::title(&s.space.name))
+        };
+        self.core.disk.space_rules().unwrap_or_default().into_iter().filter_map(|r| Some((r.id, r.host_pattern, name(r.space_id)?))).collect()
+    }
+
+    pub fn delete_space_rule(&mut self, id: Id) {
+        self.core.disk.delete_space_rule(id).ok();
     }
 
     pub fn snapshots(&self) -> Vec<Snapshot> {

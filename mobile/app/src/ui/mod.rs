@@ -70,6 +70,7 @@ pub enum Screen {
     Spaces,
     Find,
     Reader,
+    Source,
     FindTabs,
     Qr,
     Share,
@@ -392,6 +393,21 @@ impl Ui {
             s.toast_as(browser_core::toast::Tone::Success, "Copied".into());
             Vec::new()
         });
+    }
+
+    /// Switches to space `ix`. An empty space opens its start field where a keyboard is at hand;
+    /// on touch the keyboard stays closed, since it would cover the space the user just chose.
+    pub fn choose_space(self, ix: usize) {
+        let mut empty = false;
+        self.act(|s| {
+            empty = s.choose_space(ix, browser_core::now());
+            Vec::new()
+        });
+        if empty && self.mac.get_untracked() {
+            self.show(Screen::Browse);
+            self.new_tab.set(false);
+            self.edit_address();
+        }
     }
 
     pub fn edit_address(self) {
@@ -937,6 +953,7 @@ fn back(ui: Ui) -> bool {
 
 #[component]
 pub fn App() -> impl IntoElement {
+    engine::startup::mark("main");
     // Before the shell opens, so its first theme already knows whether glass can be drawn.
     tarn_nsh_shared::glass::set_available(cfg!(target_os = "ios") && os_version().0 >= 26);
     tarn_nsh_shared::motion::set_from_origin(true);
@@ -1084,6 +1101,12 @@ pub fn App() -> impl IntoElement {
         None if ui.screen.get_untracked() == Screen::Reader => ui.show(Screen::Browse),
         None => {}
     });
+    let source = move || ui.read(|s| s.source.as_ref().map(|(k, _)| *k));
+    effect(move || match source() {
+        Some(_) => ui.show(Screen::Source),
+        None if ui.screen.get_untracked() == Screen::Source => ui.show(Screen::Browse),
+        None => {}
+    });
     let follow = move || {
         if ui.editing.get_untracked() || !matches!(ui.screen.get_untracked(), Screen::Browse) {
             return;
@@ -1164,6 +1187,7 @@ pub fn App() -> impl IntoElement {
     filters::start(ui);
     space_share::opened(ui);
     let confirmations = tarn_nsh_shared::confirm::layer(ui.confirmations);
+    engine::startup::mark("first window render");
     tarn_nsh_shared::motion::watching(view())
         .flex_1()
         .pt_safe_area()

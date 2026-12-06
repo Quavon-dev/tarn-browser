@@ -507,7 +507,7 @@ fn space_items(bar: Bar) -> Vec<AnyElement> {
         .map(|(to, name, current)| {
             menu_check(name, current, move || {
                 bar.menu.set(None);
-                act(bar.ui, |s| s.choose_space(to, browser_core::now()));
+                bar.ui.choose_space(to);
             })
             .into_element()
         })
@@ -622,7 +622,7 @@ fn state_glyph(bar: Bar, key: TabKey, busy: impl Fn() -> bool + 'static) -> AnyE
     })
 }
 
-fn tab_row(bar: Bar, key: TabKey, depth: usize) -> View {
+fn tab_row(bar: Bar, key: TabKey, depth: usize, track: Option<motion::Track>) -> View {
     let ui = bar.ui;
     let hovered = signal(false);
     let active = move || ui.read(|s| s.model.active == Some(key));
@@ -667,14 +667,14 @@ fn tab_row(bar: Bar, key: TabKey, depth: usize) -> View {
         .pr(px(2.))
         .gap(px(CLOSE_GAP))
         .rounded(px(Theme::radius_row()))
-        .bg(move || if under() && !active() { Theme::hover() } else { Theme::clear() })
+        .bg(move || if under() && !active() && track.is_none() { Theme::hover() } else { Theme::clear() })
         .group()
         .border_1()
         .border_color(Theme::clear)
         .bind_motion(&sweep)
         // Glass behind the row, not around it, so its buttons are not drawn as glass of their own.
-        .child(view().absolute().inset_0().rounded(px(Theme::radius_row())).liquid_when(active))
-        .child(motion::highlight(move || active() && Theme::liquid().is_none(), Theme::selected, Theme::radius_row()))
+        .child(view().absolute().inset_0().rounded(px(Theme::radius_row())).liquid_when(move || active() && track.is_none()))
+        .child(motion::highlight(move || active() && Theme::liquid().is_none() && track.is_none(), Theme::selected, Theme::radius_row()))
         // Over the highlight, so a press shows on the selected tab too.
         .child(view().absolute().inset_0().rounded(px(Theme::radius_row())).group_active(|s| s.bg(Theme::pressed())))
         .child(dynamic(move || {
@@ -710,17 +710,22 @@ fn tab_row(bar: Bar, key: TabKey, depth: usize) -> View {
         }))
         .child(state_glyph(bar, key, shown))
         .child(when(closable, move || close.clone()));
-    draggable(bar, key, with_menu(bar, Target::Tab(key), crate::ui::split::swipe_to_page(ui, key, move || bar.renaming.get_untracked() == Some(key), row)))
-        .on_mouse_enter(move |_: &MouseEvent| {
+    let row =
+        draggable(bar, key, with_menu(bar, Target::Tab(key), crate::ui::split::swipe_to_page(ui, key, move || bar.renaming.get_untracked() == Some(key), row)));
+    match track {
+        Some(track) => track.row(key.id.cast_unsigned(), active, row),
+        None => row,
+    }
+    .on_mouse_enter(move |_: &MouseEvent| {
+        bar.slid.set(None);
+        hovered.set(true);
+    })
+    .on_mouse_leave(move |_: &MouseEvent| {
+        if bar.slid.get_untracked() == Some(key) {
             bar.slid.set(None);
-            hovered.set(true);
-        })
-        .on_mouse_leave(move |_: &MouseEvent| {
-            if bar.slid.get_untracked() == Some(key) {
-                bar.slid.set(None);
-            }
-            hovered.set(false);
-        })
+        }
+        hovered.set(false);
+    })
 }
 
 /// `key`'s title, noted for the ghost its row leaves when the tab closes.
@@ -859,14 +864,14 @@ fn summary_row(ui: Ui, (urls, count): (Vec<String>, usize)) -> View {
         .child((count > 0).then(|| text(count.to_string()).text_size(px(TEXT_SMALL)).text_color(Theme::muted).pl_1().pr(px(6.))))
 }
 
-fn row(bar: Bar, r: &Row) -> View {
+fn row(bar: Bar, r: &Row, track: Option<motion::Track>) -> View {
     match &r.kind {
-        RowKind::Tab(key) => tab_row(bar, *key, r.depth),
+        RowKind::Tab(key) => tab_row(bar, *key, r.depth, track),
         RowKind::Split(panes) => view()
             .flex_row()
             .gap(move || px(Theme::row_gap()))
             .pl(px(indent(bar, r.depth)))
-            .children(panes.iter().map(|k| view().flex_1().min_w(px(0.)).child(tab_row(bar, *k, 0)))),
+            .children(panes.iter().map(|k| view().flex_1().min_w(px(0.)).child(tab_row(bar, *k, 0, None)))),
         RowKind::Folder(id) => folder_row(bar, *id, r.depth),
     }
 }
@@ -911,7 +916,7 @@ fn folder_row(bar: Bar, id: Id, depth: usize) -> View {
 
 fn pinned_block(bar: Bar, block: Vec<Row>) -> View {
     let ui = bar.ui;
-    let list = view().flex_col().gap(move || px(Theme::row_gap())).children(block.iter().map(|r| row(bar, r)));
+    let list = view().flex_col().gap(move || px(Theme::row_gap())).children(block.iter().map(|r| row(bar, r, None)));
     let Some(RowKind::Folder(id)) = block.first().map(|r| r.kind.clone()) else { return list };
     let open = move || ui.read(|s| s.model.expanded.contains(&id));
     if bar.look.get_untracked().cards {
@@ -1197,7 +1202,7 @@ fn group_card(bar: Bar, id: Id) -> View {
                 inner.child(each(
                     tabs,
                     |r: &Row| r.clone(),
-                    move |r, ix| view().flex_col().bind_motion(&opening.row(ix.get_untracked())).child(row(bar, &r.get_untracked())).into_element(),
+                    move |r, ix| view().flex_col().bind_motion(&opening.row(ix.get_untracked())).child(row(bar, &r.get_untracked(), None)).into_element(),
                 ))
             },
         ));
@@ -1207,6 +1212,7 @@ fn group_card(bar: Bar, id: Id) -> View {
 fn ephemeral(bar: Bar) -> View {
     let ui = bar.ui;
     let area = view().flex_col().gap(move || px(Theme::row_gap())).min_h(px(120.)).pb(move || px(Theme::tab_row() * 2.)).child(new_tab_row(bar));
+    let track = motion::Track::new(false);
     let groups = each(
         move || ui.read(|s| s.model.groups.iter().map(|g| g.id).filter(|id| Some(*id) != s.model.top_group()).collect::<Vec<_>>()),
         |id: &Id| *id,
@@ -1224,9 +1230,10 @@ fn ephemeral(bar: Bar) -> View {
         |(gone, g): &(bool, Ghost<Row>)| (*gone, g.row.clone()),
         move |item, _| match item.get_untracked() {
             (true, ghost) => leaving_row(&ghost.face, ghost.row.depth, MotionChannel::TranslateX, -SWEEP * 1.5),
-            (false, g) => row(bar, &g.row).into_element(),
+            (false, g) => row(bar, &g.row, Some(track)).into_element(),
         },
     );
+    let loose = track.around(Theme::selected, Theme::hover, Theme::radius_row(), vec![loose.into_element()]).flex_col().gap(move || px(Theme::row_gap()));
     spot(bar, Spot::Loose, area.child(loose).child(groups))
 }
 
@@ -1458,7 +1465,7 @@ fn space_dots(bar: Bar) -> View {
     });
     let pick = move |ix| {
         motion::space_switch();
-        act(ui, move |s| s.choose_space(ix, browser_core::now()));
+        ui.choose_space(ix);
     };
     tarn_nsh_shared::sidebar::space_dots(dots, more, pick, move || open_menu(bar, Target::Space, Point::new(Points(0.), Points(0.))))
 }
@@ -1539,11 +1546,9 @@ pub(super) fn sidebar(ui: Ui) -> impl IntoElement {
                     swipe.set(state);
                     if let Some(step) = step {
                         tarn_nsh_shared::motion::space_switch();
-                        act(ui, |s| {
-                            if let Some(ix) = s.neighbour_space(step) {
-                                s.choose_space(ix, browser_core::now());
-                            }
-                        });
+                        if let Some(ix) = ui.read(|s| s.neighbour_space(step)) {
+                            ui.choose_space(ix);
+                        }
                     }
                 })
                 .child(tile_row)
@@ -1617,11 +1622,13 @@ fn strip_chip(ui: Ui, (key, pinned): (TabKey, bool)) -> AnyElement {
         .h(move || px(Theme::tab_row()))
         .gap(px(8.))
         .rounded(px(Theme::radius_row()))
-        .bg(move || if active() { Theme::selected() } else { Theme::clear() })
+        .relative()
+        .bg(move || if active() && Theme::liquid().is_none() { Theme::selected() } else { Theme::clear() })
         .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Theme::pressed())))
-        .style_with(move |s| if active() { s.shadow(Theme::raise()) } else { s })
+        .style_with(move |s| if active() && Theme::liquid().is_none() { s.shadow(Theme::raise()) } else { s })
         .smooth()
         .bind_motion(&rise)
+        .child(view().absolute().inset_0().rounded(px(Theme::radius_row())).liquid_when(active))
         .child(view().w(px(GLYPH)).h(px(GLYPH)).flex_none().items_center().justify_center().child(tab_icon(ui, key, GLYPH, 14.)));
     if pinned {
         return chip.w(move || px(Theme::tab_row() + 6.)).justify_center().into_element();

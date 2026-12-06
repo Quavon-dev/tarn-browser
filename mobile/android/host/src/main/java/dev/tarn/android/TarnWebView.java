@@ -416,7 +416,7 @@ final class TarnWebView implements NshComponent {
         return web == null || !javaScriptOn || page == null || levelFor(page.url()) == Native.LOCKDOWN;
     }
 
-    private static String decoded(String json) {
+    static String decoded(String json) {
         if (json == null) return null;
         try {
             return new JSONTokener(json).nextValue() instanceof String text ? text : null;
@@ -480,6 +480,7 @@ final class TarnWebView implements NshComponent {
                 int max = args.get("maxChars") instanceof Number n ? n.intValue() : 0;
                 runSync(page == null ? null : Native.pageTextScript(url, max), text -> emit("pageText", "seq", seq, "url", url, "text", text));
             }
+            case "readSource" -> runSync(page == null ? null : Native.pageSourceScript(url), text -> emit("pageSource", "seq", seq, "url", url, "text", text));
             case "readIconLinks" -> runAsync(page == null ? null : Native.iconLinksScript(url), SCRIPT_WAIT_MS, text -> emit("iconLinks", "seq", seq, "url", url, "text", text));
             case "fetchIcon" -> {
                 List<String> urls = new ArrayList<>();
@@ -1834,6 +1835,11 @@ final class TarnWebView implements NshComponent {
     }
 
     private class Chrome extends WebChromeClient {
+        @Override
+        public void onCloseWindow(WebView window) {
+            if (window == web) emit("closed");
+        }
+
         @Override
         public void onReceivedTitle(WebView view, String title) {
             emit("title", "title", title == null ? "" : title);

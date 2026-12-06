@@ -24,8 +24,14 @@ use crate::data::Platform;
 pub const SUGGESTIONS: usize = 6;
 /// A phone or tablet keeps six tabs live unless Settings says otherwise, where the desktop clients keep ten.
 pub const LIVE_TABS_DEFAULT: usize = 1;
-pub const FILTER_SWITCHES: [(&str, &str, bool); 4] =
-    [("block_ads", "Ads", true), ("block_trackers", "Trackers", true), ("block_annoyances", "Cookie banners", true), ("block_malware", "Malware", true)];
+pub const FILTER_SWITCHES: [(&str, &str, bool); 6] = [
+    ("block_ads", "Ads", true),
+    ("block_trackers", "Trackers", true),
+    ("block_annoyances", "Cookie banners", true),
+    ("block_malware", "Malware", true),
+    ("block_popups", "Pop-ups and ad redirects", true),
+    ("block_adult", "Adult content", false),
+];
 pub const BURNER_PREFIX: &str = "burner:";
 /// What Android's main process writes into a new private session's data folder before starting it: `prefs::looks` of the main store.
 pub const LOOKS_FILE: &str = "looks.json";
@@ -177,6 +183,8 @@ pub struct Shell<D: Platform> {
     pub transfers: Vec<crate::scripts::Transfer>,
     pub transfers_moved: std::time::Instant,
     pub reader: Option<crate::scripts::Reader>,
+    /// View Page Source: the tab and the markup it held.
+    pub source: Option<(TabKey, String)>,
     pub find_tabs: crate::scripts::FindTabs,
     pub picking: Option<(TabKey, u64)>,
     /// Capture Element waiting for its pick: the tab, the request and the visible page in CSS pixels.
@@ -231,6 +239,7 @@ pub(crate) fn downloads_sink() -> Rc<dyn Fn(engine::Event)> {
 impl<D: Platform> Shell<D> {
     pub fn open(dir: &Path) -> Self {
         let core = Core::open(dir, false);
+        engine::startup::mark("store open");
         if D::private_process()
             && let Ok(file) = std::fs::File::open(dir.join(LOOKS_FILE))
         {
@@ -281,6 +290,7 @@ impl<D: Platform> Shell<D> {
             transfers: Vec::new(),
             transfers_moved: std::time::Instant::now(),
             reader: None,
+            source: None,
             find_tabs: crate::scripts::FindTabs::default(),
             picking: None,
             capturing: None,
@@ -758,6 +768,9 @@ impl<D: Platform> Shell<D> {
         if self.reader.as_ref().is_some_and(|r| r.key == key) {
             self.reader = None;
         }
+        if self.source.as_ref().is_some_and(|(k, _)| *k == key) {
+            self.source = None;
+        }
         self.visits.remove(&key);
         self.crashed.remove(&key);
     }
@@ -813,14 +826,15 @@ impl<D: Platform> Shell<D> {
         !D::private_process()
     }
 
-    pub fn switch_space(&mut self, ix: usize) {
+    /// Whether the space had no tab, so the switch opened an empty one.
+    pub fn switch_space(&mut self, ix: usize) -> bool {
         if !self.model.spaces.get(ix).is_some_and(Self::shows) {
-            return;
+            return false;
         }
         let _span = (ix != self.model.space_ix).then(|| engine::startup::span(engine::startup::SPACE_SWITCH)).flatten();
         let leaving_burner = self.in_burner() && ix != self.model.space_ix;
         if self.model.switch_space(&self.core, ix).is_none() {
-            return;
+            return false;
         }
         if leaving_burner {
             self.drop_burner();
@@ -836,9 +850,13 @@ impl<D: Platform> Shell<D> {
         }
         self.ensure_extensions();
         match self.model.pick(|_| false) {
-            Some(key) => self.activate(key),
+            Some(key) => {
+                self.activate(key);
+                false
+            }
             None => {
                 self.new_tab(None);
+                true
             }
         }
     }
@@ -928,7 +946,8 @@ impl<D: Platform> Shell<D> {
         self.model.closed_tabs.retain(&self.model.spaces);
         if self.model.current_space().is_none() {
             let ix = self.model.spaces.iter().position(|s| Some((s.private, s.space.profile_id)) == profile).unwrap_or(0);
-            return self.switch_space(ix);
+            self.switch_space(ix);
+            return;
         }
         self.model.reload_space(&self.core);
         if self.model.active.is_some_and(|k| gone.contains(&k)) {
@@ -1030,6 +1049,22 @@ impl<D: Platform> Shell<D> {
             self.push_rules(id, std::time::Instant::now());
         }
         true
+    }
+
+    pub fn site_overrides(&self) -> Vec<(String, ShieldLevel)> {
+        let Some(profile) = self.model.profile() else { return Vec::new() };
+        let profiles = self.core.profiles.borrow();
+        let Some(rt) = profiles.get(&profile) else { return Vec::new() };
+        let mut list: Vec<_> = rt.overrides.borrow().iter().map(|(h, l)| (h.clone(), *l)).collect();
+        list.sort();
+        list
+    }
+
+    pub fn remove_site_override(&mut self, host: &str) {
+        let Some((private, id)) = self.model.profile() else { return };
+        if self.core.set_site_override(private, id, host, None).is_ok() && !private {
+            self.push_rules(id, std::time::Instant::now());
+        }
     }
 
     pub fn default_level(&self) -> ShieldLevel {

@@ -334,6 +334,11 @@ define_class!(
     }
 
     unsafe impl WKUIDelegate for Handler {
+        #[unsafe(method(webViewDidClose:))]
+        fn did_close(&self, _web: &WebView) {
+            self.emit("closed", serde_json::Value::Null);
+        }
+
         #[unsafe(method(webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:))]
         fn create(&self, web: &WebView, _configuration: &WKWebViewConfiguration, action: &WKNavigationAction, _features: &WKWindowFeatures) -> *mut WebView {
             if let Some(inner) = self.inner() {

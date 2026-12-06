@@ -107,6 +107,8 @@ final class Native {
 
     static native String pageTextScript(String page, int maxChars);
 
+    static native String pageSourceScript(String page);
+
     static native String iconLinksScript(String page);
 
     static native String fetchIconScript(String page, String[] urls);
@@ -138,6 +140,8 @@ final class Native {
     static native String mediaStateScript();
 
     static native String keepScript();
+
+    static native String popupSizeScript();
 
     static native String liveItemsScript(String page);
 

@@ -1842,3 +1842,28 @@ fn a_closed_tabs_deck_still_never_reaches_the_tab_that_reuses_its_id() {
         assert!(shell.model.visible_tab_order().iter().all(|k| shell.stills.get(*k).is_none()));
     }
 }
+
+#[test]
+fn a_page_that_closes_its_window_closes_its_tab() {
+    let (_dir, mut shell) = open();
+    finish(&mut shell, "https://a.test/", "A");
+    shell.new_tab(Some("https://sign-in.test/"));
+    let popup = active(&shell);
+    assert_eq!(shell.tab_count(), 2);
+    shell.event(popup, "closed", &Value::Null, 3);
+    assert_eq!(shell.tab_count(), 1);
+    assert_ne!(shell.model.active, Some(popup));
+}
+
+#[test]
+fn switching_to_a_space_without_tabs_says_it_opened_an_empty_one() {
+    let (_dir, mut shell) = open();
+    assert!(add_space(&mut shell, "Work"));
+    let work = shell.model.space_ix;
+    let tab = active(&shell);
+    assert!(!shell.choose_space(0, 1), "Home still has its tab");
+    shell.core.disk.delete_tab(tab.id).unwrap();
+    shell.model.reload_spaces(&shell.core);
+    assert!(shell.choose_space(work, 2));
+    assert_eq!(shell.tab_count(), 1);
+}

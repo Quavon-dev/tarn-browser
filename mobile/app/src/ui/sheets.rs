@@ -78,9 +78,18 @@ pub fn insert_snippet(ui: Ui) -> impl IntoElement {
         .child(rows)
 }
 
+pub fn source(ui: Ui) -> impl IntoElement {
+    dynamic(move || {
+        let markup = ui.read(|s| s.source.as_ref().map(|(_, t)| t.clone()))?;
+        let mono = if cfg!(target_os = "ios") { "Menlo" } else { "monospace" };
+        Some(text(markup).font_family(mono).text_size(px(crate::theme::TEXT_SMALL)).text_color(Theme::text).selectable(true).px_1())
+    })
+}
+
 pub fn reader(ui: Ui) -> impl IntoElement {
     let size = signal(TEXT_TITLE);
     let speaking = signal(false);
+    let paused = signal(false);
     cleanup(crate::platform::stop_speaking);
     let article = move || ui.read(|s| s.reader.clone());
     view()
@@ -93,10 +102,23 @@ pub fn reader(ui: Ui) -> impl IntoElement {
                 .child(pill("A−", move || size.update(|s| *s = (*s - 2.).max(TEXT_TITLE - 4.))).accessibility_label("Smaller Text"))
                 .child(pill("A+", move || size.update(|s| *s = (*s + 2.).min(TEXT_TITLE + 10.))).accessibility_label("Larger Text"))
                 .child(dynamic(move || {
+                    speaking.get().then(|| {
+                        pill(if paused.get() { "Resume" } else { "Pause" }, move || {
+                            if paused.get_untracked() {
+                                crate::platform::resume_speaking();
+                            } else {
+                                crate::platform::pause_speaking();
+                            }
+                            paused.update(|p| *p = !*p);
+                        })
+                    })
+                }))
+                .child(dynamic(move || {
                     if speaking.get() {
                         accent_pill("Stop Reading", move || {
                             crate::platform::stop_speaking();
                             speaking.set(false);
+                            paused.set(false);
                         })
                     } else {
                         pill("Read Aloud", move || {
@@ -1165,6 +1187,7 @@ pub fn licence(ix: usize) -> impl IntoElement {
 pub fn heading_for(screen: Screen) -> Option<&'static str> {
     Some(match screen {
         Screen::Reader => "Reader",
+        Screen::Source => "Page Source",
         Screen::FindTabs => "Find in Tabs",
         Screen::Qr => "QR Code",
         Screen::Snippets => "Insert Snippet",

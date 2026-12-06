@@ -450,6 +450,9 @@ pub fn page_colour(answer: &str) -> Option<u32> {
     Some(u32::from_be_bytes([r, g, b, a]))
 }
 
+/// The most of a page's markup View Page Source shows, in UTF-16 code units.
+pub const SOURCE_MAX_CHARS: usize = 512 * 1024;
+
 /// The page's markup as it is now, its doctype first and without Shield's site styles, cut after
 /// `max_chars`; empty once the tab shows another origin. It copies the document the tab holds into
 /// an inert one, so nothing is requested again and none of the page's code runs. An async function

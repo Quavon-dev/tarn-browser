@@ -62,6 +62,14 @@ pub fn stop_speaking() {
     crate::host::call_string("stopSpeaking", "");
 }
 
+pub fn pause_speaking() {
+    crate::host::call_string("pauseSpeaking", "");
+}
+
+pub fn resume_speaking() {
+    crate::host::call_string("resumeSpeaking", "");
+}
+
 pub fn fetch(url: &str, max: u64) -> crate::host::Fetched {
     use browser_core::github::{CONNECT_TIMEOUT_SECS, TIMEOUT_SECS, USER_AGENT};
     crate::host::fetch(url, max, USER_AGENT, CONNECT_TIMEOUT_SECS * 1000, TIMEOUT_SECS * 1000)

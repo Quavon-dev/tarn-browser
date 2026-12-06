@@ -307,6 +307,25 @@ fn the_reader_probes_after_a_load_and_parses_only_the_current_pages_article() {
     assert!(shell.reader.is_none(), "a navigation closes the reader");
 }
 
+#[test]
+fn view_source_shows_the_current_pages_markup_until_the_page_changes() {
+    let (_dir, mut shell) = open();
+    visit(&mut shell, "https://a.test/", "A");
+    let key = active(&shell);
+    let args = command(&shell.view_source(), "readSource").unwrap().clone();
+    shell.event(key, "pageSource", &json!({ "seq": seq(&args), "url": "https://a.test/", "text": "" }), 3);
+    assert!(shell.source.is_none());
+    assert_eq!(shell.notice.as_deref(), Some("Tarn can't read this page's source."));
+    let args = command(&shell.view_source(), "readSource").unwrap().clone();
+    shell.event(key, "pageSource", &json!({ "seq": seq(&args), "url": "https://a.test/", "text": "<html></html>" }), 3);
+    assert_eq!(shell.source, Some((key, "<html></html>".to_owned())));
+    assert!(shell.view_source().is_empty() && shell.source.is_none(), "View Page Source again shows the page");
+    let args = command(&shell.view_source(), "readSource").unwrap().clone();
+    shell.event(key, "pageSource", &json!({ "seq": seq(&args), "url": "https://a.test/", "text": "<html></html>" }), 3);
+    shell.event(key, "committed", &json!({ "url": "https://a.test/next", "title": "", "canGoBack": true, "canGoForward": false }), 4);
+    assert!(shell.source.is_none(), "leaving the page closes its source");
+}
+
 struct PageWorld(Memory);
 
 impl Platform for PageWorld {
