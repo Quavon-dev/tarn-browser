@@ -3336,6 +3336,7 @@ fn new_ui(row: SavedWindow, torn: Option<browser_core::tabs::Torn>) -> Ui {
 }
 
 fn ui_for(window: u64, mut browser: Browser) -> Ui {
+    crate::webview::filters::prepare_builtin();
     browser.downloads = BROWSERS.with_borrow(|windows| windows.values().next().map(|b| b.downloads.clone())).unwrap_or_default();
     let auto_hide = browser.auto_hide_sidebar() || browser.tabs_on_top();
     BROWSERS.with_borrow_mut(|windows| windows.insert(window, browser));

@@ -9,7 +9,7 @@ use std::sync::Arc;
 use browser_core::site::Sets;
 use engine::nav_policy::Site;
 use shield::domains::DomainSet;
-use shield::rules::{builtin_rules, youtube_rules};
+use shield::rules::{builtin_id, builtin_rules, youtube_rules};
 use shield::youtube;
 use shield::{Category, ShieldLevel};
 use url::Url;
@@ -257,17 +257,33 @@ pub fn with_filters(level: ShieldLevel, groups: Vec<String>, then: impl FnOnce(R
                 all
             }));
         };
-        if let Some(filter) = BUILTIN.with_borrow(|b| b.get(&level).cloned()) {
-            return finish(Ok(filter));
-        }
-        glib::MainContext::default().spawn_local(async move {
-            let result = compile(format!("tarn-builtin-{}", level.as_str()), builtin_rules(&level.policy())).await;
-            if let Ok(filter) = &result {
-                BUILTIN.with_borrow_mut(|b| b.insert(level, filter.clone()));
-            }
-            finish(result);
-        });
+        glib::MainContext::default().spawn_local(async move { finish(builtin(level).await) });
     }));
+}
+
+pub fn prepare_builtin() {
+    for level in ShieldLevel::ALL {
+        glib::MainContext::default().spawn_local(async move { drop(builtin(level).await) });
+    }
+}
+
+async fn builtin(level: ShieldLevel) -> Result<UserContentFilter, String> {
+    if let Some(filter) = BUILTIN.with_borrow(|b| b.get(&level).cloned()) {
+        return Ok(filter);
+    }
+    let id = builtin_id("tarn-builtin-", level);
+    let store = STORE.with(Clone::clone);
+    let result = match store.load_future(&id).await {
+        Ok(filter) => Ok(filter),
+        Err(_) => {
+            store.remove_future(&format!("tarn-builtin-{}", level.as_str())).await.ok();
+            compile(id, builtin_rules(&level.policy())).await
+        }
+    };
+    if let Ok(filter) = &result {
+        BUILTIN.with_borrow_mut(|b| b.insert(level, filter.clone()));
+    }
+    result
 }
 
 /// Compiles one rule list; `then` gets `None` when it failed.
