@@ -754,3 +754,19 @@ fn a_plain_http_load_an_https_only_level_stops_shows_the_https_page() {
     b.leave_blocked();
     assert!(b.pages[&key].https.is_none());
 }
+
+#[test]
+fn a_switch_the_store_refuses_keeps_its_stored_value_and_warns() {
+    let (dir, mut b) = browser();
+    let writer = store::Store::open(dir.path()).unwrap();
+    writer
+        .batch(|s| {
+            s.set_setting("held", "on")?;
+            b.set_pref(browser_core::prefs::NEW_TAB_START_PAGE, false);
+            Ok(())
+        })
+        .unwrap();
+    assert!(b.pref(browser_core::prefs::NEW_TAB_START_PAGE));
+    let toast = b.toast.as_ref().unwrap();
+    assert_eq!((toast.text.as_str(), toast.tone), ("Tarn could not save this setting.", browser_core::toast::Tone::Warning));
+}

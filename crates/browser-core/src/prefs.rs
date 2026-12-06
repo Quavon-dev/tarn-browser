@@ -130,6 +130,12 @@ pub fn set_switch(store: &Store, switch: Switch, on: bool) -> bool {
     if switch == SHIELD_SITES { set_shield_sites(store, on) } else { switch.set(store, on) }
 }
 
+/// The warning a client shows when writing the switch stored under `key` failed.
+pub fn not_saved(key: &str) -> String {
+    let name = crate::onboarding::privacy::CHOICES.iter().find(|c| c.switch.key == key).map_or("this setting", |c| c.name);
+    format!("Tarn could not save {name}.")
+}
+
 pub fn set_shield_sites(store: &Store, on: bool) -> bool {
     (on || store.clear_shield_sites().is_ok()) && SHIELD_SITES.set(store, on)
 }
@@ -362,6 +368,12 @@ mod tests {
         let active = lib::current(&fresh, false, false);
         assert_eq!((active.id, active.notice), (crate::theme::ThemeRef::DARK, None), "a withdrawn theme stays behind");
         assert!(fresh.themes().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_failed_write_names_the_privacy_choice_or_the_setting() {
+        assert_eq!(not_saved(crate::extensions::EVERY_SITE_SETTING), "Tarn could not save Extensions use every site they list.");
+        assert_eq!(not_saved(NEW_TAB_START_PAGE.key), "Tarn could not save this setting.");
     }
 
     #[test]

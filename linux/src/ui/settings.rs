@@ -824,7 +824,9 @@ fn pane_body(ui: Ui, pane: Pane, head: View) -> Option<View> {
                             "The command card with the search field, or the start page.",
                             None,
                             choices("New tab opens", vec![(false, "Command card".to_owned()), (true, "Start page".to_owned())], start_page, move |on| {
-                                act(ui, move |b| b.set_pref(NEW_TAB_START_PAGE, on))
+                                act(ui, move |b| {
+                                    b.set_pref(NEW_TAB_START_PAGE, on);
+                                })
                             }),
                         ))
                         .child(choice(
@@ -832,7 +834,9 @@ fn pane_body(ui: Ui, pane: Pane, head: View) -> Option<View> {
                             "Which neighbour becomes active.",
                             None,
                             choices("After closing a tab", vec![(false, "Next".to_owned()), (true, "Previous".to_owned())], previous, move |on| {
-                                act(ui, move |b| b.set_pref(CLOSE_SELECTS_PREVIOUS, on))
+                                act(ui, move |b| {
+                                    b.set_pref(CLOSE_SELECTS_PREVIOUS, on);
+                                })
                             }),
                         ))
                         .child(choice(
@@ -843,11 +847,19 @@ fn pane_body(ui: Ui, pane: Pane, head: View) -> Option<View> {
                                 "A tab dragged out of the window opens",
                                 vec![(true, "Temporary window".to_owned()), (false, "Full window".to_owned())],
                                 tear_off,
-                                move |on| act(ui, move |b| b.set_pref(TEAR_OFF_TEMPORARY, on)),
+                                move |on| {
+                                    act(ui, move |b| {
+                                        b.set_pref(TEAR_OFF_TEMPORARY, on);
+                                    })
+                                },
                             ),
                         ))
                         .child(described(
-                            switch(gestures, "Touchpad gestures", move || act(ui, |b| b.set_pref(GESTURES, !b.pref(GESTURES)))),
+                            switch(gestures, "Touchpad gestures", move || {
+                                act(ui, |b| {
+                                    b.set_pref(GESTURES, !b.pref(GESTURES));
+                                })
+                            }),
                             "Swipe with two fingers over the sidebar to switch spaces.",
                         )),
                 )
@@ -883,7 +895,11 @@ fn pane_body(ui: Ui, pane: Pane, head: View) -> Option<View> {
                                             "Open links from other apps in",
                                             vec![(true, MINI_WINDOW_CHOICES[0].to_owned()), (false, MINI_WINDOW_CHOICES[1].to_owned())],
                                             read(ui, |b| b.pref(MINI_WINDOW)).unwrap_or(MINI_WINDOW.default),
-                                            move |on| act(ui, move |b| b.set_pref(MINI_WINDOW, on)),
+                                            move |on| {
+                                                act(ui, move |b| {
+                                                    b.set_pref(MINI_WINDOW, on);
+                                                })
+                                            },
                                         ),
                                     ),
                                     MINI_WINDOW_NOTE.0,
