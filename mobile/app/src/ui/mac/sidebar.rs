@@ -93,6 +93,9 @@ struct Bar {
     pointer: Signal<bool>,
     slid: Signal<Option<TabKey>>,
     spots: Stored<HashMap<Spot, ElementRef>>,
+    /// The tab list's scroll offset when its loose rows were last chosen, and its height.
+    seen: Signal<(f32, f32)>,
+    dragged: Signal<Option<TabKey>>,
 }
 
 fn act(ui: Ui, f: impl FnOnce(&mut AppShell)) {
@@ -855,11 +858,18 @@ fn land(bar: Bar, key: TabKey, by: Point<Points>) {
 
 fn draggable(bar: Bar, key: TabKey, element: View) -> View {
     let lift = animated_value(0.);
+    cleanup(move || {
+        if bar.dragged.try_get() == Some(Some(key)) {
+            bar.dragged.try_set(None);
+        }
+    });
     spot(bar, Spot::Tab(key), element)
         .pan_values(None, Some(&lift))
         .bind_translate_y(&lift)
         .pan_enabled(move || bar.pointer.get() && bar.renaming.get() != Some(key))
+        .on_pan_start(move |_: &PanEvent| bar.dragged.set(Some(key)))
         .on_pan_end(move |e: &PanEvent| {
+            bar.dragged.set(None);
             lift.set(0.);
             if !e.cancelled {
                 land(bar, key, e.translation);
@@ -1436,9 +1446,29 @@ fn group_card(bar: Bar, id: Id) -> View {
     spot(bar, Spot::Group(id), card)
 }
 
+/// A loose row that may be leaving, or a spacer standing in for rows not built.
+#[derive(Clone, PartialEq)]
+enum Slot {
+    Row(bool, Ghost<Row>),
+    Gap(usize, f32),
+}
+
+/// The loose tabs and the group cards. Loose rows away from the part of the list on screen stand
+/// as spacers of their height, except those `browser_core::sidebar::kept` keeps.
 fn ephemeral(bar: Bar) -> View {
     let ui = bar.ui;
-    let area = view().flex_col().gap(move || px(Theme::row_gap())).min_h(px(120.)).pb(move || px(Theme::tab_row() * 2.)).child(new_tab_row(bar));
+    let (area_top, rows_top) = (signal(None::<f32>), signal(None::<f32>));
+    let area = view()
+        .flex_col()
+        .gap(move || px(Theme::row_gap()))
+        .min_h(px(120.))
+        .pb(move || px(Theme::tab_row() * 2.))
+        .on_layout(move |b: &Bounds<Points>| {
+            if area_top.get_untracked() != Some(b.origin.y.0) {
+                area_top.set(Some(b.origin.y.0));
+            }
+        })
+        .child(new_tab_row(bar));
     let track = motion::Track::new(false);
     let groups = each(
         move || ui.read(|s| s.model.groups.iter().map(|g| g.id).filter(|id| Some(*id) != s.model.top_group()).collect::<Vec<_>>()),
@@ -1452,15 +1482,54 @@ fn ephemeral(bar: Bar) -> View {
                 o.loose.clone_from(&rows);
                 o.prune();
             });
-            ui.leaving.around(&rows.into_iter().map(Ghost::bare).collect::<Vec<_>>())
+            let rows = ui.leaving.around(&rows.into_iter().map(Ghost::bare).collect::<Vec<_>>());
+            let (active, dragged, renaming) = (ui.read(|s| s.model.active), bar.dragged.get(), bar.renaming.get());
+            let held = |(gone, g): &(bool, Ghost<Row>)| {
+                let keys = match &g.row.kind {
+                    RowKind::Tab(key) => std::slice::from_ref(key),
+                    RowKind::Split(panes) => panes.as_slice(),
+                    RowKind::Folder(_) => &[],
+                };
+                *gone || keys.iter().any(|&k| [active, dragged, renaming].contains(&Some(k)))
+            };
+            let keep = |ix: usize| bar::kept(ix, rows.len(), None, held(&rows[ix]));
+            let (scrolled, height) = bar.seen.get();
+            // A list built again under a scrolled view builds every row until it is placed.
+            let near = match (area_top.get(), rows_top.get()) {
+                (Some(area), Some(rows)) => bar::near(scrolled - area - rows, height),
+                _ if scrolled <= 0. => bar::near(0., 0.),
+                _ => f32::NEG_INFINITY..f32::INFINITY,
+            };
+            let mut gaps = 0;
+            bar::spans(&vec![Theme::tab_row(); rows.len()], Theme::row_gap(), near, keep)
+                .into_iter()
+                .map(|span| match span {
+                    bar::Span::Row(ix) => Slot::Row(rows[ix].0, rows[ix].1.clone()),
+                    bar::Span::Gap(height) => {
+                        gaps += 1;
+                        Slot::Gap(gaps, height)
+                    }
+                })
+                .collect::<Vec<_>>()
         },
-        |(gone, g): &(bool, Ghost<Row>)| (*gone, g.row.clone()),
+        |slot: &Slot| match slot {
+            Slot::Row(gone, g) => Ok((*gone, g.row.clone())),
+            Slot::Gap(n, _) => Err(*n),
+        },
         move |item, _| match item.get_untracked() {
-            (true, ghost) => leaving_row(&ghost.face, ghost.row.depth, MotionChannel::TranslateX, -SWEEP * 1.5),
-            (false, g) => row(bar, &g.row, Some(track)).into_element(),
+            Slot::Gap(..) => view().flex_none().h(move || px(item.with(|s| if let Slot::Gap(_, h) = s { *h } else { 0. }))).into_element(),
+            Slot::Row(true, ghost) => leaving_row(&ghost.face, ghost.row.depth, MotionChannel::TranslateX, -SWEEP * 1.5),
+            Slot::Row(false, g) => row(bar, &g.row, Some(track)).into_element(),
         },
     );
-    let loose = track.around(Theme::selected, Theme::hover, Theme::radius_row(), vec![loose.into_element()]).flex_col().gap(move || px(Theme::row_gap()));
+    let loose =
+        track.around(Theme::selected, Theme::hover, Theme::radius_row(), vec![loose.into_element()]).flex_col().gap(move || px(Theme::row_gap())).on_layout(
+            move |b: &Bounds<Points>| {
+                if rows_top.get_untracked() != Some(b.origin.y.0) {
+                    rows_top.set(Some(b.origin.y.0));
+                }
+            },
+        );
     spot(bar, Spot::Loose, area.child(loose).child(groups))
 }
 
@@ -1717,6 +1786,8 @@ pub(super) fn sidebar(ui: Ui) -> impl IntoElement {
         pointer: signal(false),
         slid: signal(None),
         spots: stored(HashMap::new()),
+        seen: signal((0., 0.)),
+        dragged: signal(None),
     };
     cleanup(move || {
         ui.on_screen.try_with(|o| {
@@ -1782,7 +1853,24 @@ pub(super) fn sidebar(ui: Ui) -> impl IntoElement {
                     }
                 })
                 .child(tile_row)
-                .child(scroll().flex_1().min_h(px(0.)).on_scroll(move |_: &ScrollEvent| leave_list(ui)).child(list)),
+                .child(
+                    scroll()
+                        .flex_1()
+                        .min_h(px(0.))
+                        .on_layout(move |b: &Bounds<Points>| {
+                            if bar.seen.get_untracked().1 != b.size.height.0 {
+                                bar.seen.update(|s| s.1 = b.size.height.0);
+                            }
+                        })
+                        .on_scroll(move |e: &ScrollEvent| {
+                            leave_list(ui);
+                            let (built, height) = bar.seen.get_untracked();
+                            if bar::moved_far(built, e.offset.y.0, height) {
+                                bar.seen.update(|s| s.0 = e.offset.y.0);
+                            }
+                        })
+                        .child(list),
+                ),
         )
         .child(super::super::media::bar(ui, true))
         .child(footer(bar))
