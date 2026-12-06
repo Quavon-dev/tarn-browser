@@ -477,6 +477,16 @@ impl Model {
             .collect()
     }
 
+    /// The current space's tabs but tiles in the sidebar's order, as if every folder and group
+    /// were open: the order of a list of every tab.
+    pub fn open_tab_order(&self) -> Vec<TabKey> {
+        let private = self.private();
+        let tabs: Vec<Tab> = self.tabs.iter().filter(|t| t.kind != TabKind::Tile).cloned().collect();
+        let groups: Vec<Group> = self.groups.iter().map(|g| Group { collapsed: false, ..g.clone() }).collect();
+        let expanded = self.folders.iter().map(|f| f.id).collect();
+        visible_order(&tabs, &self.folders, &groups, &expanded, None, self.loose_first, self.top_group()).into_iter().map(|id| TabKey { private, id }).collect()
+    }
+
     /// The `n`th visible tab, counted from 1; 9 is the last, as in other browsers.
     pub fn slot(&self, n: usize) -> Option<TabKey> {
         let order = self.visible_tab_order();
@@ -1137,6 +1147,14 @@ mod tests {
         assert_eq!(loose_first[loose_first.len() - 2..], [loose, grouped], "with tabs in the sidebar loose tabs come first");
         let top = visible_order(&store.tabs(s).unwrap(), &store.folders(s).unwrap(), &store.groups(s).unwrap(), &expanded, None, true, Some(open_group));
         assert_eq!(top[top.len() - 2..], [grouped, loose], "the pull request group sits above the loose tabs");
+        let mut model = Model::new(4);
+        (model.tabs, model.folders, model.groups) = (store.tabs(s).unwrap(), store.folders(s).unwrap(), store.groups(s).unwrap());
+        let listed: Vec<Id> = model.open_tab_order().into_iter().map(|k| k.id).collect();
+        assert_eq!(
+            listed,
+            [pinned, in_open, in_sub, in_shut, active_in_shut, active_in_deep, hidden, grouped, loose],
+            "every tab but tiles, folders and groups open"
+        );
     }
 
     #[test]

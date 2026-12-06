@@ -4,7 +4,7 @@
 use browser_core::sidebar as bar;
 use browser_core::tab_menu::{self, Command};
 use browser_core::tabs::TabKey;
-use store::{Id, TabKind};
+use store::Id;
 
 use crate::data::Platform;
 use crate::shell::{Effect, Shell};
@@ -100,29 +100,14 @@ impl<D: Platform> Shell<D> {
         self.sleep_tabs(keys);
     }
 
-    /// The Tabs sheet's tabs but tiles, in the sidebar's order with collapsed groups open: pinned
-    /// tabs, then loose tabs and groups, each group's first tab with the group's id and name.
+    /// The Tabs sheet's tabs (`Model::open_tab_order`), each group's first tab with the group's id and name.
     pub fn sheet_order(&self) -> Vec<(TabKey, Option<(Id, String)>)> {
-        let m = &self.model;
-        let tabs = |keep: &dyn Fn(&store::Tab) -> bool| m.tabs.iter().filter(|t| keep(t)).map(|t| m.key(t)).collect::<Vec<_>>();
-        let plain = |keys: Vec<TabKey>| keys.into_iter().map(|k| (k, None));
-        let group = |g: &store::Group| {
-            let keys = tabs(&|t| t.kind == TabKind::Ephemeral && t.group_id == Some(g.id));
-            keys.into_iter().enumerate().map(|(ix, k)| (k, (ix == 0).then(|| (g.id, g.name.clone())))).collect::<Vec<_>>()
+        let mut seen = std::collections::HashSet::new();
+        let mut heading = |key| {
+            let id = self.model.tab(key)?.group_id.filter(|id| seen.insert(*id))?;
+            self.model.groups.iter().find(|g| g.id == id).map(|g| (g.id, g.name.clone()))
         };
-        let top = m.top_group();
-        let mut order: Vec<_> = plain(tabs(&|t| t.kind == TabKind::Pinned)).collect();
-        order.extend(m.groups.iter().filter(|g| Some(g.id) == top).flat_map(group));
-        let loose = plain(tabs(&|t| t.kind == TabKind::Ephemeral && t.group_id.is_none()));
-        let others = m.groups.iter().filter(|g| Some(g.id) != top).flat_map(group);
-        if m.loose_first {
-            order.extend(loose);
-            order.extend(others);
-        } else {
-            order.extend(others);
-            order.extend(loose);
-        }
-        order
+        self.model.open_tab_order().into_iter().map(|k| (k, heading(k))).collect()
     }
 
     pub fn rename_tab(&mut self, key: TabKey, typed: &str) {
