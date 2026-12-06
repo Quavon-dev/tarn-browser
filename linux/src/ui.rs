@@ -1520,11 +1520,11 @@ fn set_caret_at_end(text: Signal<String>, field: ElementRef, full: String) {
 
 fn switch_to_tab(ui: Ui, key: TabKey) {
     ui.picked.set(0);
-    ui.editing.set(false);
     clear_suggestions(ui);
-    ui.address_ref.blur();
     ui.command.set(String::new());
     act(ui, |b| b.switch_to_tab(key));
+    ui.editing.set(false);
+    ui.address_ref.blur();
 }
 
 fn go(ui: Ui, text: String) {
@@ -1541,10 +1541,10 @@ fn go(ui: Ui, text: String) {
     }
     let new_tab = ui.new_tab_card.get_untracked();
     ui.new_tab_card.set(false);
-    ui.editing.set(false);
     clear_suggestions(ui);
-    ui.address_ref.blur();
     act(ui, |b| b.navigate_in(&text, new_tab));
+    ui.editing.set(false);
+    ui.address_ref.blur();
 }
 
 fn address_menu(ui: Ui) {

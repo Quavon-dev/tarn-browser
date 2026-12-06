@@ -487,6 +487,9 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
+- On Linux, a page you open from the address field on the start page, or a tab you switch to from
+  it, is no longer covered by first-run setup you left unfinished. Setup still shows on the start
+  page.
 - On Linux the compact address field shows the Shield, the address and the page title on one line
   again, instead of stacked under the toolbar.
 - On macOS and Windows, a window with no tab open takes your typing in its start card when you come
