@@ -388,6 +388,7 @@ final class TarnWebView implements NshComponent {
         contentScripts.clear();
         appliedContent = key;
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return;
+        contentScripts.add(WebViewCompat.addDocumentStartJavaScript(web, Native.alwaysVisibleScript(), Set.of("https://netflix.com", "https://*.netflix.com")));
         String themeScript = Native.themeStylesScript(themeStyles);
         if (themeScript != null) {
             try {

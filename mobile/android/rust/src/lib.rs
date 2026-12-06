@@ -401,6 +401,11 @@ pub extern "system" fn Java_dev_tarn_android_Native_themeStylesScript(mut env: J
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_tarn_android_Native_alwaysVisibleScript(mut env: JNIEnv, _: JClass) -> jstring {
+    java_string(&mut env, Some(engine::page_scripts::ALWAYS_VISIBLE.to_owned()))
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_tarn_android_Native_themeOrigins(mut env: JNIEnv, _: JClass, theme: JString) -> jobjectArray {
     let origins = theme_origins(&theme_sheets(&mut env, &theme));
     java_strings(&mut env, &origins)

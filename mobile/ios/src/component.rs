@@ -282,6 +282,7 @@ impl Inner {
         let configuration = unsafe {
             let controller = WKUserContentController::new(mtm);
             controller.addContentRuleList(list);
+            controller.addUserScript(&crate::ext_view::always_visible(mtm));
             let preferences = WKWebpagePreferences::new(mtm);
             preferences.setAllowsContentJavaScript(level.policy().javascript);
             let configuration = WKWebViewConfiguration::new(mtm);

@@ -157,6 +157,8 @@ final class Native {
 
     static native String[] themeOrigins(String theme);
 
+    static native String alwaysVisibleScript();
+
     static native String downloadFolder(String name);
 
     static native long burstWindowMs();
