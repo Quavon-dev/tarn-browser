@@ -401,7 +401,7 @@ pub fn report_saved(tab: &str, url: &str, path: &Path, saved: Result<(), String>
     );
 }
 
-pub fn track(download: &Download, sink: &dyn DownloadSink, asked: Option<Asked>) {
+pub fn track(download: &Download, sink: &dyn DownloadSink, asked: Option<Asked>, name: Option<String>) {
     if !sink.admit_download(Instant::now()) {
         download.cancel();
         if let Some(asked) = asked {
@@ -411,7 +411,7 @@ pub fn track(download: &Download, sink: &dyn DownloadSink, asked: Option<Asked>)
     }
     download.set_allow_overwrite(false);
     let id = next_id();
-    let name = asked.as_ref().and_then(|a| a.name.clone());
+    let name = name.or_else(|| asked.as_ref().and_then(|a| a.name.clone()));
     if let Some(asked) = asked {
         ASKED.with_borrow_mut(|a| a.insert(id.clone(), asked.request));
     }
@@ -570,7 +570,7 @@ pub(super) fn adopt_fetched(download: &Download, view: &webkit6::WebView) -> boo
     let url = download.request().and_then(|r| r.uri()).and_then(|u| Url::parse(&u).ok());
     match fetch.tab.upgrade() {
         Some(state) if !url.is_some_and(|u| super::refuses_download(&state, &u)) => {
-            track(download, &*state, Some(fetch.asked));
+            track(download, &*state, Some(fetch.asked), None);
             let kept = Rc::new(RefCell::new(Some(fetch.view)));
             let on_fail = kept.clone();
             download.connect_finished(move |_| drop(kept.take()));

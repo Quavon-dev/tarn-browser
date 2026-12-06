@@ -304,10 +304,18 @@ pub fn adopt_download(download: &Download) {
     }
     let state = VIEWS.with_borrow(|views| views.iter().filter_map(Weak::upgrade).find(|s| owner.is_some() && s.web() == owner));
     let url = download.request().and_then(|r| r.uri()).and_then(|u| Url::parse(&u).ok());
-    let shown = owner.and_then(|view| view.main_resource()).and_then(|r| r.response()).and_then(|r| r.mime_type());
+    let response = owner.and_then(|view| view.main_resource()).and_then(|r| r.response());
+    let shown = response.as_ref().and_then(|r| r.mime_type());
+    let pdf = url.as_ref().is_some_and(from_pdf_viewer);
     match state {
-        Some(_) if url.as_ref().is_some_and(from_pdf_viewer) && shown.as_deref() != Some("application/pdf") => download.cancel(),
-        Some(state) if !url.is_some_and(|u| refuses_download(&state, &u)) => session::track(download, &*state, None),
+        Some(_) if pdf && shown.as_deref() != Some("application/pdf") => download.cancel(),
+        Some(state) if !url.is_some_and(|u| refuses_download(&state, &u)) => {
+            let name = response.filter(|_| pdf).map(|r| {
+                let page = r.uri().and_then(|u| Url::parse(&u).ok());
+                engine::downloads::shown_pdf_name(r.suggested_filename().as_deref(), page.as_ref())
+            });
+            session::track(download, &*state, None, name)
+        }
         _ => download.cancel(),
     }
 }

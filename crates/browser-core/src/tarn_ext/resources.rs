@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
+use engine::downloads::percent_decode;
 use engine::tarn_ext::{Resource, Resources, SCHEME};
 use sha2::{Digest, Sha256};
 use url::Url;
@@ -103,23 +104,6 @@ impl Resolver {
         let resolver = self.clone();
         Arc::new(move |url: &Url| resolver.resolve(url))
     }
-}
-
-fn percent_decode(raw: &str) -> Option<String> {
-    let bytes = raw.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' {
-            let hex = std::str::from_utf8(bytes.get(i + 1..i + 3)?).ok()?;
-            out.push(u8::from_str_radix(hex, 16).ok()?);
-            i += 3;
-        } else {
-            out.push(bytes[i]);
-            i += 1;
-        }
-    }
-    String::from_utf8(out).ok()
 }
 
 /// Whether `rel` is a file inside `dir`, after links are followed.
