@@ -10,3 +10,12 @@ Categories=Network;WebBrowser;
 MimeType=text/html;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;application/x-tarnspace;
 StartupNotify=true
 StartupWMClass=de.quavon.tarn
+Actions=new-private-window;new-burner-window;
+
+[Desktop Action new-private-window]
+Name=New Private Window
+Exec=tarn --private-window
+
+[Desktop Action new-burner-window]
+Name=New Burner Window
+Exec=tarn --burner-window

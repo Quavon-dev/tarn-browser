@@ -32,6 +32,14 @@ impl Browser {
         bookmarks::bookmark(store, profile, &marks, &url, &title, now())
     }
 
+    pub fn unbookmark_tab(&mut self) {
+        let Some((_, url)) = self.model.active.and_then(|k| self.tab_page(k)) else { return };
+        let marks = self.bookmarks();
+        if let Some((store, _)) = self.bookmark_store() {
+            bookmarks::unbookmark(store, &marks, &url);
+        }
+    }
+
     pub fn bookmark_all_tabs(&mut self) -> Option<Id> {
         let pages: Vec<(String, String)> = self.model.tabs.iter().filter_map(|t| self.tab_page(self.model.key(t))).collect();
         if pages.is_empty() {

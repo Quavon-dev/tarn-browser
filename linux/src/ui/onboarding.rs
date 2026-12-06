@@ -143,6 +143,9 @@ fn run(ui: Ui, action: impl FnOnce(&mut Setup, &Target<crate::shortcuts::Linux>)
     let Some(follow) = target(ui, |t| action(&mut s, t)) else { return };
     s.error = follow.error.clone();
     let top = s.flow.choices.tabs == TabPlacement::Top;
+    if follow.space {
+        seed_pin_icons(ui, &s);
+    }
     ui.setup.set(Some(s));
     if follow.tabs {
         super::set_tabs_on_top(top);
@@ -179,6 +182,45 @@ fn run(ui: Ui, action: impl FnOnce(&mut Setup, &Target<crate::shortcuts::Linux>)
     if !on_shield && ui.confirm.with_untracked(|c| c.as_deref() == Some("lockdown")) {
         ui.confirm.set(None);
     }
+}
+
+fn seed_pin_icons(ui: Ui, s: &Setup) {
+    let pins: Vec<(String, Vec<u8>)> = s
+        .flow
+        .choices
+        .apps
+        .iter()
+        .filter_map(|&ix| {
+            let host = url::Url::parse(APPS.get(ix)?.1).ok()?.host_str()?.to_owned();
+            let installed = s.icons.get(Source::ALL.len() + ix).cloned().flatten().and_then(|file| icon_png(&file));
+            Some((host, installed.or_else(|| brand_png(ix))?))
+        })
+        .collect();
+    act(ui, |b| {
+        let profile = s.flow.profile;
+        if !b.core.keeps_records(false, profile) {
+            return;
+        }
+        for (host, png) in &pins {
+            b.core.disk.seed_favicon(profile, host, png).ok();
+        }
+        b.favicons.forget(&(false, profile));
+    });
+}
+
+fn icon_png(file: &str) -> Option<Vec<u8>> {
+    let bytes = std::fs::read(file).ok()?;
+    if file.ends_with(".png") { Some(bytes) } else { svg_png(bytes) }
+}
+
+fn brand_png(ix: usize) -> Option<Vec<u8>> {
+    svg_png(setup::app_brand_tile(ix, tarn_nsh_shared::brands::markup(setup::app_brand(ix)?)?)?.into_bytes())
+}
+
+fn svg_png(svg: Vec<u8>) -> Option<Vec<u8>> {
+    use webkit6::prelude::*;
+    use webkit6::{gdk, glib};
+    Some(gdk::Texture::from_bytes(&glib::Bytes::from_owned(svg)).ok()?.save_to_png_bytes().to_vec())
 }
 
 fn choose(ui: Ui, change: impl FnOnce(&mut Choices)) {

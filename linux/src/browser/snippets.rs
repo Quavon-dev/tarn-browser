@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: The Tarn contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use browser_core::snippets::{NO_FIELD, NO_INSERT, PAGE_CHANGED};
+use browser_core::snippets::{NO_ANSWER_INSERT, NO_FIELD, NO_INSERT, PAGE_CHANGED};
 use browser_core::tabs::TabKey;
 use serde_json::{Value, json};
 use shield::ShieldLevel;
@@ -27,9 +27,19 @@ impl Browser {
     /// Opens Insert Snippet on the active page, which it remembers with its committed address;
     /// says why not under Lockdown.
     pub fn snippet_target(&mut self) -> Option<TabKey> {
+        self.aim_insert(NO_INSERT)
+    }
+
+    pub fn insert_answer(&mut self, text: &str) {
+        if self.aim_insert(NO_ANSWER_INSERT).is_some() {
+            self.insert_snippet(text);
+        }
+    }
+
+    fn aim_insert(&mut self, refused: &'static str) -> Option<TabKey> {
         let key = self.model.active?;
         if self.page_url(key).is_some_and(|u| self.level_for(key, u.as_str()) == ShieldLevel::Lockdown) {
-            self.show_toast(NO_INSERT, None);
+            self.show_toast(refused, None);
             return None;
         }
         self.snippet_page = self.page_url(key).map(|url| (key, url.into()));

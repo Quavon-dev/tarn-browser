@@ -40,12 +40,44 @@ const SNAPSHOT_WIDTH: i32 = 752;
 
 thread_local! {
     static VIEWS: RefCell<Vec<Weak<State>>> = RefCell::default();
+    static LAST_INPUT: Cell<Instant> = Cell::new(Instant::now());
+    static WATCHED: RefCell<Vec<gtk::glib::WeakRef<gtk::Window>>> = RefCell::default();
+}
+
+pub fn input_idle() -> std::time::Duration {
+    LAST_INPUT.get().elapsed()
+}
+
+fn watch_input(web: &WebView) {
+    use gtk::gdk::EventType;
+    let Some(window) = web.root().and_downcast::<gtk::Window>() else { return };
+    let new = WATCHED.with_borrow_mut(|watched| {
+        watched.retain(|w| w.upgrade().is_some());
+        let new = !watched.iter().any(|w| w.upgrade().as_ref() == Some(&window));
+        if new {
+            watched.push(window.downgrade());
+        }
+        new
+    });
+    if !new {
+        return;
+    }
+    let input = gtk::EventControllerLegacy::new();
+    input.set_propagation_phase(gtk::PropagationPhase::Capture);
+    input.connect_event(|_, event| {
+        if matches!(event.event_type(), EventType::KeyPress | EventType::ButtonPress | EventType::Scroll | EventType::TouchBegin | EventType::TouchUpdate) {
+            LAST_INPUT.set(Instant::now());
+        }
+        gtk::glib::Propagation::Proceed
+    });
+    window.add_controller(input);
 }
 
 enum Pending {
     Dialog(ScriptDialog),
     Permission(PermissionRequest),
     Credentials(AuthenticationRequest),
+    Resend(webkit6::PolicyDecision, Box<dyn FnOnce()>),
 }
 
 #[derive(Clone, PartialEq)]
@@ -248,6 +280,7 @@ fn decline(pending: Pending) {
         }
         Pending::Permission(request) => request.deny(),
         Pending::Credentials(request) => request.cancel(),
+        Pending::Resend(decision, _) => decision.ignore(),
     }
 }
 
@@ -368,7 +401,10 @@ fn build(state: &Rc<State>, wanted: &Build, filters: &[UserContentFilter]) {
         settings.set_enable_developer_extras(wanted.inspectable);
     }
     let weak = Rc::downgrade(state);
-    web.connect_map(move |web| swipes(web, weak.upgrade().is_some_and(|s| s.gestures.get())));
+    web.connect_map(move |web| {
+        swipes(web, weak.upgrade().is_some_and(|s| s.gestures.get()));
+        watch_input(web);
+    });
     web.connect_unmap(move |web| swipes(web, false));
     web.set_hexpand(true);
     web.set_vexpand(true);
@@ -621,6 +657,21 @@ fn extension_menu_items(state: &std::rc::Weak<State>, menu: &webkit6::ContextMen
     }
 }
 
+fn snippet_menu_item(state: &std::rc::Weak<State>, menu: &webkit6::ContextMenu, hit: &webkit6::HitTestResult) {
+    if !hit.context_is_editable() || state.upgrade().is_none_or(|s| scripts::locked(&s)) {
+        return;
+    }
+    let action = gio::SimpleAction::new("insert-snippet", None);
+    let state = state.clone();
+    action.connect_activate(move |_, _| {
+        if let Some(s) = state.upgrade() {
+            s.emit("insertSnippet", JsonValue::Null);
+        }
+    });
+    menu.append(&webkit6::ContextMenuItem::new_separator());
+    menu.append(&webkit6::ContextMenuItem::from_gaction(&action, "Insert Snippet\u{2026}", None));
+}
+
 fn assistant_menu_items(state: &std::rc::Weak<State>, menu: &webkit6::ContextMenu, hit: &webkit6::HitTestResult) {
     use webkit6::{ContextMenu, ContextMenuItem};
     let Some(s) = state.upgrade().filter(|_| hit.context_is_selection()) else { return };
@@ -836,11 +887,39 @@ fn decide_navigation(state: &Rc<State>, web: &WebView, decision: &webkit6::Polic
         file_open,
     };
     let verdict = policy::navigation(&state.levels.borrow(), state.level.get(), &nav);
+    if let (NavigationType::FormResubmitted, Verdict::Allow { javascript }) = (nav_type, &verdict) {
+        ask_to_resend(state, web, decision, &action, &nav, *javascript, main_frame);
+        return true;
+    }
     let ignore = apply_verdict(state, web, &action, &nav, &uri, main_frame, verdict);
     if ignore {
         decision.ignore();
     }
     ignore
+}
+
+fn ask_to_resend(
+    state: &Rc<State>,
+    web: &WebView,
+    decision: &webkit6::PolicyDecision,
+    action: &webkit6::NavigationAction,
+    nav: &Navigation,
+    javascript: bool,
+    main_frame: bool,
+) {
+    let url = nav.url;
+    if !nav.user_step || !may_prompt(state) {
+        decision.ignore();
+        state.emit("blocked", json!({ "url": url.as_str(), "reason": "resend" }));
+        return;
+    }
+    let (weak, web, action, url) = (Rc::downgrade(state), web.clone(), action.clone(), url.clone());
+    let allow = Box::new(move || {
+        if let Some(state) = weak.upgrade() {
+            allow_navigation(&state, &web, &action, &url, javascript, main_frame);
+        }
+    });
+    prompt(state, Pending::Resend(decision.clone(), allow), json!({ "kind": "resend form", "origin": state.origin(), "message": "" }));
 }
 
 fn prompt(state: &Rc<State>, pending: Pending, data: JsonValue) {
@@ -976,6 +1055,10 @@ fn answer(state: &Rc<State>, args: &JsonValue) {
             let password = args["password"].as_str().unwrap_or_default();
             request.authenticate(Some(&Credential::new(user, password, CredentialPersistence::None)));
         }
+        Pending::Resend(decision, allow) => {
+            allow();
+            decision.use_();
+        }
     }
 }
 
@@ -1001,6 +1084,11 @@ fn save_pdf(state: &Rc<State>, web: &WebView, args: &JsonValue) {
         }
     });
     operation.print();
+}
+
+fn toggle_inspector(state: &Rc<State>) {
+    let Some(inspector) = state.web().and_then(|w| w.inspector()) else { return };
+    if inspector.web_view().is_some() { inspector.close() } else { inspector.show() }
 }
 
 fn find(state: &Rc<State>, args: &JsonValue) {
@@ -1383,6 +1471,7 @@ fn connect(state: &Rc<State>, web: &WebView) {
     let w = weak.clone();
     web.connect_context_menu(move |_, menu, hit| {
         link_menu(&w, menu, hit);
+        snippet_menu_item(&w, menu, hit);
         assistant_menu_items(&w, menu, hit);
         extension_menu_items(&w, menu, hit);
         false
@@ -1572,6 +1661,7 @@ impl NativeComponent for TarnWebView {
             "answer" => return answer(state, args),
             "find" => return find(state, args),
             "clearFind" => return clear_find(state),
+            "toggleInspector" => return toggle_inspector(state),
             "downloadCancel" => return session::cancel(args["id"].as_str().unwrap_or_default()),
             "downloadKeep" => return session::keep(args["id"].as_str().unwrap_or_default(), args["keep"].as_bool() == Some(true)),
             "downloadPause" | "downloadResume" => return,

@@ -68,14 +68,15 @@ impl Browser {
         self.model.reload_space(&self.core);
     }
 
-    /// Pings the shown page, as `engine::lifecycle::Hang` asks, every `PING_EVERY` while `active`.
-    pub fn ping_page(&mut self, now: std::time::Instant, active: bool) {
+    /// Pings the shown page, as `engine::lifecycle::Hang` asks, every `PING_EVERY` while `active`
+    /// and the user used the computer within `PING_WHILE_USED` (`input_idle` since the last input).
+    pub fn ping_page(&mut self, now: std::time::Instant, active: bool, input_idle: std::time::Duration) {
         match self
             .model
             .active
             .filter(|k| active && !engine::lifecycle::waits_on_dialog(self.pages.get(k).into_iter().flat_map(|p| &p.prompts).map(|p| p.kind.as_str())))
         {
-            Some(key) if self.hang.ping(key, now) => self.outbox.push((key, "ping", serde_json::json!({ "seq": 0 }))),
+            Some(key) if self.hang.ping_while_used(key, now, input_idle) => self.outbox.push((key, "ping", serde_json::json!({ "seq": 0 }))),
             Some(_) => {}
             None => self.hang.forget(),
         }

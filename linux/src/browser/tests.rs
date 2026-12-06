@@ -490,8 +490,11 @@ fn popups_open_as_new_tabs_and_downloads_are_listed() {
     b.on_download(key, &json!({ "id": "1", "state": "finished", "name": "a.pdf", "path": path, "url": "https://d.test/a.pdf" }), true);
     assert_eq!(b.downloads.len(), 1);
     assert_eq!(b.downloads[0].state, "finished");
+    assert_eq!(b.toast.as_ref().map(|t| (t.text.as_str(), t.held)), Some(("Downloaded “a.pdf”", false)), "a finished download floats a notice that goes");
     assert_eq!(crate::snapshot::snapshot(&b, true).downloading, None);
     assert_eq!(b.core.disk.downloads(b.model.profile().unwrap().1).unwrap()[0].path, path);
+    b.on_download(key, &json!({ "id": "2", "state": "failed", "name": "b.pdf", "message": "Network gone" }), true);
+    assert_eq!(b.toast.as_ref().map(|t| (t.text.as_str(), t.held)), Some(("Download failed: Network gone", true)), "a failure stays until dismissed");
 }
 
 #[test]

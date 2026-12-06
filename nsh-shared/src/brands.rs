@@ -4,7 +4,7 @@
 use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
 
-fn markup(slug: &str) -> Option<&'static str> {
+pub fn markup(slug: &str) -> Option<&'static str> {
     macro_rules! brands {
         ($($slug:literal),*) => {
             match slug {

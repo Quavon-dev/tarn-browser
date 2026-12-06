@@ -123,7 +123,7 @@ fn a_finished_executable_download_warns_until_dismissed() {
     let (_dir, mut b) = browser();
     let key = b.model.active.unwrap();
     b.on_download(key, &json!({ "id": "3", "state": "finished", "name": "report.pdf", "path": "/d/report.pdf", "url": "https://d.test/report.pdf" }), true);
-    assert!(b.toast.is_none());
+    assert!(b.toast.as_ref().is_some_and(|t| t.tone == browser_core::toast::Tone::Success && !t.held), "a harmless download's notice goes by itself");
     b.on_download(
         key,
         &json!({ "id": "2", "state": "finished", "name": "Setup.AppImage", "path": "/d/Setup.AppImage", "url": "https://d.test/Setup.AppImage" }),
@@ -1811,9 +1811,15 @@ fn snippets_expand_in_shell_fields_and_insert_only_on_request() {
     assert_eq!(asked(&b, "insertText").len(), 2, "nothing is typed into a page the list was not opened on");
     assert_eq!(b.toast.as_ref().map(|t| t.text.as_str()), Some(browser_core::snippets::PAGE_CHANGED));
 
+    b.insert_answer("An answer");
+    assert_eq!(asked(&b, "insertText").last().unwrap()["text"], "An answer", "the assistant's answer goes the same way");
+
     b.set_site_level(Some(ShieldLevel::Lockdown));
     assert_eq!(b.snippet_target(), None);
     assert_eq!(b.toast.as_ref().map(|t| t.text.as_str()), Some(browser_core::snippets::NO_INSERT));
+    b.insert_answer("An answer");
+    assert_eq!(b.toast.as_ref().map(|t| t.text.as_str()), Some(browser_core::snippets::NO_ANSWER_INSERT));
+    assert_eq!(asked(&b, "insertText").len(), 3, "nothing is typed into a Lockdown page");
     b.private_space();
     assert!(b.snippets().is_empty(), "a private space has no snippets on disk");
 }
@@ -2235,23 +2241,25 @@ fn the_shown_page_is_pinged_and_offers_wait_and_reload_once_it_stops_answering()
     b.outbox.clear();
     let silent = std::time::Instant::now() - engine::lifecycle::HANG_AFTER;
     let hung = |b: &Browser| crate::snapshot::snapshot(b, true).hung;
-    b.ping_page(silent, true);
-    b.ping_page(std::time::Instant::now(), true);
+    b.ping_page(silent, true, engine::lifecycle::PING_WHILE_USED);
+    assert!(asked(&b, "ping").is_empty(), "an idle computer pings no page");
+    b.ping_page(silent, true, std::time::Duration::ZERO);
+    b.ping_page(std::time::Instant::now(), true, std::time::Duration::ZERO);
     assert_eq!(asked(&b, "ping").len(), 1, "one ping at a time");
     assert!(asked(&b, "readSelection").is_empty(), "the ping reads nothing of the page");
     assert!(hung(&b));
     b.wait_for_page();
     assert!(!hung(&b), "Wait hides the card");
     b.on_event(key, "pong", &json!({ "seq": 0 }));
-    b.ping_page(silent, true);
+    b.ping_page(silent, true, std::time::Duration::ZERO);
     assert_eq!(asked(&b, "ping").len(), 2, "an answer lets the next ping go");
     assert!(hung(&b));
     b.on_event(key, "pong", &json!({ "seq": 0 }));
     assert!(!hung(&b), "the answer hides the card");
-    b.ping_page(silent, true);
-    b.ping_page(silent, false);
+    b.ping_page(silent, true, std::time::Duration::ZERO);
+    b.ping_page(silent, false, std::time::Duration::ZERO);
     assert!(!hung(&b), "an inactive app forgets the unanswered ping");
-    b.ping_page(silent, true);
+    b.ping_page(silent, true, std::time::Duration::ZERO);
     b.reload_hung();
     assert_eq!(b.outbox.last().map(|(k, n, _)| (*k, *n)), Some((key, "reloadFresh")));
     assert!(!hung(&b));
@@ -2264,13 +2272,13 @@ fn a_page_waiting_on_its_own_dialog_is_not_hung() {
     visit(&mut b, key, "https://slow.test/");
     b.outbox.clear();
     let silent = std::time::Instant::now() - engine::lifecycle::HANG_AFTER;
-    b.ping_page(silent, true);
+    b.ping_page(silent, true, std::time::Duration::ZERO);
     b.on_event(key, "prompt", &json!({ "id": 1, "kind": "confirm", "origin": "https://slow.test", "message": "Sure?" }));
-    b.ping_page(silent, true);
+    b.ping_page(silent, true, std::time::Duration::ZERO);
     assert_eq!(asked(&b, "ping").len(), 1, "no ping while the page's dialog waits");
     assert!(!crate::snapshot::snapshot(&b, true).hung, "a dialog the user has not answered yet is no hang");
     b.answer(1, true, false, "", "", "");
-    b.ping_page(silent, true);
+    b.ping_page(silent, true, std::time::Duration::ZERO);
     assert_eq!(asked(&b, "ping").len(), 2, "pings start again once it is answered");
 }
 
@@ -2281,10 +2289,10 @@ fn a_permission_prompt_does_not_hide_a_hung_page() {
     visit(&mut b, key, "https://slow.test/");
     b.outbox.clear();
     let silent = std::time::Instant::now() - engine::lifecycle::HANG_AFTER;
-    b.ping_page(silent, true);
+    b.ping_page(silent, true, std::time::Duration::ZERO);
     b.on_event(key, "prompt", &json!({ "id": 1, "kind": "camera", "origin": "https://slow.test" }));
     assert_eq!(b.pages[&key].prompts.len(), 1, "the prompt waits for an answer");
-    b.ping_page(silent, true);
+    b.ping_page(silent, true, std::time::Duration::ZERO);
     assert!(crate::snapshot::snapshot(&b, true).hung, "a permission prompt leaves the page's script running");
 }
 

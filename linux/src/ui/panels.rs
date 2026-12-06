@@ -914,16 +914,13 @@ fn choice_row(name: &str, checked: bool, keys: Option<String>, press: impl Fn() 
 
 fn address_panel(ui: Ui) -> AnyElement {
     let site = ui.snap.with(|s| !s.host.is_empty());
-    let tool = |name: &'static str, command: Command, action: Action| {
-        menu_row(name, super::shortcut_of(ui, action), move || super::tools::run_from_menu(ui, command.clone()))
-    };
     let paste =
         menu_row("Paste and Go", None, move || super::paste_and_go(ui)).disabled(move || !ui.pasteable.get()).disabled_style(|s| s.text_color(Theme::faint()));
     popover()
         .child(
             group()
-                .child(tool("Copy Link", Command::CopyLink, Action::CopyLink))
-                .child(tool("Copy Clean Link", Command::CopyCleanLink, Action::CopyCleanLink))
+                .child(super::tools::copy_row(ui, "Copy Link", Command::CopyLink))
+                .child(super::tools::copy_row(ui, "Copy Clean Link", Command::CopyCleanLink))
                 .child(paste),
         )
         .children(site.then(|| group().child(menu_row("Site Settings…", None, move || show(ui, Panel::Shield)))))
@@ -1024,7 +1021,11 @@ fn shortcuts_panel(ui: Ui) -> AnyElement {
 pub fn panel_view(ui: Ui) -> AnyElement {
     dynamic(move || {
         ui.rev.get();
-        let body = match ui.panel.get() {
+        let panel = ui.panel.get();
+        if panel != Panel::Settings && ui.card_shown.get_untracked() {
+            ui.card_shown.set(false);
+        }
+        let body = match panel {
             Panel::None => return None,
             Panel::Shield => shield_panel(ui),
             Panel::Settings => super::settings::settings_panel(ui),

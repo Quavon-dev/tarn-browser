@@ -400,11 +400,14 @@ impl Browser {
             done: old.as_ref().map_or(0, |o| o.done),
             total: old.as_ref().and_then(|o| o.total),
         };
-        if known
-            && item.state == "finished"
-            && let (browser_core::toast::Tone::Warning, warning) = browser_core::toast::finished(&item.name, true, "")
-        {
-            self.show_warning(warning);
+        if known && item.state == "finished" {
+            match browser_core::toast::finished(&item.name, true, "") {
+                (browser_core::toast::Tone::Warning, warning) => self.show_warning(warning),
+                (tone, text) => self.show_toast_as(tone, text, (!item.path.is_empty()).then(|| super::ToastAction::Reveal(item.path.clone()))),
+            }
+        } else if known && item.state == "failed" && data["cancelled"].as_bool() != Some(true) {
+            let message = browser_core::text::bounded_title(&item.message);
+            self.show_warning(browser_core::toast::download("", Err(&message), "").1);
         }
         let wiped = |p: Id| self.core.wiped_at.borrow().get(&(private, p)).is_some_and(|at| started < *at);
         let keeps = owner.filter(|p| self.core.keeps_records(private, *p) && !wiped(*p));

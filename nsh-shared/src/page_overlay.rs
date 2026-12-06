@@ -97,36 +97,45 @@ pub fn layer(state: Signal<Option<Overlay>>, area_hint: &'static str, done: impl
         let css = move |p: Point<Points>| (f64::from(p.x.0) / scale(false), f64::from(p.y.0) / scale(false));
         let edit = move |f: &dyn Fn(&mut Overlay)| state.update(|o| o.iter_mut().for_each(f));
         let still = dynamic(move || state.with(|o| o.as_ref()?.image.clone()).map(|png| image(png).w_full().h_full().pointer_events(PointerEvents::None)));
-        let outline = dynamic(move || {
-            let [x, y, w, h] = state.with(|o| o.as_ref()?.rect())?;
-            let s = scale(true);
-            Some(
-                view()
-                    .absolute()
-                    .left(px((x * s) as f32))
-                    .top(px((y * s) as f32))
-                    .w(px((w * s) as f32))
-                    .h(px((h * s) as f32))
-                    .border_2()
-                    .border_color(Theme::accent())
-                    .pointer_events(PointerEvents::None),
-            )
-        });
-        let size_label = dynamic(move || {
-            let rect @ [x, y, _, h] = state.with(|o| o.as_ref().filter(|o| o.purpose == Purpose::Measure)?.rect())?;
-            let s = scale(true);
-            let top = (((y + h) * s) as f32 + 4.).min(size.get().1 - 24.).max(0.);
-            Some(
-                view()
-                    .absolute()
-                    .left(px((x * s) as f32))
-                    .top(px(top))
-                    .px_2()
-                    .rounded(px(Theme::radius_row()))
-                    .bg(Theme::accent())
-                    .pointer_events(PointerEvents::None)
-                    .child(text(measure::label(rect)).text_size(px(TEXT_SMALL)).text_color(Theme::accent_label).number_of_lines(1_u32)),
-            )
+        let outline = move || {
+            dynamic(move || {
+                let [x, y, w, h] = state.with(|o| o.as_ref()?.rect())?;
+                let s = scale(true);
+                Some(
+                    view()
+                        .absolute()
+                        .left(px((x * s) as f32))
+                        .top(px((y * s) as f32))
+                        .w(px((w * s) as f32))
+                        .h(px((h * s) as f32))
+                        .border_2()
+                        .border_color(Theme::accent())
+                        .pointer_events(PointerEvents::None),
+                )
+            })
+        };
+        let size_label = move || {
+            dynamic(move || {
+                let rect @ [x, y, _, h] = state.with(|o| o.as_ref().filter(|o| o.purpose == Purpose::Measure)?.rect())?;
+                let s = scale(true);
+                let top = (((y + h) * s) as f32 + 4.).min(size.get().1 - 24.).max(0.);
+                Some(
+                    view()
+                        .absolute()
+                        .left(px((x * s) as f32))
+                        .top(px(top))
+                        .px_2()
+                        .rounded(px(Theme::radius_row()))
+                        .bg(Theme::accent())
+                        .pointer_events(PointerEvents::None)
+                        .child(text(measure::label(rect)).text_size(px(TEXT_SMALL)).text_color(Theme::accent_label).number_of_lines(1_u32)),
+                )
+            })
+        };
+        let started = computed(move || state.with(|o| o.as_ref()?.drag.map(|(from, _)| from)));
+        let selection = dynamic(move || {
+            started.get()?;
+            Some(view().absolute().inset_0().pointer_events(PointerEvents::None).bind_motion(&crate::motion::fade_in()).child(outline()).child(size_label()))
         });
         let crosshair = dynamic(move || {
             let (x, y) = cursor.get()?;
@@ -182,8 +191,7 @@ pub fn layer(state: Signal<Option<Overlay>>, area_hint: &'static str, done: impl
             .on_responder_terminate(move |_: &ResponderEvent| edit(&|o| o.drag = None))
             .child(still)
             .children((!measuring).then(|| view().absolute().inset_0().bg(Rgba { a: 0.35, ..rgb(0) }).pointer_events(PointerEvents::None)))
-            .child(outline)
-            .child(size_label)
+            .child(selection)
             .child(crosshair)
             .children(measuring.then(|| ruler(size, move || scale(true), true)))
             .children(measuring.then(|| ruler(size, move || scale(true), false)));

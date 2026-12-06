@@ -62,7 +62,7 @@ impl Browser {
 
     /// Types an answer into the active page's focused field, like a snippet.
     pub(crate) fn insert_answer(&mut self, text: &str, cx: &mut Context<Self>) {
-        if self.aim_insert("Answers cannot be typed into a Lockdown page", cx) {
+        if self.aim_insert(browser_core::snippets::NO_ANSWER_INSERT, cx) {
             self.type_snippet(text, cx);
         }
     }

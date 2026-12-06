@@ -37,6 +37,12 @@ impl Browser {
         self.model.profile().and_then(|k| self.core.profiles.borrow().get(&k).map(|rt| rt.profile.is_dev)).unwrap_or(false)
     }
 
+    pub fn toggle_inspector(&mut self) {
+        if self.devtools_on() {
+            self.command("toggleInspector", serde_json::Value::Null);
+        }
+    }
+
     pub fn devtools_on(&self) -> bool {
         self.developer() || self.current_is_dev()
     }

@@ -154,7 +154,36 @@ fn swatches(ui: Ui, chosen: &str, none: bool, set: fn(&mut SpaceDraft, String)) 
                 .into_element()
         })
         .collect();
-    view().flex_row().flex_wrap().gap_2().children(dots)
+    let custom = chosen.starts_with('#');
+    view().flex_row().flex_wrap().gap_2().children(dots).children(none.then(|| {
+        pressable("Custom Color", move || edit_draft(ui, |d| set(d, if d.color.starts_with('#') { d.color.clone() } else { "#".to_owned() })))
+            .w(px(22.))
+            .h(px(22.))
+            .rounded_full()
+            .items_center()
+            .justify_center()
+            .border_1()
+            .border_color(Theme::hairline())
+            .bg(Theme::profile_color(chosen).filter(|_| custom).unwrap_or(Theme::control()))
+            .text_color(if custom && Theme::profile_color(chosen).is_some() { rgb(0xffffff) } else { Theme::text() })
+            .child(icons::icon(if custom { icons::CHECK } else { icons::PALETTE }, 12.))
+    }))
+}
+
+fn custom_color(ui: Ui) -> AnyElement {
+    when(
+        move || draft(ui, |d| d.color.starts_with('#')) == Some(true),
+        move || {
+            super::bound_field(
+                move || draft(ui, |d| d.color.clone()).unwrap_or_default(),
+                move |v| edit_draft(ui, |d| d.color = format!("#{}", v.trim().trim_start_matches('#'))),
+                "Custom color, such as #3a7bd5",
+                FIELD_WIDTH,
+            )
+            .on_submit(move |_: &str| confirm(ui))
+        },
+    )
+    .into_element()
 }
 
 fn icon_grid(ui: Ui, d: &SpaceDraft) -> View {
@@ -280,6 +309,7 @@ pub fn new_space_panel(ui: Ui) -> AnyElement {
         .child(field(ui, "Space Name", |d| d.name.clone(), |d, v| d.name = v))
         .child(section("Color"))
         .child(dynamic(move || draft(ui, |d| swatches(ui, &d.color, true, |d, c| d.color = c))))
+        .child(custom_color(ui))
         .child(section("Icon"))
         .child(dynamic(move || draft(ui, |d| icon_grid(ui, d))))
         .child(section("Theme"))
@@ -307,7 +337,7 @@ pub fn space_panel(ui: Ui) -> AnyElement {
         .child(section("Name"))
         .child(field(ui, "Name", |d| d.name.clone(), |d, v| d.name = v));
     if !private {
-        body = body.child(section("Color")).child(dynamic(move || draft(ui, |d| swatches(ui, &d.color, true, |d, c| d.color = c))));
+        body = body.child(section("Color")).child(dynamic(move || draft(ui, |d| swatches(ui, &d.color, true, |d, c| d.color = c)))).child(custom_color(ui));
     }
     body = body.child(section("Icon")).child(dynamic(move || draft(ui, |d| icon_grid(ui, d))));
     if !private {

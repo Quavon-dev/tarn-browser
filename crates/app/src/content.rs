@@ -813,15 +813,7 @@ static GLASS_MARK_IMAGES: LazyLock<[Option<Arc<RenderImage>>; 2]> = LazyLock::ne
 
 fn glass_mark(ink: f32) -> Option<Arc<RenderImage>> {
     let svg = ui::icon::Assets.load(MARK).ok()??;
-    let svg = std::str::from_utf8(&svg).ok()?;
-    let path = |start: &str| svg.split_once(start).and_then(|(_, rest)| rest.split_once('"')).map(|(d, _)| d);
-    let shape = path(r#"<path id="shape" d=""#)?;
-    let water = svg.split_once(r#"" fill="url(#water)""#).and_then(|(before, _)| before.rsplit_once(r#"d=""#)).map(|(_, d)| d);
-    let wave = water.and_then(|d| d.strip_suffix("V82H2Z"))?;
-    let c = ink.round() as u8;
-    let glass = format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 100 100"><defs><clipPath id="s"><path d="{shape}"/></clipPath></defs><g transform="translate(50 50) scale(1.5) translate(-50 -46.4)" fill="none" stroke="#{c:02x}{c:02x}{c:02x}" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="{shape}" fill="#{c:02x}{c:02x}{c:02x}" fill-opacity=".12"/><path d="{wave}" clip-path="url(#s)"/></g></svg>"##
-    );
+    let glass = browser_core::theme_library::glass_mark(std::str::from_utf8(&svg).ok()?, ink.round() as u8)?;
     pixmap_image(crate::shield_card::rasterize(&glass, 192, false)?)
 }
 

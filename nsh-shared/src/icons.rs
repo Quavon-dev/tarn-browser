@@ -270,6 +270,15 @@ pub fn logo(original: bool, size: f32) -> Svg {
     svg(ImageSrc::svg_markup(if original { MARK_ORIGINAL } else { MARK })).w(px(size)).h(px(size))
 }
 
+pub fn start_logo(original: bool, size: f32) -> Svg {
+    static GLASS: std::sync::LazyLock<[Option<String>; 2]> =
+        std::sync::LazyLock::new(|| [255, 40].map(|ink| browser_core::theme_library::glass_mark(MARK, ink)));
+    match &GLASS[usize::from(crate::theme::Theme::is_light())] {
+        Some(glass) if !original && crate::theme::Theme::liquid().is_some() => svg(ImageSrc::svg_markup(glass)).w(px(size * 1.2)).h(px(size * 1.2)),
+        _ => logo(original, size),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -409,6 +409,16 @@ pub fn glass_on(store: &Store) -> bool {
     glass_or_default(store.setting(DESIGN_SETTING).ok().flatten().as_deref(), system_glass())
 }
 
+pub fn glass_mark(mark: &str, ink: u8) -> Option<String> {
+    let path = |start: &str| mark.split_once(start).and_then(|(_, rest)| rest.split_once('"')).map(|(d, _)| d);
+    let shape = path(r#"<path id="shape" d=""#)?;
+    let water = mark.split_once(r#"" fill="url(#water)""#).and_then(|(before, _)| before.rsplit_once(r#"d=""#)).map(|(_, d)| d);
+    let wave = water.and_then(|d| d.strip_suffix("V82H2Z"))?;
+    Some(format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 100 100"><defs><clipPath id="s"><path d="{shape}"/></clipPath></defs><g transform="translate(50 50) scale(1.5) translate(-50 -46.4)" fill="none" stroke="#{ink:02x}{ink:02x}{ink:02x}" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="{shape}" fill="#{ink:02x}{ink:02x}{ink:02x}" fill-opacity=".12"/><path d="{wave}" clip-path="url(#s)"/></g></svg>"##
+    ))
+}
+
 fn glass_or_default(design: Option<&str>, system_glass: bool) -> bool {
     design.map_or(system_glass, |d| d == "glass")
 }
@@ -887,6 +897,14 @@ mod tests {
 
     const MINE: &str = "@tarn-theme { name: Mine; scheme: light; } :root { --tarn-accent: #224466; --tarn-search-effect: flames } \
         @tarn-site example.org { a { color: #ff0000 } }";
+
+    #[test]
+    fn the_glass_mark_outlines_the_brand_mark() {
+        let mark = include_str!("../../ui/brand/mark.svg");
+        let glass = glass_mark(mark, 40).unwrap();
+        assert!(glass.contains(r##"stroke="#282828""##) && glass.contains("clip-path"));
+        assert_eq!(glass_mark("<svg/>", 40), None);
+    }
 
     fn store() -> (tempfile::TempDir, Store) {
         let dir = tempfile::tempdir().unwrap();

@@ -838,6 +838,18 @@ pub fn note_more(note: impl Into<SharedString>, more: impl Into<SharedString>) -
 
 /// A compact icon button for a row's action; `name` is what assistive technology and the
 /// tooltip say.
+pub fn code_block(code: String, copy: &str) -> View {
+    let copied = code.clone();
+    view()
+        .flex_row()
+        .gap_1()
+        .p_2()
+        .rounded(px(Theme::radius_small()))
+        .bg(Theme::raised())
+        .child(text(code).font_family("monospace").text_size(px(TEXT_SMALL)).text_color(Theme::text()).selectable(true).flex_1().min_w(px(0.)))
+        .child(row_action(icons::COPY, copy, move || set_clipboard(copied.clone())))
+}
+
 pub fn row_action(glyph: &str, name: impl Into<String>, press: impl Fn() + 'static) -> ButtonElement {
     let name: String = name.into();
     let mut icon = view().size_full().items_center().justify_center().child(icons::icon(glyph, icon_size()));

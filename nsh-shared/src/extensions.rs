@@ -229,6 +229,20 @@ impl<H: Host> Pane<H> {
         });
     }
 
+    fn pick_folder(self) {
+        detached(async move {
+            match pick_paths(nsh_core::file_dialog::OpenDialog::folders()).await {
+                Ok(Some(paths)) => {
+                    if let Some(dir) = paths.into_iter().next() {
+                        self.run(Install::File(dir), None, None, None);
+                    }
+                }
+                Ok(None) => {}
+                Err(e) => self.say(true, format!("The folder could not be chosen: {e}")),
+            }
+        });
+    }
+
     fn show_official(self) {
         if self.state.with_untracked(|s| s.busy) {
             return;
@@ -332,6 +346,10 @@ fn section(name: &str) -> Text {
 
 fn row() -> View {
     view().flex_row().flex_wrap().items_center().gap_2().px_3().py_2()
+}
+
+fn folders() -> bool {
+    matches!(os(), nsh_core::platform::Os::Linux | nsh_core::platform::Os::MacOs | nsh_core::platform::Os::Windows)
 }
 
 fn installed<H: Host>(pane: Pane<H>, r: InstalledExtension) -> View {
@@ -601,9 +619,14 @@ fn body<H: Host>(pane: Pane<H>, folds: Signal<Vec<Fold>>) -> View {
                                 .flex_col()
                                 .flex_1()
                                 .min_w(px(200.))
-                                .child(label("A package file"))
-                                .child(small("A .zip or .crx extension package. Nobody reviewed it.")),
+                                .child(label(if folders() { "A folder or package file" } else { "A package file" }))
+                                .child(small(if folders() {
+                                    "An unpacked extension folder, or a .zip or .crx package. Nobody reviewed it."
+                                } else {
+                                    "A .zip or .crx extension package. Nobody reviewed it."
+                                })),
                         )
+                        .children(folders().then(|| pill("Choose Folder\u{2026}", move || pane.pick_folder())))
                         .child(accent_pill("Choose File\u{2026}", move || pane.pick_file())),
                 ),
         )
