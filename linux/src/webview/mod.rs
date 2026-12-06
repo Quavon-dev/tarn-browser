@@ -651,6 +651,21 @@ fn extension_menu_items(state: &std::rc::Weak<State>, menu: &webkit6::ContextMen
     }
 }
 
+fn snippet_menu_item(state: &std::rc::Weak<State>, menu: &webkit6::ContextMenu, hit: &webkit6::HitTestResult) {
+    if !hit.context_is_editable() || state.upgrade().is_none_or(|s| scripts::locked(&s)) {
+        return;
+    }
+    let action = gio::SimpleAction::new("insert-snippet", None);
+    let state = state.clone();
+    action.connect_activate(move |_, _| {
+        if let Some(s) = state.upgrade() {
+            s.emit("insertSnippet", JsonValue::Null);
+        }
+    });
+    menu.append(&webkit6::ContextMenuItem::new_separator());
+    menu.append(&webkit6::ContextMenuItem::from_gaction(&action, "Insert Snippet\u{2026}", None));
+}
+
 fn assistant_menu_items(state: &std::rc::Weak<State>, menu: &webkit6::ContextMenu, hit: &webkit6::HitTestResult) {
     use webkit6::{ContextMenu, ContextMenuItem};
     let Some(s) = state.upgrade().filter(|_| hit.context_is_selection()) else { return };
@@ -1443,6 +1458,7 @@ fn connect(state: &Rc<State>, web: &WebView) {
     let w = weak.clone();
     web.connect_context_menu(move |_, menu, hit| {
         link_menu(&w, menu, hit);
+        snippet_menu_item(&w, menu, hit);
         assistant_menu_items(&w, menu, hit);
         extension_menu_items(&w, menu, hit);
         false

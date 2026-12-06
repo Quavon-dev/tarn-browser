@@ -738,6 +738,12 @@ fn web_views(ui: Ui) -> View {
                         if &*event.name == "jsonText" {
                             return devtools::json_text(ui, key, event.data.clone());
                         }
+                        if &*event.name == "insertSnippet" {
+                            if read(ui, |b| b.model.active == Some(key)) == Some(true) {
+                                tools::run(ui, tools::Command::InsertSnippet);
+                            }
+                            return;
+                        }
                         if &*event.name != "pressed" || read(ui, |b| b.in_split(key) && b.model.active != Some(key)) == Some(true) {
                             act_quietly(ui, |b| b.on_event(key, &event.name, &event.data));
                         }
