@@ -1023,10 +1023,31 @@ pub fn panel_view(ui: Ui) -> AnyElement {
     tarn_nsh_shared::motion::presence_with(move || open.get(), |_| false, move |current, _| panel_card(ui, current, move || open.get().is_none()))
 }
 
+/// How deep in the Library a panel is, for which way its page turns; None outside the Library.
+fn library_depth(panel: Panel) -> Option<u8> {
+    match panel {
+        Panel::Library => Some(0),
+        Panel::Bookmarks(Some(_)) => Some(2),
+        Panel::History
+        | Panel::Bookmarks(None)
+        | Panel::ReadingList
+        | Panel::Archived
+        | Panel::Downloads
+        | Panel::Memory
+        | Panel::Notes
+        | Panel::SnippetList
+        | Panel::Import => Some(1),
+        _ => None,
+    }
+}
+
 fn panel_card(ui: Ui, current: ReadSignal<Panel>, leaving: impl Fn() -> bool + Copy + 'static) -> AnyElement {
+    let shown = std::cell::Cell::new(Panel::None);
     dynamic(move || {
         ui.rev.get();
         let panel = current.get();
+        let before = shown.replace(panel);
+        let turn = (before != panel).then(|| library_depth(before).zip(library_depth(panel))).flatten().map(|(was, now)| now < was);
         if panel != Panel::Settings && ui.card_shown.get_untracked() {
             ui.card_shown.set(false);
         }
@@ -1101,7 +1122,10 @@ fn panel_card(ui: Ui, current: ReadSignal<Panel>, leaving: impl Fn() -> bool + C
             Side::End => area.items_end(),
         };
         let area = area.pointer_events(move || if leaving() { PointerEvents::None } else { PointerEvents::Auto });
-        Some(area.child(tarn_nsh_shared::motion::popping_up_while(column, leaving)))
+        Some(area.child(match turn {
+            Some(backward) => tarn_nsh_shared::motion::turning_while(column, backward, leaving),
+            None => tarn_nsh_shared::motion::popping_up_while(column, leaving),
+        }))
     })
     .into_element()
 }

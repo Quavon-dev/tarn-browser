@@ -159,8 +159,8 @@ pub fn while_active(period: Duration, running: impl Fn() -> bool + 'static, tick
 }
 
 pub use browser_core::motion::{
-    CONFIRM, EXIT, FADE, GLIDE, GROW, KNOB_STRETCH, POP, POPUP_TRAVEL, PRESS, RELOAD_SPIN, ROLL, SETTLE, SLIDE, SLIDE_TO, SPIN_TURN, STAGGER, SWEEP, TAB_IN,
-    TAB_OUT, TILE_RISE,
+    CONFIRM, EXIT, FADE, GLIDE, GROW, KNOB_STRETCH, PAGE_SHIFT, POP, POPUP_TRAVEL, PRESS, RELOAD_SPIN, ROLL, SETTLE, SLIDE, SLIDE_TO, SPIN_TURN, STAGGER,
+    SWEEP, TAB_IN, TAB_OUT, TILE_RISE,
 };
 pub const RISE: f32 = 5.;
 pub const SCRIM: f32 = 0.45;
@@ -239,7 +239,17 @@ pub fn popping_up<E: Element>(element: E) -> E {
 /// on it fades and sinks `POPUP_TRAVEL` over `EXIT`, and stands in place again if it comes back
 /// first. Reduce Motion keeps it still.
 pub fn popping_up_while<E: Element>(element: E, leaving: impl Fn() -> bool + 'static) -> E {
-    let rise = popup_in();
+    shown_until(element, popup_in(), leaving)
+}
+
+/// `popping_up_while` for a Library page turned to from another: it comes in `PAGE_SHIFT` from the
+/// side it was turned to, from the left when turned back, and springs a little past its place.
+pub fn turning_while<E: Element>(element: E, backward: bool, leaving: impl Fn() -> bool + 'static) -> E {
+    let shift = if backward { -PAGE_SHIFT } else { PAGE_SHIFT };
+    shown_until(element, entering(sprung(SETTLE, MotionChannel::TranslateX, shift, browser_core::motion::arrive)), leaving)
+}
+
+fn shown_until<E: Element>(element: E, rise: Motion, leaving: impl Fn() -> bool + 'static) -> E {
     let was = Cell::new(false);
     effect(move || {
         let now = leaving();
