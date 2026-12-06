@@ -1811,9 +1811,15 @@ fn snippets_expand_in_shell_fields_and_insert_only_on_request() {
     assert_eq!(asked(&b, "insertText").len(), 2, "nothing is typed into a page the list was not opened on");
     assert_eq!(b.toast.as_ref().map(|t| t.text.as_str()), Some(browser_core::snippets::PAGE_CHANGED));
 
+    b.insert_answer("An answer");
+    assert_eq!(asked(&b, "insertText").last().unwrap()["text"], "An answer", "the assistant's answer goes the same way");
+
     b.set_site_level(Some(ShieldLevel::Lockdown));
     assert_eq!(b.snippet_target(), None);
     assert_eq!(b.toast.as_ref().map(|t| t.text.as_str()), Some(browser_core::snippets::NO_INSERT));
+    b.insert_answer("An answer");
+    assert_eq!(b.toast.as_ref().map(|t| t.text.as_str()), Some(browser_core::snippets::NO_ANSWER_INSERT));
+    assert_eq!(asked(&b, "insertText").len(), 3, "nothing is typed into a Lockdown page");
     b.private_space();
     assert!(b.snippets().is_empty(), "a private space has no snippets on disk");
 }

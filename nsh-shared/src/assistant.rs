@@ -74,6 +74,8 @@ pub trait Host: Copy + 'static {
     fn open(self, url: Url);
     /// The current profile's AI switch changed, so its pages' selection menus follow.
     fn changed(self);
+    const INSERTS: bool = false;
+    fn insert(self, _text: String) {}
 }
 
 fn ai_on<H: Host>(host: H, profile: Id) -> bool {
@@ -1149,13 +1151,16 @@ fn model_picker<H: Host>(host: H, rev: Signal<u64>) -> View {
 }
 
 fn bubble_actions<H: Host>(host: H, chat: Chat, copy: Option<String>, last: bool) -> View {
-    view().flex_row().gap_1().children(copy.map(|text| row_action(icons::COPY, "Copy Answer", move || set_clipboard(text.clone())).into_element())).when(
-        last,
-        |v| {
+    let insert = copy.clone().filter(|_| last && H::INSERTS);
+    view()
+        .flex_row()
+        .gap_1()
+        .children(copy.map(|text| row_action(icons::COPY, "Copy Answer", move || set_clipboard(text.clone())).into_element()))
+        .when(last, |v| {
             v.child(row_action(icons::RELOAD, "Retry", move || chat.retry(host)))
                 .child(row_action(icons::PENCIL, "Edit Question", move || chat.edit_last(host)))
-        },
-    )
+        })
+        .children(insert.map(|text| row_action(icons::FILE_DOWN, "Insert into Page", move || host.insert(text.clone()))))
 }
 
 /// The chat's heading: its saved title, else its first question's first line, else "New Chat".

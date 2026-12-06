@@ -67,6 +67,12 @@ impl assistant::Host for Host {
     fn changed(self) {
         act(self.0, |_| ());
     }
+
+    const INSERTS: bool = true;
+
+    fn insert(self, text: String) {
+        act(self.0, |b| b.insert_answer(&text));
+    }
 }
 
 /// Shows the chat beside the page, attaching the page when `page` is set.
