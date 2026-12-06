@@ -99,7 +99,7 @@ fn the_mac_layout_offers_assistant_tabs_on_top_density_and_capture() {
     app.press("label:Window and sidebar").unwrap();
     app.press("label:Compact density: On").unwrap();
     app.wait_for("label:Compact density: Off").unwrap();
-    for row in ["Tabs", "Style", "Pinned sites", "Groups and folders", "label:Dim sleeping tabs: Off"] {
+    for row in ["Tabs", "Style", "Pinned sites", "Groups and folders", "label:Dim sleeping tabs: Off", "Tab previews"] {
         app.wait_for(row).unwrap();
     }
     assert!(!app.screen().matches("label:Modern").unwrap(), "no Style preset: the sidebar has one layout");

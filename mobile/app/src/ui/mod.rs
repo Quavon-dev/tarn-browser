@@ -132,6 +132,9 @@ pub struct Ui {
     on_screen: Stored<mac::OnScreen>,
     /// A pointer is over the sidebar's tab list or the strip, where rows close up at once instead.
     over_tabs: Stored<bool>,
+    /// The Mac layout's tab row the pointer rests on, and the hover card it shows at that height.
+    rest: Stored<browser_core::hover::Rest>,
+    hover_card: Signal<Option<(TabKey, f32)>>,
     panes: tarn_nsh_shared::motion::PaneMotion<TabKey>,
     slide: tarn_nsh_shared::motion::Slide,
     /// The command bar's actions page: the row it is for, its name and the row picked before it.
@@ -990,6 +993,8 @@ pub fn App() -> impl IntoElement {
         strip_leaving: Default::default(),
         on_screen: stored(Default::default()),
         over_tabs: stored(false),
+        rest: stored(Default::default()),
+        hover_card: signal(None),
         panes: Default::default(),
         slide: tarn_nsh_shared::motion::Slide::new(false),
         actions: signal(None),

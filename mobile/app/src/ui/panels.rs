@@ -829,7 +829,7 @@ pub(super) fn layout_rows(ui: Ui) -> Vec<AnyElement> {
 /// Settings › Appearance › Design, below Corners: the Mac layout's sidebar; the address stays in the toolbar on touch.
 pub(super) fn sidebar_rows(ui: Ui) -> Vec<AnyElement> {
     use browser_core::prefs::{DIM_SLEEPING, PULL_REQUEST_GROUP, SIDEBAR_CARDS, SIDEBAR_CHATS, TileShape, UNREAD_DOTS};
-    use browser_core::settings::{GROUPS_NOTE, UNREAD_NOTE};
+    use browser_core::settings::{GROUPS_NOTE, PREVIEWS_NOTE, UNREAD_NOTE};
     vec![
         switch_line(ui, PULL_REQUEST_GROUP, "Group pull requests", "Pull and merge request tabs you open from now on gather under the pinned tabs."),
         mac_only(ui, move || choice_row("Pinned sites", TileShape::NOTE, tile_shape_choice(ui))),
@@ -845,7 +845,36 @@ pub(super) fn sidebar_rows(ui: Ui) -> Vec<AnyElement> {
         mac_only(ui, move || {
             switch_line(ui, DIM_SLEEPING, "Dim sleeping tabs", "Grey out the icons of tabs that sleep to save memory, with a moon beside them.")
         }),
+        mac_only(ui, move || choice_row("Tab previews", format!("{} {}", PREVIEWS_NOTE.0, PREVIEWS_NOTE.1), tab_previews(ui))),
     ]
+}
+
+fn tab_previews(ui: Ui) -> View {
+    use browser_core::prefs::{HOVER_CARDS, PAGE_PREVIEWS};
+    let shown = move || ui.read_data(|s| (s.switch_on(HOVER_CARDS), s.switch_on(PAGE_PREVIEWS)));
+    let set = move |cards: bool, page: bool| {
+        ui.act(|s| {
+            s.set_switch(HOVER_CARDS, cards);
+            s.set_switch(PAGE_PREVIEWS, page);
+            Vec::new()
+        })
+    };
+    segmented(
+        "tab-previews",
+        [("Page", (true, true)), ("Title", (true, false)), ("Off", (false, false))]
+            .into_iter()
+            .map(|(name, (cards, page))| -> Segment {
+                (
+                    name.to_owned(),
+                    Box::new(move || {
+                        let (on, pictured) = shown();
+                        on == cards && (!on || pictured == page)
+                    }),
+                    Box::new(move || set(cards, page)),
+                )
+            })
+            .collect(),
+    )
 }
 
 fn mac_only<E: IntoElement>(ui: Ui, row: impl Fn() -> E + 'static) -> AnyElement {
