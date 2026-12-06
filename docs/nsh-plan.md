@@ -462,7 +462,10 @@ service and WebKitGTK has none, and fetching a translation model would be a new 
 `WebKitWebContext` or `WebKitNetworkSession`, so a new tab waits for its process to start. Gap: no
 Move Inspector to Other Side. WebKitGTK's `WebKitWebInspector` docks the inspector in the view or
 opens it in a window of its own (`attach`, `detach`) and offers no side to dock on; Show or Hide
-Inspector is offered.
+Inspector is offered. Gap: no
+Passkeys and security keys switch. WebKitGTK 2.54 exposes no WebAuthn to pages
+(`PublicKeyCredential` and `navigator.credentials` are undefined) and lists no feature that turns
+it on, so pages cannot sign in with passkeys and the switch would have nothing to turn on.
 
 **P3: iOS app.**
 - Phone and tablet layouts: tab switcher, bottom toolbar, sheets for settings and Shield.
