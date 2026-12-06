@@ -600,6 +600,21 @@ impl<D: Platform> Shell<D> {
         saved
     }
 
+    /// Opens a bookmark from the sidebar: the tab that already shows it, or a new one.
+    pub fn open_bookmark(&mut self, url: &str) -> Vec<crate::shell::Effect> {
+        if let Some(key) = self.model.tabs.iter().map(|t| self.model.key(t)).find(|k| self.tab_url(*k) == url) {
+            self.activate(key);
+            return Vec::new();
+        }
+        self.new_tab(None);
+        self.navigate(url)
+    }
+
+    /// What changes when the profile's bookmarks change, so the sidebar reads them again only then.
+    pub fn bookmarks_signature(&self) -> Option<(i64, (i64, i64))> {
+        self.store().bookmarks_signature(self.profile_id()?).ok()
+    }
+
     pub fn bookmarks(&self) -> Vec<Bookmark> {
         let Some(id) = self.profile_id() else { return Vec::new() };
         self.store().bookmarks(id).unwrap_or_default()
@@ -854,3 +869,23 @@ impl<D: Platform> Shell<D> {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use crate::data::Memory;
+    use crate::shell::Shell;
+
+    #[test]
+    fn a_sidebar_bookmark_opens_in_a_new_tab_once_then_switches_to_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut shell = Shell::<Memory>::open(dir.path());
+        let first = shell.new_tab(Some("https://first.test/")).unwrap();
+        shell.open_bookmark("https://a.test/");
+        let opened = shell.model.active.unwrap();
+        assert_ne!(opened, first);
+        assert_eq!(shell.tab_url(opened), "https://a.test/");
+        shell.activate(first);
+        let tabs = shell.model.tabs.len();
+        shell.open_bookmark("https://a.test/");
+        assert_eq!((shell.model.active, shell.model.tabs.len()), (Some(opened), tabs));
+    }
+}
