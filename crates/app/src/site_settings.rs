@@ -187,9 +187,11 @@ impl Browser {
         (spaces, rules.into_iter().find(|r| r.host_pattern == host).map(|r| r.space_id))
     }
 
-    /// Rules as (id, host pattern, space name) for Settings.
+    /// The current profile's rules as (id, host pattern, space name) for Settings; none in a private space.
     pub(crate) fn space_rule_rows(&self) -> Vec<(Id, String, String)> {
-        let name = |id| self.model.spaces.iter().find(|s| !s.private && s.space.id == id).map(|s| bounded_title(&s.space.name));
+        let Some((false, profile)) = self.model.profile() else { return Vec::new() };
+        let name =
+            |id| self.model.spaces.iter().find(|s| !s.private && s.space.id == id && s.space.profile_id == profile).map(|s| bounded_title(&s.space.name));
         self.core.disk.space_rules().unwrap_or_default().into_iter().filter_map(|r| Some((r.id, r.host_pattern, name(r.space_id)?))).collect()
     }
 

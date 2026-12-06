@@ -24,7 +24,7 @@ use url::Url;
 use super::super::{Screen, Ui, bars};
 use crate::theme::{TEXT_TITLE, TOOLBAR_HEIGHT, Theme, themed};
 
-const OFFERED: [Command; 43] = [
+const OFFERED: [Command; 46] = [
     Command::ReturnToPinned,
     Command::OpenFile,
     Command::ReopenClosedTab,
@@ -68,6 +68,9 @@ const OFFERED: [Command; 43] = [
     Command::ImportSpace,
     Command::AddQuickLink,
     Command::ToggleQuickLinks,
+    Command::OpenNotes,
+    Command::OpenSnippets,
+    Command::KeyboardShortcuts,
 ];
 
 fn host(ui: Ui, excepted: impl Fn() -> bool) -> (String, bool) {
@@ -567,6 +570,9 @@ fn run(ui: Ui, command: Command) {
         }),
         Command::Ask => super::super::assistant::open(ui, false),
         Command::AskPage => super::super::assistant::open(ui, true),
+        Command::OpenNotes => ui.show(Screen::Notes),
+        Command::OpenSnippets => ui.show(Screen::SnippetList),
+        Command::KeyboardShortcuts => ui.show(Screen::Shortcuts),
         _ => {}
     }
 }

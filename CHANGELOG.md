@@ -11,6 +11,13 @@ All notable changes to Tarn are documented in this file. The format is based on
 - A new tab opens the start page by default on every client, with your theme's backdrop, pinned
   tabs and quick links, and setup picks it for every browser you come from. Settings › New tab
   opens still switches back to going straight to typing; a choice you already made stays.
+- Settings are shorter on every client: the profile tab lists your profiles and, once each, every
+  site you set something for, leading to its controls under Protection › Sites, where space rules
+  now live too. Notes and Snippets move to the Library (the menu on iOS and Android), and the
+  shortcut keys are changed in the Keyboard Shortcuts sheet (⌘/ or the command bar). Open Notes,
+  Open Snippets and Keyboard Shortcuts are in the command bar, and searching Settings for them
+  still finds them. In the Settings window ⌘1–6 picks a tab and ⌘F searches (Ctrl on Windows and
+  Linux).
 - On iOS and Android, the tabs button of the Gestures bar is a rounded square that shows the current
   page, with the tab count at its corner and a card edge behind it when more tabs are open, and the
   tab overview shows each tab's page in both layouts. The pictures stay in memory, scaled down, and

@@ -227,6 +227,8 @@ pub(crate) fn command_action(command: browser_core::palette::Command) -> Option<
         C::StopLiveFolder => &StopLiveFolder,
         C::AddQuickLink => &quick_links::AddQuickLink,
         C::ToggleQuickLinks => &quick_links::ToggleQuickLinks,
+        C::OpenNotes => &library::OpenNotes,
+        C::OpenSnippets => &library::OpenSnippets,
         C::ManageBookmarks => &menubar::ManageBookmarks,
         C::ImportBrowserData => &menubar::ImportBrowserData,
         C::Ask => &assistant::Ask,

@@ -185,8 +185,10 @@ pub fn listen(root: Div, b: &Browser, cx: &mut Context<Browser>) -> Div {
         .on_action(cx.listener(|b, _: &ShowHistory, w, cx| b.open_library(Page::History, None, w, cx)))
         .on_action(cx.listener(|b, _: &ManageBookmarks, w, cx| b.open_library(Page::Bookmarks(None), None, w, cx)))
         .on_action(cx.listener(|b, _: &ShowMemory, w, cx| b.open_library(Page::Memory, None, w, cx)))
+        .on_action(cx.listener(|b, _: &crate::library::OpenNotes, w, cx| b.open_library(Page::Notes, None, w, cx)))
+        .on_action(cx.listener(|b, _: &crate::library::OpenSnippets, w, cx| b.open_library(Page::Snippets, None, w, cx)))
         .on_action(cx.listener(|b, _: &ImportBrowserData, w, cx| b.open_library(Page::Import, None, w, cx)))
-        .on_action(cx.listener(|b, _: &ManageProfiles, w, cx| b.open_settings_pane(SettingsPane::Profiles, w, cx)))
+        .on_action(cx.listener(|b, _: &ManageProfiles, w, cx| b.open_settings_pane(SettingsPane::Profile, w, cx)))
         .when(mute, |d| {
             d.on_action(cx.listener(|b, _: &ToggleMute, _, cx| {
                 if let Some(key) = b.model.active {
@@ -336,6 +338,9 @@ impl Browser {
             history.action("Show History", ShowHistory),
             history.action(browser_core::page_history::BACK_COMMAND, crate::page_history::ShowBackHistory),
             history.action(browser_core::page_history::FORWARD_COMMAND, crate::page_history::ShowForwardHistory),
+            MenuItem::separator(),
+            history.action("Notes", crate::library::OpenNotes),
+            history.action("Snippets", crate::library::OpenSnippets),
         ]);
 
         let pinned = self.model.active_tab().is_some_and(|t| t.kind != TabKind::Ephemeral);

@@ -159,8 +159,8 @@ Linux, iOS and Android.
 - **One field** for addresses, search, open tabs and app actions, with inline completion. An
   address already open offers Switch to Tab first; a leading `>` lists app actions with their
   shortcuts.
-- **A shortcut for nearly everything,** most of them rebindable in Settings › Advanced ›
-  Shortcuts; <kbd>⌘</kbd><kbd>/</kbd> lists them all.
+- **A shortcut for nearly everything,** most of them rebindable in the Keyboard Shortcuts sheet;
+  <kbd>⌘</kbd><kbd>/</kbd> or Keyboard Shortcuts in the command bar opens it.
 - **Tabs that stay out of the way:** vertical tabs or tabs on top, pinned tabs that remember their
   page, tiles, folders, tab groups, Split View with up to four tabs, link peek and a mini window for
   links from other apps. Unused tabs sleep, and the heaviest background tabs sleep once they use
@@ -302,7 +302,7 @@ Ardia. Method, dates and every result, including the ones Tarn does not win:
 ## Shortcuts
 
 The macOS defaults (Windows and Linux use <kbd>Ctrl</kbd> where macOS uses <kbd>⌘</kbd>). Most can
-be changed in Settings › Advanced › Shortcuts; tab and space numbers, Esc, Undo/Redo and ⌘Q stay fixed. On
+be changed in the Keyboard Shortcuts sheet (<kbd>⌘</kbd><kbd>/</kbd>); tab and space numbers, Esc, Undo/Redo and ⌘Q stay fixed. On
 Linux, Reader is <kbd>Ctrl+Alt+E</kbd>, since <kbd>Ctrl+Alt+R</kbd> rotates the split layout.
 
 | | |

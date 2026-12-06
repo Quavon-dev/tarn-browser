@@ -468,23 +468,9 @@ impl SettingsWindow {
             })
     }
 
-    pub(super) fn profiles(&self, s: &Snapshot, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn profiles(&self, s: &Snapshot, cx: &mut Context<Self>) -> Div {
         let deletable = s.profiles.iter().filter(|p| !p.is_private).count() > 1;
         let list = s.profiles.iter().enumerate().fold(group(), |list, (ix, p)| list.child(self.profile_row(s, ix, p, deletable, cx)));
-        let rules = if s.space_rules.is_empty() {
-            empty_state(Icon::Folder, "No rules. \u{201c}Always open in\u{201d} in a site's settings opens its new tabs in the space you pick.")
-        } else {
-            let mut list = group();
-            for (ix, (id, pattern, space)) in s.space_rules.iter().cloned().enumerate() {
-                list = list.child(
-                    row(ix == 0).child(label(bounded_title(&pattern))).child(value(space)).child(
-                        row_action(("delete-space-rule", ix), Icon::Trash, "Remove")
-                            .on_click(cx.listener(move |this, _, _, cx| this.with_browser(cx, |b, _, cx| b.delete_space_rule(id, cx)))),
-                    ),
-                );
-            }
-            list
-        };
         div()
             .child(heading(
                 "Profiles",
@@ -495,9 +481,6 @@ impl SettingsWindow {
             .child(note(
                 "Delete removes a profile with its spaces, tabs, history and website data. Website data another profile shares stays for that profile.",
             ))
-            .child(section("Space Rules"))
-            .child(rules)
-            .into_any_element()
     }
 }
 

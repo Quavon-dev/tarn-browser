@@ -60,6 +60,8 @@ pub(super) fn entries(
             pages.push((Page::Downloads, "Downloads".to_owned()));
             if !b.model.private() {
                 pages.push((Page::Snapshots, "Snapshots".to_owned()));
+                pages.push((Page::Notes, "Notes".to_owned()));
+                pages.push((Page::Snippets, "Snippets".to_owned()));
             }
             pages.push((Page::Memory, "Memory".to_owned()));
             if query.is_empty() && data::available() {
@@ -114,6 +116,8 @@ pub(super) fn entries(
             }));
         }
         Page::Memory => memory_entries(b, query, &mut out),
+        Page::Notes => return vec![Entry::Back("Notes".into())],
+        Page::Snippets => return vec![Entry::Back("Snippets".into())],
         Page::Import => {
             out.push(Entry::Back("Import browser data".into()));
             if sources.is_empty() {

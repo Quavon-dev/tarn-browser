@@ -9,7 +9,6 @@ use gpui::{
     Window, WindowBounds, WindowHandle, WindowOptions, div, point, prelude::FluentBuilder, px, rgb, size,
 };
 use shield::ShieldLevel;
-use std::rc::Rc;
 use std::time::Duration;
 use store::{Id, Profile, WebEngine};
 use ui::command::ENGINES;
@@ -29,19 +28,14 @@ use crate::browser::Browser;
 mod ai;
 mod appearance;
 mod extensions;
-mod notes;
 mod privacy;
 mod profile_card;
-mod shortcuts;
-mod snippets;
 mod sync;
 use crate::filters;
 use crate::prefs::{Choice, LIVE_TABS, Pref, Prefs};
 use crate::profiles::{EditProfile, NewProfile, profile_dot};
 use crate::shield_card::{self, Card};
-use crate::shortcuts::Keys::{Bound, Fixed};
 use crate::{CloseOverlay, CloseTab};
-use browser_core::shortcuts::{self as keymap, Action as Shortcut};
 
 pub use browser_core::settings_layout::Pane as SettingsPane;
 use browser_core::settings_layout::{self as layout, Fold, TABS, tab_of, visible};
@@ -49,19 +43,15 @@ use browser_core::settings_layout::{self as layout, Fold, TABS, tab_of, visible}
 fn pane_icon(pane: SettingsPane) -> Icon {
     match pane {
         SettingsPane::Profile => Icon::Shield,
-        SettingsPane::Profiles => Icon::Person,
         SettingsPane::Sync => Icon::Reload,
         SettingsPane::Search => Icon::Search,
         SettingsPane::Tabs => Icon::AppWindow,
-        SettingsPane::Snippets => Icon::FileText,
-        SettingsPane::Notes => Icon::Pencil,
         SettingsPane::Appearance => Icon::Palette,
         SettingsPane::Privacy => Icon::Hand,
         SettingsPane::Extensions => Icon::Braces,
         SettingsPane::Ai => Icon::Sparkles,
         SettingsPane::General => Icon::Gear,
         SettingsPane::Developer => Icon::Code,
-        SettingsPane::Shortcuts => Icon::Keyboard,
     }
 }
 
@@ -140,22 +130,18 @@ fn card_fill() -> ui::motion::Hover<gpui::Div> {
 }
 
 /// A section title with a button at its right end.
-fn heading(title: impl Into<SharedString>, action: impl IntoElement) -> Div {
+pub(crate) fn heading(title: impl Into<SharedString>, action: impl IntoElement) -> Div {
     section(title).flex().items_center().justify_between().gap_3().child(action)
 }
 
-fn warning(text: impl Into<SharedString>) -> Div {
+pub(crate) fn warning(text: impl Into<SharedString>) -> Div {
     note(text).text_color(Theme::warning())
-}
-
-fn search_field(input: &gpui::Entity<TextInput>, focused: bool) -> Div {
-    div().child(field(focused).w(px(320.)).py_0p5().child(input.clone()))
 }
 
 type Click = Box<dyn Fn(&gpui::ClickEvent, &mut Window, &mut App)>;
 
 /// A list editor's buttons: Cancel, then Save while an item is edited or Add.
-fn editor_actions(id: &'static str, editing: bool, cancel: Click, save: Click) -> Div {
+pub(crate) fn editor_actions(id: &'static str, editing: bool, cancel: Click, save: Click) -> Div {
     div()
         .pt_2()
         .flex()
@@ -166,12 +152,12 @@ fn editor_actions(id: &'static str, editing: bool, cancel: Click, save: Click) -
 }
 
 /// One labelled field of a list editor.
-fn editor_row(first: bool, name: &'static str, input: &gpui::Entity<TextInput>, focused: bool) -> Div {
+pub(crate) fn editor_row(first: bool, name: &'static str, input: &gpui::Entity<TextInput>, focused: bool) -> Div {
     row(first).child(div().w(px(64.)).flex_none().text_color(Theme::muted()).child(name)).child(field(focused).flex_1().min_w_0().py_0p5().child(input.clone()))
 }
 
 /// A list's title with its Add button, which opens the list's editor.
-fn list_heading(title: &'static str, add: Option<Stateful<Div>>) -> Div {
+pub(crate) fn list_heading(title: &'static str, add: Option<Stateful<Div>>) -> Div {
     heading(title, div().h(px(26.)).children(add))
 }
 
@@ -256,8 +242,6 @@ struct Snapshot {
     card: Option<Card>,
     /// `None` outside an app bundle, which cannot become the default browser.
     default_browser: Option<bool>,
-    notes: Vec<store::Note>,
-    snippets: Rc<Vec<store::Snippet>>,
 }
 
 pub struct SettingsWindow {
@@ -277,9 +261,6 @@ pub struct SettingsWindow {
     default_browser: Option<Option<bool>>,
     polling_default: bool,
     card_notice: Option<String>,
-    /// The action whose new keys the next keystroke sets, and the interceptor that catches it.
-    recording: Option<(Shortcut, Subscription)>,
-    shortcut_error: Option<String>,
     more: Option<&'static str>,
     /// The folded groups that are open.
     folds: Vec<Fold>,
@@ -292,8 +273,6 @@ pub struct SettingsWindow {
     anchor: Option<(Fold, ScrollAnchor)>,
     scroll_to_anchor: bool,
     appearance: appearance::Pane,
-    snippets: snippets::Pane,
-    notes: notes::Pane,
     ai: ai::Pane,
     sync: sync::Pane,
     _inputs: [Subscription; 3],
@@ -375,8 +354,6 @@ impl SettingsWindow {
                     default_browser: None,
                     polling_default: false,
                     card_notice: None,
-                    recording: None,
-                    shortcut_error: None,
                     more: None,
                     folds: Vec::new(),
                     hit: None,
@@ -385,8 +362,6 @@ impl SettingsWindow {
                     anchor: None,
                     scroll_to_anchor: false,
                     appearance: appearance::Pane::new(cx),
-                    snippets: snippets::Pane::new(cx),
-                    notes: notes::Pane::new(cx),
                     ai: ai::Pane::new(cx),
                     sync: sync::Pane::new(cx),
                     _inputs: inputs,
@@ -436,6 +411,7 @@ impl SettingsWindow {
             }
         };
         let profile_pane = self.shows(SettingsPane::Profile);
+        let sites = profile_pane || self.shows(SettingsPane::Privacy);
         let card_key = (shield_card::changes(), browser_core::now() / 60_000, b.current_profile(), current);
         let card = if !profile_pane {
             None
@@ -486,23 +462,18 @@ impl SettingsWindow {
                 (true, Some((false, id))) => b.core.disk.chat_titles(id).map(|c| c.len()).unwrap_or_default(),
                 _ => 0,
             },
-            overrides: if self.shows(SettingsPane::Privacy) || self.shows(SettingsPane::Profile) { b.site_overrides() } else { Vec::new() },
-            zooms: if self.shows(SettingsPane::Privacy) { b.site_zooms() } else { Vec::new() },
-            muted: if self.shows(SettingsPane::Privacy) { b.muted_sites() } else { Vec::new() },
-            permissions: if self.shows(SettingsPane::Privacy) { b.profile_permissions() } else { Vec::new() },
-            cert_exceptions: match (self.shows(SettingsPane::Privacy), b.model.profile()) {
+            overrides: if sites { b.site_overrides() } else { Vec::new() },
+            zooms: if sites { b.site_zooms() } else { Vec::new() },
+            muted: if sites { b.muted_sites() } else { Vec::new() },
+            permissions: if sites { b.profile_permissions() } else { Vec::new() },
+            cert_exceptions: match (sites, b.model.profile()) {
                 (true, Some((false, id))) => b.core.disk.cert_exceptions(id).unwrap_or_default(),
                 _ => Vec::new(),
             },
-            zapped: if self.shows(SettingsPane::Privacy) { b.zapped(None) } else { Vec::new() },
-            paused: if self.shows(SettingsPane::Privacy) { b.paused_sites() } else { Vec::new() },
-            notes: match (self.shows(SettingsPane::Notes), b.model.profile()) {
-                (true, Some((false, id))) => b.core.disk.notes(id).unwrap_or_default(),
-                _ => Vec::new(),
-            },
-            snippets: if self.shows(SettingsPane::Snippets) { b.core.snippets(b.model.profile()) } else { Rc::default() },
+            zapped: if sites { b.zapped(None) } else { Vec::new() },
+            paused: if sites { b.paused_sites() } else { Vec::new() },
             profiles: stored.profiles,
-            space_rules: if self.shows(SettingsPane::Profiles) { b.space_rule_rows() } else { Vec::new() },
+            space_rules: if sites { b.space_rule_rows() } else { Vec::new() },
             developer: b.developer,
             local_servers: b.local_servers.clone(),
             extensions: if self.shows(SettingsPane::Extensions) { b.extension_rows() } else { Vec::new() },
@@ -636,8 +607,6 @@ impl SettingsWindow {
             self.with_browser(cx, |b, _, cx| b.refresh_local_servers(cx));
         }
         self.pane = pane;
-        self.recording = None;
-        self.shortcut_error = None;
         self.more = None;
         self.card_notice = None;
         (self.motion.hover, self.motion.pressed) = (false, false);
@@ -667,12 +636,8 @@ impl SettingsWindow {
             SettingsPane::Tabs => self.tabs(&s, cx),
             SettingsPane::Search => self.search(&s, cx),
             SettingsPane::Privacy => self.privacy(s, cx),
-            SettingsPane::Profiles => self.profiles(&s, cx),
             SettingsPane::Developer => self.developer(s, cx),
             SettingsPane::Extensions => self.extensions(s, window, cx),
-            SettingsPane::Snippets => self.snippets(&s, window, cx),
-            SettingsPane::Notes => self.notes(&s, window, cx),
-            SettingsPane::Shortcuts => self.shortcuts(cx),
             SettingsPane::Ai => self.ai(&s, window, cx),
             SettingsPane::Sync => self.sync_pane(&s, window, cx),
         }
@@ -770,8 +735,25 @@ impl SettingsWindow {
         }
     }
 
+    /// Opens a page outside Settings that search found, in the browser window used last.
+    fn open_elsewhere(&mut self, command: browser_core::palette::Command, cx: &mut Context<Self>) {
+        let Some(action) = crate::command_action(command) else { return };
+        let shown = move |b: &Browser| command == browser_core::palette::Command::KeyboardShortcuts && b.shortcuts_open;
+        self.in_browser(cx, move |b, window, cx| {
+            if !shown(b) {
+                window.dispatch_action(action.boxed_clone(), cx);
+            }
+        });
+    }
+
     fn on_search(&mut self, event: &TextInputEvent, cx: &mut Context<Self>) {
         let found = self.found(cx);
+        if matches!(event, TextInputEvent::Submit)
+            && found.is_empty()
+            && let Some(away) = layout::elsewhere(self.search.read(cx).text()).first()
+        {
+            return self.open_elsewhere(away.command, cx);
+        }
         let remembered = self.hit.and_then(|h| found.iter().position(|f| *f == h));
         let at = remembered.or_else(|| found.iter().position(|h| h.pane == self.pane && h.fold.is_none()));
         let empty = self.search.read(cx).text().trim().is_empty();
@@ -982,11 +964,25 @@ impl Render for SettingsWindow {
             );
 
         let (main, more) = (TABS[tab].main, TABS[tab].more);
+        let away = layout::elsewhere(self.search.read(cx).text());
         let mut items: Vec<AnyElement> = main.iter().map(|&pane| self.pane_body(pane, window, cx)).collect();
         if searching && found.is_empty() {
-            items = vec![note("No settings match.").pt_6().into_any_element()];
+            items = if away.is_empty() { vec![note("No settings match.").pt_6().into_any_element()] } else { Vec::new() };
         } else if more.contains(&current) {
             items.push(self.pane_body(current, window, cx));
+        }
+        if !away.is_empty() {
+            let rows = away.into_iter().enumerate().map(|(ix, e)| {
+                let command = e.command;
+                tab_stop(row(ix == 0).id(("elsewhere", ix)))
+                    .cursor_pointer()
+                    .gap_3()
+                    .child(text_block(e.name, e.summary).flex_1())
+                    .child(icon(Icon::ExternalLink, 14., Theme::faint()))
+                    .on_click(cx.listener(move |this, _, _, cx| this.open_elsewhere(command, cx)))
+            });
+            let first = div().pt_4().child(group().children(rows)).children((!items.is_empty()).then(|| items.remove(0)));
+            items.insert(0, first.into_any_element());
         }
 
         let content = fade_in(
@@ -1022,9 +1018,6 @@ impl Render for SettingsWindow {
             })
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 let keys = &event.keystroke;
-                if this.recording.is_some() {
-                    return;
-                }
                 if keys.modifiers.secondary() && !keys.modifiers.shift && !keys.modifiers.alt {
                     match keys.key.as_str() {
                         "f" => window.focus(&this.search.focus_handle(cx)),
@@ -1690,6 +1683,14 @@ pub(crate) fn confirm_twice<T: PartialEq>(armed: &mut Option<T>, target: T) -> b
     false
 }
 
+/// The saved profile of `browser` that Settings and the Library edit; none in a private space.
+pub(crate) fn saved_profile(browser: &gpui::WeakEntity<Browser>, cx: &gpui::App) -> Option<Id> {
+    match browser.upgrade()?.read(cx).model.profile()? {
+        (false, id) => Some(id),
+        (true, _) => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::confirm_twice;
@@ -1710,41 +1711,5 @@ mod tests {
         assert!(!confirm_twice(&mut armed, (false, 2)), "a different profile re-arms instead of clearing");
         assert!(confirm_twice(&mut armed, (false, 2)));
         assert_eq!(armed, None);
-    }
-
-    #[test]
-    fn shortcuts_list_every_key_binding() {
-        let listed = crate::shortcuts::sections()
-            .iter()
-            .flat_map(|(_, items)| items.iter())
-            .map(|(_, keys)| match keys {
-                super::Fixed(keys) => (*keys).to_owned(),
-                super::Bound(action) => crate::shortcuts::display(&browser_core::shortcuts::default(&crate::shortcuts::MAC, *action)),
-            })
-            .chain(crate::shortcuts::FIXED.iter().map(|(_, _, keys)| (*keys).to_owned()))
-            .collect::<Vec<_>>()
-            .join("  ");
-        for binding in include_str!("lib.rs").replace("KeyBinding::new(&shortcuts::platform(\"", "KeyBinding::new(\"").split("KeyBinding::new(\"").skip(1) {
-            let binding = binding.split('"').next().unwrap_or_default();
-            let (mods, key) = match binding.strip_suffix("--") {
-                Some(mods) => (mods, "-"),
-                None => binding.rsplit_once('-').unwrap_or(("", binding)),
-            };
-            let symbols: String = [("ctrl", "⌃"), ("alt", "⌥"), ("shift", "⇧"), ("cmd", "⌘")]
-                .iter()
-                .filter(|(m, _)| mods.split('-').any(|p| p == *m || (p == "secondary" && *m == "cmd")))
-                .map(|(_, s)| *s)
-                .collect();
-            let key = match key {
-                "escape" => "Esc".to_owned(),
-                "tab" => "⇥".to_owned(),
-                "left" => "←".to_owned(),
-                "right" => "→".to_owned(),
-                k if mods == "ctrl" && k.parse::<u8>().is_ok() => "1".to_owned(),
-                k => k.to_uppercase(),
-            };
-            let shown = format!("{symbols}{key}");
-            assert!(listed.split_whitespace().any(|k| k == shown), "{binding} is missing from SHORTCUTS");
-        }
     }
 }

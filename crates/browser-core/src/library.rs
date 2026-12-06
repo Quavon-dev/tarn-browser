@@ -138,6 +138,8 @@ pub enum Shelf {
     Snapshots,
     Memory,
     Import,
+    Notes,
+    Snippets,
 }
 
 /// Where a download Tarn knows of stands.
@@ -189,7 +191,7 @@ impl Counts {
             Shelf::Downloads => (self.downloading > 0).then(|| format!("{} in progress", crate::shield_card::thousands(self.downloading as u64))),
             Shelf::Snapshots => tally(self.snapshots),
             Shelf::Memory => self.memory.filter(|b| *b > 0).map(memory_size),
-            Shelf::History | Shelf::Import => None,
+            Shelf::History | Shelf::Import | Shelf::Notes | Shelf::Snippets => None,
         }
     }
 }
@@ -403,7 +405,7 @@ mod tests {
             [Shelf::Bookmarks, Shelf::ReadingList, Shelf::Downloads, Shelf::Snapshots, Shelf::Memory].map(label),
             [Some("3".into()), Some("1".into()), Some("1 in progress".into()), Some("2".into()), Some("1.4 GB".into())]
         );
-        assert_eq!([Shelf::History, Shelf::Import].map(label), [None, None]);
+        assert_eq!([Shelf::History, Shelf::Import, Shelf::Notes, Shelf::Snippets].map(label), [None, None, None, None]);
     }
 
     #[test]

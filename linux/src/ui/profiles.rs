@@ -374,7 +374,7 @@ pub fn switcher(ui: Ui) -> View {
         group().children(rows).child(menu_row("New Profile…", None, move || open_profile_card(ui, None))).child(menu_row(
             "Manage Profiles…",
             None,
-            move || super::open_settings(ui, tarn_nsh_shared::panes::Pane::Profiles),
+            move || super::open_settings(ui, tarn_nsh_shared::panes::Pane::Profile),
         )),
     )
 }

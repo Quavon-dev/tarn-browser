@@ -11,6 +11,7 @@ impl Browser {
         self.new_tab_group = None;
         self.overlay_exit = None;
         self.shortcuts_open = false;
+        (self.shortcut_recording, self.shortcut_error) = (None, None);
         let text = match mode {
             CommandMode::Current => {
                 self.active_view().and_then(|v| v.url()).map(String::from).or_else(|| self.model.active_tab().map(|t| t.url.clone())).unwrap_or_default()
@@ -93,6 +94,7 @@ impl Browser {
         self.profile_editor = None;
         self.quick_link_card = None;
         self.shortcuts_open = false;
+        (self.shortcut_recording, self.shortcut_error) = (None, None);
         self.tab_switcher = None;
         self.reader = self.reader.take().filter(|r| field || crate::reader::keeps_reader(covered, r.speaking()));
         window.focus(&self.focus);

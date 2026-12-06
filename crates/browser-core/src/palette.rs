@@ -147,9 +147,11 @@ pub enum Command {
     StopLiveFolder,
     AddQuickLink,
     ToggleQuickLinks,
+    OpenNotes,
+    OpenSnippets,
 }
 
-pub const COMMANDS: [(&str, &str, Command); 96] = [
+pub const COMMANDS: [(&str, &str, Command); 98] = [
     ("Settings", "preferences options", Command::Settings),
     ("Open File\u{2026}", "local disk html pdf image text document view", Command::OpenFile),
     ("New Tab Group", "group", Command::NewGroup),
@@ -246,6 +248,8 @@ pub const COMMANDS: [(&str, &str, Command); 96] = [
     (crate::live_folder::STOP, "live folder feed stop", Command::StopLiveFolder),
     ("Add Quick Link\u{2026}", "start page new tab site tile favorite", Command::AddQuickLink),
     ("Show or Hide Quick Links", "start page new tab sites tiles favorites", Command::ToggleQuickLinks),
+    ("Open Notes", "library write ideas markdown export", Command::OpenNotes),
+    ("Open Snippets", "library text expansion templates signature edit", Command::OpenSnippets),
 ];
 
 impl Command {
@@ -313,7 +317,7 @@ impl State {
             TogglePin => tab && !self.pin_blocked,
             ToggleSplitView => tab && !self.split,
             CloseSplit | FocusNextPane | FocusPreviousPane | SwapPanes | RotateSplitLayout | RemoveFromSplitView => self.split,
-            SaveSnapshot | Snapshots | SetUpTarn | ShareSpace | ImportSpace | AddQuickLink => !self.private,
+            SaveSnapshot | Snapshots | SetUpTarn | ShareSpace | ImportSpace | AddQuickLink | OpenNotes | OpenSnippets => !self.private,
             OpenInTarn => self.mini_window,
             CloseSidePanel => self.side_panel,
             MakeLiveFolder => self.live_folder == Some(false),

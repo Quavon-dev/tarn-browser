@@ -46,16 +46,21 @@ fn the_mac_settings_window_shows_one_pane_at_a_time() {
     app.press("label:Shortcuts and page text").unwrap();
     app.wait_for("Search the text of visited pages").unwrap();
 
-    app.press("label:Advanced").unwrap();
-    app.wait_for("label:Shortcuts").unwrap();
-    app.press("label:Shortcuts").unwrap();
+    app.type_text("label:Search settings", "keys").unwrap();
+    app.wait_for("label:Keyboard Shortcuts").unwrap();
+    app.press("label:Keyboard Shortcuts").unwrap();
+    app.wait_for_gone("label:Close Settings", WAIT).unwrap();
     app.wait_for("Open location").unwrap();
     for row in ["Pin or unpin tab", "Toggle sidebar", "Select tab 1–8", "Switch to space 1–9", "Close command bar, popover or Settings"] {
         app.wait_for(row).unwrap();
     }
     assert!(app.screen().shows("⌘D") || app.screen().shows("Ctrl+D"), "rows show the shared table's keys");
+    app.press_key("mod+,").unwrap();
+    app.wait_for("label:Close Settings").unwrap();
+    app.press_key("mod+2").unwrap();
+    app.wait_for("label:Shortcuts and page text").unwrap();
 
-    app.press("label:Personal").unwrap();
+    app.press_key("mod+1").unwrap();
     app.wait_for("label:Change Design").unwrap();
     for part in ["label:Flip", "label:Share Card", "parameters removed", "HTTPS upgrades", "local visits blocked"] {
         app.wait_for(part).unwrap();

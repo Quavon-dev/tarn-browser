@@ -367,7 +367,7 @@ icons and brand mark are `crates/ui`'s own files. Deviations:
   running Tarn before then is lost, because NSH 0.5's `command-line` handler keeps only links of
   the app's own schemes until a window shows (`docs/port-backlog.md`).
 - Ctrl+Tab and Ctrl+Shift+Tab show the recent-tab switcher strip with site icons and titles in
-  place of snapshots, or step down the tab list when Settings › Advanced › Shortcuts › Ctrl+Tab says so.
+  place of snapshots, or step down the tab list when the Keyboard Shortcuts sheet's Ctrl+Tab choice says so.
   NSH 0.5 reports no key release, so the shell asks GDK whether Ctrl is still held and switches
   once it is not (`linux/src/ui/switcher.rs`); Return or a click switches, Esc cancels.
 - A two-finger horizontal swipe over the sidebar switches to the previous or next space, never

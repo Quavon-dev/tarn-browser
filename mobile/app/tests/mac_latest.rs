@@ -53,8 +53,8 @@ fn the_mac_layout_follows_the_latest_macos_sidebar_settings_and_cards() {
     app.press("label:Mac").unwrap();
     app.wait_for("label:Close Settings").unwrap();
     app.press("label:Personal").unwrap();
-    app.press("label:Profiles").unwrap();
     app.wait_for("Profiles").unwrap();
+    app.wait_for("Sites").unwrap();
     app.wait_for("This window").unwrap();
     app.press("label:Close Settings").unwrap();
     app.wait_for_gone("label:Close Settings", WAIT).unwrap();

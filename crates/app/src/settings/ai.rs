@@ -202,7 +202,7 @@ impl SettingsWindow {
     }
 
     fn save_command(&mut self, cx: &mut Context<Self>) {
-        let Some(profile) = self.saved_profile(cx) else { return };
+        let Some(profile) = super::saved_profile(&self.browser, cx) else { return };
         if self.ai.editing_in.is_some_and(|p| p != profile) {
             self.ai.command_error = Some("This command belongs to another profile. Open Settings from one of its spaces to save it.".to_owned());
             return cx.notify();

@@ -16,7 +16,6 @@ use crate::browser::pages::{HISTORY_TEXT, SORT_DOWNLOADS};
 use crate::browser::{Browser, Notice};
 use crate::controls::{accent_pill, choices, group, group_row, icon_pill, label, pill, pill_grid, segmented, small, switch};
 use crate::icons;
-use crate::shortcuts;
 use crate::theme::{Paint, Theme};
 use crate::webview;
 use browser_core::closed::ARCHIVE_AFTER;
@@ -34,51 +33,6 @@ const CONTENT_WIDTH: f32 = 720.;
 const TAB_HEIGHT: f32 = 52.;
 const CARD_SCALE: u32 = 3;
 const CARD_MARGIN: f32 = 120.;
-
-#[derive(Clone, Copy)]
-struct Notes(Ui);
-
-impl tarn_nsh_shared::snippets::Host for Notes {
-    fn profile(self) -> Option<store::Id> {
-        read(self.0, |b| b.model.profile().filter(|(private, _)| !private).map(|(_, id)| id)).flatten()
-    }
-    fn with_store<R>(self, f: impl FnOnce(&store::Store) -> R) -> R {
-        f(&super::core().disk)
-    }
-    fn changed(self) {
-        act(self.0, |b| b.snippets_changed());
-    }
-}
-
-impl tarn_nsh_shared::notes::Host for Notes {
-    fn profile(self) -> Option<store::Id> {
-        tarn_nsh_shared::snippets::Host::profile(self)
-    }
-    fn with_store<R>(self, f: impl FnOnce(&store::Store) -> R) -> R {
-        tarn_nsh_shared::snippets::Host::with_store(self, f)
-    }
-    fn ask(self, note: &store::Note) {
-        super::assistant::open(self.0, false);
-        self.0.chat.attach_note(super::assistant::Host(self.0), note);
-    }
-    fn export(self, markdown: String) {
-        let ui = self.0;
-        let dialog = SaveDialog::new()
-            .file_name(browser_core::notes::EXPORT_NAME)
-            .filter(FileFilter::new("Markdown", ["md"]))
-            .directory(webview::session::downloads_dir());
-        ui.root.run(|| {
-            drop(spawn(async move {
-                let said = match pick_save_path(dialog).await {
-                    Ok(None) => return,
-                    Ok(Some(path)) if std::fs::write(&path, markdown).is_ok() => "Notes exported",
-                    _ => "The notes could not be exported",
-                };
-                act(ui, |b| b.show_toast(said, None));
-            }))
-        });
-    }
-}
 
 fn profile_name(b: &Browser) -> Option<String> {
     let space = b.model.current_space()?;
@@ -240,77 +194,40 @@ fn week(ui: Ui, card: &Card) -> View {
     view().flex_row().flex_wrap().gap_3().child(chart).child(sites)
 }
 
-fn shortcut_rows(ui: Ui) -> View {
-    let Some(stored) = read(ui, |b| shortcuts::stored(&b.core.disk)) else { return view() };
-    let map = shortcuts::keymap(&stored);
-    let mut out =
-        view().flex_col().gap_2().child(section_with("Keyboard", "Click a shortcut and type keys with Ctrl, such as Ctrl+Shift+Y. Enter saves, Esc cancels."));
-    if let Some(error) = ui.shortcut_error.get_untracked() {
-        out = out.child(note(error).text_color(Theme::warning()));
-    }
-    let mode = read(ui, |b| shortcuts::ctrl_tab(&b.core.disk)).unwrap_or(browser_core::shortcuts::CtrlTab::Recent);
-    let modes = browser_core::shortcuts::CtrlTab::ALL.map(|m| (m, m.label().to_owned())).to_vec();
-    out = out.child(group().child(described(
-        setting_row(
-            browser_core::onboarding::CTRL_TAB,
-            segmented("ctrl-tab", modes, mode, move |m| {
-                let result = read(ui, |b| shortcuts::set_ctrl_tab(&b.core.disk, m)).unwrap_or(Ok(()));
-                ui.shortcut_error.set(result.err());
-                ui.keys_rev.update(|r| *r += 1);
-                act(ui, |_| {});
-            }),
-        ),
-        mode.note(),
-    )));
-    for (name, rows) in shortcuts::sections() {
-        let mut grp = group();
-        for (row_label, action) in rows {
-            let keys = map.iter().find(|(_, a)| *a == action).map(|(k, _)| k.clone()).unwrap_or_default();
-            let custom = stored.contains_key(&action.setting_key());
-            let editing = ui.shortcut_edit.get_untracked() == Some(action);
-            let control: AnyElement = if editing {
-                super::text_field(ui.shortcut_text, "ctrl+shift+y", 160.)
-                    .auto_focus(true)
-                    .on_submit(move |v: &str| {
-                        let raw = v.to_owned();
-                        let result = read(ui, |b| shortcuts::save(&b.core.disk, action, &raw)).unwrap_or(Ok(()));
-                        ui.shortcut_error.set(result.err());
-                        ui.shortcut_edit.set(None);
-                        ui.keys_rev.update(|r| *r += 1);
-                        act(ui, |_| {});
-                    })
-                    .into_element()
-            } else {
-                pill(shortcuts::display(&keys), move || {
-                    ui.shortcut_text.set(String::new());
-                    ui.shortcut_error.set(None);
-                    ui.shortcut_edit.set(Some(action));
-                    act(ui, |_| {});
-                })
-                .into_element()
-            };
-            let reset = custom.then(|| {
-                row_action(icons::UNDO_2, format!("Reset {row_label}"), move || {
-                    let result = read(ui, |b| shortcuts::reset(&b.core.disk, Some(action))).unwrap_or(Ok(()));
-                    ui.shortcut_error.set(result.err());
-                    ui.keys_rev.update(|r| *r += 1);
-                    act(ui, |_| {});
-                })
-            });
-            grp = grp.child(group_row().child(label(row_label).flex_1()).children(reset).child(control));
-        }
-        out = out.child(section_with(name, "")).child(grp);
-    }
-    out = out.child(note("Fixed: Ctrl+1 … Ctrl+9 pick a tab, Ctrl+9 the last; Alt+1 … Alt+9 switch to space 1–9."));
-    if !stored.is_empty() {
-        out = out.child(view().flex_row().justify_end().child(pill("Reset All", move || {
-            let result = read(ui, |b| shortcuts::reset(&b.core.disk, None)).unwrap_or(Ok(()));
-            ui.shortcut_error.set(result.err());
-            ui.keys_rev.update(|r| *r += 1);
-            act(ui, |_| {});
-        })));
-    }
-    out
+fn profiles(ui: Ui) -> View {
+    view()
+        .flex_col()
+        .child(captioned("Profiles", ""))
+        .child(view().flex_row().gap_2().pb_2().child(pill("Memory", move || super::show(ui, Panel::Memory))).child(accent_pill(
+            "Open Private Space",
+            move || {
+                ui.panel.set(Panel::None);
+                act(ui, |b| b.private_space());
+            },
+        )))
+        .child(super::profiles::profiles_pane(ui))
+}
+
+/// Every site with a setting of the profile, once each; a row opens Protection › Sites.
+fn sites(ui: Ui, private: bool) -> View {
+    let entries = read(ui, |b| {
+        let zaps = if private { Vec::new() } else { b.zapped(None) };
+        b.site_overrides()
+            .into_iter()
+            .map(|(h, _)| (SiteSection::Overrides, h))
+            .chain(b.paused_sites().into_iter().map(|h| (SiteSection::Paused, h)))
+            .chain(b.site_zooms().into_iter().map(|(h, _)| (SiteSection::Zooms, h)))
+            .chain(b.muted_sites().into_iter().map(|h| (SiteSection::Muted, h)))
+            .chain(zaps.into_iter().map(|(h, _)| (SiteSection::Hidden, h)))
+            .chain(b.permissions().into_iter().map(|p| (SiteSection::Answers, p.site)))
+            .chain(b.space_rule_rows().into_iter().map(|(_, h, _)| (SiteSection::SpaceRules, h)))
+            .collect::<Vec<_>>()
+    })
+    .unwrap_or_default();
+    view().flex_col().child(captioned("Sites", "")).child(panes::sites(panes::site_rows(entries), move || {
+        ui.settings_hit.set(None);
+        open_hit(ui, Hit { pane: Pane::Privacy, fold: Some(Fold::Sites) });
+    }))
 }
 
 fn rules(ui: Ui) -> View {
@@ -618,6 +535,8 @@ fn bar(ui: Ui, current: Pane) -> View {
             let found = found(ui, q);
             if let Some(hit) = found.get(hit_at(ui, &found).unwrap_or(0)) {
                 open_hit(ui, *hit);
+            } else if let Some(away) = panes::elsewhere(q).first() {
+                super::tools::run_palette(ui, away.command);
             }
         });
     for key in ["up", "down"] {
@@ -628,6 +547,15 @@ fn bar(ui: Ui, current: Pane) -> View {
             }
         });
     }
+    let always = KeyOptions { when: nsh_core::keymap::When::Always, ..KeyOptions::default() };
+    for ix in 0..TABS.len() {
+        on_key_with(&format!("mod+{}", ix + 1), always, move |_| {
+            ui.settings_hit.set(None);
+            ui.settings_search_fold.set(None);
+            open_pane(ui, panes::first(ix));
+        });
+    }
+    on_key_with("mod+f", always, move |_| field_ref.focus());
     let profile = read(ui, profile_name).flatten().unwrap_or_else(|| "You".to_owned());
     let tabs = dynamic(move || {
         let query = ui.library_query.get();
@@ -668,9 +596,14 @@ fn results(ui: Ui, current: Pane) -> AnyElement {
             return None;
         }
         let found = found(ui, &query);
-        if found.is_empty() {
+        let away = panes::elsewhere(&query);
+        if found.is_empty() && away.is_empty() {
             return Some(view().pt_4().child(note("No settings match.")));
         }
+        let away = away.into_iter().map(|e| {
+            let command = e.command;
+            nav_row(e.name.to_owned(), icons::EXTERNAL_LINK, false, false, move || super::tools::run_palette(ui, command))
+        });
         let rows = found.into_iter().map(|hit| {
             let name = hit.fold.map_or_else(|| panes::name(hit.pane), |f| panes::fold_info(f).title);
             let selected = ui
@@ -686,7 +619,7 @@ fn results(ui: Ui, current: Pane) -> AnyElement {
                 .pt_4()
                 .pb_4()
                 .child(tarn_nsh_shared::controls::small_label("Found"))
-                .child(group().p_1().children(rows.collect::<Vec<_>>())),
+                .child(group().p_1().children(rows.chain(away).collect::<Vec<_>>())),
         )
     })
     .into_element()
@@ -816,9 +749,11 @@ fn pane_body(ui: Ui, pane: Pane, head: View) -> Option<View> {
                     .child(view().flex_row().child(view().flex_1()).child(chip))
                     .child(hero(ui, card.clone(), level, private))
                     .child(overview(ui))
+                    .child(profiles(ui))
+                    .child(sites(ui, private))
                     .child(more(ui, pane, Folds::default().fold(ui.settings_folds, Fold::Week, icons::GAUGE, None, move || week(ui, &card))))
             }
-            None => body.child(note("No profile is open.")).child(more(ui, pane, Folds::default())),
+            None => body.child(note("No profile is open.")).child(profiles(ui)).child(more(ui, pane, Folds::default())),
         },
         Pane::General => body
             .child(
@@ -975,7 +910,7 @@ fn pane_body(ui: Ui, pane: Pane, head: View) -> Option<View> {
             })
             .unwrap_or((true, Vec::new(), 0));
             let has_zooms = !zoom_rows.is_empty();
-            let sites = sites + zoom_rows.len() + paused.len() + muted.len();
+            let sites = sites + zoom_rows.len() + paused.len() + muted.len() + read(ui, |b| b.space_rule_rows().len()).unwrap_or_default();
             let clear_data = move || {
                 if let Some(key) = read(ui, |b| b.store_key()).flatten() {
                     run_on_main_thread(move || webview::session::clear(&key));
@@ -1079,6 +1014,8 @@ fn pane_body(ui: Ui, pane: Pane, head: View) -> Option<View> {
                             .child(hidden(ui, private))
                             .child(captioned(SiteSection::Answers.title(), settings_layout::ANSWERS_NOTE))
                             .child(permissions(ui))
+                            .child(captioned(SiteSection::SpaceRules.title(), settings_layout::SPACE_RULES_NOTE))
+                            .child(rules(ui))
                     })
                     .fold(ui.settings_folds, Fold::Connections, icons::LINK, None, move || {
                         let rows = settings_layout::connections(&settings_layout::Connections { filters: &filter_status, updates: None, translation: false });
@@ -1115,20 +1052,6 @@ fn pane_body(ui: Ui, pane: Pane, head: View) -> Option<View> {
                     )),
             )
         }
-        Pane::Profiles => body
-            .child(view().flex_row().gap_2().pt_3().child(pill("Memory", move || super::show(ui, Panel::Memory))).child(accent_pill(
-                "Open Private Space",
-                move || {
-                    ui.panel.set(Panel::None);
-                    act(ui, |b| b.private_space());
-                },
-            )))
-            .child(super::profiles::profiles_pane(ui))
-            .child(captioned("Space Rules", "Sites whose new tabs open in a space you picked."))
-            .child(rules(ui)),
-        Pane::Shortcuts => body.child(view().pt_3().child(shortcut_rows(ui))),
-        Pane::Snippets => body.child(view().pt_3().child(tarn_nsh_shared::snippets::pane(Notes(ui)))),
-        Pane::Notes => body.child(view().pt_3().child(tarn_nsh_shared::notes::pane(Notes(ui)))),
         Pane::Ai => {
             body.child(view().pt_3().child(tarn_nsh_shared::assistant::settings_pane(super::assistant::Host(ui), ui.chat, ui.settings_folds, move |more| {
                 more.fold(ui.settings_folds, Fold::AgentControl, icons::CODE, None, move || super::agent::settings(ui))
@@ -1144,7 +1067,7 @@ fn captioned(name: &str, caption: impl Into<String>) -> View {
     section_with(name, caption).pb_2()
 }
 
-fn setting_row(name: &str, control: View) -> View {
+pub(super) fn setting_row(name: &str, control: View) -> View {
     view()
         .flex_row()
         .flex_wrap()

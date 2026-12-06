@@ -1,11 +1,13 @@
 // SPDX-FileCopyrightText: The Tarn contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-pub use browser_core::settings_layout::{Fold, Hit, Pane, TABS, first, fold_info, info, search, tab_of, visible};
+pub use browser_core::settings_layout::{ElsewhereInfo, Fold, Hit, Pane, SiteRow, TABS, elsewhere, first, fold_info, info, search, site_rows, tab_of, visible};
+
+use browser_core::settings_layout::{SITES_SHOWN, all_sites_label, sites_summary};
 
 use nsh_core::prelude::*;
 
-use crate::controls::{Density, density, group, hint, icon_size, label, pressable};
+use crate::controls::{Density, density, empty, group, hint, icon_size, label, open_row, pressable};
 use crate::icons;
 use crate::theme::Theme;
 
@@ -18,20 +20,31 @@ pub const TAB_ICONS: [&str; 6] = [icons::PERSON, icons::GLOBE, icons::PALETTE, i
 pub fn icon(pane: Pane) -> &'static str {
     match pane {
         Pane::Profile => icons::SHIELD,
-        Pane::Profiles => icons::PERSON,
         Pane::Sync => icons::RELOAD,
         Pane::Search => icons::SEARCH,
         Pane::Tabs => icons::APP_WINDOW,
-        Pane::Snippets => icons::FILE_TEXT,
-        Pane::Notes => icons::PENCIL,
         Pane::Appearance => icons::PALETTE,
         Pane::Privacy => icons::HAND,
         Pane::Extensions => icons::BRACES,
         Pane::Ai => icons::SPARKLES,
         Pane::General => icons::GEAR,
         Pane::Developer => icons::CODE,
-        Pane::Shortcuts => icons::KEYBOARD,
     }
+}
+
+/// The profile tab's Sites list: the first sites with what is set for each, then a row to all of
+/// them; every row opens Protection › Sites, which holds each site's controls.
+pub fn sites(rows: Vec<SiteRow>, open: impl Fn() + Copy + 'static) -> View {
+    if rows.is_empty() {
+        return group().child(empty(icons::GLOBE, sites_summary(0), None));
+    }
+    let count = rows.len();
+    let shown = rows.into_iter().take(SITES_SHOWN).enumerate().map(|(ix, r)| {
+        let name = format!("Settings for {}", r.host);
+        open_row(ix, browser_core::text::bounded_title(&r.host), r.detail, name, open).into_element()
+    });
+    let all = (count > SITES_SHOWN).then(|| open_row(SITES_SHOWN, all_sites_label(count), "", all_sites_label(count), open));
+    group().children(shown.collect::<Vec<_>>()).children(all)
 }
 
 /// One group of rows that each open what they summarise right below it; a row added with

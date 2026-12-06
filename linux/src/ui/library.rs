@@ -7,6 +7,7 @@ use browser_core::space_card::SpaceDraft;
 use browser_core::text::bounded_title;
 use browser_core::theme::ThemeRef;
 use browser_core::theme_library::space_choice;
+use nsh_core::file_dialog::{FileFilter, SaveDialog};
 use nsh_core::prelude::*;
 use store::{Bookmark, Id, Profile, Schedule};
 use tarn_nsh_shared::grouped;
@@ -22,6 +23,7 @@ use crate::controls::{accent_pill, label, pill, pressable, small, title};
 use crate::icons;
 use crate::memory;
 use crate::theme::Theme;
+use crate::webview;
 use browser_core::closed::ARCHIVE_FOLDER;
 use std::rc::Rc;
 
@@ -401,6 +403,8 @@ fn library_links(ui: Ui, reading_list: bool, private: bool, counts: Counts) -> V
         link("circle-arrow-down", "Downloads", Shelf::Downloads, Panel::Downloads),
         (!private).then(|| link("group", "Snapshots", Shelf::Snapshots, Panel::Space)).flatten(),
         link("gauge", "Memory", Shelf::Memory, Panel::Memory),
+        (!private).then(|| link("pencil", "Notes", Shelf::Notes, Panel::Notes)).flatten(),
+        (!private).then(|| link("file-text", "Snippets", Shelf::Snippets, Panel::SnippetList)).flatten(),
     ];
     view().flex_col().pt_3().child(section(LIBRARY)).child(crate::controls::group().children(links.into_iter().flatten()))
 }
@@ -452,6 +456,59 @@ fn library_results(ui: Ui, history: &[store::HistoryEntry], home: (Counts, bool,
         .children(section_rows("Downloads", downloads))
         .children(nothing.then(|| super::panels::no_results(query)))
         .child(library_links(ui, reading_list, private, counts))
+}
+
+#[derive(Clone, Copy)]
+struct Notes(Ui);
+
+impl tarn_nsh_shared::snippets::Host for Notes {
+    fn profile(self) -> Option<store::Id> {
+        read(self.0, |b| b.model.profile().filter(|(private, _)| !private).map(|(_, id)| id)).flatten()
+    }
+    fn with_store<R>(self, f: impl FnOnce(&store::Store) -> R) -> R {
+        f(&super::core().disk)
+    }
+    fn changed(self) {
+        act(self.0, |b| b.snippets_changed());
+    }
+}
+
+impl tarn_nsh_shared::notes::Host for Notes {
+    fn profile(self) -> Option<store::Id> {
+        tarn_nsh_shared::snippets::Host::profile(self)
+    }
+    fn with_store<R>(self, f: impl FnOnce(&store::Store) -> R) -> R {
+        tarn_nsh_shared::snippets::Host::with_store(self, f)
+    }
+    fn ask(self, note: &store::Note) {
+        super::assistant::open(self.0, false);
+        self.0.chat.attach_note(super::assistant::Host(self.0), note);
+    }
+    fn export(self, markdown: String) {
+        let ui = self.0;
+        let dialog = SaveDialog::new()
+            .file_name(browser_core::notes::EXPORT_NAME)
+            .filter(FileFilter::new("Markdown", ["md"]))
+            .directory(webview::session::downloads_dir());
+        ui.root.run(|| {
+            drop(spawn(async move {
+                let said = match pick_save_path(dialog).await {
+                    Ok(None) => return,
+                    Ok(Some(path)) if std::fs::write(&path, markdown).is_ok() => "Notes exported",
+                    _ => "The notes could not be exported",
+                };
+                act(ui, |b| b.show_toast(said, None));
+            }))
+        });
+    }
+}
+
+pub fn notes_panel(ui: Ui) -> AnyElement {
+    popover().child(heading(ui, title("Notes"))).child(tarn_nsh_shared::notes::pane(Notes(ui))).into_element()
+}
+
+pub fn snippets_panel(ui: Ui) -> AnyElement {
+    popover().child(heading(ui, title("Snippets"))).child(tarn_nsh_shared::snippets::pane(Notes(ui))).into_element()
 }
 
 pub fn library_panel(ui: Ui) -> AnyElement {

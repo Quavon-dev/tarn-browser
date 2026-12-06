@@ -86,6 +86,9 @@ pub enum Screen {
     Assistant,
     Setup,
     PageHistory,
+    Notes,
+    SnippetList,
+    Shortcuts,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

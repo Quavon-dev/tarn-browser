@@ -61,7 +61,7 @@ fn nav_row(
         .child(text(name).text_size(px(TEXT)).text_color(color).number_of_lines(1))
 }
 
-fn nav(ui: Ui, pane: Signal<Pane>) -> impl IntoElement {
+fn nav(ui: Ui, pane: Signal<Pane>, field: ElementRef) -> impl IntoElement {
     let rows = (0..TABS.len()).map(move |ix| {
         let shown = move || match ui.screen.get() {
             Screen::Extensions => panes::tab_of(Pane::Extensions) == ix,
@@ -87,7 +87,7 @@ fn nav(ui: Ui, pane: Signal<Pane>) -> impl IntoElement {
         .bg(Theme::panel_nav)
         .border_r_1()
         .border_color(Theme::separator)
-        .child(view().pb_2().child(panels::search_field(ui).h(px(NAV_ROW)).text_size(px(TEXT))))
+        .child(view().pb_2().child(panels::search_field(ui).element_ref(&field).h(px(NAV_ROW)).text_size(px(TEXT))))
         .child(scroll().flex_1().keyboard_taps(KeyboardTaps::Handled).child(view().gap(px(2.)).pb_4().children(rows.collect::<Vec<_>>())))
 }
 
@@ -173,7 +173,7 @@ fn header(ui: Ui, pane: Signal<Pane>) -> impl IntoElement {
         .child(when(move || ui.screen.get() == Screen::Settings && panes::tab_of(pane.get()) == 0, move || kept_chip(ui)))
 }
 
-fn shortcuts() -> View {
+pub(in crate::ui) fn shortcuts() -> View {
     let note =
         if cfg!(target_os = "android") { "Shortcuts work with a hardware keyboard; Ctrl stands for ⌘." } else { "Shortcuts work with a hardware keyboard." };
     view().gap_2().child(text(note).pt_3().px_1().text_size(px(TEXT_SMALL)).text_color(Theme::muted)).children(
@@ -235,8 +235,7 @@ fn body(ui: Ui, pane: Signal<Pane>) -> AnyElement {
 
 fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
     match pane {
-        Pane::Shortcuts => Some(shortcuts()),
-        Pane::Profiles => Some(view().child(profiles(ui)).children(panels::pane_body(ui, pane))),
+        Pane::Profile => Some(view().children(panels::pane_body(ui, pane)).child(profiles(ui))),
         Pane::Extensions => Some(view().child(super::super::extensions::pane(ui))),
         p => panels::pane_body(ui, p),
     }
@@ -276,6 +275,21 @@ pub(super) fn window(ui: Ui) -> impl IntoElement {
                     ui.show(Screen::Browse);
                 }
             });
+            let field = element_ref();
+            for ix in 0..TABS.len() {
+                on_key_with(&format!("mod+{}", ix + 1), always, move |_| {
+                    if live() {
+                        pane.set(panes::first(ix));
+                        ui.settings_query.set(String::new());
+                        ui.show(Screen::Settings);
+                    }
+                });
+            }
+            on_key_with("mod+f", always, move |_| {
+                if live() {
+                    field.focus();
+                }
+            });
             view()
                 .absolute()
                 .inset_0()
@@ -296,7 +310,7 @@ pub(super) fn window(ui: Ui) -> impl IntoElement {
                         .overflow_hidden()
                         .bg(Theme::panel)
                         .style_with(|s| s.shadow(Theme::raise().into_iter().chain(Theme::elevation(16., 40.))))
-                        .child(nav(ui, pane))
+                        .child(nav(ui, pane, field))
                         .child(content(ui, pane))
                         .child(traffic_lights(ui)),
                 )

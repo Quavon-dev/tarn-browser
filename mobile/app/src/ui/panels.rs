@@ -58,6 +58,9 @@ fn title(screen: Screen) -> &'static str {
         Screen::Settings => "Settings",
         Screen::History => "History",
         Screen::Downloads => "Downloads",
+        Screen::Notes => "Notes",
+        Screen::SnippetList => "Snippets",
+        Screen::Shortcuts => "Keyboard Shortcuts",
         Screen::Spaces => "Spaces and Profiles",
         Screen::Extensions => "Extensions",
         other => sheets::heading_for(other).unwrap_or_default(),
@@ -92,6 +95,9 @@ fn sheet_body(ui: Ui, screen: Screen) -> Option<AnyElement> {
         Screen::Settings => settings(ui).into_element(),
         Screen::History => history(ui).into_element(),
         Screen::Downloads => downloads(ui).into_element(),
+        Screen::Notes => view().child(tarn_nsh_shared::notes::pane(Notes(ui))).into_element(),
+        Screen::SnippetList => view().child(tarn_nsh_shared::snippets::pane(Notes(ui))).into_element(),
+        Screen::Shortcuts => super::mac::shortcuts().into_element(),
         Screen::Spaces => spaces(ui).into_element(),
         Screen::Reader => sheets::reader(ui).into_element(),
         Screen::FindTabs => sheets::find_tabs(ui).into_element(),
@@ -152,7 +158,15 @@ pub(super) fn parent(ui: Ui, screen: Screen) -> Option<Screen> {
         Screen::SpaceNew | Screen::SpaceEdit(_) => Some(Screen::Spaces),
         Screen::Licences => Some(Screen::Settings),
         Screen::Licence(_) => Some(Screen::Licences),
-        Screen::History | Screen::Downloads | Screen::Spaces | Screen::Settings | Screen::Qr | Screen::ReadingList | Screen::FindTabs => Some(Screen::Menu),
+        Screen::History
+        | Screen::Downloads
+        | Screen::Notes
+        | Screen::SnippetList
+        | Screen::Spaces
+        | Screen::Settings
+        | Screen::Qr
+        | Screen::ReadingList
+        | Screen::FindTabs => Some(Screen::Menu),
         _ => None,
     }
 }
@@ -858,7 +872,6 @@ pub(super) fn tab_name(ui: Ui, tab: usize) -> String {
 fn offered(ui: Ui, pane: Pane) -> bool {
     untracked(|| match pane {
         Pane::Developer => false,
-        Pane::Shortcuts => ui.mac.get(),
         Pane::Ai => tarn_nsh_shared::assistant::offered(super::assistant::Host(ui)),
         Pane::Extensions => !ui.mac.get() || !ui.read(|s| s.model.private()),
         _ => true,
@@ -977,12 +990,52 @@ fn open_hit(ui: Ui, hit: Hit) {
     ui.settings_query.set(String::new());
 }
 
+/// The page outside Settings a palette command of `settings_layout::elsewhere` opens.
+fn elsewhere_screen(ui: Ui, command: browser_core::palette::Command) -> Option<Screen> {
+    use browser_core::palette::Command;
+    match command {
+        Command::OpenNotes => Some(Screen::Notes),
+        Command::OpenSnippets => Some(Screen::SnippetList),
+        Command::KeyboardShortcuts => untracked(|| ui.mac.get()).then_some(Screen::Shortcuts),
+        _ => None,
+    }
+}
+
+/// Every site with a setting of the profile, once each; a row opens Protection › Sites.
+fn sites(ui: Ui) -> impl IntoElement {
+    dynamic(move || {
+        let entries = ui.read_data(|s| {
+            s.permissions()
+                .into_iter()
+                .map(|p| (layout::SiteSection::Answers, p.site))
+                .chain(s.cert_exceptions().into_iter().map(|e| (layout::SiteSection::Certificates, e.host)))
+                .collect::<Vec<_>>()
+        });
+        let open = move || open_hit(ui, Hit { pane: Pane::Privacy, fold: Some(Fold::Sites) });
+        Some(view().gap_2().child(section("Sites")).child(framed(panes::sites(panes::site_rows(entries), open))).into_element())
+    })
+}
+
 pub(super) fn search_results(ui: Ui) -> impl IntoElement {
     dynamic(move || {
         let found = ui.settings_query.with(|q| hits(ui, q));
-        if found.is_empty() {
+        let away: Vec<_> = ui.settings_query.with(|q| panes::elsewhere(q)).into_iter().filter_map(|e| Some((e, elsewhere_screen(ui, e.command)?))).collect();
+        if found.is_empty() && away.is_empty() {
             return Some(empty_state("No settings match.").into_element());
         }
+        let away = away.into_iter().map(move |(e, screen)| {
+            nav_row(
+                glyphs::EXTERNAL_LINK,
+                e.name,
+                e.summary,
+                || false,
+                move || {
+                    ui.settings_query.set(String::new());
+                    ui.show(screen);
+                },
+            )
+            .into_element()
+        });
         let rows = found.into_iter().map(move |hit| {
             let (title, summary) = match hit.fold {
                 Some(f) => (panes::fold_info(f).title, format!("{} · {}", panes::name(hit.pane), about(f))),
@@ -990,7 +1043,7 @@ pub(super) fn search_results(ui: Ui) -> impl IntoElement {
             };
             nav_row(panes::icon(hit.pane), title, summary, || false, move || open_hit(ui, hit)).into_element()
         });
-        Some(framed(group().children(rows.collect::<Vec<_>>())).into_element())
+        Some(framed(group().children(rows.chain(away).collect::<Vec<_>>())).into_element())
     })
 }
 
@@ -1072,7 +1125,7 @@ impl tarn_nsh_shared::notes::Host for Notes {
 pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
     let body = view().gap_2();
     Some(match pane {
-        Pane::Profile => body.child(sheets::shield_card(ui)).child(more(
+        Pane::Profile => body.child(sheets::shield_card(ui)).child(spaces(ui)).child(sites(ui)).child(more(
             ui,
             pane,
             Folds::default().fold(ui.settings_folds, Fold::Week, glyphs::GAUGE, None, move || sheets::shield_week(ui).into_element()),
@@ -1350,14 +1403,11 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
             )
             .child(your_data(ui))
         }
-        Pane::Snippets => body.child(tarn_nsh_shared::snippets::pane(Notes(ui))),
-        Pane::Notes => body.child(tarn_nsh_shared::notes::pane(Notes(ui))),
         Pane::Ai if !tarn_nsh_shared::assistant::offered(super::assistant::Host(ui)) => return None,
         Pane::Ai => body.child(tarn_nsh_shared::assistant::settings_pane(super::assistant::Host(ui), ui.chat, ui.settings_folds, |more| more)),
         Pane::Extensions => body.child(framed(group().child(command_row("Extensions", glyphs::BRACES, move || ui.show(Screen::Extensions))))),
-        Pane::Profiles => body.child(spaces(ui)),
         Pane::Sync => body.child(super::sync::pane(ui)),
-        Pane::Developer | Pane::Shortcuts => return None,
+        Pane::Developer => return None,
     })
 }
 

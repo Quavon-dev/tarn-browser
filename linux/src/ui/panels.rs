@@ -11,7 +11,7 @@ use super::tools::{Command, line, note};
 use super::{Panel, Ui, act, confirmed, read, show, site_tile};
 use crate::browser::library::Link;
 use crate::browser::{Browser, ZOOM_STEPS};
-use crate::controls::{body, card, group, icon_button, label, pill, segmented, small, title};
+use crate::controls::{body, card, group, group_row, icon_button, label, pill, segmented, small, title};
 use crate::icons;
 use crate::shortcuts::{self, Action};
 use crate::theme::Theme;
@@ -21,7 +21,7 @@ use browser_core::menus;
 use browser_core::shield_card::motto;
 use browser_core::tab_menu;
 use store::TabKind;
-use tarn_nsh_shared::controls::{glyph_row, glyph_switch, small_label};
+use tarn_nsh_shared::controls::{described, glyph_row, glyph_switch, row_action, section_with, small_label};
 
 const PANEL_WIDTH: f32 = 720.;
 const SITE_WIDTH: f32 = 340.;
@@ -930,23 +930,94 @@ fn address_panel(ui: Ui) -> AnyElement {
         .into_element()
 }
 
+fn shortcut_rows(ui: Ui) -> View {
+    let Some(stored) = read(ui, |b| shortcuts::stored(&b.core.disk)) else { return view() };
+    let map = shortcuts::keymap(&stored);
+    let mut out =
+        view().flex_col().gap_2().child(section_with("Keyboard", "Click a shortcut and type keys with Ctrl, such as Ctrl+Shift+Y. Enter saves, Esc cancels."));
+    if let Some(error) = ui.shortcut_error.get_untracked() {
+        out = out.child(note(error).text_color(Theme::warning()));
+    }
+    let mode = read(ui, |b| shortcuts::ctrl_tab(&b.core.disk)).unwrap_or(browser_core::shortcuts::CtrlTab::Recent);
+    let modes = browser_core::shortcuts::CtrlTab::ALL.map(|m| (m, m.label().to_owned())).to_vec();
+    out = out.child(group().child(described(
+        super::settings::setting_row(
+            browser_core::onboarding::CTRL_TAB,
+            segmented("ctrl-tab", modes, mode, move |m| {
+                let result = read(ui, |b| shortcuts::set_ctrl_tab(&b.core.disk, m)).unwrap_or(Ok(()));
+                ui.shortcut_error.set(result.err());
+                ui.keys_rev.update(|r| *r += 1);
+                act(ui, |_| {});
+            }),
+        ),
+        mode.note(),
+    )));
+    for (name, rows) in shortcuts::sections() {
+        let mut grp = group();
+        for (row_label, action) in rows {
+            let keys = map.iter().find(|(_, a)| *a == action).map(|(k, _)| k.clone()).unwrap_or_default();
+            let custom = stored.contains_key(&action.setting_key());
+            let editing = ui.shortcut_edit.get_untracked() == Some(action);
+            let control: AnyElement = if editing {
+                super::text_field(ui.shortcut_text, "ctrl+shift+y", 160.)
+                    .auto_focus(true)
+                    .on_submit(move |v: &str| {
+                        let raw = v.to_owned();
+                        let result = read(ui, |b| shortcuts::save(&b.core.disk, action, &raw)).unwrap_or(Ok(()));
+                        ui.shortcut_error.set(result.err());
+                        ui.shortcut_edit.set(None);
+                        ui.keys_rev.update(|r| *r += 1);
+                        act(ui, |_| {});
+                    })
+                    .into_element()
+            } else {
+                pill(shortcuts::display(&keys), move || {
+                    ui.shortcut_text.set(String::new());
+                    ui.shortcut_error.set(None);
+                    ui.shortcut_edit.set(Some(action));
+                    act(ui, |_| {});
+                })
+                .into_element()
+            };
+            let reset = custom.then(|| {
+                row_action(icons::UNDO_2, format!("Reset {row_label}"), move || {
+                    let result = read(ui, |b| shortcuts::reset(&b.core.disk, Some(action))).unwrap_or(Ok(()));
+                    ui.shortcut_error.set(result.err());
+                    ui.keys_rev.update(|r| *r += 1);
+                    act(ui, |_| {});
+                })
+            });
+            grp = grp.child(group_row().child(label(row_label).flex_1()).children(reset).child(control));
+        }
+        for (_, row_label, keys) in shortcuts::FIXED.iter().filter(|(section, ..)| *section == name) {
+            grp = grp.child(group_row().child(label(*row_label).flex_1()).child(small(*keys)));
+        }
+        out = out.child(section_with(name, "")).child(grp);
+    }
+    if !stored.is_empty() {
+        out = out.child(view().flex_row().justify_end().child(pill("Reset All", move || {
+            let result = read(ui, |b| shortcuts::reset(&b.core.disk, None)).unwrap_or(Ok(()));
+            ui.shortcut_error.set(result.err());
+            ui.keys_rev.update(|r| *r += 1);
+            act(ui, |_| {});
+        })));
+    }
+    out
+}
+
 fn shortcuts_panel(ui: Ui) -> AnyElement {
-    let map = read(ui, |b| shortcuts::keymap(&shortcuts::stored(&b.core.disk))).unwrap_or_default();
-    let columns = shortcuts::sections().map(|(name, rows)| {
-        let bound = rows.into_iter().map(|(row_label, action)| {
-            let keys = map.iter().find(|(_, a)| *a == action).map(|(k, _)| shortcuts::display(k)).unwrap_or_default();
-            line(row_label).child(tarn_nsh_shared::controls::key_caps(&keys)).into_element()
-        });
-        let fixed =
-            shortcuts::FIXED.iter().filter(|(section, ..)| *section == name).map(|(_, row_label, keys)| line(*row_label).child(small(*keys)).into_element());
-        view().flex_col().w(px(250.)).gap_1().child(small_label(name)).children(bound.chain(fixed).collect::<Vec<_>>()).into_element()
-    });
     let sheet = element_ref();
-    super::peek::later(ui, std::time::Duration::ZERO, move || sheet.focus());
+    if ui.shortcut_edit.get_untracked().is_none() {
+        super::peek::later(ui, std::time::Duration::ZERO, move || {
+            if ui.shortcut_edit.get_untracked().is_none() {
+                sheet.focus();
+            }
+        });
+    }
     popover()
         .flex_1()
         .child(heading(ui, title("Keyboard Shortcuts")))
-        .child(scroll().flex_1().focusable(true).element_ref(&sheet).child(view().flex_row().flex_wrap().gap_6().children(columns.collect::<Vec<_>>())))
+        .child(scroll().flex_1().focusable(true).element_ref(&sheet).child(shortcut_rows(ui)))
         .into_element()
 }
 
@@ -988,6 +1059,8 @@ pub fn panel_view(ui: Ui) -> AnyElement {
             Panel::PageHistory => super::page_history::panel(ui),
             Panel::QuickLink(ix) => super::quick_links::card_panel(ui, ix),
             Panel::QuickLinkMenu(ix) => super::quick_links::menu_panel(ui, ix),
+            Panel::Notes => super::library::notes_panel(ui),
+            Panel::SnippetList => super::library::snippets_panel(ui),
         };
         let panel = ui.panel.get_untracked();
         let (width, side) = match panel {
@@ -1005,7 +1078,7 @@ pub fn panel_view(ui: Ui) -> AnyElement {
         // Menus of the sidebar's bottom edge open upwards from it.
         let footer = matches!(panel, Panel::Profile(_) | Panel::SpaceMenu(_));
         let content = match panel {
-            Panel::Settings | Panel::Setup => view().flex_col().flex_1().child(body).into_element(),
+            Panel::Settings | Panel::Setup | Panel::Shortcuts => view().flex_col().flex_1().child(body).into_element(),
             // Sized to its rows, and scrolling once they outgrow the window.
             _ if footer => scroll().flex_shrink(1.).min_h(px(0.)).child(body).into_element(),
             _ => scroll().flex_1().child(body).into_element(),
