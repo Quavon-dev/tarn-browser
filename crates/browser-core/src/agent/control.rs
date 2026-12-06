@@ -375,10 +375,13 @@ impl<K: Copy + PartialEq, C> Controller<K, C> {
             }
             (Tool::ReadText { .. }, Raw::Text(raw)) => Outcome::Text(super::page_answer(&raw)),
             (Tool::Screenshot { tab }, Raw::Script(raw)) if raw.starts_with("0:") && running.png.is_some() => {
-                if raw.get(2..) == running.doc.as_deref() {
+                if raw.get(2..).map(view_of) == running.doc.as_deref().map(view_of) {
                     let png = running.png.clone().unwrap_or_default();
-                    if let (Some(session), Some(width), Some(doc)) = (active.session.as_mut(), super::png_size(&png).map(|(w, _)| w), running.doc.clone()) {
-                        session.shots.insert(*tab, (width, doc));
+                    if let Some(session) = active.session.as_mut() {
+                        match (super::png_size(&png), running.doc.clone()) {
+                            (Some((width, _)), Some(doc)) if raw.get(2..) == Some(doc.as_str()) => drop(session.shots.insert(*tab, (width, doc))),
+                            _ => drop(session.shots.remove(tab)),
+                        }
                     }
                     Outcome::Image(png)
                 } else {
@@ -751,6 +754,12 @@ impl<K: Copy + PartialEq, C> Controller<K, C> {
 /// Whether the session may use the site `page` shows now; a page without a site counts as allowed.
 fn allowed_here<K: Copy + PartialEq>(session: Option<&Session<K>>, page: Option<&Url>) -> bool {
     page.and_then(super::site_of).is_none_or(|site| session.is_some_and(|s| s.site_allowed(&site) == Some(true)))
+}
+
+/// A screenshot token without its count of scrolls, which a page that keeps scrolling a box
+/// changes all the time: the screenshot still answers, but no point may use it.
+fn view_of(token: &str) -> &str {
+    token.rsplit_once(',').map_or(token, |(view, _)| view)
 }
 
 /// The condition a document must meet to run a script checked for `page`: its origin, or for a
@@ -1171,8 +1180,17 @@ mod tests {
         let e = c.raw(*run, Raw::Script("confirm".into()), &ctx(&tabs, 4100));
         assert!(replies(&e).is_empty() && c.banner().unwrap().text.contains("password or payment"));
         let e = ans(&mut c, Choice::Allow, &ctx(&tabs, 4200));
-        let [(_, Some(3), Op::Script(src))] = &runs(&e)[..] else { panic!("{e:?}") };
+        let [(run, Some(3), Op::Script(src))] = &runs(&e)[..] else { panic!("{e:?}") };
         assert!(src.contains("confirmed = true"));
+        c.raw(*run, Raw::Script("ok".into()), &ctx(&tabs, 4300));
+        let e = c.call(1, None, None, Tool::Screenshot { tab: 1 }, "s2", &ctx(&tabs, 5000));
+        let run = runs(&e)[0].0;
+        c.raw(run, Raw::Script("0:d|800,600,0,0,5".into()), &ctx(&tabs, 5100));
+        c.raw(run, Raw::Png(Some(png.into())), &ctx(&tabs, 5200));
+        let e = c.raw(run, Raw::Script("0:d|800,600,0,0,6".into()), &ctx(&tabs, 5300));
+        assert_eq!(replies(&e)[0].1, Outcome::Image(png.into()), "a box that scrolled during the capture still gives the screenshot");
+        let e = c.call(1, None, None, Tool::Point { tab: 1, x: 5, y: 6, to: None }, "late", &ctx(&tabs, 6000));
+        assert_eq!(replies(&e)[0].1, Outcome::Error(NO_SHOT.into()), "but no point may use it, nor the screenshot before it");
 
         let mut c = approved(Choice::Act);
         c.call(1, None, None, Tool::TabsList, "l", &ctx(&tabs, 2000));

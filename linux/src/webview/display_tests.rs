@@ -294,9 +294,20 @@ fn a_point_acts_only_in_its_screenshots_view_and_asks_like_a_click_in_a_view() {
     let web = open(&state);
     assert!(spin_until(|| web.is_mapped(), 10), "the page is on screen, where it has a size");
     let html = "<html><body style=\"margin:0;height:3000px\"><form style=\"margin:0\" onsubmit=\"document.title = 'sent'; return false\">\
-        <button style=\"display:block;width:200px;height:100px\">Pay</button></form>\
+        <button onclick=\"event.preventDefault(); document.title = 'sent'\" style=\"display:block;width:200px;height:100px\"><x-in></x-in></button></form>\
+        <script>customElements.define('x-in', class extends HTMLElement { constructor() { super();\
+        this.attachShadow({ mode: 'open' }).innerHTML = '<span style=\"display:block;width:200px;height:100px\"></span>'; } });</script>\
         <div id=\"d\" style=\"width:200px;height:100px\" onclick=\"this.textContent = 'hit'\"></div>\
-        <iframe style=\"display:block;width:200px;height:100px;border:0\"></iframe></body></html>";
+        <iframe style=\"display:block;width:200px;height:100px;border:0\"></iframe>\
+        <form style=\"margin:0\"><my-btn><span style=\"display:block;width:200px;height:100px\"></span></my-btn></form>\
+        <script>customElements.define('my-btn', class extends HTMLElement { constructor() { super();\
+        this.attachShadow({ mode: 'open' }).innerHTML = '<button onclick=\"event.preventDefault()\"><slot></slot></button>'; } });</script>\
+        <sh-form></sh-form><script>customElements.define('sh-form', class extends HTMLElement { constructor() { super();\
+        this.attachShadow({ mode: 'open' }).innerHTML = '<form onsubmit=\"return false\"><div style=\"width:200px;height:100px\"\
+        onclick=\"this.parentNode.requestSubmit()\"></div></form>'; } });</script>\
+        <sh-box></sh-box><script>customElements.define('sh-box', class extends HTMLElement { constructor() { super();\
+        this.attachShadow({ mode: 'open' }).innerHTML = '<div style=\"width:200px;height:100px;overflow:auto\"><div style=\"height:1000px\"></div></div>'; } });\
+        </script></body></html>";
     state.events.borrow_mut().clear();
     web.load_html(html, Some("http://page.test/"));
     assert!(spin_until(|| event(&state, "finished").is_some(), 30), "the page loaded");
@@ -309,7 +320,9 @@ fn a_point_acts_only_in_its_screenshots_view_and_asks_like_a_click_in_a_view() {
     assert_eq!(run(3, point(150, false)), "ok");
     assert_eq!(run(4, "return document.getElementById('d').textContent;".into()), "hit", "the element at the point heard the click");
     assert_eq!(run(5, point(250, false)), "error:the point is inside a frame Tarn cannot reach");
-    assert_eq!(run(6, point(50, false)), "confirm", "a form's button asks first");
+    assert_eq!(run(15, point(350, false)), "confirm", "text slotted into a shadow submit button asks too");
+    assert_eq!(run(16, point(450, false)), "confirm", "a submit inside a shadow root is caught too");
+    assert_eq!(run(6, point(50, false)), "confirm", "a form's button asks first, also hit inside an open shadow root in it");
     let cover = "const b = document.createElement('button'); b.id = 'o'; b.style.cssText = 'position:fixed;left:0;top:0;width:50px;height:100px';\
         document.forms[0].append(b); return 'x';";
     assert_eq!(run(11, cover.into()), "x");
@@ -321,8 +334,66 @@ fn a_point_acts_only_in_its_screenshots_view_and_asks_like_a_click_in_a_view() {
     assert_eq!(run(14, point(50, false)), "confirm");
     assert_eq!(run(7, point(50, true)), "ok");
     assert_eq!(run(8, "return document.title;".into()), "sent");
-    assert_eq!(run(9, "scrollTo(0, 40); return 'x';".into()), "x");
-    assert!(run(10, point(150, false)).starts_with("error:the page changed, scrolled or resized"), "a scroll since the screenshot refuses the point");
+    let frames = "await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));";
+    assert_eq!(run(9, format!("scrollTo(0, 40); {frames} scrollTo(0, 0); {frames} return String(scrollY);")), "0");
+    assert!(
+        run(10, point(150, false)).starts_with("error:the page changed, scrolled or resized"),
+        "a scroll since the screenshot refuses the point, also back"
+    );
+    let again = run(17, AgentScript::Sensitive { signed_in: false }.source()).strip_prefix("0:").expect("no secret field").to_owned();
+    let point_again =
+        || AgentScript::Act { target: 0, act: Act::Point { x: 10, y: 150, to: None, width, doc: &again }, confirmed: false, submits: true }.source();
+    assert_eq!(run(18, point_again()), "ok");
+    assert_eq!(run(19, format!("document.querySelector('sh-box').shadowRoot.firstChild.scrollTop = 60; {frames} return 'x';")), "x");
+    assert!(run(20, point_again()).starts_with("error:the page changed, scrolled or resized"), "a box scrolled inside a shadow root refuses the point too");
+}
+
+#[test]
+#[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
+fn a_drag_moves_like_a_mouse_through_what_follows_it() {
+    on_display_thread(a_drag_moves_like_a_mouse_through_what_follows_it_in_a_view);
+}
+
+fn a_drag_moves_like_a_mouse_through_what_follows_it_in_a_view() {
+    use engine::agent_scripts::{Act, AgentScript};
+    let window = gtk::Window::new();
+    let state = view(ShieldLevel::Standard, "burner:0123456789abcdef0123456789abcdef");
+    window.set_child(Some(state.container()));
+    window.set_default_size(800, 600);
+    window.present();
+    let web = open(&state);
+    assert!(spin_until(|| web.is_mapped(), 10), "the page is on screen, where it has a size");
+    let html = "<html><body style=\"margin:0\"><div style=\"position:relative;width:400px;height:40px\">\
+        <div id=\"t\" style=\"position:absolute;left:0;top:10px;width:20px;height:20px\"></div></div>\
+        <div id=\"d\" style=\"position:absolute;left:300px;top:100px;width:50px;height:50px\"></div>\
+        <form onsubmit=\"return false\"><button id=\"s\" style=\"position:absolute;left:300px;top:300px;width:60px;height:40px;display:none\"></button></form>\
+        <script>const t = document.getElementById('t'); let on = false;\
+        t.addEventListener('pointerdown', () => { on = true; }); t.addEventListener('pointermove', e => { if (on) t.style.left = (e.clientX - 10) + 'px'; });\
+        t.addEventListener('pointerup', e => { on = false; t.dataset.up = Math.round(e.clientX); });\
+        document.getElementById('d').addEventListener('pointerup', () => { document.title = 'dropped'; });\
+        const s = document.getElementById('s'); document.addEventListener('pointermove', e => { if (e.clientY > 250) s.style.display = 'block'; });\
+        s.addEventListener('pointerup', () => { s.dataset.up = 'yes'; }); document.addEventListener('pointerup', e => { document.body.dataset.up = e.target.localName; });\
+        </script></body></html>";
+    state.events.borrow_mut().clear();
+    web.load_html(html, Some("http://page.test/"));
+    assert!(spin_until(|| event(&state, "finished").is_some(), 30), "the page loaded");
+    let run = |seq: u32, body: String| ask(&state, "agent", json!({ "seq": seq, "body": body }), "agentAnswer")["text"].as_str().unwrap_or_default().to_owned();
+    let width = run(1, "return String(innerWidth);".into()).parse::<u32>().unwrap();
+    let drag = |seq: u32, from: (u32, u32), to: (u32, u32)| {
+        let doc = run(seq, AgentScript::Sensitive { signed_in: false }.source()).strip_prefix("0:").expect("no secret field").to_owned();
+        let act = Act::Point { x: from.0, y: from.1, to: Some(to), width, doc: &doc };
+        run(seq + 1, AgentScript::Act { target: 0, act, confirmed: false, submits: true }.source())
+    };
+    assert_eq!(drag(2, (10, 20), (200, 20)), "ok");
+    assert_eq!(run(4, "return t.style.left + ' ' + t.dataset.up;".into()), "190px 200", "a thumb that follows the pointer stays under it to the release");
+    assert_eq!(drag(5, (100, 120), (320, 120)), "ok");
+    assert_eq!(run(7, "return document.title;".into()), "dropped", "the element under the release gets it");
+    assert_eq!(drag(8, (10, 320), (320, 320)), "ok");
+    assert_eq!(
+        run(10, "return (s.dataset.up || 'no') + ' ' + document.body.dataset.up;".into()),
+        "no body",
+        "a submit button the page put under the release during the drag does not get it; the element checked before does"
+    );
 }
 
 #[test]

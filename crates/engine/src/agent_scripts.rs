@@ -79,6 +79,10 @@ st.secret = st.secret || new WeakSet();
 st.password = st.password || new WeakSet();
 st.filled = st.filled || new WeakMap();
 if (!st.hiding) { st.hiding = true; addEventListener('pagehide', () => { st.doc = Math.random().toString(36).slice(2) + Date.now().toString(36); }, true); }
+if (st.moves === undefined) { st.moves = 0; st.moved = () => { st.moves++; }; st.watched = new WeakSet(); addEventListener('resize', st.moved); }
+const shadowRoots = [];
+const watch = root => { if (!st.watched.has(root)) { st.watched.add(root); root.addEventListener('scroll', st.moved, true); } for (const host of root.querySelectorAll('*')) if (host.shadowRoot) { shadowRoots.push(host.shadowRoot); watch(host.shadowRoot); } };
+watch(document);
 const sensitive = el => {
     if (!el || !/^(input|select)$/.test(el.localName)) return false;
     if (el.type === 'password') st.password.add(el);
@@ -90,7 +94,9 @@ const sensitive = el => {
     if (password) st.password.add(el);
     return hit;
 };
-const VIEW = () => [innerWidth, innerHeight, Math.round(scrollX), Math.round(scrollY)].join();
+const VIEW = () => [innerWidth, innerHeight, scrollX, scrollY, st.moves].join();
+const up = el => el.assignedSlot || el.parentElement || (el.getRootNode() instanceof ShadowRoot ? el.getRootNode().host : null);
+const composedClosest = (el, sel) => { for (let e = el; e; e = up(e)) if (e.matches(sel)) return e; return null; };
 const ours = el => st.filled.has(el) && st.filled.get(el) === el.value;
 const userField = el => /^(input|select|textarea)$/.test(el.localName) && !(el.localName === 'input' && /^(checkbox|radio|submit|button|reset|image|file|range|color|hidden)$/.test(el.type)) && !ours(el);
 const foreignFrame = (root = document) => [...root.querySelectorAll('iframe,frame')].some(f => { let d = null; try { d = f.contentDocument; } catch (e) {} return !d || foreignFrame(d); });
@@ -149,7 +155,7 @@ const el = act.kind === 'point' ? document.documentElement : target === 0 ? (con
 if (!el || !el.isConnected || (act.kind !== 'point' && target === 0 && confirmed && el !== document.activeElement)) return 'stale';
 const secretFilled = filledSensitive();
 const guard = (submitting) => !confirmed && (secretFilled || (submits && submitting));
-const submitter = el => { const c = el.closest('button,input[type=submit],input[type=image]'); if (!c || !(c.form || c.closest('form'))) return false; const t = (c.getAttribute('type') || '').toLowerCase(); return c.localName !== 'button' || (t !== 'button' && t !== 'reset'); };
+const submitter = el => { const c = composedClosest(el, 'button,input[type=submit],input[type=image]'); if (!c || !(c.form || composedClosest(c, 'form'))) return false; const t = (c.getAttribute('type') || '').toLowerCase(); return c.localName !== 'button' || (t !== 'button' && t !== 'reset'); };
 const ask = () => { st.typed = new WeakRef(el); return 'confirm'; };
 const flash = el => { if (!el.style) return; const before = el.style.outline; el.style.outline = '3px solid #ff9500'; setTimeout(() => { el.style.outline = before; }, 700); };
 const center = el => { const r = el.getBoundingClientRect(); return { clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 }; };
@@ -206,11 +212,14 @@ const run = () => { switch (act.kind) {
         };
         send(start, from, 'down', 1);
         if (start.focus) start.focus({ preventScroll: true });
-        for (let i = 1; act.to && i <= 8; i++) {
-            const p = { clientX: from.clientX + (to.clientX - from.clientX) * i / 8, clientY: from.clientY + (to.clientY - from.clientY) * i / 8 };
+        // Steps of at most 4 CSS pixels, so a control that follows the pointer stays under it as with a mouse.
+        const steps = act.to ? Math.min(200, Math.max(1, Math.ceil(Math.hypot(to.clientX - from.clientX, to.clientY - from.clientY) / 4))) : 0;
+        for (let i = 1; i <= steps; i++) {
+            const p = { clientX: from.clientX + (to.clientX - from.clientX) * i / steps, clientY: from.clientY + (to.clientY - from.clientY) * i / steps };
             send(hit(p) || end, p, 'move', 1);
         }
-        send(end, to, 'up', 0);
+        const last = hit(to) || end;
+        send(last === end || !submitter(last) ? last : end, to, 'up', 0);
         if (!act.to) fire(start, 'click', Object.assign({ button: 0, detail: 1 }, from));
         return 'ok';
     }
@@ -281,9 +290,10 @@ const run = () => { switch (act.kind) {
     }
 }
 return 'error:unknown action'; };
-addEventListener('submit', catcher, true);
+const roots = [window, ...shadowRoots];
+for (const root of roots) root.addEventListener('submit', catcher, true);
 let out;
-try { out = run(); } finally { removeEventListener('submit', catcher, true); }
+try { out = run(); } finally { for (const root of roots) root.removeEventListener('submit', catcher, true); }
 if (caught && out.startsWith('ok')) { st.typed = new WeakRef(el); return act.kind === 'type' ? 'confirm:typed' : 'confirm'; }
 return out;";
 
