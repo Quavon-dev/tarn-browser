@@ -2482,12 +2482,8 @@ fn start_card(ui: Ui) -> AnyElement {
                 .text_color(Theme::muted())
                 .child(icons::icon(icons::SEARCH, 17.))
                 .child(field);
-            let card = view()
-                .flex_col()
-                .w(px(CARD_WIDTH))
-                .rounded(px(Theme::radius_card()))
-                .bg(Theme::surface())
-                .raised()
+            let card = view().flex_col().w(px(CARD_WIDTH)).rounded(px(Theme::radius_card())).bg(Theme::surface()).raised();
+            let card = tarn_nsh_shared::glass::behind(card, Theme::radius_card(), Theme::surface, || false)
                 .child(input_row)
                 .child(invalid_note(ui))
                 .child(when(typing, move || suggestion_rows(ui, ui.command, false, opening).mb_1().border_t_1().border_color(Theme::hairline())))
@@ -2515,7 +2511,7 @@ fn start_card(ui: Ui) -> AnyElement {
                         .items_center()
                         .pointer_events(PointerEvents::BoxNone)
                         .on_layout(move |b: &Bounds<Points>| placed.set(tarn_nsh_shared::backdrop::rect(b)))
-                        .child(dynamic(move || Some(icons::logo(ui.snap.with(|s| s.original_logo), tarn_nsh_shared::controls::START_MARK))))
+                        .child(themed(move || Some(icons::start_logo(ui.snap.with(|s| s.original_logo), tarn_nsh_shared::controls::START_MARK))))
                         .child(view().relative().mt(px(22.)).child(tarn_nsh_shared::search_fx::search_fx(54.)).child(card))
                         .child(view().w(px(CARD_WIDTH)).child(devtools::server_strip(ui)))
                         .child(view().w(px(CARD_WIDTH)).mt(px(22.)).child(dynamic(move || if typing() { None } else { start_pins(ui) })))
