@@ -90,6 +90,12 @@ pub fn push_notice<T>(queue: &mut Vec<T>, notice: T, warns: impl Fn(&T) -> bool)
     queue.push(notice);
 }
 
+/// The notices that peek out behind the one shown, nearest first: those waiting but `shown`, as
+/// many as the stack draws.
+pub fn behind<T>(waiting: impl IntoIterator<Item = T>, shown: impl Fn(&T) -> bool) -> Vec<T> {
+    waiting.into_iter().filter(|t| !shown(t)).take(crate::motion::STACK_SHOWN - 1).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -106,6 +112,13 @@ mod tests {
         assert_eq!(queue, ["!unquarantined", "saved c"]);
         push_notice(&mut queue, "!failed", warns);
         assert_eq!(queue, ["!unquarantined", "!failed"]);
+    }
+
+    #[test]
+    fn the_stack_shows_the_waiting_notices_but_the_front_one_up_to_what_it_draws() {
+        assert_eq!(behind(["a", "b", "c", "d"], |n| *n == "a"), ["b", "c"]);
+        assert_eq!(behind(["a", "b", "c", "d"], |n| *n == "x").len(), crate::motion::STACK_SHOWN - 1);
+        assert!(behind(["a"], |n| *n == "a").is_empty());
     }
 
     #[test]

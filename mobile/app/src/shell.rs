@@ -69,6 +69,8 @@ pub struct Page {
     /// The engine committed its own error page for the failed load (Android), so it is a history
     /// entry Go Back leaves; iOS commits none.
     pub engine_error_page: bool,
+    /// The host muted at Lockdown, which is not saved: the mute lasts while the tab stays on it.
+    pub muted_host: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -954,6 +956,25 @@ impl<D: Platform> Shell<D> {
             Some(profile) => drop(self.delete_profile(profile)),
             None => self.delete_space(private, id),
         }
+    }
+
+    /// Renames a profile or gives it another colour; false when another profile has the name.
+    pub fn edit_profile(&mut self, id: Id, name: &str, color: &str) -> bool {
+        let Some(name) = browser_core::profiles::profile_name(&self.core.disk, name, Some(id)) else { return false };
+        if self.core.disk.set_profile(id, &name, color).is_err() {
+            return false;
+        }
+        if let Some(rt) = self.core.profiles.borrow_mut().get_mut(&(false, id)) {
+            rt.profile.name = name;
+            rt.profile.color = color.into();
+        }
+        self.model.reload_spaces(&self.core);
+        true
+    }
+
+    /// The first space of the profile, which the profile switcher shows.
+    pub fn profile_space(&self, id: Id) -> Option<usize> {
+        self.model.spaces.iter().position(|s| !s.private && s.space.profile_id == id && Self::shows(s))
     }
 
     /// Deletes a profile with its spaces and tabs; its website data is emptied unless another

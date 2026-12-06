@@ -570,7 +570,10 @@ pub fn space_card_parts(ui: Ui, editing: Option<usize>) -> (View, View) {
                 .bg(move || if draft.get().profile == id { Theme::selected() } else { Theme::clear() })
                 .selected(move || draft.get().profile == id)
                 .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Theme::pressed)))
-                .on_press(move || draft.update(|d| d.profile = id))
+                .on_press(move || {
+                    let spaces = ui.read(|s| s.model.spaces.clone());
+                    draft.update(|d| d.pick_profile(id, &spaces));
+                })
                 .child(match color {
                     Some(color) => view()
                         .w(px(ICON))
@@ -623,7 +626,7 @@ pub fn space_card_parts(ui: Ui, editing: Option<usize>) -> (View, View) {
                     .gap_2()
                     .child(caption("Starts empty, with its own logins, cookies, site data, history and bookmarks."))
                     .child(section("Profile Name"))
-                    .child(field("Profile Name", |d| d.profile_name.clone(), |d, v| d.profile_name = v))
+                    .child(field("Profile Name", |d| d.profile_name.clone(), |d, v| d.name_profile(v)))
                     .child(dynamic({
                         let names = names.clone();
                         move || {
@@ -715,6 +718,68 @@ pub fn space_card_parts(ui: Ui, editing: Option<usize>) -> (View, View) {
         .child(pill("Cancel", back))
         .child(accent_pill(if new { "Create Space" } else { "Save" }, confirm).disabled(move || !ready()).disabled_style(|s| s.opacity(0.35)));
     (body, footer)
+}
+
+/// Edit Profile: the profile's name and colour, and Delete Profile while another profile is left.
+pub fn profile_card(ui: Ui, id: store::Id) -> View {
+    let profiles = ui.read_data(|s| s.profiles());
+    let Some(profile) = profiles.iter().find(|p| p.id == id).cloned() else { return view() };
+    let others: Vec<String> = profiles.into_iter().filter(|p| p.id != id).map(|p| p.name).collect();
+    let deletable = !others.is_empty();
+    let (name, color) = (signal(profile.name), signal(profile.color));
+    let back = move || ui.show(Screen::Settings);
+    let save = move || {
+        let saved = std::cell::Cell::new(false);
+        ui.act(|s| {
+            saved.set(s.edit_profile(id, &name.get_untracked(), &color.get_untracked()));
+            Vec::new()
+        });
+        if saved.get() {
+            back();
+        }
+    };
+    let ready = {
+        let others = others.clone();
+        move || browser_core::space_card::valid_name(&name.get(), others.iter().map(String::as_str)).is_some()
+    };
+    let delete = deletable.then(|| {
+        pill("Delete Profile…", move || {
+            let detail = "Its spaces, tabs and history are deleted, and its cookies and website data unless another profile shares them.";
+            super::panels::confirm("Delete this profile?", detail, "Delete", move || {
+                ui.act(|s| {
+                    s.delete_profile(id);
+                    Vec::new()
+                });
+                back();
+            })
+        })
+    });
+    view()
+        .gap_2()
+        .child(caption("Rename the profile or give it another colour."))
+        .child(section("Name"))
+        .child(
+            text_field("Name", "Profile name")
+                .value(move || name.get())
+                .on_change(move |v: &str| name.set(v.to_owned()))
+                .on_submit(move |_: &str| if ui.mac.get_untracked() { save() } else { dismiss_keyboard() }),
+        )
+        .child(dynamic(move || {
+            browser_core::space_card::profile_name_note(&name.get(), others.iter().map(String::as_str)).map(|note| caption(note).text_color(Secure::warning))
+        }))
+        .child(section("Color"))
+        .child(swatches(move || color.get(), move |c| color.set(c.to_owned()), false, None))
+        .child(
+            view()
+                .flex_row()
+                .flex_wrap()
+                .gap_2()
+                .pt_2()
+                .children(delete)
+                .child(view().flex_1())
+                .child(pill("Cancel", back))
+                .child(accent_pill("Save", save).disabled(move || !ready()).disabled_style(|s| s.opacity(0.35))),
+        )
 }
 
 fn theme(draft: Signal<SpaceDraft>, choices: Vec<(Option<ThemeRef>, String)>) -> View {
@@ -1222,6 +1287,7 @@ pub fn heading_for(screen: Screen) -> Option<&'static str> {
         Screen::Move(_) => "Move Tab",
         Screen::SpaceNew => "New Space",
         Screen::SpaceEdit(_) => "Edit Space",
+        Screen::ProfileEdit(_) => "Edit Profile",
         Screen::QuickLink(None) => browser_core::quick_links::ADD,
         Screen::QuickLink(Some(_)) => browser_core::quick_links::EDIT,
         Screen::Licences => "Open-Source Licences",

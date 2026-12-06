@@ -79,13 +79,13 @@ fn the_mac_sidebar_has_tidy_cards_and_a_footer_with_the_space_and_profile_menus(
     app.wait_for_gone("label:Edit Space…", WAIT).unwrap();
 
     app.press("label:/^Profile /").unwrap();
-    for entry in ["label:Settings…", "label:Show Library", "label:New Space…"] {
+    for entry in ["label:Settings…", "label:Show Library", "label:New Space…", "label:Manage Profiles…"] {
         app.wait_for(entry).unwrap();
     }
     app.press("label:Edit Profile…").unwrap();
-    app.wait_for("label:Close Settings").unwrap();
-    app.press("label:Close Settings").unwrap();
-    app.wait_for_gone("label:Close Settings", WAIT).unwrap();
+    app.wait_for("label:Save").unwrap();
+    app.press("label:Cancel").unwrap();
+    app.wait_for_gone("label:Save", WAIT).unwrap();
 
     for window in [Size::new(Points(1133.), Points(744.)), Size::new(Points(744.), Points(1133.)), Size::new(Points(1376.), Points(1032.))] {
         app.set_viewport(window).unwrap();

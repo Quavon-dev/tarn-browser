@@ -34,10 +34,10 @@ use browser_core::settings::Pressure;
 use browser_core::tabs::TabKey;
 use nsh_core::element::StyleRefinement;
 use nsh_core::prelude::*;
-use nsh_core::{LayoutAnimation, LayoutCurve, LayoutTransition};
+use nsh_core::{LayoutAnimation, LayoutCurve, LayoutTransition, TouchEvent, TouchPhase};
 use serde_json::{Value, json};
 use tarn_nsh_shared::controls::Density;
-use tarn_nsh_shared::motion::{Grows, Shares};
+use tarn_nsh_shared::motion::{Grows, Shares, Smooth};
 
 use crate::data::{Data, Platform};
 use crate::shell::{Effect, Shell, ViewProps};
@@ -80,6 +80,7 @@ pub enum Screen {
     Move(TabKey),
     SpaceNew,
     SpaceEdit(usize),
+    ProfileEdit(store::Id),
     QuickLink(Option<usize>),
     Licences,
     Licence(usize),
@@ -686,22 +687,21 @@ fn pane_header(ui: Ui, key: TabKey) -> impl IntoElement {
 const NOTICE_TIME: Duration = Duration::from_secs(5);
 
 /// The notice: it pops in, a new one pops in in its place, and the last fades out once dismissed;
-/// in a private space, or as the offer to open a local file, it goes at once.
+/// in a private space, or as the offer to open a local file, it goes at once. Download notices
+/// waiting behind it peek out above, smaller and dimmer; a finger or pointer on the stack spreads
+/// it and holds the notice's clock.
 fn notice(ui: Ui) -> impl IntoElement {
     let message = computed(move || ui.read(|s| s.notice.clone().map(|m| (m, s.can_open_anyway(), s.notice_tone(), s.is_download_notice()))));
     let shown = computed(move || ui.read(|s| (s.notice.clone(), s.undo.clone())));
+    let behind = computed(move || ui.read(|s| s.notices_behind()));
     let timer: Rc<RefCell<Option<Spawned<()>>>> = Rc::default();
-    let clock = signal(None);
-    effect(move || {
-        if let Some(old) = timer.borrow_mut().take() {
-            old.cancel();
-        }
-        clock.set(None);
-        if let (Some(shown), _) = shown.get()
-            && !untracked(|| ui.read(|s| s.notice_held()))
-        {
-            clock.set(Some(browser_core::toast::Countdown::start(NOTICE_TIME, std::time::Instant::now())));
-            *timer.borrow_mut() = Some(set_timeout(NOTICE_TIME, move || {
+    let clock = signal(None::<browser_core::toast::Countdown>);
+    let touched = signal(false);
+    let height = signal(0.);
+    let arm = {
+        let timer = timer.clone();
+        move |wait: Duration, shown: String| {
+            *timer.borrow_mut() = Some(set_timeout(wait, move || {
                 ui.act(|s| {
                     if s.notice.as_ref() == Some(&shown) {
                         s.dismiss_notice();
@@ -710,6 +710,44 @@ fn notice(ui: Ui) -> impl IntoElement {
                 })
             }));
         }
+    };
+    effect({
+        let (timer, arm) = (timer.clone(), arm.clone());
+        move || {
+            if let Some(old) = timer.borrow_mut().take() {
+                old.cancel();
+            }
+            clock.set(None);
+            if let (Some(shown), _) = shown.get()
+                && !untracked(|| ui.read(|s| s.notice_held()))
+            {
+                let now = Instant::now();
+                let mut countdown = browser_core::toast::Countdown::start(NOTICE_TIME, now);
+                if untracked(|| touched.get()) {
+                    countdown.hold(now);
+                } else {
+                    arm(NOTICE_TIME, shown);
+                }
+                clock.set(Some(countdown));
+            }
+        }
+    });
+    effect(move || {
+        let held = touched.get();
+        let Some(mut countdown) = untracked(|| clock.get()) else { return };
+        if let Some(old) = timer.borrow_mut().take() {
+            old.cancel();
+        }
+        let now = Instant::now();
+        if held {
+            countdown.hold(now);
+        } else {
+            countdown.resume(now);
+            if let Some(shown) = untracked(|| ui.read(|s| s.notice.clone())) {
+                arm(countdown.left(now), shown);
+            }
+        }
+        clock.set(Some(countdown));
     });
     tarn_nsh_shared::motion::presence(
         move || message.get(),
@@ -717,95 +755,126 @@ fn notice(ui: Ui) -> impl IntoElement {
         move |(_, local, ..)| *local || ui.read(|s| s.model.private()),
         move |shown| {
             let live = move || message.with(Option::is_some);
-            view().flex_col().px_3().pointer_events(move || if live() { PointerEvents::Auto } else { PointerEvents::None }).child(dynamic(move || {
-                let (m, local, tone, download) = shown.get();
-                // Download notices keep the security colours (threat model S29).
-                let secure = local || download;
-                Some({
-                    let base = if secure {
-                        tarn_nsh_shared::controls::secure_surface(Theme::radius_control(TOUCH_TARGET + 16.))
-                            .flex_row()
-                            .items_center()
-                            .gap_2()
-                            .pl_4()
-                            .pr_2()
-                            .py_2()
-                    } else {
-                        tarn_nsh_shared::controls::toast(tone).self_center().max_w(relative(1.))
-                    };
-                    base.bind_motion(&tarn_nsh_shared::motion::popup_in())
+            let cards = dynamic(move || {
+                let cards = behind.get().into_iter().enumerate().rev().map(|(ix, (text, _))| {
+                    let place = move || browser_core::motion::stacked(ix + 1, height.get(), touched.get());
+                    // Only download notices wait behind, so they keep the security colours (threat model S29).
+                    tarn_nsh_shared::controls::secure_surface(Theme::radius_control(TOUCH_TARGET + 16.))
+                        .absolute()
+                        .left(px(0.))
+                        .right(px(0.))
+                        .bottom(px(0.))
                         .my_1()
-                        .shadow(Theme::elevation(4., 14.))
-                        .child(
-                            label(m)
-                                .number_of_lines(2)
-                                .flex_shrink(1.)
-                                .flex_grow(if local { 1. } else { 0. })
-                                .test_id("notice")
-                                .text_color(move || if secure { Secure::text() } else { Theme::text() }),
-                        )
-                        .child(local.then(|| {
-                            tarn_nsh_shared::controls::secure_button(
-                                "Open Anyway",
-                                move || {
-                                    ui.act(|s| {
-                                        s.open_anyway();
-                                        Vec::new()
-                                    })
-                                },
-                                true,
+                        .pl_4()
+                        .pr_2()
+                        .py_2()
+                        .translate_y(move || px(-place().0))
+                        .scale(move || place().1)
+                        .opacity(move || place().2)
+                        .smooth()
+                        .child(label(text).number_of_lines(2).text_color(Secure::text()))
+                });
+                Some(view().children(cards.collect::<Vec<_>>()))
+            });
+            view()
+                .flex_col()
+                .px_3()
+                .relative()
+                .pointer_events(move || if live() { PointerEvents::Auto } else { PointerEvents::None })
+                .on_touch(move |e: &TouchEvent| touched.set(matches!(e.phase, TouchPhase::Start | TouchPhase::Move)))
+                .on_mouse_enter(move |_: &MouseEvent| touched.set(true))
+                .on_mouse_leave(move |_: &MouseEvent| touched.set(false))
+                .child(cards)
+                .child(dynamic(move || {
+                    let (m, local, tone, download) = shown.get();
+                    // Download notices keep the security colours (threat model S29).
+                    let secure = local || download;
+                    Some({
+                        let base = if secure {
+                            tarn_nsh_shared::controls::secure_surface(Theme::radius_control(TOUCH_TARGET + 16.))
+                                .flex_row()
+                                .items_center()
+                                .gap_2()
+                                .pl_4()
+                                .pr_2()
+                                .py_2()
+                        } else {
+                            tarn_nsh_shared::controls::toast(tone).self_center().max_w(relative(1.))
+                        };
+                        base.bind_motion(&tarn_nsh_shared::motion::popup_in())
+                            .on_layout(move |b: &Bounds<Points>| height.set(b.size.height.0))
+                            .my_1()
+                            .shadow(Theme::elevation(4., 14.))
+                            .child(
+                                label(m)
+                                    .number_of_lines(2)
+                                    .flex_shrink(1.)
+                                    .flex_grow(if local { 1. } else { 0. })
+                                    .test_id("notice")
+                                    .text_color(move || if secure { Secure::text() } else { Theme::text() }),
                             )
-                        }))
-                        .child(dynamic(move || {
-                            ui.read(|s| s.can_open_notification())
-                                .then(|| tarn_nsh_shared::controls::toast_action("Open", move || ui.act(|s| s.open_notification())))
-                        }))
-                        .child(dynamic(move || {
-                            ui.read(|s| s.can_undo_sort()).then(|| {
-                                tarn_nsh_shared::controls::toast_action("Undo Sort", move || {
-                                    tarn_nsh_shared::motion::resort();
-                                    ui.act(|s| {
-                                        s.undo_sort();
-                                        Vec::new()
+                            .child(local.then(|| {
+                                tarn_nsh_shared::controls::secure_button(
+                                    "Open Anyway",
+                                    move || {
+                                        ui.act(|s| {
+                                            s.open_anyway();
+                                            Vec::new()
+                                        })
+                                    },
+                                    true,
+                                )
+                            }))
+                            .child(dynamic(move || {
+                                ui.read(|s| s.can_open_notification())
+                                    .then(|| tarn_nsh_shared::controls::toast_action("Open", move || ui.act(|s| s.open_notification())))
+                            }))
+                            .child(dynamic(move || {
+                                ui.read(|s| s.can_undo_sort()).then(|| {
+                                    tarn_nsh_shared::controls::toast_action("Undo Sort", move || {
+                                        tarn_nsh_shared::motion::resort();
+                                        ui.act(|s| {
+                                            s.undo_sort();
+                                            Vec::new()
+                                        })
                                     })
                                 })
-                            })
-                        }))
-                        .child(dynamic(move || {
-                            ui.read(|s| s.can_undo()).then(|| {
-                                tarn_nsh_shared::controls::toast_action("Undo", move || {
-                                    ui.act(|s| {
-                                        s.undo_close();
-                                        Vec::new()
+                            }))
+                            .child(dynamic(move || {
+                                ui.read(|s| s.can_undo()).then(|| {
+                                    tarn_nsh_shared::controls::toast_action("Undo", move || {
+                                        ui.act(|s| {
+                                            s.undo_close();
+                                            Vec::new()
+                                        })
                                     })
                                 })
-                            })
-                        }))
-                        .child(dynamic(move || {
-                            ui.read(|s| s.can_restore_downloads()).then(|| {
-                                tarn_nsh_shared::controls::toast_action("Undo", move || {
-                                    ui.act(|s| {
-                                        s.restore_downloads();
-                                        Vec::new()
+                            }))
+                            .child(dynamic(move || {
+                                ui.read(|s| s.can_restore_downloads()).then(|| {
+                                    tarn_nsh_shared::controls::toast_action("Undo", move || {
+                                        ui.act(|s| {
+                                            s.restore_downloads();
+                                            Vec::new()
+                                        })
                                     })
                                 })
+                            }))
+                            .child({
+                                let dismiss = move || {
+                                    ui.act(|s| {
+                                        s.dismiss_notice();
+                                        std::mem::take(&mut s.ext.queued)
+                                    })
+                                };
+                                if local {
+                                    icon_button(icons::CLOSE, "Dismiss", dismiss)
+                                } else {
+                                    tarn_nsh_shared::controls::toast_close(move || clock.get(), dismiss)
+                                }
                             })
-                        }))
-                        .child({
-                            let dismiss = move || {
-                                ui.act(|s| {
-                                    s.dismiss_notice();
-                                    std::mem::take(&mut s.ext.queued)
-                                })
-                            };
-                            if local {
-                                icon_button(icons::CLOSE, "Dismiss", dismiss)
-                            } else {
-                                tarn_nsh_shared::controls::toast_close(move || clock.get(), dismiss)
-                            }
-                        })
-                })
-            }))
+                    })
+                }))
         },
     )
 }

@@ -178,6 +178,7 @@ impl<D: Platform> Shell<D> {
             effects.extend(self.ask(key, Script::Live, "readLiveItems", json!({})));
         }
         effects.extend(self.request_icon(key));
+        effects.extend(self.mute_on_load(key));
         effects
     }
 

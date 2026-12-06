@@ -149,6 +149,8 @@ final class Native {
 
     static native String mediaCommandScript(String action, double seconds);
 
+    static native String muteScript(boolean muted);
+
     static native double[] snapshotArea(boolean fullPage, double x, double y, double width, double height, double scale);
 
     static native String findTextScript(String page);

@@ -123,6 +123,26 @@ impl SpaceDraft {
         }
     }
 
+    /// Picks the profile a new space goes to. A new profile's first space takes the profile's name
+    /// as it is typed (`name_profile`), so its spaces are not called after another profile's.
+    pub fn pick_profile(&mut self, profile: Option<Id>, spaces: &[SpaceRef]) {
+        let following = self.profile.is_none() && self.name == self.profile_name;
+        self.profile = profile;
+        match profile {
+            None => self.name.clone_from(&self.profile_name),
+            Some(_) if following => self.name = next_space_name(spaces, profile),
+            Some(_) => {}
+        }
+    }
+
+    /// Types the new profile's name; its first space follows until it is given a name of its own.
+    pub fn name_profile(&mut self, name: String) {
+        if self.name == self.profile_name {
+            self.name.clone_from(&name);
+        }
+        self.profile_name = name;
+    }
+
     pub fn ready(&self, spaces: &[SpaceRef], profiles: &[Profile]) -> Option<(String, Option<String>)> {
         if let Some(id) = self.editing {
             spaces.iter().find(|s| s.private == self.private && s.space.id == id)?;
@@ -221,6 +241,22 @@ mod tests {
 
     fn refs(store: &Store) -> Vec<SpaceRef> {
         store.profiles().unwrap().iter().flat_map(|p| store.spaces(p.id).unwrap()).map(|space| SpaceRef { private: false, space }).collect()
+    }
+
+    #[test]
+    fn a_new_profiles_first_space_takes_its_name_until_named_itself() {
+        let spaces = [space(1, 1, "Space 1", false)];
+        let mut draft = SpaceDraft::new(&spaces, spaces.first(), &[]);
+        assert_eq!(draft.name, "Space 2");
+        draft.pick_profile(None, &spaces);
+        draft.name_profile("Work".into());
+        assert_eq!((draft.profile_name.as_str(), draft.name.as_str()), ("Work", "Work"));
+        draft.pick_profile(Some(1), &spaces);
+        assert_eq!(draft.name, "Space 2", "back on an existing profile the space is numbered again");
+        draft.pick_profile(None, &spaces);
+        draft.name = "Desk".into();
+        draft.name_profile("Office".into());
+        assert_eq!(draft.name, "Desk", "a space named on its own keeps its name");
     }
 
     #[test]

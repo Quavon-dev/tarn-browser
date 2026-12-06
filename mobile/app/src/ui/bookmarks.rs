@@ -11,7 +11,9 @@ use nsh_core::prelude::*;
 use store::{Bookmark, Id};
 use tarn_nsh_shared::icons as glyphs;
 
-use super::{Screen, Ui, address_caption, caption, detail_row, framed, glyph_icon, icons, pill, section, text_field};
+use super::controls::icon;
+use super::{Screen, Ui, address_caption, caption, detail_row, framed, glyph_icon, icons, label, pill, section, text_field};
+use crate::theme::{TOUCH_TARGET, Theme};
 
 const MAX_FOUND: usize = 50;
 
@@ -57,18 +59,19 @@ fn change(ui: Ui, rev: Signal<u32>, f: impl FnOnce(&mut crate::shell::Shell<crat
 fn row_menu(ui: Ui, rev: Signal<u32>, renaming: Signal<Option<Id>>, mark: &Bookmark) {
     let (id, parent) = (mark.id, mark.parent_id);
     let name = bookmarks::title_or_host(&mark.title, mark.url.as_deref().unwrap_or_default());
-    let answer = alert_dialog()
-        .title(bounded_title(&name))
-        .action_sheet()
-        .action("rename", "Rename")
-        .action("move", "Move…")
-        .destructive("delete", "Delete")
-        .cancel("cancel", "Cancel")
-        .show();
+    let marks = ui.read(|s| s.bookmarks());
+    let mut dialog = alert_dialog().title(bounded_title(&name)).action_sheet().action("rename", "Rename").action("move", "Move…");
+    for (key, name, up) in [("up", "Move Up", true), ("down", "Move Down", false)] {
+        if bookmarks::step(&marks, id, up).is_some() {
+            dialog = dialog.action(key, name);
+        }
+    }
+    let answer = dialog.destructive("delete", "Delete").cancel("cancel", "Cancel").show();
     spawn(async move {
         match answer.await.ok().and_then(|a| a.action).as_deref() {
             Some("rename") => renaming.set(Some(id)),
             Some("move") => move_menu(ui, rev, id, parent),
+            Some(step @ ("up" | "down")) => change(ui, rev, |s| s.step_bookmark(id, step == "up")),
             Some("delete") => change(ui, rev, |s| s.delete_bookmark(id)),
             _ => {}
         }
@@ -118,14 +121,40 @@ fn mark_row(ui: Ui, rev: Signal<u32>, renaming: Signal<Option<Id>>, mark: Bookma
             .into_element();
     }
     let open_row = match url.clone() {
-        Some(url) => detail_row(Some(icons::BOOKMARK), name, Some(address_caption(&url, 1, false)), move || {
-            ui.show(Screen::Browse);
-            ui.act(|s| s.navigate(&url));
-        }),
-        None => detail_row(Some(icons::FOLDER_OPEN), name, None, move || open(ui, Some(id), None)),
+        // A button does not see modifier keys, so the page row is pressable itself: ⌘ or Ctrl opens
+        // the page in a tab and keeps the manager open, as the desktop Library does.
+        Some(url) => view()
+            .accessible(true)
+            .role(AccessibilityRole::Button)
+            .label(name.clone())
+            .flex_row()
+            .items_center()
+            .gap_3()
+            .min_h(px(TOUCH_TARGET))
+            .px_3()
+            .py_1()
+            .relative()
+            .child(tarn_nsh_shared::grouped::rule())
+            .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Theme::pressed)))
+            .on_press({
+                let url = url.clone();
+                move |e: &PressEvent| {
+                    if !(e.modifiers.cmd || e.modifiers.ctrl) {
+                        ui.show(Screen::Browse);
+                        ui.act(|s| s.navigate(&url));
+                    } else {
+                        ui.act(|s| s.open_bookmark(&url));
+                    }
+                }
+            })
+            .child(icon(icons::BOOKMARK, Theme::muted))
+            .child(view().flex_1().child(label(name).number_of_lines(1)).child(address_caption(&url, 1, false)))
+            .flex_1()
+            .into_element(),
+        None => detail_row(Some(icons::FOLDER_OPEN), name, None, move || open(ui, Some(id), None)).flex_1().into_element(),
     };
     let more = actions.then(|| tarn_nsh_shared::controls::icon_button(glyph_icon(glyphs::ELLIPSIS), "More", move || row_menu(ui, rev, renaming, &mark)));
-    view().flex_row().items_center().child(open_row.flex_1()).children(more).into_element()
+    view().flex_row().items_center().child(open_row).children(more).into_element()
 }
 
 /// The bookmarks manager at `folder`: search, recent bookmarks at the top level, the folder's

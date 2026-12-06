@@ -256,6 +256,13 @@ fn pills(ui: Ui) -> impl IntoElement {
                 })
             },
         ))
+        .child(dynamic(move || {
+            let (key, muted) = ui.read(|s| s.model.active.filter(|k| s.can_mute(*k)).map(|k| (k, s.tab_muted(k))))?;
+            Some(icon_pill(if muted { glyphs::VOLUME_2 } else { glyphs::VOLUME_X }, if muted { "Unmute Site" } else { "Mute Site" }, move || {
+                ui.act(|s| s.toggle_site_muted(key));
+                ui.show(Screen::Browse);
+            }))
+        }))
         .child(when(
             move || ui.read(|s| s.model.assistant_offered(&s.core, Some(&s.active_url()).filter(|u| !u.is_empty()).map(String::as_str))),
             move || icon_pill(glyphs::SPARKLES, "Ask Assistant", move || super::assistant::open(ui, false)),

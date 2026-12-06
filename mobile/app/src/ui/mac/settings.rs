@@ -195,7 +195,8 @@ pub(in crate::ui) fn shortcuts() -> View {
     )
 }
 
-fn profiles(ui: Ui) -> View {
+/// Settings › your profile › Profiles: a press switches to the profile, the pencil edits it.
+pub(in crate::ui) fn profiles(ui: Ui) -> View {
     let (list, current) = ui.read_data(|s| (s.profiles(), s.model.profile()));
     let rows = list.into_iter().enumerate().map(move |(ix, p)| {
         let this = current == Some((p.is_private, p.id));
@@ -205,7 +206,15 @@ fn profiles(ui: Ui) -> View {
             view().w(px(12.)).h(px(12.)).rounded_full().bg(Theme::profile_color(&p.color).unwrap_or_else(Theme::muted))
         };
         let value = |t: &str| text(t.to_owned()).text_size(px(TEXT)).text_color(Theme::muted);
-        view()
+        let id = p.id;
+        let switch = move || {
+            if let Some(space) = ui.read(|s| s.profile_space(id)) {
+                ui.choose_space(space);
+                ui.show(Screen::Browse);
+            }
+        };
+        let edit = (!p.is_private).then(|| icon_button(glyphs::icon(glyphs::PENCIL, 14.), "Edit Profile", move || ui.show(Screen::ProfileEdit(id))));
+        pressable(p.name.clone(), switch)
             .flex_row()
             .items_center()
             .gap_3()
@@ -218,6 +227,7 @@ fn profiles(ui: Ui) -> View {
             .child(this.then(|| value("This window")))
             .child(p.is_private.then(|| value("Private, not saved")))
             .child(value(browser_core::shield_card::motto(p.shield_level).0))
+            .children(edit)
             .into_element()
     });
     view().child(section("Profiles")).child(group().children(rows))
@@ -235,7 +245,6 @@ fn body(ui: Ui, pane: Signal<Pane>) -> AnyElement {
 
 fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
     match pane {
-        Pane::Profile => Some(view().children(panels::pane_body(ui, pane)).child(profiles(ui))),
         Pane::Extensions => Some(view().child(super::super::extensions::pane(ui))),
         p => panels::pane_body(ui, p),
     }

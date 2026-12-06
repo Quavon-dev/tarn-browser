@@ -905,19 +905,7 @@ impl WebView {
             }
             return;
         }
-        let script = format!(
-            r"const muted = {muted};
-            if (!window.tarnMuted) {{
-                window.tarnMuted = new Set();
-                document.addEventListener('play', e => {{
-                    if (window.tarnMute && !e.target.muted) {{ e.target.muted = true; window.tarnMuted.add(e.target); }}
-                }}, true);
-            }}
-            window.tarnMute = muted;
-            for (const m of muted ? document.querySelectorAll('audio, video') : []) if (!m.muted) {{ m.muted = true; window.tarnMuted.add(m); }}
-            if (!muted) {{ for (const m of window.tarnMuted) m.muted = false; window.tarnMuted.clear(); }}
-            return '';"
-        );
+        let script = crate::page_scripts::mute_script(muted);
         self.run_isolated(&script, |_| {});
     }
 

@@ -3,7 +3,7 @@
 
 mod input;
 pub(super) mod popovers;
-mod settings;
+pub(super) mod settings;
 mod sidebar;
 mod toolbar;
 

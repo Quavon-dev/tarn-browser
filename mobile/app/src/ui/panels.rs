@@ -109,6 +109,7 @@ fn sheet_body(ui: Ui, screen: Screen) -> Option<AnyElement> {
         Screen::Move(key) => sheets::move_tab(ui, key).into_element(),
         Screen::SpaceNew => sheets::space_card(ui, None).into_element(),
         Screen::SpaceEdit(ix) => sheets::space_card(ui, Some(ix)).into_element(),
+        Screen::ProfileEdit(id) => sheets::profile_card(ui, id).into_element(),
         Screen::QuickLink(ix) => super::quick_links::sheet(ui, ix).into_element(),
         Screen::Licences => sheets::licences(ui).into_element(),
         Screen::Licence(ix) => sheets::licence(ix).into_element(),
@@ -157,6 +158,7 @@ pub(super) fn parent(ui: Ui, screen: Screen) -> Option<Screen> {
         Screen::Qr if opener == Screen::Share => Some(Screen::Share),
         Screen::Move(_) => Some(Screen::Tabs),
         Screen::SpaceNew | Screen::SpaceEdit(_) => Some(Screen::Spaces),
+        Screen::ProfileEdit(_) => Some(Screen::Settings),
         Screen::Licences => Some(Screen::Settings),
         Screen::Licence(_) => Some(Screen::Licences),
         Screen::History
@@ -759,7 +761,7 @@ pub(super) fn layout_rows(ui: Ui) -> Vec<AnyElement> {
 
 /// Settings › Appearance › Design, below Corners: the Mac layout's sidebar; the address stays in the toolbar on touch.
 pub(super) fn sidebar_rows(ui: Ui) -> Vec<AnyElement> {
-    use browser_core::prefs::{DIM_SLEEPING, PULL_REQUEST_GROUP, SIDEBAR_CARDS, SIDEBAR_CHATS, TileShape, UNREAD_DOTS};
+    use browser_core::prefs::{DIM_SLEEPING, PULL_REQUEST_GROUP, SIDEBAR_BOOKMARKS, SIDEBAR_CARDS, SIDEBAR_CHATS, TileShape, UNREAD_DOTS};
     use browser_core::settings::{GROUPS_NOTE, UNREAD_NOTE};
     vec![
         switch_line(ui, PULL_REQUEST_GROUP, "Group pull requests", "Pull and merge request tabs you open from now on gather under the pinned tabs."),
@@ -772,11 +774,42 @@ pub(super) fn sidebar_rows(ui: Ui) -> Vec<AnyElement> {
             )
         }),
         mac_only(ui, move || switch_line(ui, SIDEBAR_CHATS, "Chats", "Your latest assistant chats under the pinned sites, while the profile's AI is on.")),
+        mac_only(ui, move || switch_line(ui, SIDEBAR_BOOKMARKS, "Bookmarks", "The profile's bookmarks and folders, folded until you open them.")),
         mac_only(ui, move || switch_line(ui, UNREAD_DOTS, "Mark changed tabs", format!("{} {}", UNREAD_NOTE.0, UNREAD_NOTE.1))),
         mac_only(ui, move || {
             switch_line(ui, DIM_SLEEPING, "Dim sleeping tabs", "Grey out the icons of tabs that sleep to save memory, with a moon beside them.")
         }),
     ]
+}
+
+/// Settings › Protection › Sites › Muted sites: the profile's muted sites, each with Unmute.
+fn muted_sites(ui: Ui) -> impl IntoElement {
+    dynamic(move || {
+        let sites = ui.read(|s| s.muted_sites());
+        (!sites.is_empty()).then(|| {
+            let rows = sites.into_iter().map(move |host| {
+                let unmute = {
+                    let host = host.clone();
+                    move || ui.act(|s| s.unmute_site(&host))
+                };
+                view()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .min_h(px(TOUCH_TARGET))
+                    .px_3()
+                    .relative()
+                    .child(tarn_nsh_shared::grouped::rule())
+                    .child(label(browser_core::text::bounded_title(&host)).flex_1().number_of_lines(1))
+                    .child(pill("Unmute", unmute))
+                    .into_element()
+            });
+            view()
+                .gap_2()
+                .child(section_with("Muted sites", "Sites whose sound stays off in this profile."))
+                .child(framed(view().children(rows.collect::<Vec<_>>())))
+        })
+    })
 }
 
 fn mac_only<E: IntoElement>(ui: Ui, row: impl Fn() -> E + 'static) -> AnyElement {
@@ -1162,7 +1195,7 @@ impl tarn_nsh_shared::notes::Host for Notes {
 pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
     let body = view().gap_2();
     Some(match pane {
-        Pane::Profile => body.child(sheets::shield_card(ui)).child(spaces(ui)).child(sites(ui)).child(more(
+        Pane::Profile => body.child(sheets::shield_card(ui)).child(spaces(ui)).child(super::mac::settings::profiles(ui)).child(sites(ui)).child(more(
             ui,
             pane,
             Folds::default().fold(ui.settings_folds, Fold::Week, glyphs::GAUGE, None, move || sheets::shield_week(ui).into_element()),
@@ -1416,6 +1449,7 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
                                 .child(super::cert::settings(ui))
                                 .child(section_with(layout::SiteSection::SpaceRules.title(), ""))
                                 .child(space_rules(ui))
+                                .child(muted_sites(ui))
                                 .into_element()
                         },
                     )

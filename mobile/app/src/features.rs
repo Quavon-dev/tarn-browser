@@ -172,6 +172,13 @@ impl<D: Platform> Shell<D> {
         self.tone = shown;
     }
 
+    /// The download notices of the tab in front waiting behind the notice shown, nearest first.
+    pub fn notices_behind(&self) -> Vec<(String, browser_core::toast::Tone)> {
+        let active = self.model.active;
+        let waiting = self.download_notices.iter().filter(|n| n.2.is_none_or(|tab| Some(tab) == active));
+        browser_core::toast::behind(waiting, |n| self.notice.as_ref() == Some(&n.0)).into_iter().map(|n| (n.0.clone(), n.1)).collect()
+    }
+
     pub fn is_download_notice(&self) -> bool {
         self.front_download().is_some_and(|(text, ..)| self.notice.as_ref() == Some(text))
     }
@@ -593,6 +600,85 @@ impl<D: Platform> Shell<D> {
         saved
     }
 
+    /// Opens a bookmark from the sidebar: the tab that already shows it, or a new one.
+    pub fn open_bookmark(&mut self, url: &str) -> Vec<crate::shell::Effect> {
+        if let Some(key) = self.model.tabs.iter().map(|t| self.model.key(t)).find(|k| self.tab_url(*k) == url) {
+            self.activate(key);
+            return Vec::new();
+        }
+        self.new_tab(None);
+        self.navigate(url)
+    }
+
+    /// What changes when the profile's bookmarks change, so the sidebar reads them again only then.
+    pub fn bookmarks_signature(&self) -> Option<(i64, (i64, i64))> {
+        self.store().bookmarks_signature(self.profile_id()?).ok()
+    }
+
+    fn tab_host(&self, key: TabKey) -> Option<String> {
+        Url::parse(&self.tab_url(key)).ok().filter(|u| matches!(u.scheme(), "http" | "https")).and_then(|u| u.host_str().map(str::to_owned))
+    }
+
+    /// The profile's muted sites, saved per profile.
+    pub fn muted_sites(&self) -> Vec<String> {
+        self.model.profile().and_then(|(private, p)| self.core.store(private).muted_sites(p).ok()).unwrap_or_default()
+    }
+
+    pub fn tab_muted(&self, key: TabKey) -> bool {
+        let Some(host) = self.tab_host(key) else { return false };
+        let saved = self.model.profile_of(&self.core, key).and_then(|p| self.core.store(key.private).muted_sites(p).ok()).unwrap_or_default();
+        saved.contains(&host) || self.pages.get(&key).is_some_and(|p| p.muted_host.as_deref() == Some(host.as_str()))
+    }
+
+    /// Whether Mute Site is offered for the tab: on a web page, but not at Lockdown, where no
+    /// script runs and neither engine has a page mute (docs/mobile-plan.md).
+    pub fn can_mute(&self, key: TabKey) -> bool {
+        self.tab_host(key).is_some() && self.model.level_for(&self.core, key, &self.tab_url(key)) != shield::ShieldLevel::Lockdown
+    }
+
+    pub fn toggle_site_muted(&mut self, key: TabKey) -> Vec<crate::shell::Effect> {
+        let (Some(host), Some(profile)) = (self.tab_host(key), self.model.profile_of(&self.core, key)) else { return Vec::new() };
+        let muted = !self.tab_muted(key);
+        let save = browser_core::site::saves_mute(muted, self.model.level_for(&self.core, key, &self.tab_url(key)));
+        let effects = self.set_site_muted(key.private, profile, &host, muted, save);
+        let shown = browser_core::text::bounded_title(host.trim_start_matches("www."));
+        self.toast_as(browser_core::toast::Tone::Info, if muted { format!("Muted {shown}") } else { format!("Unmuted {shown}") });
+        effects
+    }
+
+    pub fn unmute_site(&mut self, host: &str) -> Vec<crate::shell::Effect> {
+        let Some((private, profile)) = self.model.profile() else { return Vec::new() };
+        self.set_site_muted(private, profile, host, false, true)
+    }
+
+    fn set_site_muted(&mut self, private: bool, profile: Id, host: &str, muted: bool, save: bool) -> Vec<crate::shell::Effect> {
+        if save {
+            self.core.store(private).set_site_muted(profile, host, muted).ok();
+        }
+        let keys: Vec<TabKey> = self
+            .pages
+            .keys()
+            .copied()
+            .filter(|k| k.private == private && self.model.profile_of(&self.core, *k) == Some(profile) && self.tab_host(*k).as_deref() == Some(host))
+            .collect();
+        for key in &keys {
+            if let Some(page) = self.pages.get_mut(key) {
+                page.muted_host = (muted && !save).then(|| host.to_owned());
+            }
+        }
+        keys.into_iter().map(|key| crate::shell::Effect::Command(key, "mute", serde_json::json!({ "muted": muted }))).collect()
+    }
+
+    /// A finished load mutes the new page when its site is muted; a Lockdown mute ends once the
+    /// tab leaves its host.
+    pub(crate) fn mute_on_load(&mut self, key: TabKey) -> Option<crate::shell::Effect> {
+        let host = self.tab_host(key);
+        if let Some(page) = self.pages.get_mut(&key).filter(|p| p.muted_host.is_some() && p.muted_host != host) {
+            page.muted_host = None;
+        }
+        self.tab_muted(key).then(|| crate::shell::Effect::Command(key, "mute", serde_json::json!({ "muted": true })))
+    }
+
     pub fn bookmarks(&self) -> Vec<Bookmark> {
         let Some(id) = self.profile_id() else { return Vec::new() };
         self.store().bookmarks(id).unwrap_or_default()
@@ -631,6 +717,21 @@ impl<D: Platform> Shell<D> {
 
     pub fn move_bookmark(&mut self, id: Id, parent: Option<Id>) {
         self.store().move_bookmark(id, parent).ok();
+    }
+
+    pub fn drop_bookmark(&mut self, id: Id, target: Id, place: bookmarks::Place) {
+        bookmarks::drop_bookmark(self.store(), &self.bookmarks(), id, target, place);
+    }
+
+    pub fn bookmark_to_top(&mut self, id: Id) {
+        bookmarks::to_top(self.store(), &self.bookmarks(), id);
+    }
+
+    /// Move Up or Move Down: the bookmark trades places with its neighbour in its folder.
+    pub fn step_bookmark(&mut self, id: Id, up: bool) {
+        if let Some((target, place)) = bookmarks::step(&self.bookmarks(), id, up) {
+            self.drop_bookmark(id, target, place);
+        }
     }
 
     pub fn delete_bookmark(&mut self, id: Id) {
@@ -844,5 +945,84 @@ impl<D: Platform> Shell<D> {
             self.toast_as(browser_core::toast::Tone::Warning, format!("The layout could not be saved: {e}"));
         }
         Vec::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::data::Memory;
+    use crate::shell::Shell;
+
+    #[test]
+    fn a_sidebar_bookmark_opens_in_a_new_tab_once_then_switches_to_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut shell = Shell::<Memory>::open(dir.path());
+        let first = shell.new_tab(Some("https://first.test/")).unwrap();
+        shell.open_bookmark("https://a.test/");
+        let opened = shell.model.active.unwrap();
+        assert_ne!(opened, first);
+        assert_eq!(shell.tab_url(opened), "https://a.test/");
+        shell.activate(first);
+        let tabs = shell.model.tabs.len();
+        shell.open_bookmark("https://a.test/");
+        assert_eq!((shell.model.active, shell.model.tabs.len()), (Some(opened), tabs));
+    }
+
+    #[test]
+    fn a_bookmark_moves_up_down_into_a_folder_and_to_the_top() {
+        use browser_core::bookmarks::Place;
+        let dir = tempfile::tempdir().unwrap();
+        let mut shell = Shell::<Memory>::open(dir.path());
+        let profile = shell.profile_id().unwrap();
+        let add = |s: &Shell<Memory>, parent, url, title| s.store().add_bookmark(profile, parent, url, title, 1).unwrap().id;
+        let folder = add(&shell, None, None, "Work");
+        let a = add(&shell, None, Some("https://a.test/"), "A");
+        let b = add(&shell, None, Some("https://b.test/"), "B");
+        let order = |s: &Shell<Memory>, parent| s.bookmarks().into_iter().filter(|m| m.parent_id == parent).map(|m| m.id).collect::<Vec<_>>();
+        assert_eq!(order(&shell, None), [folder, a, b]);
+        shell.step_bookmark(b, true);
+        assert_eq!(order(&shell, None), [folder, b, a]);
+        shell.step_bookmark(folder, false);
+        assert_eq!(order(&shell, None), [b, folder, a]);
+        shell.bookmark_to_top(a);
+        assert_eq!(order(&shell, None), [a, b, folder]);
+        shell.drop_bookmark(b, folder, Place::Into);
+        assert_eq!((order(&shell, None), order(&shell, Some(folder))), (vec![a, folder], vec![b]));
+    }
+
+    #[test]
+    fn a_profile_is_renamed_only_to_a_free_name_and_switched_to_by_its_first_space() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut shell = Shell::<Memory>::open(dir.path());
+        let mut draft = shell.space_draft(None);
+        (draft.profile, draft.profile_name, draft.name) = (None, "Work".into(), "Desk".into());
+        assert!(shell.save_space(&draft));
+        let profiles = shell.profiles();
+        let (home, work) = (profiles[0].id, profiles.iter().find(|p| p.name == "Work").unwrap().id);
+        assert!(!shell.edit_profile(work, &profiles[0].name, "red"), "another profile has the name");
+        assert!(shell.edit_profile(work, "Office", "red"));
+        let edited = shell.profiles().into_iter().find(|p| p.id == work).unwrap();
+        assert_eq!((edited.name.as_str(), edited.color.as_str()), ("Office", "red"));
+        let space = shell.profile_space(work).unwrap();
+        assert_eq!(shell.model.spaces[space].space.profile_id, work);
+        assert_ne!(shell.profile_space(home), Some(space));
+    }
+
+    #[test]
+    fn a_muted_site_is_saved_per_profile_and_reaches_its_tabs_and_their_next_loads() {
+        use crate::shell::Effect;
+        let dir = tempfile::tempdir().unwrap();
+        let mut shell = Shell::<Memory>::open(dir.path());
+        let key = shell.new_tab(Some("https://music.test/a")).unwrap();
+        shell.pages.entry(key).or_default().committed = Some("https://music.test/a".into());
+        assert!(shell.can_mute(key) && !shell.tab_muted(key));
+        let effects = shell.toggle_site_muted(key);
+        assert!(shell.tab_muted(key));
+        assert_eq!(shell.muted_sites(), ["music.test"]);
+        assert!(matches!(effects.as_slice(), [Effect::Command(k, "mute", v)] if *k == key && v["muted"] == true));
+        assert!(shell.mute_on_load(key).is_some(), "the next page of the site is muted too");
+        shell.unmute_site("music.test");
+        assert!(!shell.tab_muted(key) && shell.muted_sites().is_empty());
+        assert!(shell.mute_on_load(key).is_none());
     }
 }

@@ -8,7 +8,8 @@ use std::time::Instant;
 use tarn_nsh_shared::glass::{Liquid, backdrop};
 use tarn_nsh_shared::motion::Smooth;
 
-use browser_core::prefs::{DIM_SLEEPING, SIDEBAR_CARDS, SIDEBAR_CHATS, SMALL_TILES, TileShape, UNREAD_DOTS, WIDE_TILES};
+use browser_core::bookmarks::{SidebarFolders, SidebarRow};
+use browser_core::prefs::{DIM_SLEEPING, SIDEBAR_BOOKMARKS, SIDEBAR_CARDS, SIDEBAR_CHATS, SMALL_TILES, TileShape, UNREAD_DOTS, WIDE_TILES};
 use browser_core::sidebar::{self as bar, DropAt, Row, RowKind, Swipe};
 use browser_core::tab_menu;
 use browser_core::tabs::TabKey;
@@ -40,6 +41,8 @@ enum Target {
     GroupIcon(Id),
     LiveSource(Id),
     Chats,
+    Bookmarks,
+    Bookmark(Id),
     Profile,
 }
 
@@ -58,6 +61,7 @@ enum Spot {
 struct Look {
     cards: bool,
     chats: bool,
+    bookmarks: bool,
     tiles: TileShape,
     dots: bool,
     dim: bool,
@@ -68,6 +72,7 @@ fn look(ui: Ui) -> Memo<Look> {
         ui.read_data(|s| Look {
             cards: s.switch_on(SIDEBAR_CARDS),
             chats: s.switch_on(SIDEBAR_CHATS),
+            bookmarks: s.switch_on(SIDEBAR_BOOKMARKS),
             tiles: TileShape::new(s.switch_on(SMALL_TILES), s.switch_on(WIDE_TILES)),
             dots: s.switch_on(UNREAD_DOTS),
             dim: s.switch_on(DIM_SLEEPING),
@@ -80,6 +85,8 @@ struct Bar {
     ui: Ui,
     look: Memo<Look>,
     chats_open: Signal<bool>,
+    bookmarks_open: Signal<bool>,
+    folders: Stored<SidebarFolders>,
     menu: Signal<Option<(Target, Point<Points>)>>,
     layout: Memo<bar::Sidebar>,
     renaming: Signal<Option<TabKey>>,
@@ -188,6 +195,22 @@ fn menu_entries(bar: Bar, target: Target) -> Vec<AnyElement> {
             menu_separator().into_element(),
             item(bar, "Customize in Settings…", true, |ui| open_settings(ui, Pane::Appearance)),
         ],
+        Target::Bookmark(id) => {
+            let marks = bar.ui.read(|s| s.bookmarks());
+            let can = |up| browser_core::bookmarks::step(&marks, id, up).is_some();
+            vec![
+                item(bar, "Move Up", can(true), move |ui| act(ui, |s| s.step_bookmark(id, true))),
+                item(bar, "Move Down", can(false), move |ui| act(ui, |s| s.step_bookmark(id, false))),
+                menu_separator().into_element(),
+                item(bar, "Manage Bookmarks", true, |ui| ui.show(Screen::Bookmarks(None))),
+            ]
+        }
+        Target::Bookmarks => vec![
+            item(bar, "Manage Bookmarks", true, |ui| ui.show(Screen::Bookmarks(None))),
+            item(bar, "Hide Bookmarks in Sidebar", true, |ui| act(ui, |s| s.set_switch(SIDEBAR_BOOKMARKS, false))),
+            menu_separator().into_element(),
+            item(bar, "Customize in Settings…", true, |ui| open_settings(ui, Pane::Appearance)),
+        ],
         Target::Profile => profile_items(bar),
         Target::FolderIcon(_) | Target::GroupIcon(_) | Target::LiveSource(_) => Vec::new(),
     }
@@ -209,7 +232,7 @@ fn tab_items(bar: Bar, key: TabKey) -> Vec<AnyElement> {
             drift: s.return_url(key).and_then(|u| u.host_str().map(browser_core::text::bounded_title)),
             drifted: s.model.pinned_drift(key, &s.tab_url(key)).is_some(),
             grouped: t.group_id.is_some(),
-            muted: None,
+            muted: s.can_mute(key).then(|| s.tab_muted(key)),
             sleepable: false,
             sleep_others: false,
             others: !bar::other_unpinned(&s.model, key).is_empty(),
@@ -225,7 +248,7 @@ fn tab_items(bar: Bar, key: TabKey) -> Vec<AnyElement> {
 
 fn offered(command: tab_menu::Command) -> bool {
     use tab_menu::Command as C;
-    !matches!(command, C::SwitchEngine | C::RotateSplit | C::CloseSplit | C::ToggleMute | C::Sleep | C::SleepOthers)
+    !matches!(command, C::SwitchEngine | C::RotateSplit | C::CloseSplit | C::Sleep | C::SleepOthers)
 }
 
 fn tab_entries(bar: Bar, key: TabKey, items: Vec<tab_menu::Item>) -> Vec<AnyElement> {
@@ -263,6 +286,7 @@ fn run_tab(bar: Bar, ui: Ui, key: TabKey, command: tab_menu::Command) {
             bar::toggle_tile(&mut s.model, &s.core, key);
         }),
         C::Rename => bar.renaming.set(Some(key)),
+        C::ToggleMute => ui.act(|s| s.toggle_site_muted(key)),
         C::ResetTitle => act(ui, |s| {
             s.core.store(key.private).set_tab_custom_title(key.id, "").ok();
             s.model.reload_space(&s.core);
@@ -286,7 +310,7 @@ fn run_tab(bar: Bar, ui: Ui, key: TabKey, command: tab_menu::Command) {
         C::ReturnToPinned => act(ui, |s| s.return_to_pinned(key)),
         C::SetPinnedUrl => act(ui, |s| s.set_pinned_url(key)),
         C::Bookmark => super::super::bookmarks::bookmark_tab(ui, Some(key)),
-        C::SwitchEngine | C::RotateSplit | C::CloseSplit | C::ToggleMute | C::Sleep | C::SleepOthers => {}
+        C::SwitchEngine | C::RotateSplit | C::CloseSplit | C::Sleep | C::SleepOthers => {}
     }
 }
 
@@ -527,18 +551,35 @@ pub(super) fn open_settings(ui: Ui, pane: Pane) {
     ui.show(Screen::Settings);
 }
 
-/// A private space's profile lives in the private store, so it is not edited from here.
+/// The profile switcher: every profile with its colour, then Manage Profiles; a private space's
+/// profile lives in the private store, so it is not edited from here.
 fn profile_items(bar: Bar) -> Vec<AnyElement> {
-    let private = bar.ui.read(|s| s.model.current_space().is_none_or(|c| c.private));
-    let mut items = vec![
-        item(bar, "Settings…", true, |ui| open_settings(ui, Pane::Appearance)),
-        item(bar, "Show Library", true, |ui| ui.show(Screen::History)),
-        menu_separator().into_element(),
-    ];
-    if !private {
-        items.push(item(bar, "Edit Profile…", true, |ui| open_settings(ui, Pane::Profile)));
+    let ui = bar.ui;
+    let (current, profiles) = ui.read(|s| (s.model.current_space().filter(|c| !c.private).map(|c| c.space.profile_id), s.profiles()));
+    let mut items: Vec<AnyElement> = profiles
+        .into_iter()
+        .filter(|p| !p.is_private)
+        .map(|p| {
+            let id = p.id;
+            let dot = view().w(px(10.)).h(px(10.)).flex_none().rounded_full().bg(Theme::profile_color(&p.color).unwrap_or_else(Theme::muted));
+            menu_check(browser_core::text::bounded_title(&p.name), current == Some(id), move || {
+                bar.menu.set(None);
+                if let Some(space) = ui.read(|s| s.profile_space(id)) {
+                    ui.choose_space(space);
+                }
+            })
+            .child(dot)
+            .into_element()
+        })
+        .collect();
+    items.push(item(bar, "Manage Profiles…", true, |ui| open_settings(ui, Pane::Profile)));
+    items.push(menu_separator().into_element());
+    items.push(item(bar, "Settings…", true, |ui| open_settings(ui, Pane::Appearance)));
+    items.push(item(bar, "Show Library", true, |ui| ui.show(Screen::History)));
+    if let Some(id) = current {
+        items.push(item(bar, "Edit Profile…", true, move |ui| ui.show(Screen::ProfileEdit(id))));
     }
-    items.push(item(bar, "New Space…", bar.ui.read(|s| s.can_add_space()), |ui| ui.show(Screen::SpaceNew)));
+    items.push(item(bar, "New Space…", ui.read(|s| s.can_add_space()), |ui| ui.show(Screen::SpaceNew)));
     items
 }
 
@@ -578,7 +619,15 @@ fn press(bar: Bar, target: Target) {
         Target::Group(id) => act(ui, |s| {
             s.model.toggle_group(&s.core, id);
         }),
-        Target::Space | Target::Organize | Target::FolderIcon(_) | Target::GroupIcon(_) | Target::LiveSource(_) | Target::Chats | Target::Profile => {}
+        Target::Space
+        | Target::Organize
+        | Target::FolderIcon(_)
+        | Target::GroupIcon(_)
+        | Target::LiveSource(_)
+        | Target::Chats
+        | Target::Bookmarks
+        | Target::Bookmark(_)
+        | Target::Profile => {}
     }
 }
 
@@ -709,6 +758,10 @@ fn tab_row(bar: Bar, key: TabKey, depth: usize, track: Option<motion::Track>) ->
             (bar.look.get_untracked().dots && bar.renaming.get() != Some(key) && ui.read(|s| s.model.unread(key)))
                 .then(|| view().w(px(6.)).h(px(6.)).flex_none().rounded_full().bg(Theme::muted).accessible(true).label("Changed since you last looked"))
         }))
+        .child(when(
+            move || ui.read(|s| s.tab_muted(key)),
+            move || view().text_color(Theme::muted).accessible(true).label("Site muted").child(glyphs::icon(glyphs::VOLUME_X, 12.)),
+        ))
         .child(state_glyph(bar, key, shown))
         .child(when(closable, move || close.clone()));
     let row =
@@ -1100,6 +1153,172 @@ fn chats(bar: Bar) -> AnyElement {
     })
 }
 
+/// The profile's bookmarks under a folded header; folders open in place and a page opens in a tab.
+fn bookmarks(bar: Bar) -> AnyElement {
+    let ui = bar.ui;
+    let key = computed(move || ui.read(|s| (s.model.profile(), s.bookmarks_signature())));
+    let marks = computed(move || {
+        key.get();
+        untracked(|| ui.read(|s| s.bookmarks()))
+    });
+    dynamic(move || {
+        let marks = marks.get();
+        if marks.is_empty() {
+            return None;
+        }
+        let open = bar.bookmarks_open.get();
+        let (profile, _) = key.get();
+        let rows = if open { bar.folders.with(|f| browser_core::bookmarks::sidebar_rows(&marks, f.shown(profile))) } else { Vec::new() };
+        let header = pressable_view()
+            .label("Bookmarks")
+            .on_press(move || bar.bookmarks_open.update(|o| *o = !*o))
+            .flex_row()
+            .items_center()
+            .gap_1()
+            .h(move || px(Theme::tab_row()))
+            .pl(px(ROW_INSET))
+            .pr(px(2.))
+            .rounded(px(Theme::radius_row()))
+            .smooth()
+            .hover(|s| s.bg(Theme::hover()))
+            .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Theme::pressed())))
+            .child(text("Bookmarks").text_size(px(TEXT)).text_color(Theme::muted))
+            .child(view().text_color(Theme::faint).child(glyphs::icon(if open { glyphs::CHEVRON_DOWN } else { glyphs::CHEVRON_RIGHT }, 12.)))
+            .child(view().flex_1())
+            .child(glyph_button(glyphs::LIBRARY, "Manage Bookmarks", Placement::Top, move || ui.show(Screen::Bookmarks(None))));
+        let header_at = element_ref();
+        let below = browser_core::bookmarks::children_below(&rows);
+        let mut open_folders: Vec<(usize, Id)> = Vec::new();
+        let mut spots = Vec::new();
+        let rows: Vec<AnyElement> = rows
+            .into_iter()
+            .enumerate()
+            .map(|(ix, row)| {
+                let at = element_ref();
+                if let SidebarRow::Mark { bookmark, depth, .. } = &row {
+                    open_folders.retain(|(d, _)| d < depth);
+                    let inside = open_folders.iter().map(|(_, id)| *id).collect();
+                    open_folders.push((*depth, bookmark.id));
+                    spots.push(MarkSpot { id: bookmark.id, folder: bookmark.url.is_none(), below: below[ix], inside, at });
+                }
+                (row, at)
+            })
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|(row, at)| {
+                let id = match &row {
+                    SidebarRow::Mark { bookmark, .. } => Some(bookmark.id),
+                    SidebarRow::More { .. } => None,
+                };
+                let element = mark_row(bar, profile, row).element_ref(&at);
+                match id {
+                    Some(id) => with_menu(bar, Target::Bookmark(id), mark_drag(bar, id, at, spots.clone(), header_at, element)).into_element(),
+                    None => element.into_element(),
+                }
+            })
+            .collect();
+        Some(view().flex_col().gap(move || px(Theme::row_gap())).mt_1().child(with_menu(bar, Target::Bookmarks, header).element_ref(&header_at)).children(rows))
+    })
+}
+
+fn mark_row(bar: Bar, profile: Option<(bool, Id)>, row: SidebarRow) -> View {
+    let ui = bar.ui;
+    let (depth, leading, name): (usize, AnyElement, String) = match &row {
+        SidebarRow::Mark { bookmark, depth, open } => match &bookmark.url {
+            Some(url) => {
+                let tile = site_tile(ui.read(|s| s.site_icon(url)), &host(url), GLYPH).into_element();
+                (*depth, tile, browser_core::bookmarks::title_or_host(&bookmark.title, url))
+            }
+            None => {
+                let glyph = glyphs::icon(if *open { glyphs::FOLDER_OPEN } else { glyphs::FOLDER }, 14.);
+                (*depth, view().text_color(Theme::muted).child(glyph).into_element(), bookmark.title.clone())
+            }
+        },
+        SidebarRow::More { depth, hidden, .. } => {
+            (*depth, view().text_color(Theme::faint).child(glyphs::icon(glyphs::LIBRARY, 14.)).into_element(), format!("{hidden} more in the Library"))
+        }
+    };
+    let name = browser_core::text::bounded_title(&name);
+    pressable_view()
+        .label(name.clone())
+        .on_press(move || match &row {
+            SidebarRow::Mark { bookmark, .. } => match bookmark.url.clone() {
+                Some(url) => {
+                    ui.act(|s| s.open_bookmark(&url));
+                    ui.show(Screen::Browse);
+                }
+                None => {
+                    let id = bookmark.id;
+                    bar.folders.with(|f| {
+                        f.shown(profile);
+                        f.toggle(id);
+                    });
+                    bar.bookmarks_open.update(|_| {});
+                }
+            },
+            SidebarRow::More { folder, .. } => ui.show(Screen::Bookmarks(*folder)),
+        })
+        .flex_row()
+        .items_center()
+        .gap(px(CLOSE_GAP))
+        .h(move || px(Theme::tab_row()))
+        .pl(px(ROW_INSET + INDENT * depth as f32))
+        .pr(px(ROW_INSET))
+        .rounded(px(Theme::radius_row()))
+        .smooth()
+        .hover(|s| s.bg(Theme::hover()))
+        .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Theme::pressed())))
+        .child(view().w(px(GLYPH)).h(px(GLYPH)).flex_none().items_center().justify_center().child(leading))
+        .child(text(name).text_size(px(TEXT)).text_color(Theme::text).flex_1().truncate())
+}
+
+/// A sidebar bookmark row a dragged one can land on.
+#[derive(Clone)]
+struct MarkSpot {
+    id: Id,
+    folder: bool,
+    below: bool,
+    /// The open folders the row sits in, which a dragged one cannot drop below itself.
+    inside: Vec<Id>,
+    at: ElementRef,
+}
+
+/// A bookmark row dragged with the pointer, as tabs are: it lands above or below another row, into
+/// a folder, or on the Bookmarks header at the top of the list.
+fn mark_drag(bar: Bar, id: Id, row: ElementRef, spots: Vec<MarkSpot>, header: ElementRef, element: View) -> View {
+    let ui = bar.ui;
+    let lift = animated_value(0.);
+    element
+        .pan_values(None, Some(&lift))
+        .bind_translate_y(&lift)
+        .pan_enabled(move || bar.pointer.get())
+        .on_pan_end(move |e: &PanEvent| {
+            lift.set(0.);
+            if e.cancelled {
+                return;
+            }
+            let (by, spots) = (e.translation, spots.clone());
+            drop(spawn(async move {
+                let Some(row) = row.measure().await else { return };
+                let at = Point::new(row.page.x + row.frame.size.width / 2. + by.x, row.page.y + row.frame.size.height / 2. + by.y);
+                let share = |m: &Measurement| {
+                    let inside = at.x >= m.page.x && at.x <= m.page.x + m.frame.size.width && at.y >= m.page.y && at.y <= m.page.y + m.frame.size.height;
+                    inside.then(|| (at.y.0 - m.page.y.0) / m.frame.size.height.0.max(1.))
+                };
+                if header.measure().await.as_ref().and_then(share).is_some() {
+                    return act(ui, |s| s.bookmark_to_top(id));
+                }
+                for spot in spots.into_iter().filter(|s| s.id != id && !s.inside.contains(&id)) {
+                    if let Some(share) = spot.at.measure().await.as_ref().and_then(share) {
+                        let place = browser_core::bookmarks::drop_place(spot.folder, spot.below, share);
+                        return act(ui, |s| s.drop_bookmark(id, spot.id, place));
+                    }
+                }
+            }));
+        })
+        .on_mouse_enter(move |_: &MouseEvent| bar.pointer.set(true))
+}
+
 /// A rule across the list, with Tidy, which sorts the loose tabs into groups; its menu has the other ways to organise.
 fn tidy(bar: Bar) -> View {
     let ui = bar.ui;
@@ -1483,6 +1702,8 @@ pub(super) fn sidebar(ui: Ui) -> impl IntoElement {
         ui,
         look: look(ui),
         chats_open: signal(true),
+        bookmarks_open: signal(false),
+        folders: stored(SidebarFolders::default()),
         menu: signal(None),
         layout: computed(move || ui.read(|s| bar::sidebar(&s.model, &s.splits))),
         renaming: signal(None),
@@ -1517,6 +1738,7 @@ pub(super) fn sidebar(ui: Ui) -> impl IntoElement {
                 .pb_2()
                 .text_size(px(TEXT))
                 .child(look.chats.then(|| chats(bar)))
+                .child(look.bookmarks.then(|| bookmarks(bar)))
                 .child(pinned(bar))
                 .child(dynamic(move || ui.read(|s| s.model.top_group()).map(|id| group_card(bar, id))))
                 .child(when(move || !ui.read(|s| bar::space_empty(&s.model)), move || tidy(bar)))

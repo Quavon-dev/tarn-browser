@@ -360,6 +360,11 @@ pub extern "system" fn Java_dev_tarn_android_Native_mediaCommandScript(mut env: 
     java_string(&mut env, browser_core::page_ops::media_command(&args).map(engine::page_scripts::media_command_script))
 }
 
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_tarn_android_Native_muteScript(mut env: JNIEnv, _: JClass, muted: jboolean) -> jstring {
+    java_string(&mut env, Some(engine::page_scripts::mute_script(muted != 0)))
+}
+
 /// `[x, y, width, height]` of an accepted snapshot rectangle, empty for the full page, null when refused.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_tarn_android_Native_snapshotArea(

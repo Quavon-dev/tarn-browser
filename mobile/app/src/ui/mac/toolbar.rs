@@ -24,7 +24,7 @@ use url::Url;
 use super::super::{Screen, Ui, bars};
 use crate::theme::{TEXT_TITLE, TOOLBAR_HEIGHT, Theme, themed};
 
-const OFFERED: [Command; 52] = [
+const OFFERED: [Command; 53] = [
     Command::ReturnToPinned,
     Command::OpenFile,
     Command::ReopenClosedTab,
@@ -60,6 +60,7 @@ const OFFERED: [Command; 52] = [
     Command::NextSearchEffect,
     Command::NextBackdrop,
     Command::SidebarChats,
+    Command::SidebarBookmarks,
     Command::Ask,
     Command::AskPage,
     Command::ShowHistory,
@@ -323,7 +324,7 @@ fn offered(ui: Ui, command: Command) -> bool {
     OFFERED.contains(&command)
         && match command {
             Command::ToggleSplitView | Command::TabsOnTop => ui.wide(),
-            Command::SidebarChats => !ui.read_data(|s| s.tabs_on_top()),
+            Command::SidebarChats | Command::SidebarBookmarks => !ui.read_data(|s| s.tabs_on_top()),
             Command::Reader => ui.read(|s| s.offers_reader()),
             Command::SavePdf => crate::platform::SAVES_PDF,
             Command::ZapElement => ui.read(|s| s.zappable()),
@@ -580,6 +581,10 @@ fn run(ui: Ui, command: Command) {
         }),
         Command::SidebarChats => ui.act(|s| {
             s.set_switch(browser_core::prefs::SIDEBAR_CHATS, !s.switch_on(browser_core::prefs::SIDEBAR_CHATS));
+            Vec::new()
+        }),
+        Command::SidebarBookmarks => ui.act(|s| {
+            s.set_switch(browser_core::prefs::SIDEBAR_BOOKMARKS, !s.switch_on(browser_core::prefs::SIDEBAR_BOOKMARKS));
             Vec::new()
         }),
         Command::AddQuickLink => ui.show(Screen::QuickLink(None)),
