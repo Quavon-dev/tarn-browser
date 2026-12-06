@@ -394,6 +394,12 @@ icons and brand mark are `crates/ui`'s own files. Deviations:
   in the tab's own profile store (none for a burner, in memory for the private space) and shows
   "Screenshot saved" with Show in Folder, through the component's `screenshot` command
   (`webkit_web_view_get_snapshot`, `docs/shared-core.md` §1).
+- A PDF opened as the page shows in WebKitGTK's PDF.js viewer where the distribution's WebKitGTK
+  is built with it, and downloads otherwise (`decide_response`); checked on Fedora 43 (WebKitGTK
+  2.54), not yet on the Debian, Ubuntu and Arch packages. The viewer's save button hands WebKit the
+  document it already holds as a `blob:` download, so it saves into Downloads with no new request,
+  under the per-tab download limit. As on macOS only a PDF shown as the page itself is saved, not one
+  the viewer shows in a frame (S11).
 - A page's element full screen (a video) fills the window alone: the sidebar, toolbar, error bar,
   toast and window padding hide and a split shows only the active pane; a prompt, notice, panel,
   the find bar, the command palette, Reader or another tab brings the shell back, as on macOS

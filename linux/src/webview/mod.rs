@@ -304,10 +304,18 @@ pub fn adopt_download(download: &Download) {
     }
     let state = VIEWS.with_borrow(|views| views.iter().filter_map(Weak::upgrade).find(|s| owner.is_some() && s.web() == owner));
     let url = download.request().and_then(|r| r.uri()).and_then(|u| Url::parse(&u).ok());
+    let shown = owner.and_then(|view| view.main_resource()).and_then(|r| r.response()).and_then(|r| r.mime_type());
     match state {
+        Some(_) if url.as_ref().is_some_and(from_pdf_viewer) && shown.as_deref() != Some("application/pdf") => download.cancel(),
         Some(state) if !url.is_some_and(|u| refuses_download(&state, &u)) => session::track(download, &*state, None),
         _ => download.cancel(),
     }
+}
+
+/// The save button of WebKit's PDF viewer, which also shows a PDF in a frame; as on macOS only a
+/// PDF shown as the page itself is saved, since downloads come from the main frame only (S11).
+fn from_pdf_viewer(url: &Url) -> bool {
+    url.scheme() == "blob" && url.path().starts_with("webkit-pdfjs-viewer:")
 }
 
 /// A domain set the user did not let through names the download's address.
@@ -1730,5 +1738,16 @@ impl NativeComponent for TarnWebView {
             }
             _ => eprintln!("tarn: unknown web view command {name}"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn only_the_pdf_viewers_own_save_counts_as_it() {
+        let viewer = |u: &str| super::from_pdf_viewer(&url::Url::parse(u).unwrap());
+        assert!(viewer("blob:webkit-pdfjs-viewer://pdfjs/223014b4-8977-4e33-9283-0c7"));
+        assert!(!viewer("blob:https://example.test/223014b4"));
+        assert!(!viewer("https://example.test/webkit-pdfjs-viewer:"));
     }
 }
