@@ -127,6 +127,8 @@ struct Tab {
     created_hook: RefCell<Option<CreatedHook>>,
     /// The renderer process of the main frame, as it reported itself (`RENDERER_PID`).
     renderer: Cell<Option<u32>>,
+    /// The colour behind the page as the last finished load left it (`page_scripts::PAGE_COLOUR_SCRIPT`).
+    page_colour: Cell<Option<u32>>,
     /// The back and forward lists of a restored tab beyond Chromium's own, which cannot be given
     /// back to it, and the saved state they came from, kept until the tab shows a page.
     #[cfg(windows)]
@@ -758,6 +760,16 @@ wrap_load_handler! {
             let (can_go_back, can_go_forward) = history_flags(&tab);
             let title = tab.title.borrow().clone();
             emit(&tab, Event::Finished { url, title, can_go_back, can_go_forward });
+            if let Some(host) = browser.and_then(|b| b.host()) {
+                let weak = Rc::downgrade(&tab);
+                isolated(&tab, host, crate::page_scripts::PAGE_COLOUR_SCRIPT, false, move |answer| {
+                    let Some(tab) = weak.upgrade() else { return };
+                    let colour = crate::page_scripts::page_colour(&answer);
+                    if colour.is_some() && tab.page_colour.replace(colour) != colour {
+                        emit(&tab, Event::PageColourChanged);
+                    }
+                });
+            }
         }
 
         fn on_load_error(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, error_code: Errorcode, error_text: Option<&CefString>, failed_url: Option<&CefString>) {
@@ -2509,6 +2521,7 @@ impl WebView {
             #[cfg(windows)]
             created_hook: RefCell::new(None),
             renderer: Cell::new(None),
+            page_colour: Cell::new(None),
             #[cfg(windows)]
             restored: RefCell::default(),
             #[cfg(windows)]
@@ -3631,6 +3644,10 @@ impl WebView {
 
     pub fn zoom(&self) -> f64 {
         self.browser_host().map_or(1.0, |h| 1.2f64.powf(h.zoom_level()))
+    }
+
+    pub fn page_colour(&self) -> Option<u32> {
+        self.0.tab.page_colour.get()
     }
 
     pub fn set_zoom(&self, zoom: f64) {
