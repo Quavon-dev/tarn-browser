@@ -127,6 +127,9 @@ impl SpaceDraft {
         if let Some(id) = self.editing {
             spaces.iter().find(|s| s.private == self.private && s.space.id == id)?;
         }
+        if self.color.starts_with('#') && custom_color(&self.color).is_none() {
+            return None;
+        }
         let name = space_name(&self.name, spaces, self.private, self.profile, self.editing)?;
         let profile_name = match self.profile {
             Some(_) => None,
@@ -146,9 +149,10 @@ impl SpaceDraft {
         let (name, profile_name) = self.ready(spaces, profiles).ok_or(Unsaved::Invalid)?;
         let theme = self.theme_key(disk);
         let theme = theme.as_deref();
+        let color = custom_color(&self.color).filter(|_| self.color.starts_with('#')).unwrap_or_else(|| self.color.clone());
         let written = match (self.editing, self.profile, profile_name) {
             (Some(id), _, _) => store.batch(|store| {
-                store.update_space(id, &name, &self.color, &self.icon)?;
+                store.update_space(id, &name, &color, &self.icon)?;
                 if !self.private {
                     store.set_space_schedule(id, self.schedule)?;
                 }
@@ -157,7 +161,7 @@ impl SpaceDraft {
             }),
             (None, Some(profile), _) => store.batch(|store| {
                 let id = store.create_space(profile, &name, &self.icon)?.id;
-                store.update_space(id, &name, &self.color, &self.icon)?;
+                store.update_space(id, &name, &color, &self.icon)?;
                 store.set_space_theme(id, theme)?;
                 Ok(id)
             }),
@@ -168,7 +172,7 @@ impl SpaceDraft {
                     level: ShieldLevel::Standard,
                     engine: crate::command::ENGINES[0].name,
                     share: None,
-                    space: [&name, &self.color, &self.icon],
+                    space: [&name, &color, &self.icon],
                 };
                 let space = crate::profiles::create(disk, &profile, &uuid::Uuid::new_v4().to_string()).map(|(_, space)| space);
                 space.and_then(|space| disk.set_space_theme(space, theme).map(|()| space))
@@ -244,6 +248,21 @@ mod tests {
         assert_eq!(profile_name_note(" work ", ["Work"]), Some("Another profile has this name.".into()));
         assert_eq!(profile_name_note(&"x".repeat(MAX_NAME), ["Work"]), None);
         assert_eq!(profile_name_note("", ["Work"]), None);
+    }
+
+    #[test]
+    fn a_custom_colour_saves_only_once_it_is_a_hex_colour() {
+        let disk = Store::open_in_memory().unwrap();
+        let home = disk.create_profile("Personal", "uuid", false).unwrap();
+        disk.create_space(home.id, "Home", "").unwrap();
+        let profiles = disk.profiles().unwrap();
+        let mut draft = SpaceDraft::new(&refs(&disk), None, &profiles);
+        draft.name = "Work".into();
+        draft.color = "#3a".into();
+        assert_eq!(draft.ready(&refs(&disk), &profiles), None, "a colour still being typed");
+        draft.color = "#3A7".into();
+        let id = draft.save(&disk, &disk, &refs(&disk), &profiles).unwrap();
+        assert_eq!(disk.spaces(home.id).unwrap().into_iter().find(|s| s.id == id).unwrap().color, "#33aa77");
     }
 
     #[test]
