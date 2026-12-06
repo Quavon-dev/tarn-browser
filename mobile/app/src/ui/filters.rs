@@ -144,6 +144,7 @@ impl update::Steps for Mobile {
         switched(self.ui);
         self.ui.act(|s| {
             s.filters.installed(&bundle);
+            *s.core.youtube_script.borrow_mut() = shield::youtube::script(&shield::youtube::config(&bundle));
             if shield::revocations::of(&bundle).is_some_and(|list| browser_core::theme_library::merge_revocations(&s.core.disk, &list)) {
                 s.apply_theme();
             }

@@ -88,6 +88,8 @@ final class TarnWebView implements NshComponent {
     private static final long FIND_CACHE_MS = 60_000;
     private static final java.util.concurrent.ExecutorService FINDER = java.util.concurrent.Executors.newSingleThreadExecutor();
     private static final Set<TarnWebView> LIVE = new java.util.LinkedHashSet<>();
+    private static final Set<String> YOUTUBE_ORIGINS = Set.of("https://youtube.com", "https://*.youtube.com", "https://youtube-nocookie.com",
+            "https://*.youtube-nocookie.com", "https://youtubekids.com", "https://*.youtubekids.com");
     private static final List<Map<String, Object>> UNSENT = new ArrayList<>();
 
     private final ArrayDeque<Long> popups = new ArrayDeque<>();
@@ -128,6 +130,8 @@ final class TarnWebView implements NshComponent {
     private boolean sortDownloads;
     private boolean safeBrowsing = true;
     private boolean inspectable;
+    /** The YouTube ad script, or null while Block YouTube ads is off. */
+    private String youtube;
     private boolean dark;
     private boolean splitLinks;
     private List<String> assistantMenu;
@@ -214,6 +218,7 @@ final class TarnWebView implements NshComponent {
             case "zaps" -> zaps = parseZaps(value);
             case "sortDownloads" -> sortDownloads = Boolean.TRUE.equals(value);
             case "safeBrowsing" -> safeBrowsing = !Boolean.FALSE.equals(value);
+            case "youtube" -> youtube = value instanceof String s ? s : null;
             case "inspectable" -> {
                 inspectable = Boolean.TRUE.equals(value);
                 applyDebugging();
@@ -389,13 +394,16 @@ final class TarnWebView implements NshComponent {
     }
 
     private void applyContent() {
-        String key = styles + "|" + zaps + "|" + themeStyles;
+        String key = styles + "|" + zaps + "|" + themeStyles + "|" + youtube;
         if (web == null || key.equals(appliedContent)) return;
         for (ScriptHandler handler : contentScripts) handler.remove();
         contentScripts.clear();
         appliedContent = key;
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return;
         contentScripts.add(WebViewCompat.addDocumentStartJavaScript(web, Native.alwaysVisibleScript(), Set.of("https://netflix.com", "https://*.netflix.com")));
+        if (youtube != null && viewLevel != Native.LOCKDOWN) {
+            contentScripts.add(WebViewCompat.addDocumentStartJavaScript(web, youtube, YOUTUBE_ORIGINS));
+        }
         String themeScript = Native.themeStylesScript(themeStyles);
         if (themeScript != null) {
             try {

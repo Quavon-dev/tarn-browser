@@ -24,8 +24,13 @@ use crate::data::Platform;
 pub const SUGGESTIONS: usize = 6;
 /// A phone or tablet keeps six tabs live unless Settings says otherwise, where the desktop clients keep ten.
 pub const LIVE_TABS_DEFAULT: usize = 1;
-pub const FILTER_SWITCHES: [(&str, &str, bool); 4] =
-    [("block_ads", "Ads", true), ("block_trackers", "Trackers", true), ("block_annoyances", "Cookie banners", true), ("block_malware", "Malware", true)];
+pub const FILTER_SWITCHES: [(&str, &str, bool); 5] = [
+    ("block_ads", "Ads", true),
+    ("block_trackers", "Trackers", true),
+    ("block_annoyances", "Cookie banners", true),
+    ("block_malware", "Malware", true),
+    (shield::groups::YOUTUBE_SETTING, "YouTube ads", true),
+];
 pub const BURNER_PREFIX: &str = "burner:";
 /// What Android's main process writes into a new private session's data folder before starting it: `prefs::looks` of the main store.
 pub const LOOKS_FILE: &str = "looks.json";
@@ -88,6 +93,8 @@ pub struct ViewProps {
     pub safe_browsing: bool,
     /// Web Inspector may attach: the developer tools are on or the profile is the Developer profile.
     pub inspectable: bool,
+    /// The YouTube ad script, while Block YouTube ads is on.
+    pub youtube: Option<String>,
     pub cert_exceptions: Vec<browser_core::cert_error::Exception>,
     pub load: Option<Load>,
     /// The selection menu's assistant commands; none where the assistant may not see the page.
@@ -108,6 +115,7 @@ pub struct ProfileProps {
     pub sort_downloads: bool,
     pub safe_browsing: bool,
     pub inspectable: bool,
+    pub youtube: Option<String>,
     pub cert_exceptions: Vec<browser_core::cert_error::Exception>,
     pub assistant: Option<Vec<String>>,
 }
@@ -413,6 +421,7 @@ impl<D: Platform> Shell<D> {
             sort_downloads: self.setting_on(crate::scripts::SORT_DOWNLOADS),
             safe_browsing: browser_core::onboarding::privacy::BLOCK_DANGEROUS.on(&self.core.disk),
             inspectable: self.developer() || rt.profile.is_dev,
+            youtube: self.filter_switch(shield::groups::YOUTUBE_SETTING).then(|| self.core.youtube_script.borrow().clone()),
             cert_exceptions: self.cert_exceptions_of(private, profile_id),
             assistant: None,
         })
@@ -443,6 +452,7 @@ impl<D: Platform> Shell<D> {
                 sort_downloads: props.sort_downloads,
                 safe_browsing: props.safe_browsing,
                 inspectable: props.inspectable,
+                youtube: props.youtube.clone(),
                 cert_exceptions: props.cert_exceptions.clone(),
                 load: self.loads.get(&key).filter(|_| !self.filters_held).cloned(),
                 assistant: self.model.assistant_menu_for(&self.core, props.assistant.as_ref(), &self.tab_url(key)),

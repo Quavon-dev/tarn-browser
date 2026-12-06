@@ -157,6 +157,16 @@ fn web_inspector_follows_the_developer_switch_and_the_developer_profile() {
 }
 
 #[test]
+fn the_youtube_ad_script_follows_its_switch() {
+    let (_dir, mut shell) = open();
+    visit(&mut shell, "https://www.youtube.com/", "YouTube");
+    let script = shell.views()[0].youtube.clone().expect("on by default");
+    assert_eq!(script, *shell.core.youtube_script.borrow());
+    shell.set_filter_switch(shield::groups::YOUTUBE_SETTING, false);
+    assert_eq!(shell.views()[0].youtube, None);
+}
+
+#[test]
 fn deleting_a_profiles_last_space_deletes_the_profile() {
     let (_dir, mut shell) = open();
     assert!(add_profile(&mut shell, "Work"));

@@ -568,6 +568,7 @@ fn page_props(page: NativeView, ui: Ui, item: impl Fn() -> ViewProps + Copy + 's
         .prop("sortDownloads", move || json!(item().sort_downloads))
         .prop("safeBrowsing", move || json!(item().safe_browsing))
         .prop("inspectable", move || json!(item().inspectable))
+        .prop("youtube", move || json!(item().youtube))
         .prop("certExceptions", move || engine::cert::Exception::list_to_json(&item().cert_exceptions))
         .prop("dark", move || json!(!Theme::is_light()))
         .prop("accent", move || {

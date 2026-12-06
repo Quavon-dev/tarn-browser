@@ -78,6 +78,8 @@ pub(crate) struct Props {
     accent: Option<[f64; 4]>,
     pub(crate) split_links: bool,
     inspectable: bool,
+    /// The YouTube ad script (`shield::youtube::script`), or `None` while Block YouTube ads is off.
+    youtube: Option<String>,
     /// The certificates the user confirmed in this profile (threat model S7).
     pub(crate) cert_exceptions: engine::cert::Exceptions,
     /// The commands a selection's edit menu offers after Ask Assistant about Selection; none hides both.
@@ -108,6 +110,7 @@ pub(crate) struct Built {
     pub(crate) site_script: Option<Retained<objc2_web_kit::WKUserScript>>,
     lists: Vec<Retained<WKContentRuleList>>,
     pub(crate) ext: crate::ext_view::ExtView,
+    pub(crate) youtube: Option<String>,
     profile: String,
     pub(crate) level: ShieldLevel,
     safe_browsing_off: bool,
@@ -209,7 +212,12 @@ impl Inner {
         let Some(raw) = target else {
             self.level_dirty.set(false);
             self.safe_browsing_dirty.set(false);
-            let stale = self.built.borrow().as_ref().filter(|b| b.safe_browsing_off != props.safe_browsing_off).map(|b| (b.profile.clone(), b.level));
+            let stale = self
+                .built
+                .borrow()
+                .as_ref()
+                .filter(|b| b.safe_browsing_off != props.safe_browsing_off || b.youtube != props.youtube)
+                .map(|b| (b.profile.clone(), b.level));
             if let Some((profile, level)) = stale
                 && let Some(list) = stores::rule_list(level)
             {
@@ -229,7 +237,9 @@ impl Inner {
             return;
         }
         let same =
-            self.built.borrow().as_ref().is_some_and(|b| b.profile == props.profile && b.level == level && b.safe_browsing_off == props.safe_browsing_off);
+            self.built.borrow().as_ref().is_some_and(|b| {
+                b.profile == props.profile && b.level == level && b.safe_browsing_off == props.safe_browsing_off && b.youtube == props.youtube
+            });
         if !same {
             let Some(list) = stores::rule_list(level) else { return self.compile(level, load.map(|(_, seq)| seq)) };
             self.build(&props.profile, level, &list, props.safe_browsing_off);
@@ -278,12 +288,16 @@ impl Inner {
     fn build(self: &Rc<Self>, profile: &str, level: ShieldLevel, list: &WKContentRuleList, safe_browsing_off: bool) {
         self.teardown();
         let mtm = self.mtm;
+        let youtube = self.props.borrow().youtube.clone();
         let store = stores::store_for(profile, mtm);
         // SAFETY: plain allocations and setters on the main thread; the web view copies the configuration.
         let configuration = unsafe {
             let controller = WKUserContentController::new(mtm);
             controller.addContentRuleList(list);
             controller.addUserScript(&crate::ext_view::always_visible(mtm));
+            if let Some(youtube) = youtube.as_deref().filter(|_| level != ShieldLevel::Lockdown) {
+                controller.addUserScript(&crate::ext_view::page_world(youtube, mtm));
+            }
             let preferences = WKWebpagePreferences::new(mtm);
             preferences.setAllowsContentJavaScript(level.policy().javascript);
             let configuration = WKWebViewConfiguration::new(mtm);
@@ -331,6 +345,7 @@ impl Inner {
             site_script: None,
             lists: Vec::new(),
             ext: crate::ext_view::ExtView::default(),
+            youtube,
             profile: profile.to_owned(),
             level,
             safe_browsing_off,
@@ -775,6 +790,7 @@ impl NativeComponent for TarnWebView {
                     props.split_links = value.and_then(Value::as_bool).unwrap_or(false);
                     return;
                 }
+                "youtube" => props.youtube = value.and_then(Value::as_str).map(str::to_owned),
                 "inspectable" => {
                     props.inspectable = value.and_then(Value::as_bool).unwrap_or(false);
                     if let Some(built) = self.0.built.borrow().as_ref() {

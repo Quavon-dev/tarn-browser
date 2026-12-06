@@ -109,11 +109,16 @@ fn web_origin(frame: &WKFrameInfo) -> Option<String> {
 
 /// Netflix's pages always report themselves visible (`engine::page_scripts::ALWAYS_VISIBLE`), in the page world.
 pub(crate) fn always_visible(mtm: MainThreadMarker) -> Retained<WKUserScript> {
-    // SAFETY: main-thread creation of a fresh script in the page world, whose source checks the host itself.
+    page_world(engine::page_scripts::ALWAYS_VISIBLE, mtm)
+}
+
+/// A document-start script in the page world for every frame; `source` checks the host itself.
+pub(crate) fn page_world(source: &str, mtm: MainThreadMarker) -> Retained<WKUserScript> {
+    // SAFETY: main-thread creation of a fresh script in the page world.
     unsafe {
         WKUserScript::initWithSource_injectionTime_forMainFrameOnly_inContentWorld(
             WKUserScript::alloc(mtm),
-            &NSString::from_str(engine::page_scripts::ALWAYS_VISIBLE),
+            &NSString::from_str(source),
             WKUserScriptInjectionTime::AtDocumentStart,
             false,
             &WKContentWorld::pageWorld(mtm),
@@ -128,6 +133,9 @@ pub(crate) fn install_scripts(built: &Built, mtm: MainThreadMarker) {
     unsafe {
         built.controller.removeAllUserScripts();
         built.controller.addUserScript(&always_visible(mtm));
+        if let Some(youtube) = built.youtube.as_deref().filter(|_| built.level != ShieldLevel::Lockdown) {
+            built.controller.addUserScript(&page_world(youtube, mtm));
+        }
         if let Some(site) = &built.site_script {
             built.controller.addUserScript(site);
         }
