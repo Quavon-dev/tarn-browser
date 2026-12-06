@@ -426,13 +426,27 @@ pub(super) fn bar(ui: Ui) -> AnyElement {
 }
 
 /// Settings › Extensions & AI › Agent control, for every profile: the switch, how to connect an agent and what it did.
+fn set_control(ui: Ui, on: bool) {
+    act(ui, |b| b.set_pref(SWITCH, on));
+    set_enabled(on);
+}
+
+pub(super) fn full_access(ui: Ui) -> View {
+    let host = super::assistant::Host(ui);
+    let assistant = tarn_nsh_shared::assistant::offered_profile(host);
+    let full = SWITCH.on(&super::core().disk) && assistant.is_none_or(|(_, on)| on);
+    let toggle = move || {
+        if let Some((profile, _)) = assistant {
+            tarn_nsh_shared::assistant::set_ai(host, ui.chat, profile, !full);
+        }
+        set_control(ui, !full);
+    };
+    group().child(described(switch(full, agent::FULL_ACCESS, toggle), agent::DETAIL_FULL_ACCESS))
+}
+
 pub(super) fn settings(ui: Ui) -> View {
     let on = SWITCH.on(&super::core().disk);
-    let toggle = move || {
-        let on = !SWITCH.on(&super::core().disk);
-        act(ui, |b| b.set_pref(SWITCH, on));
-        set_enabled(on);
-    };
+    let toggle = move || set_control(ui, !SWITCH.on(&super::core().disk));
     let mut out = view().pt_2().child(group().child(described(switch(on, "Let AI agents control Tarn", toggle), agent::DETAIL)));
     if on {
         let steps = setup().into_iter().map(|(agent, place, code)| {

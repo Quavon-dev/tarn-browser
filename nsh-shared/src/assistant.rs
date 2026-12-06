@@ -82,6 +82,20 @@ fn ai_on<H: Host>(host: H, profile: Id) -> bool {
     host.with_store(|s| s.profile(profile).is_ok_and(|p| p.ai_enabled))
 }
 
+pub fn set_ai<H: Host>(host: H, chat: Chat, profile: Id, on: bool) {
+    host.with_store(|s| s.set_profile_ai(profile, on).ok());
+    if !on {
+        forget_chats();
+        chat.close();
+    }
+    host.changed();
+}
+
+pub fn offered_profile<H: Host>(host: H) -> Option<(Id, bool)> {
+    let profile = host.origin().filter(|_| offered(host))?.profile;
+    Some((profile, ai_on(host, profile)))
+}
+
 /// Whether Settings lists the AI pane: a saved profile that is not at Lockdown.
 pub fn offered<H: Host>(host: H) -> bool {
     host.origin()
@@ -789,12 +803,7 @@ pub fn settings_pane<H: Host>(host: H, chat: Chat, folds: Signal<Vec<Fold>>, mor
         let chosen = host.with_store(settings::provider);
         let platform = host.platform();
         let toggle = move || {
-            host.with_store(|s| s.set_profile_ai(profile, !on).ok());
-            if on {
-                forget_chats();
-                chat.close();
-            }
-            host.changed();
+            set_ai(host, chat, profile, !on);
             rev.update(|r| *r += 1);
         };
         let bump = move || rev.update(|r| *r += 1);

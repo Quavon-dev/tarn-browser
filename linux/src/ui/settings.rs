@@ -1057,11 +1057,12 @@ fn pane_body(ui: Ui, pane: Pane, head: View) -> Option<View> {
                     )),
             )
         }
-        Pane::Ai => {
-            body.child(view().pt_3().child(tarn_nsh_shared::assistant::settings_pane(super::assistant::Host(ui), ui.chat, ui.settings_folds, move |more| {
-                more.fold(ui.settings_folds, Fold::AgentControl, icons::CODE, None, move || super::agent::settings(ui))
-            })))
-        }
+        Pane::Ai => body.child(view().pt_3().child(super::agent::full_access(ui))).child(view().pt_3().child(tarn_nsh_shared::assistant::settings_pane(
+            super::assistant::Host(ui),
+            ui.chat,
+            ui.settings_folds,
+            move |more| more.fold(ui.settings_folds, Fold::AgentControl, icons::CODE, None, move || super::agent::settings(ui)),
+        ))),
         Pane::Extensions => body.child(view().pt_3().child(super::extensions::pane(ui))),
         Pane::Developer => super::devtools::pane(ui, body),
         Pane::Sync => body.child(view().pt_3().child(super::sync::pane(ui))),
