@@ -17,6 +17,7 @@ pub const ASK_USER_TIMEOUT_MS: i64 = 10 * 60 * 1000;
 pub const MAX_TEXT_CHARS: usize = 40_000;
 const TIMED_OUT: &str = "Still not there; the wait timed out.";
 const BUSY_ASKING: &str = "Tarn is already asking the user something; try again shortly.";
+const NO_SHOT: &str = "No screenshot of this tab yet; take a new screenshot: x and y are pixels of the latest one.";
 
 /// A tab the agent may use, as the shell sees it now.
 #[derive(Clone, Debug, PartialEq)]
@@ -164,6 +165,8 @@ struct Running<K, C> {
     /// The token of the document the check before the screenshot ran in; the check after it must
     /// run in the same document.
     doc: Option<String>,
+    /// A wait's check has been sent and not answered yet, so the next tick sends none.
+    probing: bool,
 }
 
 struct Active<K, C> {
@@ -358,7 +361,7 @@ impl<K: Copy + PartialEq, C> Controller<K, C> {
             (Tool::TabOpen { .. }, _) => Outcome::Error("Tarn could not open the tab.".into()),
             (Tool::WaitFor { .. }, Raw::Script(raw)) if raw.is_empty() => {
                 if ctx.now < running.deadline {
-                    active.running = Some(running);
+                    active.running = Some(Running { probing: false, ..running });
                     return Vec::new();
                 }
                 Outcome::Text(TIMED_OUT.into())
@@ -371,9 +374,16 @@ impl<K: Copy + PartialEq, C> Controller<K, C> {
                 Outcome::Text(super::page_answer(&shown))
             }
             (Tool::ReadText { .. }, Raw::Text(raw)) => Outcome::Text(super::page_answer(&raw)),
-            (Tool::Screenshot { .. }, Raw::Script(raw)) if raw.starts_with("0:") && running.png.is_some() => {
-                if raw.get(2..) == running.doc.as_deref() {
-                    Outcome::Image(running.png.clone().unwrap_or_default())
+            (Tool::Screenshot { tab }, Raw::Script(raw)) if raw.starts_with("0:") && running.png.is_some() => {
+                if raw.get(2..).map(view_of) == running.doc.as_deref().map(view_of) {
+                    let png = running.png.clone().unwrap_or_default();
+                    if let Some(session) = active.session.as_mut() {
+                        match (super::png_size(&png), running.doc.clone()) {
+                            (Some((width, _)), Some(doc)) if raw.get(2..) == Some(doc.as_str()) => drop(session.shots.insert(*tab, (width, doc))),
+                            _ => drop(session.shots.remove(tab)),
+                        }
+                    }
+                    Outcome::Image(png)
                 } else {
                     Outcome::Error("The page changed during the screenshot; take it again.".into())
                 }
@@ -463,7 +473,7 @@ impl<K: Copy + PartialEq, C> Controller<K, C> {
             }
             return out;
         }
-        if let Some(running) = active.running.as_ref() {
+        if let Some(running) = active.running.as_mut() {
             if t >= running.deadline {
                 let running = active.running.take().expect("checked above");
                 let outcome = match running.call.tool {
@@ -474,8 +484,10 @@ impl<K: Copy + PartialEq, C> Controller<K, C> {
             }
             let page = running.tab.and_then(|k| page_of(pages(active.session.as_ref(), ctx), k));
             if let Tool::WaitFor { text, .. } = &running.call.tool
+                && !running.probing
                 && (text.is_none() || allowed_here(active.session.as_ref(), page.as_ref()))
             {
+                running.probing = true;
                 let op = Op::Script(bound(AgentScript::Wait { text: text.as_deref() }.source(), &guard(page.as_ref())));
                 return vec![Effect::Run { run: running.run, tab: running.tab, op }];
             }
@@ -681,6 +693,10 @@ impl<K: Copy + PartialEq, C> Controller<K, C> {
             Tool::Screenshot { .. } => script(AgentScript::Sensitive { signed_in: submits }),
             Tool::WaitFor { text, .. } => script(AgentScript::Wait { text: text.as_deref() }),
             Tool::Click { target, .. } => act(*target, Act::Click),
+            Tool::Point { tab, x, y, to } => match self.active.as_ref().and_then(|a| a.session.as_ref()).and_then(|s| s.shots.get(tab)) {
+                Some((width, doc)) => act(0, Act::Point { x: *x, y: *y, to: *to, width: *width, doc }),
+                None => return self.finish(call, page.as_ref(), Outcome::Error(NO_SHOT.into()), ctx.now),
+            },
             Tool::Type { target, .. } if call.submit_only => act(*target, Act::Submit),
             Tool::Type { target, text, submit, .. } => act(*target, Act::Type { text, submit: *submit }),
             Tool::Select { target, value, .. } => act(*target, Act::Select(value)),
@@ -718,7 +734,7 @@ impl<K: Copy + PartialEq, C> Controller<K, C> {
         let run = self.next_run;
         let confirmed = if matches!(call.tool, Tool::UploadFile { .. }) { confirmed && call.sensitive_ok } else { confirmed };
         let Some(active) = self.active.as_mut() else { return Vec::new() };
-        active.running = Some(Running { run, tab, call, confirmed, deadline, origin, png: None, doc: None });
+        active.running = Some(Running { run, tab, call, confirmed, deadline, origin, png: None, doc: None, probing: true });
         vec![Effect::Run { run, tab, op }]
     }
 
@@ -738,6 +754,13 @@ impl<K: Copy + PartialEq, C> Controller<K, C> {
 /// Whether the session may use the site `page` shows now; a page without a site counts as allowed.
 fn allowed_here<K: Copy + PartialEq>(session: Option<&Session<K>>, page: Option<&Url>) -> bool {
     page.and_then(super::site_of).is_none_or(|site| session.is_some_and(|s| s.site_allowed(&site) == Some(true)))
+}
+
+/// A screenshot token without its count of scrolls and open shadow roots, which a page that keeps
+/// scrolling a box or adding components changes all the time: the screenshot still answers, but no
+/// point may use it.
+fn view_of(token: &str) -> &str {
+    token.rsplit_once(',').map_or(token, |(view, _)| view)
 }
 
 /// The condition a document must meet to run a script checked for `page`: its origin, or for a
@@ -1140,6 +1163,44 @@ mod tests {
     }
 
     #[test]
+    fn a_point_needs_a_screenshot_and_asks_like_a_click() {
+        let mut c = approved(Choice::Act);
+        let tabs = [page(3, "https://board.test/")];
+        c.call(1, None, None, Tool::TabsList, "l", &ctx(&tabs, 2000));
+        c.call(1, None, None, Tool::Screenshot { tab: 1 }, "s", &ctx(&tabs, 3000));
+        let e = ans(&mut c, Choice::Allow, &ctx(&tabs, 3100));
+        let run = runs(&e)[0].0;
+        c.raw(run, Raw::Script("0:d".into()), &ctx(&tabs, 3200));
+        let png = "iVBORw0KGgoAAAANSUhEUgAABQAAAALQCAYAAAA=";
+        c.raw(run, Raw::Png(Some(png.into())), &ctx(&tabs, 3300));
+        let e = c.raw(run, Raw::Script("0:d".into()), &ctx(&tabs, 3400));
+        assert_eq!(replies(&e)[0].1, Outcome::Image(png.into()));
+        let e = c.call(1, None, None, Tool::Point { tab: 1, x: 100, y: 200, to: Some((300, 400)) }, "d", &ctx(&tabs, 4000));
+        let [(run, Some(3), Op::Script(src))] = &runs(&e)[..] else { panic!("{e:?}") };
+        assert!(src.contains("act = { kind: 'point', x: 100, y: 200, to: [300, 400], width: 1280, doc: \"d\" };"), "{src}");
+        let e = c.raw(*run, Raw::Script("confirm".into()), &ctx(&tabs, 4100));
+        assert!(replies(&e).is_empty() && c.banner().unwrap().text.contains("password or payment"));
+        let e = ans(&mut c, Choice::Allow, &ctx(&tabs, 4200));
+        let [(run, Some(3), Op::Script(src))] = &runs(&e)[..] else { panic!("{e:?}") };
+        assert!(src.contains("confirmed = true"));
+        c.raw(*run, Raw::Script("ok".into()), &ctx(&tabs, 4300));
+        let e = c.call(1, None, None, Tool::Screenshot { tab: 1 }, "s2", &ctx(&tabs, 5000));
+        let run = runs(&e)[0].0;
+        c.raw(run, Raw::Script("0:d|800,600,0,0,5".into()), &ctx(&tabs, 5100));
+        c.raw(run, Raw::Png(Some(png.into())), &ctx(&tabs, 5200));
+        let e = c.raw(run, Raw::Script("0:d|800,600,0,0,6".into()), &ctx(&tabs, 5300));
+        assert_eq!(replies(&e)[0].1, Outcome::Image(png.into()), "a box that scrolled during the capture still gives the screenshot");
+        let e = c.call(1, None, None, Tool::Point { tab: 1, x: 5, y: 6, to: None }, "late", &ctx(&tabs, 6000));
+        assert_eq!(replies(&e)[0].1, Outcome::Error(NO_SHOT.into()), "but no point may use it, nor the screenshot before it");
+
+        let mut c = approved(Choice::Act);
+        c.call(1, None, None, Tool::TabsList, "l", &ctx(&tabs, 2000));
+        c.call(1, None, None, Tool::Point { tab: 1, x: 5, y: 6, to: None }, "c", &ctx(&tabs, 3000));
+        let e = ans(&mut c, Choice::Allow, &ctx(&tabs, 3100));
+        assert_eq!(replies(&e)[0].1, Outcome::Error(NO_SHOT.into()));
+    }
+
+    #[test]
     fn an_upload_names_the_file_and_site_and_runs_only_once_allowed() {
         let dir = super::super::tests::upload_dir();
         let file = dir.path().join("cv.pdf");
@@ -1252,9 +1313,17 @@ mod tests {
         let e = ans(&mut c, Choice::Allow, &ctx(&allowed, 4100));
         let run = runs(&e)[0].0;
         let moved = [page(3, "https://other.test/")];
-        assert!(runs(&c.tick(&ctx(&moved, 4200))).is_empty(), "no probe of the new site");
-        let e = c.raw(run, Raw::Script(String::new()), &ctx(&moved, 4300));
-        assert!(matches!(&replies(&e)[0].1, Outcome::Error(t) if t.contains("moved")));
+        let e = c.raw(run, Raw::Script(String::new()), &ctx(&moved, 4200));
+        assert!(matches!(&replies(&e)[0].1, Outcome::Error(t) if t.contains("moved")), "the probe out while the tab moved answers so");
+
+        let mut c = approved(Choice::Look);
+        c.call(1, None, None, Tool::TabsList, "l", &ctx(&allowed, 2000));
+        c.call(1, None, None, Tool::WaitFor { tab: 1, text: Some("secret".into()), ms: 5000 }, "w", &ctx(&allowed, 4000));
+        let e = ans(&mut c, Choice::Allow, &ctx(&allowed, 4100));
+        assert!(c.raw(runs(&e)[0].0, Raw::Script(String::new()), &ctx(&allowed, 4150)).is_empty());
+        assert!(c.tick(&ctx(&moved, 4200)).is_empty(), "between probes, no probe of the new site and no answer yet");
+        let e = c.tick(&ctx(&moved, 9200));
+        assert_eq!(replies(&e), vec![("w", Outcome::Text(TIMED_OUT.into()))], "the wait ends at its deadline");
     }
 
     #[test]
@@ -1283,8 +1352,10 @@ mod tests {
         c.call(1, None, None, Tool::TabsList, "l", &ctx(&tabs, 2000));
         let e = c.call(1, None, None, Tool::WaitFor { tab: 1, text: None, ms: 1000 }, "w", &ctx(&tabs, 4000));
         let run = runs(&e)[0].0;
+        assert!(runs(&c.tick(&ctx(&tabs, 4050))).is_empty(), "no second check while the first is unanswered");
         assert!(c.raw(run, Raw::Script(String::new()), &ctx(&tabs, 4100)).is_empty());
         assert_eq!(runs(&c.tick(&ctx(&tabs, 4200)))[0].0, run);
+        assert!(runs(&c.tick(&ctx(&tabs, 4300))).is_empty());
         let e = c.raw(run, Raw::Script(String::new()), &ctx(&tabs, 5001));
         assert!(matches!(&replies(&e)[0].1, Outcome::Text(t) if t.contains("timed out")));
 

@@ -222,9 +222,15 @@ impl Cli {
                     _ => return Err(Failure(FAILED, "Tarn sent no image.".into())),
                 };
                 std::fs::write(path, &png).map_err(|e| Failure(FAILED, format!("cannot write {path}: {e}")))?;
-                Ok(format!("Saved {path} ({} KB).", png.len().div_ceil(1024)))
+                let size = match agent::png_size(&engine::agent_scripts::base64(&png[..png.len().min(24)])) {
+                    Some((w, h)) => format!("{w}×{h} px, "),
+                    None => String::new(),
+                };
+                Ok(format!("Saved {path} ({size}{} KB); click-at and drag take its pixels.", png.len().div_ceil(1024)))
             }
             Command::Click(target) => self.on(target, "click", json!({})),
+            Command::ClickAt(x, y) => self.act("click_at", json!({ "x": x, "y": y })),
+            Command::Drag { from, to } => self.act("drag", json!({ "x": from.0, "y": from.1, "to_x": to.0, "to_y": to.1 })),
             Command::Type { target, text, submit } => self.on(target, "type", json!({ "text": text, "submit": submit })),
             Command::Select { target, value } => self.on(target, "select", json!({ "value": value })),
             Command::Key(key) => self.act("press_key", json!({ "key": key.name() })),
@@ -412,6 +418,7 @@ impl Cli {
             ("ask_user", "tarn ask"),
             ("wait_for", "tarn wait"),
             ("take a new snapshot", "run tarn snap"),
+            ("take a new screenshot", "run tarn shot"),
             ("start a new session with a new session token", "run tarn stop, then try again"),
         ]
         .iter()

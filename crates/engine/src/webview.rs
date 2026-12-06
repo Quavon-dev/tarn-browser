@@ -1197,7 +1197,10 @@ fn allow_picture_in_picture(prefs: &objc2_web_kit::WKPreferences) {
 }
 
 fn png(image: &NSImage) -> Option<Vec<u8>> {
-    let rep = NSBitmapImageRep::imageRepWithData(&*image.TIFFRepresentation()?)?;
+    // SAFETY: a null rect and context ask for the image's best representation at its own size.
+    let cg = unsafe { image.CGImageForProposedRect_context_hints(std::ptr::null_mut(), None, None) }?;
+    let rep = NSBitmapImageRep::initWithCGImage(MainThreadMarker::new()?.alloc(), &cg);
+    rep.setSize(image.size());
     // SAFETY: an empty dictionary is a valid property list for PNG.
     let data = unsafe { rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new()) }?;
     Some(data.to_vec())

@@ -14,9 +14,17 @@ All notable changes to Tarn are documented in this file. The format is based on
   Search opens the row that holds what you typed. Privacy is now Protection, and the site
   permissions and certificate exceptions moved into its Sites row. No setting was removed. On
   macOS and Windows, ⌘1–6 (Ctrl+1–6) switches tabs.
+- On macOS, an AI agent's screenshots on a Retina screen are 1280 pixels wide instead of 2560:
+  a quarter of the pixels, so they arrive faster and cost the agent less to read.
+- An AI agent waiting for a page to load or show some text learns it is there up to 150 ms
+  sooner. On macOS, Windows and Linux.
 
 ### Added
 
+- An AI agent controlling Tarn can now click and drag at a point of its latest screenshot
+  (`click_at` and `drag`, `tarn click-at` and `tarn drag`), so it can use what a page draws
+  without numbered elements, such as a chess board. The same checks as a click apply. On macOS,
+  Windows and Linux.
 - Drag a bookmark or folder in the sidebar to move it: drop it above or below another to reorder,
   on a folder to file it there, or on the Bookmarks header to bring it to the top of the list.
   From the keyboard, a bookmark's menu in the Library (Shift-F10) has Move Up and Move Down. On
