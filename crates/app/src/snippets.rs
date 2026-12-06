@@ -54,7 +54,7 @@ impl Browser {
         }
     }
 
-    fn insert_snippet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn insert_snippet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.aim_insert(NO_INSERT, cx) {
             self.open_command(CommandMode::Snippets, window, cx);
         }

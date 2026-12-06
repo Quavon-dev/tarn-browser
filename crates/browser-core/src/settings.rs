@@ -10,8 +10,7 @@ pub const SUGGESTIONS_NOTE: &str = "Shown under the address field as you type. N
 pub const SEARCH_SHORTCUTS: &str = "search_shortcuts";
 pub const SEARCH_SHORTCUTS_NOTE: &str = "Type !g, !yt, !w, !gh, !a and others before or after your words to search that site instead of your search engine.";
 pub const PASSKEYS: &str = "passkeys";
-pub const PASSKEYS_NOTE: &str =
-    "Sites can ask for a passkey or a security key to sign you in. Off hides passkey sign-in from sites in WebKit tabs; open pages follow once they reload.";
+pub const PASSKEYS_NOTE: &str = "Sites can ask for a passkey or a security key to sign you in. Off hides passkey sign-in from sites; open pages follow once they reload, Chromium tabs once Tarn restarts.";
 pub const LIVE_TABS_KEY: &str = "live_tabs";
 pub const SLEEP_AFTER_KEY: &str = "sleep_after";
 

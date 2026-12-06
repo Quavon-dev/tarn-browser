@@ -32,6 +32,8 @@ pub(crate) struct AppCore {
     pub updater: Option<platform::updater::Updater>,
     /// The version an installed update waits to start on Restart, as the updater last reported.
     pub update_ready: RefCell<Option<String>>,
+    /// Check Now is under way, and the last one it started ended without an error.
+    pub update_check: Cell<(bool, bool)>,
     /// A browser-data import is reading or writing; only one runs at a time.
     pub importing: Cell<bool>,
     pub themes: RefCell<crate::themes::State>,
@@ -159,7 +161,7 @@ pub(crate) fn start(cx: &mut App) -> bool {
     let prefs = Cell::new(Prefs::load(&core.disk));
     show_logo(prefs.get().get(crate::prefs::Pref::OriginalLogo));
     #[cfg(any(feature = "chromium", windows))]
-    allow_google_requests(prefs.get());
+    chromium_start_prefs(prefs.get());
     let (reports, mut update_reports) = mpsc::unbounded();
     let (checks, nightly) = (prefs.get().get(crate::prefs::Pref::UpdateChecks), prefs.get().get(crate::prefs::Pref::NightlyUpdates));
     let updater = platform::updater::Updater::start(checks, nightly, browser_core::portable_dir().is_some(), &data_dir().join("updates"), move |report| {
@@ -174,6 +176,7 @@ pub(crate) fn start(cx: &mut App) -> bool {
         tarn: RefCell::default(),
         downloads,
         update_ready: RefCell::new(updater.as_ref().and_then(platform::updater::Updater::ready_version)),
+        update_check: Cell::new((false, true)),
         updater,
         importing: Cell::new(false),
         themes: RefCell::default(),
@@ -378,8 +381,11 @@ fn toast_front(tone: browser_core::toast::Tone, text: impl Into<gpui::SharedStri
 }
 
 pub(crate) fn check_for_updates(cx: &mut App) {
-    if let Some(updater) = &core(cx).updater {
+    let core = core(cx);
+    if let Some(updater) = &core.updater {
+        core.update_check.set((true, true));
         updater.check_now();
+        cx.refresh_windows();
     }
 }
 
@@ -397,6 +403,11 @@ pub(crate) fn restart_to_update(cx: &mut App) {
 fn updater_reported(report: platform::updater::Report, cx: &mut App) {
     use platform::updater::Report;
     let core = core(cx);
+    match &report {
+        Report::UpToDate | Report::UpdateReady(_) | Report::UpdateAvailable { .. } | Report::CheckEnded(true) => core.update_check.set((false, true)),
+        Report::CheckFailed | Report::NightlyUnavailable | Report::CheckEnded(false) => core.update_check.set((false, false)),
+        Report::FeedVerified | Report::CriticalFound => {}
+    }
     match report {
         Report::FeedVerified => core.feed_verified(browser_core::now()),
         Report::CriticalFound => core.critical_found(browser_core::now()),
@@ -412,6 +423,7 @@ fn updater_reported(report: platform::updater::Report, cx: &mut App) {
         Report::UpdateAvailable { version, page } => {
             toast_front(browser_core::toast::Tone::Info, format!("Tarn {version} is available"), page.map(crate::toast::Action::Download), cx)
         }
+        Report::CheckEnded(_) => {}
     }
     #[cfg(any(feature = "chromium", windows))]
     check_chromium(cx);
@@ -742,8 +754,10 @@ pub(crate) fn window_closed(core: &AppCore, id: Id, cx: &mut App) {
     platform::memory::release_free();
 }
 
-/// Hands Chromium the requests to Google the user allowed; they take effect when Chromium starts.
+/// Hands Chromium the requests to Google the user allowed and the passkey switch; they take effect
+/// when Chromium starts.
 #[cfg(any(feature = "chromium", windows))]
-pub(crate) fn allow_google_requests(prefs: Prefs) {
+pub(crate) fn chromium_start_prefs(prefs: Prefs) {
     engine::chromium::set_google_time_check(prefs.get(crate::prefs::Pref::ChromiumNetworkTime));
+    engine::chromium::set_passkeys_at_start(prefs.get(crate::prefs::Pref::Passkeys));
 }

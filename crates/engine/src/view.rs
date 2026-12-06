@@ -385,7 +385,7 @@ impl WebView {
     }
 
     pub fn page_colour(&self) -> Option<u32> {
-        webkit_only!(self, v => v.page_colour(), None)
+        both!(self, v => v.page_colour())
     }
 
     pub fn set_zoom(&self, zoom: f64) {

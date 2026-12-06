@@ -828,8 +828,8 @@ fn glass_mark(ink: f32) -> Option<Arc<RenderImage>> {
 fn start_mark() -> gpui::AnyElement {
     const SIDE: f32 = 40.;
     const GLASS_SIDE: f32 = 48.;
-    match (Theme::liquid(), GLASS_MARK_IMAGES[usize::from(Theme::is_light())].clone()) {
-        (Some(_), Some(mark)) if !original_logo() => img(mark).size(px(GLASS_SIDE)).flex_none().into_any_element(),
+    match (Theme::glass_on(), GLASS_MARK_IMAGES[usize::from(Theme::is_light())].clone()) {
+        (true, Some(mark)) if !original_logo() => img(mark).size(px(GLASS_SIDE)).flex_none().into_any_element(),
         _ => chosen_mark().w(px(SIDE)).h(px(SIDE)).flex_none().into_any_element(),
     }
 }
@@ -902,7 +902,7 @@ fn start_card(b: &Browser, window: &Window, reduce: bool, mark: AnyElement, cx: 
         .min_h_0()
         .flex()
         .flex_col()
-        .map(|d| match Theme::liquid() {
+        .map(|d| match Theme::drawn_glass(browser_core::theme::Behind::Window) {
             Some(_) => ui::glass::control(d, Theme::radius_card()),
             None => ui::glass::floating(d.panel_fill(Theme::radius_card(), Theme::surface(), None, Theme::surface_gradient()), Theme::radius_card()),
         })

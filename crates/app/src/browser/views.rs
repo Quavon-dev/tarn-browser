@@ -573,6 +573,7 @@ impl Browser {
     }
 
     pub fn close_tab(&mut self, key: TabKey, window: &mut Window, cx: &mut Context<Self>) {
+        crate::haptics::play(browser_core::haptics::Event::TabClosed, cx);
         self.close_tabs(vec![key], window, cx);
     }
 

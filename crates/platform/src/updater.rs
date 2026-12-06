@@ -71,6 +71,8 @@ pub enum Report {
     CheckFailed,
     /// macOS: a check the user asked for could not read the Nightly channel's feed.
     NightlyUnavailable,
+    /// macOS: a check the user asked for ended, `false` when it failed; Sparkle showed the result.
+    CheckEnded(bool),
     /// Windows, portable: a verified later version, published on `page`.
     UpdateAvailable {
         version: String,
@@ -144,6 +146,11 @@ mod mac {
     /// `NSURLErrorTimedOut`, `CannotFindHost`, `CannotConnectToHost`, `NetworkConnectionLost`,
     /// `DNSLookupFailed`, `NotConnectedToInternet` and `DataNotAllowed`.
     const OFFLINE: [isize; 7] = [-1001, -1003, -1004, -1005, -1006, -1009, -1020];
+
+    /// `SUNoUpdateError`: the check worked and found nothing newer.
+    fn no_update(error: &NSError) -> bool {
+        error.domain().to_string() == "SUSparkleErrorDomain" && error.code() == 1001
+    }
 
     /// Whether `error`, or any error Sparkle wrapped in it, says the computer is offline.
     fn offline(error: &NSError) -> bool {
@@ -251,6 +258,9 @@ mod mac {
                 let requested_nightly = ivars.checked.get() == Some(true);
                 if nightly_unavailable(error.is_some(), appcast_read, error.is_some_and(offline), check == USER_CHECK, requested_nightly) {
                     (ivars.report)(Report::NightlyUnavailable);
+                }
+                if check == USER_CHECK {
+                    (ivars.report)(Report::CheckEnded(error.is_none_or(no_update)));
                 }
                 self.run_pending_check(updater, Some(check));
             }

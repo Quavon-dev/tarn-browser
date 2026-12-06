@@ -431,6 +431,25 @@ pub fn popup_size(answer: &str) -> Option<(f64, f64)> {
     (width.is_finite() && height.is_finite() && width > 0. && height > 0.).then(|| (width.clamp(25., 800.), height.clamp(25., 600.)))
 }
 
+/// The colour behind the page's content as `[r, g, b, a]`: the root's or body's background, else the
+/// canvas Chromium paints for the page's colour scheme. An async function body for the engine's
+/// isolated world, for an engine that cannot report the colour itself; `page_colour` reads the answer.
+pub const PAGE_COLOUR_SCRIPT: &str = r"const filled = e => { const c = e && getComputedStyle(e).backgroundColor; return c && c !== 'transparent' && !/^rgba\(.*,\s*0\)$/.test(c) ? c : null; };
+    const scheme = getComputedStyle(document.documentElement).colorScheme;
+    const dark = scheme.includes('dark') && (!scheme.includes('light') || matchMedia('(prefers-color-scheme: dark)').matches);
+    const ctx = new OffscreenCanvas(1, 1).getContext('2d');
+    ctx.fillStyle = dark ? '#121212' : '#ffffff';
+    ctx.fillRect(0, 0, 1, 1);
+    ctx.fillStyle = filled(document.documentElement) || filled(document.body) || ctx.fillStyle;
+    ctx.fillRect(0, 0, 1, 1);
+    return JSON.stringify(Array.from(ctx.getImageData(0, 0, 1, 1).data));";
+
+/// The colour from `PAGE_COLOUR_SCRIPT`'s answer as `0xRRGGBBAA`, as `WebView::page_colour` gives it.
+pub fn page_colour(answer: &str) -> Option<u32> {
+    let [r, g, b, a] = serde_json::from_str::<[u8; 4]>(answer).ok()?;
+    Some(u32::from_be_bytes([r, g, b, a]))
+}
+
 /// The page's markup as it is now, its doctype first and without Shield's site styles, cut after
 /// `max_chars`; empty once the tab shows another origin. It copies the document the tab holds into
 /// an inert one, so nothing is requested again and none of the page's code runs. An async function
@@ -718,6 +737,14 @@ mod tests {
         assert_eq!(super::popup_size("[2000,4]"), Some((800., 25.)));
         assert_eq!(super::popup_size("[0,200]"), None);
         assert_eq!(super::popup_size(""), None);
+    }
+
+    #[test]
+    fn the_page_colour_is_read_as_rgba() {
+        assert_eq!(super::page_colour("[18,52,86,255]"), Some(0x1234_56ff));
+        assert_eq!(super::page_colour("[256,0,0,255]"), None);
+        assert_eq!(super::page_colour("[1,2,3]"), None);
+        assert_eq!(super::page_colour(""), None);
     }
 
     #[test]

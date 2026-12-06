@@ -1428,7 +1428,7 @@ pub fn open_external(url: &Url) -> bool {
 
 /// Runs `body` as an async function in the shell's isolated world and hands `done` its string
 /// answer, empty for anything else.
-fn run_isolated(view: &WKWebView, body: &str, done: impl Fn(String) + 'static) {
+pub(crate) fn run_isolated(view: &WKWebView, body: &str, done: impl Fn(String) + 'static) {
     let mtm = view.mtm();
     // SAFETY: main-thread call on a live web view; WebKit copies the block and passes a
     // retained result or null, which is only read as an NSString after a class check.
