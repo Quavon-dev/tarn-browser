@@ -200,6 +200,7 @@ pub struct Shell<D: Platform> {
     pub(crate) visits: HashMap<TabKey, Id>,
     pub(crate) crashed: HashSet<TabKey>,
     pub hang: engine::lifecycle::Hang<TabKey>,
+    input_at: Option<std::time::Instant>,
     back_forward: engine::lifecycle::BackForwardTrim<TabKey>,
     used: HashMap<TabKey, std::time::Instant>,
     /// What sleeping would lose on each background tab's committed page, read as the tab left the screen.
@@ -298,6 +299,7 @@ impl<D: Platform> Shell<D> {
             visits: HashMap::new(),
             crashed: HashSet::new(),
             hang: Default::default(),
+            input_at: None,
             back_forward: Default::default(),
             used: HashMap::new(),
             kept: HashMap::new(),
@@ -1301,11 +1303,18 @@ impl<D: Platform> Shell<D> {
         self.model.lifecycle.live().count() != before
     }
 
-    /// Pings the shown page, as `engine::lifecycle::Hang` asks, every `PING_EVERY` while `active`.
+    /// A touch on the page or the app coming to the front: the pings below go on while the user is there.
+    pub fn note_input(&mut self, now: std::time::Instant) {
+        self.input_at = Some(now);
+    }
+
+    /// Pings the shown page, as `engine::lifecycle::Hang` asks, every `PING_EVERY` while `active` and in use.
     pub fn ping_page(&mut self, now: std::time::Instant, active: bool) -> Vec<Effect> {
         match self.model.active.filter(|k| active && !engine::lifecycle::waits_on_dialog(self.prompts.iter().filter(|p| p.tab == *k).map(|p| p.kind.as_str())))
         {
-            Some(key) if self.hang.ping(key, now) => vec![Effect::Command(key, "ping", serde_json::json!({ "seq": 0 }))],
+            Some(key) if self.hang.ping_while_used(key, now, self.input_at.map_or(std::time::Duration::ZERO, |at| now.saturating_duration_since(at))) => {
+                vec![Effect::Command(key, "ping", serde_json::json!({ "seq": 0 }))]
+            }
             Some(_) => Vec::new(),
             None => {
                 self.hang.forget();
