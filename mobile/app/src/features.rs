@@ -686,6 +686,12 @@ impl<D: Platform> Shell<D> {
         self.setting_on(devkit::SETTING)
     }
 
+    /// Measure is offered with the developer tools on or in the Developer profile.
+    pub fn measures(&self) -> bool {
+        self.developer()
+            || self.model.profile().is_some_and(|(private, id)| self.core.profiles.borrow().get(&(private, id)).is_some_and(|rt| rt.profile.is_dev))
+    }
+
     pub fn has_dev_profile(&self) -> bool {
         self.core.disk.profiles().unwrap_or_default().iter().any(|p| p.is_dev)
     }

@@ -142,9 +142,9 @@ fn site_css_dark_mode_and_zaps_reach_the_component_and_reload_the_host() {
 fn web_inspector_follows_the_developer_switch_and_the_developer_profile() {
     let (_dir, mut shell) = open();
     visit(&mut shell, "https://dev.test/", "Dev");
-    assert!(!shell.views()[0].inspectable, "off by default");
+    assert!(!shell.views()[0].inspectable && !shell.measures(), "off by default");
     shell.set_setting_on("developer_tools", true);
-    assert!(shell.views()[0].inspectable);
+    assert!(shell.views()[0].inspectable && shell.measures());
     shell.set_setting_on("developer_tools", false);
     assert!(!shell.has_dev_profile());
     shell.open_dev_profile();
@@ -153,7 +153,7 @@ fn web_inspector_follows_the_developer_switch_and_the_developer_profile() {
     shell.open_dev_profile();
     assert_eq!(shell.model.profile(), Some(profile), "a second use opens the same profile");
     visit(&mut shell, "https://dev.test/", "Dev");
-    assert!(shell.views().iter().all(|v| v.inspectable), "always on in the Developer profile");
+    assert!(shell.views().iter().all(|v| v.inspectable) && shell.measures(), "always on in the Developer profile");
 }
 
 #[test]

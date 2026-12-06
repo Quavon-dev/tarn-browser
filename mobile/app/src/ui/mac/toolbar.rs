@@ -24,7 +24,7 @@ use url::Url;
 use super::super::{Screen, Ui, bars};
 use crate::theme::{TEXT_TITLE, TOOLBAR_HEIGHT, Theme, themed};
 
-const OFFERED: [Command; 50] = [
+const OFFERED: [Command; 51] = [
     Command::ReturnToPinned,
     Command::OpenFile,
     Command::ReopenClosedTab,
@@ -35,6 +35,7 @@ const OFFERED: [Command; 50] = [
     Command::CaptureArea,
     Command::CaptureElement,
     Command::CaptureFullPage,
+    Command::Measure,
     Command::InsertSnippet,
     Command::Reader,
     Command::SaveForLater,
@@ -312,6 +313,7 @@ fn state(ui: Ui) -> State {
         forward: s.active_page().is_some_and(|p| p.forward),
         no_page: s.active_url().is_empty(),
         quick_links: s.switch_on(browser_core::quick_links::SHOW),
+        developer: s.measures(),
         ..State::default()
     })
 }
@@ -515,6 +517,7 @@ fn run(ui: Ui, command: Command) {
         Command::CaptureArea => super::super::capture::capture_area(ui),
         Command::CaptureElement => super::super::capture::capture_element(ui),
         Command::CaptureFullPage => ui.act(|s| s.capture_full_page()),
+        Command::Measure => super::super::capture::measure(ui),
         Command::InsertSnippet => super::super::sheets::open_insert_snippet(ui),
         Command::Reader => ui.act(|s| s.open_reader()),
         Command::SaveForLater => quiet(|s| {

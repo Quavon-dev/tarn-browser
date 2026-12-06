@@ -353,6 +353,7 @@ fn capture(ui: Ui) -> View {
                 ui.act(|s| s.capture_full_page());
             }),
         ))
+        .child(when(move || ui.read_data(|s| s.measures()), move || row("Measure", "Measure", Box::new(move || super::capture::measure(ui)))))
 }
 
 fn more(ui: Ui) -> View {
