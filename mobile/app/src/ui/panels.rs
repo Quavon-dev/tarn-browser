@@ -1238,7 +1238,15 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
                     .into_iter()
                     .map(|(name, previous)| switch_segment(ui, browser_core::prefs::CLOSE_SELECTS_PREVIOUS, name, previous))
                     .collect(),
-            )),
+            ))
+            .children(crate::platform::PICTURE_IN_PICTURE.then(|| {
+                framed(group().child(switch_line(
+                    ui,
+                    browser_core::prefs::AUTO_PICTURE_IN_PICTURE,
+                    "Picture in Picture when switching tabs",
+                    "A playing video floats while you are in another tab. Only a video playing with sound; it goes back into its page when you return.",
+                )))
+            })),
         Pane::Search => body
             .child(section("Search engine"))
             .child(choices(

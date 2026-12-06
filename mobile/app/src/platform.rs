@@ -278,6 +278,9 @@ pub fn resume_speaking() {
 /// (`docs/mobile-plan.md`).
 pub const SAVES_PDF: bool = !cfg!(target_os = "android");
 
+/// Whether a page's video can float in Picture in Picture; Android's WebView cannot (`docs/mobile-plan.md`).
+pub const PICTURE_IN_PICTURE: bool = !cfg!(target_os = "android");
+
 /// Whether other apps hand Tarn web links: only on Android.
 pub const RECEIVES_LINKS: bool = cfg!(target_os = "android");
 

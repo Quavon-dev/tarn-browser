@@ -33,6 +33,7 @@ pub enum Script {
     AssistantTab,
     Live,
     Source,
+    Pip,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -369,6 +370,7 @@ impl<D: Platform> Shell<D> {
             "iconData" => self.icon_event(key, name, data, favicon::normalize(&text(data, "text"))),
             "textFound" => self.text_found(key, data),
             "mediaState" => self.media_answered(key, data),
+            "pictureInPicture" => return self.pip_answered(key, data),
             "pageKeep" => self.keep_answered(key, data),
             "liveItems" => self.live_answered(key, data),
             "picked" if self.capturing.is_some_and(|(k, ..)| k == key) => return self.capture_picked(key, data),

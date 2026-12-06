@@ -207,6 +207,7 @@ pub struct Shell<D: Platform> {
     pub shots: HashMap<u64, crate::capture::Shot>,
     pub stills: browser_core::gesture::Stills<TabKey>,
     pub player: browser_core::media::Player,
+    pub(crate) auto_pip: browser_core::media::AutoPip,
     /// Insert Snippet waiting for its answer: the tab and the request.
     pub inserting: Option<(TabKey, u64)>,
     /// The tab and committed address Insert Snippet opened on.
@@ -313,6 +314,7 @@ impl<D: Platform> Shell<D> {
             shots: HashMap::new(),
             stills: Default::default(),
             player: Default::default(),
+            auto_pip: Default::default(),
             inserting: None,
             snippet_page: None,
             switched_at: None,

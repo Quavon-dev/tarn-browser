@@ -323,6 +323,28 @@ fn the_mini_player_follows_the_tab_left_playing_and_sends_its_controls() {
 }
 
 #[test]
+fn a_playing_video_floats_while_its_tab_is_away_and_comes_back_with_it() {
+    let (_dir, mut shell) = open();
+    visit(&mut shell, "https://video.test/", "Video");
+    let key = active(&shell);
+    shell.settle_pip();
+    shell.new_tab(None);
+    visit(&mut shell, "https://b.test/", "B");
+    let left = shell.settle_pip();
+    let args = command(&left, "pictureInPicture").expect("the tab left is asked to float its video").clone();
+    assert_eq!(args["mode"], "enter");
+    assert!(shell.event(key, "pictureInPicture", &json!({ "seq": seq(&args), "url": "https://video.test/", "text": "pip" }), 3).is_empty());
+
+    shell.activate(key);
+    assert_eq!(command(&shell.settle_pip(), "pictureInPicture"), Some(&json!({ "mode": "exit" })), "back on screen, the video returns");
+    assert!(shell.settle_pip().is_empty());
+
+    shell.set_choice(browser_core::prefs::AUTO_PICTURE_IN_PICTURE, false);
+    shell.new_tab(None);
+    assert!(command(&shell.settle_pip(), "pictureInPicture").is_none(), "the switch off leaves the video in its page");
+}
+
+#[test]
 fn snippets_expand_in_the_address_bar_and_insert_only_on_request() {
     let (_dir, mut shell) = open();
     visit(&mut shell, "https://form.test/", "Form");
