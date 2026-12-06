@@ -281,6 +281,19 @@ pub const SAVES_PDF: bool = !cfg!(target_os = "android");
 /// Whether a page's video can float in Picture in Picture; Android's WebView cannot (`docs/mobile-plan.md`).
 pub const PICTURE_IN_PICTURE: bool = !cfg!(target_os = "android");
 
+/// What may show behind the chrome: the wallpaper on Android (`ShellActivity`); nothing behind a
+/// full-screen iOS app (`docs/mobile-plan.md`).
+pub const BACKING: browser_core::theme::Backing =
+    if cfg!(target_os = "android") { browser_core::theme::Backing::Clear } else { browser_core::theme::Backing::Opaque };
+
+/// Lets the wallpaper show behind the chrome, or not; only Android has one to show.
+pub fn set_see_through(on: bool) {
+    #[cfg(target_os = "android")]
+    drop(run_on_main_thread(move || system::set_see_through(on)));
+    #[cfg(not(target_os = "android"))]
+    let _ = on;
+}
+
 /// Whether other apps hand Tarn web links: only on Android.
 pub const RECEIVES_LINKS: bool = cfg!(target_os = "android");
 

@@ -14,6 +14,8 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.res.TypedArray;
+import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -23,6 +25,8 @@ import android.security.keystore.KeyProperties;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
 import android.speech.tts.Voice;
+import android.view.Window;
+import android.view.WindowManager;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
@@ -75,6 +79,7 @@ final class Host {
     private static final AtomicInteger trim = new AtomicInteger();
 
     private static volatile String pendingIcon;
+    private static volatile boolean seeThrough;
 
     private static final int MAX_LINKS = 16;
     private static final java.util.ArrayDeque<String> LINKS = new java.util.ArrayDeque<>();
@@ -90,6 +95,27 @@ final class Host {
     /** 1 on a tablet, where a link from another app may open in a mini window ({@link MiniActivity}). */
     static int miniWindows() {
         return app != null && app.getResources().getConfiguration().smallestScreenWidthDp >= 600 ? 1 : 0;
+    }
+
+    /** Lets the wallpaper show behind the chrome while the Glass design's See-through window is on. */
+    static void setSeeThrough(String on) {
+        seeThrough = !on.isEmpty();
+        Activity shown = activity;
+        if (shown != null) shown.runOnUiThread(() -> showWallpaper(shown));
+    }
+
+    static void showWallpaper(Activity activity) {
+        Window window = activity.getWindow();
+        if (seeThrough == ((window.getAttributes().flags & WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER) != 0)) return;
+        if (seeThrough) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER);
+            window.setBackgroundDrawable(new ColorDrawable(0));
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER);
+            TypedArray theme = activity.getTheme().obtainStyledAttributes(new int[] {android.R.attr.windowBackground});
+            window.setBackgroundDrawable(theme.getDrawable(0));
+            theme.recycle();
+        }
     }
 
     /**

@@ -999,10 +999,13 @@ the simulator's keychain; evidence in
 `mobile/evidence/themes-github/`. Android carries theme sheets in the page world, as it does
 site CSS (S28/S29).
 The Glass design (Settings › Appearance › Design; Glass Design in the command bar of the tablet's
-Mac layout) gives rounder corners, softer edges and glass controls, but no see-through window: the core is asked for `Backing::Opaque`, so
-Settings offers Corners but no See-through window. Gap on iOS: a full-screen app has nothing of the
-home screen behind it, and the web views draw above the NSH views, so there is nothing to see through.
-Android could show the wallpaper instead (port backlog).
+Mac layout) gives rounder corners, softer edges and glass controls. On Android the core is asked for
+`Backing::Clear`, so Settings offers See-through window there: while it is on and the theme stays
+readable, `ShellActivity` shows the wallpaper behind the chrome (`FLAG_SHOW_WALLPAPER` with a clear window
+background), unblurred.
+Gap on iOS: a full-screen app has nothing of the home screen behind it, and the web views draw above the
+NSH views, so there is nothing to see through; the core is asked for `Backing::Opaque` and Settings offers
+Corners but no See-through window.
 Its glass controls on iOS 26 and later use NSH's `glassEffect` (`UIGlassEffect`) through
 `tarn_nsh_shared::glass`; a button takes it as a `backdrop` child, as glass set on a button itself
 shows on every other button. Android and iOS before 26 have no glass material, so Tarn draws the
