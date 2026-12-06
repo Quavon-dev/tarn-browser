@@ -40,6 +40,37 @@ const SNAPSHOT_WIDTH: i32 = 752;
 
 thread_local! {
     static VIEWS: RefCell<Vec<Weak<State>>> = RefCell::default();
+    static LAST_INPUT: Cell<Instant> = Cell::new(Instant::now());
+    static WATCHED: RefCell<Vec<gtk::glib::WeakRef<gtk::Window>>> = RefCell::default();
+}
+
+pub fn input_idle() -> std::time::Duration {
+    LAST_INPUT.get().elapsed()
+}
+
+fn watch_input(web: &WebView) {
+    use gtk::gdk::EventType;
+    let Some(window) = web.root().and_downcast::<gtk::Window>() else { return };
+    let new = WATCHED.with_borrow_mut(|watched| {
+        watched.retain(|w| w.upgrade().is_some());
+        let new = !watched.iter().any(|w| w.upgrade().as_ref() == Some(&window));
+        if new {
+            watched.push(window.downgrade());
+        }
+        new
+    });
+    if !new {
+        return;
+    }
+    let input = gtk::EventControllerLegacy::new();
+    input.set_propagation_phase(gtk::PropagationPhase::Capture);
+    input.connect_event(|_, event| {
+        if matches!(event.event_type(), EventType::KeyPress | EventType::ButtonPress | EventType::Scroll | EventType::TouchBegin | EventType::TouchUpdate) {
+            LAST_INPUT.set(Instant::now());
+        }
+        gtk::glib::Propagation::Proceed
+    });
+    window.add_controller(input);
 }
 
 enum Pending {
@@ -366,7 +397,10 @@ fn build(state: &Rc<State>, wanted: &Build, filters: &[UserContentFilter]) {
         settings.set_enable_developer_extras(wanted.inspectable);
     }
     let swipes = |web: &WebView, on: bool| WebViewExt::settings(web).into_iter().for_each(|s| s.set_enable_back_forward_navigation_gestures(on));
-    web.connect_map(move |web| swipes(web, true));
+    web.connect_map(move |web| {
+        swipes(web, true);
+        watch_input(web);
+    });
     web.connect_unmap(move |web| swipes(web, false));
     web.set_hexpand(true);
     web.set_vexpand(true);

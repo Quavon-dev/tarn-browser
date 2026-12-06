@@ -435,7 +435,7 @@ fn ping(ui: Ui) {
     let active = untracked(lifecycle) == nsh_core::platform::Lifecycle::Active;
     let sent = BROWSERS.with_borrow_mut(|windows| {
         let b = windows.get_mut(&ui.window)?;
-        b.ping_page(std::time::Instant::now(), active);
+        b.ping_page(std::time::Instant::now(), active, crate::webview::input_idle());
         Some((std::mem::take(&mut b.outbox), b.hung()))
     });
     let Some((commands, hung)) = sent else { return };
