@@ -186,6 +186,21 @@ fn deleting_a_profiles_last_space_deletes_the_profile() {
 }
 
 #[test]
+fn clean_up_archives_tabs_unused_for_longer_than_settings_allow() {
+    let (_dir, mut shell) = open();
+    visit(&mut shell, "https://old.test/", "Old");
+    let old = active(&shell);
+    shell.new_tab(Some("https://new.test/"));
+    shell.core.store(false).touch_tab(old.id, 1).unwrap();
+    assert_eq!(shell.archive_unused_tabs(), 0, "archiving is off by default");
+    shell.set_archive_after(1);
+    assert!(shell.model.tab(old).is_none(), "choosing a time archives at once");
+    assert!(shell.reading_list().is_empty() && shell.bookmarks().iter().any(|b| b.url.as_deref() == Some("https://old.test/")));
+    shell.clean_up();
+    assert!(shell.notice.is_some());
+}
+
+#[test]
 fn closing_the_active_tab_goes_to_the_next_or_the_previous_one() {
     let (_dir, mut shell) = open();
     shell.new_tab(Some("https://b.test/"));

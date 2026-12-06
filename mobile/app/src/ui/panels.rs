@@ -1174,6 +1174,30 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
                         "Sleep background tabs after",
                         "Sooner when memory is short or the device saves power.",
                         tab_choices(ui, "Sleep background tabs after", SLEEP_AFTER_KEY, sleep_after_options(), SLEEP_AFTER_DEFAULT),
+                    ))
+                    .child(choice_row(
+                        "Close unused tabs after",
+                        "Clean Up and this choice move them to the Archived Tabs bookmarks.",
+                        choices(
+                            "Close unused tabs after",
+                            browser_core::closed::ARCHIVE_AFTER
+                                .iter()
+                                .enumerate()
+                                .map(|(ix, (name, _))| {
+                                    (
+                                        (*name).to_owned(),
+                                        Box::new(move || ui.read_data(|s| browser_core::closed::archive_after_index(&s.core.disk)) == ix)
+                                            as Box<dyn Fn() -> bool>,
+                                        Box::new(move || {
+                                            ui.act(|s| {
+                                                s.set_archive_after(ix);
+                                                Vec::new()
+                                            })
+                                        }) as Box<dyn Fn()>,
+                                    )
+                                })
+                                .collect(),
+                        ),
                     )),
             ))
             .child(section("New tab opens"))

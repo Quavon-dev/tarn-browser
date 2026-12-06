@@ -66,13 +66,49 @@ impl<D: Platform> Shell<D> {
     }
 
     pub fn clean_up(&mut self) {
+        if self.model.burner_shown() {
+            return;
+        }
+        let archived = self.archive_unused_tabs();
         let private = self.model.private();
         let urls: HashMap<store::Id, String> = self.model.tabs.iter().map(|t| (t.id, self.tab_url(TabKey { private, id: t.id }))).collect();
-        let Some(sorted) = browser_core::sidebar::clean_up(&mut self.model, &self.core, |t| urls.get(&t.id).cloned().unwrap_or_else(|| t.url.clone())) else {
+        let Some(sorted) =
+            browser_core::sidebar::clean_up(&mut self.model, &self.core, archived, |t| urls.get(&t.id).cloned().unwrap_or_else(|| t.url.clone()))
+        else {
             return;
         };
         self.toast_as(sorted.tone, sorted.text.clone());
         self.sort_undo = sorted.undo.map(|undo| (sorted.text, undo));
+    }
+
+    pub fn set_archive_after(&mut self, ix: usize) {
+        let Some((name, _)) = browser_core::closed::ARCHIVE_AFTER.get(ix) else { return };
+        if self.core.disk.set_setting(browser_core::closed::ARCHIVE_AFTER_SETTING, name).is_ok() {
+            self.archive_unused_tabs();
+        }
+    }
+
+    /// Archives the tabs unused for longer than Settings allows into the Archived Tabs bookmarks; the number archived.
+    pub fn archive_unused_tabs(&mut self) -> usize {
+        let Some(max_age) = browser_core::closed::archive_after(&self.core.disk) else { return 0 };
+        let now = browser_core::now();
+        let archives = self.model.archive_unused(&self.core, max_age, now);
+        let changed = !archives.is_empty();
+        let mut archived = 0;
+        for archive in archives {
+            archived += archive.stale().len();
+            let private = archive.private();
+            let urls = archive.stale().iter().map(|t| self.tab_url(TabKey { private, id: t.id })).collect();
+            let mut gone = Vec::new();
+            archive.run(&self.core, now, urls, |key| gone.push(key));
+            for key in gone {
+                self.forget(key);
+            }
+        }
+        if changed {
+            self.model.reload_space(&self.core);
+        }
+        archived
     }
 
     /// Clean Up's assistant request for the current space's loose tabs, and that space.
