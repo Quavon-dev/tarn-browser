@@ -26,7 +26,7 @@ use crate::browser::{Browser, TabKey, WindowStart, now};
 use crate::prefs::Pref;
 use store::Id;
 
-const TICK: Duration = Duration::from_millis(250);
+const TICK: Duration = Duration::from_millis(100);
 
 /// Whether the agent may use the user's profile or tabs here: not on Windows, whose views cannot
 /// turn passkeys off yet (`docs/port-backlog.md`).
@@ -409,7 +409,11 @@ fn run_op(run: u64, tab: Option<TabKey>, op: Op, cx: &mut App) {
                 }
                 Op::Script(source) => view.agent(&source, move |raw| send(Raw::Script(raw))),
                 Op::Text(page) => view.page_text(&page, MAX_TEXT_CHARS, move |_, text| send(Raw::Text(text))),
-                Op::Screenshot => view.snapshot_png(Some(agent::SCREENSHOT_WIDTH), move |png| send(Raw::Png(png.map(|p| engine::agent_scripts::base64(&p))))),
+                Op::Screenshot => {
+                    // WebKit on macOS takes the width in points; the agent gets SCREENSHOT_WIDTH pixels, not a Retina double.
+                    let scale = if cfg!(target_os = "macos") { f64::from(window.scale_factor()).max(1.) } else { 1. };
+                    view.snapshot_png(Some(agent::SCREENSHOT_WIDTH / scale), move |png| send(Raw::Png(png.map(|p| engine::agent_scripts::base64(&p)))))
+                }
                 Op::Open(_) | Op::Load(_) | Op::Follow(_) | Op::Close => {}
             }
             None

@@ -33,6 +33,15 @@ pub enum Act<'a> {
     },
     /// Submit the form of a field the agent already typed into, after the user allowed it.
     Submit,
+    /// Click at, or with `to` drag from, a point of the tab's latest screenshot, `width` pixels
+    /// wide and taken of the document `doc`.
+    Point {
+        x: u32,
+        y: u32,
+        to: Option<(u32, u32)>,
+        width: u32,
+        doc: &'a str,
+    },
     /// Put a file the user allowed into a file field; `data` is its bytes in base64.
     Upload {
         name: &'a str,
@@ -58,7 +67,8 @@ pub enum AgentScript<'a> {
         text: Option<&'a str>,
     },
     /// Answers "1:" while a password, payment or one-time-code field holds a value, else "0:",
-    /// followed by a token of the document, which a new document does not share.
+    /// followed by a token of the document, which a new document does not share, and of its
+    /// viewport size and scroll position.
     Sensitive {
         signed_in: bool,
     },
@@ -69,6 +79,10 @@ st.secret = st.secret || new WeakSet();
 st.password = st.password || new WeakSet();
 st.filled = st.filled || new WeakMap();
 if (!st.hiding) { st.hiding = true; addEventListener('pagehide', () => { st.doc = Math.random().toString(36).slice(2) + Date.now().toString(36); }, true); }
+if (st.moves === undefined) { st.moves = 0; st.moved = () => { st.moves++; }; st.watched = new WeakSet(); st.seen = 0; addEventListener('resize', st.moved); }
+const shadowRoots = [];
+const watch = root => { if (!st.watched.has(root)) { st.watched.add(root); st.seen++; root.addEventListener('scroll', st.moved, true); } for (const host of root.querySelectorAll('*')) if (host.shadowRoot) { shadowRoots.push(host.shadowRoot); watch(host.shadowRoot); } };
+watch(document);
 const sensitive = el => {
     if (!el || !/^(input|select)$/.test(el.localName)) return false;
     if (el.type === 'password') st.password.add(el);
@@ -80,6 +94,9 @@ const sensitive = el => {
     if (password) st.password.add(el);
     return hit;
 };
+const VIEW = () => [innerWidth, innerHeight, scrollX, scrollY, st.moves + ':' + st.seen + ':' + shadowRoots.length].join();
+const up = el => el.assignedSlot || el.parentElement || (el.getRootNode() instanceof ShadowRoot ? el.getRootNode().host : null);
+const composedClosest = (el, sel) => { for (let e = el; e; e = up(e)) if (e.matches(sel)) return e; return null; };
 const ours = el => st.filled.has(el) && st.filled.get(el) === el.value;
 const userField = el => /^(input|select|textarea)$/.test(el.localName) && !(el.localName === 'input' && /^(checkbox|radio|submit|button|reset|image|file|range|color|hidden)$/.test(el.type)) && !ours(el);
 const foreignFrame = (root = document) => [...root.querySelectorAll('iframe,frame')].some(f => { let d = null; try { d = f.contentDocument; } catch (e) {} return !d || foreignFrame(d); });
@@ -134,11 +151,11 @@ if (filledSensitive()) lines.push('Note: a password or payment field holds a val
 return lines.join('\n');";
 
 const ACT: &str = r"const asked = st.typed && st.typed.deref();
-const el = target === 0 ? (confirmed ? asked : (document.activeElement || document.body)) : (st.map.get(target) && st.map.get(target).deref());
-if (!el || !el.isConnected || (target === 0 && confirmed && el !== document.activeElement)) return 'stale';
+const el = act.kind === 'point' ? document.documentElement : target === 0 ? (confirmed ? asked : (document.activeElement || document.body)) : (st.map.get(target) && st.map.get(target).deref());
+if (!el || !el.isConnected || (act.kind !== 'point' && target === 0 && confirmed && el !== document.activeElement)) return 'stale';
 const secretFilled = filledSensitive();
 const guard = (submitting) => !confirmed && (secretFilled || (submits && submitting));
-const submitter = el => { const c = el.closest('button,input[type=submit],input[type=image]'); if (!c || !(c.form || c.closest('form'))) return false; const t = (c.getAttribute('type') || '').toLowerCase(); return c.localName !== 'button' || (t !== 'button' && t !== 'reset'); };
+const submitter = el => { const c = composedClosest(el, 'button,input[type=submit],input[type=image]'); if (!c || !(c.form || composedClosest(c, 'form'))) return false; const t = (c.getAttribute('type') || '').toLowerCase(); return c.localName !== 'button' || (t !== 'button' && t !== 'reset'); };
 const ask = () => { st.typed = new WeakRef(el); return 'confirm'; };
 const flash = el => { if (!el.style) return; const before = el.style.outline; el.style.outline = '3px solid #ff9500'; setTimeout(() => { el.style.outline = before; }, 700); };
 const center = el => { const r = el.getBoundingClientRect(); return { clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 }; };
@@ -168,6 +185,42 @@ const run = () => { switch (act.kind) {
         fire(el, 'pointerup', Object.assign({ isPrimary: true, button: 0 }, at));
         fire(el, 'mouseup', Object.assign({ button: 0 }, at));
         el.click();
+        return 'ok';
+    }
+    case 'point': {
+        if (act.doc !== st.doc + '|' + VIEW()) return 'error:the page changed, scrolled or resized since the screenshot; take a new screenshot';
+        const scale = innerWidth / act.width;
+        const at = (x, y) => ({ clientX: x * scale, clientY: y * scale });
+        const hit = p => {
+            if (p.clientX >= innerWidth || p.clientY >= innerHeight) return null;
+            let e = document.elementFromPoint(p.clientX, p.clientY);
+            for (let inner; e && e.shadowRoot && (inner = e.shadowRoot.elementFromPoint(p.clientX, p.clientY)) && inner !== e;) e = inner;
+            return e;
+        };
+        const from = at(act.x, act.y), to = act.to ? at(act.to[0], act.to[1]) : from;
+        const start = hit(from), end = hit(to);
+        if (!start || !end) return 'error:the point is outside the visible page; take a new screenshot';
+        if ([start, end].some(e => /^(iframe|frame|embed|object)$/.test(e.localName))) return 'error:the point is inside a frame Tarn cannot reach';
+        const asked = st.point && st.point.map(r => r.deref());
+        if (confirmed && !(asked && asked[0] === start && asked[1] === end)) return 'error:the page changed since the user was asked; take a new screenshot';
+        if (!confirmed) st.point = [new WeakRef(start), new WeakRef(end)];
+        if (guard(submitter(start) || submitter(end))) return 'confirm';
+        flash(start);
+        const send = (t, p, kind, buttons) => {
+            fire(t, 'pointer' + kind, Object.assign({ isPrimary: true, pointerId: 1, pointerType: 'mouse', button: kind === 'move' ? -1 : 0, buttons }, p));
+            fire(t, 'mouse' + kind, Object.assign({ button: 0, buttons }, p));
+        };
+        send(start, from, 'down', 1);
+        if (start.focus) start.focus({ preventScroll: true });
+        // Steps of one CSS pixel (at most 2000), so a control that follows the pointer stays under it as with a mouse.
+        const steps = act.to ? Math.min(2000, Math.max(1, Math.ceil(Math.hypot(to.clientX - from.clientX, to.clientY - from.clientY)))) : 0;
+        for (let i = 1; i <= steps; i++) {
+            const p = { clientX: from.clientX + (to.clientX - from.clientX) * i / steps, clientY: from.clientY + (to.clientY - from.clientY) * i / steps };
+            send(hit(p) || end, p, 'move', 1);
+        }
+        const last = hit(to) || end;
+        send(last === end || !submitter(last) ? last : end, to, 'up', 0);
+        if (!act.to) fire(start, 'click', Object.assign({ button: 0, detail: 1 }, from));
         return 'ok';
     }
     case 'type': {
@@ -237,9 +290,10 @@ const run = () => { switch (act.kind) {
     }
 }
 return 'error:unknown action'; };
-addEventListener('submit', catcher, true);
+const roots = [window, ...shadowRoots];
+for (const root of roots) root.addEventListener('submit', catcher, true);
 let out;
-try { out = run(); } finally { removeEventListener('submit', catcher, true); }
+try { out = run(); } finally { for (const root of roots) root.removeEventListener('submit', catcher, true); }
 if (caught && out.startsWith('ok')) { st.typed = new WeakRef(el); return act.kind === 'type' ? 'confirm:typed' : 'confirm'; }
 return out;";
 
@@ -255,6 +309,10 @@ impl AgentScript<'_> {
                     Act::Key(key) => format!("{{ kind: 'key', key: {} }}", js_string(key)),
                     Act::Scroll { down } => format!("{{ kind: 'scroll', down: {down} }}"),
                     Act::Submit => "{ kind: 'submit' }".to_string(),
+                    Act::Point { x, y, to, width, doc } => {
+                        let to = to.map_or("null".to_string(), |(x, y)| format!("[{x}, {y}]"));
+                        format!("{{ kind: 'point', x: {x}, y: {y}, to: {to}, width: {}, doc: {} }}", width.max(&1), js_string(doc))
+                    }
                     Act::Upload { name, mime, data } => {
                         format!("{{ kind: 'upload', name: {}, mime: {}, data: {} }}", js_string(name), js_string(mime), js_string(data))
                     }
@@ -262,7 +320,7 @@ impl AgentScript<'_> {
                 format!("const target = {target}, confirmed = {confirmed}, submits = {submits}, act = {act};\n{COMMON}\n{ACT}")
             }
             AgentScript::Sensitive { signed_in } => format!(
-                "const signedIn = {signed_in};\n{COMMON}\nreturn (filledSensitive(signedIn && userField) || (signedIn && foreignFrame()) ? '1:' : '0:') + st.doc;"
+                "const signedIn = {signed_in};\n{COMMON}\nreturn (filledSensitive(signedIn && userField) || (signedIn && foreignFrame()) ? '1:' : '0:') + st.doc + '|' + VIEW();"
             ),
             AgentScript::Wait { text } => format!(
                 "const want = {};\nreturn document.readyState === 'complete' && (!want || (document.body && document.body.innerText.includes(want))) ? '1' : '';",
@@ -297,6 +355,19 @@ mod tests {
             AgentScript::Act { target: 2, act: Act::Upload { name: hostile, mime: "text/plain", data: "QQ==" }, confirmed: true, submits: false }.source();
         assert!(upload.starts_with("const target = 2, confirmed = true, submits = false, act = { kind: 'upload', name: \""));
         assert!(!upload.contains("'; alert(1)"));
+    }
+
+    #[test]
+    fn a_point_is_sent_as_numbers() {
+        let drag =
+            AgentScript::Act { target: 0, act: Act::Point { x: 10, y: 20, to: Some((30, 40)), width: 0, doc: "d" }, confirmed: false, submits: true }.source();
+        assert!(
+            drag.starts_with("const target = 0, confirmed = false, submits = true, act = { kind: 'point', x: 10, y: 20, to: [30, 40], width: 1, doc: \"d\" };")
+        );
+        let click = AgentScript::Act { target: 0, act: Act::Point { x: 1, y: 2, to: None, width: 1280, doc: "d" }, confirmed: false, submits: false }.source();
+        assert!(click.contains("act = { kind: 'point', x: 1, y: 2, to: null, width: 1280, doc: \"d\" };"));
+        assert!(click.contains("if (act.doc !== st.doc + '|' + VIEW()) return 'error:"), "a point holds only in the view of its screenshot");
+        assert!(AgentScript::Sensitive { signed_in: false }.source().ends_with(" + st.doc + '|' + VIEW();"));
     }
 
     #[test]
