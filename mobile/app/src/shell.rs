@@ -149,6 +149,15 @@ pub enum Effect {
     Open(String),
     PagePost(String, engine::tarn_ext::PageKind, String),
     PageServers(String, Value),
+    /// One batch of a page's text for the device's translator.
+    Translate {
+        key: TabKey,
+        page: String,
+        start: usize,
+        texts: Vec<String>,
+        source: String,
+        target: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -210,6 +219,7 @@ pub struct Shell<D: Platform> {
     pub stills: browser_core::gesture::Stills<TabKey>,
     pub player: browser_core::media::Player,
     pub(crate) auto_pip: browser_core::media::AutoPip,
+    pub translation: crate::translate::Translation,
     /// Insert Snippet waiting for its answer: the tab and the request.
     pub inserting: Option<(TabKey, u64)>,
     /// The tab and committed address Insert Snippet opened on.
@@ -317,6 +327,7 @@ impl<D: Platform> Shell<D> {
             stills: Default::default(),
             player: Default::default(),
             auto_pip: Default::default(),
+            translation: crate::translate::Translation::new(crate::platform::translates()),
             inserting: None,
             snippet_page: None,
             switched_at: None,
@@ -812,6 +823,7 @@ impl<D: Platform> Shell<D> {
         }
         self.visits.remove(&key);
         self.crashed.remove(&key);
+        self.translation.forget(key);
     }
 
     pub fn reopen_closed(&mut self) -> bool {

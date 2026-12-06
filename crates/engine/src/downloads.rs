@@ -246,6 +246,31 @@ pub fn pdf_name(suggested: &str) -> String {
     if name.to_ascii_lowercase().ends_with(".pdf") { name } else { sanitize_filename(&format!("{name}.pdf")) }
 }
 
+/// The name for the PDF shown as the page at `page`: the response's suggested name, else the
+/// address's last path segment.
+pub fn shown_pdf_name(suggested: Option<&str>, page: Option<&url::Url>) -> String {
+    let last = page.and_then(|p| p.path_segments()?.next_back().and_then(percent_decode));
+    pdf_name(suggested.map(str::to_owned).filter(|s| !s.is_empty()).or(last).as_deref().unwrap_or_default())
+}
+
+/// `raw` with its `%XX` escapes decoded, or `None` when an escape is malformed or the result is not UTF-8.
+pub fn percent_decode(raw: &str) -> Option<String> {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let hex = std::str::from_utf8(bytes.get(i + 1..i + 3)?).ok()?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
 fn truncate_keeping_extension(name: &str) -> String {
     if name.len() <= MAX_NAME_BYTES {
         return name.to_owned();
@@ -466,6 +491,15 @@ mod tests {
         assert_eq!(pdf_name(""), "download.pdf");
         let long = pdf_name(&"a".repeat(400));
         assert!(long.len() <= MAX_NAME_BYTES && long.ends_with(".pdf"));
+    }
+
+    #[test]
+    fn a_shown_pdf_is_named_by_its_response_else_its_address() {
+        let page = url::Url::parse("https://example.test/papers/Annual%20Report?v=2").unwrap();
+        assert_eq!(shown_pdf_name(Some("q3.pdf"), Some(&page)), "q3.pdf");
+        assert_eq!(shown_pdf_name(None, Some(&page)), "Annual Report.pdf");
+        assert_eq!(shown_pdf_name(Some(""), Some(&url::Url::parse("https://example.test/").unwrap())), "download.pdf");
+        assert_eq!(shown_pdf_name(None, None), "download.pdf");
     }
 
     #[cfg(windows)]

@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: The Tarn contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! On-device page translation with Apple's Translation framework (macOS 26 and later), through
-//! the Swift shim in `translation.swift`. Only language packs already installed in System Settings
-//! are used; the session cannot download one, so translating never leaves the Mac.
+//! On-device page translation with Apple's Translation framework (macOS and iOS 26 and later),
+//! through the Swift shim in `translation.swift`. Only language packs already installed are used;
+//! the session cannot download one, so translating never leaves the device.
 
 /// Text nodes read from one page, and characters in each node and in all of them.
 pub const MAX_NODES: usize = 2_000;
@@ -37,8 +37,31 @@ pub enum Step {
 }
 
 impl Step {
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    pub(crate) fn script(&self) -> String {
+    /// The step as a component command's arguments, for shells that run it in another process.
+    pub fn args(&self) -> serde_json::Value {
+        match self {
+            Step::Language => serde_json::json!({ "step": "language" }),
+            Step::Read => serde_json::json!({ "step": "read" }),
+            Step::Write { start, texts } => serde_json::json!({ "step": "write", "start": start, "texts": texts }),
+        }
+    }
+
+    /// A command's arguments as a step; a write past the nodes a page can have, or larger than a
+    /// batch, is refused.
+    pub fn from_args(args: &serde_json::Value) -> Option<Step> {
+        match args.get("step")?.as_str()? {
+            "language" => Some(Step::Language),
+            "read" => Some(Step::Read),
+            "write" => {
+                let start = usize::try_from(args.get("start")?.as_u64()?).ok().filter(|s| *s < MAX_NODES)?;
+                let texts: Vec<String> = serde_json::from_value(args.get("texts")?.clone()).ok()?;
+                (texts.len() <= BATCH).then_some(Step::Write { start, texts })
+            }
+            _ => None,
+        }
+    }
+
+    pub fn script(&self) -> String {
         match self {
             Step::Language => "return (document.documentElement.lang || '').slice(0, 35);".into(),
             Step::Read => format!(
@@ -91,7 +114,7 @@ pub enum TranslateError {
     Failed,
 }
 
-#[cfg(all(target_os = "macos", feature = "translation"))]
+#[cfg(all(any(target_os = "macos", target_os = "ios"), feature = "translation"))]
 mod ffi {
     use std::ffi::{CStr, CString, c_char, c_void};
 
@@ -133,7 +156,7 @@ mod ffi {
     }
 }
 
-#[cfg(all(target_os = "macos", feature = "translation"))]
+#[cfg(all(any(target_os = "macos", target_os = "ios"), feature = "translation"))]
 pub use ffi::translate;
 
 /// The user's preferred languages, first the one pages are translated into.
@@ -209,6 +232,18 @@ mod tests {
         assert!(script.contains("n.data = ") && script.contains("Node.TEXT_NODE") && !script.contains("innerHTML"));
         assert!(script.contains(r#"["<b>x</b>","#), "{script}");
         assert!(script.contains("nodes[64 + i]"));
+    }
+
+    #[test]
+    fn steps_cross_a_process_as_bounded_arguments() {
+        let write = Step::Write { start: 64, texts: vec!["Hallo".into()] };
+        assert!(matches!(Step::from_args(&write.args()), Some(Step::Write { start: 64, texts }) if texts == ["Hallo"]));
+        assert!(matches!(Step::from_args(&Step::Read.args()), Some(Step::Read)));
+        assert!(matches!(Step::from_args(&Step::Language.args()), Some(Step::Language)));
+        let too_many = serde_json::json!({ "step": "write", "start": 0, "texts": vec!["x"; BATCH + 1] });
+        assert!(Step::from_args(&too_many).is_none());
+        assert!(Step::from_args(&serde_json::json!({ "step": "write", "start": MAX_NODES, "texts": [] })).is_none());
+        assert!(Step::from_args(&serde_json::json!({ "step": "eval" })).is_none());
     }
 
     #[test]

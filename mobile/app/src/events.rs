@@ -153,7 +153,7 @@ impl<D: Platform> Shell<D> {
             crate::extensions::MESSAGE => return self.extension_message(key, data, std::time::Instant::now()),
             crate::extensions::MENU => return self.extension_menu_clicked(key, data, std::time::Instant::now()),
             "article" | "pageText" | "pageSource" | "iconLinks" | "iconData" | "textFound" | "picked" | "shielded" | "mediaState" | "pageKeep"
-            | "liveItems" | "pictureInPicture" => {
+            | "liveItems" | "pictureInPicture" | "translationStep" => {
                 return self.script_event(key, name, data);
             }
             "found" if self.model.active == Some(key) => {

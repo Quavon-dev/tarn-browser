@@ -17,6 +17,7 @@ pub mod snippets;
 pub mod tab_actions;
 pub mod theme;
 pub mod themes;
+pub mod translate;
 pub mod ui;
 
 pub use ui::App;

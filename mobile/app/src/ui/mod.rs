@@ -280,7 +280,7 @@ impl Ui {
         if changed {
             self.changes.update(|r| *r += 1);
         }
-        dispatch(effects);
+        dispatch(self, effects);
         if SHELL.with(|s| s.borrow_mut().as_mut().is_some_and(|s| std::mem::take(&mut s.ext.show_popup))) {
             self.show(Screen::ExtensionPopup);
         }
@@ -291,7 +291,7 @@ impl Ui {
         thread_local!(static DRAWN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
         let (effects, _) = apply(f);
         let hung = SHELL.with(|s| s.borrow().as_ref().is_some_and(AppShell::hung));
-        dispatch(effects);
+        dispatch(self, effects);
         if DRAWN.with(|d| d.replace(hung)) != hung {
             self.act_on_screen(|_| Vec::new());
         }
@@ -539,7 +539,7 @@ fn apply(f: impl FnOnce(&mut AppShell) -> Vec<Effect>) -> (Vec<Effect>, Option<P
     })
 }
 
-fn dispatch(effects: Vec<Effect>) {
+fn dispatch(ui: Ui, effects: Vec<Effect>) {
     for effect in effects {
         match effect {
             Effect::Command(key, name, args) => VIEWS.with(|v| {
@@ -552,6 +552,12 @@ fn dispatch(effects: Vec<Effect>) {
             Effect::Open(url) => {
                 spawn(async move {
                     let _ = open_url(url).await;
+                });
+            }
+            Effect::Translate { key, page, start, texts, source, target } => {
+                spawn(async move {
+                    let result = crate::platform::translate(texts, source, target).await;
+                    ui.act_on_screen(|s| s.translated(key, &page, start, result));
                 });
             }
         }
@@ -866,6 +872,10 @@ fn notice(ui: Ui) -> impl IntoElement {
                             .child(dynamic(move || {
                                 ui.read(|s| s.can_open_notification())
                                     .then(|| tarn_nsh_shared::controls::toast_action("Open", move || ui.act(|s| s.open_notification())))
+                            }))
+                            .child(dynamic(move || {
+                                ui.read(|s| s.translation_action())
+                                    .map(|name| tarn_nsh_shared::controls::toast_action(name, move || ui.act_on_screen(|s| s.take_translation_action())))
                             }))
                             .child(dynamic(move || {
                                 ui.read(|s| s.can_undo_sort()).then(|| {

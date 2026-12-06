@@ -345,6 +345,46 @@ fn a_playing_video_floats_while_its_tab_is_away_and_comes_back_with_it() {
 }
 
 #[test]
+fn a_page_in_another_language_is_offered_translation_on_the_device() {
+    let (_dir, mut shell) = open();
+    shell.translation.available = true;
+    let finished = visit(&mut shell, "https://de.test/", "Seite");
+    let key = active(&shell);
+    let asked = command(&finished, "translationStep").expect("the page is asked for its language").clone();
+    assert_eq!(asked["step"], "language");
+    shell.event(key, "translationStep", &json!({ "seq": seq(&asked), "url": "https://de.test/", "text": "de-DE" }), 3);
+    assert_eq!(shell.translation_action(), Some("Translate"));
+
+    let read = shell.take_translation_action();
+    let args = command(&read, "translationStep").expect("the page's text is read").clone();
+    assert_eq!(args["step"], "read");
+    let batch = shell.event(key, "translationStep", &json!({ "seq": seq(&args), "url": "https://de.test/", "text": r#"["Hallo"]"# }), 4);
+    assert!(matches!(&batch[..], [Effect::Translate { start: 0, texts, source, .. }] if texts == &["Hallo"] && source == "de"));
+    let written = shell.translated(key, "https://de.test/", 0, Ok(vec!["Hello".into()]));
+    assert_eq!(command(&written, "translationStep"), Some(&json!({ "step": "write", "start": 0, "texts": ["Hello"] })));
+    assert_eq!(shell.translation_action(), Some("Show Original"));
+    assert!(command(&shell.take_translation_action(), "reload").is_some());
+
+    assert!(command(&visit(&mut shell, "https://de.test/other", "Andere"), "translationStep").is_none(), "offered once per host");
+    shell.set_default_level(shield::ShieldLevel::Lockdown);
+    assert!(command(&visit(&mut shell, "https://fr.test/", "Page"), "translationStep").is_none(), "never under Lockdown");
+}
+
+#[test]
+fn closing_the_private_space_forgets_its_translation_offers() {
+    let (_dir, mut shell) = open();
+    shell.translation.available = true;
+    shell.enter_private();
+    let asked = command(&visit(&mut shell, "https://de.test/", "Seite"), "translationStep").expect("a private page is asked too").clone();
+    shell.event(active(&shell), "translationStep", &json!({ "seq": seq(&asked), "url": "https://de.test/", "text": "de" }), 3);
+    assert_eq!(shell.translation_action(), Some("Translate"));
+    shell.close_private();
+    assert_eq!(shell.translation_action(), None);
+    shell.enter_private();
+    assert!(command(&visit(&mut shell, "https://de.test/", "Seite"), "translationStep").is_some(), "the next private space starts with no offers");
+}
+
+#[test]
 fn snippets_expand_in_the_address_bar_and_insert_only_on_request() {
     let (_dir, mut shell) = open();
     visit(&mut shell, "https://form.test/", "Form");
