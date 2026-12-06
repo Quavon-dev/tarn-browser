@@ -946,6 +946,7 @@ fn back(ui: Ui) -> bool {
 
 #[component]
 pub fn App() -> impl IntoElement {
+    engine::startup::mark("main");
     // Before the shell opens, so its first theme already knows whether glass can be drawn.
     tarn_nsh_shared::glass::set_available(cfg!(target_os = "ios") && os_version().0 >= 26);
     tarn_nsh_shared::motion::set_from_origin(true);
@@ -1167,6 +1168,7 @@ pub fn App() -> impl IntoElement {
     filters::start(ui);
     space_share::opened(ui);
     let confirmations = tarn_nsh_shared::confirm::layer(ui.confirmations);
+    engine::startup::mark("first window render");
     tarn_nsh_shared::motion::watching(view())
         .flex_1()
         .pt_safe_area()

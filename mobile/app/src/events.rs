@@ -212,6 +212,7 @@ impl<D: Platform> Shell<D> {
             self.crashed.remove(&key);
         }
         if committed {
+            engine::startup::mark("first page commit");
             self.record_visit(key, &url, &title, now);
             if self.model.note_page(&self.core, key, &url) {
                 self.model.reload_space(&self.core);
