@@ -1615,9 +1615,7 @@ final class TarnWebView implements NshComponent {
             Hooks.log("verdict=" + verdict + " us=" + (System.nanoTime() - start) / 1000 + " kind=" + kind
                     + " url=" + target + " top=" + (current == null ? null : current.url())
                     + " pending=" + (next == null ? null : next.url()));
-            if (verdict == Native.VERDICT_ALLOW) return null;
-            emit("blocked", "url", target, "reason", verdict == Native.VERDICT_BLOCK ? "shield" : "https_only");
-            return refused();
+            return verdict == Native.VERDICT_ALLOW ? null : refused();
         }
 
         private WebResourceResponse mainFrame(String target) {

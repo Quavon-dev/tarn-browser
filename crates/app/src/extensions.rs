@@ -542,7 +542,9 @@ impl Browser {
     }
 
     pub fn set_extension_downloads(&mut self, on: bool, cx: &mut Context<Self>) {
-        self.core.disk.set_setting(DOWNLOADS_SETTING, if on { "on" } else { "off" }).ok();
+        if self.core.disk.set_setting(DOWNLOADS_SETTING, if on { "on" } else { "off" }).is_err() {
+            self.show_toast_as(browser_core::toast::Tone::Warning, browser_core::prefs::not_saved(DOWNLOADS_SETTING), None, cx);
+        }
         cx.notify();
     }
 

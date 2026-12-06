@@ -49,9 +49,8 @@ impl Host for Looks {
     fn system_light(self) -> bool {
         !dark()
     }
-    fn set_logo(self, original: bool) -> bool {
+    fn set_logo(self, original: bool) {
         super::set_pref(browser_core::prefs::ORIGINAL_LOGO, original);
-        self.with_store(|s| browser_core::prefs::ORIGINAL_LOGO.on(s) == original)
     }
     fn open_link(self, url: &'static str) {
         self.0.panel.set(super::Panel::None);

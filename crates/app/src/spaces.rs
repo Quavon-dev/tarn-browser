@@ -19,7 +19,7 @@ use ui::text_input::{TextInput, TextInputEvent};
 use ui::theme::{PROFILE_COLORS, TEXT_SMALL, TOOLBAR_HEIGHT, Theme};
 
 pub use browser_core::space_card::space_name;
-use browser_core::space_card::{SpaceDraft, custom_color};
+use browser_core::space_card::{SpaceDraft, custom_color, step_profile_color};
 use browser_core::theme::ThemeRef;
 use browser_core::theme_library::space_choice;
 
@@ -300,7 +300,7 @@ impl Browser {
             schedule: card.schedule,
             theme: card.theme.clone(),
             profile_name: editor.name.read(cx).text().to_owned(),
-            profile_color: PROFILE_COLORS[editor.color].0.into(),
+            profile_color: browser_core::space_card::profile_color_name(editor.color, &PROFILE_COLORS).into(),
         })
     }
 
@@ -352,7 +352,7 @@ impl Browser {
                     let ix = profiles.iter().position(|p| *p == card.profile).unwrap_or(0);
                     card.profile = profiles[wrap(ix, profiles.len())];
                 }
-                Some(Field::ProfileColor) => e.color = wrap(e.color, PROFILE_COLORS.len()),
+                Some(Field::ProfileColor) => e.color = step_profile_color(e.color, step, false, PROFILE_COLORS.len()),
                 Some(Field::Color) => card.color = wrap(card.color.map_or(0, |c| c + 1), CUSTOM + 2).checked_sub(1),
                 Some(Field::Icon) => card.icon = wrap(card.icon, SPACE_ICONS.len()),
                 Some(Field::Theme) => card.theme = space_choice(&card.themes, card.theme.as_ref(), step).and_then(|(id, _)| id.clone()),
@@ -551,7 +551,7 @@ pub(crate) fn parts(b: &Browser, editor: &ProfileEditor, card: &SpaceCard, windo
                 .child(div().pt_1().child(caption("Profile Name")))
                 .child(input(editor.name.focus_handle(cx).is_focused(window)).child(editor.name.clone()))
                 .child(div().pt_1().child(caption("Profile Color")))
-                .child(color_row("new-profile-color", Some(editor.color), false, ring(Field::ProfileColor), cx, |e, ix| e.color = ix.unwrap_or(e.color), None));
+                .child(color_row("new-profile-color", editor.color, false, ring(Field::ProfileColor), cx, |e, ix| e.color = ix, None));
         }
         body = body.child(div().pt_1().child(caption("Space Name")));
     } else {

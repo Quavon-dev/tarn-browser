@@ -522,6 +522,27 @@ fn the_window_reopens_on_its_space_and_tab() {
 }
 
 #[test]
+fn a_tab_whose_first_page_never_loaded_reopens_at_it() {
+    let dir = tempfile::tempdir().unwrap();
+    {
+        let mut b = Browser::open(dir.path());
+        let shown = active(&b);
+        b.on_event(shown, "committed", &json!({ "url": "https://a.test/", "title": "A" }));
+        b.navigate_in("https://ignored.test/", false);
+        b.new_tab(START_URL);
+        for typed in ["https://b.test/", "https://c.test/", "https://d.test/"] {
+            b.navigate_in(typed, false);
+        }
+        let other = b.new_tab(START_URL).unwrap();
+        b.load(other, "https://extension.test/");
+    }
+    let b = Browser::open(dir.path());
+    let mut urls: Vec<_> = b.model.tabs.iter().map(|t| t.url.as_str()).collect();
+    urls.sort();
+    assert_eq!(urls, [START_URL, "https://a.test/", "https://d.test/"], "a load the address field did not start is not kept before it commits");
+}
+
+#[test]
 fn only_the_most_recent_tabs_stay_live() {
     let (_dir, mut b) = browser();
     let first = active(&b);
@@ -753,4 +774,54 @@ fn a_plain_http_load_an_https_only_level_stops_shows_the_https_page() {
     assert_eq!(b.pages[&key].https.as_ref().map(|p| p.url.as_str()), Some("https://plain.test/b"));
     b.leave_blocked();
     assert!(b.pages[&key].https.is_none());
+}
+
+#[test]
+fn a_switch_the_store_refuses_keeps_its_stored_value_and_warns() {
+    let (dir, mut b) = browser();
+    let writer = store::Store::open(dir.path()).unwrap();
+    writer
+        .batch(|s| {
+            s.set_setting("held", "on")?;
+            b.set_pref(browser_core::prefs::NEW_TAB_START_PAGE, false);
+            Ok(())
+        })
+        .unwrap();
+    assert!(b.pref(browser_core::prefs::NEW_TAB_START_PAGE));
+    let toast = b.toast.as_ref().unwrap();
+    assert_eq!((toast.text.as_str(), toast.tone), ("Tarn could not save this setting.", browser_core::toast::Tone::Warning));
+}
+
+#[test]
+fn a_setting_the_store_refuses_keeps_its_stored_value_and_warns() {
+    let (dir, mut b) = browser();
+    let writer = store::Store::open(dir.path()).unwrap();
+    writer
+        .batch(|s| {
+            s.set_setting("held", "on")?;
+            b.toggle_setting(browser_core::theme_fetch::DOWNLOADS_SETTING);
+            Ok(())
+        })
+        .unwrap();
+    assert!(b.setting_on(browser_core::theme_fetch::DOWNLOADS_SETTING));
+    let toast = b.toast.as_ref().unwrap();
+    assert_eq!((toast.text.as_str(), toast.tone), ("Tarn could not save this setting.", browser_core::toast::Tone::Warning));
+}
+
+#[test]
+fn a_blocking_switch_the_store_refuses_keeps_its_stored_value_and_warns() {
+    let (dir, mut b) = browser();
+    let before = b.set_categories();
+    let writer = store::Store::open(dir.path()).unwrap();
+    writer
+        .batch(|s| {
+            s.set_setting("held", "on")?;
+            b.toggle_set(shield::Category::Malware);
+            b.toggle_set(shield::Category::Adult);
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(b.set_categories(), before);
+    let toast = b.toast.as_ref().unwrap();
+    assert_eq!((toast.text.as_str(), toast.tone), ("Tarn could not save this setting.", browser_core::toast::Tone::Warning));
 }
