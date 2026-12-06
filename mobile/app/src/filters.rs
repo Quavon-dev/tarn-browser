@@ -68,10 +68,9 @@ impl<D: Platform> Shell<D> {
     }
 
     /// Flips a domain-set switch; the sets of what is now off go at once, without reading the cache.
-    pub fn toggle_set_switch(&self, key: &str) -> SetsChange {
+    pub fn toggle_set_switch(&mut self, key: &str) -> Option<SetsChange> {
         let on = !self.filter_switch(key);
-        self.set_filter_switch(key, on);
-        self.sets_change()
+        self.set_filter_switch(key, on).then(|| self.sets_change())
     }
 
     pub fn sets_change(&self) -> SetsChange {

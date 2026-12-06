@@ -638,6 +638,7 @@ impl<D: Platform> Shell<D> {
     pub fn set_setting_on(&mut self, key: &str, on: bool) -> Vec<Effect> {
         if self.core.disk.set_setting(key, if on { "on" } else { "off" }).is_err() {
             self.toast_as(browser_core::toast::Tone::Warning, browser_core::prefs::not_saved(key));
+            return Vec::new();
         }
         if key == crate::scripts::HISTORY_TEXT && !on {
             self.core.disk.clear_history_text().ok();

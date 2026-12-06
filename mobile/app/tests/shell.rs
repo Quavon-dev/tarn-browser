@@ -352,7 +352,7 @@ fn site_and_default_levels_reach_the_component() {
 fn settings_persist() {
     let dir = tempfile::tempdir().unwrap();
     {
-        let shell = TestShell::open(dir.path());
+        let mut shell = TestShell::open(dir.path());
         shell.set_search_engine(2);
         assert!(shell.filter_switch("block_ads"));
         shell.set_filter_switch("block_ads", false);

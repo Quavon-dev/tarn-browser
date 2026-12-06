@@ -786,3 +786,21 @@ fn a_setting_the_store_refuses_keeps_its_stored_value_and_warns() {
     let toast = b.toast.as_ref().unwrap();
     assert_eq!((toast.text.as_str(), toast.tone), ("Tarn could not save this setting.", browser_core::toast::Tone::Warning));
 }
+
+#[test]
+fn a_blocking_switch_the_store_refuses_keeps_its_stored_value_and_warns() {
+    let (dir, mut b) = browser();
+    let before = b.set_categories();
+    let writer = store::Store::open(dir.path()).unwrap();
+    writer
+        .batch(|s| {
+            s.set_setting("held", "on")?;
+            b.toggle_set(shield::Category::Malware);
+            b.toggle_set(shield::Category::Adult);
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(b.set_categories(), before);
+    let toast = b.toast.as_ref().unwrap();
+    assert_eq!((toast.text.as_str(), toast.tone), ("Tarn could not save this setting.", browser_core::toast::Tone::Warning));
+}

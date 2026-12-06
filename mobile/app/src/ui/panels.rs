@@ -1318,7 +1318,7 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
                                                         if *key == "block_malware" {
                                                             let mut change = None;
                                                             ui.act(|s| {
-                                                                change = Some(s.toggle_set_switch(key));
+                                                                change = s.toggle_set_switch(key);
                                                                 Vec::new()
                                                             });
                                                             if let Some(change) = change {
@@ -1326,11 +1326,14 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
                                                             }
                                                             return;
                                                         }
+                                                        let mut saved = false;
                                                         ui.act(|s| {
-                                                            s.set_filter_switch(key, !s.filter_switch(key));
+                                                            saved = s.set_filter_switch(key, !s.filter_switch(key));
                                                             Vec::new()
                                                         });
-                                                        super::filters::switched(ui);
+                                                        if saved {
+                                                            super::filters::switched(ui);
+                                                        }
                                                     },
                                                 )
                                                 .relative()
