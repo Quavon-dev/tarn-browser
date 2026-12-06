@@ -109,8 +109,6 @@ thread_local! {
     /// Each window's sidebar rows by row id, with the number of the row that registered it.
     static ROW_REFS: RefCell<HashMap<(u64, String), (u64, ElementRef)>> = RefCell::default();
     static NEXT_ROW: Cell<u64> = const { Cell::new(0) };
-    /// The sidebar row that holds each window's keyboard focus.
-    static ROW_FOCUS: RefCell<HashMap<u64, String>> = RefCell::default();
     static FOCUSED: Cell<u64> = const { Cell::new(0) };
     static INCOMING: RefCell<Vec<std::time::Instant>> = const { RefCell::new(Vec::new()) };
     static PENDING_LINKS: RefCell<Vec<(Vec<String>, usize)>> = const { RefCell::new(Vec::new()) };
@@ -275,6 +273,8 @@ pub struct Ui {
     area: Signal<(f32, f32)>,
     /// The tab whose row or pane header is being dragged, and what dropping it now does where.
     dragging: Signal<Option<TabKey>>,
+    /// The sidebar row that holds the keyboard focus.
+    row_focus: Signal<Option<String>>,
     split_drop: Signal<Option<(TabKey, &'static str)>>,
     /// Over the page outside a split, whether a dragged tab would join it on the left.
     page_drop: Signal<Option<bool>>,
@@ -917,19 +917,26 @@ fn keyboard_row(ui: Ui, id: String, row: nsh_base::ButtonElement) -> nsh_base::B
             }
         })
     });
-    r.on_focus_in(move || drop(ROW_FOCUS.with_borrow_mut(|f| f.insert(ui.window, focused.clone()))));
+    r.on_focus_in(move || {
+        ui.row_focus.try_set(Some(focused.clone()));
+    });
+    // Cleared after the focus settles: clearing it between leaving one row and entering the next
+    // would let the windowed list drop the row the focus is moving to.
     r.on_focus_out(move || {
-        ROW_FOCUS.with_borrow_mut(|f| {
-            if f.get(&ui.window) == Some(&blurred) {
-                f.remove(&ui.window);
-            }
-        })
+        let blurred = blurred.clone();
+        ui.root.run(|| {
+            drop(set_timeout(std::time::Duration::ZERO, move || {
+                if ui.row_focus.try_get().flatten().as_ref() == Some(&blurred) {
+                    ui.row_focus.try_set(None);
+                }
+            }))
+        });
     });
     row.element_ref(&r)
 }
 
 fn move_row_focus(ui: Ui, down: bool) {
-    let Some(current) = ROW_FOCUS.with_borrow(|f| f.get(&ui.window).cloned()) else { return };
+    let Some(current) = ui.row_focus.get_untracked() else { return };
     let order = ui.snap.with_untracked(keyboard_order);
     let Some(ix) = order.iter().position(|id| *id == current) else { return };
     // Rows not drawn, such as folded chats, are passed over.
@@ -998,21 +1005,105 @@ fn shown_row(item: ReadSignal<(bool, snapshot::Row)>) -> ReadSignal<snapshot::Ro
     row.read_only()
 }
 
-/// The section's rows, with its loose tabs' highlights gliding between them.
-fn sidebar_rows(ui: Ui, pinned: bool) -> View {
+/// A sidebar row that may be leaving, or a spacer standing in for rows not built.
+#[derive(Clone, PartialEq)]
+enum Slot {
+    Row(bool, snapshot::Row),
+    Gap(usize, f32),
+}
+
+const ROW_GAP: f32 = 2.;
+
+/// Whether `f` holds for row `r` or a row inside it: a split's panes, a group's tabs.
+fn holds(r: &snapshot::Row, f: &dyn Fn(&snapshot::Row) -> bool) -> bool {
+    f(r) || r.panes.iter().any(|p| holds(p, f))
+}
+
+/// The section's rows, with its loose tabs' highlights gliding between them. Loose rows away from
+/// the part of the list `seen` shows (its scroll offset and height) stand as spacers of their
+/// height, except those `browser_core::sidebar::kept` keeps; group cards stay built, so their
+/// measured heights place the rows below them.
+fn sidebar_rows(ui: Ui, pinned: bool, seen: Signal<(f32, f32)>) -> View {
     let track = motion::Track::new(false);
+    let (top, cards) = (signal(0f32), signal(HashMap::<store::Id, f32>::new()));
     let rows = each(
         move || {
             let rows: Vec<snapshot::Row> = ui.snap.with(|s| s.rows.iter().filter(|r| in_pinned_section(r) == pinned).cloned().collect());
-            if pinned { rows.into_iter().map(|r| (false, r)).collect() } else { ui.leaving.around(&rows) }
+            if pinned {
+                return rows.into_iter().map(|r| Slot::Row(false, r)).collect::<Vec<_>>();
+            }
+            let rows = ui.leaving.around(&rows);
+            let heights: Vec<f32> = cards.with(|cards| {
+                rows.iter()
+                    .map(|(_, r)| match r.kind {
+                        RowKind::Group(id) => cards.get(&id).copied().unwrap_or(Theme::tab_row()),
+                        _ => Theme::tab_row(),
+                    })
+                    .collect()
+            });
+            let (dragged, focus) = (ui.dragging.get(), ui.row_focus.get());
+            let focused = focus.and_then(|focus| rows.iter().position(|(_, r)| holds(r, &|r| r.id() == focus)));
+            let held =
+                |r: &snapshot::Row| matches!(r.kind, RowKind::Group(_)) || holds(r, &|r| r.active || matches!(r.kind, RowKind::Tab(k) if dragged == Some(k)));
+            let keep = |ix: usize| browser_core::sidebar::kept(ix, rows.len(), focused, rows[ix].0 || held(&rows[ix].1));
+            let (scrolled, height) = seen.get();
+            let near = browser_core::sidebar::near(scrolled - top.get(), height);
+            let mut gaps = 0;
+            browser_core::sidebar::spans(&heights, ROW_GAP, near, keep)
+                .into_iter()
+                .map(|span| match span {
+                    browser_core::sidebar::Span::Row(ix) => Slot::Row(rows[ix].0, rows[ix].1.clone()),
+                    browser_core::sidebar::Span::Gap(height) => {
+                        gaps += 1;
+                        Slot::Gap(gaps, height)
+                    }
+                })
+                .collect()
         },
-        |(gone, r)| (*gone, r.id()),
+        |slot| match slot {
+            Slot::Row(gone, r) => (Some(*gone), r.id()),
+            Slot::Gap(n, _) => (None, n.to_string()),
+        },
         move |item, _| match item.get_untracked() {
-            (true, row) => leaving_row(ui, &row, MotionChannel::TranslateX, -motion::SWEEP * 1.5),
-            (false, _) => list_row(ui, pinned, shown_row(item), Some(track)),
+            Slot::Gap(..) => view().flex_none().h(move || px(item.with(|s| if let Slot::Gap(_, h) = s { *h } else { 0. }))).into_element(),
+            Slot::Row(true, row) => leaving_row(ui, &row, MotionChannel::TranslateX, -motion::SWEEP * 1.5),
+            Slot::Row(false, row) => {
+                let shown = signal(row.clone());
+                effect(move || {
+                    if let Slot::Row(_, r) = item.get() {
+                        shown.set(r);
+                    }
+                });
+                let element = list_row(ui, pinned, shown.read_only(), Some(track));
+                match row.kind {
+                    RowKind::Group(id) if !pinned => {
+                        cleanup(move || {
+                            if let Some(mut c) = cards.try_get() {
+                                c.remove(&id);
+                                cards.try_set(c);
+                            }
+                        });
+                        view()
+                            .on_layout(move |b: &Bounds<Points>| {
+                                if cards.with_untracked(|c| c.get(&id) != Some(&b.size.height.0)) {
+                                    cards.update(|c| {
+                                        c.insert(id, b.size.height.0);
+                                    });
+                                }
+                            })
+                            .child(element)
+                            .into_element()
+                    }
+                    _ => element,
+                }
+            }
         },
     );
-    track.around(Theme::selected, Theme::hover, Theme::radius_row(), vec![rows]).flex_col().gap(px(2.))
+    track.around(Theme::selected, Theme::hover, Theme::radius_row(), vec![rows]).flex_col().gap(px(ROW_GAP)).on_layout(move |b: &Bounds<Points>| {
+        if top.get_untracked() != b.origin.y.0 {
+            top.set(b.origin.y.0);
+        }
+    })
 }
 
 /// The loose tab row after `key`'s, which a close under the pointer brings to where `key`'s was.
@@ -1293,6 +1384,7 @@ fn sidebar(ui: Ui, card: bool) -> View {
     let nav = computed(move || !card && ui.snap.with(|s| !s.tabs_top));
     let header = dynamic(move || if nav.get() { chrome::header(ui).into_element() } else { view().h(px(4.)).into_element() });
     let empty = move || ui.snap.with(|s| s.empty);
+    let seen = signal((0f32, 0f32));
     let list = view()
         .flex_col()
         .gap(px(2.))
@@ -1300,10 +1392,10 @@ fn sidebar(ui: Ui, card: bool) -> View {
         .pb_2()
         .child(chrome::chats(ui))
         .child(chrome::bookmarks(ui))
-        .child(sidebar_rows(ui, true))
+        .child(sidebar_rows(ui, true, seen))
         .child(when(move || !empty(), move || chrome::tidy(ui)))
         .child(new_tab_row(ui))
-        .child(sidebar_rows(ui, false));
+        .child(sidebar_rows(ui, false, seen));
     view()
         .flex_col()
         .w(px(SIDEBAR_WIDTH))
@@ -1331,7 +1423,23 @@ fn sidebar(ui: Ui, card: bool) -> View {
                 })
                 // The tiles stay put above the list, which scrolls beneath them.
                 .child(view().flex_none().px_1().child(when(move || ui.snap.with(|s| !s.tiles.is_empty()), move || tiles(ui).pb(px(2.)))))
-                .child(scroll().flex_1().min_h(px(0.)).child(list)),
+                .child(
+                    scroll()
+                        .flex_1()
+                        .min_h(px(0.))
+                        .on_layout(move |b: &Bounds<Points>| {
+                            if seen.get_untracked().1 != b.size.height.0 {
+                                seen.update(|s| s.1 = b.size.height.0);
+                            }
+                        })
+                        .on_scroll(move |e: &ScrollEvent| {
+                            let (built, height) = seen.get_untracked();
+                            if browser_core::sidebar::moved_far(built, e.offset.y.0, height) {
+                                seen.update(|s| s.0 = e.offset.y.0);
+                            }
+                        })
+                        .child(list),
+                ),
         )
         .child(mini_player(ui))
         .child(chrome::pills(ui))
@@ -3150,7 +3258,7 @@ fn cycle_focus(ui: Ui, back: bool) {
     let editing = ui.editing.get_untracked();
     let from = if editing {
         Region::Address
-    } else if ROW_FOCUS.with_borrow(|f| f.contains_key(&ui.window)) {
+    } else if ui.row_focus.with_untracked(Option::is_some) {
         Region::Sidebar
     } else {
         Region::Page
@@ -3524,6 +3632,7 @@ fn ui_for(window: u64, mut browser: Browser) -> Ui {
         space_draft: signal(None),
         area: signal((0., 0.)),
         dragging: signal(None),
+        row_focus: signal(None),
         split_drop: signal(None),
         page_drop: signal(None),
         tear_hint: signal(None),

@@ -648,6 +648,29 @@ pub fn spans(heights: &[f32], gap: f32, near: Range<f32>, keep: impl Fn(usize) -
     out
 }
 
+/// Before the list's first layout, how far down from the top of the rows they are built.
+const NEAR_FIRST_LAYOUT: f32 = 4000.;
+
+/// The part of a list's rows worth building, measured from their top: the viewport, `height`
+/// tall with its top `top` below theirs, and a viewport more on either side; before the list's
+/// first layout (`height` 0), the rows near their top.
+pub fn near(top: f32, height: f32) -> Range<f32> {
+    if height > 0. { top - height..top + 2. * height } else { 0.0..NEAR_FIRST_LAYOUT }
+}
+
+/// Whether the rows built for a viewport whose top stood at `built` must be chosen again with it
+/// at `top`: once it moved half its `height`, inside the viewport of rows `near` builds beyond it.
+pub fn moved_far(built: f32, top: f32, height: f32) -> bool {
+    (top - built).abs() >= height / 2.
+}
+
+/// Whether row `ix` of `len` stays built away from the viewport: the first and last, so focus and
+/// drops reach the list's ends, the two either side of the keyboard's `focused` row, so the arrow
+/// keys find their next row, and a row `held` for itself (active, animating, renamed, dragged).
+pub fn kept(ix: usize, len: usize, focused: Option<usize>, held: bool) -> bool {
+    held || ix == 0 || ix + 1 == len || focused.is_some_and(|f| f.abs_diff(ix) <= 2)
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -731,6 +754,21 @@ mod tests {
             spans.iter().map(|s| if let Span::Gap(h) = s { *h } else { 0. }).sum::<f32>() + (n - 1.) * 2.
         };
         assert_eq!(total(spans(&heights, 2., 1000.0..2000., |_| false)), heights.iter().sum::<f32>() + 5. * 2., "a single gap keeps the height");
+    }
+
+    #[test]
+    fn rows_a_viewport_either_side_of_the_view_are_near() {
+        assert_eq!(near(500., 300.), 200.0..1100.);
+        assert_eq!(near(0., 0.), 0.0..NEAR_FIRST_LAYOUT, "before the first layout the top rows are built");
+        assert!(!moved_far(500., 640., 300.) && moved_far(500., 650., 300.) && moved_far(500., 350., 300.));
+        assert!(moved_far(0., 0., 0.), "a list not laid out chooses again");
+    }
+
+    #[test]
+    fn the_ends_the_held_rows_and_the_keyboards_neighbours_stay_built() {
+        let built = |focused| (0..10).filter(|&ix| kept(ix, 10, focused, ix == 6)).collect::<Vec<_>>();
+        assert_eq!(built(None), [0, 6, 9]);
+        assert_eq!(built(Some(3)), [0, 1, 2, 3, 4, 5, 6, 9]);
     }
 
     fn opened() -> (tempfile::TempDir, TestCore, Model) {
