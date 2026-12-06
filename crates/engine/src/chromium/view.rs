@@ -3004,6 +3004,9 @@ impl WebView {
     /// `gesture` marks the run as the user's action, which a page's own script then shares, so it
     /// is only for what the user just asked for (picture in picture, picking an element).
     fn run_isolated_as_gesture(&self, body: &str, gesture: bool, done: impl Fn(String) + 'static) {
+        if self.lockdown_view() {
+            return done(String::new());
+        }
         let Some(host) = self.browser_host() else { return done(String::new()) };
         isolated(&self.0.tab, host, body, gesture, done);
     }
