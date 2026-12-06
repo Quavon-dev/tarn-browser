@@ -74,12 +74,17 @@ fn shield_card(ui: Ui, card: Card) -> AnyElement {
         let counts = card.counters.iter().map(|(name, n)| format!("{name}: {}", thousands((*n).max(0) as u64))).collect::<Vec<_>>().join(", ");
         let name = if flipped { format!("Shield card, stamps side: {}", stamps_text(&card.stamps)) } else { format!("Shield card of {}: {counts}", card.name) };
         let scale = ((ui.size.get().0 - CARD_MARGIN) / W as f32).clamp(0.5, 1.);
+        let fade = if ui.card_shown.get_untracked() { motion() } else { tarn_nsh_shared::motion::fade_in() };
+        if !ui.card_shown.get_untracked() {
+            ui.card_shown.set(true);
+        }
         crate::controls::pressable(name, move || flip(ui))
             .w(px(W as f32 * scale))
             .h(px(H as f32 * scale))
             .flex_none()
             .rounded(px(Theme::radius_card()))
             .shadow(Theme::elevation(10., 30.))
+            .bind_motion(&fade)
             .child(tarn_nsh_shared::card::picture(&face(base, &shapes), W as f32, H as f32, &words(&labels), scale))
     })
 }

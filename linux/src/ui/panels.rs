@@ -1024,7 +1024,11 @@ fn shortcuts_panel(ui: Ui) -> AnyElement {
 pub fn panel_view(ui: Ui) -> AnyElement {
     dynamic(move || {
         ui.rev.get();
-        let body = match ui.panel.get() {
+        let panel = ui.panel.get();
+        if panel != Panel::Settings && ui.card_shown.get_untracked() {
+            ui.card_shown.set(false);
+        }
+        let body = match panel {
             Panel::None => return None,
             Panel::Shield => shield_panel(ui),
             Panel::Settings => super::settings::settings_panel(ui),
