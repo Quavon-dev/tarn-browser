@@ -43,6 +43,10 @@ fn round_target(name: &'static str, source: impl Fn() -> &'static str + 'static,
 }
 
 fn action_row(name: &'static str, source: &'static str, press: impl Fn() + 'static) -> impl IntoElement {
+    glyph_row(name, glyphs::icon(source, ICON), press)
+}
+
+fn glyph_row(name: &'static str, glyph: impl IntoElement, press: impl Fn() + 'static) -> impl IntoElement {
     button()
         .accessibility_label(name)
         .on_press(press)
@@ -54,7 +58,7 @@ fn action_row(name: &'static str, source: &'static str, press: impl Fn() + 'stat
         .border_color(Theme::separator)
         .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Theme::pressed())))
         .child(label(name).flex_1())
-        .child(view().text_color(Theme::muted).child(glyphs::icon(source, ICON)))
+        .child(view().text_color(Theme::muted).child(glyph))
 }
 
 pub fn share_sheet(ui: Ui) -> impl IntoElement {
@@ -64,11 +68,14 @@ pub fn share_sheet(ui: Ui) -> impl IntoElement {
 fn sheet(ui: Ui) -> impl IntoElement {
     let scrim = fade_to(SCRIM);
     let panel = Grow::from_press();
+    let leaving = signal(false);
     let close = move |next: Screen| {
+        leaving.set(true);
         pop_out(scrim, SCRIM, || {});
         panel.leave(move || ui.show(next));
     };
     let copied = signal(false);
+    let bookmarked = signal(false);
     let page = ui.read(|s| (s.share_url(), s.active_page().map(|p| browser_core::text::bounded_title(&p.title)).unwrap_or_default()));
     let (url, title) = page;
     let site = url.as_deref().map(browser_core::command::display_host).unwrap_or_default();
@@ -85,10 +92,25 @@ fn sheet(ui: Ui) -> impl IntoElement {
         }
     };
     let actions = view()
-        .child(action_row("Bookmark Tab…", glyphs::BOOKMARK, move || {
-            close(Screen::Browse);
-            super::bookmarks::bookmark_tab(ui, None);
-        }))
+        .child(glyph_row(
+            "Bookmark Tab…",
+            dynamic(move || {
+                glyphs::icon(if bookmarked.get() { glyphs::CHECK } else { glyphs::BOOKMARK }, ICON).bind_motion(&tarn_nsh_shared::motion::fade_in())
+            }),
+            move || {
+                if bookmarked.get_untracked() {
+                    return;
+                }
+                let Some(id) = super::bookmarks::bookmark(ui, None) else { return close(Screen::Browse) };
+                bookmarked.set(true);
+                drop(set_timeout(tarn_nsh_shared::motion::CONFIRM, move || {
+                    if leaving.try_get() == Some(false) {
+                        close(Screen::Browse);
+                        super::bookmarks::show(ui, id);
+                    }
+                }));
+            },
+        ))
         .child(action_row("Save to Reading List", glyphs::BOOKMARK, move || {
             ui.act(|s| {
                 s.save_for_later(browser_core::now());

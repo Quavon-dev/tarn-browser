@@ -254,7 +254,7 @@ mod tests {
         assert!(b.model.tab(pinned).is_some(), "the pinned tab stays in the sidebar");
         assert!(b.sleeping(pinned));
         assert_eq!(b.model.active, Some(other));
-        assert!(b.toast.is_none() && b.model.closed_tabs.newest().is_none(), "nothing to reopen");
+        assert!(b.toast().is_none() && b.model.closed_tabs.newest().is_none(), "nothing to reopen");
         b.activate(pinned);
         b.close_tab(other);
         b.close_tab(pinned);

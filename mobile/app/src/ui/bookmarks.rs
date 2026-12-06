@@ -28,7 +28,18 @@ fn open(ui: Ui, folder: Option<Id>, rename: Option<Id>) {
 
 /// Bookmark Tab…: bookmarks the page and shows it in the manager, named for a rename.
 pub fn bookmark_tab(ui: Ui, key: Option<TabKey>) {
-    let Some(id) = act_id(ui, |s| s.bookmark_tab(key)) else { return };
+    if let Some(id) = bookmark(ui, key) {
+        show(ui, id);
+    }
+}
+
+/// Bookmarks the page, or finds its bookmark.
+pub fn bookmark(ui: Ui, key: Option<TabKey>) -> Option<Id> {
+    act_id(ui, |s| s.bookmark_tab(key))
+}
+
+/// Shows the bookmark `id` in the manager, named for a rename.
+pub fn show(ui: Ui, id: Id) {
     let parent = ui.read(|s| s.bookmarks().into_iter().find(|m| m.id == id).and_then(|m| m.parent_id));
     open(ui, parent, Some(id));
 }

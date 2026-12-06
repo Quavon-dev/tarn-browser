@@ -192,7 +192,7 @@ pub struct Shell<D: Platform> {
     pub found: Option<(usize, Option<usize>)>,
     pub undo: Option<(String, u64)>,
     /// Download notices waiting, each with the tab that was in front, which alone shows it.
-    pub(crate) download_notices: Vec<(String, browser_core::toast::Tone, Option<TabKey>)>,
+    pub(crate) download_notices: browser_core::toast::Queue<(String, browser_core::toast::Tone, Option<TabKey>)>,
     pub(crate) cleared_downloads: Option<(String, (bool, Id), Vec<Download>)>,
     /// When links from other apps came, for `browser_core::incoming::admit_links`.
     pub(crate) incoming: Vec<std::time::Instant>,
@@ -308,7 +308,7 @@ impl<D: Platform> Shell<D> {
             open_offer: None,
             found: None,
             undo: None,
-            download_notices: Vec::new(),
+            download_notices: Default::default(),
             cleared_downloads: None,
             incoming: Vec::new(),
             mini_windows: false,

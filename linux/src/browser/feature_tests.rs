@@ -38,10 +38,10 @@ fn duplicates_close_with_one_undo_that_reopens_them() {
     assert_eq!(b.duplicate_tabs().len(), 2);
     b.close_duplicates();
     assert_eq!(b.model.tabs.len(), 1);
-    assert_eq!(b.toast.as_ref().map(|t| t.text.as_str()), Some("2 tabs closed"));
+    assert_eq!(b.toast().map(|t| t.text.as_str()), Some("2 tabs closed"));
     b.take_toast_action();
     assert_eq!(b.model.tabs.len(), 3);
-    assert!(b.toast.is_none());
+    assert!(b.toast().is_none());
 }
 
 #[test]
@@ -123,13 +123,13 @@ fn a_finished_executable_download_warns_until_dismissed() {
     let (_dir, mut b) = browser();
     let key = b.model.active.unwrap();
     b.on_download(key, &json!({ "id": "3", "state": "finished", "name": "report.pdf", "path": "/d/report.pdf", "url": "https://d.test/report.pdf" }), true);
-    assert!(b.toast.as_ref().is_some_and(|t| t.tone == browser_core::toast::Tone::Success && !t.held), "a harmless download's notice goes by itself");
+    assert!(b.toast().is_some_and(|t| t.tone == browser_core::toast::Tone::Success && !t.held), "a harmless download's notice goes by itself");
     b.on_download(
         key,
         &json!({ "id": "2", "state": "finished", "name": "Setup.AppImage", "path": "/d/Setup.AppImage", "url": "https://d.test/Setup.AppImage" }),
         true,
     );
-    let toast = b.toast.as_ref().unwrap();
+    let toast = b.toast().unwrap();
     assert_eq!((toast.tone, toast.held), (browser_core::toast::Tone::Warning, true));
     assert_eq!(toast.text, "This file type can run code; open it only if you trust the site it came from. File: \u{201C}Setup.AppImage\u{201D}");
 }
@@ -144,7 +144,7 @@ fn a_flagged_download_waits_for_keep_or_delete() {
         b.on_download(key, &json!({ "id": id, "state": "flagged", "name": "x.exe", "host": "evil.test" }), true);
     }
     assert_eq!(
-        b.toast.as_ref().map(|t| (t.tone, t.text.as_str())),
+        b.toast().map(|t| (t.tone, t.text.as_str())),
         Some((browser_core::toast::Tone::Warning, "x.exe comes from evil.test, a site on the malware list."))
     );
     assert!(b.downloads.iter().all(|d| d.state == "flagged" && d.message == "From evil.test, a site on the malware list. Not saved until you keep it."));
@@ -238,7 +238,7 @@ fn the_reader_opens_from_an_answer_for_the_page_on_screen() {
     b.toggle_reader();
     let seq = asked(&b, "readArticle").last().unwrap()["seq"].as_u64().unwrap();
     b.on_event(key, "article", &json!({ "seq": seq, "url": "https://news.test/b", "text": "" }));
-    assert_eq!(b.toast.as_ref().map(|t| t.text.as_str()), Some("No article found on this page"));
+    assert_eq!(b.toast().map(|t| t.text.as_str()), Some("No article found on this page"));
 }
 
 #[test]
@@ -466,15 +466,15 @@ fn clean_links_drop_tracking_parameters_and_pages_go_to_the_reading_list() {
     let key = b.model.active.unwrap();
     visit(&mut b, key, "https://shop.test/item?id=4&utm_source=x&utm_medium=y");
     assert_eq!(b.copy_link(true).as_deref(), Some("https://shop.test/item?id=4"));
-    assert_eq!(b.toast.as_ref().unwrap().text, "Link copied, 2 tracking parameters removed");
-    assert_eq!(b.toast.as_ref().unwrap().tone, browser_core::toast::Tone::Success);
+    assert_eq!(b.toast().unwrap().text, "Link copied, 2 tracking parameters removed");
+    assert_eq!(b.toast().unwrap().tone, browser_core::toast::Tone::Success);
     let profile = b.model.profile().unwrap().1;
     assert_eq!(b.core.disk.shield_stats(profile).unwrap().tracking_params, 2);
     assert!(b.qr_code().is_some_and(|(code, host)| !code.is_empty() && host == "shop.test"));
     b.save_for_later();
     b.save_for_later();
     assert_eq!(b.folder_pages(crate::browser::tools::READING_LIST).len(), 1);
-    assert_eq!(b.toast.as_ref().unwrap().text, "Saved to Reading List");
+    assert_eq!(b.toast().unwrap().text, "Saved to Reading List");
     let id = b.folder_pages(crate::browser::tools::READING_LIST)[0].id;
     b.remove_bookmark(id);
     assert!(b.folder_pages(crate::browser::tools::READING_LIST).is_empty());
@@ -546,7 +546,7 @@ fn a_lone_tab_splits_with_a_copy_but_the_burner_says_it_needs_another() {
     b.open_burner();
     b.open_split();
     assert!(b.shown_split().is_none());
-    assert_eq!(b.toast.as_ref().map(|t| t.text.as_str()), Some("Split View needs a second tab"));
+    assert_eq!(b.toast().map(|t| t.text.as_str()), Some("Split View needs a second tab"));
 }
 
 #[test]
@@ -1051,7 +1051,7 @@ fn a_group_takes_a_listed_symbol_or_one_emoji_as_its_icon_and_keeps_it_when_reop
     assert_eq!(group_row(&b, id).icon, "briefcase");
     b.set_group_icon(id, "not a symbol");
     assert_eq!(group_row(&b, id).icon, "briefcase", "anything else changes nothing");
-    assert!(b.toast.is_some(), "and says why");
+    assert!(b.toast().is_some(), "and says why");
     b.set_group_icon(id, "🚀");
     assert_eq!(group_row(&b, id).icon, "🚀");
     b.close_group(id);
@@ -1081,7 +1081,7 @@ fn groups_hold_tabs_collapse_to_the_active_one_and_reopen_as_a_group() {
     assert_eq!((row.label.as_str(), row.color), ("Work", 0x30d158));
     b.close_group(id);
     assert!(b.model.groups.is_empty() && b.model.tab(a).is_none() && b.model.tab(c).is_none());
-    assert_eq!(b.toast.as_ref().unwrap().text, "Group closed");
+    assert_eq!(b.toast().unwrap().text, "Group closed");
     b.reopen();
     let group = b.model.groups[0].clone();
     assert_eq!((group.name.as_str(), group.color.as_str()), ("Work", "green"));
@@ -1121,12 +1121,12 @@ fn clean_up_sorts_loose_tabs_into_groups_and_archives_unused_ones() {
     b.new_tab("https://gitlab.com/tarn").unwrap();
     assert!(crate::snapshot::snapshot(&b, true).cleanable);
     b.clean_up_tabs();
-    assert_eq!(b.toast.as_ref().unwrap().text, "Sorted 2 tabs into groups");
+    assert_eq!(b.toast().unwrap().text, "Sorted 2 tabs into groups");
     let group = b.model.groups[0].clone();
     assert_eq!((group.name.as_str(), group.color.as_str()), ("Development", "indigo"));
     assert!(!crate::snapshot::snapshot(&b, true).cleanable);
     b.clean_up_tabs();
-    assert_eq!(b.toast.as_ref().unwrap().text, "Nothing to sort. Settings › Browsing › Tabs can archive unused tabs too.");
+    assert_eq!(b.toast().unwrap().text, "Nothing to sort. Settings › Browsing › Tabs can archive unused tabs too.");
 
     let old = b.new_tab("https://old.test/").unwrap();
     b.new_tab("https://new.test/").unwrap();
@@ -1138,7 +1138,7 @@ fn clean_up_sorts_loose_tabs_into_groups_and_archives_unused_ones() {
     let archived = b.folder_pages(browser_core::closed::ARCHIVE_FOLDER);
     assert_eq!(archived.iter().map(|m| m.url.as_deref()).collect::<Vec<_>>(), [Some("https://old.test/")]);
     b.clean_up_tabs();
-    assert_eq!(b.toast.as_ref().unwrap().text, "Already tidy");
+    assert_eq!(b.toast().unwrap().text, "Already tidy");
 }
 
 #[test]
@@ -1149,7 +1149,7 @@ fn undo_sort_puts_the_tabs_back_and_removes_the_groups_clean_up_made() {
     b.clean_up_tabs();
     let group = b.model.groups[0].clone();
     assert_eq!(group.icon, "code", "Clean Up gives the group its category's icon");
-    assert!(matches!(b.toast.as_ref().unwrap().action, Some(crate::browser::ToastAction::UndoSort(_))));
+    assert!(matches!(b.toast().unwrap().action, Some(crate::browser::ToastAction::UndoSort(_))));
     b.take_toast_action();
     assert!(b.model.groups.is_empty(), "the group it made goes once empty");
     assert!([a, c].iter().all(|k| b.model.tab(*k).is_some_and(|t| t.group_id.is_none())), "and the tabs are loose again");
@@ -1616,7 +1616,7 @@ fn only_a_web_page_has_a_qr_code() {
     let key = b.model.active.unwrap();
     visit(&mut b, key, "file:///home/me/a.html");
     assert!(b.qr_code().is_none());
-    assert_eq!(b.toast.as_ref().unwrap().text, "Only web pages have a QR code");
+    assert_eq!(b.toast().unwrap().text, "Only web pages have a QR code");
 }
 
 #[test]
@@ -1645,7 +1645,7 @@ fn page_commands_copy_the_title_or_a_markdown_link_and_close_or_sleep_tabs() {
     b.on_event(key, "committed", &json!({ "url": "https://a.test/x", "title": "A [b]" }));
     assert_eq!(b.copy_page(true).as_deref(), Some(r"[A \[b\]](https://a.test/x)"));
     assert_eq!(b.copy_page(false).as_deref(), Some("A [b]"));
-    assert_eq!(b.toast.as_ref().map(|t| t.text.as_str()), Some("Title copied"));
+    assert_eq!(b.toast().map(|t| t.text.as_str()), Some("Title copied"));
     b.duplicate_tab(key);
     let copy = b.model.active.unwrap();
     assert_ne!(copy, key);
@@ -1656,7 +1656,7 @@ fn page_commands_copy_the_title_or_a_markdown_link_and_close_or_sleep_tabs() {
     b.close_all_tabs();
     assert_eq!(b.model.tabs.len(), 1, "a blank tab replaces them");
     assert_eq!(b.active_url(), None);
-    assert_eq!(b.toast.as_ref().map(|t| t.text.as_str()), Some("3 tabs closed"));
+    assert_eq!(b.toast().map(|t| t.text.as_str()), Some("3 tabs closed"));
 }
 
 #[test]
@@ -1677,7 +1677,7 @@ fn a_screenshot_is_named_after_the_page_and_recorded_in_its_own_profile() {
     b.on_event(key, "screenshot", &json!({ "seq": seq, "path": "/d/Q3 - Q4 report.png" }));
     let saved = b.core.disk.downloads(profile).unwrap();
     assert_eq!((saved.len(), saved[0].path.as_str(), saved[0].url.as_str()), (1, "/d/Q3 - Q4 report.png", "https://a.test/x"));
-    let toast = b.toast.clone().unwrap();
+    let toast = b.toast().cloned().unwrap();
     assert_eq!((toast.text.as_str(), toast.action), ("Screenshot saved", Some(ToastAction::Reveal("/d/Q3 - Q4 report.png".into()))));
     b.on_event(key, "screenshot", &json!({ "seq": seq, "path": "/d/again.png" }));
     assert_eq!(b.core.disk.downloads(profile).unwrap().len(), 1, "one answer per request");
@@ -1708,7 +1708,7 @@ fn captures_ask_the_page_for_an_area_and_an_element_through_the_picker() {
 
     b.outbox.clear();
     b.capture_element((800., 600.));
-    assert_eq!(b.toast.as_ref().map(|t| t.text.as_str()), Some(browser_core::capture::ELEMENT_HINT));
+    assert_eq!(b.toast().map(|t| t.text.as_str()), Some(browser_core::capture::ELEMENT_HINT));
     let pick = asked(&b, "pick")[0].clone();
     assert_eq!(pick["rect"], true);
     b.on_event(key, "picked", &json!({ "seq": pick["seq"], "url": "https://cap.test/page", "rect": "[-20, 500, 2000, 400]" }));
@@ -1721,13 +1721,13 @@ fn captures_ask_the_page_for_an_area_and_an_element_through_the_picker() {
     b.capture_element((800., 600.));
     let seq = asked(&b, "pick")[0]["seq"].clone();
     b.on_event(key, "picked", &json!({ "seq": seq, "url": "https://cap.test/page", "rect": "" }));
-    assert!(asked(&b, "screenshot").is_empty() && b.toast.is_none(), "a cancelled pick captures nothing");
+    assert!(asked(&b, "screenshot").is_empty() && b.toast().is_none(), "a cancelled pick captures nothing");
 
     b.set_site_level(Some(ShieldLevel::Lockdown));
     b.outbox.clear();
     b.capture_element((800., 600.));
     assert!(asked(&b, "pick").is_empty(), "no picker on a Lockdown page");
-    assert_eq!(b.toast.as_ref().map(|t| t.text.as_str()), Some(browser_core::capture::NO_PICKER));
+    assert_eq!(b.toast().map(|t| t.text.as_str()), Some(browser_core::capture::NO_PICKER));
 }
 
 #[test]
@@ -1805,29 +1805,29 @@ fn snippets_expand_in_shell_fields_and_insert_only_on_request() {
     let request = asked(&b, "insertText")[0].clone();
     assert_eq!(request["text"], "Best,\nAda");
     b.on_event(key, "textInserted", &json!({ "seq": request["seq"], "inserted": true }));
-    assert!(b.toast.is_none());
+    assert!(b.toast().is_none());
     b.insert_snippet("x");
     assert_eq!(asked(&b, "insertText").len(), 1, "one pick per opened list");
     b.snippet_target();
     b.insert_snippet("x");
     let seq = asked(&b, "insertText").last().unwrap()["seq"].clone();
     b.on_event(key, "textInserted", &json!({ "seq": seq, "inserted": false }));
-    assert_eq!(b.toast.as_ref().map(|t| t.text.as_str()), Some(browser_core::snippets::NO_FIELD));
+    assert_eq!(b.toast().map(|t| t.text.as_str()), Some(browser_core::snippets::NO_FIELD));
 
     b.snippet_target();
     visit(&mut b, key, "https://elsewhere.test/");
     b.insert_snippet("secret");
     assert_eq!(asked(&b, "insertText").len(), 2, "nothing is typed into a page the list was not opened on");
-    assert_eq!(b.toast.as_ref().map(|t| t.text.as_str()), Some(browser_core::snippets::PAGE_CHANGED));
+    assert_eq!(b.toast().map(|t| t.text.as_str()), Some(browser_core::snippets::PAGE_CHANGED));
 
     b.insert_answer("An answer");
     assert_eq!(asked(&b, "insertText").last().unwrap()["text"], "An answer", "the assistant's answer goes the same way");
 
     b.set_site_level(Some(ShieldLevel::Lockdown));
     assert_eq!(b.snippet_target(), None);
-    assert_eq!(b.toast.as_ref().map(|t| t.text.as_str()), Some(browser_core::snippets::NO_INSERT));
+    assert_eq!(b.toast().map(|t| t.text.as_str()), Some(browser_core::snippets::NO_INSERT));
     b.insert_answer("An answer");
-    assert_eq!(b.toast.as_ref().map(|t| t.text.as_str()), Some(browser_core::snippets::NO_ANSWER_INSERT));
+    assert_eq!(b.toast().map(|t| t.text.as_str()), Some(browser_core::snippets::NO_ANSWER_INSERT));
     assert_eq!(asked(&b, "insertText").len(), 3, "nothing is typed into a Lockdown page");
     b.private_space();
     assert!(b.snippets().is_empty(), "a private space has no snippets on disk");
@@ -1843,7 +1843,7 @@ fn a_burner_screenshot_is_saved_but_not_recorded() {
     let seq = asked(&b, "screenshot")[0]["seq"].clone();
     b.on_event(key, "screenshot", &json!({ "seq": seq, "path": "/d/Page.png" }));
     assert!(b.core.store(true).downloads(profile).unwrap().is_empty());
-    assert_eq!(b.toast.as_ref().map(|t| t.text.as_str()), Some("Screenshot saved"));
+    assert_eq!(b.toast().map(|t| t.text.as_str()), Some("Screenshot saved"));
 }
 
 #[test]
@@ -2555,7 +2555,7 @@ fn view_source_shows_the_markup_until_closed_or_the_page_changes() {
     b.view_source();
     let seq = asked(&b, "readSource").last().and_then(|a| a["seq"].as_u64()).unwrap();
     b.on_event(key, "pageSource", &json!({ "seq": seq, "url": "https://b.test/", "text": "" }));
-    assert!(b.active_source().is_none() && b.toast.is_some(), "an unreadable page says so");
+    assert!(b.active_source().is_none() && b.toast().is_some(), "an unreadable page says so");
 }
 
 #[test]
