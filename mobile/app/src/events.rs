@@ -167,6 +167,7 @@ impl<D: Platform> Shell<D> {
             "pressed" if self.wide && self.model.active != Some(key) && self.shown_split().is_some_and(|s| s.panes().contains(&key)) => self.activate(key),
             "pong" => self.hang.answered(key),
             "crashed" => return self.crashed(key),
+            "closed" => self.close_tab(key),
             "pullReload" => return vec![Effect::Command(key, "reload", Value::Null)],
             _ => {}
         }

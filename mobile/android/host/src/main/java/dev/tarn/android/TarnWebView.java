@@ -1834,6 +1834,11 @@ final class TarnWebView implements NshComponent {
 
     private class Chrome extends WebChromeClient {
         @Override
+        public void onCloseWindow(WebView window) {
+            if (window == web) emit("closed");
+        }
+
+        @Override
         public void onReceivedTitle(WebView view, String title) {
             emit("title", "title", title == null ? "" : title);
         }
