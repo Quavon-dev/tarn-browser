@@ -227,6 +227,28 @@ pub fn saves_mute(muted: bool, level: ShieldLevel) -> bool {
     !muted || level != ShieldLevel::Lockdown
 }
 
+/// The host Mute Site acts on: a web page's.
+pub fn mute_host(url: &str) -> Option<String> {
+    Url::parse(url).ok().filter(|u| matches!(u.scheme(), "http" | "https")).and_then(|u| u.host_str().map(str::to_owned))
+}
+
+/// Whether a tab on `host` is muted: saved for its profile, or muted on the tab alone (`unsaved`)
+/// at Lockdown, which saves nothing.
+pub fn site_muted(host: &str, saved: &[String], unsaved: Option<&str>) -> bool {
+    saved.iter().any(|h| h == host) || unsaved == Some(host)
+}
+
+/// Mutes or unmutes `host` in the profile, saved when `save` is set, and sets the unsaved mute of
+/// each of the profile's open `tabs` on it.
+pub fn set_site_muted<'a>(store: &store::Store, profile: Id, host: &str, muted: bool, save: bool, tabs: impl IntoIterator<Item = &'a mut Option<String>>) {
+    if save {
+        store.set_site_muted(profile, host, muted).ok();
+    }
+    for unsaved in tabs {
+        *unsaved = (muted && !save).then(|| host.to_owned());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -260,6 +282,28 @@ mod tests {
     fn only_a_lockdown_mute_goes_unsaved() {
         assert!(saves_mute(true, ShieldLevel::Strict) && saves_mute(false, ShieldLevel::Lockdown));
         assert!(!saves_mute(true, ShieldLevel::Lockdown));
+    }
+
+    #[test]
+    fn a_site_mute_is_saved_or_held_by_its_open_tabs_alone() {
+        let store = Store::open_in_memory().unwrap();
+        let profile = store.create_profile("P", "uuid", false).unwrap().id;
+        assert_eq!(mute_host("https://a.test/x").as_deref(), Some("a.test"));
+        assert_eq!(mute_host("file:///a"), None);
+        assert_eq!(mute_host("tarn://settings"), None, "only a web page has a site to mute");
+        let mut tabs = [None, Some("old.test".to_owned())];
+        set_site_muted(&store, profile, "a.test", true, true, &mut tabs);
+        let saved = store.muted_sites(profile).unwrap();
+        assert_eq!(saved, ["a.test"]);
+        assert_eq!(tabs, [None, None], "a saved mute needs no tab to hold it");
+        assert!(site_muted("a.test", &saved, None) && !site_muted("b.test", &saved, None));
+        set_site_muted(&store, profile, "b.test", true, false, &mut tabs);
+        assert_eq!(store.muted_sites(profile).unwrap(), ["a.test"], "a Lockdown mute is not saved");
+        assert_eq!(tabs, [Some("b.test".to_owned()), Some("b.test".to_owned())]);
+        assert!(site_muted("b.test", &saved, tabs[0].as_deref()));
+        set_site_muted(&store, profile, "a.test", false, true, &mut tabs);
+        assert!(store.muted_sites(profile).unwrap().is_empty());
+        assert_eq!(tabs, [None, None]);
     }
 
     #[test]
