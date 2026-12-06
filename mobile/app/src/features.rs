@@ -655,6 +655,21 @@ impl<D: Platform> Shell<D> {
         self.store().move_bookmark(id, parent).ok();
     }
 
+    pub fn drop_bookmark(&mut self, id: Id, target: Id, place: bookmarks::Place) {
+        bookmarks::drop_bookmark(self.store(), &self.bookmarks(), id, target, place);
+    }
+
+    pub fn bookmark_to_top(&mut self, id: Id) {
+        bookmarks::to_top(self.store(), &self.bookmarks(), id);
+    }
+
+    /// Move Up or Move Down: the bookmark trades places with its neighbour in its folder.
+    pub fn step_bookmark(&mut self, id: Id, up: bool) {
+        if let Some((target, place)) = bookmarks::step(&self.bookmarks(), id, up) {
+            self.drop_bookmark(id, target, place);
+        }
+    }
+
     pub fn delete_bookmark(&mut self, id: Id) {
         self.store().delete_bookmark(id).ok();
     }
@@ -887,5 +902,27 @@ mod tests {
         let tabs = shell.model.tabs.len();
         shell.open_bookmark("https://a.test/");
         assert_eq!((shell.model.active, shell.model.tabs.len()), (Some(opened), tabs));
+    }
+
+    #[test]
+    fn a_bookmark_moves_up_down_into_a_folder_and_to_the_top() {
+        use browser_core::bookmarks::Place;
+        let dir = tempfile::tempdir().unwrap();
+        let mut shell = Shell::<Memory>::open(dir.path());
+        let profile = shell.profile_id().unwrap();
+        let add = |s: &Shell<Memory>, parent, url, title| s.store().add_bookmark(profile, parent, url, title, 1).unwrap().id;
+        let folder = add(&shell, None, None, "Work");
+        let a = add(&shell, None, Some("https://a.test/"), "A");
+        let b = add(&shell, None, Some("https://b.test/"), "B");
+        let order = |s: &Shell<Memory>, parent| s.bookmarks().into_iter().filter(|m| m.parent_id == parent).map(|m| m.id).collect::<Vec<_>>();
+        assert_eq!(order(&shell, None), [folder, a, b]);
+        shell.step_bookmark(b, true);
+        assert_eq!(order(&shell, None), [folder, b, a]);
+        shell.step_bookmark(folder, false);
+        assert_eq!(order(&shell, None), [b, folder, a]);
+        shell.bookmark_to_top(a);
+        assert_eq!(order(&shell, None), [a, b, folder]);
+        shell.drop_bookmark(b, folder, Place::Into);
+        assert_eq!((order(&shell, None), order(&shell, Some(folder))), (vec![a, folder], vec![b]));
     }
 }

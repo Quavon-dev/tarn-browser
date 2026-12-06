@@ -59,18 +59,19 @@ fn change(ui: Ui, rev: Signal<u32>, f: impl FnOnce(&mut crate::shell::Shell<crat
 fn row_menu(ui: Ui, rev: Signal<u32>, renaming: Signal<Option<Id>>, mark: &Bookmark) {
     let (id, parent) = (mark.id, mark.parent_id);
     let name = bookmarks::title_or_host(&mark.title, mark.url.as_deref().unwrap_or_default());
-    let answer = alert_dialog()
-        .title(bounded_title(&name))
-        .action_sheet()
-        .action("rename", "Rename")
-        .action("move", "Move…")
-        .destructive("delete", "Delete")
-        .cancel("cancel", "Cancel")
-        .show();
+    let marks = ui.read(|s| s.bookmarks());
+    let mut dialog = alert_dialog().title(bounded_title(&name)).action_sheet().action("rename", "Rename").action("move", "Move…");
+    for (key, name, up) in [("up", "Move Up", true), ("down", "Move Down", false)] {
+        if bookmarks::step(&marks, id, up).is_some() {
+            dialog = dialog.action(key, name);
+        }
+    }
+    let answer = dialog.destructive("delete", "Delete").cancel("cancel", "Cancel").show();
     spawn(async move {
         match answer.await.ok().and_then(|a| a.action).as_deref() {
             Some("rename") => renaming.set(Some(id)),
             Some("move") => move_menu(ui, rev, id, parent),
+            Some(step @ ("up" | "down")) => change(ui, rev, |s| s.step_bookmark(id, step == "up")),
             Some("delete") => change(ui, rev, |s| s.delete_bookmark(id)),
             _ => {}
         }
