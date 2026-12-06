@@ -208,14 +208,16 @@ pub fn close(ui: Ui) {
 
 /// Setup left pending shows again on the start page of the space it opened in, never elsewhere.
 pub fn follow(ui: Ui) {
+    let was_start = Cell::new(false);
     effect(move || {
         let opened_in = ui.setup.with(|s| s.as_ref().map(|s| s.flow.space));
         let pending = opened_in.is_some();
         let (start, elsewhere) =
             ui.snap.with(|s| (!s.tab || (s.blank && !s.opening), s.space.is_none_or(|(private, id)| private || opened_in.is_some_and(|o| o != id))));
         let (panel, editing) = (ui.panel.get(), ui.editing.get());
+        let left = was_start.replace(start) && !start;
         untracked(|| {
-            if panel == Panel::Setup && elsewhere {
+            if panel == Panel::Setup && (elsewhere || left) {
                 show(ui, Panel::None);
             } else if pending && panel == Panel::None && start && !elsewhere && !editing {
                 ui.panel.set(Panel::Setup);
