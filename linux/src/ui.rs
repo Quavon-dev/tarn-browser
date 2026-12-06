@@ -2826,6 +2826,7 @@ fn prompt_bar(ui: Ui) -> AnyElement {
     let shown = computed(move || ui.snap.with(|s| s.prompt.clone()));
     let enter = prompt_enter(ui, shown);
     let card = dynamic(move || {
+        drop(ui.answers.take());
         let prompt = shown.get()?;
         let id = prompt.id;
         if prompt.kind == crate::browser::extensions::PROMPT_KIND {

@@ -61,6 +61,7 @@ fn answer(ui: Ui, accept: bool, silence: bool) {
 fn dialog(ui: Ui, peek: ReadSignal<PeekItem>) -> AnyElement {
     let shown = computed(move || peek.with(|p| p.prompt.clone()));
     dynamic(move || {
+        drop(ui.peek_answers.take());
         let prompt = shown.get()?;
         let card = super::prompt_card(ui.peek_answers, &prompt, move |accept| answer(ui, accept, false), move || answer(ui, false, true), None::<fn()>);
         Some(view().mx(px(PAD)).mb(px(PAD)).child(tarn_nsh_shared::motion::popping_up(card)))
