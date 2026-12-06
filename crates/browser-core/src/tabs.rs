@@ -222,6 +222,11 @@ impl Model {
         Some(self.confine(core, false, space.id))
     }
 
+    /// Whether the agent's window runs in a throwaway profile that `burn_agent` deletes.
+    pub fn agent_throwaway(&self) -> bool {
+        self.agent_throwaway
+    }
+
     /// The agent's profile keeps Strict for its whole life (S31).
     pub fn shield_fixed(&self, private: bool, profile: Id) -> bool {
         private && self.agent_profile == Some(profile)
@@ -475,6 +480,16 @@ impl Model {
             .into_iter()
             .map(|id| TabKey { private, id })
             .collect()
+    }
+
+    /// The current space's tabs but tiles in the sidebar's order, as if every folder and group
+    /// were open: the order of a list of every tab.
+    pub fn open_tab_order(&self) -> Vec<TabKey> {
+        let private = self.private();
+        let tabs: Vec<Tab> = self.tabs.iter().filter(|t| t.kind != TabKind::Tile).cloned().collect();
+        let groups: Vec<Group> = self.groups.iter().map(|g| Group { collapsed: false, ..g.clone() }).collect();
+        let expanded = self.folders.iter().map(|f| f.id).collect();
+        visible_order(&tabs, &self.folders, &groups, &expanded, None, self.loose_first, self.top_group()).into_iter().map(|id| TabKey { private, id }).collect()
     }
 
     /// The `n`th visible tab, counted from 1; 9 is the last, as in other browsers.
@@ -1152,6 +1167,14 @@ mod tests {
         assert_eq!(loose_first[loose_first.len() - 2..], [loose, grouped], "with tabs in the sidebar loose tabs come first");
         let top = visible_order(&store.tabs(s).unwrap(), &store.folders(s).unwrap(), &store.groups(s).unwrap(), &expanded, None, true, Some(open_group));
         assert_eq!(top[top.len() - 2..], [grouped, loose], "the pull request group sits above the loose tabs");
+        let mut model = Model::new(4);
+        (model.tabs, model.folders, model.groups) = (store.tabs(s).unwrap(), store.folders(s).unwrap(), store.groups(s).unwrap());
+        let listed: Vec<Id> = model.open_tab_order().into_iter().map(|k| k.id).collect();
+        assert_eq!(
+            listed,
+            [pinned, in_open, in_sub, in_shut, active_in_shut, active_in_deep, hidden, grouped, loose],
+            "every tab but tiles, folders and groups open"
+        );
     }
 
     #[test]
@@ -2050,6 +2073,7 @@ mod tests {
         assert_eq!(model.spaces.len(), 1, "the window shows only the agent's space");
         let profile = model.current_space().unwrap().space.profile_id;
         assert_eq!(model.agent_profile, Some(profile));
+        assert!(model.agent_throwaway());
         assert_eq!(core.store(true).profile(profile).unwrap().shield_level, ShieldLevel::Strict);
         assert!(!core.keeps_records(true, profile));
         let a = model.new_tab(&core, "https://a.test/", None, TabPlacement::Side).unwrap();
@@ -2093,6 +2117,7 @@ mod tests {
             private = throwaway(&core, "Other", false).unwrap().0;
         }
         assert_eq!(private.id, profile, "a private profile shares the user profile's id");
+        assert!(!reset.agent_throwaway(), "the user's profile is never the throwaway one");
         assert_eq!(reset.burn_agent(&core), None, "a window whose space went with a profile reset still never burns");
         assert_eq!(core.store(true).spaces(private.id).unwrap().len(), 1, "no private profile is touched");
         assert_eq!(agent.burn_agent(&core), None, "the user's profile is never burned");

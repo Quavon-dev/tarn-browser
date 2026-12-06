@@ -1417,15 +1417,12 @@ fn tab_rows(b: &Browser, tabs: &[(&Tab, bool)], indent: f32, near: Option<&dyn F
     let near = near.map_or(f32::NEG_INFINITY..f32::INFINITY, |near| near(whole));
     let focused = b.motion.keyboard.and_then(|k| entries.iter().position(|(_, panes)| panes.as_ref().is_some_and(|p| p.contains(&k))));
     let keep = |ix: usize| {
-        let (_, panes) = &entries[ix];
-        ix == 0
-            || ix + 1 == entries.len()
-            || focused.is_some_and(|f| f.abs_diff(ix) <= 2)
-            || panes.as_ref().is_none_or(|panes| {
-                panes
-                    .iter()
-                    .any(|&k| b.model.active == Some(k) || b.tab_drag == Some(k) || b.motion.animating(k) || b.rename_input(RenameTarget::Tab(k.id)).is_some())
-            })
+        let held = entries[ix].1.as_ref().is_none_or(|panes| {
+            panes
+                .iter()
+                .any(|&k| b.model.active == Some(k) || b.tab_drag == Some(k) || b.motion.animating(k) || b.rename_input(RenameTarget::Tab(k.id)).is_some())
+        });
+        browser_core::sidebar::kept(ix, entries.len(), focused, held)
     };
     browser_core::sidebar::spans(&heights, gap, near, keep)
         .into_iter()
@@ -1443,9 +1440,6 @@ fn tab_rows(b: &Browser, tabs: &[(&Tab, bool)], indent: f32, near: Option<&dyn F
         })
         .collect()
 }
-
-/// Before the list's first layout, how far down from the top of the rows they are built.
-const NEAR_FIRST_LAYOUT: f32 = 4000.;
 
 fn pinned(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
     let mut col = div()
@@ -1591,11 +1585,8 @@ fn ephemeral(b: &Browser, scroll: &ScrollHandle, cx: &mut Context<Browser>) -> i
     let top = f32::from(-scroll.offset().y);
     let height = f32::from(list.size.height);
     let near = move |rows: f32| match section {
-        Some(section) => {
-            let first = f32::from(section.bottom() - list.top()) - pad - rows;
-            top - height - first..top + 2. * height - first
-        }
-        None => 0.0..NEAR_FIRST_LAYOUT,
+        Some(section) => browser_core::sidebar::near(top - (f32::from(section.bottom() - list.top()) - pad - rows), height),
+        None => browser_core::sidebar::near(0., 0.),
     };
     div()
         .id("ephemeral")

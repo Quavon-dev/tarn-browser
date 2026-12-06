@@ -42,6 +42,9 @@ impl Host for Looks {
     fn safe(self) -> bool {
         false
     }
+    fn backing(self) -> browser_core::theme::Backing {
+        crate::platform::BACKING
+    }
     fn set_logo(self, original: bool) {
         self.0.act(|s| {
             s.set_switch(browser_core::prefs::ORIGINAL_LOGO, original);
@@ -69,6 +72,9 @@ impl Host for Looks {
     }
     fn desktop(self) -> bool {
         false
+    }
+    fn accent(self) -> bool {
+        true
     }
     fn motion(self) -> bool {
         true

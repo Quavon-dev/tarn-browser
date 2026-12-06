@@ -139,6 +139,116 @@ fn site_css_dark_mode_and_zaps_reach_the_component_and_reload_the_host() {
 }
 
 #[test]
+fn web_inspector_follows_the_developer_switch_and_the_developer_profile() {
+    let (_dir, mut shell) = open();
+    visit(&mut shell, "https://dev.test/", "Dev");
+    assert!(!shell.views()[0].inspectable && !shell.measures(), "off by default");
+    shell.set_setting_on("developer_tools", true);
+    assert!(shell.views()[0].inspectable && shell.measures());
+    shell.set_setting_on("developer_tools", false);
+    assert!(!shell.has_dev_profile());
+    shell.open_dev_profile();
+    assert!(shell.has_dev_profile());
+    let profile = shell.model.profile().unwrap();
+    shell.open_dev_profile();
+    assert_eq!(shell.model.profile(), Some(profile), "a second use opens the same profile");
+    visit(&mut shell, "https://dev.test/", "Dev");
+    assert!(shell.views().iter().all(|v| v.inspectable) && shell.measures(), "always on in the Developer profile");
+}
+
+#[test]
+fn the_youtube_ad_script_follows_its_switch() {
+    let (_dir, mut shell) = open();
+    visit(&mut shell, "https://www.youtube.com/", "YouTube");
+    let script = shell.views()[0].youtube.clone().expect("on by default");
+    assert_eq!(script, *shell.core.youtube_script.borrow());
+    shell.set_filter_switch(shield::groups::YOUTUBE_SETTING, false);
+    assert_eq!(shell.views()[0].youtube, None);
+}
+
+#[test]
+fn deleting_a_profiles_last_space_deletes_the_profile() {
+    let (_dir, mut shell) = open();
+    assert!(add_profile(&mut shell, "Work"));
+    visit(&mut shell, "https://work.test/", "Work");
+    let space = shell.model.current_space().unwrap().clone();
+    let ix = shell.model.space_ix;
+    let profile = shell.model.profile_deleted_with(ix).expect("the profile's last space");
+    let store = shell.profile_props().unwrap().profile;
+    shell.delete_space_or_profile(false, space.space.id, None);
+    assert!(shell.core.disk.profiles().unwrap().iter().any(|p| p.id == profile), "nothing happens unless the user was told");
+    shell.delete_space_or_profile(false, space.space.id, Some(profile));
+    assert!(shell.core.disk.profiles().unwrap().iter().all(|p| p.id != profile));
+    assert!(shell.model.current_space().is_some_and(|s| s.space.profile_id != profile));
+    assert!(shell.views().iter().all(|v| v.profile != store), "its pages are gone");
+    let last = shell.model.space_ix;
+    assert_eq!(shell.model.profile_deleted_with(last), None, "the last profile stays");
+}
+
+#[test]
+fn clean_up_archives_tabs_unused_for_longer_than_settings_allow() {
+    let (_dir, mut shell) = open();
+    visit(&mut shell, "https://old.test/", "Old");
+    let old = active(&shell);
+    shell.new_tab(Some("https://new.test/"));
+    shell.core.store(false).touch_tab(old.id, 1).unwrap();
+    assert_eq!(shell.archive_unused_tabs(), 0, "archiving is off by default");
+    shell.set_archive_after(1);
+    assert!(shell.model.tab(old).is_none(), "choosing a time archives at once");
+    assert!(shell.reading_list().is_empty() && shell.bookmarks().iter().any(|b| b.url.as_deref() == Some("https://old.test/")));
+    shell.clean_up();
+    assert!(shell.notice.is_some());
+}
+
+#[test]
+fn closing_the_active_tab_goes_to_the_next_or_the_previous_one() {
+    let (_dir, mut shell) = open();
+    shell.new_tab(Some("https://b.test/"));
+    shell.new_tab(Some("https://c.test/"));
+    let [before, middle, after] = shell.model.visible_tab_order()[..] else { panic!("three tabs") };
+    shell.activate(middle);
+    shell.close_tab(middle);
+    assert_eq!(shell.model.active, Some(after));
+    shell.set_switch(browser_core::prefs::CLOSE_SELECTS_PREVIOUS, true);
+    shell.close_tab(after);
+    assert_eq!(shell.model.active, Some(before));
+}
+
+#[test]
+fn bookmarks_are_added_renamed_moved_and_deleted() {
+    let (_dir, mut shell) = open();
+    visit(&mut shell, "https://a.test/", "A page");
+    let id = shell.bookmark_tab(None).unwrap();
+    assert_eq!(shell.bookmark_tab(None), Some(id), "a bookmarked address keeps its bookmark");
+    shell.new_tab(Some("https://b.test/"));
+    let all = shell.bookmark_all_tabs().unwrap();
+    let inside = |shell: &TestShell, folder: Option<i64>| shell.bookmarks().into_iter().filter(|b| b.parent_id == folder).count();
+    assert_eq!(inside(&shell, Some(all)), 2);
+    let folder = shell.new_bookmark_folder(None).unwrap();
+    shell.rename_bookmark(folder, "  Work ");
+    shell.rename_bookmark(folder, "   ");
+    assert!(shell.bookmarks().iter().any(|b| b.id == folder && b.title == "Work"), "a blank name is ignored");
+    shell.move_bookmark(id, Some(folder));
+    assert_eq!(inside(&shell, Some(folder)), 1);
+    shell.delete_bookmark(id);
+    assert_eq!(inside(&shell, Some(folder)), 0);
+}
+
+#[test]
+fn a_page_saves_as_a_pdf_in_downloads_and_prints() {
+    let (_dir, mut shell) = open();
+    visit(&mut shell, "https://doc.test/page", "Q3 / Q4");
+    let key = active(&shell);
+    let saved = shell.save_pdf();
+    let args = command(&saved, "pdf").unwrap().clone();
+    assert_eq!(args["name"], "Q3 - Q4.pdf");
+    shell.event(key, "pdf", &json!({ "seq": seq(&args), "path": "/d/Q3 - Q4.pdf" }), 3);
+    assert_eq!(shell.downloads().iter().map(|d| d.path.as_str()).collect::<Vec<_>>(), ["/d/Q3 - Q4.pdf"]);
+    assert_eq!(shell.notice.as_deref(), Some("PDF saved to Downloads"));
+    assert_eq!(command(&shell.print(), "print").unwrap()["title"], "Q3 / Q4");
+}
+
+#[test]
 fn captures_save_an_area_or_a_picked_element_and_record_it_once() {
     let (_dir, mut shell) = open();
     visit(&mut shell, "https://cap.test/page", "Q3 / Q4");
@@ -210,6 +320,68 @@ fn the_mini_player_follows_the_tab_left_playing_and_sends_its_controls() {
     shell.close_or_unload(key);
     shell.settle_media(None);
     assert_eq!(shell.player.tab(), None);
+}
+
+#[test]
+fn a_playing_video_floats_while_its_tab_is_away_and_comes_back_with_it() {
+    let (_dir, mut shell) = open();
+    visit(&mut shell, "https://video.test/", "Video");
+    let key = active(&shell);
+    shell.settle_pip();
+    shell.new_tab(None);
+    visit(&mut shell, "https://b.test/", "B");
+    let left = shell.settle_pip();
+    let args = command(&left, "pictureInPicture").expect("the tab left is asked to float its video").clone();
+    assert_eq!(args["mode"], "enter");
+    assert!(shell.event(key, "pictureInPicture", &json!({ "seq": seq(&args), "url": "https://video.test/", "text": "pip" }), 3).is_empty());
+
+    shell.activate(key);
+    assert_eq!(command(&shell.settle_pip(), "pictureInPicture"), Some(&json!({ "mode": "exit" })), "back on screen, the video returns");
+    assert!(shell.settle_pip().is_empty());
+
+    shell.set_choice(browser_core::prefs::AUTO_PICTURE_IN_PICTURE, false);
+    shell.new_tab(None);
+    assert!(command(&shell.settle_pip(), "pictureInPicture").is_none(), "the switch off leaves the video in its page");
+}
+
+#[test]
+fn a_page_in_another_language_is_offered_translation_on_the_device() {
+    let (_dir, mut shell) = open();
+    shell.translation.available = true;
+    let finished = visit(&mut shell, "https://de.test/", "Seite");
+    let key = active(&shell);
+    let asked = command(&finished, "translationStep").expect("the page is asked for its language").clone();
+    assert_eq!(asked["step"], "language");
+    shell.event(key, "translationStep", &json!({ "seq": seq(&asked), "url": "https://de.test/", "text": "de-DE" }), 3);
+    assert_eq!(shell.translation_action(), Some("Translate"));
+
+    let read = shell.take_translation_action();
+    let args = command(&read, "translationStep").expect("the page's text is read").clone();
+    assert_eq!(args["step"], "read");
+    let batch = shell.event(key, "translationStep", &json!({ "seq": seq(&args), "url": "https://de.test/", "text": r#"["Hallo"]"# }), 4);
+    assert!(matches!(&batch[..], [Effect::Translate { start: 0, texts, source, .. }] if texts == &["Hallo"] && source == "de"));
+    let written = shell.translated(key, "https://de.test/", 0, Ok(vec!["Hello".into()]));
+    assert_eq!(command(&written, "translationStep"), Some(&json!({ "step": "write", "start": 0, "texts": ["Hello"] })));
+    assert_eq!(shell.translation_action(), Some("Show Original"));
+    assert!(command(&shell.take_translation_action(), "reload").is_some());
+
+    assert!(command(&visit(&mut shell, "https://de.test/other", "Andere"), "translationStep").is_none(), "offered once per host");
+    shell.set_default_level(shield::ShieldLevel::Lockdown);
+    assert!(command(&visit(&mut shell, "https://fr.test/", "Page"), "translationStep").is_none(), "never under Lockdown");
+}
+
+#[test]
+fn closing_the_private_space_forgets_its_translation_offers() {
+    let (_dir, mut shell) = open();
+    shell.translation.available = true;
+    shell.enter_private();
+    let asked = command(&visit(&mut shell, "https://de.test/", "Seite"), "translationStep").expect("a private page is asked too").clone();
+    shell.event(active(&shell), "translationStep", &json!({ "seq": seq(&asked), "url": "https://de.test/", "text": "de" }), 3);
+    assert_eq!(shell.translation_action(), Some("Translate"));
+    shell.close_private();
+    assert_eq!(shell.translation_action(), None);
+    shell.enter_private();
+    assert!(command(&visit(&mut shell, "https://de.test/", "Seite"), "translationStep").is_some(), "the next private space starts with no offers");
 }
 
 #[test]
@@ -305,6 +477,25 @@ fn the_reader_probes_after_a_load_and_parses_only_the_current_pages_article() {
     shell.reader = Some(reader);
     shell.event(key, "committed", &json!({ "url": "https://a.test/next", "title": "", "canGoBack": true, "canGoForward": false }), 4);
     assert!(shell.reader.is_none(), "a navigation closes the reader");
+}
+
+#[test]
+fn view_source_shows_the_current_pages_markup_until_the_page_changes() {
+    let (_dir, mut shell) = open();
+    visit(&mut shell, "https://a.test/", "A");
+    let key = active(&shell);
+    let args = command(&shell.view_source(), "readSource").unwrap().clone();
+    shell.event(key, "pageSource", &json!({ "seq": seq(&args), "url": "https://a.test/", "text": "" }), 3);
+    assert!(shell.source.is_none());
+    assert_eq!(shell.notice.as_deref(), Some("Tarn can't read this page's source."));
+    let args = command(&shell.view_source(), "readSource").unwrap().clone();
+    shell.event(key, "pageSource", &json!({ "seq": seq(&args), "url": "https://a.test/", "text": "<html></html>" }), 3);
+    assert_eq!(shell.source, Some((key, "<html></html>".to_owned())));
+    assert!(shell.view_source().is_empty() && shell.source.is_none(), "View Page Source again shows the page");
+    let args = command(&shell.view_source(), "readSource").unwrap().clone();
+    shell.event(key, "pageSource", &json!({ "seq": seq(&args), "url": "https://a.test/", "text": "<html></html>" }), 3);
+    shell.event(key, "committed", &json!({ "url": "https://a.test/next", "title": "", "canGoBack": true, "canGoForward": false }), 4);
+    assert!(shell.source.is_none(), "leaving the page closes its source");
 }
 
 struct PageWorld(Memory);
@@ -539,6 +730,48 @@ fn a_finished_download_that_can_run_code_warns() {
     assert!(shell.notice_held(), "the warning waits until dismissed");
     shell.dismiss_notice();
     assert!(shell.notice.is_none());
+}
+
+#[test]
+fn a_download_warning_shows_on_any_tab_in_front_and_a_harmless_notice_only_on_its_own() {
+    let (_dir, mut shell) = open();
+    visit(&mut shell, "https://a.test/", "A");
+    let key = active(&shell);
+    shell.event(key, "download", &json!({ "id": "1", "state": "finished", "name": "tool.exe", "path": "/tool.exe" }), 3);
+    assert!(shell.is_download_notice() && shell.notice_held());
+    let other = shell.new_tab(Some("https://b.test/")).unwrap();
+    assert!(shell.notice.as_deref().is_some_and(|n| n.contains("tool.exe")), "a warning follows the tab in front");
+    shell.close_tab(key);
+    shell.dismiss_notice();
+    assert!(shell.notice.as_deref().is_some_and(|n| n.contains("tool.exe")), "and outlives the tab it came from");
+    shell.dismiss_notice();
+    assert!(shell.notice.is_none());
+    shell.event(other, "download", &json!({ "id": "2", "state": "started", "name": "b.zip" }), 4);
+    assert!(shell.notice.as_deref().is_some_and(|n| n.contains("b.zip")));
+    let third = shell.new_tab(Some("https://c.test/")).unwrap();
+    assert!(shell.notice.is_none(), "a harmless notice stays with its tab");
+    shell.close_tab(other);
+    shell.dismiss_notice();
+    assert_eq!(shell.model.active, Some(third));
+    assert!(shell.notice.as_deref().is_none_or(|n| !n.contains("b.zip")), "and goes with it");
+}
+
+#[test]
+fn a_private_download_warning_stays_in_the_private_space() {
+    let (_dir, mut shell) = open();
+    visit(&mut shell, "https://a.test/", "A");
+    let normal = active(&shell);
+    shell.enter_private();
+    visit(&mut shell, "https://p.test/", "P");
+    let private = active(&shell);
+    shell.event(private, "download", &json!({ "id": "1", "state": "finished", "name": "secret.exe", "path": "/secret.exe" }), 3);
+    assert!(shell.notice.as_deref().is_some_and(|n| n.contains("secret.exe")));
+    shell.switch_space(0);
+    assert_eq!(shell.model.active, Some(normal));
+    assert!(shell.notice.as_deref().is_none_or(|n| !n.contains("secret.exe")), "a private warning is not shown in the normal space");
+    shell.enter_private();
+    assert_eq!(shell.model.active, Some(private));
+    assert!(shell.notice.as_deref().is_some_and(|n| n.contains("secret.exe")), "and is still there back in the private space");
 }
 
 #[test]

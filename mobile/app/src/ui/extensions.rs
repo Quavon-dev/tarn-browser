@@ -22,11 +22,11 @@ use tarn_nsh_shared::motion::Grows;
 use tarn_nsh_shared::theme::Secure;
 
 use super::{SHELL, Screen, Ui, glyph_row, label};
-use crate::extensions::{MESSAGE, PAGE_FAILED, POST, PageView, SERVERS, TICK};
+use crate::extensions::{MESSAGE, PAGE_FAILED, POPUP_SIZE, POST, PageView, SERVERS, TICK};
 use crate::platform::ext;
 use crate::theme::{TEXT_TITLE, TOUCH_TARGET, Theme};
 
-const POPUP_HEIGHT: f32 = 480.;
+const POPUP_SIZE_DEFAULT: (f32, f32) = (360., 480.);
 pub const NO_WORLDS: &str = "Content scripts are not supported by this Android System WebView. Extensions' network rules, pages and storage still work.";
 
 thread_local! {
@@ -224,6 +224,7 @@ fn page_view(ui: Ui, page: PageView, hidden: bool) -> impl IntoElement {
     PAGES.with(|p| p.borrow_mut().insert((page.install_id.clone(), page.kind), handle));
     let (profile, install_id, kind) = (page.profile, page.install_id.clone(), page.kind);
     let servers_of = install_id.clone();
+    let size = signal(POPUP_SIZE_DEFAULT);
     native("tarn.extpage")
         .element_ref(&handle)
         .prop("profile", json!(page.store_id))
@@ -245,10 +246,18 @@ fn page_view(ui: Ui, page: PageView, hidden: bool) -> impl IntoElement {
         .on_native_event(move |e: &NativeEvent| match &*e.name {
             MESSAGE => ui.act(|s| s.page_message(profile, &install_id, kind, &e.data, Instant::now())),
             PAGE_FAILED => ui.act(|s| s.extension_page_failed(profile, &install_id, kind, Instant::now())),
+            POPUP_SIZE if kind == PageKind::Popup => {
+                if let Some((w, h)) = e.data.get("text").and_then(serde_json::Value::as_str).and_then(engine::page_scripts::popup_size) {
+                    size.set((w as f32, h as f32));
+                }
+            }
             _ => {}
         })
-        .style_when(move || hidden, |s| s.hidden())
-        .style_when(move || !hidden, |s| s.h(px(POPUP_HEIGHT)).w_full())
+        .style_with(move |s| match hidden {
+            true => s.hidden(),
+            false if ui.wide() => s.h(px(size.get().1)).w(px(size.get().0)),
+            false => s.h(px(size.get().1)).w_full(),
+        })
 }
 
 /// The hidden background pages of the running extensions.
@@ -287,32 +296,51 @@ pub(super) fn servers_prompt(ui: Ui) -> impl IntoElement {
 
 /// The action popup, in a sheet with its title and Done.
 pub(super) fn popup(ui: Ui) -> impl IntoElement {
-    let shown = computed(move || ui.read(|s| s.popup()));
-    dynamic(move || {
-        let page = shown.get()?;
-        Some(
-            crate::ui::surface(Theme::radius_card())
+    let shown = computed(move || ui.read(|s| s.popup()).filter(|_| ui.screen.get() == Screen::ExtensionPopup));
+    tarn_nsh_shared::motion::presence_with(
+        move || shown.get(),
+        move |_| ui.read(|s| s.model.private()),
+        move |current, fade| {
+            let leaving = move || shown.with(Option::is_none);
+            view()
                 .flex_1()
-                .mx_2()
-                .mt_1()
-                .mb_2()
-                .overflow_hidden()
-                .grows(tarn_nsh_shared::motion::Grow::from_press())
-                .child(
-                    view().flex_row().items_center().pl_4().pr_2().pt_2().child(label(page.title.clone()).flex_1().font_weight(FontWeight::BOLD)).child(
-                        button()
-                            .accessibility_label("Done")
-                            .h(px(TOUCH_TARGET))
-                            .px_3()
-                            .justify_center()
-                            .on_press(move || close(ui))
-                            .child(text("Done").text_size(px(TEXT_TITLE)).font_weight(FontWeight::SEMIBOLD).text_color(Theme::accent_text)),
-                    ),
-                )
-                .child(page_view(ui, page, false))
-                .into_element(),
-        )
-    })
+                .flex_col()
+                .style_when(leaving, |s| s.absolute().inset_0())
+                .pointer_events(move || if leaving() { PointerEvents::None } else { PointerEvents::Auto })
+                .bind_motion(&fade)
+                .child(dynamic(move || {
+                    let page = current.get();
+                    untracked(|| {
+                        crate::ui::surface(Theme::radius_card())
+                            .flex_1()
+                            .mx_2()
+                            .mt_1()
+                            .mb_2()
+                            .overflow_hidden()
+                            .grows(tarn_nsh_shared::motion::Grow::from_press())
+                            .child(
+                                view()
+                                    .flex_row()
+                                    .items_center()
+                                    .pl_4()
+                                    .pr_2()
+                                    .pt_2()
+                                    .child(label(page.title.clone()).flex_1().font_weight(FontWeight::BOLD))
+                                    .child(
+                                        button()
+                                            .accessibility_label("Done")
+                                            .h(px(TOUCH_TARGET))
+                                            .px_3()
+                                            .justify_center()
+                                            .on_press(move || close(ui))
+                                            .child(text("Done").text_size(px(TEXT_TITLE)).font_weight(FontWeight::SEMIBOLD).text_color(Theme::accent_text)),
+                                    ),
+                            )
+                            .child(page_view(ui, page, false))
+                    })
+                }))
+        },
+    )
 }
 
 /// An extension's sign-in sheet over the window: the page's site and title with Cancel, and the

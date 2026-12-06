@@ -145,13 +145,15 @@ impl<D: Platform> Shell<D> {
                     self.new_popup_tab(key, &url, flag("link"), flag("split"), flag("page"));
                 }
             }
-            "screenshot" => self.screenshot_event(key, data),
+            "screenshot" => self.saved_event(key, data, "Screenshot saved to Downloads"),
+            "pdf" => self.saved_event(key, data, "PDF saved to Downloads"),
             "assistantSelection" => self.selection_for_assistant(key, data),
             "textInserted" => self.text_inserted(key, data),
             "prompt" => return self.prompt(key, data),
             crate::extensions::MESSAGE => return self.extension_message(key, data, std::time::Instant::now()),
             crate::extensions::MENU => return self.extension_menu_clicked(key, data, std::time::Instant::now()),
-            "article" | "pageText" | "iconLinks" | "iconData" | "textFound" | "picked" | "shielded" | "mediaState" | "pageKeep" | "liveItems" => {
+            "article" | "pageText" | "pageSource" | "iconLinks" | "iconData" | "textFound" | "picked" | "shielded" | "mediaState" | "pageKeep"
+            | "liveItems" | "pictureInPicture" | "translationStep" => {
                 return self.script_event(key, name, data);
             }
             "found" if self.model.active == Some(key) => {
@@ -167,6 +169,7 @@ impl<D: Platform> Shell<D> {
             "pressed" if self.wide && self.model.active != Some(key) && self.shown_split().is_some_and(|s| s.panes().contains(&key)) => self.activate(key),
             "pong" => self.hang.answered(key),
             "crashed" => return self.crashed(key),
+            "closed" => self.close_tab(key),
             "pullReload" => return vec![Effect::Command(key, "reload", Value::Null)],
             _ => {}
         }
@@ -200,6 +203,9 @@ impl<D: Platform> Shell<D> {
             if self.reader.as_ref().is_some_and(|r| r.key == key) {
                 self.reader = None;
             }
+            if self.source.as_ref().is_some_and(|(k, _)| *k == key) {
+                self.source = None;
+            }
             if self.picking.is_some_and(|(k, _)| k == key) {
                 self.picking = None;
             }
@@ -211,6 +217,7 @@ impl<D: Platform> Shell<D> {
             self.crashed.remove(&key);
         }
         if committed {
+            engine::startup::mark("first page commit");
             self.record_visit(key, &url, &title, now);
             if self.model.note_page(&self.core, key, &url) {
                 self.model.reload_space(&self.core);
@@ -248,6 +255,7 @@ impl<D: Platform> Shell<D> {
             page.error = None;
             page.cert = None;
             page.https = None;
+            page.blocked = None;
             page.upgrade.clear();
             page.engine_error_page = false;
         }

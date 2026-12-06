@@ -1,6 +1,10 @@
 // SPDX-FileCopyrightText: The Tarn contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
 use browser_core::shield_card::{Card, H, SHORT, W, back, day_totals, face, front, front_svg, stamps_text, thousands};
 use nsh_core::file_dialog::{FileFilter, SaveDialog};
 use nsh_core::prelude::*;
@@ -74,14 +78,167 @@ fn shield_card(ui: Ui, card: Card) -> AnyElement {
         let counts = card.counters.iter().map(|(name, n)| format!("{name}: {}", thousands((*n).max(0) as u64))).collect::<Vec<_>>().join(", ");
         let name = if flipped { format!("Shield card, stamps side: {}", stamps_text(&card.stamps)) } else { format!("Shield card of {}: {counts}", card.name) };
         let scale = ((ui.size.get().0 - CARD_MARGIN) / W as f32).clamp(0.5, 1.);
-        crate::controls::pressable(name, move || flip(ui))
+        let fade = if ui.card_shown.get_untracked() { motion() } else { tarn_nsh_shared::motion::fade_in() };
+        if !ui.card_shown.get_untracked() {
+            ui.card_shown.set(true);
+        }
+        let tilt = Tilt::new(ui, card.clone());
+        let margin = TILT_MARGIN as f32 * scale;
+        let card = crate::controls::pressable(name, move || flip(ui))
             .w(px(W as f32 * scale))
             .h(px(H as f32 * scale))
-            .flex_none()
+            .relative()
             .rounded(px(Theme::radius_card()))
             .shadow(Theme::elevation(10., 30.))
-            .child(tarn_nsh_shared::card::picture(&face(base, &shapes), W as f32, H as f32, &words(&labels), scale))
+            .bind_motion(&fade)
+            .child(view().opacity(move || if tilt.shot.with(Option::is_some) { 0_f32 } else { 1. }).child(tarn_nsh_shared::card::picture(
+                &face(base, &shapes),
+                W as f32,
+                H as f32,
+                &words(&labels),
+                scale,
+            )))
+            .child(dynamic(move || {
+                tilt.shot.get().map(|png| {
+                    image(png)
+                        .absolute()
+                        .left(px(-margin))
+                        .top(px(-margin))
+                        .w(px((W + 2 * TILT_MARGIN) as f32 * scale))
+                        .h(px((H + 2 * TILT_MARGIN) as f32 * scale))
+                        .pointer_events(PointerEvents::None)
+                })
+            }));
+        view()
+            .flex_none()
+            .on_mouse_move(move |e: &MouseEvent| tilt.aim((e.position.x.0 / (W as f32 * scale) * 2. - 1., e.position.y.0 / (H as f32 * scale) * 2. - 1.)))
+            .on_mouse_leave(move |_: &MouseEvent| tilt.leave())
+            .child(card)
     })
+}
+
+/// Room around the tilted card in its frame, so its near edge is not cut off.
+const TILT_MARGIN: u32 = 14;
+/// How far the engraved mark floats above the card under the pointer, in texture pixels.
+const TILT_LIFT: f32 = 22.;
+
+/// A face of the card at twice its size, as GDK draws it: premultiplied BGRA, which the tilted
+/// frame turns into straight RGBA.
+struct Raster {
+    pixels: Vec<u8>,
+    width: u32,
+    height: u32,
+}
+
+impl Raster {
+    fn of(svg: &str) -> Option<Raster> {
+        use webkit6::prelude::*;
+        use webkit6::{gdk, glib};
+        let size = format!(r#"width="{W}" height="{H}""#);
+        let large = svg.replacen(&size, &format!(r#"width="{}" height="{}""#, W * 2, H * 2), 1);
+        let texture = gdk::Texture::from_bytes(&glib::Bytes::from_owned(large.into_bytes())).ok()?;
+        let (width, height) = (u32::try_from(texture.width()).ok()?, u32::try_from(texture.height()).ok()?);
+        let mut pixels = vec![0; width as usize * height as usize * 4];
+        texture.download(&mut pixels, width as usize * 4);
+        Some(Raster { pixels, width, height })
+    }
+
+    fn texture(&self) -> browser_core::tilt::Texture<'_> {
+        browser_core::tilt::Texture { rgba: &self.pixels, width: self.width, height: self.height }
+    }
+}
+
+/// The front, the engraved mark that floats above it, and the back.
+struct Faces([Raster; 3]);
+
+impl Faces {
+    fn of(card: &Card) -> Option<Faces> {
+        use browser_core::shield_card::{back_svg, engraving_svg};
+        Some(Faces([Raster::of(&front_svg(card, false))?, Raster::of(&engraving_svg(card))?, Raster::of(&back_svg(card))?]))
+    }
+
+    fn png(&self, at: [f32; 5]) -> String {
+        use webkit6::prelude::*;
+        use webkit6::{gdk, glib};
+        let [front, engraving, back] = &self.0;
+        let pixels = browser_core::tilt::frame(
+            &front.texture(),
+            &back.texture(),
+            (&engraving.texture(), 0., 0., TILT_LIFT),
+            TILT_MARGIN * 2,
+            &browser_core::tilt::Pose::at(at),
+        );
+        let (width, height) = (front.width + 4 * TILT_MARGIN, front.height + 4 * TILT_MARGIN);
+        let frame = gdk::MemoryTexture::new(width as i32, height as i32, gdk::MemoryFormat::R8g8b8a8, &glib::Bytes::from_owned(pixels), width as usize * 4);
+        format!("data:image/png;base64,{}", glib::base64_encode(&frame.save_to_png_bytes()))
+    }
+}
+
+/// The card leaning towards the pointer while it is over it, drawn frame by frame until it lies
+/// flat again; Reduce Motion keeps the flat card.
+#[derive(Clone, Copy)]
+struct Tilt {
+    aim: Signal<Option<(f32, f32)>>,
+    shot: Signal<Option<String>>,
+    step: Stored<Option<Rc<dyn Fn() -> bool>>>,
+    running: Stored<Option<Spawned<()>>>,
+}
+
+impl Tilt {
+    fn new(ui: Ui, card: Card) -> Tilt {
+        let tilt = Tilt { aim: signal(None), shot: signal(None), step: stored(None), running: stored(None) };
+        let faces: RefCell<Option<Option<Faces>>> = RefCell::default();
+        let flat = move || browser_core::tilt::goal(None, ui.card_back.get_untracked(), false);
+        let at = Cell::new(flat());
+        let last = Cell::new(Instant::now());
+        // One step towards the pointer, or back to flat; false once the card lies flat again.
+        let step = move || {
+            let aim = tilt.aim.get_untracked();
+            let goal = browser_core::tilt::goal(aim, ui.card_back.get_untracked(), false);
+            let next = browser_core::tilt::eased(at.get(), goal, last.replace(Instant::now()).elapsed().as_secs_f32());
+            if aim.is_none() && next == flat() {
+                at.set(next);
+                tilt.shot.set(None);
+                return false;
+            }
+            let mut faces = faces.borrow_mut();
+            let Some(faces) = faces.get_or_insert_with(|| Faces::of(&card)) else { return false };
+            if next != at.get() || tilt.shot.with_untracked(Option::is_none) {
+                at.set(next);
+                tilt.shot.set(Some(faces.png(next)));
+            }
+            true
+        };
+        tilt.step.replace(Some(Rc::new(step)));
+        tilt
+    }
+
+    fn run(self) {
+        if self.running.with(|r| r.is_some()) || tarn_nsh_shared::motion::reduced() {
+            return;
+        }
+        let Some(step) = self.step.with(|s| s.clone()) else { return };
+        self.running.replace(Some(tarn_nsh_shared::motion::paced(Duration::from_millis(16), move || {
+            if !step()
+                && let Some(running) = self.running.try_with(Option::take).flatten()
+            {
+                running.cancel();
+            }
+        })));
+    }
+
+    fn aim(self, (across, down): (f32, f32)) {
+        let aim = Some((across.clamp(-1., 1.), down.clamp(-1., 1.)));
+        if self.aim.get_untracked() != aim {
+            self.aim.set(aim);
+            self.run();
+        }
+    }
+
+    fn leave(self) {
+        self.aim.set(None);
+        self.run();
+    }
 }
 
 fn save_card(ui: Ui, card: Card) {
@@ -1068,11 +1225,12 @@ fn pane_body(ui: Ui, pane: Pane, head: View) -> Option<View> {
                     )),
             )
         }
-        Pane::Ai => {
-            body.child(view().pt_3().child(tarn_nsh_shared::assistant::settings_pane(super::assistant::Host(ui), ui.chat, ui.settings_folds, move |more| {
-                more.fold(ui.settings_folds, Fold::AgentControl, icons::CODE, None, move || super::agent::settings(ui))
-            })))
-        }
+        Pane::Ai => body.child(view().pt_3().child(super::agent::full_access(ui))).child(view().pt_3().child(tarn_nsh_shared::assistant::settings_pane(
+            super::assistant::Host(ui),
+            ui.chat,
+            ui.settings_folds,
+            move |more| more.fold(ui.settings_folds, Fold::AgentControl, icons::CODE, None, move || super::agent::settings(ui)),
+        ))),
         Pane::Extensions => body.child(view().pt_3().child(super::extensions::pane(ui))),
         Pane::Developer => super::devtools::pane(ui, body),
         Pane::Sync => body.child(view().pt_3().child(super::sync::pane(ui))),

@@ -26,7 +26,15 @@ use nsh_platform_linux::{ComponentContext, Components, NativeComponent};
 
 const APP_ID: &str = "de.quavon.tarn";
 
+/// The id a second launch finds the running Tarn by. A portable Tarn's names its own data folder,
+/// as on Windows, so it never hands its links to the installed Tarn or to another copy.
+fn instance_id(portable: Option<&std::path::Path>) -> String {
+    let Some(dir) = portable else { return APP_ID.to_owned() };
+    format!("{APP_ID}.Portable{:016x}", engine::agent_socket::fnv(dir.as_os_str().as_encoded_bytes()))
+}
+
 fn main() -> impl std::process::Termination {
+    engine::startup::mark("main");
     let args: Vec<String> = std::env::args().collect();
     if let Some(code) = browser_core::agent::cli::main(&args, &data::root()) {
         std::process::exit(code);
@@ -56,7 +64,7 @@ fn main() -> impl std::process::Termination {
         platform::AppSource::Rust(platform::Root::of::<ui::App>()),
         platform::AppOptions {
             title: "Tarn".to_owned(),
-            app_id: APP_ID.to_owned(),
+            app_id: instance_id(browser_core::portable_dir().filter(|_| std::env::var_os("TARN_DATA_DIR").is_none()).as_deref()),
             size: (1280, 800),
             components,
             data_dir: Some(root.join("nsh")),
@@ -66,4 +74,18 @@ fn main() -> impl std::process::Termination {
     );
     speech::stop();
     code
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_portable_tarn_answers_on_an_id_of_its_own_folder() {
+        let (one, two) = (instance_id(Some(std::path::Path::new("/a/Data"))), instance_id(Some(std::path::Path::new("/b/Data"))));
+        assert_eq!(instance_id(None), APP_ID);
+        assert_ne!(one, two);
+        assert_eq!(one, "de.quavon.tarn.Portable1f490b3d3d88db46", "every build names a folder alike");
+        assert!([one, two].iter().all(|id| gio::Application::id_is_valid(id)));
+    }
 }

@@ -905,19 +905,7 @@ impl WebView {
             }
             return;
         }
-        let script = format!(
-            r"const muted = {muted};
-            if (!window.tarnMuted) {{
-                window.tarnMuted = new Set();
-                document.addEventListener('play', e => {{
-                    if (window.tarnMute && !e.target.muted) {{ e.target.muted = true; window.tarnMuted.add(e.target); }}
-                }}, true);
-            }}
-            window.tarnMute = muted;
-            for (const m of muted ? document.querySelectorAll('audio, video') : []) if (!m.muted) {{ m.muted = true; window.tarnMuted.add(m); }}
-            if (!muted) {{ for (const m of window.tarnMuted) m.muted = false; window.tarnMuted.clear(); }}
-            return '';"
-        );
+        let script = crate::page_scripts::mute_script(muted);
         self.run_isolated(&script, |_| {});
     }
 
@@ -1428,7 +1416,7 @@ pub fn open_external(url: &Url) -> bool {
 
 /// Runs `body` as an async function in the shell's isolated world and hands `done` its string
 /// answer, empty for anything else.
-fn run_isolated(view: &WKWebView, body: &str, done: impl Fn(String) + 'static) {
+pub(crate) fn run_isolated(view: &WKWebView, body: &str, done: impl Fn(String) + 'static) {
     let mtm = view.mtm();
     // SAFETY: main-thread call on a live web view; WebKit copies the block and passes a
     // retained result or null, which is only read as an NSString after a class check.

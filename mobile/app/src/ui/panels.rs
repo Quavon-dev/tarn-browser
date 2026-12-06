@@ -75,14 +75,13 @@ fn shown_screen(ui: Ui) -> Memo<Option<Screen>> {
     })
 }
 
-/// Find in page, setup and an extension's pop-up, which are not sheets.
+/// Find in page and setup, which are not sheets; an extension's pop-up is `extensions::popup`.
 pub fn panel(ui: Ui) -> impl IntoElement {
     let screen = shown_screen(ui);
     dynamic(move || match screen.get()? {
         Screen::Find => Some(find(ui).into_element()),
         Screen::Tabs if deck_shown(ui) => Some(super::gesture::deck(ui).into_element()),
         Screen::Setup => Some(super::onboarding::page(ui).into_element()),
-        Screen::ExtensionPopup => Some(super::extensions::popup(ui).into_element()),
         _ => None,
     })
 }
@@ -100,14 +99,17 @@ fn sheet_body(ui: Ui, screen: Screen) -> Option<AnyElement> {
         Screen::Shortcuts => super::mac::shortcuts().into_element(),
         Screen::Spaces => spaces(ui).into_element(),
         Screen::Reader => sheets::reader(ui).into_element(),
+        Screen::Source => sheets::source(ui).into_element(),
         Screen::FindTabs => sheets::find_tabs(ui).into_element(),
         Screen::Qr => sheets::qr(ui).into_element(),
         Screen::Snippets => sheets::insert_snippet(ui).into_element(),
         Screen::Assistant => tarn_nsh_shared::assistant::body(super::assistant::Host(ui), ui.chat),
         Screen::ReadingList => sheets::reading_list(ui).into_element(),
+        Screen::Bookmarks(folder) => super::bookmarks::sheet(ui, folder).into_element(),
         Screen::Move(key) => sheets::move_tab(ui, key).into_element(),
         Screen::SpaceNew => sheets::space_card(ui, None).into_element(),
         Screen::SpaceEdit(ix) => sheets::space_card(ui, Some(ix)).into_element(),
+        Screen::ProfileEdit(id) => sheets::profile_card(ui, id).into_element(),
         Screen::QuickLink(ix) => super::quick_links::sheet(ui, ix).into_element(),
         Screen::Licences => sheets::licences(ui).into_element(),
         Screen::Licence(ix) => sheets::licence(ix).into_element(),
@@ -156,6 +158,7 @@ pub(super) fn parent(ui: Ui, screen: Screen) -> Option<Screen> {
         Screen::Qr if opener == Screen::Share => Some(Screen::Share),
         Screen::Move(_) => Some(Screen::Tabs),
         Screen::SpaceNew | Screen::SpaceEdit(_) => Some(Screen::Spaces),
+        Screen::ProfileEdit(_) => Some(Screen::Settings),
         Screen::Licences => Some(Screen::Settings),
         Screen::Licence(_) => Some(Screen::Licences),
         Screen::History
@@ -166,6 +169,7 @@ pub(super) fn parent(ui: Ui, screen: Screen) -> Option<Screen> {
         | Screen::Settings
         | Screen::Qr
         | Screen::ReadingList
+        | Screen::Bookmarks(_)
         | Screen::FindTabs => Some(Screen::Menu),
         _ => None,
     }
@@ -285,20 +289,29 @@ fn card_span(ui: Ui, panes: usize) -> Points {
     px((card * n + GAP * (n - 1.0)).min(window().width.0.min(SHEET_WIDTH) - GAP * 4.0).max(card))
 }
 
+/// A card of split panes, or the name of the group whose cards follow.
+type Card = (Option<(store::Id, String)>, Vec<(TabKey, String, String)>);
+
 fn tabs(ui: Ui) -> impl IntoElement {
     let cards = move || {
         ui.read(|s| {
-            let keys: Vec<TabKey> = s.model.tabs.iter().map(|t| s.model.key(t)).collect();
+            let order = s.sheet_order();
+            let keys: Vec<TabKey> = order.iter().map(|(k, _)| *k).collect();
             let card = |key: TabKey| {
                 let t = s.model.tab(key)?;
                 let page = s.pages.get(&key);
                 let url = page.map(|p| p.url.clone()).filter(|u| !u.is_empty()).unwrap_or(t.url.clone());
                 Some((key, s.tab_title(key), url))
             };
-            keys.iter()
-                .filter_map(|k| s.splits.entry(*k, &keys))
-                .map(|panes| panes.into_iter().filter_map(card).collect())
-                .collect::<Vec<Vec<(TabKey, String, String)>>>()
+            let mut cards: Vec<Card> = Vec::new();
+            for (key, heading) in order {
+                let Some(panes) = s.splits.entry(key, &keys) else { continue };
+                if let Some(heading) = heading {
+                    cards.push((Some(heading), Vec::new()));
+                }
+                cards.push((None, panes.into_iter().filter_map(card).collect()));
+            }
+            cards
         })
     };
     let split = move |f: fn(&mut super::AppShell, TabKey) -> bool| {
@@ -311,29 +324,54 @@ fn tabs(ui: Ui) -> impl IntoElement {
             })
         }
     };
+    // On a phone the cards stand in one column, where the selected card's fill glides between them.
+    let track = (!ui.wide()).then(|| tarn_nsh_shared::motion::Track::new(false));
+    let list = view().flex_row().flex_wrap().gap_3().child(each(
+        cards,
+        |c: &Card| (c.0.clone(), c.1.iter().map(|p| p.0).collect::<Vec<_>>()),
+        move |card, ix| {
+            let (heading, panes) = card.get_untracked();
+            if let Some((_, name)) = heading {
+                return view().w_full().pt_1().child(caption(name).text_color(Theme::space_label));
+            }
+            let keys: Vec<TabKey> = panes.iter().map(|p| p.0).collect();
+            let id = keys.first().map_or(0, |k| k.id.cast_unsigned());
+            let count = panes.len();
+            let current = computed(move || ui.read(|s| s.model.active.is_some_and(|a| keys.contains(&a))));
+            let current = move || current.get();
+            let glides = move || current() && track.is_some();
+            let card = view()
+                .bind_motion(&tarn_nsh_shared::motion::stagger_in(ix.get_untracked()))
+                .w(move || card_span(ui, count))
+                .rounded(px(Theme::radius_tile()))
+                .bg(move || {
+                    if glides() {
+                        Theme::clear()
+                    } else if current() {
+                        Theme::selected()
+                    } else {
+                        Theme::surface()
+                    }
+                })
+                .border_2()
+                .border_color(move || if current() { Theme::accent_text() } else { Theme::surface_edge() })
+                .style_with(move |s| if glides() { s } else { s.shadow(Theme::elevation(2., 6.)) })
+                .child(view().flex_row().children(panes.into_iter().map(|(key, title, url)| tab_card(ui, key, title, url).flex_1().min_w_0())));
+            match track {
+                Some(track) => track.row(id, current, card),
+                None => card,
+            }
+        },
+    ));
+    let list = match track {
+        Some(track) => track.around(Theme::selected, Theme::hover, Theme::radius_tile(), vec![list.into_element()]),
+        None => list,
+    };
     view()
         .gap_3()
         .child(caption(move || ui.read(|s| s.model.current_space().map(|c| c.space.name.clone()).unwrap_or_default())).text_color(Theme::space_label))
-        .child(view().flex_row().flex_wrap().gap_3().child(each(
-            cards,
-            |c: &Vec<(TabKey, String, String)>| c.iter().map(|p| p.0).collect::<Vec<_>>(),
-            move |card, ix| {
-                let panes = card.get_untracked();
-                let keys: Vec<TabKey> = panes.iter().map(|p| p.0).collect();
-                let count = panes.len();
-                let current = computed(move || ui.read(|s| s.model.active.is_some_and(|a| keys.contains(&a))));
-                let current = move || current.get();
-                view()
-                    .bind_motion(&tarn_nsh_shared::motion::stagger_in(ix.get_untracked()))
-                    .w(move || card_span(ui, count))
-                    .rounded(px(Theme::radius_tile()))
-                    .bg(move || if current() { Theme::selected() } else { Theme::surface() })
-                    .border_2()
-                    .border_color(move || if current() { Theme::accent_text() } else { Theme::surface_edge() })
-                    .shadow(Theme::elevation(2., 6.))
-                    .child(view().flex_row().children(panes.into_iter().map(|(key, title, url)| tab_card(ui, key, title, url).flex_1().min_w_0())))
-            },
-        )))
+        .child(tiles(ui))
+        .child(list)
         .child(
             view()
                 .flex_row()
@@ -352,6 +390,28 @@ fn tabs(ui: Ui) -> impl IntoElement {
                         pill("Close Duplicates", move || {
                             ui.act(|s| {
                                 s.close_duplicates();
+                                Vec::new()
+                            })
+                        })
+                    })
+                }))
+                .child(dynamic(move || {
+                    ui.read(|s| !s.model.ephemeral_keys().is_empty()).then(|| {
+                        pill("Close All Tabs", move || {
+                            tarn_nsh_shared::haptics::play(browser_core::haptics::Event::TabClosed);
+                            ui.act(|s| {
+                                let keys = s.model.ephemeral_keys();
+                                s.close_many(&keys);
+                                Vec::new()
+                            })
+                        })
+                    })
+                }))
+                .child(dynamic(move || {
+                    ui.read(|s| s.can_sleep_inactive()).then(|| {
+                        pill("Sleep Inactive Tabs", move || {
+                            ui.act(|s| {
+                                s.sleep_inactive_tabs();
                                 Vec::new()
                             })
                         })
@@ -386,6 +446,123 @@ fn tabs(ui: Ui) -> impl IntoElement {
         )
 }
 
+/// The tiles above the cards, one row while they fit, then as few rows as fit, filled evenly.
+fn tiles(ui: Ui) -> View {
+    let keys = computed(move || ui.read(|s| s.model.tabs.iter().filter(|t| t.kind == store::TabKind::Tile).map(|t| s.model.key(t)).collect::<Vec<TabKey>>()));
+    let width = move || browser_core::tabs::tile_row(window().width.0.min(SHEET_WIDTH) - GAP * 4.0, GAP, keys.with(Vec::len)).1;
+    view().flex_row().flex_wrap().gap(px(GAP)).child(each(
+        move || keys.get(),
+        |k: &TabKey| *k,
+        move |key, _| {
+            let key = key.get_untracked();
+            let current = move || ui.read(|s| s.model.active == Some(key));
+            let url = move || ui.read(|s| s.tab_url(key));
+            view()
+                .accessible(true)
+                .role(AccessibilityRole::Button)
+                .label(move || SharedString::from(ui.read(|s| s.tab_title(key))))
+                .w(move || px(width()))
+                .h(px(TOUCH_TARGET))
+                .items_center()
+                .justify_center()
+                .rounded(px(Theme::radius_tile()))
+                .bg(move || if current() { Theme::selected() } else { Theme::surface() })
+                .border_2()
+                .border_color(move || if current() { Theme::accent_text() } else { Theme::surface_edge() })
+                .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Theme::panel_row())))
+                .on_press(move || {
+                    ui.act(|s| {
+                        s.activate(key);
+                        Vec::new()
+                    });
+                    ui.show(Screen::Browse);
+                })
+                .on_long_press(move |_: &PressEvent| tile_menu(ui, key))
+                .test_id("tile")
+                .child(dynamic(move || {
+                    let url = url();
+                    let host = browser_core::command::host_of(&url).unwrap_or_default();
+                    tarn_nsh_shared::controls::site_tile(ui.read(|s| s.site_icon(&url)), &host, TAB_ICON)
+                }))
+        },
+    ))
+}
+
+fn tile_menu(ui: Ui, key: TabKey) {
+    tarn_nsh_shared::haptics::play(browser_core::haptics::Event::LongPress);
+    let answer = alert_dialog()
+        .title(browser_core::text::bounded_title(&ui.read(|s| s.tab_title(key))))
+        .action_sheet()
+        .action("remove", "Remove from Tiles")
+        .cancel("cancel", "Cancel")
+        .show();
+    spawn(async move {
+        if answer.await.ok().and_then(|a| a.action).as_deref() == Some("remove") {
+            toggle_tile(ui, key);
+        }
+    });
+}
+
+fn toggle_tile(ui: Ui, key: TabKey) {
+    ui.act(|s| {
+        browser_core::sidebar::toggle_tile(&mut s.model, &s.core, key);
+        Vec::new()
+    });
+}
+
+fn tab_menu(ui: Ui, key: TabKey) {
+    use browser_core::tab_menu::Command as C;
+    tarn_nsh_shared::haptics::play(browser_core::haptics::Event::LongPress);
+    let Some(tab) = ui.read(|s| s.tab_menu(key, ui.wide())) else { return };
+    let items = browser_core::tab_menu::items(&tab, |c| !matches!(c, C::Open | C::SwitchEngine | C::RotateSplit | C::CloseSplit));
+    tab_sheet(ui, key, ui.read(|s| s.tab_title(key)), items);
+}
+
+/// The tab menu as an action sheet; a submenu opens a sheet of its own.
+fn tab_sheet(ui: Ui, key: TabKey, title: String, items: Vec<browser_core::tab_menu::Item>) {
+    use browser_core::tab_menu::Item;
+    let mut dialog = alert_dialog().title(browser_core::text::bounded_title(&title)).action_sheet();
+    let mut picks = Vec::new();
+    for item in items {
+        let label = match &item {
+            Item::Command(_, label, true, _) => label.clone(),
+            Item::Submenu(name, inner) if inner.iter().any(|i| matches!(i, Item::Command(_, _, true, _))) => format!("{name}…"),
+            _ => continue,
+        };
+        dialog = dialog.action(picks.len().to_string(), label);
+        picks.push(item);
+    }
+    let answer = dialog.cancel("cancel", "Cancel").show();
+    spawn(async move {
+        match answer.await.ok().and_then(|a| a.action).and_then(|ix| ix.parse::<usize>().ok()).and_then(|ix| picks.into_iter().nth(ix)) {
+            Some(Item::Command(command, ..)) => ui.run_tab_command(key, command, move || ui.renaming.set(Some(key))),
+            Some(Item::Submenu(name, inner)) => tab_sheet(ui, key, name.to_owned(), inner),
+            _ => {}
+        }
+    });
+}
+
+fn rename_field(ui: Ui, key: TabKey) -> AnyElement {
+    let draft = signal(untracked(|| ui.read(|s| s.tab_title(key))));
+    let done = move || {
+        if ui.renaming.get_untracked() == Some(key) {
+            let typed = draft.get_untracked();
+            ui.renaming.set(None);
+            ui.act(|s| {
+                s.rename_tab(key, &typed);
+                Vec::new()
+            });
+        }
+    };
+    text_field("Name", "Tab name")
+        .auto_focus(true)
+        .flex_1()
+        .value(move || draft.get())
+        .on_change(move |v: &str| draft.set(v.to_owned()))
+        .on_submit(move |_: &str| done())
+        .into_element()
+}
+
 fn tab_card(ui: Ui, key: TabKey, title: String, url: String) -> View {
     let current = move || ui.read(|s| s.model.active == Some(key));
     let movable = move || ui.read(|s| !s.in_burner() && !s.move_targets(key).is_empty());
@@ -395,6 +572,7 @@ fn tab_card(ui: Ui, key: TabKey, title: String, url: String) -> View {
                 .flex_row()
                 .items_center()
                 .pl_3()
+                .on_long_press(move |_: &PressEvent| tab_menu(ui, key))
                 .child(dynamic(move || ui.read(|s| s.in_burner()).then(|| icon(icons::FLAME, Secure::warning))))
                 .child(dynamic({
                     let url = url.clone();
@@ -406,14 +584,23 @@ fn tab_card(ui: Ui, key: TabKey, title: String, url: String) -> View {
                         tarn_nsh_shared::controls::site_tile(ui.read(|s| s.site_icon(&url)), &host, TAB_ICON).mr_2().into_element()
                     }
                 }))
-                .child(
-                    label(title.clone())
+                .child(dynamic(move || {
+                    if ui.renaming.get() == Some(key) {
+                        return rename_field(ui, key);
+                    }
+                    label(move || SharedString::from(ui.read(|s| s.tab_title(key))))
                         .font_weight(FontWeight::SEMIBOLD)
                         .number_of_lines(1)
                         .flex_1()
-                        .text_color(move || if ui.read(|s| s.model.lifecycle.live().any(|l| l == key)) { Theme::text() } else { Theme::asleep() }),
-                )
+                        .text_color(move || if ui.read(|s| s.model.lifecycle.live().any(|l| l == key)) { Theme::text() } else { Theme::asleep() })
+                        .into_element()
+                }))
+                .child(tarn_nsh_shared::controls::icon_button(glyph_icon(glyphs::ELLIPSIS), "Tab Actions", move || tab_menu(ui, key)))
                 .child(dynamic(move || movable().then(|| icon_button(icons::CHEVRON_RIGHT, "Move to Space", move || ui.show(Screen::Move(key))))))
+                .child(dynamic(move || {
+                    ui.read(|s| !s.in_burner())
+                        .then(|| tarn_nsh_shared::controls::icon_button(glyph_icon(glyphs::LAYOUT_GRID), "Add to Tiles", move || toggle_tile(ui, key)))
+                }))
                 .child(dynamic(move || {
                     let menu = ui.read(|s| s.splits.menu(s.model.active, key));
                     (ui.wide() && menu.enabled).then(|| {
@@ -736,8 +923,8 @@ pub(super) fn layout_rows(ui: Ui) -> Vec<AnyElement> {
 
 /// Settings › Appearance › Design, below Corners: the Mac layout's sidebar; the address stays in the toolbar on touch.
 pub(super) fn sidebar_rows(ui: Ui) -> Vec<AnyElement> {
-    use browser_core::prefs::{DIM_SLEEPING, PULL_REQUEST_GROUP, SIDEBAR_CARDS, SIDEBAR_CHATS, TileShape, UNREAD_DOTS};
-    use browser_core::settings::{GROUPS_NOTE, UNREAD_NOTE};
+    use browser_core::prefs::{DIM_SLEEPING, PULL_REQUEST_GROUP, SIDEBAR_BOOKMARKS, SIDEBAR_CARDS, SIDEBAR_CHATS, TileShape, UNREAD_DOTS};
+    use browser_core::settings::{GROUPS_NOTE, PREVIEWS_NOTE, UNREAD_NOTE};
     vec![
         switch_line(ui, PULL_REQUEST_GROUP, "Group pull requests", "Pull and merge request tabs you open from now on gather under the pinned tabs."),
         mac_only(ui, move || choice_row("Pinned sites", TileShape::NOTE, tile_shape_choice(ui))),
@@ -749,11 +936,71 @@ pub(super) fn sidebar_rows(ui: Ui) -> Vec<AnyElement> {
             )
         }),
         mac_only(ui, move || switch_line(ui, SIDEBAR_CHATS, "Chats", "Your latest assistant chats under the pinned sites, while the profile's AI is on.")),
+        mac_only(ui, move || switch_line(ui, SIDEBAR_BOOKMARKS, "Bookmarks", "The profile's bookmarks and folders, folded until you open them.")),
         mac_only(ui, move || switch_line(ui, UNREAD_DOTS, "Mark changed tabs", format!("{} {}", UNREAD_NOTE.0, UNREAD_NOTE.1))),
         mac_only(ui, move || {
             switch_line(ui, DIM_SLEEPING, "Dim sleeping tabs", "Grey out the icons of tabs that sleep to save memory, with a moon beside them.")
         }),
+        mac_only(ui, move || choice_row("Tab previews", format!("{} {}", PREVIEWS_NOTE.0, PREVIEWS_NOTE.1), tab_previews(ui))),
     ]
+}
+
+/// Settings › Protection › Sites › Muted sites: the profile's muted sites, each with Unmute.
+fn muted_sites(ui: Ui) -> impl IntoElement {
+    dynamic(move || {
+        let sites = ui.read(|s| s.muted_sites());
+        (!sites.is_empty()).then(|| {
+            let rows = sites.into_iter().map(move |host| {
+                let unmute = {
+                    let host = host.clone();
+                    move || ui.act(|s| s.unmute_site(&host))
+                };
+                view()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .min_h(px(TOUCH_TARGET))
+                    .px_3()
+                    .relative()
+                    .child(tarn_nsh_shared::grouped::rule())
+                    .child(label(browser_core::text::bounded_title(&host)).flex_1().number_of_lines(1))
+                    .child(pill("Unmute", unmute))
+                    .into_element()
+            });
+            view()
+                .gap_2()
+                .child(section_with("Muted sites", "Sites whose sound stays off in this profile."))
+                .child(framed(view().children(rows.collect::<Vec<_>>())))
+        })
+    })
+}
+
+fn tab_previews(ui: Ui) -> View {
+    use browser_core::prefs::{HOVER_CARDS, PAGE_PREVIEWS};
+    let shown = move || ui.read_data(|s| (s.switch_on(HOVER_CARDS), s.switch_on(PAGE_PREVIEWS)));
+    let set = move |cards: bool, page: bool| {
+        ui.act(|s| {
+            s.set_switch(HOVER_CARDS, cards);
+            s.set_switch(PAGE_PREVIEWS, page);
+            Vec::new()
+        })
+    };
+    segmented(
+        "tab-previews",
+        [("Page", (true, true)), ("Title", (true, false)), ("Off", (false, false))]
+            .into_iter()
+            .map(|(name, (cards, page))| -> Segment {
+                (
+                    name.to_owned(),
+                    Box::new(move || {
+                        let (on, pictured) = shown();
+                        on == cards && (!on || pictured == page)
+                    }),
+                    Box::new(move || set(cards, page)),
+                )
+            })
+            .collect(),
+    )
 }
 
 fn mac_only<E: IntoElement>(ui: Ui, row: impl Fn() -> E + 'static) -> AnyElement {
@@ -804,6 +1051,19 @@ fn tile_shape_choice(ui: Ui) -> View {
                 )
             })
             .collect(),
+    )
+}
+
+fn switch_segment(ui: Ui, switch: browser_core::prefs::Switch, name: &str, on: bool) -> Segment {
+    (
+        name.to_owned(),
+        Box::new(move || ui.read_data(|s| s.switch_on(switch)) == on),
+        Box::new(move || {
+            ui.act(|s| {
+                s.set_switch(switch, on);
+                Vec::new()
+            })
+        }),
     )
 }
 
@@ -871,7 +1131,6 @@ pub(super) fn tab_name(ui: Ui, tab: usize) -> String {
 
 fn offered(ui: Ui, pane: Pane) -> bool {
     untracked(|| match pane {
-        Pane::Developer => false,
         Pane::Ai => tarn_nsh_shared::assistant::offered(super::assistant::Host(ui)),
         Pane::Extensions => !ui.mac.get() || !ui.read(|s| s.model.private()),
         _ => true,
@@ -1005,10 +1264,12 @@ fn elsewhere_screen(ui: Ui, command: browser_core::palette::Command) -> Option<S
 fn sites(ui: Ui) -> impl IntoElement {
     dynamic(move || {
         let entries = ui.read_data(|s| {
-            s.permissions()
+            s.site_overrides()
                 .into_iter()
-                .map(|p| (layout::SiteSection::Answers, p.site))
+                .map(|(h, _)| (layout::SiteSection::Overrides, h))
+                .chain(s.permissions().into_iter().map(|p| (layout::SiteSection::Answers, p.site)))
                 .chain(s.cert_exceptions().into_iter().map(|e| (layout::SiteSection::Certificates, e.host)))
+                .chain(s.space_rule_rows().into_iter().map(|(_, h, _)| (layout::SiteSection::SpaceRules, h)))
                 .collect::<Vec<_>>()
         });
         let open = move || open_hit(ui, Hit { pane: Pane::Privacy, fold: Some(Fold::Sites) });
@@ -1131,7 +1392,7 @@ impl tarn_nsh_shared::notes::Host for Notes {
 pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
     let body = view().gap_2();
     Some(match pane {
-        Pane::Profile => body.child(sheets::shield_card(ui)).child(spaces(ui)).child(sites(ui)).child(more(
+        Pane::Profile => body.child(sheets::shield_card(ui)).child(spaces(ui)).child(super::mac::settings::profiles(ui)).child(sites(ui)).child(more(
             ui,
             pane,
             Folds::default().fold(ui.settings_folds, Fold::Week, glyphs::GAUGE, None, move || sheets::shield_week(ui).into_element()),
@@ -1166,6 +1427,30 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
                         "Sleep background tabs after",
                         "Sooner when memory is short or the device saves power.",
                         tab_choices(ui, "Sleep background tabs after", SLEEP_AFTER_KEY, sleep_after_options(), SLEEP_AFTER_DEFAULT),
+                    ))
+                    .child(choice_row(
+                        "Close unused tabs after",
+                        "Clean Up and this choice move them to the Archived Tabs bookmarks.",
+                        choices(
+                            "Close unused tabs after",
+                            browser_core::closed::ARCHIVE_AFTER
+                                .iter()
+                                .enumerate()
+                                .map(|(ix, (name, _))| {
+                                    (
+                                        (*name).to_owned(),
+                                        Box::new(move || ui.read_data(|s| browser_core::closed::archive_after_index(&s.core.disk)) == ix)
+                                            as Box<dyn Fn() -> bool>,
+                                        Box::new(move || {
+                                            ui.act(|s| {
+                                                s.set_archive_after(ix);
+                                                Vec::new()
+                                            })
+                                        }) as Box<dyn Fn()>,
+                                    )
+                                })
+                                .collect(),
+                        ),
                     )),
             ))
             .child(section("New tab opens"))
@@ -1173,21 +1458,25 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
                 "new-tab-opens",
                 [("Address bar", false), ("Empty tab", true)]
                     .into_iter()
-                    .map(|(name, empty)| {
-                        let switch = browser_core::prefs::NEW_TAB_START_PAGE;
-                        (
-                            name.to_owned(),
-                            Box::new(move || ui.read_data(|s| s.switch_on(switch)) == empty) as Box<dyn Fn() -> bool>,
-                            Box::new(move || {
-                                ui.act(|s| {
-                                    s.set_switch(switch, empty);
-                                    Vec::new()
-                                })
-                            }) as Box<dyn Fn()>,
-                        )
-                    })
+                    .map(|(name, empty)| switch_segment(ui, browser_core::prefs::NEW_TAB_START_PAGE, name, empty))
                     .collect(),
-            )),
+            ))
+            .child(section("After closing a tab"))
+            .child(segmented(
+                "after-closing-a-tab",
+                [("Next tab", false), ("Previous tab", true)]
+                    .into_iter()
+                    .map(|(name, previous)| switch_segment(ui, browser_core::prefs::CLOSE_SELECTS_PREVIOUS, name, previous))
+                    .collect(),
+            ))
+            .children(crate::platform::PICTURE_IN_PICTURE.then(|| {
+                framed(group().child(switch_line(
+                    ui,
+                    browser_core::prefs::AUTO_PICTURE_IN_PICTURE,
+                    "Picture in Picture when switching tabs",
+                    "A playing video floats while you are in another tab. Only a video playing with sound; it goes back into its page when you return.",
+                )))
+            })),
         Pane::Search => body
             .child(section("Search engine"))
             .child(choices(
@@ -1294,7 +1583,8 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
             })),
         Pane::Privacy => {
             let lists_on = move || ui.read_data(|s| FILTER_SWITCHES.iter().filter(|(key, _, _)| s.filter_switch(key)).count());
-            let site_settings = move || ui.read_data(|s| s.permissions().len() + s.cert_exceptions().len());
+            let site_settings =
+                move || ui.read_data(|s| s.site_overrides().len() + s.permissions().len() + s.cert_exceptions().len() + s.space_rule_rows().len());
             body.child(
                 Folds::default()
                     .fold(
@@ -1315,7 +1605,7 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
                                                     *name,
                                                     move || ui.read_data(|s| s.filter_switch(key)),
                                                     move || {
-                                                        if *key == "block_malware" {
+                                                        if browser_core::site::SET_SWITCHES.iter().any(|(_, set, _)| set == key) {
                                                             let mut change = None;
                                                             ui.act(|s| {
                                                                 change = s.toggle_set_switch(key);
@@ -1360,9 +1650,14 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
                         move || {
                             view()
                                 .gap_2()
+                                .child(section_with(layout::SiteSection::Overrides.title(), "Shield levels you set for single sites."))
+                                .child(overrides(ui))
                                 .child(section_with("Site answers", "A site you forget asks again next time; Lockdown sites never ask."))
                                 .child(permissions(ui))
                                 .child(super::cert::settings(ui))
+                                .child(section_with(layout::SiteSection::SpaceRules.title(), ""))
+                                .child(space_rules(ui))
+                                .child(muted_sites(ui))
                                 .into_element()
                         },
                     )
@@ -1422,7 +1717,38 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
         Pane::Ai => body.child(tarn_nsh_shared::assistant::settings_pane(super::assistant::Host(ui), ui.chat, ui.settings_folds, |more| more)),
         Pane::Extensions => body.child(framed(group().child(command_row("Extensions", glyphs::BRACES, move || ui.show(Screen::Extensions))))),
         Pane::Sync => body.child(super::sync::pane(ui)),
-        Pane::Developer => return None,
+        Pane::Developer => body
+            .child(framed(group().child(described(
+                switch_row(
+                    "Web Inspector",
+                    move || ui.read_data(|s| s.developer()),
+                    move || {
+                        ui.act(|s| {
+                            let on = s.developer();
+                            s.set_setting_on(devkit::SETTING, !on)
+                        })
+                    },
+                ),
+                if cfg!(target_os = "android") {
+                    "Lets Chrome's DevTools on a connected computer inspect pages. Never while a page is at Lockdown."
+                } else {
+                    "Lets Safari's Web Inspector on a connected Mac inspect pages. Never on Lockdown pages."
+                },
+            ))))
+            .child(framed(group().child(described(
+                command_row(
+                    if ui.read_data(|s| s.has_dev_profile()) { "Open Developer Profile" } else { "Create Developer Profile" },
+                    glyphs::CODE,
+                    move || {
+                        ui.act(|s| {
+                            s.open_dev_profile();
+                            Vec::new()
+                        });
+                        ui.show(Screen::Browse);
+                    },
+                ),
+                "A separate profile where Web Inspector is always on.",
+            )))),
     })
 }
 
@@ -1461,6 +1787,57 @@ pub(super) fn your_data(ui: Ui) -> View {
 pub(super) use tarn_nsh_shared::controls::confirm;
 
 /// The profile's remembered site permissions, each with Allow, Block and Forget.
+fn overrides(ui: Ui) -> impl IntoElement {
+    dynamic(move || {
+        let rows = ui.read_data(|s| s.site_overrides());
+        if rows.is_empty() {
+            return framed(group().child(empty(glyphs::SHIELD, "No site overrides. Set one with the Shield button in the address bar.", None))).into_element();
+        }
+        let items: Vec<AnyElement> = rows
+            .into_iter()
+            .enumerate()
+            .map(|(ix, (host, level))| {
+                let name = engine::view_policy::title(&host);
+                let remove = move || {
+                    let host = host.clone();
+                    ui.act(move |s| {
+                        s.remove_site_override(&host);
+                        Vec::new()
+                    })
+                };
+                list_row(ix, name.clone(), level.label()).child(row_action(glyphs::TRASH, format!("Remove the override for {name}"), remove)).into_element()
+            })
+            .collect();
+        framed(group().child(items)).into_element()
+    })
+}
+
+fn space_rules(ui: Ui) -> impl IntoElement {
+    dynamic(move || {
+        let rows = ui.read_data(|s| s.space_rule_rows());
+        if rows.is_empty() {
+            return framed(group().child(empty(glyphs::FOLDER, "No rules. “Always open in” in a site's settings sends its new tabs to a space.", None)))
+                .into_element();
+        }
+        let items: Vec<AnyElement> = rows
+            .into_iter()
+            .enumerate()
+            .map(|(ix, (id, host, space))| {
+                let remove = move || {
+                    ui.act(move |s| {
+                        s.delete_space_rule(id);
+                        Vec::new()
+                    })
+                };
+                list_row(ix, host.clone(), format!("Opens in {space}"))
+                    .child(row_action(glyphs::TRASH, format!("Remove the rule for {host}"), remove))
+                    .into_element()
+            })
+            .collect();
+        framed(group().child(items)).into_element()
+    })
+}
+
 fn permissions(ui: Ui) -> impl IntoElement {
     dynamic(move || {
         let rows = ui.read_data(|s| s.permissions());
@@ -1529,6 +1906,21 @@ fn history(ui: Ui) -> impl IntoElement {
     view()
         .gap_2()
         .child(text_field("Search history", "Search history").value(move || query.get()).on_change(search).auto_capitalize(AutoCapitalize::None))
+        .child(dynamic(move || {
+            let closed = ui.read(|s| s.recently_closed());
+            (!closed.is_empty() && query.get().trim().is_empty()).then(|| {
+                view().gap_1().child(section("Recently Closed")).child(framed(group().children(closed.into_iter().map(|(serial, name, url)| {
+                    let host = browser_core::command::host_of(&url).unwrap_or_default();
+                    detail_row(Some(icons::GLOBE), name, Some(caption(host).number_of_lines(1).into_element()), move || {
+                        ui.show(Screen::Browse);
+                        ui.act(|s| {
+                            s.reopen_chosen(serial);
+                            Vec::new()
+                        });
+                    })
+                }))))
+            })
+        }))
         .child(dynamic(move || {
             let (count, q) = (found.with(Vec::len), query.get());
             Some(match (count, q.trim().is_empty()) {
@@ -1708,10 +2100,7 @@ fn spaces(ui: Ui) -> impl IntoElement {
                     .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Theme::pressed)))
                     .on_press(move || {
                         tarn_nsh_shared::motion::space_switch();
-                        ui.act(|s| {
-                            s.choose_space(ix, browser_core::now());
-                            Vec::new()
-                        });
+                        ui.choose_space(ix);
                         ui.show(Screen::Browse);
                     })
                     .child(icon(
@@ -1740,6 +2129,25 @@ fn find(ui: Ui) -> impl IntoElement {
         ui.act(|s| s.active_command("find", json!({ "text": text, "backwards": backwards })));
     };
     let count = move || ui.read(|s| s.found).filter(|_| !query.get().is_empty());
+    let shown_on: Rc<std::cell::Cell<Option<(TabKey, bool)>>> = Rc::new(std::cell::Cell::new(None));
+    effect(move || {
+        let now = ui.read(|s| s.model.active.map(|k| (k, s.active_page().is_none_or(|p| p.loading))));
+        let before = shown_on.replace(now);
+        let Some((key, loading)) = now.filter(|_| before.is_some()) else { return };
+        let left = before.map(|(k, _)| k).filter(|k| *k != key);
+        let loaded = before.is_some_and(|(k, was)| k != key || was) && !loading;
+        untracked(|| {
+            if let Some(left) = left {
+                ui.act_on_screen(|s| {
+                    s.found = None;
+                    vec![crate::shell::Effect::Command(left, "clearFind", Value::Null)]
+                });
+            }
+            if loaded && !query.get_untracked().is_empty() {
+                search(false);
+            }
+        });
+    });
     let always = KeyOptions { when: When::Always, ..KeyOptions::default() };
     on_key_with("mod+g", always, move |_| search(false));
     on_key_with("shift+mod+g", always, move |_| search(true));
@@ -1760,6 +2168,7 @@ fn find(ui: Ui) -> impl IntoElement {
         .pl_3()
         .shadow(Theme::elevation(4., 14.))
         .grows(shown)
+        .map(|v| tarn_nsh_shared::glass::behind(v, FIND_RADIUS, Theme::surface, || false))
         .child(icon(icons::SEARCH, Theme::muted))
         .child(tarn_nsh_shared::motion::shake_on(
             move || count().is_some_and(|(n, _)| n == 0),

@@ -1259,6 +1259,7 @@ fn a_screenshot_saves_a_new_png_under_the_given_name_only() {
 
 fn a_screenshot_saves_a_new_png_under_the_given_name_only_in_a_view() {
     let state = view(ShieldLevel::Standard, "private:display-snapshot");
+    state.gestures.set(true);
     let window = gtk::Window::builder().default_width(400).default_height(300).child(state.container()).build();
     window.present();
     let web = open(&state);
@@ -1270,6 +1271,11 @@ fn a_screenshot_saves_a_new_png_under_the_given_name_only_in_a_view() {
     assert!(spin_until(|| !WebViewExt::settings(&web).unwrap().enables_back_forward_navigation_gestures(), 10), "and not once the page is off screen");
     window.set_child(Some(state.container()));
     assert!(spin_until(|| web.is_mapped(), 10), "the page is back on screen");
+    state.gestures.set(false);
+    window.set_child(None::<&gtk::Widget>);
+    window.set_child(Some(state.container()));
+    assert!(spin_until(|| web.is_mapped(), 10));
+    assert!(!WebViewExt::settings(&web).unwrap().enables_back_forward_navigation_gestures(), "nor while Touchpad gestures is off");
     state.events.borrow_mut().clear();
     screenshot(&state, &web, &json!({ "seq": 3, "name": "../tarn-display-snapshot.png" }));
     assert!(spin_until(|| event(&state, "screenshot").is_some(), 20), "the screenshot answered");
@@ -1475,4 +1481,63 @@ fn a_self_signed_site_shows_the_certificate_error_and_never_loads_in_a_view() {
     assert!(event(&state, "committed").is_none() && event(&state, "finished").is_none(), "nothing of the site loaded");
     server.kill().ok();
     server.wait().ok();
+}
+
+fn form_server() -> (u16, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let posts = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let seen = posts.clone();
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let mut request = [0; 4096];
+            let _ = stream.read(&mut request);
+            let post = request.starts_with(b"POST");
+            seen.fetch_add(post.into(), std::sync::atomic::Ordering::SeqCst);
+            let body = if post {
+                "<html><body><p>sent</p></body></html>"
+            } else {
+                "<html><body><form method=\"post\" action=\"/sent\"><input name=\"a\" value=\"1\"></form></body></html>"
+            };
+            let head =
+                format!("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+            let _ = stream.write_all(format!("{head}{body}").as_bytes());
+        }
+    });
+    (port, posts)
+}
+
+#[test]
+#[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
+fn the_users_own_reload_of_a_posted_page_asks_to_send_it_again() {
+    on_display_thread(the_users_own_reload_of_a_posted_page_asks_to_send_it_again_in_a_view);
+}
+
+fn the_users_own_reload_of_a_posted_page_asks_to_send_it_again_in_a_view() {
+    let state = view(ShieldLevel::Standard, "burner:0123456789abcdef0123456789abcdef");
+    let web = state.web().unwrap();
+    let (port, posts) = form_server();
+    let base = format!("http://127.0.0.1:{port}/");
+    *state.load.borrow_mut() = Some((base.clone(), 1));
+    load(&state, None);
+    assert!(spin_until(|| event(&state, "finished").is_some(), 30), "the form loaded: {:?}", state.events.borrow());
+    state.events.borrow_mut().clear();
+    page_eval(&web, "document.forms[0].submit(); 'ok'");
+    assert!(spin_until(|| event(&state, "finished").is_some_and(|p| p["url"] == format!("{base}sent")), 30), "the form was sent: {:?}", state.events.borrow());
+    state.events.borrow_mut().clear();
+    let mut shell = std::mem::ManuallyDrop::new(TarnWebView(state.clone()));
+    shell.command("reload", &json!({}));
+    assert!(spin_until(|| event(&state, "prompt").is_some(), 20), "the user's reload asks first: {:?}", state.events.borrow());
+    assert_eq!(event(&state, "prompt").unwrap()["kind"], "resend form");
+    assert!(!state.user_step.get(), "the step is used up");
+    answer(&state, &json!({ "id": event(&state, "prompt").unwrap()["id"], "accept": false }));
+    spin_until(|| false, 1);
+    assert_eq!(posts.load(std::sync::atomic::Ordering::SeqCst), 1, "Cancel sends nothing");
+    state.events.borrow_mut().clear();
+    shell.command("reload", &json!({}));
+    assert!(spin_until(|| event(&state, "prompt").is_some(), 20), "the next reload asks again: {:?}", state.events.borrow());
+    answer(&state, &json!({ "id": event(&state, "prompt").unwrap()["id"], "accept": true }));
+    assert!(spin_until(|| posts.load(std::sync::atomic::Ordering::SeqCst) == 2, 20), "Send Again sends the form again");
+    state.drop_view();
 }

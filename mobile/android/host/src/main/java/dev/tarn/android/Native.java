@@ -68,7 +68,7 @@ final class Native {
 
     static native int verdict(String url, String top, int kind, int level);
 
-    static native String listed(String url, boolean fromShell);
+    static native String listed(String url, boolean fromShell, String exceptions);
 
     static native String malware(String url);
 
@@ -107,6 +107,8 @@ final class Native {
 
     static native String pageTextScript(String page, int maxChars);
 
+    static native String pageSourceScript(String page);
+
     static native String iconLinksScript(String page);
 
     static native String fetchIconScript(String page, String[] urls);
@@ -127,6 +129,8 @@ final class Native {
 
     static native String assistantCommandsLabel();
 
+    static native String insertSnippetLabel();
+
     static native int maxMenuCommands();
 
     static native String selectionAnswer(String answer);
@@ -139,11 +143,15 @@ final class Native {
 
     static native String keepScript();
 
+    static native String popupSizeScript();
+
     static native String liveItemsScript(String page);
 
     static native String scrollScript(double x, double y);
 
     static native String mediaCommandScript(String action, double seconds);
+
+    static native String muteScript(boolean muted);
 
     static native double[] snapshotArea(boolean fullPage, double x, double y, double width, double height, double scale);
 
@@ -156,6 +164,10 @@ final class Native {
     static native String themeStylesScript(String theme);
 
     static native String[] themeOrigins(String theme);
+
+    static native String alwaysVisibleScript();
+
+    static native String tarnPageScript(String source, int view, String levels, int fallback);
 
     static native String downloadFolder(String name);
 

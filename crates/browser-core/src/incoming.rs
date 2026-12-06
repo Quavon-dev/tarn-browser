@@ -9,6 +9,23 @@ use url::Url;
 pub const MAX_INCOMING: usize = 10;
 pub const INCOMING_WINDOW: Duration = Duration::from_secs(10);
 pub const LOCALHOST_FROM_APPS: &str = "localhost_from_apps";
+pub const PRIVATE_WINDOW_ARG: &str = "--private-window";
+pub const BURNER_WINDOW_ARG: &str = "--burner-window";
+
+/// What the app icon's menu asked for: a window in the private space or a burner tab.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum WindowMode {
+    Private,
+    Burner,
+}
+
+pub fn window_mode(arg: &str) -> Option<WindowMode> {
+    match arg {
+        PRIVATE_WINDOW_ARG => Some(WindowMode::Private),
+        BURNER_WINDOW_ARG => Some(WindowMode::Burner),
+        _ => None,
+    }
+}
 
 pub fn admit(seen: &mut Vec<Instant>, now: Instant, n: usize) -> usize {
     seen.retain(|at| now.duration_since(*at) < INCOMING_WINDOW);
@@ -46,6 +63,14 @@ pub fn in_mini_window(setting_on: bool, links: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_two_window_arguments_ask_for_a_window_mode() {
+        assert_eq!(window_mode("--private-window"), Some(WindowMode::Private));
+        assert_eq!(window_mode("--burner-window"), Some(WindowMode::Burner));
+        assert_eq!(window_mode("https://a.test/"), None);
+        assert_eq!(window_mode("--private-window "), None);
+    }
 
     #[test]
     fn a_flood_of_links_is_capped_per_window_of_time() {

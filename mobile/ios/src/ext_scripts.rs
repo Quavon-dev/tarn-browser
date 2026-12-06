@@ -13,6 +13,8 @@ pub const POST: &str = "extensionPost";
 pub const SERVERS: &str = "servers";
 /// The page closed itself: its own rules could not be compiled.
 pub const PAGE_FAILED: &str = "extensionPageFailed";
+/// How large a loaded page asks to be, as `page_scripts::POPUP_SIZE_SCRIPT` answers.
+pub const POPUP_SIZE: &str = "extensionPopupSize";
 pub const FRAME: &str = "extensionFrame";
 pub const RUN: &str = "extensionRun";
 pub const RUN_DONE: &str = "extensionScriptDone";

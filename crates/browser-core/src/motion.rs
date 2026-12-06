@@ -39,6 +39,8 @@ pub const RELOAD_SPIN: Duration = Duration::from_millis(600);
 /// A pop-up, toast or card springing into place, rising `POPUP_TRAVEL` points.
 pub const SETTLE: Duration = Duration::from_millis(300);
 pub const POPUP_TRAVEL: f32 = 6.;
+/// How far a Library page comes in from the side it was turned to, springing over `SETTLE`.
+pub const PAGE_SHIFT: f32 = 14.;
 /// A count rolling through the numbers between to its new value.
 pub const ROLL: Duration = Duration::from_millis(420);
 /// How long a check mark stands in for a button's glyph after its action worked.

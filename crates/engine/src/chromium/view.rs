@@ -127,6 +127,8 @@ struct Tab {
     created_hook: RefCell<Option<CreatedHook>>,
     /// The renderer process of the main frame, as it reported itself (`RENDERER_PID`).
     renderer: Cell<Option<u32>>,
+    /// The colour behind the page as the last finished load left it (`page_scripts::PAGE_COLOUR_SCRIPT`).
+    page_colour: Cell<Option<u32>>,
     /// The back and forward lists of a restored tab beyond Chromium's own, which cannot be given
     /// back to it, and the saved state they came from, kept until the tab shows a page.
     #[cfg(windows)]
@@ -758,6 +760,24 @@ wrap_load_handler! {
             let (can_go_back, can_go_forward) = history_flags(&tab);
             let title = tab.title.borrow().clone();
             emit(&tab, Event::Finished { url, title, can_go_back, can_go_forward });
+            #[cfg(windows)]
+            let lockdown_view = tab.lockdown_view.get();
+            #[cfg(not(windows))]
+            let lockdown_view = false;
+            if lockdown_view {
+                if tab.page_colour.take().is_some() {
+                    emit(&tab, Event::PageColourChanged);
+                }
+            } else if let Some(host) = browser.and_then(|b| b.host()) {
+                let weak = Rc::downgrade(&tab);
+                isolated(&tab, host, crate::page_scripts::PAGE_COLOUR_SCRIPT, false, move |answer| {
+                    let Some(tab) = weak.upgrade() else { return };
+                    let colour = crate::page_scripts::page_colour(&answer);
+                    if colour.is_some() && tab.page_colour.replace(colour) != colour {
+                        emit(&tab, Event::PageColourChanged);
+                    }
+                });
+            }
         }
 
         fn on_load_error(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, error_code: Errorcode, error_text: Option<&CefString>, failed_url: Option<&CefString>) {
@@ -1838,6 +1858,7 @@ const FIRST_EXTENSION: i32 = FIRST_COMMAND + crate::view_policy::MAX_MENU_COMMAN
 const MAX_EXTENSION_ENTRIES: usize = 1024;
 const MAX_EXTENSION_GROUPS: usize = 64;
 const EXTENSION_GROUPS: i32 = FIRST_EXTENSION + MAX_EXTENSION_ENTRIES as i32;
+const INSERT_SNIPPET: i32 = EXTENSION_GROUPS + MAX_EXTENSION_GROUPS as i32;
 
 /// Where the menu opened, as Chromium reports it; `frame_url` names a subframe only.
 fn menu_context(p: &ContextMenuParams) -> MenuContext {
@@ -1930,6 +1951,12 @@ wrap_context_menu_handler! {
             if let Ok(at) = usize::try_from(model.index_of(sys::IDC_CONTENT_CONTEXT_OPENLINKNEWTAB)) {
                 model.insert_item_at(at + 1, OPEN_LINK_IN_SPLIT_VIEW, Some(&CefString::from("Open Link in Split View")));
             }
+            if params.is_some_and(|p| p.is_editable() != 0) {
+                if model.count() > 0 {
+                    model.add_separator();
+                }
+                model.add_item(INSERT_SNIPPET, Some(&CefString::from(crate::view_policy::INSERT_SNIPPET)));
+            }
             if let Some(commands) = commands {
                 if model.count() > 0 {
                     model.add_separator();
@@ -1980,6 +2007,11 @@ wrap_context_menu_handler! {
                     return 1;
                 }
                 return 0;
+            }
+            if command_id == INSERT_SNIPPET {
+                let Some(tab) = tab(self.id) else { return 0 };
+                emit(&tab, Event::InsertSnippet);
+                return 1;
             }
             if command_id != OPEN_LINK_IN_SPLIT_VIEW {
                 return 0;
@@ -2509,6 +2541,7 @@ impl WebView {
             #[cfg(windows)]
             created_hook: RefCell::new(None),
             renderer: Cell::new(None),
+            page_colour: Cell::new(None),
             #[cfg(windows)]
             restored: RefCell::default(),
             #[cfg(windows)]
@@ -2971,6 +3004,9 @@ impl WebView {
     /// `gesture` marks the run as the user's action, which a page's own script then shares, so it
     /// is only for what the user just asked for (picture in picture, picking an element).
     fn run_isolated_as_gesture(&self, body: &str, gesture: bool, done: impl Fn(String) + 'static) {
+        if self.lockdown_view() {
+            return done(String::new());
+        }
         let Some(host) = self.browser_host() else { return done(String::new()) };
         isolated(&self.0.tab, host, body, gesture, done);
     }
@@ -3631,6 +3667,10 @@ impl WebView {
 
     pub fn zoom(&self) -> f64 {
         self.browser_host().map_or(1.0, |h| 1.2f64.powf(h.zoom_level()))
+    }
+
+    pub fn page_colour(&self) -> Option<u32> {
+        self.0.tab.page_colour.get()
     }
 
     pub fn set_zoom(&self, zoom: f64) {

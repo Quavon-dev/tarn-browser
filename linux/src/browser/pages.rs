@@ -29,6 +29,7 @@ pub enum Request {
     IconData(TabKey, super::icons::Profile, String, engine::favicon::Ticket),
     Capture { key: TabKey, profile: Id, url: String, started: i64 },
     Json(TabKey),
+    Source(TabKey),
     Live(TabKey),
     Assistant(TabKey),
     AssistantTab(TabKey),
@@ -170,6 +171,7 @@ impl Browser {
             ("mediaState", Some(Request::Media(k))) if k == key => self.media_answered(key, text),
             ("liveItems", Some(Request::Live(k))) if k == key => self.fill_live_folders(key, data["url"].as_str().unwrap_or_default(), text),
             ("pageKeep", Some(Request::Keep(k))) if k == key => self.keep_answered(key, text),
+            ("pageSource", Some(Request::Source(k))) if k == key => self.show_source(key, data["url"].as_str().unwrap_or_default(), text),
             ("picked", Some(Request::PickRect(k, page))) if k == key => self.element_picked(key, data["rect"].as_str().unwrap_or_default(), page),
             _ => {}
         }
@@ -292,6 +294,7 @@ impl Browser {
                 Block::Paragraph(t) => (t, false),
             })
             .collect();
+        self.close_reader();
         self.reader = Some(ReaderView { key, title: engine::view_policy::title(&title), byline, blocks });
     }
 
@@ -400,11 +403,14 @@ impl Browser {
             done: old.as_ref().map_or(0, |o| o.done),
             total: old.as_ref().and_then(|o| o.total),
         };
-        if known
-            && item.state == "finished"
-            && let (browser_core::toast::Tone::Warning, warning) = browser_core::toast::finished(&item.name, true, "")
-        {
-            self.show_warning(warning);
+        if known && item.state == "finished" {
+            match browser_core::toast::finished(&item.name, true, "") {
+                (browser_core::toast::Tone::Warning, warning) => self.show_warning(warning),
+                (tone, text) => self.show_toast_as(tone, text, (!item.path.is_empty()).then(|| super::ToastAction::Reveal(item.path.clone()))),
+            }
+        } else if known && item.state == "failed" && data["cancelled"].as_bool() != Some(true) {
+            let message = browser_core::text::bounded_title(&item.message);
+            self.show_warning(browser_core::toast::download("", Err(&message), "").1);
         }
         let wiped = |p: Id| self.core.wiped_at.borrow().get(&(private, p)).is_some_and(|at| started < *at);
         let keeps = owner.filter(|p| self.core.keeps_records(private, *p) && !wiped(*p));

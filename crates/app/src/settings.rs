@@ -202,6 +202,7 @@ struct Snapshot {
     web_engine: WebEngine,
     updater: bool,
     update_ready: Option<String>,
+    update_check: (bool, bool),
     update_checks: bool,
     chromium_allowed: bool,
     chromium_closed: Option<&'static str>,
@@ -235,6 +236,8 @@ struct Snapshot {
     all_sites_notice: bool,
     extension_notices: Vec<String>,
     extension_busy: Option<String>,
+    /// Check for Updates is under way, and the last one ended without an error.
+    extension_check: (bool, bool),
     extension_choice: Vec<String>,
     consent: Option<crate::extensions::Consent>,
     store_sheet: Option<(crate::extensions::StoreToken, String, Vec<String>)>,
@@ -435,6 +438,7 @@ impl SettingsWindow {
             web_engine: b.core.default_web_engine.get(),
             updater: b.core.updater.is_some(),
             update_ready: if self.shows(SettingsPane::General) { b.core.updater.as_ref().and_then(platform::updater::Updater::ready_version) } else { None },
+            update_check: b.core.update_check.get(),
             update_checks: b.core.update_checks(),
             chromium_allowed: b.core.chromium_allowed(),
             chromium_closed: b.chromium_closed(),
@@ -482,6 +486,7 @@ impl SettingsWindow {
             all_sites_notice: self.shows(SettingsPane::Extensions) && !b.pref(Pref::ExtensionsEverySite) && b.all_sites_notice(),
             extension_notices: b.core.extensions.borrow().notices.clone(),
             extension_busy: b.core.extensions.borrow().busy.clone(),
+            extension_check: (b.core.extensions.borrow().checking_updates, !b.core.extensions.borrow().check_failed),
             extension_choice: b
                 .core
                 .extensions
@@ -537,8 +542,10 @@ impl SettingsWindow {
         on: bool,
         cx: &mut Context<Self>,
     ) -> ui::motion::Hover<Stateful<Div>> {
-        switch_row(title, first, self.described(title, detail, cx), on)
-            .on_click(cx.listener(move |this, _, _, cx| this.with_browser(cx, |b, _, cx| b.set_pref(pref, !on, cx))))
+        switch_row(title, first, self.described(title, detail, cx), on).on_click(cx.listener(move |this, _, _, cx| {
+            crate::haptics::play(browser_core::haptics::Event::Toggle, cx);
+            this.with_browser(cx, |b, _, cx| b.set_pref(pref, !on, cx))
+        }))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -716,7 +723,6 @@ impl SettingsWindow {
         let personal = b.and_then(|b| b.current_profile().filter(|_| !b.model.current_space().is_some_and(|s| s.private) && !b.model.burner_shown()));
         let extensions = b.is_some_and(|b| b.extensions_allowed());
         let shown = |fold: Fold| match fold {
-            Fold::Passkeys => !cfg!(windows),
             Fold::Week => !matches!(self.card, Some((_, None))),
             Fold::Engine => cfg!(windows) || cfg!(feature = "chromium"),
             Fold::OfficialExtensions => extensions && crate::extensions::catalog_configured(),
@@ -1070,6 +1076,7 @@ fn default_browser() -> Option<bool> {
 }
 
 /// The traffic lights sit in the top 30 pt; the tabs below them.
+const HAPTICS_NOTE: &str = "A tap on a haptic trackpad for switches, closed tabs, Reload, copies and addresses Tarn does not open.";
 const TAB_BAR_HEIGHT: f32 = 84.;
 const TAB_HEIGHT: f32 = 52.;
 const SEARCH_WIDTH: f32 = 150.;
@@ -1184,7 +1191,9 @@ impl SettingsWindow {
     }
 
     fn update_row(s: &Snapshot) -> Div {
-        let check = button("update-check", "Check Now", false).on_click(|_, _, cx| crate::shared::check_for_updates(cx));
+        let (checking, checked_well) = s.update_check;
+        let check =
+            ui::controls::progress_button("update-check", "Check Now", false, checking, checked_well).on_click(|_, _, cx| crate::shared::check_for_updates(cx));
         let text = match (&s.update_ready, s.prefs.get(Pref::NightlyUpdates)) {
             (Some(version), _) => text_block(format!("Tarn {version} is ready"), "Downloaded and verified; it installs when Tarn restarts."),
             (None, true) => text_block("Nightly channel", "A new release reaches it as the next nightly build."),
@@ -1461,14 +1470,21 @@ impl SettingsWindow {
                         (!self.folded(Fold::Motion)).then(|| {
                             div()
                                 .pt_2()
-                                .child(group().child(reduce_motion).child(last_row(self.pref_row(
-                                    false,
-                                    Pref::FeatureHints,
-                                    "Shortcut tips",
-                                    browser_core::hints::NOTE,
-                                    s.prefs.get(Pref::FeatureHints),
-                                    cx,
-                                ))))
+                                .child(
+                                    group()
+                                        .child(reduce_motion)
+                                        .when(cfg!(target_os = "macos"), |g| {
+                                            g.child(self.pref_row(false, Pref::Haptics, "Haptics", HAPTICS_NOTE, s.prefs.get(Pref::Haptics), cx))
+                                        })
+                                        .child(last_row(self.pref_row(
+                                            false,
+                                            Pref::FeatureHints,
+                                            "Shortcut tips",
+                                            browser_core::hints::NOTE,
+                                            s.prefs.get(Pref::FeatureHints),
+                                            cx,
+                                        ))),
+                                )
                                 .into_any_element()
                         }),
                     ),

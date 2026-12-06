@@ -38,10 +38,10 @@ fn duplicates_close_with_one_undo_that_reopens_them() {
     assert_eq!(b.duplicate_tabs().len(), 2);
     b.close_duplicates();
     assert_eq!(b.model.tabs.len(), 1);
-    assert_eq!(b.toast.as_ref().map(|t| t.text.as_str()), Some("2 tabs closed"));
+    assert_eq!(b.toast().map(|t| t.text.as_str()), Some("2 tabs closed"));
     b.take_toast_action();
     assert_eq!(b.model.tabs.len(), 3);
-    assert!(b.toast.is_none());
+    assert!(b.toast().is_none());
 }
 
 #[test]
@@ -123,13 +123,13 @@ fn a_finished_executable_download_warns_until_dismissed() {
     let (_dir, mut b) = browser();
     let key = b.model.active.unwrap();
     b.on_download(key, &json!({ "id": "3", "state": "finished", "name": "report.pdf", "path": "/d/report.pdf", "url": "https://d.test/report.pdf" }), true);
-    assert!(b.toast.is_none());
+    assert!(b.toast().is_some_and(|t| t.tone == browser_core::toast::Tone::Success && !t.held), "a harmless download's notice goes by itself");
     b.on_download(
         key,
         &json!({ "id": "2", "state": "finished", "name": "Setup.AppImage", "path": "/d/Setup.AppImage", "url": "https://d.test/Setup.AppImage" }),
         true,
     );
-    let toast = b.toast.as_ref().unwrap();
+    let toast = b.toast().unwrap();
     assert_eq!((toast.tone, toast.held), (browser_core::toast::Tone::Warning, true));
     assert_eq!(toast.text, "This file type can run code; open it only if you trust the site it came from. File: \u{201C}Setup.AppImage\u{201D}");
 }
@@ -144,7 +144,7 @@ fn a_flagged_download_waits_for_keep_or_delete() {
         b.on_download(key, &json!({ "id": id, "state": "flagged", "name": "x.exe", "host": "evil.test" }), true);
     }
     assert_eq!(
-        b.toast.as_ref().map(|t| (t.tone, t.text.as_str())),
+        b.toast().map(|t| (t.tone, t.text.as_str())),
         Some((browser_core::toast::Tone::Warning, "x.exe comes from evil.test, a site on the malware list."))
     );
     assert!(b.downloads.iter().all(|d| d.state == "flagged" && d.message == "From evil.test, a site on the malware list. Not saved until you keep it."));
@@ -238,7 +238,7 @@ fn the_reader_opens_from_an_answer_for_the_page_on_screen() {
     b.toggle_reader();
     let seq = asked(&b, "readArticle").last().unwrap()["seq"].as_u64().unwrap();
     b.on_event(key, "article", &json!({ "seq": seq, "url": "https://news.test/b", "text": "" }));
-    assert_eq!(b.toast.as_ref().map(|t| t.text.as_str()), Some("No article found on this page"));
+    assert_eq!(b.toast().map(|t| t.text.as_str()), Some("No article found on this page"));
 }
 
 #[test]
@@ -466,15 +466,15 @@ fn clean_links_drop_tracking_parameters_and_pages_go_to_the_reading_list() {
     let key = b.model.active.unwrap();
     visit(&mut b, key, "https://shop.test/item?id=4&utm_source=x&utm_medium=y");
     assert_eq!(b.copy_link(true).as_deref(), Some("https://shop.test/item?id=4"));
-    assert_eq!(b.toast.as_ref().unwrap().text, "Link copied, 2 tracking parameters removed");
-    assert_eq!(b.toast.as_ref().unwrap().tone, browser_core::toast::Tone::Success);
+    assert_eq!(b.toast().unwrap().text, "Link copied, 2 tracking parameters removed");
+    assert_eq!(b.toast().unwrap().tone, browser_core::toast::Tone::Success);
     let profile = b.model.profile().unwrap().1;
     assert_eq!(b.core.disk.shield_stats(profile).unwrap().tracking_params, 2);
     assert!(b.qr_code().is_some_and(|(code, host)| !code.is_empty() && host == "shop.test"));
     b.save_for_later();
     b.save_for_later();
     assert_eq!(b.folder_pages(crate::browser::tools::READING_LIST).len(), 1);
-    assert_eq!(b.toast.as_ref().unwrap().text, "Saved to Reading List");
+    assert_eq!(b.toast().unwrap().text, "Saved to Reading List");
     let id = b.folder_pages(crate::browser::tools::READING_LIST)[0].id;
     b.remove_bookmark(id);
     assert!(b.folder_pages(crate::browser::tools::READING_LIST).is_empty());
@@ -546,7 +546,7 @@ fn a_lone_tab_splits_with_a_copy_but_the_burner_says_it_needs_another() {
     b.open_burner();
     b.open_split();
     assert!(b.shown_split().is_none());
-    assert_eq!(b.toast.as_ref().map(|t| t.text.as_str()), Some("Split View needs a second tab"));
+    assert_eq!(b.toast().map(|t| t.text.as_str()), Some("Split View needs a second tab"));
 }
 
 #[test]
@@ -1051,7 +1051,7 @@ fn a_group_takes_a_listed_symbol_or_one_emoji_as_its_icon_and_keeps_it_when_reop
     assert_eq!(group_row(&b, id).icon, "briefcase");
     b.set_group_icon(id, "not a symbol");
     assert_eq!(group_row(&b, id).icon, "briefcase", "anything else changes nothing");
-    assert!(b.toast.is_some(), "and says why");
+    assert!(b.toast().is_some(), "and says why");
     b.set_group_icon(id, "🚀");
     assert_eq!(group_row(&b, id).icon, "🚀");
     b.close_group(id);
@@ -1081,7 +1081,7 @@ fn groups_hold_tabs_collapse_to_the_active_one_and_reopen_as_a_group() {
     assert_eq!((row.label.as_str(), row.color), ("Work", 0x30d158));
     b.close_group(id);
     assert!(b.model.groups.is_empty() && b.model.tab(a).is_none() && b.model.tab(c).is_none());
-    assert_eq!(b.toast.as_ref().unwrap().text, "Group closed");
+    assert_eq!(b.toast().unwrap().text, "Group closed");
     b.reopen();
     let group = b.model.groups[0].clone();
     assert_eq!((group.name.as_str(), group.color.as_str()), ("Work", "green"));
@@ -1121,12 +1121,12 @@ fn clean_up_sorts_loose_tabs_into_groups_and_archives_unused_ones() {
     b.new_tab("https://gitlab.com/tarn").unwrap();
     assert!(crate::snapshot::snapshot(&b, true).cleanable);
     b.clean_up_tabs();
-    assert_eq!(b.toast.as_ref().unwrap().text, "Sorted 2 tabs into groups");
+    assert_eq!(b.toast().unwrap().text, "Sorted 2 tabs into groups");
     let group = b.model.groups[0].clone();
     assert_eq!((group.name.as_str(), group.color.as_str()), ("Development", "indigo"));
     assert!(!crate::snapshot::snapshot(&b, true).cleanable);
     b.clean_up_tabs();
-    assert_eq!(b.toast.as_ref().unwrap().text, "Nothing to sort. Settings › Browsing › Tabs can archive unused tabs too.");
+    assert_eq!(b.toast().unwrap().text, "Nothing to sort. Settings › Browsing › Tabs can archive unused tabs too.");
 
     let old = b.new_tab("https://old.test/").unwrap();
     b.new_tab("https://new.test/").unwrap();
@@ -1138,7 +1138,7 @@ fn clean_up_sorts_loose_tabs_into_groups_and_archives_unused_ones() {
     let archived = b.folder_pages(browser_core::closed::ARCHIVE_FOLDER);
     assert_eq!(archived.iter().map(|m| m.url.as_deref()).collect::<Vec<_>>(), [Some("https://old.test/")]);
     b.clean_up_tabs();
-    assert_eq!(b.toast.as_ref().unwrap().text, "Already tidy");
+    assert_eq!(b.toast().unwrap().text, "Already tidy");
 }
 
 #[test]
@@ -1149,7 +1149,7 @@ fn undo_sort_puts_the_tabs_back_and_removes_the_groups_clean_up_made() {
     b.clean_up_tabs();
     let group = b.model.groups[0].clone();
     assert_eq!(group.icon, "code", "Clean Up gives the group its category's icon");
-    assert!(matches!(b.toast.as_ref().unwrap().action, Some(crate::browser::ToastAction::UndoSort(_))));
+    assert!(matches!(b.toast().unwrap().action, Some(crate::browser::ToastAction::UndoSort(_))));
     b.take_toast_action();
     assert!(b.model.groups.is_empty(), "the group it made goes once empty");
     assert!([a, c].iter().all(|k| b.model.tab(*k).is_some_and(|t| t.group_id.is_none())), "and the tabs are loose again");
@@ -1441,8 +1441,15 @@ fn a_shift_clicked_link_peeks_in_the_openers_profile_and_moves_into_a_tab() {
     assert!(crate::snapshot::snapshot(&b, false).link_peek.is_none(), "hidden while a panel covers the page");
     b.on_peek_event("committed", &json!({ "url": "https://b.test/next", "title": "Next" }));
     assert_eq!(crate::snapshot::snapshot(&b, true).link_peek.map(|p| (p.host, p.title)), Some(("b.test".into(), "Next".into())));
-    b.on_peek_event("prompt", &json!({ "id": 4, "kind": "alert", "origin": "https://b.test" }));
-    assert_eq!(b.peek_outbox, vec![("answer", json!({ "id": 4, "accept": false }))], "the peek's dialogs are declined");
+    b.on_peek_event("prompt", &json!({ "id": 4, "kind": "text", "origin": "https://b.test" }));
+    assert!(b.peek_outbox.is_empty(), "the peek asks its dialog in its own card");
+    assert_eq!(crate::snapshot::snapshot(&b, true).link_peek.and_then(|p| p.prompt).map(|p| p.id), Some(4));
+    b.on_peek_event("prompt", &json!({ "id": 5, "kind": "camera", "origin": "https://b.test" }));
+    assert_eq!(b.peek_outbox, vec![("answer", json!({ "id": 5, "accept": false }))], "a permission or a second dialog is declined");
+    b.peek_outbox.clear();
+    b.answer_peek_prompt(true, "yes", false);
+    assert_eq!(b.peek_outbox, vec![("answer", json!({ "id": 4, "accept": true, "text": "yes" }))]);
+    assert!(b.link_peek.as_ref().is_some_and(|p| p.prompt.is_none()));
     b.link_peek_to_tab();
     assert!(b.link_peek.is_none());
     assert_eq!(b.model.tabs.len(), 2);
@@ -1564,6 +1571,8 @@ fn a_single_link_from_another_app_opens_in_a_mini_window_that_moves_into_its_rou
     assert!(!b.open_app_links(&links(&["https://b.test/"])), "a second link while one shows opens as a tab");
     assert_eq!(b.model.tabs.len(), before + 1);
     assert!(b.mini_window(), "switching tabs leaves the mini window");
+    b.on_peek_event("prompt", &json!({ "id": 9, "kind": "confirm", "origin": "https://docs.test" }));
+    assert_eq!(std::mem::take(&mut b.peek_outbox), vec![("answer", json!({ "id": 9, "accept": false }))], "a mini window declines its dialogs");
 
     b.on_peek_event("committed", &json!({ "url": "https://docs.test/b", "title": "B" }));
     b.link_peek_to_tab();
@@ -1607,7 +1616,7 @@ fn only_a_web_page_has_a_qr_code() {
     let key = b.model.active.unwrap();
     visit(&mut b, key, "file:///home/me/a.html");
     assert!(b.qr_code().is_none());
-    assert_eq!(b.toast.as_ref().unwrap().text, "Only web pages have a QR code");
+    assert_eq!(b.toast().unwrap().text, "Only web pages have a QR code");
 }
 
 #[test]
@@ -1636,7 +1645,7 @@ fn page_commands_copy_the_title_or_a_markdown_link_and_close_or_sleep_tabs() {
     b.on_event(key, "committed", &json!({ "url": "https://a.test/x", "title": "A [b]" }));
     assert_eq!(b.copy_page(true).as_deref(), Some(r"[A \[b\]](https://a.test/x)"));
     assert_eq!(b.copy_page(false).as_deref(), Some("A [b]"));
-    assert_eq!(b.toast.as_ref().map(|t| t.text.as_str()), Some("Title copied"));
+    assert_eq!(b.toast().map(|t| t.text.as_str()), Some("Title copied"));
     b.duplicate_tab(key);
     let copy = b.model.active.unwrap();
     assert_ne!(copy, key);
@@ -1647,7 +1656,7 @@ fn page_commands_copy_the_title_or_a_markdown_link_and_close_or_sleep_tabs() {
     b.close_all_tabs();
     assert_eq!(b.model.tabs.len(), 1, "a blank tab replaces them");
     assert_eq!(b.active_url(), None);
-    assert_eq!(b.toast.as_ref().map(|t| t.text.as_str()), Some("3 tabs closed"));
+    assert_eq!(b.toast().map(|t| t.text.as_str()), Some("3 tabs closed"));
 }
 
 #[test]
@@ -1668,7 +1677,7 @@ fn a_screenshot_is_named_after_the_page_and_recorded_in_its_own_profile() {
     b.on_event(key, "screenshot", &json!({ "seq": seq, "path": "/d/Q3 - Q4 report.png" }));
     let saved = b.core.disk.downloads(profile).unwrap();
     assert_eq!((saved.len(), saved[0].path.as_str(), saved[0].url.as_str()), (1, "/d/Q3 - Q4 report.png", "https://a.test/x"));
-    let toast = b.toast.clone().unwrap();
+    let toast = b.toast().cloned().unwrap();
     assert_eq!((toast.text.as_str(), toast.action), ("Screenshot saved", Some(ToastAction::Reveal("/d/Q3 - Q4 report.png".into()))));
     b.on_event(key, "screenshot", &json!({ "seq": seq, "path": "/d/again.png" }));
     assert_eq!(b.core.disk.downloads(profile).unwrap().len(), 1, "one answer per request");
@@ -1699,7 +1708,7 @@ fn captures_ask_the_page_for_an_area_and_an_element_through_the_picker() {
 
     b.outbox.clear();
     b.capture_element((800., 600.));
-    assert_eq!(b.toast.as_ref().map(|t| t.text.as_str()), Some(browser_core::capture::ELEMENT_HINT));
+    assert_eq!(b.toast().map(|t| t.text.as_str()), Some(browser_core::capture::ELEMENT_HINT));
     let pick = asked(&b, "pick")[0].clone();
     assert_eq!(pick["rect"], true);
     b.on_event(key, "picked", &json!({ "seq": pick["seq"], "url": "https://cap.test/page", "rect": "[-20, 500, 2000, 400]" }));
@@ -1712,13 +1721,13 @@ fn captures_ask_the_page_for_an_area_and_an_element_through_the_picker() {
     b.capture_element((800., 600.));
     let seq = asked(&b, "pick")[0]["seq"].clone();
     b.on_event(key, "picked", &json!({ "seq": seq, "url": "https://cap.test/page", "rect": "" }));
-    assert!(asked(&b, "screenshot").is_empty() && b.toast.is_none(), "a cancelled pick captures nothing");
+    assert!(asked(&b, "screenshot").is_empty() && b.toast().is_none(), "a cancelled pick captures nothing");
 
     b.set_site_level(Some(ShieldLevel::Lockdown));
     b.outbox.clear();
     b.capture_element((800., 600.));
     assert!(asked(&b, "pick").is_empty(), "no picker on a Lockdown page");
-    assert_eq!(b.toast.as_ref().map(|t| t.text.as_str()), Some(browser_core::capture::NO_PICKER));
+    assert_eq!(b.toast().map(|t| t.text.as_str()), Some(browser_core::capture::NO_PICKER));
 }
 
 #[test]
@@ -1796,24 +1805,30 @@ fn snippets_expand_in_shell_fields_and_insert_only_on_request() {
     let request = asked(&b, "insertText")[0].clone();
     assert_eq!(request["text"], "Best,\nAda");
     b.on_event(key, "textInserted", &json!({ "seq": request["seq"], "inserted": true }));
-    assert!(b.toast.is_none());
+    assert!(b.toast().is_none());
     b.insert_snippet("x");
     assert_eq!(asked(&b, "insertText").len(), 1, "one pick per opened list");
     b.snippet_target();
     b.insert_snippet("x");
     let seq = asked(&b, "insertText").last().unwrap()["seq"].clone();
     b.on_event(key, "textInserted", &json!({ "seq": seq, "inserted": false }));
-    assert_eq!(b.toast.as_ref().map(|t| t.text.as_str()), Some(browser_core::snippets::NO_FIELD));
+    assert_eq!(b.toast().map(|t| t.text.as_str()), Some(browser_core::snippets::NO_FIELD));
 
     b.snippet_target();
     visit(&mut b, key, "https://elsewhere.test/");
     b.insert_snippet("secret");
     assert_eq!(asked(&b, "insertText").len(), 2, "nothing is typed into a page the list was not opened on");
-    assert_eq!(b.toast.as_ref().map(|t| t.text.as_str()), Some(browser_core::snippets::PAGE_CHANGED));
+    assert_eq!(b.toast().map(|t| t.text.as_str()), Some(browser_core::snippets::PAGE_CHANGED));
+
+    b.insert_answer("An answer");
+    assert_eq!(asked(&b, "insertText").last().unwrap()["text"], "An answer", "the assistant's answer goes the same way");
 
     b.set_site_level(Some(ShieldLevel::Lockdown));
     assert_eq!(b.snippet_target(), None);
-    assert_eq!(b.toast.as_ref().map(|t| t.text.as_str()), Some(browser_core::snippets::NO_INSERT));
+    assert_eq!(b.toast().map(|t| t.text.as_str()), Some(browser_core::snippets::NO_INSERT));
+    b.insert_answer("An answer");
+    assert_eq!(b.toast().map(|t| t.text.as_str()), Some(browser_core::snippets::NO_ANSWER_INSERT));
+    assert_eq!(asked(&b, "insertText").len(), 3, "nothing is typed into a Lockdown page");
     b.private_space();
     assert!(b.snippets().is_empty(), "a private space has no snippets on disk");
 }
@@ -1828,7 +1843,7 @@ fn a_burner_screenshot_is_saved_but_not_recorded() {
     let seq = asked(&b, "screenshot")[0]["seq"].clone();
     b.on_event(key, "screenshot", &json!({ "seq": seq, "path": "/d/Page.png" }));
     assert!(b.core.store(true).downloads(profile).unwrap().is_empty());
-    assert_eq!(b.toast.as_ref().map(|t| t.text.as_str()), Some("Screenshot saved"));
+    assert_eq!(b.toast().map(|t| t.text.as_str()), Some("Screenshot saved"));
 }
 
 #[test]
@@ -2235,23 +2250,25 @@ fn the_shown_page_is_pinged_and_offers_wait_and_reload_once_it_stops_answering()
     b.outbox.clear();
     let silent = std::time::Instant::now() - engine::lifecycle::HANG_AFTER;
     let hung = |b: &Browser| crate::snapshot::snapshot(b, true).hung;
-    b.ping_page(silent, true);
-    b.ping_page(std::time::Instant::now(), true);
+    b.ping_page(silent, true, engine::lifecycle::PING_WHILE_USED);
+    assert!(asked(&b, "ping").is_empty(), "an idle computer pings no page");
+    b.ping_page(silent, true, std::time::Duration::ZERO);
+    b.ping_page(std::time::Instant::now(), true, std::time::Duration::ZERO);
     assert_eq!(asked(&b, "ping").len(), 1, "one ping at a time");
     assert!(asked(&b, "readSelection").is_empty(), "the ping reads nothing of the page");
     assert!(hung(&b));
     b.wait_for_page();
     assert!(!hung(&b), "Wait hides the card");
     b.on_event(key, "pong", &json!({ "seq": 0 }));
-    b.ping_page(silent, true);
+    b.ping_page(silent, true, std::time::Duration::ZERO);
     assert_eq!(asked(&b, "ping").len(), 2, "an answer lets the next ping go");
     assert!(hung(&b));
     b.on_event(key, "pong", &json!({ "seq": 0 }));
     assert!(!hung(&b), "the answer hides the card");
-    b.ping_page(silent, true);
-    b.ping_page(silent, false);
+    b.ping_page(silent, true, std::time::Duration::ZERO);
+    b.ping_page(silent, false, std::time::Duration::ZERO);
     assert!(!hung(&b), "an inactive app forgets the unanswered ping");
-    b.ping_page(silent, true);
+    b.ping_page(silent, true, std::time::Duration::ZERO);
     b.reload_hung();
     assert_eq!(b.outbox.last().map(|(k, n, _)| (*k, *n)), Some((key, "reloadFresh")));
     assert!(!hung(&b));
@@ -2264,13 +2281,13 @@ fn a_page_waiting_on_its_own_dialog_is_not_hung() {
     visit(&mut b, key, "https://slow.test/");
     b.outbox.clear();
     let silent = std::time::Instant::now() - engine::lifecycle::HANG_AFTER;
-    b.ping_page(silent, true);
+    b.ping_page(silent, true, std::time::Duration::ZERO);
     b.on_event(key, "prompt", &json!({ "id": 1, "kind": "confirm", "origin": "https://slow.test", "message": "Sure?" }));
-    b.ping_page(silent, true);
+    b.ping_page(silent, true, std::time::Duration::ZERO);
     assert_eq!(asked(&b, "ping").len(), 1, "no ping while the page's dialog waits");
     assert!(!crate::snapshot::snapshot(&b, true).hung, "a dialog the user has not answered yet is no hang");
     b.answer(1, true, false, "", "", "");
-    b.ping_page(silent, true);
+    b.ping_page(silent, true, std::time::Duration::ZERO);
     assert_eq!(asked(&b, "ping").len(), 2, "pings start again once it is answered");
 }
 
@@ -2281,10 +2298,10 @@ fn a_permission_prompt_does_not_hide_a_hung_page() {
     visit(&mut b, key, "https://slow.test/");
     b.outbox.clear();
     let silent = std::time::Instant::now() - engine::lifecycle::HANG_AFTER;
-    b.ping_page(silent, true);
+    b.ping_page(silent, true, std::time::Duration::ZERO);
     b.on_event(key, "prompt", &json!({ "id": 1, "kind": "camera", "origin": "https://slow.test" }));
     assert_eq!(b.pages[&key].prompts.len(), 1, "the prompt waits for an answer");
-    b.ping_page(silent, true);
+    b.ping_page(silent, true, std::time::Duration::ZERO);
     assert!(crate::snapshot::snapshot(&b, true).hung, "a permission prompt leaves the page's script running");
 }
 
@@ -2517,4 +2534,102 @@ fn the_logo_choice_is_kept_and_reaches_the_start_page() {
     drop(b);
     let b = Browser::open(dir.path());
     assert!(crate::snapshot::snapshot(&b, true).original_logo, "kept after a restart");
+}
+
+#[test]
+fn view_source_shows_the_markup_until_closed_or_the_page_changes() {
+    let (_dir, mut b) = browser();
+    let key = b.model.active.unwrap();
+    visit(&mut b, key, "https://a.test/");
+    b.view_source();
+    let seq = asked(&b, "readSource").last().and_then(|a| a["seq"].as_u64()).expect("the page's source is read");
+    b.on_event(key, "pageSource", &json!({ "seq": seq, "url": "https://a.test/", "text": "<html></html>" }));
+    assert_eq!(b.active_source().map(|(s, cut)| (s.to_string(), cut)), Some(("<html></html>".to_owned(), false)));
+    b.view_source();
+    assert!(b.active_source().is_none(), "View Page Source again shows the page");
+    b.view_source();
+    let seq = asked(&b, "readSource").last().and_then(|a| a["seq"].as_u64()).unwrap();
+    b.on_event(key, "pageSource", &json!({ "seq": seq, "url": "https://a.test/", "text": "<html></html>" }));
+    visit(&mut b, key, "https://b.test/");
+    assert!(b.active_source().is_none(), "leaving the page closes it");
+    b.view_source();
+    let seq = asked(&b, "readSource").last().and_then(|a| a["seq"].as_u64()).unwrap();
+    b.on_event(key, "pageSource", &json!({ "seq": seq, "url": "https://b.test/", "text": "" }));
+    assert!(b.active_source().is_none() && b.toast().is_some(), "an unreadable page says so");
+}
+
+#[test]
+fn a_page_that_closes_its_window_closes_its_tab() {
+    let (_dir, mut b) = browser();
+    let first = b.model.active.unwrap();
+    b.new_tab("https://a.test/");
+    let key = b.model.active.unwrap();
+    b.on_event(key, "closed", &Value::Null);
+    assert!(b.model.tab(key).is_none());
+    assert!(b.model.tab(first).is_some());
+}
+
+#[test]
+fn an_agent_window_in_the_users_profile_signs_in_but_keeps_no_history_runs_no_extension_and_leaves_the_profile() {
+    let (_dir, user) = browser();
+    let mine = user.model.active.unwrap();
+    let profile = user.model.profile().unwrap().1;
+    let level = user.core.store(false).profile(profile).unwrap().shield_level;
+    let mut b = Browser::new_agent(user.core.clone(), SavedWindow::default(), user.themes.clone(), Some(profile)).unwrap();
+    let key = b.model.active.unwrap();
+    assert_eq!(b.model.profile(), Some((false, profile)), "the agent's tabs are in the user's profile");
+    assert_eq!(b.store_prop(key), user.store_prop(mine), "with its cookies and logins");
+    assert_eq!(b.agent_sites, Some(Vec::new()), "the gate starts closed");
+    assert_eq!(b.agent_gate(key), Some(Vec::new()));
+    assert!(b.agent_controls(key));
+    visit(&mut b, key, "https://site.test/");
+    assert!(b.core.store(false).history(profile, 10).unwrap().is_empty(), "the agent leaves no history");
+    assert!(asked(&b, "readIconLinks").is_empty(), "nor favicons");
+    assert_eq!(b.core.store(false).profile(profile).unwrap().shield_level, level, "the profile keeps the level the user set");
+    let view = crate::snapshot::views(&b, true).into_iter().find(|v| v.key == key).unwrap();
+    assert!(!view.extensions, "no extension runs in the agent's window");
+    assert!(b.extension_buttons().is_empty() && b.extension_keys().is_empty() && b.extension_menu(key).is_null());
+    let tabs = b.model.tabs.len();
+    b.on_event(key, "popup", &json!({ "url": "https://pop.test/", "link": true }));
+    b.on_event(key, link_peek::PEEK_EVENT, &json!({ "url": "https://peek.test/" }));
+    assert!(b.model.tabs.len() == tabs && b.link_peek.is_none(), "no pop-up, Ctrl-click tab or peek");
+    assert!(b.tear_off(key).is_none(), "no tear-off");
+    b.on_event(key, "prompt", &json!({ "id": 1, "kind": "camera", "origin": "https://cam.test" }));
+    assert_eq!(b.outbox.pop().unwrap(), (key, "answer", json!({ "id": 1, "accept": false })), "a permission prompt is denied");
+    let space = b.model.current_space().unwrap().space.id;
+    b.close_window();
+    assert!(b.model.agent_profile.is_none() && b.released.is_empty(), "the user's website data stays");
+    assert!(b.core.store(false).profile(profile).is_ok() && b.core.store(false).tab(mine.id).is_ok(), "and so do the profile and its tabs");
+    assert!(b.core.store(false).temporary_space(space).is_err() && b.core.store(false).tab(key.id).is_err(), "the agent's space and tabs go");
+}
+
+#[test]
+fn a_tab_an_agent_uses_is_gated_and_opens_nothing_on_its_own_until_released() {
+    let (_dir, mut b) = browser();
+    let used = b.model.active.unwrap();
+    let other = b.new_tab("https://other.test/").unwrap();
+    let profile = b.model.profile().unwrap().1;
+    b.agent_sites = Some(vec!["a.test".into()]);
+    b.agent_tabs.insert(used);
+    assert_eq!(b.agent_gate(used), Some(vec!["a.test".to_owned()]), "the agent's tab carries its gate");
+    assert_eq!(b.agent_gate(other), None, "a tab it never used does not");
+    let view = |b: &Browser, key| crate::snapshot::views(b, true).into_iter().find(|v| v.key == key).map(|v| (v.agent_sites, v.extensions));
+    assert_eq!(view(&b, other), Some((Value::Null, true)));
+    let tabs = b.model.tabs.len();
+    b.on_event(used, "popup", &json!({ "url": "https://pop.test/", "link": true }));
+    b.on_event(used, link_peek::PEEK_EVENT, &json!({ "url": "https://peek.test/" }));
+    assert!(b.model.tabs.len() == tabs && b.link_peek.is_none(), "the agent's tab opens no pop-up, tab or peek");
+    assert!(b.tear_off(used).is_none(), "nor tears off out of the gate");
+    b.on_event(used, "blocked", &json!({ "url": "https://pop.test/", "reason": "shield", "popup": true }));
+    assert!(matches!(b.notice, Some(Notice::Message(_))), "a blocked pop-up there offers no new tab: {:?}", b.notice);
+    b.notice = None;
+    visit(&mut b, used, "https://a.test/");
+    assert_eq!(b.core.store(false).history(profile, 10).unwrap().len(), 1, "the user's tab keeps its history as before");
+    b.on_event(other, "popup", &json!({ "url": "https://pop.test/", "link": true }));
+    assert_eq!(b.model.tabs.len(), tabs + 1, "another tab opens pop-ups as before");
+    b.agent_sites = None;
+    b.agent_tabs.clear();
+    assert_eq!(b.agent_gate(used), None, "released, the tab is the user's again");
+    b.on_event(used, "popup", &json!({ "url": "https://pop.test/", "link": true }));
+    assert_eq!(b.model.tabs.len(), tabs + 2);
 }

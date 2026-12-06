@@ -4,6 +4,7 @@
 mod appearance;
 mod assistant;
 mod bars;
+mod bookmarks;
 mod capture;
 mod cert;
 mod controls;
@@ -33,10 +34,10 @@ use browser_core::settings::Pressure;
 use browser_core::tabs::TabKey;
 use nsh_core::element::StyleRefinement;
 use nsh_core::prelude::*;
-use nsh_core::{LayoutAnimation, LayoutCurve, LayoutTransition};
+use nsh_core::{LayoutAnimation, LayoutCurve, LayoutTransition, TouchEvent, TouchPhase};
 use serde_json::{Value, json};
 use tarn_nsh_shared::controls::Density;
-use tarn_nsh_shared::motion::{Grows, Shares};
+use tarn_nsh_shared::motion::{Grows, Shares, Smooth};
 
 use crate::data::{Data, Platform};
 use crate::shell::{Effect, Shell, ViewProps};
@@ -70,13 +71,16 @@ pub enum Screen {
     Spaces,
     Find,
     Reader,
+    Source,
     FindTabs,
     Qr,
     Share,
     ReadingList,
+    Bookmarks(Option<store::Id>),
     Move(TabKey),
     SpaceNew,
     SpaceEdit(usize),
+    ProfileEdit(store::Id),
     QuickLink(Option<usize>),
     Licences,
     Licence(usize),
@@ -129,6 +133,9 @@ pub struct Ui {
     on_screen: Stored<mac::OnScreen>,
     /// A pointer is over the sidebar's tab list or the strip, where rows close up at once instead.
     over_tabs: Stored<bool>,
+    /// The Mac layout's tab row the pointer rests on, and the hover card it shows at that height.
+    rest: Stored<browser_core::hover::Rest>,
+    hover_card: Signal<Option<(TabKey, f32)>>,
     panes: tarn_nsh_shared::motion::PaneMotion<TabKey>,
     slide: tarn_nsh_shared::motion::Slide,
     /// The command bar's actions page: the row it is for, its name and the row picked before it.
@@ -151,6 +158,8 @@ pub struct Ui {
     /// The Gestures layout's tip shown by the bar.
     pub hint: Signal<Option<browser_core::hints::Gesture>>,
     pub listing: Signal<bool>,
+    /// The card in the Tabs sheet whose name is being edited.
+    pub renaming: Signal<Option<TabKey>>,
     pub page_overlay: Signal<Option<tarn_nsh_shared::page_overlay::Overlay>>,
     pub popovers: mac::popovers::Anchors,
     pub pointer: tarn_nsh_shared::request::Pointer,
@@ -191,18 +200,31 @@ impl Ui {
     }
 
     fn event(self, key: TabKey, e: &NativeEvent) {
+        if matches!(&*e.name, "pressed" | "scrolled") {
+            self.run_quietly(|s| {
+                s.note_input(nsh_core::time::now());
+                Vec::new()
+            });
+        }
         if &*e.name == "pressed" && self.read(|s| s.model.active == Some(key)) {
             return;
         }
         if &*e.name == "scrolled" {
             if let Some(y) = e.data["y"].as_f64() {
                 gesture::scrolled(self, key, y as f32, e.data["end"].as_bool().unwrap_or(false));
+                gesture::scrolling(self, key);
             }
             return;
         }
         pulled(&e.name);
         if &*e.name == browser_core::extensions::STORE_EVENT {
             extensions::store_link(self, key, e.data["id"].as_str().unwrap_or_default());
+        }
+        if &*e.name == "insertSnippet" {
+            if self.read(|s| s.model.active == Some(key)) {
+                sheets::open_insert_snippet(self);
+            }
+            return;
         }
         if &*e.name == "pong" {
             return self.run_quietly(|s| s.event(key, &e.name, &e.data, browser_core::now()));
@@ -232,7 +254,7 @@ impl Ui {
             return;
         }
         // A picked element or a screenshot is stored, and a pop-up may open in another profile's space.
-        self.run(|s| s.event(key, &e.name, &e.data, browser_core::now()), matches!(&*e.name, "picked" | "popup" | "screenshot"));
+        self.run(|s| s.event(key, &e.name, &e.data, browser_core::now()), matches!(&*e.name, "picked" | "popup" | "screenshot" | "pdf"));
         if &*e.name == "finished" {
             gesture::loaded(self, key);
         }
@@ -259,7 +281,7 @@ impl Ui {
         if changed {
             self.changes.update(|r| *r += 1);
         }
-        dispatch(effects);
+        dispatch(self, effects);
         if SHELL.with(|s| s.borrow_mut().as_mut().is_some_and(|s| std::mem::take(&mut s.ext.show_popup))) {
             self.show(Screen::ExtensionPopup);
         }
@@ -270,7 +292,7 @@ impl Ui {
         thread_local!(static DRAWN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
         let (effects, _) = apply(f);
         let hung = SHELL.with(|s| s.borrow().as_ref().is_some_and(AppShell::hung));
-        dispatch(effects);
+        dispatch(self, effects);
         if DRAWN.with(|d| d.replace(hung)) != hung {
             self.act_on_screen(|_| Vec::new());
         }
@@ -281,11 +303,17 @@ impl Ui {
         if self.switcher.with_untracked(Option::is_some) {
             self.switcher.set(None);
         }
+        if screen == Screen::Tabs {
+            gesture::remember(self);
+        }
         if self.editing.get_untracked() {
             dismiss_keyboard();
         }
         self.editing.set(false);
         self.new_tab.set(false);
+        if screen != Screen::Tabs && self.renaming.with_untracked(Option::is_some) {
+            self.renaming.set(None);
+        }
         let current = self.screen.get_untracked();
         if matches!(screen, Screen::Extensions | Screen::Qr) && current != screen {
             self.opener.set(current);
@@ -339,6 +367,29 @@ impl Ui {
         }
     }
 
+    /// Runs a command of the tab menu; `rename` starts the layout's own field for Rename.
+    pub fn run_tab_command(self, key: TabKey, command: browser_core::tab_menu::Command, rename: impl FnOnce()) {
+        use browser_core::tab_menu::Command as C;
+        match command {
+            C::Reload => self.act(|s| s.active_command("reload", serde_json::Value::Null)),
+            C::CopyLink => self.copy_link(Some(key), false),
+            C::CopyCleanLink => self.copy_link(Some(key), true),
+            C::Rename => rename(),
+            C::Bookmark => bookmarks::bookmark_tab(self, Some(key)),
+            _ => {
+                self.act(|s| {
+                    if command == C::Open {
+                        s.activate(key);
+                    }
+                    s.run_tab_command(key, command).1
+                });
+                if matches!(command, C::Open | C::Duplicate | C::Split) {
+                    self.show(Screen::Browse);
+                }
+            }
+        }
+    }
+
     /// Whether `text` is an address Tarn does not open; if so the field shakes, or with Reduce
     /// Motion shows `invalid_note`, and nothing navigates.
     pub fn rejects(self, text: &str) -> bool {
@@ -386,6 +437,21 @@ impl Ui {
             s.toast_as(browser_core::toast::Tone::Success, "Copied".into());
             Vec::new()
         });
+    }
+
+    /// Switches to space `ix`. An empty space opens its start field where a keyboard is at hand;
+    /// on touch the keyboard stays closed, since it would cover the space the user just chose.
+    pub fn choose_space(self, ix: usize) {
+        let mut empty = false;
+        self.act(|s| {
+            empty = s.choose_space(ix, browser_core::now());
+            Vec::new()
+        });
+        if empty && self.mac.get_untracked() {
+            self.show(Screen::Browse);
+            self.new_tab.set(false);
+            self.edit_address();
+        }
     }
 
     pub fn edit_address(self) {
@@ -471,12 +537,13 @@ fn apply(f: impl FnOnce(&mut AppShell) -> Vec<Effect>) -> (Vec<Effect>, Option<P
         let panes = (window().width.0 >= WIDE_LAYOUT && !split::resizing() && browser_core::split::follows(&shares, &to)).then_some((shares, to));
         shell.model.seen();
         effects.extend(shell.settle_media(before));
+        effects.extend(shell.settle_pip());
         effects.extend(shell.take_effects());
         (effects, panes)
     })
 }
 
-fn dispatch(effects: Vec<Effect>) {
+fn dispatch(ui: Ui, effects: Vec<Effect>) {
     for effect in effects {
         match effect {
             Effect::Command(key, name, args) => VIEWS.with(|v| {
@@ -489,6 +556,12 @@ fn dispatch(effects: Vec<Effect>) {
             Effect::Open(url) => {
                 spawn(async move {
                     let _ = open_url(url).await;
+                });
+            }
+            Effect::Translate { key, page, start, texts, source, target } => {
+                spawn(async move {
+                    let result = crate::platform::translate(texts, source, target).await;
+                    ui.act_on_screen(|s| s.translated(key, &page, start, result));
                 });
             }
         }
@@ -559,7 +632,10 @@ fn page_props(page: NativeView, ui: Ui, item: impl Fn() -> ViewProps + Copy + 's
         .prop("zaps", move || json!(item().zaps))
         .prop("sortDownloads", move || json!(item().sort_downloads))
         .prop("safeBrowsing", move || json!(item().safe_browsing))
+        .prop("inspectable", move || json!(item().inspectable))
+        .prop("youtube", move || json!(item().youtube))
         .prop("certExceptions", move || engine::cert::Exception::list_to_json(&item().cert_exceptions))
+        .prop("siteExceptions", move || json!(item().site_exceptions))
         .prop("dark", move || json!(!Theme::is_light()))
         .prop("accent", move || {
             let accent = Theme::accent();
@@ -659,22 +735,21 @@ fn pane_header(ui: Ui, key: TabKey) -> impl IntoElement {
 const NOTICE_TIME: Duration = Duration::from_secs(5);
 
 /// The notice: it pops in, a new one pops in in its place, and the last fades out once dismissed;
-/// in a private space, or as the offer to open a local file, it goes at once.
+/// in a private space, or as the offer to open a local file, it goes at once. Download notices
+/// waiting behind it peek out above, smaller and dimmer; a finger or pointer on the stack spreads
+/// it and holds the notice's clock.
 fn notice(ui: Ui) -> impl IntoElement {
-    let message = computed(move || ui.read(|s| s.notice.clone().map(|m| (m, s.can_open_anyway(), s.notice_tone()))));
+    let message = computed(move || ui.read(|s| s.notice.clone().map(|m| (m, s.can_open_anyway(), s.notice_tone(), s.is_download_notice()))));
     let shown = computed(move || ui.read(|s| (s.notice.clone(), s.undo.clone())));
+    let behind = computed(move || ui.read(|s| s.notices_behind()));
     let timer: Rc<RefCell<Option<Spawned<()>>>> = Rc::default();
-    let clock = signal(None);
-    effect(move || {
-        if let Some(old) = timer.borrow_mut().take() {
-            old.cancel();
-        }
-        clock.set(None);
-        if let (Some(shown), _) = shown.get()
-            && !untracked(|| ui.read(|s| s.notice_held()))
-        {
-            clock.set(Some(browser_core::toast::Countdown::start(NOTICE_TIME, std::time::Instant::now())));
-            *timer.borrow_mut() = Some(set_timeout(NOTICE_TIME, move || {
+    let clock = signal(None::<browser_core::toast::Countdown>);
+    let touched = signal(false);
+    let height = signal(0.);
+    let arm = {
+        let timer = timer.clone();
+        move |wait: Duration, shown: String| {
+            *timer.borrow_mut() = Some(set_timeout(wait, move || {
                 ui.act(|s| {
                     if s.notice.as_ref() == Some(&shown) {
                         s.dismiss_notice();
@@ -683,100 +758,175 @@ fn notice(ui: Ui) -> impl IntoElement {
                 })
             }));
         }
+    };
+    effect({
+        let (timer, arm) = (timer.clone(), arm.clone());
+        move || {
+            if let Some(old) = timer.borrow_mut().take() {
+                old.cancel();
+            }
+            clock.set(None);
+            if let (Some(shown), _) = shown.get()
+                && !untracked(|| ui.read(|s| s.notice_held()))
+            {
+                let now = Instant::now();
+                let mut countdown = browser_core::toast::Countdown::start(NOTICE_TIME, now);
+                if untracked(|| touched.get()) {
+                    countdown.hold(now);
+                } else {
+                    arm(NOTICE_TIME, shown);
+                }
+                clock.set(Some(countdown));
+            }
+        }
+    });
+    effect(move || {
+        let held = touched.get();
+        let Some(mut countdown) = untracked(|| clock.get()) else { return };
+        if let Some(old) = timer.borrow_mut().take() {
+            old.cancel();
+        }
+        let now = Instant::now();
+        if held {
+            countdown.hold(now);
+        } else {
+            countdown.resume(now);
+            if let Some(shown) = untracked(|| ui.read(|s| s.notice.clone())) {
+                arm(countdown.left(now), shown);
+            }
+        }
+        clock.set(Some(countdown));
     });
     tarn_nsh_shared::motion::presence(
         move || message.get(),
         // The offer to open a local file is a security surface, which comes and goes at once.
-        move |(_, local, _)| *local || ui.read(|s| s.model.private()),
+        move |(_, local, ..)| *local || ui.read(|s| s.model.private()),
         move |shown| {
             let live = move || message.with(Option::is_some);
-            view().flex_col().px_3().pointer_events(move || if live() { PointerEvents::Auto } else { PointerEvents::None }).child(dynamic(move || {
-                let (m, local, tone) = shown.get();
-                Some({
-                    let base = if local {
-                        tarn_nsh_shared::controls::secure_surface(Theme::radius_control(TOUCH_TARGET + 16.))
-                            .flex_row()
-                            .items_center()
-                            .gap_2()
-                            .pl_4()
-                            .pr_2()
-                            .py_2()
-                    } else {
-                        tarn_nsh_shared::controls::toast(tone).self_center().max_w(relative(1.))
-                    };
-                    base.bind_motion(&tarn_nsh_shared::motion::popup_in())
+            let cards = dynamic(move || {
+                let cards = behind.get().into_iter().enumerate().rev().map(|(ix, (text, _))| {
+                    let place = move || browser_core::motion::stacked(ix + 1, height.get(), touched.get());
+                    // Only download notices wait behind, so they keep the security colours (threat model S29).
+                    tarn_nsh_shared::controls::secure_surface(Theme::radius_control(TOUCH_TARGET + 16.))
+                        .absolute()
+                        .left(px(0.))
+                        .right(px(0.))
+                        .bottom(px(0.))
                         .my_1()
-                        .shadow(Theme::elevation(4., 14.))
-                        .child(
-                            label(m)
-                                .number_of_lines(2)
-                                .flex_shrink(1.)
-                                .flex_grow(if local { 1. } else { 0. })
-                                .test_id("notice")
-                                .text_color(move || if local { Secure::text() } else { Theme::text() }),
-                        )
-                        .child(local.then(|| {
-                            tarn_nsh_shared::controls::secure_button(
-                                "Open Anyway",
-                                move || {
-                                    ui.act(|s| {
-                                        s.open_anyway();
-                                        Vec::new()
-                                    })
-                                },
-                                true,
+                        .pl_4()
+                        .pr_2()
+                        .py_2()
+                        .translate_y(move || px(-place().0))
+                        .scale(move || place().1)
+                        .opacity(move || place().2)
+                        .smooth()
+                        .child(label(text).number_of_lines(2).text_color(Secure::text()))
+                });
+                Some(view().children(cards.collect::<Vec<_>>()))
+            });
+            view()
+                .flex_col()
+                .px_3()
+                .relative()
+                .pointer_events(move || if live() { PointerEvents::Auto } else { PointerEvents::None })
+                .on_touch(move |e: &TouchEvent| touched.set(matches!(e.phase, TouchPhase::Start | TouchPhase::Move)))
+                .on_mouse_enter(move |_: &MouseEvent| touched.set(true))
+                .on_mouse_leave(move |_: &MouseEvent| touched.set(false))
+                .child(cards)
+                .child(dynamic(move || {
+                    let (m, local, tone, download) = shown.get();
+                    // Download notices keep the security colours (threat model S29).
+                    let secure = local || download;
+                    Some({
+                        let base = if secure {
+                            tarn_nsh_shared::controls::secure_surface(Theme::radius_control(TOUCH_TARGET + 16.))
+                                .flex_row()
+                                .items_center()
+                                .gap_2()
+                                .pl_4()
+                                .pr_2()
+                                .py_2()
+                        } else {
+                            tarn_nsh_shared::controls::toast(tone).self_center().max_w(relative(1.))
+                        };
+                        base.bind_motion(&tarn_nsh_shared::motion::popup_in())
+                            .on_layout(move |b: &Bounds<Points>| height.set(b.size.height.0))
+                            .my_1()
+                            .shadow(Theme::elevation(4., 14.))
+                            .child(
+                                label(m)
+                                    .number_of_lines(2)
+                                    .flex_shrink(1.)
+                                    .flex_grow(if local { 1. } else { 0. })
+                                    .test_id("notice")
+                                    .text_color(move || if secure { Secure::text() } else { Theme::text() }),
                             )
-                        }))
-                        .child(dynamic(move || {
-                            ui.read(|s| s.can_open_notification())
-                                .then(|| tarn_nsh_shared::controls::toast_action("Open", move || ui.act(|s| s.open_notification())))
-                        }))
-                        .child(dynamic(move || {
-                            ui.read(|s| s.can_undo_sort()).then(|| {
-                                tarn_nsh_shared::controls::toast_action("Undo Sort", move || {
-                                    tarn_nsh_shared::motion::resort();
-                                    ui.act(|s| {
-                                        s.undo_sort();
-                                        Vec::new()
+                            .child(local.then(|| {
+                                tarn_nsh_shared::controls::secure_button(
+                                    "Open Anyway",
+                                    move || {
+                                        ui.act(|s| {
+                                            s.open_anyway();
+                                            Vec::new()
+                                        })
+                                    },
+                                    true,
+                                )
+                            }))
+                            .child(dynamic(move || {
+                                ui.read(|s| s.can_open_notification())
+                                    .then(|| tarn_nsh_shared::controls::toast_action("Open", move || ui.act(|s| s.open_notification())))
+                            }))
+                            .child(dynamic(move || {
+                                ui.read(|s| s.translation_action())
+                                    .map(|name| tarn_nsh_shared::controls::toast_action(name, move || ui.act_on_screen(|s| s.take_translation_action())))
+                            }))
+                            .child(dynamic(move || {
+                                ui.read(|s| s.can_undo_sort()).then(|| {
+                                    tarn_nsh_shared::controls::toast_action("Undo Sort", move || {
+                                        tarn_nsh_shared::motion::resort();
+                                        ui.act(|s| {
+                                            s.undo_sort();
+                                            Vec::new()
+                                        })
                                     })
                                 })
-                            })
-                        }))
-                        .child(dynamic(move || {
-                            ui.read(|s| s.can_undo()).then(|| {
-                                tarn_nsh_shared::controls::toast_action("Undo", move || {
-                                    ui.act(|s| {
-                                        s.undo_close();
-                                        Vec::new()
+                            }))
+                            .child(dynamic(move || {
+                                ui.read(|s| s.can_undo()).then(|| {
+                                    tarn_nsh_shared::controls::toast_action("Undo", move || {
+                                        ui.act(|s| {
+                                            s.undo_close();
+                                            Vec::new()
+                                        })
                                     })
                                 })
-                            })
-                        }))
-                        .child(dynamic(move || {
-                            ui.read(|s| s.can_restore_downloads()).then(|| {
-                                tarn_nsh_shared::controls::toast_action("Undo", move || {
-                                    ui.act(|s| {
-                                        s.restore_downloads();
-                                        Vec::new()
+                            }))
+                            .child(dynamic(move || {
+                                ui.read(|s| s.can_restore_downloads()).then(|| {
+                                    tarn_nsh_shared::controls::toast_action("Undo", move || {
+                                        ui.act(|s| {
+                                            s.restore_downloads();
+                                            Vec::new()
+                                        })
                                     })
                                 })
+                            }))
+                            .child({
+                                let dismiss = move || {
+                                    ui.act(|s| {
+                                        s.dismiss_notice();
+                                        std::mem::take(&mut s.ext.queued)
+                                    })
+                                };
+                                if local {
+                                    icon_button(icons::CLOSE, "Dismiss", dismiss)
+                                } else {
+                                    tarn_nsh_shared::controls::toast_close(move || clock.get(), dismiss)
+                                }
                             })
-                        }))
-                        .child({
-                            let dismiss = move || {
-                                ui.act(|s| {
-                                    s.dismiss_notice();
-                                    std::mem::take(&mut s.ext.queued)
-                                })
-                            };
-                            if local {
-                                icon_button(icons::CLOSE, "Dismiss", dismiss)
-                            } else {
-                                tarn_nsh_shared::controls::toast_close(move || clock.get(), dismiss)
-                            }
-                        })
-                })
-            }))
+                    })
+                }))
         },
     )
 }
@@ -834,7 +984,9 @@ fn start(ui: Ui) -> impl IntoElement {
                             let r = tarn_nsh_shared::backdrop::rect(b);
                             placed.set(browser_core::backdrop::Rect::new(r.x + SEARCH_SIDE, r.y, r.w - 2. * SEARCH_SIDE, r.h));
                         })
-                        .child(image(logo(ui)).w(px(START_MARK)).h(px(START_MARK)))
+                        .child(themed(move || {
+                            tarn_nsh_shared::icons::start_logo(ui.read_data(|s| s.switch_on(browser_core::prefs::ORIGINAL_LOGO)), START_MARK)
+                        }))
                         .child(themed(move || bars::private_badge(ui)))
                         .child(themed(move || search_card(ui)))
                         .child(themed(move || view().w_full().px(px(SEARCH_SIDE)).children(start_pins(ui))))
@@ -877,8 +1029,9 @@ fn search_card(ui: Ui) -> impl IntoElement {
         .h(px(SEARCH_ROW))
         .px_4()
         .rounded(px(Theme::radius_card()))
-        .bg(Theme::surface())
+        .bg(move || if Theme::liquid().is_some() { Theme::clear() } else { Theme::surface() })
         .raised()
+        .child(tarn_nsh_shared::glass::backdrop(Theme::radius_card(), Theme::surface))
         .child(controls::icon(icons::SEARCH, Theme::muted))
         .child(caption("Search or enter an address"));
     view()
@@ -931,6 +1084,7 @@ fn back(ui: Ui) -> bool {
 
 #[component]
 pub fn App() -> impl IntoElement {
+    engine::startup::mark("main");
     // Before the shell opens, so its first theme already knows whether glass can be drawn.
     tarn_nsh_shared::glass::set_available(cfg!(target_os = "ios") && os_version().0 >= 26);
     tarn_nsh_shared::motion::set_from_origin(true);
@@ -951,6 +1105,8 @@ pub fn App() -> impl IntoElement {
         strip_leaving: Default::default(),
         on_screen: stored(Default::default()),
         over_tabs: stored(false),
+        rest: stored(Default::default()),
+        hover_card: signal(None),
         panes: Default::default(),
         slide: tarn_nsh_shared::motion::Slide::new(false),
         actions: signal(None),
@@ -967,6 +1123,7 @@ pub fn App() -> impl IntoElement {
         asked_history: signal(0),
         hint: signal(None),
         listing: signal(false),
+        renaming: signal(None),
         root: Owner::current(),
         page_overlay: signal(None),
         popovers: mac::popovers::Anchors::default(),
@@ -1053,9 +1210,10 @@ pub fn App() -> impl IntoElement {
         live.get();
         untracked(gesture::keep_space_stills);
     });
+    let shown = computed(move || ui.read(|s| s.model.active).filter(|_| ui.browsing()));
     effect(move || {
-        if ui.screen.get() == Screen::Tabs {
-            untracked(|| gesture::remember(ui));
+        if let Some(key) = shown.get() {
+            untracked(|| gesture::loaded(ui, key));
         }
     });
     effect(move || {
@@ -1076,6 +1234,12 @@ pub fn App() -> impl IntoElement {
     effect(move || match reading() {
         Some(_) => ui.show(Screen::Reader),
         None if ui.screen.get_untracked() == Screen::Reader => ui.show(Screen::Browse),
+        None => {}
+    });
+    let source = move || ui.read(|s| s.source.as_ref().map(|(k, _)| *k));
+    effect(move || match source() {
+        Some(_) => ui.show(Screen::Source),
+        None if ui.screen.get_untracked() == Screen::Source => ui.show(Screen::Browse),
         None => {}
     });
     let follow = move || {
@@ -1111,6 +1275,12 @@ pub fn App() -> impl IntoElement {
     });
     effect(move || {
         if lifecycle() == nsh_core::platform::Lifecycle::Active {
+            untracked(|| {
+                ui.run_quietly(|s| {
+                    s.note_input(nsh_core::time::now());
+                    Vec::new()
+                })
+            });
             untracked(|| sync::run(ui));
             spawn(async {
                 crate::platform::device_state().await;
@@ -1152,6 +1322,7 @@ pub fn App() -> impl IntoElement {
     filters::start(ui);
     space_share::opened(ui);
     let confirmations = tarn_nsh_shared::confirm::layer(ui.confirmations);
+    engine::startup::mark("first window render");
     tarn_nsh_shared::motion::watching(view())
         .flex_1()
         .pt_safe_area()
@@ -1202,9 +1373,11 @@ pub fn App() -> impl IntoElement {
                 .child(gesture::following(ui))
                 .child(cert::page(ui))
                 .child(cert::https_page(ui))
+                .child(cert::warning_page(ui))
                 .child(bars::suggestions(ui))
                 .child(prompt::prompt_panel(ui))
                 .child(panels::panel(ui))
+                .child(extensions::popup(ui))
                 .child(panels::sheets(ui))
                 .child(menu::card(ui)),
             move || {

@@ -470,6 +470,9 @@ define_class!(
             }
             let copy = NSString::from_str("WKMenuItemIdentifierCopy");
             let selected = menu.itemArray().iter().any(|item| item.identifier().is_some_and(|id| *id == *copy));
+            if menu_context(web_view, element, selected).editable {
+                self.add_snippet_item(menu);
+            }
             if let Some(commands) = self.ivars().assistant_menu.borrow().as_ref().filter(|_| selected) {
                 self.add_assistant_items(menu, commands);
             }
@@ -497,6 +500,11 @@ define_class!(
             if let Some((install_id, id, ctx)) = chosen {
                 self.emit(Event::ExtensionMenu { install_id, id, ctx: Box::new(ctx) });
             }
+        }
+
+        #[unsafe(method(insertSnippet:))]
+        fn insert_snippet(&self, _sender: &NSMenuItem) {
+            self.emit(Event::InsertSnippet);
         }
 
         #[unsafe(method(askAssistant:))]
@@ -1205,6 +1213,24 @@ impl Delegate {
     /// Ask Assistant about Selection and the Ask Assistant to submenu, after a separator; each
     /// sends `askAssistant:` with its command's index as tag, or -1 for the question itself; the
     /// command is read from the item's title, as the list may change while the menu shows.
+    fn add_snippet_item(&self, menu: &NSMenu) {
+        let mtm = self.mtm();
+        // SAFETY: `insertSnippet:` is implemented above with the `(id)sender` signature AppKit sends;
+        // the menu holds its target weakly, and WebKit keeps this delegate while it shows a menu.
+        let item = unsafe {
+            let item = NSMenuItem::initWithTitle_action_keyEquivalent(
+                NSMenuItem::alloc(mtm),
+                &NSString::from_str(crate::view_policy::INSERT_SNIPPET),
+                Some(sel!(insertSnippet:)),
+                &NSString::new(),
+            );
+            item.setTarget(Some(self));
+            item
+        };
+        menu.addItem(&NSMenuItem::separatorItem(mtm));
+        menu.addItem(&item);
+    }
+
     fn add_assistant_items(&self, menu: &NSMenu, commands: &[String]) {
         let mtm = self.mtm();
         let item = |title: &str, tag: isize| {

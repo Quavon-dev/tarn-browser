@@ -51,9 +51,10 @@ fn the_mac_toolbar_opens_a_command_palette() {
     app.press("label:Close Settings").unwrap();
     app.wait_for_gone("label:Close Settings", WAIT).unwrap();
 
-    for name in ["label:Back", "label:Forward", "label:Reload", "label:Open Split View", "label:Share"] {
+    for name in ["label:Back", "label:Forward", "label:Reload", "label:Open Split View"] {
         app.wait_for(name).unwrap();
     }
+    assert!(!app.screen().matches("label:Share").unwrap(), "Share sits in the address field, only for a page it can share");
     for viewport in [Size::new(Points(1032.), Points(1376.)), Size::new(Points(1376.), Points(1032.))] {
         app.set_viewport(viewport).unwrap();
         app.wait_for("label:Reload").unwrap();

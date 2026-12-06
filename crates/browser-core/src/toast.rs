@@ -83,11 +83,53 @@ pub fn finished(name: &str, quarantined: bool, mark: &str) -> (Tone, String) {
     download(&crate::text::bounded_title(name), Ok((quarantined, engine::downloads::is_dangerous(name))), mark)
 }
 
-/// Adds a notice to those waiting, the first of which shows: a warning waits until dismissed,
-/// while a harmless notice gives way to the next one.
-pub fn push_notice<T>(queue: &mut Vec<T>, notice: T, warns: impl Fn(&T) -> bool) {
-    queue.retain(&warns);
-    queue.push(notice);
+/// The notices waiting, the first one shown here in front and the next ones stacked behind it: a
+/// warning waits until dismissed, while a harmless notice gives way to the next one.
+pub struct Queue<T>(Vec<T>);
+
+impl<T> Default for Queue<T> {
+    fn default() -> Self {
+        Queue(Vec::new())
+    }
+}
+
+impl<T> Queue<T> {
+    pub fn push(&mut self, notice: T, warns: impl Fn(&T) -> bool) {
+        self.0.retain(&warns);
+        self.0.push(notice);
+    }
+
+    /// The first notice `shown` here.
+    pub fn front(&self, shown: impl Fn(&T) -> bool) -> Option<&T> {
+        self.0.iter().find(|t| shown(t))
+    }
+
+    /// The notices that peek out behind the one in front, nearest first: those `shown` here, past
+    /// the first when it is the one in front, as many as the stack draws.
+    pub fn behind(&self, shown: impl Fn(&T) -> bool, front_shown: bool) -> Vec<&T> {
+        self.0.iter().filter(|t| shown(t)).skip(usize::from(front_shown)).take(crate::motion::STACK_SHOWN - 1).collect()
+    }
+
+    /// Takes away the first notice that `is` it.
+    pub fn take(&mut self, is: impl Fn(&T) -> bool) -> Option<T> {
+        let ix = self.0.iter().position(is)?;
+        Some(self.0.remove(ix))
+    }
+
+    /// Keeps the notices `keep` takes; whether any went.
+    pub fn retain(&mut self, keep: impl FnMut(&T) -> bool) -> bool {
+        let waiting = self.0.len();
+        self.0.retain(keep);
+        waiting != self.0.len()
+    }
+
+    pub fn clear(&mut self) {
+        self.0.clear();
+    }
+
+    pub fn iter(&self) -> std::slice::Iter<'_, T> {
+        self.0.iter()
+    }
 }
 
 #[cfg(test)]
@@ -96,16 +138,48 @@ mod tests {
 
     #[test]
     fn a_harmless_notice_never_replaces_a_warning() {
-        let mut queue = Vec::new();
+        let mut queue = Queue::default();
         let warns = |n: &&str| n.starts_with('!');
-        push_notice(&mut queue, "saved a", warns);
-        push_notice(&mut queue, "saved b", warns);
-        assert_eq!(queue, ["saved b"]);
-        push_notice(&mut queue, "!unquarantined", warns);
-        push_notice(&mut queue, "saved c", warns);
-        assert_eq!(queue, ["!unquarantined", "saved c"]);
-        push_notice(&mut queue, "!failed", warns);
-        assert_eq!(queue, ["!unquarantined", "!failed"]);
+        queue.push("saved a", warns);
+        queue.push("saved b", warns);
+        assert!(queue.iter().eq(&["saved b"]));
+        queue.push("!unquarantined", warns);
+        queue.push("saved c", warns);
+        assert!(queue.iter().eq(&["!unquarantined", "saved c"]));
+        queue.push("!failed", warns);
+        assert!(queue.iter().eq(&["!unquarantined", "!failed"]));
+    }
+
+    #[test]
+    fn the_front_notice_is_the_first_shown_here_and_goes_when_taken() {
+        let mut queue = Queue::default();
+        for n in ["!a1", "!b1", "!a2"] {
+            queue.push(n, |_| true);
+        }
+        assert_eq!(queue.front(|n| n.starts_with("!b")), Some(&"!b1"));
+        assert_eq!(queue.take(|n| n.starts_with("!a")), Some("!a1"));
+        assert_eq!(queue.front(|_| true), Some(&"!b1"));
+        assert_eq!(queue.take(|n| n.starts_with("!c")), None);
+        assert!(queue.retain(|n| *n != "!b1"));
+        assert!(!queue.retain(|_| true));
+        assert!(queue.iter().eq(&["!a2"]));
+        queue.clear();
+        assert_eq!(queue.front(|_| true), None);
+    }
+
+    #[test]
+    fn the_stack_shows_the_waiting_notices_but_the_front_one_up_to_what_it_draws() {
+        let mut queue = Queue::default();
+        for n in ["a", "b", "c", "d"] {
+            queue.push(n, |_| true);
+        }
+        assert_eq!(queue.behind(|_| true, true), [&"b", &"c"]);
+        assert_eq!(queue.behind(|_| true, false), [&"a", &"b"], "a notice of its own shows in front");
+        assert_eq!(queue.behind(|n| *n != "b", true), [&"c", &"d"]);
+        queue.push("b", |_| true);
+        assert_eq!(queue.behind(|n| *n == "b", true), [&"b"], "a second notice with the same text still peeks out");
+        queue.retain(|n| *n == "a");
+        assert!(queue.behind(|_| true, true).is_empty());
     }
 
     #[test]

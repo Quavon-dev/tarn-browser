@@ -3,7 +3,7 @@
 
 mod input;
 pub(super) mod popovers;
-mod settings;
+pub(super) mod settings;
 mod sidebar;
 mod toolbar;
 
@@ -73,6 +73,7 @@ pub(super) fn frame<T: IntoElements, B: IntoElements>(
                 )
                 .child(when(move || mac() && ui.screen.get() == Screen::Assistant, move || super::assistant::column(ui))),
         )
+        .child(when(mac, move || sidebar::hover_card(ui)))
         .child(when(mac, move || popovers::popovers(ui)))
         .child(when(mac, move || settings::window(ui)))
         .child(when(mac, move || input::bindings(ui)))

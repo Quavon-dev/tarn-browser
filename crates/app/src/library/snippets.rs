@@ -23,7 +23,7 @@ pub(super) struct Pane {
 impl Pane {
     pub(super) fn new(cx: &mut Context<LibraryWindow>) -> Pane {
         let name = cx.new(|cx| TextInput::new("name", cx).tab_stop());
-        let body = cx.new(|cx| TextInput::new("Text to insert", cx).tab_stop());
+        let body = cx.new(|cx| TextInput::new("Text to insert", cx).multi_line().tab_stop());
         let submit = |this: &mut LibraryWindow, _: Entity<TextInput>, event: &TextInputEvent, cx: &mut Context<LibraryWindow>| match event {
             TextInputEvent::Submit => this.save_snippet(cx),
             TextInputEvent::Cancel => {

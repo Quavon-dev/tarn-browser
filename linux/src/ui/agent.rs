@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Agent control (S31) in the Linux shell: listens for agents, runs the core's `agent::control`
-//! effects on the agent's window and draws its bar.
+//! effects on the agent's window, or on the user's tabs in `Mode::Tabs`, and draws its bar.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::io::BufReader;
 use std::sync::mpsc as std_mpsc;
@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use browser_core::agent::control::{Choice, Controller, Ctx, Effect, MAX_TEXT_CHARS, Op, Page, Raw};
 use browser_core::agent::mcp::{self, Outcome};
-use browser_core::agent::{self, Tool};
+use browser_core::agent::{self, Mode, Tool};
 use browser_core::incoming::LOCALHOST_FROM_APPS;
 use browser_core::prefs::Switch;
 use browser_core::tabs::TabKey;
@@ -21,16 +21,19 @@ use futures_util::StreamExt;
 use nsh_core::JsonValue;
 use nsh_core::prelude::*;
 use serde_json::json;
+use store::Id;
 use tarn_nsh_shared::controls::{described, list_row, section_with, secure_button, secure_surface};
 use url::Url;
 
 use super::tools::note;
-use super::{REFS, Ui, WINDOW_REFS, act, act_quietly, read};
+use super::{FOCUSED, REFS, Ui, WINDOW_REFS, WINDOWS, act, act_quietly, read};
 use crate::browser::Browser;
 use crate::controls::{body, group, switch};
 use crate::theme::{Secure, Theme};
 
 pub const SWITCH: Switch = Switch { key: agent::SETTING, default: false };
+pub const PROFILE: Switch = Switch { key: agent::SETTING_PROFILE, default: false };
+pub const TABS: Switch = Switch { key: agent::SETTING_TABS, default: false };
 const TICK: Duration = Duration::from_millis(100);
 
 type Reply = std_mpsc::Sender<Outcome>;
@@ -62,6 +65,14 @@ struct Agent {
     /// What the session last said the gate lets through, for a window that opens after it.
     sites: Option<Option<Vec<String>>>,
     scripts: HashMap<u64, Wait>,
+    /// The profile Use My Logins would open in, as the last question offered it.
+    offered: Option<Id>,
+    /// Let agents use your profile, and your tabs.
+    modes: (bool, bool),
+    /// Ops that arrived while the agent's window was opening, run once it has.
+    waiting: Vec<(u64, Option<TabKey>, Op)>,
+    /// The user's tabs the agent used in `Mode::Tabs`, gated in every window of the user's.
+    used: std::collections::HashSet<TabKey>,
 }
 
 thread_local! {
@@ -82,8 +93,13 @@ pub(super) fn init() {
             }
         }))
     });
-    let on = SWITCH.on(&super::core().disk);
-    with(|a| a.enabled = on);
+    let disk = &super::core().disk;
+    let on = SWITCH.on(disk);
+    let modes = (PROFILE.on(disk), TABS.on(disk));
+    with(|a| {
+        a.enabled = on;
+        a.modes = modes;
+    });
     if on {
         listen();
     }
@@ -134,7 +150,7 @@ fn on_msg(msg: Msg) {
     match msg {
         Msg::Call { conn, client, session, tool, reply } => {
             let localhost =
-                super::WINDOWS.with_borrow(|windows| windows.first().copied()).and_then(|ui| read(ui, |b| b.setting_on(LOCALHOST_FROM_APPS))).unwrap_or(false);
+                WINDOWS.with_borrow(|windows| windows.first().copied()).and_then(|ui| read(ui, |b| b.setting_on(LOCALHOST_FROM_APPS))).unwrap_or(false);
             with(|a| a.localhost = localhost);
             with_ctx(|ctl, ctx| ctl.call(conn, client.as_deref(), session.as_deref(), tool, reply, ctx));
         }
@@ -143,6 +159,45 @@ fn on_msg(msg: Msg) {
             apply(effects);
         }
     }
+}
+
+fn in_tabs() -> bool {
+    with(|a| a.ctl.mode() == Some(Mode::Tabs))
+}
+
+fn users(b: &Browser) -> bool {
+    b.model.agent_profile.is_none() && !b.model.burner_shown()
+}
+
+fn open_here(b: &Browser) -> bool {
+    b.model.profile().is_some_and(|(private, _)| !private)
+}
+
+fn others() -> Vec<Ui> {
+    let agent = with(|a| a.window.map(|w| w.window));
+    WINDOWS.with_borrow(|windows| windows.iter().copied().filter(|ui| Some(ui.window) != agent).collect())
+}
+
+/// The user's windows outside a burner, the front one first.
+fn user_windows() -> Vec<Ui> {
+    let front = FOCUSED.with(Cell::get);
+    let mut windows: Vec<Ui> = others().into_iter().filter(|ui| read(*ui, users) == Some(true)).collect();
+    windows.sort_by_key(|ui| ui.window != front);
+    windows
+}
+
+fn front_profile() -> Option<(Id, String)> {
+    let front = user_windows().into_iter().next()?;
+    read(front, |b| {
+        let (_, id) = b.model.profile().filter(|_| open_here(b))?;
+        Some((id, b.core.store(false).profile(id).ok()?.name))
+    })
+    .flatten()
+}
+
+fn user_tabs() -> Vec<Page<TabKey>> {
+    let mut seen = std::collections::HashSet::new();
+    user_windows().into_iter().filter_map(|ui| read(ui, pages)).flatten().filter(|p| !p.key.private && seen.insert(p.key)).collect()
 }
 
 fn pages(b: &Browser) -> Vec<Page<TabKey>> {
@@ -161,11 +216,16 @@ fn pages(b: &Browser) -> Vec<Page<TabKey>> {
 
 /// Runs `f` with what the core needs to know now: the switches and the agent window's tabs.
 fn with_ctx(f: impl FnOnce(&mut Controller<TabKey, Reply>, &Ctx<TabKey>) -> Vec<Effect<TabKey, Reply>>) {
-    let (enabled, localhost) = with(|a| (a.enabled, a.localhost));
+    let (enabled, localhost, (profile_on, tabs_on)) = with(|a| (a.enabled, a.localhost, a.modes));
+    let (active, mode) = with(|a| (a.ctl.active(), a.ctl.mode()));
+    let profile = (profile_on && !active).then(front_profile).flatten();
+    if !active {
+        with(|a| a.offered = profile.as_ref().map(|p| p.0));
+    }
+    let yours = if tabs_on && matches!(mode, None | Some(Mode::Tabs)) { user_tabs() } else { Vec::new() };
     let tabs = with(|a| a.window).and_then(|ui| read(ui, pages)).unwrap_or_default();
-    let effects = with(|a| {
-        f(&mut a.ctl, &Ctx { enabled, localhost, now: browser_core::now(), tabs: &tabs, profile_on: false, profile: None, tabs_on: false, yours: &[] })
-    });
+    let ctx = Ctx { enabled, localhost, now: browser_core::now(), tabs: &tabs, profile_on, profile: profile.map(|p| p.1), tabs_on, yours: &yours };
+    let effects = with(|a| f(&mut a.ctl, &ctx));
     apply(effects);
 }
 
@@ -173,35 +233,35 @@ fn apply(effects: Vec<Effect<TabKey, Reply>>) {
     for effect in effects {
         match effect {
             Effect::Reply(reply, outcome) => drop(reply.send(outcome)),
-            Effect::OpenWindow => {
-                let opening = with(|a| {
-                    a.opening += 1;
-                    a.opening
-                });
-                if !super::open_agent_window(opening) {
-                    let effects = with(|a| a.ctl.stop("Tarn could not open a window for the agent.", false, false));
-                    apply(effects);
+            Effect::OpenWindow => open_window(None),
+            Effect::Switch(mode) => {
+                close_window();
+                match (mode, with(|a| a.offered)) {
+                    (Mode::Profile, Some(profile)) => open_window(Some(profile)),
+                    (Mode::Tabs, _) => {
+                        if let Some(front) = user_windows().first().and_then(|ui| WINDOW_REFS.with_borrow(|refs| refs.get(&ui.window).cloned())) {
+                            front.show();
+                            front.focus();
+                        }
+                    }
+                    _ => {
+                        let effects = with(|a| a.ctl.stop("Tarn could not open a window for the agent.", false, false));
+                        apply(effects);
+                    }
                 }
             }
-            Effect::Switch(_) => {
-                let effects = with(|a| a.ctl.stop(browser_core::agent::OFF, true, false));
-                apply(effects);
-            }
-            Effect::CloseWindow => {
-                with(|a| a.opening += 1);
-                if let Some(ui) = with(|a| a.window.take().inspect(|_| forget_runs(a)))
-                    && let Some(here) = WINDOW_REFS.with_borrow(|refs| refs.get(&ui.window).cloned())
-                {
-                    super::close_agent_window(ui, &here);
-                }
-            }
+            Effect::CloseWindow => close_window(),
             Effect::Show(asking) => {
-                if let Some(ui) = with(|a| a.window).filter(|_| asking) {
-                    ask(ui);
+                let windows = if in_tabs() { user_windows() } else { with(|a| a.window).into_iter().collect() };
+                for (ix, ui) in windows.into_iter().enumerate().filter(|_| asking) {
+                    ask(ui, ix == 0);
                 }
             }
             Effect::Sites(sites) => {
                 if let Some(ui) = with(|a| {
+                    if sites.is_none() {
+                        a.used.clear();
+                    }
                     a.sites = Some(sites.clone());
                     a.window
                 }) {
@@ -212,27 +272,56 @@ fn apply(effects: Vec<Effect<TabKey, Reply>>) {
         }
     }
     sync_banner();
+    sync_gate();
     if with(|a| a.ctl.active()) {
         tick_while_active();
     } else {
-        with(|a| a.window.take().map(|_| forget_runs(a)));
+        with(|a| {
+            a.window = None;
+            forget_runs(a);
+            a.waiting.clear();
+        });
     }
 }
 
-/// A new question: the window comes to the front and its buttons wait for the layout to settle.
-fn ask(ui: Ui) {
+fn open_window(profile: Option<Id>) {
+    let opening = with(|a| {
+        a.opening += 1;
+        a.opening
+    });
+    if !super::open_agent_window(opening, profile) {
+        let effects = with(|a| a.ctl.stop("Tarn could not open a window for the agent.", false, false));
+        apply(effects);
+    }
+}
+
+fn close_window() {
+    with(|a| a.opening += 1);
+    if let Some(ui) = with(|a| a.window.take().inspect(|_| forget_runs(a)))
+        && let Some(here) = WINDOW_REFS.with_borrow(|refs| refs.get(&ui.window).cloned())
+    {
+        super::close_agent_window(ui, &here);
+    }
+}
+
+/// A new question: its buttons wait for the layout to settle, and the `front` window comes to the front.
+fn ask(ui: Ui, front: bool) {
     act_quietly(ui, |b| browser_core::prompts::restart(&mut b.guard_since, Instant::now()));
-    if let Some(here) = WINDOW_REFS.with_borrow(|refs| refs.get(&ui.window).cloned()) {
+    if let Some(here) = WINDOW_REFS.with_borrow(|refs| refs.get(&ui.window).cloned()).filter(|_| front) {
         here.show();
         here.focus();
     }
 }
 
+/// The bar shows in the agent's window, and in every window of the user's while it uses their tabs.
 fn sync_banner() {
-    let (window, banner) = with(|a| (a.window, a.ctl.banner()));
-    let Some(ui) = window else { return };
-    if read(ui, |b| b.agent_banner != banner) == Some(true) {
-        act_quietly(ui, |b| b.agent_banner = banner);
+    let (window, banner, tabs) = with(|a| (a.window, a.ctl.banner(), a.ctl.mode() == Some(Mode::Tabs)));
+    for ui in WINDOWS.with_borrow(Vec::clone) {
+        let here = window.is_some_and(|w| w.window == ui.window) || (tabs && read(ui, users) == Some(true));
+        let banner = banner.clone().filter(|_| here);
+        if read(ui, |b| b.agent_banner != banner) == Some(true) {
+            act_quietly(ui, |b| b.agent_banner = banner);
+        }
     }
 }
 
@@ -251,8 +340,11 @@ pub(super) fn opened(ui: Ui, opening: u64) {
     if let Some(sites) = sites {
         act_quietly(ui, |b| b.agent_sites = sites);
     }
-    ask(ui);
+    ask(ui, true);
     sync_banner();
+    for (run, tab, op) in with(|a| std::mem::take(&mut a.waiting)) {
+        run_op(run, tab, op);
+    }
 }
 
 /// A window is closing; the agent's ends its session.
@@ -272,15 +364,77 @@ fn agent_window(ui: Ui) -> bool {
     with(|a| a.window.is_some_and(|w| w.window == ui.window))
 }
 
+/// Whether the agent's session acts in `ui`: its own window, or a window of the user's in `Mode::Tabs`.
+fn controls(ui: Ui) -> bool {
+    agent_window(ui) || (in_tabs() && read(ui, users) == Some(true))
+}
+
+/// The window `tab` is in, the one showing it first, or the one a new tab opens in; in
+/// `Mode::Tabs` a window of the user's, never a private space's tab.
+fn window_of(tab: Option<TabKey>) -> Option<Ui> {
+    if !in_tabs() {
+        return with(|a| a.window);
+    }
+    let windows = user_windows();
+    match tab {
+        Some(key) if key.private => None,
+        Some(key) => {
+            let has = |ui: &Ui| read(*ui, |b| b.model.tab(key).is_some()) == Some(true);
+            let shows = |ui: &Ui| REFS.with_borrow(|refs| refs.contains_key(&(ui.window, key)));
+            windows.iter().copied().find(|ui| has(ui) && shows(ui)).or_else(|| windows.iter().copied().find(has))
+        }
+        None => windows.into_iter().find(|ui| read(*ui, open_here) == Some(true)),
+    }
+}
+
+fn touch(ui: Ui, key: TabKey) {
+    if !agent_window(ui) && with(|a| a.used.insert(key)) {
+        sync_gate();
+    }
+}
+
+/// Puts the gate on the tabs the agent used in every window but its own, those opened since
+/// included, so it holds wherever a tab's view lives; outside `Mode::Tabs` it takes it off. A
+/// closed tab leaves it, since a new tab may get its id.
+fn sync_gate() {
+    let core = super::core();
+    with(|a| a.used.retain(|k| core.store(k.private).tab(k.id).is_ok()));
+    let (sites, used) = with(|a| match a.ctl.mode() {
+        Some(Mode::Tabs) => (a.sites.clone().unwrap_or(Some(Vec::new())), a.used.clone()),
+        _ => (None, Default::default()),
+    });
+    for ui in others() {
+        if read(ui, |b| b.agent_sites != sites || b.agent_tabs != used) == Some(true) {
+            act_quietly(ui, |b| {
+                b.agent_sites = sites.clone();
+                b.agent_tabs = used.clone();
+            });
+        }
+    }
+}
+
 fn run_op(run: u64, tab: Option<TabKey>, op: Op) {
-    let Some(ui) = with(|a| a.window) else { return };
+    let Some(ui) = window_of(tab) else {
+        if in_tabs() {
+            with_ctx(|ctl, ctx| ctl.raw(run, Raw::Unavailable, ctx));
+        } else {
+            with(|a| a.waiting.push((run, tab, op)));
+        }
+        return;
+    };
     let localhost = with(|a| a.localhost);
     let typed = |url: &Url| engine::nav_policy::app_link_typed(url, localhost);
     let follow = matches!(op, Op::Follow(_));
+    if let Some(key) = tab.filter(|_| op != Op::Close) {
+        touch(ui, key);
+    }
     let immediate = match (op, tab) {
         (Op::Open(url), _) => {
             let mut key = None;
             act(ui, |b| key = b.open_link_tab(url.as_str(), typed(&url)));
+            if let Some(key) = key {
+                touch(ui, key);
+            }
             Some(Raw::Opened(key))
         }
         (_, None) => Some(Raw::Unavailable),
@@ -342,7 +496,7 @@ fn page_op(ui: Ui, run: u64, key: TabKey, op: Op) -> Option<Raw<TabKey>> {
 
 /// The answer of an agent script (`agentAnswer`).
 pub(super) fn answered(ui: Ui, data: &JsonValue) {
-    if !agent_window(ui) {
+    if !controls(ui) {
         return;
     }
     let Some(run) = data["seq"].as_u64() else { return };
@@ -357,7 +511,7 @@ pub(super) fn answered(ui: Ui, data: &JsonValue) {
 
 /// A tab's snapshot (`snapshot`); true when the agent asked for it, which its seq says.
 pub(super) fn shot(ui: Ui, data: &JsonValue) -> bool {
-    let Some(run) = data["seq"].as_u64().filter(|_| agent_window(ui)) else { return false };
+    let Some(run) = data["seq"].as_u64().filter(|_| controls(ui)) else { return false };
     if with(|a| !matches!(a.scripts.get(&run), Some(Wait::Shot))) {
         return false;
     }
@@ -369,7 +523,7 @@ pub(super) fn shot(ui: Ui, data: &JsonValue) -> bool {
 
 /// A page-started navigation in the agent's window to a site without a grant (`agentHeld`).
 pub(super) fn held_navigation(ui: Ui, key: TabKey, data: &JsonValue) {
-    if !agent_window(ui) {
+    if !controls(ui) || read(ui, |b| b.agent_controls(key)) != Some(true) {
         return;
     }
     let Some(url) = data["url"].as_str().and_then(|u| Url::parse(u).ok()) else { return };
@@ -396,7 +550,7 @@ fn tick() {
 }
 
 fn press(ui: Ui, choice: Choice, prompt: u64, waits: bool) {
-    if !agent_window(ui) {
+    if !controls(ui) {
         return;
     }
     if waits && read(ui, |b| browser_core::prompts::stable(b.guard_since, Instant::now())) != Some(true) {
@@ -426,19 +580,63 @@ pub(super) fn bar(ui: Ui) -> AnyElement {
 }
 
 /// Settings › Extensions & AI › Agent control, for every profile: the switch, how to connect an agent and what it did.
+fn set_control(ui: Ui, on: bool) {
+    let mut saved = false;
+    act(ui, |b| saved = b.set_pref(SWITCH, on));
+    if saved {
+        set_enabled(on);
+    }
+}
+
+/// Let agents use your profile or your tabs; turning one off ends a session in that mode.
+fn flip(ui: Ui, switch: Switch) {
+    let mut saved = false;
+    act(ui, |b| saved = b.set_pref(switch, !switch.on(&b.core.disk)));
+    if !saved {
+        return;
+    }
+    let disk = &super::core().disk;
+    let modes = (PROFILE.on(disk), TABS.on(disk));
+    with(|a| a.modes = modes);
+    if with(|a| a.ctl.active()) {
+        with_ctx(|ctl, ctx| ctl.tick(ctx));
+    }
+}
+
+pub(super) fn full_access(ui: Ui) -> View {
+    let host = super::assistant::Host(ui);
+    let assistant = tarn_nsh_shared::assistant::offered_profile(host);
+    let full = SWITCH.on(&super::core().disk) && assistant.is_none_or(|(_, on)| on);
+    let toggle = move || {
+        if let Some((profile, _)) = assistant {
+            tarn_nsh_shared::assistant::set_ai(host, ui.chat, profile, !full);
+        }
+        set_control(ui, !full);
+    };
+    group().child(described(switch(full, agent::FULL_ACCESS, toggle), agent::DETAIL_FULL_ACCESS))
+}
+
 pub(super) fn settings(ui: Ui) -> View {
     let on = SWITCH.on(&super::core().disk);
-    let toggle = move || {
-        let on = !SWITCH.on(&super::core().disk);
-        let mut saved = false;
-        act(ui, |b| saved = b.set_pref(SWITCH, on));
-        if saved {
-            set_enabled(on);
-        }
-    };
+    let toggle = move || set_control(ui, !SWITCH.on(&super::core().disk));
     let mut out = view().pt_2().child(group().child(described(switch(on, "Let AI agents control Tarn", toggle), agent::DETAIL)));
     if on {
-        out = out.child(note(setup()));
+        let disk = &super::core().disk;
+        out = out.child(
+            group()
+                .child(described(switch(PROFILE.on(disk), "Let agents use your profile", move || flip(ui, PROFILE)), agent::DETAIL_PROFILE))
+                .child(described(switch(TABS.on(disk), "Let agents use your tabs", move || flip(ui, TABS)), agent::DETAIL_TABS)),
+        );
+        let steps = setup().into_iter().map(|(agent, place, code)| {
+            view()
+                .flex_col()
+                .gap_1()
+                .py_2()
+                .child(body(agent))
+                .child(note(place))
+                .child(tarn_nsh_shared::controls::code_block(code, &format!("Copy {agent} Setup")))
+        });
+        out = out.child(section_with("Connect an agent", "")).child(group().children(steps));
         let entries = with(|a| a.ctl.log());
         if !entries.is_empty() {
             let rows = entries.into_iter().take(20).enumerate().map(|(ix, e)| {
@@ -452,12 +650,14 @@ pub(super) fn settings(ui: Ui) -> View {
 }
 
 /// How to connect an agent; in the Flatpak, through `flatpak run`, since the binary's path is the sandbox's.
-fn setup() -> String {
-    if !std::path::Path::new("/.flatpak-info").exists() {
-        return agent::setup(&std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "tarn".into()));
+fn setup() -> [(&'static str, &'static str, String); 3] {
+    let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "tarn".into());
+    let mut steps = agent::setup_steps(&exe);
+    if std::path::Path::new("/.flatpak-info").exists() {
+        let app = crate::APP_ID;
+        steps[0].2 = format!("claude mcp add tarn -- flatpak run --command=tarn {app} --mcp");
+        steps[1].2 = format!("[mcp_servers.tarn]\ncommand = 'flatpak'\nargs = [\"run\", \"--command=tarn\", \"{app}\", \"--mcp\"]");
+        steps[2].2 = format!("flatpak run --command=tarn {app} help");
     }
-    let app = crate::APP_ID;
-    format!(
-        "Claude Code: claude mcp add tarn -- flatpak run --command=tarn {app} --mcp\nCodex, in ~/.codex/config.toml:\n[mcp_servers.tarn]\ncommand = 'flatpak'\nargs = [\"run\", \"--command=tarn\", \"{app}\", \"--mcp\"]\nAny agent with a shell: flatpak run --command=tarn {app} help"
-    )
+    steps
 }

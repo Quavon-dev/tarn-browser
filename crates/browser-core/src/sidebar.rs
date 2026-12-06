@@ -244,16 +244,20 @@ pub fn closed_group(model: &Model, id: Id) -> Option<ClosedGroup> {
 }
 
 pub fn rename_tab<D: WebsiteData>(model: &mut Model, core: &Core<D>, key: TabKey, typed: &str, page_title: &str) -> bool {
-    let typed = crate::text::bounded_title(typed);
-    if typed.is_empty() || model.tab(key).is_none_or(|t| t.kind == TabKind::Tile) {
+    if model.tab(key).is_none_or(|t| t.kind == TabKind::Tile) {
         return false;
     }
-    let custom = if typed == crate::text::bounded_title(page_title) { "" } else { typed.as_str() };
-    let saved = core.store(key.private).set_tab_custom_title(key.id, custom).is_ok();
+    let custom = crate::tabs::custom_title(&crate::text::bounded_title(typed), page_title);
+    let saved = core.store(key.private).set_tab_custom_title(key.id, &custom).is_ok();
     if saved {
         model.reload_space(core);
     }
     saved
+}
+
+/// Whether Sleep Tab may put `key` to sleep: it is awake, not `on_screen` and in no split.
+pub fn sleepable(model: &Model, splits: &Splits<TabKey>, key: TabKey, on_screen: bool) -> bool {
+    !on_screen && !splits.contains(key) && model.lifecycle.live().any(|k| k == key)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -328,20 +332,28 @@ pub struct CleanUp {
     pub undo: Option<(bool, crate::cleanup::Undo)>,
 }
 
-pub fn clean_up<D: WebsiteData>(model: &mut Model, core: &Core<D>, url: impl Fn(&Tab) -> String) -> Option<CleanUp> {
+/// `archived` is how many unused tabs the shell archived first (`Model::archive_unused`).
+pub fn clean_up<D: WebsiteData>(model: &mut Model, core: &Core<D>, archived: usize, url: impl Fn(&Tab) -> String) -> Option<CleanUp> {
     let (private, space_id) = model.current_space().filter(|_| !model.burner_shown()).map(|s| (s.private, s.space.id))?;
     let store = core.store(private);
     let (Ok(tabs), Ok(groups)) = (store.tabs(space_id), store.groups(space_id)) else {
         return Some(CleanUp { text: "Could not sort the tabs".to_owned(), tone: Tone::Warning, undo: None });
     };
     let sort = crate::cleanup::plan(&tabs, &groups, url);
-    Some(apply_sort(model, core, (private, space_id), &sort))
+    let archiving = crate::closed::archive_after(&core.disk).is_some();
+    Some(apply_sort(model, core, (private, space_id), &sort, (archived, archiving)))
 }
 
-fn apply_sort<D: WebsiteData>(model: &mut Model, core: &Core<D>, (private, space_id): (bool, Id), sort: &crate::cleanup::Sort) -> CleanUp {
+fn apply_sort<D: WebsiteData>(
+    model: &mut Model,
+    core: &Core<D>,
+    (private, space_id): (bool, Id),
+    sort: &crate::cleanup::Sort,
+    (archived, archiving): (usize, bool),
+) -> CleanUp {
     let store = core.store(private);
     let applied = if sort.changed { crate::cleanup::apply(store, space_id, sort).map(Some) } else { Ok(None) };
-    let text = sort.summary(applied.is_ok(), 0, false);
+    let text = sort.summary(applied.is_ok(), archived, archiving);
     let tone = if applied.is_ok() { Tone::Info } else { Tone::Warning };
     if sort.changed {
         model.reload_space(core);
@@ -379,7 +391,7 @@ pub fn group_as_proposed<D: WebsiteData>(model: &mut Model, core: &Core<D>, spac
     let (Ok(tabs), Ok(groups)) = (store.tabs(space.1), store.groups(space.1)) else {
         return CleanUp { text: "Could not sort the tabs".to_owned(), tone: Tone::Warning, undo: None };
     };
-    apply_sort(model, core, space, &crate::cleanup::ai::sort_from(&tabs, &groups, sent, proposal))
+    apply_sort(model, core, space, &crate::cleanup::ai::sort_from(&tabs, &groups, sent, proposal), (0, false))
 }
 
 pub fn undo_sort<D: WebsiteData>(model: &mut Model, core: &Core<D>, (private, undo): &(bool, crate::cleanup::Undo)) -> bool {
@@ -640,6 +652,29 @@ pub fn spans(heights: &[f32], gap: f32, near: Range<f32>, keep: impl Fn(usize) -
     out
 }
 
+/// Before the list's first layout, how far down from the top of the rows they are built.
+const NEAR_FIRST_LAYOUT: f32 = 4000.;
+
+/// The part of a list's rows worth building, measured from their top: the viewport, `height`
+/// tall with its top `top` below theirs, and a viewport more on either side; before the list's
+/// first layout (`height` 0), the rows near their top.
+pub fn near(top: f32, height: f32) -> Range<f32> {
+    if height > 0. { top - height..top + 2. * height } else { 0.0..NEAR_FIRST_LAYOUT }
+}
+
+/// Whether the rows built for a viewport whose top stood at `built` must be chosen again with it
+/// at `top`: once it moved half its `height`, inside the viewport of rows `near` builds beyond it.
+pub fn moved_far(built: f32, top: f32, height: f32) -> bool {
+    (top - built).abs() >= height / 2.
+}
+
+/// Whether row `ix` of `len` stays built away from the viewport: the first and last, so focus and
+/// drops reach the list's ends, the two either side of the keyboard's `focused` row, so the arrow
+/// keys find their next row, and a row `held` for itself (active, animating, renamed, dragged).
+pub fn kept(ix: usize, len: usize, focused: Option<usize>, held: bool) -> bool {
+    held || ix == 0 || ix + 1 == len || focused.is_some_and(|f| f.abs_diff(ix) <= 2)
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -723,6 +758,21 @@ mod tests {
             spans.iter().map(|s| if let Span::Gap(h) = s { *h } else { 0. }).sum::<f32>() + (n - 1.) * 2.
         };
         assert_eq!(total(spans(&heights, 2., 1000.0..2000., |_| false)), heights.iter().sum::<f32>() + 5. * 2., "a single gap keeps the height");
+    }
+
+    #[test]
+    fn rows_a_viewport_either_side_of_the_view_are_near() {
+        assert_eq!(near(500., 300.), 200.0..1100.);
+        assert_eq!(near(0., 0.), 0.0..NEAR_FIRST_LAYOUT, "before the first layout the top rows are built");
+        assert!(!moved_far(500., 640., 300.) && moved_far(500., 650., 300.) && moved_far(500., 350., 300.));
+        assert!(moved_far(0., 0., 0.), "a list not laid out chooses again");
+    }
+
+    #[test]
+    fn the_ends_the_held_rows_and_the_keyboards_neighbours_stay_built() {
+        let built = |focused| (0..10).filter(|&ix| kept(ix, 10, focused, ix == 6)).collect::<Vec<_>>();
+        assert_eq!(built(None), [0, 6, 9]);
+        assert_eq!(built(Some(3)), [0, 1, 2, 3, 4, 5, 6, 9]);
     }
 
     fn opened() -> (tempfile::TempDir, TestCore, Model) {
@@ -901,14 +951,14 @@ mod tests {
         assert!(crate::cleanup::cleanable(&model.tabs));
         model.undo.push(crate::undo::Step::Closed(1), false);
         assert!(!model.next_undo_is_sort(&core));
-        let sorted = clean_up(&mut model, &core, |t| t.url.clone()).unwrap();
+        let sorted = clean_up(&mut model, &core, 0, |t| t.url.clone()).unwrap();
         assert!(model.next_undo_is_sort(&core), "Undo would take the sort back, so its rows may move");
         model.undo.push(crate::undo::Step::Closed(999), false);
         assert!(model.next_undo_is_sort(&core), "a dead step on top is skipped, as Undo skips it");
         assert_eq!((sorted.text.as_str(), sorted.tone), ("Sorted 2 tabs into groups", Tone::Info));
         assert_eq!(model.groups.len(), 1);
         assert_eq!(model.groups[0].icon, "code", "a new group shows its category's icon");
-        let again = clean_up(&mut model, &core, |t| t.url.clone()).unwrap();
+        let again = clean_up(&mut model, &core, 0, |t| t.url.clone()).unwrap();
         assert!(again.undo.is_none(), "a second run changes nothing");
         assert!(undo_sort(&mut model, &core, &sorted.undo.unwrap()));
         assert!(model.groups.is_empty(), "Undo Sort removes the group it made");
@@ -997,13 +1047,28 @@ mod tests {
         assert!(rename_tab(&mut model, &core, key, "  Mail  ", "Inbox"));
         let shown = |model: &Model, title: &str, url: &str| crate::command::display_title(&model.tab(key).unwrap().custom_title, title, url);
         assert_eq!(shown(&model, "Inbox", ""), "Mail");
-        assert!(!rename_tab(&mut model, &core, key, "   ", "Inbox"), "a blank name is ignored");
+        assert!(rename_tab(&mut model, &core, key, "   ", "Inbox"));
+        assert_eq!(model.tab(key).unwrap().custom_title, "", "a blank name gives the page title back");
+        assert!(rename_tab(&mut model, &core, key, "Mail", "Inbox"));
         assert!(rename_tab(&mut model, &core, key, "Inbox", "Inbox"));
         assert_eq!(model.tab(key).unwrap().custom_title, "", "the page title again follows the page");
         assert_eq!(shown(&model, "", ""), "New Tab");
         assert_eq!(shown(&model, "", "data:text/html,x"), "data:", "a page without a title shows its label, never its whole address");
         let tile = tab(&core, &mut model, TabKind::Tile, None);
         assert!(!rename_tab(&mut model, &core, tile, "Tile", ""), "tiles show no title");
+    }
+
+    #[test]
+    fn only_an_awake_tab_off_screen_and_outside_a_split_may_sleep() {
+        let (_dir, core, mut model) = opened();
+        let (a, b) = (tab(&core, &mut model, TabKind::Ephemeral, None), tab(&core, &mut model, TabKind::Ephemeral, None));
+        let mut splits = Splits::default();
+        assert!(!sleepable(&model, &splits, a, false), "a sleeping tab");
+        model.lifecycle.activate(a);
+        assert!(sleepable(&model, &splits, a, false));
+        assert!(!sleepable(&model, &splits, a, true), "a tab on screen");
+        splits.join(a, b);
+        assert!(!sleepable(&model, &splits, a, false), "a tab in a split");
     }
 
     #[test]

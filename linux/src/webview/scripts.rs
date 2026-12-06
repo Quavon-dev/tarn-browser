@@ -99,6 +99,11 @@ pub fn command(state: &Rc<State>, name: &str, args: &JsonValue) -> bool {
             let body = page.as_ref().filter(|_| max > 0).and_then(|p| page_scripts::json_text_script(p, max));
             run(state, body, move |s, url, text| s.emit("jsonText", json!({ "seq": seq, "url": url, "text": text })));
         }
+        "readSource" => {
+            let max = args["maxChars"].as_u64().unwrap_or(0).min(engine::page_scripts::SOURCE_MAX_CHARS as u64) as usize;
+            let body = page.as_ref().filter(|_| max > 0).and_then(|p| page_scripts::page_source_script(p, max));
+            run(state, body, move |s, url, text| s.emit("pageSource", json!({ "seq": seq, "url": url, "text": text })));
+        }
         "readLiveItems" => {
             let body = page.as_ref().and_then(page_scripts::live_items_script);
             run(state, body, move |s, url, text| s.emit("liveItems", json!({ "seq": seq, "url": url, "text": text })));
@@ -207,12 +212,12 @@ pub fn apply_styles(state: &State, content: &UserContentManager) {
 pub fn apply_page_scripts(state: &State, content: &UserContentManager) {
     state.page_scripts.take().iter().for_each(|old| content.remove_script(old));
     let built = state.built.borrow();
-    let Some(built) = built.as_ref().filter(|b| b.level.policy().javascript) else { return };
+    let Some(built) = built.as_ref() else { return };
     let youtube = built.lists.iter().any(|l| l == shield::groups::YOUTUBE_GROUP).then(filters::youtube_script);
     let scripts: Vec<UserScript> = [Some(page_scripts::ALWAYS_VISIBLE.to_owned()), youtube]
         .into_iter()
         .flatten()
-        .map(|source| page_scripts::outside_lockdown(source, &state.levels.borrow()))
+        .filter_map(|source| page_scripts::tarn_page_script(source, built.level, &state.levels.borrow()))
         .map(|source| UserScript::new(&source, UserContentInjectedFrames::AllFrames, UserScriptInjectionTime::Start, &[], &[]))
         .collect();
     scripts.iter().for_each(|s| content.add_script(s));

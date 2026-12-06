@@ -72,7 +72,7 @@ fn tree_rows(ui: Ui, tree: &Tree) -> View {
 
 pub(super) fn json_view(ui: Ui) -> AnyElement {
     when(
-        move || ui.snap.with(|s| s.json.is_some()) && ui.panel.get() == Panel::None && !ui.editing.get(),
+        move || ui.snap.with(|s| s.json.is_some() && s.source.is_none()) && ui.panel.get() == Panel::None && !ui.editing.get(),
         move || {
             dynamic(move || {
                 let tree = ui.snap.with(|s| s.json.clone())?;
@@ -99,6 +99,38 @@ pub(super) fn json_view(ui: Ui) -> AnyElement {
                 } else {
                     tree_rows(ui, &tree)
                 };
+                Some(view().flex_col().flex_1().bg(Theme::page()).child(header).child(scroll().flex_1().child(body)))
+            })
+        },
+    )
+    .into_element()
+}
+
+pub(super) fn source_view(ui: Ui) -> AnyElement {
+    when(
+        move || ui.snap.with(|s| s.source.is_some()) && ui.panel.get() == Panel::None && !ui.editing.get(),
+        move || {
+            dynamic(move || {
+                let (source, cut) = ui.snap.with(|s| s.source.clone())?;
+                let header = view()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .h(px(40.))
+                    .px_3()
+                    .border_b_1()
+                    .border_color(Theme::hairline())
+                    .text_color(Theme::muted())
+                    .child(icons::icon(icons::CODE, 14.))
+                    .child(label("Page Source").font_weight(FontWeight::MEDIUM))
+                    .child(view().flex_1())
+                    .child(pill("Close", move || act(ui, |b| b.view_source())));
+                let body = view()
+                    .p_3()
+                    .font_family(MONO)
+                    .text_size(px(TEXT_SMALL))
+                    .child(text(source.to_string()).text_color(Theme::text()))
+                    .children(cut.then(|| small("Only the start of the source is shown.").pt_2()));
                 Some(view().flex_col().flex_1().bg(Theme::page()).child(header).child(scroll().flex_1().child(body)))
             })
         },

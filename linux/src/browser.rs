@@ -154,9 +154,8 @@ pub struct Browser {
     pub tab_placement: browser_core::layout::TabPlacement,
     pub notice: Option<Notice>,
     pub downloads: Vec<DownloadItem>,
-    pub toast: Option<Toast>,
+    toasts: browser_core::toast::Queue<Toast>,
     pub hovered_link: browser_core::link_status::Hovered,
-    toasts_waiting: Vec<Toast>,
     pub reader: Option<ReaderView>,
     pub articles: HashSet<TabKey>,
     pub requests: HashMap<u64, Request>,
@@ -164,6 +163,7 @@ pub struct Browser {
     pub find_query: String,
     pub counted: HashMap<TabKey, HashSet<String>>,
     pub switched_at: Option<i64>,
+    pub start_field: bool,
     pub processes: HashMap<TabKey, i32>,
     pub samples: crate::memory::Samples,
     pub used: HashMap<TabKey, std::time::Instant>,
@@ -174,6 +174,7 @@ pub struct Browser {
     pub player: browser_core::media::Player,
     /// The tab and committed address Insert Snippet opened on.
     snippet_page: Option<(TabKey, String)>,
+    pub find_after_load: Option<TabKey>,
     pub swipe: swipe::Swipe,
     pub released: Vec<crate::data::StoreKey>,
     pub retired: Vec<String>,
@@ -209,14 +210,16 @@ pub struct Browser {
     window_mode: nsh_core::desktop::WindowMode,
     restore_mode: nsh_core::desktop::WindowMode,
     pub json_pages: HashMap<TabKey, (String, Rc<devkit::json_view::Tree>)>,
+    pub source_pages: HashMap<TabKey, (String, Rc<str>)>,
     pub local_servers: Option<Vec<u16>>,
     responsive: Option<usize>,
     responsive_zoom: HashMap<TabKey, f64>,
     text_rows: usize,
     burner_return: Option<(bool, Id)>,
-    /// In an AI agent's window: the sites its tabs' page-started navigations may reach (`None`
-    /// lets everything through), and its bar.
+    /// In an AI agent's window, or for `agent_tabs` while an agent uses the user's tabs: the sites
+    /// their page-started navigations may reach (`None` lets everything through), and its bar.
     pub agent_sites: Option<Vec<String>>,
+    pub agent_tabs: HashSet<TabKey>,
     pub agent_banner: Option<browser_core::agent::control::Banner>,
     chat_rows: std::cell::RefCell<browser_core::sidebar::ChatList>,
     pub bookmarks_open: bool,
@@ -259,11 +262,15 @@ impl Browser {
         browser
     }
 
-    /// A window for an AI agent (S31), kept to a throwaway profile's space and never saved; its
-    /// gate lets nothing through until the agent's session says otherwise.
-    pub fn new_agent(core: Rc<Core<Data>>, window: SavedWindow, themes: themes::Themes) -> Option<Browser> {
+    /// A window for an AI agent (S31), kept to a throwaway profile's space, or to a temporary
+    /// space of the user's `profile`, and never saved; its gate lets nothing through until the
+    /// agent's session says otherwise.
+    pub fn new_agent(core: Rc<Core<Data>>, window: SavedWindow, themes: themes::Themes, profile: Option<Id>) -> Option<Browser> {
         let mut browser = Browser::unlaunched(core, window, HashSet::new(), themes);
-        let ix = browser.model.open_agent(&browser.core)?;
+        let ix = match profile {
+            Some(profile) => browser.model.open_agent_in(&browser.core, profile)?,
+            None => browser.model.open_agent(&browser.core)?,
+        };
         browser.agent_sites = Some(Vec::new());
         browser.switch_space(ix);
         browser.apply_theme();
@@ -283,9 +290,8 @@ impl Browser {
             tab_placement,
             notice: None,
             downloads: Vec::new(),
-            toast: None,
+            toasts: Default::default(),
             hovered_link: Default::default(),
-            toasts_waiting: Vec::new(),
             reader: None,
             articles: HashSet::new(),
             requests: HashMap::new(),
@@ -293,6 +299,7 @@ impl Browser {
             find_query: String::new(),
             counted: HashMap::new(),
             switched_at: None,
+            start_field: false,
             processes: HashMap::new(),
             samples: Default::default(),
             used: HashMap::new(),
@@ -302,6 +309,7 @@ impl Browser {
             keeping: HashMap::new(),
             player: Default::default(),
             snippet_page: None,
+            find_after_load: None,
             swipe: Default::default(),
             released: Vec::new(),
             retired: Vec::new(),
@@ -330,6 +338,7 @@ impl Browser {
             window_mode: Default::default(),
             restore_mode: Default::default(),
             json_pages: HashMap::new(),
+            source_pages: HashMap::new(),
             local_servers: None,
             responsive: None,
             responsive_zoom: HashMap::new(),
@@ -337,6 +346,7 @@ impl Browser {
             burner_return: None,
             agent_sites: None,
             agent_banner: None,
+            agent_tabs: HashSet::new(),
             chat_rows: Default::default(),
             bookmarks_open: false,
             bookmark_folders_open: Default::default(),
@@ -383,6 +393,7 @@ impl Browser {
     pub fn private_space(&mut self) {
         if let Some(ix) = self.model.private_space(&self.core) {
             self.switch_space(ix);
+            self.start_field = self.new_tab_reuses();
         }
     }
 
@@ -405,48 +416,47 @@ impl Browser {
     }
 
     fn push_toast(&mut self, mut toast: Toast) {
-        for t in self.toast.iter().chain(&self.toasts_waiting).filter(|t| !t.held && t.action != toast.action) {
+        for t in self.toasts.iter().filter(|t| !t.held && t.action != toast.action) {
             if let Some(ToastAction::Notification(n)) = &t.action {
                 crate::extensions::notification_event(n.0, &n.1, &n.2, false);
             }
         }
         self.toast_serial += 1;
         toast.serial = self.toast_serial;
-        let mut queue: Vec<Toast> = self.toast.take().into_iter().chain(std::mem::take(&mut self.toasts_waiting)).collect();
-        browser_core::toast::push_notice(&mut queue, toast, |t| t.held);
-        self.toasts_waiting = queue.split_off(1.min(queue.len()));
-        self.toast = queue.pop();
+        self.toasts.push(toast, |t| t.held);
+    }
+
+    /// The toast shown.
+    pub fn toast(&self) -> Option<&Toast> {
+        self.toasts.front(|_| true)
+    }
+
+    pub fn toasts_behind(&self) -> Vec<Toast> {
+        self.toasts.behind(|_| true, true).into_iter().cloned().collect()
     }
 
     pub fn expire_toast(&mut self, serial: u64) {
-        if self.toast.as_ref().is_some_and(|t| t.serial == serial) {
+        if self.toast().is_some_and(|t| t.serial == serial) {
             self.dismiss_toast();
         }
     }
 
     /// Drops the toasts whose button is `action`, as when an extension clears its notification.
     pub fn withdraw_toast(&mut self, action: &ToastAction) -> bool {
-        let waiting = self.toasts_waiting.len();
-        self.toasts_waiting.retain(|t| t.action.as_ref() != Some(action));
-        if self.toast.as_ref().is_some_and(|t| t.action.as_ref() == Some(action)) {
-            self.toast = (!self.toasts_waiting.is_empty()).then(|| self.toasts_waiting.remove(0));
-            return true;
-        }
-        waiting != self.toasts_waiting.len()
+        self.toasts.retain(|t| t.action.as_ref() != Some(action))
     }
 
     /// Takes the toast away and shows the next one waiting; an extension's notification hears it went.
     pub fn dismiss_toast(&mut self) {
-        if let Some(ToastAction::Notification(n)) = self.toast.as_ref().and_then(|t| t.action.as_ref()) {
+        if let Some(ToastAction::Notification(n)) = self.toasts.take(|_| true).and_then(|t| t.action) {
             crate::extensions::notification_event(n.0, &n.1, &n.2, false);
         }
-        self.toast = (!self.toasts_waiting.is_empty()).then(|| self.toasts_waiting.remove(0));
     }
 
     /// A toast naming `keys` after `command` ran from a menu or the command bar, if the profile's
     /// hint throttle allows one and no other toast shows; none in a private space or a burner tab.
     pub fn offer_hint(&mut self, command: &str, keys: &str, typing: bool) {
-        if self.toast.is_some() {
+        if self.toast().is_some() {
             return;
         }
         if let Some(text) = self.core.feature_hint(self.model.profile(), command, keys, now(), typing) {
@@ -455,8 +465,7 @@ impl Browser {
     }
 
     pub fn take_toast_action(&mut self) {
-        let action = self.toast.take().and_then(|t| t.action);
-        self.dismiss_toast();
+        let action = self.toasts.take(|_| true).and_then(|t| t.action);
         match action {
             Some(ToastAction::Undo(serial)) => self.undo_close(serial),
             Some(ToastAction::UndoSort(sort)) => {
@@ -1207,6 +1216,9 @@ impl Browser {
             "committed" | "finished" => {
                 if name == "committed" {
                     self.hovered_link.set(key, None);
+                    if self.model.active == Some(key) {
+                        self.find_after_load = Some(key);
+                    }
                 }
                 self.on_page(key, name == "finished", data);
             }
@@ -1243,13 +1255,14 @@ impl Browser {
                 if matches!(self.notice, None | Some(Notice::Message(_))) {
                     let url = Url::parse(&text("url")).ok();
                     let message = nav_policy::popup_blocked_notice(url.as_ref());
-                    let offer = url.filter(|u| self.model.agent_profile.is_none() && nav_policy::decide(u, Source::Typed) == Decision::Allow);
+                    let offer = url.filter(|u| !self.agent_controls(key) && nav_policy::decide(u, Source::Typed) == Decision::Allow);
                     self.notice = Some(match offer {
                         Some(url) => Notice::NewTab { key, url: url.into(), message },
                         None => Notice::Message(message),
                     });
                 }
             }
+            "blocked" if text("reason") == "resend" => self.show_toast(nav_policy::RESEND_STOPPED, None),
             "blocked" if text("reason") == "listed" => {
                 let page = self.pages.entry(key).or_default();
                 page.loading = false;
@@ -1266,7 +1279,7 @@ impl Browser {
                 self.on_blocked(key, &text("url"), &text("reason"), data["user"].as_bool() == Some(true));
             }
             "external" => self.notice = Some(Notice::External { url: text("url"), origin: text("origin") }),
-            "popup" | link_peek::PEEK_EVENT if self.model.agent_profile.is_some() => {}
+            "popup" | link_peek::PEEK_EVENT if self.agent_controls(key) => {}
             "popup" => {
                 let url = text("url");
                 let split = data["split"].as_bool() == Some(true) && (self.model.active == Some(key) || self.in_split(key)) && !self.model.burner_shown();
@@ -1283,7 +1296,7 @@ impl Browser {
                 }
             }
             link_peek::PEEK_EVENT => self.open_link_peek(key, &text("url")),
-            "article" | "pageText" | "textFound" | "picked" | "mediaState" | "pageKeep" | "liveItems" => self.on_script_event(key, name, data),
+            "article" | "pageText" | "textFound" | "picked" | "mediaState" | "pageKeep" | "liveItems" | "pageSource" => self.on_script_event(key, name, data),
             "iconLinks" => self.on_icon_event(key, data, None),
             "shielded" => self.on_shielded(key, data),
             "process" => {
@@ -1300,6 +1313,7 @@ impl Browser {
                 }
             }
             "pong" => self.hang.answered(key),
+            "closed" if self.model.tab(key).is_some() => self.close_tab(key),
             "crashed" => {
                 self.hovered_link.set(key, None);
                 self.on_crash(key);
@@ -1330,8 +1344,8 @@ impl Browser {
         let mut dropped = Vec::new();
         let page = self.pages.entry(key).or_default();
         let new_url = page.url != url;
-        if !finished && page.muted_host.as_deref() != Url::parse(&url).ok().as_ref().and_then(Url::host_str) {
-            page.muted_host = None;
+        if !finished {
+            browser_core::site::keep_unsaved_mute(&mut page.muted_host, &url);
         }
         page.url = url.clone();
         if !finished {
@@ -1387,7 +1401,7 @@ impl Browser {
         let mut visit = None;
         if let (Some(profile), Some(parsed)) = (profile, parsed.as_ref()) {
             if finished {
-                if self.core.keeps_records(key.private, profile) {
+                if self.core.keeps_records(key.private, profile) && self.model.agent_profile.is_none() {
                     visit = store.add_history(profile, &url, &page_title, now(), typed).ok();
                 }
             } else if let Some(zoom) = browser_core::site::site_host(parsed).and_then(|h| store.site_zoom(profile, h).ok().flatten()) {
@@ -1514,16 +1528,29 @@ impl Browser {
         crate::extensions::window_closed(self.window.id);
     }
 
-    /// Deletes everything of an agent window's profile and releases its website data, as `burn`.
+    /// Deletes everything of an agent window's throwaway profile and releases its website data,
+    /// as `burn`; a window in the user's profile only lets go of its tabs.
     pub fn burn_agent(&mut self) {
         let Some(profile) = self.model.agent_profile else { return };
-        if let Some(store) = self.core.profiles.borrow().get(&(true, profile)).map(|rt| rt.data.key.burner()) {
+        let throwaway = self.model.agent_throwaway();
+        if let Some(store) = self.core.profiles.borrow().get(&(true, profile)).filter(|_| throwaway).map(|rt| rt.data.key.burner()) {
             self.released.push(store);
         }
         let keys: Vec<TabKey> = self.model.tabs.iter().map(|t| self.model.key(t)).collect();
         keys.into_iter().for_each(|key| self.forget_tab(key));
-        self.favicons.forget(&(true, profile));
+        if throwaway {
+            self.favicons.forget(&(true, profile));
+        }
         self.model.burn_agent(&self.core);
+    }
+
+    pub fn agent_controls(&self, key: TabKey) -> bool {
+        self.model.agent_profile.is_some() || self.agent_tabs.contains(&key)
+    }
+
+    /// The `agentSites` prop of `key`'s view: the agent's gate on the tabs it controls.
+    pub fn agent_gate(&self, key: TabKey) -> Option<Vec<String>> {
+        self.agent_sites.clone().filter(|_| self.agent_controls(key))
     }
 
     /// A new tab whose first load counts as a link, so Shield judges every hop of it (S10), or as
@@ -1556,7 +1583,7 @@ impl Browser {
     }
 
     pub fn tear_off(&mut self, key: TabKey) -> Option<(SavedWindow, Torn)> {
-        if self.model.agent_profile.is_some() {
+        if self.agent_controls(key) {
             return None;
         }
         let tab = self.model.tab(key).cloned()?;

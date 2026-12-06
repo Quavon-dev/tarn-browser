@@ -6,19 +6,20 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use block2::RcBlock;
-use engine::page_scripts::{self, PICKER};
+use engine::page_scripts::{self, PICKER, PipMode};
 use engine::view_policy::SnapshotArea;
 use objc2::MainThreadOnly;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{NSData, NSDataBase64EncodingOptions, NSError, NSString};
-use objc2_ui_kit::{UIImage, UIPasteboard};
+use objc2_ui_kit::{UIImage, UIPasteboard, UIPrintInfo, UIPrintInteractionController};
 use objc2_web_kit::{WKContentRuleList, WKContentRuleListStore, WKContentWorld, WKSnapshotConfiguration, WKUserScript, WKUserScriptInjectionTime};
 use serde_json::{Value, json};
 use shield::ShieldLevel;
 
 use crate::component::Inner;
+use crate::webkit::WebView;
 
 const CANCEL_PICK: &str = "if (window.tarnPick) window.tarnPick();";
 const TAPPABLE: &str = "const tarnRoot = document.documentElement, tarnTap = () => {};\ntarnRoot.addEventListener('click', tarnTap, true);\ntry {\n";
@@ -34,8 +35,30 @@ pub fn host_map(value: Option<&Value>) -> Vec<(String, Value)> {
     value.and_then(Value::as_object).cloned().unwrap_or_default().into_iter().map(|(h, v)| (h.to_ascii_lowercase(), v)).collect()
 }
 
+fn save_download(name: &str, data: &NSData) -> Result<String, String> {
+    let dir = crate::transfers::downloads_dir().ok_or_else(|| "The Downloads folder could not be found".to_owned())?;
+    std::fs::create_dir_all(&dir)
+        .and_then(|()| browser_core::capture::save_new(&dir, name, &data.to_vec()))
+        .map(|path| path.to_string_lossy().into_owned())
+        .map_err(|e| e.to_string())
+}
+
+/// `WKMediaPlaybackStatePlaying`.
+const MEDIA_PLAYING: isize = 1;
+
+fn run_in_shell_world(web: &WebView, body: &str, done: impl Fn(String) + 'static) {
+    // SAFETY: main thread (the web view is main-thread only); the script runs in the shell's isolated world, not the page's.
+    let world = unsafe { WKContentWorld::defaultClientWorld(web.mtm()) };
+    let block = RcBlock::new(move |value: *mut AnyObject, _error: *mut NSError| {
+        // SAFETY: WebKit passes the script's result, or null, on the main thread for the duration of the call.
+        let text = unsafe { value.as_ref() }.and_then(|v| v.downcast_ref::<NSString>()).map(|s| s.to_string()).unwrap_or_default();
+        done(text);
+    });
+    web.call_async(&NSString::from_str(body), None, None, &world, Some(&block));
+}
+
 pub(crate) fn fnv(text: &str) -> u64 {
-    text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
+    engine::agent_socket::fnv(text.as_bytes())
 }
 
 impl Inner {
@@ -48,14 +71,30 @@ impl Inner {
     fn run(&self, body: Option<String>, done: impl Fn(String) + 'static) {
         let web = self.web().filter(|_| !self.locked());
         let (Some(web), Some(body)) = (web, body) else { return done(String::new()) };
-        // SAFETY: main thread (marker); the script runs in the shell's isolated world, not the page's.
-        let world = unsafe { WKContentWorld::defaultClientWorld(self.mtm) };
-        let block = RcBlock::new(move |value: *mut AnyObject, _error: *mut NSError| {
-            // SAFETY: WebKit passes the script's result, or null, on the main thread for the duration of the call.
-            let text = unsafe { value.as_ref() }.and_then(|v| v.downcast_ref::<NSString>()).map(|s| s.to_string()).unwrap_or_default();
-            done(text);
+        run_in_shell_world(&web, &body, done);
+    }
+
+    /// Entering asks WebKit first whether the page plays, so a page that plays nothing gets no
+    /// script, and with it no gesture, when its tab leaves the screen.
+    fn picture_in_picture(&self, args: &Value, done: impl Fn(String) + 'static) {
+        let mode = match args.get("mode").and_then(Value::as_str) {
+            Some("enter") => PipMode::Enter,
+            Some("exit") => PipMode::Exit,
+            _ => PipMode::Toggle,
+        };
+        if mode != PipMode::Enter {
+            return self.run(Some(page_scripts::picture_in_picture_script(mode)), done);
+        }
+        let Some(web) = self.web().filter(|_| !self.locked()) else { return done(String::new()) };
+        let (page, done) = (web.clone(), Rc::new(done));
+        let handler = RcBlock::new(move |state: isize| match state {
+            MEDIA_PLAYING => {
+                let done = done.clone();
+                run_in_shell_world(&page, &page_scripts::picture_in_picture_script(PipMode::Enter), move |text| done(text));
+            }
+            _ => done("none".into()),
         });
-        web.call_async(&NSString::from_str(&body), None, None, &world, Some(&block));
+        web.request_playback_state(&handler);
     }
 
     /// In the shell's world, so the page cannot lift the password and card field guard.
@@ -102,6 +141,10 @@ impl Inner {
                 let body = url.as_ref().and_then(|u| page_scripts::page_text_script(u, max));
                 self.run(body, move |text| context.emit("pageText", json!({ "seq": seq, "url": shown, "text": text })));
             }
+            "readSource" => {
+                let body = url.as_ref().and_then(|u| page_scripts::page_source_script(u, page_scripts::SOURCE_MAX_CHARS));
+                self.run(body, move |text| context.emit("pageSource", json!({ "seq": seq, "url": shown, "text": text })));
+            }
             "readIconLinks" => {
                 let body = url.as_ref().and_then(page_scripts::icon_links_script);
                 self.run(body, move |text| context.emit("iconLinks", json!({ "seq": seq, "url": shown, "text": text })));
@@ -140,7 +183,14 @@ impl Inner {
                     args.get("text").and_then(Value::as_str).filter(|t| t.len() <= browser_core::snippets::MAX_SNIPPET).map(page_scripts::insert_text_script);
                 self.run(body, move |answer| context.emit("textInserted", json!({ "seq": seq, "inserted": browser_core::snippets::inserted(&answer) })));
             }
+            "translationStep" => self.run(engine::translation::Step::from_args(args).map(|step| step.script()), move |text| {
+                context.emit("translationStep", json!({ "seq": seq, "url": shown, "text": text }))
+            }),
+            "pictureInPicture" => {
+                self.picture_in_picture(args, move |text| context.emit("pictureInPicture", json!({ "seq": seq, "url": shown, "text": text })))
+            }
             "media" => self.run(browser_core::page_ops::media_command(args).map(page_scripts::media_command_script), |_| {}),
+            "mute" => self.run(Some(page_scripts::mute_script(args.get("muted").and_then(Value::as_bool) == Some(true))), |_| {}),
             "snapshotRect" => self.snapshot_rect(args, move |png| context.emit("snapshotRect", json!({ "seq": seq, "png": png }))),
             "screenshot" => self.screenshot(args, move |saved| {
                 context.emit(
@@ -151,6 +201,16 @@ impl Inner {
                     },
                 )
             }),
+            "pdf" => self.save_pdf(args, move |saved| {
+                context.emit(
+                    "pdf",
+                    match saved {
+                        Ok(path) => json!({ "seq": seq, "path": path }),
+                        Err(message) => json!({ "seq": seq, "message": message }),
+                    },
+                )
+            }),
+            "print" => self.print(args.get("title").and_then(Value::as_str).unwrap_or_default()),
             "pick" if args.get("rect").and_then(Value::as_bool) == Some(true) => self
                 .run(Some(format!("{TAPPABLE}{}{TAPPABLE_END}", page_scripts::pick_rect_script())), move |rect| {
                     context.emit("picked", json!({ "seq": seq, "url": shown, "rect": rect }))
@@ -190,13 +250,31 @@ impl Inner {
                 if copy {
                     UIPasteboard::generalPasteboard().setData_forPasteboardType(&data, &NSString::from_str("public.png"));
                 }
-                let dir = crate::transfers::downloads_dir().ok_or_else(|| "The Downloads folder could not be found".to_owned())?;
-                std::fs::create_dir_all(&dir)
-                    .and_then(|()| browser_core::capture::save_new(&dir, &name, &data.to_vec()))
-                    .map(|path| path.to_string_lossy().into_owned())
-                    .map_err(|e| e.to_string())
+                save_download(&name, &data)
             }))
         });
+    }
+
+    fn save_pdf(&self, args: &Value, done: impl Fn(Result<String, String>) + 'static) {
+        let Some(web) = self.web() else { return done(Err("There is no page to save".into())) };
+        let name = engine::downloads::sanitize_filename(args.get("name").and_then(Value::as_str).unwrap_or_default());
+        let handler = RcBlock::new(move |data: *mut NSData, _: *mut NSError| {
+            // SAFETY: WebKit passes PDF data or null, valid for the call's duration.
+            let data = unsafe { data.as_ref() };
+            done(data.ok_or_else(|| "WebKit could not make a PDF of the page".to_owned()).and_then(|data| save_download(&name, data)))
+        });
+        web.create_pdf(None, &handler);
+    }
+
+    fn print(&self, title: &str) {
+        let Some(web) = self.web() else { return };
+        let controller = UIPrintInteractionController::sharedPrintController(self.mtm);
+        let info = UIPrintInfo::printInfo(self.mtm);
+        info.setJobName(&NSString::from_str(title));
+        controller.setPrintInfo(Some(&info));
+        controller.setPrintFormatter(Some(&web.viewPrintFormatter()));
+        // SAFETY: main thread (marker); a null completion handler is allowed.
+        unsafe { controller.presentAnimated_completionHandler(true, std::ptr::null_mut()) };
     }
 
     fn device_scale(&self) -> f64 {

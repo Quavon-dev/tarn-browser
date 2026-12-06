@@ -94,9 +94,13 @@ define_class!(
             if *builder.system() != *UIMenuSystem::contextSystem(mtm) {
                 return;
             }
-            // SAFETY: main-thread query of the view itself; WebKit offers Copy only over a selected range.
-            let selected: bool = unsafe { msg_send![self, canPerformAction: objc2::sel!(copy:), withSender: None::<&AnyObject>] };
-            if !selected {
+            // SAFETY: main-thread queries of the view itself.
+            let can = |action: Sel| -> bool { unsafe { msg_send![self, canPerformAction: action, withSender: None::<&AnyObject>] } };
+            // WebKit offers Copy only over a selected range, and Cut, Paste or Select only in an
+            // editable field; UIKit has no other public test for one.
+            let selected = can(sel!(copy:));
+            let editable = can(sel!(cut:)) || can(sel!(paste:)) || can(sel!(select:));
+            if !selected && !editable {
                 return;
             }
             // SAFETY: main-thread read of the view's own UI delegate, a `Handler` or nil.
@@ -105,8 +109,11 @@ define_class!(
             // SAFETY: main-thread read of the view's own address, an NSURL or nil.
             let page = ns_url(unsafe { msg_send![self, URL] });
             let ctx = engine::tarn_ext::MenuContext { page, selection: Some(String::new()), ..Default::default() };
-            let mut items = assistant_elements(&inner, mtm);
-            items.extend(extension_elements(&inner, &ctx, mtm));
+            let mut items: Vec<Retained<UIMenuElement>> = editable.then(|| snippet_element(&inner, mtm)).into_iter().collect();
+            if selected {
+                items.extend(assistant_elements(&inner, mtm));
+                items.extend(extension_elements(&inner, &ctx, mtm));
+            }
             if items.is_empty() {
                 return;
             }
@@ -116,6 +123,20 @@ define_class!(
         }
     }
 );
+
+fn snippet_element(inner: &Rc<Inner>, mtm: MainThreadMarker) -> Retained<UIMenuElement> {
+    let inner = Rc::downgrade(inner);
+    let insert = RcBlock::new(move |_: NonNull<UIAction>| {
+        if let Some(inner) = inner.upgrade() {
+            inner.emit("insertSnippet", serde_json::Value::Null);
+        }
+    });
+    // SAFETY: the handler is a valid block, which UIKit copies; no image or identifier.
+    let action = unsafe {
+        UIAction::actionWithTitle_image_identifier_handler(&NSString::from_str(view_policy::INSERT_SNIPPET), None, None, RcBlock::as_ptr(&insert), mtm)
+    };
+    Retained::into_super(action)
+}
 
 /// Ask Assistant about Selection and its commands, where the tab's page may be shared with it.
 fn assistant_elements(inner: &Rc<Inner>, mtm: MainThreadMarker) -> Vec<Retained<UIMenuElement>> {
@@ -334,6 +355,11 @@ define_class!(
     }
 
     unsafe impl WKUIDelegate for Handler {
+        #[unsafe(method(webViewDidClose:))]
+        fn did_close(&self, _web: &WebView) {
+            self.emit("closed", serde_json::Value::Null);
+        }
+
         #[unsafe(method(webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:))]
         fn create(&self, web: &WebView, _configuration: &WKWebViewConfiguration, action: &WKNavigationAction, _features: &WKWindowFeatures) -> *mut WebView {
             if let Some(inner) = self.inner() {

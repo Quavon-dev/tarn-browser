@@ -130,5 +130,21 @@ fn the_mac_layout_follows_the_latest_macos_sidebar_settings_and_cards() {
     app.press("label:gitlab.com >> label:Close Tab").unwrap();
     app.wait_for_gone("label:gitlab.com", WAIT).unwrap();
     assert_eq!(app.screen().count("label:Close Tab").unwrap(), before + 1, "closing tab after tab in place keeps a close button under the pointer");
+    app.hover("label:example.org").unwrap();
+    assert!(!app.screen().matches("id:hover-card").unwrap(), "the card waits for the pointer to rest");
+    app.fast_forward(browser_core::hover::CARD_DELAY).unwrap();
+    app.wait_for("id:hover-card").expect("a tab row the pointer rests on shows its card");
+    app.hover("label:New Tab").unwrap();
+    app.wait_for_gone("id:hover-card", WAIT).expect("leaving the row closes its card");
+    app.set_viewport(Size::new(Points(1376.), Points(700.))).unwrap();
+    for i in 0..12 {
+        open(&mut app, &format!("https://site{i}.example/"));
+    }
+    app.hover("label:site11.example").unwrap();
+    app.fast_forward(browser_core::hover::CARD_DELAY).unwrap();
+    app.wait_for("id:hover-card").unwrap();
+    app.scroll("label:site11.example", Points(40.)).unwrap();
+    app.wait_for_gone("id:hover-card", WAIT).expect("scrolling the list closes the card");
+    app.set_viewport(Size::new(Points(1376.), Points(1032.))).unwrap();
     app.set_environment("touch", |e| (e.os, e.idiom) = touch.unwrap()).unwrap();
 }

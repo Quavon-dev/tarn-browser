@@ -14,17 +14,16 @@ use objc2::rc::Retained;
 use objc2::runtime::{Bool, NSObjectProtocol, ProtocolObject};
 use objc2::{MainThreadMarker, msg_send, sel};
 use objc2_foundation::{
-    NSError, NSInteger, NSKeyValueObservingOptions, NSObjectNSKeyValueObserverRegistration, NSOperationQueue, NSString, NSURL, NSURLCredential,
+    NSInteger, NSKeyValueObservingOptions, NSObjectNSKeyValueObserverRegistration, NSOperationQueue, NSString, NSURL, NSURLCredential,
     NSURLCredentialPersistence, NSURLRequest,
 };
 use objc2_ui_kit::{UIColor, UIControlEvents, UIRefreshControl, UIUserInterfaceStyle, UIView, UIViewAutoresizing};
 use objc2_web_kit::{
-    WKContentRuleList, WKContentRuleListStore, WKContentWorld, WKNavigationAction, WKNavigationActionPolicy, WKNavigationType, WKPermissionDecision,
-    WKUserContentController, WKWebViewConfiguration, WKWebpagePreferences,
+    WKContentRuleList, WKContentWorld, WKNavigationAction, WKNavigationActionPolicy, WKNavigationType, WKPermissionDecision, WKUserContentController,
+    WKWebViewConfiguration, WKWebpagePreferences,
 };
 use serde_json::{Value, json};
 use shield::ShieldLevel;
-use shield::rules::builtin_rules;
 use url::Url;
 
 use crate::find;
@@ -78,8 +77,13 @@ pub(crate) struct Props {
     dark: bool,
     accent: Option<[f64; 4]>,
     pub(crate) split_links: bool,
+    inspectable: bool,
+    /// The YouTube ad script (`shield::youtube::script`), or `None` while Block YouTube ads is off.
+    youtube: Option<String>,
     /// The certificates the user confirmed in this profile (threat model S7).
     pub(crate) cert_exceptions: engine::cert::Exceptions,
+    /// The malware hosts the user chose Visit Anyway for in this profile.
+    site_rules: browser_core::site::SiteRules,
     /// The commands a selection's edit menu offers after Ask Assistant about Selection; none hides both.
     pub(crate) assistant_menu: Option<Vec<String>>,
     /// What the tab's extensions add to its long-press and selection menus.
@@ -90,11 +94,15 @@ pub(crate) struct Props {
 
 impl Props {
     pub(crate) fn site(&self, url: &Url) -> ShieldLevel {
-        Levels::parse(&self.levels, self.level).level(url)
+        self.levels().level(url)
+    }
+
+    pub(crate) fn levels(&self) -> Levels {
+        Levels::parse(&self.levels, self.level)
     }
 
     pub(crate) fn verdict(&self, url: &Url) -> nav_policy::Site {
-        crate::filter_lists::site(self.site(url), url)
+        crate::filter_lists::site(self.site(url), &self.site_rules, url)
     }
 }
 
@@ -108,6 +116,8 @@ pub(crate) struct Built {
     pub(crate) site_script: Option<Retained<objc2_web_kit::WKUserScript>>,
     lists: Vec<Retained<WKContentRuleList>>,
     pub(crate) ext: crate::ext_view::ExtView,
+    pub(crate) youtube: Option<String>,
+    pub(crate) levels: Levels,
     profile: String,
     pub(crate) level: ShieldLevel,
     safe_browsing_off: bool,
@@ -209,7 +219,12 @@ impl Inner {
         let Some(raw) = target else {
             self.level_dirty.set(false);
             self.safe_browsing_dirty.set(false);
-            let stale = self.built.borrow().as_ref().filter(|b| b.safe_browsing_off != props.safe_browsing_off).map(|b| (b.profile.clone(), b.level));
+            let stale = self
+                .built
+                .borrow()
+                .as_ref()
+                .filter(|b| b.safe_browsing_off != props.safe_browsing_off || b.youtube != props.youtube)
+                .map(|b| (b.profile.clone(), b.level));
             if let Some((profile, level)) = stale
                 && let Some(list) = stores::rule_list(level)
             {
@@ -229,7 +244,9 @@ impl Inner {
             return;
         }
         let same =
-            self.built.borrow().as_ref().is_some_and(|b| b.profile == props.profile && b.level == level && b.safe_browsing_off == props.safe_browsing_off);
+            self.built.borrow().as_ref().is_some_and(|b| {
+                b.profile == props.profile && b.level == level && b.safe_browsing_off == props.safe_browsing_off && b.youtube == props.youtube
+            });
         if !same {
             let Some(list) = stores::rule_list(level) else { return self.compile(level, load.map(|(_, seq)| seq)) };
             self.build(&props.profile, level, &list, props.safe_browsing_off);
@@ -255,31 +272,15 @@ impl Inner {
     }
 
     fn compile(self: &Rc<Self>, level: ShieldLevel, seq: Option<u64>) {
-        // SAFETY: main thread (marker); the default store exists in an app container.
-        let Some(store) = (unsafe { WKContentRuleListStore::defaultStore(self.mtm) }) else {
-            return self.rules_failed(seq, "no content rule list store".into());
-        };
         self.compiling.set(true);
         let this = Rc::clone(self);
-        let done = RcBlock::new(move |list: *mut WKContentRuleList, error: *mut NSError| {
+        stores::builtin_list(level, self.mtm, move |result| {
             this.compiling.set(false);
-            // SAFETY: WebKit passes a valid rule list or null, retained for the duration of the call.
-            match unsafe { Retained::retain(list) } {
-                Some(list) => {
-                    stores::keep_rule_list(level, list);
-                    this.flush();
-                }
-                None => {
-                    // SAFETY: WebKit passes a valid error or null.
-                    let message = unsafe { error.as_ref() }.map(|e| e.localizedDescription().to_string()).unwrap_or_default();
-                    this.rules_failed(seq, message);
-                }
+            match result {
+                Ok(_) => this.flush(),
+                Err(message) => this.rules_failed(seq, message),
             }
         });
-        let rules = NSString::from_str(&builtin_rules(&level.policy()));
-        let id = NSString::from_str(&format!("tarn.builtin.{}", level.as_str()));
-        // SAFETY: main thread; the arguments are valid and WebKit copies the block.
-        unsafe { store.compileContentRuleListForIdentifier_encodedContentRuleList_completionHandler(Some(&id), Some(&rules), Some(&done)) };
     }
 
     fn rules_failed(&self, seq: Option<u64>, message: String) {
@@ -294,11 +295,18 @@ impl Inner {
     fn build(self: &Rc<Self>, profile: &str, level: ShieldLevel, list: &WKContentRuleList, safe_browsing_off: bool) {
         self.teardown();
         let mtm = self.mtm;
+        let (youtube, levels) = {
+            let props = self.props.borrow();
+            (props.youtube.clone(), props.levels())
+        };
         let store = stores::store_for(profile, mtm);
         // SAFETY: plain allocations and setters on the main thread; the web view copies the configuration.
         let configuration = unsafe {
             let controller = WKUserContentController::new(mtm);
             controller.addContentRuleList(list);
+            for script in crate::ext_view::tarn_scripts(youtube.as_deref(), level, &levels, mtm) {
+                controller.addUserScript(&script);
+            }
             let preferences = WKWebpagePreferences::new(mtm);
             preferences.setAllowsContentJavaScript(level.policy().javascript);
             let configuration = WKWebViewConfiguration::new(mtm);
@@ -334,6 +342,7 @@ impl Inner {
         unsafe {
             scroll.addObserver_forKeyPath_options_context(&handler, &NSString::from_str(SCROLLED), NSKeyValueObservingOptions::empty(), std::ptr::null_mut())
         };
+        web.set_inspectable(self.props.borrow().inspectable && level != ShieldLevel::Lockdown);
         self.root.addSubview(&web);
         *self.built.borrow_mut() = Some(Built {
             web,
@@ -345,6 +354,8 @@ impl Inner {
             site_script: None,
             lists: Vec::new(),
             ext: crate::ext_view::ExtView::default(),
+            youtube,
+            levels,
             profile: profile.to_owned(),
             level,
             safe_browsing_off,
@@ -768,6 +779,10 @@ impl NativeComponent for TarnWebView {
                     let levels = value.cloned().unwrap_or(Value::Null);
                     self.0.level_dirty.set(self.0.level_dirty.get() || props.levels != levels);
                     props.levels = levels;
+                    if let Some(built) = self.0.built.borrow_mut().as_mut().filter(|b| b.levels != props.levels()) {
+                        built.levels = props.levels();
+                        crate::ext_view::install_scripts(built, self.0.mtm);
+                    }
                 }
                 "load" => {
                     props.load = value.and_then(|v| Some((v.get("url")?.as_str()?.to_owned(), v.get("seq")?.as_u64()?)));
@@ -787,6 +802,14 @@ impl NativeComponent for TarnWebView {
                 }
                 "splitLinks" => {
                     props.split_links = value.and_then(Value::as_bool).unwrap_or(false);
+                    return;
+                }
+                "youtube" => props.youtube = value.and_then(Value::as_str).map(str::to_owned),
+                "inspectable" => {
+                    props.inspectable = value.and_then(Value::as_bool).unwrap_or(false);
+                    if let Some(built) = self.0.built.borrow().as_ref() {
+                        built.web.set_inspectable(props.inspectable && built.level != ShieldLevel::Lockdown);
+                    }
                     return;
                 }
                 "assistantMenu" => {
@@ -814,6 +837,11 @@ impl NativeComponent for TarnWebView {
                     props.cert_exceptions.set(engine::cert::Exception::list_from_json(value.unwrap_or(&Value::Null)));
                     return;
                 }
+                "siteExceptions" => {
+                    let hosts = value.and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect();
+                    props.site_rules = browser_core::site::SiteRules { exceptions: std::rc::Rc::new(std::cell::RefCell::new(hosts)), ..Default::default() };
+                    return;
+                }
                 "sortDownloads" => props.sort_downloads = value.and_then(Value::as_bool).unwrap_or(false),
                 "safeBrowsing" => {
                     let off = value.and_then(Value::as_bool) == Some(false);
@@ -838,6 +866,9 @@ impl Drop for TarnWebView {
 }
 
 pub fn register(components: &Components) {
+    if let Some(mtm) = MainThreadMarker::new() {
+        stores::prepare_builtin_rules(mtm);
+    }
     crate::extpage::register(components);
     components.register("tarn.webview", Rc::new(|context: ComponentContext| -> Box<dyn NativeComponent> { Box::new(TarnWebView(inner(context))) }));
     components.register(

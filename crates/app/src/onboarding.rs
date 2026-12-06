@@ -391,11 +391,7 @@ fn tour_key(k: &gpui::Keystroke, scene: Option<Scene>, on_control: bool, look: u
 fn brand_png(ix: usize) -> Option<Vec<u8>> {
     use gpui::AssetSource;
     let svg = ui::icon::Assets.load(&ui::icon::brand_path(setup::app_brand(ix)?)).ok()??;
-    let inner = std::str::from_utf8(&svg).ok()?.split_once('>')?.1.rsplit_once("</svg>")?.0.to_owned();
-    let doc = format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#{:06x}"/><g transform="translate(14 14) scale(1.5)" fill="#fff">{inner}</g></svg>"##,
-        APPS[ix].2
-    );
+    let doc = setup::app_brand_tile(ix, std::str::from_utf8(&svg).ok()?)?;
     let tree = resvg::usvg::Tree::from_str(&doc, &resvg::usvg::Options::default()).ok()?;
     let mut pixmap = resvg::tiny_skia::Pixmap::new(64, 64)?;
     resvg::render(&tree, resvg::tiny_skia::Transform::default(), &mut pixmap.as_mut());

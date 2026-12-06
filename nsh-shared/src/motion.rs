@@ -159,8 +159,8 @@ pub fn while_active(period: Duration, running: impl Fn() -> bool + 'static, tick
 }
 
 pub use browser_core::motion::{
-    CONFIRM, EXIT, FADE, GLIDE, GROW, KNOB_STRETCH, POP, POPUP_TRAVEL, PRESS, RELOAD_SPIN, ROLL, SETTLE, SLIDE, SLIDE_TO, SPIN_TURN, STAGGER, SWEEP, TAB_IN,
-    TAB_OUT, TILE_RISE,
+    CONFIRM, EXIT, FADE, GLIDE, GROW, KNOB_STRETCH, PAGE_SHIFT, POP, POPUP_TRAVEL, PRESS, RELOAD_SPIN, ROLL, SETTLE, SLIDE, SLIDE_TO, SPIN_TURN, STAGGER,
+    SWEEP, TAB_IN, TAB_OUT, TILE_RISE,
 };
 pub const RISE: f32 = 5.;
 pub const SCRIM: f32 = 0.45;
@@ -184,15 +184,15 @@ pub fn pressed<S: Styled>(style: S) -> S {
     style.scale(|| browser_core::motion::press_scale(1., reduced())).duration(|| transition_ms(PRESS))
 }
 
-/// A right chevron that turns down while `open` over `GROW`, as its rows open, and back from
-/// wherever it is when it changes again.
+/// A right chevron that turns down while `open` over `SETTLE`, a little past and back, as its rows
+/// open, and back from wherever it is when it changes again.
 pub fn chevron(open: impl Fn() -> bool + 'static, size: f32) -> View {
     view()
         .child(crate::icons::icon(crate::icons::CHEVRON_RIGHT, size))
         .rotate(move || radians(if open() { std::f32::consts::FRAC_PI_2 } else { 0. }))
         .transition_transform()
-        .duration(|| transition_ms(GROW))
-        .ease_out()
+        .duration(|| transition_ms(SETTLE))
+        .ease_bezier(0.34, 1.56, 0.64, 1.)
 }
 
 /// One sideways shake of `palette::shake` over `SHAKE`.
@@ -233,6 +233,43 @@ pub fn popping<E: Element>(element: E) -> E {
 
 pub fn popping_up<E: Element>(element: E) -> E {
     element.bind_motion(&popup_in())
+}
+
+/// `popping_up` for a pop-up kept on screen while it goes (`presence_with`): once `leaving` turns
+/// on it fades and sinks `POPUP_TRAVEL` over `EXIT`, and stands in place again if it comes back
+/// first. Reduce Motion keeps it still.
+pub fn popping_up_while<E: Element>(element: E, leaving: impl Fn() -> bool + 'static) -> E {
+    shown_until(element, popup_in(), leaving)
+}
+
+/// `popping_up_while` for a Library page turned to from another: it comes in `PAGE_SHIFT` from the
+/// side it was turned to, from the left when turned back, and springs a little past its place.
+pub fn turning_while<E: Element>(element: E, backward: bool, leaving: impl Fn() -> bool + 'static) -> E {
+    let shift = if backward { -PAGE_SHIFT } else { PAGE_SHIFT };
+    shown_until(element, entering(sprung(SETTLE, MotionChannel::TranslateX, shift, browser_core::motion::arrive)), leaving)
+}
+
+fn shown_until<E: Element>(element: E, rise: Motion, leaving: impl Fn() -> bool + 'static) -> E {
+    let was = Cell::new(false);
+    effect(move || {
+        let now = leaving();
+        if was.replace(now) == now {
+            return;
+        }
+        untracked(|| {
+            if now && !reduced() {
+                drop(rise.play(sinking()));
+            } else if !now {
+                rise.stop();
+                rise.reset();
+            }
+        });
+    });
+    element.bind_motion(&rise)
+}
+
+fn sinking() -> MotionSpec {
+    eased(EXIT).values(MotionChannel::Opacity, [1., 0.]).values(MotionChannel::TranslateY, [0., POPUP_TRAVEL])
 }
 
 pub fn layout(duration: Duration) -> LayoutTransition {
@@ -1039,11 +1076,36 @@ where
     presence_with(value, instant, move |current, fade| content(current).bind_motion(&fade))
 }
 
+pub fn presence_sprung<T, V>(
+    value: impl Fn() -> Option<T> + 'static,
+    instant: impl Fn(&T) -> bool + 'static,
+    content: impl Fn(ReadSignal<T>) -> V + 'static,
+) -> AnyElement
+where
+    T: Clone + PartialEq + 'static,
+    V: Element + IntoElements + 'static,
+{
+    shown_while(value, instant, true, move |current, fade| content(current).bind_motion(&fade))
+}
+
 /// `presence` that hands `content` its fade to bind where it shows, for content drawn elsewhere
 /// than where it is built (an overlay).
 pub fn presence_with<T, V>(
     value: impl Fn() -> Option<T> + 'static,
     instant: impl Fn(&T) -> bool + 'static,
+    content: impl Fn(ReadSignal<T>, Motion) -> V + 'static,
+) -> AnyElement
+where
+    T: Clone + PartialEq + 'static,
+    V: IntoElements + 'static,
+{
+    shown_while(value, instant, false, content)
+}
+
+fn shown_while<T, V>(
+    value: impl Fn() -> Option<T> + 'static,
+    instant: impl Fn(&T) -> bool + 'static,
+    sprung: bool,
     content: impl Fn(ReadSignal<T>, Motion) -> V + 'static,
 ) -> AnyElement
 where
@@ -1061,6 +1123,7 @@ where
             let last = kept.get_untracked();
             let quick = now.as_ref().or(last.as_ref()).is_some_and(|t| reduced() || instant(t));
             match fade_for(last.is_some(), returning, now.is_some(), quick) {
+                Fade::In if sprung => drop(fade.play(arriving())),
                 Fade::In => drop(fade.play(eased(FADE).values(MotionChannel::Opacity, [0., 1.]))),
                 Fade::Shown => {
                     fade.stop();
@@ -1413,6 +1476,14 @@ mod tests {
         assert!(rise.iter().any(|y| *y < 0.), "it swings past its place");
         assert!(shown.windows(2).all(|w| w[0] <= w[1] && w[1] <= 1.));
         assert_eq!(spec.timing.duration_ms, ms(SETTLE));
+    }
+
+    #[test]
+    fn a_popup_fades_and_sinks_as_it_goes() {
+        let spec = sinking();
+        let ends: Vec<_> = spec.tracks.iter().map(|(channel, frames)| (*channel, nsh_core::animation::keyframe_ends(frames, &spec.timing))).collect();
+        assert_eq!(ends, [(MotionChannel::Opacity, Some((1., 0.))), (MotionChannel::TranslateY, Some((0., POPUP_TRAVEL)))]);
+        assert_eq!(spec.timing.duration_ms, ms(EXIT));
     }
 
     #[test]

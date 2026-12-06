@@ -18,6 +18,8 @@ pub struct Card {
     pub icon: Option<String>,
     pub host: String,
     pub title: String,
+    /// A picture of the tab's page, shown in place of its site icon.
+    pub snapshot: Option<String>,
 }
 
 /// The recent-tab switcher's strip on a panel, with the selected tab's title and host spelled out
@@ -61,8 +63,12 @@ pub fn strip(
                 .border_color(Theme::surface_edge())
                 .items_center()
                 .justify_center()
-                .opacity(if on { 1. } else { 0.72 })
-                .child(site_tile(card.icon, &card.host, ICON));
+                .overflow_hidden()
+                .opacity(if on { 1. } else { 0.72 });
+            let still = match card.snapshot {
+                Some(png) => still.child(image(png).w_full().h_full().object_fit(ResizeMode::Cover)),
+                None => still.child(site_tile(card.icon, &card.host, ICON)),
+            };
             let still = view()
                 .p(px(RING))
                 .rounded(px(RADIUS_TILE + RING))

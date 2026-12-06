@@ -372,6 +372,10 @@ pub fn outside_lockdown(script: String, levels: &crate::view_policy::Levels) -> 
     format!("(() => {{ if ({skip}[{}].includes(location.hostname.replace(/\\.$/, '').toLowerCase())) return; {script} }})();", hosts.join(","))
 }
 
+pub fn tarn_page_script(source: String, view: shield::ShieldLevel, levels: &crate::view_policy::Levels) -> Option<String> {
+    view.policy().javascript.then(|| outside_lockdown(source, levels))
+}
+
 pub fn theme_sheets(value: &serde_json::Value) -> Vec<(String, String)> {
     let mut total = 0;
     value
@@ -430,6 +434,28 @@ pub fn popup_size(answer: &str) -> Option<(f64, f64)> {
     let [width, height] = serde_json::from_str::<[f64; 2]>(answer).ok()?;
     (width.is_finite() && height.is_finite() && width > 0. && height > 0.).then(|| (width.clamp(25., 800.), height.clamp(25., 600.)))
 }
+
+/// The colour behind the page's content as `[r, g, b, a]`: the root's or body's background, else the
+/// canvas Chromium paints for the page's colour scheme. An async function body for the engine's
+/// isolated world, for an engine that cannot report the colour itself; `page_colour` reads the answer.
+pub const PAGE_COLOUR_SCRIPT: &str = r"const filled = e => { const c = e && getComputedStyle(e).backgroundColor; return c && c !== 'transparent' && !/^rgba\(.*,\s*0\)$/.test(c) ? c : null; };
+    const scheme = getComputedStyle(document.documentElement).colorScheme;
+    const dark = scheme.includes('dark') && (!scheme.includes('light') || matchMedia('(prefers-color-scheme: dark)').matches);
+    const ctx = new OffscreenCanvas(1, 1).getContext('2d');
+    ctx.fillStyle = dark ? '#121212' : '#ffffff';
+    ctx.fillRect(0, 0, 1, 1);
+    ctx.fillStyle = filled(document.documentElement) || filled(document.body) || ctx.fillStyle;
+    ctx.fillRect(0, 0, 1, 1);
+    return JSON.stringify(Array.from(ctx.getImageData(0, 0, 1, 1).data));";
+
+/// The colour from `PAGE_COLOUR_SCRIPT`'s answer as `0xRRGGBBAA`, as `WebView::page_colour` gives it.
+pub fn page_colour(answer: &str) -> Option<u32> {
+    let [r, g, b, a] = serde_json::from_str::<[u8; 4]>(answer).ok()?;
+    Some(u32::from_be_bytes([r, g, b, a]))
+}
+
+/// The most of a page's markup View Page Source shows, in UTF-16 code units.
+pub const SOURCE_MAX_CHARS: usize = 512 * 1024;
 
 /// The page's markup as it is now, its doctype first and without Shield's site styles, cut after
 /// `max_chars`; empty once the tab shows another origin. It copies the document the tab holds into
@@ -669,6 +695,24 @@ pub fn page_keep(answer: &str) -> PageKeep {
     PageKeep { edited: value["edited"].as_bool().unwrap_or(false), scroll: (offset("x"), offset("y")) }
 }
 
+/// Mutes or unmutes the page's media elements, and those that start playing later, for engines
+/// without a page mute: a function body for the engine's isolated world.
+pub fn mute_script(muted: bool) -> String {
+    format!(
+        r"const muted = {muted};
+        if (!window.tarnMuted) {{
+            window.tarnMuted = new Set();
+            document.addEventListener('play', e => {{
+                if (window.tarnMute && !e.target.muted) {{ e.target.muted = true; window.tarnMuted.add(e.target); }}
+            }}, true);
+        }}
+        window.tarnMute = muted;
+        for (const m of muted ? document.querySelectorAll('audio, video') : []) if (!m.muted) {{ m.muted = true; window.tarnMuted.add(m); }}
+        if (!muted) {{ for (const m of window.tarnMuted) m.muted = false; window.tarnMuted.clear(); }}
+        return '';"
+    )
+}
+
 /// Scrolls back to `(x, y)`, retrying while the page grows toward it, until the user scrolls. An
 /// async function body for the engine's isolated world.
 pub fn scroll_script((x, y): (f64, f64)) -> String {
@@ -702,6 +746,13 @@ pub fn reveal_script((x, y, width, height): (i32, i32, i32, i32), zoom: f64) -> 
 #[cfg(test)]
 mod tests {
     #[test]
+    fn the_mute_script_mutes_media_now_and_as_it_plays_and_unmutes_only_what_it_muted() {
+        let on = super::mute_script(true);
+        assert!(on.contains("const muted = true;") && on.contains("addEventListener('play'") && on.contains("querySelectorAll('audio, video')"));
+        assert!(super::mute_script(false).contains("const muted = false;"));
+    }
+
+    #[test]
     fn page_source_reads_only_the_origin_it_was_asked_for() {
         let script = super::page_source_script(&url::Url::parse("https://a.test/x?y").unwrap(), 10).unwrap();
         assert!(script.contains(r#"location.origin !== "https://a.test""#));
@@ -718,6 +769,14 @@ mod tests {
         assert_eq!(super::popup_size("[2000,4]"), Some((800., 25.)));
         assert_eq!(super::popup_size("[0,200]"), None);
         assert_eq!(super::popup_size(""), None);
+    }
+
+    #[test]
+    fn the_page_colour_is_read_as_rgba() {
+        assert_eq!(super::page_colour("[18,52,86,255]"), Some(0x1234_56ff));
+        assert_eq!(super::page_colour("[256,0,0,255]"), None);
+        assert_eq!(super::page_colour("[1,2,3]"), None);
+        assert_eq!(super::page_colour(""), None);
     }
 
     #[test]
@@ -821,6 +880,14 @@ mod tests {
         assert!(skips.contains("if ([\"bank.test\"].includes(") && skips.ends_with("return; run(); })();"), "{skips}");
         let only = outside_lockdown("run();".into(), &levels(serde_json::json!({ "*": "lockdown", "open.test": "standard", "b.test": "lockdown" })));
         assert!(only.contains("if (![\"open.test\"].includes("), "a Lockdown default runs only on hosts set to another level: {only}");
+    }
+
+    #[test]
+    fn tarn_page_scripts_skip_lockdown_views_and_lockdown_hosts() {
+        let levels = crate::view_policy::Levels::parse(&serde_json::json!({ "www.netflix.com": "lockdown" }), shield::ShieldLevel::Standard);
+        assert_eq!(tarn_page_script(ALWAYS_VISIBLE.into(), shield::ShieldLevel::Lockdown, &levels), None);
+        let script = tarn_page_script(ALWAYS_VISIBLE.into(), shield::ShieldLevel::Strict, &levels).unwrap();
+        assert!(script.contains("[\"www.netflix.com\"].includes(") && script.contains(ALWAYS_VISIBLE), "{script}");
     }
 
     /// `cargo test -p engine site_styles -- --ignored`.

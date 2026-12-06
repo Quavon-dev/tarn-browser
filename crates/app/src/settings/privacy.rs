@@ -377,7 +377,7 @@ impl SettingsWindow {
                         .into_any_element()
                 }),
             )),
-            (!cfg!(windows)).then(|| FoldRow::Fold(
+            Some(FoldRow::Fold(
                     Fold::Passkeys,
                     Icon::KeyRound,
                     None,

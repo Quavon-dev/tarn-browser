@@ -189,10 +189,10 @@ pub fn sets_live() -> Result<(), String> {
     live.recv_timeout(WAIT).map_err(|_| "WebKit did not answer".into())
 }
 
-/// The gate's verdict for `url` at `level`; iOS keeps no paused sites, pop-up rules or exceptions.
-pub(crate) fn site(level: ShieldLevel, url: &Url) -> Site {
+/// The gate's verdict for `url` at `level`; iOS keeps no paused sites or pop-up rules.
+pub(crate) fn site(level: ShieldLevel, rules: &SiteRules, url: &Url) -> Site {
     SETS.with(|sets| {
         PENDING_SETS.drain_into(&mut sets.borrow_mut());
-        browser_core::site::site(level, &SiteRules::default(), sets, url)
+        browser_core::site::site(level, rules, sets, url)
     })
 }

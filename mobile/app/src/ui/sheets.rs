@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: The Tarn contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use browser_core::shield_card::{Card, H, Label, W, back, day_totals, face, front, front_svg, stamps_text, thousands};
+use browser_core::shield_card::{Card, H, Label, W, back, day_totals, engraving_svg, face, front, front_svg, stamps_text, thousands};
 use browser_core::space_card::SpaceDraft;
 use browser_core::tabs::TabKey;
 use browser_core::theme::ThemeRef;
@@ -78,9 +78,18 @@ pub fn insert_snippet(ui: Ui) -> impl IntoElement {
         .child(rows)
 }
 
+pub fn source(ui: Ui) -> impl IntoElement {
+    dynamic(move || {
+        let markup = ui.read(|s| s.source.as_ref().map(|(_, t)| t.clone()))?;
+        let mono = if cfg!(target_os = "ios") { "Menlo" } else { "monospace" };
+        Some(text(markup).font_family(mono).text_size(px(crate::theme::TEXT_SMALL)).text_color(Theme::text).selectable(true).px_1())
+    })
+}
+
 pub fn reader(ui: Ui) -> impl IntoElement {
     let size = signal(TEXT_TITLE);
     let speaking = signal(false);
+    let paused = signal(false);
     cleanup(crate::platform::stop_speaking);
     let article = move || ui.read(|s| s.reader.clone());
     view()
@@ -93,10 +102,23 @@ pub fn reader(ui: Ui) -> impl IntoElement {
                 .child(pill("A−", move || size.update(|s| *s = (*s - 2.).max(TEXT_TITLE - 4.))).accessibility_label("Smaller Text"))
                 .child(pill("A+", move || size.update(|s| *s = (*s + 2.).min(TEXT_TITLE + 10.))).accessibility_label("Larger Text"))
                 .child(dynamic(move || {
+                    speaking.get().then(|| {
+                        pill(if paused.get() { "Resume" } else { "Pause" }, move || {
+                            if paused.get_untracked() {
+                                crate::platform::resume_speaking();
+                            } else {
+                                crate::platform::pause_speaking();
+                            }
+                            paused.update(|p| *p = !*p);
+                        })
+                    })
+                }))
+                .child(dynamic(move || {
                     if speaking.get() {
                         accent_pill("Stop Reading", move || {
                             crate::platform::stop_speaking();
                             speaking.set(false);
+                            paused.set(false);
                         })
                     } else {
                         pill("Read Aloud", move || {
@@ -431,7 +453,7 @@ fn hour_name(hour: u8) -> String {
     format!("{hour:02}:00")
 }
 
-fn swatches(chosen: impl Fn() -> String + Copy + 'static, pick: impl Fn(&'static str) + Copy + 'static, none: bool) -> View {
+fn swatches(chosen: impl Fn() -> String + Copy + 'static, pick: impl Fn(&'static str) + Copy + 'static, none: bool, custom: Option<AnyElement>) -> View {
     let options = none.then_some("").into_iter().chain(PROFILE_COLORS.iter().map(|(name, _)| *name));
     view().flex_row().flex_wrap().gap_1().children(
         options
@@ -458,8 +480,38 @@ fn swatches(chosen: impl Fn() -> String + Copy + 'static, pick: impl Fn(&'static
                     )
                     .into_element()
             })
+            .chain(custom)
             .collect::<Vec<_>>(),
     )
+}
+
+/// The Custom swatch after the palette: shows the typed colour once it parses.
+fn custom_swatch(on: Signal<bool>, typed: Signal<String>, pick: impl Fn() + 'static) -> AnyElement {
+    let colour = move || browser_core::space_card::custom_color(&typed.get()).and_then(|c| Theme::profile_color(&c));
+    button()
+        .accessibility_label("Custom Color")
+        .w(px(TOUCH_TARGET))
+        .h(px(TOUCH_TARGET))
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .border_2()
+        .border_color(move || if on.get() { Theme::accent() } else { Theme::clear() })
+        .selected(move || on.get())
+        .on_press(pick)
+        .child(
+            view()
+                .w(px(SWATCH))
+                .h(px(SWATCH))
+                .rounded_full()
+                .border_1()
+                .border_color(Theme::hairline)
+                .items_center()
+                .justify_center()
+                .bg(move || colour().unwrap_or_else(Theme::control))
+                .child(dynamic(move || colour().is_none().then(|| caption("#")))),
+        )
+        .into_element()
 }
 
 pub fn space_card(ui: Ui, editing: Option<usize>) -> impl IntoElement {
@@ -471,7 +523,10 @@ pub fn space_card_parts(ui: Ui, editing: Option<usize>) -> (View, View) {
     let draft = signal(ui.read(|s| s.space_draft(editing)));
     let profiles = ui.read_data(|s| s.profiles());
     let known = signal(profiles.clone());
-    let ready = move || ui.read_data(|s| known.with(|p| draft.get().ready(&s.model.spaces, p).is_some()));
+    let custom_on = signal(draft.get_untracked().color.starts_with('#'));
+    let typed = signal(if custom_on.get_untracked() { draft.get_untracked().color } else { String::new() });
+    let custom_ok = move || !custom_on.get() || browser_core::space_card::custom_color(&typed.get()).is_some();
+    let ready = move || custom_ok() && ui.read_data(|s| known.with(|p| draft.get().ready(&s.model.spaces, p).is_some()));
     let back = move || ui.show(if ui.mac.get_untracked() { Screen::Browse } else { Screen::Spaces });
     on_key_with("escape", KeyOptions { when: nsh_core::keymap::When::Always, ..KeyOptions::default() }, move |_| back());
     let confirm = move || {
@@ -515,7 +570,10 @@ pub fn space_card_parts(ui: Ui, editing: Option<usize>) -> (View, View) {
                 .bg(move || if draft.get().profile == id { Theme::selected() } else { Theme::clear() })
                 .selected(move || draft.get().profile == id)
                 .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Theme::pressed)))
-                .on_press(move || draft.update(|d| d.profile = id))
+                .on_press(move || {
+                    let spaces = ui.read(|s| s.model.spaces.clone());
+                    draft.update(|d| d.pick_profile(id, &spaces));
+                })
                 .child(match color {
                     Some(color) => view()
                         .w(px(ICON))
@@ -568,7 +626,7 @@ pub fn space_card_parts(ui: Ui, editing: Option<usize>) -> (View, View) {
                     .gap_2()
                     .child(caption("Starts empty, with its own logins, cookies, site data, history and bookmarks."))
                     .child(section("Profile Name"))
-                    .child(field("Profile Name", |d| d.profile_name.clone(), |d, v| d.profile_name = v))
+                    .child(field("Profile Name", |d| d.profile_name.clone(), |d, v| d.name_profile(v)))
                     .child(dynamic({
                         let names = names.clone();
                         move || {
@@ -577,13 +635,37 @@ pub fn space_card_parts(ui: Ui, editing: Option<usize>) -> (View, View) {
                         }
                     }))
                     .child(section("Profile Color"))
-                    .child(swatches(move || draft.get().profile_color, move |c| draft.update(|d| d.profile_color = c.to_owned()), false))
+                    .child(swatches(move || draft.get().profile_color, move |c| draft.update(|d| d.profile_color = c.to_owned()), false, None))
             })
         }))
         .child(section(if new { "Space Name" } else { "Name" }))
         .child(field(if new { "Space Name" } else { "Name" }, |d| d.name.clone(), |d, v| d.name = v))
         .child((!private).then(|| {
-            view().gap_2().child(section("Color")).child(swatches(move || draft.get().color, move |c| draft.update(|d| d.color = c.to_owned()), true))
+            let pick = move |c: &'static str| {
+                custom_on.set(false);
+                draft.update(|d| d.color = c.to_owned());
+            };
+            let chosen = move || if custom_on.get() { String::from("#") } else { draft.get().color };
+            let custom = custom_swatch(custom_on, typed, move || {
+                custom_on.set(true);
+                if let Some(c) = browser_core::space_card::custom_color(&typed.get_untracked()) {
+                    draft.update(|d| d.color = c);
+                }
+            });
+            view().gap_2().child(section("Color")).child(swatches(chosen, pick, true, Some(custom))).child(dynamic(move || {
+                custom_on.get().then(|| {
+                    text_field("Custom Color", "#3a7bd5")
+                        .test_id("Custom Color")
+                        .value(move || typed.get())
+                        .on_change(move |v: &str| {
+                            typed.set(v.to_owned());
+                            if let Some(c) = browser_core::space_card::custom_color(v) {
+                                draft.update(|d| d.color = c);
+                            }
+                        })
+                        .on_submit(move |_: &str| dismiss_keyboard())
+                })
+            }))
         }))
         .child(section("Icon"))
         .child(view().flex_row().flex_wrap().gap_1().children(icons_grid))
@@ -592,7 +674,7 @@ pub fn space_card_parts(ui: Ui, editing: Option<usize>) -> (View, View) {
     let manage = editing.filter(|_| !private).map(|ix| {
         let (hidden, hideable, deletable, key) = ui.read(|s| {
             let space = s.model.spaces.get(ix);
-            let deletable = s.model.can_delete_space(ix) && s.model.profile_deleted_with(ix).is_none();
+            let deletable = s.model.can_delete_space(ix).then(|| s.model.profile_deleted_with(ix));
             (space.is_some_and(|sp| sp.space.hidden), s.model.can_hide_space(ix), deletable, space.map(|sp| (sp.private, sp.space.id)))
         });
         let hide = key.filter(|_| hidden || hideable).map(|(private, id)| {
@@ -604,11 +686,18 @@ pub fn space_card_parts(ui: Ui, editing: Option<usize>) -> (View, View) {
                 back();
             })
         });
-        let delete = key.filter(|_| deletable).map(|(private, id)| {
+        let delete = key.zip(deletable).map(|((private, id), profile)| {
             pill("Delete Space…", move || {
-                super::panels::confirm("Delete this space?", "The space and all its tabs are deleted.", "Delete", move || {
+                let (question, detail) = match profile {
+                    Some(_) => (
+                        "Delete this space and its profile?",
+                        "The last space of its profile: deletes the profile too, with its spaces, tabs and history, and its cookies and website data unless another profile shares them.",
+                    ),
+                    None => ("Delete this space?", "The space and all its tabs are deleted."),
+                };
+                super::panels::confirm(question, detail, "Delete", move || {
                     ui.act(|s| {
-                        s.delete_space(private, id);
+                        s.delete_space_or_profile(private, id, profile);
                         Vec::new()
                     });
                     back();
@@ -629,6 +718,68 @@ pub fn space_card_parts(ui: Ui, editing: Option<usize>) -> (View, View) {
         .child(pill("Cancel", back))
         .child(accent_pill(if new { "Create Space" } else { "Save" }, confirm).disabled(move || !ready()).disabled_style(|s| s.opacity(0.35)));
     (body, footer)
+}
+
+/// Edit Profile: the profile's name and colour, and Delete Profile while another profile is left.
+pub fn profile_card(ui: Ui, id: store::Id) -> View {
+    let profiles = ui.read_data(|s| s.profiles());
+    let Some(profile) = profiles.iter().find(|p| p.id == id).cloned() else { return view() };
+    let others: Vec<String> = profiles.into_iter().filter(|p| p.id != id).map(|p| p.name).collect();
+    let deletable = !others.is_empty();
+    let (name, color) = (signal(profile.name), signal(profile.color));
+    let back = move || ui.show(Screen::Settings);
+    let save = move || {
+        let saved = std::cell::Cell::new(false);
+        ui.act(|s| {
+            saved.set(s.edit_profile(id, &name.get_untracked(), &color.get_untracked()));
+            Vec::new()
+        });
+        if saved.get() {
+            back();
+        }
+    };
+    let ready = {
+        let others = others.clone();
+        move || browser_core::space_card::valid_name(&name.get(), others.iter().map(String::as_str)).is_some()
+    };
+    let delete = deletable.then(|| {
+        pill("Delete Profile…", move || {
+            let detail = "Its spaces, tabs and history are deleted, and its cookies and website data unless another profile shares them.";
+            super::panels::confirm("Delete this profile?", detail, "Delete", move || {
+                ui.act(|s| {
+                    s.delete_profile(id);
+                    Vec::new()
+                });
+                back();
+            })
+        })
+    });
+    view()
+        .gap_2()
+        .child(caption("Rename the profile or give it another colour."))
+        .child(section("Name"))
+        .child(
+            text_field("Name", "Profile name")
+                .value(move || name.get())
+                .on_change(move |v: &str| name.set(v.to_owned()))
+                .on_submit(move |_: &str| if ui.mac.get_untracked() { save() } else { dismiss_keyboard() }),
+        )
+        .child(dynamic(move || {
+            browser_core::space_card::profile_name_note(&name.get(), others.iter().map(String::as_str)).map(|note| caption(note).text_color(Secure::warning))
+        }))
+        .child(section("Color"))
+        .child(swatches(move || color.get(), move |c| color.set(c.to_owned()), false, None))
+        .child(
+            view()
+                .flex_row()
+                .flex_wrap()
+                .gap_2()
+                .pt_2()
+                .children(delete)
+                .child(view().flex_1())
+                .child(pill("Cancel", back))
+                .child(accent_pill("Save", save).disabled(move || !ready()).disabled_style(|s| s.opacity(0.35))),
+        )
 }
 
 fn theme(draft: Signal<SpaceDraft>, choices: Vec<(Option<ThemeRef>, String)>) -> View {
@@ -959,8 +1110,41 @@ pub fn shield_week(ui: Ui) -> impl IntoElement {
     })
 }
 
+/// How far the card leans at its edge, in degrees, as under the pointer on the desktop.
+const LEAN: f32 = 11.5;
+/// How far the engraved mark floats above the card, in card points, as on the desktop (`TILT_LIFT`).
+const RIDGE_LIFT: f32 = 11.;
+
+/// The card leans towards a finger dragged over it, as far as it leans under the pointer on the
+/// desktop (`ui::tilt`), and springs back when it lifts.
+fn leaning(face: View, (across, down): (AnimatedValue, AnimatedValue), half_w: f32, half_h: f32) -> View {
+    face.bind_transform(nsh_core::TransformKind::RotateY, &across.interpolate(&[-half_w, half_w], &[-LEAN, LEAN]))
+        .bind_transform(nsh_core::TransformKind::RotateX, &down.interpolate(&[-half_h, half_h], &[LEAN, -LEAN]))
+        .claim_touches(TouchClaim::on_pan(PanActivation::default()))
+        .pan_values(Some(&across), Some(&down))
+        .on_pan_end(move |_: &PanEvent| {
+            let spring = Spring::new(420.).damping_ratio(0.8);
+            drop(across.spring(0., spring));
+            drop(down.spring(0., spring));
+        })
+}
+
+/// The engraved mark, floating above the face: it slides towards the side the card leans to, as
+/// its near ridges rise off the face on the desktop's tilted frame.
+fn ridges(card: &Card, (across, down): (AnimatedValue, AnimatedValue), scale: f32) -> View {
+    let (half_w, half_h, rise) = (W as f32 * scale / 2., H as f32 * scale / 2., RIDGE_LIFT * LEAN.to_radians().sin() * scale);
+    view()
+        .absolute()
+        .left(px(0.))
+        .top(px(0.))
+        .child(picture(&engraving_svg(card), W as f32, H as f32, &[], scale))
+        .bind_transform(nsh_core::TransformKind::TranslateX, &across.interpolate(&[-half_w, half_w], &[-rise, rise]))
+        .bind_transform(nsh_core::TransformKind::TranslateY, &down.interpolate(&[-half_h, half_h], &[-rise, rise]))
+}
+
 pub fn shield_card(ui: Ui) -> impl IntoElement {
     let flipped = signal(false);
+    let lean = (animated_value(0.), animated_value(0.));
     let card = computed(move || read_card(ui));
     // The face fades in when it shows and when it turns, not when its counts or the room change.
     let shown_side = stored(None::<bool>);
@@ -972,7 +1156,8 @@ pub fn shield_card(ui: Ui) -> impl IntoElement {
             let room = card_room(ui);
             let wide = room >= W as f32 + HERO_GAP + HERO_COLUMN;
             let scale = (room / W as f32).min(1.);
-            let (base, shapes, labels) = if turned { back(&card) } else { front(&card, true) };
+            let still = tarn_nsh_shared::motion::reduced();
+            let (base, shapes, labels) = if turned { back(&card) } else { front(&card, still) };
             let counts = card.counters.iter().map(|(name, n)| format!("{name}: {}", thousands((*n).max(0) as u64))).collect::<Vec<_>>().join(", ");
             let name = if turned {
                 format!("Shield card, stamps side: {}. Tap to turn.", stamps_text(&card.stamps))
@@ -990,7 +1175,10 @@ pub fn shield_card(ui: Ui) -> impl IntoElement {
                 .shadow(Theme::elevation(6., 18.))
                 .active(|s| tarn_nsh_shared::motion::pressed(s.opacity(0.85)))
                 .bind_motion(&fade)
-                .child(picture(&face(base, &shapes), W as f32, H as f32, &shield_words(&labels), scale));
+                .child(picture(&face(base, &shapes), W as f32, H as f32, &shield_words(&labels), scale))
+                .children((!turned && !still).then(|| ridges(&card, lean, scale)));
+            let face = view().flex_none().child(face);
+            let face = if still { face } else { leaning(face, lean, W as f32 * scale / 2., H as f32 * scale / 2.) };
             let design = move || {
                 ui.act(|s| {
                     if let Some((private, id)) = s.model.profile() {
@@ -1108,14 +1296,17 @@ pub fn licence(ix: usize) -> impl IntoElement {
 pub fn heading_for(screen: Screen) -> Option<&'static str> {
     Some(match screen {
         Screen::Reader => "Reader",
+        Screen::Source => "Page Source",
         Screen::FindTabs => "Find in Tabs",
         Screen::Qr => "QR Code",
         Screen::Snippets => "Insert Snippet",
         Screen::Assistant => "Assistant",
         Screen::ReadingList => "Reading List",
+        Screen::Bookmarks(_) => "Bookmarks",
         Screen::Move(_) => "Move Tab",
         Screen::SpaceNew => "New Space",
         Screen::SpaceEdit(_) => "Edit Space",
+        Screen::ProfileEdit(_) => "Edit Profile",
         Screen::QuickLink(None) => browser_core::quick_links::ADD,
         Screen::QuickLink(Some(_)) => browser_core::quick_links::EDIT,
         Screen::Licences => "Open-Source Licences",

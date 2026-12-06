@@ -405,6 +405,18 @@ pub fn system_glass() -> bool {
     SYSTEM_GLASS.load(Ordering::Relaxed)
 }
 
+/// The brand mark (`mark`, its SVG) as one outline without its tile, for Liquid Glass, drawn in
+/// the grey `ink`: light on a dark page, dark on a light one.
+pub fn glass_mark(mark: &str, ink: u8) -> Option<String> {
+    let path = |start: &str| mark.split_once(start).and_then(|(_, rest)| rest.split_once('"')).map(|(d, _)| d);
+    let shape = path(r#"<path id="shape" d=""#)?;
+    let water = mark.split_once(r#"" fill="url(#water)""#).and_then(|(before, _)| before.rsplit_once(r#"d=""#)).map(|(_, d)| d);
+    let wave = water.and_then(|d| d.strip_suffix("V82H2Z"))?;
+    Some(format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 100 100"><defs><clipPath id="s"><path d="{shape}"/></clipPath></defs><g transform="translate(50 50) scale(1.5) translate(-50 -46.4)" fill="none" stroke="#{ink:02x}{ink:02x}{ink:02x}" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="{shape}" fill="#{ink:02x}{ink:02x}{ink:02x}" fill-opacity=".12"/><path d="{wave}" clip-path="url(#s)"/></g></svg>"##
+    ))
+}
+
 pub fn glass_on(store: &Store) -> bool {
     glass_or_default(store.setting(DESIGN_SETTING).ok().flatten().as_deref(), system_glass())
 }
@@ -882,6 +894,13 @@ pub fn hex(c: u32) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_glass_mark_is_drawn_from_the_brand_mark() {
+        let mark = super::glass_mark(include_str!("../../ui/brand/mark.svg"), 255).expect("the mark's outline and water line are found");
+        assert!(mark.contains("stroke=\"#ffffff\"") && mark.contains("clip-path"), "{mark}");
+        assert_eq!(super::glass_mark("<svg/>", 40), None);
+    }
+
     use super::*;
     use shield::revocations::Revocations;
 

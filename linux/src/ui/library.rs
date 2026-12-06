@@ -154,7 +154,36 @@ fn swatches(ui: Ui, chosen: &str, none: bool, set: fn(&mut SpaceDraft, String)) 
                 .into_element()
         })
         .collect();
-    view().flex_row().flex_wrap().gap_2().children(dots)
+    let custom = chosen.starts_with('#');
+    view().flex_row().flex_wrap().gap_2().children(dots).children(none.then(|| {
+        pressable("Custom Color", move || edit_draft(ui, |d| set(d, if d.color.starts_with('#') { d.color.clone() } else { "#".to_owned() })))
+            .w(px(22.))
+            .h(px(22.))
+            .rounded_full()
+            .items_center()
+            .justify_center()
+            .border_1()
+            .border_color(Theme::hairline())
+            .bg(Theme::profile_color(chosen).filter(|_| custom).unwrap_or(Theme::control()))
+            .text_color(if custom && Theme::profile_color(chosen).is_some() { rgb(0xffffff) } else { Theme::text() })
+            .child(icons::icon(if custom { icons::CHECK } else { icons::PALETTE }, 12.))
+    }))
+}
+
+fn custom_color(ui: Ui) -> AnyElement {
+    when(
+        move || draft(ui, |d| d.color.starts_with('#')) == Some(true),
+        move || {
+            super::bound_field(
+                move || draft(ui, |d| d.color.clone()).unwrap_or_default(),
+                move |v| edit_draft(ui, |d| d.color = format!("#{}", v.trim().trim_start_matches('#'))),
+                "Custom color, such as #3a7bd5",
+                FIELD_WIDTH,
+            )
+            .on_submit(move |_: &str| confirm(ui))
+        },
+    )
+    .into_element()
 }
 
 fn icon_grid(ui: Ui, d: &SpaceDraft) -> View {
@@ -280,6 +309,7 @@ pub fn new_space_panel(ui: Ui) -> AnyElement {
         .child(field(ui, "Space Name", |d| d.name.clone(), |d, v| d.name = v))
         .child(section("Color"))
         .child(dynamic(move || draft(ui, |d| swatches(ui, &d.color, true, |d, c| d.color = c))))
+        .child(custom_color(ui))
         .child(section("Icon"))
         .child(dynamic(move || draft(ui, |d| icon_grid(ui, d))))
         .child(section("Theme"))
@@ -307,7 +337,7 @@ pub fn space_panel(ui: Ui) -> AnyElement {
         .child(section("Name"))
         .child(field(ui, "Name", |d| d.name.clone(), |d, v| d.name = v));
     if !private {
-        body = body.child(section("Color")).child(dynamic(move || draft(ui, |d| swatches(ui, &d.color, true, |d, c| d.color = c))));
+        body = body.child(section("Color")).child(dynamic(move || draft(ui, |d| swatches(ui, &d.color, true, |d, c| d.color = c)))).child(custom_color(ui));
     }
     body = body.child(section("Icon")).child(dynamic(move || draft(ui, |d| icon_grid(ui, d))));
     if !private {
@@ -387,8 +417,11 @@ fn section_rows(name: &'static str, rows: Vec<AnyElement>) -> Option<View> {
     (!rows.is_empty()).then(|| view().flex_col().gap(px(1.)).child(section(name)).children(rows))
 }
 
-fn library_links(ui: Ui, reading_list: bool, private: bool, counts: Counts) -> View {
+fn library_links(ui: Ui, reading_list: bool, private: bool, counts: Counts, query: &str) -> Option<View> {
     let link = |glyph: &'static str, name: &'static str, shelf: Shelf, panel: Panel| {
+        if !browser_core::library::matches(query, name, "") {
+            return None;
+        }
         let row = super::panels::named_row(glyph, name, None, move || super::show(ui, panel)).relative().child(tarn_nsh_shared::grouped::rule());
         let row = match shelf {
             Shelf::Memory => row.child(dynamic(move || ui.memory_used.get().map(grouped::quiet_count))),
@@ -406,7 +439,8 @@ fn library_links(ui: Ui, reading_list: bool, private: bool, counts: Counts) -> V
         (!private).then(|| link("pencil", "Notes", Shelf::Notes, Panel::Notes)).flatten(),
         (!private).then(|| link("file-text", "Snippets", Shelf::Snippets, Panel::SnippetList)).flatten(),
     ];
-    view().flex_col().pt_3().child(section(LIBRARY)).child(crate::controls::group().children(links.into_iter().flatten()))
+    let links: Vec<_> = links.into_iter().flatten().collect();
+    (!links.is_empty()).then(|| view().flex_col().pt_3().child(section(LIBRARY)).child(crate::controls::group().children(links)))
 }
 
 fn library_results(ui: Ui, history: &[store::HistoryEntry], home: (Counts, bool, bool), query: &str) -> View {
@@ -414,7 +448,8 @@ fn library_results(ui: Ui, history: &[store::HistoryEntry], home: (Counts, bool,
     let Some(found) = read(ui, |b| b.library_search(query, history)) else {
         return view();
     };
-    let nothing = !query.is_empty() && found.is_empty();
+    let shelves = library_links(ui, reading_list, private, counts, query);
+    let nothing = !query.is_empty() && found.is_empty() && shelves.is_none();
     let tabs: Vec<AnyElement> = found
         .tabs
         .into_iter()
@@ -455,7 +490,7 @@ fn library_results(ui: Ui, history: &[store::HistoryEntry], home: (Counts, bool,
         .children(section_rows("History", links(found.history)))
         .children(section_rows("Downloads", downloads))
         .children(nothing.then(|| super::panels::no_results(query)))
-        .child(library_links(ui, reading_list, private, counts))
+        .children(shelves)
 }
 
 #[derive(Clone, Copy)]
@@ -746,7 +781,18 @@ fn mark_row(ui: Ui, marks: &[Bookmark], mark: &Bookmark, edit: Option<MarkEdit>,
                     .into_iter()
                     .map(|f| pill(bounded_title(&f.title), to(Some(f.id))).disabled(parent == Some(f.id)).into_element()),
             );
-            Some(view().flex_col().gap_1().child(note("Move to folder")).child(view().flex_row().flex_wrap().gap_2().children(targets)))
+            let searching = ui.mark_query.with_untracked(|q| !q.trim().is_empty());
+            let step = |name: &'static str, up: bool| {
+                let to = bookmarks::step(marks, id, up).filter(|_| !searching);
+                pill(name, move || {
+                    if let Some((target, place)) = to {
+                        act(ui, move |b| b.drop_bookmark(id, target, place));
+                    }
+                })
+                .disabled(to.is_none())
+            };
+            let order = view().flex_row().gap_2().child(step("Move Up", true)).child(step("Move Down", false));
+            Some(view().flex_col().gap_1().child(order).child(note("Move to folder")).child(view().flex_row().flex_wrap().gap_2().children(targets)))
         }
         _ => asked,
     };

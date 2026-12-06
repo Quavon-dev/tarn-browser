@@ -188,6 +188,8 @@ its own text and a selector hiding part of itself.
 | prop | `youtube` | bool | Block YouTube ads (`shield::groups::YOUTUBE_SETTING`, `block_youtube_ads`): the view adds the built-in `youtube_rules` and the page-world `shield::youtube::script` (bundle config) at document start, never under Lockdown; `ALWAYS_VISIBLE` runs in every view but Lockdown's either way (S24). Linux so far; iOS and Android still need it (`docs/port-backlog.md`). Default false |
 | prop | `sortDownloads` | bool | Finished files go into the Downloads subfolder `engine::downloads::folder_for(name)` names (`sorted_dir`, never following a link; other types stay at the top), with the same sanitised unique names. Default false |
 | prop | `safeBrowsing` | bool | The engine's own Safe Browsing check (`browser_core::onboarding::privacy::BLOCK_DANGEROUS`, `block_malware`): iOS sets `WKPreferences.fraudulentWebsiteWarningEnabled` and rebuilds the view when it changes, Android `WebSettings.setSafeBrowsingEnabled` on every view. Linux's WebKitGTK has no such check and ignores it. Default true |
+| prop | `inspectable` | bool | Web Inspector may attach (`devkit::SETTING` on, or the Developer profile): iOS sets `WKWebView.isInspectable`, never on a view built at Lockdown; Android's `WebView.setWebContentsDebuggingEnabled` is one switch for the process, so it is on only while some view asks for it and no live view is at Lockdown. Default false |
+| prop | `youtube` | string or null | The YouTube ad script (`shield::youtube::script` of the installed bundle's config, `Core::youtube_script`) while Block YouTube ads is on: a document-start script in the page world, never on a view at Lockdown. iOS adds a `WKUserScript` in `WKContentWorld.pageWorld` and rebuilds the view when it changes; Android `addDocumentStartJavaScript` limited to the YouTube origins. Default null |
 | command | `pick` | `{seq}` | Element picker: runs `engine::page_scripts::PICKER` on the top document; hovering (a tap on touch screens) outlines an element, a click picks it, Escape cancels. A second `pick` ends the first with an empty selector. Emits `picked`. With `rect: true` (Capture Element) it runs `engine::page_scripts::pick_rect_script()` instead and answers `picked` `{seq, url, rect}`: the element's rectangle in the visible page as JSON `[x, y, width, height]` in CSS pixels, empty when cancelled or under Lockdown; the shell keeps only `browser_core::capture::element_area(rect, page)` |
 | command | `pickCancel` | none | Ends a running picker; it answers an empty selector |
 | event | `picked` | `{seq, url, selector}` | Empty when cancelled. The shell stores it only if `shield::lists::valid_zap(selector)`, the tab still shows `url`'s host, the space is not private or burner, and the host has fewer than `shield::lists::MAX_ZAPS_PER_SITE` |
@@ -216,9 +218,14 @@ its own text and a selector hiding part of itself.
 | event | `liveItems` | `{seq, url, text}` | The shell hands the answer for the page it still shows to `browser_core::live_folder::apply`, which keeps at most 25 checked items and lets go of the tabs a refresh deleted |
 | command | `scrollTo` | `{x, y}` | Runs `engine::page_scripts::scroll_script`, which retries while the page grows toward the offset until the user scrolls. The shell sends it after the first `finished` of a slept tab's page at the address it slept on; nothing runs under Lockdown |
 | command | `media` | `{action, seconds?}` | `play`, `pause` or `seekBy` on that element, checked with `browser_core::page_ops::media_command` and run as `engine::page_scripts::media_command_script`; no answer. WebKit runs it as the user's gesture; Android runs it in the page world without one, so `play` works only where the page has allowed playback |
+| command | `mute` | `{muted}` | Mutes or unmutes the page's media elements, and those that start playing later, with `engine::page_scripts::mute_script`; no answer. The shell sends it when the user mutes or unmutes the site and after each `finished` of a muted site's page; nothing runs under Lockdown (gap below) |
+| command | `translationStep` | `{seq?, step, start?, texts?}` | iOS only: runs `engine::translation::Step::from_args(args)` (`language`, `read` or `write`; a write of more than `BATCH` texts or past `MAX_NODES` is refused) in the client world; nothing under Lockdown. Emits `translationStep` `{seq, url, text}` |
+| command | `pictureInPicture` | `{seq?, mode}` | iOS only (Android gap below): runs `engine::page_scripts::picture_in_picture_script` for `enter`, `exit` or `toggle` in the client world, as the user's gesture; `enter` runs only while WebKit reports the page playing (`requestMediaPlaybackState`), nothing under Lockdown. The shell asks with `enter` for a tab that leaves the screen while `browser_core::prefs::AUTO_PICTURE_IN_PICTURE` is on and sends `exit` when `browser_core::media::AutoPip` says the tab is back. Emits `pictureInPicture` `{seq, url, text}` with `pip`, `open`, `exit`, `none` or `refused` |
 | command | `snapshotRect` | `{seq, fullPage: true}` or `{seq, x, y, width, height}` | Checked with `browser_core::page_ops::snapshot_area` (CSS pixels of the visible page, sides cut to `engine::view_policy::SNAPSHOT_MAX_SIDE` and the height to `SNAPSHOT_MAX_PIXELS` at the component's device scale). iOS and Android draw only the visible page, so a full page is the visible one there (gap below) |
 | event | `snapshotRect` | `{seq, png}` | A PNG `data:` URI, or null when the area was refused or nothing was drawn |
 | command | `screenshot` | `{seq, name, copy}`, plus `fullPage: true` or `x, y, width, height` | Saves the visible page, or the area (`browser_core::capture::area_args`, checked with `page_ops::snapshot_area`; a refused area saves nothing), as a new PNG under the sanitised `name` in the component's Downloads folder (`capture::save_new`; on Android the private session's folder in a private space) and copies it to the clipboard when `copy` is true (Linux, iOS; not Android, see gaps). The shell sends `copy: browser_core::capture::copies(private)`, so a private space or burner tab never puts a capture on the clipboard or the pasteboard; a missing `copy` copies nothing |
+| command | `pdf` | `{seq, name}` | Saves the page as a new PDF under the sanitised `name` in the component's Downloads folder (iOS `createPDF`; not Android, see gaps). Emits `pdf` `{seq, path}` or `{seq, message}` |
+| command | `print` | `{title}` | Opens the system print dialog for the page with `title` as the job's name: iOS `UIPrintInteractionController` with the view's print formatter, Android `PrintManager` with `createPrintDocumentAdapter` |
 | command | `insertText` | `{seq, text}` | Insert Snippet: runs `engine::page_scripts::insert_text_script(text)` (client world on iOS, page world on Android), which types the text into the focused text field; the shell sends it only while the tab still shows the committed address Insert Snippet opened on (else `snippets::PAGE_CHANGED`); text over `browser_core::snippets::MAX_SNIPPET` bytes is refused, and nothing runs under Lockdown |
 | event | `textInserted` | `{seq, inserted}` | `browser_core::snippets::inserted` of the script's answer; false when no field had the focus |
 | event | `screenshot` | `{seq, path}` or `{seq, message}` | The shell lists `path` in the tab's own profile store only while `Core::keeps_record_since` allows it (in memory for a private space) |
@@ -347,6 +354,12 @@ decisions come from `browser_core::tarn_ext`.
   relative images and styles do not load on iOS or Android; desktop clients read the file's own folder.
 - **Gap: PDF on Android.** Android System WebView has no PDF viewer, so an opened PDF shows nothing; iOS
   WebKit shows it.
+- **Gap: saving a PDF shown as the page on iOS.** WKWebView hands the document it shows to the app
+  only through the private UI delegate call `_webView:saveDataToFile:suggestedFilename:mimeType:originatingURL:`,
+  which macOS answers (`engine::delegates`) and an App Store app may not. The public calls do not
+  return it: `createPDFWithConfiguration:` draws what the viewer shows, one page, and
+  `createWebArchiveData` keeps no document bytes (both tried in WebKit on macOS with a three-page PDF); loading the address
+  again would be a new request. Save Page as PDF in the share menu still saves that drawing.
 - **Gap: the last match after Find on Android.** `WebView.clearMatches`, the only public way to end a find,
   stops it with the selection cleared, so closing Find does not leave the last match selected as it does on
   the other clients.
@@ -357,9 +370,18 @@ decisions come from `browser_core::tarn_ext`.
   and Android System WebView draws the whole document only after the app-wide
   `WebView.enableSlowWholeDocumentDraw()`, which slows every view; so `snapshotRect` with `fullPage` gives
   the visible page on both.
+- **Gap: Save Page as PDF on Android.** Android System WebView writes a PDF only through
+  `createPrintDocumentAdapter`, whose `LayoutResultCallback` and `WriteResultCallback` have no public
+  constructor, so an app cannot drive it to a file; the share sheet offers Print… instead, whose system
+  dialog includes Save as PDF.
 - **Gap: screenshots on Android's clipboard.** Android's clipboard holds an image only as a content
   URI, which any app reading the clipboard could then open, so the `screenshot` command saves the PNG
   to Downloads without copying it.
+- **Gap: Mute Site at Lockdown.** Neither engine has a page mute: WKWebView's public mute
+  (`setMicrophoneCaptureState`, `setCameraCaptureState`) covers only capture devices, and Android
+  System WebView's `WebView` and `WebSettings` (`android.jar`, API 37) have no audio control. The
+  `mute` command therefore mutes media from a script, which Lockdown never runs, so Mute Site is not
+  offered on a page at Lockdown.
 - **Gap: a signal that a page started playing.** Neither WKWebView on iOS nor Android System WebView
   reports when a page starts playing media, so the mini-player (`browser_core::media::Player`) asks a
   tab when the user leaves it, after a button press and while its media plays; media that starts later
@@ -377,6 +399,29 @@ decisions come from `browser_core::tarn_ext`.
 - **Gap: the Claude Code and Codex CLIs.** Neither iOS nor Android lets an app start a program the user
   installed, so there is no CLI for `tarn-cli-bridge` to run; `assistant::settings::Provider::offered`
   leaves both CLIs, and so all-access mode, out there.
+- **Gap: agent control.** Hard rule 7 allows the agent socket only on desktop, and only for
+  connections from the same OS user account. iOS runs no program the user installed and suspends an
+  app in the background, so no agent on the device can reach a socket in Tarn's sandbox; Android
+  gives every app its own user id, so an agent app is another account the listener must refuse.
+  Neither the agent window nor Use My Logins and Use My Tabs exists there, and so Settings ›
+  Extensions & AI has no Give AI full access switch, which turns agent control on together with the
+  assistant: the assistant keeps its own switch.
+- **Gap: a page process started ahead on iOS.** WebKit keeps a page process ready only through its
+  private `_WKProcessPoolConfiguration` (`setPrewarmsProcessesAutomatically:`), which the desktop
+  uses (`engine::webview::share_process_pool`); an App Store app may not call private API, and the
+  public `WKProcessPool` has no such option, so a new tab starts its process when it opens. Android
+  starts the renderer of a profile's WebView profile as Tarn opens that profile, with androidx.webkit's
+  `Profile.warmUpRendererProcess` (experimental, where the WebView reports `WARM_UP_RENDERER_PROCESS`);
+  a WebView's renderer may be shared with the app's other WebViews, so later tabs find it running.
+- **Gap: the passkeys and security keys switch.** WebKit turns WebAuthn off for a page only
+  through its private `_WKFeature` flags, which the desktop uses (`engine::WebView::set_passkeys`)
+  and an App Store app may not call, so iOS pages keep WebKit's own WebAuthn. Android System
+  WebView answers no WebAuthn request by default (`WEB_AUTHENTICATION_SUPPORT_NONE`), and
+  `TarnWebView` keeps that: the app mode (`FOR_APP`) serves only the sites the app is linked to by
+  Digital Asset Links, and the browser mode (`FOR_BROWSER`) has Credential Manager sign in for other
+  sites' origins, which works only from Android 14 and for an app each credential provider lists as a
+  privileged caller (Google Password Manager after Google approves the browser). Pages on Android
+  have no passkeys, so Settings › Protection has no switch on either client.
 - **Mini window on tablets.** A single link from another app opens in a window of its own while
   `browser_core::prefs::MINI_WINDOW` is on (`Shell::open_mini_window`): on an Android tablet
   (smallest width 600 dp) `MiniActivity`, at launch bounds where the system has free-form windows
@@ -614,8 +659,11 @@ v3, with host tests in `app/tests/features.rs` and `site_ui.rs`:
   per counter in faint tracks and the sites protected most (no tilt yet, `docs/port-backlog.md`); Cookie banners filter switch (`block_annoyances`), "Search the text of visited
   pages" (`history_text`, History gets a search field), "Sort downloads into folders" (`sort_downloads`), "Search shortcuts" (`search_shortcuts`);
 - Downloads sheet: running transfers with progress, Pause/Resume/Cancel, Keep/Delete for flagged ones.
-Not on mobile: shortcut rebinding, memory panel, live peek; translation and the startup trace are not
-built yet (`docs/port-backlog.md`). Android runs no
+Not on mobile: shortcut rebinding, memory panel, live peek; the startup trace is not built yet
+(`docs/port-backlog.md`). Page translation (`mobile/app/src/translate.rs`) offers itself in the notice
+on iOS as on the Mac, with the `translationStep` command running `engine::translation::Step` in the
+client world; it translates with Apple's Translation framework from iOS 26 in builds with the
+`translation` feature, with installed language packs only. Android runs no
 icon script and shows letter tiles for sites: Android WebView offers no isolated world for Tarn's icon
 scripts (a page could notice a Tarn user, `docs/threat-model.md`, page scripts on Android), and its own
 icon download cannot be limited to the hosts S14 allows, so the web view's icon download is switched
@@ -968,10 +1016,13 @@ the simulator's keychain; evidence in
 `mobile/evidence/themes-github/`. Android carries theme sheets in the page world, as it does
 site CSS (S28/S29).
 The Glass design (Settings › Appearance › Design; Glass Design in the command bar of the tablet's
-Mac layout) gives rounder corners, softer edges and glass controls, but no see-through window: the core is asked for `Backing::Opaque`, so
-Settings offers Corners but no See-through window. Gap on iOS: a full-screen app has nothing of the
-home screen behind it, and the web views draw above the NSH views, so there is nothing to see through.
-Android could show the wallpaper instead (port backlog).
+Mac layout) gives rounder corners, softer edges and glass controls. On Android the core is asked for
+`Backing::Clear`, so Settings offers See-through window there: while it is on and the theme stays
+readable, `ShellActivity` shows the wallpaper behind the chrome (`FLAG_SHOW_WALLPAPER` with a clear window
+background), unblurred.
+Gap on iOS: a full-screen app has nothing of the home screen behind it, and the web views draw above the
+NSH views, so there is nothing to see through; the core is asked for `Backing::Opaque` and Settings offers
+Corners but no See-through window.
 Its glass controls on iOS 26 and later use NSH's `glassEffect` (`UIGlassEffect`) through
 `tarn_nsh_shared::glass`; a button takes it as a `backdrop` child, as glass set on a button itself
 shows on every other button. Android and iOS before 26 have no glass material, so Tarn draws the

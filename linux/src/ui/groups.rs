@@ -4,6 +4,7 @@
 use browser_core::tabs::TabKey;
 use nsh_core::prelude::*;
 use store::Id;
+use tarn_nsh_shared::glass::Liquid;
 use tarn_nsh_shared::motion::Smooth;
 use tarn_nsh_shared::theme::PROFILE_COLORS;
 
@@ -121,6 +122,10 @@ pub(super) fn group_card(ui: Ui, id: Id, item: ReadSignal<Row>) -> AnyElement {
         .rounded(px(Theme::radius_row() + INNER_PAD))
         .bg(move || if cards() { Theme::clear() } else { Theme::raised() })
         .child(each(move || item.with(|r| r.panes.clone()), |r| r.id(), move |pane, ix| rising(opening, ix, list_row(ui, false, pane, None))));
+    let fill = move || match item.with(|r| (r.summary.is_some(), r.color)) {
+        (true, color) => Rgba { a: 0.2, ..rgb(color) },
+        (false, _) => Theme::group(),
+    };
     view()
         .flex_col()
         .gap(px(2.))
@@ -128,10 +133,8 @@ pub(super) fn group_card(ui: Ui, id: Id, item: ReadSignal<Row>) -> AnyElement {
         .p(px(INNER_PAD))
         .rounded(px(Theme::radius_tile()))
         .smooth()
-        .bg(move || match item.with(|r| (r.summary.is_some(), r.color)) {
-            (true, color) => Rgba { a: 0.2, ..rgb(color) },
-            (false, _) => Theme::group(),
-        })
+        .bg(move || if Theme::liquid().is_some() { Theme::clear() } else { fill() })
+        .child(view().absolute().inset_0().rounded(px(Theme::radius_tile())).glass(move || Some(fill()), || false))
         .border_1()
         .border_color(move || if target.get() && ui.dragging.with(Option::is_some) { Theme::accent() } else { Theme::clear() })
         .on_mouse_enter(move |_: &MouseEvent| target.set(true))

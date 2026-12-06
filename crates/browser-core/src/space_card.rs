@@ -137,9 +137,33 @@ impl SpaceDraft {
         }
     }
 
+    /// Picks the profile a new space goes to. A new profile's first space takes the profile's name
+    /// as it is typed (`name_profile`), so its spaces are not called after another profile's.
+    pub fn pick_profile(&mut self, profile: Option<Id>, spaces: &[SpaceRef]) {
+        let following = self.profile.is_none() && self.name == self.profile_name;
+        let numbered = self.profile.is_some() && self.name == next_space_name(spaces, self.profile);
+        self.profile = profile;
+        match profile {
+            None if numbered => self.name.clone_from(&self.profile_name),
+            Some(_) if following => self.name = next_space_name(spaces, profile),
+            _ => {}
+        }
+    }
+
+    /// Types the new profile's name; its first space follows until it is given a name of its own.
+    pub fn name_profile(&mut self, name: String) {
+        if self.name == self.profile_name {
+            self.name.clone_from(&name);
+        }
+        self.profile_name = name;
+    }
+
     pub fn ready(&self, spaces: &[SpaceRef], profiles: &[Profile]) -> Option<(String, Option<String>)> {
         if let Some(id) = self.editing {
             spaces.iter().find(|s| s.private == self.private && s.space.id == id)?;
+        }
+        if self.color.starts_with('#') && custom_color(&self.color).is_none() {
+            return None;
         }
         let name = space_name(&self.name, spaces, self.private, self.profile, self.editing)?;
         let profile_name = match self.profile {
@@ -160,9 +184,10 @@ impl SpaceDraft {
         let (name, profile_name) = self.ready(spaces, profiles).ok_or(Unsaved::Invalid)?;
         let theme = self.theme_key(disk);
         let theme = theme.as_deref();
+        let color = custom_color(&self.color).filter(|_| self.color.starts_with('#')).unwrap_or_else(|| self.color.clone());
         let written = match (self.editing, self.profile, profile_name) {
             (Some(id), _, _) => store.batch(|store| {
-                store.update_space(id, &name, &self.color, &self.icon)?;
+                store.update_space(id, &name, &color, &self.icon)?;
                 if !self.private {
                     store.set_space_schedule(id, self.schedule)?;
                 }
@@ -171,7 +196,7 @@ impl SpaceDraft {
             }),
             (None, Some(profile), _) => store.batch(|store| {
                 let id = store.create_space(profile, &name, &self.icon)?.id;
-                store.update_space(id, &name, &self.color, &self.icon)?;
+                store.update_space(id, &name, &color, &self.icon)?;
                 store.set_space_theme(id, theme)?;
                 Ok(id)
             }),
@@ -182,7 +207,7 @@ impl SpaceDraft {
                     level: ShieldLevel::Standard,
                     engine: crate::command::ENGINES[0].name,
                     share: None,
-                    space: [&name, &self.color, &self.icon],
+                    space: [&name, &color, &self.icon],
                 };
                 let space = crate::profiles::create(disk, &profile, &uuid::Uuid::new_v4().to_string()).map(|(_, space)| space);
                 space.and_then(|space| disk.set_space_theme(space, theme).map(|()| space))
@@ -249,6 +274,26 @@ mod tests {
     }
 
     #[test]
+    fn a_new_profiles_first_space_takes_its_name_until_named_itself() {
+        let spaces = [space(1, 1, "Space 1", false)];
+        let mut draft = SpaceDraft::new(&spaces, spaces.first(), &[]);
+        assert_eq!(draft.name, "Space 2");
+        draft.pick_profile(None, &spaces);
+        draft.name_profile("Work".into());
+        assert_eq!((draft.profile_name.as_str(), draft.name.as_str()), ("Work", "Work"));
+        draft.pick_profile(Some(1), &spaces);
+        assert_eq!(draft.name, "Space 2", "back on an existing profile the space is numbered again");
+        draft.pick_profile(None, &spaces);
+        draft.name = "Desk".into();
+        draft.name_profile("Office".into());
+        assert_eq!(draft.name, "Desk", "a space named on its own keeps its name");
+        draft.pick_profile(Some(1), &spaces);
+        draft.name = "Garden".into();
+        draft.pick_profile(None, &spaces);
+        assert_eq!(draft.name, "Garden", "a name typed before picking a new profile stays");
+    }
+
+    #[test]
     fn names_are_trimmed_cleaned_and_unique() {
         assert_eq!(valid_name("  Work  ", []), Some("Work".into()));
         assert_eq!(valid_name("   ", []), None);
@@ -273,6 +318,21 @@ mod tests {
         assert_eq!(profile_name_note(" work ", ["Work"]), Some("Another profile has this name.".into()));
         assert_eq!(profile_name_note(&"x".repeat(MAX_NAME), ["Work"]), None);
         assert_eq!(profile_name_note("", ["Work"]), None);
+    }
+
+    #[test]
+    fn a_custom_colour_saves_only_once_it_is_a_hex_colour() {
+        let disk = Store::open_in_memory().unwrap();
+        let home = disk.create_profile("Personal", "uuid", false).unwrap();
+        disk.create_space(home.id, "Home", "").unwrap();
+        let profiles = disk.profiles().unwrap();
+        let mut draft = SpaceDraft::new(&refs(&disk), None, &profiles);
+        draft.name = "Work".into();
+        draft.color = "#3a".into();
+        assert_eq!(draft.ready(&refs(&disk), &profiles), None, "a colour still being typed");
+        draft.color = "#3A7".into();
+        let id = draft.save(&disk, &disk, &refs(&disk), &profiles).unwrap();
+        assert_eq!(disk.spaces(home.id).unwrap().into_iter().find(|s| s.id == id).unwrap().color, "#33aa77");
     }
 
     #[test]

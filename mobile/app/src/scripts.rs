@@ -32,6 +32,10 @@ pub enum Script {
     Assistant,
     AssistantTab,
     Live,
+    Source,
+    Pip,
+    TranslateLanguage,
+    TranslateRead,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -177,6 +181,8 @@ impl<D: Platform> Shell<D> {
             effects.extend(self.ask(key, Script::Live, "readLiveItems", json!({})));
         }
         effects.extend(self.request_icon(key));
+        effects.extend(self.mute_on_load(key));
+        effects.extend(self.offer_translation(key));
         effects
     }
 
@@ -277,6 +283,7 @@ impl<D: Platform> Shell<D> {
 
     pub(crate) fn forget_icons(&mut self, profile: (bool, Id)) {
         self.icons.forget(&profile);
+        self.translation.offered.retain(|(p, id, _)| (*p, *id) != profile);
         for asks in self.icon_asks.values_mut() {
             asks.retain(|(p, _), _| *p != profile);
         }
@@ -308,6 +315,18 @@ impl<D: Platform> Shell<D> {
 
     pub fn close_reader(&mut self) {
         self.reader = None;
+        self.source = None;
+    }
+
+    /// Shows the active tab's markup, or the page again while it shows.
+    pub fn view_source(&mut self) -> Vec<Effect> {
+        if self.source.take().is_some() {
+            return Vec::new();
+        }
+        match self.model.active {
+            Some(key) => self.ask(key, Script::Source, "readSource", json!({})),
+            None => Vec::new(),
+        }
     }
 
     pub(crate) fn script_event(&mut self, key: TabKey, name: &str, data: &Value) -> Vec<Effect> {
@@ -344,10 +363,20 @@ impl<D: Platform> Shell<D> {
                     self.store().set_history_text(id, visit, &url, store::clip_history_text(&page)).ok();
                 }
             }
+            "pageSource" => {
+                if self.answer_for(key, data, Script::Source).is_some() {
+                    match text(data, "text") {
+                        t if t.is_empty() => self.notice = Some("Tarn can't read this page's source.".into()),
+                        t => self.source = Some((key, t)),
+                    }
+                }
+            }
             "iconLinks" => return self.icon_links(key, data),
             "iconData" => self.icon_event(key, name, data, favicon::normalize(&text(data, "text"))),
             "textFound" => self.text_found(key, data),
             "mediaState" => self.media_answered(key, data),
+            "pictureInPicture" => return self.pip_answered(key, data),
+            "translationStep" => return self.translation_answered(key, data),
             "pageKeep" => self.keep_answered(key, data),
             "liveItems" => self.live_answered(key, data),
             "picked" if self.capturing.is_some_and(|(k, ..)| k == key) => return self.capture_picked(key, data),

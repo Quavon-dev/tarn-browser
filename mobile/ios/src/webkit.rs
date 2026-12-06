@@ -78,8 +78,14 @@ impl WebView {
         pub fn resume_download(&self, data: &NSData, done: &DynBlock<dyn Fn(NonNull<WKDownload>)>);
         #[unsafe(method(takeSnapshotWithConfiguration:completionHandler:))]
         pub fn take_snapshot(&self, configuration: Option<&WKSnapshotConfiguration>, done: &DynBlock<dyn Fn(*mut UIImage, *mut NSError)>);
+        #[unsafe(method(createPDFWithConfiguration:completionHandler:))]
+        pub fn create_pdf(&self, configuration: Option<&AnyObject>, done: &DynBlock<dyn Fn(*mut NSData, *mut NSError)>);
         #[unsafe(method(scrollView))]
         pub fn scroll_view(&self) -> Retained<UIScrollView>;
+        #[unsafe(method(setInspectable:))]
+        pub fn set_inspectable(&self, inspectable: bool);
+        #[unsafe(method(requestMediaPlaybackStateWithCompletionHandler:))]
+        pub fn request_playback_state(&self, done: &DynBlock<dyn Fn(isize)>);
         #[unsafe(method(pauseAllMediaPlaybackWithCompletionHandler:))]
         pub fn pause_media(&self, done: Option<&DynBlock<dyn Fn()>>);
         #[unsafe(method(addObserver:forKeyPath:options:context:))]

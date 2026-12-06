@@ -8,6 +8,7 @@ use std::rc::{Rc, Weak};
 
 use block2::{DynBlock, RcBlock};
 use engine::tarn_ext::{Decisions, FrameId, FrameNav, RunAt, World, WorldScripts, injections};
+use engine::view_policy::Levels;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send};
@@ -107,12 +108,39 @@ fn web_origin(frame: &WKFrameInfo) -> Option<String> {
     crate::handler::security_origin(&origin).filter(|u| matches!(u.scheme(), "http" | "https")).map(|u| u.origin().ascii_serialization())
 }
 
+/// Tarn's page-world scripts (Netflix's always-visible page, the YouTube ad script) for a view at `level`.
+pub(crate) fn tarn_scripts(youtube: Option<&str>, level: ShieldLevel, levels: &Levels, mtm: MainThreadMarker) -> Vec<Retained<WKUserScript>> {
+    [Some(engine::page_scripts::ALWAYS_VISIBLE), youtube]
+        .into_iter()
+        .flatten()
+        .filter_map(|source| engine::page_scripts::tarn_page_script(source.to_owned(), level, levels))
+        .map(|source| page_world(&source, mtm))
+        .collect()
+}
+
+/// A document-start script in the page world for every frame; `source` checks the host itself.
+pub(crate) fn page_world(source: &str, mtm: MainThreadMarker) -> Retained<WKUserScript> {
+    // SAFETY: main-thread creation of a fresh script in the page world.
+    unsafe {
+        WKUserScript::initWithSource_injectionTime_forMainFrameOnly_inContentWorld(
+            WKUserScript::alloc(mtm),
+            &NSString::from_str(source),
+            WKUserScriptInjectionTime::AtDocumentStart,
+            false,
+            &WKContentWorld::pageWorld(mtm),
+        )
+    }
+}
+
 /// Every user script of the view again: Tarn's own site styles, then each install's guarded scripts.
 pub(crate) fn install_scripts(built: &Built, mtm: MainThreadMarker) {
     // SAFETY: main thread (marker); the controller belongs to this view, the scripts are copied by
     // WebKit and run only in the shell's or the install's isolated world.
     unsafe {
         built.controller.removeAllUserScripts();
+        for script in tarn_scripts(built.youtube.as_deref(), built.level, &built.levels, mtm) {
+            built.controller.addUserScript(&script);
+        }
         if let Some(site) = &built.site_script {
             built.controller.addUserScript(site);
         }

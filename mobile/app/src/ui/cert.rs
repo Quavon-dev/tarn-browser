@@ -4,10 +4,13 @@
 use browser_core::cert_error::{CertDetails, CertError, CertPage, Problem, Step};
 use browser_core::https_page::HttpsPage;
 use browser_core::shield_card::date;
+use browser_core::site::{warning_heading, warning_reason, warning_source};
 use browser_core::toast::Tone;
 use nsh_core::prelude::*;
+use shield::Category;
 use tarn_nsh_shared::controls::{group, list_row, lit_secure_surface, pill, row_action, section_with, secure_button, secure_ghost, warning_band, warning_head};
 use tarn_nsh_shared::icons as glyphs;
+use url::Url;
 
 use super::{Screen, Ui, framed, label, small};
 use crate::theme::{Paint, Secure, Theme};
@@ -125,6 +128,45 @@ fn https_card(ui: Ui, page: &HttpsPage) -> View {
         .children(page.detail().map(|d| small(d).text_color(Secure::faint)))
         .child(small(HttpsPage::SETTINGS_HINT).text_color(Secure::faint));
     let card = lit_secure_surface(Theme::radius_card(), (18., 48.)).w_full().max_w(px(CARD_WIDTH)).test_id("https-required").child(body).child(actions);
+    view().absolute().inset_0().z_index(2).paint(Theme::backdrop()).child(scroll().flex_1().child(view().items_center().px_4().pt_6().pb_6().child(card)))
+}
+
+/// The warning page a listed site's load shows, drawn by the shell in place of the web view;
+/// nothing of the site is loaded.
+pub fn warning_page(ui: Ui) -> impl IntoElement {
+    let shown = computed(move || ui.read(|s| s.pages.get(&s.model.active?)?.blocked.clone()));
+    dynamic(move || {
+        let browsing = ui.screen.get() == Screen::Browse && !ui.editing.get();
+        let blocked = shown.get().filter(|_| browsing)?;
+        let _redraw_on_theme_change = Theme::tokens();
+        Some(untracked(|| warning_card(ui, &blocked)))
+    })
+}
+
+fn warning_card(ui: Ui, (url, category): &(String, Category)) -> View {
+    let mac = ui.mac.get_untracked();
+    let origin = Url::parse(url).map(|u| browser_core::text::bounded_origin(&u.origin().ascii_serialization())).unwrap_or_default();
+    let malware = *category == Category::Malware;
+    let tint: fn() -> Rgba = if malware { Theme::danger } else { Secure::warning };
+    let actions = warning_band(mac).child(secure_button("Go Back", move || ui.act_on_screen(|s| s.dismiss_error()), true)).children(malware.then(|| {
+        secure_button(
+            "Visit Anyway",
+            move || {
+                ui.act_on_screen(|s| {
+                    s.visit_anyway();
+                    Vec::new()
+                })
+            },
+            false,
+        )
+    }));
+    let body = view()
+        .p_5()
+        .gap_3()
+        .child(warning_head(glyphs::SHIELD, tint(), warning_heading(*category).to_owned(), origin))
+        .child(label(warning_reason(*category, if mac { "device" } else { "phone" })).text_color(Secure::muted))
+        .child(small(warning_source(*category)).text_color(Secure::faint));
+    let card = lit_secure_surface(Theme::radius_card(), (18., 48.)).w_full().max_w(px(CARD_WIDTH)).test_id("site-warning").child(body).child(actions);
     view().absolute().inset_0().z_index(2).paint(Theme::backdrop()).child(scroll().flex_1().child(view().items_center().px_4().pt_6().pb_6().child(card)))
 }
 

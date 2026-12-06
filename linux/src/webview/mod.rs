@@ -40,12 +40,44 @@ const SNAPSHOT_WIDTH: i32 = 752;
 
 thread_local! {
     static VIEWS: RefCell<Vec<Weak<State>>> = RefCell::default();
+    static LAST_INPUT: Cell<Instant> = Cell::new(Instant::now());
+    static WATCHED: RefCell<Vec<gtk::glib::WeakRef<gtk::Window>>> = RefCell::default();
+}
+
+pub fn input_idle() -> std::time::Duration {
+    LAST_INPUT.get().elapsed()
+}
+
+fn watch_input(web: &WebView) {
+    use gtk::gdk::EventType;
+    let Some(window) = web.root().and_downcast::<gtk::Window>() else { return };
+    let new = WATCHED.with_borrow_mut(|watched| {
+        watched.retain(|w| w.upgrade().is_some());
+        let new = !watched.iter().any(|w| w.upgrade().as_ref() == Some(&window));
+        if new {
+            watched.push(window.downgrade());
+        }
+        new
+    });
+    if !new {
+        return;
+    }
+    let input = gtk::EventControllerLegacy::new();
+    input.set_propagation_phase(gtk::PropagationPhase::Capture);
+    input.connect_event(|_, event| {
+        if matches!(event.event_type(), EventType::KeyPress | EventType::ButtonPress | EventType::Scroll | EventType::TouchBegin | EventType::TouchUpdate) {
+            LAST_INPUT.set(Instant::now());
+        }
+        gtk::glib::Propagation::Proceed
+    });
+    window.add_controller(input);
 }
 
 enum Pending {
     Dialog(ScriptDialog),
     Permission(PermissionRequest),
     Credentials(AuthenticationRequest),
+    Resend(webkit6::PolicyDecision, Box<dyn FnOnce()>),
 }
 
 #[derive(Clone, PartialEq)]
@@ -95,6 +127,7 @@ struct State {
     find_text: RefCell<String>,
     zoom: Cell<f64>,
     muted: Cell<bool>,
+    gestures: Cell<bool>,
     content: RefCell<Option<UserContentManager>>,
     style_script: RefCell<Option<webkit6::UserScript>>,
     page_scripts: RefCell<Vec<webkit6::UserScript>>,
@@ -111,8 +144,10 @@ struct State {
     extension_menu: RefCell<browser_core::tarn_ext::router::PageMenu>,
     processes: RefCell<std::collections::HashSet<i32>>,
     process: Cell<Option<i32>>,
-    /// The sites an AI agent's window lets page-started navigations reach; `None` is no gate.
+    /// The sites an AI agent lets page-started navigations of a tab it controls reach; `None` is no gate.
     agent_sites: RefCell<Option<HashSet<String>>>,
+    /// The view belongs to an AI agent's window, where no extension runs (`extensions` false).
+    no_extensions: Cell<bool>,
     /// The redirect an extension's sign-in window stops at; `None` outside one.
     auth_redirect: RefCell<Option<String>>,
     #[cfg(test)]
@@ -247,6 +282,7 @@ fn decline(pending: Pending) {
         }
         Pending::Permission(request) => request.deny(),
         Pending::Credentials(request) => request.cancel(),
+        Pending::Resend(decision, _) => decision.ignore(),
     }
 }
 
@@ -270,10 +306,26 @@ pub fn adopt_download(download: &Download) {
     }
     let state = VIEWS.with_borrow(|views| views.iter().filter_map(Weak::upgrade).find(|s| owner.is_some() && s.web() == owner));
     let url = download.request().and_then(|r| r.uri()).and_then(|u| Url::parse(&u).ok());
+    let response = owner.and_then(|view| view.main_resource()).and_then(|r| r.response());
+    let shown = response.as_ref().and_then(|r| r.mime_type());
+    let pdf = url.as_ref().is_some_and(from_pdf_viewer);
     match state {
-        Some(state) if !url.is_some_and(|u| refuses_download(&state, &u)) => session::track(download, &*state, None),
+        Some(_) if pdf && shown.as_deref() != Some("application/pdf") => download.cancel(),
+        Some(state) if !url.is_some_and(|u| refuses_download(&state, &u)) => {
+            let name = response.filter(|_| pdf).map(|r| {
+                let page = r.uri().and_then(|u| Url::parse(&u).ok());
+                engine::downloads::shown_pdf_name(r.suggested_filename().as_deref(), page.as_ref())
+            });
+            session::track(download, &*state, None, name)
+        }
         _ => download.cancel(),
     }
+}
+
+/// The save button of WebKit's PDF viewer, which also shows a PDF in a frame; as on macOS only a
+/// PDF shown as the page itself is saved, since downloads come from the main frame only (S11).
+fn from_pdf_viewer(url: &Url) -> bool {
+    url.scheme() == "blob" && url.path().starts_with("webkit-pdfjs-viewer:")
 }
 
 /// A domain set the user did not let through names the download's address.
@@ -335,6 +387,7 @@ fn apply(state: &Rc<State>) {
         }
         match result {
             Ok(filters) => {
+                engine::startup::mark("filter lists attached");
                 build(&state, &wanted, &filters);
                 load(&state, current);
             }
@@ -365,8 +418,11 @@ fn build(state: &Rc<State>, wanted: &Build, filters: &[UserContentFilter]) {
         settings.set_javascript_can_open_windows_automatically(false);
         settings.set_enable_developer_extras(wanted.inspectable);
     }
-    let swipes = |web: &WebView, on: bool| WebViewExt::settings(web).into_iter().for_each(|s| s.set_enable_back_forward_navigation_gestures(on));
-    web.connect_map(move |web| swipes(web, true));
+    let weak = Rc::downgrade(state);
+    web.connect_map(move |web| {
+        swipes(web, weak.upgrade().is_some_and(|s| s.gestures.get()));
+        watch_input(web);
+    });
     web.connect_unmap(move |web| swipes(web, false));
     web.set_hexpand(true);
     web.set_vexpand(true);
@@ -378,6 +434,10 @@ fn build(state: &Rc<State>, wanted: &Build, filters: &[UserContentFilter]) {
     state.note_processes();
     attach_when_sized(state, &web);
     *state.view.borrow_mut() = Some(web);
+}
+
+fn swipes(web: &WebView, on: bool) {
+    WebViewExt::settings(web).into_iter().for_each(|s| s.set_enable_back_forward_navigation_gestures(on));
 }
 
 fn attach_when_sized(state: &Rc<State>, web: &WebView) {
@@ -615,6 +675,21 @@ fn extension_menu_items(state: &std::rc::Weak<State>, menu: &webkit6::ContextMen
     }
 }
 
+fn snippet_menu_item(state: &std::rc::Weak<State>, menu: &webkit6::ContextMenu, hit: &webkit6::HitTestResult) {
+    if !hit.context_is_editable() || state.upgrade().is_none_or(|s| scripts::locked(&s)) {
+        return;
+    }
+    let action = gio::SimpleAction::new("insert-snippet", None);
+    let state = state.clone();
+    action.connect_activate(move |_, _| {
+        if let Some(s) = state.upgrade() {
+            s.emit("insertSnippet", JsonValue::Null);
+        }
+    });
+    menu.append(&webkit6::ContextMenuItem::new_separator());
+    menu.append(&webkit6::ContextMenuItem::from_gaction(&action, "Insert Snippet\u{2026}", None));
+}
+
 fn assistant_menu_items(state: &std::rc::Weak<State>, menu: &webkit6::ContextMenu, hit: &webkit6::HitTestResult) {
     use webkit6::{ContextMenu, ContextMenuItem};
     let Some(s) = state.upgrade().filter(|_| hit.context_is_selection()) else { return };
@@ -796,7 +871,7 @@ fn decide_navigation(state: &Rc<State>, web: &WebView, decision: &webkit6::Polic
     let from_shell = state.shell_url.borrow_mut().take_if(|s| *s == uri).is_some();
     let shell_file = from_shell && state.shell_file.take();
     let upgraded = state.upgraded.borrow_mut().take_if(|(s, _, _)| *s == uri);
-    let step = matches!(nav_type, NavigationType::BackForward | NavigationType::Reload) && state.user_step.take();
+    let step = matches!(nav_type, NavigationType::BackForward | NavigationType::Reload | NavigationType::FormResubmitted) && state.user_step.take();
     let file_open = shell_file || (step && state.opened_files.borrow().contains(&uri));
     let Ok(url) = Url::parse(&uri) else {
         decision.ignore();
@@ -830,11 +905,39 @@ fn decide_navigation(state: &Rc<State>, web: &WebView, decision: &webkit6::Polic
         file_open,
     };
     let verdict = policy::navigation(&state.levels.borrow(), state.level.get(), &nav);
+    if let (NavigationType::FormResubmitted, Verdict::Allow { javascript }) = (nav_type, &verdict) {
+        ask_to_resend(state, web, decision, &action, &nav, *javascript, main_frame);
+        return true;
+    }
     let ignore = apply_verdict(state, web, &action, &nav, &uri, main_frame, verdict);
     if ignore {
         decision.ignore();
     }
     ignore
+}
+
+fn ask_to_resend(
+    state: &Rc<State>,
+    web: &WebView,
+    decision: &webkit6::PolicyDecision,
+    action: &webkit6::NavigationAction,
+    nav: &Navigation,
+    javascript: bool,
+    main_frame: bool,
+) {
+    let url = nav.url;
+    if !nav.user_step || !may_prompt(state) {
+        decision.ignore();
+        state.emit("blocked", json!({ "url": url.as_str(), "reason": "resend" }));
+        return;
+    }
+    let (weak, web, action, url) = (Rc::downgrade(state), web.clone(), action.clone(), url.clone());
+    let allow = Box::new(move || {
+        if let Some(state) = weak.upgrade() {
+            allow_navigation(&state, &web, &action, &url, javascript, main_frame);
+        }
+    });
+    prompt(state, Pending::Resend(decision.clone(), allow), json!({ "kind": "resend form", "origin": state.origin(), "message": "" }));
 }
 
 fn prompt(state: &Rc<State>, pending: Pending, data: JsonValue) {
@@ -970,6 +1073,10 @@ fn answer(state: &Rc<State>, args: &JsonValue) {
             let password = args["password"].as_str().unwrap_or_default();
             request.authenticate(Some(&Credential::new(user, password, CredentialPersistence::None)));
         }
+        Pending::Resend(decision, allow) => {
+            allow();
+            decision.use_();
+        }
     }
 }
 
@@ -995,6 +1102,11 @@ fn save_pdf(state: &Rc<State>, web: &WebView, args: &JsonValue) {
         }
     });
     operation.print();
+}
+
+fn toggle_inspector(state: &Rc<State>) {
+    let Some(inspector) = state.web().and_then(|w| w.inspector()) else { return };
+    if inspector.web_view().is_some() { inspector.close() } else { inspector.show() }
 }
 
 fn find(state: &Rc<State>, args: &JsonValue) {
@@ -1236,6 +1348,7 @@ fn connect(state: &Rc<State>, web: &WebView) {
                 s.emit("started", json!({}));
             }
             LoadEvent::Committed => {
+                engine::startup::mark("first page commit");
                 s.main_pending.set(false);
                 ext::committed(&s, web);
                 let page = web.uri().and_then(|u| Url::parse(&u).ok());
@@ -1359,6 +1472,12 @@ fn connect(state: &Rc<State>, web: &WebView) {
     let w = weak.clone();
     web.connect_microphone_capture_state_notify(move |web| media_changed(&w, web));
     let w = weak.clone();
+    web.connect_close(move |_| {
+        if let Some(s) = w.upgrade() {
+            s.emit("closed", JsonValue::Null);
+        }
+    });
+    let w = weak.clone();
     web.connect_create(move |_, action| {
         let action = action.clone();
         let uri = action.request().and_then(|r| r.uri()).map(|u| u.to_string());
@@ -1370,6 +1489,7 @@ fn connect(state: &Rc<State>, web: &WebView) {
     let w = weak.clone();
     web.connect_context_menu(move |_, menu, hit| {
         link_menu(&w, menu, hit);
+        snippet_menu_item(&w, menu, hit);
         assistant_menu_items(&w, menu, hit);
         extension_menu_items(&w, menu, hit);
         false
@@ -1461,6 +1581,10 @@ impl NativeComponent for TarnWebView {
         let value = value.unwrap_or(&null);
         match name {
             "tab" => return *state.tab.borrow_mut() = value.as_str().unwrap_or_default().to_owned(),
+            "extensions" => {
+                state.no_extensions.set(value.as_bool() == Some(false));
+                return ext::attach(state);
+            }
             "burstsOf" => {
                 let opener = value.as_str().filter(|tab| !tab.is_empty() && *tab != *state.tab.borrow());
                 let shared = opener.and_then(|tab| {
@@ -1515,6 +1639,13 @@ impl NativeComponent for TarnWebView {
             "blocking" => return set_blocking(state, value),
             "sortDownloads" => return state.sort_downloads.set(value.as_bool().unwrap_or(false)),
             "muted" => return mute(state, value.as_bool().unwrap_or(false)),
+            "gestures" => {
+                state.gestures.set(value.as_bool() == Some(true));
+                if let Some(web) = state.web().filter(|w| w.is_mapped()) {
+                    swipes(&web, state.gestures.get());
+                }
+                return;
+            }
             "assistantMenu" => {
                 *state.assistant_menu.borrow_mut() = engine::view_policy::menu_commands(value);
                 return;
@@ -1552,6 +1683,7 @@ impl NativeComponent for TarnWebView {
             "answer" => return answer(state, args),
             "find" => return find(state, args),
             "clearFind" => return clear_find(state),
+            "toggleInspector" => return toggle_inspector(state),
             "downloadCancel" => return session::cancel(args["id"].as_str().unwrap_or_default()),
             "downloadKeep" => return session::keep(args["id"].as_str().unwrap_or_default(), args["keep"].as_bool() == Some(true)),
             "downloadPause" | "downloadResume" => return,
@@ -1620,5 +1752,16 @@ impl NativeComponent for TarnWebView {
             }
             _ => eprintln!("tarn: unknown web view command {name}"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn only_the_pdf_viewers_own_save_counts_as_it() {
+        let viewer = |u: &str| super::from_pdf_viewer(&url::Url::parse(u).unwrap());
+        assert!(viewer("blob:webkit-pdfjs-viewer://pdfjs/223014b4-8977-4e33-9283-0c7"));
+        assert!(!viewer("blob:https://example.test/223014b4"));
+        assert!(!viewer("https://example.test/webkit-pdfjs-viewer:"));
     }
 }

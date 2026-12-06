@@ -18,6 +18,7 @@ use crate::speech::{self, SPEEDS};
 use crate::theme::{ROW_HEIGHT, Theme};
 use nsh_core::{RevealOptions, ScrollAlignment};
 use store::TabKind;
+use tarn_nsh_shared::motion::Smooth;
 
 const TOAST_TIME: Duration = Duration::from_secs(5);
 /// A toast with a button stays longer, so there is time to reach it.
@@ -40,6 +41,7 @@ pub enum Command {
     CaptureElement,
     CaptureFullPage,
     Measure,
+    ToggleInspector,
     InsertSnippet,
     Reader,
     SaveForLater,
@@ -101,6 +103,7 @@ pub enum Command {
     ToggleQuickLinks,
     Notes,
     SnippetList,
+    ViewSource,
 }
 
 fn command_for(command: palette::Command) -> Option<Command> {
@@ -159,6 +162,7 @@ fn command_for(command: palette::Command) -> Option<Command> {
         C::CaptureElement => Command::CaptureElement,
         C::CaptureFullPage => Command::CaptureFullPage,
         C::Measure => Command::Measure,
+        C::ToggleInspector => Command::ToggleInspector,
         C::InsertSnippet => Command::InsertSnippet,
         C::SavePdf => Command::SavePdf,
         C::CopyMarkdownLink => Command::CopyMarkdownLink,
@@ -185,7 +189,8 @@ fn command_for(command: palette::Command) -> Option<Command> {
         C::CompactToolbar => Command::CompactToolbar,
         C::ShowLibrary => Command::Key(Action::ToggleLibrary),
         C::Share => Command::Share,
-        C::ReloadInChromium | C::ReloadInWebKit | C::PictureInPicture | C::ToggleInspector | C::MoveInspector | C::ViewSource => return None,
+        C::ReloadInChromium | C::ReloadInWebKit | C::PictureInPicture | C::MoveInspector => return None,
+        C::ViewSource => Command::ViewSource,
         C::AddQuickLink => Command::AddQuickLink,
         C::ToggleQuickLinks => Command::ToggleQuickLinks,
         C::OpenInTarn => Command::OpenInTarn,
@@ -335,6 +340,7 @@ pub fn run(ui: Ui, command: Command) {
         }
         Command::PageHistory(back) => super::page_history::ask(ui, back),
         Command::CloseDuplicates => act(ui, Browser::close_duplicates),
+        Command::ViewSource => act(ui, Browser::view_source),
         Command::ZapElement => act(ui, Browser::zap_element),
         Command::OpenInTarn => super::link_peek::to_tab(ui),
         Command::CloseSidePanel => super::extensions::close_side(ui),
@@ -342,6 +348,7 @@ pub fn run(ui: Ui, command: Command) {
         Command::CaptureElement => super::capture::capture_element(ui),
         Command::CaptureFullPage => act(ui, Browser::capture_full_page),
         Command::Measure => super::capture::open(ui, tarn_nsh_shared::page_overlay::Purpose::Measure),
+        Command::ToggleInspector => act(ui, Browser::toggle_inspector),
         Command::InsertSnippet => open_snippets(ui),
         Command::Reader => act(ui, Browser::toggle_reader),
         Command::SaveForLater => act(ui, Browser::save_for_later),
@@ -496,6 +503,10 @@ pub fn pick(ui: Ui, command: Command) {
 pub fn run_from_menu(ui: Ui, command: Command) {
     let shortcut = action(&command).and_then(|a| Some((a, super::shortcut_of(ui, a)?)));
     run(ui, command);
+    offer_hint(ui, shortcut);
+}
+
+fn offer_hint(ui: Ui, shortcut: Option<(Action, String)>) {
     let Some((action, keys)) = shortcut else { return };
     let typing = ui.editing.get_untracked() || ui.finding.get_untracked() || ui.find_tabs.get_untracked() || ui.panel.get_untracked() != Panel::None;
     act(ui, |b| b.offer_hint(browser_core::shortcuts::label(action), &keys, typing));
@@ -507,6 +518,47 @@ pub fn copy_link(ui: Ui, clean: bool) {
     if let Some(link) = link {
         set_clipboard(link);
     }
+}
+
+pub(super) fn tick(ui: Ui, what: &'static str, then: impl FnOnce() + 'static) {
+    ui.ticked.set(Some(what));
+    super::peek::later(ui, browser_core::motion::CONFIRM, move || {
+        if ui.ticked.get_untracked() == Some(what) {
+            ui.ticked.set(None);
+            then();
+        }
+    });
+}
+
+pub(super) fn ticked_glyph(ui: Ui, what: &'static str, glyph: &'static str, size: f32) -> AnyElement {
+    dynamic(move || {
+        if ui.ticked.get() == Some(what) {
+            view().text_color(Theme::accent_text()).bind_motion(&tarn_nsh_shared::motion::pop_in()).child(icons::icon(icons::CHECK, size)).into_element()
+        } else {
+            icons::icon(glyph, size).into_element()
+        }
+    })
+}
+
+pub(super) fn copy_row(ui: Ui, name: &'static str, command: Command) -> nsh_base::ButtonElement {
+    let panel = ui.panel.get_untracked();
+    let shortcut = action(&command).and_then(|a| Some((a, super::shortcut_of(ui, a)?)));
+    let keys = shortcut.as_ref().map(|(_, k)| k.clone());
+    let clean = command == Command::CopyCleanLink;
+    crate::controls::row(name.to_owned(), move || {
+        copy_link(ui, clean);
+        offer_hint(ui, shortcut.clone());
+        tick(ui, name, move || {
+            if ui.panel.get_untracked() == panel {
+                ui.panel.set(Panel::None);
+            }
+        });
+    })
+    .px_2()
+    .gap(px(10.))
+    .child(view().w(px(16.)).items_center().text_color(Theme::muted()).child(ticked_glyph(ui, name, icons::glyph(browser_core::command::glyph(name)), 15.)))
+    .child(label(name.to_owned()).flex_1())
+    .children(keys.map(|k| tarn_nsh_shared::controls::key_caps(&k)))
 }
 
 pub fn copy_page(ui: Ui, markdown: bool) {
@@ -595,27 +647,46 @@ fn take_toast_action(ui: Ui) {
     act(ui, Browser::take_toast_action);
 }
 
+/// The toast, with the ones waiting behind it peeking out above, smaller and dimmer; pointing at
+/// the stack spreads it and holds the toast's clock.
 pub fn toast_bar(ui: Ui) -> AnyElement {
     let shown = computed(move || ui.snap.with(|s| s.toast.clone()));
+    let behind = computed(move || ui.snap.with(|s| s.toasts_behind.clone()));
+    let height = signal(0.);
     dynamic(move || {
         let toast = shown.get()?;
         let held = toast.held;
         let action = toast.action.map(|action| tarn_nsh_shared::controls::toast_action(action.label(), move || take_toast_action(ui)));
-        Some(
-            view().flex_row().justify_center().child(tarn_nsh_shared::motion::popping_up(
-                tarn_nsh_shared::controls::toast(toast.tone)
-                    .mt_2()
-                    .max_w(px(560.))
-                    .on_mouse_enter(move |_: &MouseEvent| hold_toast(ui, true))
-                    .on_mouse_leave(move |_: &MouseEvent| hold_toast(ui, false))
-                    .child(label(toast.text).flex_shrink(1.).number_of_lines(2))
-                    .children(action)
-                    .child(tarn_nsh_shared::controls::toast_close(
-                        move || if held { None } else { ui.toast_clock.get() },
-                        move || act(ui, |b| b.expire_toast(toast.serial)),
-                    )),
-            )),
-        )
+        let front = tarn_nsh_shared::controls::toast(toast.tone)
+            .on_layout(move |b: &Bounds<Points>| height.set(b.size.height.0))
+            .child(label(toast.text).flex_shrink(1.).number_of_lines(2))
+            .children(action)
+            .child(tarn_nsh_shared::controls::toast_close(
+                move || if held { None } else { ui.toast_clock.get() },
+                move || act(ui, |b| b.expire_toast(toast.serial)),
+            ));
+        let cards = behind.get().into_iter().enumerate().rev().map(|(ix, toast)| {
+            let place = move || browser_core::motion::stacked(ix + 1, height.get(), ui.toast_hovered.get());
+            tarn_nsh_shared::controls::toast(toast.tone)
+                .absolute()
+                .left(px(0.))
+                .right(px(0.))
+                .bottom(px(0.))
+                .translate_y(move || px(-place().0))
+                .scale(move || place().1)
+                .opacity(move || place().2)
+                .smooth()
+                .child(label(toast.text).flex_shrink(1.).number_of_lines(2))
+        });
+        let stack = view()
+            .relative()
+            .mt_2()
+            .max_w(px(560.))
+            .on_mouse_enter(move |_: &MouseEvent| hold_toast(ui, true))
+            .on_mouse_leave(move |_: &MouseEvent| hold_toast(ui, false))
+            .children(cards.collect::<Vec<_>>())
+            .child(front);
+        Some(view().flex_row().justify_center().child(tarn_nsh_shared::motion::popping_up(stack)))
     })
 }
 
@@ -810,8 +881,8 @@ pub fn share_panel(ui: Ui) -> AnyElement {
         .gap_1()
         .p_2()
         .child(header.px_2().pt_1())
-        .child(item("Copy Link", Command::CopyLink, Some(Action::CopyLink)))
-        .child(item("Copy Clean Link", Command::CopyCleanLink, Some(Action::CopyCleanLink)))
+        .child(copy_row(ui, "Copy Link", Command::CopyLink))
+        .child(copy_row(ui, "Copy Clean Link", Command::CopyCleanLink))
         .child(item("Show QR Code", Command::ShowQrCode, None))
         .child(
             view().flex_col().gap_1().pt_1().border_t_1().border_color(Theme::hairline()).child(item("Save Page as PDF", Command::SavePdf, None)).child(item(
@@ -831,7 +902,7 @@ pub fn reader_view(ui: Ui) -> AnyElement {
                 let reader = ui.snap.with(|s| s.reader.clone())?;
                 let (size, width, speed) = (ui.reader_size.get(), ui.reader_width.get(), ui.reader_speed.get());
                 let size_px = READER_SIZES[size];
-                let speaking = ui.speaking.get();
+                let (speaking, paused) = (ui.speaking.get(), ui.speech_paused.get());
                 let mut tools = view()
                     .flex_row()
                     .flex_wrap()
@@ -846,18 +917,30 @@ pub fn reader_view(ui: Ui) -> AnyElement {
                         move |ix| ui.reader_width.set(ix),
                     ));
                 if speech::available() {
-                    let full = reader.text();
+                    let (full, key) = (reader.text(), reader.key);
+                    let label = match (speaking, paused) {
+                        (false, _) => "Read Aloud",
+                        (true, Some(_)) => "Resume",
+                        (true, None) => "Pause",
+                    };
                     tools = tools
-                        .child(pill(if speaking { "Stop" } else { "Read Aloud" }, move || {
-                            if ui.speaking.get_untracked() {
-                                speech::stop();
-                                ui.speaking.set(false);
-                            } else if speech::speak(&full, SPEEDS[ui.reader_speed.get_untracked()]) {
+                        .child(pill(label, move || {
+                            let from = match (ui.speaking.get_untracked(), ui.speech_paused.get_untracked()) {
+                                (true, None) => {
+                                    ui.speech_paused.set(Some((key, speech::heard())));
+                                    return speech::stop();
+                                }
+                                (_, paused) => paused.filter(|(k, _)| *k == key).map_or(0, |(_, at)| at),
+                            };
+                            ui.speech_paused.set(None);
+                            if speech::speak(&full, from, SPEEDS[ui.reader_speed.get_untracked()]) {
                                 ui.speaking.set(true);
                             } else {
+                                ui.speaking.set(false);
                                 act(ui, |b| b.show_toast_as(browser_core::toast::Tone::Warning, "This computer could not start speaking", None));
                             }
                         }))
+                        .children(speaking.then(|| pill("Stop", move || stop_reading(ui))))
                         .child(pill(format!("{}×", SPEEDS[speed]), move || ui.reader_speed.update(|s| *s = (*s + 1) % SPEEDS.len())));
                 }
                 tools = tools
@@ -896,8 +979,14 @@ pub fn reader_view(ui: Ui) -> AnyElement {
     .into_element()
 }
 
-pub fn close_reader(ui: Ui) {
+fn stop_reading(ui: Ui) {
+    speech::stop();
     ui.speaking.set(false);
+    ui.speech_paused.set(None);
+}
+
+pub fn close_reader(ui: Ui) {
+    stop_reading(ui);
     act(ui, Browser::close_reader);
 }
 

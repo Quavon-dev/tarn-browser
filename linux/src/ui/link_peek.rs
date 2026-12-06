@@ -21,6 +21,54 @@ const HEADER: f32 = 44.;
 const PAD: f32 = 8.;
 const MINI: (f32, f32) = (880., 640.);
 
+thread_local! {
+    /// The page view of each window's peek or mini window, which its commands go to, with the
+    /// number of the view that set it.
+    static PEEK_VIEWS: Views<ElementRef> = Views::default();
+    static NEXT_VIEW: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+type Views<T> = std::cell::RefCell<std::collections::HashMap<u64, (u64, T)>>;
+
+/// Keeps `web` as the window's peek view until the owner it was shown under goes.
+fn keep_view<T: 'static>(views: &'static std::thread::LocalKey<Views<T>>, window: u64, web: T) {
+    let id = NEXT_VIEW.replace(NEXT_VIEW.get() + 1);
+    views.with_borrow_mut(|v| v.insert(window, (id, web)));
+    cleanup(move || {
+        views.with_borrow_mut(|v| {
+            if v.get(&window).is_some_and(|(set, _)| *set == id) {
+                v.remove(&window);
+            }
+        })
+    });
+}
+
+fn send_commands(ui: Ui) {
+    let commands = BROWSERS.with_borrow_mut(|w| w.get_mut(&ui.window).map(|b| std::mem::take(&mut b.peek_outbox))).unwrap_or_default();
+    let Some((_, web)) = PEEK_VIEWS.with_borrow(|v| v.get(&ui.window).copied()) else { return };
+    for (name, args) in commands {
+        web.command(name, args);
+    }
+}
+
+fn answer(ui: Ui, accept: bool, silence: bool) {
+    let (text, ..) = ui.peek_answers.take();
+    act(ui, |b| b.answer_peek_prompt(accept, &text, silence));
+    send_commands(ui);
+}
+
+/// The page's dialog, asked above the page in the peek.
+fn dialog(ui: Ui, peek: ReadSignal<PeekItem>) -> AnyElement {
+    let shown = computed(move || peek.with(|p| p.prompt.clone()));
+    dynamic(move || {
+        drop(ui.peek_answers.take());
+        let prompt = shown.get()?;
+        let card = super::prompt_card(ui.peek_answers, &prompt, move |accept| answer(ui, accept, false), move || answer(ui, false, true), None::<fn()>);
+        Some(view().mx(px(PAD)).mb(px(PAD)).child(tarn_nsh_shared::motion::popping_up(card)))
+    })
+    .into_element()
+}
+
 pub(super) fn close(ui: Ui) {
     act(ui, |b| b.close_link_peek());
 }
@@ -64,7 +112,7 @@ pub(super) fn mini_window(ui: Ui) -> impl IntoElement {
 /// The peeked link over the page: it fades in, and fades out when dismissed, except for a link
 /// opened from a private tab, which goes at once.
 pub(super) fn layer(ui: Ui) -> AnyElement {
-    tarn_nsh_shared::motion::presence(move || ui.snap.with(|s| s.link_peek.clone()), |p| p.view.key.private, move |peek| card(ui, peek))
+    tarn_nsh_shared::motion::presence_sprung(move || ui.snap.with(|s| s.link_peek.clone()), |p| p.view.key.private, move |peek| card(ui, peek))
 }
 
 fn header(ui: Ui, peek: ReadSignal<PeekItem>, open: &'static str, press: fn(Ui)) -> View {
@@ -102,6 +150,7 @@ fn card(ui: Ui, peek: ReadSignal<PeekItem>) -> View {
         .border_color(Theme::surface_edge)
         .shadow(Theme::elevation(18., 48.))
         .child(header(ui, peek, "Open in Tab", to_tab))
+        .child(dialog(ui, peek))
         .child(page(ui, peek));
     // While it fades out after closing it takes no input, so a click reaches the page below.
     let live = move || if ui.snap.with(|s| s.link_peek.is_some()) { PointerEvents::Auto } else { PointerEvents::None };
@@ -131,6 +180,7 @@ fn fresh_view(ui: Ui, peek: ReadSignal<PeekItem>) -> AnyElement {
 
 fn web_view(ui: Ui, peek: ReadSignal<PeekItem>) -> impl IntoElement {
     let web = element_ref();
+    keep_view(&PEEK_VIEWS, ui.window, web);
     let prop = move |f: fn(&ViewItem) -> JsonValue| move || peek.with(|p| f(&p.view));
     native(webview::NAME)
         .prop("tab", move || peek.with(|p| JsonValue::from(p.tab.clone())))
@@ -147,6 +197,7 @@ fn web_view(ui: Ui, peek: ReadSignal<PeekItem>) -> impl IntoElement {
         .prop("burstsOf", prop(|v| JsonValue::from(v.opener.clone())))
         .prop("sortDownloads", prop(|v| JsonValue::from(v.sort_downloads)))
         .prop("muted", prop(|v| JsonValue::from(v.muted)))
+        .prop("gestures", prop(|v| JsonValue::from(v.gestures)))
         .prop("inspectable", prop(|v| JsonValue::from(v.inspectable)))
         .prop("load", prop(|v| v.load.as_ref().map_or(JsonValue::Null, |(u, s)| json!({ "url": u, "seq": s, "link": v.link }))))
         .prop("authRedirect", move || peek.with(|p| p.auth_redirect.clone()))
@@ -156,11 +207,30 @@ fn web_view(ui: Ui, peek: ReadSignal<PeekItem>) -> impl IntoElement {
                 return;
             }
             act_quietly(ui, |b| b.on_peek_event(&event.name, &event.data));
-            let commands = BROWSERS.with_borrow_mut(|w| w.get_mut(&ui.window).map(|b| std::mem::take(&mut b.peek_outbox))).unwrap_or_default();
-            for (name, args) in commands {
-                web.command(name, args);
-            }
+            send_commands(ui);
         })
         .element_ref(&web)
         .size_full()
+}
+
+#[cfg(test)]
+mod tests {
+    use nsh_core::element::create_root;
+
+    thread_local! {
+        static VIEWS: super::Views<()> = super::Views::default();
+    }
+
+    #[test]
+    fn the_peeks_view_is_forgotten_once_its_peek_goes() {
+        let runtime = nsh_core::element::Runtime::default();
+        let _entered = runtime.enter();
+        let (owner, ()) = create_root(|| super::keep_view(&VIEWS, 7, ()));
+        assert!(VIEWS.with_borrow(|v| v.contains_key(&7)));
+        let (newer, ()) = create_root(|| super::keep_view(&VIEWS, 7, ()));
+        owner.dispose();
+        assert!(VIEWS.with_borrow(|v| v.contains_key(&7)), "a closing peek leaves the newer one's view");
+        newer.dispose();
+        assert!(VIEWS.with_borrow(|v| v.is_empty()), "closing the peek or its window forgets its view");
+    }
 }

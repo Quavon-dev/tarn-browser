@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="private_window">New Private Window</string>
+    <string name="private_window_short">Private</string>
+    <string name="burner_window">New Burner Window</string>
+    <string name="burner_window_short">Burner</string>
+</resources>

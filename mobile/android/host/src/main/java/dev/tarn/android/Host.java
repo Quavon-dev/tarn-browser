@@ -14,6 +14,8 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.res.TypedArray;
+import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -21,12 +23,18 @@ import android.os.CancellationSignal;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
 import android.speech.tts.TextToSpeech;
+import android.speech.tts.UtteranceProgressListener;
 import android.speech.tts.Voice;
+import android.view.Window;
+import android.view.WindowManager;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
 
 import androidx.core.content.FileProvider;
+import androidx.webkit.Profile;
+import androidx.webkit.ProfileStore;
+import androidx.webkit.WebViewFeature;
 
 import java.io.File;
 import java.io.IOException;
@@ -52,6 +60,10 @@ final class Host {
     static Activity activity;
     private static TextToSpeech speech;
     private static String pendingSpeech;
+    private static String spokenText;
+    private static String pausedText;
+    private static int spokenRound;
+    private static int spokenAt;
     private static final int SPEECH_PENDING = 0;
     private static final int SPEECH_STARTED = 1;
     private static final int SPEECH_FAILED = 2;
@@ -70,6 +82,7 @@ final class Host {
     private static final AtomicInteger trim = new AtomicInteger();
 
     private static volatile String pendingIcon;
+    private static volatile boolean seeThrough;
 
     private static final int MAX_LINKS = 16;
     private static final java.util.ArrayDeque<String> LINKS = new java.util.ArrayDeque<>();
@@ -85,6 +98,35 @@ final class Host {
     /** 1 on a tablet, where a link from another app may open in a mini window ({@link MiniActivity}). */
     static int miniWindows() {
         return app != null && app.getResources().getConfiguration().smallestScreenWidthDp >= 600 ? 1 : 0;
+    }
+
+    /** Starts a renderer for the store's profile ahead of its first page, as WebKit keeps a page process ready. */
+    @Profile.ExperimentalWarmUpRendererProcess
+    static void warmUp(String store) {
+        String name = Stores.profileName(store);
+        if (name == null || name.isEmpty() || !WebViewFeature.isFeatureSupported(WebViewFeature.WARM_UP_RENDERER_PROCESS)) return;
+        ProfileStore.getInstance().getOrCreateProfile(name).warmUpRendererProcess();
+    }
+
+    /** Lets the wallpaper show behind the chrome while the Glass design's See-through window is on. */
+    static void setSeeThrough(String on) {
+        seeThrough = !on.isEmpty();
+        Activity shown = activity;
+        if (shown != null) shown.runOnUiThread(() -> showWallpaper(shown));
+    }
+
+    static void showWallpaper(Activity activity) {
+        Window window = activity.getWindow();
+        if (seeThrough == ((window.getAttributes().flags & WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER) != 0)) return;
+        if (seeThrough) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER);
+            window.setBackgroundDrawable(new ColorDrawable(0));
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER);
+            TypedArray theme = activity.getTheme().obtainStyledAttributes(new int[] {android.R.attr.windowBackground});
+            window.setBackgroundDrawable(theme.getDrawable(0));
+            theme.recycle();
+        }
     }
 
     /**
@@ -228,8 +270,9 @@ final class Host {
                     if (status != TextToSpeech.SUCCESS) {
                         speech = null;
                         speechState = SPEECH_FAILED;
-                    } else if (waiting != null) {
-                        say(waiting);
+                    } else {
+                        speech.setOnUtteranceProgressListener(new Progress());
+                        if (waiting != null) say(waiting);
                     }
                 });
                 return;
@@ -240,6 +283,10 @@ final class Host {
 
     private static void say(String text) {
         speech.stop();
+        spokenText = text;
+        pausedText = null;
+        spokenAt = 0;
+        spokenRound++;
         Bundle params = new Bundle();
         params.putString(TextToSpeech.Engine.KEY_FEATURE_NETWORK_SYNTHESIS, "false");
         params.putString(TextToSpeech.Engine.KEY_FEATURE_EMBEDDED_SYNTHESIS, "true");
@@ -257,7 +304,7 @@ final class Host {
         for (int at = 0; at < text.length(); ) {
             int end = Math.min(text.length(), at + max);
             if (end < text.length() && Character.isHighSurrogate(text.charAt(end - 1))) end--;
-            speech.speak(text.substring(at, end), at == 0 ? TextToSpeech.QUEUE_FLUSH : TextToSpeech.QUEUE_ADD, params, "tarn-" + at);
+            speech.speak(text.substring(at, end), at == 0 ? TextToSpeech.QUEUE_FLUSH : TextToSpeech.QUEUE_ADD, params, "tarn-" + spokenRound + "-" + at);
             at = end;
         }
     }
@@ -269,8 +316,46 @@ final class Host {
     static void stopSpeaking(String ignored) {
         MAIN.post(() -> {
             pendingSpeech = null;
+            spokenText = null;
+            pausedText = null;
             if (speech != null) speech.stop();
         });
+    }
+
+    /** TextToSpeech cannot pause: stop, and keep the text from the word it was speaking. */
+    static void pauseSpeaking(String ignored) {
+        MAIN.post(() -> {
+            if (speech == null || spokenText == null || pausedText != null) return;
+            pausedText = spokenText.substring(Math.min(spokenAt, spokenText.length()));
+            speech.stop();
+        });
+    }
+
+    static void resumeSpeaking(String ignored) {
+        MAIN.post(() -> {
+            if (speech == null || pausedText == null) return;
+            say(pausedText);
+        });
+    }
+
+    private static final class Progress extends UtteranceProgressListener {
+        @Override
+        public void onStart(String id) {}
+
+        @Override
+        public void onDone(String id) {}
+
+        @Override
+        public void onError(String id) {}
+
+        @Override
+        public void onRangeStart(String id, int start, int end, int frame) {
+            String[] parts = id.split("-");
+            if (parts.length != 3) return;
+            MAIN.post(() -> {
+                if (Integer.parseInt(parts[1]) == spokenRound) spokenAt = Integer.parseInt(parts[2]) + start;
+            });
+        }
     }
 
     /** Starts owner check number n (above 0) and returns it, or 0 while another runs. */

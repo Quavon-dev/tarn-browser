@@ -167,6 +167,8 @@ thread_local! {
     static SWIPE: Cell<Option<bool>> = const { Cell::new(None) };
     /// Whether the user allowed Chromium's time check with Google (`set_google_time_check`).
     static GOOGLE_TIME: Cell<bool> = const { Cell::new(false) };
+    /// Whether pages may use WebAuthn (`set_passkeys_at_start`).
+    static PASSKEYS: Cell<bool> = const { Cell::new(true) };
 }
 
 #[cfg(target_os = "macos")]
@@ -219,6 +221,9 @@ wrap_app! {
             let value = disabled_features(&old, GOOGLE_TIME.get());
             if value != old {
                 line.append_switch_with_value(Some(&name), Some(&CefString::from(value.as_str())));
+            }
+            if !PASSKEYS.get() {
+                line.append_switch_with_value(Some(&CefString::from("disable-blink-features")), Some(&CefString::from("WebAuth")));
             }
         }
 
@@ -316,6 +321,12 @@ pub(crate) fn failed() -> bool {
 /// always off.
 pub fn set_google_time_check(allowed: bool) {
     GOOGLE_TIME.set(allowed);
+}
+
+/// Sets whether pages may ask for a passkey or security key; read when Chromium starts, as CEF
+/// has no per-view switch for WebAuthn.
+pub fn set_passkeys_at_start(on: bool) {
+    PASSKEYS.set(on);
 }
 
 /// CEF's `disable-features` list `old` with Tarn's: the requests to Google (the time check unless

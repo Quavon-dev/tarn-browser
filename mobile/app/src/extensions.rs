@@ -38,6 +38,8 @@ pub const COOKIES: &str = "extensionCookies";
 pub const MENU: &str = "extensionMenu";
 /// An install's page closed itself: its rules for the servers it may reach could not be compiled.
 pub const PAGE_FAILED: &str = "extensionPageFailed";
+/// How large a loaded page asks to be, as `page_scripts::POPUP_SIZE_SCRIPT` answers.
+pub const POPUP_SIZE: &str = "extensionPopupSize";
 
 /// An extension page the shell shows: a hidden background page or the action popup.
 #[derive(Clone, Debug, PartialEq)]
@@ -188,6 +190,17 @@ impl<D: Platform> Shell<D> {
         self.ext.rt.reset_rules(profile);
         self.push_rules(profile, Instant::now());
         ext::release_loads(&store_id);
+    }
+
+    /// Ends every install of a deleted profile and removes their files.
+    pub(crate) fn drop_extensions(&mut self, profile: Id) {
+        let policy = self.policy(profile);
+        let call = Call { tabs: &[], store: Some(&self.core.disk), policy: &policy, now: Instant::now() };
+        let (outs, _) = self.ext.rt.replace(profile, Vec::new(), &self.core.disk, |_| None, &call);
+        self.ext.asks.retain(|a| a.profile != profile);
+        let effects = self.carry(outs, Instant::now());
+        self.ext.queued.extend(effects);
+        browser_core::ext_package::remove_tree(&self.ext.root.join(profile.to_string())).ok();
     }
 
     /// The installs' network rules where they hold grants now; sent again only when they change.

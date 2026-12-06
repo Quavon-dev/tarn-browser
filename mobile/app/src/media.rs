@@ -17,7 +17,38 @@ impl<D: Platform> Shell<D> {
 
     pub(crate) fn media_answered(&mut self, key: TabKey, data: &Value) {
         if self.answer_for(key, data, Script::Media).is_some() {
-            self.player.answer(key, MediaState::parse(data.get("text").and_then(Value::as_str).unwrap_or_default()));
+            let state = MediaState::parse(data.get("text").and_then(Value::as_str).unwrap_or_default());
+            if self.auto_pip.returned(key, state.as_ref()) {
+                self.activate(key);
+            }
+            self.player.answer(key, state);
+        }
+    }
+
+    /// After every action: a playing video of a tab that left the screen floats in Picture in
+    /// Picture, and one Tarn floated comes back into its page with its tab.
+    pub fn settle_pip(&mut self) -> Vec<Effect> {
+        if !crate::platform::PICTURE_IN_PICTURE {
+            return Vec::new();
+        }
+        let (left, back) = self.auto_pip.screen(self.visible_tabs());
+        let on = self.switch_on(browser_core::prefs::AUTO_PICTURE_IN_PICTURE);
+        let live: Vec<TabKey> = self.model.lifecycle.live().collect();
+        let mut effects: Vec<Effect> = back.into_iter().map(|k| Effect::Command(k, "pictureInPicture", json!({ "mode": "exit" }))).collect();
+        for key in left.into_iter().filter(|k| on && live.contains(k)) {
+            effects.extend(self.ask(key, Script::Pip, "pictureInPicture", json!({ "mode": "enter" })));
+        }
+        effects
+    }
+
+    pub(crate) fn pip_answered(&mut self, key: TabKey, data: &Value) -> Vec<Effect> {
+        if self.answer_for(key, data, Script::Pip).is_none() {
+            return Vec::new();
+        }
+        let result = data.get("text").and_then(Value::as_str).unwrap_or_default();
+        match self.auto_pip.answered(key, result, self.visible_tabs().contains(&key)) {
+            true => vec![Effect::Command(key, "pictureInPicture", json!({ "mode": "exit" }))],
+            false => Vec::new(),
         }
     }
 

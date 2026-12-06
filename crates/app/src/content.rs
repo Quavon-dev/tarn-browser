@@ -809,27 +809,19 @@ pub(crate) fn mark_image(path: &str, side: u32) -> Option<Arc<RenderImage>> {
 
 /// The mark as one outline without its tile, shown on Liquid Glass: light on a dark page, dark on a
 /// light one.
-static GLASS_MARK_IMAGES: LazyLock<[Option<Arc<RenderImage>>; 2]> = LazyLock::new(|| [glass_mark(255.), glass_mark(40.)]);
+static GLASS_MARK_IMAGES: LazyLock<[Option<Arc<RenderImage>>; 2]> = LazyLock::new(|| [glass_mark(255), glass_mark(40)]);
 
-fn glass_mark(ink: f32) -> Option<Arc<RenderImage>> {
+fn glass_mark(ink: u8) -> Option<Arc<RenderImage>> {
     let svg = ui::icon::Assets.load(MARK).ok()??;
-    let svg = std::str::from_utf8(&svg).ok()?;
-    let path = |start: &str| svg.split_once(start).and_then(|(_, rest)| rest.split_once('"')).map(|(d, _)| d);
-    let shape = path(r#"<path id="shape" d=""#)?;
-    let water = svg.split_once(r#"" fill="url(#water)""#).and_then(|(before, _)| before.rsplit_once(r#"d=""#)).map(|(_, d)| d);
-    let wave = water.and_then(|d| d.strip_suffix("V82H2Z"))?;
-    let c = ink.round() as u8;
-    let glass = format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 100 100"><defs><clipPath id="s"><path d="{shape}"/></clipPath></defs><g transform="translate(50 50) scale(1.5) translate(-50 -46.4)" fill="none" stroke="#{c:02x}{c:02x}{c:02x}" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="{shape}" fill="#{c:02x}{c:02x}{c:02x}" fill-opacity=".12"/><path d="{wave}" clip-path="url(#s)"/></g></svg>"##
-    );
+    let glass = browser_core::theme_library::glass_mark(std::str::from_utf8(&svg).ok()?, ink)?;
     pixmap_image(crate::shield_card::rasterize(&glass, 192, false)?)
 }
 
 fn start_mark() -> gpui::AnyElement {
     const SIDE: f32 = 40.;
     const GLASS_SIDE: f32 = 48.;
-    match (Theme::liquid(), GLASS_MARK_IMAGES[usize::from(Theme::is_light())].clone()) {
-        (Some(_), Some(mark)) if !original_logo() => img(mark).size(px(GLASS_SIDE)).flex_none().into_any_element(),
+    match (Theme::glass_on(), GLASS_MARK_IMAGES[usize::from(Theme::is_light())].clone()) {
+        (true, Some(mark)) if !original_logo() => img(mark).size(px(GLASS_SIDE)).flex_none().into_any_element(),
         _ => chosen_mark().w(px(SIDE)).h(px(SIDE)).flex_none().into_any_element(),
     }
 }
@@ -902,7 +894,7 @@ fn start_card(b: &Browser, window: &Window, reduce: bool, mark: AnyElement, cx: 
         .min_h_0()
         .flex()
         .flex_col()
-        .map(|d| match Theme::liquid() {
+        .map(|d| match Theme::drawn_glass(browser_core::theme::Behind::Window) {
             Some(_) => ui::glass::control(d, Theme::radius_card()),
             None => ui::glass::floating(d.panel_fill(Theme::radius_card(), Theme::surface(), None, Theme::surface_gradient()), Theme::radius_card()),
         })
@@ -1281,7 +1273,7 @@ fn the_start_page_mark_is_drawn_ready() {
 
 #[test]
 fn the_glass_mark_is_drawn_from_the_brand_mark() {
-    assert!(glass_mark(255.).is_some() && glass_mark(40.).is_some(), "the mark's outline and water line are found");
+    assert!(glass_mark(255).is_some() && glass_mark(40).is_some(), "the mark's outline and water line are found");
 }
 
 #[test]

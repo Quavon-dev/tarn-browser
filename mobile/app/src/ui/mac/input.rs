@@ -41,6 +41,9 @@ fn recent_tab(ui: Ui, forward: bool) {
         ui.show(Screen::Browse);
     }
     let first = open.as_ref().is_some_and(|s| s.opened == presses);
+    if first {
+        crate::ui::gesture::remember(ui);
+    }
     ui.switcher.set(open);
     ui.root.run(|| {
         if first {
@@ -64,36 +67,47 @@ fn commit(ui: Ui) {
     activate(ui, open.map(|s| s.selected()));
 }
 
+/// The recent-tab strip; it fades out once it closes.
 pub(super) fn switcher(ui: Ui) -> impl IntoElement {
-    dynamic(move || {
-        let open = ui.switcher.get().filter(|s| s.shown)?;
-        // A tab closed while the strip is open drops out of it rather than leaving an empty card.
-        let keys: Vec<TabKey> = untracked(|| ui.read(|s| open.order.iter().copied().filter(|k| s.model.tab(*k).is_some()).collect()));
-        let cards = untracked(|| {
-            ui.read(|s| {
-                let card = |key: &TabKey| {
-                    let url = s.tab_url(*key);
-                    tarn_nsh_shared::switcher::Card { icon: s.site_icon(&url), host: super::sidebar::host(&url), title: s.tab_title(*key) }
-                };
-                keys.iter().map(card).collect()
-            })
-        });
-        let selected = keys.iter().position(|k| *k == open.selected()).unwrap_or(0);
-        let pick = move |ix: usize| {
-            if let Some(key) = keys.get(ix).copied() {
-                ui.switcher.update(|s| s.iter_mut().for_each(|s| s.pick(key)));
-            }
-            commit(ui);
-        };
-        Some(tarn_nsh_shared::switcher::strip(
-            cards,
-            selected,
-            "Tab to move · Return or a pause switches · Esc to stay",
-            pick,
-            move || commit(ui),
-            move || ui.switcher.set(None),
-        ))
-    })
+    tarn_nsh_shared::motion::presence_with(
+        move || ui.switcher.get().filter(|s| s.shown),
+        |_| false,
+        move |current, fade| dynamic(move || strip(ui, current.get()).bind_motion(&fade)),
+    )
+}
+
+fn strip(ui: Ui, open: Switcher) -> View {
+    // A tab closed while the strip is open drops out of it rather than leaving an empty card.
+    let keys: Vec<TabKey> = untracked(|| ui.read(|s| open.order.iter().copied().filter(|k| s.model.tab(*k).is_some()).collect()));
+    let cards = untracked(|| {
+        ui.read(|s| {
+            let card = |key: &TabKey| {
+                let url = s.tab_url(*key);
+                tarn_nsh_shared::switcher::Card { icon: s.site_icon(&url), host: super::sidebar::host(&url), title: s.tab_title(*key), snapshot: None }
+            };
+            keys.iter().map(card).collect::<Vec<_>>()
+        })
+    });
+    let cards = cards
+        .into_iter()
+        .zip(&keys)
+        .map(|(card, key)| tarn_nsh_shared::switcher::Card { snapshot: crate::ui::gesture::still(ui, *key).map(|png| png.to_string()), ..card })
+        .collect();
+    let selected = keys.iter().position(|k| *k == open.selected()).unwrap_or(0);
+    let pick = move |ix: usize| {
+        if let Some(key) = keys.get(ix).copied() {
+            ui.switcher.update(|s| s.iter_mut().for_each(|s| s.pick(key)));
+        }
+        commit(ui);
+    };
+    tarn_nsh_shared::switcher::strip(
+        cards,
+        selected,
+        "Tab to move · Return or a pause switches · Esc to stay",
+        pick,
+        move || commit(ui),
+        move || ui.switcher.set(None),
+    )
 }
 
 pub(super) fn keyboard() -> Keyboard {
@@ -146,10 +160,7 @@ pub(super) fn offered(action: Action) -> bool {
             | Action::FindPrevious
             | Action::CopyMarkdownLink
             | Action::PictureInPicture
-            | Action::Print
-            | Action::BookmarkTab
             | Action::ToggleLibrary
-            | Action::ManageBookmarks
             | Action::NewWindow
             | Action::CloseWindow
             | Action::Minimize
@@ -198,6 +209,9 @@ fn run(ui: Ui, action: Action) {
         Action::CopyLink => ui.copy_link(None, false),
         Action::CopyCleanLink => ui.copy_link(None, true),
         Action::TakeScreenshot => ui.act(|s| s.take_screenshot()),
+        Action::Print => ui.act(|s| s.print()),
+        Action::BookmarkTab => super::super::bookmarks::bookmark_tab(ui, None),
+        Action::ManageBookmarks => ui.toggle(Screen::Bookmarks(None)),
         Action::ToggleReader => ui.act(|s| if s.offers_reader() { s.open_reader() } else { Vec::new() }),
         Action::ShowHistory => ui.toggle(Screen::History),
         Action::ToggleDownloads => ui.toggle(Screen::Downloads),
@@ -227,11 +241,8 @@ fn run(ui: Ui, action: Action) {
         Action::SwitchSpace(n) => {
             let Some(ix) = ui.read(|s| s.spaces().get(usize::from(n) - 1).map(|i| i.ix)) else { return };
             tarn_nsh_shared::motion::space_switch();
-            ui.act(|s| {
-                s.choose_space(ix, browser_core::now());
-                Vec::new()
-            });
             ui.show(Screen::Browse);
+            ui.choose_space(ix);
         }
         Action::TogglePin => ui.act(|s| {
             if let Some(key) = s.model.active {
@@ -260,10 +271,7 @@ fn run(ui: Ui, action: Action) {
         | Action::FindPrevious
         | Action::CopyMarkdownLink
         | Action::PictureInPicture
-        | Action::Print
-        | Action::BookmarkTab
         | Action::ToggleLibrary
-        | Action::ManageBookmarks
         | Action::NewWindow
         | Action::CloseWindow
         | Action::Minimize

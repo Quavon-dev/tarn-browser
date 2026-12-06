@@ -121,6 +121,24 @@ pub fn stop_speaking() {
     });
 }
 
+pub fn pause_speaking() {
+    let _ = SYNTHESIZER.try_with(|s| {
+        if let Some(speaker) = s.borrow().as_ref() {
+            // SAFETY: the synthesizer was made on this (main) thread and lives in its thread-local.
+            let _: bool = unsafe { msg_send![&**speaker, pauseSpeakingAtBoundary: BOUNDARY_IMMEDIATE] };
+        }
+    });
+}
+
+pub fn resume_speaking() {
+    let _ = SYNTHESIZER.try_with(|s| {
+        if let Some(speaker) = s.borrow().as_ref() {
+            // SAFETY: the synthesizer was made on this (main) thread and lives in its thread-local.
+            let _: bool = unsafe { msg_send![&**speaker, continueSpeaking] };
+        }
+    });
+}
+
 /// Asks the device's owner with Face ID, Touch ID or the passcode; the check's number for
 /// `owner_answer`, or 0 when it could not start.
 pub fn confirm_owner(reason: &str) -> u64 {
@@ -223,4 +241,36 @@ pub fn read_opened(path: &std::path::Path) -> Result<browser_core::space_share::
 /// scene (`mini_window`).
 pub fn mini_windows() -> bool {
     MainThreadMarker::new().is_some_and(crate::mini_window::supported)
+}
+
+/// `TranslationSession(installedSource:target:)` exists from iOS 26, in builds with the `translation` feature.
+pub fn translates() -> bool {
+    use objc2_foundation::{NSOperatingSystemVersion, NSProcessInfo};
+    cfg!(feature = "translation")
+        && NSProcessInfo::processInfo().isOperatingSystemAtLeastVersion(NSOperatingSystemVersion { majorVersion: 26, minorVersion: 0, patchVersion: 0 })
+}
+
+pub fn preferred_languages() -> Vec<String> {
+    objc2_foundation::NSLocale::preferredLanguages().iter().map(|l| l.to_string()).collect()
+}
+
+pub fn language_name(code: &str) -> String {
+    objc2_foundation::NSLocale::currentLocale()
+        .localizedStringForLanguageCode(&NSString::from_str(code))
+        .map_or_else(|| code.to_owned(), |name| name.to_string())
+}
+
+/// Waits for Apple's Translation framework; called off the main thread.
+pub fn translate(texts: &[String], source: &str, target: &str) -> Result<Vec<String>, engine::translation::TranslateError> {
+    #[cfg(feature = "translation")]
+    {
+        let (tx, rx) = std::sync::mpsc::channel();
+        engine::translation::translate(texts, source, target, move |result| drop(tx.send(result)));
+        rx.recv().unwrap_or(Err(engine::translation::TranslateError::Failed))
+    }
+    #[cfg(not(feature = "translation"))]
+    {
+        let _ = (texts, source, target);
+        Err(engine::translation::TranslateError::Failed)
+    }
 }

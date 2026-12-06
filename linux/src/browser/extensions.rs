@@ -23,7 +23,7 @@ pub struct ExtPrompt {
 
 impl Browser {
     fn ext_profile(&self, key: TabKey) -> Option<Id> {
-        (!key.private).then(|| self.model.profile_of(&self.core, key)).flatten()
+        (!key.private && self.model.agent_profile.is_none()).then(|| self.model.profile_of(&self.core, key)).flatten()
     }
 
     /// The persistent tab `tab` of `profile` if this window's space shows it.
@@ -78,8 +78,8 @@ impl Browser {
     }
 
     pub(super) fn ext_activated(&self, key: TabKey) {
-        let space = self.model.current_space().filter(|s| !s.private).map(|s| s.space.id);
-        extensions::activated(self.window.id, (!key.private).then_some(key.id as u64), space);
+        let space = self.model.current_space().filter(|s| !s.private && self.model.agent_profile.is_none()).map(|s| s.space.id);
+        extensions::activated(self.window.id, space.and((!key.private).then_some(key.id as u64)), space);
     }
 
     /// Whether this window shows a persistent space of `profile`.
@@ -96,7 +96,9 @@ impl Browser {
     /// The keys of the extension commands of this window's profile, each with its command; a key
     /// Tarn binds itself stays Tarn's.
     pub fn extension_keys(&self) -> Vec<(String, CommandRow)> {
-        let Some(profile) = self.model.current_space().filter(|s| !s.private).map(|s| s.space.profile_id) else { return Vec::new() };
+        let Some(profile) = self.model.current_space().filter(|s| !s.private && self.model.agent_profile.is_none()).map(|s| s.space.profile_id) else {
+            return Vec::new();
+        };
         let stored = crate::shortcuts::stored(&self.core.disk);
         let mut keys: Vec<(String, CommandRow)> = Vec::new();
         for (install, _, command) in extensions::commands(profile) {

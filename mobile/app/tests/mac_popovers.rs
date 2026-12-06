@@ -88,6 +88,11 @@ fn mac_popovers_anchor_under_their_buttons_and_close() {
     assert!(page_shown(&app), "the page stays visible behind the QR code");
     app.press_key("escape").unwrap();
     app.wait_for_gone("Scan to open on a phone", WAIT).unwrap();
+    app.press("label:Share").unwrap();
+    app.wait_for("label:Copy Link").unwrap();
+    app.press("label:Copy Link").unwrap();
+    assert!(app.screen().matches("label:Copy Link").unwrap(), "Share stays open while the check mark confirms the copy");
+    app.wait_for_gone("label:Copy Link", WAIT).unwrap();
     app.press_key("mod+,").unwrap();
     app.wait_for("label:Close Settings").unwrap();
     assert!(page_shown(&app), "the page stays visible behind the Settings window");

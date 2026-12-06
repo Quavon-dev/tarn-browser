@@ -109,12 +109,11 @@ thread_local! {
     /// Each window's sidebar rows by row id, with the number of the row that registered it.
     static ROW_REFS: RefCell<HashMap<(u64, String), (u64, ElementRef)>> = RefCell::default();
     static NEXT_ROW: Cell<u64> = const { Cell::new(0) };
-    /// The sidebar row that holds each window's keyboard focus.
-    static ROW_FOCUS: RefCell<HashMap<u64, String>> = RefCell::default();
     static FOCUSED: Cell<u64> = const { Cell::new(0) };
     static INCOMING: RefCell<Vec<std::time::Instant>> = const { RefCell::new(Vec::new()) };
     static PENDING_LINKS: RefCell<Vec<(Vec<String>, usize)>> = const { RefCell::new(Vec::new()) };
     static LAUNCH_ARGS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    static PENDING_MODE: Cell<Option<fn(&mut Browser)>> = const { Cell::new(None) };
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -204,9 +203,8 @@ pub struct Ui {
     address_ref: ElementRef,
     command_ref: ElementRef,
     find_ref: ElementRef,
-    answer_text: Signal<String>,
-    answer_user: Signal<String>,
-    answer_password: Signal<String>,
+    answers: Answers,
+    peek_answers: Answers,
     find_tabs: Signal<bool>,
     css: Signal<Option<String>>,
     site_more: Signal<bool>,
@@ -221,10 +219,14 @@ pub struct Ui {
     shortcut_text: Signal<String>,
     shortcut_error: Signal<Option<String>>,
     card_back: Signal<bool>,
+    card_shown: Signal<bool>,
+    ticked: Signal<Option<&'static str>>,
     reader_size: Signal<usize>,
     reader_width: Signal<usize>,
     reader_speed: Signal<usize>,
     speaking: Signal<bool>,
+    /// Where Read Aloud stopped while it is paused.
+    speech_paused: Signal<Option<(TabKey, usize)>>,
     toast_timer: Signal<u64>,
     toast_clock: Signal<Option<browser_core::toast::Countdown>>,
     pointer: tarn_nsh_shared::request::Pointer,
@@ -271,10 +273,17 @@ pub struct Ui {
     area: Signal<(f32, f32)>,
     /// The tab whose row or pane header is being dragged, and what dropping it now does where.
     dragging: Signal<Option<TabKey>>,
+    /// The sidebar row that holds the keyboard focus.
+    row_focus: Signal<Option<String>>,
     split_drop: Signal<Option<(TabKey, &'static str)>>,
     /// Over the page outside a split, whether a dragged tab would join it on the left.
     page_drop: Signal<Option<bool>>,
     tear_hint: Signal<Option<&'static str>>,
+    /// Pictures of the recent-tab switcher's pages, by tab, while it is open.
+    switcher_shots: Signal<HashMap<TabKey, String>>,
+    /// The sidebar bookmark being dragged, and the row and place it would drop on.
+    mark_drag: Signal<Option<store::Id>>,
+    mark_drop: Signal<Option<(store::Id, browser_core::bookmarks::Place)>>,
     size: Signal<(f32, f32)>,
     resizing: Signal<Option<browser_core::split::Divider>>,
     floating: Signal<peek::Floating>,
@@ -302,6 +311,7 @@ fn act_quietly(ui: Ui, f: impl FnOnce(&mut Browser)) {
 }
 
 fn act_dyn(ui: Ui, f: &mut dyn FnMut(&mut Browser), rebuild: bool) {
+    let _span = engine::startup::span("update");
     let shown = ui.panel.get_untracked() == Panel::None && !ui.editing.get_untracked();
     let overlay = ui.panel.get_untracked() != Panel::None || ui.ext_popup.with_untracked(Option::is_some) || ui.find_tabs.get_untracked();
     let (address, find) = (ui.editing.get_untracked(), ui.finding.get_untracked());
@@ -319,6 +329,17 @@ fn act_dyn(ui: Ui, f: &mut dyn FnMut(&mut Browser), rebuild: bool) {
             b.outbox.extend(before.map(|prev| (prev, "clearFind", serde_json::Value::Null)));
             b.clear_find();
             b.find_typed(text);
+            b.find_after_load = b.model.active.filter(|k| b.pages.get(k).is_none_or(|p| p.loading));
+        }
+        match find_text.as_deref() {
+            None => b.find_after_load = None,
+            Some(text) => {
+                if b.find_after_load.is_some_and(|k| b.model.active == Some(k) && b.pages.get(&k).is_some_and(|p| !p.loading)) {
+                    b.find_after_load = None;
+                    b.clear_find();
+                    b.find_typed(text);
+                }
+            }
         }
         let to_screen = browser_core::split::on_screen(b.shown_split(), b.model.active);
         let panes_move = browser_core::split::follows(&on_screen, &to_screen).then_some((on_screen, to_screen));
@@ -330,10 +351,12 @@ fn act_dyn(ui: Ui, f: &mut dyn FnMut(&mut Browser), rebuild: bool) {
         let forgotten = std::mem::take(&mut b.forgotten);
         let groups = std::mem::take(&mut b.forgotten_groups);
         let regrouped = b.regrouped_space.take();
+        let start_field = std::mem::take(&mut b.start_field);
         let shown = shown
             && !b.switcher.as_ref().is_some_and(|s| s.shown)
             && b.reader.as_ref().is_none_or(|r| b.model.active != Some(r.key))
-            && b.active_json().is_none();
+            && b.active_json().is_none()
+            && b.active_source().is_none();
         b.heavy_shown = b.heavy_tabs();
         let snap = snapshot::snapshot_with(b, shown, &b.heavy_shown);
         let now = tabs(b);
@@ -359,9 +382,11 @@ fn act_dyn(ui: Ui, f: &mut dyn FnMut(&mut Browser), rebuild: bool) {
         for (_, other) in windows.iter_mut().filter(|(w, _)| **w != ui.window) {
             groups.iter().for_each(|(private, id)| other.model.closed_tabs.forget_group(*private, *id));
         }
-        Some((done, regrouped, pages, panes_move, gone, rebacked))
+        Some((done, regrouped, pages, panes_move, gone, rebacked, start_field))
     });
-    let Some(((icons, commands, released, retired, cancelled, kept, snap, moved, forgotten, mode), regrouped, pages, panes_move, gone, rebacked)) = done else {
+    let Some(((icons, commands, released, retired, cancelled, kept, snap, moved, forgotten, mode), regrouped, pages, panes_move, gone, rebacked, start_field)) =
+        done
+    else {
         return;
     };
     if rebacked {
@@ -408,6 +433,9 @@ fn act_dyn(ui: Ui, f: &mut dyn FnMut(&mut Browser), rebuild: bool) {
     if rebuild {
         ui.rev.update(|r| *r += 1);
     }
+    if start_field {
+        new_tab(ui);
+    }
     for other in WINDOWS.with_borrow(Vec::clone).into_iter().filter(|o| o.window != ui.window) {
         if let Some(key) = moved
             && read(other, |b| b.model.lifecycle.live().any(|k| k == key)) == Some(true)
@@ -433,7 +461,7 @@ fn ping(ui: Ui) {
     let active = untracked(lifecycle) == nsh_core::platform::Lifecycle::Active;
     let sent = BROWSERS.with_borrow_mut(|windows| {
         let b = windows.get_mut(&ui.window)?;
-        b.ping_page(std::time::Instant::now(), active);
+        b.ping_page(std::time::Instant::now(), active, crate::webview::input_idle());
         Some((std::mem::take(&mut b.outbox), b.hung()))
     });
     let Some((commands, hung)) = sent else { return };
@@ -672,6 +700,7 @@ fn web_views(ui: Ui) -> View {
                 let rect = move || item.with(|v| split::view_rect(ui, key, v.active, v.pane));
                 native(webview::NAME)
                     .prop("tab", JsonValue::from(format!("{}-{}", key.private, key.id)))
+                    .prop("extensions", JsonValue::from(item.with_untracked(|v| v.extensions)))
                     .prop("profile", move || JsonValue::from(item.with(|v| v.profile.clone())))
                     .prop("level", move || JsonValue::from(item.with(|v| v.level.clone())))
                     .prop("levels", move || item.with(|v| v.levels.clone()))
@@ -685,6 +714,7 @@ fn web_views(ui: Ui) -> View {
                     .prop("burstsOf", move || JsonValue::from(item.with(|v| v.opener.clone())))
                     .prop("sortDownloads", move || JsonValue::from(item.with(|v| v.sort_downloads)))
                     .prop("muted", move || JsonValue::from(item.with(|v| v.muted)))
+                    .prop("gestures", move || JsonValue::from(item.with(|v| v.gestures)))
                     .prop("assistantMenu", move || item.with(|v| v.assistant.clone()))
                     .prop("extensionMenu", move || item.with(|v| v.extension_menu.clone()))
                     .prop("agentSites", move || item.with(|v| v.agent_sites.clone()))
@@ -706,6 +736,7 @@ fn web_views(ui: Ui) -> View {
                         if &*event.name == "snapshot" {
                             if !agent::shot(ui, &event.data) {
                                 peek::shot(ui, key, &event.data["png"]);
+                                switcher::shot(ui, key, &event.data["png"]);
                             }
                             return;
                         }
@@ -723,6 +754,12 @@ fn web_views(ui: Ui) -> View {
                         }
                         if &*event.name == "jsonText" {
                             return devtools::json_text(ui, key, event.data.clone());
+                        }
+                        if &*event.name == "insertSnippet" {
+                            if read(ui, |b| b.model.active == Some(key)) == Some(true) {
+                                tools::run(ui, tools::Command::InsertSnippet);
+                            }
+                            return;
                         }
                         if &*event.name != "pressed" || read(ui, |b| b.in_split(key) && b.model.active != Some(key)) == Some(true) {
                             act_quietly(ui, |b| b.on_event(key, &event.name, &event.data));
@@ -881,19 +918,26 @@ fn keyboard_row(ui: Ui, id: String, row: nsh_base::ButtonElement) -> nsh_base::B
             }
         })
     });
-    r.on_focus_in(move || drop(ROW_FOCUS.with_borrow_mut(|f| f.insert(ui.window, focused.clone()))));
+    r.on_focus_in(move || {
+        ui.row_focus.try_set(Some(focused.clone()));
+    });
+    // Cleared after the focus settles: clearing it between leaving one row and entering the next
+    // would let the windowed list drop the row the focus is moving to.
     r.on_focus_out(move || {
-        ROW_FOCUS.with_borrow_mut(|f| {
-            if f.get(&ui.window) == Some(&blurred) {
-                f.remove(&ui.window);
-            }
-        })
+        let blurred = blurred.clone();
+        ui.root.run(|| {
+            drop(set_timeout(std::time::Duration::ZERO, move || {
+                if ui.row_focus.try_get().flatten().as_ref() == Some(&blurred) {
+                    ui.row_focus.try_set(None);
+                }
+            }))
+        });
     });
     row.element_ref(&r)
 }
 
 fn move_row_focus(ui: Ui, down: bool) {
-    let Some(current) = ROW_FOCUS.with_borrow(|f| f.get(&ui.window).cloned()) else { return };
+    let Some(current) = ui.row_focus.get_untracked() else { return };
     let order = ui.snap.with_untracked(keyboard_order);
     let Some(ix) = order.iter().position(|id| *id == current) else { return };
     // Rows not drawn, such as folded chats, are passed over.
@@ -962,21 +1006,107 @@ fn shown_row(item: ReadSignal<(bool, snapshot::Row)>) -> ReadSignal<snapshot::Ro
     row.read_only()
 }
 
-/// The section's rows, with its loose tabs' highlights gliding between them.
-fn sidebar_rows(ui: Ui, pinned: bool) -> View {
+/// A sidebar row that may be leaving, or a spacer standing in for rows not built.
+#[derive(Clone, PartialEq)]
+enum Slot {
+    Row(bool, snapshot::Row),
+    Gap(usize, f32),
+}
+
+const ROW_GAP: f32 = 2.;
+
+/// Whether `f` holds for row `r` or a row inside it: a split's panes, a group's tabs.
+fn holds(r: &snapshot::Row, f: &dyn Fn(&snapshot::Row) -> bool) -> bool {
+    f(r) || r.panes.iter().any(|p| holds(p, f))
+}
+
+/// The loose `rows` built near the part of the list `seen` shows (its top below theirs and its
+/// height), the others as spacers of their height, except those `browser_core::sidebar::kept` keeps.
+fn slots(rows: &[(bool, snapshot::Row)], cards: &HashMap<store::Id, f32>, dragged: Option<TabKey>, focus: Option<String>, seen: (f32, f32)) -> Vec<Slot> {
+    let heights: Vec<f32> = rows
+        .iter()
+        .map(|(_, r)| match r.kind {
+            RowKind::Group(id) => cards.get(&id).copied().unwrap_or(Theme::tab_row()),
+            _ => Theme::tab_row(),
+        })
+        .collect();
+    let focused = focus.and_then(|focus| rows.iter().position(|(_, r)| holds(r, &|r| r.id() == focus)));
+    let held = |r: &snapshot::Row| matches!(r.kind, RowKind::Group(_)) || holds(r, &|r| r.active || matches!(r.kind, RowKind::Tab(k) if dragged == Some(k)));
+    let keep = |ix: usize| browser_core::sidebar::kept(ix, rows.len(), focused, rows[ix].0 || held(&rows[ix].1));
+    let mut gaps = 0;
+    browser_core::sidebar::spans(&heights, ROW_GAP, browser_core::sidebar::near(seen.0, seen.1), keep)
+        .into_iter()
+        .map(|span| match span {
+            browser_core::sidebar::Span::Row(ix) => Slot::Row(rows[ix].0, rows[ix].1.clone()),
+            browser_core::sidebar::Span::Gap(height) => {
+                gaps += 1;
+                Slot::Gap(gaps, height)
+            }
+        })
+        .collect()
+}
+
+/// The section's rows, with its loose tabs' highlights gliding between them. Loose rows away from
+/// the part of the list `seen` shows (its scroll offset and height) stand as spacers of their
+/// height, except those `browser_core::sidebar::kept` keeps; group cards stay built, so their
+/// measured heights place the rows below them.
+fn sidebar_rows(ui: Ui, pinned: bool, seen: Signal<(f32, f32)>) -> View {
     let track = motion::Track::new(false);
+    let (top, cards) = (signal(0f32), signal(HashMap::<store::Id, f32>::new()));
     let rows = each(
         move || {
             let rows: Vec<snapshot::Row> = ui.snap.with(|s| s.rows.iter().filter(|r| in_pinned_section(r) == pinned).cloned().collect());
-            if pinned { rows.into_iter().map(|r| (false, r)).collect() } else { ui.leaving.around(&rows) }
+            if pinned {
+                return rows.into_iter().map(|r| Slot::Row(false, r)).collect::<Vec<_>>();
+            }
+            let rows = ui.leaving.around(&rows);
+            let (scrolled, height) = seen.get();
+            cards.with(|cards| slots(&rows, cards, ui.dragging.get(), ui.row_focus.get(), (scrolled - top.get(), height)))
         },
-        |(gone, r)| (*gone, r.id()),
+        |slot| match slot {
+            Slot::Row(gone, r) => (Some(*gone), r.id()),
+            Slot::Gap(n, _) => (None, n.to_string()),
+        },
         move |item, _| match item.get_untracked() {
-            (true, row) => leaving_row(ui, &row, MotionChannel::TranslateX, -motion::SWEEP * 1.5),
-            (false, _) => list_row(ui, pinned, shown_row(item), Some(track)),
+            Slot::Gap(..) => view().flex_none().h(move || px(item.with(|s| if let Slot::Gap(_, h) = s { *h } else { 0. }))).into_element(),
+            Slot::Row(true, row) => leaving_row(ui, &row, MotionChannel::TranslateX, -motion::SWEEP * 1.5),
+            Slot::Row(false, row) => {
+                let shown = signal(row.clone());
+                effect(move || {
+                    if let Slot::Row(_, r) = item.get() {
+                        shown.set(r);
+                    }
+                });
+                let element = list_row(ui, pinned, shown.read_only(), Some(track));
+                match row.kind {
+                    RowKind::Group(id) if !pinned => {
+                        cleanup(move || {
+                            if let Some(mut c) = cards.try_get() {
+                                c.remove(&id);
+                                cards.try_set(c);
+                            }
+                        });
+                        view()
+                            .on_layout(move |b: &Bounds<Points>| {
+                                if cards.with_untracked(|c| c.get(&id) != Some(&b.size.height.0)) {
+                                    cards.update(|c| {
+                                        c.insert(id, b.size.height.0);
+                                    });
+                                }
+                            })
+                            .child(element)
+                            .into_element()
+                    }
+                    _ => element,
+                }
+            }
         },
     );
-    track.around(Theme::selected, Theme::hover, Theme::radius_row(), vec![rows]).flex_col().gap(px(2.))
+    track.around(Theme::selected, Theme::hover, Theme::radius_row(), vec![rows]).flex_col().gap(px(ROW_GAP)).on_layout(move |b: &Bounds<Points>| {
+        if top.get_untracked() != b.origin.y.0 {
+            top.set(b.origin.y.0);
+        }
+    })
 }
 
 /// The loose tab row after `key`'s, which a close under the pointer brings to where `key`'s was.
@@ -1257,6 +1387,7 @@ fn sidebar(ui: Ui, card: bool) -> View {
     let nav = computed(move || !card && ui.snap.with(|s| !s.tabs_top));
     let header = dynamic(move || if nav.get() { chrome::header(ui).into_element() } else { view().h(px(4.)).into_element() });
     let empty = move || ui.snap.with(|s| s.empty);
+    let seen = signal((0f32, 0f32));
     let list = view()
         .flex_col()
         .gap(px(2.))
@@ -1264,10 +1395,10 @@ fn sidebar(ui: Ui, card: bool) -> View {
         .pb_2()
         .child(chrome::chats(ui))
         .child(chrome::bookmarks(ui))
-        .child(sidebar_rows(ui, true))
+        .child(sidebar_rows(ui, true, seen))
         .child(when(move || !empty(), move || chrome::tidy(ui)))
         .child(new_tab_row(ui))
-        .child(sidebar_rows(ui, false));
+        .child(sidebar_rows(ui, false, seen));
     view()
         .flex_col()
         .w(px(SIDEBAR_WIDTH))
@@ -1295,7 +1426,23 @@ fn sidebar(ui: Ui, card: bool) -> View {
                 })
                 // The tiles stay put above the list, which scrolls beneath them.
                 .child(view().flex_none().px_1().child(when(move || ui.snap.with(|s| !s.tiles.is_empty()), move || tiles(ui).pb(px(2.)))))
-                .child(scroll().flex_1().min_h(px(0.)).child(list)),
+                .child(
+                    scroll()
+                        .flex_1()
+                        .min_h(px(0.))
+                        .on_layout(move |b: &Bounds<Points>| {
+                            if seen.get_untracked().1 != b.size.height.0 {
+                                seen.update(|s| s.1 = b.size.height.0);
+                            }
+                        })
+                        .on_scroll(move |e: &ScrollEvent| {
+                            let (built, height) = seen.get_untracked();
+                            if browser_core::sidebar::moved_far(built, e.offset.y.0, height) {
+                                seen.update(|s| s.0 = e.offset.y.0);
+                            }
+                        })
+                        .child(list),
+                ),
         )
         .child(mini_player(ui))
         .child(chrome::pills(ui))
@@ -1646,6 +1793,40 @@ fn share_chip(ui: Ui, hovered: Signal<bool>) -> AnyElement {
     .into_element()
 }
 
+fn star_chip(ui: Ui, hovered: Signal<bool>) -> AnyElement {
+    themed(move || {
+        (!ui.snap.with(|s| s.host.is_empty())).then(|| {
+            let width = tarn_nsh_shared::controls::target_size();
+            let marked = move || ui.snap.with(|s| s.bookmarked);
+            let shown = move || hovered.get() || marked() || ui.ticked.get() == Some("bookmark");
+            let press = move || {
+                if marked() {
+                    act(ui, Browser::unbookmark_tab);
+                } else {
+                    let mut done = None;
+                    act(ui, |b| done = b.bookmark_tab(None));
+                    if done.is_some() {
+                        tools::tick(ui, "bookmark", || {});
+                    }
+                }
+            };
+            let glyph = dynamic(move || Some(tools::ticked_glyph(ui, "bookmark", if marked() { icons::STAR_FILL } else { icons::STAR }, CHIP_GLYPH)));
+            controls::pressable(move || Some(SharedString::from(if marked() { "Remove Bookmark" } else { "Bookmark This Tab" })), press)
+                .items_center()
+                .justify_center()
+                .h(px(CHIP))
+                .w(move || px(if shown() { width } else { 0. }))
+                .overflow_hidden()
+                .rounded(px(Theme::radius_row() - 1. - CHIP_INSET))
+                .opacity(move || if shown() { 1_f32 } else { 0. })
+                .text_color(move || if marked() { Theme::accent_text() } else { Theme::muted() })
+                .focus(move |s| s.w(px(width)).opacity(1_f32))
+                .child(glyph)
+        })
+    })
+    .into_element()
+}
+
 fn address(ui: Ui) -> View {
     let hovered = signal(false);
     let host = move || ui.snap.with(|s| if s.url == START_URL || s.url.is_empty() { String::new() } else { crate::input::display_host(&s.url) });
@@ -1687,6 +1868,7 @@ fn address(ui: Ui) -> View {
         .child(view().flex_row().flex_1().min_w(px(0.)).h_full().on_context_menu(move |_: &ContextMenuEvent| address_menu(ui)).child(shown))
         .child(request_mark(ui))
         .child(reader_chip(ui))
+        .child(star_chip(ui, hovered))
         .child(share_chip(ui, hovered));
     view().flex_row().flex_1().justify_center().child(capsule)
 }
@@ -2250,9 +2432,10 @@ fn suggestion_rows(ui: Ui, query: Signal<String>, address: bool, opening: motion
 }
 
 fn palette(ui: Ui) -> AnyElement {
-    when(
-        move || ui.editing.get(),
-        move || {
+    tarn_nsh_shared::motion::presence_with(
+        move || ui.editing.get().then_some(()),
+        |_| false,
+        move |_, fade| {
             let opening = motion::Opening::default();
             opening.open();
             let field = input()
@@ -2366,18 +2549,19 @@ fn palette(ui: Ui) -> AnyElement {
                 .absolute()
                 .inset_0()
                 .bg(rgba(PALETTE_DIM));
+            let leaving = move || !ui.editing.get();
             view()
                 .flex_col()
                 .flex_1()
                 .relative()
                 .items_center()
-                .child(tarn_nsh_shared::motion::fading(dim))
+                .pointer_events(move || if leaving() { PointerEvents::None } else { PointerEvents::Auto })
+                .child(dim.bind_motion(&fade))
                 .child(view().flex_grow(1.))
-                .child(tarn_nsh_shared::motion::popping_up(card))
+                .child(tarn_nsh_shared::motion::popping_up_while(card, leaving))
                 .child(view().flex_grow(6.))
         },
     )
-    .into_element()
 }
 
 fn chip<M>(name: impl IntoProp<Option<SharedString>, M>, on: impl Fn() + 'static) -> nsh_base::ButtonElement {
@@ -2486,12 +2670,8 @@ fn start_card(ui: Ui) -> AnyElement {
                 .text_color(Theme::muted())
                 .child(icons::icon(icons::SEARCH, 17.))
                 .child(field);
-            let card = view()
-                .flex_col()
-                .w(px(CARD_WIDTH))
-                .rounded(px(Theme::radius_card()))
-                .bg(Theme::surface())
-                .raised()
+            let card = view().flex_col().w(px(CARD_WIDTH)).rounded(px(Theme::radius_card())).bg(Theme::surface()).raised();
+            let card = tarn_nsh_shared::glass::behind(card, Theme::radius_card(), Theme::surface, || false)
                 .child(input_row)
                 .child(invalid_note(ui))
                 .child(when(typing, move || suggestion_rows(ui, ui.command, false, opening).mb_1().border_t_1().border_color(Theme::hairline())))
@@ -2519,7 +2699,7 @@ fn start_card(ui: Ui) -> AnyElement {
                         .items_center()
                         .pointer_events(PointerEvents::BoxNone)
                         .on_layout(move |b: &Bounds<Points>| placed.set(tarn_nsh_shared::backdrop::rect(b)))
-                        .child(dynamic(move || Some(icons::logo(ui.snap.with(|s| s.original_logo), tarn_nsh_shared::controls::START_MARK))))
+                        .child(themed(move || Some(icons::start_logo(ui.snap.with(|s| s.original_logo), tarn_nsh_shared::controls::START_MARK))))
                         .child(view().relative().mt(px(22.)).child(tarn_nsh_shared::search_fx::search_fx(54.)).child(card))
                         .child(view().w(px(CARD_WIDTH)).child(devtools::server_strip(ui)))
                         .child(view().w(px(CARD_WIDTH)).mt(px(22.)).child(dynamic(move || if typing() { None } else { start_pins(ui) })))
@@ -2635,26 +2815,40 @@ fn notice_bar(ui: Ui) -> AnyElement {
     })
 }
 
-fn take_answers(ui: Ui) -> (String, String, String) {
-    let answers = (ui.answer_text.get_untracked(), ui.answer_user.get_untracked(), ui.answer_password.get_untracked());
-    ui.answer_text.set(String::new());
-    ui.answer_user.set(String::new());
-    ui.answer_password.set(String::new());
-    answers
+/// What is typed into a prompt card's fields; the tab's prompt bar and the link peek each have their own.
+#[derive(Clone, Copy)]
+pub(super) struct Answers {
+    text: Signal<String>,
+    user: Signal<String>,
+    password: Signal<String>,
+}
+
+impl Answers {
+    fn new() -> Self {
+        Answers { text: signal(String::new()), user: signal(String::new()), password: signal(String::new()) }
+    }
+
+    pub(super) fn take(self) -> (String, String, String) {
+        let answers = (self.text.get_untracked(), self.user.get_untracked(), self.password.get_untracked());
+        self.text.set(String::new());
+        self.user.set(String::new());
+        self.password.set(String::new());
+        answers
+    }
 }
 
 fn answer_prompt(ui: Ui, id: u64, accept: bool) {
-    let (t, u, p) = take_answers(ui);
+    let (t, u, p) = ui.answers.take();
     act(ui, |b| b.answer(id, accept, false, &t, &u, &p));
 }
 
 fn always_allow(ui: Ui, id: u64) {
-    take_answers(ui);
+    ui.answers.take();
     act(ui, |b| b.answer(id, true, true, "", "", ""));
 }
 
 fn silence_prompt(ui: Ui, id: u64) {
-    take_answers(ui);
+    ui.answers.take();
     act(ui, |b| b.silence(id));
 }
 
@@ -2671,77 +2865,93 @@ fn prompt_enter(ui: Ui, prompt: Memo<Option<browser_core::prompts::Prompt>>) -> 
     .into_element()
 }
 
+/// A page's question: its origin, what it asks and its fields, with Block, the answers and, for a
+/// permission the site may keep, Always Allow.
+pub(super) fn prompt_card(
+    answers: Answers,
+    prompt: &browser_core::prompts::Prompt,
+    reply: impl Fn(bool) + Copy + 'static,
+    silence: impl Fn() + 'static,
+    always: Option<impl Fn() + 'static>,
+) -> View {
+    let ask = prompt.ask();
+    let glyph = icons::glyph(browser_core::glyphs::glyph(&prompt.kind));
+    let message = prompt.message.clone().filter(|m| !m.is_empty()).or_else(|| browser_core::prompts::meaning(&prompt.kind).map(str::to_owned));
+    if prompt.kind == "text" && answers.text.get_untracked().is_empty() {
+        answers.text.set(prompt.default.clone().unwrap_or_default());
+    }
+    let fields: Vec<AnyElement> = match prompt.kind.as_str() {
+        "text" => vec![text_field(answers.text, "Answer", 320.).into_element()],
+        "credentials" => {
+            vec![text_field(answers.user, "User name", 320.).into_element(), text_field(answers.password, "Password", 320.).masked(true).into_element()]
+        }
+        _ => Vec::new(),
+    };
+    let (accept, decline) = match prompt.kind.as_str() {
+        "alert" => ("OK", None),
+        "credentials" => ("Sign In", Some("Cancel")),
+        "camera" | "microphone" | "location" => ("Allow Once", Some("Deny")),
+        "resend form" => ("Send Again", Some("Cancel")),
+        _ => ("OK", Some("Cancel")),
+    };
+    let resend = prompt.kind == "resend form";
+    let remember = always.is_some();
+    let buttons = view()
+        .flex_row()
+        .items_center()
+        .gap_2()
+        .children((!resend).then(|| tarn_nsh_shared::controls::secure_ghost("Block requests from this page", silence)))
+        .children(decline.map(|name| tarn_nsh_shared::controls::secure_ghost(name, move || reply(false))))
+        .child(
+            secure_button(accept, move || reply(true), !remember && !resend)
+                .child(browser_core::prompts::return_answers(&prompt.kind).then(tarn_nsh_shared::controls::return_hint).flatten()),
+        )
+        .children(always.map(|always| secure_button("Always Allow", always, true)));
+    let insecure = prompt.insecure.then(|| body("This connection is not secure: the password would be sent unencrypted.").text_color(Secure::warning()));
+    let tile = tarn_nsh_shared::controls::tinted_tile(glyph, 32., if glyph == icons::TRIANGLE_ALERT { Secure::warning() } else { Secure::accent() });
+    let words = view()
+        .flex_col()
+        .flex_1()
+        .min_w(px(0.))
+        .gap(px(2.))
+        .child(
+            view()
+                .flex_row()
+                .flex_wrap()
+                .items_baseline()
+                .gap_1()
+                .child(body(prompt.origin.clone()).font_weight(FontWeight::BOLD).text_color(Secure::text()))
+                .child(body(ask).text_color(Secure::muted())),
+        )
+        .children(insecure)
+        .children(message.map(|m| small(m).text_color(Secure::muted())))
+        .children(fields);
+    secure_surface(PROMPT_RADIUS)
+        .flex_row()
+        .items_center()
+        .gap_3()
+        .px_3()
+        .py(px(10.))
+        .shadow(Theme::elevation(6., 18.))
+        .role(AccessibilityRole::Alert)
+        .child(tile)
+        .child(words)
+        .child(buttons)
+}
+
 fn prompt_bar(ui: Ui) -> AnyElement {
     let shown = computed(move || ui.snap.with(|s| s.prompt.clone()));
     let enter = prompt_enter(ui, shown);
     let card = dynamic(move || {
+        drop(ui.answers.take());
         let prompt = shown.get()?;
         let id = prompt.id;
-        let reply = move |accept: bool| answer_prompt(ui, id, accept);
         if prompt.kind == crate::browser::extensions::PROMPT_KIND {
             return Some(extensions::site_prompt(ui, &prompt));
         }
-        let ask = prompt.ask();
-        let glyph = icons::glyph(browser_core::glyphs::glyph(&prompt.kind));
-        let message = prompt.message.clone().filter(|m| !m.is_empty()).or_else(|| browser_core::prompts::meaning(&prompt.kind).map(str::to_owned));
-        if prompt.kind == "text" && ui.answer_text.get_untracked().is_empty() {
-            ui.answer_text.set(prompt.default.clone().unwrap_or_default());
-        }
-        let fields: Vec<AnyElement> = match prompt.kind.as_str() {
-            "text" => vec![text_field(ui.answer_text, "Answer", 320.).into_element()],
-            "credentials" => {
-                vec![text_field(ui.answer_user, "User name", 320.).into_element(), text_field(ui.answer_password, "Password", 320.).masked(true).into_element()]
-            }
-            _ => Vec::new(),
-        };
-        let (accept, decline) = match prompt.kind.as_str() {
-            "alert" => ("OK", None),
-            "credentials" => ("Sign In", Some("Cancel")),
-            "camera" | "microphone" | "location" => ("Allow Once", Some("Deny")),
-            _ => ("OK", Some("Cancel")),
-        };
         let remember = prompt.is_permission() && read(ui, |b| b.remembers(&prompt)).unwrap_or(false);
-        let buttons = view()
-            .flex_row()
-            .items_center()
-            .gap_2()
-            .child(tarn_nsh_shared::controls::secure_ghost("Block requests from this page", move || silence_prompt(ui, id)))
-            .children(decline.map(|name| tarn_nsh_shared::controls::secure_ghost(name, move || reply(false))))
-            .child(
-                secure_button(accept, move || reply(true), !remember)
-                    .child(browser_core::prompts::return_answers(&prompt.kind).then(tarn_nsh_shared::controls::return_hint).flatten()),
-            )
-            .children(remember.then(|| secure_button("Always Allow", move || always_allow(ui, id), true)));
-        let insecure = prompt.insecure.then(|| body("This connection is not secure: the password would be sent unencrypted.").text_color(Secure::warning()));
-        let tile = tarn_nsh_shared::controls::tinted_tile(glyph, 32., if glyph == icons::TRIANGLE_ALERT { Secure::warning() } else { Secure::accent() });
-        let words = view()
-            .flex_col()
-            .flex_1()
-            .min_w(px(0.))
-            .gap(px(2.))
-            .child(
-                view()
-                    .flex_row()
-                    .flex_wrap()
-                    .items_baseline()
-                    .gap_1()
-                    .child(body(prompt.origin.clone()).font_weight(FontWeight::BOLD).text_color(Secure::text()))
-                    .child(body(ask).text_color(Secure::muted())),
-            )
-            .children(insecure)
-            .children(message.map(|m| small(m).text_color(Secure::muted())))
-            .children(fields);
-        let card = secure_surface(PROMPT_RADIUS)
-            .flex_row()
-            .items_center()
-            .gap_3()
-            .px_3()
-            .py(px(10.))
-            .shadow(Theme::elevation(6., 18.))
-            .role(AccessibilityRole::Alert)
-            .child(tile)
-            .child(words)
-            .child(buttons);
+        let always = remember.then_some(move || always_allow(ui, id));
+        let card = prompt_card(ui.answers, &prompt, move |accept| answer_prompt(ui, id, accept), move || silence_prompt(ui, id), always);
         let card = if prompt.is_permission() { tarn_nsh_shared::request::pointing_card(ui.pointer, card) } else { card };
         Some(tarn_nsh_shared::motion::popping_up(view().mb_2().child(card)))
     });
@@ -2794,16 +3004,8 @@ fn find_bar(ui: Ui) -> AnyElement {
                 .text_color(Theme::text());
             let previous = format!("Previous match ({})", crate::shortcuts::display(crate::shortcuts::FIND_PREVIOUS));
             let next = format!("Next match ({})", crate::shortcuts::display(crate::shortcuts::FIND_NEXT));
-            let pill = view()
-                .flex_row()
-                .items_center()
-                .gap_2()
-                .w(px(FIND_WIDTH))
-                .h(px(36.))
-                .pl_3()
-                .pr_1()
-                .rounded(px(FIND_RADIUS))
-                .lifted((6., 18.))
+            let pill = view().flex_row().items_center().gap_2().w(px(FIND_WIDTH)).h(px(36.)).pl_3().pr_1().rounded(px(FIND_RADIUS)).lifted((6., 18.));
+            let pill = tarn_nsh_shared::glass::behind(pill, FIND_RADIUS, Theme::surface, || false)
                 .text_color(Theme::muted())
                 .child(icons::icon(icons::SEARCH, 14.))
                 .child(tarn_nsh_shared::motion::shake_on(move || ui.snap.with(|s| s.found == Some(0)), field))
@@ -2861,6 +3063,7 @@ fn content(ui: Ui) -> View {
         .child(when(move || !ui.editing.get(), move || panels::panel_view(ui)))
         .child(themed(move || tools::reader_view(ui)))
         .child(themed(move || devtools::json_view(ui)))
+        .child(themed(move || devtools::source_view(ui)))
         .child(themed(move || start_card(ui)))
         .child(themed(move || blocking::page(ui)))
         .child(themed(move || blocking::cert_page(ui)))
@@ -3044,7 +3247,7 @@ fn escape(ui: Ui) {
         tools::close_reader(ui);
     } else {
         act(ui, |b| {
-            if b.toast.is_some() {
+            if b.toast().is_some() {
                 b.dismiss_toast();
             } else if b.active_page().is_some_and(|p| p.loading) {
                 b.stop();
@@ -3064,7 +3267,7 @@ fn cycle_focus(ui: Ui, back: bool) {
     let editing = ui.editing.get_untracked();
     let from = if editing {
         Region::Address
-    } else if ROW_FOCUS.with_borrow(|f| f.contains_key(&ui.window)) {
+    } else if ui.row_focus.with_untracked(Option::is_some) {
         Region::Sidebar
     } else {
         Region::Page
@@ -3130,6 +3333,7 @@ fn core() -> Rc<Core<Data>> {
     CORE.with_borrow_mut(|core| {
         core.get_or_insert_with(|| {
             let opened = Browser::open_core(&crate::data::root());
+            engine::startup::mark("store open");
             crate::data::wipe_retired(&crate::data::root(), &opened.disk);
             crate::filter_updates::start(opened.clone());
             window_icon(browser_core::prefs::ORIGINAL_LOGO.on(&opened.disk));
@@ -3314,10 +3518,10 @@ fn themes(core: &Core<Data>) -> crate::browser::themes::Themes {
         .unwrap_or_else(|| crate::browser::themes::Themes::open(&core.disk, &crate::data::root().join("filters")))
 }
 
-/// Opens an AI agent's window (S31); false when its throwaway profile could not be made.
-fn open_agent_window(opening: u64) -> bool {
+/// Opens an AI agent's window (S31); false when its profile or space could not be made.
+fn open_agent_window(opening: u64, profile: Option<store::Id>) -> bool {
     let core = core();
-    let Some(browser) = Browser::new_agent(core.clone(), SavedWindow::default(), themes(&core)) else { return false };
+    let Some(browser) = Browser::new_agent(core.clone(), SavedWindow::default(), themes(&core), profile) else { return false };
     let browser = Cell::new(Some(browser));
     let mut attributes = WindowAttributes::default();
     attributes.close_on_press = Some(false);
@@ -3344,6 +3548,7 @@ fn new_ui(row: SavedWindow, torn: Option<browser_core::tabs::Torn>) -> Ui {
 }
 
 fn ui_for(window: u64, mut browser: Browser) -> Ui {
+    crate::webview::filters::prepare_builtin();
     browser.downloads = BROWSERS.with_borrow(|windows| windows.values().next().map(|b| b.downloads.clone())).unwrap_or_default();
     let auto_hide = browser.auto_hide_sidebar() || browser.tabs_on_top();
     BROWSERS.with_borrow_mut(|windows| windows.insert(window, browser));
@@ -3384,9 +3589,8 @@ fn ui_for(window: u64, mut browser: Browser) -> Ui {
         address_ref: element_ref(),
         command_ref: element_ref(),
         find_ref: element_ref(),
-        answer_text: signal(String::new()),
-        answer_user: signal(String::new()),
-        answer_password: signal(String::new()),
+        answers: Answers::new(),
+        peek_answers: Answers::new(),
         find_tabs: signal(false),
         css: signal(None),
         site_more: signal(false),
@@ -3399,10 +3603,13 @@ fn ui_for(window: u64, mut browser: Browser) -> Ui {
         shortcut_text: signal(String::new()),
         shortcut_error: signal(None),
         card_back: signal(false),
+        card_shown: signal(false),
+        ticked: signal(None),
         reader_size: signal(2),
         reader_width: signal(0),
         reader_speed: signal(0),
         speaking: signal(false),
+        speech_paused: signal(None),
         toast_timer: signal(0),
         toast_clock: signal(None),
         pointer: tarn_nsh_shared::request::pointer(PROMPT_RADIUS),
@@ -3434,9 +3641,13 @@ fn ui_for(window: u64, mut browser: Browser) -> Ui {
         space_draft: signal(None),
         area: signal((0., 0.)),
         dragging: signal(None),
+        row_focus: signal(None),
         split_drop: signal(None),
         page_drop: signal(None),
         tear_hint: signal(None),
+        switcher_shots: signal(HashMap::new()),
+        mark_drag: signal(None),
+        mark_drop: signal(None),
         size: signal((0., 0.)),
         resizing: signal(None),
         floating: signal(Default::default()),
@@ -3515,6 +3726,7 @@ fn browser_window(ui: Ui) -> AnyElement {
     let here = current_window();
     keep_placement(ui, here.clone());
     WINDOW_REFS.with_borrow_mut(|refs| refs.insert(ui.window, here.clone()));
+    engine::startup::mark("first window render");
     match_backing(ui);
     here.on_focus_change(move |focused| {
         if focused {
@@ -3552,8 +3764,10 @@ fn browser_window(ui: Ui) -> AnyElement {
     });
     drop(set_interval(engine::lifecycle::PING_EVERY, move || ping(ui)));
     drop(set_interval(SAMPLE_TICK, move || {
-        if ui.speaking.get_untracked() && !crate::speech::speaking() {
+        let reading = ui.snap.with_untracked(|s| s.reader.as_ref().map(|r| r.key));
+        if ui.speaking.get_untracked() && ui.speech_paused.get_untracked().is_none_or(|(key, _)| Some(key) != reading) && !crate::speech::speaking() {
             ui.speaking.set(false);
+            ui.speech_paused.set(None);
         }
         sample(ui);
     }));
@@ -3566,8 +3780,13 @@ fn browser_window(ui: Ui) -> AnyElement {
     for (urls, dropped) in PENDING_LINKS.take() {
         deliver_links(ui, &urls, dropped);
     }
+    if let Some(mode) = PENDING_MODE.take() {
+        act(ui, mode);
+    }
     let launch = LAUNCH_ARGS.take();
-    if !launch.is_empty() {
+    if let Some(mode) = window_mode(&launch) {
+        act(ui, mode);
+    } else if !launch.is_empty() {
         open_app_links(launch);
     }
     if browser_core::onboarding::needed(&core().disk)
@@ -3711,10 +3930,25 @@ pub fn App() -> impl IntoElement {
     view().size_full().child(when(move || ui.open.get(), move || browser_window(ui)))
 }
 
+fn window_mode(args: &[String]) -> Option<fn(&mut Browser)> {
+    match args {
+        [arg] if arg == browser_core::incoming::PRIVATE_WINDOW_ARG => Some(Browser::private_space),
+        [arg] if arg == browser_core::incoming::BURNER_WINDOW_ARG => Some(Browser::open_burner),
+        _ => None,
+    }
+}
+
 fn open_app_links(args: Vec<String>) {
     let windows = WINDOWS.with_borrow(Vec::clone);
     hide_closed_main(&windows);
     let now = std::time::Instant::now();
+    if let Some(mode) = window_mode(&args) {
+        if INCOMING.with_borrow_mut(|seen| browser_core::incoming::admit(seen, now, 1)) == 1 {
+            PENDING_MODE.set(Some(mode));
+            open_browser_window(Browser::window_row(&core(), SavedWindow::default()), None);
+        }
+        return;
+    }
     let (urls, dropped) = if args.is_empty() {
         if INCOMING.with_borrow_mut(|seen| browser_core::incoming::admit(seen, now, 1)) == 0 {
             return;
@@ -3788,6 +4022,26 @@ mod tests {
     }
 
     #[test]
+    fn the_peeks_answers_leave_the_tabs_prompt_alone() {
+        let runtime = nsh_core::element::Runtime::default();
+        let _entered = runtime.enter();
+        let (tab, peek) = (super::Answers::new(), super::Answers::new());
+        tab.user.set("me".to_owned());
+        peek.text.set("peeked".to_owned());
+        assert_eq!(peek.take().0, "peeked");
+        assert_eq!(tab.take().1, "me", "answering the peek keeps what the tab's prompt has typed");
+    }
+
+    #[test]
+    fn only_the_desktop_entrys_window_actions_open_a_private_or_burner_window() {
+        let args = |a: &[&str]| a.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        assert!(super::window_mode(&args(&["--private-window"])).is_some());
+        assert!(super::window_mode(&args(&["--burner-window"])).is_some());
+        assert!(super::window_mode(&args(&["--private-window", "https://a.test/"])).is_none(), "links still open as links");
+        assert!(super::window_mode(&args(&["https://a.test/"])).is_none());
+    }
+
+    #[test]
     fn links_go_to_the_focused_usable_window_else_the_first() {
         assert_eq!(super::link_window(&[1, 2, 3], 2), Some(2));
         assert_eq!(super::link_window(&[1, 3], 2), Some(1), "the focused window shows a burner tab or is closed");
@@ -3809,6 +4063,36 @@ mod tests {
         assert_eq!(order, [id(super::RowKind::Tab(pinned)), id(super::RowKind::Folder(folder)), "tidy".to_owned(), id(super::RowKind::Tab(first))]);
         b.set_pref(browser_core::prefs::SIDEBAR_TOOLBAR, false);
         assert_eq!(super::keyboard_order(&crate::snapshot::snapshot(&b, true)), order, "the Classic toolbar keeps the same sidebar, Tidy included");
+    }
+
+    #[test]
+    fn a_long_tab_list_builds_the_rows_in_view_and_the_active_and_focused_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut b = crate::browser::Browser::open(dir.path());
+        let tabs: Vec<_> = (0..200).map(|n| b.new_tab(&format!("https://row{n}.test/")).unwrap()).collect();
+        b.activate(tabs[10]);
+        let snap = crate::snapshot::snapshot(&b, true);
+        let rows: Vec<_> = super::loose_rows(&snap).into_iter().map(|r| (false, r)).collect();
+        let at = |key| rows.iter().position(|(_, r)| r.kind == super::RowKind::Tab(key)).unwrap();
+        let built = |slots: &[super::Slot]| {
+            slots
+                .iter()
+                .filter_map(|s| if let super::Slot::Row(_, r) = s { Some(r.kind.clone()) } else { None })
+                .map(|k| rows.iter().position(|(_, r)| r.kind == k).unwrap())
+                .collect::<Vec<_>>()
+        };
+        let row = super::Theme::tab_row() + super::ROW_GAP;
+        let focus = rows[at(tabs[150])].1.id();
+        let slots = super::slots(&rows, &std::collections::HashMap::new(), None, Some(focus), (row * 100., row * 10.));
+        let shown = built(&slots);
+        assert!((90..120).all(|ix| shown.contains(&ix)), "the rows in view, a view above and two below are built: {shown:?}");
+        assert!(shown.contains(&at(tabs[10])), "the active row stays built off screen");
+        assert!((at(tabs[150]) - 2..=at(tabs[150]) + 2).all(|ix| shown.contains(&ix)), "the focused row and its neighbours stay built");
+        assert!(shown.contains(&0) && shown.contains(&(rows.len() - 1)), "the list's ends stay built");
+        assert!(!shown.contains(&40) && !shown.contains(&170), "rows far from the view are spacers");
+        assert!(slots.iter().any(|s| matches!(s, super::Slot::Gap(..))));
+        let tall: f32 = slots.iter().map(|s| if let super::Slot::Gap(_, h) = s { *h + super::ROW_GAP } else { row }).sum();
+        assert!((tall - row * rows.len() as f32).abs() < row, "the spacers keep the list's height");
     }
 
     #[test]

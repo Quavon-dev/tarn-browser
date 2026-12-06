@@ -3,7 +3,7 @@
 
 use browser_core::command::host_tail;
 use browser_core::tabs::TabKey;
-use store::{Id, TabKind};
+use store::Id;
 use url::Url;
 
 use super::{Browser, START_URL};
@@ -15,7 +15,7 @@ impl Browser {
     }
 
     fn tab_host(&self, key: TabKey) -> Option<String> {
-        Url::parse(&self.tab_url(key)?).ok()?.host_str().map(str::to_owned)
+        browser_core::site::mute_host(&self.tab_url(key)?)
     }
 
     pub fn duplicate_tab(&mut self, key: TabKey) {
@@ -53,14 +53,9 @@ impl Browser {
     }
 
     pub fn rename_tab(&mut self, key: TabKey, typed: &str) {
-        let typed = typed.trim();
-        if typed.is_empty() {
-            return self.reset_tab_title(key);
-        }
-        let Some(tab) = self.model.tab(key).filter(|t| t.kind != TabKind::Tile) else { return };
+        let Some(tab) = self.model.tab(key) else { return };
         let title = self.pages.get(&key).map(|p| p.title.clone()).filter(|t| !t.is_empty()).unwrap_or_else(|| tab.title.clone());
-        self.core.store(key.private).set_tab_custom_title(key.id, &browser_core::tabs::custom_title(typed, &title)).ok();
-        self.model.reload_space(&self.core);
+        browser_core::sidebar::rename_tab(&mut self.model, &self.core, key, typed, &title);
     }
 
     pub fn reset_tab_title(&mut self, key: TabKey) {
@@ -68,14 +63,15 @@ impl Browser {
         self.model.reload_space(&self.core);
     }
 
-    /// Pings the shown page, as `engine::lifecycle::Hang` asks, every `PING_EVERY` while `active`.
-    pub fn ping_page(&mut self, now: std::time::Instant, active: bool) {
+    /// Pings the shown page, as `engine::lifecycle::Hang` asks, every `PING_EVERY` while `active`
+    /// and the user used the computer within `PING_WHILE_USED` (`input_idle` since the last input).
+    pub fn ping_page(&mut self, now: std::time::Instant, active: bool, input_idle: std::time::Duration) {
         match self
             .model
             .active
             .filter(|k| active && !engine::lifecycle::waits_on_dialog(self.pages.get(k).into_iter().flat_map(|p| &p.prompts).map(|p| p.kind.as_str())))
         {
-            Some(key) if self.hang.ping(key, now) => self.outbox.push((key, "ping", serde_json::json!({ "seq": 0 }))),
+            Some(key) if self.hang.ping_while_used(key, now, input_idle) => self.outbox.push((key, "ping", serde_json::json!({ "seq": 0 }))),
             Some(_) => {}
             None => self.hang.forget(),
         }
@@ -95,19 +91,19 @@ impl Browser {
         self.command("reloadFresh", serde_json::Value::Null);
     }
 
-    pub fn sleeping(&self, key: TabKey) -> bool {
-        self.model.active != Some(key) && !self.elsewhere.contains(&key) && !self.model.lifecycle.live().any(|k| k == key)
+    pub fn sleepable(&self, key: TabKey) -> bool {
+        browser_core::sidebar::sleepable(&self.model, &self.splits, key, self.model.active == Some(key) || self.elsewhere.contains(&key))
     }
 
     pub fn sleep_tabs(&mut self, keys: Vec<TabKey>) {
-        let awake: Vec<TabKey> = keys.into_iter().filter(|k| !self.sleeping(*k) && !self.elsewhere.contains(k) && !self.in_split(*k)).collect();
+        let awake: Vec<TabKey> = keys.into_iter().filter(|k| self.sleepable(*k)).collect();
         for key in awake {
             self.sleep_tab(key);
         }
     }
 
     pub fn can_sleep_others(&self, key: TabKey) -> bool {
-        self.model.other_tabs(key).into_iter().any(|k| !self.sleeping(k) && !self.elsewhere.contains(&k) && self.model.active != Some(k) && !self.in_split(k))
+        self.model.other_tabs(key).into_iter().any(|k| self.sleepable(k))
     }
 
     pub fn sleep_inactive_tabs(&mut self) {
@@ -181,7 +177,7 @@ impl Browser {
 
     pub fn muted_with(&self, key: TabKey, saved: &[String]) -> bool {
         let Some(host) = self.tab_host(key) else { return false };
-        saved.contains(&host) || self.pages.get(&key).is_some_and(|p| p.muted_host.as_deref() == Some(host.as_str()))
+        browser_core::site::site_muted(&host, saved, self.pages.get(&key).and_then(|p| p.muted_host.as_deref()))
     }
 
     pub fn tab_muted(&self, key: TabKey) -> bool {
@@ -193,10 +189,9 @@ impl Browser {
     }
 
     pub fn toggle_site_muted(&mut self, key: TabKey) {
-        let Some(url) = self.tab_url(key).and_then(|u| Url::parse(&u).ok()) else { return };
-        let (Some(profile), Some(host)) = (self.model.profile_of(&self.core, key), url.host_str().map(str::to_owned)) else { return };
+        let (Some(url), Some(profile), Some(host)) = (self.tab_url(key), self.model.profile_of(&self.core, key), self.tab_host(key)) else { return };
         let muted = !self.tab_muted(key);
-        let save = browser_core::site::saves_mute(muted, self.level_for(key, url.as_str()));
+        let save = browser_core::site::saves_mute(muted, self.level_for(key, &url));
         self.set_site_muted(key.private, profile, &host, muted, save);
         let shown = host_tail(host.trim_start_matches("www."), 40);
         self.show_toast(if muted { format!("Muted {shown}") } else { format!("Unmuted {shown}") }, None);
@@ -213,20 +208,16 @@ impl Browser {
     }
 
     fn set_site_muted(&mut self, private: bool, profile: Id, host: &str, muted: bool, save: bool) {
-        if save {
-            self.core.store(private).set_site_muted(profile, host, muted).ok();
-        }
-        let keys: Vec<TabKey> = self
-            .pages
-            .keys()
-            .copied()
-            .filter(|k| k.private == private && self.model.profile_of(&self.core, *k) == Some(profile) && self.tab_host(*k).as_deref() == Some(host))
-            .collect();
-        for key in keys {
-            if let Some(page) = self.pages.get_mut(&key) {
-                page.muted_host = (muted && !save).then(|| host.to_owned());
-            }
-        }
+        let keys = browser_core::site::tabs_on_host(
+            self.pages.keys().copied(),
+            private,
+            profile,
+            host,
+            |k| self.model.profile_of(&self.core, k),
+            |k| self.tab_host(k),
+        );
+        let tabs = self.pages.iter_mut().filter(|(k, _)| keys.contains(k)).map(|(_, p)| &mut p.muted_host);
+        browser_core::site::set_site_muted(self.core.store(private), profile, host, muted, save, tabs);
     }
 }
 
@@ -236,6 +227,12 @@ mod tests {
     use shield::ShieldLevel;
 
     use super::*;
+
+    impl Browser {
+        fn sleeping(&self, key: TabKey) -> bool {
+            self.model.active != Some(key) && !self.elsewhere.contains(&key) && !self.model.lifecycle.live().any(|k| k == key)
+        }
+    }
 
     fn browser() -> (tempfile::TempDir, Browser) {
         let dir = tempfile::tempdir().unwrap();
@@ -260,7 +257,7 @@ mod tests {
         assert!(b.model.tab(pinned).is_some(), "the pinned tab stays in the sidebar");
         assert!(b.sleeping(pinned));
         assert_eq!(b.model.active, Some(other));
-        assert!(b.toast.is_none() && b.model.closed_tabs.newest().is_none(), "nothing to reopen");
+        assert!(b.toast().is_none() && b.model.closed_tabs.newest().is_none(), "nothing to reopen");
         b.activate(pinned);
         b.close_tab(other);
         b.close_tab(pinned);
@@ -283,6 +280,17 @@ mod tests {
         assert!(urls(&b).contains(&"https://a.test/".to_owned()), "the close reopened since is skipped");
         b.undo();
         assert_eq!(urls(&b).len(), 3, "nothing is left to undo");
+    }
+
+    #[test]
+    fn mute_site_saves_only_a_web_host() {
+        let (_dir, mut b) = browser();
+        let web = b.model.active.unwrap();
+        visit(&mut b, web, "https://music.test/");
+        b.toggle_site_muted(web);
+        let shell = b.new_tab("tarn://settings").unwrap();
+        b.toggle_site_muted(shell);
+        assert_eq!(b.muted_sites(), ["music.test"]);
     }
 
     #[test]

@@ -24,8 +24,15 @@ use crate::data::Platform;
 pub const SUGGESTIONS: usize = 6;
 /// A phone or tablet keeps six tabs live unless Settings says otherwise, where the desktop clients keep ten.
 pub const LIVE_TABS_DEFAULT: usize = 1;
-pub const FILTER_SWITCHES: [(&str, &str, bool); 4] =
-    [("block_ads", "Ads", true), ("block_trackers", "Trackers", true), ("block_annoyances", "Cookie banners", true), ("block_malware", "Malware", true)];
+pub const FILTER_SWITCHES: [(&str, &str, bool); 7] = [
+    ("block_ads", "Ads", true),
+    ("block_trackers", "Trackers", true),
+    ("block_annoyances", "Cookie banners", true),
+    ("block_malware", "Malware", true),
+    ("block_popups", "Pop-ups and ad redirects", true),
+    ("block_adult", "Adult content", false),
+    (shield::groups::YOUTUBE_SETTING, "YouTube ads", true),
+];
 pub const BURNER_PREFIX: &str = "burner:";
 /// What Android's main process writes into a new private session's data folder before starting it: `prefs::looks` of the main store.
 pub const LOOKS_FILE: &str = "looks.json";
@@ -56,10 +63,14 @@ pub struct Page {
     pub cert_asking: bool,
     /// The page for a plain-HTTP load the site's Shield level kept from showing.
     pub https: Option<browser_core::https_page::HttpsPage>,
+    /// The warning page a listed site's load shows in place of the page: its address and list.
+    pub blocked: Option<(String, shield::Category)>,
     pub upgrade: browser_core::https_page::Upgrade,
     /// The engine committed its own error page for the failed load (Android), so it is a history
     /// entry Go Back leaves; iOS commits none.
     pub engine_error_page: bool,
+    /// The host muted at Lockdown, which is not saved: the mute lasts while the tab stays on it.
+    pub muted_host: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -86,7 +97,12 @@ pub struct ViewProps {
     pub zaps: BTreeMap<String, Vec<String>>,
     pub sort_downloads: bool,
     pub safe_browsing: bool,
+    /// Web Inspector may attach: the developer tools are on or the profile is the Developer profile.
+    pub inspectable: bool,
+    /// The YouTube ad script, while Block YouTube ads is on.
+    pub youtube: Option<String>,
     pub cert_exceptions: Vec<browser_core::cert_error::Exception>,
+    pub site_exceptions: Vec<String>,
     pub load: Option<Load>,
     /// The selection menu's assistant commands; none where the assistant may not see the page.
     pub assistant: Option<Vec<String>>,
@@ -105,7 +121,11 @@ pub struct ProfileProps {
     pub zaps: BTreeMap<String, Vec<String>>,
     pub sort_downloads: bool,
     pub safe_browsing: bool,
+    pub inspectable: bool,
+    pub youtube: Option<String>,
     pub cert_exceptions: Vec<browser_core::cert_error::Exception>,
+    /// Malware hosts the user chose Visit Anyway for, until quit.
+    pub site_exceptions: Vec<String>,
     pub assistant: Option<Vec<String>>,
 }
 
@@ -129,6 +149,15 @@ pub enum Effect {
     Open(String),
     PagePost(String, engine::tarn_ext::PageKind, String),
     PageServers(String, Value),
+    /// One batch of a page's text for the device's translator.
+    Translate {
+        key: TabKey,
+        page: String,
+        start: usize,
+        texts: Vec<String>,
+        source: String,
+        target: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -162,7 +191,8 @@ pub struct Shell<D: Platform> {
     pub open_offer: Option<(TabKey, String, String)>,
     pub found: Option<(usize, Option<usize>)>,
     pub undo: Option<(String, u64)>,
-    pub(crate) download_notices: Vec<(String, browser_core::toast::Tone)>,
+    /// Download notices waiting; a harmless one keeps the tab that was in front, which alone shows it.
+    pub(crate) download_notices: browser_core::toast::Queue<(String, browser_core::toast::Tone, Option<TabKey>, bool)>,
     pub(crate) cleared_downloads: Option<(String, (bool, Id), Vec<Download>)>,
     /// When links from other apps came, for `browser_core::incoming::admit_links`.
     pub(crate) incoming: Vec<std::time::Instant>,
@@ -176,7 +206,11 @@ pub struct Shell<D: Platform> {
     pub assistant_pages: Vec<(browser_core::assistant::Origin, browser_core::assistant::Pill, Option<String>)>,
     pub transfers: Vec<crate::scripts::Transfer>,
     pub transfers_moved: std::time::Instant,
+    /// When the warning page last showed; Visit Anyway ignores presses in the moments after.
+    pub warning_shown: std::time::Instant,
     pub reader: Option<crate::scripts::Reader>,
+    /// View Page Source: the tab and the markup it held.
+    pub source: Option<(TabKey, String)>,
     pub find_tabs: crate::scripts::FindTabs,
     pub picking: Option<(TabKey, u64)>,
     /// Capture Element waiting for its pick: the tab, the request and the visible page in CSS pixels.
@@ -184,6 +218,8 @@ pub struct Shell<D: Platform> {
     pub shots: HashMap<u64, crate::capture::Shot>,
     pub stills: browser_core::gesture::Stills<TabKey>,
     pub player: browser_core::media::Player,
+    pub(crate) auto_pip: browser_core::media::AutoPip,
+    pub translation: crate::translate::Translation,
     /// Insert Snippet waiting for its answer: the tab and the request.
     pub inserting: Option<(TabKey, u64)>,
     /// The tab and committed address Insert Snippet opened on.
@@ -200,6 +236,7 @@ pub struct Shell<D: Platform> {
     pub(crate) visits: HashMap<TabKey, Id>,
     pub(crate) crashed: HashSet<TabKey>,
     pub hang: engine::lifecycle::Hang<TabKey>,
+    input_at: Option<std::time::Instant>,
     back_forward: engine::lifecycle::BackForwardTrim<TabKey>,
     used: HashMap<TabKey, std::time::Instant>,
     /// What sleeping would lose on each background tab's committed page, read as the tab left the screen.
@@ -230,6 +267,7 @@ pub(crate) fn downloads_sink() -> Rc<dyn Fn(engine::Event)> {
 impl<D: Platform> Shell<D> {
     pub fn open(dir: &Path) -> Self {
         let core = Core::open(dir, false);
+        engine::startup::mark("store open");
         if D::private_process()
             && let Ok(file) = std::fs::File::open(dir.join(LOOKS_FILE))
         {
@@ -270,7 +308,7 @@ impl<D: Platform> Shell<D> {
             open_offer: None,
             found: None,
             undo: None,
-            download_notices: Vec::new(),
+            download_notices: Default::default(),
             cleared_downloads: None,
             incoming: Vec::new(),
             mini_windows: false,
@@ -279,13 +317,17 @@ impl<D: Platform> Shell<D> {
             assistant_pages: Vec::new(),
             transfers: Vec::new(),
             transfers_moved: std::time::Instant::now(),
+            warning_shown: std::time::Instant::now(),
             reader: None,
+            source: None,
             find_tabs: crate::scripts::FindTabs::default(),
             picking: None,
             capturing: None,
             shots: HashMap::new(),
             stills: Default::default(),
             player: Default::default(),
+            auto_pip: Default::default(),
+            translation: crate::translate::Translation::new(crate::platform::translates()),
             inserting: None,
             snippet_page: None,
             switched_at: None,
@@ -298,6 +340,7 @@ impl<D: Platform> Shell<D> {
             visits: HashMap::new(),
             crashed: HashSet::new(),
             hang: Default::default(),
+            input_at: None,
             back_forward: Default::default(),
             used: HashMap::new(),
             kept: HashMap::new(),
@@ -407,7 +450,14 @@ impl<D: Platform> Shell<D> {
             zaps,
             sort_downloads: self.setting_on(crate::scripts::SORT_DOWNLOADS),
             safe_browsing: browser_core::onboarding::privacy::BLOCK_DANGEROUS.on(&self.core.disk),
+            inspectable: self.developer() || rt.profile.is_dev,
+            youtube: self.filter_switch(shield::groups::YOUTUBE_SETTING).then(|| self.core.youtube_script.borrow().clone()),
             cert_exceptions: self.cert_exceptions_of(private, profile_id),
+            site_exceptions: {
+                let mut hosts: Vec<String> = rt.rules.exceptions.borrow().iter().cloned().collect();
+                hosts.sort();
+                hosts
+            },
             assistant: None,
         })
     }
@@ -436,7 +486,10 @@ impl<D: Platform> Shell<D> {
                 zaps: props.zaps.clone(),
                 sort_downloads: props.sort_downloads,
                 safe_browsing: props.safe_browsing,
+                inspectable: props.inspectable,
+                youtube: props.youtube.clone(),
                 cert_exceptions: props.cert_exceptions.clone(),
+                site_exceptions: props.site_exceptions.clone(),
                 load: self.loads.get(&key).filter(|_| !self.filters_held).cloned(),
                 assistant: self.model.assistant_menu_for(&self.core, props.assistant.as_ref(), &self.tab_url(key)),
                 extension_menu: self.extension_menu(key),
@@ -447,6 +500,9 @@ impl<D: Platform> Shell<D> {
     fn open_current_profile(&self) {
         if let Some((private, id)) = self.model.profile() {
             self.core.open_profile(private, id, downloads_sink);
+            if let Some(store) = self.core.profiles.borrow().get(&(private, id)).map(|rt| rt.data.store_id()) {
+                crate::platform::warm_up(store);
+            }
         }
     }
 
@@ -461,7 +517,13 @@ impl<D: Platform> Shell<D> {
             self.back_forward.shown(*tab, now);
             self.used.insert(*tab, now);
         }
+        if self.model.active != Some(key) && self.pages.get(&key).is_some_and(|p| p.blocked.is_some()) {
+            browser_core::prompts::restart(&mut self.warning_shown, now);
+        }
         self.model.active = Some(key);
+        if self.notice.is_none() || self.download_notices.iter().any(|n| self.notice.as_ref() == Some(&n.0)) {
+            self.show_download_notice();
+        }
         if self.external.as_ref().is_some_and(|(k, _)| *k != key) {
             self.external = None;
         }
@@ -518,6 +580,7 @@ impl<D: Platform> Shell<D> {
         page.error = None;
         page.cert = None;
         page.https = None;
+        page.blocked = None;
         page.upgrade.clear();
         page.engine_error_page = false;
         page.loading = true;
@@ -684,7 +747,9 @@ impl<D: Platform> Shell<D> {
             }
             let order = self.model.visible_tab_order();
             let at = order.iter().position(|k| *k == a)?;
-            order[at + 1..].iter().chain(order[..at].iter().rev()).find(|k| !keys.contains(k)).copied()
+            let after = order[at + 1..].iter().find(|k| !keys.contains(k));
+            let before = order[..at].iter().rev().find(|k| !keys.contains(k));
+            if browser_core::prefs::CLOSE_SELECTS_PREVIOUS.on(&self.core.disk) { before.or(after) } else { after.or(before) }.copied()
         });
         let closed = tabs
             .iter()
@@ -757,11 +822,16 @@ impl<D: Platform> Shell<D> {
         self.extension_tab_gone(key, true);
         self.shielded.remove(&key);
         self.by_page.remove(&key);
+        self.download_notices.retain(|n| n.2 != Some(key));
         if self.reader.as_ref().is_some_and(|r| r.key == key) {
             self.reader = None;
         }
+        if self.source.as_ref().is_some_and(|(k, _)| *k == key) {
+            self.source = None;
+        }
         self.visits.remove(&key);
         self.crashed.remove(&key);
+        self.translation.forget(key);
     }
 
     pub fn reopen_closed(&mut self) -> bool {
@@ -815,14 +885,15 @@ impl<D: Platform> Shell<D> {
         !D::private_process()
     }
 
-    pub fn switch_space(&mut self, ix: usize) {
+    /// Whether the space had no tab, so the switch opened an empty one.
+    pub fn switch_space(&mut self, ix: usize) -> bool {
         if !self.model.spaces.get(ix).is_some_and(Self::shows) {
-            return;
+            return false;
         }
         let _span = (ix != self.model.space_ix).then(|| engine::startup::span(engine::startup::SPACE_SWITCH)).flatten();
         let leaving_burner = self.in_burner() && ix != self.model.space_ix;
         if self.model.switch_space(&self.core, ix).is_none() {
-            return;
+            return false;
         }
         if leaving_burner {
             self.drop_burner();
@@ -838,9 +909,13 @@ impl<D: Platform> Shell<D> {
         }
         self.ensure_extensions();
         match self.model.pick(|_| false) {
-            Some(key) => self.activate(key),
+            Some(key) => {
+                self.activate(key);
+                false
+            }
             None => {
                 self.new_tab(None);
+                true
             }
         }
     }
@@ -895,6 +970,59 @@ impl<D: Platform> Shell<D> {
         }
     }
 
+    /// Deletes the space, or with its profile's last space the profile (`Model::profile_deleted_with`),
+    /// only as the user was told (`profile`): nothing when that changed since.
+    pub fn delete_space_or_profile(&mut self, private: bool, id: Id, profile: Option<Id>) {
+        let ix = self.model.spaces.iter().position(|s| (s.private, s.space.id) == (private, id));
+        if ix.map(|ix| self.model.profile_deleted_with(ix)) != Some(profile) {
+            return;
+        }
+        match profile {
+            Some(profile) => drop(self.delete_profile(profile)),
+            None => self.delete_space(private, id),
+        }
+    }
+
+    /// Renames a profile or gives it another colour; false when another profile has the name.
+    pub fn edit_profile(&mut self, id: Id, name: &str, color: &str) -> bool {
+        let Some(name) = browser_core::profiles::profile_name(&self.core.disk, name, Some(id)) else { return false };
+        if self.core.disk.set_profile(id, &name, color).is_err() {
+            return false;
+        }
+        if let Some(rt) = self.core.profiles.borrow_mut().get_mut(&(false, id)) {
+            rt.profile.name = name;
+            rt.profile.color = color.into();
+        }
+        self.model.reload_spaces(&self.core);
+        true
+    }
+
+    /// The first space of the profile, which the profile switcher shows.
+    pub fn profile_space(&self, id: Id) -> Option<usize> {
+        self.model.spaces.iter().position(|s| !s.private && s.space.profile_id == id && Self::shows(s))
+    }
+
+    /// Deletes a profile with its spaces and tabs; its website data is emptied unless another
+    /// profile shares it. Never the last profile.
+    pub fn delete_profile(&mut self, id: Id) -> bool {
+        let Some(deleted) = browser_core::profiles::delete(&self.core.disk, id) else { return false };
+        for key in self.tabs_gone() {
+            self.forget(key);
+        }
+        self.drop_extensions(id);
+        self.core.profiles.borrow_mut().remove(&(false, id));
+        if !deleted.still_used {
+            D::wipe_persistent(&deleted.store);
+        }
+        self.model.reload_spaces(&self.core);
+        if self.model.current_space().is_none()
+            && let Some(ix) = self.model.spaces.iter().position(Self::shows)
+        {
+            self.switch_space(ix);
+        }
+        true
+    }
+
     /// Adds or updates a shared space (`Core::import_space`) and shows it; the tabs an update
     /// removed are let go.
     pub fn import_space(&mut self, profile: Id, shared: &browser_core::space_share::Shared, update: Option<Id>) {
@@ -930,7 +1058,8 @@ impl<D: Platform> Shell<D> {
         self.model.closed_tabs.retain(&self.model.spaces);
         if self.model.current_space().is_none() {
             let ix = self.model.spaces.iter().position(|s| Some((s.private, s.space.profile_id)) == profile).unwrap_or(0);
-            return self.switch_space(ix);
+            self.switch_space(ix);
+            return;
         }
         self.model.reload_space(&self.core);
         if self.model.active.is_some_and(|k| gone.contains(&k)) {
@@ -1032,6 +1161,22 @@ impl<D: Platform> Shell<D> {
             self.push_rules(id, std::time::Instant::now());
         }
         true
+    }
+
+    pub fn site_overrides(&self) -> Vec<(String, ShieldLevel)> {
+        let Some(profile) = self.model.profile() else { return Vec::new() };
+        let profiles = self.core.profiles.borrow();
+        let Some(rt) = profiles.get(&profile) else { return Vec::new() };
+        let mut list: Vec<_> = rt.overrides.borrow().iter().map(|(h, l)| (h.clone(), *l)).collect();
+        list.sort();
+        list
+    }
+
+    pub fn remove_site_override(&mut self, host: &str) {
+        let Some((private, id)) = self.model.profile() else { return };
+        if self.core.set_site_override(private, id, host, None).is_ok() && !private {
+            self.push_rules(id, std::time::Instant::now());
+        }
     }
 
     pub fn default_level(&self) -> ShieldLevel {
@@ -1309,11 +1454,18 @@ impl<D: Platform> Shell<D> {
         self.model.lifecycle.live().count() != before
     }
 
-    /// Pings the shown page, as `engine::lifecycle::Hang` asks, every `PING_EVERY` while `active`.
+    /// A touch on the page or the app coming to the front: the pings below go on while the user is there.
+    pub fn note_input(&mut self, now: std::time::Instant) {
+        self.input_at = Some(now);
+    }
+
+    /// Pings the shown page, as `engine::lifecycle::Hang` asks, every `PING_EVERY` while `active` and in use.
     pub fn ping_page(&mut self, now: std::time::Instant, active: bool) -> Vec<Effect> {
         match self.model.active.filter(|k| active && !engine::lifecycle::waits_on_dialog(self.prompts.iter().filter(|p| p.tab == *k).map(|p| p.kind.as_str())))
         {
-            Some(key) if self.hang.ping(key, now) => vec![Effect::Command(key, "ping", serde_json::json!({ "seq": 0 }))],
+            Some(key) if self.hang.ping_while_used(key, now, self.input_at.map_or(std::time::Duration::ZERO, |at| now.saturating_duration_since(at))) => {
+                vec![Effect::Command(key, "ping", serde_json::json!({ "seq": 0 }))]
+            }
             Some(_) => Vec::new(),
             None => {
                 self.hang.forget();
@@ -1350,6 +1502,7 @@ impl<D: Platform> Shell<D> {
             page.error = None;
             page.cert = None;
             page.https = None;
+            page.blocked = None;
         }
         Vec::new()
     }

@@ -4,6 +4,8 @@
 use std::time::Duration;
 
 use browser_core::github::{FetchError, Hop, Reply};
+#[cfg(target_os = "ios")]
+use nsh_core::prelude::blocking;
 use nsh_core::prelude::{run_on_main_thread, timer};
 #[cfg(target_os = "android")]
 use tarn_mobile_android::system;
@@ -35,6 +37,10 @@ mod system {
     pub fn stop_speaking() {
         SPOKEN.with(|s| s.borrow_mut().clear());
     }
+
+    pub fn pause_speaking() {}
+
+    pub fn resume_speaking() {}
 
     pub fn confirm_owner(_: &str) -> u64 {
         0
@@ -260,6 +266,77 @@ pub async fn pick_folder() -> Option<String> {
 
 pub fn stop_speaking() {
     drop(run_on_main_thread(system::stop_speaking));
+}
+
+pub fn pause_speaking() {
+    drop(run_on_main_thread(system::pause_speaking));
+}
+
+pub fn resume_speaking() {
+    drop(run_on_main_thread(system::resume_speaking));
+}
+
+/// Whether a page saves straight to a PDF; Android's WebView prints only through the system dialog
+/// (`docs/mobile-plan.md`).
+pub const SAVES_PDF: bool = !cfg!(target_os = "android");
+
+/// Whether a page's video can float in Picture in Picture; Android's WebView cannot (`docs/mobile-plan.md`).
+pub const PICTURE_IN_PICTURE: bool = !cfg!(target_os = "android");
+
+/// What may show behind the chrome: the wallpaper on Android (`ShellActivity`); nothing behind a
+/// full-screen iOS app (`docs/mobile-plan.md`).
+pub const BACKING: browser_core::theme::Backing =
+    if cfg!(target_os = "android") { browser_core::theme::Backing::Clear } else { browser_core::theme::Backing::Opaque };
+
+/// Lets the wallpaper show behind the chrome, or not; only Android has one to show.
+pub fn set_see_through(on: bool) {
+    #[cfg(target_os = "android")]
+    drop(run_on_main_thread(move || system::set_see_through(on)));
+    #[cfg(not(target_os = "android"))]
+    let _ = on;
+}
+
+/// Starts a page process for the store's pages ahead of its first tab; only Android's WebView offers it.
+pub fn warm_up(store: String) {
+    #[cfg(target_os = "android")]
+    drop(run_on_main_thread(move || system::warm_up(&store)));
+    #[cfg(not(target_os = "android"))]
+    let _ = store;
+}
+
+/// Whether pages translate on this device: iOS 26 in builds with the `translation` feature.
+pub fn translates() -> bool {
+    #[cfg(target_os = "ios")]
+    return system::translates();
+    #[cfg(not(target_os = "ios"))]
+    false
+}
+
+/// The user's preferred languages, first the one pages are translated into.
+pub fn preferred_languages() -> Vec<String> {
+    #[cfg(target_os = "ios")]
+    return system::preferred_languages();
+    #[cfg(not(target_os = "ios"))]
+    vec!["en".to_owned()]
+}
+
+/// `code`'s name in the user's language, such as "German" for `de`.
+pub fn language_name(code: &str) -> String {
+    #[cfg(target_os = "ios")]
+    return system::language_name(code);
+    #[cfg(not(target_os = "ios"))]
+    code.to_owned()
+}
+
+/// Translates `texts` with the language packs already on the device; nothing is downloaded.
+pub async fn translate(texts: Vec<String>, source: String, target: String) -> Result<Vec<String>, engine::translation::TranslateError> {
+    #[cfg(target_os = "ios")]
+    return blocking(move || system::translate(&texts, &source, &target)).await.unwrap_or(Err(engine::translation::TranslateError::Failed));
+    #[cfg(not(target_os = "ios"))]
+    {
+        let _ = (texts, source, target);
+        Err(engine::translation::TranslateError::Failed)
+    }
 }
 
 /// Whether other apps hand Tarn web links: only on Android.

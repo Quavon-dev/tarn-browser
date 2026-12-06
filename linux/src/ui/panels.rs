@@ -623,7 +623,7 @@ fn tab_state(b: &Browser, key: browser_core::tabs::TabKey, spaces: &[(usize, Str
         drifted: b.pinned_drift(key).is_some(),
         grouped: tab.group_id.is_some(),
         muted: b.can_mute(key).then(|| b.tab_muted(key)),
-        sleepable: !active && !b.sleeping(key) && !b.in_split(key),
+        sleepable: b.sleepable(key),
         sleep_others: b.can_sleep_others(key),
         others: b.model.ephemeral_keys().iter().any(|k| *k != key),
         below: !b.model.tabs_below(key).is_empty(),
@@ -914,16 +914,13 @@ fn choice_row(name: &str, checked: bool, keys: Option<String>, press: impl Fn() 
 
 fn address_panel(ui: Ui) -> AnyElement {
     let site = ui.snap.with(|s| !s.host.is_empty());
-    let tool = |name: &'static str, command: Command, action: Action| {
-        menu_row(name, super::shortcut_of(ui, action), move || super::tools::run_from_menu(ui, command.clone()))
-    };
     let paste =
         menu_row("Paste and Go", None, move || super::paste_and_go(ui)).disabled(move || !ui.pasteable.get()).disabled_style(|s| s.text_color(Theme::faint()));
     popover()
         .child(
             group()
-                .child(tool("Copy Link", Command::CopyLink, Action::CopyLink))
-                .child(tool("Copy Clean Link", Command::CopyCleanLink, Action::CopyCleanLink))
+                .child(super::tools::copy_row(ui, "Copy Link", Command::CopyLink))
+                .child(super::tools::copy_row(ui, "Copy Clean Link", Command::CopyCleanLink))
                 .child(paste),
         )
         .children(site.then(|| group().child(menu_row("Site Settings…", None, move || show(ui, Panel::Shield)))))
@@ -1022,9 +1019,39 @@ fn shortcuts_panel(ui: Ui) -> AnyElement {
 }
 
 pub fn panel_view(ui: Ui) -> AnyElement {
+    let open = computed(move || Some(ui.panel.get()).filter(|p| *p != Panel::None));
+    tarn_nsh_shared::motion::presence_with(move || open.get(), |_| false, move |current, _| panel_card(ui, current, move || open.get().is_none()))
+}
+
+/// How deep in the Library a panel is, for which way its page turns; None outside the Library.
+fn library_depth(panel: Panel) -> Option<u8> {
+    match panel {
+        Panel::Library => Some(0),
+        Panel::Bookmarks(Some(_)) => Some(2),
+        Panel::History
+        | Panel::Bookmarks(None)
+        | Panel::ReadingList
+        | Panel::Archived
+        | Panel::Downloads
+        | Panel::Memory
+        | Panel::Notes
+        | Panel::SnippetList
+        | Panel::Import => Some(1),
+        _ => None,
+    }
+}
+
+fn panel_card(ui: Ui, current: ReadSignal<Panel>, leaving: impl Fn() -> bool + Copy + 'static) -> AnyElement {
+    let shown = std::cell::Cell::new(Panel::None);
     dynamic(move || {
         ui.rev.get();
-        let body = match ui.panel.get() {
+        let panel = current.get();
+        let before = shown.replace(panel);
+        let turn = (before != panel).then(|| library_depth(before).zip(library_depth(panel))).flatten().map(|(was, now)| now < was);
+        if panel != Panel::Settings && ui.card_shown.get_untracked() {
+            ui.card_shown.set(false);
+        }
+        let body = match panel {
             Panel::None => return None,
             Panel::Shield => shield_panel(ui),
             Panel::Settings => super::settings::settings_panel(ui),
@@ -1062,7 +1089,6 @@ pub fn panel_view(ui: Ui) -> AnyElement {
             Panel::Notes => super::library::notes_panel(ui),
             Panel::SnippetList => super::library::snippets_panel(ui),
         };
-        let panel = ui.panel.get_untracked();
         let (width, side) = match panel {
             Panel::Share => (320., Side::End),
             Panel::Address => (320., Side::Centre),
@@ -1095,7 +1121,11 @@ pub fn panel_view(ui: Ui) -> AnyElement {
             Side::Centre => area.items_center(),
             Side::End => area.items_end(),
         };
-        Some(area.child(tarn_nsh_shared::motion::popping_up(column)))
+        let area = area.pointer_events(move || if leaving() { PointerEvents::None } else { PointerEvents::Auto });
+        Some(area.child(match turn {
+            Some(backward) => tarn_nsh_shared::motion::turning_while(column, backward, leaving),
+            None => tarn_nsh_shared::motion::popping_up_while(column, leaving),
+        }))
     })
     .into_element()
 }

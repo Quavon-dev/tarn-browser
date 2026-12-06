@@ -95,8 +95,9 @@ pub extern "system" fn Java_dev_tarn_android_Native_verdict(mut env: JNIEnv, _: 
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_dev_tarn_android_Native_listed(mut env: JNIEnv, _: JClass, url: JString, from_shell: jboolean) -> jstring {
-    let category = string(&mut env, &url).and_then(|url| policy::listed(&url, from_shell != 0));
+pub extern "system" fn Java_dev_tarn_android_Native_listed(mut env: JNIEnv, _: JClass, url: JString, from_shell: jboolean, exceptions: JString) -> jstring {
+    let exceptions = string(&mut env, &exceptions).unwrap_or_default();
+    let category = string(&mut env, &url).and_then(|url| policy::listed(&url, from_shell != 0, &exceptions));
     java_string(&mut env, category.map(|c| c.as_str().to_owned()))
 }
 
@@ -236,6 +237,14 @@ pub extern "system" fn Java_dev_tarn_android_Native_pageTextScript(mut env: JNIE
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_tarn_android_Native_pageSourceScript(mut env: JNIEnv, _: JClass, page: JString) -> jstring {
+    let script = string(&mut env, &page)
+        .and_then(|p| url::Url::parse(&p).ok())
+        .and_then(|u| engine::page_scripts::page_source_script(&u, engine::page_scripts::SOURCE_MAX_CHARS));
+    java_string(&mut env, script)
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_tarn_android_Native_iconLinksScript(mut env: JNIEnv, _: JClass, page: JString) -> jstring {
     let script = string(&mut env, &page).and_then(|p| url::Url::parse(&p).ok()).and_then(|u| engine::page_scripts::icon_links_script(&u));
     java_string(&mut env, script)
@@ -293,6 +302,11 @@ pub extern "system" fn Java_dev_tarn_android_Native_assistantCommandsLabel(mut e
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_tarn_android_Native_insertSnippetLabel(mut env: JNIEnv, _: JClass) -> jstring {
+    java_string(&mut env, Some(engine::view_policy::INSERT_SNIPPET.to_owned()))
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_tarn_android_Native_maxMenuCommands(_: JNIEnv, _: JClass) -> jint {
     jint::try_from(engine::view_policy::MAX_MENU_COMMANDS).unwrap_or(jint::MAX)
 }
@@ -330,6 +344,11 @@ pub extern "system" fn Java_dev_tarn_android_Native_keepScript(mut env: JNIEnv, 
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_tarn_android_Native_popupSizeScript(mut env: JNIEnv, _: JClass) -> jstring {
+    java_string(&mut env, Some(engine::page_scripts::POPUP_SIZE_SCRIPT.to_owned()))
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_tarn_android_Native_liveItemsScript(mut env: JNIEnv, _: JClass, page: JString) -> jstring {
     let script = string(&mut env, &page).and_then(|p| url::Url::parse(&p).ok()).and_then(|u| engine::page_scripts::live_items_script(&u));
     java_string(&mut env, script)
@@ -344,6 +363,11 @@ pub extern "system" fn Java_dev_tarn_android_Native_scrollScript(mut env: JNIEnv
 pub extern "system" fn Java_dev_tarn_android_Native_mediaCommandScript(mut env: JNIEnv, _: JClass, action: JString, seconds: jdouble) -> jstring {
     let args = serde_json::json!({ "action": string(&mut env, &action), "seconds": seconds });
     java_string(&mut env, browser_core::page_ops::media_command(&args).map(engine::page_scripts::media_command_script))
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_tarn_android_Native_muteScript(mut env: JNIEnv, _: JClass, muted: jboolean) -> jstring {
+    java_string(&mut env, Some(engine::page_scripts::mute_script(muted != 0)))
 }
 
 /// `[x, y, width, height]` of an accepted snapshot rectangle, empty for the full page, null when refused.
@@ -398,6 +422,26 @@ fn theme_sheets(env: &mut JNIEnv, json: &JString) -> Vec<(String, String)> {
 pub extern "system" fn Java_dev_tarn_android_Native_themeStylesScript(mut env: JNIEnv, _: JClass, theme: JString) -> jstring {
     let theme = theme_sheets(&mut env, &theme);
     java_string(&mut env, engine::page_scripts::site_styles_script(&theme))
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_tarn_android_Native_alwaysVisibleScript(mut env: JNIEnv, _: JClass) -> jstring {
+    java_string(&mut env, Some(engine::page_scripts::ALWAYS_VISIBLE.to_owned()))
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_tarn_android_Native_tarnPageScript(
+    mut env: JNIEnv,
+    _: JClass,
+    source: JString,
+    view: jint,
+    levels: JString,
+    fallback: jint,
+) -> jstring {
+    let levels = string(&mut env, &levels).and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
+    let levels = engine::view_policy::Levels::parse(&levels, policy::level(fallback));
+    let script = string(&mut env, &source).and_then(|source| engine::page_scripts::tarn_page_script(source, policy::level(view), &levels));
+    java_string(&mut env, script)
 }
 
 #[unsafe(no_mangle)]

@@ -15,6 +15,8 @@ use shield::{Category, ShieldLevel};
 use store::{Id, Profile, WebEngine};
 use url::Url;
 
+use crate::tabs::TabKey;
+
 pub type Overrides = Rc<RefCell<HashMap<String, ShieldLevel>>>;
 pub type Hosts = Rc<RefCell<HashSet<String>>>;
 /// Pop-up rules by page origin, as stored in the `permissions` table under kind `popups`.
@@ -227,10 +229,73 @@ pub fn saves_mute(muted: bool, level: ShieldLevel) -> bool {
     !muted || level != ShieldLevel::Lockdown
 }
 
+/// The host Mute Site acts on: a web page's.
+pub fn mute_host(url: &str) -> Option<String> {
+    Url::parse(url).ok().filter(|u| matches!(u.scheme(), "http" | "https")).and_then(|u| u.host_str().map(str::to_owned))
+}
+
+/// Whether a tab on `host` is muted: saved for its profile, or muted on the tab alone (`unsaved`)
+/// at Lockdown, which saves nothing.
+pub fn site_muted(host: &str, saved: &[String], unsaved: Option<&str>) -> bool {
+    saved.iter().any(|h| h == host) || unsaved == Some(host)
+}
+
+/// Mutes or unmutes `host` in the profile, saved when `save` is set, and sets the unsaved mute of
+/// each of the profile's open `tabs` on it.
+pub fn set_site_muted<'a>(store: &store::Store, profile: Id, host: &str, muted: bool, save: bool, tabs: impl IntoIterator<Item = &'a mut Option<String>>) {
+    if save {
+        store.set_site_muted(profile, host, muted).ok();
+    }
+    for unsaved in tabs {
+        *unsaved = (muted && !save).then(|| host.to_owned());
+    }
+}
+
+/// The tabs among `keys` that show `host` in `profile`, on the private side or the regular one.
+pub fn tabs_on_host(
+    keys: impl IntoIterator<Item = TabKey>,
+    private: bool,
+    profile: Id,
+    host: &str,
+    profile_of: impl Fn(TabKey) -> Option<Id>,
+    host_of: impl Fn(TabKey) -> Option<String>,
+) -> Vec<TabKey> {
+    keys.into_iter().filter(|k| k.private == private && profile_of(*k) == Some(profile) && host_of(*k).as_deref() == Some(host)).collect()
+}
+
+/// Ends a tab's unsaved mute once it shows a page of another host than the one muted.
+pub fn keep_unsaved_mute(unsaved: &mut Option<String>, url: &str) {
+    if unsaved.is_some() && *unsaved != mute_host(url) {
+        *unsaved = None;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use store::Store;
+
+    #[test]
+    fn a_site_mute_reaches_the_profiles_tabs_on_its_host() {
+        let key = |id, private| TabKey { id, private };
+        let (a, b, c, d) = (key(1, false), key(2, false), key(3, true), key(4, false));
+        let profile_of = |k: TabKey| Some(if k.id == 4 { 9 } else { 1 });
+        let host_of = |k: TabKey| Some(if k.id == 2 { "b.test" } else { "a.test" }.to_owned());
+        assert_eq!(tabs_on_host([a, b, c, d], false, 1, "a.test", profile_of, host_of), [a]);
+        assert_eq!(tabs_on_host([a, b, c, d], true, 1, "a.test", profile_of, host_of), [c]);
+    }
+
+    #[test]
+    fn an_unsaved_mute_ends_when_the_tab_leaves_its_host() {
+        let mut unsaved = Some("a.test".to_owned());
+        keep_unsaved_mute(&mut unsaved, "https://a.test/next");
+        assert_eq!(unsaved.as_deref(), Some("a.test"));
+        keep_unsaved_mute(&mut unsaved, "https://b.test/");
+        assert_eq!(unsaved, None);
+        unsaved = Some("a.test".into());
+        keep_unsaved_mute(&mut unsaved, "about:blank");
+        assert_eq!(unsaved, None);
+    }
 
     fn sets() -> RefCell<Sets> {
         let set = |d: &str| DomainSet::from_bytes(&DomainSet::encode([d])).map(Arc::new);
@@ -260,6 +325,28 @@ mod tests {
     fn only_a_lockdown_mute_goes_unsaved() {
         assert!(saves_mute(true, ShieldLevel::Strict) && saves_mute(false, ShieldLevel::Lockdown));
         assert!(!saves_mute(true, ShieldLevel::Lockdown));
+    }
+
+    #[test]
+    fn a_site_mute_is_saved_or_held_by_its_open_tabs_alone() {
+        let store = Store::open_in_memory().unwrap();
+        let profile = store.create_profile("P", "uuid", false).unwrap().id;
+        assert_eq!(mute_host("https://a.test/x").as_deref(), Some("a.test"));
+        assert_eq!(mute_host("file:///a"), None);
+        assert_eq!(mute_host("tarn://settings"), None, "only a web page has a site to mute");
+        let mut tabs = [None, Some("old.test".to_owned())];
+        set_site_muted(&store, profile, "a.test", true, true, &mut tabs);
+        let saved = store.muted_sites(profile).unwrap();
+        assert_eq!(saved, ["a.test"]);
+        assert_eq!(tabs, [None, None], "a saved mute needs no tab to hold it");
+        assert!(site_muted("a.test", &saved, None) && !site_muted("b.test", &saved, None));
+        set_site_muted(&store, profile, "b.test", true, false, &mut tabs);
+        assert_eq!(store.muted_sites(profile).unwrap(), ["a.test"], "a Lockdown mute is not saved");
+        assert_eq!(tabs, [Some("b.test".to_owned()), Some("b.test".to_owned())]);
+        assert!(site_muted("b.test", &saved, tabs[0].as_deref()));
+        set_site_muted(&store, profile, "a.test", false, true, &mut tabs);
+        assert!(store.muted_sites(profile).unwrap().is_empty());
+        assert_eq!(tabs, [None, None]);
     }
 
     #[test]

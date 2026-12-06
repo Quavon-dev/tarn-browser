@@ -58,6 +58,15 @@ pub fn create(disk: &Store, new: &NewProfile, uuid: &str) -> Result<(Id, Id), st
     })
 }
 
+/// The Developer profile's first space, creating the profile with `uuid` as its data store when
+/// there is none yet.
+pub fn dev_space(disk: &Store, uuid: &str) -> Option<store::Space> {
+    match disk.profiles().ok()?.into_iter().find(|p| p.is_dev) {
+        Some(p) => disk.spaces(p.id).ok()?.into_iter().next(),
+        None => disk.create_dev_profile(uuid).ok().map(|(_, space)| space),
+    }
+}
+
 pub fn deletable(disk: &Store, id: Id) -> bool {
     let profiles = disk.profiles().unwrap_or_default();
     profiles.len() > 1 && profiles.iter().any(|p| p.id == id)
@@ -123,6 +132,15 @@ mod tests {
         assert!(!name_taken("Work", ["Home"]));
         assert!(!name_taken("  ", ["Home"]), "an empty name is missing, not taken");
     }
+    #[test]
+    fn the_developer_profile_is_created_once() {
+        let disk = Store::open_in_memory().unwrap();
+        disk.create_profile("Personal", "uuid-a", false).unwrap();
+        let space = dev_space(&disk, "uuid-dev").unwrap();
+        assert_eq!(dev_space(&disk, "uuid-other").map(|s| s.id), Some(space.id));
+        assert_eq!(disk.profiles().unwrap().iter().filter(|p| p.is_dev).count(), 1);
+    }
+
     #[test]
     fn profiles_are_created_with_their_first_space_and_deleted_with_their_settings() {
         let disk = Store::open_in_memory().unwrap();

@@ -24,7 +24,7 @@ use url::Url;
 use super::super::{Screen, Ui, bars};
 use crate::theme::{TEXT_TITLE, TOOLBAR_HEIGHT, Theme, themed};
 
-const OFFERED: [Command; 46] = [
+const OFFERED: [Command; 53] = [
     Command::ReturnToPinned,
     Command::OpenFile,
     Command::ReopenClosedTab,
@@ -35,16 +35,22 @@ const OFFERED: [Command; 46] = [
     Command::CaptureArea,
     Command::CaptureElement,
     Command::CaptureFullPage,
+    Command::Measure,
     Command::InsertSnippet,
     Command::Reader,
+    Command::ViewSource,
     Command::SaveForLater,
     Command::BurnerTab,
     Command::FindInTabs,
     Command::CopyLink,
     Command::CopyCleanLink,
     Command::ShowQrCode,
+    Command::SavePdf,
     Command::Snapshots,
     Command::ReadingList,
+    Command::BookmarkTab,
+    Command::BookmarkAllTabs,
+    Command::ManageBookmarks,
     Command::ToggleSplitView,
     Command::RotateSplitLayout,
     Command::RemoveFromSplitView,
@@ -54,6 +60,7 @@ const OFFERED: [Command; 46] = [
     Command::NextSearchEffect,
     Command::NextBackdrop,
     Command::SidebarChats,
+    Command::SidebarBookmarks,
     Command::Ask,
     Command::AskPage,
     Command::ShowHistory,
@@ -201,6 +208,14 @@ fn address_field(ui: Ui) -> impl IntoElement {
                 ui.read(|s| s.active_page().is_some_and(|p| p.article))
                     .then(|| chip_button(glyphs::BOOK_OPEN, "Reader", move || ui.read(|s| s.reader.is_some()), move || ui.act(|s| s.open_reader())))
             })
+        }))
+        .child(themed(move || {
+            dynamic(move || {
+                ui.read(|s| s.share_url().is_some()).then(|| {
+                    chip_button(glyphs::SHARE, "Share", move || ui.screen.get() == Screen::Share, move || ui.toggle(Screen::Share))
+                        .element_ref(&ui.popovers.share)
+                })
+            })
         }));
     view()
         .flex_row()
@@ -249,10 +264,7 @@ fn page_actions(ui: Ui) -> View {
         let name = if in_split(ui) { "Close Split View" } else { "Open Split View" };
         tool_button(glyphs::SPLIT_ADD, name, Placement::Left, move || toggle_split(ui)).disabled(move || ui.read(|s| s.model.active.is_none()))
     };
-    let share = tool_button(glyphs::SHARE, "Share", Placement::Left, move || ui.toggle(Screen::Share))
-        .disabled(move || ui.read(|s| s.share_url().is_none()))
-        .element_ref(&ui.popovers.share);
-    tools().child(dynamic(split)).child(share)
+    tools().child(dynamic(split))
 }
 
 pub(super) fn toolbar(ui: Ui) -> impl IntoElement {
@@ -303,6 +315,7 @@ fn state(ui: Ui) -> State {
         forward: s.active_page().is_some_and(|p| p.forward),
         no_page: s.active_url().is_empty(),
         quick_links: s.switch_on(browser_core::quick_links::SHOW),
+        developer: s.measures(),
         ..State::default()
     })
 }
@@ -311,8 +324,9 @@ fn offered(ui: Ui, command: Command) -> bool {
     OFFERED.contains(&command)
         && match command {
             Command::ToggleSplitView | Command::TabsOnTop => ui.wide(),
-            Command::SidebarChats => !ui.read_data(|s| s.tabs_on_top()),
+            Command::SidebarChats | Command::SidebarBookmarks => !ui.read_data(|s| s.tabs_on_top()),
             Command::Reader => ui.read(|s| s.offers_reader()),
+            Command::SavePdf => crate::platform::SAVES_PDF,
             Command::ZapElement => ui.read(|s| s.zappable()),
             Command::TakeScreenshot | Command::CaptureArea | Command::CaptureElement | Command::CaptureFullPage | Command::InsertSnippet => {
                 ui.read(|s| s.offers_capture())
@@ -505,8 +519,10 @@ fn run(ui: Ui, command: Command) {
         Command::CaptureArea => super::super::capture::capture_area(ui),
         Command::CaptureElement => super::super::capture::capture_element(ui),
         Command::CaptureFullPage => ui.act(|s| s.capture_full_page()),
+        Command::Measure => super::super::capture::measure(ui),
         Command::InsertSnippet => super::super::sheets::open_insert_snippet(ui),
         Command::Reader => ui.act(|s| s.open_reader()),
+        Command::ViewSource => ui.act(|s| s.view_source()),
         Command::SaveForLater => quiet(|s| {
             s.save_for_later(browser_core::now());
         }),
@@ -515,8 +531,12 @@ fn run(ui: Ui, command: Command) {
         Command::CopyLink => copy(ui, false),
         Command::CopyCleanLink => copy(ui, true),
         Command::ShowQrCode => ui.show(Screen::Qr),
+        Command::SavePdf => ui.act(|s| s.save_pdf()),
         Command::Snapshots => ui.show(Screen::Spaces),
         Command::ReadingList => ui.show(Screen::ReadingList),
+        Command::BookmarkTab => super::super::bookmarks::bookmark_tab(ui, None),
+        Command::BookmarkAllTabs => super::super::bookmarks::bookmark_all_tabs(ui),
+        Command::ManageBookmarks => ui.show(Screen::Bookmarks(None)),
         Command::ShowHistory => ui.show(Screen::History),
         Command::BackHistory => super::super::page_history::ask(ui, Some(true)),
         Command::ForwardHistory => super::super::page_history::ask(ui, Some(false)),
@@ -561,6 +581,10 @@ fn run(ui: Ui, command: Command) {
         }),
         Command::SidebarChats => ui.act(|s| {
             s.set_switch(browser_core::prefs::SIDEBAR_CHATS, !s.switch_on(browser_core::prefs::SIDEBAR_CHATS));
+            Vec::new()
+        }),
+        Command::SidebarBookmarks => ui.act(|s| {
+            s.set_switch(browser_core::prefs::SIDEBAR_BOOKMARKS, !s.switch_on(browser_core::prefs::SIDEBAR_BOOKMARKS));
             Vec::new()
         }),
         Command::AddQuickLink => ui.show(Screen::QuickLink(None)),

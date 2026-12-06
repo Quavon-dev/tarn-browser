@@ -97,6 +97,7 @@ fn main(ui: Ui) -> View {
                     let marks = ui.read_data(|s| s.bookmarks());
                     menu_count(Counts::new(&marks, [], 0, None), Shelf::ReadingList)
                 })))
+                .child(command_row("Bookmarks", glyphs::BOOKMARK, move || ui.show(Screen::Bookmarks(None))))
                 .child(command_row("History", glyphs::HISTORY, move || ui.show(Screen::History)))
                 .child(command_row("Downloads", glyphs::CIRCLE_ARROW_DOWN, move || ui.show(Screen::Downloads)).child(dynamic(move || {
                     let stages = ui.read(|s| s.transfers.iter().map(|t| t.state.stage()).collect::<Vec<_>>());
@@ -255,6 +256,13 @@ fn pills(ui: Ui) -> impl IntoElement {
                 })
             },
         ))
+        .child(dynamic(move || {
+            let (key, muted) = ui.read(|s| s.model.active.filter(|k| s.can_mute(*k)).map(|k| (k, s.tab_muted(k))))?;
+            Some(icon_pill(if muted { glyphs::VOLUME_2 } else { glyphs::VOLUME_X }, if muted { "Unmute Site" } else { "Mute Site" }, move || {
+                ui.act(|s| s.toggle_site_muted(key));
+                ui.show(Screen::Browse);
+            }))
+        }))
         .child(when(
             move || ui.read(|s| s.model.assistant_offered(&s.core, Some(&s.active_url()).filter(|u| !u.is_empty()).map(String::as_str))),
             move || icon_pill(glyphs::SPARKLES, "Ask Assistant", move || super::assistant::open(ui, false)),
@@ -352,6 +360,7 @@ fn capture(ui: Ui) -> View {
                 ui.act(|s| s.capture_full_page());
             }),
         ))
+        .child(when(move || ui.read_data(|s| s.measures()), move || row("Measure", "Measure", Box::new(move || super::capture::measure(ui)))))
 }
 
 fn more(ui: Ui) -> View {

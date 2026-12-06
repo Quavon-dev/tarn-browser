@@ -394,6 +394,12 @@ icons and brand mark are `crates/ui`'s own files. Deviations:
   in the tab's own profile store (none for a burner, in memory for the private space) and shows
   "Screenshot saved" with Show in Folder, through the component's `screenshot` command
   (`webkit_web_view_get_snapshot`, `docs/shared-core.md` §1).
+- A PDF opened as the page shows in WebKitGTK's PDF.js viewer where the distribution's WebKitGTK
+  is built with it, and downloads otherwise (`decide_response`); checked on Fedora 43 (WebKitGTK
+  2.54), not yet on the Debian, Ubuntu and Arch packages. The viewer's save button hands WebKit the
+  document it already holds as a `blob:` download, so it saves into Downloads with no new request,
+  under the per-tab download limit. As on macOS only a PDF shown as the page itself is saved, not one
+  the viewer shows in a frame (S11).
 - A page's element full screen (a video) fills the window alone: the sidebar, toolbar, error bar,
   toast and window padding hide and a split shows only the active pane; a prompt, notice, panel,
   the find bar, the command palette, Reader or another tab brings the shell back, as on macOS
@@ -444,20 +450,29 @@ scripts, styles and zaps; nothing under Lockdown; no private or burner data on d
 `linux/evidence/feature-*.png`. Deviations: no download pause/resume (gap: WebKitGTK's `WebKitDownload` offers only `cancel`, with no
 resume data and no way to continue the same transfer; fetching the URL again would be a new download,
 not a resume), Read Aloud only
-with `spd-say` (no pause yet), the Shield card (the Mac's deep-water card from `browser_core::shield_card`, words drawn as native
+with `spd-say`, the Shield card (the Mac's deep-water card from `browser_core::shield_card`, words drawn as native
 text over its SVG since NSH's SVG renderer draws no text) flips and takes a New Design but does not tilt yet, and Share card saves its front as a PNG through the save dialog (the
 desktop's image loaders draw the SVG); Settings replaces the page and uses the shared layout of
 `browser_core::settings_layout`: six tabs (your profile, Browsing, Appearance, Protection,
 Extensions & AI, Advanced), each with its panes under More and one search over all of them, without
 the Mac's cross-fade;
-the History, Downloads, Reading List and Archived Tabs panels replace the page, so they neither grow in nor slide; memory per tab only where the web
+the History, Downloads, Reading List and Archived Tabs panels replace the page, so they do not grow in, though moving
+between Library pages slides them in from the side as on macOS; memory per tab only where the web
 process can be told apart; Open in Tab of a link peek, and Open in Tarn of the mini window for a link
 from another app, load the page again in the new tab, since an NSH native component cannot yet hand its
 WebKit view to another, so the page's back history stays behind; the Ctrl+Tab switcher shows no page
 snapshots and the startup and frame trace is not wired yet. Those not built yet are in
 `docs/port-backlog.md`. Gap: no page translation. Linux desktops have no on-device translation
 service and WebKitGTK has none, and fetching a translation model would be a new connection
-(`AGENTS.md` hard rule 8), so Linux offers no Translate notice.
+(`AGENTS.md` hard rule 8), so Linux offers no Translate notice. Gap: no web process started ahead for a new tab. WebKitGTK 6
+(2.54) has no API to prewarm a web process; WebKit's prewarming of the macOS client is not exposed by
+`WebKitWebContext` or `WebKitNetworkSession`, so a new tab waits for its process to start. Gap: no
+Move Inspector to Other Side. WebKitGTK's `WebKitWebInspector` docks the inspector in the view or
+opens it in a window of its own (`attach`, `detach`) and offers no side to dock on; Show or Hide
+Inspector is offered. Gap: no
+Passkeys and security keys switch. WebKitGTK 2.54 exposes no WebAuthn to pages
+(`PublicKeyCredential` and `navigator.credentials` are undefined) and lists no feature that turns
+it on, so pages cannot sign in with passkeys and the switch would have nothing to turn on.
 
 **P3: iOS app.**
 - Phone and tablet layouts: tab switcher, bottom toolbar, sheets for settings and Shield.
@@ -528,7 +543,15 @@ inside a frame still counts as the main frame's, as it does for the existing gat
 its seq. Checked by display tests (an agent script answers; a refused navigation does not load; only a known
 main-frame one is reported) and by `browser::tests` (the agent window refuses pop-ups, Ctrl-click tabs,
 peeks, tear-off and permission prompts, and burns its profile on close); the window, bar and switch are not
-run against an agent.
+run against an agent. Let agents use your profile and Let agents use your tabs work as on macOS: Use My Logins
+opens the agent's window in a temporary space of the front window's profile (`Browser::new_agent`), whose
+views run no extension (the `extensions` prop) and whose visits are not recorded; Use My Tabs gates each tab
+of the user's the agent used (`Browser::agent_tabs`, its `agentSites`), shows the bar in every window of the
+user's and never reaches a private space's tab. Unlike macOS, a tab the agent used opens no pop-ups,
+Ctrl-click tabs or link peeks, so no new tab leaves the gate. Passkeys need no switch (WebKitGTK exposes no
+WebAuthn, checked by a display test), and Linux keeps no saved passwords or autofill. Checked by
+`browser::feature_tests` and that display test; the switches and the bar in the user's windows are not run
+against an agent.
 
 ## 7. Testing
 

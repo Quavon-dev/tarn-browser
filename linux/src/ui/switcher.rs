@@ -1,13 +1,16 @@
 // SPDX-FileCopyrightText: The Tarn contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use std::collections::HashMap;
 use std::time::Duration;
 
 use browser_core::switcher::{SHOW_DELAY, Switcher};
+use browser_core::tabs::TabKey;
+use nsh_core::JsonValue;
 use nsh_core::prelude::*;
 use tarn_nsh_shared::switcher::{Card, strip};
 
-use super::{Ui, act, peek, read};
+use super::{REFS, Ui, act, peek, read};
 use crate::browser::Browser;
 use crate::theme::themed;
 
@@ -47,13 +50,44 @@ fn watch(ui: Ui, at: u64) {
     });
 }
 
+/// Asks each card's page for a picture as the strip opens; a tab with no live page keeps its icon.
+fn ask_shots(ui: Ui, keys: Option<Vec<TabKey>>) {
+    let Some(keys) = keys else { return ui.switcher_shots.set(HashMap::new()) };
+    for key in keys {
+        if ui.switcher_shots.with_untracked(|s| s.contains_key(&key)) {
+            continue;
+        }
+        if let Some(web) = REFS.with_borrow(|refs| refs.get(&(ui.window, key)).map(|(_, r)| *r)) {
+            web.command("snapshot", JsonValue::Null);
+        }
+    }
+}
+
+/// A page's picture for its card, while the strip is open.
+pub(super) fn shot(ui: Ui, key: TabKey, png: &JsonValue) {
+    let Some(png) = png.as_str().filter(|p| p.starts_with("data:image/png;base64,")) else { return };
+    if ui.snap.with_untracked(|s| s.switcher.as_ref().is_some_and(|(cards, _)| cards.iter().any(|(k, ..)| *k == key))) {
+        ui.switcher_shots.update(|s| drop(s.insert(key, png.to_owned())));
+    }
+}
+
 pub(super) fn layer(ui: Ui) -> AnyElement {
     let open = computed(move || ui.snap.with(|s| s.switcher.clone()));
+    let keys = computed(move || open.with(|o| o.as_ref().map(|(cards, _)| cards.iter().map(|(k, ..)| *k).collect::<Vec<_>>())));
+    effect(move || {
+        let keys = keys.get();
+        untracked(|| ask_shots(ui, keys));
+    });
     themed(move || {
         let (cards, selected) = open.get()?;
         let cards = cards
             .into_iter()
-            .map(|(host, title)| Card { icon: ui.icons.with_untracked(|i| i.find(&host)).map(|icon| icon.to_string()), host, title })
+            .map(|(key, host, title)| Card {
+                icon: ui.icons.with_untracked(|i| i.find(&host)).map(|icon| icon.to_string()),
+                snapshot: ui.switcher_shots.with(|s| s.get(&key).cloned()),
+                host,
+                title,
+            })
             .collect();
         let pick = move |ix| {
             act(ui, |b| {

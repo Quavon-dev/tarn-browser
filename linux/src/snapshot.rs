@@ -96,17 +96,21 @@ pub struct ViewItem {
     pub link: bool,
     pub file: bool,
     pub muted: bool,
+    pub gestures: bool,
     /// The `assistantMenu` prop: the selection menu's commands, or null where the assistant may not see the page.
     pub assistant: Value,
     /// The `extensionMenu` prop: what the tab's extensions add to its context menu, or null.
     pub extension_menu: Value,
-    /// The `agentSites` prop: the sites an agent window's gate lets through, or null for no gate.
+    /// The `agentSites` prop: the sites the agent's gate on a tab it controls lets through, or null for no gate.
     pub agent_sites: Value,
+    pub extensions: bool,
     pub opener: String,
     pub active: bool,
     /// Its place in the split on screen.
     pub pane: Option<usize>,
 }
+
+pub type SwitcherCard = (TabKey, String, String);
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct PeekItem {
@@ -117,6 +121,7 @@ pub struct PeekItem {
     pub insecure: bool,
     /// The redirect an extension's sign-in window stops at; `Null` for a peek or mini window.
     pub auth_redirect: Value,
+    pub prompt: Option<browser_core::prompts::Prompt>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -169,6 +174,7 @@ pub struct Snapshot {
     pub level: String,
     pub overridden: bool,
     pub host: String,
+    pub bookmarked: bool,
     pub site_total: i64,
     pub zoom: f64,
     pub found: Option<u64>,
@@ -183,6 +189,8 @@ pub struct Snapshot {
     pub agent: Option<browser_core::agent::control::Banner>,
     pub folders: Vec<(Id, String)>,
     pub toast: Option<crate::browser::Toast>,
+    /// The toasts waiting behind the one shown, as many as the stack draws.
+    pub toasts_behind: Vec<crate::browser::Toast>,
     pub link: Option<(TabKey, String)>,
     pub reader: Option<crate::browser::ReaderView>,
     pub article: bool,
@@ -196,12 +204,14 @@ pub struct Snapshot {
     pub quick_links: Option<(std::rc::Rc<Vec<browser_core::quick_links::QuickLink>>, bool)>,
     pub link_peek: Option<PeekItem>,
     pub mini_window: Option<PeekItem>,
-    /// The recent-tab switcher's cards (host and title) and the selected one.
-    pub switcher: Option<(Vec<(String, String)>, usize)>,
+    /// The recent-tab switcher's cards (tab, host and title) and the selected one.
+    pub switcher: Option<(Vec<SwitcherCard>, usize)>,
     pub fullscreen: bool,
     pub devtools: bool,
     pub responsive: Option<devkit::responsive::Preset>,
     pub json: Option<std::rc::Rc<devkit::json_view::Tree>>,
+    /// The active tab's source (View Page Source) and whether it was cut.
+    pub source: Option<(std::rc::Rc<str>, bool)>,
     pub local_servers: Option<Vec<u16>>,
     /// The mini-player: its tab, title and whether it plays.
     pub media: Option<(TabKey, String, bool)>,
@@ -444,6 +454,7 @@ pub fn views(b: &Browser, shown: bool) -> Vec<ViewItem> {
     keys.sort_by_key(|k| k.id);
     let mut site = HashMap::new();
     let muted = b.muted_sites();
+    let gestures = b.pref(browser_core::prefs::GESTURES);
     keys.into_iter()
         .map(|key| {
             let page = b.pages.get(&key);
@@ -468,9 +479,11 @@ pub fn views(b: &Browser, shown: bool) -> Vec<ViewItem> {
                 link: page.is_some_and(|p| p.link),
                 file: page.is_some_and(|p| p.file),
                 muted: b.muted_with(key, &muted),
+                gestures,
                 assistant: page.and_then(|p| b.model.assistant_menu_for(&b.core, commands.as_ref(), &p.url)).map_or(Value::Null, Value::from),
                 extension_menu: b.extension_menu(key),
-                agent_sites: b.agent_sites.clone().map_or(Value::Null, Value::from),
+                agent_sites: b.agent_gate(key).map_or(Value::Null, Value::from),
+                extensions: b.model.agent_profile.is_none(),
                 opener: page.and_then(|p| p.opener).map(|k| format!("{}-{}", k.private, k.id)).unwrap_or_default(),
                 active: shown && (b.model.active == Some(key) || panes.contains(&key)),
                 pane: panes.iter().position(|k| *k == key).filter(|_| shown),
@@ -517,16 +530,18 @@ fn peek_item(b: &Browser) -> Option<PeekItem> {
         link: peek.link,
         file: false,
         muted: false,
+        gestures: b.pref(browser_core::prefs::GESTURES),
         assistant: Value::Null,
         extension_menu: Value::Null,
-        agent_sites: b.agent_sites.clone().map_or(Value::Null, Value::from),
+        agent_sites: b.agent_sites.clone().filter(|_| b.model.agent_profile.is_some()).map_or(Value::Null, Value::from),
+        extensions: b.model.agent_profile.is_none(),
         opener: peek.opener.map(|k| format!("{}-{}", k.private, k.id)).unwrap_or_default(),
         active: true,
         pane: None,
     };
     let tab = if peek.opener.is_some() { format!("{}{PEEK_TAB}", view.opener) } else { format!("{private}{MINI_TAB}{}", peek.profile.1) };
     let auth_redirect = peek.auth.as_ref().map_or(Value::Null, |(_, redirect)| Value::from(redirect.clone()));
-    Some(PeekItem { view, tab, title: browser_core::text::bounded_title(&peek.title), host, insecure, auth_redirect })
+    Some(PeekItem { view, tab, title: browser_core::text::bounded_title(&peek.title), host, insecure, auth_redirect, prompt: peek.prompt.clone() })
 }
 
 #[cfg(test)]
@@ -592,6 +607,7 @@ pub fn snapshot_with(b: &Browser, web_shown: bool, heavy: &HashSet<TabKey>) -> S
         level: page.level.as_str().to_owned(),
         overridden,
         site_total: b.model.active_profile(&b.core).zip(url::Url::parse(&page.url).ok()).map_or(0, |((private, p), url)| b.core.site_stopped(private, p, &url)),
+        bookmarked: !host.is_empty() && browser_core::bookmarks::find(&b.bookmarks(), &page.url).is_some(),
         host,
         zoom: if page.zoom > 0.0 { page.zoom } else { 1.0 },
         found: page.found,
@@ -604,12 +620,15 @@ pub fn snapshot_with(b: &Browser, web_shown: bool, heavy: &HashSet<TabKey>) -> S
         notice: b.notice.clone(),
         agent: b.agent_banner.clone(),
         folders: b.model.folders.iter().map(|f| (f.id, f.name.clone())).collect(),
-        toast: b.toast.clone(),
+        toast: b.toast().cloned(),
+        toasts_behind: b.toasts_behind(),
         link: b
             .hovered_link
             .get()
             .filter(|(key, _)| {
-                !b.pages.get(key).is_some_and(|p| p.blocked.is_some() || p.cert.is_some() || p.https.is_some()) && !b.json_pages.contains_key(key)
+                !b.pages.get(key).is_some_and(|p| p.blocked.is_some() || p.cert.is_some() || p.https.is_some())
+                    && !b.json_pages.contains_key(key)
+                    && !b.source_pages.contains_key(key)
             })
             .map(|(key, text)| (key, text.to_owned())),
         reader: b.reader.clone().filter(|r| Some(r.key) == key),
@@ -625,7 +644,9 @@ pub fn snapshot_with(b: &Browser, web_shown: bool, heavy: &HashSet<TabKey>) -> S
         mini_window,
         switcher: b.switcher.as_ref().filter(|open| open.shown).map(|open| {
             let card = |key: &TabKey| {
-                b.model.tab(*key).map(|t| (crate::ui::host_of(&t.url), browser_core::text::bounded_title(&tab_label(t, b, *key)))).unwrap_or_default()
+                let (host, title) =
+                    b.model.tab(*key).map(|t| (crate::ui::host_of(&t.url), browser_core::text::bounded_title(&tab_label(t, b, *key)))).unwrap_or_default();
+                (*key, host, title)
             };
             (open.order.iter().map(card).collect(), open.index)
         }),
@@ -633,6 +654,7 @@ pub fn snapshot_with(b: &Browser, web_shown: bool, heavy: &HashSet<TabKey>) -> S
         devtools: b.devtools_on(),
         responsive: b.responsive_preset(),
         json: b.active_json(),
+        source: b.active_source(),
         local_servers: b.local_servers.clone(),
         media: b.mini_player(),
         media_polls: b.player.polls(),

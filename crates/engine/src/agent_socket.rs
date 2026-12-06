@@ -76,7 +76,8 @@ pub(crate) fn data_dir_hash(data_dir: &str) -> u64 {
     fnv(data_dir.to_lowercase().as_bytes())
 }
 
-fn fnv(bytes: &[u8]) -> u64 {
+/// FNV-1a, which hashes the same bytes alike in every build.
+pub fn fnv(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3))
 }
 

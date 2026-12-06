@@ -285,7 +285,7 @@ fn card(deck: Deck, ix: usize, key: TabKey) -> View {
 fn face(ui: Ui, key: TabKey) -> impl IntoElement {
     let still = computed(move || super::still(ui, key));
     dynamic(move || match still.get() {
-        Some(still) => image(SharedString::from(still)).w_full().h_full().into_element(),
+        Some(still) => image(SharedString::from(still)).w_full().h_full().object_top().into_element(),
         None => placeholder(ui, key, false),
     })
 }

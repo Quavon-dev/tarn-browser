@@ -6,6 +6,7 @@ use std::rc::Rc;
 use browser_core::tabs::TabKey;
 use devkit::json_view::{MAX_BYTES, Tree};
 use devkit::responsive::{PRESETS, Preset, fit};
+use engine::page_scripts::SOURCE_MAX_CHARS;
 use engine::view_policy::MIN_PAGE_ZOOM;
 use serde_json::{Value, json};
 
@@ -33,6 +34,12 @@ impl Browser {
 
     pub fn current_is_dev(&self) -> bool {
         self.model.profile().and_then(|k| self.core.profiles.borrow().get(&k).map(|rt| rt.profile.is_dev)).unwrap_or(false)
+    }
+
+    pub fn toggle_inspector(&mut self) {
+        if self.devtools_on() {
+            self.command("toggleInspector", serde_json::Value::Null);
+        }
     }
 
     pub fn devtools_on(&self) -> bool {
@@ -77,6 +84,32 @@ impl Browser {
         if self.pages.get(&key).is_some_and(|p| p.url == url) {
             self.json_pages.insert(key, (url.to_owned(), Rc::new(tree)));
         }
+    }
+
+    /// Shows the active tab's source in place of its page, or the page again when it shows.
+    pub fn view_source(&mut self) {
+        let Some(key) = self.model.active else { return };
+        if self.active_source().is_some() {
+            self.source_pages.remove(&key);
+            return;
+        }
+        self.ask(key, Request::Source(key), "readSource", json!({ "maxChars": SOURCE_MAX_CHARS }));
+    }
+
+    pub(super) fn show_source(&mut self, key: TabKey, url: &str, text: &str) {
+        if text.is_empty() {
+            return self.show_toast("Tarn can't read this page's source.", None);
+        }
+        if self.pages.get(&key).is_some_and(|p| p.url == url) {
+            self.source_pages.insert(key, (url.to_owned(), Rc::from(text)));
+        }
+    }
+
+    /// The active tab's source and whether it was cut after `SOURCE_MAX_CHARS`, while the tab still shows the page it was read from.
+    pub fn active_source(&self) -> Option<(Rc<str>, bool)> {
+        let key = self.model.active?;
+        let (url, text) = self.source_pages.get(&key)?;
+        self.pages.get(&key).is_some_and(|p| p.url == *url).then(|| (text.clone(), text.encode_utf16().count() >= SOURCE_MAX_CHARS))
     }
 
     pub fn active_json(&self) -> Option<Rc<Tree>> {
@@ -149,10 +182,12 @@ impl Browser {
 
     pub(super) fn forget_devtools_page(&mut self, key: TabKey) {
         self.json_pages.remove(&key);
+        self.source_pages.remove(&key);
     }
 
     pub(super) fn forget_devtools(&mut self, key: TabKey) {
         self.json_pages.remove(&key);
+        self.source_pages.remove(&key);
         self.responsive_zoom.remove(&key);
     }
 }

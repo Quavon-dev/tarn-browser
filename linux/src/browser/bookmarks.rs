@@ -32,6 +32,14 @@ impl Browser {
         bookmarks::bookmark(store, profile, &marks, &url, &title, now())
     }
 
+    pub fn unbookmark_tab(&mut self) {
+        let Some((_, url)) = self.model.active.and_then(|k| self.tab_page(k)) else { return };
+        let marks = self.bookmarks();
+        if let Some((store, _)) = self.bookmark_store() {
+            bookmarks::unbookmark(store, &marks, &url);
+        }
+    }
+
     pub fn bookmark_all_tabs(&mut self) -> Option<Id> {
         let pages: Vec<(String, String)> = self.model.tabs.iter().filter_map(|t| self.tab_page(self.model.key(t))).collect();
         if pages.is_empty() {
@@ -56,6 +64,18 @@ impl Browser {
     pub fn move_bookmark(&mut self, id: Id, parent: Option<Id>) {
         if let Some((store, _)) = self.bookmark_store() {
             store.move_bookmark(id, parent).ok();
+        }
+    }
+
+    pub fn drop_bookmark(&mut self, id: Id, target: Id, place: bookmarks::Place) {
+        if let Some((store, _)) = self.bookmark_store() {
+            bookmarks::drop_bookmark(store, &self.bookmarks(), id, target, place);
+        }
+    }
+
+    pub fn bookmark_to_top(&mut self, id: Id) {
+        if let Some((store, _)) = self.bookmark_store() {
+            bookmarks::to_top(store, &self.bookmarks(), id);
         }
     }
 
