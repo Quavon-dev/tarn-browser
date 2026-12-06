@@ -522,6 +522,27 @@ fn the_window_reopens_on_its_space_and_tab() {
 }
 
 #[test]
+fn a_tab_whose_first_page_never_loaded_reopens_at_it() {
+    let dir = tempfile::tempdir().unwrap();
+    {
+        let mut b = Browser::open(dir.path());
+        let shown = active(&b);
+        b.on_event(shown, "committed", &json!({ "url": "https://a.test/", "title": "A" }));
+        b.navigate_in("https://ignored.test/", false);
+        b.new_tab(START_URL);
+        for typed in ["https://b.test/", "https://c.test/", "https://d.test/"] {
+            b.navigate_in(typed, false);
+        }
+        let other = b.new_tab(START_URL).unwrap();
+        b.load(other, "https://extension.test/");
+    }
+    let b = Browser::open(dir.path());
+    let mut urls: Vec<_> = b.model.tabs.iter().map(|t| t.url.as_str()).collect();
+    urls.sort();
+    assert_eq!(urls, [START_URL, "https://a.test/", "https://d.test/"], "a load the address field did not start is not kept before it commits");
+}
+
+#[test]
 fn only_the_most_recent_tabs_stay_live() {
     let (_dir, mut b) = browser();
     let first = active(&b);

@@ -66,6 +66,7 @@ pub struct Page {
     pub can_forward: bool,
     pub loading: bool,
     pub opening: bool,
+    pub committed: Option<String>,
     pub load: Option<(String, u64)>,
     pub level: ShieldLevel,
     /// The user paused ad, tracker and cookie-banner blocking on the site of the shell's last load.
@@ -598,7 +599,11 @@ impl Browser {
             Some(Input::Navigate(url)) if (new_tab || blank) && self.open_routed(url.as_str()) => {}
             Some(Input::Navigate(url) | Input::Search(url)) => {
                 match self.model.active.filter(|_| !new_tab) {
-                    Some(key) => self.load(key, url.as_str()),
+                    Some(key) => {
+                        self.load(key, url.as_str());
+                        let shown = self.pages.get(&key).and_then(|p| p.committed.clone());
+                        self.model.note_pending(&self.core, key, url.as_str(), shown.as_deref());
+                    }
                     None => {
                         self.new_tab(url.as_str());
                     }
@@ -1324,6 +1329,9 @@ impl Browser {
             page.muted_host = None;
         }
         page.url = url.clone();
+        if !finished {
+            page.committed = Some(url.clone());
+        }
         if !title.is_empty() || new_url {
             page.title = title.clone();
         }

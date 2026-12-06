@@ -591,7 +591,11 @@ impl<D: Platform> Shell<D> {
         match input {
             Some(Input::Navigate(url) | Input::Search(url)) => {
                 match self.model.active.filter(|_| !new_tab) {
-                    Some(key) => self.load_in(key, url.as_str(), None),
+                    Some(key) => {
+                        self.load_in(key, url.as_str(), None);
+                        let shown = self.pages.get(&key).and_then(|p| p.committed.clone());
+                        self.model.note_pending(&self.core, key, url.as_str(), shown.as_deref());
+                    }
                     None => {
                         self.new_tab(Some(url.as_str()));
                     }
