@@ -178,6 +178,9 @@ pub struct Extensions {
     repin: HashSet<String>,
     /// Check for Updates runs once the catalog it asked for arrives.
     check_after_catalog: bool,
+    /// Check for Updates is under way, and whether a step of the last one failed.
+    pub checking_updates: bool,
+    pub check_failed: bool,
     store_sheet: install::StoreSheet,
     store_confirmed: Option<(u64, String)>,
     catalog: Option<Index>,
@@ -717,6 +720,7 @@ impl Browser {
         ext.busy = None;
         ext.choice = None;
         ext.updates.clear();
+        ext.checking_updates = false;
         if let Some(p) = ext.pending.take() {
             cx.background_executor().spawn(async move { p.slot.discard() }).detach();
         }
@@ -803,6 +807,7 @@ impl Browser {
                 if current {
                     let mut ext = self.core.extensions.borrow_mut();
                     ext.busy = None;
+                    ext.check_failed |= ext.checking_updates;
                     ext.notices.push(why);
                     drop(ext);
                     self.next_update(cx);
@@ -974,6 +979,13 @@ impl Browser {
         if !self.extension_downloads() {
             return;
         }
+        {
+            let mut ext = self.core.extensions.borrow_mut();
+            if !ext.check_after_catalog {
+                ext.check_failed = false;
+            }
+            ext.checking_updates = true;
+        }
         let rows = self.core.disk.extensions(id).unwrap_or_default();
         let wants_catalog = catalog_configured() && rows.iter().any(|r| r.source.starts_with("official:"));
         if wants_catalog && !std::mem::take(&mut self.core.extensions.borrow_mut().check_after_catalog) {
@@ -983,7 +995,10 @@ impl Browser {
         let catalog = self.core.extensions.borrow().catalog.clone();
         let updates: Vec<(Install, String)> = rows.into_iter().filter_map(|row| Some((install::update_of(&row, catalog.as_ref())?, row.install_id))).collect();
         if updates.is_empty() {
-            self.core.extensions.borrow_mut().notices.push("Every extension is up to date.".into());
+            let mut ext = self.core.extensions.borrow_mut();
+            ext.checking_updates = false;
+            ext.notices.push("Every extension is up to date.".into());
+            drop(ext);
             return cx.notify();
         }
         self.core.extensions.borrow_mut().updates = updates;
@@ -992,12 +1007,22 @@ impl Browser {
 
     /// Checks the next queued update once nothing else is being installed or confirmed.
     fn next_update(&mut self, cx: &mut Context<Self>) {
-        let next = {
-            let mut ext = self.core.extensions.borrow_mut();
-            (ext.busy.is_none() && ext.pending.is_none() && !ext.updates.is_empty()).then(|| ext.updates.remove(0))
-        };
-        if let Some((what, install_id)) = next {
+        loop {
+            let next = {
+                let mut ext = self.core.extensions.borrow_mut();
+                (ext.busy.is_none() && ext.pending.is_none() && !ext.updates.is_empty()).then(|| ext.updates.remove(0))
+            };
+            let Some((what, install_id)) = next else { break };
             self.install_extension(what, Some(install_id), cx);
+            let mut ext = self.core.extensions.borrow_mut();
+            if ext.busy.is_some() || ext.pending.is_some() {
+                return;
+            }
+            ext.check_failed |= ext.checking_updates;
+        }
+        let mut ext = self.core.extensions.borrow_mut();
+        if ext.busy.is_none() && ext.pending.is_none() && ext.updates.is_empty() {
+            ext.checking_updates = false;
         }
     }
 
@@ -1022,7 +1047,8 @@ impl Browser {
 
     pub fn fetch_catalog(&mut self, cx: &mut Context<Self>) {
         if !catalog_configured() || !self.extension_downloads() || self.core.extensions.borrow().busy.is_some() {
-            self.core.extensions.borrow_mut().check_after_catalog = false;
+            let mut ext = self.core.extensions.borrow_mut();
+            ext.checking_updates &= !std::mem::take(&mut ext.check_after_catalog);
             return;
         }
         self.core.extensions.borrow_mut().busy = Some(LOADING_CATALOG.into());
@@ -1049,7 +1075,10 @@ impl Browser {
                     }
                     Err(why) => {
                         let mut ext = b.core.extensions.borrow_mut();
-                        ext.check_after_catalog = false;
+                        if std::mem::take(&mut ext.check_after_catalog) {
+                            ext.checking_updates = false;
+                            ext.check_failed = true;
+                        }
                         ext.notices.push(why);
                     }
                 }
@@ -1060,6 +1089,7 @@ impl Browser {
                 if ext.busy.as_deref() == Some(LOADING_CATALOG) {
                     ext.busy = None;
                     ext.check_after_catalog = false;
+                    ext.checking_updates = false;
                 }
                 drop(ext);
                 cx.update(|cx| cx.refresh_windows()).ok();

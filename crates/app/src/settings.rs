@@ -202,6 +202,7 @@ struct Snapshot {
     web_engine: WebEngine,
     updater: bool,
     update_ready: Option<String>,
+    update_check: (bool, bool),
     update_checks: bool,
     chromium_allowed: bool,
     chromium_closed: Option<&'static str>,
@@ -235,6 +236,8 @@ struct Snapshot {
     all_sites_notice: bool,
     extension_notices: Vec<String>,
     extension_busy: Option<String>,
+    /// Check for Updates is under way, and the last one ended without an error.
+    extension_check: (bool, bool),
     extension_choice: Vec<String>,
     consent: Option<crate::extensions::Consent>,
     store_sheet: Option<(crate::extensions::StoreToken, String, Vec<String>)>,
@@ -435,6 +438,7 @@ impl SettingsWindow {
             web_engine: b.core.default_web_engine.get(),
             updater: b.core.updater.is_some(),
             update_ready: if self.shows(SettingsPane::General) { b.core.updater.as_ref().and_then(platform::updater::Updater::ready_version) } else { None },
+            update_check: b.core.update_check.get(),
             update_checks: b.core.update_checks(),
             chromium_allowed: b.core.chromium_allowed(),
             chromium_closed: b.chromium_closed(),
@@ -482,6 +486,7 @@ impl SettingsWindow {
             all_sites_notice: self.shows(SettingsPane::Extensions) && !b.pref(Pref::ExtensionsEverySite) && b.all_sites_notice(),
             extension_notices: b.core.extensions.borrow().notices.clone(),
             extension_busy: b.core.extensions.borrow().busy.clone(),
+            extension_check: (b.core.extensions.borrow().checking_updates, !b.core.extensions.borrow().check_failed),
             extension_choice: b
                 .core
                 .extensions
@@ -1184,7 +1189,9 @@ impl SettingsWindow {
     }
 
     fn update_row(s: &Snapshot) -> Div {
-        let check = button("update-check", "Check Now", false).on_click(|_, _, cx| crate::shared::check_for_updates(cx));
+        let (checking, checked_well) = s.update_check;
+        let check =
+            ui::controls::progress_button("update-check", "Check Now", false, checking, checked_well).on_click(|_, _, cx| crate::shared::check_for_updates(cx));
         let text = match (&s.update_ready, s.prefs.get(Pref::NightlyUpdates)) {
             (Some(version), _) => text_block(format!("Tarn {version} is ready"), "Downloaded and verified; it installs when Tarn restarts."),
             (None, true) => text_block("Nightly channel", "A new release reaches it as the next nightly build."),

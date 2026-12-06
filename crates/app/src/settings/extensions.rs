@@ -27,7 +27,7 @@ impl SettingsWindow {
         let access = self.extension_access(&s, cx);
         let installed = self.installed_extensions(s.extensions, window, cx);
         let downloads = s.extension_downloads;
-        let add = self.add_extension(downloads, window, cx);
+        let add = self.add_extension(downloads, s.extension_check, window, cx);
         page = page.child(section("Installed")).child(installed).child(section("Add")).child(add);
         if !downloads {
             page = page.child(note("Extension downloads are off in Protection › Connections Tarn makes; installing from a file still works."));
@@ -374,7 +374,7 @@ impl SettingsWindow {
         }
     }
 
-    fn add_extension(&self, downloads: bool, window: &mut Window, cx: &mut Context<Self>) -> Div {
+    fn add_extension(&self, downloads: bool, (checking, checked_well): (bool, bool), window: &mut Window, cx: &mut Context<Self>) -> Div {
         let input = self.repo_input.clone();
         let focused = input.focus_handle(cx).is_focused(window);
         group()
@@ -398,7 +398,7 @@ impl SettingsWindow {
             }))
             .child(
                 row(false).child(leading_icon(Icon::Reload)).child(label("Installed from GitHub or the catalog")).child(available(
-                    button("extension-updates", "Check for Updates", false)
+                    ui::controls::progress_button("extension-updates", "Check for Updates", false, checking, checked_well)
                         .when(downloads, |d| d.on_click(cx.listener(|this, _, _, cx| this.with_browser(cx, |b, _, cx| b.check_extension_updates(cx))))),
                     downloads,
                     OFF,
