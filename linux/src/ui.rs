@@ -302,6 +302,7 @@ fn act_quietly(ui: Ui, f: impl FnOnce(&mut Browser)) {
 }
 
 fn act_dyn(ui: Ui, f: &mut dyn FnMut(&mut Browser), rebuild: bool) {
+    let _span = engine::startup::span("update");
     let shown = ui.panel.get_untracked() == Panel::None && !ui.editing.get_untracked();
     let overlay = ui.panel.get_untracked() != Panel::None || ui.ext_popup.with_untracked(Option::is_some) || ui.find_tabs.get_untracked();
     let (address, find) = (ui.editing.get_untracked(), ui.finding.get_untracked());
@@ -3133,6 +3134,7 @@ fn core() -> Rc<Core<Data>> {
     CORE.with_borrow_mut(|core| {
         core.get_or_insert_with(|| {
             let opened = Browser::open_core(&crate::data::root());
+            engine::startup::mark("store open");
             crate::data::wipe_retired(&crate::data::root(), &opened.disk);
             crate::filter_updates::start(opened.clone());
             window_icon(browser_core::prefs::ORIGINAL_LOGO.on(&opened.disk));
@@ -3518,6 +3520,7 @@ fn browser_window(ui: Ui) -> AnyElement {
     let here = current_window();
     keep_placement(ui, here.clone());
     WINDOW_REFS.with_borrow_mut(|refs| refs.insert(ui.window, here.clone()));
+    engine::startup::mark("first window render");
     match_backing(ui);
     here.on_focus_change(move |focused| {
         if focused {

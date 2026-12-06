@@ -336,6 +336,7 @@ fn apply(state: &Rc<State>) {
         }
         match result {
             Ok(filters) => {
+                engine::startup::mark("filter lists attached");
                 build(&state, &wanted, &filters);
                 load(&state, current);
             }
@@ -1241,6 +1242,7 @@ fn connect(state: &Rc<State>, web: &WebView) {
                 s.emit("started", json!({}));
             }
             LoadEvent::Committed => {
+                engine::startup::mark("first page commit");
                 s.main_pending.set(false);
                 ext::committed(&s, web);
                 let page = web.uri().and_then(|u| Url::parse(&u).ok());

@@ -27,6 +27,7 @@ use nsh_platform_linux::{ComponentContext, Components, NativeComponent};
 const APP_ID: &str = "de.quavon.tarn";
 
 fn main() -> impl std::process::Termination {
+    engine::startup::mark("main");
     let args: Vec<String> = std::env::args().collect();
     if let Some(code) = browser_core::agent::cli::main(&args, &data::root()) {
         std::process::exit(code);
