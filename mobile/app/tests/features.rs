@@ -157,6 +157,20 @@ fn web_inspector_follows_the_developer_switch_and_the_developer_profile() {
 }
 
 #[test]
+fn a_page_saves_as_a_pdf_in_downloads_and_prints() {
+    let (_dir, mut shell) = open();
+    visit(&mut shell, "https://doc.test/page", "Q3 / Q4");
+    let key = active(&shell);
+    let saved = shell.save_pdf();
+    let args = command(&saved, "pdf").unwrap().clone();
+    assert_eq!(args["name"], "Q3 - Q4.pdf");
+    shell.event(key, "pdf", &json!({ "seq": seq(&args), "path": "/d/Q3 - Q4.pdf" }), 3);
+    assert_eq!(shell.downloads().iter().map(|d| d.path.as_str()).collect::<Vec<_>>(), ["/d/Q3 - Q4.pdf"]);
+    assert_eq!(shell.notice.as_deref(), Some("PDF saved to Downloads"));
+    assert_eq!(command(&shell.print(), "print").unwrap()["title"], "Q3 / Q4");
+}
+
+#[test]
 fn captures_save_an_area_or_a_picked_element_and_record_it_once() {
     let (_dir, mut shell) = open();
     visit(&mut shell, "https://cap.test/page", "Q3 / Q4");

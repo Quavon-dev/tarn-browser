@@ -24,7 +24,7 @@ use url::Url;
 use super::super::{Screen, Ui, bars};
 use crate::theme::{TEXT_TITLE, TOOLBAR_HEIGHT, Theme, themed};
 
-const OFFERED: [Command; 46] = [
+const OFFERED: [Command; 47] = [
     Command::ReturnToPinned,
     Command::OpenFile,
     Command::ReopenClosedTab,
@@ -43,6 +43,7 @@ const OFFERED: [Command; 46] = [
     Command::CopyLink,
     Command::CopyCleanLink,
     Command::ShowQrCode,
+    Command::SavePdf,
     Command::Snapshots,
     Command::ReadingList,
     Command::ToggleSplitView,
@@ -318,6 +319,7 @@ fn offered(ui: Ui, command: Command) -> bool {
             Command::ToggleSplitView | Command::TabsOnTop => ui.wide(),
             Command::SidebarChats => !ui.read_data(|s| s.tabs_on_top()),
             Command::Reader => ui.read(|s| s.offers_reader()),
+            Command::SavePdf => crate::platform::SAVES_PDF,
             Command::ZapElement => ui.read(|s| s.zappable()),
             Command::TakeScreenshot | Command::CaptureArea | Command::CaptureElement | Command::CaptureFullPage | Command::InsertSnippet => {
                 ui.read(|s| s.offers_capture())
@@ -520,6 +522,7 @@ fn run(ui: Ui, command: Command) {
         Command::CopyLink => copy(ui, false),
         Command::CopyCleanLink => copy(ui, true),
         Command::ShowQrCode => ui.show(Screen::Qr),
+        Command::SavePdf => ui.act(|s| s.save_pdf()),
         Command::Snapshots => ui.show(Screen::Spaces),
         Command::ReadingList => ui.show(Screen::ReadingList),
         Command::ShowHistory => ui.show(Screen::History),

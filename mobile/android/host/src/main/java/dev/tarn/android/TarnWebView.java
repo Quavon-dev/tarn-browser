@@ -536,6 +536,13 @@ final class TarnWebView implements NshComponent {
             }
             case "snapshotRect" -> snapshotRect(seq, args);
             case "screenshot" -> screenshot(seq, args);
+            case "print" -> {
+                if (web == null) return true;
+                String title = Prompts.text(args, "title");
+                String job = title == null || title.isEmpty() ? "Tarn" : title;
+                android.print.PrintManager printer = web.getContext().getSystemService(android.print.PrintManager.class);
+                if (printer != null) printer.print(job, web.createPrintDocumentAdapter(job), null);
+            }
             case "pick" -> {
                 endPick();
                 boolean rect = Boolean.TRUE.equals(args.get("rect"));

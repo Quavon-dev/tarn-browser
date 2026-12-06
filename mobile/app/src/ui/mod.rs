@@ -238,7 +238,7 @@ impl Ui {
             return;
         }
         // A picked element or a screenshot is stored, and a pop-up may open in another profile's space.
-        self.run(|s| s.event(key, &e.name, &e.data, browser_core::now()), matches!(&*e.name, "picked" | "popup" | "screenshot"));
+        self.run(|s| s.event(key, &e.name, &e.data, browser_core::now()), matches!(&*e.name, "picked" | "popup" | "screenshot" | "pdf"));
         if &*e.name == "finished" {
             gesture::loaded(self, key);
         }

@@ -339,14 +339,36 @@ fn share_body(ui: Ui, url: String, title: String) -> impl IntoElement {
             row(glyphs::QR_CODE, "Show QR Code", Box::new(move || ui.show(Screen::Qr))),
         ]))
         .child(pop::separator())
-        .child(pop::rows(vec![row(
-            glyphs::ELLIPSIS,
-            "More…",
-            Box::new(move || {
-                ui.show(Screen::Browse);
-                panels::share(ui, more.clone());
-            }),
-        )]))
+        .child(pop::rows(
+            [row(
+                glyphs::ELLIPSIS,
+                "More…",
+                Box::new(move || {
+                    ui.show(Screen::Browse);
+                    panels::share(ui, more.clone());
+                }),
+            )]
+            .into_iter()
+            .chain(crate::platform::SAVES_PDF.then(|| {
+                row(
+                    glyphs::FILE_DOWN,
+                    "Save Page as PDF",
+                    Box::new(move || {
+                        ui.show(Screen::Browse);
+                        ui.act(|s| s.save_pdf());
+                    }),
+                )
+            }))
+            .chain([row(
+                glyphs::PRINTER,
+                "Print…",
+                Box::new(move || {
+                    ui.show(Screen::Browse);
+                    ui.act(|s| s.print());
+                }),
+            )])
+            .collect(),
+        ))
         .child(pop::separator())
         .child(pop::rows(vec![row(
             glyphs::BOOKMARK,

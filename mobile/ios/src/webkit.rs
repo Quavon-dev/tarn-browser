@@ -78,6 +78,8 @@ impl WebView {
         pub fn resume_download(&self, data: &NSData, done: &DynBlock<dyn Fn(NonNull<WKDownload>)>);
         #[unsafe(method(takeSnapshotWithConfiguration:completionHandler:))]
         pub fn take_snapshot(&self, configuration: Option<&WKSnapshotConfiguration>, done: &DynBlock<dyn Fn(*mut UIImage, *mut NSError)>);
+        #[unsafe(method(createPDFWithConfiguration:completionHandler:))]
+        pub fn create_pdf(&self, configuration: Option<&AnyObject>, done: &DynBlock<dyn Fn(*mut NSData, *mut NSError)>);
         #[unsafe(method(scrollView))]
         pub fn scroll_view(&self) -> Retained<UIScrollView>;
         #[unsafe(method(setInspectable:))]
