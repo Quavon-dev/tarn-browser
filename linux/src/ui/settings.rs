@@ -3,7 +3,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use browser_core::shield_card::{Card, H, SHORT, W, back, day_totals, face, front, front_svg, stamps_text, thousands};
 use nsh_core::file_dialog::{FileFilter, SaveDialog};
@@ -175,46 +175,64 @@ impl Faces {
 struct Tilt {
     aim: Signal<Option<(f32, f32)>>,
     shot: Signal<Option<String>>,
+    step: Stored<Option<Rc<dyn Fn() -> bool>>>,
+    running: Stored<Option<Spawned<()>>>,
 }
 
 impl Tilt {
     fn new(ui: Ui, card: Card) -> Tilt {
-        let tilt = Tilt { aim: signal(None), shot: signal(None) };
-        let faces: Rc<RefCell<Option<Option<Faces>>>> = Rc::default();
-        let at = Rc::new(Cell::new([0.; 5]));
+        let tilt = Tilt { aim: signal(None), shot: signal(None), step: stored(None), running: stored(None) };
+        let faces: RefCell<Option<Option<Faces>>> = RefCell::default();
         let flat = move || browser_core::tilt::goal(None, ui.card_back.get_untracked(), false);
-        at.set(flat());
-        tarn_nsh_shared::motion::while_active(
-            Duration::from_millis(16),
-            move || tilt.aim.get().is_some() || tilt.shot.with(Option::is_some),
-            move |passed| {
-                let aim = tilt.aim.get_untracked();
-                let goal = browser_core::tilt::goal(aim, ui.card_back.get_untracked(), false);
-                let next = browser_core::tilt::eased(at.get(), goal, passed.as_secs_f32());
-                if aim.is_none() && next == flat() {
-                    at.set(next);
-                    return tilt.shot.set(None);
-                }
-                let mut faces = faces.borrow_mut();
-                let Some(faces) = faces.get_or_insert_with(|| Faces::of(&card)) else { return };
-                if next != at.get() || tilt.shot.with_untracked(Option::is_none) {
-                    at.set(next);
-                    tilt.shot.set(Some(faces.png(next)));
-                }
-            },
-        );
+        let at = Cell::new(flat());
+        let last = Cell::new(Instant::now());
+        // One step towards the pointer, or back to flat; false once the card lies flat again.
+        let step = move || {
+            let aim = tilt.aim.get_untracked();
+            let goal = browser_core::tilt::goal(aim, ui.card_back.get_untracked(), false);
+            let next = browser_core::tilt::eased(at.get(), goal, last.replace(Instant::now()).elapsed().as_secs_f32());
+            if aim.is_none() && next == flat() {
+                at.set(next);
+                tilt.shot.set(None);
+                return false;
+            }
+            let mut faces = faces.borrow_mut();
+            let Some(faces) = faces.get_or_insert_with(|| Faces::of(&card)) else { return false };
+            if next != at.get() || tilt.shot.with_untracked(Option::is_none) {
+                at.set(next);
+                tilt.shot.set(Some(faces.png(next)));
+            }
+            true
+        };
+        tilt.step.replace(Some(Rc::new(step)));
         tilt
+    }
+
+    fn run(self) {
+        if self.running.with(|r| r.is_some()) || tarn_nsh_shared::motion::reduced() {
+            return;
+        }
+        let Some(step) = self.step.with(|s| s.clone()) else { return };
+        self.running.replace(Some(tarn_nsh_shared::motion::paced(Duration::from_millis(16), move || {
+            if !step()
+                && let Some(running) = self.running.try_with(Option::take).flatten()
+            {
+                running.cancel();
+            }
+        })));
     }
 
     fn aim(self, (across, down): (f32, f32)) {
         let aim = Some((across.clamp(-1., 1.), down.clamp(-1., 1.)));
         if self.aim.get_untracked() != aim {
             self.aim.set(aim);
+            self.run();
         }
     }
 
     fn leave(self) {
         self.aim.set(None);
+        self.run();
     }
 }
 
