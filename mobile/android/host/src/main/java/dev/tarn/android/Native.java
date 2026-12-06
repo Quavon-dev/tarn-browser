@@ -167,6 +167,8 @@ final class Native {
 
     static native String alwaysVisibleScript();
 
+    static native String tarnPageScript(String source, int view, String levels, int fallback);
+
     static native String downloadFolder(String name);
 
     static native long burstWindowMs();

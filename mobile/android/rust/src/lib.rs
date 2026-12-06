@@ -430,6 +430,21 @@ pub extern "system" fn Java_dev_tarn_android_Native_alwaysVisibleScript(mut env:
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_tarn_android_Native_tarnPageScript(
+    mut env: JNIEnv,
+    _: JClass,
+    source: JString,
+    view: jint,
+    levels: JString,
+    fallback: jint,
+) -> jstring {
+    let levels = string(&mut env, &levels).and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
+    let levels = engine::view_policy::Levels::parse(&levels, policy::level(fallback));
+    let script = string(&mut env, &source).and_then(|source| engine::page_scripts::tarn_page_script(source, policy::level(view), &levels));
+    java_string(&mut env, script)
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_tarn_android_Native_themeOrigins(mut env: JNIEnv, _: JClass, theme: JString) -> jobjectArray {
     let origins = theme_origins(&theme_sheets(&mut env, &theme));
     java_strings(&mut env, &origins)

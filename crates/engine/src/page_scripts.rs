@@ -372,6 +372,10 @@ pub fn outside_lockdown(script: String, levels: &crate::view_policy::Levels) -> 
     format!("(() => {{ if ({skip}[{}].includes(location.hostname.replace(/\\.$/, '').toLowerCase())) return; {script} }})();", hosts.join(","))
 }
 
+pub fn tarn_page_script(source: String, view: shield::ShieldLevel, levels: &crate::view_policy::Levels) -> Option<String> {
+    view.policy().javascript.then(|| outside_lockdown(source, levels))
+}
+
 pub fn theme_sheets(value: &serde_json::Value) -> Vec<(String, String)> {
     let mut total = 0;
     value
@@ -876,6 +880,14 @@ mod tests {
         assert!(skips.contains("if ([\"bank.test\"].includes(") && skips.ends_with("return; run(); })();"), "{skips}");
         let only = outside_lockdown("run();".into(), &levels(serde_json::json!({ "*": "lockdown", "open.test": "standard", "b.test": "lockdown" })));
         assert!(only.contains("if (![\"open.test\"].includes("), "a Lockdown default runs only on hosts set to another level: {only}");
+    }
+
+    #[test]
+    fn tarn_page_scripts_skip_lockdown_views_and_lockdown_hosts() {
+        let levels = crate::view_policy::Levels::parse(&serde_json::json!({ "www.netflix.com": "lockdown" }), shield::ShieldLevel::Standard);
+        assert_eq!(tarn_page_script(ALWAYS_VISIBLE.into(), shield::ShieldLevel::Lockdown, &levels), None);
+        let script = tarn_page_script(ALWAYS_VISIBLE.into(), shield::ShieldLevel::Strict, &levels).unwrap();
+        assert!(script.contains("[\"www.netflix.com\"].includes(") && script.contains(ALWAYS_VISIBLE), "{script}");
     }
 
     /// `cargo test -p engine site_styles -- --ignored`.

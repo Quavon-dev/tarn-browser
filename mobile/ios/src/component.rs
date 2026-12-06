@@ -94,7 +94,11 @@ pub(crate) struct Props {
 
 impl Props {
     pub(crate) fn site(&self, url: &Url) -> ShieldLevel {
-        Levels::parse(&self.levels, self.level).level(url)
+        self.levels().level(url)
+    }
+
+    pub(crate) fn levels(&self) -> Levels {
+        Levels::parse(&self.levels, self.level)
     }
 
     pub(crate) fn verdict(&self, url: &Url) -> nav_policy::Site {
@@ -113,6 +117,7 @@ pub(crate) struct Built {
     lists: Vec<Retained<WKContentRuleList>>,
     pub(crate) ext: crate::ext_view::ExtView,
     pub(crate) youtube: Option<String>,
+    pub(crate) levels: Levels,
     profile: String,
     pub(crate) level: ShieldLevel,
     safe_browsing_off: bool,
@@ -290,15 +295,17 @@ impl Inner {
     fn build(self: &Rc<Self>, profile: &str, level: ShieldLevel, list: &WKContentRuleList, safe_browsing_off: bool) {
         self.teardown();
         let mtm = self.mtm;
-        let youtube = self.props.borrow().youtube.clone();
+        let (youtube, levels) = {
+            let props = self.props.borrow();
+            (props.youtube.clone(), props.levels())
+        };
         let store = stores::store_for(profile, mtm);
         // SAFETY: plain allocations and setters on the main thread; the web view copies the configuration.
         let configuration = unsafe {
             let controller = WKUserContentController::new(mtm);
             controller.addContentRuleList(list);
-            controller.addUserScript(&crate::ext_view::always_visible(mtm));
-            if let Some(youtube) = youtube.as_deref().filter(|_| level != ShieldLevel::Lockdown) {
-                controller.addUserScript(&crate::ext_view::page_world(youtube, mtm));
+            for script in crate::ext_view::tarn_scripts(youtube.as_deref(), level, &levels, mtm) {
+                controller.addUserScript(&script);
             }
             let preferences = WKWebpagePreferences::new(mtm);
             preferences.setAllowsContentJavaScript(level.policy().javascript);
@@ -348,6 +355,7 @@ impl Inner {
             lists: Vec::new(),
             ext: crate::ext_view::ExtView::default(),
             youtube,
+            levels,
             profile: profile.to_owned(),
             level,
             safe_browsing_off,
@@ -771,6 +779,10 @@ impl NativeComponent for TarnWebView {
                     let levels = value.cloned().unwrap_or(Value::Null);
                     self.0.level_dirty.set(self.0.level_dirty.get() || props.levels != levels);
                     props.levels = levels;
+                    if let Some(built) = self.0.built.borrow_mut().as_mut().filter(|b| b.levels != props.levels()) {
+                        built.levels = props.levels();
+                        crate::ext_view::install_scripts(built, self.0.mtm);
+                    }
                 }
                 "load" => {
                     props.load = value.and_then(|v| Some((v.get("url")?.as_str()?.to_owned(), v.get("seq")?.as_u64()?)));
