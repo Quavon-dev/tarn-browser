@@ -105,6 +105,7 @@ fn sheet_body(ui: Ui, screen: Screen) -> Option<AnyElement> {
         Screen::Snippets => sheets::insert_snippet(ui).into_element(),
         Screen::Assistant => tarn_nsh_shared::assistant::body(super::assistant::Host(ui), ui.chat),
         Screen::ReadingList => sheets::reading_list(ui).into_element(),
+        Screen::Bookmarks(folder) => super::bookmarks::sheet(ui, folder).into_element(),
         Screen::Move(key) => sheets::move_tab(ui, key).into_element(),
         Screen::SpaceNew => sheets::space_card(ui, None).into_element(),
         Screen::SpaceEdit(ix) => sheets::space_card(ui, Some(ix)).into_element(),
@@ -166,6 +167,7 @@ pub(super) fn parent(ui: Ui, screen: Screen) -> Option<Screen> {
         | Screen::Settings
         | Screen::Qr
         | Screen::ReadingList
+        | Screen::Bookmarks(_)
         | Screen::FindTabs => Some(Screen::Menu),
         _ => None,
     }
@@ -828,6 +830,19 @@ fn tile_shape_choice(ui: Ui) -> View {
     )
 }
 
+fn switch_segment(ui: Ui, switch: browser_core::prefs::Switch, name: &str, on: bool) -> Segment {
+    (
+        name.to_owned(),
+        Box::new(move || ui.read_data(|s| s.switch_on(switch)) == on),
+        Box::new(move || {
+            ui.act(|s| {
+                s.set_switch(switch, on);
+                Vec::new()
+            })
+        }),
+    )
+}
+
 fn switch_line(ui: Ui, switch: browser_core::prefs::Switch, name: &'static str, about: impl Into<SharedString>) -> AnyElement {
     let flip = move || {
         ui.act(|s| {
@@ -892,7 +907,6 @@ pub(super) fn tab_name(ui: Ui, tab: usize) -> String {
 
 fn offered(ui: Ui, pane: Pane) -> bool {
     untracked(|| match pane {
-        Pane::Developer => false,
         Pane::Ai => tarn_nsh_shared::assistant::offered(super::assistant::Host(ui)),
         Pane::Extensions => !ui.mac.get() || !ui.read(|s| s.model.private()),
         _ => true,
@@ -1183,6 +1197,30 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
                         "Sleep background tabs after",
                         "Sooner when memory is short or the device saves power.",
                         tab_choices(ui, "Sleep background tabs after", SLEEP_AFTER_KEY, sleep_after_options(), SLEEP_AFTER_DEFAULT),
+                    ))
+                    .child(choice_row(
+                        "Close unused tabs after",
+                        "Clean Up and this choice move them to the Archived Tabs bookmarks.",
+                        choices(
+                            "Close unused tabs after",
+                            browser_core::closed::ARCHIVE_AFTER
+                                .iter()
+                                .enumerate()
+                                .map(|(ix, (name, _))| {
+                                    (
+                                        (*name).to_owned(),
+                                        Box::new(move || ui.read_data(|s| browser_core::closed::archive_after_index(&s.core.disk)) == ix)
+                                            as Box<dyn Fn() -> bool>,
+                                        Box::new(move || {
+                                            ui.act(|s| {
+                                                s.set_archive_after(ix);
+                                                Vec::new()
+                                            })
+                                        }) as Box<dyn Fn()>,
+                                    )
+                                })
+                                .collect(),
+                        ),
                     )),
             ))
             .child(section("New tab opens"))
@@ -1190,19 +1228,15 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
                 "new-tab-opens",
                 [("Address bar", false), ("Empty tab", true)]
                     .into_iter()
-                    .map(|(name, empty)| {
-                        let switch = browser_core::prefs::NEW_TAB_START_PAGE;
-                        (
-                            name.to_owned(),
-                            Box::new(move || ui.read_data(|s| s.switch_on(switch)) == empty) as Box<dyn Fn() -> bool>,
-                            Box::new(move || {
-                                ui.act(|s| {
-                                    s.set_switch(switch, empty);
-                                    Vec::new()
-                                })
-                            }) as Box<dyn Fn()>,
-                        )
-                    })
+                    .map(|(name, empty)| switch_segment(ui, browser_core::prefs::NEW_TAB_START_PAGE, name, empty))
+                    .collect(),
+            ))
+            .child(section("After closing a tab"))
+            .child(segmented(
+                "after-closing-a-tab",
+                [("Next tab", false), ("Previous tab", true)]
+                    .into_iter()
+                    .map(|(name, previous)| switch_segment(ui, browser_core::prefs::CLOSE_SELECTS_PREVIOUS, name, previous))
                     .collect(),
             )),
         Pane::Search => body
@@ -1435,7 +1469,38 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
         Pane::Ai => body.child(tarn_nsh_shared::assistant::settings_pane(super::assistant::Host(ui), ui.chat, ui.settings_folds, |more| more)),
         Pane::Extensions => body.child(framed(group().child(command_row("Extensions", glyphs::BRACES, move || ui.show(Screen::Extensions))))),
         Pane::Sync => body.child(super::sync::pane(ui)),
-        Pane::Developer => return None,
+        Pane::Developer => body
+            .child(framed(group().child(described(
+                switch_row(
+                    "Web Inspector",
+                    move || ui.read_data(|s| s.developer()),
+                    move || {
+                        ui.act(|s| {
+                            let on = s.developer();
+                            s.set_setting_on(devkit::SETTING, !on)
+                        })
+                    },
+                ),
+                if cfg!(target_os = "android") {
+                    "Lets Chrome's DevTools on a connected computer inspect pages. Never while a page is at Lockdown."
+                } else {
+                    "Lets Safari's Web Inspector on a connected Mac inspect pages. Never on Lockdown pages."
+                },
+            ))))
+            .child(framed(group().child(described(
+                command_row(
+                    if ui.read_data(|s| s.has_dev_profile()) { "Open Developer Profile" } else { "Create Developer Profile" },
+                    glyphs::CODE,
+                    move || {
+                        ui.act(|s| {
+                            s.open_dev_profile();
+                            Vec::new()
+                        });
+                        ui.show(Screen::Browse);
+                    },
+                ),
+                "A separate profile where Web Inspector is always on.",
+            )))),
     })
 }
 

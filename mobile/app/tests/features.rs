@@ -139,6 +139,116 @@ fn site_css_dark_mode_and_zaps_reach_the_component_and_reload_the_host() {
 }
 
 #[test]
+fn web_inspector_follows_the_developer_switch_and_the_developer_profile() {
+    let (_dir, mut shell) = open();
+    visit(&mut shell, "https://dev.test/", "Dev");
+    assert!(!shell.views()[0].inspectable && !shell.measures(), "off by default");
+    shell.set_setting_on("developer_tools", true);
+    assert!(shell.views()[0].inspectable && shell.measures());
+    shell.set_setting_on("developer_tools", false);
+    assert!(!shell.has_dev_profile());
+    shell.open_dev_profile();
+    assert!(shell.has_dev_profile());
+    let profile = shell.model.profile().unwrap();
+    shell.open_dev_profile();
+    assert_eq!(shell.model.profile(), Some(profile), "a second use opens the same profile");
+    visit(&mut shell, "https://dev.test/", "Dev");
+    assert!(shell.views().iter().all(|v| v.inspectable) && shell.measures(), "always on in the Developer profile");
+}
+
+#[test]
+fn the_youtube_ad_script_follows_its_switch() {
+    let (_dir, mut shell) = open();
+    visit(&mut shell, "https://www.youtube.com/", "YouTube");
+    let script = shell.views()[0].youtube.clone().expect("on by default");
+    assert_eq!(script, *shell.core.youtube_script.borrow());
+    shell.set_filter_switch(shield::groups::YOUTUBE_SETTING, false);
+    assert_eq!(shell.views()[0].youtube, None);
+}
+
+#[test]
+fn deleting_a_profiles_last_space_deletes_the_profile() {
+    let (_dir, mut shell) = open();
+    assert!(add_profile(&mut shell, "Work"));
+    visit(&mut shell, "https://work.test/", "Work");
+    let space = shell.model.current_space().unwrap().clone();
+    let ix = shell.model.space_ix;
+    let profile = shell.model.profile_deleted_with(ix).expect("the profile's last space");
+    let store = shell.profile_props().unwrap().profile;
+    shell.delete_space_or_profile(false, space.space.id, None);
+    assert!(shell.core.disk.profiles().unwrap().iter().any(|p| p.id == profile), "nothing happens unless the user was told");
+    shell.delete_space_or_profile(false, space.space.id, Some(profile));
+    assert!(shell.core.disk.profiles().unwrap().iter().all(|p| p.id != profile));
+    assert!(shell.model.current_space().is_some_and(|s| s.space.profile_id != profile));
+    assert!(shell.views().iter().all(|v| v.profile != store), "its pages are gone");
+    let last = shell.model.space_ix;
+    assert_eq!(shell.model.profile_deleted_with(last), None, "the last profile stays");
+}
+
+#[test]
+fn clean_up_archives_tabs_unused_for_longer_than_settings_allow() {
+    let (_dir, mut shell) = open();
+    visit(&mut shell, "https://old.test/", "Old");
+    let old = active(&shell);
+    shell.new_tab(Some("https://new.test/"));
+    shell.core.store(false).touch_tab(old.id, 1).unwrap();
+    assert_eq!(shell.archive_unused_tabs(), 0, "archiving is off by default");
+    shell.set_archive_after(1);
+    assert!(shell.model.tab(old).is_none(), "choosing a time archives at once");
+    assert!(shell.reading_list().is_empty() && shell.bookmarks().iter().any(|b| b.url.as_deref() == Some("https://old.test/")));
+    shell.clean_up();
+    assert!(shell.notice.is_some());
+}
+
+#[test]
+fn closing_the_active_tab_goes_to_the_next_or_the_previous_one() {
+    let (_dir, mut shell) = open();
+    shell.new_tab(Some("https://b.test/"));
+    shell.new_tab(Some("https://c.test/"));
+    let [before, middle, after] = shell.model.visible_tab_order()[..] else { panic!("three tabs") };
+    shell.activate(middle);
+    shell.close_tab(middle);
+    assert_eq!(shell.model.active, Some(after));
+    shell.set_switch(browser_core::prefs::CLOSE_SELECTS_PREVIOUS, true);
+    shell.close_tab(after);
+    assert_eq!(shell.model.active, Some(before));
+}
+
+#[test]
+fn bookmarks_are_added_renamed_moved_and_deleted() {
+    let (_dir, mut shell) = open();
+    visit(&mut shell, "https://a.test/", "A page");
+    let id = shell.bookmark_tab(None).unwrap();
+    assert_eq!(shell.bookmark_tab(None), Some(id), "a bookmarked address keeps its bookmark");
+    shell.new_tab(Some("https://b.test/"));
+    let all = shell.bookmark_all_tabs().unwrap();
+    let inside = |shell: &TestShell, folder: Option<i64>| shell.bookmarks().into_iter().filter(|b| b.parent_id == folder).count();
+    assert_eq!(inside(&shell, Some(all)), 2);
+    let folder = shell.new_bookmark_folder(None).unwrap();
+    shell.rename_bookmark(folder, "  Work ");
+    shell.rename_bookmark(folder, "   ");
+    assert!(shell.bookmarks().iter().any(|b| b.id == folder && b.title == "Work"), "a blank name is ignored");
+    shell.move_bookmark(id, Some(folder));
+    assert_eq!(inside(&shell, Some(folder)), 1);
+    shell.delete_bookmark(id);
+    assert_eq!(inside(&shell, Some(folder)), 0);
+}
+
+#[test]
+fn a_page_saves_as_a_pdf_in_downloads_and_prints() {
+    let (_dir, mut shell) = open();
+    visit(&mut shell, "https://doc.test/page", "Q3 / Q4");
+    let key = active(&shell);
+    let saved = shell.save_pdf();
+    let args = command(&saved, "pdf").unwrap().clone();
+    assert_eq!(args["name"], "Q3 - Q4.pdf");
+    shell.event(key, "pdf", &json!({ "seq": seq(&args), "path": "/d/Q3 - Q4.pdf" }), 3);
+    assert_eq!(shell.downloads().iter().map(|d| d.path.as_str()).collect::<Vec<_>>(), ["/d/Q3 - Q4.pdf"]);
+    assert_eq!(shell.notice.as_deref(), Some("PDF saved to Downloads"));
+    assert_eq!(command(&shell.print(), "print").unwrap()["title"], "Q3 / Q4");
+}
+
+#[test]
 fn captures_save_an_area_or_a_picked_element_and_record_it_once() {
     let (_dir, mut shell) = open();
     visit(&mut shell, "https://cap.test/page", "Q3 / Q4");
@@ -556,6 +666,21 @@ fn a_finished_download_that_can_run_code_warns() {
     assert!(shell.notice.as_deref().is_some_and(|n| n.contains("can run code") && n.contains("tool.exe")));
     assert_eq!(shell.notice_tone(), Tone::Warning);
     assert!(shell.notice_held(), "the warning waits until dismissed");
+    shell.dismiss_notice();
+    assert!(shell.notice.is_none());
+}
+
+#[test]
+fn a_download_warning_shows_only_on_the_tab_in_front_when_it_came() {
+    let (_dir, mut shell) = open();
+    visit(&mut shell, "https://a.test/", "A");
+    let key = active(&shell);
+    shell.event(key, "download", &json!({ "id": "1", "state": "finished", "name": "tool.exe", "path": "/tool.exe" }), 3);
+    assert!(shell.is_download_notice() && shell.notice_held());
+    shell.new_tab(Some("https://b.test/"));
+    assert!(shell.notice.is_none(), "another tab does not show it");
+    shell.activate(key);
+    assert!(shell.notice.as_deref().is_some_and(|n| n.contains("tool.exe")), "it waits for its tab");
     shell.dismiss_notice();
     assert!(shell.notice.is_none());
 }

@@ -671,7 +671,7 @@ pub fn space_card_parts(ui: Ui, editing: Option<usize>) -> (View, View) {
     let manage = editing.filter(|_| !private).map(|ix| {
         let (hidden, hideable, deletable, key) = ui.read(|s| {
             let space = s.model.spaces.get(ix);
-            let deletable = s.model.can_delete_space(ix) && s.model.profile_deleted_with(ix).is_none();
+            let deletable = s.model.can_delete_space(ix).then(|| s.model.profile_deleted_with(ix));
             (space.is_some_and(|sp| sp.space.hidden), s.model.can_hide_space(ix), deletable, space.map(|sp| (sp.private, sp.space.id)))
         });
         let hide = key.filter(|_| hidden || hideable).map(|(private, id)| {
@@ -683,11 +683,18 @@ pub fn space_card_parts(ui: Ui, editing: Option<usize>) -> (View, View) {
                 back();
             })
         });
-        let delete = key.filter(|_| deletable).map(|(private, id)| {
+        let delete = key.zip(deletable).map(|((private, id), profile)| {
             pill("Delete Space…", move || {
-                super::panels::confirm("Delete this space?", "The space and all its tabs are deleted.", "Delete", move || {
+                let (question, detail) = match profile {
+                    Some(_) => (
+                        "Delete this space and its profile?",
+                        "The last space of its profile: deletes the profile too, with its spaces, tabs and history, and its cookies and website data unless another profile shares them.",
+                    ),
+                    None => ("Delete this space?", "The space and all its tabs are deleted."),
+                };
+                super::panels::confirm(question, detail, "Delete", move || {
                     ui.act(|s| {
-                        s.delete_space(private, id);
+                        s.delete_space_or_profile(private, id, profile);
                         Vec::new()
                     });
                     back();
@@ -1211,6 +1218,7 @@ pub fn heading_for(screen: Screen) -> Option<&'static str> {
         Screen::Snippets => "Insert Snippet",
         Screen::Assistant => "Assistant",
         Screen::ReadingList => "Reading List",
+        Screen::Bookmarks(_) => "Bookmarks",
         Screen::Move(_) => "Move Tab",
         Screen::SpaceNew => "New Space",
         Screen::SpaceEdit(_) => "Edit Space",

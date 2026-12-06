@@ -9,6 +9,7 @@ rust-version.workspace = true
 [dependencies]
 ai.workspace = true
 browser-core.workspace = true
+devkit.workspace = true
 engine.workspace = true
 shield.workspace = true
 store.workspace = true

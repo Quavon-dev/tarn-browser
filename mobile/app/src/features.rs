@@ -66,13 +66,49 @@ impl<D: Platform> Shell<D> {
     }
 
     pub fn clean_up(&mut self) {
+        if self.model.burner_shown() {
+            return;
+        }
+        let archived = self.archive_unused_tabs();
         let private = self.model.private();
         let urls: HashMap<store::Id, String> = self.model.tabs.iter().map(|t| (t.id, self.tab_url(TabKey { private, id: t.id }))).collect();
-        let Some(sorted) = browser_core::sidebar::clean_up(&mut self.model, &self.core, |t| urls.get(&t.id).cloned().unwrap_or_else(|| t.url.clone())) else {
+        let Some(sorted) =
+            browser_core::sidebar::clean_up(&mut self.model, &self.core, archived, |t| urls.get(&t.id).cloned().unwrap_or_else(|| t.url.clone()))
+        else {
             return;
         };
         self.toast_as(sorted.tone, sorted.text.clone());
         self.sort_undo = sorted.undo.map(|undo| (sorted.text, undo));
+    }
+
+    pub fn set_archive_after(&mut self, ix: usize) {
+        let Some((name, _)) = browser_core::closed::ARCHIVE_AFTER.get(ix) else { return };
+        if self.core.disk.set_setting(browser_core::closed::ARCHIVE_AFTER_SETTING, name).is_ok() {
+            self.archive_unused_tabs();
+        }
+    }
+
+    /// Archives the tabs unused for longer than Settings allows into the Archived Tabs bookmarks; the number archived.
+    pub fn archive_unused_tabs(&mut self) -> usize {
+        let Some(max_age) = browser_core::closed::archive_after(&self.core.disk) else { return 0 };
+        let now = browser_core::now();
+        let archives = self.model.archive_unused(&self.core, max_age, now);
+        let changed = !archives.is_empty();
+        let mut archived = 0;
+        for archive in archives {
+            archived += archive.stale().len();
+            let private = archive.private();
+            let urls = archive.stale().iter().map(|t| self.tab_url(TabKey { private, id: t.id })).collect();
+            let mut gone = Vec::new();
+            archive.run(&self.core, now, urls, |key| gone.push(key));
+            for key in gone {
+                self.forget(key);
+            }
+        }
+        if changed {
+            self.model.reload_space(&self.core);
+        }
+        archived
     }
 
     /// Clean Up's assistant request for the current space's loose tabs, and that space.
@@ -120,17 +156,28 @@ impl<D: Platform> Shell<D> {
     }
 
     pub(crate) fn download_notice(&mut self, text: String, tone: browser_core::toast::Tone) {
-        browser_core::toast::push_notice(&mut self.download_notices, (text, tone), |n| n.1 == browser_core::toast::Tone::Warning);
+        let tab = self.model.active;
+        browser_core::toast::push_notice(&mut self.download_notices, (text, tone, tab), |n| n.1 == browser_core::toast::Tone::Warning);
         self.show_download_notice();
     }
 
+    /// The first waiting download notice of the tab in front.
+    fn front_download(&self) -> Option<&(String, browser_core::toast::Tone, Option<TabKey>)> {
+        self.download_notices.iter().find(|n| n.2.is_none_or(|tab| Some(tab) == self.model.active))
+    }
+
     pub(crate) fn show_download_notice(&mut self) {
-        self.notice = self.download_notices.first().map(|n| n.0.clone());
-        self.tone = self.download_notices.first().map(|(text, tone)| (text.clone(), *tone));
+        let shown = self.front_download().map(|(text, tone, _)| (text.clone(), *tone));
+        self.notice = shown.as_ref().map(|n| n.0.clone());
+        self.tone = shown;
+    }
+
+    pub fn is_download_notice(&self) -> bool {
+        self.front_download().is_some_and(|(text, ..)| self.notice.as_ref() == Some(text))
     }
 
     pub fn notice_held(&self) -> bool {
-        self.download_notices.first().is_some_and(|(text, tone)| *tone == browser_core::toast::Tone::Warning && self.notice.as_ref() == Some(text))
+        self.front_download().is_some_and(|(text, tone, _)| *tone == browser_core::toast::Tone::Warning && self.notice.as_ref() == Some(text))
     }
 
     pub fn dismiss_notice(&mut self) {
@@ -138,8 +185,9 @@ impl<D: Platform> Shell<D> {
             let effects = self.notification_went(std::time::Instant::now());
             self.ext.queued.extend(effects);
         }
-        if self.download_notices.first().is_some_and(|(text, _)| self.notice.as_ref() == Some(text)) {
-            self.download_notices.remove(0);
+        let active = self.model.active;
+        if let Some(ix) = self.download_notices.iter().position(|(text, _, tab)| tab.is_none_or(|t| Some(t) == active) && self.notice.as_ref() == Some(text)) {
+            self.download_notices.remove(ix);
         }
         self.show_download_notice();
     }
@@ -550,6 +598,45 @@ impl<D: Platform> Shell<D> {
         self.store().bookmarks(id).unwrap_or_default()
     }
 
+    fn tab_page(&self, key: TabKey) -> Option<(String, String)> {
+        let url = self.tab_url(key);
+        Url::parse(&url).is_ok_and(|u| matches!(u.scheme(), "http" | "https")).then(|| (self.page_title(key), url))
+    }
+
+    /// Bookmarks `key`'s page, or the active tab's, at the top level; an address already bookmarked keeps its bookmark.
+    pub fn bookmark_tab(&mut self, key: Option<TabKey>) -> Option<Id> {
+        let (title, url) = self.tab_page(key.or(self.model.active)?)?;
+        let profile = self.profile_id()?;
+        bookmarks::bookmark(self.store(), profile, &self.bookmarks(), &url, &title, browser_core::now())
+    }
+
+    /// Bookmarks the space's tabs into a new folder.
+    pub fn bookmark_all_tabs(&mut self) -> Option<Id> {
+        let pages: Vec<(String, String)> = self.model.tabs.iter().filter_map(|t| self.tab_page(self.model.key(t))).collect();
+        let profile = self.profile_id().filter(|_| !pages.is_empty())?;
+        bookmarks::bookmark_all(self.store(), profile, pages.iter().map(|(t, u)| (t.as_str(), u.as_str())), browser_core::now())
+    }
+
+    pub fn new_bookmark_folder(&mut self, parent: Option<Id>) -> Option<Id> {
+        let profile = self.profile_id()?;
+        bookmarks::new_folder(self.store(), profile, parent, browser_core::now())
+    }
+
+    pub fn rename_bookmark(&mut self, id: Id, title: &str) {
+        let title = title.trim();
+        if !title.is_empty() {
+            self.store().rename_bookmark(id, title).ok();
+        }
+    }
+
+    pub fn move_bookmark(&mut self, id: Id, parent: Option<Id>) {
+        self.store().move_bookmark(id, parent).ok();
+    }
+
+    pub fn delete_bookmark(&mut self, id: Id) {
+        self.store().delete_bookmark(id).ok();
+    }
+
     pub fn reading_list(&self) -> Vec<Bookmark> {
         let Some(id) = self.profile_id() else { return Vec::new() };
         bookmarks::reading_list_pages(self.store().bookmarks(id).unwrap_or_default())
@@ -645,6 +732,29 @@ impl<D: Platform> Shell<D> {
 
     pub fn suggesting(&self) -> bool {
         browser_core::settings::suggestions(&self.core.disk)
+    }
+
+    pub fn developer(&self) -> bool {
+        self.setting_on(devkit::SETTING)
+    }
+
+    /// Measure is offered with the developer tools on or in the Developer profile.
+    pub fn measures(&self) -> bool {
+        self.developer()
+            || self.model.profile().is_some_and(|(private, id)| self.core.profiles.borrow().get(&(private, id)).is_some_and(|rt| rt.profile.is_dev))
+    }
+
+    pub fn has_dev_profile(&self) -> bool {
+        self.core.disk.profiles().unwrap_or_default().iter().any(|p| p.is_dev)
+    }
+
+    /// Switches to the Developer profile, creating it first when there is none.
+    pub fn open_dev_profile(&mut self) {
+        let Some(space) = browser_core::profiles::dev_space(&self.core.disk, &uuid::Uuid::new_v4().to_string()) else { return };
+        self.model.reload_spaces(&self.core);
+        if let Some(ix) = self.model.spaces.iter().position(|s| !s.private && s.space.id == space.id) {
+            self.switch_space(ix);
+        }
     }
 
     pub fn setting_on(&self, key: &str) -> bool {

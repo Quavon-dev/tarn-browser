@@ -85,6 +85,10 @@ fn sheet(ui: Ui) -> impl IntoElement {
         }
     };
     let actions = view()
+        .child(action_row("Bookmark Tab…", glyphs::BOOKMARK, move || {
+            close(Screen::Browse);
+            super::bookmarks::bookmark_tab(ui, None);
+        }))
         .child(action_row("Save to Reading List", glyphs::BOOKMARK, move || {
             ui.act(|s| {
                 s.save_for_later(browser_core::now());
@@ -100,7 +104,17 @@ fn sheet(ui: Ui) -> impl IntoElement {
                 })
             })
         }))
-        .child(action_row("Find in Page", glyphs::SEARCH, move || close(Screen::Find)));
+        .child(action_row("Find in Page", glyphs::SEARCH, move || close(Screen::Find)))
+        .children(crate::platform::SAVES_PDF.then(|| {
+            action_row("Save Page as PDF", glyphs::FILE_DOWN, move || {
+                close(Screen::Browse);
+                ui.act(|s| s.save_pdf());
+            })
+        }))
+        .child(action_row("Print…", glyphs::PRINTER, move || {
+            close(Screen::Browse);
+            ui.act(|s| s.print());
+        }));
     view()
         .absolute()
         .inset_0()

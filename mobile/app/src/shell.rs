@@ -24,13 +24,14 @@ use crate::data::Platform;
 pub const SUGGESTIONS: usize = 6;
 /// A phone or tablet keeps six tabs live unless Settings says otherwise, where the desktop clients keep ten.
 pub const LIVE_TABS_DEFAULT: usize = 1;
-pub const FILTER_SWITCHES: [(&str, &str, bool); 6] = [
+pub const FILTER_SWITCHES: [(&str, &str, bool); 7] = [
     ("block_ads", "Ads", true),
     ("block_trackers", "Trackers", true),
     ("block_annoyances", "Cookie banners", true),
     ("block_malware", "Malware", true),
     ("block_popups", "Pop-ups and ad redirects", true),
     ("block_adult", "Adult content", false),
+    (shield::groups::YOUTUBE_SETTING, "YouTube ads", true),
 ];
 pub const BURNER_PREFIX: &str = "burner:";
 /// What Android's main process writes into a new private session's data folder before starting it: `prefs::looks` of the main store.
@@ -94,6 +95,10 @@ pub struct ViewProps {
     pub zaps: BTreeMap<String, Vec<String>>,
     pub sort_downloads: bool,
     pub safe_browsing: bool,
+    /// Web Inspector may attach: the developer tools are on or the profile is the Developer profile.
+    pub inspectable: bool,
+    /// The YouTube ad script, while Block YouTube ads is on.
+    pub youtube: Option<String>,
     pub cert_exceptions: Vec<browser_core::cert_error::Exception>,
     pub site_exceptions: Vec<String>,
     pub load: Option<Load>,
@@ -114,6 +119,8 @@ pub struct ProfileProps {
     pub zaps: BTreeMap<String, Vec<String>>,
     pub sort_downloads: bool,
     pub safe_browsing: bool,
+    pub inspectable: bool,
+    pub youtube: Option<String>,
     pub cert_exceptions: Vec<browser_core::cert_error::Exception>,
     /// Malware hosts the user chose Visit Anyway for, until quit.
     pub site_exceptions: Vec<String>,
@@ -173,7 +180,8 @@ pub struct Shell<D: Platform> {
     pub open_offer: Option<(TabKey, String, String)>,
     pub found: Option<(usize, Option<usize>)>,
     pub undo: Option<(String, u64)>,
-    pub(crate) download_notices: Vec<(String, browser_core::toast::Tone)>,
+    /// Download notices waiting, each with the tab that was in front, which alone shows it.
+    pub(crate) download_notices: Vec<(String, browser_core::toast::Tone, Option<TabKey>)>,
     pub(crate) cleared_downloads: Option<(String, (bool, Id), Vec<Download>)>,
     /// When links from other apps came, for `browser_core::incoming::admit_links`.
     pub(crate) incoming: Vec<std::time::Instant>,
@@ -427,6 +435,8 @@ impl<D: Platform> Shell<D> {
             zaps,
             sort_downloads: self.setting_on(crate::scripts::SORT_DOWNLOADS),
             safe_browsing: browser_core::onboarding::privacy::BLOCK_DANGEROUS.on(&self.core.disk),
+            inspectable: self.developer() || rt.profile.is_dev,
+            youtube: self.filter_switch(shield::groups::YOUTUBE_SETTING).then(|| self.core.youtube_script.borrow().clone()),
             cert_exceptions: self.cert_exceptions_of(private, profile_id),
             site_exceptions: {
                 let mut hosts: Vec<String> = rt.rules.exceptions.borrow().iter().cloned().collect();
@@ -461,6 +471,8 @@ impl<D: Platform> Shell<D> {
                 zaps: props.zaps.clone(),
                 sort_downloads: props.sort_downloads,
                 safe_browsing: props.safe_browsing,
+                inspectable: props.inspectable,
+                youtube: props.youtube.clone(),
                 cert_exceptions: props.cert_exceptions.clone(),
                 site_exceptions: props.site_exceptions.clone(),
                 load: self.loads.get(&key).filter(|_| !self.filters_held).cloned(),
@@ -488,6 +500,9 @@ impl<D: Platform> Shell<D> {
             self.used.insert(*tab, now);
         }
         self.model.active = Some(key);
+        if self.notice.is_none() || self.download_notices.iter().any(|n| self.notice.as_ref() == Some(&n.0)) {
+            self.show_download_notice();
+        }
         if self.external.as_ref().is_some_and(|(k, _)| *k != key) {
             self.external = None;
         }
@@ -707,7 +722,9 @@ impl<D: Platform> Shell<D> {
             }
             let order = self.model.visible_tab_order();
             let at = order.iter().position(|k| *k == a)?;
-            order[at + 1..].iter().chain(order[..at].iter().rev()).find(|k| !keys.contains(k)).copied()
+            let after = order[at + 1..].iter().find(|k| !keys.contains(k));
+            let before = order[..at].iter().rev().find(|k| !keys.contains(k));
+            if browser_core::prefs::CLOSE_SELECTS_PREVIOUS.on(&self.core.disk) { before.or(after) } else { after.or(before) }.copied()
         });
         let closed = tabs
             .iter()
@@ -924,6 +941,39 @@ impl<D: Platform> Shell<D> {
         if let Some(next) = next {
             self.switch_space(next);
         }
+    }
+
+    /// Deletes the space, or with its profile's last space the profile (`Model::profile_deleted_with`),
+    /// only as the user was told (`profile`): nothing when that changed since.
+    pub fn delete_space_or_profile(&mut self, private: bool, id: Id, profile: Option<Id>) {
+        let ix = self.model.spaces.iter().position(|s| (s.private, s.space.id) == (private, id));
+        if ix.map(|ix| self.model.profile_deleted_with(ix)) != Some(profile) {
+            return;
+        }
+        match profile {
+            Some(profile) => drop(self.delete_profile(profile)),
+            None => self.delete_space(private, id),
+        }
+    }
+
+    /// Deletes a profile with its spaces and tabs; its website data is emptied unless another
+    /// profile shares it. Never the last profile.
+    pub fn delete_profile(&mut self, id: Id) -> bool {
+        let Some(deleted) = browser_core::profiles::delete(&self.core.disk, id) else { return false };
+        for key in self.tabs_gone() {
+            self.forget(key);
+        }
+        self.core.profiles.borrow_mut().remove(&(false, id));
+        if !deleted.still_used {
+            D::wipe_persistent(&deleted.store);
+        }
+        self.model.reload_spaces(&self.core);
+        if self.model.current_space().is_none()
+            && let Some(ix) = self.model.spaces.iter().position(Self::shows)
+        {
+            self.switch_space(ix);
+        }
+        true
     }
 
     /// Adds or updates a shared space (`Core::import_space`) and shows it; the tabs an update

@@ -274,6 +274,10 @@ pub fn resume_speaking() {
     drop(run_on_main_thread(system::resume_speaking));
 }
 
+/// Whether a page saves straight to a PDF; Android's WebView prints only through the system dialog
+/// (`docs/mobile-plan.md`).
+pub const SAVES_PDF: bool = !cfg!(target_os = "android");
+
 /// Whether other apps hand Tarn web links: only on Android.
 pub const RECEIVES_LINKS: bool = cfg!(target_os = "android");
 

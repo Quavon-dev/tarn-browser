@@ -88,6 +88,8 @@ final class TarnWebView implements NshComponent {
     private static final long FIND_CACHE_MS = 60_000;
     private static final java.util.concurrent.ExecutorService FINDER = java.util.concurrent.Executors.newSingleThreadExecutor();
     private static final Set<TarnWebView> LIVE = new java.util.LinkedHashSet<>();
+    private static final Set<String> YOUTUBE_ORIGINS = Set.of("https://youtube.com", "https://*.youtube.com", "https://youtube-nocookie.com",
+            "https://*.youtube-nocookie.com", "https://youtubekids.com", "https://*.youtubekids.com");
     private static final List<Map<String, Object>> UNSENT = new ArrayList<>();
 
     private final ArrayDeque<Long> popups = new ArrayDeque<>();
@@ -127,6 +129,9 @@ final class TarnWebView implements NshComponent {
     private Map<String, List<String>> zaps = Map.of();
     private boolean sortDownloads;
     private boolean safeBrowsing = true;
+    private boolean inspectable;
+    /** The YouTube ad script, or null while Block YouTube ads is off. */
+    private String youtube;
     private boolean dark;
     private boolean splitLinks;
     private List<String> assistantMenu;
@@ -214,6 +219,12 @@ final class TarnWebView implements NshComponent {
             case "zaps" -> zaps = parseZaps(value);
             case "sortDownloads" -> sortDownloads = Boolean.TRUE.equals(value);
             case "safeBrowsing" -> safeBrowsing = !Boolean.FALSE.equals(value);
+            case "youtube" -> youtube = value instanceof String s ? s : null;
+            case "inspectable" -> {
+                inspectable = Boolean.TRUE.equals(value);
+                applyDebugging();
+                return;
+            }
             case "dark" -> {
                 dark = Boolean.TRUE.equals(value);
                 pull.setProgressBackgroundColorSchemeColor(floating(dark));
@@ -339,6 +350,7 @@ final class TarnWebView implements NshComponent {
     public void destroy() {
         destroyed = true;
         LIVE.remove(this);
+        applyDebugging();
         tearDown();
     }
 
@@ -387,13 +399,16 @@ final class TarnWebView implements NshComponent {
     }
 
     private void applyContent() {
-        String key = styles + "|" + zaps + "|" + themeStyles;
+        String key = styles + "|" + zaps + "|" + themeStyles + "|" + youtube;
         if (web == null || key.equals(appliedContent)) return;
         for (ScriptHandler handler : contentScripts) handler.remove();
         contentScripts.clear();
         appliedContent = key;
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return;
         contentScripts.add(WebViewCompat.addDocumentStartJavaScript(web, Native.alwaysVisibleScript(), Set.of("https://netflix.com", "https://*.netflix.com")));
+        if (youtube != null && viewLevel != Native.LOCKDOWN) {
+            contentScripts.add(WebViewCompat.addDocumentStartJavaScript(web, youtube, YOUTUBE_ORIGINS));
+        }
         String themeScript = Native.themeStylesScript(themeStyles);
         if (themeScript != null) {
             try {
@@ -535,6 +550,13 @@ final class TarnWebView implements NshComponent {
             }
             case "snapshotRect" -> snapshotRect(seq, args);
             case "screenshot" -> screenshot(seq, args);
+            case "print" -> {
+                if (web == null) return true;
+                String title = Prompts.text(args, "title");
+                String job = title == null || title.isEmpty() ? "Tarn" : title;
+                android.print.PrintManager printer = web.getContext().getSystemService(android.print.PrintManager.class);
+                if (printer != null) printer.print(job, web.createPrintDocumentAdapter(job), null);
+            }
             case "pick" -> {
                 endPick();
                 boolean rect = Boolean.TRUE.equals(args.get("rect"));
@@ -795,9 +817,23 @@ final class TarnWebView implements NshComponent {
             }
         });
         viewLevel = level;
+        applyDebugging();
         appliedSeq = null;
         Hooks.log("tab " + tab + " web view on store " + (name.isEmpty() ? "process default" : name));
         return true;
+    }
+
+    /** WebView debugging is one switch for the whole process, so it stays off while any page is at Lockdown. */
+    private static void applyDebugging() {
+        boolean wanted = false;
+        for (TarnWebView view : LIVE) {
+            if (view.viewLevel == Native.LOCKDOWN) {
+                wanted = false;
+                break;
+            }
+            wanted |= view.inspectable;
+        }
+        WebView.setWebContentsDebuggingEnabled(wanted);
     }
 
     private void configure(PageView view, String name) {
@@ -1056,6 +1092,7 @@ final class TarnWebView implements NshComponent {
         extensions.apply();
         appliedSeq = seq;
         viewLevel = keptLevel;
+        applyDebugging();
         if (active) {
             web.onResume();
         } else {

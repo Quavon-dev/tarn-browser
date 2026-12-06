@@ -145,7 +145,8 @@ impl<D: Platform> Shell<D> {
                     self.new_popup_tab(key, &url, flag("link"), flag("split"), flag("page"));
                 }
             }
-            "screenshot" => self.screenshot_event(key, data),
+            "screenshot" => self.saved_event(key, data, "Screenshot saved to Downloads"),
+            "pdf" => self.saved_event(key, data, "PDF saved to Downloads"),
             "assistantSelection" => self.selection_for_assistant(key, data),
             "textInserted" => self.text_inserted(key, data),
             "prompt" => return self.prompt(key, data),

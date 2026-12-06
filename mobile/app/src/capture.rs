@@ -37,14 +37,33 @@ impl<D: Platform> Shell<D> {
 
     /// Saves, and outside a private space copies, `area` of `key`'s page (`page_ops::snapshot_area`'s shape; empty for the visible page).
     pub fn screenshot(&mut self, key: TabKey, mut area: Value) -> Vec<Effect> {
+        area["copy"] = json!(browser_core::capture::copies(key.private));
+        self.save_page(key, "screenshot", "png", area)
+    }
+
+    /// Saves the active page as a PDF in Downloads.
+    pub fn save_pdf(&mut self) -> Vec<Effect> {
+        match self.model.active.filter(|_| self.offers_capture()) {
+            Some(key) => self.save_page(key, "pdf", "pdf", json!({})),
+            None => Vec::new(),
+        }
+    }
+
+    pub fn print(&self) -> Vec<Effect> {
+        match self.model.active.filter(|_| self.offers_capture()) {
+            Some(key) => vec![Effect::Command(key, "print", json!({ "title": self.page_title(key) }))],
+            None => Vec::new(),
+        }
+    }
+
+    fn save_page(&mut self, key: TabKey, command: &'static str, extension: &str, mut args: Value) -> Vec<Effect> {
         let Some(profile) = self.model.profile() else { return Vec::new() };
         let url = self.tab_url(key);
-        area["name"] = json!(browser_core::text::capture_name(&self.page_title(key), Url::parse(&url).ok().as_ref(), "png"));
-        area["copy"] = json!(browser_core::capture::copies(key.private));
+        args["name"] = json!(browser_core::text::capture_name(&self.page_title(key), Url::parse(&url).ok().as_ref(), extension));
         let seq = self.next_seq();
-        area["seq"] = json!(seq);
+        args["seq"] = json!(seq);
         self.shots.insert(seq, Shot { key, profile, url, started: browser_core::now() });
-        vec![Effect::Command(key, "screenshot", area)]
+        vec![Effect::Command(key, command, args)]
     }
 
     pub fn offers_capture(&self) -> bool {
@@ -85,7 +104,7 @@ impl<D: Platform> Shell<D> {
         }
     }
 
-    pub(crate) fn screenshot_event(&mut self, key: TabKey, data: &Value) {
+    pub(crate) fn saved_event(&mut self, key: TabKey, data: &Value, done: &str) {
         let Some(seq) = data.get("seq").and_then(Value::as_u64).filter(|s| self.shots.get(s).is_some_and(|shot| shot.key == key)) else { return };
         let Some(shot) = self.shots.remove(&seq) else { return };
         let path = text(data, "path");
@@ -97,6 +116,6 @@ impl<D: Platform> Shell<D> {
         if self.core.keeps_record_since(private, profile, shot.started) {
             self.core.store(private).add_download(profile, &shot.url, &path, "finished", browser_core::now()).ok();
         }
-        self.toast_as(Tone::Success, "Screenshot saved to Downloads".into());
+        self.toast_as(Tone::Success, done.into());
     }
 }

@@ -4,7 +4,7 @@
 use browser_core::tabs::TabKey;
 use nsh_core::prelude::*;
 use serde_json::{Value, json};
-use tarn_nsh_shared::page_overlay::{self, Outcome, Overlay};
+use tarn_nsh_shared::page_overlay::{self, Outcome, Overlay, Purpose};
 
 use super::{PANE_GAP, PANE_HEADER, Screen, Ui};
 use crate::shell::Effect;
@@ -43,6 +43,18 @@ pub fn capture_element(ui: Ui) {
 }
 
 pub fn capture_area(ui: Ui) {
+    open_overlay(ui, Overlay::area);
+}
+
+/// Measure, a developer tool: a second use closes it.
+pub fn measure(ui: Ui) {
+    if ui.page_overlay.with_untracked(|o| o.as_ref().is_some_and(|o| o.purpose == Purpose::Measure)) {
+        return ui.page_overlay.set(None);
+    }
+    open_overlay(ui, Overlay::measure);
+}
+
+fn open_overlay(ui: Ui, overlay: fn(TabKey, u64, (f64, f64)) -> Overlay) {
     ui.show(Screen::Browse);
     let Some((key, page)) = active_page(ui) else { return };
     let mut seq = 0;
@@ -50,7 +62,7 @@ pub fn capture_area(ui: Ui) {
         seq = s.next_seq();
         vec![Effect::Command(key, "snapshotRect", json!({ "seq": seq, "x": 0, "y": 0, "width": page.0, "height": page.1 }))]
     });
-    ui.page_overlay.set(Some(Overlay::area(key, seq, page)));
+    ui.page_overlay.set(Some(overlay(key, seq, page)));
 }
 
 pub fn shown(ui: Ui, key: TabKey, data: &Value) {

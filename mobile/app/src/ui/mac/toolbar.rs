@@ -24,7 +24,7 @@ use url::Url;
 use super::super::{Screen, Ui, bars};
 use crate::theme::{TEXT_TITLE, TOOLBAR_HEIGHT, Theme, themed};
 
-const OFFERED: [Command; 47] = [
+const OFFERED: [Command; 52] = [
     Command::ReturnToPinned,
     Command::OpenFile,
     Command::ReopenClosedTab,
@@ -35,6 +35,7 @@ const OFFERED: [Command; 47] = [
     Command::CaptureArea,
     Command::CaptureElement,
     Command::CaptureFullPage,
+    Command::Measure,
     Command::InsertSnippet,
     Command::Reader,
     Command::ViewSource,
@@ -44,8 +45,12 @@ const OFFERED: [Command; 47] = [
     Command::CopyLink,
     Command::CopyCleanLink,
     Command::ShowQrCode,
+    Command::SavePdf,
     Command::Snapshots,
     Command::ReadingList,
+    Command::BookmarkTab,
+    Command::BookmarkAllTabs,
+    Command::ManageBookmarks,
     Command::ToggleSplitView,
     Command::RotateSplitLayout,
     Command::RemoveFromSplitView,
@@ -309,6 +314,7 @@ fn state(ui: Ui) -> State {
         forward: s.active_page().is_some_and(|p| p.forward),
         no_page: s.active_url().is_empty(),
         quick_links: s.switch_on(browser_core::quick_links::SHOW),
+        developer: s.measures(),
         ..State::default()
     })
 }
@@ -319,6 +325,7 @@ fn offered(ui: Ui, command: Command) -> bool {
             Command::ToggleSplitView | Command::TabsOnTop => ui.wide(),
             Command::SidebarChats => !ui.read_data(|s| s.tabs_on_top()),
             Command::Reader => ui.read(|s| s.offers_reader()),
+            Command::SavePdf => crate::platform::SAVES_PDF,
             Command::ZapElement => ui.read(|s| s.zappable()),
             Command::TakeScreenshot | Command::CaptureArea | Command::CaptureElement | Command::CaptureFullPage | Command::InsertSnippet => {
                 ui.read(|s| s.offers_capture())
@@ -511,6 +518,7 @@ fn run(ui: Ui, command: Command) {
         Command::CaptureArea => super::super::capture::capture_area(ui),
         Command::CaptureElement => super::super::capture::capture_element(ui),
         Command::CaptureFullPage => ui.act(|s| s.capture_full_page()),
+        Command::Measure => super::super::capture::measure(ui),
         Command::InsertSnippet => super::super::sheets::open_insert_snippet(ui),
         Command::Reader => ui.act(|s| s.open_reader()),
         Command::ViewSource => ui.act(|s| s.view_source()),
@@ -522,8 +530,12 @@ fn run(ui: Ui, command: Command) {
         Command::CopyLink => copy(ui, false),
         Command::CopyCleanLink => copy(ui, true),
         Command::ShowQrCode => ui.show(Screen::Qr),
+        Command::SavePdf => ui.act(|s| s.save_pdf()),
         Command::Snapshots => ui.show(Screen::Spaces),
         Command::ReadingList => ui.show(Screen::ReadingList),
+        Command::BookmarkTab => super::super::bookmarks::bookmark_tab(ui, None),
+        Command::BookmarkAllTabs => super::super::bookmarks::bookmark_all_tabs(ui),
+        Command::ManageBookmarks => ui.show(Screen::Bookmarks(None)),
         Command::ShowHistory => ui.show(Screen::History),
         Command::BackHistory => super::super::page_history::ask(ui, Some(true)),
         Command::ForwardHistory => super::super::page_history::ask(ui, Some(false)),

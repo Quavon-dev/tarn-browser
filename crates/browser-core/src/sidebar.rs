@@ -328,20 +328,28 @@ pub struct CleanUp {
     pub undo: Option<(bool, crate::cleanup::Undo)>,
 }
 
-pub fn clean_up<D: WebsiteData>(model: &mut Model, core: &Core<D>, url: impl Fn(&Tab) -> String) -> Option<CleanUp> {
+/// `archived` is how many unused tabs the shell archived first (`Model::archive_unused`).
+pub fn clean_up<D: WebsiteData>(model: &mut Model, core: &Core<D>, archived: usize, url: impl Fn(&Tab) -> String) -> Option<CleanUp> {
     let (private, space_id) = model.current_space().filter(|_| !model.burner_shown()).map(|s| (s.private, s.space.id))?;
     let store = core.store(private);
     let (Ok(tabs), Ok(groups)) = (store.tabs(space_id), store.groups(space_id)) else {
         return Some(CleanUp { text: "Could not sort the tabs".to_owned(), tone: Tone::Warning, undo: None });
     };
     let sort = crate::cleanup::plan(&tabs, &groups, url);
-    Some(apply_sort(model, core, (private, space_id), &sort))
+    let archiving = crate::closed::archive_after(&core.disk).is_some();
+    Some(apply_sort(model, core, (private, space_id), &sort, (archived, archiving)))
 }
 
-fn apply_sort<D: WebsiteData>(model: &mut Model, core: &Core<D>, (private, space_id): (bool, Id), sort: &crate::cleanup::Sort) -> CleanUp {
+fn apply_sort<D: WebsiteData>(
+    model: &mut Model,
+    core: &Core<D>,
+    (private, space_id): (bool, Id),
+    sort: &crate::cleanup::Sort,
+    (archived, archiving): (usize, bool),
+) -> CleanUp {
     let store = core.store(private);
     let applied = if sort.changed { crate::cleanup::apply(store, space_id, sort).map(Some) } else { Ok(None) };
-    let text = sort.summary(applied.is_ok(), 0, false);
+    let text = sort.summary(applied.is_ok(), archived, archiving);
     let tone = if applied.is_ok() { Tone::Info } else { Tone::Warning };
     if sort.changed {
         model.reload_space(core);
@@ -379,7 +387,7 @@ pub fn group_as_proposed<D: WebsiteData>(model: &mut Model, core: &Core<D>, spac
     let (Ok(tabs), Ok(groups)) = (store.tabs(space.1), store.groups(space.1)) else {
         return CleanUp { text: "Could not sort the tabs".to_owned(), tone: Tone::Warning, undo: None };
     };
-    apply_sort(model, core, space, &crate::cleanup::ai::sort_from(&tabs, &groups, sent, proposal))
+    apply_sort(model, core, space, &crate::cleanup::ai::sort_from(&tabs, &groups, sent, proposal), (0, false))
 }
 
 pub fn undo_sort<D: WebsiteData>(model: &mut Model, core: &Core<D>, (private, undo): &(bool, crate::cleanup::Undo)) -> bool {
@@ -901,14 +909,14 @@ mod tests {
         assert!(crate::cleanup::cleanable(&model.tabs));
         model.undo.push(crate::undo::Step::Closed(1), false);
         assert!(!model.next_undo_is_sort(&core));
-        let sorted = clean_up(&mut model, &core, |t| t.url.clone()).unwrap();
+        let sorted = clean_up(&mut model, &core, 0, |t| t.url.clone()).unwrap();
         assert!(model.next_undo_is_sort(&core), "Undo would take the sort back, so its rows may move");
         model.undo.push(crate::undo::Step::Closed(999), false);
         assert!(model.next_undo_is_sort(&core), "a dead step on top is skipped, as Undo skips it");
         assert_eq!((sorted.text.as_str(), sorted.tone), ("Sorted 2 tabs into groups", Tone::Info));
         assert_eq!(model.groups.len(), 1);
         assert_eq!(model.groups[0].icon, "code", "a new group shows its category's icon");
-        let again = clean_up(&mut model, &core, |t| t.url.clone()).unwrap();
+        let again = clean_up(&mut model, &core, 0, |t| t.url.clone()).unwrap();
         assert!(again.undo.is_none(), "a second run changes nothing");
         assert!(undo_sort(&mut model, &core, &sorted.undo.unwrap()));
         assert!(model.groups.is_empty(), "Undo Sort removes the group it made");

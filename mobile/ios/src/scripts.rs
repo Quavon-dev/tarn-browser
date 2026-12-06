@@ -13,7 +13,7 @@ use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{NSData, NSDataBase64EncodingOptions, NSError, NSString};
-use objc2_ui_kit::{UIImage, UIPasteboard};
+use objc2_ui_kit::{UIImage, UIPasteboard, UIPrintInfo, UIPrintInteractionController};
 use objc2_web_kit::{WKContentRuleList, WKContentRuleListStore, WKContentWorld, WKSnapshotConfiguration, WKUserScript, WKUserScriptInjectionTime};
 use serde_json::{Value, json};
 use shield::ShieldLevel;
@@ -32,6 +32,14 @@ thread_local! {
 
 pub fn host_map(value: Option<&Value>) -> Vec<(String, Value)> {
     value.and_then(Value::as_object).cloned().unwrap_or_default().into_iter().map(|(h, v)| (h.to_ascii_lowercase(), v)).collect()
+}
+
+fn save_download(name: &str, data: &NSData) -> Result<String, String> {
+    let dir = crate::transfers::downloads_dir().ok_or_else(|| "The Downloads folder could not be found".to_owned())?;
+    std::fs::create_dir_all(&dir)
+        .and_then(|()| browser_core::capture::save_new(&dir, name, &data.to_vec()))
+        .map(|path| path.to_string_lossy().into_owned())
+        .map_err(|e| e.to_string())
 }
 
 pub(crate) fn fnv(text: &str) -> u64 {
@@ -155,6 +163,16 @@ impl Inner {
                     },
                 )
             }),
+            "pdf" => self.save_pdf(args, move |saved| {
+                context.emit(
+                    "pdf",
+                    match saved {
+                        Ok(path) => json!({ "seq": seq, "path": path }),
+                        Err(message) => json!({ "seq": seq, "message": message }),
+                    },
+                )
+            }),
+            "print" => self.print(args.get("title").and_then(Value::as_str).unwrap_or_default()),
             "pick" if args.get("rect").and_then(Value::as_bool) == Some(true) => self
                 .run(Some(format!("{TAPPABLE}{}{TAPPABLE_END}", page_scripts::pick_rect_script())), move |rect| {
                     context.emit("picked", json!({ "seq": seq, "url": shown, "rect": rect }))
@@ -194,13 +212,31 @@ impl Inner {
                 if copy {
                     UIPasteboard::generalPasteboard().setData_forPasteboardType(&data, &NSString::from_str("public.png"));
                 }
-                let dir = crate::transfers::downloads_dir().ok_or_else(|| "The Downloads folder could not be found".to_owned())?;
-                std::fs::create_dir_all(&dir)
-                    .and_then(|()| browser_core::capture::save_new(&dir, &name, &data.to_vec()))
-                    .map(|path| path.to_string_lossy().into_owned())
-                    .map_err(|e| e.to_string())
+                save_download(&name, &data)
             }))
         });
+    }
+
+    fn save_pdf(&self, args: &Value, done: impl Fn(Result<String, String>) + 'static) {
+        let Some(web) = self.web() else { return done(Err("There is no page to save".into())) };
+        let name = engine::downloads::sanitize_filename(args.get("name").and_then(Value::as_str).unwrap_or_default());
+        let handler = RcBlock::new(move |data: *mut NSData, _: *mut NSError| {
+            // SAFETY: WebKit passes PDF data or null, valid for the call's duration.
+            let data = unsafe { data.as_ref() };
+            done(data.ok_or_else(|| "WebKit could not make a PDF of the page".to_owned()).and_then(|data| save_download(&name, data)))
+        });
+        web.create_pdf(None, &handler);
+    }
+
+    fn print(&self, title: &str) {
+        let Some(web) = self.web() else { return };
+        let controller = UIPrintInteractionController::sharedPrintController(self.mtm);
+        let info = UIPrintInfo::printInfo(self.mtm);
+        info.setJobName(&NSString::from_str(title));
+        controller.setPrintInfo(Some(&info));
+        controller.setPrintFormatter(Some(&web.viewPrintFormatter()));
+        // SAFETY: main thread (marker); a null completion handler is allowed.
+        unsafe { controller.presentAnimated_completionHandler(true, std::ptr::null_mut()) };
     }
 
     fn device_scale(&self) -> f64 {

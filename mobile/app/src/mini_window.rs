@@ -64,6 +64,8 @@ impl<D: Platform> Shell<D> {
             zaps: props.zaps,
             sort_downloads: props.sort_downloads,
             safe_browsing: props.safe_browsing,
+            inspectable: props.inspectable,
+            youtube: props.youtube,
             cert_exceptions: props.cert_exceptions,
             site_exceptions: props.site_exceptions,
             load: (!self.filters_held).then(|| mini.load.clone()),
