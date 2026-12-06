@@ -186,6 +186,8 @@ pub struct Snapshot {
     pub agent: Option<browser_core::agent::control::Banner>,
     pub folders: Vec<(Id, String)>,
     pub toast: Option<crate::browser::Toast>,
+    /// The toasts waiting behind the one shown, as many as the stack draws.
+    pub toasts_behind: Vec<crate::browser::Toast>,
     pub link: Option<(TabKey, String)>,
     pub reader: Option<crate::browser::ReaderView>,
     pub article: bool,
@@ -613,6 +615,7 @@ pub fn snapshot_with(b: &Browser, web_shown: bool, heavy: &HashSet<TabKey>) -> S
         agent: b.agent_banner.clone(),
         folders: b.model.folders.iter().map(|f| (f.id, f.name.clone())).collect(),
         toast: b.toast.clone(),
+        toasts_behind: b.toasts_behind(),
         link: b
             .hovered_link
             .get()

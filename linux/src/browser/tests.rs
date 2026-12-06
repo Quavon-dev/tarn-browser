@@ -712,6 +712,19 @@ fn a_held_warning_outlasts_later_toasts_until_dismissed() {
 }
 
 #[test]
+fn the_toasts_waiting_stack_behind_the_shown_one_up_to_what_the_stack_draws() {
+    let (_dir, mut b) = browser();
+    for text in ["one", "two", "three", "four"] {
+        b.show_warning(text);
+    }
+    b.show_toast("Zoom 110%", None);
+    let behind: Vec<_> = b.toasts_behind().into_iter().map(|t| t.text).collect();
+    assert_eq!(b.toast.as_ref().map(|t| t.text.as_str()), Some("one"));
+    assert_eq!(behind, ["two", "three"]);
+    assert_eq!(behind.len(), browser_core::motion::STACK_SHOWN - 1);
+}
+
+#[test]
 fn only_entering_lockdown_in_a_profile_that_keeps_data_wipes_it() {
     let (_dir, mut b) = browser();
     assert!(b.shield_wipes_data(ShieldLevel::Lockdown));
