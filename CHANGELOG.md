@@ -140,8 +140,8 @@ All notable changes to Tarn are documented in this file. The format is based on
     keeps playing while its tab is hidden; and every site with its own settings is listed under
     Protection › Sites; on phones, Tab Actions on each card in the Tabs sheet (rename, duplicate,
     close others, sleep, move to a space) with Close All Tabs, Sleep Inactive Tabs and reopening a
-    recently closed tab, and Clean Up's groups shown in the Tabs sheet; and a check mark after
-    Bookmark Tab.
+    recently closed tab, and Clean Up's groups shown in the Tabs sheet; Sleep Tab and Sleep Other
+    Tabs in the tablet sidebar's tab menu too; and a check mark after Bookmark Tab.
   - iOS: Picture in Picture for a playing video when its tab goes away, and on-device page
     translation with the language packs already installed, in builds with translation.
   - iPad and Android tablets: Tab previews when the pointer rests on a tab.
