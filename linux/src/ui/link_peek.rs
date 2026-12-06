@@ -147,6 +147,7 @@ fn web_view(ui: Ui, peek: ReadSignal<PeekItem>) -> impl IntoElement {
         .prop("burstsOf", prop(|v| JsonValue::from(v.opener.clone())))
         .prop("sortDownloads", prop(|v| JsonValue::from(v.sort_downloads)))
         .prop("muted", prop(|v| JsonValue::from(v.muted)))
+        .prop("gestures", prop(|v| JsonValue::from(v.gestures)))
         .prop("inspectable", prop(|v| JsonValue::from(v.inspectable)))
         .prop("load", prop(|v| v.load.as_ref().map_or(JsonValue::Null, |(u, s)| json!({ "url": u, "seq": s, "link": v.link }))))
         .prop("authRedirect", move || peek.with(|p| p.auth_redirect.clone()))

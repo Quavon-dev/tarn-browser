@@ -96,6 +96,7 @@ pub struct ViewItem {
     pub link: bool,
     pub file: bool,
     pub muted: bool,
+    pub gestures: bool,
     /// The `assistantMenu` prop: the selection menu's commands, or null where the assistant may not see the page.
     pub assistant: Value,
     /// The `extensionMenu` prop: what the tab's extensions add to its context menu, or null.
@@ -444,6 +445,7 @@ pub fn views(b: &Browser, shown: bool) -> Vec<ViewItem> {
     keys.sort_by_key(|k| k.id);
     let mut site = HashMap::new();
     let muted = b.muted_sites();
+    let gestures = b.pref(browser_core::prefs::GESTURES);
     keys.into_iter()
         .map(|key| {
             let page = b.pages.get(&key);
@@ -468,6 +470,7 @@ pub fn views(b: &Browser, shown: bool) -> Vec<ViewItem> {
                 link: page.is_some_and(|p| p.link),
                 file: page.is_some_and(|p| p.file),
                 muted: b.muted_with(key, &muted),
+                gestures,
                 assistant: page.and_then(|p| b.model.assistant_menu_for(&b.core, commands.as_ref(), &p.url)).map_or(Value::Null, Value::from),
                 extension_menu: b.extension_menu(key),
                 agent_sites: b.agent_sites.clone().map_or(Value::Null, Value::from),
@@ -517,6 +520,7 @@ fn peek_item(b: &Browser) -> Option<PeekItem> {
         link: peek.link,
         file: false,
         muted: false,
+        gestures: b.pref(browser_core::prefs::GESTURES),
         assistant: Value::Null,
         extension_menu: Value::Null,
         agent_sites: b.agent_sites.clone().map_or(Value::Null, Value::from),

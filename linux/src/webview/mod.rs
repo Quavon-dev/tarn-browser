@@ -95,6 +95,7 @@ struct State {
     find_text: RefCell<String>,
     zoom: Cell<f64>,
     muted: Cell<bool>,
+    gestures: Cell<bool>,
     content: RefCell<Option<UserContentManager>>,
     style_script: RefCell<Option<webkit6::UserScript>>,
     page_scripts: RefCell<Vec<webkit6::UserScript>>,
@@ -365,8 +366,8 @@ fn build(state: &Rc<State>, wanted: &Build, filters: &[UserContentFilter]) {
         settings.set_javascript_can_open_windows_automatically(false);
         settings.set_enable_developer_extras(wanted.inspectable);
     }
-    let swipes = |web: &WebView, on: bool| WebViewExt::settings(web).into_iter().for_each(|s| s.set_enable_back_forward_navigation_gestures(on));
-    web.connect_map(move |web| swipes(web, true));
+    let weak = Rc::downgrade(state);
+    web.connect_map(move |web| swipes(web, weak.upgrade().is_some_and(|s| s.gestures.get())));
     web.connect_unmap(move |web| swipes(web, false));
     web.set_hexpand(true);
     web.set_vexpand(true);
@@ -378,6 +379,10 @@ fn build(state: &Rc<State>, wanted: &Build, filters: &[UserContentFilter]) {
     state.note_processes();
     attach_when_sized(state, &web);
     *state.view.borrow_mut() = Some(web);
+}
+
+fn swipes(web: &WebView, on: bool) {
+    WebViewExt::settings(web).into_iter().for_each(|s| s.set_enable_back_forward_navigation_gestures(on));
 }
 
 fn attach_when_sized(state: &Rc<State>, web: &WebView) {
@@ -1515,6 +1520,13 @@ impl NativeComponent for TarnWebView {
             "blocking" => return set_blocking(state, value),
             "sortDownloads" => return state.sort_downloads.set(value.as_bool().unwrap_or(false)),
             "muted" => return mute(state, value.as_bool().unwrap_or(false)),
+            "gestures" => {
+                state.gestures.set(value.as_bool() == Some(true));
+                if let Some(web) = state.web().filter(|w| w.is_mapped()) {
+                    swipes(&web, state.gestures.get());
+                }
+                return;
+            }
             "assistantMenu" => {
                 *state.assistant_menu.borrow_mut() = engine::view_policy::menu_commands(value);
                 return;
