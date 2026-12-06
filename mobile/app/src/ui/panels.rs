@@ -289,20 +289,29 @@ fn card_span(ui: Ui, panes: usize) -> Points {
     px((card * n + GAP * (n - 1.0)).min(window().width.0.min(SHEET_WIDTH) - GAP * 4.0).max(card))
 }
 
+/// A card of split panes, or the name of the group whose cards follow.
+type Card = (Option<(store::Id, String)>, Vec<(TabKey, String, String)>);
+
 fn tabs(ui: Ui) -> impl IntoElement {
     let cards = move || {
         ui.read(|s| {
-            let keys: Vec<TabKey> = s.model.tabs.iter().filter(|t| t.kind != store::TabKind::Tile).map(|t| s.model.key(t)).collect();
+            let order = s.sheet_order();
+            let keys: Vec<TabKey> = order.iter().map(|(k, _)| *k).collect();
             let card = |key: TabKey| {
                 let t = s.model.tab(key)?;
                 let page = s.pages.get(&key);
                 let url = page.map(|p| p.url.clone()).filter(|u| !u.is_empty()).unwrap_or(t.url.clone());
                 Some((key, s.tab_title(key), url))
             };
-            keys.iter()
-                .filter_map(|k| s.splits.entry(*k, &keys))
-                .map(|panes| panes.into_iter().filter_map(card).collect())
-                .collect::<Vec<Vec<(TabKey, String, String)>>>()
+            let mut cards: Vec<Card> = Vec::new();
+            for (key, heading) in order {
+                let Some(panes) = s.splits.entry(key, &keys) else { continue };
+                if let Some(heading) = heading {
+                    cards.push((Some(heading), Vec::new()));
+                }
+                cards.push((None, panes.into_iter().filter_map(card).collect()));
+            }
+            cards
         })
     };
     let split = move |f: fn(&mut super::AppShell, TabKey) -> bool| {
@@ -319,9 +328,12 @@ fn tabs(ui: Ui) -> impl IntoElement {
     let track = (!ui.wide()).then(|| tarn_nsh_shared::motion::Track::new(false));
     let list = view().flex_row().flex_wrap().gap_3().child(each(
         cards,
-        |c: &Vec<(TabKey, String, String)>| c.iter().map(|p| p.0).collect::<Vec<_>>(),
+        |c: &Card| (c.0.clone(), c.1.iter().map(|p| p.0).collect::<Vec<_>>()),
         move |card, ix| {
-            let panes = card.get_untracked();
+            let (heading, panes) = card.get_untracked();
+            if let Some((_, name)) = heading {
+                return view().w_full().pt_1().child(caption(name).text_color(Theme::space_label));
+            }
             let keys: Vec<TabKey> = panes.iter().map(|p| p.0).collect();
             let id = keys.first().map_or(0, |k| k.id.cast_unsigned());
             let count = panes.len();

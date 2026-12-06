@@ -157,6 +157,24 @@ fn the_phone_shell_opens_tabs_spaces_and_settings() {
     app.press("Reopen Closed Tab").unwrap();
     app.wait_for("label:Tabs 2").unwrap();
 
+    for address in ["https://gitlab.com/b", "https://github.com/a"] {
+        app.press("label:Menu").unwrap();
+        app.wait_for("label:Find in Page").unwrap();
+        app.press("label:More").unwrap();
+        app.press("New Tab >> nth=0").unwrap();
+        app.wait_for("label:Cancel").unwrap();
+        app.type_text("id:address", address).unwrap();
+        app.submit("id:address").unwrap();
+    }
+    tab_list(&mut app, "Tabs 4", "github.com");
+    app.wait_for("label:Clean Up").unwrap();
+    app.press("label:Clean Up").unwrap();
+    app.wait_for("Sorted 2 tabs into groups").unwrap();
+    app.wait_for("Development").expect("the phone Tabs sheet lists the sorted group under its name");
+    app.press("label:Undo Sort").unwrap();
+    app.wait_for_gone("Development", WAIT).expect("Undo Sort takes the group back");
+    app.press("Done").unwrap();
+
     app.press("label:Menu").unwrap();
     app.wait_for("Private Space").unwrap();
     app.press("Private Space").unwrap();
