@@ -570,7 +570,10 @@ pub fn space_card_parts(ui: Ui, editing: Option<usize>) -> (View, View) {
                 .bg(move || if draft.get().profile == id { Theme::selected() } else { Theme::clear() })
                 .selected(move || draft.get().profile == id)
                 .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Theme::pressed)))
-                .on_press(move || draft.update(|d| d.profile = id))
+                .on_press(move || {
+                    let spaces = ui.read(|s| s.model.spaces.clone());
+                    draft.update(|d| d.pick_profile(id, &spaces));
+                })
                 .child(match color {
                     Some(color) => view()
                         .w(px(ICON))
@@ -623,7 +626,7 @@ pub fn space_card_parts(ui: Ui, editing: Option<usize>) -> (View, View) {
                     .gap_2()
                     .child(caption("Starts empty, with its own logins, cookies, site data, history and bookmarks."))
                     .child(section("Profile Name"))
-                    .child(field("Profile Name", |d| d.profile_name.clone(), |d, v| d.profile_name = v))
+                    .child(field("Profile Name", |d| d.profile_name.clone(), |d, v| d.name_profile(v)))
                     .child(dynamic({
                         let names = names.clone();
                         move || {
