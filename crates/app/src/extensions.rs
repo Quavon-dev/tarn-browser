@@ -211,6 +211,14 @@ pub struct CatalogRow {
 }
 
 impl Extensions {
+    /// Ends a Check for Updates that waits on a catalog which will not arrive, as not checked.
+    fn catalog_missed(&mut self) {
+        if std::mem::take(&mut self.check_after_catalog) {
+            self.checking_updates = false;
+            self.check_failed = true;
+        }
+    }
+
     pub(crate) fn mark_verified(&mut self, path: &str) {
         self.verified.insert(path.to_owned());
     }
@@ -1047,9 +1055,7 @@ impl Browser {
 
     pub fn fetch_catalog(&mut self, cx: &mut Context<Self>) {
         if !catalog_configured() || !self.extension_downloads() || self.core.extensions.borrow().busy.is_some() {
-            let mut ext = self.core.extensions.borrow_mut();
-            ext.checking_updates &= !std::mem::take(&mut ext.check_after_catalog);
-            return;
+            return self.core.extensions.borrow_mut().catalog_missed();
         }
         self.core.extensions.borrow_mut().busy = Some(LOADING_CATALOG.into());
         let last = self.core.disk.setting(CATALOG_SEEN_SETTING).ok().flatten().and_then(|v| v.parse().ok());
@@ -1075,10 +1081,7 @@ impl Browser {
                     }
                     Err(why) => {
                         let mut ext = b.core.extensions.borrow_mut();
-                        if std::mem::take(&mut ext.check_after_catalog) {
-                            ext.checking_updates = false;
-                            ext.check_failed = true;
-                        }
+                        ext.catalog_missed();
                         ext.notices.push(why);
                     }
                 }
@@ -1417,6 +1420,16 @@ fn same_permission(permission: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_check_waiting_on_a_missed_catalog_ends_as_not_checked() {
+        let mut ext = Extensions { check_after_catalog: true, checking_updates: true, ..Default::default() };
+        ext.catalog_missed();
+        assert_eq!((ext.check_after_catalog, ext.checking_updates, ext.check_failed), (false, false, true));
+        let mut idle = Extensions::default();
+        idle.catalog_missed();
+        assert!(!idle.check_failed, "a catalog nobody waits on fails no check");
+    }
 
     #[test]
     fn a_tarn_package_asks_consent_for_what_its_manifest_names() {
