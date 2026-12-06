@@ -127,11 +127,12 @@ impl SpaceDraft {
     /// as it is typed (`name_profile`), so its spaces are not called after another profile's.
     pub fn pick_profile(&mut self, profile: Option<Id>, spaces: &[SpaceRef]) {
         let following = self.profile.is_none() && self.name == self.profile_name;
+        let numbered = self.profile.is_some() && self.name == next_space_name(spaces, self.profile);
         self.profile = profile;
         match profile {
-            None => self.name.clone_from(&self.profile_name),
+            None if numbered => self.name.clone_from(&self.profile_name),
             Some(_) if following => self.name = next_space_name(spaces, profile),
-            Some(_) => {}
+            _ => {}
         }
     }
 
@@ -257,6 +258,10 @@ mod tests {
         draft.name = "Desk".into();
         draft.name_profile("Office".into());
         assert_eq!(draft.name, "Desk", "a space named on its own keeps its name");
+        draft.pick_profile(Some(1), &spaces);
+        draft.name = "Garden".into();
+        draft.pick_profile(None, &spaces);
+        assert_eq!(draft.name, "Garden", "a name typed before picking a new profile stays");
     }
 
     #[test]
