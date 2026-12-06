@@ -29,11 +29,8 @@ const APP_ID: &str = "de.quavon.tarn";
 /// The id a second launch finds the running Tarn by. A portable Tarn's names its own data folder,
 /// as on Windows, so it never hands its links to the installed Tarn or to another copy.
 fn instance_id(portable: Option<&std::path::Path>) -> String {
-    use std::hash::{Hash, Hasher};
     let Some(dir) = portable else { return APP_ID.to_owned() };
-    let mut hasher = std::hash::DefaultHasher::new();
-    dir.hash(&mut hasher);
-    format!("{APP_ID}.Portable{:016x}", hasher.finish())
+    format!("{APP_ID}.Portable{:016x}", engine::agent_socket::fnv(dir.as_os_str().as_encoded_bytes()))
 }
 
 fn main() -> impl std::process::Termination {
@@ -88,7 +85,7 @@ mod tests {
         let (one, two) = (instance_id(Some(std::path::Path::new("/a/Data"))), instance_id(Some(std::path::Path::new("/b/Data"))));
         assert_eq!(instance_id(None), APP_ID);
         assert_ne!(one, two);
-        assert_eq!(one, instance_id(Some(std::path::Path::new("/a/Data"))));
+        assert_eq!(one, "de.quavon.tarn.Portable1f490b3d3d88db46", "every build names a folder alike");
         assert!([one, two].iter().all(|id| gio::Application::id_is_valid(id)));
     }
 }
