@@ -95,8 +95,9 @@ pub extern "system" fn Java_dev_tarn_android_Native_verdict(mut env: JNIEnv, _: 
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_dev_tarn_android_Native_listed(mut env: JNIEnv, _: JClass, url: JString, from_shell: jboolean) -> jstring {
-    let category = string(&mut env, &url).and_then(|url| policy::listed(&url, from_shell != 0));
+pub extern "system" fn Java_dev_tarn_android_Native_listed(mut env: JNIEnv, _: JClass, url: JString, from_shell: jboolean, exceptions: JString) -> jstring {
+    let exceptions = string(&mut env, &exceptions).unwrap_or_default();
+    let category = string(&mut env, &url).and_then(|url| policy::listed(&url, from_shell != 0, &exceptions));
     java_string(&mut env, category.map(|c| c.as_str().to_owned()))
 }
 

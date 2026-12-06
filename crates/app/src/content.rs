@@ -809,11 +809,11 @@ pub(crate) fn mark_image(path: &str, side: u32) -> Option<Arc<RenderImage>> {
 
 /// The mark as one outline without its tile, shown on Liquid Glass: light on a dark page, dark on a
 /// light one.
-static GLASS_MARK_IMAGES: LazyLock<[Option<Arc<RenderImage>>; 2]> = LazyLock::new(|| [glass_mark(255.), glass_mark(40.)]);
+static GLASS_MARK_IMAGES: LazyLock<[Option<Arc<RenderImage>>; 2]> = LazyLock::new(|| [glass_mark(255), glass_mark(40)]);
 
-fn glass_mark(ink: f32) -> Option<Arc<RenderImage>> {
+fn glass_mark(ink: u8) -> Option<Arc<RenderImage>> {
     let svg = ui::icon::Assets.load(MARK).ok()??;
-    let glass = browser_core::theme_library::glass_mark(std::str::from_utf8(&svg).ok()?, ink.round() as u8)?;
+    let glass = browser_core::theme_library::glass_mark(std::str::from_utf8(&svg).ok()?, ink)?;
     pixmap_image(crate::shield_card::rasterize(&glass, 192, false)?)
 }
 
@@ -1273,7 +1273,7 @@ fn the_start_page_mark_is_drawn_ready() {
 
 #[test]
 fn the_glass_mark_is_drawn_from_the_brand_mark() {
-    assert!(glass_mark(255.).is_some() && glass_mark(40.).is_some(), "the mark's outline and water line are found");
+    assert!(glass_mark(255).is_some() && glass_mark(40).is_some(), "the mark's outline and water line are found");
 }
 
 #[test]

@@ -68,7 +68,7 @@ final class Native {
 
     static native int verdict(String url, String top, int kind, int level);
 
-    static native String listed(String url, boolean fromShell);
+    static native String listed(String url, boolean fromShell, String exceptions);
 
     static native String malware(String url);
 

@@ -582,6 +582,7 @@ fn page_props(page: NativeView, ui: Ui, item: impl Fn() -> ViewProps + Copy + 's
         .prop("sortDownloads", move || json!(item().sort_downloads))
         .prop("safeBrowsing", move || json!(item().safe_browsing))
         .prop("certExceptions", move || engine::cert::Exception::list_to_json(&item().cert_exceptions))
+        .prop("siteExceptions", move || json!(item().site_exceptions))
         .prop("dark", move || json!(!Theme::is_light()))
         .prop("accent", move || {
             let accent = Theme::accent();
@@ -856,7 +857,9 @@ fn start(ui: Ui) -> impl IntoElement {
                             let r = tarn_nsh_shared::backdrop::rect(b);
                             placed.set(browser_core::backdrop::Rect::new(r.x + SEARCH_SIDE, r.y, r.w - 2. * SEARCH_SIDE, r.h));
                         })
-                        .child(image(logo(ui)).w(px(START_MARK)).h(px(START_MARK)))
+                        .child(themed(move || {
+                            tarn_nsh_shared::icons::start_logo(ui.read_data(|s| s.switch_on(browser_core::prefs::ORIGINAL_LOGO)), START_MARK)
+                        }))
                         .child(themed(move || bars::private_badge(ui)))
                         .child(themed(move || search_card(ui)))
                         .child(themed(move || view().w_full().px(px(SEARCH_SIDE)).children(start_pins(ui))))
@@ -899,8 +902,9 @@ fn search_card(ui: Ui) -> impl IntoElement {
         .h(px(SEARCH_ROW))
         .px_4()
         .rounded(px(Theme::radius_card()))
-        .bg(Theme::surface())
+        .bg(move || if Theme::liquid().is_some() { Theme::clear() } else { Theme::surface() })
         .raised()
+        .child(tarn_nsh_shared::glass::backdrop(Theme::radius_card(), Theme::surface))
         .child(controls::icon(icons::SEARCH, Theme::muted))
         .child(caption("Search or enter an address"));
     view()
@@ -1238,9 +1242,11 @@ pub fn App() -> impl IntoElement {
                 .child(gesture::following(ui))
                 .child(cert::page(ui))
                 .child(cert::https_page(ui))
+                .child(cert::warning_page(ui))
                 .child(bars::suggestions(ui))
                 .child(prompt::prompt_panel(ui))
                 .child(panels::panel(ui))
+                .child(extensions::popup(ui))
                 .child(panels::sheets(ui))
                 .child(menu::card(ui)),
             move || {

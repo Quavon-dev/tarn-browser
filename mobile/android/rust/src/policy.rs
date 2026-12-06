@@ -71,8 +71,12 @@ pub fn install_sets(incoming: Sets, keep: &[Category]) {
 }
 
 fn site(url: &Url) -> Site {
+    site_in(url, &SiteRules::default())
+}
+
+fn site_in(url: &Url, rules: &SiteRules) -> Site {
     let sets = SETS.read().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default();
-    browser_core::site::site(ShieldLevel::Standard, &SiteRules::default(), &RefCell::new(sets), url)
+    browser_core::site::site(ShieldLevel::Standard, rules, &RefCell::new(sets), url)
 }
 
 fn listed_category(url: &Url) -> Option<Category> {
@@ -99,9 +103,12 @@ pub fn url_host(url: &str) -> Option<String> {
 /// The category whose switched-on domain set stops a page load of `url` (`nav_policy::gate`).
 /// A window a page asks for is not `from_shell`: Android keeps no per-site pop-up choices, so
 /// this is `nav_policy::popup_allowed` at its default as well.
-pub fn listed(url: &str, from_shell: bool) -> Option<Category> {
+/// `exceptions` is the tab's JSON list of malware hosts the user chose Visit Anyway for.
+pub fn listed(url: &str, from_shell: bool, exceptions: &str) -> Option<Category> {
     let url = Url::parse(url).ok()?;
-    match nav_policy::gate(listed_category(&url), true, from_shell, false) {
+    let hosts = serde_json::from_str::<Vec<String>>(exceptions).unwrap_or_default().into_iter().collect();
+    let rules = SiteRules { exceptions: std::rc::Rc::new(RefCell::new(hosts)), ..SiteRules::default() };
+    match nav_policy::gate(site_in(&url, &rules).blocked, true, from_shell, false) {
         GateAction::Warn(category) | GateAction::Notice(category) => Some(category),
         GateAction::Allow | GateAction::Cancel => None,
     }
@@ -359,12 +366,14 @@ mod tests {
         let set = |host: &str| shield::domains::DomainSet::from_bytes(&shield::domains::DomainSet::encode([host])).map(std::sync::Arc::new);
         let sets = Sets { malware: set("evil.test"), adult: set("adult.test"), popups: set("popup.test"), ..Sets::default() };
         install_sets(sets.clone(), &[Category::Malware, Category::Popups]);
-        assert_eq!(listed("https://evil.test/x", true), Some(Category::Malware));
-        assert_eq!(listed("https://adult.test/", true), None, "a switched-off category stays empty");
-        assert_eq!(listed("https://popup.test/", true), None, "the user's own load skips the pop-up set");
-        assert_eq!(listed("https://popup.test/", false), Some(Category::Popups));
-        assert_eq!(listed("https://ok.test/", false), None);
-        assert_eq!(listed("https://evil.test/frame", false), Some(Category::Malware), "a frame redirected onto the list is cancelled");
+        assert_eq!(listed("https://evil.test/x", true, "[]"), Some(Category::Malware));
+        assert_eq!(listed("https://adult.test/", true, "[]"), None, "a switched-off category stays empty");
+        assert_eq!(listed("https://popup.test/", true, "[]"), None, "the user's own load skips the pop-up set");
+        assert_eq!(listed("https://popup.test/", false, "[]"), Some(Category::Popups));
+        assert_eq!(listed("https://ok.test/", false, "[]"), None);
+        assert_eq!(listed("https://evil.test/frame", false, "[]"), Some(Category::Malware), "a frame redirected onto the list is cancelled");
+        assert_eq!(listed("https://evil.test/x", true, r#"["evil.test"]"#), None, "Visit Anyway lets the host through");
+        assert_eq!(listed("https://evil.test/x", true, r#"["other.test"]"#), Some(Category::Malware));
         assert_eq!(malware("https://evil.test/setup.exe").as_deref(), Some("evil.test"));
         assert_eq!(malware("https://EVIL.test./setup.exe").as_deref(), Some("evil.test"));
         assert_eq!(malware("https://evil.test\\@ok.test/f").as_deref(), Some("evil.test"));
@@ -377,7 +386,7 @@ mod tests {
         assert_eq!(extension_download_url("https://evil.test/a.zip", standard), None, "an extension's download never starts on a list");
         assert!(!extension_download_allowed("https://popup.test/a.zip", standard, standard), "nor follows a hop onto one");
         install_sets(sets, &[]);
-        assert_eq!(listed("https://evil.test/x", true), None);
+        assert_eq!(listed("https://evil.test/x", true, "[]"), None);
     }
 
     #[test]

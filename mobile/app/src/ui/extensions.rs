@@ -296,32 +296,51 @@ pub(super) fn servers_prompt(ui: Ui) -> impl IntoElement {
 
 /// The action popup, in a sheet with its title and Done.
 pub(super) fn popup(ui: Ui) -> impl IntoElement {
-    let shown = computed(move || ui.read(|s| s.popup()));
-    dynamic(move || {
-        let page = shown.get()?;
-        Some(
-            crate::ui::surface(Theme::radius_card())
+    let shown = computed(move || ui.read(|s| s.popup()).filter(|_| ui.screen.get() == Screen::ExtensionPopup));
+    tarn_nsh_shared::motion::presence_with(
+        move || shown.get(),
+        move |_| ui.read(|s| s.model.private()),
+        move |current, fade| {
+            let leaving = move || shown.with(Option::is_none);
+            view()
                 .flex_1()
-                .mx_2()
-                .mt_1()
-                .mb_2()
-                .overflow_hidden()
-                .grows(tarn_nsh_shared::motion::Grow::from_press())
-                .child(
-                    view().flex_row().items_center().pl_4().pr_2().pt_2().child(label(page.title.clone()).flex_1().font_weight(FontWeight::BOLD)).child(
-                        button()
-                            .accessibility_label("Done")
-                            .h(px(TOUCH_TARGET))
-                            .px_3()
-                            .justify_center()
-                            .on_press(move || close(ui))
-                            .child(text("Done").text_size(px(TEXT_TITLE)).font_weight(FontWeight::SEMIBOLD).text_color(Theme::accent_text)),
-                    ),
-                )
-                .child(page_view(ui, page, false))
-                .into_element(),
-        )
-    })
+                .flex_col()
+                .style_when(leaving, |s| s.absolute().inset_0())
+                .pointer_events(move || if leaving() { PointerEvents::None } else { PointerEvents::Auto })
+                .bind_motion(&fade)
+                .child(dynamic(move || {
+                    let page = current.get();
+                    untracked(|| {
+                        crate::ui::surface(Theme::radius_card())
+                            .flex_1()
+                            .mx_2()
+                            .mt_1()
+                            .mb_2()
+                            .overflow_hidden()
+                            .grows(tarn_nsh_shared::motion::Grow::from_press())
+                            .child(
+                                view()
+                                    .flex_row()
+                                    .items_center()
+                                    .pl_4()
+                                    .pr_2()
+                                    .pt_2()
+                                    .child(label(page.title.clone()).flex_1().font_weight(FontWeight::BOLD))
+                                    .child(
+                                        button()
+                                            .accessibility_label("Done")
+                                            .h(px(TOUCH_TARGET))
+                                            .px_3()
+                                            .justify_center()
+                                            .on_press(move || close(ui))
+                                            .child(text("Done").text_size(px(TEXT_TITLE)).font_weight(FontWeight::SEMIBOLD).text_color(Theme::accent_text)),
+                                    ),
+                            )
+                            .child(page_view(ui, page, false))
+                    })
+                }))
+        },
+    )
 }
 
 /// An extension's sign-in sheet over the window: the page's site and title with Cancel, and the
