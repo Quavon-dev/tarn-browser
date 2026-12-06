@@ -156,6 +156,10 @@ pub(super) fn release(ui: Ui) {
     if ui.split_drop.with_untracked(Option::is_some) {
         ui.split_drop.set(None);
     }
+    if ui.mark_drag.with_untracked(Option::is_some) || ui.mark_drop.with_untracked(Option::is_some) {
+        ui.mark_drag.set(None);
+        ui.mark_drop.set(None);
+    }
     if ui.tear_hint.with_untracked(Option::is_some) {
         ui.tear_hint.set(None);
     }

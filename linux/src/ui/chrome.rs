@@ -168,7 +168,31 @@ pub(super) fn bookmarks(ui: Ui) -> AnyElement {
             .child(view().flex_1())
             .child(icon_button(icons::LIBRARY, "Manage Bookmarks", move || super::library::open_bookmarks(ui, None, None)));
         let header = super::keyboard_row(ui, "bookmarks".to_owned(), header);
+        let header_hovered = signal(false);
+        let header = view()
+            .rounded(px(Theme::radius_row()))
+            .bg(move || if header_hovered.get() && ui.mark_drag.with(Option::is_some) { Theme::accent_soft() } else { Theme::clear() })
+            .on_mouse_enter(move |_: &MouseEvent| header_hovered.set(true))
+            .on_mouse_leave(move |_: &MouseEvent| header_hovered.set(false))
+            .on_mouse_up(move |_: &MouseEvent| {
+                if let Some(id) = ui.mark_drag.get_untracked() {
+                    super::split::release(ui);
+                    act(ui, |b| b.bookmark_to_top(id));
+                }
+            })
+            .child(header);
+        let below = browser_core::bookmarks::children_below(&rows);
+        let mut open_folders: Vec<(usize, Id)> = Vec::new();
         let rows = rows.into_iter().enumerate().map(|(ix, row)| {
+            let mark = match &row {
+                SidebarRow::Mark { bookmark, depth, .. } => {
+                    open_folders.retain(|(d, _)| d < depth);
+                    let inside = open_folders.iter().map(|(_, id)| *id).collect::<Vec<_>>();
+                    open_folders.push((*depth, bookmark.id));
+                    Some(MarkDrag { id: bookmark.id, folder: bookmark.url.is_none(), children_below: below[ix], inside })
+                }
+                SidebarRow::More { .. } => None,
+            };
             let (depth, leading, name, key): (usize, AnyElement, String, String) = match &row {
                 SidebarRow::Mark { bookmark, depth, open } => match &bookmark.url {
                     Some(url) => {
@@ -200,7 +224,14 @@ pub(super) fn bookmarks(ui: Ui) -> AnyElement {
             .gap(px(10.))
             .child(view().w(px(16.)).items_center().child(leading))
             .child(body(browser_core::text::bounded_title(&name)).flex_1().truncate());
-            view().on_context_menu(move |_: &ContextMenuEvent| show(ui, Panel::SidebarBookmarks)).child(super::keyboard_row(ui, key, button)).into_element()
+            let frame = view().on_context_menu(move |_: &ContextMenuEvent| show(ui, Panel::SidebarBookmarks));
+            match mark {
+                Some(mark) => {
+                    let id = mark.id;
+                    mark_drag(ui, frame, mark).child(super::keyboard_row(ui, key, button.on_press_down(move || ui.mark_drag.set(Some(id))))).into_element()
+                }
+                None => frame.child(super::keyboard_row(ui, key, button)).into_element(),
+            }
         });
         Some(
             view()
@@ -211,6 +242,53 @@ pub(super) fn bookmarks(ui: Ui) -> AnyElement {
                 .children(rows.collect::<Vec<_>>()),
         )
     })
+}
+
+struct MarkDrag {
+    id: Id,
+    folder: bool,
+    children_below: bool,
+    /// The open folders the row sits in, which a dragged one cannot drop below itself.
+    inside: Vec<Id>,
+}
+
+/// A sidebar bookmark row as a drop target for the bookmark being dragged: above or below it, into
+/// it when it is a folder, or as the first child of an open folder.
+fn mark_drag(ui: Ui, frame: View, mark: MarkDrag) -> View {
+    use browser_core::bookmarks::{Place, drop_place};
+    let MarkDrag { id, folder, children_below, inside } = mark;
+    let place = move || ui.mark_drop.with(|d| d.filter(|(t, _)| *t == id).map(|(_, p)| p));
+    frame
+        .relative()
+        .rounded(px(Theme::radius_row()))
+        .bg(move || if place() == Some(Place::Into) { Theme::accent_soft() } else { Theme::clear() })
+        .on_mouse_move(move |e: &MouseEvent| {
+            let Some(dragged) = ui.mark_drag.get_untracked() else { return };
+            let target = (dragged != id && !inside.contains(&dragged)).then(|| (id, drop_place(folder, children_below, e.position.y.0 / Theme::tab_row())));
+            if ui.mark_drop.get_untracked() != target {
+                ui.mark_drop.set(target);
+            }
+        })
+        .on_mouse_leave(move |_: &MouseEvent| {
+            if ui.mark_drop.with_untracked(|d| d.is_some_and(|(t, _)| t == id)) {
+                ui.mark_drop.set(None);
+            }
+        })
+        .on_mouse_up(move |_: &MouseEvent| {
+            let (dragged, target) = (ui.mark_drag.get_untracked(), ui.mark_drop.get_untracked());
+            if let (Some(dragged), Some((_, place))) = (dragged, target.filter(|(t, _)| *t == id)) {
+                super::split::release(ui);
+                act(ui, |b| b.drop_bookmark(dragged, id, place));
+            }
+        })
+        .child(dynamic(move || {
+            let line = view().absolute().left(px(6.)).right(px(6.)).h(px(2.)).rounded_full().bg(Theme::accent());
+            match place()? {
+                Place::Into => None,
+                Place::Before => Some(line.top(px(-2.))),
+                Place::After | Place::First => Some(line.bottom(px(-2.))),
+            }
+        }))
 }
 
 pub(super) fn bookmark_key(ix: usize, row: &browser_core::bookmarks::SidebarRow) -> String {

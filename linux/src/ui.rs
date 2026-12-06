@@ -275,6 +275,9 @@ pub struct Ui {
     /// Over the page outside a split, whether a dragged tab would join it on the left.
     page_drop: Signal<Option<bool>>,
     tear_hint: Signal<Option<&'static str>>,
+    /// The sidebar bookmark being dragged, and the row and place it would drop on.
+    mark_drag: Signal<Option<store::Id>>,
+    mark_drop: Signal<Option<(store::Id, browser_core::bookmarks::Place)>>,
     size: Signal<(f32, f32)>,
     resizing: Signal<Option<browser_core::split::Divider>>,
     floating: Signal<peek::Floating>,
@@ -3444,6 +3447,8 @@ fn ui_for(window: u64, mut browser: Browser) -> Ui {
         split_drop: signal(None),
         page_drop: signal(None),
         tear_hint: signal(None),
+        mark_drag: signal(None),
+        mark_drop: signal(None),
         size: signal((0., 0.)),
         resizing: signal(None),
         floating: signal(Default::default()),

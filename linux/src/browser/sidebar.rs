@@ -100,6 +100,25 @@ mod tests {
     }
 
     #[test]
+    fn a_dragged_bookmark_drops_beside_into_or_above_the_rest() {
+        use browser_core::bookmarks::Place;
+        let dir = tempfile::tempdir().unwrap();
+        let mut b = Browser::open(dir.path());
+        let (_, profile) = b.model.profile().unwrap();
+        let add = |parent, url, title| b.core.disk.add_bookmark(profile, parent, url, title, 1).unwrap().id;
+        let folder = add(None, None, "Work");
+        let a = add(None, Some("https://a.test/"), "A");
+        let c = add(None, Some("https://c.test/"), "C");
+        let titles = |b: &Browser| b.bookmarks().iter().map(|m| (m.title.clone(), m.parent_id)).collect::<Vec<_>>();
+        b.drop_bookmark(c, a, Place::Before);
+        assert_eq!(titles(&b), [("Work".into(), None), ("C".into(), None), ("A".into(), None)]);
+        b.drop_bookmark(a, folder, Place::Into);
+        assert_eq!(titles(&b), [("Work".into(), None), ("C".into(), None), ("A".into(), Some(folder))]);
+        b.bookmark_to_top(c);
+        assert_eq!(titles(&b)[0], ("C".into(), None));
+    }
+
+    #[test]
     fn chats_list_only_while_the_profile_has_ai_on() {
         let dir = tempfile::tempdir().unwrap();
         let mut b = Browser::open(dir.path());

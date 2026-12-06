@@ -59,6 +59,18 @@ impl Browser {
         }
     }
 
+    pub fn drop_bookmark(&mut self, id: Id, target: Id, place: bookmarks::Place) {
+        if let Some((store, _)) = self.bookmark_store() {
+            bookmarks::drop_bookmark(store, &self.bookmarks(), id, target, place);
+        }
+    }
+
+    pub fn bookmark_to_top(&mut self, id: Id) {
+        if let Some((store, _)) = self.bookmark_store() {
+            bookmarks::to_top(store, &self.bookmarks(), id);
+        }
+    }
+
     pub fn delete_bookmark(&mut self, id: Id) {
         if let Some((store, _)) = self.bookmark_store() {
             store.delete_bookmark(id).ok();
