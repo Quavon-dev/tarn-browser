@@ -192,6 +192,17 @@ impl<D: Platform> Shell<D> {
         ext::release_loads(&store_id);
     }
 
+    /// Ends every install of a deleted profile and removes their files.
+    pub(crate) fn drop_extensions(&mut self, profile: Id) {
+        let policy = self.policy(profile);
+        let call = Call { tabs: &[], store: Some(&self.core.disk), policy: &policy, now: Instant::now() };
+        let (outs, _) = self.ext.rt.replace(profile, Vec::new(), &self.core.disk, |_| None, &call);
+        self.ext.asks.retain(|a| a.profile != profile);
+        let effects = self.carry(outs, Instant::now());
+        self.ext.queued.extend(effects);
+        browser_core::ext_package::remove_tree(&self.ext.root.join(profile.to_string())).ok();
+    }
+
     /// The installs' network rules where they hold grants now; sent again only when they change.
     pub fn push_rules(&mut self, profile: Id, now: Instant) {
         self.refresh_servers(profile, None);

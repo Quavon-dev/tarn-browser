@@ -1005,6 +1005,7 @@ impl<D: Platform> Shell<D> {
         for key in self.tabs_gone() {
             self.forget(key);
         }
+        self.drop_extensions(id);
         self.core.profiles.borrow_mut().remove(&(false, id));
         if !deleted.still_used {
             D::wipe_persistent(&deleted.store);
