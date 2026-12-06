@@ -514,6 +514,12 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
+- On Android, "Shield blocked this address." no longer pops up again and again on pages that
+  loaded fine: an ad or tracker Shield blocks inside a page is blocked quietly, and the notice shows
+  only when the address you open is blocked.
+- On Linux, a page you open from the address field on the start page, or a tab you switch to from
+  it, is no longer covered by first-run setup you left unfinished. Setup still shows on the start
+  page.
 - On Linux, a page you open from the start page, whether from the address field, Paste and Go,
   History, Bookmarks or another panel, or a tab you switch to from it, is no longer covered by
   first-run setup you left unfinished. Setup still shows on the start page.
