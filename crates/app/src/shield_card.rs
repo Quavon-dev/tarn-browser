@@ -124,7 +124,6 @@ impl Motion {
         window: &mut Window,
         cx: &mut Context<V>,
     ) -> Option<Arc<RenderImage>> {
-        const RATES: [f32; 5] = [12., 12., 8., 6.5, 25.];
         let m = get(view)?;
         let key = card.clone();
         if m.faces.as_ref().is_none_or(|(k, _)| *k != key) && m.drawing.as_ref() != Some(&key) {
@@ -147,18 +146,14 @@ impl Motion {
             .detach();
         }
         let faces = m.faces.as_ref()?.1.clone();
-        let flip = if m.flipped { 1. } else { 0. };
-        let goal = if reduce || !m.hover { [0., 0., 0., flip, 0.] } else { [m.aim.0, m.aim.1, 1., flip, if m.pressed { 1. } else { 0. }] };
-        let passed = m.stepped.replace(Instant::now()).map_or(0.05, |t| t.elapsed().as_secs_f32()).min(0.05);
-        for ((at, goal), rate) in m.at.iter_mut().zip(goal).zip(RATES) {
-            *at = if reduce || (goal - *at).abs() < 0.002 { goal } else { *at + (goal - *at) * (1. - (-passed * rate).exp()) };
-        }
+        let goal = ui::tilt::goal(m.aim().filter(|_| !reduce), m.flipped, m.pressed);
+        let passed = m.stepped.replace(Instant::now()).map_or(0.05, |t| t.elapsed().as_secs_f32());
+        m.at = if reduce { goal } else { ui::tilt::eased(m.at, goal, passed) };
         if m.at != goal {
             window.request_animation_frame();
         }
         if m.drawn.as_ref().is_none_or(|(at, from, _)| *at != m.at || !Arc::ptr_eq(from, &faces)) {
-            let [across, down, glow, flip, press] = m.at;
-            let image = Arc::new(RenderImage::new([image::Frame::new(frame(&faces, &ui::tilt::Pose { tilt: (across, down), glow, flip, press }))]));
+            let image = Arc::new(RenderImage::new([image::Frame::new(frame(&faces, &ui::tilt::Pose::at(m.at)))]));
             if let Some((_, _, old)) = m.drawn.replace((m.at, faces, image)) {
                 cx.drop_image(old, Some(window));
             }
