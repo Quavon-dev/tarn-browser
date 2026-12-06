@@ -861,7 +861,7 @@ fn decide_navigation(state: &Rc<State>, web: &WebView, decision: &webkit6::Polic
     let from_shell = state.shell_url.borrow_mut().take_if(|s| *s == uri).is_some();
     let shell_file = from_shell && state.shell_file.take();
     let upgraded = state.upgraded.borrow_mut().take_if(|(s, _, _)| *s == uri);
-    let step = matches!(nav_type, NavigationType::BackForward | NavigationType::Reload) && state.user_step.take();
+    let step = matches!(nav_type, NavigationType::BackForward | NavigationType::Reload | NavigationType::FormResubmitted) && state.user_step.take();
     let file_open = shell_file || (step && state.opened_files.borrow().contains(&uri));
     let Ok(url) = Url::parse(&uri) else {
         decision.ignore();
