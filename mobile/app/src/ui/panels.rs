@@ -105,6 +105,7 @@ fn sheet_body(ui: Ui, screen: Screen) -> Option<AnyElement> {
         Screen::Snippets => sheets::insert_snippet(ui).into_element(),
         Screen::Assistant => tarn_nsh_shared::assistant::body(super::assistant::Host(ui), ui.chat),
         Screen::ReadingList => sheets::reading_list(ui).into_element(),
+        Screen::Bookmarks(folder) => super::bookmarks::sheet(ui, folder).into_element(),
         Screen::Move(key) => sheets::move_tab(ui, key).into_element(),
         Screen::SpaceNew => sheets::space_card(ui, None).into_element(),
         Screen::SpaceEdit(ix) => sheets::space_card(ui, Some(ix)).into_element(),
@@ -166,6 +167,7 @@ pub(super) fn parent(ui: Ui, screen: Screen) -> Option<Screen> {
         | Screen::Settings
         | Screen::Qr
         | Screen::ReadingList
+        | Screen::Bookmarks(_)
         | Screen::FindTabs => Some(Screen::Menu),
         _ => None,
     }

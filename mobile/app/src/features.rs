@@ -534,6 +534,45 @@ impl<D: Platform> Shell<D> {
         self.store().bookmarks(id).unwrap_or_default()
     }
 
+    fn tab_page(&self, key: TabKey) -> Option<(String, String)> {
+        let url = self.tab_url(key);
+        Url::parse(&url).is_ok_and(|u| matches!(u.scheme(), "http" | "https")).then(|| (self.page_title(key), url))
+    }
+
+    /// Bookmarks `key`'s page, or the active tab's, at the top level; an address already bookmarked keeps its bookmark.
+    pub fn bookmark_tab(&mut self, key: Option<TabKey>) -> Option<Id> {
+        let (title, url) = self.tab_page(key.or(self.model.active)?)?;
+        let profile = self.profile_id()?;
+        bookmarks::bookmark(self.store(), profile, &self.bookmarks(), &url, &title, browser_core::now())
+    }
+
+    /// Bookmarks the space's tabs into a new folder.
+    pub fn bookmark_all_tabs(&mut self) -> Option<Id> {
+        let pages: Vec<(String, String)> = self.model.tabs.iter().filter_map(|t| self.tab_page(self.model.key(t))).collect();
+        let profile = self.profile_id().filter(|_| !pages.is_empty())?;
+        bookmarks::bookmark_all(self.store(), profile, pages.iter().map(|(t, u)| (t.as_str(), u.as_str())), browser_core::now())
+    }
+
+    pub fn new_bookmark_folder(&mut self, parent: Option<Id>) -> Option<Id> {
+        let profile = self.profile_id()?;
+        bookmarks::new_folder(self.store(), profile, parent, browser_core::now())
+    }
+
+    pub fn rename_bookmark(&mut self, id: Id, title: &str) {
+        let title = title.trim();
+        if !title.is_empty() {
+            self.store().rename_bookmark(id, title).ok();
+        }
+    }
+
+    pub fn move_bookmark(&mut self, id: Id, parent: Option<Id>) {
+        self.store().move_bookmark(id, parent).ok();
+    }
+
+    pub fn delete_bookmark(&mut self, id: Id) {
+        self.store().delete_bookmark(id).ok();
+    }
+
     pub fn reading_list(&self) -> Vec<Bookmark> {
         let Some(id) = self.profile_id() else { return Vec::new() };
         bookmarks::reading_list_pages(self.store().bookmarks(id).unwrap_or_default())

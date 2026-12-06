@@ -4,6 +4,7 @@
 mod appearance;
 mod assistant;
 mod bars;
+mod bookmarks;
 mod capture;
 mod cert;
 mod controls;
@@ -74,6 +75,7 @@ pub enum Screen {
     Qr,
     Share,
     ReadingList,
+    Bookmarks(Option<store::Id>),
     Move(TabKey),
     SpaceNew,
     SpaceEdit(usize),

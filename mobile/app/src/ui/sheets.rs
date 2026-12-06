@@ -1170,6 +1170,7 @@ pub fn heading_for(screen: Screen) -> Option<&'static str> {
         Screen::Snippets => "Insert Snippet",
         Screen::Assistant => "Assistant",
         Screen::ReadingList => "Reading List",
+        Screen::Bookmarks(_) => "Bookmarks",
         Screen::Move(_) => "Move Tab",
         Screen::SpaceNew => "New Space",
         Screen::SpaceEdit(_) => "Edit Space",

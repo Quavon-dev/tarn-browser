@@ -97,6 +97,7 @@ fn main(ui: Ui) -> View {
                     let marks = ui.read_data(|s| s.bookmarks());
                     menu_count(Counts::new(&marks, [], 0, None), Shelf::ReadingList)
                 })))
+                .child(command_row("Bookmarks", glyphs::BOOKMARK, move || ui.show(Screen::Bookmarks(None))))
                 .child(command_row("History", glyphs::HISTORY, move || ui.show(Screen::History)))
                 .child(command_row("Downloads", glyphs::CIRCLE_ARROW_DOWN, move || ui.show(Screen::Downloads)).child(dynamic(move || {
                     let stages = ui.read(|s| s.transfers.iter().map(|t| t.state.stage()).collect::<Vec<_>>());

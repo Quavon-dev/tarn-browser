@@ -85,6 +85,10 @@ fn sheet(ui: Ui) -> impl IntoElement {
         }
     };
     let actions = view()
+        .child(action_row("Bookmark Tab…", glyphs::BOOKMARK, move || {
+            close(Screen::Browse);
+            super::bookmarks::bookmark_tab(ui, None);
+        }))
         .child(action_row("Save to Reading List", glyphs::BOOKMARK, move || {
             ui.act(|s| {
                 s.save_for_later(browser_core::now());

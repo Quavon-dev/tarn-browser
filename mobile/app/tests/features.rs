@@ -157,6 +157,26 @@ fn web_inspector_follows_the_developer_switch_and_the_developer_profile() {
 }
 
 #[test]
+fn bookmarks_are_added_renamed_moved_and_deleted() {
+    let (_dir, mut shell) = open();
+    visit(&mut shell, "https://a.test/", "A page");
+    let id = shell.bookmark_tab(None).unwrap();
+    assert_eq!(shell.bookmark_tab(None), Some(id), "a bookmarked address keeps its bookmark");
+    shell.new_tab(Some("https://b.test/"));
+    let all = shell.bookmark_all_tabs().unwrap();
+    let inside = |shell: &TestShell, folder: Option<i64>| shell.bookmarks().into_iter().filter(|b| b.parent_id == folder).count();
+    assert_eq!(inside(&shell, Some(all)), 2);
+    let folder = shell.new_bookmark_folder(None).unwrap();
+    shell.rename_bookmark(folder, "  Work ");
+    shell.rename_bookmark(folder, "   ");
+    assert!(shell.bookmarks().iter().any(|b| b.id == folder && b.title == "Work"), "a blank name is ignored");
+    shell.move_bookmark(id, Some(folder));
+    assert_eq!(inside(&shell, Some(folder)), 1);
+    shell.delete_bookmark(id);
+    assert_eq!(inside(&shell, Some(folder)), 0);
+}
+
+#[test]
 fn a_page_saves_as_a_pdf_in_downloads_and_prints() {
     let (_dir, mut shell) = open();
     visit(&mut shell, "https://doc.test/page", "Q3 / Q4");

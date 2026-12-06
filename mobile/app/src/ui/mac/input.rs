@@ -146,9 +146,7 @@ pub(super) fn offered(action: Action) -> bool {
             | Action::FindPrevious
             | Action::CopyMarkdownLink
             | Action::PictureInPicture
-            | Action::BookmarkTab
             | Action::ToggleLibrary
-            | Action::ManageBookmarks
             | Action::NewWindow
             | Action::CloseWindow
             | Action::Minimize
@@ -198,6 +196,8 @@ fn run(ui: Ui, action: Action) {
         Action::CopyCleanLink => ui.copy_link(None, true),
         Action::TakeScreenshot => ui.act(|s| s.take_screenshot()),
         Action::Print => ui.act(|s| s.print()),
+        Action::BookmarkTab => super::super::bookmarks::bookmark_tab(ui, None),
+        Action::ManageBookmarks => ui.toggle(Screen::Bookmarks(None)),
         Action::ToggleReader => ui.act(|s| if s.offers_reader() { s.open_reader() } else { Vec::new() }),
         Action::ShowHistory => ui.toggle(Screen::History),
         Action::ToggleDownloads => ui.toggle(Screen::Downloads),
@@ -260,9 +260,7 @@ fn run(ui: Ui, action: Action) {
         | Action::FindPrevious
         | Action::CopyMarkdownLink
         | Action::PictureInPicture
-        | Action::BookmarkTab
         | Action::ToggleLibrary
-        | Action::ManageBookmarks
         | Action::NewWindow
         | Action::CloseWindow
         | Action::Minimize

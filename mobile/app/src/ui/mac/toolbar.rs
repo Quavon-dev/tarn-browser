@@ -24,7 +24,7 @@ use url::Url;
 use super::super::{Screen, Ui, bars};
 use crate::theme::{TEXT_TITLE, TOOLBAR_HEIGHT, Theme, themed};
 
-const OFFERED: [Command; 47] = [
+const OFFERED: [Command; 50] = [
     Command::ReturnToPinned,
     Command::OpenFile,
     Command::ReopenClosedTab,
@@ -46,6 +46,9 @@ const OFFERED: [Command; 47] = [
     Command::SavePdf,
     Command::Snapshots,
     Command::ReadingList,
+    Command::BookmarkTab,
+    Command::BookmarkAllTabs,
+    Command::ManageBookmarks,
     Command::ToggleSplitView,
     Command::RotateSplitLayout,
     Command::RemoveFromSplitView,
@@ -525,6 +528,9 @@ fn run(ui: Ui, command: Command) {
         Command::SavePdf => ui.act(|s| s.save_pdf()),
         Command::Snapshots => ui.show(Screen::Spaces),
         Command::ReadingList => ui.show(Screen::ReadingList),
+        Command::BookmarkTab => super::super::bookmarks::bookmark_tab(ui, None),
+        Command::BookmarkAllTabs => super::super::bookmarks::bookmark_all_tabs(ui),
+        Command::ManageBookmarks => ui.show(Screen::Bookmarks(None)),
         Command::ShowHistory => ui.show(Screen::History),
         Command::BackHistory => super::super::page_history::ask(ui, Some(true)),
         Command::ForwardHistory => super::super::page_history::ask(ui, Some(false)),

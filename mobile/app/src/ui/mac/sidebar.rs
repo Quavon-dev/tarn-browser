@@ -225,7 +225,7 @@ fn tab_items(bar: Bar, key: TabKey) -> Vec<AnyElement> {
 
 fn offered(command: tab_menu::Command) -> bool {
     use tab_menu::Command as C;
-    !matches!(command, C::SwitchEngine | C::Bookmark | C::RotateSplit | C::CloseSplit | C::ToggleMute | C::Sleep | C::SleepOthers)
+    !matches!(command, C::SwitchEngine | C::RotateSplit | C::CloseSplit | C::ToggleMute | C::Sleep | C::SleepOthers)
 }
 
 fn tab_entries(bar: Bar, key: TabKey, items: Vec<tab_menu::Item>) -> Vec<AnyElement> {
@@ -285,7 +285,8 @@ fn run_tab(bar: Bar, ui: Ui, key: TabKey, command: tab_menu::Command) {
         C::CloseBelow => act(ui, |s| s.close_many(&bar::tabs_below(&s.model, key))),
         C::ReturnToPinned => act(ui, |s| s.return_to_pinned(key)),
         C::SetPinnedUrl => act(ui, |s| s.set_pinned_url(key)),
-        C::SwitchEngine | C::Bookmark | C::RotateSplit | C::CloseSplit | C::ToggleMute | C::Sleep | C::SleepOthers => {}
+        C::Bookmark => super::super::bookmarks::bookmark_tab(ui, Some(key)),
+        C::SwitchEngine | C::RotateSplit | C::CloseSplit | C::ToggleMute | C::Sleep | C::SleepOthers => {}
     }
 }
 
