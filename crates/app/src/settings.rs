@@ -723,7 +723,6 @@ impl SettingsWindow {
         let personal = b.and_then(|b| b.current_profile().filter(|_| !b.model.current_space().is_some_and(|s| s.private) && !b.model.burner_shown()));
         let extensions = b.is_some_and(|b| b.extensions_allowed());
         let shown = |fold: Fold| match fold {
-            Fold::Passkeys => !cfg!(windows),
             Fold::Week => !matches!(self.card, Some((_, None))),
             Fold::Engine => cfg!(windows) || cfg!(feature = "chromium"),
             Fold::OfficialExtensions => extensions && crate::extensions::catalog_configured(),

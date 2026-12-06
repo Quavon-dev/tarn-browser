@@ -161,7 +161,7 @@ pub(crate) fn start(cx: &mut App) -> bool {
     let prefs = Cell::new(Prefs::load(&core.disk));
     show_logo(prefs.get().get(crate::prefs::Pref::OriginalLogo));
     #[cfg(any(feature = "chromium", windows))]
-    allow_google_requests(prefs.get());
+    chromium_start_prefs(prefs.get());
     let (reports, mut update_reports) = mpsc::unbounded();
     let (checks, nightly) = (prefs.get().get(crate::prefs::Pref::UpdateChecks), prefs.get().get(crate::prefs::Pref::NightlyUpdates));
     let updater = platform::updater::Updater::start(checks, nightly, browser_core::portable_dir().is_some(), &data_dir().join("updates"), move |report| {
@@ -754,8 +754,10 @@ pub(crate) fn window_closed(core: &AppCore, id: Id, cx: &mut App) {
     platform::memory::release_free();
 }
 
-/// Hands Chromium the requests to Google the user allowed; they take effect when Chromium starts.
+/// Hands Chromium the requests to Google the user allowed and the passkey switch; they take effect
+/// when Chromium starts.
 #[cfg(any(feature = "chromium", windows))]
-pub(crate) fn allow_google_requests(prefs: Prefs) {
+pub(crate) fn chromium_start_prefs(prefs: Prefs) {
     engine::chromium::set_google_time_check(prefs.get(crate::prefs::Pref::ChromiumNetworkTime));
+    engine::chromium::set_passkeys_at_start(prefs.get(crate::prefs::Pref::Passkeys));
 }

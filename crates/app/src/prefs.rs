@@ -345,8 +345,8 @@ impl Browser {
                 crate::agent::set_enabled(on, cx);
             }
             #[cfg(any(feature = "chromium", windows))]
-            if pref == Pref::ChromiumNetworkTime {
-                crate::shared::allow_google_requests(self.core.prefs.get());
+            if matches!(pref, Pref::ChromiumNetworkTime | Pref::Passkeys) {
+                crate::shared::chromium_start_prefs(self.core.prefs.get());
             }
             if matches!(pref, Pref::AgentProfile | Pref::AgentTabs) {
                 crate::agent::recheck(cx);
