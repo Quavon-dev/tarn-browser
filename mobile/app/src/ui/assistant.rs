@@ -61,6 +61,20 @@ impl assistant::Host for Host {
     fn changed(self) {
         self.0.act(|_| Vec::new());
     }
+
+    fn inserts(self) -> bool {
+        untracked(|| self.0.read(|s| s.model.active.is_some()))
+    }
+
+    fn insert(self, text: String) {
+        self.0.act_on_screen(|s| match s.snippet_target() {
+            Some(_) => s.insert_snippet(&text),
+            None => {
+                s.notice = s.notice.take().map(|_| "Answers cannot be typed into a Lockdown page".to_owned());
+                Vec::new()
+            }
+        });
+    }
 }
 
 /// Shows the chat (a sheet on a phone, a column beside the page in the Mac layout), attaching the
