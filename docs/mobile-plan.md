@@ -1033,7 +1033,7 @@ macOS icon set has no share or ellipsis glyph, so Share uses `arrow-up-right` an
 Permission prompts offer Allow Once, Deny and Always Allow instead of the Mac's Allow and Deny with a Remember
 toggle, which would be a second tap target on a phone; Always Allow is what Remember saves.
 The Return hint on a prompt's or a confirmation's answer shows only in the Mac layout, where a keyboard is the main input.
-There is no Library pop-up: History, Downloads and the Reading List are sheets pushed from the menu, and the
+There is no Library pop-up: History, Downloads, the Reading List, Notes and Snippets are sheets pushed from the menu, and the
 menu's Downloads and Reading List rows carry the Library's quiet counts of downloads in progress and saved pages
 (`browser_core::library::Counts`). Bookmarks and Memory have no page of their own on mobile, so their counts have
 no row to sit on. The sheets' rows take no keyboard selection, so the desktop Library's footer of what Return and
@@ -1089,8 +1089,8 @@ pinned tabs, folders and groups with their icons and Change Icon…, Clean Up by
 capsule with the Shield chip, Split View, Share) and the command palette with key caps on its commands;
 Site settings, Share and QR as popovers anchored under their buttons, and Downloads above its sidebar
 button, with the page still shown behind them; New Space and Edit Space as the shared space card in a
-popover above the sidebar's space switcher; the start card's space and Shield pills; the Settings window with one pane at a time, General
-listing every profile, the Shortcuts pane read from
+popover above the sidebar's space switcher; the start card's space and Shield pills; the Settings window with one pane at a time, the profile pane
+listing every profile, the Keyboard Shortcuts sheet read from
 `browser_core::shortcuts`, and Back stepping from a licence to the list and then to the pane. A hardware
 keyboard runs the macOS shortcuts from the same table (⌘ on iPad, Ctrl on Android), the sidebar's shown
 state is stored like the macOS one (`sidebar_open`), and the address and palette fields have

@@ -65,7 +65,28 @@ impl SettingsWindow {
     pub(super) fn privacy(&self, s: Snapshot, cx: &mut Context<Self>) -> AnyElement {
         let target = s.profile.as_ref().map(|p| (s.private, p.id));
         let profile_name = s.profile.as_ref().map(|p| bounded_title(&p.name)).unwrap_or_default();
-        let site_count = s.overrides.len() + s.zooms.len() + s.muted.len() + s.zapped.len() + s.paused.len() + s.permissions.len() + s.cert_exceptions.len();
+        let site_count = s.overrides.len()
+            + s.zooms.len()
+            + s.muted.len()
+            + s.zapped.len()
+            + s.paused.len()
+            + s.permissions.len()
+            + s.cert_exceptions.len()
+            + s.space_rules.len();
+        let rules = if s.space_rules.is_empty() {
+            empty_state(Icon::Folder, "No rules. \u{201c}Always open in\u{201d} in a site's settings opens its new tabs in the space you pick.")
+        } else {
+            let mut list = group();
+            for (ix, (id, pattern, space)) in s.space_rules.iter().cloned().enumerate() {
+                list = list.child(
+                    row(ix == 0).child(label(bounded_title(&pattern))).child(value(space)).child(
+                        row_action(("delete-space-rule", ix), Icon::Trash, "Remove")
+                            .on_click(cx.listener(move |this, _, _, cx| this.with_browser(cx, |b, _, cx| b.delete_space_rule(id, cx)))),
+                    ),
+                );
+            }
+            list
+        };
         let answers = (!self.folded(Fold::Sites)).then(|| self.site_answers(s.permissions, s.cert_exceptions, cx));
 
         let sites = if s.overrides.is_empty() {
@@ -350,6 +371,9 @@ impl SettingsWindow {
                         .child(section(SiteSection::Hidden.title()))
                         .child(zapped)
                         .children(answers)
+                        .child(section(SiteSection::SpaceRules.title()))
+                        .child(rules)
+                        .child(note(settings_layout::SPACE_RULES_NOTE))
                         .into_any_element()
                 }),
             )),

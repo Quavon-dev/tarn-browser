@@ -21,6 +21,21 @@ Reference: <files of the clients that have it, e.g. crates/app/...>.
 
 ## Open
 
+### Every site in Protection › Sites on iOS and Android (2026-12-06)
+
+What it does: Protection › Sites lists every site the profile set something for (its own Shield
+level, blocking paused, zoom, muted, hidden elements, answers, trusted certificates and the space
+rules), each removable, and the profile tab's Sites list names each of them once.
+Shared API: `browser_core::settings_layout::{site_rows, SiteSection}`, through
+`tarn_nsh_shared::panes::sites`.
+Reference: `crates/app/src/settings/privacy.rs`, `crates/app/src/settings/profile_card.rs` (`sites`),
+`linux/src/ui/settings.rs` (`sites`, `rules`).
+
+- [ ] iOS — Protection › Sites and the profile tab's Sites list in `mobile/app/src/ui/panels.rs`
+  have answers and trusted certificates only; the site Shield levels (`shell.rs`, `site_level`) and
+  the space rules (`features.rs`) still need their lists
+- [ ] Android — as iOS
+
 ### Glass group cards, find bar, start card and top-strip tab (2026-12-05)
 
 What it does: with the Glass style on, the group cards, the find bar, the start page's search card
@@ -1014,7 +1029,7 @@ Reference: `crates/engine/src/delegates.rs` (`auth_challenge`, `keychain_identit
 
 What it does: right-clicking (long-pressing) a text field on a page offers Insert Snippet…, which
 opens the same snippet list as the command bar; macOS and Windows also take multi-line snippet text
-in Settings, as the NSH pane does.
+on the Library's Snippets page, as the NSH pane does.
 Shared API: `palette::Command::InsertSnippet`, `browser_core::snippets`; web view operation
 `insert_text` / component `insertText`.
 Reference: `crates/app/src/snippets.rs`, `linux/src/browser/snippets.rs`,
@@ -1022,7 +1037,7 @@ Reference: `crates/app/src/snippets.rs`, `linux/src/browser/snippets.rs`,
 
 - [ ] macOS — an entry in WebKit's editable-field menu (`crates/engine/src/delegates.rs`,
   `context_menu`) and Chromium's, sent to the shell as an engine event; a multi-line field for the
-  text in `crates/app/src/settings/snippets.rs` (`ui::TextInput` is one line)
+  text in `crates/app/src/library/snippets.rs` (`ui::TextInput` is one line)
 - [ ] Windows — the same in `crates/app` and the Chromium menu
 - [ ] Linux — WebKitGTK's `context-menu` signal for editable targets in `linux/src/webview`
 - [ ] iOS — the edit menu of a focused field in `mobile/ios`

@@ -355,7 +355,7 @@ fn page_body(b: &mut Browser, window: &mut Window, blocked: Option<&crate::block
     } else if let Some(setup) = crate::onboarding::render(b, window, cx) {
         setup
     } else if b.shortcuts_open {
-        leaving(pop_in(div().flex_1().min_h_0().flex().flex_col().child(crate::shortcuts::render(&b.shortcuts_scroll, cx)), "shortcuts", reduce))
+        leaving(pop_in(div().flex_1().min_h_0().flex().flex_col().child(crate::shortcuts::render(b, cx)), "shortcuts", reduce))
     } else if let Some(reader) = crate::reader::render(b, cx) {
         leaving(pop_in(div().flex_1().min_h_0().flex().flex_col().child(reader), "reader", reduce))
     } else if start {

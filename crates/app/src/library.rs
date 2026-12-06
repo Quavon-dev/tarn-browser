@@ -55,9 +55,12 @@ mod actions;
 pub(crate) use actions::run_import;
 mod browser_api;
 mod entries;
+mod notes;
+mod snippets;
 use entries::*;
 
 actions!(library, [SaveSnapshot, RestoreSnapshot]);
+actions!(tarn, [OpenNotes, OpenSnippets]);
 
 pub(crate) use browser_core::shield_card::date;
 
@@ -117,6 +120,15 @@ pub(crate) enum Page {
     Snapshots,
     Import,
     Memory,
+    Notes,
+    Snippets,
+}
+
+impl Page {
+    /// A page of its own controls under the back row, which takes the card's full height.
+    fn fills(self) -> bool {
+        matches!(self, Page::Notes | Page::Snippets)
+    }
 }
 
 /// A row whose name can be edited and which can be deleted.
@@ -203,6 +215,8 @@ pub struct LibraryWindow {
     /// A context menu or alert is up; the popover stays open although it is not the key window.
     holding: bool,
     fit: Option<Fit>,
+    notes: notes::Pane,
+    snippets: snippets::Pane,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -277,6 +291,8 @@ impl LibraryWindow {
             closing: false,
             holding: false,
             fit: None,
+            notes: notes::Pane::new(cx),
+            snippets: snippets::Pane::new(cx),
             _subscriptions: subscriptions,
         };
         library.reload_snapshots(cx);
@@ -401,7 +417,7 @@ impl LibraryWindow {
     fn refit(&self, window: &Window, cx: &mut Context<Self>) {
         let (Some(fit), Some(browser)) = (&self.fit, self.browser.upgrade()) else { return };
         let listed = self.entries(browser.read(cx), cx);
-        self.place(card_height(&listed, row_boundary(&listed, fit.max_list)), window, cx);
+        self.place(fitted_height(self.page, &listed, fit.max_list), window, cx);
     }
 
     fn place(&self, height: f32, window: &Window, cx: &mut Context<Self>) {
@@ -415,7 +431,9 @@ impl LibraryWindow {
         let parent = |id| self.browser.upgrade().and_then(|b| b.read(cx).bookmarks.iter().find(|bm| bm.id == id).and_then(|bm| bm.parent_id));
         match self.page {
             Page::Home => return self.close(true, window, cx),
-            Page::History | Page::Bookmarks(None) | Page::Downloads | Page::Snapshots | Page::Import | Page::Memory => self.go(Page::Home, window, cx),
+            Page::History | Page::Bookmarks(None) | Page::Downloads | Page::Snapshots | Page::Import | Page::Memory | Page::Notes | Page::Snippets => {
+                self.go(Page::Home, window, cx)
+            }
             Page::Bookmarks(Some(id)) => self.go(Page::Bookmarks(parent(id)), window, cx),
         }
         self.backward = true;
@@ -737,7 +755,13 @@ fn shelf(page: Page) -> Option<library::Shelf> {
         Page::Snapshots => library::Shelf::Snapshots,
         Page::Memory => library::Shelf::Memory,
         Page::Import => library::Shelf::Import,
+        Page::Notes => library::Shelf::Notes,
+        Page::Snippets => library::Shelf::Snippets,
     })
+}
+
+fn fitted_height(page: Page, listed: &[Entry], max_list: f32) -> f32 {
+    if page.fills() { SEARCH_HEIGHT + FOOTER + 2. + max_list } else { card_height(listed, row_boundary(listed, max_list)) }
 }
 
 fn leading_icon(b: &Browser, item: &Item) -> AnyElement {
@@ -752,6 +776,8 @@ fn leading_icon(b: &Browser, item: &Item) -> AnyElement {
         Item::ClearDownloads => icon(Icon::Trash, 16., Theme::muted()).into_any_element(),
         Item::Page(Page::Import) | Item::Source(_) => icon(Icon::AppWindow, 16., Theme::muted()).into_any_element(),
         Item::Page(Page::Memory) => icon(Icon::Gauge, 16., Theme::muted()).into_any_element(),
+        Item::Page(Page::Notes) => icon(Icon::Pencil, 16., Theme::muted()).into_any_element(),
+        Item::Page(Page::Snippets) => icon(Icon::FileText, 16., Theme::muted()).into_any_element(),
         Item::SleepInactive => div().size(px(16.)).flex_none().into_any_element(),
         Item::Page(_) => icon(Icon::Bookmark, 16., Theme::muted()).into_any_element(),
     }
@@ -816,6 +842,11 @@ impl Render for LibraryWindow {
                 }
             });
         }
+        match self.page {
+            Page::Notes => list = list.child(self.notes_page(window, cx)),
+            Page::Snippets => list = list.child(self.snippets_page(window, cx)),
+            _ => {}
+        }
         let empty_query = self.query.read(cx).text().is_empty();
         let search = self.search_box(empty_query, cx);
         let list = match (self.turn, self.backward) {
@@ -866,6 +897,8 @@ impl Render for LibraryWindow {
             .on_action(cx.listener(|this, _: &crate::menubar::ShowHistory, window, cx| this.go(Page::History, window, cx)))
             .on_action(cx.listener(|this, _: &crate::menubar::ManageBookmarks, window, cx| this.go(Page::Bookmarks(None), window, cx)))
             .on_action(cx.listener(|this, _: &crate::menubar::ShowMemory, window, cx| this.go(Page::Memory, window, cx)))
+            .on_action(cx.listener(|this, _: &OpenNotes, window, cx| this.go(Page::Notes, window, cx)))
+            .on_action(cx.listener(|this, _: &OpenSnippets, window, cx| this.go(Page::Snippets, window, cx)))
             .size_full()
             .child(card)
             .into_any_element()

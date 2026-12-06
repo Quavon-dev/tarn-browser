@@ -480,6 +480,10 @@ pub struct Browser {
     pub(crate) setup: Option<crate::onboarding::Setup>,
     pub(crate) tab_switcher: Option<crate::switcher::Open>,
     pub(crate) shortcuts_scroll: gpui::ScrollHandle,
+    /// The action whose new keys the next keystroke sets on the shortcuts sheet, and the
+    /// interceptor that catches it.
+    pub(crate) shortcut_recording: Option<(browser_core::shortcuts::Action, gpui::Subscription)>,
+    pub(crate) shortcut_error: Option<String>,
     /// The sidebar's chats, read again once the store or the profile changes.
     pub(crate) chat_rows: std::cell::RefCell<browser_core::sidebar::ChatList>,
     pub(crate) chats_open: bool,
@@ -731,6 +735,8 @@ impl Browser {
             setup: None,
             tab_switcher: None,
             shortcuts_scroll: gpui::ScrollHandle::new(),
+            shortcut_recording: None,
+            shortcut_error: None,
             chat_rows: Default::default(),
             chats_open: true,
             bookmarks_open: false,

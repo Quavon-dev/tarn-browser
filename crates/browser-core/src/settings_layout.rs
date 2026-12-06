@@ -2,26 +2,23 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! How Settings is laid out on every client: six tabs, the panes each shows first, the panes and
-//! folded groups it keeps under More, and what search finds.
+//! folded groups it keeps under More, what search finds, and the pages outside Settings it leads to.
 
+use crate::palette::Command;
 use crate::settings::words_match;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Pane {
     Profile,
-    Profiles,
     Sync,
     Search,
     Tabs,
-    Snippets,
-    Notes,
     Appearance,
     Privacy,
     Extensions,
     Ai,
     General,
     Developer,
-    Shortcuts,
 }
 
 pub struct PaneInfo {
@@ -31,18 +28,12 @@ pub struct PaneInfo {
     pub words: &'static str,
 }
 
-pub const PANES: [PaneInfo; 14] = [
+pub const PANES: [PaneInfo; 10] = [
     PaneInfo {
         pane: Pane::Profile,
         name: "Profile",
-        summary: "Shield level, what it stopped and the default browser.",
-        words: "shield level standard strict lockdown card week default browser import",
-    },
-    PaneInfo {
-        pane: Pane::Profiles,
-        name: "Profiles",
-        summary: "Your profiles and the rules that open sites in a space.",
-        words: "profile new edit delete space rules",
+        summary: "Shield level, what it stopped, the default browser, your profiles and the sites you set something for.",
+        words: "shield level standard strict lockdown card week default browser import profiles new edit delete sites",
     },
     PaneInfo {
         pane: Pane::Sync,
@@ -56,18 +47,6 @@ pub const PANES: [PaneInfo; 14] = [
         name: "Tabs",
         summary: "When tabs sleep, close and open.",
         words: "awake sleep sleeping memory new tab start page opening closing close archive gestures swipe trackpad touchpad media picture video drag tear off temporary full window",
-    },
-    PaneInfo {
-        pane: Pane::Snippets,
-        name: "Snippets",
-        summary: "Short names that expand into longer text.",
-        words: "text expansion expand insert type templates signature reply",
-    },
-    PaneInfo {
-        pane: Pane::Notes,
-        name: "Notes",
-        summary: "Your notes, to search, sort, export and ask about.",
-        words: "notes write search sort export markdown ideas assistant",
     },
     PaneInfo {
         pane: Pane::Appearance,
@@ -95,7 +74,6 @@ pub const PANES: [PaneInfo; 14] = [
         summary: "Web inspector, the developer profile and local servers.",
         words: "web inspector devtools inspect developer tools profile local servers localhost",
     },
-    PaneInfo { pane: Pane::Shortcuts, name: "Shortcuts", summary: "Keyboard shortcuts, and keys you set yourself.", words: "keyboard keys ctrl tab" },
 ];
 
 pub struct Tab {
@@ -106,13 +84,50 @@ pub struct Tab {
 }
 
 pub const TABS: [Tab; 6] = [
-    Tab { name: "", main: &[Pane::Profile], more: &[Pane::Profiles, Pane::Sync] },
-    Tab { name: "Browsing", main: &[Pane::Search], more: &[Pane::Tabs, Pane::Snippets, Pane::Notes] },
+    Tab { name: "", main: &[Pane::Profile], more: &[Pane::Sync] },
+    Tab { name: "Browsing", main: &[Pane::Search], more: &[Pane::Tabs] },
     Tab { name: "Appearance", main: &[Pane::Appearance], more: &[] },
     Tab { name: "Protection", main: &[Pane::Privacy], more: &[] },
     Tab { name: "Extensions & AI", main: &[Pane::Extensions, Pane::Ai], more: &[] },
-    Tab { name: "Advanced", main: &[Pane::General], more: &[Pane::Developer, Pane::Shortcuts] },
+    Tab { name: "Advanced", main: &[Pane::General], more: &[Pane::Developer] },
 ];
+
+/// A page outside Settings that Settings search still leads to, opened by its palette command.
+pub struct ElsewhereInfo {
+    pub name: &'static str,
+    pub summary: &'static str,
+    pub words: &'static str,
+    pub command: Command,
+}
+
+pub const ELSEWHERE: [ElsewhereInfo; 3] = [
+    ElsewhereInfo {
+        name: "Notes",
+        summary: "In the Library: your notes, to search, sort, export and ask about.",
+        words: "notes write search sort export markdown ideas assistant library",
+        command: Command::OpenNotes,
+    },
+    ElsewhereInfo {
+        name: "Snippets",
+        summary: "In the Library: short names that expand into longer text.",
+        words: "snippets text expansion expand insert type templates signature reply library",
+        command: Command::OpenSnippets,
+    },
+    ElsewhereInfo {
+        name: "Keyboard Shortcuts",
+        summary: "A sheet of its own: every shortcut, and keys you set yourself.",
+        words: "shortcuts keyboard keys ctrl tab command bar",
+        command: Command::KeyboardShortcuts,
+    },
+];
+
+/// The pages outside Settings whose name or words match `query`; none for an empty query.
+pub fn elsewhere(query: &str) -> Vec<&'static ElsewhereInfo> {
+    if query.trim().is_empty() {
+        return Vec::new();
+    }
+    ELSEWHERE.iter().filter(|e| words_match(query, &format!("{} {}", e.name, e.words))).collect()
+}
 
 /// A group a pane keeps folded under one row until it is opened.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -215,7 +230,7 @@ pub const FOLDS: [FoldInfo; 19] = [
         pane: Pane::Privacy,
         title: "Sites",
         summary: "What you set for one site: its Shield level, permissions and more.",
-        words: "sites overrides zoom muted sound hidden elements paused camera microphone location permissions answers allow certificates trusted",
+        words: "sites overrides zoom muted sound hidden elements paused camera microphone location permissions answers allow certificates trusted space rules",
     },
     FoldInfo {
         fold: Fold::Passkeys,
@@ -335,7 +350,7 @@ pub fn sites_summary(settings: usize) -> String {
 }
 
 /// The lists Protection › Sites shows, in order, with their headings.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum SiteSection {
     Overrides,
     Paused,
@@ -344,10 +359,11 @@ pub enum SiteSection {
     Hidden,
     Answers,
     Certificates,
+    SpaceRules,
 }
 
 impl SiteSection {
-    pub const ALL: [SiteSection; 7] = [
+    pub const ALL: [SiteSection; 8] = [
         SiteSection::Overrides,
         SiteSection::Paused,
         SiteSection::Zooms,
@@ -355,6 +371,7 @@ impl SiteSection {
         SiteSection::Hidden,
         SiteSection::Answers,
         SiteSection::Certificates,
+        SiteSection::SpaceRules,
     ];
 
     pub fn title(self) -> &'static str {
@@ -366,8 +383,77 @@ impl SiteSection {
             SiteSection::Hidden => "Hidden elements",
             SiteSection::Answers => "Camera, microphone, location and pop-ups",
             SiteSection::Certificates => "Trusted Certificates",
+            SiteSection::SpaceRules => "Space rules",
         }
     }
+
+    /// What one site's row in the profile tab's Sites list says it has.
+    pub fn short(self) -> &'static str {
+        match self {
+            SiteSection::Overrides => "Shield level",
+            SiteSection::Paused => "Blocking off",
+            SiteSection::Zooms => "Zoom",
+            SiteSection::Muted => "Muted",
+            SiteSection::Hidden => "Hidden elements",
+            SiteSection::Answers => "Permissions",
+            SiteSection::Certificates => "Trusted certificate",
+            SiteSection::SpaceRules => "Opens in a space",
+        }
+    }
+}
+
+pub const SPACE_RULES_NOTE: &str = "Sites whose new tabs open in a space you picked with \u{201c}Always open in\u{201d} in their site settings.";
+
+/// How many sites the profile tab lists before a row that leads to Protection › Sites.
+pub const SITES_SHOWN: usize = 8;
+
+/// One site with everything set for it, as the profile tab lists it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SiteRow {
+    pub host: String,
+    pub detail: String,
+}
+
+/// The site an entry of the Protection › Sites lists belongs to: without case, scheme, port,
+/// path, a leading `*.` or `www.`, and the page for a frame's answer (`frame in page`).
+fn site_of(entry: &str) -> String {
+    let entry = entry.trim().to_ascii_lowercase();
+    let page = entry.rsplit(" in ").next().unwrap_or_default();
+    let host = page.split_once("://").map_or(page, |(_, rest)| rest).split('/').next().unwrap_or_default();
+    let host = match host.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or_default(),
+        None => host.split(':').next().unwrap_or_default(),
+    };
+    let host = host.strip_prefix("*.").unwrap_or(host);
+    host.strip_prefix("www.").unwrap_or(host).to_owned()
+}
+
+/// Every site with a setting of the profile, once each and sorted by host, from the entries of
+/// the Protection › Sites lists.
+pub fn site_rows(entries: impl IntoIterator<Item = (SiteSection, String)>) -> Vec<SiteRow> {
+    let mut sites: std::collections::BTreeMap<String, Vec<SiteSection>> = std::collections::BTreeMap::new();
+    for (section, entry) in entries {
+        let host = site_of(&entry);
+        if host.is_empty() {
+            continue;
+        }
+        let kinds = sites.entry(host).or_default();
+        if !kinds.contains(&section) {
+            kinds.push(section);
+        }
+    }
+    sites
+        .into_iter()
+        .map(|(host, mut kinds)| {
+            kinds.sort();
+            SiteRow { host, detail: kinds.iter().map(|k| k.short()).collect::<Vec<_>>().join(" · ") }
+        })
+        .collect()
+}
+
+/// The last row of the profile tab's Sites list once it holds more than [`SITES_SHOWN`].
+pub fn all_sites_label(count: usize) -> String {
+    format!("All {count} sites")
 }
 
 pub const ANSWERS_NOTE: &str = "This profile's answers to sites. A site you forget asks again next time; Lockdown sites never ask.";
@@ -492,9 +578,47 @@ mod tests {
     fn a_tab_shows_its_main_panes_and_the_one_opened_under_more() {
         assert!(visible(Pane::Tabs, Pane::Search));
         assert!(visible(Pane::Tabs, Pane::Tabs));
-        assert!(!visible(Pane::Tabs, Pane::Snippets));
+        assert!(!visible(Pane::Search, Pane::Tabs), "a More pane shows once opened");
+        assert!(!visible(Pane::Profile, Pane::Sync));
         assert!(visible(Pane::Ai, Pane::Extensions));
         assert_eq!(first(5), Pane::General);
+    }
+
+    #[test]
+    fn notes_snippets_and_shortcuts_are_found_outside_settings() {
+        let place = |query: &str| elsewhere(query).into_iter().map(|e| e.command).collect::<Vec<_>>();
+        assert_eq!(place("notes"), [Command::OpenNotes]);
+        assert_eq!(place("snippets"), [Command::OpenSnippets]);
+        assert_eq!(place("shortcuts"), [Command::KeyboardShortcuts]);
+        assert_eq!(place("keys"), [Command::KeyboardShortcuts]);
+        assert!(place("").is_empty() && place("youtube").is_empty());
+        assert!(search("notes").is_empty() && search("snippets").is_empty(), "they are no longer settings");
+        assert!(search("profiles").contains(&Hit { pane: Pane::Profile, fold: None }));
+        assert!(search("space rules").contains(&Hit { pane: Pane::Privacy, fold: Some(Fold::Sites) }));
+    }
+
+    #[test]
+    fn the_profile_tab_lists_each_site_once_with_everything_set_for_it() {
+        let rows = site_rows([
+            (SiteSection::Zooms, "www.Example.com".to_owned()),
+            (SiteSection::Overrides, "example.com".to_owned()),
+            (SiteSection::Answers, "news.test".to_owned()),
+            (SiteSection::Answers, "news.test".to_owned()),
+            (SiteSection::SpaceRules, " ".to_owned()),
+            (SiteSection::Answers, "maps.test in example.com".to_owned()),
+            (SiteSection::SpaceRules, "*.example.com".to_owned()),
+            (SiteSection::Answers, "http://news.test:8080".to_owned()),
+            (SiteSection::Certificates, "[::1]".to_owned()),
+        ]);
+        assert_eq!(
+            rows,
+            [
+                SiteRow { host: "::1".into(), detail: "Trusted certificate".into() },
+                SiteRow { host: "example.com".into(), detail: "Shield level · Zoom · Permissions · Opens in a space".into() },
+                SiteRow { host: "news.test".into(), detail: "Permissions".into() }
+            ]
+        );
+        assert_eq!(all_sites_label(12), "All 12 sites");
     }
 
     #[test]

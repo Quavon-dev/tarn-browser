@@ -248,7 +248,7 @@ impl Browser {
         let history = self.model.current_space().and_then(|s| self.store(s.private).history(s.space.profile_id, HISTORY_LOAD).ok()).unwrap_or_default();
         let rows: Vec<&HistoryEntry> = history.iter().collect();
         let listed = entries(self, page, "", &rows, &downloads, &snapshots, &sources);
-        let height = px(card_height(&listed, row_boundary(&listed, max_list)));
+        let height = px(fitted_height(page, &listed, max_list));
         // Wider than a narrow sidebar, so titles and figures fit; never wider than the window.
         let width = CARD_WIDTH.max(self.sidebar_width - 8.).min(f32::from(anchor.size.width) - 2. * (inset + 4.));
         let (x, bottom) = (inset + 4., f32::from(anchor.size.height) - inset - SPACE_ROW);

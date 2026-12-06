@@ -17,7 +17,7 @@ pub use store::{MAX_SNIPPET, MAX_SNIPPET_NAME, valid_snippet_name as valid_name}
 /// What starts a snippet's name in a shell field.
 pub const PREFIX: char = ';';
 
-/// What Settings says about snippets, on every client.
+/// What the Snippets page says about snippets, on every client.
 pub const NOTE: &str = "Type ;name in the address or command bar to put a snippet there. Insert Snippet\u{2026} types one into the focused field of the page.";
 /// The hint under a snippet's name field.
 pub const NAME_RULE: &str = "Lowercase letters, digits, - and _, up to 32.";
@@ -28,7 +28,7 @@ pub const NO_INSERT: &str = "Snippets cannot be typed into a Lockdown page";
 /// The notice when the tab left the page Insert Snippet opened on before a snippet was picked.
 pub const PAGE_CHANGED: &str = "The page changed, so the snippet was not typed";
 /// What Insert Snippet lists when the profile has none.
-pub const EMPTY: &str = "No snippets yet. Add them in Settings \u{203a} Snippets.";
+pub const EMPTY: &str = "No snippets yet. Add them in Snippets, in the Library or the command bar.";
 /// Settings' switch for `;name` in the address and command bar, on every client.
 pub const EXPAND: crate::prefs::Switch = crate::prefs::Switch { key: "snippet_expand", default: true };
 pub const EXPAND_NOTE: &str = "Off, ;name stays as you typed it; Insert Snippet\u{2026} still works.";

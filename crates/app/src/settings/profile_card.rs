@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::*;
-use browser_core::settings_layout::Fold;
+use browser_core::settings_layout::{self, Fold, SiteSection};
+use ui::controls::{empty_state, last_row};
 
 fn week_chart(card: &Card) -> Div {
     const BARS: f32 = 92.;
@@ -67,6 +68,53 @@ fn protected_sites(card: &Card) -> Div {
 }
 
 impl SettingsWindow {
+    /// Every site this profile set something for, once each; a row opens Protection › Sites.
+    fn sites(&self, s: &Snapshot, cx: &mut Context<Self>) -> Div {
+        let entries = s
+            .overrides
+            .iter()
+            .map(|(h, _)| (SiteSection::Overrides, h.clone()))
+            .chain(s.paused.iter().map(|h| (SiteSection::Paused, h.clone())))
+            .chain(s.zooms.iter().map(|(h, _)| (SiteSection::Zooms, h.clone())))
+            .chain(s.muted.iter().map(|h| (SiteSection::Muted, h.clone())))
+            .chain(s.zapped.iter().map(|(h, _)| (SiteSection::Hidden, h.clone())))
+            .chain(s.permissions.iter().map(|p| (SiteSection::Answers, p.site.clone())))
+            .chain(s.cert_exceptions.iter().map(|(h, _, _)| (SiteSection::Certificates, h.clone())))
+            .chain(s.space_rules.iter().map(|(_, pattern, _)| (SiteSection::SpaceRules, pattern.clone())));
+        let rows = settings_layout::site_rows(entries);
+        let open = |id: (&'static str, usize)| {
+            tab_stop(row(id.1 == 0).id(id)).cursor_pointer().on_click(cx.listener(|this, _, _, cx| {
+                this.hit = None;
+                this.open_hit(layout::Hit { pane: SettingsPane::Privacy, fold: Some(Fold::Sites) }, cx);
+            }))
+        };
+        let list = if rows.is_empty() {
+            empty_state(Icon::Globe, settings_layout::sites_summary(0))
+        } else {
+            let count = rows.len();
+            let mut list = group();
+            for (ix, r) in rows.into_iter().take(settings_layout::SITES_SHOWN).enumerate() {
+                let host = bounded_title(&r.host);
+                list =
+                    list.child(open(("site-row", ix)).gap_3().child(ui::controls::favicon(&host, 16.)).child(text_block(host, r.detail).flex_1()).child(icon(
+                        Icon::ChevronRight,
+                        14.,
+                        Theme::faint(),
+                    )));
+            }
+            if count > settings_layout::SITES_SHOWN {
+                list =
+                    list.child(last_row(open(("all-sites", settings_layout::SITES_SHOWN))).child(label(settings_layout::all_sites_label(count))).child(icon(
+                        Icon::ChevronRight,
+                        14.,
+                        Theme::faint(),
+                    )));
+            }
+            list
+        };
+        div().child(section("Sites")).child(list)
+    }
+
     pub(super) fn profile_tab(&mut self, s: &Snapshot, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let level = s.profile.as_ref().map(|p| p.shield_level).unwrap_or_default();
         let name = s.profile.as_ref().map(|p| bounded_title(&p.name)).unwrap_or_default();
@@ -86,9 +134,16 @@ impl SettingsWindow {
             };
             row(false).child(text_block("Default browser", "Links from other apps open in Tarn.")).child(state)
         });
-        let side = group()
-            .child(row(true).flex_col().items_start().child(text_block("Shield level", level_description(level)).flex_none().w_full()).child(picker))
-            .children(default_browser);
+        let side = div()
+            .flex()
+            .flex_col()
+            .child(
+                group()
+                    .child(row(true).flex_col().items_start().child(text_block("Shield level", level_description(level)).flex_none().w_full()).child(picker))
+                    .children(default_browser),
+            )
+            .child(self.profiles(s, cx))
+            .child(self.sites(s, cx));
         let import = browser_core::import::available().then(|| {
             let open = cx.listener(|this, _, _, cx| this.with_browser(cx, |b, w, cx| b.open_library(crate::library::Page::Import, None, w, cx)));
             FoldRow::Row(Box::new(move |first| {

@@ -102,6 +102,8 @@ fn main(ui: Ui) -> View {
                     let stages = ui.read(|s| s.transfers.iter().map(|t| t.state.stage()).collect::<Vec<_>>());
                     menu_count(Counts::new(&[], stages, 0, None), Shelf::Downloads)
                 })))
+                .child(when(move || !ui.read(|s| s.model.private()), move || command_row("Notes", glyphs::PENCIL, move || ui.show(Screen::Notes))))
+                .child(when(move || !ui.read(|s| s.model.private()), move || command_row("Snippets", glyphs::FILE_TEXT, move || ui.show(Screen::SnippetList))))
                 .child(submenu_row(ui, "More", glyphs::ELLIPSIS, MenuPage::More)),
         ))
 }

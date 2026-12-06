@@ -154,6 +154,8 @@ pub enum Panel {
     PageHistory,
     QuickLink(Option<usize>),
     QuickLinkMenu(usize),
+    Notes,
+    SnippetList,
 }
 
 #[derive(Clone, Copy)]
@@ -3019,7 +3021,7 @@ fn escape(ui: Ui) {
         close_palette(ui);
     } else if ui.snap.with_untracked(|s| s.link_peek.is_some()) {
         link_peek::close(ui);
-    } else if ui.panel.get_untracked() == Panel::Settings && ui.shortcut_edit.get_untracked().is_some() {
+    } else if ui.panel.get_untracked() == Panel::Shortcuts && ui.shortcut_edit.get_untracked().is_some() {
         ui.shortcut_edit.set(None);
         act(ui, |_| {});
     } else if let Some(id) = ui.snap.with_untracked(|s| s.prompt.as_ref().map(|p| p.id)) {

@@ -1,7 +1,7 @@
 # Shortcuts
 
 The macOS defaults (Windows and Linux use <kbd>Ctrl</kbd> where macOS uses <kbd>⌘</kbd>). Most can
-be changed in Settings › Advanced › Shortcuts; tab and space numbers, Esc, Undo/Redo and ⌘Q stay fixed. On
+be changed in the Keyboard Shortcuts sheet (⌘/); tab and space numbers, Esc, Undo/Redo and ⌘Q stay fixed. On
 Linux, Reader is <kbd>Ctrl+Alt+E</kbd>, since <kbd>Ctrl+Alt+R</kbd> rotates the split layout.
 
 | | |
@@ -29,7 +29,7 @@ Linux, Reader is <kbd>Ctrl+Alt+E</kbd>, since <kbd>Ctrl+Alt+R</kbd> rotates the 
 | ⇧⌘T | Reopen closed tab |
 | ⇧⌘K | Close all tabs |
 | ⌘1 … ⌘8 / ⌘9 | Select tab 1–8 / the last tab (in sidebar order) |
-| ⌃⇥ / ⌃⇧⇥ | Recent-tab switcher: hold ⌃, press ⇥ to step through tabs, most recently used first; Settings › Advanced › Shortcuts › ⌃Tab can make it step down the tab list instead |
+| ⌃⇥ / ⌃⇧⇥ | Recent-tab switcher: hold ⌃, press ⇥ to step through tabs, most recently used first; the Keyboard Shortcuts sheet's ⌃Tab choice can make it step down the tab list instead |
 | ⌃⇟ / ⌃⇞ | Next / previous tab (wraps around) |
 | ⇧⌘C | Copy link of the current tab |
 | ⌥⇧⌘C | Copy link as Markdown, `[title](url)` (Copy Title is in the Tabs menu) |
@@ -95,8 +95,8 @@ WebKit tabs and Windows).
   is encrypted; the profile-wide level is set in Settings.
 - Its "Always open in" picks a space for the host: new tabs of it (links from other apps, ⌘-clicks,
   links that open a new window and addresses typed into a new tab) then open there, while a
-  script's pop-up (which keeps its opener) and links followed inside a tab stay put. Settings › your
-  profile › Profiles › Space Rules lists and removes them; the private space neither sends tabs elsewhere nor
+  script's pop-up (which keeps its opener) and links followed inside a tab stay put. Settings ›
+  Protection › Sites lists and removes them; the private space neither sends tabs elsewhere nor
   receives them.
 - Mute Site (Tabs menu, a tab's menu or the toolbar's menu) silences a host in the profile; an
   unmute button shows in the address field while the page is muted.

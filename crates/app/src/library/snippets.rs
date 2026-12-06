@@ -2,33 +2,29 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use browser_core::snippets::{EXPAND, EXPAND_NOTE, NAME_RULE, NO_MATCH, NOTE, matching, preview, valid_name};
-use gpui::{
-    AnyElement, AppContext, Context, Entity, Focusable, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Subscription, Window, div,
-    prelude::FluentBuilder,
-};
+use gpui::{AnyElement, AppContext, Context, Entity, Focusable, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Subscription, Window, div};
 use store::{Id, Snippet};
 use ui::controls::{empty_state, group, icon_text_button, last_row, note, row, row_action, section, switch_row, text_block, text_lines};
 use ui::icon::Icon;
 use ui::text_input::{TextInput, TextInputEvent};
 
-use super::{SettingsWindow, Snapshot, editor_actions, editor_row, list_heading, search_field, warning};
+use super::LibraryWindow;
+use crate::settings::{editor_actions, editor_row, list_heading, warning};
 
 pub(super) struct Pane {
-    search: Entity<TextInput>,
     name: Entity<TextInput>,
     body: Entity<TextInput>,
     editing: Option<Snippet>,
     adding: bool,
     error: Option<String>,
-    _inputs: [Subscription; 3],
+    _inputs: [Subscription; 2],
 }
 
 impl Pane {
-    pub(super) fn new(cx: &mut Context<SettingsWindow>) -> Pane {
-        let search = cx.new(|cx| TextInput::new("Search snippets", cx).tab_stop());
+    pub(super) fn new(cx: &mut Context<LibraryWindow>) -> Pane {
         let name = cx.new(|cx| TextInput::new("name", cx).tab_stop());
         let body = cx.new(|cx| TextInput::new("Text to insert", cx).tab_stop());
-        let submit = |this: &mut SettingsWindow, _: Entity<TextInput>, event: &TextInputEvent, cx: &mut Context<SettingsWindow>| match event {
+        let submit = |this: &mut LibraryWindow, _: Entity<TextInput>, event: &TextInputEvent, cx: &mut Context<LibraryWindow>| match event {
             TextInputEvent::Submit => this.save_snippet(cx),
             TextInputEvent::Cancel => {
                 this.clear_snippet_editor(cx);
@@ -36,20 +32,7 @@ impl Pane {
             }
             _ => {}
         };
-        let filter = |_: &mut SettingsWindow, _: Entity<TextInput>, event: &TextInputEvent, cx: &mut Context<SettingsWindow>| {
-            if matches!(event, TextInputEvent::Changed) {
-                cx.notify();
-            }
-        };
-        Pane {
-            _inputs: [cx.subscribe(&search, filter), cx.subscribe(&name, submit), cx.subscribe(&body, submit)],
-            search,
-            name,
-            body,
-            editing: None,
-            adding: false,
-            error: None,
-        }
+        Pane { _inputs: [cx.subscribe(&name, submit), cx.subscribe(&body, submit)], name, body, editing: None, adding: false, error: None }
     }
 }
 
@@ -64,9 +47,9 @@ fn problem(name: &str, body: &str) -> Option<&'static str> {
     }
 }
 
-impl SettingsWindow {
+impl LibraryWindow {
     fn save_snippet(&mut self, cx: &mut Context<Self>) {
-        let Some(profile) = self.saved_profile(cx) else { return };
+        let Some(profile) = crate::settings::saved_profile(&self.browser, cx) else { return };
         let pane = &self.snippets;
         let (name, body) = (pane.name.read(cx).text().trim().to_owned(), pane.body.read(cx).text().to_owned());
         if let Some(problem) = problem(&name, &body) {
@@ -122,13 +105,15 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    pub(super) fn snippets(&self, s: &Snapshot, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let Some(profile) = s.profile.as_ref().filter(|_| !s.private).map(|p| p.id) else {
+    pub(super) fn snippets_page(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let Some(profile) = crate::settings::saved_profile(&self.browser, cx) else {
             return div()
-                .pt_6()
-                .child(empty_state(Icon::Lock, "Snippets belong to a saved profile. Open Settings from one of its spaces to edit them."))
+                .px_1p5()
+                .pt_4()
+                .child(empty_state(Icon::Lock, "Snippets belong to a saved profile. Open the Library from one of its spaces to edit them."))
                 .into_any_element();
         };
+        let saved = crate::shared::core(cx).snippets(Some((false, profile)));
         let pane = &self.snippets;
         let focused = |input: &Entity<TextInput>| input.focus_handle(cx).is_focused(window);
         let expand = EXPAND.on(&crate::shared::core(cx).disk);
@@ -143,8 +128,8 @@ impl SettingsWindow {
         let editing = pane.editing.is_some();
         let open = editing || pane.adding;
         let add = || icon_text_button("snippet-add", Icon::Plus, "Add Snippet").on_click(cx.listener(|this, _, window, cx| this.add_snippet(window, cx)));
-        let shown = matching(pane.search.read(cx).text(), &s.snippets);
-        let list = if s.snippets.is_empty() {
+        let shown = matching(self.query.read(cx).text(), &saved);
+        let list = if saved.is_empty() {
             empty_state(Icon::FileText, "No snippets yet.").child(div().pt_1().children((!open).then(add))).into_any_element()
         } else if shown.is_empty() {
             empty_state(Icon::Search, NO_MATCH).into_any_element()
@@ -160,7 +145,7 @@ impl SettingsWindow {
                                 .on_click(cx.listener(move |this, _, window, cx| this.edit_snippet(edit.clone(), window, cx))),
                         )
                         .child(row_action(("snippet-delete", ix), Icon::Trash, "Delete\u{2026}").on_click(cx.listener(move |this, _, window, cx| {
-                            this.ask(&question, Some("The snippet is removed from this profile."), &["Delete"], window, cx, move |this, _, cx| {
+                            this.confirm(&question, Some("The snippet is removed from this profile."), "Delete", window, cx, move |this, cx| {
                                 this.delete_snippet(profile, id, cx)
                             });
                         })))
@@ -168,11 +153,11 @@ impl SettingsWindow {
                 .into_any_element()
         };
         let page = div()
+            .px_1p5()
             .child(section("Expansion"))
             .child(toggle)
             .child(note(NOTE))
-            .child(list_heading("Your snippets", (!open && !s.snippets.is_empty()).then(add)))
-            .when(!s.snippets.is_empty(), |d| d.child(div().pb_2().child(search_field(&pane.search, focused(&pane.search)))))
+            .child(list_heading("Your snippets", (!open && !saved.is_empty()).then(add)))
             .child(list);
         if !open {
             return page.into_any_element();

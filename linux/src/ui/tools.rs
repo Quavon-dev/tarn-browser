@@ -99,6 +99,8 @@ pub enum Command {
     Share,
     AddQuickLink,
     ToggleQuickLinks,
+    Notes,
+    SnippetList,
 }
 
 fn command_for(command: palette::Command) -> Option<Command> {
@@ -195,7 +197,16 @@ fn command_for(command: palette::Command) -> Option<Command> {
         C::StopLiveFolder => Command::StopLiveFolder,
         C::Ask => Command::Ask,
         C::AskPage => Command::AskPage,
+        C::OpenNotes => Command::Notes,
+        C::OpenSnippets => Command::SnippetList,
     })
+}
+
+/// Runs a palette command, as its row in the command bar does.
+pub fn run_palette(ui: Ui, command: palette::Command) {
+    if let Some(command) = command_for(command) {
+        run(ui, command);
+    }
 }
 
 pub use palette::listing;
@@ -356,6 +367,8 @@ pub fn run(ui: Ui, command: Command) {
         Command::Snapshots => show(ui, Panel::Space),
         Command::Memory => show(ui, Panel::Memory),
         Command::ReadingList => show(ui, Panel::ReadingList),
+        Command::Notes => show(ui, Panel::Notes),
+        Command::SnippetList => show(ui, Panel::SnippetList),
         Command::Archived => show(ui, Panel::Archived),
         Command::ImportBrowserData => super::import::open(ui),
         Command::SetUpTarn => super::onboarding::reopen(ui),
