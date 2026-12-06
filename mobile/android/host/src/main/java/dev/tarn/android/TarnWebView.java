@@ -156,6 +156,7 @@ final class TarnWebView implements NshComponent {
 
     private volatile int level = Native.STANDARD;
     private volatile Map<String, Integer> levels = Map.of();
+    private volatile String levelsJson = "{}";
     private volatile int viewLevel = Native.STANDARD;
     private volatile Page top;
     private volatile Page pending;
@@ -212,6 +213,7 @@ final class TarnWebView implements NshComponent {
                 Map<String, Integer> next = parseLevels(value);
                 sslStale |= !next.equals(levels);
                 levels = next;
+                levelsJson = value instanceof Map<?, ?> map ? new JSONObject(map).toString() : "{}";
             }
             case "active" -> active = !Boolean.FALSE.equals(value);
             case "styles" -> styles = parseStyles(value);
@@ -399,16 +401,16 @@ final class TarnWebView implements NshComponent {
     }
 
     private void applyContent() {
-        String key = styles + "|" + zaps + "|" + themeStyles + "|" + youtube;
+        String key = styles + "|" + zaps + "|" + themeStyles + "|" + youtube + "|" + viewLevel + "|" + level + "|" + levelsJson;
         if (web == null || key.equals(appliedContent)) return;
         for (ScriptHandler handler : contentScripts) handler.remove();
         contentScripts.clear();
         appliedContent = key;
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return;
-        contentScripts.add(WebViewCompat.addDocumentStartJavaScript(web, Native.alwaysVisibleScript(), Set.of("https://netflix.com", "https://*.netflix.com")));
-        if (youtube != null && viewLevel != Native.LOCKDOWN) {
-            contentScripts.add(WebViewCompat.addDocumentStartJavaScript(web, youtube, YOUTUBE_ORIGINS));
-        }
+        String netflix = Native.tarnPageScript(Native.alwaysVisibleScript(), viewLevel, levelsJson, level);
+        if (netflix != null) contentScripts.add(WebViewCompat.addDocumentStartJavaScript(web, netflix, Set.of("https://netflix.com", "https://*.netflix.com")));
+        String youtubeScript = youtube == null ? null : Native.tarnPageScript(youtube, viewLevel, levelsJson, level);
+        if (youtubeScript != null) contentScripts.add(WebViewCompat.addDocumentStartJavaScript(web, youtubeScript, YOUTUBE_ORIGINS));
         String themeScript = Native.themeStylesScript(themeStyles);
         if (themeScript != null) {
             try {
@@ -1090,10 +1092,10 @@ final class TarnWebView implements NshComponent {
     private boolean rebuildKeeping(int keptLevel) {
         Object seq = appliedSeq;
         if (!build()) return false;
+        viewLevel = keptLevel;
         applyContent();
         extensions.apply();
         appliedSeq = seq;
-        viewLevel = keptLevel;
         applyDebugging();
         if (active) {
             web.onResume();

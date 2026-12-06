@@ -708,3 +708,17 @@ fn a_server_prompt_ends_with_its_install() {
     assert!(s.shell.answer_servers(s.profile, asked.request, true, now).is_empty());
     assert!(s.shell.core.disk.extension_page_origins(s.profile, ID).unwrap().is_empty(), "a late answer grants nothing");
 }
+
+#[test]
+fn deleting_a_profile_ends_its_extensions_and_removes_their_files() {
+    let mut s = setup();
+    let mut draft = s.shell.space_draft(None);
+    draft.profile = None;
+    draft.profile_name = "Other".into();
+    draft.name = "Home".into();
+    assert!(s.shell.save_space(&draft));
+    assert!(s.shell.ext.rt.loaded(s.profile, ID).is_some());
+    assert!(s.shell.delete_profile(s.profile));
+    assert!(s.shell.ext.rt.loaded(s.profile, ID).is_none(), "its installs no longer run");
+    assert!(!s.shell.ext.root.join(s.profile.to_string()).exists(), "and their files are gone");
+}

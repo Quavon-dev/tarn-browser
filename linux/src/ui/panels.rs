@@ -623,7 +623,7 @@ fn tab_state(b: &Browser, key: browser_core::tabs::TabKey, spaces: &[(usize, Str
         drifted: b.pinned_drift(key).is_some(),
         grouped: tab.group_id.is_some(),
         muted: b.can_mute(key).then(|| b.tab_muted(key)),
-        sleepable: !active && !b.sleeping(key) && !b.in_split(key),
+        sleepable: b.sleepable(key),
         sleep_others: b.can_sleep_others(key),
         others: b.model.ephemeral_keys().iter().any(|k| *k != key),
         below: !b.model.tabs_below(key).is_empty(),
