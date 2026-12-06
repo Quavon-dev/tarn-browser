@@ -97,7 +97,7 @@ pub fn layer(state: Signal<Option<Overlay>>, area_hint: &'static str, done: impl
         let css = move |p: Point<Points>| (f64::from(p.x.0) / scale(false), f64::from(p.y.0) / scale(false));
         let edit = move |f: &dyn Fn(&mut Overlay)| state.update(|o| o.iter_mut().for_each(f));
         let still = dynamic(move || state.with(|o| o.as_ref()?.image.clone()).map(|png| image(png).w_full().h_full().pointer_events(PointerEvents::None)));
-        let outline = dynamic(move || {
+        let outline = move || {
             let [x, y, w, h] = state.with(|o| o.as_ref()?.rect())?;
             let s = scale(true);
             Some(
@@ -111,8 +111,8 @@ pub fn layer(state: Signal<Option<Overlay>>, area_hint: &'static str, done: impl
                     .border_color(Theme::accent())
                     .pointer_events(PointerEvents::None),
             )
-        });
-        let size_label = dynamic(move || {
+        };
+        let size_label = move || {
             let rect @ [x, y, _, h] = state.with(|o| o.as_ref().filter(|o| o.purpose == Purpose::Measure)?.rect())?;
             let s = scale(true);
             let top = (((y + h) * s) as f32 + 4.).min(size.get().1 - 24.).max(0.);
@@ -127,7 +127,15 @@ pub fn layer(state: Signal<Option<Overlay>>, area_hint: &'static str, done: impl
                     .pointer_events(PointerEvents::None)
                     .child(text(measure::label(rect)).text_size(px(TEXT_SMALL)).text_color(Theme::accent_label).number_of_lines(1_u32)),
             )
-        });
+        };
+        // The outline and its label are rebuilt on every drag move, so the fade follows the
+        // selection appearing, not each rebuild.
+        let selected = computed(move || state.with(|o| o.as_ref().and_then(Overlay::rect).is_some()));
+        let selection = crate::motion::presence(
+            move || selected.get().then_some(()),
+            |_| false,
+            move |_| view().absolute().inset_0().pointer_events(PointerEvents::None).child(dynamic(outline)).child(dynamic(size_label)),
+        );
         let crosshair = dynamic(move || {
             let (x, y) = cursor.get()?;
             let s = scale(true);
@@ -182,8 +190,7 @@ pub fn layer(state: Signal<Option<Overlay>>, area_hint: &'static str, done: impl
             .on_responder_terminate(move |_: &ResponderEvent| edit(&|o| o.drag = None))
             .child(still)
             .children((!measuring).then(|| view().absolute().inset_0().bg(Rgba { a: 0.35, ..rgb(0) }).pointer_events(PointerEvents::None)))
-            .child(outline)
-            .child(size_label)
+            .child(selection)
             .child(crosshair)
             .children(measuring.then(|| ruler(size, move || scale(true), true)))
             .children(measuring.then(|| ruler(size, move || scale(true), false)));
