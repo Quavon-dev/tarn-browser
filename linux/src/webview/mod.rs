@@ -1366,6 +1366,12 @@ fn connect(state: &Rc<State>, web: &WebView) {
     let w = weak.clone();
     web.connect_microphone_capture_state_notify(move |web| media_changed(&w, web));
     let w = weak.clone();
+    web.connect_close(move |_| {
+        if let Some(s) = w.upgrade() {
+            s.emit("closed", JsonValue::Null);
+        }
+    });
+    let w = weak.clone();
     web.connect_create(move |_, action| {
         let action = action.clone();
         let uri = action.request().and_then(|r| r.uri()).map(|u| u.to_string());

@@ -1296,6 +1296,7 @@ impl Browser {
                 }
             }
             "pong" => self.hang.answered(key),
+            "closed" if self.model.tab(key).is_some() => self.close_tab(key),
             "crashed" => {
                 self.hovered_link.set(key, None);
                 self.on_crash(key);

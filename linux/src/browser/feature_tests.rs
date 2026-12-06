@@ -2540,3 +2540,14 @@ fn view_source_shows_the_markup_until_closed_or_the_page_changes() {
     b.on_event(key, "pageSource", &json!({ "seq": seq, "url": "https://b.test/", "text": "" }));
     assert!(b.active_source().is_none() && b.toast.is_some(), "an unreadable page says so");
 }
+
+#[test]
+fn a_page_that_closes_its_window_closes_its_tab() {
+    let (_dir, mut b) = browser();
+    let first = b.model.active.unwrap();
+    b.new_tab("https://a.test/");
+    let key = b.model.active.unwrap();
+    b.on_event(key, "closed", &Value::Null);
+    assert!(b.model.tab(key).is_none());
+    assert!(b.model.tab(first).is_some());
+}
