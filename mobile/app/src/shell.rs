@@ -956,6 +956,25 @@ impl<D: Platform> Shell<D> {
         }
     }
 
+    /// Renames a profile or gives it another colour; false when another profile has the name.
+    pub fn edit_profile(&mut self, id: Id, name: &str, color: &str) -> bool {
+        let Some(name) = browser_core::profiles::profile_name(&self.core.disk, name, Some(id)) else { return false };
+        if self.core.disk.set_profile(id, &name, color).is_err() {
+            return false;
+        }
+        if let Some(rt) = self.core.profiles.borrow_mut().get_mut(&(false, id)) {
+            rt.profile.name = name;
+            rt.profile.color = color.into();
+        }
+        self.model.reload_spaces(&self.core);
+        true
+    }
+
+    /// The first space of the profile, which the profile switcher shows.
+    pub fn profile_space(&self, id: Id) -> Option<usize> {
+        self.model.spaces.iter().position(|s| !s.private && s.space.profile_id == id && Self::shows(s))
+    }
+
     /// Deletes a profile with its spaces and tabs; its website data is emptied unless another
     /// profile shares it. Never the last profile.
     pub fn delete_profile(&mut self, id: Id) -> bool {

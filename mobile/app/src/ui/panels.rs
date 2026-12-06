@@ -109,6 +109,7 @@ fn sheet_body(ui: Ui, screen: Screen) -> Option<AnyElement> {
         Screen::Move(key) => sheets::move_tab(ui, key).into_element(),
         Screen::SpaceNew => sheets::space_card(ui, None).into_element(),
         Screen::SpaceEdit(ix) => sheets::space_card(ui, Some(ix)).into_element(),
+        Screen::ProfileEdit(id) => sheets::profile_card(ui, id).into_element(),
         Screen::QuickLink(ix) => super::quick_links::sheet(ui, ix).into_element(),
         Screen::Licences => sheets::licences(ui).into_element(),
         Screen::Licence(ix) => sheets::licence(ix).into_element(),
@@ -157,6 +158,7 @@ pub(super) fn parent(ui: Ui, screen: Screen) -> Option<Screen> {
         Screen::Qr if opener == Screen::Share => Some(Screen::Share),
         Screen::Move(_) => Some(Screen::Tabs),
         Screen::SpaceNew | Screen::SpaceEdit(_) => Some(Screen::Spaces),
+        Screen::ProfileEdit(_) => Some(Screen::Settings),
         Screen::Licences => Some(Screen::Settings),
         Screen::Licence(_) => Some(Screen::Licences),
         Screen::History
@@ -1163,7 +1165,7 @@ impl tarn_nsh_shared::notes::Host for Notes {
 pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
     let body = view().gap_2();
     Some(match pane {
-        Pane::Profile => body.child(sheets::shield_card(ui)).child(spaces(ui)).child(sites(ui)).child(more(
+        Pane::Profile => body.child(sheets::shield_card(ui)).child(spaces(ui)).child(super::mac::settings::profiles(ui)).child(sites(ui)).child(more(
             ui,
             pane,
             Folds::default().fold(ui.settings_folds, Fold::Week, glyphs::GAUGE, None, move || sheets::shield_week(ui).into_element()),

@@ -80,6 +80,7 @@ pub enum Screen {
     Move(TabKey),
     SpaceNew,
     SpaceEdit(usize),
+    ProfileEdit(store::Id),
     QuickLink(Option<usize>),
     Licences,
     Licence(usize),

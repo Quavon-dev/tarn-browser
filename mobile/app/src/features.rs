@@ -925,4 +925,22 @@ mod tests {
         shell.drop_bookmark(b, folder, Place::Into);
         assert_eq!((order(&shell, None), order(&shell, Some(folder))), (vec![a, folder], vec![b]));
     }
+
+    #[test]
+    fn a_profile_is_renamed_only_to_a_free_name_and_switched_to_by_its_first_space() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut shell = Shell::<Memory>::open(dir.path());
+        let mut draft = shell.space_draft(None);
+        (draft.profile, draft.profile_name, draft.name) = (None, "Work".into(), "Desk".into());
+        assert!(shell.save_space(&draft));
+        let profiles = shell.profiles();
+        let (home, work) = (profiles[0].id, profiles.iter().find(|p| p.name == "Work").unwrap().id);
+        assert!(!shell.edit_profile(work, &profiles[0].name, "red"), "another profile has the name");
+        assert!(shell.edit_profile(work, "Office", "red"));
+        let edited = shell.profiles().into_iter().find(|p| p.id == work).unwrap();
+        assert_eq!((edited.name.as_str(), edited.color.as_str()), ("Office", "red"));
+        let space = shell.profile_space(work).unwrap();
+        assert_eq!(shell.model.spaces[space].space.profile_id, work);
+        assert_ne!(shell.profile_space(home), Some(space));
+    }
 }

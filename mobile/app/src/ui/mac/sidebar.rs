@@ -550,18 +550,35 @@ pub(super) fn open_settings(ui: Ui, pane: Pane) {
     ui.show(Screen::Settings);
 }
 
-/// A private space's profile lives in the private store, so it is not edited from here.
+/// The profile switcher: every profile with its colour, then Manage Profiles; a private space's
+/// profile lives in the private store, so it is not edited from here.
 fn profile_items(bar: Bar) -> Vec<AnyElement> {
-    let private = bar.ui.read(|s| s.model.current_space().is_none_or(|c| c.private));
-    let mut items = vec![
-        item(bar, "Settings…", true, |ui| open_settings(ui, Pane::Appearance)),
-        item(bar, "Show Library", true, |ui| ui.show(Screen::History)),
-        menu_separator().into_element(),
-    ];
-    if !private {
-        items.push(item(bar, "Edit Profile…", true, |ui| open_settings(ui, Pane::Profile)));
+    let ui = bar.ui;
+    let (current, profiles) = ui.read(|s| (s.model.current_space().filter(|c| !c.private).map(|c| c.space.profile_id), s.profiles()));
+    let mut items: Vec<AnyElement> = profiles
+        .into_iter()
+        .filter(|p| !p.is_private)
+        .map(|p| {
+            let id = p.id;
+            let dot = view().w(px(10.)).h(px(10.)).flex_none().rounded_full().bg(Theme::profile_color(&p.color).unwrap_or_else(Theme::muted));
+            menu_check(browser_core::text::bounded_title(&p.name), current == Some(id), move || {
+                bar.menu.set(None);
+                if let Some(space) = ui.read(|s| s.profile_space(id)) {
+                    ui.choose_space(space);
+                }
+            })
+            .child(dot)
+            .into_element()
+        })
+        .collect();
+    items.push(item(bar, "Manage Profiles…", true, |ui| open_settings(ui, Pane::Profile)));
+    items.push(menu_separator().into_element());
+    items.push(item(bar, "Settings…", true, |ui| open_settings(ui, Pane::Appearance)));
+    items.push(item(bar, "Show Library", true, |ui| ui.show(Screen::History)));
+    if let Some(id) = current {
+        items.push(item(bar, "Edit Profile…", true, move |ui| ui.show(Screen::ProfileEdit(id))));
     }
-    items.push(item(bar, "New Space…", bar.ui.read(|s| s.can_add_space()), |ui| ui.show(Screen::SpaceNew)));
+    items.push(item(bar, "New Space…", ui.read(|s| s.can_add_space()), |ui| ui.show(Screen::SpaceNew)));
     items
 }
 
