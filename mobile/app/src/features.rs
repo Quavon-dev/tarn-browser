@@ -156,7 +156,7 @@ impl<D: Platform> Shell<D> {
     }
 
     pub(crate) fn download_notice(&mut self, text: String, tone: browser_core::toast::Tone) {
-        let tab = self.model.active;
+        let tab = self.model.active.filter(|_| tone != browser_core::toast::Tone::Warning);
         self.download_notices.push((text, tone, tab), |n| n.1 == browser_core::toast::Tone::Warning);
         self.show_download_notice();
     }

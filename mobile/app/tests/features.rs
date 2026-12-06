@@ -733,18 +733,27 @@ fn a_finished_download_that_can_run_code_warns() {
 }
 
 #[test]
-fn a_download_warning_shows_only_on_the_tab_in_front_when_it_came() {
+fn a_download_warning_shows_on_any_tab_in_front_and_a_harmless_notice_only_on_its_own() {
     let (_dir, mut shell) = open();
     visit(&mut shell, "https://a.test/", "A");
     let key = active(&shell);
     shell.event(key, "download", &json!({ "id": "1", "state": "finished", "name": "tool.exe", "path": "/tool.exe" }), 3);
     assert!(shell.is_download_notice() && shell.notice_held());
-    shell.new_tab(Some("https://b.test/"));
-    assert!(shell.notice.is_none(), "another tab does not show it");
-    shell.activate(key);
-    assert!(shell.notice.as_deref().is_some_and(|n| n.contains("tool.exe")), "it waits for its tab");
+    let other = shell.new_tab(Some("https://b.test/")).unwrap();
+    assert!(shell.notice.as_deref().is_some_and(|n| n.contains("tool.exe")), "a warning follows the tab in front");
+    shell.close_tab(key);
+    shell.dismiss_notice();
+    assert!(shell.notice.as_deref().is_some_and(|n| n.contains("tool.exe")), "and outlives the tab it came from");
     shell.dismiss_notice();
     assert!(shell.notice.is_none());
+    shell.event(other, "download", &json!({ "id": "2", "state": "started", "name": "b.zip" }), 4);
+    assert!(shell.notice.as_deref().is_some_and(|n| n.contains("b.zip")));
+    let third = shell.new_tab(Some("https://c.test/")).unwrap();
+    assert!(shell.notice.is_none(), "a harmless notice stays with its tab");
+    shell.close_tab(other);
+    shell.dismiss_notice();
+    assert_eq!(shell.model.active, Some(third));
+    assert!(shell.notice.as_deref().is_none_or(|n| !n.contains("b.zip")), "and goes with it");
 }
 
 #[test]

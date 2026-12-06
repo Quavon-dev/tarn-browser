@@ -191,7 +191,7 @@ pub struct Shell<D: Platform> {
     pub open_offer: Option<(TabKey, String, String)>,
     pub found: Option<(usize, Option<usize>)>,
     pub undo: Option<(String, u64)>,
-    /// Download notices waiting, each with the tab that was in front, which alone shows it.
+    /// Download notices waiting; a harmless one keeps the tab that was in front, which alone shows it.
     pub(crate) download_notices: browser_core::toast::Queue<(String, browser_core::toast::Tone, Option<TabKey>)>,
     pub(crate) cleared_downloads: Option<(String, (bool, Id), Vec<Download>)>,
     /// When links from other apps came, for `browser_core::incoming::admit_links`.
@@ -815,6 +815,7 @@ impl<D: Platform> Shell<D> {
         self.extension_tab_gone(key, true);
         self.shielded.remove(&key);
         self.by_page.remove(&key);
+        self.download_notices.retain(|n| n.2 != Some(key));
         if self.reader.as_ref().is_some_and(|r| r.key == key) {
             self.reader = None;
         }
