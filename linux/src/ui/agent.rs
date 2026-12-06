@@ -435,7 +435,16 @@ pub(super) fn settings(ui: Ui) -> View {
     };
     let mut out = view().pt_2().child(group().child(described(switch(on, "Let AI agents control Tarn", toggle), agent::DETAIL)));
     if on {
-        out = out.child(note(setup()));
+        let steps = setup().into_iter().map(|(agent, place, code)| {
+            view()
+                .flex_col()
+                .gap_1()
+                .py_2()
+                .child(body(agent))
+                .child(note(place))
+                .child(tarn_nsh_shared::controls::code_block(code, &format!("Copy {agent} Setup")))
+        });
+        out = out.child(section_with("Connect an agent", "")).child(group().children(steps));
         let entries = with(|a| a.ctl.log());
         if !entries.is_empty() {
             let rows = entries.into_iter().take(20).enumerate().map(|(ix, e)| {
@@ -449,12 +458,14 @@ pub(super) fn settings(ui: Ui) -> View {
 }
 
 /// How to connect an agent; in the Flatpak, through `flatpak run`, since the binary's path is the sandbox's.
-fn setup() -> String {
-    if !std::path::Path::new("/.flatpak-info").exists() {
-        return agent::setup(&std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "tarn".into()));
+fn setup() -> [(&'static str, &'static str, String); 3] {
+    let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "tarn".into());
+    let mut steps = agent::setup_steps(&exe);
+    if std::path::Path::new("/.flatpak-info").exists() {
+        let app = crate::APP_ID;
+        steps[0].2 = format!("claude mcp add tarn -- flatpak run --command=tarn {app} --mcp");
+        steps[1].2 = format!("[mcp_servers.tarn]\ncommand = 'flatpak'\nargs = [\"run\", \"--command=tarn\", \"{app}\", \"--mcp\"]");
+        steps[2].2 = format!("flatpak run --command=tarn {app} help");
     }
-    let app = crate::APP_ID;
-    format!(
-        "Claude Code: claude mcp add tarn -- flatpak run --command=tarn {app} --mcp\nCodex, in ~/.codex/config.toml:\n[mcp_servers.tarn]\ncommand = 'flatpak'\nargs = [\"run\", \"--command=tarn\", \"{app}\", \"--mcp\"]\nAny agent with a shell: flatpak run --command=tarn {app} help"
-    )
+    steps
 }

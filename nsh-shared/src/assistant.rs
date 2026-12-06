@@ -25,8 +25,8 @@ use store::{Id, Store};
 use url::Url;
 
 use crate::controls::{
-    accent_pill, add_button, confirm, described, editor, editor_actions, empty, field, glowing_tile, group, hint, label, list_row, open_row, pill, pressable,
-    row_action, section_with, segmented, signal_field, switch_row, target_size,
+    accent_pill, add_button, code_block, confirm, described, editor, editor_actions, empty, field, glowing_tile, group, hint, label, list_row, open_row, pill,
+    pressable, row_action, section_with, segmented, signal_field, switch_row, target_size,
 };
 use crate::icons;
 use crate::panes::{Fold, Folds};
@@ -997,18 +997,7 @@ fn block<H: Host>(host: H, chat: Chat, block: Block) -> AnyElement {
             .child(spans(host, chat, s).flex_1().min_w(px(0.)))
             .into_element(),
         Block::Quote(s) => view().pl_2().border_l_1().border_color(Theme::hairline()).child(spans(host, chat, s).text_color(Theme::muted())).into_element(),
-        Block::Code { code, .. } => {
-            let copied = code.clone();
-            view()
-                .flex_row()
-                .gap_1()
-                .p_2()
-                .rounded(px(Theme::radius_small()))
-                .bg(Theme::raised())
-                .child(text(code).font_family("monospace").text_size(px(TEXT_SMALL)).text_color(Theme::text()).selectable(true).flex_1().min_w(px(0.)))
-                .child(row_action(icons::COPY, "Copy Code", move || set_clipboard(copied.clone())))
-                .into_element()
-        }
+        Block::Code { code, .. } => code_block(code, "Copy Code").into_element(),
         Block::Rule => view().h(px(1.)).bg(Theme::separator()).into_element(),
     }
 }
