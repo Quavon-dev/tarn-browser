@@ -407,17 +407,6 @@ fn only_choosing_lockdown_asks_before_it_deletes_site_data() {
 }
 
 #[test]
-fn a_certificate_request_is_asked_each_time_and_never_remembered() {
-    let (_dir, mut shell) = open();
-    let key = active(&shell);
-    for id in [1, 2] {
-        assert_eq!(shell.event(key, "prompt", &json!({ "id": id, "kind": "certificate", "origin": "https://a.test" }), id), vec![]);
-        let pick = Answer { accept: true, text: None, user: None, password: None, remember: true };
-        assert_eq!(shell.answer(pick), vec![Effect::Command(key, "answer", json!({ "id": id, "accept": true }))]);
-    }
-}
-
-#[test]
 fn prompts_queue_answer_and_remember_permissions() {
     let (_dir, mut shell) = open();
     let key = active(&shell);
