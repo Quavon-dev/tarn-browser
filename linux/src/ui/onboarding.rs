@@ -109,7 +109,7 @@ pub fn open(ui: Ui) -> bool {
     };
     let icons = Source::ALL.iter().map(|s| installed_icon(s.desktop_icons())).chain((0..APPS.len()).map(|ix| installed_icon(setup::app_icons(ix).1))).collect();
     ui.setup.set(Some(Setup { flow, error: None, intro: None, icons, pages, glided: false, brought: None }));
-    let start = ui.snap.with_untracked(|s| !s.tab || s.blank);
+    let start = ui.snap.with_untracked(|s| !s.tab || (s.blank && !s.opening));
     if start && ui.panel.get_untracked() != Panel::Setup {
         show(ui, Panel::Setup);
     }
@@ -211,7 +211,8 @@ pub fn follow(ui: Ui) {
     effect(move || {
         let opened_in = ui.setup.with(|s| s.as_ref().map(|s| s.flow.space));
         let pending = opened_in.is_some();
-        let (start, elsewhere) = ui.snap.with(|s| (!s.tab || s.blank, s.space.is_none_or(|(private, id)| private || opened_in.is_some_and(|o| o != id))));
+        let (start, elsewhere) =
+            ui.snap.with(|s| (!s.tab || (s.blank && !s.opening), s.space.is_none_or(|(private, id)| private || opened_in.is_some_and(|o| o != id))));
         let (panel, editing) = (ui.panel.get(), ui.editing.get());
         untracked(|| {
             if panel == Panel::Setup && elsewhere {

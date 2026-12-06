@@ -146,6 +146,7 @@ pub struct Snapshot {
     /// The current space, private or not; the start card's text belongs to it.
     pub space: Option<(bool, Id)>,
     pub blank: bool,
+    pub opening: bool,
     /// A tab is open, so page actions have a page to act on.
     pub tab: bool,
     pub secure: bool,
@@ -572,6 +573,7 @@ pub fn snapshot_with(b: &Browser, web_shown: bool, heavy: &HashSet<TabKey>) -> S
         space_icon: b.model.current_space().map(|s| s.space.icon.clone()).unwrap_or_default(),
         space: b.model.current_space().map(|s| (s.private, s.space.id)),
         blank,
+        opening: blank && page.opening,
         tab: key.is_some(),
         secure: !page.url.starts_with("http:"),
         private,
@@ -709,6 +711,36 @@ mod tests {
         b.toggle_setting(shield::groups::YOUTUBE_SETTING);
         assert_eq!(snap.space_name, "Home");
         assert!(!snap.blank && snap.secure, "the active tab shows https://loose.test/");
+    }
+
+    #[test]
+    fn a_start_tab_is_opening_only_while_its_typed_load_is_in_flight() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut b = Browser::open(dir.path());
+        let key = b.model.active.unwrap();
+        let event = |b: &mut Browser, name: &str, url: &str| b.on_event(key, name, &serde_json::json!({ "url": url, "title": "" }));
+        let opening = |b: &Browser| {
+            let snap = snapshot(b, true);
+            (snap.blank, snap.opening)
+        };
+        assert_eq!(opening(&b), (true, false), "a start tab opens nothing");
+        b.navigate_in("https://typed.test/", false);
+        event(&mut b, "started", "");
+        event(&mut b, "finished", "about:blank");
+        assert_eq!(opening(&b), (true, true), "the new view's own about:blank does not end the typed load");
+        event(&mut b, "committed", "https://typed.test/");
+        assert_eq!(opening(&b), (false, false));
+        event(&mut b, "committed", "about:blank");
+        assert_eq!(opening(&b), (true, false), "Back to the start page is the start page again");
+        for end in ["stopped", "failed", "blocked"] {
+            b.navigate_in("https://typed.test/", false);
+            assert!(opening(&b).1);
+            event(&mut b, end, "https://typed.test/");
+            assert!(!b.pages[&key].opening, "a typed load that ends with {end} is no longer opening");
+        }
+        b.navigate_in("https://typed.test/", false);
+        b.stop();
+        assert!(!opening(&b).1, "Stop ends the typed load");
     }
 
     #[test]

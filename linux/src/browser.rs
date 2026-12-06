@@ -65,6 +65,7 @@ pub struct Page {
     pub can_back: bool,
     pub can_forward: bool,
     pub loading: bool,
+    pub opening: bool,
     pub load: Option<(String, u64)>,
     pub level: ShieldLevel,
     /// The user paused ad, tracker and cookie-banner blocking on the site of the shell's last load.
@@ -552,6 +553,7 @@ impl Browser {
         let paused = !self.filtered(key, url);
         let page = self.pages.entry(key).or_default();
         let was_loading = page.loading;
+        page.opening = url != START_URL && (page.url.is_empty() || page.url == START_URL);
         page.load = Some((url.to_owned(), seq));
         page.link = false;
         page.file = page.opened_file.as_deref() == Some(url);
@@ -908,6 +910,7 @@ impl Browser {
         let Some(key) = self.model.active else { return };
         if let Some(page) = self.pages.get_mut(&key).filter(|p| p.loading) {
             page.loading = false;
+            page.opening = false;
             self.ext_loading(key, false);
         }
     }
@@ -1180,6 +1183,9 @@ impl Browser {
         let was_loading = self.pages.get(&key).is_some_and(|p| p.loading);
         self.on_page_event(key, name, data);
         let loading = self.pages.get(&key).is_some_and(|p| p.loading);
+        if !loading && let Some(page) = self.pages.get_mut(&key) {
+            page.opening = false;
+        }
         if loading != was_loading {
             self.ext_loading(key, loading);
         }
@@ -1323,7 +1329,10 @@ impl Browser {
         }
         page.can_back = data["canGoBack"].as_bool().unwrap_or(false);
         page.can_forward = data["canGoForward"].as_bool().unwrap_or(false);
-        page.loading = !finished;
+        if !finished && url != START_URL {
+            page.opening = false;
+        }
+        page.loading = !finished || (page.opening && url == START_URL);
         if !finished && url != START_URL && matches!(&self.notice, Some(Notice::Open { key: k, .. }) if *k == key) {
             self.notice = None;
         }
