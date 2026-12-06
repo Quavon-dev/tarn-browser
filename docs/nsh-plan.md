@@ -457,7 +457,9 @@ WebKit view to another, so the page's back history stays behind; the Ctrl+Tab sw
 snapshots and the startup and frame trace is not wired yet. Those not built yet are in
 `docs/port-backlog.md`. Gap: no page translation. Linux desktops have no on-device translation
 service and WebKitGTK has none, and fetching a translation model would be a new connection
-(`AGENTS.md` hard rule 8), so Linux offers no Translate notice.
+(`AGENTS.md` hard rule 8), so Linux offers no Translate notice. Gap: no web process started ahead for a new tab. WebKitGTK 6
+(2.54) has no API to prewarm a web process; WebKit's prewarming of the macOS client is not exposed by
+`WebKitWebContext` or `WebKitNetworkSession`, so a new tab waits for its process to start.
 
 **P3: iOS app.**
 - Phone and tablet layouts: tab switcher, bottom toolbar, sheets for settings and Shield.
