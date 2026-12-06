@@ -2253,9 +2253,10 @@ fn suggestion_rows(ui: Ui, query: Signal<String>, address: bool, opening: motion
 }
 
 fn palette(ui: Ui) -> AnyElement {
-    when(
-        move || ui.editing.get(),
-        move || {
+    tarn_nsh_shared::motion::presence_with(
+        move || ui.editing.get().then_some(()),
+        |_| false,
+        move |_, fade| {
             let opening = motion::Opening::default();
             opening.open();
             let field = input()
@@ -2369,18 +2370,19 @@ fn palette(ui: Ui) -> AnyElement {
                 .absolute()
                 .inset_0()
                 .bg(rgba(PALETTE_DIM));
+            let leaving = move || !ui.editing.get();
             view()
                 .flex_col()
                 .flex_1()
                 .relative()
                 .items_center()
-                .child(tarn_nsh_shared::motion::fading(dim))
+                .pointer_events(move || if leaving() { PointerEvents::None } else { PointerEvents::Auto })
+                .child(dim.bind_motion(&fade))
                 .child(view().flex_grow(1.))
-                .child(tarn_nsh_shared::motion::popping_up(card))
+                .child(tarn_nsh_shared::motion::popping_up_while(card, leaving))
                 .child(view().flex_grow(6.))
         },
     )
-    .into_element()
 }
 
 fn chip<M>(name: impl IntoProp<Option<SharedString>, M>, on: impl Fn() + 'static) -> nsh_base::ButtonElement {

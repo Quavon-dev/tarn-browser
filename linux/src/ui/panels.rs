@@ -1022,9 +1022,15 @@ fn shortcuts_panel(ui: Ui) -> AnyElement {
 }
 
 pub fn panel_view(ui: Ui) -> AnyElement {
+    let open = computed(move || Some(ui.panel.get()).filter(|p| *p != Panel::None));
+    tarn_nsh_shared::motion::presence_with(move || open.get(), |_| false, move |current, _| panel_card(ui, current, move || open.get().is_none()))
+}
+
+fn panel_card(ui: Ui, current: ReadSignal<Panel>, leaving: impl Fn() -> bool + Copy + 'static) -> AnyElement {
     dynamic(move || {
         ui.rev.get();
-        let body = match ui.panel.get() {
+        let panel = current.get();
+        let body = match panel {
             Panel::None => return None,
             Panel::Shield => shield_panel(ui),
             Panel::Settings => super::settings::settings_panel(ui),
@@ -1062,7 +1068,6 @@ pub fn panel_view(ui: Ui) -> AnyElement {
             Panel::Notes => super::library::notes_panel(ui),
             Panel::SnippetList => super::library::snippets_panel(ui),
         };
-        let panel = ui.panel.get_untracked();
         let (width, side) = match panel {
             Panel::Share => (320., Side::End),
             Panel::Address => (320., Side::Centre),
@@ -1095,7 +1100,8 @@ pub fn panel_view(ui: Ui) -> AnyElement {
             Side::Centre => area.items_center(),
             Side::End => area.items_end(),
         };
-        Some(area.child(tarn_nsh_shared::motion::popping_up(column)))
+        let area = area.pointer_events(move || if leaving() { PointerEvents::None } else { PointerEvents::Auto });
+        Some(area.child(tarn_nsh_shared::motion::popping_up_while(column, leaving)))
     })
     .into_element()
 }
