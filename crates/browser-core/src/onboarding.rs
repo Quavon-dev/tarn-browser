@@ -399,6 +399,14 @@ pub fn app_brand(ix: usize) -> Option<&'static str> {
         .filter(|b| !b.is_empty())
 }
 
+pub fn app_brand_tile(ix: usize, glyph: &str) -> Option<String> {
+    let inner = glyph.split_once('>')?.1.rsplit_once("</svg>")?.0;
+    Some(format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#{:06x}"/><g transform="translate(14 14) scale(1.5)" fill="#fff">{inner}</g></svg>"##,
+        APPS.get(ix)?.2
+    ))
+}
+
 /// Every brand glyph setup names, for the shells' asset tests.
 pub fn brands() -> impl Iterator<Item = &'static str> {
     Source::ALL.into_iter().filter_map(Source::brand).chain((0..ENGINES.len()).filter_map(engine_brand)).chain((0..APPS.len()).filter_map(app_brand))
@@ -1052,6 +1060,14 @@ pub fn shield_rows(level: ShieldLevel) -> [(&'static str, bool); 5] {
 mod tests {
     use super::*;
     use crate::shortcuts::Keyboard;
+
+    #[test]
+    fn an_app_brand_tile_puts_the_glyph_white_on_the_apps_colour() {
+        let tile = app_brand_tile(0, r#"<svg viewBox="0 0 24 24"><path d="M0 0h24v24z"/></svg>"#).unwrap();
+        assert!(tile.contains(r##"fill="#ea4335""##) && tile.contains(r#"<path d="M0 0h24v24z"/></g>"#));
+        assert_eq!(app_brand_tile(APPS.len(), "<svg></svg>"), None);
+        assert_eq!(app_brand_tile(0, "no svg"), None);
+    }
 
     pub(super) struct Keys;
     impl Keystrokes for Keys {
