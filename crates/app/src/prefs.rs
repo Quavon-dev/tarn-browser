@@ -189,6 +189,7 @@ impl Pref {
                 | Pref::ShieldSites
                 | Pref::MiniWindow
                 | Pref::QuickLinks
+                | Pref::NewTabStartPage
         )
     }
 

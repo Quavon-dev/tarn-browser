@@ -1115,11 +1115,16 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
                 [("Address bar", false), ("Empty tab", true)]
                     .into_iter()
                     .map(|(name, empty)| {
-                        let key = browser_core::prefs::NEW_TAB_START_PAGE.key;
+                        let switch = browser_core::prefs::NEW_TAB_START_PAGE;
                         (
                             name.to_owned(),
-                            Box::new(move || ui.read_data(|s| s.setting_on(key)) == empty) as Box<dyn Fn() -> bool>,
-                            Box::new(move || ui.act(|s| s.set_setting_on(key, empty))) as Box<dyn Fn()>,
+                            Box::new(move || ui.read_data(|s| s.switch_on(switch)) == empty) as Box<dyn Fn() -> bool>,
+                            Box::new(move || {
+                                ui.act(|s| {
+                                    s.set_switch(switch, empty);
+                                    Vec::new()
+                                })
+                            }) as Box<dyn Fn()>,
                         )
                     })
                     .collect(),

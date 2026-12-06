@@ -323,9 +323,8 @@ impl Source {
             Source::Safari => (TabPlacement::Top, CtrlTab::Step, true, 0),
             Source::Chrome | Source::Firefox | Source::BraveOrEdge => (TabPlacement::Top, CtrlTab::Step, false, 0),
         };
-        let start_page = matches!(self, Source::Chrome | Source::Safari | Source::Firefox | Source::BraveOrEdge);
         let archive = usize::from(self == Source::Arc);
-        Preset { tabs, ctrl_tab, glass: glass || system_glass, margin, address_in_sidebar: tabs == TabPlacement::Side, start_page, archive }
+        Preset { tabs, ctrl_tab, glass: glass || system_glass, margin, address_in_sidebar: tabs == TabPlacement::Side, archive }
     }
 
     pub fn style(self) -> String {
@@ -353,7 +352,6 @@ pub struct Preset {
     pub glass: bool,
     pub margin: u8,
     pub address_in_sidebar: bool,
-    pub start_page: bool,
     /// Its place in `closed::ARCHIVE_AFTER`.
     pub archive: usize,
 }
@@ -477,7 +475,7 @@ impl Choices {
         let p = source.preset();
         self.source = Some(source);
         (self.tabs, self.ctrl_tab, self.glass, self.margin) = (p.tabs, p.ctrl_tab, p.glass, p.margin);
-        (self.address_in_sidebar, self.start_page, self.archive) = (p.address_in_sidebar, p.start_page, p.archive);
+        (self.address_in_sidebar, self.start_page, self.archive) = (p.address_in_sidebar, true, p.archive);
     }
 
     pub fn toggle_app(&mut self, ix: usize) {
@@ -1131,9 +1129,10 @@ mod tests {
     fn a_source_sets_up_the_layout_it_comes_with() {
         let store = Store::open_in_memory().unwrap();
         let (t, mut flow) = flow(&store);
+        assert!(crate::prefs::NEW_TAB_START_PAGE.set(&store, false));
         let follow = flow.pick_source(&t, Source::Arc);
         assert!(follow.prefs && follow.tabs);
-        assert!(crate::prefs::SIDEBAR_TOOLBAR.on(&store) && !crate::prefs::NEW_TAB_START_PAGE.on(&store));
+        assert!(crate::prefs::SIDEBAR_TOOLBAR.on(&store) && crate::prefs::NEW_TAB_START_PAGE.on(&store), "every source opens the start page");
         assert_eq!(crate::closed::archive_after_index(&store), 1, "Arc tidies tabs after 12 hours");
         flow.pick_source(&t, Source::Chrome);
         assert!(crate::prefs::NEW_TAB_START_PAGE.on(&store) && crate::closed::archive_after_index(&store) == 0);

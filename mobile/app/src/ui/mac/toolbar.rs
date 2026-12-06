@@ -595,7 +595,6 @@ fn go(ui: Ui, text: String) {
         return;
     }
     ui.suggest.set(Vec::new());
-    ui.editing.set(false);
     dismiss_keyboard();
     ui.open_typed(&text);
 }

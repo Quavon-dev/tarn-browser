@@ -37,6 +37,7 @@ fn tab_list(app: &mut Headless, tabs: &str, card: &str) {
 #[test]
 fn the_phone_shell_opens_tabs_spaces_and_settings() {
     let dir = tempfile::tempdir().unwrap();
+    store::Store::open(dir.path()).unwrap().set_setting(browser_core::prefs::NEW_TAB_START_PAGE.key, "off").unwrap();
     // SAFETY: this binary has one test, and it sets the variable before the engine starts.
     unsafe { std::env::set_var("TARN_DATA_DIR", dir.path()) };
     let mut config = EngineConfig::new(Root::of::<tarn_mobile::App>());

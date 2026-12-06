@@ -1008,11 +1008,11 @@ files, not to folders) together with the Lucide licence.
 Kept from the macOS design: a Safari-style address capsule that shows only the host at rest (`Not Secure — host`
 in amber for http, long hosts cut from the start, S5) and the full URL selected while editing, with the
 shield button inside it naming the level only when it is not Standard (amber shield in the private space)
-and Share at its right end while a page is loaded (hidden on an empty tab and while editing); New Tab works
-like ⌘T: it opens the address field over the current page, the keyboard up and the empty bar's sections
-showing, and creates the tab only when a result is picked, so Cancel creates nothing; unlike the desktop
-card, a tap outside it cancels, since without a hardware keyboard there is no Esc (`prefs::NEW_TAB_START_PAGE`,
-Settings › New tab opens › Empty tab, opens an empty tab first as before);
+and Share at its right end while a page is loaded (hidden on an empty tab and while editing); New Tab opens
+an empty tab showing the start page, as on desktop (`prefs::NEW_TAB_START_PAGE`, on by default). Settings ›
+New tab opens › Address bar instead opens the address field over the current page, the keyboard up and the
+empty bar's sections showing, and creates the tab only when a result is picked, so Cancel creates nothing;
+unlike the desktop card, a tap outside it cancels, since without a hardware keyboard there is no Esc;
 surface cards for the prompt card, notices and the find bar; pill buttons with a pressed fill; segmented
 controls for the Shield level and search engine; switches with the accent track; tiles with radius 14 and an
 accent ring for the active tab; the brand mark on an empty tab over the theme's backdrop, the drifting

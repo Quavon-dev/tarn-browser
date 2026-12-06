@@ -77,7 +77,7 @@ fn new_tab(ui: Ui) -> impl IntoElement {
 pub(super) fn open_new_tab(ui: Ui) {
     super::gesture::remember(ui);
     let reuse = ui.read(|s| s.new_tab_reuses());
-    let empty = !reuse && ui.read(|s| s.setting_on(browser_core::prefs::NEW_TAB_START_PAGE.key));
+    let empty = !reuse && ui.read(|s| s.switch_on(browser_core::prefs::NEW_TAB_START_PAGE));
     if empty {
         ui.act(|s| {
             s.new_tab(None);
@@ -253,7 +253,6 @@ fn address_input(ui: Ui) -> nsh_base::Input {
             if ui.rejects(&typed) {
                 return;
             }
-            ui.editing.set(false);
             ui.screen.set(Screen::Browse);
             dismiss_keyboard();
             ui.open_typed(&typed);
@@ -715,7 +714,6 @@ pub fn suggestions(ui: Ui) -> impl IntoElement {
                     let name = browser_core::command::display_title("", &entry.title, &url);
                     let item = browser_core::palette::Item::History(url.clone());
                     let row_ = detail_row(Some(icons::GLOBE), name.clone(), Some(address_caption(&url, 1, true)), move || {
-                        ui.editing.set(false);
                         dismiss_keyboard();
                         ui.open_typed(&url);
                     })

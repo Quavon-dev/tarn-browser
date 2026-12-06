@@ -373,6 +373,7 @@ impl Ui {
         let new_tab = self.new_tab.get_untracked();
         self.new_tab.set(false);
         self.act(|s| if new_tab { s.open_typed_in_new_tab(text) } else { s.navigate_typed(text) });
+        self.editing.set(false);
     }
 
     pub fn copy_answer(self, text: String) {

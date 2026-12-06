@@ -22,7 +22,7 @@ Linux, Reader is <kbd>Ctrl+Alt+E</kbd>, since <kbd>Ctrl+Alt+R</kbd> rotates the 
 | Keys | Action |
 |---|---|
 | ⌘N | New window |
-| ⌘T | New tab: the command palette opens over a shown page, otherwise the command card, with the cursor in it |
+| ⌘T | New tab: the start page, with the cursor in its search; with Settings › New tab opens › Command card, the command palette over a shown page, otherwise the command card |
 | ⌘L | Edit the current tab's address in the command palette |
 | → | In the command palette, with the cursor at the end: the highlighted row's actions (Esc goes back) |
 | ⌘W | Close tab (pinned tabs and tiles are unloaded, not removed) |
