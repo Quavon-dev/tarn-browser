@@ -487,6 +487,7 @@ fn string_at(value: Option<Value>, path: &[&str]) -> Option<String> {
 }
 
 type Step = (&'static str, String, Option<String>);
+type HistoryEntry = Option<(Url, String)>;
 
 /// Each call names its host, which is recorded again if the clear fails.
 fn clear_storage_calls(host: &str, origins: &[String]) -> Vec<Step> {
@@ -1678,7 +1679,7 @@ fn popup_verdict(tab: &Tab, main_frame: bool, url: &Url, user_gesture: i32) -> O
 
 wrap_navigation_entry_visitor! {
     struct HistoryUrls {
-        entries: Rc<RefCell<Vec<Option<(Url, String)>>>>,
+        entries: Rc<RefCell<Vec<HistoryEntry>>>,
         current: Rc<Cell<Option<usize>>>,
     }
 
@@ -1695,7 +1696,7 @@ wrap_navigation_entry_visitor! {
 }
 
 /// Chromium's own history list, each entry's address and title, and the index of the current one.
-fn history_entries(browser: &Browser) -> (Vec<Option<(Url, String)>>, Option<usize>) {
+fn history_entries(browser: &Browser) -> (Vec<HistoryEntry>, Option<usize>) {
     let (entries, current) = (Rc::new(RefCell::new(Vec::new())), Rc::new(Cell::new(None)));
     if let Some(host) = browser.host() {
         host.navigation_entries(Some(&mut HistoryUrls::new(entries.clone(), current.clone())), 0);
