@@ -19,7 +19,7 @@ use gpui::{
     actions, div, point, prelude::FluentBuilder, px, size,
 };
 use store::{Bookmark, Download, HistoryEntry, Id, Snapshot, Tab};
-use ui::controls::{button, caption, empty, icon_button, key_hint, surface, tooltip};
+use ui::controls::{Depth, button, caption, empty, icon_button, key_hint, surface, tooltip};
 use ui::icon::{ICON_SMALL, Icon, icon};
 use ui::motion::hover_fill;
 use ui::motion::{EXIT, POP, SETTLE, animate, animate_linear, arrive};
@@ -40,7 +40,8 @@ const SEARCH_HEIGHT: f32 = 44.;
 const HEADER_ROW: f32 = 26.;
 const BACK_ROW: f32 = 32.;
 const EMPTY_ROW: f32 = 44.;
-const DIVIDER: f32 = 13.;
+const GAP: f32 = 10.;
+const FOOTER: f32 = 30.;
 const ROW: f32 = 30.;
 const DETAIL_ROW: f32 = 40.;
 const PAGE_SHIFT: f32 = 14.;
@@ -51,11 +52,15 @@ const MEMORY_REFRESH: Duration = Duration::from_secs(2);
 const DELETE_KEY: &str = if cfg!(windows) { "Delete" } else { "⌘⌫" };
 
 mod actions;
+pub(crate) use actions::run_import;
 mod browser_api;
 mod entries;
+mod notes;
+mod snippets;
 use entries::*;
 
 actions!(library, [SaveSnapshot, RestoreSnapshot]);
+actions!(tarn, [OpenNotes, OpenSnippets]);
 
 pub(crate) use browser_core::shield_card::date;
 
@@ -76,6 +81,15 @@ fn download_row(store: &store::Store, d: &Download, now: i64) -> Entry {
 
 fn visit_row(store: &store::Store, h: &HistoryEntry, now: i64) -> Entry {
     Entry::Row(Row { item: Item::Url(h.url.clone()), title: title_or_host(&h.title, &h.url), named: None, detail: Some(ago(store, h.visited_at, now)) })
+}
+
+fn kind(r: &Row) -> library::RowKind {
+    match (r.named, visit(r)) {
+        (Some(Named::Bookmark(_)), _) => library::RowKind::Bookmark,
+        (Some(Named::Snapshot(_)), _) => library::RowKind::Snapshot,
+        (None, Some(_)) => library::RowKind::Visit,
+        (None, None) => library::RowKind::Other,
+    }
 }
 
 fn visit(r: &Row) -> Option<&str> {
@@ -106,6 +120,15 @@ pub(crate) enum Page {
     Snapshots,
     Import,
     Memory,
+    Notes,
+    Snippets,
+}
+
+impl Page {
+    /// A page of its own controls under the back row, which takes the card's full height.
+    fn fills(self) -> bool {
+        matches!(self, Page::Notes | Page::Snippets)
+    }
 }
 
 /// A row whose name can be edited and which can be deleted.
@@ -156,7 +179,7 @@ struct Row {
 enum Entry {
     Header(&'static str, Option<usize>),
     Back(String),
-    Divider,
+    Gap,
     Empty(String),
     Row(Row),
 }
@@ -192,6 +215,8 @@ pub struct LibraryWindow {
     /// A context menu or alert is up; the popover stays open although it is not the key window.
     holding: bool,
     fit: Option<Fit>,
+    notes: notes::Pane,
+    snippets: snippets::Pane,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -236,7 +261,7 @@ impl LibraryWindow {
             })
         }));
         cx.spawn(async move |this: WeakEntity<Self>, cx| {
-            while this.update(cx, |this, cx| this.sample_on_memory_page(cx)).is_ok() {
+            while this.update(cx, |this, cx| this.sample_memory(cx)).is_ok() {
                 cx.background_executor().timer(MEMORY_REFRESH).await;
             }
         })
@@ -266,6 +291,8 @@ impl LibraryWindow {
             closing: false,
             holding: false,
             fit: None,
+            notes: notes::Pane::new(cx),
+            snippets: snippets::Pane::new(cx),
             _subscriptions: subscriptions,
         };
         library.reload_snapshots(cx);
@@ -356,8 +383,8 @@ impl LibraryWindow {
         cx.notify();
     }
 
-    fn sample_on_memory_page(&self, cx: &mut Context<Self>) {
-        if self.page == Page::Memory {
+    fn sample_memory(&self, cx: &mut Context<Self>) {
+        if matches!(self.page, Page::Memory | Page::Home) {
             self.browser.update(cx, |b, _| b.sample_processes()).ok();
             cx.notify();
         }
@@ -378,7 +405,7 @@ impl LibraryWindow {
         self.page = page;
         self.turn += 1;
         self.backward = false;
-        self.sample_on_memory_page(cx);
+        self.sample_memory(cx);
         self.selected = 0;
         self.query.update(cx, |q, cx| q.set_text("", cx));
         self.shown = self.rows(cx);
@@ -390,7 +417,7 @@ impl LibraryWindow {
     fn refit(&self, window: &Window, cx: &mut Context<Self>) {
         let (Some(fit), Some(browser)) = (&self.fit, self.browser.upgrade()) else { return };
         let listed = self.entries(browser.read(cx), cx);
-        self.place(card_height(&listed, row_boundary(&listed, fit.max_list)), window, cx);
+        self.place(fitted_height(self.page, &listed, fit.max_list), window, cx);
     }
 
     fn place(&self, height: f32, window: &Window, cx: &mut Context<Self>) {
@@ -404,7 +431,9 @@ impl LibraryWindow {
         let parent = |id| self.browser.upgrade().and_then(|b| b.read(cx).bookmarks.iter().find(|bm| bm.id == id).and_then(|bm| bm.parent_id));
         match self.page {
             Page::Home => return self.close(true, window, cx),
-            Page::History | Page::Bookmarks(None) | Page::Downloads | Page::Snapshots | Page::Import | Page::Memory => self.go(Page::Home, window, cx),
+            Page::History | Page::Bookmarks(None) | Page::Downloads | Page::Snapshots | Page::Import | Page::Memory | Page::Notes | Page::Snippets => {
+                self.go(Page::Home, window, cx)
+            }
             Page::Bookmarks(Some(id)) => self.go(Page::Bookmarks(parent(id)), window, cx),
         }
         self.backward = true;
@@ -544,8 +573,9 @@ impl LibraryWindow {
             .flex_none()
             .items_center()
             .gap_2()
+            .relative()
             .rounded(px(Theme::radius_row()))
-            .bg(Theme::raised())
+            .sunken(Theme::radius_row())
             .child(icon(Icon::Search, 14., Theme::muted()))
             .child(div().flex_1().min_w_0().child(self.query.clone()))
             .when(empty_query, |d| d.child(key_hint(crate::shortcuts::shown(&crate::ToggleLibrary, cx))))
@@ -574,6 +604,23 @@ impl LibraryWindow {
         }
     }
 
+    /// The selected row while the delete keys remove it: not while a row is renamed, a dialog
+    /// is held or the search has text (`library::removes`).
+    fn removable(&self, cx: &App) -> Option<&Row> {
+        let (_, r) = self.shown.get(self.selected)?;
+        (self.renaming.is_none() && !self.holding && library::removes(Some(kind(r)), self.query.read(cx).text())).then_some(r)
+    }
+
+    fn footer_hints(&self, cx: &App) -> Vec<(&'static str, &'static str)> {
+        library::footer_hints(DELETE_KEY, self.removable(cx).map(kind), "")
+    }
+
+    fn counts(&self, b: Option<&Browser>) -> library::Counts {
+        let Some(b) = b else { return library::Counts::default() };
+        let stage = |t: &crate::downloads::Transfer| if t.paused { library::DownloadStage::Paused } else { library::DownloadStage::Saving };
+        library::Counts::new(&b.bookmarks, b.transfers().iter().map(|(_, t)| stage(t)), self.snapshots.len(), b.memory_used())
+    }
+
     fn row_aside(&self, r: &Row, b: Option<&Browser>) -> (Option<String>, Option<String>) {
         let inside = |folder: Option<Id>| b.map_or(0, |b| b.bookmarks.iter().filter(|bm| bm.parent_id == folder).count());
         // Shortened from the left like the toolbar's host (S5), so the registrable domain stays visible.
@@ -582,10 +629,8 @@ impl LibraryWindow {
         let aside = match &r.item {
             Item::Url(url) => host(Some(url.clone())),
             Item::Tab(key) if r.detail.is_none() => host(b.and_then(|b| b.tab_url(*key))),
-            Item::Page(Page::Bookmarks(None)) => tally(b.map_or(0, |b| b.bookmarks.iter().filter(|bm| bm.url.is_some()).count())),
-            Item::Page(Page::Bookmarks(Some(id))) | Item::Folder(id) => tally(inside(Some(*id))),
-            Item::Page(Page::Downloads) => tally(self.downloads.len()),
-            Item::Page(Page::Snapshots) => tally(self.snapshots.len()),
+            Item::Page(page) => shelf(*page).and_then(|shelf| self.counts(b).label(shelf)),
+            Item::Folder(id) => tally(inside(Some(*id))),
             _ => None,
         };
         // A row with a detail line shows its host there, so the title keeps the row's width.
@@ -627,7 +672,9 @@ impl LibraryWindow {
             .gap_2p5()
             .rounded(px(Theme::radius_row()))
             .cursor_pointer()
-            .when(selected, |d| d.bg(Theme::selected()))
+            .border_1()
+            .border_color(gpui::transparent_black())
+            .when(selected, |d| d.relative().bg(Theme::lifted()).shadow(Theme::lifted_shadow()).raised(Theme::radius_row()))
             .when(!selected, |d| d.relative().child(hover_fill(Theme::radius_row())))
             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                 let next = if *hovered { Some(ix) } else { this.hovered.filter(|h| *h != ix) };
@@ -696,6 +743,27 @@ impl LibraryWindow {
     }
 }
 
+/// The page a Library home row opens, as the core counts it; the Reading List is the one folder
+/// the home lists.
+fn shelf(page: Page) -> Option<library::Shelf> {
+    Some(match page {
+        Page::Home => return None,
+        Page::History => library::Shelf::History,
+        Page::Bookmarks(None) => library::Shelf::Bookmarks,
+        Page::Bookmarks(Some(_)) => library::Shelf::ReadingList,
+        Page::Downloads => library::Shelf::Downloads,
+        Page::Snapshots => library::Shelf::Snapshots,
+        Page::Memory => library::Shelf::Memory,
+        Page::Import => library::Shelf::Import,
+        Page::Notes => library::Shelf::Notes,
+        Page::Snippets => library::Shelf::Snippets,
+    })
+}
+
+fn fitted_height(page: Page, listed: &[Entry], max_list: f32) -> f32 {
+    if page.fills() { SEARCH_HEIGHT + FOOTER + 2. + max_list } else { card_height(listed, row_boundary(listed, max_list)) }
+}
+
 fn leading_icon(b: &Browser, item: &Item) -> AnyElement {
     match item {
         Item::Tab(key) => b.model.tab(*key).map_or_else(|| icon(Icon::Search, 16., Theme::muted()).into_any_element(), |t| site_icon(b, &t.url, 16.)),
@@ -708,6 +776,8 @@ fn leading_icon(b: &Browser, item: &Item) -> AnyElement {
         Item::ClearDownloads => icon(Icon::Trash, 16., Theme::muted()).into_any_element(),
         Item::Page(Page::Import) | Item::Source(_) => icon(Icon::AppWindow, 16., Theme::muted()).into_any_element(),
         Item::Page(Page::Memory) => icon(Icon::Gauge, 16., Theme::muted()).into_any_element(),
+        Item::Page(Page::Notes) => icon(Icon::Pencil, 16., Theme::muted()).into_any_element(),
+        Item::Page(Page::Snippets) => icon(Icon::FileText, 16., Theme::muted()).into_any_element(),
         Item::SleepInactive => div().size(px(16.)).flex_none().into_any_element(),
         Item::Page(_) => icon(Icon::Bookmark, 16., Theme::muted()).into_any_element(),
     }
@@ -764,13 +834,18 @@ impl Render for LibraryWindow {
                     .children(n.and_then(tally).map(|n| div().font_weight(FontWeight::NORMAL).text_color(Theme::faint()).child(n)))
                     .into_any_element(),
                 Entry::Back(title) => self.back_row(title, listed_tally(listed, capped), on_bookmarks, cx),
-                Entry::Divider => div().mx_2().my_1p5().h(px(1.)).flex_none().bg(Theme::hairline()).into_any_element(),
+                Entry::Gap => div().h(px(GAP)).flex_none().into_any_element(),
                 Entry::Empty(text) => empty(text).h(px(EMPTY_ROW)).px_2().into_any_element(),
                 Entry::Row(r) => {
                     ix += 1;
                     self.render_row(ix - 1, r, leading.unwrap_or_else(|| div().into_any_element()), cx)
                 }
             });
+        }
+        match self.page {
+            Page::Notes => list = list.child(self.notes_page(window, cx)),
+            Page::Snippets => list = list.child(self.snippets_page(window, cx)),
+            _ => {}
         }
         let empty_query = self.query.read(cx).text().is_empty();
         let search = self.search_box(empty_query, cx);
@@ -786,7 +861,17 @@ impl Render for LibraryWindow {
         };
         // The card grows up from its bottom edge, the anchor, over content laid out at full height.
         let height = f32::from(window.bounds().size.height);
-        let body = div().absolute().left_0().right_0().bottom_0().h(px(height - 2.)).flex().flex_col().child(search).child(list);
+        let body = div()
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom_0()
+            .h(px(height - 2.))
+            .flex()
+            .flex_col()
+            .child(search)
+            .child(list)
+            .child(crate::content::key_footer(&self.footer_hints(cx)).h(px(FOOTER)).flex_none().px_4());
         let card =
             surface(Theme::radius_panel()).absolute().left_0().right_0().bottom_0().h(px(height)).text_size(px(TEXT)).text_color(Theme::text()).child(body);
         let reveal = move |el: gpui::Div, t: f32| el.opacity(t).h(px(height * (0.9 + 0.1 * t)));
@@ -812,6 +897,8 @@ impl Render for LibraryWindow {
             .on_action(cx.listener(|this, _: &crate::menubar::ShowHistory, window, cx| this.go(Page::History, window, cx)))
             .on_action(cx.listener(|this, _: &crate::menubar::ManageBookmarks, window, cx| this.go(Page::Bookmarks(None), window, cx)))
             .on_action(cx.listener(|this, _: &crate::menubar::ShowMemory, window, cx| this.go(Page::Memory, window, cx)))
+            .on_action(cx.listener(|this, _: &OpenNotes, window, cx| this.go(Page::Notes, window, cx)))
+            .on_action(cx.listener(|this, _: &OpenSnippets, window, cx| this.go(Page::Snippets, window, cx)))
             .size_full()
             .child(card)
             .into_any_element()
@@ -824,18 +911,20 @@ mod tests {
 
     #[test]
     fn a_cut_list_ends_below_a_row() {
-        let entries = [row(Item::Page(Page::History), String::new(), None), Entry::Divider, Entry::Header("Open Tabs", Some(0)), Entry::Empty(String::new())];
+        let entries =
+            [row(Item::Page(Page::History), String::new(), None), Entry::Gap, Entry::Header(library::OPEN_TABS, Some(0)), Entry::Empty(String::new())];
         assert_eq!(row_boundary(&entries, 1000.), 1000.);
-        assert_eq!(row_boundary(&entries, LIST_PAD + ROW + 1. + DIVIDER + 1. + HEADER_ROW + 10.), LIST_PAD + ROW);
+        assert_eq!(row_boundary(&entries, LIST_PAD + ROW + 1. + GAP + 1. + HEADER_ROW + 10.), LIST_PAD + ROW);
         assert_eq!(row_boundary(&entries[1..], 20.), 20., "nothing fits, so the cap stands");
     }
 
     #[test]
     fn card_fits_its_entries_up_to_the_cap() {
-        let entries = [Entry::Header("Open Tabs", Some(0)), Entry::Empty(String::new()), Entry::Divider, row(Item::Page(Page::History), String::new(), None)];
-        let list = HEADER_ROW + EMPTY_ROW + DIVIDER + ROW + 3. + LIST_PAD;
-        assert_eq!(card_height(&entries, 1000.), SEARCH_HEIGHT + 2. + list);
-        assert_eq!(card_height(&entries, 50.), SEARCH_HEIGHT + 2. + 50.);
+        let entries =
+            [Entry::Header(library::OPEN_TABS, Some(0)), Entry::Empty(String::new()), Entry::Gap, row(Item::Page(Page::History), String::new(), None)];
+        let list = HEADER_ROW + EMPTY_ROW + GAP + ROW + 3. + LIST_PAD;
+        assert_eq!(card_height(&entries, 1000.), SEARCH_HEIGHT + FOOTER + 2. + list);
+        assert_eq!(card_height(&entries, 50.), SEARCH_HEIGHT + FOOTER + 2. + 50.);
     }
 
     #[test]

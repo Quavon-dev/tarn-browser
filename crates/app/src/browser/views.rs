@@ -3,6 +3,9 @@
 
 use super::*;
 
+#[cfg(feature = "chromium")]
+static CHROMIUM_FAILURE_SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 impl Browser {
     pub(crate) fn store(&self, private: bool) -> &Store {
         self.core.store(private)
@@ -201,6 +204,10 @@ impl Browser {
             .then(|| self.runtime(private, profile_id))
             .flatten()
             .and_then(|rt| WebView::chromium(&host, &rt.data, &data_dir().join("Chromium"), &rt.own_store, developer || rt.profile.is_dev, sink.clone()));
+        #[cfg(feature = "chromium")]
+        if wants_chromium && chromium.is_none() && engine::chromium::failed() && !CHROMIUM_FAILURE_SHOWN.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            self.notify_offer(key, "Chromium could not start, so this tab is open in WebKit.".to_owned(), None);
+        }
         #[cfg(not(feature = "chromium"))]
         let chromium = None;
         #[cfg(feature = "chromium")]
@@ -239,7 +246,7 @@ impl Browser {
 
     /// `clean_user_url` for a load the user starts now; removed parameters count on the current
     /// profile's Shield card.
-    pub(super) fn clean_user_load(&mut self, url: Url, cx: &mut Context<Self>) -> Url {
+    pub(crate) fn clean_user_load(&mut self, url: Url, cx: &mut Context<Self>) -> Url {
         let clean = self.clean_user_url(url.clone());
         if let Some((private, profile_id)) = self.model.current_space().map(|s| (s.private, s.space.profile_id)) {
             self.count_shield(private, profile_id, Counter::TrackingParams, shield::url_clean::removed_params(&url, &clean), clean.host_str(), cx);
@@ -281,7 +288,7 @@ impl Browser {
         let (tone, text) = match result {
             Ok((path, quarantined)) => {
                 let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                browser_core::toast::download(&ui::text::bounded_title(&name), Ok((*quarantined, engine::downloads::is_dangerous(&name))), mark)
+                browser_core::toast::finished(&name, *quarantined, mark)
             }
             Err(message) => browser_core::toast::download("", Err(&ui::text::bounded_title(message)), mark),
         };
@@ -519,6 +526,7 @@ impl Browser {
         let page = self.pages.entry(key).or_default();
         page.retry = Some(url.clone());
         page.loads += 1;
+        page.upgrade.clear();
         match self.views.get(&key).cloned() {
             Some(view) if view.is_chromium() && self.level_for(url.as_str()) == ShieldLevel::Lockdown => self.rebuild_view(key, url, cx),
             Some(view) => view.load(url),

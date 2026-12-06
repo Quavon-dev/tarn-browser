@@ -87,6 +87,19 @@ fn the_command_card_opens_what_was_typed_in_a_new_tab() {
 }
 
 #[test]
+fn new_tab_keeps_the_blank_tab_it_is_pressed_on() {
+    let (_dir, mut b) = browser();
+    let first = b.model.active.unwrap();
+    assert!(b.new_tab_reuses(), "the start page's blank tab");
+    b.load(first, "https://first.test/");
+    assert!(!b.new_tab_reuses(), "a first load under way");
+    b.new_tab(START_URL);
+    let blank = b.model.active.unwrap();
+    assert!(b.splits.join(first, blank));
+    assert!(!b.new_tab_reuses(), "a blank pane in Split View");
+}
+
+#[test]
 fn a_download_outlives_its_tab_and_is_cancelled_by_id() {
     let (_dir, mut b) = browser();
     let key = b.model.active.unwrap();
@@ -103,6 +116,22 @@ fn a_download_outlives_its_tab_and_is_cancelled_by_id() {
     assert!(b.download_owners.is_empty());
     b.cancel_download("8");
     assert_eq!(b.cancelled_downloads, ["8"]);
+}
+
+#[test]
+fn a_finished_executable_download_warns_until_dismissed() {
+    let (_dir, mut b) = browser();
+    let key = b.model.active.unwrap();
+    b.on_download(key, &json!({ "id": "3", "state": "finished", "name": "report.pdf", "path": "/d/report.pdf", "url": "https://d.test/report.pdf" }), true);
+    assert!(b.toast.is_none());
+    b.on_download(
+        key,
+        &json!({ "id": "2", "state": "finished", "name": "Setup.AppImage", "path": "/d/Setup.AppImage", "url": "https://d.test/Setup.AppImage" }),
+        true,
+    );
+    let toast = b.toast.as_ref().unwrap();
+    assert_eq!((toast.tone, toast.held), (browser_core::toast::Tone::Warning, true));
+    assert_eq!(toast.text, "This file type can run code; open it only if you trust the site it came from. File: \u{201C}Setup.AppImage\u{201D}");
 }
 
 #[test]
@@ -2229,6 +2258,37 @@ fn the_shown_page_is_pinged_and_offers_wait_and_reload_once_it_stops_answering()
 }
 
 #[test]
+fn a_page_waiting_on_its_own_dialog_is_not_hung() {
+    let (_dir, mut b) = browser();
+    let key = b.model.active.unwrap();
+    visit(&mut b, key, "https://slow.test/");
+    b.outbox.clear();
+    let silent = std::time::Instant::now() - engine::lifecycle::HANG_AFTER;
+    b.ping_page(silent, true);
+    b.on_event(key, "prompt", &json!({ "id": 1, "kind": "confirm", "origin": "https://slow.test", "message": "Sure?" }));
+    b.ping_page(silent, true);
+    assert_eq!(asked(&b, "ping").len(), 1, "no ping while the page's dialog waits");
+    assert!(!crate::snapshot::snapshot(&b, true).hung, "a dialog the user has not answered yet is no hang");
+    b.answer(1, true, false, "", "", "");
+    b.ping_page(silent, true);
+    assert_eq!(asked(&b, "ping").len(), 2, "pings start again once it is answered");
+}
+
+#[test]
+fn a_permission_prompt_does_not_hide_a_hung_page() {
+    let (_dir, mut b) = browser();
+    let key = b.model.active.unwrap();
+    visit(&mut b, key, "https://slow.test/");
+    b.outbox.clear();
+    let silent = std::time::Instant::now() - engine::lifecycle::HANG_AFTER;
+    b.ping_page(silent, true);
+    b.on_event(key, "prompt", &json!({ "id": 1, "kind": "camera", "origin": "https://slow.test" }));
+    assert_eq!(b.pages[&key].prompts.len(), 1, "the prompt waits for an answer");
+    b.ping_page(silent, true);
+    assert!(crate::snapshot::snapshot(&b, true).hung, "a permission prompt leaves the page's script running");
+}
+
+#[test]
 fn the_empty_command_bar_lists_sections_and_a_private_space_no_recent_or_frequent_rows() {
     use browser_core::command::Section;
     use browser_core::palette::State;
@@ -2281,7 +2341,7 @@ fn a_certificate_error_shows_the_certificate_and_go_back_keeps_the_page() {
 
 #[test]
 fn onboarding_applies_choices_and_finishes() {
-    use browser_core::onboarding::{self as setup, Client, Flow, Source, Step, Target};
+    use browser_core::onboarding::{self as setup, Client, Flow, Scene, Source, Step, Target};
     let (_dir, mut b) = browser();
     assert!(setup::needed(&b.core.disk), "a fresh install shows setup");
     let space = b.model.current_space().map(|s| (s.space.profile_id, s.space.id)).unwrap();
@@ -2289,20 +2349,21 @@ fn onboarding_applies_choices_and_finishes() {
         Target { store: &b.core.disk, keys: &crate::shortcuts::Linux, profile, space, now: 1 }
     }
     let mut flow = Flow::new(&target(&b, space), Client::Desktop, Vec::new(), false);
-    assert_eq!(flow.step(), Step::Welcome);
+    assert_eq!(flow.scene(), Some(Scene::Hello));
     drop(flow.next(&target(&b, space)));
-    let follow = flow.choose(&target(&b, space), |c| c.pick_source(Source::Chrome));
+    let follow = flow.pick_source(&target(&b, space), Source::Chrome);
     assert!(follow.tabs && follow.theme && follow.keys, "a source writes its preset at once");
+    flow.go(&target(&b, space), Scene::Shield);
+    let shield = flow.choose(&target(&b, space), |c| c.shield = ShieldLevel::Strict).shield;
+    flow.every_detail(&target(&b, space));
     let offered = setup::privacy::CHOICES.iter().enumerate().filter(|(_, c)| c.offered(Client::Desktop));
     assert!(offered.clone().count() >= 6, "Linux offers the desktop choices");
-    let mut shield = None;
     let mut changed = Vec::new();
     while !flow.last() {
         let t = target(&b, space);
         match flow.step() {
             Step::Frame => drop(flow.choose(&t, |c| c.margin = 4)),
             Step::Search => drop(flow.choose(&t, |c| c.engine = 2)),
-            Step::Shield => shield = flow.choose(&t, |c| c.shield = ShieldLevel::Strict).shield,
             Step::Apps => drop(flow.choose(&t, |c| c.apps = vec![0, 5])),
             Step::Privacy => drop(flow.choose(&t, |c| offered.clone().for_each(|(ix, _)| c.privacy[ix] = false))),
             _ => {}
@@ -2445,4 +2506,15 @@ fn an_extension_download_goes_to_the_live_tab_in_front_of_its_profile() {
     );
     assert!(b.on_extension_note(&Note::Download { profile, asked: 4, url, name: Some("a.zip".into()) }));
     assert_eq!(asked(&b, "download"), [json!({ "request": 4, "url": "https://files.test/a.zip", "name": "a.zip" })]);
+}
+
+#[test]
+fn the_logo_choice_is_kept_and_reaches_the_start_page() {
+    let (dir, mut b) = browser();
+    assert!(!crate::snapshot::snapshot(&b, true).original_logo, "Tarn's own mark by default");
+    b.set_pref(browser_core::prefs::ORIGINAL_LOGO, true);
+    assert!(crate::snapshot::snapshot(&b, true).original_logo);
+    drop(b);
+    let b = Browser::open(dir.path());
+    assert!(crate::snapshot::snapshot(&b, true).original_logo, "kept after a restart");
 }

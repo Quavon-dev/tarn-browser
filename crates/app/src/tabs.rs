@@ -465,6 +465,7 @@ impl Browser {
             if keys.len() == 1 { "tab is" } else { "tabs are" },
             if keys.len() == 1 { "it" } else { "them" }
         );
+        window.activate_window();
         let answer = window.prompt(PromptLevel::Info, "Reload open tabs in Chromium?", Some(&detail), &["Reload Tabs", "Not Now"], cx);
         cx.spawn_in(window, async move |this, cx| {
             if answer.await == Ok(0) {
@@ -503,6 +504,7 @@ impl Browser {
 
     /// Shown the first time Chromium is chosen anywhere; `then` runs once the user accepts it.
     fn show_google_notice(&mut self, window: &mut Window, cx: &mut Context<Self>, then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static) {
+        window.activate_window();
         let answer = window.prompt(PromptLevel::Info, "Chromium connects to Google", Some(GOOGLE_NOTICE), &["Use Chromium", "Cancel"], cx);
         cx.spawn_in(window, async move |this, cx| {
             if answer.await == Ok(0) {
@@ -587,7 +589,12 @@ impl Browser {
         let was = self.hang.hung(now);
         let active = engine::app_active();
         let input_idle = engine::input_idle();
-        match self.model.active.filter(|_| active).and_then(|k| Some((k, self.views.get(&k)?.clone()))) {
+        match self
+            .model
+            .active
+            .filter(|k| active && !waits_on_dialog(self.prompts.get(k).into_iter().flatten().map(|p| &p.kind)))
+            .and_then(|k| Some((k, self.views.get(&k)?.clone())))
+        {
             Some((key, view)) if self.hang.ping_while_used(key, now, input_idle) => {
                 let (tx, mut rx) = mpsc::unbounded();
                 view.ping(move || drop(tx.unbounded_send(())));
@@ -628,6 +635,10 @@ impl Browser {
         }
         cx.notify();
     }
+}
+
+fn waits_on_dialog<'a>(kinds: impl Iterator<Item = &'a engine::PromptKind>) -> bool {
+    engine::lifecycle::waits_on_dialog(kinds.map(crate::content::kind_name))
 }
 
 #[cfg(test)]
@@ -672,6 +683,25 @@ mod tests {
         let file = if cfg!(windows) { "file:///C:/d/doc.pdf" } else { "file:///tmp/doc.pdf" };
         assert_eq!(display_title(&tab("", "", file)), "doc.pdf", "an opened file without a title");
         assert_eq!(display_title(&tab("x", "evil\u{202e}name", "https://a.test/")), ui::text::bounded_title("evil\u{202e}name"));
+    }
+
+    #[test]
+    fn only_a_page_s_own_dialog_holds_back_the_hang_check() {
+        use engine::PromptKind;
+        for dialog in [PromptKind::Alert, PromptKind::Confirm, PromptKind::Text { default: String::new() }] {
+            assert!(waits_on_dialog([PromptKind::Camera, dialog].iter()), "a page waiting on its dialog is not hung");
+        }
+        let others = [
+            PromptKind::Camera,
+            PromptKind::Microphone,
+            PromptKind::CameraAndMicrophone,
+            PromptKind::Credentials { realm: String::new() },
+            PromptKind::ClientCertificate { names: Vec::new() },
+            PromptKind::ExtensionAccess { extension: String::new(), key: String::new() },
+            PromptKind::MaliciousDownload { file: String::new() },
+            PromptKind::ResendForm,
+        ];
+        assert!(!waits_on_dialog(others.iter()), "a permission or sign-in prompt leaves the page's script running");
     }
 
     #[test]

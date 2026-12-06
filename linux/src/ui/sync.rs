@@ -228,7 +228,14 @@ pub fn pane(ui: Ui) -> View {
                         if busy { "Syncing…".to_owned() } else { status },
                         "",
                     )))
-                    .child(view().flex_row().justify_end().gap_2().child(pill("Turn Off", off)).child(accent_pill("Sync Now", move || run(ui, bump)))),
+                    .child(view().flex_row().justify_end().gap_2().child(pill("Turn Off", off)).child(tarn_nsh_shared::progress::progress_pill(
+                        "sync-now",
+                        ["Sync Now", "Syncing", "Synced"],
+                        true,
+                        || with(|s| s.running),
+                        || with(|s| s.error.is_none()),
+                        move || run(ui, bump),
+                    ))),
             )
             .map(|v| v.when_some(problem, |v, p| v.child(hint(p).text_color(Theme::accent_text))));
         }

@@ -12,6 +12,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::{Rc, Weak};
 use std::time::Instant;
 
+use browser_core::page_history;
 use browser_core::site::SiteRules;
 use engine::nav_policy::{self, GateAction, PopupRule, Site};
 use nsh_core::JsonValue;
@@ -427,6 +428,19 @@ fn apply_zaps(state: &Rc<State>) {
     });
 }
 
+/// The back (`true`) or forward list, nearest page first, up to the first entry without an address.
+fn history_list(web: &WebView, back: bool) -> Vec<engine::view_policy::HistoryItem> {
+    let Some(list) = web.back_forward_list() else { return Vec::new() };
+    let step = if back { -1 } else { 1 };
+    (1..)
+        .map_while(|n| list.nth_item(step * n))
+        .take(page_history::MAX_SHOWN)
+        .map_while(|item| {
+            Some(engine::view_policy::HistoryItem { url: Url::parse(&item.uri()?).ok()?, title: item.title().map(|t| t.to_string()).unwrap_or_default() })
+        })
+        .collect()
+}
+
 /// Stops the page, and the shell's load still held for the extensions' rules with it.
 fn stop(state: &State, web: &webkit6::WebView) {
     state.ext.waiting_load.take();
@@ -750,7 +764,8 @@ fn apply_verdict(
             if reason == "local_network" {
                 state.shielded("local_network", uri);
             }
-            state.emit("blocked", json!({ "url": uri, "reason": reason }))
+            let user = reason == "https_only" && main_frame && (nav.from_shell || nav.user_step || nav.user_link);
+            state.emit("blocked", if user { json!({ "url": uri, "reason": reason, "user": true }) } else { json!({ "url": uri, "reason": reason }) })
         }
         Verdict::Rebuild => state.emit("blocked", json!({ "url": uri, "reason": "rebuild" })),
         Verdict::External => {
@@ -1279,7 +1294,7 @@ fn connect(state: &Rc<State>, web: &WebView) {
             s.failed.set(true);
             s.main_pending.set(false);
             if !err.matches(NetworkError::Cancelled) && !err.matches(PolicyError::FrameLoadInterruptedByPolicyChange) {
-                s.emit("failed", json!({ "url": uri, "message": err.message() }));
+                s.emit("failed", json!({ "url": uri, "message": err.message(), "domain": err.domain().as_str().as_str() }));
             } else {
                 s.emit("stopped", json!({}));
             }
@@ -1553,6 +1568,18 @@ impl NativeComponent for TarnWebView {
             "forward" if web.can_go_forward() => {
                 state.user_step.set(true);
                 web.go_forward();
+            }
+            page_history::READ => {
+                if let Some(back) = page_history::read_args(args) {
+                    state.emit(page_history::LIST, page_history::event(back, &history_list(&web, back)));
+                }
+            }
+            page_history::GO => {
+                let target = page_history::go_args(args).and_then(|(offset, url)| Some((web.back_forward_list()?.nth_item(offset)?, url)));
+                if let Some((item, _)) = target.filter(|(item, url)| item.uri().and_then(|u| Url::parse(&u).ok()).as_ref() == Some(url)) {
+                    state.user_step.set(true);
+                    web.go_to_back_forward_list_item(&item);
+                }
             }
             "reload" if web.uri().is_some_and(|u| !u.is_empty()) => {
                 state.user_step.set(true);

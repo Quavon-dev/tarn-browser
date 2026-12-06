@@ -162,7 +162,7 @@ pub fn rows(ui: Ui, address: bool) -> AnyElement {
                 .bg(move || super::picked_fill(ui, ix))
                 .child(super::row_glyph(ui, icons::glyph(browser_core::command::glyph(&name)), move || ix))
                 .child(label(name).flex_1().truncate())
-                .children(keys.map(|k| tarn_nsh_shared::controls::key_caps(&k)))
+                .children(keys.map(|k| super::row_keys(ui, &k, move || ix)))
         });
         Some(view().flex_col().gap(px(2.)).py(px(6.)).child(head).children(items))
     })

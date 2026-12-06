@@ -27,6 +27,8 @@ pub const LIVE_TABS_DEFAULT: usize = 1;
 pub const FILTER_SWITCHES: [(&str, &str, bool); 4] =
     [("block_ads", "Ads", true), ("block_trackers", "Trackers", true), ("block_annoyances", "Cookie banners", true), ("block_malware", "Malware", true)];
 pub const BURNER_PREFIX: &str = "burner:";
+/// What Android's main process writes into a new private session's data folder before starting it: `prefs::looks` of the main store.
+pub const LOOKS_FILE: &str = "looks.json";
 
 /// Whether the user typed input into the tab's committed page, as read when the tab left the screen; sleeping would lose it.
 fn types_in(kept: &HashMap<TabKey, (String, engine::page_scripts::PageKeep)>, pages: &HashMap<TabKey, Page>, key: TabKey) -> bool {
@@ -52,6 +54,9 @@ pub struct Page {
     pub cert: Option<browser_core::cert_error::CertPage>,
     /// "Trust Certificate" waits for the owner check.
     pub cert_asking: bool,
+    /// The page for a plain-HTTP load the site's Shield level kept from showing.
+    pub https: Option<browser_core::https_page::HttpsPage>,
+    pub upgrade: browser_core::https_page::Upgrade,
     /// The engine committed its own error page for the failed load (Android), so it is a history
     /// entry Go Back leaves; iOS commits none.
     pub engine_error_page: bool,
@@ -157,7 +162,7 @@ pub struct Shell<D: Platform> {
     pub open_offer: Option<(TabKey, String, String)>,
     pub found: Option<(usize, Option<usize>)>,
     pub undo: Option<(String, u64)>,
-    pub(crate) download_notices: Vec<(String, bool)>,
+    pub(crate) download_notices: Vec<(String, browser_core::toast::Tone)>,
     pub(crate) cleared_downloads: Option<(String, (bool, Id), Vec<Download>)>,
     /// When links from other apps came, for `browser_core::incoming::admit_links`.
     pub(crate) incoming: Vec<std::time::Instant>,
@@ -177,6 +182,7 @@ pub struct Shell<D: Platform> {
     /// Capture Element waiting for its pick: the tab, the request and the visible page in CSS pixels.
     pub capturing: Option<(TabKey, u64, (f64, f64))>,
     pub shots: HashMap<u64, crate::capture::Shot>,
+    pub stills: browser_core::gesture::Stills<TabKey>,
     pub player: browser_core::media::Player,
     /// Insert Snippet waiting for its answer: the tab and the request.
     pub inserting: Option<(TabKey, u64)>,
@@ -199,6 +205,8 @@ pub struct Shell<D: Platform> {
     /// What sleeping would lose on each background tab's committed page, read as the tab left the screen.
     pub(crate) kept: HashMap<TabKey, (String, engine::page_scripts::PageKeep)>,
     scroll_back: HashMap<TabKey, (String, (f64, f64))>,
+    /// Web pages finished loading since launch.
+    pub(crate) finished_loads: u32,
     pub saving_power: bool,
     pub(crate) seq: u64,
     pub themes: crate::themes::Themes,
@@ -222,6 +230,15 @@ pub(crate) fn downloads_sink() -> Rc<dyn Fn(engine::Event)> {
 impl<D: Platform> Shell<D> {
     pub fn open(dir: &Path) -> Self {
         let core = Core::open(dir, false);
+        if D::private_process()
+            && let Ok(file) = std::fs::File::open(dir.join(LOOKS_FILE))
+        {
+            let mut looks = String::new();
+            if std::io::Read::read_to_string(&mut std::io::Read::take(file, browser_core::prefs::MAX_LOOKS_BYTES as u64 + 1), &mut looks).is_ok() {
+                browser_core::prefs::take_looks(&core.disk, &looks);
+            }
+            std::fs::remove_file(dir.join(LOOKS_FILE)).ok();
+        }
         let mut model = Model::new(browser_core::settings::live_tabs_or(&core.disk, LIVE_TABS_DEFAULT));
         model.reload_spaces(&core);
         let ix = if D::private_process() {
@@ -267,6 +284,7 @@ impl<D: Platform> Shell<D> {
             picking: None,
             capturing: None,
             shots: HashMap::new(),
+            stills: Default::default(),
             player: Default::default(),
             inserting: None,
             snippet_page: None,
@@ -284,6 +302,7 @@ impl<D: Platform> Shell<D> {
             used: HashMap::new(),
             kept: HashMap::new(),
             scroll_back: HashMap::new(),
+            finished_loads: 0,
             saving_power: false,
             seq: 0,
             themes,
@@ -325,6 +344,12 @@ impl<D: Platform> Shell<D> {
 
     pub fn active_url(&self) -> String {
         self.active_page().map(|p| p.url.clone()).filter(|u| !u.is_empty()).or_else(|| self.model.active_tab().map(|t| t.url.clone())).unwrap_or_default()
+    }
+
+    /// Whether New Tab keeps the current tab, which shows no page, instead of opening another.
+    pub fn new_tab_reuses(&self) -> bool {
+        let page = self.active_page();
+        self.model.new_tab_reuses(page.and_then(|p| p.committed.as_deref()).unwrap_or_default(), page.map(|p| p.url.as_str()), &self.splits).is_some()
     }
 
     pub fn tab_count(&self) -> usize {
@@ -492,6 +517,8 @@ impl<D: Platform> Shell<D> {
         page.url = url.to_owned();
         page.error = None;
         page.cert = None;
+        page.https = None;
+        page.upgrade.clear();
         page.engine_error_page = false;
         page.loading = true;
         page.awaiting_commit = true;
@@ -658,7 +685,12 @@ impl<D: Platform> Shell<D> {
         let closed = tabs
             .iter()
             .map(|(key, tab)| ClosedTab {
-                url: self.pages.get(key).and_then(|p| p.committed.clone()).unwrap_or(tab.url.clone()),
+                url: self
+                    .pages
+                    .get(key)
+                    .and_then(|p| p.committed.clone())
+                    .or_else(|| self.loads.get(key).filter(|l| l.opener.is_none() && !l.file).map(|l| l.url.clone()))
+                    .unwrap_or(tab.url.clone()),
                 title: tab.title.clone(),
                 state: None,
                 position: tab.position,
@@ -699,9 +731,23 @@ impl<D: Platform> Shell<D> {
         }
     }
 
+    pub fn ask_still(&mut self, key: TabKey, (width, height): (f64, f64)) -> Vec<Effect> {
+        let seq = self.next_seq();
+        if !self.stills.ask(key, seq, key.private || self.model.private()) {
+            return Vec::new();
+        }
+        vec![Effect::Command(key, "snapshotRect", json!({ "seq": seq, "x": 0, "y": 0, "width": width, "height": height }))]
+    }
+
+    pub fn keep_space_stills(&mut self) {
+        let live: Vec<TabKey> = self.model.tabs.iter().map(|t| self.model.key(t)).collect();
+        self.stills.keep_only(&live);
+    }
+
     pub(crate) fn forget(&mut self, key: TabKey) {
         self.opened_files.remove(&key);
         self.scroll_back.remove(&key);
+        self.stills.forget(key);
         self.splits.leave(key);
         self.unmount(key);
         self.extension_tab_gone(key, true);
@@ -751,6 +797,10 @@ impl<D: Platform> Shell<D> {
 
     fn shows(space: &browser_core::tabs::SpaceRef) -> bool {
         space.private || !D::private_process()
+    }
+
+    pub fn space_dots(&self) -> browser_core::sidebar::SpaceDots {
+        browser_core::sidebar::space_dots(&self.model, browser_core::sidebar::SPACE_DOTS_TARGETS, Self::shows)
     }
 
     pub fn neighbour_space(&self, step: browser_core::sidebar::Step) -> Option<usize> {
@@ -905,7 +955,7 @@ impl<D: Platform> Shell<D> {
     }
 
     pub fn enter_private(&mut self) {
-        if let Some(started) = D::open_private_space() {
+        if let Some(started) = D::open_private_space(&browser_core::prefs::looks(&self.core.disk)) {
             if !started {
                 self.toast_as(browser_core::toast::Tone::Warning, "The private space could not be opened.".into());
             }
@@ -1253,7 +1303,8 @@ impl<D: Platform> Shell<D> {
 
     /// Pings the shown page, as `engine::lifecycle::Hang` asks, every `PING_EVERY` while `active`.
     pub fn ping_page(&mut self, now: std::time::Instant, active: bool) -> Vec<Effect> {
-        match self.model.active.filter(|_| active) {
+        match self.model.active.filter(|k| active && !engine::lifecycle::waits_on_dialog(self.prompts.iter().filter(|p| p.tab == *k).map(|p| p.kind.as_str())))
+        {
             Some(key) if self.hang.ping(key, now) => vec![Effect::Command(key, "ping", serde_json::json!({ "seq": 0 }))],
             Some(_) => Vec::new(),
             None => {
@@ -1264,11 +1315,11 @@ impl<D: Platform> Shell<D> {
     }
 
     pub fn hung(&self) -> bool {
-        self.hang.hung_on(self.model.active, std::time::Instant::now())
+        self.hang.hung_on(self.model.active, nsh_core::time::now())
     }
 
     pub fn wait_for_page(&mut self) -> Vec<Effect> {
-        self.hang.wait(std::time::Instant::now());
+        self.hang.wait(nsh_core::time::now());
         Vec::new()
     }
 
@@ -1290,6 +1341,7 @@ impl<D: Platform> Shell<D> {
         if let Some(page) = self.model.active.and_then(|k| self.pages.get_mut(&k)) {
             page.error = None;
             page.cert = None;
+            page.https = None;
         }
         Vec::new()
     }

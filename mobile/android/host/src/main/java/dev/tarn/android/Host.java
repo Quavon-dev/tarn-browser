@@ -10,8 +10,10 @@ import android.hardware.biometrics.BiometricManager;
 import android.hardware.biometrics.BiometricPrompt;
 import android.content.ClipData;
 import android.content.ComponentCallbacks2;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -67,6 +69,8 @@ final class Host {
 
     private static final AtomicInteger trim = new AtomicInteger();
 
+    private static volatile String pendingIcon;
+
     private static final int MAX_LINKS = 16;
     private static final java.util.ArrayDeque<String> LINKS = new java.util.ArrayDeque<>();
 
@@ -81,6 +85,42 @@ final class Host {
     /** 1 on a tablet, where a link from another app may open in a mini window ({@link MiniActivity}). */
     static int miniWindows() {
         return app != null && app.getResources().getConfiguration().smallestScreenWidthDp >= 600 ? 1 : 0;
+    }
+
+    /**
+     * Remembers the launcher icon to show; it changes once the user leaves Tarn ({@link #applyAppIcon}
+     * from {@code onUserLeaveHint}, not on a picker or prompt Tarn opens), because some launchers
+     * close a task whose entry is disabled.
+     */
+    static void setAppIcon(String icon) {
+        pendingIcon = icon;
+    }
+
+    /**
+     * Shows the launcher entry with the original icon when the pending choice is "original", else the
+     * one with Tarn's own; the new entry is enabled before the old one goes, so one always remains.
+     */
+    static void applyAppIcon() {
+        String icon = pendingIcon;
+        Context context = app;
+        if (icon == null || context == null) return;
+        pendingIcon = null;
+        PackageManager packages = context.getPackageManager();
+        ComponentName tarn = new ComponentName(context, "dev.tarn.android.MainActivity");
+        ComponentName original = new ComponentName(context, "dev.tarn.android.LauncherOriginal");
+        if ("original".equals(icon)) {
+            setComponent(packages, original, PackageManager.COMPONENT_ENABLED_STATE_ENABLED);
+            setComponent(packages, tarn, PackageManager.COMPONENT_ENABLED_STATE_DISABLED);
+        } else {
+            setComponent(packages, tarn, PackageManager.COMPONENT_ENABLED_STATE_DEFAULT);
+            setComponent(packages, original, PackageManager.COMPONENT_ENABLED_STATE_DEFAULT);
+        }
+    }
+
+    private static void setComponent(PackageManager packages, ComponentName component, int state) {
+        if (packages.getComponentEnabledSetting(component) != state) {
+            packages.setComponentEnabledSetting(component, state, PackageManager.DONT_KILL_APP);
+        }
     }
 
     /** Called by the shell on its own thread: the oldest link waiting, or null. */
@@ -337,8 +377,8 @@ final class Host {
         MAIN.post(() -> Stores.release(app, session));
     }
 
-    static void openPrivateSpace() {
-        MAIN.post(() -> PrivateSpace.open(app));
+    static void openPrivateSpace(String looks) {
+        MAIN.post(() -> PrivateSpace.open(app, looks));
     }
 
     static void closePrivateSpace() {

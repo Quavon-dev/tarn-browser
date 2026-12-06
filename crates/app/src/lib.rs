@@ -32,10 +32,12 @@ mod menu_glyphs;
 mod menubar;
 mod mini_player;
 mod onboarding;
+mod page_history;
 mod peek;
 mod prefs;
 mod profiles;
 mod qr;
+mod quick_links;
 mod reader;
 mod settings;
 mod share;
@@ -176,6 +178,8 @@ pub(crate) fn command_action(command: browser_core::palette::Command) -> Option<
         C::TogglePin => &TogglePin,
         C::ToggleMute => &menubar::ToggleMute,
         C::ShowHistory => &menubar::ShowHistory,
+        C::BackHistory => &page_history::ShowBackHistory,
+        C::ForwardHistory => &page_history::ShowForwardHistory,
         C::RenameTab => &tabs::RenameTab,
         C::ResetTitle => &tabs::ResetTabTitle,
         C::ReturnToPinned => &tabs::ReturnToPinnedUrl,
@@ -221,6 +225,10 @@ pub(crate) fn command_action(command: browser_core::palette::Command) -> Option<
         C::MakeLiveFolder => &MakeLiveFolder,
         C::OpenLiveSource => &OpenLiveSource,
         C::StopLiveFolder => &StopLiveFolder,
+        C::AddQuickLink => &quick_links::AddQuickLink,
+        C::ToggleQuickLinks => &quick_links::ToggleQuickLinks,
+        C::OpenNotes => &library::OpenNotes,
+        C::OpenSnippets => &library::OpenSnippets,
         C::ManageBookmarks => &menubar::ManageBookmarks,
         C::ImportBrowserData => &menubar::ImportBrowserData,
         C::Ask => &assistant::Ask,
@@ -269,6 +277,10 @@ impl Browser {
             window.focus(&self.focus_handle(cx));
         }
         let start = (self.command_mode.is_some() && !self.inline_editing()) || self.model.active.is_none();
+        let page = self.active_view().filter(|_| !start).and_then(|v| v.page_colour());
+        let content = self.address.content.get();
+        let on_screen = gpui::Bounds::new(window.bounds().origin + content.origin, content.size);
+        ui::glass::set_page(window.window_handle().window_id(), page.map(|colour| (on_screen, colour)));
         let watch = self.watch.element(start, [self.start_backdrop.entity_id(), self.search_fx.entity_id()], window, cx);
         let mut root = self.root_shell(cx);
         root = self.root_tab_actions(root, cx);
@@ -333,7 +345,8 @@ impl Browser {
             )
             .children(assistant::render(self, window, cx))
             .child(watch)
-            .children(onboarding::intro_overlay(self, window.viewport_size(), cx))
+            .children(onboarding::tour_overlay(self, window, cx))
+            .children(onboarding::intro_overlay(self, window, cx))
             .into_any_element()
     }
 
@@ -392,18 +405,16 @@ impl Browser {
             }))
             .on_key_down(cx.listener(|b, e: &gpui::KeyDownEvent, w, cx| b.prompt_key(e, w, cx)))
             .on_key_down(cx.listener(|b, e: &gpui::KeyDownEvent, w, cx| b.setup_key(e, w, cx)))
-            .on_key_down(|e: &gpui::KeyDownEvent, w, cx| {
+            .on_key_down(cx.listener(|b, e: &gpui::KeyDownEvent, w, cx| {
                 let m = e.keystroke.modifiers;
                 let in_field = w.context_stack().iter().any(|c| c.contains("TextInput"));
                 if e.keystroke.key == "tab" && !(m.control || m.platform || m.alt || m.function) && !in_field {
-                    if m.shift {
-                        w.focus_prev()
-                    } else {
-                        w.focus_next()
+                    if !b.setup_tab(m.shift, w, cx) {
+                        if m.shift { w.focus_prev() } else { w.focus_next() }
                     }
                     cx.stop_propagation();
                 }
-            })
+            }))
             .on_drag_move(cx.listener(|b, e: &gpui::DragMoveEvent<sidebar::DraggedTab>, w, cx| {
                 let dragged = e.drag(cx).clone();
                 b.tab_drag = Some(dragged.key);
@@ -453,6 +464,16 @@ impl Browser {
             .when(stop, |d| d.on_action(cx.listener(|b, _: &StopLoading, _, cx| b.stop_loading(cx))))
             .when(back, |d| d.on_action(cx.listener(|b, _: &Back, _, _| b.back())))
             .when(forward, |d| d.on_action(cx.listener(|b, _: &Forward, _, _| b.forward())))
+            .when(back, |d| {
+                d.on_action(cx.listener(|b, _: &page_history::ShowBackHistory, w, cx| {
+                    b.history_menu(true, w, cx);
+                }))
+            })
+            .when(forward, |d| {
+                d.on_action(cx.listener(|b, _: &page_history::ShowForwardHistory, w, cx| {
+                    b.history_menu(false, w, cx);
+                }))
+            })
             .when(!self.idle(&ZoomIn), |d| {
                 d.on_action(cx.listener(|b, _: &ZoomIn, _, cx| b.zoom(Some(1.1), cx)))
                     .on_action(cx.listener(|b, _: &ZoomOut, _, cx| b.zoom(Some(1.0 / 1.1), cx)))
@@ -496,7 +517,7 @@ impl Browser {
 
     fn root_listeners(&self, mut root: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
         root = assistant::listen(menubar::listen(root, self, cx), cx);
-        root = tabs::listen(root, cx);
+        root = quick_links::listen(tabs::listen(root, cx), cx);
         let page = self.model.active.is_some();
         root = toast::listen(root.when(page, |r| qr::listen(reader::listen(r, cx), cx)), cx);
         root = find_tabs::listen(shortcuts::listen(root, cx).when(page, |r| snippets::listen(capture::listen(split::listen(r, cx), cx), cx)), cx);
@@ -792,7 +813,7 @@ pub fn run() {
     engine::menu::disable_saved_application_state();
     // macOS hands links from other apps to the default browser as an event, also at a cold launch.
     let (urls, mut opened) = futures::channel::mpsc::unbounded();
-    std::thread::spawn(|| std::sync::LazyLock::force(&content::MARK_IMAGE));
+    std::thread::spawn(|| std::sync::LazyLock::force(&content::MARK_IMAGES[0]));
     let app = Application::new().with_assets(ui::icon::Assets);
     #[cfg(windows)]
     let links = urls.clone();
@@ -825,7 +846,7 @@ pub fn run() {
             }
             let disk = &shared::core(cx).disk;
             if browser_core::onboarding::intro_due(disk) && !browser_core::prefs::REDUCE_MOTION.on(disk) {
-                onboarding::prerender_intro_layers();
+                onboarding::warm_intro();
             }
             shared::open_windows(cx);
             if browser_core::onboarding::needed(&shared::core(cx).disk) {
@@ -841,12 +862,10 @@ pub fn run() {
                         first = b.setup.is_none();
                         if !first && !over_link && browser_core::onboarding::take_intro(&b.core.disk) {
                             b.play_setup_intro();
-                            b.warm_intro_layers(cx);
                         }
                     }
                 });
             }
-            onboarding::drop_prerender();
             // A jump-list entry that started Tarn arrives as its arguments, not from a running instance.
             #[cfg(windows)]
             if let [flag, index] = std::env::args().skip(1).collect::<Vec<_>>().as_slice()

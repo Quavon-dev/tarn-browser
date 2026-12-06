@@ -22,7 +22,7 @@ use ui::motion::{REOPEN_GUARD, popover_motion};
 use ui::text::OneLine;
 use ui::text::bounded_title;
 use ui::text_input::{TextInput, TextInputEvent};
-use ui::theme::{Secure, TEXT, TEXT_HEADING, TEXT_SMALL, TEXT_TINY, Theme};
+use ui::theme::{Secure, TEXT, TEXT_LABEL, TEXT_SMALL, Theme};
 use url::Url;
 
 use browser_core::permissions::{DECISIONS, PermissionRow};
@@ -38,9 +38,9 @@ actions!(tarn, [SiteSettings]);
 
 const WIDTH: f32 = 340.;
 const HEADER: f32 = 60.;
-const SUMMARY: f32 = 68.;
 const ROW: f32 = 40.;
-const SHIELD: f32 = 92.;
+const SHIELD: f32 = 92. + SECTION_GAP;
+const SECTION_GAP: f32 = 12.;
 const FOOTER: f32 = 40.;
 const PAD: f32 = 8.;
 const GAP: f32 = 4.;
@@ -68,7 +68,7 @@ pub struct SitePopover {
 fn card_height(permissions: usize, more: Option<(bool, usize)>) -> f32 {
     let list = ROW * (4 + permissions) as f32 + 2.;
     let more = more.map_or(0., |(routable, zaps)| GAP + ROW * (1 + usize::from(routable) + zaps) as f32);
-    HEADER + SUMMARY + SHIELD + list + more + FOOTER + PAD
+    HEADER + SHIELD + list + more + FOOTER + PAD
 }
 
 fn setting_id(name: &'static str, scope: String) -> gpui::ElementId {
@@ -187,9 +187,11 @@ impl Browser {
         (spaces, rules.into_iter().find(|r| r.host_pattern == host).map(|r| r.space_id))
     }
 
-    /// Rules as (id, host pattern, space name) for Settings.
+    /// The current profile's rules as (id, host pattern, space name) for Settings; none in a private space.
     pub(crate) fn space_rule_rows(&self) -> Vec<(Id, String, String)> {
-        let name = |id| self.model.spaces.iter().find(|s| !s.private && s.space.id == id).map(|s| bounded_title(&s.space.name));
+        let Some((false, profile)) = self.model.profile() else { return Vec::new() };
+        let name =
+            |id| self.model.spaces.iter().find(|s| !s.private && s.space.id == id && s.space.profile_id == profile).map(|s| bounded_title(&s.space.name));
         self.core.disk.space_rules().unwrap_or_default().into_iter().filter_map(|r| Some((r.id, r.host_pattern, name(r.space_id)?))).collect()
     }
 
@@ -425,7 +427,7 @@ impl SiteSettingsWindow {
         url: &Url,
         host: &str,
         (paused, pause_host): (bool, String),
-        (profile, excepted): (String, bool),
+        (profile, excepted, stopped): (String, bool, i64),
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let (glyph, color, text) = if excepted {
@@ -466,24 +468,11 @@ impl SiteSettingsWindow {
                     .child(div().font_weight(FontWeight::BOLD).one_line(SharedString::from(host.to_owned())))
                     .child(div().flex().items_center().gap_1().text_size(px(TEXT_SMALL)).text_color(color).child(icon(glyph, 11., color)).child(text)),
             )
+            .children(browser_core::shield_card::stopped_chip(stopped).map(stopped_chip))
             .child(block)
     }
 
-    fn summary(stopped: i64) -> gpui::Div {
-        let caption = if stopped == 1 { "thing Shield stopped on this site" } else { "things Shield stopped on this site" };
-        div().h(px(SUMMARY)).flex_none().px_3().pb_2().child(
-            group().h_full().px_3().justify_center().gap_0p5().child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(div().text_size(px(TEXT_HEADING)).font_weight(FontWeight::BOLD).child(browser_core::shield_card::thousands(stopped.max(0) as u64)))
-                    .child(div().text_size(px(TEXT_SMALL)).text_color(Theme::muted()).child(caption)),
-            ),
-        )
-    }
-
-    fn shield(&self, host: &str, site: Option<ShieldLevel>, default: ShieldLevel, cx: &mut Context<Self>) -> gpui::Div {
+    fn shield(&self, host: &str, (site, default, stopped): (Option<ShieldLevel>, ShieldLevel, i64), cx: &mut Context<Self>) -> gpui::Div {
         let choices = [
             (None, "Default".to_owned()),
             (Some(ShieldLevel::Standard), "Standard".into()),
@@ -501,19 +490,20 @@ impl SiteSettingsWindow {
             .h(px(SHIELD))
             .flex_none()
             .px_3()
+            .pb(px(SECTION_GAP))
             .flex()
             .flex_col()
             .gap_1p5()
-            .child(caption("SHIELD FOR THIS SITE").text_size(px(TEXT_TINY)).font_weight(FontWeight::BOLD).text_color(Theme::faint()))
-            .child(segmented().children(segments))
-            .child(div().text_size(px(TEXT_SMALL)).text_color(Theme::muted()).child(browser_core::shield_card::site_level_line(site, default)))
+            .child(caption("Shield for this site"))
+            .child(segmented("site-shield").children(segments))
+            .child(div().text_size(px(TEXT_SMALL)).text_color(Theme::muted()).child(browser_core::shield_card::site_shield_line(site, default, stopped)))
     }
 
     fn item(first: bool, glyph: Icon, label: impl Into<SharedString>) -> gpui::Div {
         row(first).h(px(ROW)).flex_none().py_0().gap_2p5().child(icon(glyph, 15., Theme::muted())).child(div().flex_1().one_line(label.into()))
     }
 
-    fn switch_item(id: gpui::ElementId, glyph: Icon, label: &'static str, on: bool) -> gpui::Stateful<gpui::Div> {
+    fn switch_item(id: gpui::ElementId, glyph: Icon, label: &'static str, on: bool) -> ui::motion::Hover<gpui::Stateful<gpui::Div>> {
         let body = div().flex_1().min_w_0().flex().items_center().gap_2p5().child(icon(glyph, 15., Theme::muted())).child(div().flex_1().one_line(label));
         switch_row(id, false, body, on).h(px(ROW)).py_0()
     }
@@ -621,7 +611,7 @@ impl SiteSettingsWindow {
         });
         let (origin, kind) = (row.origin.clone(), row.kind.clone());
         let glyph = Icon::named(browser_core::glyphs::glyph(&row.kind)).unwrap_or(Icon::Info);
-        Self::item(false, glyph, row.label.clone()).child(segmented().children(segments)).child(
+        Self::item(false, glyph, row.label.clone()).child(segmented(("site-permission", ix)).children(segments)).child(
             tab_stop(icon_button(("permission-remove", ix), Icon::Close, true)).tooltip(tooltip("Remove", None)).on_click(cx.listener(
                 move |this, _, _, cx| {
                     this.browser.update(cx, |b, cx| b.set_site_permission(key, &origin, &kind, None, cx)).ok();
@@ -645,8 +635,8 @@ impl SiteSettingsWindow {
             .justify_between()
             .text_size(px(TEXT_SMALL))
             .child(
-                link("more-site", "More site settings", Theme::accent())
-                    .child(icon(if more { Icon::ChevronDown } else { Icon::ChevronRight }, 12., Theme::accent()))
+                link("more-site", "More site settings", Theme::accent_text())
+                    .child(icon(if more { Icon::ChevronDown } else { Icon::ChevronRight }, 12., Theme::accent_text()))
                     .on_click(cx.listener(|this, _, window, cx| this.toggle_more(window, cx))),
             )
             .child(link("clear-site", if armed { "Click again to clear" } else { "Clear site data…" }, Secure::danger()).on_click(cx.listener(
@@ -661,8 +651,33 @@ impl SiteSettingsWindow {
     }
 }
 
+fn stopped_chip(count: String) -> gpui::Div {
+    let tint = Secure::success();
+    div()
+        .h(px(20.))
+        .px(px(7.))
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_1()
+        .rounded_full()
+        .bg(gpui::Rgba { a: 0.13, ..tint })
+        .text_size(px(TEXT_LABEL))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(tint)
+        .child(icon(Icon::Shield, 11., tint))
+        .child(count)
+}
+
 impl Render for SiteSettingsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let under = ui::glass::page_under(self.main.window_id(), window.bounds());
+        ui::glass::over_page(browser_core::theme::GlassPopup::Focused, under, || self.card(window, cx))
+    }
+}
+
+impl SiteSettingsWindow {
+    fn card(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(browser) = self.browser.upgrade() else { return div().into_any_element() };
         let b = browser.read(cx);
         let reduce = ui::motion::reduced();
@@ -687,7 +702,7 @@ impl Render for SiteSettingsWindow {
         let favicon = crate::sidebar::site_icon(b, url.as_str(), 28.);
         let profile = format!("{}/{:?}", key.private, b.profile_of(key));
         let excepted = b.cert_excepted(key, &url);
-        let header = self.header(favicon, &url, &shown, (paused, pause_host), (profile.clone(), excepted), cx);
+        let header = self.header(favicon, &url, &shown, (paused, pause_host), (profile.clone(), excepted, stopped), cx);
         let permission_rows: Vec<_> = permissions.iter().enumerate().map(|(ix, row)| self.permission(key, ix, row, cx)).collect();
         let armed = self.armed.as_deref() == Some(host.as_str());
         let zap_rows: Vec<_> = zapped
@@ -701,31 +716,34 @@ impl Render for SiteSettingsWindow {
             .collect();
         let dark_host = host.clone();
         let typing = self.css.focus_handle(cx).is_focused(window);
-        let list = group()
-            .flex_none()
-            .child(self.popups(&origin, popups, cx))
-            .child(Self::switch_item(setting_id("mute-site", format!("{profile}/{}", key.id)), Icon::VolumeX, "Mute this site", muted).on_click(cx.listener(
-                move |this, _, _, cx| {
-                    this.browser.update(cx, |b, cx| b.toggle_site_muted(key, cx)).ok();
-                },
-            )))
-            .child(Self::switch_item(setting_id("dark-site", format!("{profile}/{host}")), Icon::Moon, "Dark mode for this site", dark).on_click(cx.listener(
-                move |this, _, _, cx| {
-                    let host = dark_host.clone();
-                    this.on_main(cx, move |b, w, cx| b.set_site_dark(&host, !dark, w, cx));
-                },
-            )))
-            .child(self.zoom(percent, cx))
-            .when(excepted, |d| {
-                let url = url.clone();
-                d.child(Self::item(false, Icon::KeyRound, "Trusted certificate").child(tab_stop(button("forget-cert", "Remove", false)).on_click(cx.listener(
-                    move |this, _, _, cx| {
-                        let url = url.clone();
-                        this.browser.update(cx, |b, cx| b.forget_cert_exception(key, &url, cx)).ok();
-                    },
-                ))))
-            })
-            .children(permission_rows);
+        let list = ui::glass::on_fill(|| {
+            group()
+                .flex_none()
+                .text_color(Theme::text())
+                .child(self.popups(&origin, popups, cx))
+                .child(Self::switch_item(setting_id("mute-site", format!("{profile}/{}", key.id)), Icon::VolumeX, "Mute this site", muted).on_click(
+                    cx.listener(move |this, _, _, cx| {
+                        this.browser.update(cx, |b, cx| b.toggle_site_muted(key, cx)).ok();
+                    }),
+                ))
+                .child(Self::switch_item(setting_id("dark-site", format!("{profile}/{host}")), Icon::Moon, "Dark mode for this site", dark).on_click(
+                    cx.listener(move |this, _, _, cx| {
+                        let host = dark_host.clone();
+                        this.on_main(cx, move |b, w, cx| b.set_site_dark(&host, !dark, w, cx));
+                    }),
+                ))
+                .child(self.zoom(percent, cx))
+                .when(excepted, |d| {
+                    let url = url.clone();
+                    d.child(Self::item(false, Icon::KeyRound, "Trusted certificate").child(tab_stop(button("forget-cert", "Remove", false)).on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            let url = url.clone();
+                            this.browser.update(cx, |b, cx| b.forget_cert_exception(key, &url, cx)).ok();
+                        }),
+                    )))
+                })
+                .children(permission_rows)
+        });
         let rows = div()
             .id("site-rows")
             .flex_1()
@@ -733,8 +751,7 @@ impl Render for SiteSettingsWindow {
             .overflow_y_scroll()
             .flex()
             .flex_col()
-            .child(Self::summary(stopped))
-            .child(self.shield(&host, site_level, default, cx))
+            .child(self.shield(&host, (site_level, default, stopped), cx))
             .child(div().px_3().child(list))
             .when(more, |d| {
                 d.child(div().h(px(GAP)).flex_none())

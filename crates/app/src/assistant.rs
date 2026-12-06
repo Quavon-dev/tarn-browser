@@ -18,10 +18,11 @@ use browser_core::tabs::TabKey;
 use gpui::ScrollHandle;
 use gpui::{
     AnyElement, AppContext, ClipboardItem, Context, Entity, Focusable, FontStyle, FontWeight, HighlightStyle, InteractiveElement, InteractiveText, IntoElement,
-    ParentElement, PromptLevel, StatefulInteractiveElement, StrikethroughStyle, Styled, StyledText, Subscription, Task, UnderlineStyle, Window, actions, div,
-    prelude::FluentBuilder, px,
+    ParentElement, PromptLevel, Rgba, StatefulInteractiveElement, StrikethroughStyle, Styled, StyledText, Subscription, Task, UnderlineStyle, Window, actions,
+    div, prelude::FluentBuilder, px,
 };
 use shield::ShieldLevel;
+use ui::controls::Depth;
 use ui::controls::{button, caption, field, icon_button, icon_frame, note, row_action, segment, segmented, shown_on_hover, tab_stop, text_lines, tooltip};
 use ui::icon::{Icon, icon};
 use ui::motion::hover_fill;
@@ -407,7 +408,7 @@ impl Browser {
         }
     }
 
-    /// Opens the chat with `note` as a pill, for Settings › Browsing › Notes' Ask.
+    /// Opens the chat with `note` as a pill, for the Notes page's Ask.
     pub(crate) fn ask_note(&mut self, note: &store::Note, window: &mut Window, cx: &mut Context<Self>) {
         window.activate_window();
         self.toggle_assistant(true, window, cx);
@@ -988,10 +989,10 @@ pub(crate) fn render(b: &mut Browser, window: &mut Window, cx: &mut Context<Brow
         .flex_col()
         .overflow_hidden()
         .rounded(px(Theme::radius_tile()))
-        .border_1()
-        .border_color(Theme::sidebar_edge())
         .bg(crate::sidebar::background(b, false))
-        .shadow(ui::theme::Elevation::Page.shadow())
+        .relative()
+        .raised(Theme::radius_tile())
+        .shadow(ui::theme::Elevation::Floating.shadow())
         // The window's Tab stops at text fields, which would trap the keyboard in the question field.
         .on_key_down(cx.listener(|b, e: &gpui::KeyDownEvent, w, cx| {
             let m = e.keystroke.modifiers;
@@ -1036,12 +1037,12 @@ fn model_chip(b: &Browser, cx: &mut Context<Browser>) -> ui::motion::Hover<gpui:
             .flex()
             .items_center()
             .gap_1()
-            .rounded_full()
+            .rounded(px(Theme::radius_control(26.)))
             .when(open, |d| d.bg(Theme::selected()))
             .text_size(px(TEXT_SMALL))
             .cursor_pointer()
             .relative()
-            .child(hover_fill(999.))
+            .child(hover_fill(Theme::radius_control(26.)))
             .child(name)
             .child(icon(if open { Icon::ChevronDown } else { Icon::ChevronUp }, 10., Theme::faint())),
         Theme::muted(),
@@ -1082,11 +1083,7 @@ fn centered(glyph: Icon, line: &'static str) -> gpui::Div {
         .items_center()
         .justify_center()
         .gap_3()
-        .child(div().w(px(40.)).h(px(40.)).flex().items_center().justify_center().rounded_full().bg(Theme::accent_soft()).child(icon(
-            glyph,
-            ui::icon::ICON_LARGE,
-            Theme::accent_text(),
-        )))
+        .child(ui::controls::glowing_tile(glyph, 40., Theme::accent_text()))
         .child(div().text_center().font_weight(FontWeight::SEMIBOLD).child(line))
 }
 
@@ -1108,13 +1105,14 @@ fn open_settings_button(id: &'static str, cx: &mut Context<Browser>) -> gpui::St
 
 /// Where questions go, written to the same settings as Settings › Extensions & AI.
 fn model_picker(provider: Choice, model: usize, cx: &mut Context<Browser>) -> AnyElement {
-    let providers =
-        segmented().children(Choice::offered().filter(|c| !c.is_cli() || ai::Cli::available() || *c == provider).enumerate().map(|(ix, choice)| {
+    let providers = segmented("assistant-provider").children(
+        Choice::offered().filter(|c| !c.is_cli() || ai::Cli::available() || *c == provider).enumerate().map(|(ix, choice)| {
             tab_stop(segment(("assistant-provider", ix), choice.name(), choice == provider))
                 .on_click(cx.listener(move |b, _, _, cx| b.choose_model(choice, None, cx)))
-        }));
+        }),
+    );
     let models = matches!(provider, Choice::ClaudeApi | Choice::ClaudeCli).then(|| {
-        segmented().children(CLAUDE_MODELS.iter().enumerate().map(|(ix, (_, name))| {
+        segmented("assistant-model").children(CLAUDE_MODELS.iter().enumerate().map(|(ix, (_, name))| {
             tab_stop(segment(("assistant-claude-model", ix), *name, ix == model))
                 .on_click(cx.listener(move |b, _, _, cx| b.choose_model(provider, Some(ix), cx)))
         }))
@@ -1225,12 +1223,7 @@ fn chat(view: &ChatView, b: &Browser, window: &mut Window, cx: &mut Context<Brow
             let actions = (!row.streaming && !view.can_cancel).then(|| turn_actions(ix, row, is_last, cx)).flatten();
             let turn = div().group("assistant-turn").flex().flex_col();
             match row.role {
-                Role::You => turn
-                    .items_end()
-                    .gap_1()
-                    .child(div().max_w(px(WIDTH * 0.82)).px_3p5().py_2().rounded(px(Theme::radius_tile())).bg(Theme::accent_soft()).child(row.text.clone()))
-                    .children(actions)
-                    .into_any_element(),
+                Role::You => turn.items_end().gap_1().child(question(row.text.clone())).children(actions).into_any_element(),
                 Role::Assistant => {
                     let blocks = b.assistant.blocks(ix, &row.text);
                     let mut answer = turn.gap_2().children(markdown(&blocks, ix, &me));
@@ -1239,7 +1232,19 @@ fn chat(view: &ChatView, b: &Browser, window: &mut Window, cx: &mut Context<Brow
                     } else {
                         answer = answer.children(link_list(&blocks, ix, cx));
                     }
-                    let by = row.by.clone().map(|by| div().flex_1().min_w_0().text_size(px(TEXT_SMALL)).text_color(Theme::faint()).one_line(by));
+                    let by = row.by.clone().map(|by| {
+                        div()
+                            .min_w_0()
+                            .h(px(20.))
+                            .px_2()
+                            .flex()
+                            .items_center()
+                            .rounded_full()
+                            .bg(Theme::hover())
+                            .text_size(px(TEXT_SMALL))
+                            .text_color(Theme::muted())
+                            .one_line(by)
+                    });
                     answer
                         .when(by.is_some() || actions.is_some(), |d| {
                             d.child(div().flex().items_center().gap_1().children(actions).child(div().flex_1()).children(by.map(|by| by.flex_initial())))
@@ -1328,9 +1333,9 @@ fn chat(view: &ChatView, b: &Browser, window: &mut Window, cx: &mut Context<Brow
                 .h(px(26.))
                 .max_w(px(WIDTH - 32.))
                 .rounded(px(Theme::radius_row()))
-                .border_1()
-                .border_color(Theme::hairline())
                 .bg(Theme::control())
+                .relative()
+                .raised(Theme::radius_row())
                 .text_size(px(TEXT_SMALL))
                 .child(icon(Icon::File, ui::icon::ICON_SMALL, Theme::muted()))
                 .child(div().min_w_0().one_line(chip.clone()))
@@ -1347,8 +1352,8 @@ fn chat(view: &ChatView, b: &Browser, window: &mut Window, cx: &mut Context<Brow
     let will_send = if view.will_send.is_empty() {
         "Send carries your question only.".to_owned()
     } else {
-        let parts: Vec<String> = view.will_send.iter().map(|(label, n)| format!("{label} ({})", crate::downloads::bytes(*n as u64))).collect();
-        format!("Send carries your question and {}: {} in all.", parts.join(", "), crate::downloads::bytes(view.will_send_bytes as u64))
+        let parts: Vec<String> = view.will_send.iter().map(|(label, n)| format!("{label} ({})", browser_core::library::file_size(*n as u64))).collect();
+        format!("Send carries your question and {}: {} in all.", parts.join(", "), browser_core::library::file_size(view.will_send_bytes as u64))
     };
     let focused = b.assistant.input.focus_handle(cx).is_focused(window);
     let ready = view.can_cancel || (view.can_send && b.assistant.connect.is_none() && !typed.trim().is_empty());
@@ -1361,11 +1366,18 @@ fn chat(view: &ChatView, b: &Browser, window: &mut Window, cx: &mut Context<Brow
             .flex()
             .items_center()
             .justify_center()
-            .rounded_full()
+            .rounded(px(Theme::radius_control(28.)))
             .bg(fill)
-            .when(ready, |d| d.cursor_pointer())
-            .child(icon(glyph, size, if ready { Theme::on_fill(fill) } else { Theme::faint() }));
-        tab_stop(ui::motion::on_pointer(id, button, move |d, hovered, held| if ready { d.opacity(1. - 0.12 * hovered - 0.12 * held) } else { d }))
+            .when(ready, |d| d.cursor_pointer().shadow(ui::controls::glow(fill)))
+            .child(icon(glyph, size, if ready { Theme::accent_label() } else { Theme::faint() }));
+        let (hover, pressed) = (Theme::accent_hover(), Theme::accent_pressed());
+        tab_stop(ui::motion::on_pointer(
+            id,
+            button,
+            move |d, hovered, held| {
+                if ready { d.bg(ui::motion::mix(ui::motion::mix(fill, hover, hovered), pressed, held)) } else { d }
+            },
+        ))
     };
     let send = if view.can_cancel {
         round("assistant-cancel", Icon::Square, 11.).tooltip(tooltip("Stop", None)).on_click(cx.listener(|b, _, _, cx| b.cancel_answer(cx)))
@@ -1459,6 +1471,12 @@ fn chat(view: &ChatView, b: &Browser, window: &mut Window, cx: &mut Context<Brow
         .into_any_element()
 }
 
+fn question(text: String) -> gpui::Div {
+    let accent = Theme::accent();
+    let tint = gpui::linear_gradient(180., gpui::linear_color_stop(Rgba { a: 0.22, ..accent }, 0.), gpui::linear_color_stop(Rgba { a: 0.14, ..accent }, 1.));
+    div().max_w(px(WIDTH * 0.82)).px_3p5().py_2().rounded(px(Theme::radius_tile())).bg(tint).border_1().border_color(Rgba { a: 0.3, ..accent }).child(text)
+}
+
 /// The card the `/` menu floats on, above the question field.
 fn popover_card() -> gpui::Div {
     ui::controls::raised_surface(Theme::radius_row(), ui::theme::Elevation::Popover.offset_blur()).occlude()
@@ -1484,14 +1502,13 @@ fn empty_chat(cx: &mut Context<Browser>) -> AnyElement {
                     .px_3()
                     .flex()
                     .items_center()
-                    .rounded_full()
-                    .border_1()
-                    .border_color(Theme::hairline())
+                    .rounded(px(Theme::radius_control(26.)))
                     .bg(Theme::control())
+                    .raised(Theme::radius_control(26.))
                     .text_size(px(TEXT_SMALL))
                     .cursor_pointer()
                     .relative()
-                    .child(hover_fill(999.))
+                    .child(hover_fill(Theme::radius_control(26.)))
                     .child(*name),
             )
             .on_click(cx.listener(move |b, _, w, cx| {

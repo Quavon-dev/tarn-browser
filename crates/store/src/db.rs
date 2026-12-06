@@ -386,12 +386,19 @@ const MIGRATIONS: &[&str] = &[
          origin TEXT NOT NULL,
          PRIMARY KEY (profile_id, install_id, origin)
      );",
+    "INSERT INTO settings (key, value) SELECT 'design', CASE value WHEN 'on' THEN 'glass' ELSE 'classic' END FROM settings WHERE key = 'design.liquid'
+         ON CONFLICT (key) DO UPDATE SET value = CASE excluded.value WHEN 'glass' THEN 'glass' ELSE settings.value END;
+     DELETE FROM settings WHERE key = 'design.liquid';",
+    "CREATE TABLE quick_links (
+         profile_id INTEGER PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
+         links TEXT NOT NULL
+     );",
 ];
 /// Tables that belong to no profile: never exported, reset or synced with one.
 #[cfg(test)]
 const PROFILE_NEUTRAL: [&str; 6] = ["settings", "themes", "effects", "backdrops", "windows", "sqlite_sequence"];
 /// Every table holding profile data, with the filter that selects one profile's rows.
-const PROFILE_TABLES: [(&str, &str); 35] = [
+const PROFILE_TABLES: [(&str, &str); 36] = [
     ("profiles", "id = ?1"),
     ("sync_tombstones", "profile_id = ?1"),
     ("spaces", "profile_id = ?1"),
@@ -427,6 +434,7 @@ const PROFILE_TABLES: [(&str, &str); 35] = [
     ("chats", "profile_id = ?1"),
     ("cert_exceptions", "profile_id = ?1"),
     ("live_items", "folder_id IN (SELECT id FROM folders WHERE space_id IN (SELECT id FROM spaces WHERE profile_id = ?1))"),
+    ("quick_links", "profile_id = ?1"),
 ];
 /// Sites kept per profile for the privacy report's list.
 const MAX_SHIELD_SITES: i64 = 200;
@@ -452,6 +460,7 @@ pub const MAX_SNIPPET_NAME: usize = 32;
 pub fn valid_snippet_name(name: &str) -> bool {
     !name.is_empty() && name.len() <= MAX_SNIPPET_NAME && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
 }
+pub const MAX_QUICK_LINKS: usize = 8;
 /// The longest note title kept, in characters, the longest note text, in bytes, and the most notes a
 /// profile keeps.
 pub const MAX_NOTE_TITLE: usize = 200;
@@ -1554,6 +1563,24 @@ impl Store {
         self.conn.execute("DELETE FROM snippets WHERE profile_id = ?1 AND id = ?2", params![profile_id, id])?;
         self.checkpoint().ok();
         Ok(())
+    }
+
+    pub fn quick_links(&self, profile_id: Id) -> Result<Option<Vec<(String, String)>>> {
+        let links: Option<String> = self.conn.query_row("SELECT links FROM quick_links WHERE profile_id = ?1", [profile_id], |r| r.get(0)).optional()?;
+        links.map(|links| serde_json::from_str(&links).map_err(|_| Error::Invalid("quick links"))).transpose()
+    }
+
+    pub fn set_quick_links(&self, profile_id: Id, links: &[(String, String)]) -> Result<()> {
+        if links.len() > MAX_QUICK_LINKS {
+            return Err(Error::Invalid("quick links"));
+        }
+        let links: Vec<(String, String)> = links.iter().map(|(title, url)| (visible(title), visible(url))).collect();
+        let saved = self.conn.execute(
+            "INSERT INTO quick_links (profile_id, links) SELECT id, ?2 FROM profiles WHERE id = ?1 AND NOT is_private
+             ON CONFLICT (profile_id) DO UPDATE SET links = ?2",
+            params![profile_id, serde_json::to_string(&links).map_err(|_| Error::Invalid("quick links"))?],
+        )?;
+        if saved == 0 { Err(Error::Invalid("quick links")) } else { Ok(()) }
     }
 
     pub fn notes(&self, profile_id: Id) -> Result<Vec<Note>> {
@@ -2853,6 +2880,32 @@ mod tests {
     }
 
     #[test]
+    fn the_liquid_glass_switch_becomes_the_glass_style() {
+        let cases = [
+            (Some("glass"), Some("on"), Some("glass")),
+            (Some("glass"), Some("off"), Some("glass")),
+            (Some("classic"), Some("on"), Some("glass")),
+            (Some("classic"), Some("off"), Some("classic")),
+            (None, Some("on"), Some("glass")),
+            (None, Some("off"), Some("classic")),
+            (Some("glass"), None, Some("glass")),
+            (Some("classic"), None, Some("classic")),
+            (None, None, None),
+        ];
+        for (design, liquid, expected) in cases {
+            let mut s = store_before("'design.liquid'");
+            for (key, value) in [("design", design), ("design.liquid", liquid)] {
+                if let Some(value) = value {
+                    s.conn.execute("INSERT INTO settings (key, value) VALUES (?1, ?2)", [key, value]).unwrap();
+                }
+            }
+            s.migrate().unwrap();
+            assert_eq!(s.setting("design").unwrap().as_deref(), expected, "{design:?} {liquid:?}");
+            assert_eq!(s.setting("design.liquid").unwrap(), None);
+        }
+    }
+
+    #[test]
     fn sync_ids_backfilled() {
         let mut s = store_before("CREATE TABLE sync_tombstones");
         s.conn
@@ -3644,6 +3697,32 @@ mod tests {
         store.save_snippet(2, "x", "y").unwrap();
         store.delete_profile(2).unwrap();
         assert_eq!(store.conn.query_row("SELECT COUNT(*) FROM snippets", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+    }
+
+    #[test]
+    fn quick_links_are_kept_per_profile_in_order_and_go_with_the_profile_and_its_reset() {
+        let mut store = store_before("CREATE TABLE quick_links");
+        store.conn.execute_batch("INSERT INTO profiles (id, name, data_store_uuid, created_at) VALUES (1, 'P', 'u1', 5), (2, 'Q', 'u2', 6);").unwrap();
+        store.migrate().unwrap();
+        assert_eq!(store.quick_links(1).unwrap(), None, "nothing saved yet");
+        let links = vec![("B\u{202e}ee".to_owned(), "https://b.test/".to_owned()), ("A".to_owned(), "https://a.test/".to_owned())];
+        store.set_quick_links(1, &links).unwrap();
+        assert_eq!(store.quick_links(1).unwrap().unwrap(), [("Bee".to_owned(), "https://b.test/".to_owned()), links[1].clone()]);
+        store.set_quick_links(1, &[]).unwrap();
+        assert_eq!(store.quick_links(1).unwrap(), Some(vec![]), "an emptied list stays saved");
+        assert_eq!(store.quick_links(2).unwrap(), None, "quick links are per profile");
+        assert!(store.set_quick_links(1, &vec![links[1].clone(); MAX_QUICK_LINKS + 1]).is_err());
+        assert!(store.set_quick_links(3, &links).is_err(), "no such profile");
+        let private = store.create_profile("Private", "u-p", true).unwrap().id;
+        assert!(store.set_quick_links(private, &links).is_err());
+        assert_eq!(store.quick_links(private).unwrap(), None);
+        store.set_quick_links(1, &links).unwrap();
+        assert!(store.export_profile(1).unwrap().contains("\"quick_links\""));
+        store.reset_profile(1, "S").unwrap();
+        assert_eq!(store.quick_links(1).unwrap(), None);
+        store.set_quick_links(2, &links).unwrap();
+        store.delete_profile(2).unwrap();
+        assert_eq!(store.conn.query_row("SELECT COUNT(*) FROM quick_links", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
     }
 
     #[test]

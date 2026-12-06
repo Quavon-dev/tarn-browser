@@ -21,6 +21,7 @@ const THIS_DEVICE: &str = "this computer";
 
 thread_local! {
     static IMPORTING: Cell<bool> = const { Cell::new(false) };
+    static ASKING: Cell<bool> = const { Cell::new(false) };
 }
 
 struct Importing;
@@ -59,8 +60,7 @@ fn target(ui: Ui) -> Option<(bool, store::Id)> {
 }
 
 fn choose(ui: Ui, ix: usize) {
-    let refused = target(ui).is_none_or(|(private, id)| core().import_target(private, id).is_err());
-    ui.import.update(|s| s.step = if refused { Step::Refused } else { Step::Confirm(ix) });
+    ui.import.update(|s| s.step = if can_import(ui) { Step::Confirm(ix) } else { Step::Refused });
 }
 
 fn start(ui: Ui, source: Source, everything: bool) {
@@ -68,9 +68,65 @@ fn start(ui: Ui, source: Source, everything: bool) {
     if IMPORTING.with(|i| i.replace(true)) {
         return ui.import.update(|s| s.step = Step::Done(source.browser.name(), "An import is already running.".into()));
     }
-    let running = Importing;
     let browser = source.browser;
     ui.import.update(|s| s.step = Step::Running(browser.name()));
+    import(ui, profile_id, source, everything, move |report| {
+        let summary = match report {
+            Ok(report) => data::summary(browser.name(), report.as_ref()),
+            Err(_) => REFUSED.into(),
+        };
+        ui.import.update(|s| s.step = Step::Done(browser.name(), summary));
+    });
+}
+
+const REFUSED: &str = "Nothing was imported: this profile can no longer take imported data.";
+
+/// Imports what Tarn can read from `source` into the current space's profile, cookies only with
+/// `everything`, as setup's Continue does; `done` gets the report, `None` when it did not finish in
+/// time, or the refusal as text. False when another import runs or the space cannot take one.
+pub fn import_all(ui: Ui, source: Source, everything: bool, done: impl FnOnce(Result<Option<Report>, String>) + 'static) -> bool {
+    let Some((false, profile_id)) = target(ui) else { return false };
+    if IMPORTING.with(|i| i.replace(true)) {
+        return false;
+    }
+    import(ui, profile_id, source, everything, move |report| done(report.map_err(|_| REFUSED.to_owned())));
+    true
+}
+
+pub fn can_import(ui: Ui) -> bool {
+    target(ui).is_some_and(|(private, id)| core().import_target(private, id).is_ok())
+}
+
+pub enum Answer {
+    Import(Source, bool),
+    Cancelled,
+    /// The space changed while Tarn was asking.
+    Moved,
+}
+
+pub fn ask_import(ui: Ui, source: Source, then: impl FnOnce(Answer) + 'static) {
+    if ASKING.with(|a| a.replace(true)) {
+        return;
+    }
+    let asked = target(ui);
+    let profile = asked.and_then(|(_, id)| core().disk.profile(id).ok()).map(|p| p.name).unwrap_or_default();
+    let data::Confirm { message, detail, cookies } = data::confirm(&source, &profile, THIS_DEVICE);
+    let options = nsh_base::alert_dialog().title(message).description(detail).cancel("cancel", "Cancel").close_on_escape(true);
+    let options = if cookies { options.action("all", "Import All").action("some", "History and Bookmarks Only") } else { options.action("all", "Import") };
+    tarn_nsh_shared::confirm::ask_in(Some(ui.confirmations), options, false, move |answer| {
+        ASKING.with(|a| a.set(false));
+        let everything = match answer.as_deref() {
+            Some("all") => true,
+            Some("some") => false,
+            _ => return then(Answer::Cancelled),
+        };
+        then(if target(ui) == asked { Answer::Import(source, everything) } else { Answer::Moved });
+    });
+}
+
+fn import(ui: Ui, profile_id: store::Id, source: Source, everything: bool, done: impl FnOnce(Result<Option<Report>, data::Refused>) + 'static) {
+    let running = Importing;
+    let browser = source.browser;
     let kinds = Kinds::chosen(&source, everything);
     ui.root.run(|| {
         drop(spawn(async move {
@@ -82,16 +138,16 @@ fn start(ui: Ui, source: Source, everything: bool) {
                 pending.finish(&mut read);
             }
             let (tx, rx) = oneshot::channel::<Report>();
-            let summary = match core().import(profile_id, browser, read, move |r| drop(tx.send(r))) {
-                Ok(()) => match select(rx, Box::pin(timer(IMPORT_TIMEOUT))).await {
-                    Either::Left((report, _)) => data::summary(browser.name(), report.ok().as_ref()),
-                    Either::Right(_) => data::summary(browser.name(), None),
-                },
-                Err(_) => "Nothing was imported: this profile can no longer take imported data.".into(),
+            let report = match core().import(profile_id, browser, read, move |r| drop(tx.send(r))) {
+                Ok(()) => Ok(match select(rx, Box::pin(timer(IMPORT_TIMEOUT))).await {
+                    Either::Left((report, _)) => report.ok(),
+                    Either::Right(_) => None,
+                }),
+                Err(refused) => Err(refused),
             };
             drop(running);
             ui.history.set(Default::default());
-            ui.import.update(|s| s.step = Step::Done(browser.name(), summary));
+            done(report);
             act(ui, |b| b.sync_shared());
         }))
     });
@@ -130,13 +186,13 @@ fn source_rows(ui: Ui, sources: &[Source]) -> View {
 }
 
 /// Loads the browsers found on this computer, for the import rows.
-pub fn load(ui: Ui) {
+fn load(ui: Ui) {
     let sources = std::env::home_dir().map(|home| data::sources(&home)).unwrap_or_default();
     ui.import.set(State { sources, step: Step::Sources });
 }
 
 pub fn panel(ui: Ui) -> AnyElement {
-    popover().child(heading(ui, title("Import Browser Data"))).child(body(ui)).into_element()
+    popover().child(heading(ui, title("Import browser data"))).child(body(ui)).into_element()
 }
 
 pub fn body(ui: Ui) -> View {

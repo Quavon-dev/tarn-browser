@@ -278,6 +278,14 @@ impl WebView {
         self.view.forward();
     }
 
+    pub fn history_list(&self, back: bool) -> Vec<crate::view_policy::HistoryItem> {
+        self.view.history_list(back)
+    }
+
+    pub fn go_to_history(&self, offset: i32, url: &Url) {
+        self.view.go_to_history(offset, url);
+    }
+
     pub fn reload_from_origin(&self) {
         self.view.reload_from_origin();
     }
@@ -306,6 +314,10 @@ impl WebView {
 
     pub fn zoom(&self) -> f64 {
         self.view.zoom()
+    }
+
+    pub fn page_colour(&self) -> Option<u32> {
+        None
     }
 
     pub fn set_zoom(&self, zoom: f64) {

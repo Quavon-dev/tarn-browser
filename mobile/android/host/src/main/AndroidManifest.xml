@@ -18,15 +18,11 @@
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <meta-data android:name="android.webkit.WebView.MetricsOptOut" android:value="true" />
         <activity
-            android:name=".MainActivity"
+            android:name=".BrowserActivity"
             android:exported="true"
             android:launchMode="singleTask"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|locale|layoutDirection|colorMode|touchscreen|mcc|mnc|grammaticalGender"
             android:windowSoftInputMode="adjustResize">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -43,6 +39,28 @@
                 <data android:pathPattern=".*\\..*\\..*\\.tarnspace" />
             </intent-filter>
         </activity>
+        <activity-alias
+            android:name=".MainActivity"
+            android:targetActivity=".BrowserActivity"
+            android:icon="@mipmap/ic_launcher"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".LauncherOriginal"
+            android:targetActivity=".BrowserActivity"
+            android:icon="@mipmap/ic_launcher_original"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
         <activity
             android:name=".PrivateActivity"
             android:exported="false"

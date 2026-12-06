@@ -1,29 +1,32 @@
 // SPDX-FileCopyrightText: The Tarn contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::time::Instant;
 
 use gpui::{
-    AnyElement, AssetSource, Context, Focusable, FontWeight, InteractiveElement, IntoElement, ParentElement, RenderImage, Rgba, SharedString, Stateful,
-    StatefulInteractiveElement, Styled, Window, canvas, div, img, prelude::FluentBuilder, px, relative,
+    AnyElement, AssetSource, Bounds, Context, Focusable, FontWeight, InteractiveElement, IntoElement, ParentElement, PathBuilder, Pixels, RenderImage, Rgba,
+    SharedString, Stateful, StatefulInteractiveElement, Styled, Window, canvas, div, img, point, prelude::FluentBuilder, px, relative,
 };
+use ui::controls::{Depth, Type};
 use ui::controls::{button, field, icon_button, list_row, secure_button, secure_ghost_button, surface, tab_stop, tooltip};
 use ui::glass::GlassExt;
-use ui::icon::{ICON_MEDIUM, ICON_SMALL, Icon, MARK, icon};
+use ui::icon::{ICON_MEDIUM, ICON_SMALL, Icon, MARK, MARK_ORIGINAL, icon};
 use ui::motion::{EXIT, FADE, SLIDE, pop_in, pop_out, progress};
 use ui::motion::{hover_fill, hover_fill_with};
 use ui::text::OneLine;
-use ui::theme::{Elevation, Secure, TEXT, TEXT_SMALL, TEXT_TITLE, Theme};
+use ui::theme::{Elevation, Secure, TEXT, TEXT_QUERY, TEXT_SMALL, Theme, type_scale};
 
 use browser_core::layout::HeldWidths;
+use browser_core::prompts::{TAIL, Tail};
 use engine::{PromptKind, WebView};
 
 use browser_core::command::Section;
 
-mod backdrop;
+pub(crate) mod backdrop;
 
 pub use backdrop::StartBackdrop;
 
@@ -31,7 +34,6 @@ use crate::browser::{Browser, CommandMode, Suggestion, Target};
 use crate::prefs::Pref;
 use crate::profiles::profile_dot;
 use crate::sidebar::site_icon;
-use crate::toolbar::shield_badge;
 
 fn floating() -> gpui::Div {
     ui::controls::raised_secure_surface(Theme::radius_panel(), Elevation::Floating.offset_blur()).mb_2().flex_none().text_size(px(TEXT))
@@ -130,6 +132,10 @@ pub(crate) fn held_width(held: &RefCell<HeldWidths>, view: &Rc<WebView>, width: 
 /// How much the page area's left gutter narrows as the sidebar shows; the sidebar's share of the
 /// page's width is its own width less this.
 const GUTTER_SHIFT: f32 = 2.;
+
+pub(crate) fn page_left(b: &Browser) -> f32 {
+    Theme::frame() - gutter_shift() * b.sidebar_shown()
+}
 
 fn gutter_shift() -> f32 {
     GUTTER_SHIFT.min(Theme::frame())
@@ -327,7 +333,7 @@ fn floating_panel(b: &mut Browser, items: Vec<(Ghost, gpui::Div)>, reduce: bool,
         cards.insert((*ix).min(cards.len()), ghost.into_any_element());
     }
     let frame = Theme::frame();
-    let left = frame - gutter_shift() * b.sidebar_shown();
+    let left = page_left(b);
     let area = div().absolute().top_0().bottom(px(frame)).left(px(left)).right(px(frame)).child(crate::address::measure(b.address.content.clone()));
     div().flex_1().min_h_0().relative().flex().flex_col().p(px(frame)).pt_0().pl(px(left)).text_color(Theme::text()).child(area).children(cards)
 }
@@ -339,16 +345,21 @@ fn page_body(b: &mut Browser, window: &mut Window, blocked: Option<&crate::block
         None => body,
     };
 
+    let typing = b.command_mode.is_some() && !b.inline_editing();
+    let start = typing || b.model.active.is_none();
+    if !start || (typing && !b.suggestions.is_empty()) {
+        b.quick_links_hovered = false;
+    }
     if let Some(editor) = crate::profiles::render_editor(b, window, cx) {
         leaving(editor)
-    } else if let Some(setup) = crate::onboarding::render(b, cx) {
+    } else if let Some(setup) = crate::onboarding::render(b, window, cx) {
         setup
     } else if b.shortcuts_open {
-        leaving(pop_in(div().flex_1().min_h_0().flex().flex_col().child(crate::shortcuts::render(&b.shortcuts_scroll, cx)), "shortcuts", reduce))
+        leaving(pop_in(div().flex_1().min_h_0().flex().flex_col().child(crate::shortcuts::render(b, cx)), "shortcuts", reduce))
     } else if let Some(reader) = crate::reader::render(b, cx) {
         leaving(pop_in(div().flex_1().min_h_0().flex().flex_col().child(reader), "reader", reduce))
-    } else if (b.command_mode.is_some() && !b.inline_editing()) || b.model.active.is_none() {
-        leaving(start(b, reduce, cx))
+    } else if start {
+        leaving(self::start(b, window, reduce, cx))
     } else if let Some(split) = crate::split::render(b, window, cx) {
         split
     } else if let Some(blocked) = blocked {
@@ -468,7 +479,7 @@ fn page_frame() -> gpui::Div {
 
 const MAX_PROMPT_MESSAGE: usize = 600;
 
-fn kind_name(kind: &PromptKind) -> &'static str {
+pub(crate) fn kind_name(kind: &PromptKind) -> &'static str {
     match kind {
         PromptKind::Alert | PromptKind::Confirm | PromptKind::Text { .. } => "confirm",
         PromptKind::Camera => "camera",
@@ -522,11 +533,9 @@ fn prompt_card(b: &Browser, window: &Window, cx: &mut Context<Browser>) -> Optio
         PromptKind::MaliciousDownload { .. } | PromptKind::ResendForm | PromptKind::Alert | PromptKind::Confirm | PromptKind::Text { .. }
     );
     let glyph = Icon::named(browser_core::glyphs::glyph(kind)).unwrap_or(Icon::Info);
-    let tile = div().size(px(30.)).flex_none().flex().items_center().justify_center().rounded(px(Theme::radius_row())).bg(Secure::control()).child(icon(
-        glyph,
-        16.,
-        if warn { Secure::warning() } else { Secure::accent() },
-    ));
+    let tile = ui::controls::tinted_tile(glyph, 32., if warn { Secure::warning() } else { Secure::accent() });
+    let keyed = browser_core::prompts::return_answers(kind);
+    let main = move |button: Stateful<gpui::Div>| if keyed { button.child(ui::controls::key_cap_on("\u{21a9}", Theme::on_accent())) } else { button };
     let answer = |remember: bool, accept: bool| {
         cx.listener(move |b: &mut Browser, _, w, cx| {
             if accept && b.prompt_guarded() {
@@ -549,7 +558,7 @@ fn prompt_card(b: &Browser, window: &Window, cx: &mut Context<Browser>) -> Optio
             .child(secure_ghost_button("prompt-decline", "Deny").on_click(answer(false, false)))
             .child(secure_button("prompt-accept", "Allow Once", !remember_allowed).on_click(answer(false, true)))
             .when(remember_allowed, |d| d.child(secure_button("prompt-remember", "Always Allow", true).on_click(answer(true, true)))),
-        PromptKind::Alert => buttons.child(silence()).child(secure_button("prompt-accept", "OK", true).on_click(answer(false, true))),
+        PromptKind::Alert => buttons.child(silence()).child(main(secure_button("prompt-accept", "OK", true)).on_click(answer(false, true))),
         PromptKind::MaliciousDownload { .. } => buttons
             .child(secure_button("prompt-accept", "Keep Anyway", false).text_color(Secure::danger()).on_click(answer(false, true)))
             .child(secure_button("prompt-decline", "Cancel Download", true).on_click(answer(false, false))),
@@ -564,7 +573,7 @@ fn prompt_card(b: &Browser, window: &Window, cx: &mut Context<Browser>) -> Optio
         _ => buttons
             .child(silence())
             .child(secure_ghost_button("prompt-decline", "Cancel").on_click(answer(false, false)))
-            .child(secure_button("prompt-accept", "OK", true).on_click(answer(false, true))),
+            .child(main(secure_button("prompt-accept", "OK", true)).on_click(answer(false, true))),
     };
     let certificates = match &prompt.kind {
         PromptKind::ClientCertificate { names } => Some(names.clone()),
@@ -589,7 +598,16 @@ fn prompt_card(b: &Browser, window: &Window, cx: &mut Context<Browser>) -> Optio
                         .flex()
                         .flex_col()
                         .gap_0p5()
-                        .child(div().child(div().flex().flex_wrap().gap_x_1().child(div().font_weight(FontWeight::BOLD).child(lead)).child(ask)))
+                        .child(
+                            div().child(
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .gap_x_1()
+                                    .child(div().font_weight(FontWeight::BOLD).child(lead))
+                                    .child(div().text_color(Secure::muted()).child(ask)),
+                            ),
+                        )
                         .when_some(detail, |d, detail| d.child(div().text_size(px(TEXT_SMALL)).text_color(Secure::muted()).child(detail))),
                 )
                 .child(buttons),
@@ -605,7 +623,46 @@ fn prompt_card(b: &Browser, window: &Window, cx: &mut Context<Browser>) -> Optio
                     .on_click(cx.listener(move |b: &mut Browser, _, w, cx| b.choose_certificate(i, w, cx)))
             }))
         });
-    Some((title, card))
+    let tailed = prompt.kind.is_permission().then(|| prompt_tail(b.address.request.clone()));
+    Some((title, div().relative().flex_none().mb_2().child(card.mb_0()).children(tailed)))
+}
+
+fn prompt_tail(request: Rc<Cell<Bounds<Pixels>>>) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |card, _, window, _| {
+            let at = request.get();
+            let f = f32::from;
+            let tail = browser_core::prompts::tail(
+                (f(at.center().x), f(at.top()), f(at.bottom())),
+                (f(card.left()), f(card.right()), f(card.top()), f(card.bottom())),
+                Theme::radius_panel(),
+            );
+            let (x, edge, out) = match tail {
+                _ if at.size.width <= px(0.) => return,
+                Some(Tail::Top(x)) => (card.left() + px(x), card.top(), -1.),
+                Some(Tail::Bottom(x)) => (card.left() + px(x), card.bottom(), 1.),
+                None => return,
+            };
+            let reach = px(TAIL);
+            let (base, tip) = (edge - px(out), edge + reach * out);
+            let mut fill = PathBuilder::fill();
+            fill.move_to(point(x - reach, base));
+            fill.line_to(point(x, tip));
+            fill.line_to(point(x + reach, base));
+            fill.close();
+            let mut rim = PathBuilder::stroke(px(1.));
+            rim.move_to(point(x - reach, edge));
+            rim.line_to(point(x, tip));
+            rim.line_to(point(x + reach, edge));
+            if let (Ok(fill), Ok(rim)) = (fill.build(), rim.build()) {
+                window.paint_path(fill, Secure::surface());
+                window.paint_path(rim, Secure::ring());
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
 }
 
 fn suggestion_tile(b: &Browser, s: &Suggestion, selected: bool) -> gpui::Div {
@@ -622,11 +679,10 @@ fn suggestion_tile(b: &Browser, s: &Suggestion, selected: bool) -> gpui::Div {
         Target::Snippet(_) => Icon::FileText,
         _ => Icon::Search,
     };
-    let fill = if selected { Theme::accent() } else { Theme::control() };
-    let tile = div().size(px(28.)).flex().flex_none().items_center().justify_center().rounded(px(Theme::radius_small() + 2.)).bg(fill);
+    let tile = div().size(px(18.)).flex().flex_none().items_center().justify_center();
     match url {
         Some(url) => tile.child(site_icon(b, &url, 16.)),
-        None => tile.child(icon(glyph, 15., if selected { Theme::on_fill(fill) } else { Theme::muted() })),
+        None => tile.child(icon(glyph, 15., if selected { Theme::text() } else { Theme::faint() })),
     }
 }
 
@@ -651,7 +707,7 @@ pub fn sections(rows: &[Suggestion]) -> Vec<Option<Section>> {
     browser_core::command::section_headers(&rows.iter().map(|s| s.section.unwrap_or_else(|| section(&s.target))).collect::<Vec<_>>())
 }
 
-/// The row's button that opens its actions page; shown on the highlighted or hovered row.
+/// The row's button that opens its actions page; shown on the highlighted row only.
 pub(crate) fn more_button(ix: usize, label: &str, selected: bool) -> Stateful<gpui::Div> {
     div()
         .id(("suggestion-more", ix))
@@ -664,7 +720,7 @@ pub(crate) fn more_button(ix: usize, label: &str, selected: bool) -> Stateful<gp
         .cursor_pointer()
         .relative()
         .child(hover_fill(Theme::radius_small()))
-        .when(!selected, |d| d.opacity(0.).group_hover("suggestion", |s| s.opacity(1.)))
+        .when(!selected, |d| d.invisible())
         .tooltip(tooltip(format!("Actions for {label}"), Some("\u{2192}".into())))
         .child(icon(Icon::Ellipsis, ICON_SMALL, Theme::muted()))
 }
@@ -680,11 +736,34 @@ fn suggestion_row(b: &Browser, ix: usize, s: &Suggestion) -> Stateful<gpui::Div>
         .px_1p5()
         .gap_3()
         .child(suggestion_tile(b, s, selected))
-        .child(div().flex_1().text_color(if rejected { Theme::danger() } else { Theme::text() }).one_line(s.label.clone()))
+        .child(
+            div()
+                .flex_1()
+                .font_weight(ui::theme::weight(type_scale::ROW))
+                .text_color(if rejected { Theme::danger() } else { Theme::text() })
+                .one_line(s.label.clone()),
+        )
         .map(|d| match command {
-            true => d.child(div().flex().flex_none().gap_1().children(ui::controls::key_caps(&s.detail).into_iter().map(ui::controls::key_cap))),
+            true => d.child(
+                div()
+                    .flex_none()
+                    .text_size(px(TEXT_SMALL))
+                    .text_color(if selected { Theme::muted() } else { Theme::faint() })
+                    .child(ui::controls::keys(&s.detail)),
+            ),
             false => d.child(div().max_w(px(260.)).text_size(px(TEXT_SMALL)).text_color(Theme::muted()).one_line(s.detail.clone())),
         })
+}
+
+/// What the keys do in a list of suggestions, said once under it (`browser_core::palette::footer_hints`).
+pub(crate) fn quiet_footer(on_actions: bool) -> gpui::Div {
+    key_footer(browser_core::palette::footer_hints(on_actions))
+}
+
+/// Each key beside what it does, quietly, at the foot of a list: the command bar's and the Library's.
+pub(crate) fn key_footer(hints: &[(&str, &str)]) -> gpui::Div {
+    let hint = |&(key, label): &(&str, &str)| div().flex().items_center().gap_1p5().child(label.to_owned()).child(ui::controls::key_cap(key.to_owned()));
+    div().flex().items_center().justify_end().gap_4().text_size(px(TEXT_SMALL)).text_color(Theme::faint()).children(hints.iter().map(hint))
 }
 
 pub fn suggestion_rows(b: &Browser, more: impl Fn(usize, Stateful<gpui::Div>) -> Stateful<gpui::Div>) -> Vec<Stateful<gpui::Div>> {
@@ -704,85 +783,54 @@ pub fn suggestion_rows(b: &Browser, more: impl Fn(usize, Stateful<gpui::Div>) ->
         .collect()
 }
 
-pub(crate) static MARK_IMAGE: LazyLock<Option<Arc<RenderImage>>> = LazyLock::new(|| {
-    let svg = ui::icon::Assets.load(MARK).ok()??;
-    pixmap_image(crate::shield_card::rasterize(std::str::from_utf8(&svg).ok()?, 192, false)?)
-});
+pub(crate) static MARK_IMAGES: [LazyLock<Option<Arc<RenderImage>>>; 2] =
+    [LazyLock::new(|| mark_image(MARK, 192)), LazyLock::new(|| mark_image(MARK_ORIGINAL, 192))];
 
-/// The mark as contours without its sky, set on Liquid Glass, which takes the sky's place: light
-/// lines on dark glass, dark lines on light glass.
+static ORIGINAL_LOGO: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn set_original_logo(original: bool) {
+    ORIGINAL_LOGO.store(original, Ordering::Relaxed);
+}
+
+pub(crate) fn original_logo() -> bool {
+    ORIGINAL_LOGO.load(Ordering::Relaxed)
+}
+
+/// The brand mark the user chose, rasterized, or its SVG when that fails.
+pub(crate) fn chosen_mark() -> gpui::Img {
+    let original = original_logo();
+    MARK_IMAGES[usize::from(original)].clone().map_or_else(|| img(if original { MARK_ORIGINAL } else { MARK }), img)
+}
+
+pub(crate) fn mark_image(path: &str, side: u32) -> Option<Arc<RenderImage>> {
+    let svg = ui::icon::Assets.load(path).ok()??;
+    pixmap_image(crate::shield_card::rasterize(std::str::from_utf8(&svg).ok()?, side, false)?)
+}
+
+/// The mark as one outline without its tile, shown on Liquid Glass: light on a dark page, dark on a
+/// light one.
 static GLASS_MARK_IMAGES: LazyLock<[Option<Arc<RenderImage>>; 2]> = LazyLock::new(|| [glass_mark(255.), glass_mark(40.)]);
 
 fn glass_mark(ink: f32) -> Option<Arc<RenderImage>> {
     let svg = ui::icon::Assets.load(MARK).ok()??;
     let svg = std::str::from_utf8(&svg).ok()?;
-    let sky = r##"<path d="M0 0L1024 0L1024 1024L0 1024L0 0Z" fill="#ECE3DF"/>"##;
-    svg.contains(sky).then_some(())?;
-    let pixmap = crate::shield_card::rasterize(&svg.replace(sky, ""), 192, false)?;
-    pixmap_image(contours(&pixmap, ink)?)
-}
-
-/// The shapes as contours in `ink` on a faint frost, for the mark drawn as glass. Edges along the
-/// mark's own rounded outline are left out, and lines are thickened so they read at small sizes.
-fn contours(src: &resvg::tiny_skia::Pixmap, ink: f32) -> Option<resvg::tiny_skia::Pixmap> {
-    let (w, h) = (src.width() as usize, src.height() as usize);
-    let side = w as f32;
-    let radius = mark_radius(side);
-    let inside = |x: usize, y: usize| {
-        let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
-        let (cx, cy) = (px.clamp(radius, side - radius), py.clamp(radius, side - radius));
-        let corner = radius - ((px - cx).powi(2) + (py - cy).powi(2)).sqrt();
-        corner.min(px).min(py).min(side - px).min(side - py)
-    };
-    let px = |x: usize, y: usize| {
-        let p = &src.data()[(y * w + x) * 4..][..4];
-        let a = f32::from(p[3]) / 255.;
-        let l = if a > 0. { (0.3 * f32::from(p[0]) + 0.59 * f32::from(p[1]) + 0.11 * f32::from(p[2])) / a } else { 0. };
-        (a, l)
-    };
-    let mut lines = vec![0f32; w * h];
-    for y in 1..h - 1 {
-        for x in 1..w - 1 {
-            if inside(x, y) < 3. {
-                continue;
-            }
-            let (a, l) = px(x, y);
-            let edge = [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)]
-                .iter()
-                .map(|&(nx, ny)| {
-                    let (na, nl) = px(nx, ny);
-                    ((na - a).abs() * 255.).max((nl * na - l * a).abs() * 0.9)
-                })
-                .fold(0., f32::max);
-            lines[y * w + x] = (edge / 40.).clamp(0., 1.);
-        }
-    }
-    let mut out = resvg::tiny_skia::Pixmap::new(src.width(), src.height())?;
-    let data = out.data_mut();
-    for y in 1..h - 1 {
-        for x in 1..w - 1 {
-            let thick = (y - 1..=y + 1).flat_map(|yy| (x - 1..=x + 1).map(move |xx| (xx, yy))).map(|(xx, yy)| lines[yy * w + xx]).fold(0., f32::max);
-            let line = lines[y * w + x].max(thick * 0.75);
-            let alpha = (px(x, y).0 * 0.14).max(line * 0.9);
-            let (v, a) = ((alpha * ink).round() as u8, (alpha * 255.).round() as u8);
-            data[(y * w + x) * 4..][..4].copy_from_slice(&[v, v, v, a]);
-        }
-    }
-    Some(out)
-}
-
-/// The corner radius of a mark `side` units wide: its app-icon corners, 230 of 1024.
-fn mark_radius(side: f32) -> f32 {
-    side * 230. / 1024.
+    let path = |start: &str| svg.split_once(start).and_then(|(_, rest)| rest.split_once('"')).map(|(d, _)| d);
+    let shape = path(r#"<path id="shape" d=""#)?;
+    let water = svg.split_once(r#"" fill="url(#water)""#).and_then(|(before, _)| before.rsplit_once(r#"d=""#)).map(|(_, d)| d);
+    let wave = water.and_then(|d| d.strip_suffix("V82H2Z"))?;
+    let c = ink.round() as u8;
+    let glass = format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 100 100"><defs><clipPath id="s"><path d="{shape}"/></clipPath></defs><g transform="translate(50 50) scale(1.5) translate(-50 -46.4)" fill="none" stroke="#{c:02x}{c:02x}{c:02x}" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="{shape}" fill="#{c:02x}{c:02x}{c:02x}" fill-opacity=".12"/><path d="{wave}" clip-path="url(#s)"/></g></svg>"##
+    );
+    pixmap_image(crate::shield_card::rasterize(&glass, 192, false)?)
 }
 
 fn start_mark() -> gpui::AnyElement {
-    const SIDE: f32 = 64.;
+    const SIDE: f32 = 40.;
+    const GLASS_SIDE: f32 = 48.;
     match (Theme::liquid(), GLASS_MARK_IMAGES[usize::from(Theme::is_light())].clone()) {
-        (Some(_), Some(mark)) => {
-            ui::glass::control(div().relative().size(px(SIDE)).flex_none(), mark_radius(SIDE)).child(img(mark).size_full()).into_any_element()
-        }
-        _ => MARK_IMAGE.clone().map_or_else(|| img(MARK), img).w(px(SIDE)).h(px(SIDE)).flex_none().into_any_element(),
+        (Some(_), Some(mark)) if !original_logo() => img(mark).size(px(GLASS_SIDE)).flex_none().into_any_element(),
+        _ => chosen_mark().w(px(SIDE)).h(px(SIDE)).flex_none().into_any_element(),
     }
 }
 
@@ -801,7 +849,14 @@ pub(crate) fn pixmap_image(pixmap: resvg::tiny_skia::Pixmap) -> Option<Arc<Rende
     Some(Arc::new(RenderImage::new([image::Frame::new(image::RgbaImage::from_raw(width, height, bgra)?)])))
 }
 
-fn start(b: &Browser, reduce: bool, cx: &mut Context<Browser>) -> AnyElement {
+/// The card is built without Liquid Glass: the platform draws its glass below the start page's
+/// backdrop, which would show through the card.
+fn start(b: &Browser, window: &Window, reduce: bool, cx: &mut Context<Browser>) -> AnyElement {
+    let mark = start_mark();
+    Theme::without_liquid(|| start_card(b, window, reduce, mark, cx))
+}
+
+fn start_card(b: &Browser, window: &Window, reduce: bool, mark: AnyElement, cx: &mut Context<Browser>) -> AnyElement {
     let typing = b.command_mode.is_some() && !b.inline_editing();
     let input: AnyElement =
         if typing { b.command.clone().into_any_element() } else { div().text_color(Theme::faint()).child("Search or enter address").into_any_element() };
@@ -814,12 +869,11 @@ fn start(b: &Browser, reduce: bool, cx: &mut Context<Browser>) -> AnyElement {
             .flex()
             .items_center()
             .gap_1p5()
-            .rounded_full()
-            .border_1()
-            .border_color(Theme::surface_edge())
+            .rounded(px(Theme::radius_control(28.)))
+            .sunken(Theme::radius_control(28.))
             .text_size(px(TEXT_SMALL))
             .text_color(Theme::muted())
-            .map(|d| ui::glass::control(d, 14.))
+            .map(|d| ui::glass::control(d, Theme::radius_control(28.)))
     };
     let suggestions = div()
         .id("start-suggestions")
@@ -844,14 +898,13 @@ fn start(b: &Browser, reduce: bool, cx: &mut Context<Browser>) -> AnyElement {
     let (space_at, shield_at) = (std::rc::Rc::<std::cell::Cell<_>>::default(), std::rc::Rc::<std::cell::Cell<_>>::default());
     let card = ui::controls::glass_surface(Theme::radius_card())
         .id("start-card")
-        .border_color(Theme::accent_soft())
         .w_full()
         .min_h_0()
         .flex()
         .flex_col()
         .map(|d| match Theme::liquid() {
             Some(_) => ui::glass::control(d, Theme::radius_card()),
-            None => d.panel_fill(Theme::radius_card(), Theme::surface(), Some(Elevation::Modal.offset_blur()), Theme::surface_gradient()),
+            None => ui::glass::floating(d.panel_fill(Theme::radius_card(), Theme::surface(), None, Theme::surface_gradient()), Theme::radius_card()),
         })
         .text_size(px(TEXT))
         .when(!typing, |d| d.cursor_pointer().on_click(cx.listener(|b, _, w, cx| b.open_command(CommandMode::NewTab, w, cx))))
@@ -863,46 +916,51 @@ fn start(b: &Browser, reduce: bool, cx: &mut Context<Browser>) -> AnyElement {
                 .flex()
                 .items_center()
                 .gap_3()
-                .text_size(px(TEXT_TITLE))
+                .text_size(px(TEXT_QUERY))
                 .on_key_down(cx.listener(|b, e: &gpui::KeyDownEvent, _, cx| b.suggestion_key(e, cx)))
-                .child(icon(Icon::Search, ICON_MEDIUM, Theme::accent()))
+                .child(icon(Icon::Search, ICON_MEDIUM, Theme::muted()))
                 .child(ui::motion::shake(div().flex_1().overflow_hidden().child(input), ("start-shake", b.rejected), b.rejected == 0 || reduce))
                 .when(b.rejected > 0 && reduce, |d| {
                     d.child(div().flex_none().text_size(px(TEXT_SMALL)).text_color(Theme::danger()).child(browser_core::palette::INVALID_ADDRESS))
                 }),
         )
         .when(typing && !b.suggestions.is_empty(), |d| d.child(suggestions))
-        .child(
-            div()
-                .flex_none()
-                .px_3()
-                .pb_3()
-                .when(typing && !b.suggestions.is_empty(), |d| d.pt_1())
-                .flex()
-                .items_center()
-                .justify_between()
-                .child(
-                    tab_stop(chip(div()).id("start-space"))
-                        .cursor_pointer()
-                        .relative()
-                        .child(hover_fill(Theme::radius_row()))
-                        .tooltip(tooltip("Space Options", None))
-                        .child(profile_dot(&color, 8.))
-                        .child(icon(Icon::Folder, 12., Theme::muted()))
-                        .child(space)
-                        .child(crate::address::measure(space_at.clone()))
-                        .on_click(cx.listener(move |b, _, w, cx| {
-                            b.menu_at = Some(space_at.get());
-                            b.space_menu(b.model.space_ix, w, cx);
-                            b.keep_command_focus(typing, w, cx);
-                        })),
-                )
-                .child(tab_stop(start_shield(level)).child(crate::address::measure(shield_at.clone())).on_click(cx.listener(move |b, _, w, cx| {
-                    b.menu_at = Some(shield_at.get());
-                    b.shield_menu(w, cx);
-                    b.keep_command_focus(typing, w, cx);
-                }))),
-        );
+        .when(typing && !b.suggestions.is_empty(), |d| {
+            d.child(quiet_footer(b.actions_page.is_some()).flex_none().h(px(34.)).px_4().border_t_1().border_color(Theme::hairline()))
+        })
+        .when(!typing || b.suggestions.is_empty(), |d| {
+            d.child(
+                div()
+                    .flex_none()
+                    .px_3()
+                    .pb_3()
+                    .when(typing && !b.suggestions.is_empty(), |d| d.pt_1())
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        tab_stop(chip(div()).id("start-space"))
+                            .cursor_pointer()
+                            .relative()
+                            .child(hover_fill(Theme::radius_row()))
+                            .tooltip(tooltip("Space Options", None))
+                            .child(profile_dot(&color, 8.))
+                            .child(icon(Icon::Folder, 12., Theme::muted()))
+                            .child(space)
+                            .child(crate::address::measure(space_at.clone()))
+                            .on_click(cx.listener(move |b, _, w, cx| {
+                                b.menu_at = Some(space_at.get());
+                                b.space_menu(b.model.space_ix, w, cx);
+                                b.keep_command_focus(typing, w, cx);
+                            })),
+                    )
+                    .child(tab_stop(start_shield(level)).child(crate::address::measure(shield_at.clone())).on_click(cx.listener(move |b, _, w, cx| {
+                        b.menu_at = Some(shield_at.get());
+                        b.shield_menu(w, cx);
+                        b.keep_command_focus(typing, w, cx);
+                    }))),
+            )
+        });
     let servers = b.devtools_on().then(|| {
         let ports = b.local_servers.clone().unwrap_or_default();
         surface(Theme::radius_panel())
@@ -945,8 +1003,8 @@ fn start(b: &Browser, reduce: bool, cx: &mut Context<Browser>) -> AnyElement {
         .pt(relative(0.22))
         .px_4()
         .pb_4()
-        .gap_7()
-        .child(start_mark())
+        .gap(px(22.))
+        .child(mark)
         .child(pop_in(
             div()
                 .relative()
@@ -961,6 +1019,8 @@ fn start(b: &Browser, reduce: bool, cx: &mut Context<Browser>) -> AnyElement {
             ("start-card", typing as usize),
             reduce,
         ))
+        .children((!typing).then(|| pinned_tiles(b, cx)).flatten())
+        .children(crate::quick_links::row(b, typing, cx))
         .children(servers);
     b.search_fx.update(cx, |fx, _| fx.reduce = reduce);
     div()
@@ -972,6 +1032,7 @@ fn start(b: &Browser, reduce: bool, cx: &mut Context<Browser>) -> AnyElement {
         })
         .child(b.start_backdrop.clone())
         .child(column)
+        .children(crate::quick_links::card(b, window, cx))
         .into_any_element()
 }
 
@@ -1071,6 +1132,42 @@ impl Motion {
     }
 }
 
+/// The current space's pinned tabs as tiles under the start card; one click shows the tab.
+fn pinned_tiles(b: &Browser, cx: &mut Context<Browser>) -> Option<gpui::Div> {
+    let pins: Vec<_> = browser_core::sidebar::start_pins(&b.model).into_iter().filter_map(|key| Some((key, b.model.tab(key)?))).collect();
+    (!pins.is_empty()).then(|| {
+        let tiles = pins.into_iter().map(|(key, t)| {
+            let title = SharedString::from(crate::tabs::display_title(t));
+            tab_stop(div().id(("start-pin", t.id as u64)))
+                .relative()
+                .min_w_0()
+                .pt_2p5()
+                .pb_2()
+                .px_1()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(7.))
+                .rounded(px(Theme::radius_tile()))
+                .cursor_pointer()
+                .occlude()
+                .child(hover_fill(Theme::radius_tile()))
+                .child(div().size(px(40.)).flex().items_center().justify_center().child(crate::sidebar::tab_icon(b, &t.url, 40., false)))
+                .child(div().w_full().flex().justify_center().text_size(px(TEXT_SMALL)).text_color(Theme::muted()).child(div().one_line(title.clone())))
+                .tooltip(tooltip(title, None))
+                .on_click(cx.listener(move |b, _, w, cx| b.switch_to(key, w, cx)))
+        });
+        div()
+            .w(px(680.))
+            .max_w_full()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(div().mx_1().type_style(type_scale::SECTION).text_color(Theme::muted()).child("Pinned"))
+            .child(div().grid().grid_cols(browser_core::sidebar::START_PINS as u16).gap(px(10.)).children(tiles))
+    })
+}
+
 /// The start card's Shield level, in the fixed security palette (threat model S29).
 fn start_shield(level: shield::ShieldLevel) -> Stateful<gpui::Div> {
     div()
@@ -1080,20 +1177,18 @@ fn start_shield(level: shield::ShieldLevel) -> Stateful<gpui::Div> {
         .flex()
         .items_center()
         .gap_1p5()
-        .rounded_full()
-        .border_1()
-        .border_color(Secure::hairline())
+        .rounded(px(Theme::radius_control(28.)))
         .bg(Secure::chip())
-        .map(|d| ui::glass::control(d, 14.))
+        .map(|d| crate::toolbar::secure_field(d, Theme::radius_control(28.)))
         .cursor_pointer()
         .relative()
-        .child(hover_fill_with(999., Secure::hover(), Secure::pressed()))
-        .tooltip(tooltip(format!("Shield: {} — Change Level", shield_badge(level)), None))
+        .child(hover_fill_with(Theme::radius_control(28.), Secure::hover(), Secure::pressed()))
+        .tooltip(tooltip(format!("Shield: {} — Change Level", level.label()), None))
         .font_family(ui::theme::SYSTEM_FONT)
         .text_size(px(TEXT_SMALL))
         .text_color(Secure::muted())
         .child(icon(Icon::Shield, 12., Secure::muted()))
-        .child(shield_badge(level))
+        .child(level.label())
 }
 
 /// Height of the search row the effect frames; flames rise from its top edge.
@@ -1178,6 +1273,22 @@ impl gpui::Render for SearchFx {
 
 #[test]
 fn the_start_page_mark_is_drawn_ready() {
-    let mark = MARK_IMAGE.as_ref().expect("the bundled mark rasterizes");
-    assert_eq!(mark.size(0), gpui::size(gpui::DevicePixels(192), gpui::DevicePixels(192)));
+    for mark in &MARK_IMAGES {
+        let mark = mark.as_ref().expect("the bundled mark rasterizes");
+        assert_eq!(mark.size(0), gpui::size(gpui::DevicePixels(192), gpui::DevicePixels(192)));
+    }
+}
+
+#[test]
+fn the_glass_mark_is_drawn_from_the_brand_mark() {
+    assert!(glass_mark(255.).is_some() && glass_mark(40.).is_some(), "the mark's outline and water line are found");
+}
+
+#[test]
+fn either_logo_is_drawn_as_chosen() {
+    assert!(MARK_IMAGES.iter().all(|image| image.is_some()), "both marks rasterize");
+    set_original_logo(true);
+    assert!(original_logo());
+    set_original_logo(false);
+    assert!(!original_logo());
 }

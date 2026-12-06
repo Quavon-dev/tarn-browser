@@ -23,7 +23,7 @@ pub trait Host: Copy + 'static {
     fn export(self, markdown: String);
 }
 
-/// Settings › Browsing › Notes: the current profile's notes with a search field, each with its title and a
+/// The Notes page of the Library: the current profile's notes with a search field, each with its title and a
 /// line of text, and a form to write or edit one.
 pub fn pane<H: Host>(host: H) -> AnyElement {
     let rev = signal(0u64);
@@ -125,7 +125,7 @@ pub fn pane<H: Host>(host: H) -> AnyElement {
             view()
                 .gap_2()
                 .child(top)
-                .when(has_notes, |v| v.child(signal_field("Search notes", query)).child(segmented(sorts)))
+                .when(has_notes, |v| v.child(signal_field("Search notes", query)).child(segmented("notes-sort", sorts)))
                 .child(list)
                 .child(dynamic(move || (has_notes && !editing.get()).then(|| view().flex_row().child(add()))))
                 .child(editor),

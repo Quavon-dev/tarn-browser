@@ -11,6 +11,7 @@ impl Browser {
         self.new_tab_group = None;
         self.overlay_exit = None;
         self.shortcuts_open = false;
+        (self.shortcut_recording, self.shortcut_error) = (None, None);
         let text = match mode {
             CommandMode::Current => {
                 self.active_view().and_then(|v| v.url()).map(String::from).or_else(|| self.model.active_tab().map(|t| t.url.clone())).unwrap_or_default()
@@ -91,7 +92,9 @@ impl Browser {
         self.command_mode = None;
         self.history_text_search = None;
         self.profile_editor = None;
+        self.quick_link_card = None;
         self.shortcuts_open = false;
+        (self.shortcut_recording, self.shortcut_error) = (None, None);
         self.tab_switcher = None;
         self.reader = self.reader.take().filter(|r| field || crate::reader::keeps_reader(covered, r.speaking()));
         window.focus(&self.focus);
@@ -403,7 +406,7 @@ impl Browser {
             reopenable: !idle(&crate::ReopenClosedTab),
             duplicates: !self.duplicate_tabs().is_empty(),
             no_tab: tab.is_none(),
-            no_page: self.model.active.and_then(|k| self.tab_url(k)).is_none(),
+            no_page: self.model.active.and_then(|k| self.tab_url(k)).is_none_or(|url| url.is_empty()),
             private: self.model.private(),
             muted: self.model.active.filter(|_| !idle(&crate::menubar::ToggleMute)).map(|k| self.tab_muted(k)),
             custom_title: tab.is_some_and(|t| !t.custom_title.is_empty()),
@@ -420,6 +423,9 @@ impl Browser {
             mini_window: self.link_peek.mini_window(),
             side_panel: self.side_panel.is_some(),
             live_folder: browser_core::live_folder::active_folder(&self.model).map(|(_, live)| live),
+            back: !idle(&crate::Back),
+            forward: !idle(&crate::Forward),
+            quick_links: self.pref(crate::prefs::Pref::QuickLinks),
             ..Default::default()
         }
     }

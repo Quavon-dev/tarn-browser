@@ -32,6 +32,7 @@ use std::rc::Rc;
 
 use browser_core::closed::{Closed, ClosedGroup, ClosedTab};
 use browser_core::command::{ENGINES, Input, classify_input, engine_key};
+use browser_core::https_page::{Failure, HttpsPage, Upgrade};
 use browser_core::prefs::{self, Switch};
 use browser_core::prompts::Prompt;
 use browser_core::suggest;
@@ -64,12 +65,16 @@ pub struct Page {
     pub can_back: bool,
     pub can_forward: bool,
     pub loading: bool,
+    pub opening: bool,
     pub load: Option<(String, u64)>,
     pub level: ShieldLevel,
     /// The user paused ad, tracker and cookie-banner blocking on the site of the shell's last load.
     pub paused: bool,
     pub blocked: Option<blocking::BlockedPage>,
     pub cert: Option<browser_core::cert_error::CertPage>,
+    /// The page for a plain-HTTP load the site's Shield level kept from showing.
+    pub https: Option<browser_core::https_page::HttpsPage>,
+    pub upgrade: Upgrade,
     pub zoom: f64,
     pub found: Option<u64>,
     pub error: Option<String>,
@@ -548,6 +553,7 @@ impl Browser {
         let paused = !self.filtered(key, url);
         let page = self.pages.entry(key).or_default();
         let was_loading = page.loading;
+        page.opening = url != START_URL && (page.url.is_empty() || page.url == START_URL);
         page.load = Some((url.to_owned(), seq));
         page.link = false;
         page.file = page.opened_file.as_deref() == Some(url);
@@ -556,6 +562,8 @@ impl Browser {
         page.paused = paused;
         page.blocked = None;
         page.cert = None;
+        page.https = None;
+        page.upgrade.clear();
         page.error = None;
         page.found = None;
         if page.url.is_empty() {
@@ -580,7 +588,7 @@ impl Browser {
     pub fn navigate_in(&mut self, text: &str, new_tab: bool) {
         let Some((private, profile)) = self.profile_of_space() else { return };
         let blank = self.active_page().is_none_or(|p| p.url.is_empty() || p.url == START_URL);
-        let new_tab = new_tab && !blank;
+        let new_tab = new_tab && !self.new_tab_reuses();
         let input = match self.typed_input(text) {
             Some(Input::Navigate(url)) => Some(Input::Navigate(self.core.clean_counted_url(Some((private, profile)), url))),
             input => input,
@@ -646,7 +654,7 @@ impl Browser {
         if !burner && !closed.is_empty() {
             let text = browser_core::toast::closed(group.is_some(), closed.len());
             let serial = self.model.push_closed(Closed { private, profile_id, space_id: first.space_id, tabs: closed, group });
-            self.show_toast(text, Some(ToastAction::Undo(serial)));
+            self.show_toast_as(browser_core::toast::Tone::Undo, text, Some(ToastAction::Undo(serial)));
         }
         self.model.reload_space(&self.core);
         // A tab still open and still the next one stays active, with its Reader.
@@ -877,6 +885,17 @@ impl Browser {
         self.command("forward", Value::Null);
     }
 
+    pub fn read_history(&mut self, back: bool) {
+        self.command(browser_core::page_history::READ, serde_json::json!({ "back": back }));
+    }
+
+    /// Goes to a page of the list `key` answered with, while that tab is still the active one.
+    pub fn go_to_history(&mut self, key: TabKey, entry: &browser_core::page_history::Entry) {
+        if self.model.active == Some(key) {
+            self.command(browser_core::page_history::GO, entry.go_args());
+        }
+    }
+
     pub fn reload(&mut self) {
         let dev = self.model.active.is_some_and(|k| self.is_dev_tab(k));
         self.command(if dev { "reloadFromOrigin" } else { "reload" }, Value::Null);
@@ -891,6 +910,7 @@ impl Browser {
         let Some(key) = self.model.active else { return };
         if let Some(page) = self.pages.get_mut(&key).filter(|p| p.loading) {
             page.loading = false;
+            page.opening = false;
             self.ext_loading(key, false);
         }
     }
@@ -943,6 +963,13 @@ impl Browser {
 
     pub fn active_page(&self) -> Option<&Page> {
         self.model.active.and_then(|k| self.pages.get(&k))
+    }
+
+    /// Whether New Tab keeps the current tab, which shows no page, instead of opening another.
+    pub fn new_tab_reuses(&self) -> bool {
+        let page = self.active_page();
+        let pending = page.and_then(|p| p.load.as_ref()).map(|l| l.0.as_str());
+        self.model.new_tab_reuses(page.map_or("", |p| p.url.as_str()), pending, &self.splits).is_some()
     }
 
     pub fn site_host(&self) -> Option<String> {
@@ -1156,6 +1183,9 @@ impl Browser {
         let was_loading = self.pages.get(&key).is_some_and(|p| p.loading);
         self.on_page_event(key, name, data);
         let loading = self.pages.get(&key).is_some_and(|p| p.loading);
+        if !loading && let Some(page) = self.pages.get_mut(&key) {
+            page.opening = false;
+        }
         if loading != was_loading {
             self.ext_loading(key, loading);
         }
@@ -1185,10 +1215,18 @@ impl Browser {
                 }
             }
             "failed" => {
+                let url = Url::parse(&text("url")).ok();
+                let level = url.as_ref().map(|u| self.level_for(key, u.as_str()));
                 let page = self.pages.entry(key).or_default();
                 page.loading = false;
                 suggest::typed_visit(&mut page.typed, &text("url"));
-                page.error = Some(text("message"));
+                let failure = Failure::from_event(data["domain"].as_str(), None, &text("message"));
+                let https = url.zip(level).and_then(|(u, l)| page.upgrade.failed(&u, l, failure, &text("message")));
+                page.upgrade.clear();
+                match https {
+                    Some(https) => page.https = Some(https),
+                    None => page.error = Some(text("message")),
+                }
             }
             "certificate_error" => self.on_cert_error(key, data),
             "blocked" if data["popup"].as_bool() == Some(true) => {
@@ -1215,7 +1253,7 @@ impl Browser {
                     page.loading = false;
                     suggest::typed_visit(&mut page.typed, &text("url"));
                 }
-                self.on_blocked(key, &text("url"), &text("reason"));
+                self.on_blocked(key, &text("url"), &text("reason"), data["user"].as_bool() == Some(true));
             }
             "external" => self.notice = Some(Notice::External { url: text("url"), origin: text("origin") }),
             "popup" | link_peek::PEEK_EVENT if self.model.agent_profile.is_some() => {}
@@ -1291,7 +1329,10 @@ impl Browser {
         }
         page.can_back = data["canGoBack"].as_bool().unwrap_or(false);
         page.can_forward = data["canGoForward"].as_bool().unwrap_or(false);
-        page.loading = !finished;
+        if !finished && url != START_URL {
+            page.opening = false;
+        }
+        page.loading = !finished || (page.opening && url == START_URL);
         if !finished && url != START_URL && matches!(&self.notice, Some(Notice::Open { key: k, .. }) if *k == key) {
             self.notice = None;
         }
@@ -1304,6 +1345,8 @@ impl Browser {
         } else {
             page.error = None;
             page.cert = None;
+            page.https = None;
+            page.upgrade.clear();
             let host = Url::parse(&url).ok().and_then(|u| u.host_str().map(|h| h.trim_end_matches('.').to_ascii_lowercase()));
             page.prompts.retain(|p| {
                 let keep = p.kind == extensions::PROMPT_KIND && host.as_deref() == Some(p.origin.as_str());
@@ -1343,9 +1386,17 @@ impl Browser {
         }
     }
 
-    fn on_blocked(&mut self, key: TabKey, url: &str, reason: &str) {
+    fn on_blocked(&mut self, key: TabKey, url: &str, reason: &str, user: bool) {
         let message = match reason {
             "rebuild" => return self.load(key, url),
+            "https_only" if user => {
+                let refused = Url::parse(url).ok().and_then(|u| HttpsPage::refused(&u, self.level_for(key, u.as_str())));
+                if let (Some(https), Some(page)) = (refused, self.pages.get_mut(&key)) {
+                    page.https = Some(https);
+                    return;
+                }
+                "This site is set to HTTPS only; the insecure address was blocked."
+            }
             "https_only" => "This site is set to HTTPS only; the insecure address was blocked.",
             "shield" => "Shield blocked this address.",
             "local_network" => {

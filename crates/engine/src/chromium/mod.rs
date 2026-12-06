@@ -92,3 +92,8 @@ pub fn set_root(root: &std::path::Path) {
 }
 
 pub use view::{EditCommand, WebView};
+
+/// Whether Chromium could not start in this run, as without its framework in the bundle.
+pub fn failed() -> bool {
+    runtime::failed()
+}

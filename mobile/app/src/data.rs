@@ -32,9 +32,9 @@ pub trait Platform: WebsiteData {
         false
     }
 
-    /// Opens the private space in another process: `Some(started)`, or `None` when the shell
-    /// opens it in place.
-    fn open_private_space() -> Option<bool> {
+    /// Opens the private space in another process, which takes `looks` (`prefs::looks`):
+    /// `Some(started)`, or `None` when the shell opens it in place.
+    fn open_private_space(_looks: &str) -> Option<bool> {
         None
     }
 
@@ -74,8 +74,8 @@ impl Platform for tarn_mobile_android::Data {
         true
     }
 
-    fn open_private_space() -> Option<bool> {
-        Some(tarn_mobile_android::open_private_space())
+    fn open_private_space(looks: &str) -> Option<bool> {
+        Some(tarn_mobile_android::open_private_space(looks))
     }
 
     fn close_private_space() -> Option<bool> {

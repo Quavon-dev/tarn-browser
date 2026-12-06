@@ -29,6 +29,9 @@ impl tarn_nsh_shared::space_share::Host for Spaces {
             Vec::new()
         });
     }
+    fn confirmations(self) -> tarn_nsh_shared::confirm::Confirmations {
+        self.0.confirmations
+    }
 }
 
 pub(in crate::ui) fn import(ui: Ui) {

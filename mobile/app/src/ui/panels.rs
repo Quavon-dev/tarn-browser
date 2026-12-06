@@ -16,6 +16,7 @@ use nsh_core::keymap::When;
 use nsh_core::prelude::*;
 use serde_json::{Value, json};
 use shield::ShieldLevel;
+use tarn_nsh_shared::motion::Grows;
 
 use super::controls::icon;
 use super::sheets;
@@ -28,7 +29,7 @@ use crate::theme::{GAP, SHEET_WIDTH, Secure, TAB_MIN_WIDTH, TAB_PREVIEW_HEIGHT, 
 use tarn_nsh_shared::appearance::choice_row;
 use tarn_nsh_shared::controls::{Segment, choices, described, empty, empty_state, list_row, row_action, section_with};
 use tarn_nsh_shared::icons as glyphs;
-use tarn_nsh_shared::panes::{self, Fold, Hit, Pane, TABS};
+use tarn_nsh_shared::panes::{self, Fold, Folds, Hit, Pane, TABS};
 
 const FIND_RADIUS: f32 = 12.;
 const SAFE_BROWSING_NOTE: &str = if cfg!(target_os = "android") {
@@ -50,12 +51,16 @@ fn title(screen: Screen) -> &'static str {
     match screen {
         Screen::Browse | Screen::Find => "",
         Screen::Share => "Share",
+        Screen::PageHistory => "Page History",
         Screen::Tabs => "Tabs",
         Screen::Menu => "Menu",
         Screen::Shield => "Shield",
         Screen::Settings => "Settings",
         Screen::History => "History",
         Screen::Downloads => "Downloads",
+        Screen::Notes => "Notes",
+        Screen::SnippetList => "Snippets",
+        Screen::Shortcuts => "Keyboard Shortcuts",
         Screen::Spaces => "Spaces and Profiles",
         Screen::Extensions => "Extensions",
         other => sheets::heading_for(other).unwrap_or_default(),
@@ -85,11 +90,14 @@ pub fn panel(ui: Ui) -> impl IntoElement {
 fn sheet_body(ui: Ui, screen: Screen) -> Option<AnyElement> {
     Some(match screen {
         Screen::Tabs => tabs(ui).into_element(),
-        Screen::Menu => menu(ui).into_element(),
+        Screen::Menu => super::menu::menu(ui).into_element(),
         Screen::Shield => site_shield(ui).into_element(),
         Screen::Settings => settings(ui).into_element(),
         Screen::History => history(ui).into_element(),
         Screen::Downloads => downloads(ui).into_element(),
+        Screen::Notes => view().child(tarn_nsh_shared::notes::pane(Notes(ui))).into_element(),
+        Screen::SnippetList => view().child(tarn_nsh_shared::snippets::pane(Notes(ui))).into_element(),
+        Screen::Shortcuts => super::mac::shortcuts().into_element(),
         Screen::Spaces => spaces(ui).into_element(),
         Screen::Reader => sheets::reader(ui).into_element(),
         Screen::FindTabs => sheets::find_tabs(ui).into_element(),
@@ -100,10 +108,11 @@ fn sheet_body(ui: Ui, screen: Screen) -> Option<AnyElement> {
         Screen::Move(key) => sheets::move_tab(ui, key).into_element(),
         Screen::SpaceNew => sheets::space_card(ui, None).into_element(),
         Screen::SpaceEdit(ix) => sheets::space_card(ui, Some(ix)).into_element(),
+        Screen::QuickLink(ix) => super::quick_links::sheet(ui, ix).into_element(),
         Screen::Licences => sheets::licences(ui).into_element(),
         Screen::Licence(ix) => sheets::licence(ix).into_element(),
         Screen::Extensions => super::extensions::pane(ui),
-        Screen::Browse | Screen::Share | Screen::Find | Screen::Setup | Screen::ExtensionPopup => return None,
+        Screen::Browse | Screen::Share | Screen::PageHistory | Screen::Find | Screen::Setup | Screen::ExtensionPopup => return None,
     })
 }
 
@@ -112,14 +121,15 @@ fn deck_shown(ui: Ui) -> bool {
 }
 
 fn has_sheet(screen: Screen) -> bool {
-    !matches!(screen, Screen::Browse | Screen::Share | Screen::Find | Screen::Setup | Screen::ExtensionPopup)
+    !matches!(screen, Screen::Browse | Screen::Share | Screen::PageHistory | Screen::Find | Screen::Setup | Screen::ExtensionPopup)
 }
 
 /// The sheet on screen: it pops in, the next sheet pops in in its place, and the last fades out
 /// over the page once closed, which lays out at once beneath it. In a private space it goes at once.
 pub fn sheets(ui: Ui) -> impl IntoElement {
     let screen = shown_screen(ui);
-    let sheet_screen = computed(move || screen.get().filter(|s| has_sheet(*s) && !(*s == Screen::Tabs && deck_shown(ui))));
+    let sheet_screen =
+        computed(move || screen.get().filter(|s| has_sheet(*s) && !(*s == Screen::Tabs && deck_shown(ui)) && !(*s == Screen::Menu && super::menu::carded(ui))));
     tarn_nsh_shared::motion::presence(
         move || sheet_screen.get(),
         move |_| ui.read(|s| s.model.private()) || (ui.screen.get_untracked() == Screen::Tabs && deck_shown(ui)),
@@ -133,7 +143,7 @@ pub fn sheets(ui: Ui) -> impl IntoElement {
                 .pointer_events(move || if leaving() { PointerEvents::None } else { PointerEvents::Auto })
                 .child(dynamic(move || {
                     let screen = shown.get();
-                    sheet_body(ui, screen).map(|body| sheet(ui, screen, body).into_element())
+                    sheet_body(ui, screen).map(|body| sheet(ui, screen, body, leaving).into_element())
                 }))
         },
     )
@@ -148,7 +158,15 @@ pub(super) fn parent(ui: Ui, screen: Screen) -> Option<Screen> {
         Screen::SpaceNew | Screen::SpaceEdit(_) => Some(Screen::Spaces),
         Screen::Licences => Some(Screen::Settings),
         Screen::Licence(_) => Some(Screen::Licences),
-        Screen::History | Screen::Downloads | Screen::Spaces | Screen::Settings | Screen::Qr | Screen::ReadingList | Screen::FindTabs => Some(Screen::Menu),
+        Screen::History
+        | Screen::Downloads
+        | Screen::Notes
+        | Screen::SnippetList
+        | Screen::Spaces
+        | Screen::Settings
+        | Screen::Qr
+        | Screen::ReadingList
+        | Screen::FindTabs => Some(Screen::Menu),
         _ => None,
     }
 }
@@ -162,10 +180,20 @@ pub(super) fn leave(ui: Ui, to: Screen) {
 }
 
 pub(super) fn typing_in_sheet(ui: Ui) -> bool {
-    keyboard_height().0 > 0. && !ui.editing.get() && !ui.mac.get() && !matches!(ui.screen.get(), Screen::Browse | Screen::Find | Screen::Share)
+    keyboard_height().0 > 0.
+        && !ui.editing.get()
+        && !ui.mac.get()
+        && !matches!(ui.screen.get(), Screen::Browse | Screen::Find | Screen::Share | Screen::PageHistory)
 }
 
-fn sheet(ui: Ui, screen: Screen, body: AnyElement) -> impl IntoElement {
+const GRABBER: f32 = 5.;
+
+pub(super) fn header_height(ui: Ui) -> f32 {
+    let grabber = if ui.wide() { 0. } else { 8. + GRABBER };
+    grabber + 8. + TOUCH_TARGET
+}
+
+fn sheet(ui: Ui, screen: Screen, body: AnyElement, leaving: impl Fn() -> bool + 'static) -> impl IntoElement {
     let name = title(screen);
     let inside = move || (screen == Screen::Settings && !ui.mac.get()).then(|| ui.settings_pane.get()).and_then(|pane| touch_up(pane).map(|up| (pane, up)));
     let header = view().flex_row().items_center().pt_2();
@@ -204,7 +232,7 @@ fn sheet(ui: Ui, screen: Screen, body: AnyElement) -> impl IntoElement {
     let laid = height.clone();
     let reduced = tarn_nsh_shared::motion::reduced();
     let top = view()
-        .child(dynamic(move || (!ui.wide()).then(|| view().items_center().pt_2().child(view().w(px(36.)).h(px(5.)).rounded_full().bg(Theme::faint)))))
+        .child(dynamic(move || (!ui.wide()).then(|| view().items_center().pt_2().child(view().w(px(36.)).h(px(GRABBER)).rounded_full().bg(Theme::faint)))))
         .child(header)
         .claim_touches(TouchClaim::on_pan(PanActivation::vertical(px(moves::SLOP), px(moves::SLOP))))
         .pan_enabled(move || !ui.wide());
@@ -232,16 +260,15 @@ fn sheet(ui: Ui, screen: Screen, body: AnyElement) -> impl IntoElement {
         .mb_2()
         .style_when(move || ui.mac.get() || !ui.editing.get() || (ui.wide() && !ui.gesture.get()), |s| s.mb_keyboard_plus(px(8.)))
         .overflow_hidden()
-        .bind_motion(&tarn_nsh_shared::motion::popup_in())
         .on_layout(move |b: &Bounds<Points>| laid.set(b.size.height.0))
         .child(top)
         .child(scroll().key(name).element_ref(&scroller).flex_1().keyboard_taps(KeyboardTaps::Handled).child(view().gap_3().px_3().pt_2().pb_6().child(body)));
     let holder = view().flex_1();
     let holder = if reduced { holder } else { holder.bind_translate_y(&pulled.interpolate(&[0., 4000.], &[0., 4000.])) };
-    holder.child(card)
+    holder.child(tarn_nsh_shared::motion::Grow::from_press().leave_when(leaving).bind(card))
 }
 
-fn group() -> View {
+pub(super) fn group() -> View {
     view().mb(px(-1.))
 }
 
@@ -374,7 +401,7 @@ fn tab_card(ui: Ui, key: TabKey, title: String, url: String) -> View {
                     move || {
                         let host = browser_core::command::host_of(&url).unwrap_or_default();
                         if host.is_empty() {
-                            return image(icons::MARK).w(px(TAB_ICON)).h(px(TAB_ICON)).mr_2().into_element();
+                            return image(super::logo(ui)()).w(px(TAB_ICON)).h(px(TAB_ICON)).mr_2().into_element();
                         }
                         tarn_nsh_shared::controls::site_tile(ui.read(|s| s.site_icon(&url)), &host, TAB_ICON).mr_2().into_element()
                     }
@@ -447,162 +474,6 @@ fn tab_card(ui: Ui, key: TabKey, title: String, url: String) -> View {
         )
 }
 
-fn menu(ui: Ui) -> impl IntoElement {
-    let private = move || ui.read(|s| s.model.private());
-    let zoom = move |delta: f64| ui.act(|s| s.zoom_by(delta));
-    let level = computed(move || ui.read(|s| (s.active_page().map_or(1.0, |p| p.zoom) * 100.).round() as i64));
-    let shareable = computed(move || ui.read(|s| s.share_url().is_some()));
-    let tab = computed(move || ui.read(|s| s.model.active.is_some()));
-    view()
-        .gap_2()
-        .child(when(move || ui.gesture.get(), move || super::gesture::menu_actions(ui)))
-        .child(framed(
-            group()
-                .child(command_row("New Tab", glyphs::PLUS, move || super::bars::open_new_tab(ui)))
-                .child(command_row("Open File…", glyphs::FOLDER_OPEN, move || open_file(ui)))
-                .child(
-                    when(private, move || {
-                        command_row("Close Private Space", glyphs::HAND, move || {
-                            ui.act(|s| {
-                                s.close_private();
-                                Vec::new()
-                            });
-                            ui.show(Screen::Browse);
-                        })
-                    })
-                    .otherwise(move || {
-                        command_row("Private Space", glyphs::HAND, move || {
-                            ui.act(|s| {
-                                s.enter_private();
-                                Vec::new()
-                            });
-                            ui.show(Screen::Browse);
-                        })
-                    }),
-                )
-                .child(when(
-                    move || !ui.read(|s| s.in_burner() || <crate::data::Data as crate::data::Platform>::private_process()),
-                    move || {
-                        command_row("New Burner Tab", glyphs::FLAME, move || {
-                            ui.act(|s| {
-                                s.open_burner();
-                                Vec::new()
-                            });
-                            ui.show(Screen::Browse);
-                        })
-                    },
-                ))
-                .child(when(
-                    move || ui.read(|s| s.model.assistant_offered(&s.core, Some(&s.active_url()).filter(|u| !u.is_empty()).map(String::as_str))),
-                    move || command_row("Ask Assistant", glyphs::SPARKLES, move || super::assistant::open(ui, false)),
-                ))
-                .child(when(
-                    move || ui.read(|s| !s.model.closed_tabs.is_empty()),
-                    move || {
-                        command_row("Reopen Closed Tab", glyphs::UNDO_2, move || {
-                            ui.act(|s| {
-                                if !s.reopen_closed() {
-                                    s.notice = Some("No closed tab to reopen.".into());
-                                }
-                                Vec::new()
-                            });
-                            ui.show(Screen::Browse);
-                        })
-                    },
-                )),
-        ))
-        .child(framed(
-            group()
-                .child(dynamic(move || tab.get().then(|| command_row("Find in Page", glyphs::SEARCH, move || ui.show(Screen::Find)))))
-                .child(command_row("Find in Tabs", glyphs::SEARCH, move || ui.show(Screen::FindTabs)))
-                .child(when(move || ui.read(|s| s.offers_reader()), move || command_row("Reader", glyphs::BOOK_OPEN, move || ui.act(|s| s.open_reader()))))
-                .child(when(
-                    move || tab.get(),
-                    move || {
-                        view()
-                            .flex_row()
-                            .flex_wrap()
-                            .items_center()
-                            .gap_3()
-                            .px_3()
-                            .py_1()
-                            .min_h(px(TOUCH_TARGET))
-                            .border_b_1()
-                            .border_color(Theme::separator)
-                            .child(glyph_icon(glyphs::ZOOM_IN))
-                            .child(label("Zoom").number_of_lines(1).flex_1().min_w(px(96.)))
-                            .child(
-                                view()
-                                    .flex_row()
-                                    .items_center()
-                                    .gap_3()
-                                    .child(pill("−", move || zoom(-0.1)).accessibility_label("Zoom Out"))
-                                    .child(dynamic(move || Some(pill(format!("{}%", level.get()), move || zoom(0.0)).accessibility_label("Actual Size"))))
-                                    .child(pill("+", move || zoom(0.1)).accessibility_label("Zoom In")),
-                            )
-                    },
-                ))
-                .child(command_row("Shield and Settings for This Site", glyphs::SHIELD, move || ui.show(Screen::Shield)))
-                .child(when(
-                    move || ui.read(|s| s.zappable()),
-                    move || {
-                        command_row("Zap Element", glyphs::ZAP, move || {
-                            ui.show(Screen::Browse);
-                            ui.act(|s| s.pick());
-                        })
-                    },
-                ))
-                .child(when(
-                    move || ui.read(|s| s.offers_capture()),
-                    move || {
-                        group()
-                            .child(command_row("Take Screenshot", glyphs::CAMERA, move || {
-                                ui.show(Screen::Browse);
-                                ui.act(|s| s.take_screenshot());
-                            }))
-                            .child(command_row("Capture Area", glyphs::CAMERA, move || super::capture::capture_area(ui)))
-                            .child(command_row("Capture Element", glyphs::CAMERA, move || super::capture::capture_element(ui)))
-                            .child(command_row("Capture Full Page", glyphs::CAMERA, move || {
-                                ui.show(Screen::Browse);
-                                ui.act(|s| s.capture_full_page());
-                            }))
-                            .child(command_row("Insert Snippet\u{2026}", glyphs::FILE_TEXT, move || sheets::open_insert_snippet(ui)))
-                    },
-                )),
-        ))
-        .child(framed(
-            group()
-                .child(command_row("History", glyphs::HISTORY, move || ui.show(Screen::History)))
-                .child(command_row("Downloads", glyphs::CIRCLE_ARROW_DOWN, move || ui.show(Screen::Downloads)))
-                .child(command_row("Spaces and Profiles", glyphs::PERSON, move || ui.show(Screen::Spaces)))
-                .child(command_row("Settings", glyphs::GEAR, move || ui.show(Screen::Settings)))
-                .child(when(move || !private(), move || command_row("Extensions", glyphs::BRACES, move || ui.show(Screen::Extensions)))),
-        ))
-        .child(super::extensions::actions(ui))
-        .child(framed(
-            group()
-                .child(dynamic(move || {
-                    shareable.get().then(|| {
-                        view()
-                            .child(command_row("Share…", glyphs::SHARE, move || ui.show(Screen::Share)))
-                            .child(command_row("Show QR Code", glyphs::QR_CODE, move || ui.show(Screen::Qr)))
-                            .child(command_row("Copy Clean Link", glyphs::LINK, move || {
-                                ui.copy_link(None, true);
-                                ui.show(Screen::Browse);
-                            }))
-                            .child(command_row("Save to Reading List", glyphs::BOOKMARK, move || {
-                                ui.act(|s| {
-                                    s.save_for_later(browser_core::now());
-                                    Vec::new()
-                                });
-                                ui.show(Screen::Browse);
-                            }))
-                    })
-                }))
-                .child(command_row("Reading List", glyphs::BOOKMARK, move || ui.show(Screen::ReadingList))),
-        ))
-}
-
 pub(super) fn default_levels(ui: Ui) -> View {
     levels(
         move || Some(ui.read_data(|s| s.default_level())),
@@ -625,23 +496,19 @@ pub(super) fn set_default_level(ui: Ui, level: ShieldLevel, cancelled: impl FnOn
     };
     let Some(profile) = ui.read(|s| s.shield_wipes_data(level)) else { return set() };
     let asked = ui.read(|s| s.model.profile());
-    let answer = alert_dialog()
+    let options = alert_dialog()
         .title(browser_core::profiles::lockdown_question(&profile))
         .description(browser_core::profiles::LOCKDOWN_WIPE)
         .cancel("cancel", "Cancel")
         .destructive("confirm", "Use Lockdown")
-        .close_on_escape(true)
-        .show();
-    Owner::detached().run(|| {
-        drop(spawn(async move {
-            let confirmed = answer.await.is_ok_and(|a| a.action.as_deref() == Some("confirm"));
-            // The answer is about the profile it named; a space switch while it was up voids it.
-            if confirmed && ui.read(|s| s.model.profile()) == asked {
-                set();
-            } else {
-                cancelled();
-            }
-        }))
+        .close_on_escape(true);
+    tarn_nsh_shared::confirm::ask_in(Some(ui.confirmations), options, true, move |answer| {
+        // The answer is about the profile it named; a space switch while it was up voids it.
+        if answer.as_deref() == Some("confirm") && ui.read(|s| s.model.profile()) == asked {
+            set();
+        } else {
+            cancelled();
+        }
     });
 }
 
@@ -656,6 +523,7 @@ fn levels(current: impl Fn() -> Option<ShieldLevel> + Copy + 'static, set: impl 
     .filter(|(_, l)| with_default || l.is_some())
     .collect();
     segmented(
+        if with_default { "site-shield" } else { "default-shield" },
         choices
             .into_iter()
             .map(|(name, level)| {
@@ -676,10 +544,20 @@ fn site_shield(ui: Ui) -> impl IntoElement {
     };
     view()
         .gap_3()
-        .child(label(move || match host() {
-            Some(host) => format!("Level for {host}"),
-            None => "Open a site to choose its level.".into(),
-        }))
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .child(label(move || match host() {
+                    Some(host) => format!("Level for {host}"),
+                    None => "Open a site to choose its level.".into(),
+                }))
+                .child(dynamic(move || {
+                    host()
+                        .and_then(|_| browser_core::shield_card::stopped_chip(ui.read(|s| s.site_shield_total())).map(tarn_nsh_shared::controls::stopped_chip))
+                })),
+        )
         .child(dynamic(move || {
             host().map(|_| {
                 levels(
@@ -695,7 +573,13 @@ fn site_shield(ui: Ui) -> impl IntoElement {
             })
         }))
         .child(super::cert::trusted(ui))
-        .child(caption(move || format!("Profile default: {}", super::bars::level_name(Some(ui.read_data(|s| s.default_level()))))))
+        .child(caption(move || {
+            let default = ui.read_data(|s| s.default_level());
+            match host() {
+                Some(_) => browser_core::shield_card::site_shield_line(own(), default, ui.read(|s| s.site_shield_total())),
+                None => format!("Profile default: {}", super::bars::level_name(Some(default))),
+            }
+        }))
         .child(caption(move || ui.read_data(|s| s.levels_note())))
         .child(sheets::site(ui))
 }
@@ -742,6 +626,7 @@ fn layout_choice(ui: Ui) -> impl IntoElement {
             .gap_2()
             .child(section("Layout"))
             .child(segmented(
+                "layout",
                 layouts
                     .into_iter()
                     .map(|layout| {
@@ -756,13 +641,19 @@ fn layout_choice(ui: Ui) -> impl IntoElement {
                     })
                     .collect(),
             ))
-            .child(
-                caption(
-                    "Gestures keeps one slim bar at the bottom: swipe it sideways to switch tabs, up to see every tab, and down to give the page the room.",
-                )
-                .number_of_lines(0)
-                .px_1(),
-            )
+            .child(when(
+                move || {
+                    let size = window();
+                    browser_core::layout::effective(ui.read_data(|s| s.layout), size.width.0, size.height.0) == Layout::Gesture
+                },
+                || {
+                    caption(
+                        "Gestures keeps one slim bar at the bottom: swipe it sideways to switch tabs, up to see every tab, and down to give the page the room.",
+                    )
+                    .number_of_lines(0)
+                    .px_1()
+                },
+            ))
             .child(mac.then(|| {
                 caption("Mac arranges Tarn like the Mac app, with a sidebar, a toolbar and desktop-sized controls for a pointer and keyboard.")
                     .number_of_lines(0)
@@ -782,14 +673,17 @@ pub(super) fn layout_rows(ui: Ui) -> Vec<AnyElement> {
         })
     };
     let tabs = move || {
-        segmented(vec![
-            (
-                "Sidebar".to_owned(),
-                Box::new(move || !ui.read_data(|s| s.tabs_on_top())) as Box<dyn Fn() -> bool>,
-                Box::new(move || pick(false)) as Box<dyn Fn()>,
-            ),
-            ("Top".to_owned(), Box::new(move || ui.read_data(|s| s.tabs_on_top())) as Box<dyn Fn() -> bool>, Box::new(move || pick(true)) as Box<dyn Fn()>),
-        ])
+        segmented(
+            "tabs-on-top",
+            vec![
+                (
+                    "Sidebar".to_owned(),
+                    Box::new(move || !ui.read_data(|s| s.tabs_on_top())) as Box<dyn Fn() -> bool>,
+                    Box::new(move || pick(false)) as Box<dyn Fn()>,
+                ),
+                ("Top".to_owned(), Box::new(move || ui.read_data(|s| s.tabs_on_top())) as Box<dyn Fn() -> bool>, Box::new(move || pick(true)) as Box<dyn Fn()>),
+            ],
+        )
     };
     let set_margin = move |margin: u8| {
         ui.act(|s| {
@@ -803,6 +697,7 @@ pub(super) fn layout_rows(ui: Ui) -> Vec<AnyElement> {
     let margin = move || ui.read_data(|s| browser_core::frame::margin(&s.core.disk));
     let presets = move || {
         segmented(
+            "frame",
             browser_core::frame::Preset::ALL
                 .into_iter()
                 .map(|p| {
@@ -817,6 +712,7 @@ pub(super) fn layout_rows(ui: Ui) -> Vec<AnyElement> {
     };
     let thickness = move || {
         segmented(
+            "frame-thickness",
             browser_core::frame::STEPS
                 .into_iter()
                 .map(|m| {
@@ -830,6 +726,8 @@ pub(super) fn layout_rows(ui: Ui) -> Vec<AnyElement> {
         )
     };
     vec![
+        switch_line(ui, browser_core::quick_links::SHOW, browser_core::quick_links::SHOW_LABEL, browser_core::quick_links::SHOW_NOTE),
+        super::quick_links::settings_row(ui),
         mac_only(ui, move || choice_row("Tabs", "In the sidebar, or in a strip across the top with the sidebar hidden.", tabs())),
         mac_only(ui, move || choice_row("Frame", "The room between the page and the window.", presets())),
         when(move || ui.mac.get() && margin() > 0, move || choice_row("Thickness", "How wide the frame is.", thickness())).into_element(),
@@ -864,6 +762,7 @@ fn mac_only<E: IntoElement>(ui: Ui, row: impl Fn() -> E + 'static) -> AnyElement
 
 fn switch_choice(ui: Ui, switch: browser_core::prefs::Switch, choices: [(&str, bool); 2]) -> View {
     segmented(
+        switch.key,
         choices
             .into_iter()
             .map(|(name, on)| -> Segment {
@@ -886,6 +785,7 @@ fn tile_shape_choice(ui: Ui) -> View {
     use browser_core::prefs::{SMALL_TILES, TileShape, WIDE_TILES};
     let shape = move || ui.read_data(|s| TileShape::new(s.switch_on(SMALL_TILES), s.switch_on(WIDE_TILES)));
     segmented(
+        "tile-shape",
         TileShape::NAMES
             .iter()
             .enumerate()
@@ -972,7 +872,6 @@ pub(super) fn tab_name(ui: Ui, tab: usize) -> String {
 fn offered(ui: Ui, pane: Pane) -> bool {
     untracked(|| match pane {
         Pane::Developer => false,
-        Pane::Shortcuts => ui.mac.get(),
         Pane::Ai => tarn_nsh_shared::assistant::offered(super::assistant::Host(ui)),
         Pane::Extensions => !ui.mac.get() || !ui.read(|s| s.model.private()),
         _ => true,
@@ -1016,8 +915,8 @@ fn nav_row(
         .min_h(px(TOUCH_TARGET))
         .px_3()
         .py_2()
-        .border_b_1()
-        .border_color(Theme::separator)
+        .relative()
+        .child(tarn_nsh_shared::grouped::rule())
         .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Theme::pressed)))
         .on_press(press)
         .child(glyph_icon(glyph))
@@ -1031,15 +930,21 @@ fn about(fold: Fold) -> &'static str {
     panes::fold_info(fold).summary
 }
 
-/// A pane kept under More: its row opens it below (`inline`), or as a page of its own.
-fn more_row(ui: Ui, pane: Pane, inline: Option<fn(Ui, Pane) -> Option<View>>) -> View {
+/// A pane kept under More: its row opens it below the group (`inline`), or as a page of its own.
+fn more_row(ui: Ui, pane: Pane, inline: bool) -> nsh_base::ButtonElement {
     let open = computed(move || ui.settings_pane.get() == pane);
     let main = panes::first(panes::tab_of(pane));
     let press = move || ui.settings_pane.set(if open.get_untracked() { main } else { pane });
-    view()
-        .gap_2()
-        .child(framed(group().child(nav_row(panes::icon(pane), panes::name(pane), panes::info(pane).summary, move || inline.is_some() && open.get(), press))))
-        .children(inline.map(|body| dynamic(move || open.get().then(|| untracked(|| view().pl_2().children(body(ui, pane)))))))
+    nav_row(panes::icon(pane), panes::name(pane), panes::info(pane).summary, move || inline && open.get(), press)
+}
+
+/// The More heading over `folds`, joined by the tab's More panes when `pane` is its last main pane.
+fn more(ui: Ui, pane: Pane, folds: Folds) -> View {
+    let inline = untracked(|| ui.mac.get());
+    let tab = &TABS[panes::tab_of(pane)];
+    let panes = if tab.main.last() == Some(&pane) { tab.more } else { &[] };
+    let folds = panes.iter().filter(|p| offered(ui, **p)).fold(folds, |f, &p| f.row(more_row(ui, p, inline)));
+    view().gap_2().children((!folds.is_empty()).then(|| view().child(section("More")).child(folds.view())))
 }
 
 fn tab_rows(ui: Ui) -> View {
@@ -1053,8 +958,8 @@ fn tab_rows(ui: Ui) -> View {
     })))
 }
 
-/// A Settings tab: the panes it shows first, the five other tabs under the touch Profile, then
-/// the panes kept under More.
+/// A Settings tab: the panes it shows first, then the five other tabs under the touch Profile;
+/// the pane of More that is open follows below them where it opens inline.
 pub(super) fn tab_body(ui: Ui, tab: usize, body: fn(Ui, Pane) -> Option<View>) -> View {
     let inline = untracked(|| ui.mac.get());
     let t = &TABS[tab];
@@ -1065,8 +970,12 @@ pub(super) fn tab_body(ui: Ui, tab: usize, body: fn(Ui, Pane) -> Option<View>) -
         .filter(|p| offered(ui, **p))
         .filter_map(|&p| body(ui, p).map(|b| if headed { view().gap_2().child(pane_heading(panes::name(p))).child(b) } else { b }))
         .collect();
-    let more: Vec<View> = t.more.iter().filter(|p| offered(ui, **p)).map(|&p| more_row(ui, p, inline.then_some(body))).collect();
-    view().gap_2().children(main).when(tab == 0 && !inline, |v| v.child(tab_rows(ui))).when(!more.is_empty(), |v| v.child(section("More")).children(more))
+    let open = inline.then(|| {
+        dynamic(move || {
+            TABS[tab].more.contains(&ui.settings_pane.get()).then(|| untracked(|| view().pl_2().children(body(ui, ui.settings_pane.get_untracked()))))
+        })
+    });
+    view().gap_2().children(main).when(tab == 0 && !inline, |v| v.child(tab_rows(ui))).children(open)
 }
 
 fn hits(ui: Ui, query: &str) -> Vec<Hit> {
@@ -1081,12 +990,52 @@ fn open_hit(ui: Ui, hit: Hit) {
     ui.settings_query.set(String::new());
 }
 
+/// The page outside Settings a palette command of `settings_layout::elsewhere` opens.
+fn elsewhere_screen(ui: Ui, command: browser_core::palette::Command) -> Option<Screen> {
+    use browser_core::palette::Command;
+    match command {
+        Command::OpenNotes => Some(Screen::Notes),
+        Command::OpenSnippets => Some(Screen::SnippetList),
+        Command::KeyboardShortcuts => untracked(|| ui.mac.get()).then_some(Screen::Shortcuts),
+        _ => None,
+    }
+}
+
+/// Every site with a setting of the profile, once each; a row opens Protection › Sites.
+fn sites(ui: Ui) -> impl IntoElement {
+    dynamic(move || {
+        let entries = ui.read_data(|s| {
+            s.permissions()
+                .into_iter()
+                .map(|p| (layout::SiteSection::Answers, p.site))
+                .chain(s.cert_exceptions().into_iter().map(|e| (layout::SiteSection::Certificates, e.host)))
+                .collect::<Vec<_>>()
+        });
+        let open = move || open_hit(ui, Hit { pane: Pane::Privacy, fold: Some(Fold::Sites) });
+        Some(view().gap_2().child(section("Sites")).child(framed(panes::sites(panes::site_rows(entries), open))).into_element())
+    })
+}
+
 pub(super) fn search_results(ui: Ui) -> impl IntoElement {
     dynamic(move || {
         let found = ui.settings_query.with(|q| hits(ui, q));
-        if found.is_empty() {
+        let away: Vec<_> = ui.settings_query.with(|q| panes::elsewhere(q)).into_iter().filter_map(|e| Some((e, elsewhere_screen(ui, e.command)?))).collect();
+        if found.is_empty() && away.is_empty() {
             return Some(empty_state("No settings match.").into_element());
         }
+        let away = away.into_iter().map(move |(e, screen)| {
+            nav_row(
+                glyphs::EXTERNAL_LINK,
+                e.name,
+                e.summary,
+                || false,
+                move || {
+                    ui.settings_query.set(String::new());
+                    ui.show(screen);
+                },
+            )
+            .into_element()
+        });
         let rows = found.into_iter().map(move |hit| {
             let (title, summary) = match hit.fold {
                 Some(f) => (panes::fold_info(f).title, format!("{} · {}", panes::name(hit.pane), about(f))),
@@ -1094,7 +1043,7 @@ pub(super) fn search_results(ui: Ui) -> impl IntoElement {
             };
             nav_row(panes::icon(hit.pane), title, summary, || false, move || open_hit(ui, hit)).into_element()
         });
-        Some(framed(group().children(rows.collect::<Vec<_>>())).into_element())
+        Some(framed(group().children(rows.chain(away).collect::<Vec<_>>())).into_element())
     })
 }
 
@@ -1176,15 +1125,15 @@ impl tarn_nsh_shared::notes::Host for Notes {
 pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
     let body = view().gap_2();
     Some(match pane {
-        Pane::Profile => body
-            .child(sheets::shield_card(ui))
-            .child(panes::fold(ui.settings_folds, Fold::Week, glyphs::GAUGE, None, move || sheets::shield_week(ui).into_element())),
-        Pane::General => body.child(framed(group().child(row(icons::SPARKLES, "Set Up Tarn Again…", move || super::onboarding::open(ui))))).child(panes::fold(
-            ui.settings_folds,
-            Fold::About,
-            glyphs::INFO,
-            None,
-            move || {
+        Pane::Profile => body.child(sheets::shield_card(ui)).child(spaces(ui)).child(sites(ui)).child(more(
+            ui,
+            pane,
+            Folds::default().fold(ui.settings_folds, Fold::Week, glyphs::GAUGE, None, move || sheets::shield_week(ui).into_element()),
+        )),
+        Pane::General => body.child(framed(group().child(row(icons::SPARKLES, "Set Up Tarn Again…", move || super::onboarding::open(ui))))).child(more(
+            ui,
+            pane,
+            Folds::default().fold(ui.settings_folds, Fold::About, glyphs::INFO, None, move || {
                 view()
                     .flex_row()
                     .flex_wrap()
@@ -1195,22 +1144,18 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
                     .child(link_pill(ui, "Imprint", browser_core::IMPRINT_URL))
                     .child(pill("Open-source licences", move || ui.show(Screen::Licences)))
                     .into_element()
-            },
+            }),
         )),
         Pane::Appearance => body.child(layout_choice(ui)).child(super::appearance::pane(ui)),
         Pane::Tabs => body
             .child(section_with("Memory", "Sleeping tabs reload when you return; pinned tabs, tiles and tabs playing media stay awake."))
             .child(framed(
                 group()
-                    .child(
-                        choice_row(
-                            "Tabs kept awake",
-                            "Fewer saves memory.",
-                            tab_choices(ui, "Tabs kept awake", LIVE_TABS_KEY, LIVE_TABS.to_vec(), LIVE_TABS_DEFAULT),
-                        )
-                        .border_b_1()
-                        .border_color(Theme::separator),
-                    )
+                    .child(choice_row(
+                        "Tabs kept awake",
+                        "Fewer saves memory.",
+                        tab_choices(ui, "Tabs kept awake", LIVE_TABS_KEY, LIVE_TABS.to_vec(), LIVE_TABS_DEFAULT),
+                    ))
                     .child(choice_row(
                         "Sleep background tabs after",
                         "Sooner when memory is short or the device saves power.",
@@ -1219,14 +1164,20 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
             ))
             .child(section("New tab opens"))
             .child(segmented(
+                "new-tab-opens",
                 [("Address bar", false), ("Empty tab", true)]
                     .into_iter()
                     .map(|(name, empty)| {
-                        let key = browser_core::prefs::NEW_TAB_START_PAGE.key;
+                        let switch = browser_core::prefs::NEW_TAB_START_PAGE;
                         (
                             name.to_owned(),
-                            Box::new(move || ui.read_data(|s| s.setting_on(key)) == empty) as Box<dyn Fn() -> bool>,
-                            Box::new(move || ui.act(|s| s.set_setting_on(key, empty))) as Box<dyn Fn()>,
+                            Box::new(move || ui.read_data(|s| s.switch_on(switch)) == empty) as Box<dyn Fn() -> bool>,
+                            Box::new(move || {
+                                ui.act(|s| {
+                                    s.set_switch(switch, empty);
+                                    Vec::new()
+                                })
+                            }) as Box<dyn Fn()>,
                         )
                     })
                     .collect(),
@@ -1266,11 +1217,11 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
                 ),
                 browser_core::settings::SUGGESTIONS_NOTE,
             ))))
-            .child(panes::fold(ui.settings_folds, Fold::SearchMore, glyphs::ZAP, None, move || {
-                framed(
-                    group()
-                        .child(
-                            described(
+            .child(more(ui, pane, {
+                let folds = Folds::default().fold(ui.settings_folds, Fold::SearchMore, glyphs::ZAP, None, move || {
+                    framed(
+                        group()
+                            .child(described(
                                 switch_row(
                                     "Search the text of visited pages",
                                     move || ui.read_data(|s| s.setting_on(crate::scripts::HISTORY_TEXT)),
@@ -1282,30 +1233,25 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
                                     },
                                 ),
                                 "Keeps up to 4 KB of each page's text on this device for History search. Never in a private space; turning it off deletes it.",
-                            )
-                            .border_b_1()
-                            .border_color(Theme::separator),
-                        )
-                        .child(described(
-                            switch_row(
-                                "Search shortcuts",
-                                move || ui.read_data(|s| s.search_shortcuts()),
-                                move || {
-                                    ui.act(|s| {
-                                        let on = s.search_shortcuts();
-                                        s.set_setting_on(SEARCH_SHORTCUTS, !on)
-                                    })
-                                },
-                            ),
-                            SEARCH_SHORTCUTS_NOTE,
-                        )),
-                )
-                .into_element()
-            }))
-            .child(when(
-                move || crate::platform::RECEIVES_LINKS,
-                move || {
-                    panes::fold(ui.settings_folds, Fold::Links, glyphs::LINK, None, move || {
+                            ))
+                            .child(described(
+                                switch_row(
+                                    "Search shortcuts",
+                                    move || ui.read_data(|s| s.search_shortcuts()),
+                                    move || {
+                                        ui.act(|s| {
+                                            let on = s.search_shortcuts();
+                                            s.set_setting_on(SEARCH_SHORTCUTS, !on)
+                                        })
+                                    },
+                                ),
+                                SEARCH_SHORTCUTS_NOTE,
+                            )),
+                    )
+                    .into_element()
+                });
+                let folds = if crate::platform::RECEIVES_LINKS {
+                    folds.fold(ui.settings_folds, Fold::Links, glyphs::LINK, None, move || {
                         use browser_core::prefs::{LOCALHOST_FROM_APPS_MOBILE, MINI_WINDOW, MINI_WINDOW_CHOICES, MINI_WINDOW_NOTE};
                         let mini = when(
                             move || ui.read_data(|s| s.mini_windows),
@@ -1320,125 +1266,148 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
                         let localhost = switch_line(ui, LOCALHOST_FROM_APPS_MOBILE, "Open localhost links from other apps", LOCALHOST_NOTE);
                         framed(group().child(mini).child(localhost)).into_element()
                     })
-                },
-            ))
-            .child(panes::fold(ui.settings_folds, Fold::Downloads, glyphs::FOLDER, None, move || {
-                framed(group().child(described(
-                    switch_row(
-                        "Sort downloads into folders",
-                        move || ui.read_data(|s| s.setting_on(crate::scripts::SORT_DOWNLOADS)),
-                        move || {
-                            ui.act(|s| {
-                                let on = s.setting_on(crate::scripts::SORT_DOWNLOADS);
-                                s.set_setting_on(crate::scripts::SORT_DOWNLOADS, !on)
-                            })
-                        },
-                    ),
-                    "Images, Videos, Audio, Documents, Archives and Installers inside Downloads.",
-                )))
-                .into_element()
+                } else {
+                    folds
+                };
+                folds.fold(ui.settings_folds, Fold::Downloads, glyphs::FOLDER, None, move || {
+                    framed(group().child(described(
+                        switch_row(
+                            "Sort downloads into folders",
+                            move || ui.read_data(|s| s.setting_on(crate::scripts::SORT_DOWNLOADS)),
+                            move || {
+                                ui.act(|s| {
+                                    let on = s.setting_on(crate::scripts::SORT_DOWNLOADS);
+                                    s.set_setting_on(crate::scripts::SORT_DOWNLOADS, !on)
+                                })
+                            },
+                        ),
+                        "Images, Videos, Audio, Documents, Archives and Installers inside Downloads.",
+                    )))
+                    .into_element()
+                })
             })),
         Pane::Privacy => {
             let lists_on = move || ui.read_data(|s| FILTER_SWITCHES.iter().filter(|(key, _, _)| s.filter_switch(key)).count());
             let site_settings = move || ui.read_data(|s| s.permissions().len() + s.cert_exceptions().len());
-            body.child(panes::fold(
-                ui.settings_folds,
-                Fold::Blocking,
-                glyphs::SHIELD_CHECK,
-                move || Some(SharedString::from(layout::blocking_summary(lists_on(), FILTER_SWITCHES.len()))),
-                move || {
-                    view()
-                        .gap_2()
-                        .child(section_with("Filter lists", "Shield's built-in rules always apply. Nothing is accepted or refused for you."))
-                        .child(framed(
-                            group().child(
-                                FILTER_SWITCHES
-                                    .iter()
-                                    .map(|(key, name, _)| {
+            body.child(
+                Folds::default()
+                    .fold(
+                        ui.settings_folds,
+                        Fold::Blocking,
+                        glyphs::SHIELD_CHECK,
+                        move || Some(SharedString::from(layout::blocking_summary(lists_on(), FILTER_SWITCHES.len()))),
+                        move || {
+                            view()
+                                .gap_2()
+                                .child(section_with("Filter lists", "Shield's built-in rules always apply. Nothing is accepted or refused for you."))
+                                .child(framed(
+                                    group().child(
+                                        FILTER_SWITCHES
+                                            .iter()
+                                            .map(|(key, name, _)| {
+                                                switch_row(
+                                                    *name,
+                                                    move || ui.read_data(|s| s.filter_switch(key)),
+                                                    move || {
+                                                        if *key == "block_malware" {
+                                                            let mut change = None;
+                                                            ui.act(|s| {
+                                                                change = Some(s.toggle_set_switch(key));
+                                                                Vec::new()
+                                                            });
+                                                            if let Some(change) = change {
+                                                                super::filters::sets_switched(ui, change);
+                                                            }
+                                                            return;
+                                                        }
+                                                        ui.act(|s| {
+                                                            s.set_filter_switch(key, !s.filter_switch(key));
+                                                            Vec::new()
+                                                        });
+                                                        super::filters::switched(ui);
+                                                    },
+                                                )
+                                                .relative()
+                                                .child(tarn_nsh_shared::grouped::rule())
+                                            })
+                                            .collect::<Vec<_>>(),
+                                    ),
+                                ))
+                                .child(caption(move || ui.read_data(|s| s.lists_note())).number_of_lines(0).px_1())
+                                .child(caption(SAFE_BROWSING_NOTE).number_of_lines(0).px_1())
+                                .child(section("Shield card"))
+                                .children(
+                                    browser_core::onboarding::privacy::choice(browser_core::prefs::SHIELD_SITES)
+                                        .map(|c| framed(group().child(switch_line(ui, c.switch, c.name, c.note)))),
+                                )
+                                .into_element()
+                        },
+                    )
+                    .fold(
+                        ui.settings_folds,
+                        Fold::Sites,
+                        glyphs::GLOBE,
+                        move || Some(SharedString::from(layout::sites_summary(site_settings()))),
+                        move || {
+                            view()
+                                .gap_2()
+                                .child(section_with("Site answers", "A site you forget asks again next time; Lockdown sites never ask."))
+                                .child(permissions(ui))
+                                .child(super::cert::settings(ui))
+                                .into_element()
+                        },
+                    )
+                    .fold(ui.settings_folds, Fold::Connections, glyphs::LINK, None, move || {
+                        let listed = layout::connections(&layout::Connections { filters: "", updates: None, translation: false });
+                        let downloads = listed.into_iter().find(|c| c.connection == layout::Connection::Downloads);
+                        view()
+                            .gap_2()
+                            .child(when(shield::update::configured, move || {
+                                view()
+                                    .gap_2()
+                                    .child(section("Filter-list updates"))
+                                    .child(caption(move || ui.read_data(|s| s.filter_status())).number_of_lines(0).px_1())
+                                    .child(framed(group().child(described(
                                         switch_row(
-                                            *name,
-                                            move || ui.read_data(|s| s.filter_switch(key)),
+                                            "Download filter-list updates",
+                                            move || ui.read_data(|s| s.filters.updates),
                                             move || {
-                                                if *key == "block_malware" {
-                                                    let mut change = None;
-                                                    ui.act(|s| {
-                                                        change = Some(s.toggle_set_switch(key));
-                                                        Vec::new()
-                                                    });
-                                                    if let Some(change) = change {
-                                                        super::filters::sets_switched(ui, change);
-                                                    }
-                                                    return;
-                                                }
                                                 ui.act(|s| {
-                                                    s.set_filter_switch(key, !s.filter_switch(key));
+                                                    s.set_filter_updates(!s.filters.updates);
                                                     Vec::new()
-                                                });
-                                                super::filters::switched(ui);
+                                                })
                                             },
-                                        )
-                                        .border_b_1()
-                                        .border_color(Theme::separator)
-                                    })
-                                    .collect::<Vec<_>>(),
-                            ),
-                        ))
-                        .child(caption(move || ui.read_data(|s| s.lists_note())).number_of_lines(0).px_1())
-                        .child(caption(SAFE_BROWSING_NOTE).number_of_lines(0).px_1())
-                        .child(section("Shield card"))
-                        .children(
-                            browser_core::onboarding::privacy::choice(browser_core::prefs::SHIELD_SITES)
-                                .map(|c| framed(group().child(switch_line(ui, c.switch, c.name, c.note)))),
-                        )
-                        .into_element()
-                },
-            ))
-            .child(panes::fold(
-                ui.settings_folds,
-                Fold::Sites,
-                glyphs::GLOBE,
-                move || Some(SharedString::from(layout::sites_summary(site_settings()))),
-                move || {
-                    view()
-                        .gap_2()
-                        .child(section_with("Site answers", "A site you forget asks again next time; Lockdown sites never ask."))
-                        .child(permissions(ui))
-                        .child(super::cert::settings(ui))
-                        .into_element()
-                },
-            ))
-            .child(when(shield::update::configured, move || {
-                panes::fold(ui.settings_folds, Fold::Connections, glyphs::LINK, None, move || {
-                    view()
-                        .gap_2()
-                        .child(section("Filter-list updates"))
-                        .child(caption(move || ui.read_data(|s| s.filter_status())).number_of_lines(0).px_1())
-                        .child(framed(group().child(described(
-                            switch_row(
-                                "Download filter-list updates",
-                                move || ui.read_data(|s| s.filters.updates),
-                                move || {
-                                    ui.act(|s| {
-                                        s.set_filter_updates(!s.filters.updates);
-                                        Vec::new()
-                                    })
-                                },
-                            ),
-                            crate::filters::UPDATES_NOTE,
-                        ))))
-                        .into_element()
-                })
-            }))
+                                        ),
+                                        crate::filters::UPDATES_NOTE,
+                                    ))))
+                            }))
+                            .children(downloads.map(|c| {
+                                framed(group().child(described(
+                                    switch_row(
+                                        c.name,
+                                        move || ui.read_data(|s| browser_core::theme_fetch::downloads_on(&s.core.disk)),
+                                        move || {
+                                            ui.act(|s| {
+                                                let on = browser_core::theme_fetch::downloads_on(&s.core.disk);
+                                                s.core.disk.set_setting(browser_core::theme_fetch::DOWNLOADS_SETTING, if on { "off" } else { "on" }).ok();
+                                                Vec::new()
+                                            })
+                                        },
+                                    ),
+                                    c.detail,
+                                )))
+                            }))
+                            .into_element()
+                    })
+                    .view(),
+            )
             .child(your_data(ui))
         }
-        Pane::Snippets => body.child(tarn_nsh_shared::snippets::pane(Notes(ui))),
-        Pane::Notes => body.child(tarn_nsh_shared::notes::pane(Notes(ui))),
         Pane::Ai if !tarn_nsh_shared::assistant::offered(super::assistant::Host(ui)) => return None,
-        Pane::Ai => body.child(tarn_nsh_shared::assistant::settings_pane(super::assistant::Host(ui), ui.chat, ui.settings_folds)),
+        Pane::Ai => body.child(tarn_nsh_shared::assistant::settings_pane(super::assistant::Host(ui), ui.chat, ui.settings_folds, |more| more)),
         Pane::Extensions => body.child(framed(group().child(command_row("Extensions", glyphs::BRACES, move || ui.show(Screen::Extensions))))),
-        Pane::Profiles => body.child(spaces(ui)),
         Pane::Sync => body.child(super::sync::pane(ui)),
-        Pane::Developer | Pane::Shortcuts => return None,
+        Pane::Developer => return None,
     })
 }
 
@@ -1505,7 +1474,7 @@ fn permissions(ui: Ui) -> impl IntoElement {
                     )
                 };
                 list_row(ix, p.site.clone(), p.label.clone())
-                    .child(segmented(vec![choice("Allow", true), choice("Block", false)]))
+                    .child(segmented(format!("permission-{}-{}", p.origin, p.kind), vec![choice("Allow", true), choice("Block", false)]))
                     .child(row_action(glyphs::TRASH, format!("Forget {} for {}", p.label, p.site), set(p.origin.clone(), p.kind.clone(), None)))
                     .into_element()
             })
@@ -1585,14 +1554,13 @@ fn history(ui: Ui) -> impl IntoElement {
                     view()
                         .flex_row()
                         .items_center()
-                        .border_b_1()
-                        .border_color(Theme::separator)
+                        .relative()
+                        .child(tarn_nsh_shared::grouped::rule())
                         .child(
                             detail_row(Some(icons::GLOBE), name, Some(caption(format!("{when} · {host}")).number_of_lines(1).into_element()), move || {
                                 ui.show(Screen::Browse);
                                 ui.act(|s| s.navigate(&open));
                             })
-                            .border_b(px(0.))
                             .flex_1(),
                         )
                         .child(tarn_nsh_shared::controls::icon_button(glyph_icon(glyphs::TRASH), "Remove from History", remove(url)))
@@ -1601,7 +1569,7 @@ fn history(ui: Ui) -> impl IntoElement {
         }))
         .child(dynamic(move || {
             (!found.with(Vec::is_empty) || !query.get().trim().is_empty()).then(|| {
-                framed(group().child(row(icons::TRASH, "Clear History…", move || {
+                framed(group().child(row(icons::TRASH, "Clear history…", move || {
                     clear_history(ui, move || {
                         let q = query.get_untracked();
                         lookup(&q, false);
@@ -1678,8 +1646,8 @@ fn downloads(ui: Ui) -> impl IntoElement {
                         .min_h(px(TOUCH_TARGET))
                         .px_3()
                         .py_1()
-                        .border_b_1()
-                        .border_color(Theme::separator)
+                        .relative()
+                        .child(tarn_nsh_shared::grouped::rule())
                         .child(sheets::file_tile(&d.url, false))
                         .child(
                             view()
@@ -1718,8 +1686,8 @@ fn spaces(ui: Ui) -> impl IntoElement {
                     .gap_3()
                     .min_h(px(TOUCH_TARGET))
                     .px_3()
-                    .border_b_1()
-                    .border_color(Theme::separator)
+                    .relative()
+                    .child(tarn_nsh_shared::grouped::rule())
                     .bg(move || if current() == ix { Theme::selected() } else { Theme::clear() })
                     .selected(move || current() == ix)
                     .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Theme::pressed)))
@@ -1760,10 +1728,10 @@ fn find(ui: Ui) -> impl IntoElement {
     let always = KeyOptions { when: When::Always, ..KeyOptions::default() };
     on_key_with("mod+g", always, move |_| search(false));
     on_key_with("shift+mod+g", always, move |_| search(true));
-    let shown = tarn_nsh_shared::motion::popup_in();
+    let shown = tarn_nsh_shared::motion::Grow::from_press();
     let close = move || {
         ui.act_on_screen(|s| s.active_command("clearFind", Value::Null));
-        tarn_nsh_shared::motion::pop_out(shown, 1., move || ui.show(Screen::Browse));
+        shown.leave(move || ui.show(Screen::Browse));
     };
     on_key_with("escape", always, move |_| close());
     surface(FIND_RADIUS)
@@ -1776,7 +1744,7 @@ fn find(ui: Ui) -> impl IntoElement {
         .items_center()
         .pl_3()
         .shadow(Theme::elevation(4., 14.))
-        .bind_motion(&shown)
+        .grows(shown)
         .child(icon(icons::SEARCH, Theme::muted))
         .child(tarn_nsh_shared::motion::shake_on(
             move || count().is_some_and(|(n, _)| n == 0),

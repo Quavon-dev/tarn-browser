@@ -420,10 +420,11 @@ mod windows {
             let menu = self.state.read(cx);
             let Some(level) = menu.levels.get(self.depth) else { return div().into_any_element() };
             let (depth, state) = (self.depth, self.state.clone());
+            let reduce = crate::motion::reduced();
             let rows = level.rows.iter().enumerate().map(|(ix, row)| {
                 let selected = level.selected == Some(ix);
                 let state = state.clone();
-                match row {
+                let row = match row {
                     Row::Separator => {
                         div().h(px(RULE)).flex_none().flex().items_center().px_2().child(div().h(px(1.)).flex_1().bg(Theme::separator())).into_any_element()
                     }
@@ -454,21 +455,19 @@ mod windows {
                             .on_mouse_move(move |_, _, cx| state.update(cx, |m, cx| m.hover(depth, ix, true, cx)))
                             .into_any_element()
                     }
-                }
+                };
+                crate::motion::stagger_in(div().flex_none().child(row), ("menu-in", ix), ix, reduce)
             });
+            let radius = Theme::radius_row();
+            let list = div().id("menu").size_full().p(px(PAD)).flex().flex_col().overflow_y_scroll().track_scroll(&level.scroll);
+            let list = crate::glide::track("menu-glide", list).pill(move || div().rounded(px(radius)).bg(Theme::hover())).children(rows);
             let panel = crate::glass::control(crate::controls::glass_surface(Theme::radius_card()), Theme::radius_card())
-                .id("menu")
                 .size_full()
-                .p(px(PAD))
-                .flex()
-                .flex_col()
-                .overflow_y_scroll()
-                .track_scroll(&level.scroll)
                 .when(Theme::liquid().is_none(), |d| d.shadow(Elevation::Floating.shadow()))
                 .text_size(px(TEXT))
                 .text_color(Theme::text())
-                .children(rows);
-            crate::motion::fade_in(panel, "menu-open", crate::motion::reduced())
+                .child(list);
+            crate::motion::fade_in(panel, "menu-open", reduce)
         }
     }
 
@@ -481,8 +480,9 @@ mod windows {
             .flex()
             .items_center()
             .gap_2()
+            .relative()
             .rounded(px(Theme::radius_row()))
-            .when(selected && enabled, |d| d.bg(Theme::hover()))
+            .child(crate::glide::spot(selected && enabled, Theme::radius_row()))
             .text_color(if enabled { Theme::text() } else { Theme::faint() })
             .child(div().size(px(SLOT)).flex_none().flex().items_center().justify_center().children(lead))
             .child(div().flex_1().min_w_0().one_line(title))

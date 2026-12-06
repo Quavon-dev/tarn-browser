@@ -128,9 +128,19 @@ pub fn strip(model: &Model) -> Strip {
     Strip { pinned, tabs }
 }
 
-/// What the sidebar says under "New tab" in a space without a tab or folder, where it leaves out
-/// the rule and Tidy.
-pub const EMPTY_SPACE_HINT: &str = "Tabs you open here stay in this space.";
+/// The most pinned tabs the start page shows under its card.
+pub const START_PINS: usize = 6;
+
+impl Strip {
+    /// The pinned tabs the start page shows: the first `START_PINS` in the sidebar's order.
+    pub fn start_pins(&self) -> &[TabKey] {
+        &self.pinned[..self.pinned.len().min(START_PINS)]
+    }
+}
+
+pub fn start_pins(model: &Model) -> Vec<TabKey> {
+    strip(model).start_pins().to_vec()
+}
 
 pub fn space_empty(model: &Model) -> bool {
     model.tabs.is_empty() && model.folders.is_empty()
@@ -481,6 +491,51 @@ pub fn neighbour_space(model: &Model, step: Step, allowed: impl Fn(&SpaceRef) ->
     }
 }
 
+/// How many dots the sidebar's bottom bar shows before the rest become "+N".
+pub const SPACE_DOTS: usize = 5;
+
+/// `SPACE_DOTS` where each dot is a full-size target, so the space name keeps its room.
+pub const SPACE_DOTS_TARGETS: usize = 3;
+
+/// The dots of the sidebar's bottom bar: `dots` are `model.spaces` indices in order, `current`
+/// is where the current space sits among them, and `more` counts the spaces left out.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SpaceDots {
+    pub dots: Vec<usize>,
+    pub current: Option<usize>,
+    pub more: usize,
+}
+
+/// One dot per space the switcher lists and `allowed` lets this process show, at most `cap`, none
+/// while there is only one; past the cap the current space takes the last dot.
+pub fn space_dots(model: &Model, cap: usize, allowed: impl Fn(&SpaceRef) -> bool) -> SpaceDots {
+    let shown: Vec<usize> = (0..model.spaces.len()).filter(|&ix| model.space_shown(ix) && allowed(&model.spaces[ix])).collect();
+    dots_for(&shown, model.space_ix, cap)
+}
+
+fn dots_for(shown: &[usize], current: usize, cap: usize) -> SpaceDots {
+    if shown.len() < 2 || cap == 0 {
+        return SpaceDots::default();
+    }
+    let mut dots: Vec<usize> = shown.iter().copied().take(cap).collect();
+    if !dots.contains(&current) && shown.contains(&current) {
+        dots.pop();
+        dots.push(current);
+    }
+    SpaceDots { current: dots.iter().position(|&ix| ix == current), more: shown.len() - dots.len(), dots }
+}
+
+/// What the dot of the space `name` says to a screen reader and in its tooltip.
+pub fn space_dot_label(name: &str, current: bool) -> String {
+    let name = crate::text::bounded_title(name);
+    if current { format!("{name}, current space") } else { format!("Go to {name}") }
+}
+
+/// What the "+N" after the dots says to a screen reader and in its tooltip.
+pub fn more_spaces_label(more: usize) -> String {
+    format!("{more} more {}", if more == 1 { "space" } else { "spaces" })
+}
+
 /// How many of a profile's latest chats the sidebar lists.
 pub const CHATS_SHOWN: usize = 4;
 
@@ -715,6 +770,24 @@ mod tests {
         assert_eq!(shown, open, "collapsing hides nothing from the strip");
         assert_eq!(shown.pinned, [top, deep]);
         assert_eq!(shown.tabs, [grouped]);
+    }
+
+    #[test]
+    fn the_start_page_shows_the_first_six_pinned_tabs_in_sidebar_order() {
+        let (_dir, core, mut model) = opened();
+        let folder = new_folder(&mut model, &core, None).unwrap();
+        let _loose = tab(&core, &mut model, TabKind::Ephemeral, None);
+        let tile = tab(&core, &mut model, TabKind::Tile, None);
+        let filed: Vec<TabKey> = (0..2).map(|_| tab(&core, &mut model, TabKind::Pinned, Some(folder))).collect();
+        let pinned: Vec<TabKey> = (0..4).map(|_| tab(&core, &mut model, TabKind::Pinned, None)).collect();
+        model.toggle_folder(folder);
+        let shown = start_pins(&model);
+        assert_eq!(shown.len(), START_PINS);
+        assert_eq!(shown, strip(&model).pinned[..START_PINS], "the sidebar's order, folders and tiles included");
+        assert_eq!(shown[0], tile);
+        assert!(pinned.iter().all(|k| shown.contains(k)));
+        assert!(shown.contains(&filed[0]), "a pinned tab in a closed folder counts");
+        assert!(!shown.contains(&filed[1]), "the seventh and later stay off");
     }
 
     #[test]
@@ -1065,5 +1138,76 @@ mod tests {
         let not_work = |s: &SpaceRef| s.space.name != "Work";
         assert_eq!(neighbour_space(&model, Step::Next, not_work), Some(2), "a space the process may not show is stepped over");
         assert_eq!(neighbour_space(&model, Step::Next, |_| false), None);
+    }
+
+    #[test]
+    fn space_dots_list_shown_spaces_up_to_the_cap() {
+        assert_eq!(dots_for(&[0], 0, 8), SpaceDots::default(), "one space shows only its name");
+        assert_eq!(dots_for(&[], 0, 8), SpaceDots::default());
+        assert_eq!(dots_for(&[0, 2, 3], 2, 8), SpaceDots { dots: vec![0, 2, 3], current: Some(1), more: 0 });
+        let many: Vec<usize> = (0..11).collect();
+        assert_eq!(dots_for(&many, 3, 8), SpaceDots { dots: (0..8).collect(), current: Some(3), more: 3 });
+        let far = dots_for(&many, 10, 8);
+        assert_eq!(far.dots, vec![0, 1, 2, 3, 4, 5, 6, 10], "the current space keeps its dot past the cap");
+        assert_eq!((far.current, far.more), (Some(7), 3));
+        assert_eq!(dots_for(&(0..8).collect::<Vec<_>>(), 7, 8).more, 0);
+    }
+
+    #[test]
+    fn space_dots_skip_hidden_spaces_but_not_the_current_one() {
+        let (_dir, core, mut model) = opened();
+        assert_eq!(space_dots(&model, SPACE_DOTS, |_| true), SpaceDots::default());
+        let profile = model.spaces[0].space.profile_id;
+        core.disk.create_space(profile, "Work", "").unwrap();
+        core.disk.create_space(profile, "Play", "").unwrap();
+        model.reload_spaces(&core);
+        assert_eq!(space_dots(&model, SPACE_DOTS, |_| true), SpaceDots { dots: vec![0, 1, 2], current: Some(0), more: 0 });
+        model.spaces[1].space.hidden = true;
+        assert_eq!(space_dots(&model, SPACE_DOTS, |_| true).dots, vec![0, 2]);
+        model.space_ix = 1;
+        assert_eq!(space_dots(&model, SPACE_DOTS, |_| true), SpaceDots { dots: vec![0, 1, 2], current: Some(1), more: 0 });
+    }
+
+    #[test]
+    fn space_dots_keep_the_current_space_in_the_last_slot_past_the_real_cap() {
+        let (_dir, core, mut model) = opened();
+        let profile = model.spaces[0].space.profile_id;
+        for name in ["Work", "Study", "Travel", "Music", "Garden", "Cooking", "Sport", "Reading", "Photos", "Taxes"] {
+            core.disk.create_space(profile, name, "").unwrap();
+        }
+        model.reload_spaces(&core);
+        model.space_ix = 10;
+        let shown = space_dots(&model, SPACE_DOTS, |_| true);
+        assert_eq!(shown, SpaceDots { dots: vec![0, 1, 2, 3, 10], current: Some(SPACE_DOTS - 1), more: 6 });
+        let targets = space_dots(&model, SPACE_DOTS_TARGETS, |_| true);
+        assert_eq!(targets, SpaceDots { dots: vec![0, 1, 10], current: Some(2), more: 8 });
+    }
+
+    #[test]
+    fn space_dots_leave_out_spaces_the_process_may_not_show() {
+        let (_dir, core, mut model) = opened();
+        let profile = model.spaces[0].space.profile_id;
+        core.disk.create_space(profile, "Work", "").unwrap();
+        core.disk.create_space(profile, "Private", "").unwrap();
+        model.reload_spaces(&core);
+        model.spaces[2].private = true;
+        model.space_ix = 2;
+        let private_process = |s: &SpaceRef| s.private;
+        assert_eq!(space_dots(&model, SPACE_DOTS, private_process), SpaceDots::default(), "only the private space is left, so no dots");
+        core.disk.create_space(profile, "Burner", "").unwrap();
+        model.reload_spaces(&core);
+        model.spaces[2].private = true;
+        model.spaces[3].private = true;
+        model.space_ix = 2;
+        assert_eq!(space_dots(&model, SPACE_DOTS, private_process), SpaceDots { dots: vec![2, 3], current: Some(0), more: 0 });
+        assert_eq!(space_dots(&model, SPACE_DOTS, |_| true).dots, vec![0, 1, 2, 3]);
+    }
+
+    #[test]
+    fn space_dot_labels_name_the_space_and_the_count() {
+        assert_eq!(space_dot_label("Work", false), "Go to Work");
+        assert_eq!(space_dot_label("Work", true), "Work, current space");
+        assert_eq!(more_spaces_label(1), "1 more space");
+        assert_eq!(more_spaces_label(3), "3 more spaces");
     }
 }

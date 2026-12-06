@@ -138,6 +138,7 @@ pub struct SplitView {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Snapshot {
     pub spaces: Vec<SpaceItem>,
+    pub space_dots: browser_core::sidebar::SpaceDots,
     pub profile: String,
     pub profile_color: String,
     pub space_name: String,
@@ -145,6 +146,7 @@ pub struct Snapshot {
     /// The current space, private or not; the start card's text belongs to it.
     pub space: Option<(bool, Id)>,
     pub blank: bool,
+    pub opening: bool,
     /// A tab is open, so page actions have a page to act on.
     pub tab: bool,
     pub secure: bool,
@@ -152,6 +154,8 @@ pub struct Snapshot {
     pub rows: Vec<Row>,
     /// Tabs on top: the strip's tabs, pinned ones first (`browser_core::sidebar::strip`); empty at the side.
     pub strip: Vec<Row>,
+    /// The pinned tabs under the start card (`browser_core::sidebar::start_pins`).
+    pub start_pins: Vec<Row>,
     pub tabs_top: bool,
     /// The tile grid above the pinned tabs.
     pub tiles: Vec<Row>,
@@ -173,6 +177,7 @@ pub struct Snapshot {
     pub hung: bool,
     pub blocked: Option<crate::browser::blocking::BlockedPage>,
     pub cert: Option<browser_core::cert_error::CertPage>,
+    pub https: Option<browser_core::https_page::HttpsPage>,
     pub prompt: Option<Prompt>,
     pub notice: Option<Notice>,
     pub agent: Option<browser_core::agent::control::Banner>,
@@ -187,6 +192,8 @@ pub struct Snapshot {
     /// Whether Clean Up has loose tabs to sort.
     pub cleanable: bool,
     pub compact: bool,
+    pub original_logo: bool,
+    pub quick_links: Option<(std::rc::Rc<Vec<browser_core::quick_links::QuickLink>>, bool)>,
     pub link_peek: Option<PeekItem>,
     pub mini_window: Option<PeekItem>,
     /// The recent-tab switcher's cards (host and title) and the selected one.
@@ -266,14 +273,16 @@ fn tab_rows(b: &Browser, heavy: &HashSet<TabKey>, zone: Zone, depth: usize, rows
     }
 }
 
-fn strip_rows(b: &Browser, heavy: &HashSet<TabKey>) -> Vec<Row> {
-    if !b.tabs_on_top() {
-        return Vec::new();
-    }
+/// The strip's rows, empty at the side, and the pinned rows under the start card.
+fn strip_rows(b: &Browser, heavy: &HashSet<TabKey>) -> (Vec<Row>, Vec<Row>) {
     let strip = browser_core::sidebar::strip(&b.model);
     let muted = b.muted_sites();
     let row = |k: &TabKey, pinned: bool| Some(Row { pinned, ..tab_row(b, heavy, b.model.tab(*k)?, 0, &muted) });
-    strip.pinned.iter().filter_map(|k| row(k, true)).chain(strip.tabs.iter().filter_map(|k| row(k, false))).collect()
+    let start = strip.start_pins().iter().filter_map(|k| row(k, true)).collect();
+    if !b.tabs_on_top() {
+        return (Vec::new(), start);
+    }
+    (strip.pinned.iter().filter_map(|k| row(k, true)).chain(strip.tabs.iter().filter_map(|k| row(k, false))).collect(), start)
 }
 
 fn tab_list(b: &Browser, heavy: &HashSet<TabKey>, zone: Zone, depth: usize, rows: &mut Vec<Row>) {
@@ -539,6 +548,7 @@ pub fn snapshot_with(b: &Browser, web_shown: bool, heavy: &HashSet<TabKey>) -> S
     let overridden = profile_id.is_some_and(|p| b.core.has_override(private, p, &host));
     let split = b.shown_split().filter(|_| !b.page_fullscreen.is_on());
     let blank = key.is_some() && split.is_none() && (page.url.is_empty() || page.url == crate::browser::START_URL) && page.error.is_none();
+    let (strip, start_pins) = strip_rows(b, heavy);
     Snapshot {
         spaces: (0..b.model.spaces.len())
             .map(|ix| {
@@ -556,17 +566,20 @@ pub fn snapshot_with(b: &Browser, web_shown: bool, heavy: &HashSet<TabKey>) -> S
                 }
             })
             .collect(),
+        space_dots: browser_core::sidebar::space_dots(&b.model, browser_core::sidebar::SPACE_DOTS_TARGETS, |_| true),
         profile: b.model.current_space().map(|_| space_label(b, b.model.space_ix)).unwrap_or_default(),
         profile_color: profile_row.map(|p| p.color).unwrap_or_default(),
         space_name: b.model.current_space().map(|s| if s.private { space_label(b, b.model.space_ix) } else { s.space.name.clone() }).unwrap_or_default(),
         space_icon: b.model.current_space().map(|s| s.space.icon.clone()).unwrap_or_default(),
         space: b.model.current_space().map(|s| (s.private, s.space.id)),
         blank,
+        opening: blank && page.opening,
         tab: key.is_some(),
         secure: !page.url.starts_with("http:"),
         private,
         rows: rows_with(b, heavy),
-        strip: strip_rows(b, heavy),
+        strip,
+        start_pins,
         tabs_top: b.tabs_on_top(),
         tiles: tiles_with(b, heavy),
         views: views(b, web_shown && !blank),
@@ -586,6 +599,7 @@ pub fn snapshot_with(b: &Browser, web_shown: bool, heavy: &HashSet<TabKey>) -> S
         hung: b.hung(),
         blocked: page.blocked.clone(),
         cert: page.cert.clone(),
+        https: page.https.clone(),
         prompt: page.prompts.front().cloned(),
         notice: b.notice.clone(),
         agent: b.agent_banner.clone(),
@@ -594,7 +608,9 @@ pub fn snapshot_with(b: &Browser, web_shown: bool, heavy: &HashSet<TabKey>) -> S
         link: b
             .hovered_link
             .get()
-            .filter(|(key, _)| !b.pages.get(key).is_some_and(|p| p.blocked.is_some() || p.cert.is_some()) && !b.json_pages.contains_key(key))
+            .filter(|(key, _)| {
+                !b.pages.get(key).is_some_and(|p| p.blocked.is_some() || p.cert.is_some() || p.https.is_some()) && !b.json_pages.contains_key(key)
+            })
             .map(|(key, text)| (key, text.to_owned())),
         reader: b.reader.clone().filter(|r| Some(r.key) == key),
         article: key.is_some_and(|k| b.articles.contains(&k)),
@@ -603,6 +619,8 @@ pub fn snapshot_with(b: &Browser, web_shown: bool, heavy: &HashSet<TabKey>) -> S
         downloading: downloading(b),
         cleanable: browser_core::sidebar::cleanable(&b.model),
         compact: b.compact_toolbar() || b.pref(browser_core::prefs::SIDEBAR_TOOLBAR),
+        original_logo: b.pref(browser_core::prefs::ORIGINAL_LOGO),
+        quick_links: b.pref(browser_core::quick_links::SHOW).then(|| (b.core.quick_links(b.model.profile()), b.core.quick_links_editable(b.model.profile()))),
         link_peek,
         mini_window,
         switcher: b.switcher.as_ref().filter(|open| open.shown).map(|open| {
@@ -693,6 +711,36 @@ mod tests {
         b.toggle_setting(shield::groups::YOUTUBE_SETTING);
         assert_eq!(snap.space_name, "Home");
         assert!(!snap.blank && snap.secure, "the active tab shows https://loose.test/");
+    }
+
+    #[test]
+    fn a_start_tab_is_opening_only_while_its_typed_load_is_in_flight() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut b = Browser::open(dir.path());
+        let key = b.model.active.unwrap();
+        let event = |b: &mut Browser, name: &str, url: &str| b.on_event(key, name, &serde_json::json!({ "url": url, "title": "" }));
+        let opening = |b: &Browser| {
+            let snap = snapshot(b, true);
+            (snap.blank, snap.opening)
+        };
+        assert_eq!(opening(&b), (true, false), "a start tab opens nothing");
+        b.navigate_in("https://typed.test/", false);
+        event(&mut b, "started", "");
+        event(&mut b, "finished", "about:blank");
+        assert_eq!(opening(&b), (true, true), "the new view's own about:blank does not end the typed load");
+        event(&mut b, "committed", "https://typed.test/");
+        assert_eq!(opening(&b), (false, false));
+        event(&mut b, "committed", "about:blank");
+        assert_eq!(opening(&b), (true, false), "Back to the start page is the start page again");
+        for end in ["stopped", "failed", "blocked"] {
+            b.navigate_in("https://typed.test/", false);
+            assert!(opening(&b).1);
+            event(&mut b, end, "https://typed.test/");
+            assert!(!b.pages[&key].opening, "a typed load that ends with {end} is no longer opening");
+        }
+        b.navigate_in("https://typed.test/", false);
+        b.stop();
+        assert!(!opening(&b).1, "Stop ends the typed load");
     }
 
     #[test]

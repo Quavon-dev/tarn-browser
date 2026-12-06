@@ -12,25 +12,24 @@ use ui::controls::{button, empty_state, group, icon_text_button, note, row, row_
 use ui::icon::Icon;
 use ui::text_input::{TextInput, TextInputEvent};
 
-use super::{SettingsWindow, Snapshot, editor_actions, editor_row, heading, search_field, warning};
+use super::LibraryWindow;
+use crate::settings::{editor_actions, editor_row, heading, warning};
 
 pub(super) struct Pane {
-    search: Entity<TextInput>,
     title: Entity<TextInput>,
     body: Entity<TextInput>,
     editing: Option<Id>,
     adding: bool,
     error: Option<String>,
     exported: Option<String>,
-    _inputs: [Subscription; 3],
+    _inputs: [Subscription; 2],
 }
 
 impl Pane {
-    pub(super) fn new(cx: &mut Context<SettingsWindow>) -> Pane {
-        let search = cx.new(|cx| TextInput::new("Search notes", cx).tab_stop());
+    pub(super) fn new(cx: &mut Context<LibraryWindow>) -> Pane {
         let title = cx.new(|cx| TextInput::new("Title", cx).tab_stop());
         let body = cx.new(|cx| TextInput::new("Note", cx).tab_stop());
-        let submit = |this: &mut SettingsWindow, _: Entity<TextInput>, event: &TextInputEvent, cx: &mut Context<SettingsWindow>| match event {
+        let submit = |this: &mut LibraryWindow, _: Entity<TextInput>, event: &TextInputEvent, cx: &mut Context<LibraryWindow>| match event {
             TextInputEvent::Submit => this.save_note(cx),
             TextInputEvent::Cancel => {
                 this.clear_note_editor(cx);
@@ -38,35 +37,13 @@ impl Pane {
             }
             _ => {}
         };
-        let filter = |_: &mut SettingsWindow, _: Entity<TextInput>, event: &TextInputEvent, cx: &mut Context<SettingsWindow>| {
-            if matches!(event, TextInputEvent::Changed) {
-                cx.notify();
-            }
-        };
-        Pane {
-            _inputs: [cx.subscribe(&search, filter), cx.subscribe(&title, submit), cx.subscribe(&body, submit)],
-            search,
-            title,
-            body,
-            editing: None,
-            adding: false,
-            error: None,
-            exported: None,
-        }
+        Pane { _inputs: [cx.subscribe(&title, submit), cx.subscribe(&body, submit)], title, body, editing: None, adding: false, error: None, exported: None }
     }
 }
 
-impl SettingsWindow {
-    /// The saved profile Settings edits notes and snippets for; none in a private space.
-    pub(super) fn saved_profile(&self, cx: &Context<Self>) -> Option<Id> {
-        match self.browser.upgrade()?.read(cx).model.profile()? {
-            (false, id) => Some(id),
-            (true, _) => None,
-        }
-    }
-
+impl LibraryWindow {
     fn save_note(&mut self, cx: &mut Context<Self>) {
-        let Some(profile) = self.saved_profile(cx) else { return };
+        let Some(profile) = crate::settings::saved_profile(&self.browser, cx) else { return };
         let pane = &self.notes;
         let draft = Draft { id: pane.editing, title: pane.title.read(cx).text().to_owned(), body: pane.body.read(cx).text().to_owned() };
         match draft.save(&crate::shared::core(cx).disk, profile) {
@@ -101,17 +78,24 @@ impl SettingsWindow {
     }
 
     /// Writes every note as one Markdown file where the person picks; nothing leaves this computer.
-    fn export_notes(&mut self, notes: Vec<Note>, cx: &mut Context<Self>) {
+    fn export_notes(&mut self, notes: Vec<Note>, window: &mut Window, cx: &mut Context<Self>) {
         let dir = engine::downloads::default_folder().unwrap_or_default();
         let path = cx.prompt_for_new_path(&dir, Some(EXPORT_NAME));
-        cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(path))) = path.await else { return };
-            let written = std::fs::write(&path, markdown(&notes));
-            this.update(cx, |this, cx| {
-                (this.notes.exported, this.notes.error) = match written {
-                    Ok(()) => (Some(format!("Saved to {}.", path.display())), None),
-                    Err(e) => (None, Some(format!("The notes could not be saved: {e}"))),
-                };
+        self.holding = true;
+        cx.spawn_in(window, async move |this, cx| {
+            let picked = path.await;
+            let written = match &picked {
+                Ok(Ok(Some(path))) => Some((path.clone(), std::fs::write(path, markdown(&notes)))),
+                _ => None,
+            };
+            this.update_in(cx, |this, window, cx| {
+                this.holding = false;
+                match written {
+                    Some((path, Ok(()))) => (this.notes.exported, this.notes.error) = (Some(format!("Saved to {}.", path.display())), None),
+                    Some((_, Err(e))) => (this.notes.exported, this.notes.error) = (None, Some(format!("The notes could not be saved: {e}"))),
+                    None => {}
+                }
+                window.activate_window();
                 cx.notify();
             })
             .ok();
@@ -126,18 +110,20 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    pub(super) fn notes(&self, s: &Snapshot, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let page = div().child(note(INTRO).pt_6());
-        let Some(profile) = s.profile.as_ref().filter(|_| !s.private).map(|p| p.id) else {
+    pub(super) fn notes_page(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let page = div().px_1p5().child(note(INTRO).pt_1());
+        let Some(browser) = self.browser.upgrade() else { return page.into_any_element() };
+        let b = browser.read(cx);
+        let personal = b.current_profile().filter(|_| !b.model.private());
+        let Some(profile) = personal.as_ref().map(|p| p.id) else {
             return page.child(div().pt_4().child(empty_state(Icon::Lock, PRIVATE))).into_any_element();
         };
+        let ask = personal.as_ref().is_some_and(|p| p.ai_enabled && p.shield_level != ShieldLevel::Lockdown && !b.model.burner_shown());
         let pane = &self.notes;
         let focused = |input: &Entity<TextInput>| input.focus_handle(cx).is_focused(window);
-        let saved = &s.notes;
-        let query = pane.search.read(cx).text().to_owned();
+        let saved = crate::shared::core(cx).disk.notes(profile).unwrap_or_default();
         let sort = Sort::load(&crate::shared::core(cx).disk);
-        let shown = sorted(saved, &query, sort);
-        let ask = s.profile.as_ref().is_some_and(|p| p.ai_enabled && p.shield_level != ShieldLevel::Lockdown && !s.burner);
+        let shown = sorted(&saved, self.query.read(cx).text(), sort);
         let editing = pane.editing.is_some();
         let open = editing || pane.adding;
         let add = || icon_text_button("note-add", Icon::Plus, "New Note").on_click(cx.listener(|this, _, window, cx| this.add_note(window, cx)));
@@ -154,9 +140,10 @@ impl SettingsWindow {
                     row(ix == 0)
                         .child(text_lines(r.title, r.preview))
                         .children(asked.map(|note| {
-                            row_action(("note-ask", ix), Icon::Sparkles, "Ask Assistant").on_click(cx.listener(move |this, _, _, cx| {
+                            row_action(("note-ask", ix), Icon::Sparkles, "Ask Assistant").on_click(cx.listener(move |this, _, window, cx| {
                                 let note = note.clone();
-                                this.with_browser(cx, move |b, window, cx| b.ask_note(&note, window, cx));
+                                this.main.update(cx, move |b, window, cx| b.ask_note(&note, window, cx)).ok();
+                                this.close(false, window, cx);
                             }))
                         }))
                         .child(row_action(("note-edit", ix), Icon::Pencil, "Edit").on_click(cx.listener(move |this, _, window, cx| {
@@ -165,27 +152,26 @@ impl SettingsWindow {
                             }
                         })))
                         .child(row_action(("note-delete", ix), Icon::Trash, "Delete\u{2026}").on_click(cx.listener(move |this, _, window, cx| {
-                            this.ask(&question, Some("The note is removed from this profile."), &["Delete"], window, cx, move |this, _, cx| {
+                            this.confirm(&question, Some("The note is removed from this profile."), "Delete", window, cx, move |this, cx| {
                                 this.delete_note(profile, id, cx)
                             });
                         })))
                 }))
                 .into_any_element()
         };
-        let order = segmented().children(Sort::ALL.into_iter().enumerate().map(|(ix, choice)| {
+        let order = segmented("notes-order").children(Sort::ALL.into_iter().enumerate().map(|(ix, choice)| {
             tab_stop(segment(("note-sort", ix), choice.name(), choice == sort)).on_click(cx.listener(move |_, _, _, cx| {
                 choice.save(&crate::shared::core(cx).disk);
                 cx.notify();
             }))
         }));
         let all = saved.clone();
-        let export = tab_stop(button("note-export", "Export\u{2026}", false)).on_click(cx.listener(move |this, _, _, cx| this.export_notes(all.clone(), cx)));
+        let export = tab_stop(button("note-export", "Export\u{2026}", false))
+            .on_click(cx.listener(move |this, _, window, cx| this.export_notes(all.clone(), window, cx)));
         let actions = div().flex().gap_2().when(!saved.is_empty(), |d| d.child(export)).children((!open && !saved.is_empty()).then(add));
         let mut page = page.child(heading("Your notes", actions));
         if !saved.is_empty() {
-            page = page.child(
-                div().pb_2().flex().items_center().justify_between().gap_3().flex_wrap().child(search_field(&pane.search, focused(&pane.search))).child(order),
-            );
+            page = page.child(div().pb_2().child(order));
         }
         page = page.child(list).children(pane.exported.clone().map(note));
         if !open {

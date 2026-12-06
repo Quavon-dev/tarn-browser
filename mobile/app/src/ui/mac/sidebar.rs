@@ -23,7 +23,7 @@ use tarn_nsh_shared::panes::Pane;
 use tarn_nsh_shared::popover::{self as pop, Anchor};
 use tarn_nsh_shared::sidebar::{
     BUTTON, CLOSE_GAP, CLOSE_WIDTH, GLYPH, INDENT, INNER_PAD, MARGIN, MENU_WIDTH, ROW_INSET, STATE_GLYPH, TILE_GAP, TILE_SPACING, WIDTH, chosen_icon,
-    glyph_button, group_avatar, group_color, menu_check, menu_heading, menu_item, menu_separator, progress_ring, tile_grid,
+    glyph_button, group_avatar, group_color, menu_check, menu_heading, menu_item, menu_list, menu_separator, progress_ring, tile_grid,
 };
 
 use super::super::{AppShell, Screen, Ui, bars, panels};
@@ -168,7 +168,16 @@ fn item(bar: Bar, name: impl Into<String>, enabled: bool, run: impl Fn(Ui) + 'st
 }
 
 fn menu_items(bar: Bar, target: Target) -> View {
-    let items = match target {
+    match target {
+        Target::FolderIcon(_) | Target::GroupIcon(_) => return icon_picker(bar, target),
+        Target::LiveSource(id) => return live_source_field(bar, id),
+        _ => {}
+    }
+    menu_list(move || view().flex_col().children(menu_entries(bar, target)))
+}
+
+fn menu_entries(bar: Bar, target: Target) -> Vec<AnyElement> {
+    match target {
         Target::Tab(key) => tab_items(bar, key),
         Target::Folder(id) => folder_items(bar, id),
         Target::Group(id) => group_items(bar, id),
@@ -180,10 +189,8 @@ fn menu_items(bar: Bar, target: Target) -> View {
             item(bar, "Customize in Settings…", true, |ui| open_settings(ui, Pane::Appearance)),
         ],
         Target::Profile => profile_items(bar),
-        Target::FolderIcon(_) | Target::GroupIcon(_) => return icon_picker(bar, target),
-        Target::LiveSource(id) => return live_source_field(bar, id),
-    };
-    view().flex_col().children(items)
+        Target::FolderIcon(_) | Target::GroupIcon(_) | Target::LiveSource(_) => Vec::new(),
+    }
 }
 
 fn tab_items(bar: Bar, key: TabKey) -> Vec<AnyElement> {
@@ -341,6 +348,7 @@ fn icon_picker(bar: Bar, target: Target) -> View {
     let field = input()
         .label("Emoji")
         .placeholder("Emoji")
+        .placeholder_color(Theme::faint)
         .auto_correct(false)
         .value(move || emoji.get())
         .on_change(move |v: &str| emoji.set(v.to_owned()))
@@ -423,6 +431,7 @@ fn live_source_field(bar: Bar, id: Id) -> View {
     let field = input()
         .label(browser_core::live_folder::PROMPT)
         .placeholder(browser_core::live_folder::PROMPT)
+        .placeholder_color(Theme::faint)
         .auto_correct(false)
         .value(move || typed.get())
         .on_change(move |v: &str| typed.set(v.to_owned()))
@@ -665,7 +674,7 @@ fn tab_row(bar: Bar, key: TabKey, depth: usize) -> View {
         .bind_motion(&sweep)
         // Glass behind the row, not around it, so its buttons are not drawn as glass of their own.
         .child(view().absolute().inset_0().rounded(px(Theme::radius_row())).liquid_when(active))
-        .child(motion::highlight(move || active() && Theme::liquid().is_none(), Theme::selected, Theme::surface_edge, Theme::radius_row()))
+        .child(motion::highlight(move || active() && Theme::liquid().is_none(), Theme::selected, Theme::radius_row()))
         // Over the highlight, so a press shows on the selected tab too.
         .child(view().absolute().inset_0().rounded(px(Theme::radius_row())).group_active(|s| s.bg(Theme::pressed())))
         .child(dynamic(move || {
@@ -862,10 +871,6 @@ fn row(bar: Bar, r: &Row) -> View {
     }
 }
 
-fn rows(bar: Bar, list: impl Fn() -> Vec<Row> + 'static) -> AnyElement {
-    each(list, |r: &Row| r.clone(), move |r, _| row(bar, &r.get_untracked()))
-}
-
 fn folder_row(bar: Bar, id: Id, depth: usize) -> View {
     let ui = bar.ui;
     let card = bar.look.get_untracked().cards && depth == 0;
@@ -924,8 +929,6 @@ fn pinned_block(bar: Bar, block: Vec<Row>) -> View {
             .p(px(INNER_PAD))
             .rounded(px(Theme::radius_tile()))
             .bg(Theme::group)
-            .border_1()
-            .border_color(Theme::hairline)
             .child(list)
             .child(when(move || empty() && bar.pointer.get(), hint));
         // Registered after its header, so the whole card, "Drag tabs here" included, takes the drop.
@@ -971,25 +974,18 @@ fn tiles(bar: Bar) -> View {
                 .items_center()
                 .justify_center()
                 .rounded(px(radius))
-                .bg(move || match (Theme::liquid(), active()) {
-                    (Some(_), _) => Theme::clear(),
-                    (None, true) => Theme::lifted(),
-                    (None, false) => Theme::raised(),
-                })
+                .style_with(move |s| if Theme::liquid().is_some() { s.bg(Theme::clear()) } else { tarn_nsh_shared::sidebar::tile_depth(s, active()) })
                 .child(backdrop(radius, move || if active() { Theme::lifted() } else { Theme::surface() }))
                 .smooth()
                 .hover(move |s| if active() { s } else { s.bg(Theme::hover()) })
                 .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Theme::pressed())))
                 .border_1()
                 .border_color(move || match (active(), split()) {
-                    (true, _) => Theme::surface_edge(),
                     (false, (_, true)) => Theme::accent(),
                     (false, (true, false)) => Theme::faint(),
-                    (false, (false, false)) if !Theme::is_light() => Theme::clear(),
-                    (false, (false, false)) => Theme::hairline(),
+                    _ => Theme::clear(),
                 })
                 .bind_motion(&if ui.arrived.take(key.id) { spring_in(MotionChannel::TranslateY, motion::TILE_RISE) } else { motion() })
-                .child(when(move || active() && Theme::is_light(), move || view().absolute().inset_0().rounded(px(radius)).shadow(Theme::elevation(1., 3.))))
                 .child(tab_icon(ui, key, glyph, 18.));
             draggable(bar, key, with_menu(bar, Target::Tab(key), crate::ui::split::swipe_to_page(ui, key, || false, tile)))
         },
@@ -1018,8 +1014,7 @@ fn new_tab_row(bar: Bar) -> View {
         .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Theme::pressed())))
         .child(view().w(px(GLYPH)).h(px(GLYPH)).flex_none().items_center().justify_center().child(glyphs::icon(glyphs::PLUS, 14.)))
         .child(text("New tab").text_size(px(TEXT)).flex_1());
-    let hint = move || view().pl(px(ROW_INSET + GLYPH + CLOSE_GAP)).child(text(bar::EMPTY_SPACE_HINT).text_size(px(TEXT_SMALL)).text_color(Theme::faint));
-    view().flex_col().child(view().flex_row().items_center().pr(px(2.)).child(new)).child(when(move || ui.read(|s| bar::space_empty(&s.model)), hint))
+    view().flex_col().child(view().flex_row().items_center().pr(px(2.)).child(new))
 }
 
 fn open_chat(ui: Ui, id: Option<Id>) {
@@ -1134,9 +1129,13 @@ fn group_card(bar: Bar, id: Id) -> View {
     let name = move || group().0;
     let cards = bar.look.get_untracked().cards;
     let color = move || group_color(&group().1, id);
+    let opening = tarn_nsh_shared::motion::Opening::default();
     let header = pressable_view()
         .label(move || SharedString::from(name()))
-        .on_press(move || press(bar, Target::Group(id)))
+        .on_press(move || {
+            opening.open();
+            press(bar, Target::Group(id));
+        })
         .flex_row()
         .items_center()
         .h(move || px(Theme::tab_row() - 2.))
@@ -1181,18 +1180,25 @@ fn group_card(bar: Bar, id: Id) -> View {
         .rounded(px(Theme::radius_tile()))
         .smooth()
         .bg(move || if cards && group().2 { Rgba { a: 0.2, ..color() } } else { Theme::group() })
-        .border_1()
-        .border_color(Theme::hairline)
         .map(|v| {
-            tarn_nsh_shared::glass::behind(v, Theme::radius_tile(), move || if cards && group().2 { Rgba { a: 0.5, ..color() } } else { Theme::surface() })
+            tarn_nsh_shared::glass::behind(
+                v,
+                Theme::radius_tile(),
+                move || if cards && group().2 { Rgba { a: 0.5, ..color() } } else { Theme::surface() },
+                move || cards && group().2,
+            )
         })
         .child(with_menu(bar, Target::Group(id), header).child(menu_anchor(bar, Target::GroupIcon(id))))
         .child(when(
             move || !tabs().is_empty(),
             move || {
                 let inner = view().flex_col().gap(move || px(Theme::row_gap())).p(px(INNER_PAD)).overflow_hidden().rounded(px(Theme::radius_row() + INNER_PAD));
-                let inner = if cards { inner } else { inner.bg(Theme::raised).border_1().border_color(Theme::hairline) };
-                inner.child(rows(bar, tabs))
+                let inner = if cards { inner } else { inner.bg(Theme::raised) };
+                inner.child(each(
+                    tabs,
+                    |r: &Row| r.clone(),
+                    move |r, ix| view().flex_col().bind_motion(&opening.row(ix.get_untracked())).child(row(bar, &r.get_untracked())).into_element(),
+                ))
             },
         ));
     spot(bar, Spot::Group(id), card)
@@ -1370,8 +1376,7 @@ fn footer(bar: Bar) -> View {
         }))
         .child(
             text(move || SharedString::from(ui.read(|s| s.model.current_space().map(|c| c.space.name.clone()).unwrap_or_default())))
-                .text_size(px(14.))
-                .font_weight(FontWeight::BOLD)
+                .text_size(px(TEXT))
                 .text_color(Theme::text)
                 .truncate(),
         )
@@ -1423,10 +1428,39 @@ fn footer(bar: Bar) -> View {
                 .flex_1()
                 .min_w(px(0.))
                 .flex_row()
+                .items_center()
                 .justify_center()
+                .child(themed(move || space_dots(bar)))
                 .child(view().relative().min_w(px(0.)).child(space).child(menu_anchor(bar, Target::Space))),
         )
         .child(view().w(px(BUTTON)).flex_none().relative().child(profile).child(menu_anchor(bar, Target::Profile)))
+}
+
+fn space_dots(bar: Bar) -> View {
+    let ui = bar.ui;
+    let (more, dots) = ui.read(|s| {
+        let shown = s.space_dots();
+        let dots: Vec<_> = shown
+            .dots
+            .iter()
+            .filter_map(|&ix| {
+                let space = s.model.spaces.get(ix)?;
+                Some(tarn_nsh_shared::sidebar::SpaceDot {
+                    ix,
+                    name: space.space.name.clone(),
+                    color: space.space.color.clone(),
+                    private: space.private,
+                    current: ix == s.model.space_ix,
+                })
+            })
+            .collect();
+        (shown.more + shown.dots.len() - dots.len(), dots)
+    });
+    let pick = move |ix| {
+        motion::space_switch();
+        act(ui, move |s| s.choose_space(ix, browser_core::now()));
+    };
+    tarn_nsh_shared::sidebar::space_dots(dots, more, pick, move || open_menu(bar, Target::Space, Point::new(Points(0.), Points(0.))))
 }
 
 fn background(ui: Ui) -> AnyElement {
@@ -1585,8 +1619,7 @@ fn strip_chip(ui: Ui, (key, pinned): (TabKey, bool)) -> AnyElement {
         .rounded(px(Theme::radius_row()))
         .bg(move || if active() { Theme::selected() } else { Theme::clear() })
         .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Theme::pressed())))
-        .border_1()
-        .border_color(move || if active() { Theme::surface_edge() } else { Theme::clear() })
+        .style_with(move |s| if active() { s.shadow(Theme::raise()) } else { s })
         .smooth()
         .bind_motion(&rise)
         .child(view().w(px(GLYPH)).h(px(GLYPH)).flex_none().items_center().justify_center().child(tab_icon(ui, key, GLYPH, 14.)));

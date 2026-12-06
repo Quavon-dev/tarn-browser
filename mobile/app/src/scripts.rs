@@ -73,6 +73,17 @@ pub enum TransferState {
     Flagged(String),
 }
 
+impl TransferState {
+    pub fn stage(&self) -> browser_core::library::DownloadStage {
+        use browser_core::library::DownloadStage;
+        match self {
+            TransferState::Saving => DownloadStage::Saving,
+            TransferState::Paused => DownloadStage::Paused,
+            TransferState::Flagged(_) => DownloadStage::Held,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Transfer {
     pub id: String,
@@ -152,6 +163,7 @@ impl<D: Platform> Shell<D> {
         if !self.pages.get(&key).and_then(|p| p.committed.as_deref()).is_some_and(web) {
             return Vec::new();
         }
+        self.finished_loads = self.finished_loads.saturating_add(1);
         let offset = self.pages.get(&key).and_then(|p| p.committed.clone()).and_then(|url| self.scroll_back_to(key, &url));
         let mut effects: Vec<Effect> = offset.map(|(x, y)| Effect::Command(key, "scrollTo", json!({ "x": x, "y": y }))).into_iter().collect();
         if !D::page_world_scripts() {
@@ -528,6 +540,11 @@ impl<D: Platform> Shell<D> {
             _ => return,
         };
         let url = Url::parse(&text(data, "url")).ok();
+        if counter == Counter::HttpsUpgrades
+            && let Some(page) = self.pages.get_mut(&key)
+        {
+            page.upgrade.record(url.as_ref().and_then(Url::host_str));
+        }
         if counter == Counter::PopupsBlocked && url.as_ref().is_none_or(shield::rules::local_target) {
             return;
         }
@@ -558,7 +575,7 @@ impl<D: Platform> Shell<D> {
         }
         match state.as_str() {
             "started" => {
-                self.download_notice(format!("Downloading {name}…"), false);
+                self.download_notice(format!("Downloading {name}…"), browser_core::toast::Tone::Info);
                 if !id.is_empty() && at.is_none() {
                     let pausable = data.get("pausable").and_then(Value::as_bool).unwrap_or(false);
                     let path = text(data, "path");
@@ -595,7 +612,7 @@ impl<D: Platform> Shell<D> {
                     _ => TransferState::Saving,
                 };
                 if let Some(notice) = flagged {
-                    self.download_notice(notice, true);
+                    self.download_notice(notice, browser_core::toast::Tone::Warning);
                 }
             }
             "finished" | "failed" => {
@@ -608,10 +625,18 @@ impl<D: Platform> Shell<D> {
                 };
                 let path = Some(text(data, "path")).filter(|p| !p.is_empty()).unwrap_or(kept_path);
                 if state == "finished" {
-                    let warns = engine::downloads::is_dangerous(&name);
-                    self.download_notice(format!("Downloaded {name} to Files › Tarn › Downloads."), warns);
+                    match browser_core::toast::finished(&name, true, "") {
+                        (browser_core::toast::Tone::Warning, warning) => self.download_notice(warning, browser_core::toast::Tone::Warning),
+                        (tone, _) => {
+                            let shown = browser_core::text::bounded_title(&name);
+                            self.download_notice(format!("Downloaded {shown} to Files › Tarn › Downloads."), tone)
+                        }
+                    }
                 } else {
-                    self.download_notice(format!("{name} could not be downloaded: {}", text(data, "message")), true);
+                    self.download_notice(
+                        format!("{} could not be downloaded: {}", browser_core::text::bounded_title(&name), text(data, "message")),
+                        browser_core::toast::Tone::Warning,
+                    );
                 }
                 if let Some((private, profile)) = records {
                     let at = if state == "finished" { now } else { started };

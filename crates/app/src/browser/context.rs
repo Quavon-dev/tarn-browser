@@ -10,6 +10,7 @@ use url::Url;
 
 use browser_core::closed::{Closed, ClosedGroup, ClosedTab};
 use browser_core::live_folder;
+use browser_core::menus;
 use browser_core::tab_menu;
 use browser_core::undo::Step;
 
@@ -20,6 +21,7 @@ use crate::settings::SettingsPane;
 
 #[derive(Clone)]
 pub enum Cmd {
+    GoToHistory(TabKey, i32, url::Url),
     Open(TabKey),
     Reload(TabKey),
     Duplicate(TabKey),
@@ -81,6 +83,7 @@ pub enum Cmd {
     SwitchWebEngine(TabKey, WebEngine),
     ProfileShield(shield::ShieldLevel),
     Organize(browser_core::sidebar::Organize),
+    QuickLink(browser_core::quick_links::MenuCommand, usize),
 }
 
 impl Browser {
@@ -193,39 +196,27 @@ impl Browser {
     }
 
     pub fn sidebar_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let current = self.model.current_space().filter(|s| !s.private).map(|s| s.space.profile_id);
-        let profiles = self
-            .core
-            .disk
-            .profiles()
-            .unwrap_or_default()
-            .into_iter()
-            .map(|p| {
-                let dot = ui::theme::PROFILE_COLORS.iter().find(|(name, _)| *name == p.color).map(|(_, rgb)| engine::menu::Image::Dot(*rgb));
-                Item::action(ui::text::bounded_title(&p.name), Cmd::EditProfile(p.id)).checked(current == Some(p.id)).image(dot)
-            })
-            .collect();
-        let items = vec![
-            Item::action("New Tab", Cmd::NewTab).key(crate::shortcuts::keys(&crate::NewTab, cx)),
-            Item::action("Reopen Closed Tab", Cmd::ReopenClosed)
-                .key(crate::shortcuts::keys(&crate::ReopenClosedTab, cx))
-                .enabled(!self.model.closed_tabs.is_empty()),
-            Item::Separator,
-            Item::action("New Folder", Cmd::NewFolder(None)),
-            Item::action("New Group", Cmd::NewGroup(self.model.active)).key(crate::shortcuts::keys(&crate::NewGroup, cx)),
-            Item::action("Bookmark All Tabs", Cmd::BookmarkAll).enabled(!self.model.tabs.is_empty()),
-            Item::Separator,
-            Item::action("Show Tabs in Sidebar", Cmd::ToggleSidebar).key(crate::shortcuts::keys(&crate::ToggleSidebar, cx)).checked(self.sidebar_open),
-            Item::action("Auto-Hide Tabs", Cmd::AutoHideSidebar).checked(self.pref(Pref::AutoHideSidebar)),
-            Item::Separator,
-            Item::action("New Profile…", Cmd::NewProfile),
-            Item::Submenu("Edit Profile".into(), profiles),
-            Item::Separator,
-            Item::action("Close All Tabs", Cmd::CloseAll)
-                .key(crate::shortcuts::keys(&crate::CloseAllTabs, cx))
-                .enabled(!self.model.ephemeral_keys().is_empty()),
-            Item::action("Close Duplicate Tabs", Cmd::CloseDuplicates).enabled(!self.duplicate_tabs().is_empty()),
-        ];
+        let all = self.core.disk.profiles().unwrap_or_default();
+        let state = menus::Sidebar {
+            reopenable: !self.model.closed_tabs.is_empty(),
+            tabs: !self.model.tabs.is_empty(),
+            sidebar_open: self.sidebar_open,
+            auto_hide: self.pref(Pref::AutoHideSidebar),
+            profiles: all.iter().map(|p| (p.id, ui::text::bounded_title(&p.name))).collect(),
+            current_profile: self.model.current_space().filter(|s| !s.private).map(|s| s.space.profile_id),
+            unpinned: !self.model.ephemeral_keys().is_empty(),
+            duplicates: !self.duplicate_tabs().is_empty(),
+        };
+        let active = self.model.active;
+        let dot = |command| match command {
+            menus::Command::EditProfile(id) => all
+                .iter()
+                .find(|p| p.id == id)
+                .and_then(|p| ui::theme::PROFILE_COLORS.iter().find(|(name, _)| *name == p.color))
+                .map(|(_, rgb)| engine::menu::Image::Dot(*rgb)),
+            _ => None,
+        };
+        let items = self.menu_items(menus::sidebar(&state), &|c| self.menu_cmd(c, active, self.model.space_ix), &dot, cx);
         self.show_menu(items, window, cx);
     }
 
@@ -243,29 +234,22 @@ impl Browser {
     }
 
     pub fn space_menu(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let mut items = Vec::new();
-        // The switcher at the sidebar's bottom edge lists the spaces to go to first.
-        if ix == self.model.space_ix {
-            let shown = (0..self.model.spaces.len()).filter(|i| self.model.space_shown(*i));
-            items.extend(shown.map(|i| Item::action(ui::text::bounded_title(&self.model.spaces[i].space.name), Cmd::SwitchSpace(i)).checked(i == ix)));
-            items.push(Item::Separator);
-        }
-        // The space name is edited inline in the sidebar header, which shows the current space only.
-        if ix == self.model.space_ix {
-            items.push(Item::action("Rename", Cmd::Rename(RenameTarget::Space(self.model.spaces[ix].space.id))));
-        }
-        items.extend([
-            Item::action("Edit Space…", Cmd::EditSpace(ix)),
-            Item::action("New Space…", Cmd::NewSpace).key(crate::shortcuts::keys(&crate::NewSpace, cx)),
-            Item::action("Share Space…", Cmd::ShareSpace(ix)).enabled(!self.model.spaces[ix].private),
-            Item::action("Import Space…", Cmd::ImportSpace).enabled(!self.model.private()),
-            match self.model.spaces[ix].space.hidden {
-                true => Item::action("Show Space", Cmd::HideSpace(ix, false)),
-                false => Item::action("Hide Space", Cmd::HideSpace(ix, true)).enabled(self.model.can_hide_space(ix)),
-            },
-            Item::Separator,
-            Item::action("Delete Space…", Cmd::DeleteSpace(ix)).enabled(self.model.can_delete_space(ix)),
-        ]);
+        let current = ix == self.model.space_ix;
+        let space = &self.model.spaces[ix];
+        let state = menus::Space {
+            current,
+            ix,
+            switchable: (0..self.model.spaces.len())
+                .filter(|i| current && self.model.space_shown(*i))
+                .map(|i| (i, ui::text::bounded_title(&self.model.spaces[i].space.name)))
+                .collect(),
+            private: space.private,
+            importable: !self.model.private(),
+            hidden: space.space.hidden,
+            hideable: self.model.can_hide_space(ix),
+            deletable: self.model.can_delete_space(ix),
+        };
+        let items = self.menu_items(menus::space(&state), &|c| self.menu_cmd(c, None, ix), &|_| None, cx);
         self.show_menu(items, window, cx);
     }
 
@@ -290,45 +274,78 @@ impl Browser {
 
     /// `id` is `None` for a private space's profile, which cannot be edited.
     pub fn profile_menu(&mut self, id: Option<Id>, window: &mut Window, cx: &mut Context<Self>) {
-        let mut items = vec![
-            Item::action("Settings…", Cmd::Settings).key(crate::shortcuts::keys(&crate::Settings, cx)),
-            Item::action("Show Library", Cmd::Library).key(crate::shortcuts::keys(&crate::ToggleLibrary, cx)),
-            Item::Separator,
-        ];
-        items.extend(id.map(|id| Item::action("Edit Profile…", Cmd::EditProfile(id))));
-        items.extend([
-            Item::action("New Profile…", Cmd::NewProfile),
-            Item::action("New Space…", Cmd::NewSpace).key(crate::shortcuts::keys(&crate::NewSpace, cx)),
-        ]);
+        let items = self.menu_items(menus::profile(id), &|c| self.menu_cmd(c, None, self.model.space_ix), &|_| None, cx);
         self.show_menu(items, window, cx);
     }
 
     pub fn shield_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let current = self.current_loaded().map(|rt| rt.profile.shield_level).unwrap_or_default();
-        let items = shield::ShieldLevel::ALL
-            .into_iter()
-            .map(|level| Item::action(crate::toolbar::shield_badge(level), Cmd::ProfileShield(level)).checked(level == current))
-            .collect();
+        let items = self.menu_items(menus::shield(current), &|c| self.menu_cmd(c, None, self.model.space_ix), &|_| None, cx);
         self.show_menu(items, window, cx);
     }
 
     pub fn toolbar_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let compact = self.pref(Pref::CompactToolbar);
-        let sidebar = self.pref(Pref::SidebarToolbar);
-        let mut items = vec![
-            Item::action("Toolbar in Sidebar", Cmd::SidebarToolbar(!sidebar)).checked(sidebar),
-            Item::Separator,
-            Item::action("Classic Toolbar", Cmd::CompactToolbar(false)).checked(!sidebar && !compact),
-            Item::action("Compact Toolbar", Cmd::CompactToolbar(true)).checked(!sidebar && compact),
-            Item::Separator,
-            Item::action("Customize in Settings…", Cmd::Settings).key(crate::shortcuts::keys(&crate::Settings, cx)),
-        ];
-        if let Some(key) = self.model.active {
-            items.push(Item::Separator);
-            items.extend(self.site().map(|_| Item::action("Site Settings…", Cmd::SiteSettings)));
-            items.push(self.mute_item(key));
-        }
+        let active = self.model.active;
+        let state = menus::Toolbar {
+            sidebar: self.pref(Pref::SidebarToolbar),
+            compact: self.pref(Pref::CompactToolbar),
+            active: active.map(|key| (self.site().is_some(), self.tab_url(key).and_then(|u| super::tab_host(&u)).map(|_| self.tab_muted(key)))),
+        };
+        let items = self.menu_items(menus::toolbar(&state), &|c| self.menu_cmd(c, active, self.model.space_ix), &|_| None, cx);
         self.show_menu(items, window, cx);
+    }
+
+    fn menu_items(
+        &self,
+        items: Vec<menus::Item>,
+        cmd: &dyn Fn(menus::Command) -> Cmd,
+        image: &dyn Fn(menus::Command) -> Option<engine::menu::Image>,
+        cx: &gpui::App,
+    ) -> Vec<Item<Cmd>> {
+        items
+            .into_iter()
+            .map(|item| match item {
+                menus::Item::Separator => Item::Separator,
+                menus::Item::Submenu(name, inner) => Item::Submenu(name.into(), self.menu_items(inner, cmd, image, cx)),
+                menus::Item::Command { command, label, enabled, checked, key } => {
+                    let keys = key.and_then(crate::shortcuts::gpui_action).map_or(String::new(), |a| crate::shortcuts::keys(a, cx));
+                    Item::action(label, cmd(command)).key(keys).enabled(enabled).checked(checked).image(image(command))
+                }
+            })
+            .collect()
+    }
+
+    /// The command of a menu item, for the active tab and the space at `space`.
+    fn menu_cmd(&self, command: menus::Command, active: Option<TabKey>, space: usize) -> Cmd {
+        use menus::Command as C;
+        match command {
+            C::NewTab => Cmd::NewTab,
+            C::ReopenClosed => Cmd::ReopenClosed,
+            C::NewFolder => Cmd::NewFolder(None),
+            C::NewGroup => Cmd::NewGroup(active),
+            C::BookmarkAll => Cmd::BookmarkAll,
+            C::ToggleSidebar => Cmd::ToggleSidebar,
+            C::AutoHideSidebar => Cmd::AutoHideSidebar,
+            C::NewProfile => Cmd::NewProfile,
+            C::EditProfile(id) => Cmd::EditProfile(id),
+            C::CloseAll => Cmd::CloseAll,
+            C::CloseDuplicates => Cmd::CloseDuplicates,
+            C::Settings => Cmd::Settings,
+            C::Library => Cmd::Library,
+            C::NewSpace => Cmd::NewSpace,
+            C::SwitchSpace(ix) => Cmd::SwitchSpace(ix),
+            C::ImportSpace => Cmd::ImportSpace,
+            C::SidebarToolbar(on) => Cmd::SidebarToolbar(on),
+            C::CompactToolbar(on) => Cmd::CompactToolbar(on),
+            C::SiteSettings => Cmd::SiteSettings,
+            C::Shield(level) => Cmd::ProfileShield(level),
+            C::ToggleMute => active.map_or(Cmd::Settings, Cmd::ToggleMute),
+            C::RenameSpace => Cmd::Rename(RenameTarget::Space(self.model.spaces[space].space.id)),
+            C::EditSpace => Cmd::EditSpace(space),
+            C::ShareSpace => Cmd::ShareSpace(space),
+            C::HideSpace(hidden) => Cmd::HideSpace(space, hidden),
+            C::DeleteSpace => Cmd::DeleteSpace(space),
+        }
     }
 
     /// The address at rest: copy it, or go to the address or search on the clipboard.
@@ -346,12 +363,6 @@ impl Browser {
         self.show_menu(items, window, cx);
     }
 
-    fn mute_item(&self, key: TabKey) -> Item<Cmd> {
-        let host = self.tab_url(key).and_then(|u| super::tab_host(&u));
-        Item::action(crate::tabs::state_label(&crate::menubar::ToggleMute, self.tab_muted(key)).unwrap_or_default(), Cmd::ToggleMute(key))
-            .enabled(host.is_some())
-    }
-
     /// The menu runs AppKit's modal tracking loop, so it opens from a task, outside this update.
     /// Commands run in the main window, also when the menu opened over the floating sidebar.
     /// A start card pill's `tab_stop` blurs on press; while the command field is typing, give it the
@@ -362,7 +373,7 @@ impl Browser {
         }
     }
 
-    fn show_menu(&mut self, items: Vec<Item<Cmd>>, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn show_menu(&mut self, items: Vec<Item<Cmd>>, window: &mut Window, cx: &mut Context<Self>) {
         cx.stop_propagation();
         // A button in the window's lower half, such as the sidebar's bottom edge, opens its menu upwards.
         let anchor = self.menu_at.take().filter(|b| b.size.width > px(0.));
@@ -447,6 +458,7 @@ impl Browser {
             }
             Cmd::Duplicate(key) => self.duplicate_tab(key, window, cx),
             Cmd::CopyLink(key, clean) => self.copy_link(key, clean, cx),
+            Cmd::GoToHistory(key, offset, url) => self.go_to_history(key, offset, &url),
             Cmd::TogglePin(key) => self.toggle_pin_tab(key, cx),
             Cmd::ToggleTile(key) => {
                 if let Some((kind, end)) = self.model.tile_toggle(key) {
@@ -504,6 +516,7 @@ impl Browser {
             Cmd::SidebarChats(on) => self.set_pref(Pref::SidebarChats, on, cx),
             Cmd::SidebarBookmarks(on) => self.set_pref(Pref::SidebarBookmarks, on, cx),
             Cmd::ManageBookmarks => self.open_library(crate::library::Page::Bookmarks(None), None, window, cx),
+            Cmd::QuickLink(command, ix) => self.quick_link_command(command, ix, window, cx),
             Cmd::Settings => self.open_settings_pane(SettingsPane::Appearance, window, cx),
             Cmd::Rename(target) => self.begin_rename(target, window, cx),
             Cmd::ChangeIcon(target) => self.begin_icon(target, window, cx),
@@ -653,7 +666,13 @@ impl Browser {
             let next = next.filter(|k| self.model.tab(*k).is_some() && !crate::shared::live_elsewhere(*k, cx));
             match next.or_else(|| self.model.pick(|k| keys.contains(&k) || crate::shared::live_elsewhere(k, cx))) {
                 Some(next) => self.activate(next, window, cx),
-                None => self.model.active = None,
+                None => {
+                    self.model.active = None;
+                    if let Some(host) = &self.host {
+                        host.focus();
+                    }
+                    self.refocus = true;
+                }
             }
         }
         // SQLite reuses a deleted tab's id, so no other window may keep a view under it.
@@ -666,7 +685,7 @@ impl Browser {
         }
         let text = browser_core::toast::closed(group.is_some(), tabs.len());
         let serial = self.model.push_closed(Closed { private, profile_id, space_id, tabs, group });
-        self.show_toast(text, Some(crate::toast::Action::Undo(serial)), cx);
+        self.show_toast_as(browser_core::toast::Tone::Undo, text, Some(crate::toast::Action::Undo(serial)), cx);
     }
 
     /// Archives the tabs unused for longer than Settings › Browsing › Tabs allows; the number archived.

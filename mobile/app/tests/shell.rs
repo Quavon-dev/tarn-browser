@@ -227,6 +227,18 @@ fn tabs_open_close_and_reopen() {
 }
 
 #[test]
+fn an_empty_tab_closed_while_its_first_page_loads_reopens_at_that_page() {
+    let (_dir, mut shell) = open();
+    shell.navigate("https://a.test/");
+    let empty = shell.new_tab(None).unwrap();
+    shell.navigate("https://b.test/");
+    shell.close_tab(empty);
+    assert!(shell.reopen_closed());
+    let reopened = active(&shell);
+    assert_eq!(shell.views().iter().find(|v| v.key == reopened).unwrap().load.as_ref().unwrap().url, "https://b.test/");
+}
+
+#[test]
 fn what_new_tab_opens_gets_a_tab_and_nothing_else_does() {
     let (_dir, mut shell) = open();
     shell.navigate("https://a.test/");
@@ -425,6 +437,21 @@ fn a_crashed_tab_reloads_once_until_a_page_finishes() {
     assert!(shell.active_page().unwrap().error.is_some());
     shell.event(key, "finished", &json!({ "url": "https://a.test/", "title": "A" }), 3_600_001);
     assert_eq!(shell.event(key, "crashed", &Value::Null, 3_600_002), vec![Effect::Command(key, "reload", Value::Null)]);
+}
+
+#[test]
+fn pulling_a_page_down_reloads_the_tab_it_shows() {
+    let (_dir, mut shell) = open();
+    shell.set_wide(true);
+    let a = active(&shell);
+    let b = shell.new_tab(Some("https://b.example/")).unwrap();
+    assert_eq!(shell.event(b, "pullReload", &Value::Null, 1), shell.active_command("reload", Value::Null));
+    shell.activate(a);
+    shell.split_with(b);
+    shell.activate(a);
+    assert_eq!(shell.event(b, "pullReload", &Value::Null, 2), vec![Effect::Command(b, "reload", Value::Null)], "a split pane reloads itself");
+    shell.close_tab(b);
+    assert_eq!(shell.event(b, "pullReload", &Value::Null, 3), vec![], "a closed tab reloads nothing");
 }
 
 #[test]
@@ -669,6 +696,7 @@ fn an_external_choice_goes_away_when_another_tab_is_shown() {
 
 thread_local! {
     static HANDED_OFF: std::cell::RefCell<Vec<&'static str>> = const { std::cell::RefCell::new(Vec::new()) };
+    static LOOKS: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
 }
 
 macro_rules! test_platform {
@@ -706,8 +734,9 @@ macro_rules! test_platform {
                 $private_process
             }
 
-            fn open_private_space() -> Option<bool> {
+            fn open_private_space(looks: &str) -> Option<bool> {
                 HANDED_OFF.with(|h| h.borrow_mut().push("open"));
+                LOOKS.set(looks.to_owned());
                 Some(true)
             }
 
@@ -733,6 +762,22 @@ fn a_private_space_in_another_process_is_opened_there() {
     assert!(!shell.model.private(), "the main process stays where it was");
     assert!(shell.spaces().iter().all(|s| !s.private));
     assert_eq!(HANDED_OFF.with(|h| h.take()), vec!["open"]);
+}
+
+#[test]
+fn the_private_process_looks_as_the_main_one_did_when_it_opened() {
+    let main_dir = tempfile::tempdir().unwrap();
+    let mut main = Shell::<MainProcess>::open(main_dir.path());
+    main.set_layout(browser_core::layout::Layout::Touch);
+    assert!(browser_core::prefs::ORIGINAL_LOGO.set(&main.core.disk, true));
+    main.enter_private();
+    assert_eq!(HANDED_OFF.with(|h| h.take()), vec!["open"]);
+    let private_dir = tempfile::tempdir().unwrap();
+    std::fs::write(private_dir.path().join(tarn_mobile::shell::LOOKS_FILE), LOOKS.take()).unwrap();
+    let private = Shell::<PrivateProcess>::open(private_dir.path());
+    assert_eq!(private.layout, browser_core::layout::Layout::Touch);
+    assert!(private.switch_on(browser_core::prefs::ORIGINAL_LOGO));
+    assert!(!private_dir.path().join(tarn_mobile::shell::LOOKS_FILE).exists(), "read once");
 }
 
 #[test]
@@ -1202,6 +1247,33 @@ fn the_shown_page_is_pinged_and_offers_wait_and_reload_once_it_stops_answering()
 }
 
 #[test]
+fn a_page_waiting_on_its_own_dialog_is_not_hung() {
+    let (_dir, mut shell) = open();
+    finish(&mut shell, "https://slow.test/", "Slow");
+    let key = active(&shell);
+    let silent = std::time::Instant::now() - engine::lifecycle::HANG_AFTER;
+    shell.ping_page(silent, true);
+    shell.event(key, "prompt", &json!({ "id": 1, "kind": "confirm", "origin": "https://slow.test", "message": "Sure?" }), 3);
+    assert!(shell.ping_page(silent, true).is_empty(), "no ping while the page's dialog waits");
+    assert!(!shell.hung(), "a dialog the user has not answered yet is no hang");
+    shell.answer(Answer { accept: true, text: None, user: None, password: None, remember: false });
+    assert_eq!(shell.ping_page(silent, true).len(), 1, "pings start again once it is answered");
+}
+
+#[test]
+fn a_permission_prompt_does_not_hide_a_hung_page() {
+    let (_dir, mut shell) = open();
+    finish(&mut shell, "https://slow.test/", "Slow");
+    let key = active(&shell);
+    let silent = std::time::Instant::now() - engine::lifecycle::HANG_AFTER;
+    shell.ping_page(silent, true);
+    shell.event(key, "prompt", &json!({ "id": 1, "kind": "location", "origin": "https://slow.test" }), 3);
+    assert!(shell.active_prompt().is_some(), "the prompt waits for an answer");
+    shell.ping_page(silent, true);
+    assert!(shell.hung(), "a permission prompt leaves the page's script running");
+}
+
+#[test]
 fn only_the_active_tab_sets_the_find_count() {
     let (_dir, mut shell) = open();
     let first = active(&shell);
@@ -1288,6 +1360,50 @@ fn a_page_started_load_keeps_its_certificate_page_through_the_engines_error_page
     let page = shell.active_page().unwrap();
     assert!(page.cert.is_some() && page.engine_error_page && !page.loading);
     assert_eq!(shell.leave_cert_page(), vec![Effect::Command(key, "back", Value::Null)]);
+}
+
+#[test]
+fn a_plain_http_load_an_https_only_level_stops_shows_the_https_page() {
+    let (_dir, mut shell) = open();
+    finish(&mut shell, "https://a.test/", "A");
+    assert!(shell.set_default_level(ShieldLevel::Lockdown));
+    shell.navigate("http://plain.test/x");
+    let key = active(&shell);
+    let refused = json!({ "url": "https://plain.test/x", "message": "net::ERR_CONNECTION_REFUSED" });
+    shell.event(key, "shielded", &json!({ "kind": "https_upgrade", "url": "http://plain.test/x" }), 3);
+    shell.event(key, "failed", &refused, 4);
+    let page = shell.active_page().unwrap();
+    assert_eq!((page.https.as_ref().map(|h| h.url.as_str()), page.error.as_ref()), (Some("https://plain.test/x"), None));
+    shell.event(key, "committed", &json!({ "url": "https://plain.test/x", "title": "", "canGoBack": true }), 5);
+    assert!(shell.active_page().unwrap().https.is_some(), "Android's own error page keeps it");
+    assert_eq!(shell.leave_cert_page(), vec![Effect::Command(key, "back", Value::Null)], "Android: back past its error page");
+    assert!(shell.active_page().unwrap().https.is_none());
+
+    shell.event(key, "blocked", &json!({ "url": "http://plain.test/y", "reason": "https_only", "user": false }), 6);
+    assert!(shell.active_page().unwrap().https.is_none() && shell.notice.is_some(), "the page's own navigation: a notice");
+    shell.notice = None;
+    shell.event(key, "blocked", &json!({ "url": "http://plain.test/y", "reason": "https_only", "user": true }), 6);
+    assert_eq!(shell.active_page().unwrap().https.as_ref().map(|h| h.url.as_str()), Some("https://plain.test/y"));
+    assert!(shell.notice.is_none());
+    shell.try_https();
+    let page = shell.active_page().unwrap();
+    assert!(page.https.is_none() && page.url == "https://plain.test/y" && page.loading);
+    shell.event(key, "failed", &json!({ "url": "https://plain.test/y", "domain": "NSURLErrorDomain", "code": -1004, "message": "refused" }), 7);
+    assert!(shell.active_page().unwrap().https.is_some(), "Try HTTPS failed again");
+    shell.navigate("https://plain.test/y");
+    shell.event(key, "failed", &json!({ "url": "https://plain.test/y", "domain": "NSURLErrorDomain", "code": -1004, "message": "refused" }), 8);
+    assert!(shell.active_page().unwrap().https.is_none(), "typed as HTTPS: the engine's error");
+    for (seq, blocked) in [(9, json!({ "domain": "WebKitErrorDomain", "code": 104 })), (11, json!({ "domain": "NSURLErrorDomain", "code": -1009 }))] {
+        shell.navigate("http://plain.test/w");
+        shell.event(key, "shielded", &json!({ "kind": "https_upgrade", "url": "http://plain.test/w" }), seq);
+        let failed = json!({ "url": "https://plain.test/w", "message": "x", "domain": blocked["domain"], "code": blocked["code"] });
+        shell.event(key, "failed", &failed, seq + 1);
+        assert!(shell.active_page().unwrap().https.is_none(), "a content rule or no network: the engine's error, {blocked}");
+    }
+    shell.navigate("http://plain.test/z");
+    shell.event(key, "shielded", &json!({ "kind": "https_upgrade", "url": "http://plain.test/z" }), 13);
+    shell.event(key, "failed", &json!({ "url": "http://plain.test/z", "domain": "NSURLErrorDomain", "code": -1004, "message": "refused" }), 14);
+    assert_eq!(shell.active_page().unwrap().https.as_ref().map(|h| h.url.as_str()), Some("https://plain.test/z"), "iOS reports the plain address");
 }
 
 #[test]
@@ -1514,6 +1630,7 @@ fn a_single_link_from_another_app_opens_in_a_mini_window_on_a_tablet_and_open_in
     shell.mini_event("committed", &page);
     assert_eq!(shell.mini_heading(), Some(("Docs".to_owned(), "docs.test".to_owned())));
     assert_eq!(shell.mini_event("prompt", &json!({ "id": 7, "kind": "alert" })), vec![("answer", json!({ "id": 7, "accept": false }))]);
+    assert_eq!(shell.mini_event("pullReload", &Value::Null), vec![("reload", Value::Null)]);
     shell.mini_event(tarn_mobile::mini_window::EVENT, &json!({ "action": "open" }));
     assert!(shell.mini.is_none() && shell.mini_view().is_none());
     assert_eq!(shell.tab_count(), 6);
@@ -1581,6 +1698,21 @@ fn a_listed_site_in_the_mini_window_moves_to_a_tab_that_shows_the_warning() {
 }
 
 #[test]
+fn a_failed_https_upgrade_in_the_mini_window_moves_to_a_tab_that_shows_the_https_page() {
+    let (_dir, mut shell) = open();
+    shell.mini_windows = true;
+    assert!(shell.set_default_level(ShieldLevel::Lockdown));
+    shell.open_app_links(vec!["http://plain.test/x".into()], std::time::Instant::now());
+    shell.mini_event("failed", &json!({ "url": "https://other.test/", "message": "net::ERR_CONNECTION_REFUSED" }));
+    assert!(shell.mini.is_some(), "another host's failure is the page's own");
+    shell.mini_event("failed", &json!({ "url": "https://plain.test/x", "message": "net::ERR_NAME_NOT_RESOLVED" }));
+    assert!(shell.mini.is_some(), "offline: the engine's error");
+    shell.mini_event("failed", &json!({ "url": "https://plain.test/x", "message": "net::ERR_CONNECTION_REFUSED" }));
+    assert!(shell.mini.is_none());
+    assert!(shell.views().into_iter().filter_map(|v| v.load).any(|l| l.url == "http://plain.test/x"), "the tab loads the address again and shows the page");
+}
+
+#[test]
 fn an_extension_sign_in_sheet_stops_at_its_redirect_and_loads_a_new_level_afresh() {
     use tarn_mobile::extensions::AuthSheet;
     use tarn_mobile::shell::Load;
@@ -1611,4 +1743,92 @@ fn an_extension_sign_in_sheet_stops_at_its_redirect_and_loads_a_new_level_afresh
     shell.ext.auth = Some(sheet);
     assert!(shell.set_default_level(ShieldLevel::Lockdown));
     assert!(shell.ext.auth.is_none(), "its profile moving to Lockdown ends it");
+}
+
+#[test]
+fn a_private_or_burner_tab_is_never_captured_and_a_space_keeps_only_its_own_stills() {
+    let png = "data:image/png;base64,AAAA";
+    let (_dir, mut shell) = open();
+    shell.new_tab(Some("http://127.0.0.1:20001/a"));
+    let normal = active(&shell);
+    let asked = shell.ask_still(normal, (390., 700.));
+    assert!(matches!(&asked[..], [Effect::Command(k, "snapshotRect", _)] if *k == normal));
+    let Effect::Command(_, _, args) = &asked[0] else { unreachable!() };
+    assert!(shell.stills.answer(normal, args["seq"].as_u64(), Some(png)));
+    shell.keep_space_stills();
+    assert!(shell.stills.get(normal).is_some(), "a tab of the space keeps its still");
+    shell.open_burner();
+    let burner = active(&shell);
+    assert!(shell.ask_still(burner, (390., 700.)).is_empty(), "a burner tab");
+    shell.keep_space_stills();
+    assert_eq!(shell.stills.get(normal), None, "another space's still goes");
+    shell.enter_private();
+    shell.new_tab(Some("http://127.0.0.1:20001/b"));
+    let private = active(&shell);
+    assert!(shell.ask_still(private, (390., 700.)).is_empty(), "a private tab");
+    assert_eq!(shell.stills.get(private), None);
+}
+
+#[test]
+fn closing_the_private_space_leaves_no_still_of_its_tabs() {
+    let png = "data:image/png;base64,AAAA";
+    let (_dir, mut shell) = open();
+    shell.enter_private();
+    shell.new_tab(Some("http://127.0.0.1:20001/a"));
+    let private = active(&shell);
+    shell.stills.ask(private, 1, false);
+    assert!(shell.stills.answer(private, Some(1), Some(png)));
+    shell.close_private();
+    assert_eq!(shell.stills.get(private), None);
+}
+
+#[test]
+fn a_tab_outside_the_visible_order_keeps_its_still_for_the_tab_sheet() {
+    let png = "data:image/png;base64,AAAA";
+    let (_dir, mut shell) = open();
+    for url in ["https://github.com/a", "https://gitlab.com/b", "https://example.com/c"] {
+        shell.new_tab(None);
+        shell.navigate(url);
+        finish(&mut shell, url, "");
+    }
+    shell.clean_up();
+    let groups: Vec<_> = shell.model.groups.iter().map(|g| g.id).collect();
+    for id in groups {
+        shell.model.toggle_group(&shell.core, id);
+    }
+    let order = shell.model.visible_tab_order();
+    let all: Vec<_> = shell.model.tabs.iter().map(|t| shell.model.key(t)).collect();
+    let hidden = *all.iter().find(|k| !order.contains(k)).expect("a tab in a group that is not on top");
+    for (seq, key) in (1..).zip(&all) {
+        shell.stills.ask(*key, seq, false);
+        shell.stills.answer(*key, Some(seq), Some(png));
+    }
+    shell.keep_space_stills();
+    assert!(shell.stills.get(hidden).is_some());
+}
+
+#[test]
+fn a_closed_tabs_deck_still_never_reaches_the_tab_that_reuses_its_id() {
+    let png = "data:image/png;base64,AAAA";
+    for private in [false, true] {
+        let (_dir, mut shell) = open();
+        if private {
+            shell.enter_private();
+        }
+        shell.new_tab(Some("http://127.0.0.1:20001/a"));
+        shell.new_tab(Some("http://127.0.0.1:20001/b"));
+        let keys = shell.model.ephemeral_keys();
+        for (seq, key) in (1..).zip(&keys) {
+            shell.stills.ask(*key, seq, false);
+            assert!(shell.stills.answer(*key, Some(seq), Some(png)));
+            shell.stills.ask(*key, seq + 100, false);
+        }
+        shell.close_many(&keys);
+        let fresh = active(&shell);
+        let seq = 100 + 1 + keys.iter().position(|k| *k == fresh).expect("the new tab reuses a closed tab's id") as u64;
+        assert_eq!(shell.stills.get(fresh), None);
+        assert!(!shell.stills.answer(fresh, Some(seq), Some(png)), "the closed tab's late answer");
+        assert!(shell.undo_close());
+        assert!(shell.model.visible_tab_order().iter().all(|k| shell.stills.get(*k).is_none()));
+    }
 }

@@ -64,10 +64,9 @@ pub(super) fn route(core: Rc<Core<Data>>) {
                 continue;
             }
             if let Note::AskServers { profile, request, title, detail } = note {
-                if windows.iter().any(|ui| read(*ui, |b| b.shows_profile(profile)) == Some(true)) {
-                    ask_servers(profile, request, title, detail);
-                } else {
-                    extensions::servers_failed(profile, request);
+                match windows.iter().find(|ui| read(**ui, |b| b.shows_profile(profile)) == Some(true)) {
+                    Some(ui) => ask_servers(*ui, profile, request, title, detail),
+                    None => extensions::servers_failed(profile, request),
                 }
                 continue;
             }
@@ -89,14 +88,10 @@ pub(super) fn route(core: Rc<Core<Data>>) {
 
 /// Asks whether an install's own pages may reach the servers `title` and `detail` name; Escape
 /// and Don't Allow answer no.
-fn ask_servers(profile: Id, request: u64, title: String, detail: String) {
-    let answer =
-        nsh_base::alert_dialog().title(title).description(detail).cancel("deny", "Don\u{2019}t Allow").action("allow", "Allow").close_on_escape(true).show();
-    Owner::detached().run(|| {
-        drop(spawn(async move {
-            let allow = answer.await.is_ok_and(|a| a.action.as_deref() == Some("allow"));
-            extensions::servers_answered(profile, request, allow);
-        }));
+fn ask_servers(ui: Ui, profile: Id, request: u64, title: String, detail: String) {
+    let options = nsh_base::alert_dialog().title(title).description(detail).cancel("deny", "Don\u{2019}t Allow").action("allow", "Allow").close_on_escape(true);
+    tarn_nsh_shared::confirm::ask_in(Some(ui.confirmations), options, true, move |answer| {
+        extensions::servers_answered(profile, request, answer.as_deref() == Some("allow"));
     });
 }
 
@@ -138,6 +133,7 @@ pub(super) fn buttons(ui: Ui) -> AnyElement {
                 .rounded(px(Theme::radius_small()))
                 .smooth()
                 .hover(|s| s.bg(Theme::hover()))
+                .child(tarn_nsh_shared::glass::backdrop(Theme::radius_small(), Theme::surface))
                 .child(match &button.icon {
                     Some(path) => image(path.clone()).w(px(16.)).h(px(16.)).into_element(),
                     None => tarn_nsh_shared::controls::site_tile(None, &letter.to_lowercase(), 16.).into_element(),

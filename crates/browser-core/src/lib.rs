@@ -49,6 +49,7 @@ pub mod glyphs;
 pub mod haptics;
 pub mod hints;
 pub mod hover;
+pub mod https_page;
 pub mod icon;
 pub mod import;
 pub mod incoming;
@@ -59,10 +60,12 @@ pub mod link_status;
 pub mod live_folder;
 pub mod measure;
 pub mod media;
+pub mod menus;
 pub mod motion;
 pub mod notes;
 pub mod onboarding;
 pub mod open_file;
+pub mod page_history;
 pub mod page_ops;
 pub mod palette;
 pub mod permissions;
@@ -70,6 +73,7 @@ pub mod prefs;
 pub mod profile_data;
 pub mod profiles;
 pub mod prompts;
+pub mod quick_links;
 pub mod routing;
 pub mod schedule;
 pub mod settings;
@@ -97,6 +101,7 @@ pub mod theme_fetch;
 pub mod theme_library;
 pub mod tls;
 pub mod toast;
+pub mod type_scale;
 pub mod undo;
 pub mod windows;
 
@@ -216,6 +221,7 @@ pub struct Core<D: WebsiteData> {
     /// Profiles of the private store that each hold one window's burner tab.
     pub burners: RefCell<HashSet<Id>>,
     snippets: RefCell<Option<(Id, Rc<Vec<store::Snippet>>)>>,
+    quick_links: RefCell<Option<quick_links::Cached>>,
     store_link_at: Cell<Option<std::time::Instant>>,
 }
 
@@ -274,6 +280,7 @@ impl<D: WebsiteData> Core<D> {
             judged: Cell::new(None),
             burners: RefCell::default(),
             snippets: RefCell::default(),
+            quick_links: RefCell::default(),
             store_link_at: Cell::default(),
         }
     }

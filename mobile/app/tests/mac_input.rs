@@ -19,8 +19,13 @@ fn the_mac_layout_answers_the_macos_keys() {
     let mut config = EngineConfig::new(Root::of::<tarn_mobile::App>());
     config.clock = nsh_core::time::Clock::manual(std::time::SystemTime::now());
     let mut app = Headless::start(config).unwrap();
-    app.wait_for("label:Close Setup").unwrap();
-    app.press("label:Close Setup").unwrap();
+    app.wait_for("label:Get started").unwrap();
+    if app.screen().matches("label:Skip Intro").unwrap() {
+        app.press("label:Skip Intro").unwrap();
+    }
+    app.press("label:Get started").unwrap();
+    app.wait_for("label:Skip").unwrap();
+    app.press("label:Skip").unwrap();
     app.wait_for("label:Tabs 1").unwrap();
     app.press_key("mod+t").unwrap();
     app.wait_for("label:Tabs 1").unwrap();
@@ -29,6 +34,7 @@ fn the_mac_layout_answers_the_macos_keys() {
     app.set_viewport(Size::new(Points(1376.), Points(1032.))).unwrap();
     app.wait_for("label:Menu").unwrap();
     app.press("label:Menu").unwrap();
+    app.press("label:More").unwrap();
     app.wait_for("label:Settings").unwrap();
     app.press("label:Settings").unwrap();
     app.press("label:Appearance").unwrap();
@@ -46,11 +52,14 @@ fn the_mac_layout_answers_the_macos_keys() {
     app.wait_for_gone("id:palette-field", WAIT).unwrap();
     tabs(&mut app, 1);
 
-    app.press_key("mod+t").unwrap();
-    app.wait_for("id:palette-field").unwrap();
-    app.type_text("id:palette-field", "example.org").unwrap();
-    app.submit("id:palette-field").unwrap();
-    tabs(&mut app, 2);
+    for (address, n) in [("example.net", 1), ("example.org", 2)] {
+        app.press_key("mod+t").unwrap();
+        app.wait_for("id:palette-field").unwrap();
+        tabs(&mut app, n);
+        app.type_text("id:palette-field", address).unwrap();
+        app.submit("id:palette-field").unwrap();
+        tabs(&mut app, n);
+    }
     app.press_key("mod+k").unwrap();
     app.press_key("escape").unwrap();
     app.press_key("mod+1").unwrap();
@@ -119,7 +128,7 @@ fn the_mac_layout_answers_the_macos_keys() {
         app.wait_for_gone(entry, WAIT).unwrap();
     }
 
-    app.long_press("label:New Tab >> nth=1").unwrap();
+    app.long_press("id:tab").unwrap();
     app.press("label:New Group").unwrap();
     app.wait_for("label:Group 1").unwrap();
     app.press_key("mod+t").unwrap();

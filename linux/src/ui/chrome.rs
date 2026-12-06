@@ -11,9 +11,10 @@ use store::Id;
 use super::panels::{heading, menu_row, popover};
 use super::{Panel, Ui, act, assistant, extensions, show, site_tile};
 use crate::browser::Browser;
-use crate::controls::{self, body, group, icon_button, icon_button_at, small, title};
+use crate::controls::{self, body, group, icon_button, small, title};
 use crate::icons;
 use crate::theme::{SYSTEM_FONT, Secure, TOOLBAR_HEIGHT, Theme, themed};
+use tarn_nsh_shared::toolbar::tool_button;
 
 const PILL: f32 = 36.;
 /// How far the shield sits from the pill's edge on every side, so their curves run parallel.
@@ -22,22 +23,20 @@ const SHIELD: f32 = PILL - 2. * PILL_INSET;
 
 /// Back, Forward and Reload, their tooltips on `side`, away from the page.
 pub(super) fn history(ui: Ui, side: Placement) -> View {
-    let button = |icon: &str, name: &str, press: fn(Ui)| icon_button_at(icon, name, side, move || press(ui));
     view()
         .flex_row()
         .items_center()
         .gap(px(2.))
-        .child(
-            button(icons::BACK, "Back", |ui| act(ui, |b| b.back()))
-                .disabled(move || !ui.snap.with(|s| s.can_back))
-                .disabled_style(|s| s.text_color(Theme::faint())),
-        )
-        .child(
-            button(icons::FORWARD, "Forward", |ui| act(ui, |b| b.forward()))
-                .disabled(move || !ui.snap.with(|s| s.can_forward))
-                .disabled_style(|s| s.text_color(Theme::faint())),
-        )
+        .child(listed(ui, icons::BACK, "Back", side, true, move || !ui.snap.with(|s| s.can_back)))
+        .child(listed(ui, icons::FORWARD, "Forward", side, false, move || !ui.snap.with(|s| s.can_forward)))
         .child(super::reload_button(ui))
+}
+
+/// Back (`true`) or Forward, whose long press or right-click lists that side.
+fn listed(ui: Ui, icon: &str, name: &str, side: Placement, back: bool, disabled: impl Fn() -> bool + 'static) -> View {
+    let press = move || act(ui, |b| if back { b.back() } else { b.forward() });
+    let hold = (browser_core::page_history::heading(back), move || super::page_history::ask(ui, back));
+    tarn_nsh_shared::toolbar::hold_tool_button(icon, name, side, press, hold).disabled(disabled).disabled_style(|s| s.text_color(Theme::faint()))
 }
 
 pub(super) fn header(ui: Ui) -> View {
@@ -46,7 +45,7 @@ pub(super) fn header(ui: Ui) -> View {
         .items_center()
         .h(px(TOOLBAR_HEIGHT - 8.))
         .pl_1()
-        .child(icon_button_at(icons::SIDEBAR, "Hide Sidebar", Placement::Right, move || super::toggle_sidebar(ui)))
+        .child(tool_button(icons::SIDEBAR, "Hide Sidebar", Placement::Right, move || super::toggle_sidebar(ui)))
         .child(view().flex_1())
         .child(history(ui, Placement::Bottom));
     let chrome = computed(move || ui.snap.with(|s| s.chrome));
@@ -56,22 +55,26 @@ pub(super) fn header(ui: Ui) -> View {
 /// The address field as a round pill, with the extension buttons beside it.
 fn address(ui: Ui) -> View {
     let hovered = signal(false);
-    let host =
-        move || ui.snap.with(|s| if s.url == crate::browser::START_URL || s.url.is_empty() { String::new() } else { crate::input::display_host(&s.url) });
+    let host = move || {
+        ui.snap.with(|s| if s.url == crate::browser::START_URL { None } else { url::Url::parse(&s.url).ok().map(|u| browser_core::command::address(&u)) })
+    };
     let shown =
         controls::pressable("Address", move || super::open_palette(ui)).flex_row().flex_1().min_w(px(0.)).h_full().items_center().child(dynamic(move || {
-            let host = host();
-            if host.is_empty() {
+            let Some((host, insecure)) = host() else {
                 return view().flex_1().min_w(px(0.)).child(body("Search or type a URL").text_color(Secure::faint()).truncate());
-            }
-            // Clipped from the start, so a host too wide for the pill keeps its registrable domain.
+            };
+            let color = if insecure { Secure::warning() } else { Secure::text() };
+            // "Not Secure" gives way first and keeps "Not"; the host is clipped from the start, so a
+            // host too wide for the pill keeps its registrable domain.
             view()
                 .flex_row()
                 .flex_1()
                 .min_w(px(0.))
-                .overflow_hidden()
-                .justify_end()
-                .child(body(host).text_color(if ui.snap.with(|s| s.secure) { Secure::text() } else { Secure::warning() }).flex_shrink(0.))
+                .gap(px(4.))
+                .children(insecure.then(|| {
+                    view().min_w(px(34.)).flex_shrink(1000.).overflow_hidden().child(body("Not Secure —").text_color(color).number_of_lines(1).flex_shrink(0.))
+                }))
+                .child(view().flex_row().flex_shrink(1.).min_w(px(0.)).overflow_hidden().justify_end().child(body(host).text_color(color).flex_shrink(0.)))
                 .child(view().flex_1())
         }));
     let has_host = computed(move || !ui.snap.with(|s| s.host.is_empty()));
@@ -86,9 +89,12 @@ fn address(ui: Ui) -> View {
         .pr(px(4.))
         .rounded(px(PILL / 2.))
         .bg(Secure::chip)
+        .shadow(tarn_nsh_shared::theme::secure_sink())
         .border_1()
-        .border_color(move || if ui.editing.get() { Theme::accent_text() } else { Secure::hairline() })
+        .border_color(move || if ui.editing.get() { Theme::accent_text() } else { Theme::clear() })
         .font_family(SYSTEM_FONT)
+        .map(|v| tarn_nsh_shared::glass::secure(v, || PILL / 2., Secure::chip))
+        .on_layout(move |_: &Bounds<Points>| tarn_nsh_shared::request::remeasure(ui.pointer))
         .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
         .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
         .on_context_menu(move |_: &ContextMenuEvent| super::address_menu(ui))
@@ -100,6 +106,7 @@ fn address(ui: Ui) -> View {
             }
         }))
         .child(shown)
+        .child(super::request_mark(ui))
         .child(super::reader_chip(ui))
         .child(super::share_chip(ui, hovered));
     view().flex_row().items_center().gap_1().px(px(2.)).child(pill).child(themed(move || extensions::buttons(ui)))
@@ -332,8 +339,38 @@ pub(super) fn footer(ui: Ui) -> View {
         .h(px(44.))
         .px_1()
         .child(view().min_w(px(30.)).child(super::downloads_button(ui)))
-        .child(view().flex_row().flex_1().min_w(px(0.)).justify_center().child(themed(move || space_switcher(ui))))
+        .child(
+            view()
+                .flex_row()
+                .flex_1()
+                .min_w(px(0.))
+                .items_center()
+                .justify_center()
+                .child(themed(move || space_dots(ui)))
+                .child(themed(move || space_switcher(ui))),
+        )
         .child(view().w(px(30.)).child(avatar(ui)))
+}
+
+fn space_dots(ui: Ui) -> View {
+    let (shown, spaces) = ui.snap.with(|s| (s.space_dots.clone(), s.spaces.clone()));
+    let dots: Vec<_> = shown
+        .dots
+        .iter()
+        .filter_map(|&ix| spaces.iter().find(|s| s.ix == ix))
+        .map(|s| tarn_nsh_shared::sidebar::SpaceDot { ix: s.ix, name: s.name.clone(), color: s.color.clone(), private: s.private, current: s.current })
+        .collect();
+    let more = shown.more + shown.dots.len() - dots.len();
+    let pick = move |ix| {
+        tarn_nsh_shared::motion::space_switch();
+        act(ui, |b| b.switch_space_by_user(ix));
+    };
+    let open = move || {
+        if let Some(key) = ui.snap.with_untracked(|s| s.space) {
+            show(ui, Panel::SpaceMenu(key));
+        }
+    };
+    tarn_nsh_shared::sidebar::space_dots(dots, more, pick, open)
 }
 
 fn space_switcher(ui: Ui) -> nsh_base::ButtonElement {
@@ -352,7 +389,7 @@ fn space_switcher(ui: Ui) -> nsh_base::ButtonElement {
             let (private, burner) = ui.snap.with(|s| (s.private, s.burner));
             private.then(|| view().text_color(Theme::warning()).child(icons::icon(if burner { icons::FLAME } else { icons::HAND }, 14.)))
         }))
-        .child(text(name).text_size(px(14.)).font_weight(FontWeight::BOLD).text_color(Theme::text()).truncate())
+        .child(text(name).text_size(px(13.)).text_color(Theme::text()).truncate())
         .child(view().text_color(Theme::muted()).child(icons::icon(icons::CHEVRON_UP, 12.)))
 }
 
@@ -387,47 +424,27 @@ fn avatar(ui: Ui) -> AnyElement {
 
 /// `id` is `None` for a private space's profile, which is not edited from here.
 pub(super) fn profile_menu(ui: Ui, id: Option<Id>) -> AnyElement {
-    let keys = |action| super::shortcut_of(ui, action);
-    let close_then = move |f: fn(Ui)| {
-        move || {
-            ui.panel.set(Panel::None);
-            f(ui);
+    let run = move |command| {
+        use browser_core::menus::Command as C;
+        match command {
+            C::Settings => show(ui, Panel::Settings),
+            C::Library => show(ui, Panel::Library),
+            C::NewSpace => show(ui, Panel::NewSpace),
+            C::EditProfile(id) => {
+                ui.panel.set(Panel::None);
+                super::profiles::open_profile_card(ui, Some(id));
+            }
+            C::NewProfile => {
+                ui.panel.set(Panel::None);
+                super::profiles::open_profile_card(ui, None);
+            }
+            _ => {}
         }
     };
-    let edit = id.map(|_| menu_row("Edit Profile…", None, move || super::open_settings(ui, tarn_nsh_shared::panes::Pane::Profile)));
     popover()
         .child(heading(ui, title("Profile")))
-        .child(
-            group()
-                .child(menu_row("Settings…", None, move || show(ui, Panel::Settings)))
-                .child(menu_row("Show Library", None, move || show(ui, Panel::Library))),
-        )
-        .child(group().children(edit).child(menu_row("New Profile…", None, close_then(|ui| super::profiles::open_profile_card(ui, None)))).child(menu_row(
-            "New Space…",
-            keys(crate::shortcuts::Action::NewSpace),
-            move || show(ui, Panel::NewSpace),
-        )))
+        .children(super::panels::menu_rows(ui, browser_core::menus::profile(id), std::rc::Rc::new(run)))
         .into_element()
-}
-
-/// The spaces to switch to, listed first in the space menu at the sidebar's bottom edge.
-pub(super) fn space_rows(ui: Ui) -> View {
-    let spaces = ui.snap.with_untracked(|s| s.spaces.iter().filter(|x| x.shown).cloned().collect::<Vec<_>>());
-    group().children(spaces.into_iter().map(|space| {
-        let ix = space.ix;
-        // The label names the profile too, so two profiles' spaces called Home tell apart.
-        let name = space.label;
-        controls::row(name.clone(), move || {
-            ui.panel.set(Panel::None);
-            tarn_nsh_shared::motion::space_switch();
-            act(ui, |b| b.switch_space_by_user(ix));
-        })
-        .px_2()
-        .gap(px(10.))
-        .child(view().w(px(16.)).items_center().text_color(Theme::accent_text()).children(space.current.then(|| icons::icon(icons::CHECK, 14.))))
-        .child(body(browser_core::text::bounded_title(&name)).flex_1().truncate())
-        .into_element()
-    }))
 }
 
 /// The page toolbar while the sidebar holds it: only the developer buttons stay above the page.

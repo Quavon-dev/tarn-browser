@@ -18,6 +18,7 @@ use shield::ShieldLevel;
 use store::{Id, Store};
 use tarn_nsh_shared::controls::{secure_button, secure_surface};
 use tarn_nsh_shared::extensions::{CommandRow, Host, extensions};
+use tarn_nsh_shared::motion::Grows;
 use tarn_nsh_shared::theme::Secure;
 
 use super::{SHELL, Screen, Ui, glyph_row, label};
@@ -270,18 +271,15 @@ pub(super) fn servers_prompt(ui: Ui) -> impl IntoElement {
         if shown.replace(Some((ask.profile, ask.request))) == Some((ask.profile, ask.request)) {
             return;
         }
-        let answer = nsh_base::alert_dialog()
+        let options = nsh_base::alert_dialog()
             .title(ask.title)
             .description(ask.detail)
             .cancel("deny", "Don\u{2019}t Allow")
             .action("allow", "Allow")
-            .close_on_escape(true)
-            .show();
-        Owner::detached().run(|| {
-            drop(spawn(async move {
-                let allow = answer.await.is_ok_and(|a| a.action.as_deref() == Some("allow"));
-                ui.act(|s| s.answer_servers(ask.profile, ask.request, allow, Instant::now()));
-            }));
+            .close_on_escape(true);
+        tarn_nsh_shared::confirm::ask_in(Some(ui.confirmations), options, true, move |answer| {
+            let allow = answer.as_deref() == Some("allow");
+            ui.act(|s| s.answer_servers(ask.profile, ask.request, allow, Instant::now()));
         });
     });
     view().hidden()
@@ -299,6 +297,7 @@ pub(super) fn popup(ui: Ui) -> impl IntoElement {
                 .mt_1()
                 .mb_2()
                 .overflow_hidden()
+                .grows(tarn_nsh_shared::motion::Grow::from_press())
                 .child(
                     view().flex_row().items_center().pl_4().pr_2().pt_2().child(label(page.title.clone()).flex_1().font_weight(FontWeight::BOLD)).child(
                         button()

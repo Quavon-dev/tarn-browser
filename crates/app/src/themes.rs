@@ -46,10 +46,9 @@ pub(crate) fn apply(core: &AppCore, system_light: bool) {
     let p = &shown.parsed;
     let can = if cfg!(target_os = "macos") { browser_core::theme::Backing::Blurred } else { browser_core::theme::Backing::Opaque };
     let look = browser_core::theme_library::look(&core.disk, shown, state.safe, can);
-    Theme::set_tokens(look.tokens, p.meta.scheme, p.font.clone());
+    Theme::set_tokens(browser_core::prefs::accented(look.tokens, &core.disk), p.meta.scheme, p.font.clone());
     Theme::set_frame(browser_core::frame::margin(&core.disk));
-    let liquid = liquid_available() && browser_core::theme_library::LIQUID_GLASS.on(&core.disk);
-    Theme::set_liquid(liquid.then(|| browser_core::theme_library::liquid_clearness(&core.disk)));
+    let liquid = apply_glass(&core.disk);
     Theme::set_liquid_clear(browser_core::theme_library::LIQUID_CLEAR.on(&core.disk));
     // Liquid Glass sits below GPUI's layer, which an opaque window would hide; its window is
     // opaque through the platform fills instead.
@@ -62,7 +61,6 @@ pub(crate) fn apply(core: &AppCore, system_light: bool) {
     BACKING.store(backing, Ordering::Relaxed);
     state.reached = look.transparency;
     state.glass = browser_core::theme_library::glass_on(&core.disk);
-    crate::prefs::apply_accent(&core.disk);
     let effect = browser_core::theme_library::search_effect(&core.disk, shown);
     Theme::set_search_effect(effect.style);
     Theme::set_scene(browser_core::theme_library::scene(&core.disk, shown));
@@ -83,7 +81,17 @@ pub(crate) fn follow_space(pick: Option<ThemeRef>, cx: &mut App) {
     refresh(cx);
 }
 
-/// Liquid Glass needs the system's glass material, which macOS has from version 26.
+/// Glass controls follow the Glass style: the system's Liquid Glass where it has one, else Tarn's
+/// drawn glass. Returns whether the system's is on.
+pub(crate) fn apply_glass(disk: &store::Store) -> bool {
+    let on = browser_core::theme_library::glass_on(disk).then_some(browser_core::theme_library::LIQUID_CLEARNESS);
+    let native = liquid_available();
+    Theme::set_liquid(on.filter(|_| native));
+    Theme::set_drawn_glass(on.filter(|_| !native));
+    on.is_some() && native
+}
+
+/// The system's Liquid Glass material, which macOS has from version 26.
 pub(crate) fn liquid_available() -> bool {
     cfg!(target_os = "macos") && gpui::glass_available()
 }

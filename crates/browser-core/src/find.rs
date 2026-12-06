@@ -9,8 +9,14 @@ pub const MAX_ROWS: usize = 12;
 /// The tabs whose shown title (from `title`) or address contains `query`, without case, at most
 /// `MAX_ROWS`; none for an empty query.
 pub fn named<'a>(tabs: &'a [Tab], query: &str, title: impl Fn(&Tab) -> String) -> Vec<&'a Tab> {
+    tabs.iter().filter(|t| !query.is_empty() && matches(query, &title(t), &t.url)).take(MAX_ROWS).collect()
+}
+
+/// Whether a tab's shown title or address contains `query`, without case; every tab matches an
+/// empty query.
+pub fn matches(query: &str, title: &str, url: &str) -> bool {
     let lower = query.to_lowercase();
-    tabs.iter().filter(|t| !query.is_empty() && (title(t).to_lowercase().contains(&lower) || t.url.to_lowercase().contains(&lower))).take(MAX_ROWS).collect()
+    lower.is_empty() || title.to_lowercase().contains(&lower) || url.to_lowercase().contains(&lower)
 }
 
 /// What the find bar says about `count` matches and, when the engine reports it, the highlighted
@@ -57,6 +63,14 @@ mod tests {
 
     fn rows(labels: &[&'static str]) -> Vec<&'static str> {
         labels.to_vec()
+    }
+
+    #[test]
+    fn a_tab_matches_by_title_or_address_without_case() {
+        assert!(matches("", "Apples page", "http://a.test/"));
+        assert!(matches("APP", "Apples page", "http://a.test/"));
+        assert!(matches("bananas.html", "Fruit", "http://127.0.0.1/Bananas.html"));
+        assert!(!matches("kiwi", "Apples page", "http://a.test/"));
     }
 
     #[test]

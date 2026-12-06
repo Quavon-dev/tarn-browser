@@ -35,6 +35,9 @@ pub enum Event {
         title: String,
         can_go_back: bool,
         can_go_forward: bool,
+        /// Chromium's own error page for the load whose `Failed` came just before; what the shell
+        /// shows for that failure stays.
+        error_page: bool,
     },
     Finished {
         url: Url,
@@ -110,6 +113,9 @@ pub enum Event {
     /// (`WebView::set_agent_gate`): an agent's tab to a site the agent may not use yet, or a
     /// sign-in window at its extension's redirect.
     AgentHeld(Url),
+    /// The user's own main-frame navigation to a plain-HTTP address that its site's level refuses;
+    /// a page's own gets `Blocked` with `nav_policy::HTTPS_ONLY_BLOCKED`.
+    HttpsRefused(Url),
     /// A link to another app's scheme; the shell must ask before handing it off. `origin` is the
     /// frame that started it, `None` for the shell's own loads and opaque origins.
     ExternalScheme {
@@ -121,6 +127,16 @@ pub enum Event {
     /// script opened or one with a single page in its history.
     Closed,
     LinkHovered(Option<String>),
+    /// The user scrolled the page: its top's offset in points and whether it reached the end, at
+    /// most every `browser_core::gesture::SCROLL_EVERY_MS`, read from the native scroll view, never
+    /// the page. iOS and Android send it (`scrolled {y, end}`); macOS, Windows and Linux have no bar
+    /// that follows the page and send none.
+    Scrolled {
+        y: f32,
+        end: bool,
+    },
+    /// The page's background colour changed (`WebView::page_colour`).
+    PageColourChanged,
     /// A page entered (`true`) or left full screen for an element (a video). A Chromium page on
     /// Windows fills the shell's window, which the shell shows alone, filling the screen; WebKit
     /// shows it in a window of its own (`WebView::owns_fullscreen_window`).

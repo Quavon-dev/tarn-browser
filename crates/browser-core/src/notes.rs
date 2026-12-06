@@ -9,7 +9,7 @@ use store::{Id, MAX_NOTE, MAX_NOTE_TITLE, Note, Store};
 
 use crate::assistant::Pill;
 
-/// What Settings says about notes, on every client.
+/// What the Notes page says about notes, on every client.
 pub const INTRO: &str = "Notes stay in this profile on this device. Attach one to an assistant question to ask about it.";
 /// What a private space or burner tab shows in place of notes.
 pub const PRIVATE: &str = "Notes belong to a saved profile. Open them outside a private space.";

@@ -3,7 +3,7 @@
 
 use super::*;
 use browser_core::settings_layout::Fold;
-use ui::controls::{empty_state, leading_icon, row_action};
+use ui::controls::{empty_state, last_row, leading_icon, row_action, text_lines};
 
 const OFF: &str = "Extension downloads are off in Protection › Connections Tarn makes.";
 
@@ -36,14 +36,18 @@ impl SettingsWindow {
             .then(|| self.official_extensions(s.catalog, downloads, cx).into_any_element());
         page = page
             .child(section("More"))
-            .when(crate::extensions::catalog_configured(), |d| {
-                d.child(self.fold(Fold::OfficialExtensions, Icon::ShieldCheck, None, official, cx))
-            })
-            .child(self.fold(
+            .child(self.folds(
+                SettingsPane::Extensions,
+                crate::extensions::catalog_configured()
+                    .then(|| FoldRow::Fold(Fold::OfficialExtensions, Icon::ShieldCheck, None, official))
+                    .into_iter()
+                    .chain([FoldRow::Fold(
                 Fold::ExtensionAccess,
                 Icon::Lock,
                 None,
                 (!self.folded(Fold::ExtensionAccess)).then(|| div().pt_2().child(access).child(note("Extensions run in tabs of this profile only (on macOS, one that needs more than Tarn's own extension support, or was added with an earlier version of Tarn, runs in WebKit tabs only; removing and adding it again moves an earlier one that Tarn's support covers, without its data, and leaves one that needs more in WebKit tabs), never in the private space or in Lockdown profiles, and never on sites set to Lockdown. An extension that may not use every site asks for each site when it first meets it. Open pages reload when an extension is turned on or off.")).into_any_element()),
+                    )])
+                    .collect(),
                 cx,
             ));
         page.into_any_element()
@@ -183,16 +187,16 @@ impl SettingsWindow {
                 },
                 s.prefs.get(Pref::ExtensionsEverySite),
                 cx,
-            ))
+            ).when(!cfg!(target_os = "macos"), last_row))
             .when(cfg!(target_os = "macos"), |g| {
-                g.child(self.pref_row(
+                g.child(last_row(self.pref_row(
                     false,
                     Pref::ExtensionsBitwarden,
                     "Bitwarden integration",
                     "Lets Bitwarden's app extension unlock with Touch ID through the Bitwarden app, use the clipboard and offer passkeys on sites. Off, it runs like any other app extension.",
                     s.prefs.get(Pref::ExtensionsBitwarden),
                     cx,
-                ))
+                )))
             })
     }
 
@@ -318,7 +322,7 @@ impl SettingsWindow {
                 if let (true, Some(id)) = (e.options, e.install_id.clone()) {
                     actions = actions.child(row_action(("extension-options", ix), Icon::Gear, "Options").on_click(cx.listener(move |this, _, _, cx| {
                         let id = id.clone();
-                        this.with_browser(cx, move |b, _, _| b.open_extension_options(id))
+                        this.in_main(cx, move |b, _, _| b.open_extension_options(id))
                     })));
                 }
                 if let Some(id) = e.install_id.clone() {
@@ -442,15 +446,18 @@ impl SettingsWindow {
         let current = s.profile.as_ref().is_some_and(|c| c.id == id && c.is_private == p.is_private);
         row(ix == 0)
             .child(if p.is_private { icon(Icon::Person, 14., Theme::warning()).into_any_element() } else { profile_dot(&p.color, 12.).into_any_element() })
-            .child(label(bounded_title(&p.name)))
-            .when(current, |d| d.child(value("This window")))
-            .when(p.is_private, |d| d.child(value("Private, not saved")))
-            .when(p.is_dev, |d| d.child(value("Developer")))
-            .child(value(shield_badge(p.shield_level)))
+            .child({
+                let tags = [(current, "This window"), (p.is_private, "Private, not saved"), (p.is_dev, "Developer")]
+                    .into_iter()
+                    .filter_map(|(on, tag)| on.then_some(tag))
+                    .collect::<Vec<_>>();
+                if tags.is_empty() { label(bounded_title(&p.name)) } else { text_lines(bounded_title(&p.name), tags.join(" \u{00B7} ")) }
+            })
+            .child(value(p.shield_level.label()))
             .when(!p.is_private, |d| {
                 d.child(
                     row_action(("edit-profile", ix), Icon::Pencil, "Edit…")
-                        .on_click(cx.listener(move |this, _, _, cx| this.with_browser(cx, |b, w, cx| b.open_profile_editor(Some(id), w, cx)))),
+                        .on_click(cx.listener(move |this, _, _, cx| this.in_main(cx, move |b, w, cx| b.open_profile_editor(Some(id), w, cx)))),
                 )
             })
             .when(!p.is_private && deletable, |d| {
@@ -464,36 +471,19 @@ impl SettingsWindow {
             })
     }
 
-    pub(super) fn profiles(&self, s: &Snapshot, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn profiles(&self, s: &Snapshot, cx: &mut Context<Self>) -> Div {
         let deletable = s.profiles.iter().filter(|p| !p.is_private).count() > 1;
         let list = s.profiles.iter().enumerate().fold(group(), |list, (ix, p)| list.child(self.profile_row(s, ix, p, deletable, cx)));
-        let rules = if s.space_rules.is_empty() {
-            empty_state(Icon::Folder, "No rules. \u{201c}Always open in\u{201d} in a site's settings opens its new tabs in the space you pick.")
-        } else {
-            let mut list = group();
-            for (ix, (id, pattern, space)) in s.space_rules.iter().cloned().enumerate() {
-                list = list.child(
-                    row(ix == 0).child(label(bounded_title(&pattern))).child(value(space)).child(
-                        row_action(("delete-space-rule", ix), Icon::Trash, "Remove")
-                            .on_click(cx.listener(move |this, _, _, cx| this.with_browser(cx, |b, _, cx| b.delete_space_rule(id, cx)))),
-                    ),
-                );
-            }
-            list
-        };
         div()
             .child(heading(
                 "Profiles",
                 icon_text_button("new-profile", Icon::Plus, "New Profile…")
-                    .on_click(cx.listener(|this, _, _, cx| this.with_browser(cx, |b, w, cx| b.open_profile_editor(None, w, cx)))),
+                    .on_click(cx.listener(|this, _, _, cx| this.in_main(cx, |b, w, cx| b.open_profile_editor(None, w, cx)))),
             ))
             .child(list)
             .child(note(
                 "Delete removes a profile with its spaces, tabs, history and website data. Website data another profile shares stays for that profile.",
             ))
-            .child(section("Space Rules"))
-            .child(rules)
-            .into_any_element()
     }
 }
 

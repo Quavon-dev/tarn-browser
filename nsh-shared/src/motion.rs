@@ -11,6 +11,9 @@ use nsh_core::platform::Lifecycle;
 use nsh_core::prelude::*;
 use nsh_core::{LayoutAnimation, LayoutCurve, LayoutTransition};
 
+use crate::glass::Liquid;
+use crate::theme::{Paint, Theme};
+
 static REDUCED: AtomicBool = AtomicBool::new(false);
 static EPOCH: LazyLock<Instant> = LazyLock::new(Instant::now);
 static TOUCHED: AtomicU64 = AtomicU64::new(0);
@@ -46,10 +49,51 @@ fn pointer_moved(e: &MouseEvent) {
 }
 
 pub fn watching(view: View) -> View {
-    view.on_mouse_move(pointer_moved)
-        .on_mouse_up(|_: &MouseEvent| touched())
-        .on_wheel(|_: &WheelEvent| touched())
-        .on_touch(|_: &nsh_core::TouchEvent| touched())
+    view.on_mouse_move(pointer_moved).on_mouse_up(|_: &MouseEvent| touched()).on_wheel(|_: &WheelEvent| touched()).on_touch(|e: &nsh_core::TouchEvent| {
+        if e.phase == nsh_core::TouchPhase::Start
+            && let Some(p) = e.points.iter().find(|p| p.changed)
+        {
+            pressed_at(p.page.x.0, p.page.y.0);
+        }
+        touched();
+    })
+}
+
+thread_local! {
+    static PRESSED: Cell<Option<((f32, f32), Instant)>> = const { Cell::new(None) };
+    static NEW_TAB: Cell<Option<Instant>> = const { Cell::new(None) };
+}
+
+/// A new tab is opening: what it shows next (its page, its address field) comes up from the bottom.
+pub fn opening_new_tab() {
+    NEW_TAB.set(Some(Instant::now()));
+}
+
+/// Whether what shows now comes up from the bottom because a new tab opens (`opening_new_tab`), on
+/// the touch clients.
+pub fn new_tab_rise() -> bool {
+    NEW_TAB.get().is_some_and(|at| at.elapsed() <= browser_core::motion::PRESS_FRESH) && from_origin()
+}
+
+static FROM_ORIGIN: AtomicBool = AtomicBool::new(false);
+
+fn pressed_at(x: f32, y: f32) {
+    PRESSED.set(Some(((x, y), Instant::now())));
+}
+
+/// Where the last press went down, as a point-sized rect, while it is recent enough to have opened
+/// what shows now.
+pub fn press_rect() -> Option<[f32; 4]> {
+    PRESSED.get().filter(|(_, at)| at.elapsed() <= browser_core::motion::PRESS_FRESH).map(|((x, y), _)| [x, y, 0., 0.])
+}
+
+/// Whether pop-ups, menus and cards grow out of what opened them (`Grow`): the touch clients.
+pub fn set_from_origin(on: bool) {
+    FROM_ORIGIN.store(on, Ordering::Relaxed);
+}
+
+pub fn from_origin() -> bool {
+    FROM_ORIGIN.load(Ordering::Relaxed)
 }
 
 #[derive(Clone, Copy, Default)]
@@ -74,6 +118,19 @@ pub fn animates(reduced: bool, lifecycle: Lifecycle) -> bool {
     !reduced && lifecycle == Lifecycle::Active
 }
 
+/// Runs `tick` every `period`, but never before the frame its last change asked for has started:
+/// a `set_interval` whose tick outlasts its period fires again at once and starves the redraw.
+pub fn paced(period: Duration, tick: impl Fn() + 'static) -> Spawned<()> {
+    let owner = Owner::current();
+    spawn(async move {
+        loop {
+            timer(period).await;
+            next_frame().await;
+            owner.run(&tick);
+        }
+    })
+}
+
 pub fn while_active(period: Duration, running: impl Fn() -> bool + 'static, tick: impl Fn(Duration) + Clone + 'static) {
     let timer: Rc<RefCell<Option<Spawned<()>>>> = Rc::default();
     let clock = Rc::new(RefCell::new(browser_core::effects::Clock::default()));
@@ -89,7 +146,7 @@ pub fn while_active(period: Duration, running: impl Fn() -> bool + 'static, tick
         if animates(reduced(), lifecycle()) && running() && browser_core::effects::awake(since_input()) {
             let (clock, tick) = (clock.clone(), tick.clone());
             *timer.borrow_mut() = Some(untracked(|| {
-                set_interval(period, move || {
+                paced(period, move || {
                     let held = clock.borrow_mut().tick(Instant::now(), browser_core::effects::awake(since_input()));
                     match held {
                         Some(held) => tick(held),
@@ -102,7 +159,8 @@ pub fn while_active(period: Duration, running: impl Fn() -> bool + 'static, tick
 }
 
 pub use browser_core::motion::{
-    CONFIRM, EXIT, FADE, GROW, POP, POPUP_TRAVEL, RELOAD_SPIN, ROLL, SETTLE, SLIDE, SLIDE_TO, SPIN_TURN, STAGGER, SWEEP, TAB_IN, TAB_OUT, TILE_RISE,
+    CONFIRM, EXIT, FADE, GLIDE, GROW, KNOB_STRETCH, POP, POPUP_TRAVEL, PRESS, RELOAD_SPIN, ROLL, SETTLE, SLIDE, SLIDE_TO, SPIN_TURN, STAGGER, SWEEP, TAB_IN,
+    TAB_OUT, TILE_RISE,
 };
 pub const RISE: f32 = 5.;
 pub const SCRIM: f32 = 0.45;
@@ -120,13 +178,21 @@ pub trait Smooth: Styled + Sized {
 
 impl<S: Styled> Smooth for S {}
 
+/// The held state of a pressable: it goes in over `PRESS`, and the element's own transition
+/// carries it back out more slowly on release.
 pub fn pressed<S: Styled>(style: S) -> S {
-    style.scale(|| browser_core::motion::press_scale(1., reduced()))
+    style.scale(|| browser_core::motion::press_scale(1., reduced())).duration(|| transition_ms(PRESS))
 }
 
-/// A right chevron that turns down while `open`, and back from wherever it is when it changes again.
+/// A right chevron that turns down while `open` over `GROW`, as its rows open, and back from
+/// wherever it is when it changes again.
 pub fn chevron(open: impl Fn() -> bool + 'static, size: f32) -> View {
-    view().child(crate::icons::icon(crate::icons::CHEVRON_RIGHT, size)).rotate(move || radians(if open() { std::f32::consts::FRAC_PI_2 } else { 0. })).smooth()
+    view()
+        .child(crate::icons::icon(crate::icons::CHEVRON_RIGHT, size))
+        .rotate(move || radians(if open() { std::f32::consts::FRAC_PI_2 } else { 0. }))
+        .transition_transform()
+        .duration(|| transition_ms(GROW))
+        .ease_out()
 }
 
 /// One sideways shake of `palette::shake` over `SHAKE`.
@@ -479,7 +545,7 @@ impl Tween {
         }
         self.run.with(|r| r.1 = true);
         self.value.set(from);
-        let leg = Leg { from, to: end, start: Instant::now(), duration };
+        let leg = Leg { from, to: end, start: nsh_core::time::now(), duration };
         self.owner.run(|| self.step(leg, id));
     }
 
@@ -497,6 +563,306 @@ impl Tween {
                 self.step(leg, id);
             }
         }));
+    }
+}
+
+/// Steps `frame` once a frame until it reports settled, while `run` still holds `id`.
+fn follow(owner: Owner, run: Stored<u64>, id: u64, frame: impl Fn(Instant) -> bool + 'static) {
+    fn next(run: Stored<u64>, id: u64, frame: Rc<dyn Fn(Instant) -> bool>) {
+        drop(request_animation_frame(move |now| {
+            if run.try_with(|r| *r) == Some(id) && !frame(now) {
+                next(run, id, frame);
+            }
+        }));
+    }
+    owner.run(|| next(run, id, Rc::new(frame)));
+}
+
+/// A pill on one axis, such as a segment's thumb or the selected tab's highlight, gliding to each
+/// new item with its leading edge first (`browser_core::motion::Span`) and following the same
+/// item's bounds as they change; the first place it takes and every place under Reduce Motion it
+/// takes at once.
+#[derive(Clone, Copy)]
+pub struct Pill {
+    span: Stored<Option<browser_core::motion::Span>>,
+    target: Stored<Option<(f32, f32)>>,
+    item: Stored<Option<u64>>,
+    shown: Signal<Option<(f32, f32)>>,
+    run: Stored<u64>,
+    owner: Owner,
+}
+
+impl Default for Pill {
+    fn default() -> Self {
+        Self { span: stored(None), target: stored(None), item: stored(None), shown: signal(None), run: stored(0), owner: Owner::current() }
+    }
+}
+
+impl Pill {
+    /// A pill that glides to its first place from `from`, where one drawn before it stood: a
+    /// control built again after the press that moved it.
+    pub fn from(from: Option<(f32, f32)>) -> Self {
+        let pill = Self::default();
+        let now = Instant::now();
+        pill.span.with(|s| *s = from.map(|(start, end)| browser_core::motion::Span::at(start, end, now)));
+        pill
+    }
+
+    /// Where its two edges are drawn, once it has a place.
+    pub fn get(&self) -> Option<(f32, f32)> {
+        self.shown.get()
+    }
+
+    /// Heads for `item`'s edges `start` and `end`.
+    pub fn to(&self, item: u64, start: f32, end: f32) {
+        if self.target.with(|t| t.replace((start, end))) == Some((start, end)) {
+            return;
+        }
+        let now = Instant::now();
+        if self.item.with(|i| i.replace(item)) == Some(item) {
+            let moving = self.span.with(|s| {
+                s.as_mut().map(|span| {
+                    span.follow(start, end);
+                    !span.settled(now)
+                })
+            });
+            match moving {
+                Some(true) => return,
+                Some(false) => return self.shown.set(Some((start, end))),
+                None => {}
+            }
+        }
+        let id = self.run.with(|r| {
+            *r += 1;
+            *r
+        });
+        let first = self.span.with(|s| match s {
+            Some(span) => {
+                span.retarget(start, end, reduced(), now);
+                false
+            }
+            None => {
+                *s = Some(browser_core::motion::Span::at(start, end, now));
+                true
+            }
+        });
+        if first || reduced() {
+            return self.shown.set(Some((start, end)));
+        }
+        self.shown.set(self.span.with(|s| s.map(|s| s.value(now))));
+        let (span, shown) = (self.span, self.shown);
+        follow(self.owner, self.run, id, move |now| {
+            let Some((value, settled)) = span.try_with(|s| s.map(|s| (s.value(now), s.settled(now)))).flatten() else { return true };
+            shown.set(Some(value));
+            settled
+        });
+    }
+}
+
+/// A hover highlight that glides from row to row (`browser_core::motion::Glide`):
+/// `[x, y, width, height]` in its container. It appears in place, fading in, glides only while it
+/// is shown and follows its row's bounds; Reduce Motion moves it at once.
+#[derive(Clone, Copy)]
+pub struct Ring {
+    glide: Stored<Option<browser_core::motion::Glide>>,
+    rect: Signal<Option<[f32; 4]>>,
+    lit: Signal<bool>,
+    item: Stored<Option<u64>>,
+    run: Stored<u64>,
+    owner: Owner,
+}
+
+impl Default for Ring {
+    fn default() -> Self {
+        Self { glide: stored(None), rect: signal(None), lit: signal(false), item: stored(None), run: stored(0), owner: Owner::current() }
+    }
+}
+
+impl Ring {
+    pub fn rect(&self) -> Option<[f32; 4]> {
+        self.rect.get()
+    }
+
+    pub fn lit(&self) -> bool {
+        self.lit.get()
+    }
+
+    /// Lights `item` at `rect`: the pointer is over it.
+    pub fn to(&self, item: u64, rect: [f32; 4]) {
+        let now = Instant::now();
+        let same = self.item.with(|i| i.replace(item)) == Some(item);
+        let id = self.run.with(|r| {
+            *r += 1;
+            *r
+        });
+        let jump = !self.lit.get_untracked() || reduced();
+        self.glide.with(|g| match g {
+            Some(glide) if !jump && same => glide.follow(rect),
+            Some(glide) if !jump => glide.retarget(rect, false, now),
+            _ => *g = Some(browser_core::motion::Glide::at(rect, now)),
+        });
+        if !self.lit.get_untracked() {
+            self.lit.set(true);
+        }
+        if jump {
+            return self.rect.set(Some(rect));
+        }
+        let (glide, shown) = (self.glide, self.rect);
+        follow(self.owner, self.run, id, move |now| {
+            let Some((value, settled)) = glide.try_with(|g| g.map(|g| (g.value(now), g.settled(now)))).flatten() else { return true };
+            shown.set(Some(value));
+            settled
+        });
+    }
+
+    pub fn hide(&self) {
+        self.item.with(|i| *i = None);
+        if self.lit.get_untracked() {
+            self.lit.set(false);
+        }
+    }
+
+    /// The pointer left `item`: the highlight goes unless it enters another row within `ROW_GAP`.
+    pub fn leave(&self, item: u64) {
+        if self.item.with(|i| *i) != Some(item) {
+            return;
+        }
+        let ring = *self;
+        let run = self.run.with(|r| *r);
+        self.owner.run(|| {
+            drop(set_timeout(browser_core::motion::ROW_GAP, move || {
+                if ring.run.try_with(|r| *r) == Some(run) && ring.item.with(|i| *i) == Some(item) {
+                    ring.hide();
+                }
+            }))
+        });
+    }
+
+    /// `item` was laid out at `rect`: a lit highlight on it follows.
+    pub fn moved(&self, item: u64, rect: [f32; 4]) {
+        if self.item.with(|i| *i) == Some(item) && self.lit.get_untracked() && self.rect.get_untracked() != Some(rect) {
+            self.to(item, rect);
+        }
+    }
+
+    /// `item` went away: a highlight on it goes too.
+    pub fn gone(&self, item: u64) {
+        if self.item.try_with(|i| *i) == Some(Some(item)) {
+            self.hide();
+        }
+    }
+
+    /// The layer drawn under the controls it highlights, filled with `fill`.
+    pub fn layer(self, fill: impl IntoReactive<AdaptiveColor>, radius: f32) -> View {
+        let at = move |i: usize| self.rect().map_or(0., |r| r[i]);
+        view()
+            .absolute()
+            .left(move || px(at(0)))
+            .top(move || px(at(1)))
+            .w(move || px(at(2)))
+            .h(move || px(at(3)))
+            .rounded(px(radius))
+            .bg(fill)
+            .pointer_events(PointerEvents::None)
+            .opacity(move || f32::from(u8::from(self.lit() && self.rect().is_some())))
+            .transition_opacity()
+            .duration(|| transition_ms(FADE))
+            .ease_out()
+    }
+}
+
+/// Rows side by side or one under another, such as tabs, whose selected highlight glides from
+/// row to row (`Pill`) and whose hover highlight follows the pointer (`Ring`), drawn once under
+/// them all instead of in each row.
+#[derive(Clone, Copy)]
+pub struct Track {
+    across: bool,
+    frames: Stored<std::collections::HashMap<u64, [f32; 4]>>,
+    laid: Signal<u64>,
+    chosen: Signal<Option<u64>>,
+    selected: Pill,
+    hover: Ring,
+}
+
+impl Track {
+    /// A track whose rows stand side by side when `across`, else one under another.
+    pub fn new(across: bool) -> Self {
+        let track =
+            Self { across, frames: stored(Default::default()), laid: signal(0), chosen: signal(None), selected: Pill::default(), hover: Ring::default() };
+        effect(move || {
+            if let Some(rect) = track.chosen_rect() {
+                let (start, length) = if across { (rect[0], rect[2]) } else { (rect[1], rect[3]) };
+                let item = track.chosen.get_untracked().unwrap_or_default();
+                untracked(|| track.selected.to(item, start, start + length));
+            }
+        });
+        track
+    }
+
+    fn chosen_rect(&self) -> Option<[f32; 4]> {
+        self.laid.get();
+        let id = self.chosen.get()?;
+        self.frames.with(|f| f.get(&id).copied())
+    }
+
+    /// Row `id` of the track, chosen while `chosen` holds.
+    pub fn row(self, id: u64, chosen: impl Fn() -> bool + 'static, row: View) -> View {
+        effect(move || {
+            let on = chosen();
+            let current = self.chosen.get_untracked();
+            if on && current != Some(id) {
+                self.chosen.set(Some(id));
+            } else if !on && current == Some(id) {
+                self.chosen.set(None);
+            }
+        });
+        cleanup(move || {
+            self.frames.try_with(|f| f.remove(&id));
+            self.hover.gone(id);
+            if untracked(|| self.chosen.try_get()).flatten() == Some(id) {
+                self.chosen.set(None);
+            }
+        });
+        let frame = move || self.frames.with(|f| f.get(&id).copied());
+        row.on_layout(move |b: &Bounds<Points>| {
+            let rect = [b.origin.x.0, b.origin.y.0, b.size.width.0, b.size.height.0];
+            if self.frames.with(|f| f.insert(id, rect)) != Some(rect) {
+                self.laid.update(|n| *n += 1);
+                self.hover.moved(id, rect);
+            }
+        })
+        .on_mouse_enter(move |_: &MouseEvent| {
+            if let Some(rect) = frame() {
+                self.hover.to(id, rect);
+            }
+        })
+        .on_mouse_leave(move |_: &MouseEvent| self.hover.leave(id))
+    }
+
+    /// `rows` over the track's highlights: the selected one filled with `fill` and edged with
+    /// `edge`, the hover one with `hover`.
+    pub fn around(self, fill: impl IntoReactive<AdaptiveColor>, hover: impl IntoReactive<AdaptiveColor>, radius: f32, rows: Vec<AnyElement>) -> View {
+        let across = self.across;
+        let rect = computed(move || self.chosen_rect());
+        let edges = move || self.selected.get().unwrap_or_default();
+        let side = move |i: usize| rect.get().map_or(0., |r| r[i]);
+        let selected = view()
+            .absolute()
+            .left(move || px(if across { edges().0 } else { side(0) }))
+            .top(move || px(if across { side(1) } else { edges().0 }))
+            .w(move || px(if across { edges().1 - edges().0 } else { side(2) }))
+            .h(move || px(if across { side(3) } else { edges().1 - edges().0 }))
+            .rounded(px(radius))
+            .bg(fill)
+            .raised()
+            .style_with(|s| if Theme::liquid().is_some() { s.bg(Theme::clear()) } else { s })
+            .glass(|| Some(Theme::lifted()), || false)
+            .pointer_events(PointerEvents::None)
+            .opacity(move || f32::from(u8::from(rect.get().is_some())))
+            .transition_opacity()
+            .duration(|| transition_ms(FADE))
+            .ease_out();
+        view().relative().on_mouse_leave(move |_: &MouseEvent| self.hover.hide()).child(self.hover.layer(hover, radius)).child(selected).children(rows)
     }
 }
 
@@ -573,6 +939,9 @@ impl Slide {
             self.held.set(Some(browser_core::layout::sliding_width(width, at, full, true)));
         }
         self.at.to(end, SLIDE);
+        if !self.at.moving() && self.held.get_untracked().is_some() {
+            self.held.set(None);
+        }
     }
 
     /// Puts the sidebar at `shown` at once.
@@ -746,14 +1115,13 @@ fn fade_for(kept: bool, returning: bool, shown: bool, quick: bool) -> Fade {
 
 /// The selected row's fill as a layer of its own: it swells from the row's middle as `lit` turns
 /// on and fades as it turns off.
-pub fn highlight(lit: impl Fn() -> bool + Copy + 'static, fill: impl IntoReactive<AdaptiveColor>, edge: impl IntoReactive<AdaptiveColor>, radius: f32) -> View {
+pub fn highlight(lit: impl Fn() -> bool + Copy + 'static, fill: impl IntoReactive<AdaptiveColor>, radius: f32) -> View {
     view()
         .absolute()
         .inset_0()
         .rounded(px(radius))
         .bg(fill)
-        .border_1()
-        .border_color(edge)
+        .raised()
         .opacity(move || f32::from(u8::from(lit())))
         .scale_x(move || if lit() { 1. } else { 0.9_f32 })
         .scale_y(move || if lit() { 1. } else { 0.25_f32 })
@@ -778,6 +1146,201 @@ pub fn fade_in() -> Motion {
 pub fn slide_up(distance: f32) -> Motion {
     entering(eased(SLIDE).values(MotionChannel::TranslateY, [distance, 0.]))
 }
+
+const ORIGIN_STEPS: u16 = 24;
+
+/// The frames of an entry from `origin` to rest, or of an exit back to it, as move across, move
+/// down, scale and opacity.
+pub fn origin_frames(origin: browser_core::motion::Origin, leaving: bool) -> Vec<(f32, f32, f32, f32)> {
+    (0..=ORIGIN_STEPS).map(|i| f32::from(i) / f32::from(ORIGIN_STEPS)).map(|t| if leaving { origin.leaving(t) } else { origin.entering(t) }).collect()
+}
+
+fn origin_spec(origin: browser_core::motion::Origin, leaving: bool) -> MotionSpec {
+    let frames = origin_frames(origin, leaving);
+    let column = |pick: fn(&(f32, f32, f32, f32)) -> f32| frames.iter().map(pick).collect::<Vec<_>>();
+    MotionSpec::new(KeyframeTiming::new(ms(if leaving { EXIT } else { SETTLE })).easing(Easing::Linear))
+        .values(MotionChannel::TranslateX, column(|f| f.0))
+        .values(MotionChannel::TranslateY, column(|f| f.1))
+        .values(MotionChannel::Scale, column(|f| f.2))
+        .values(MotionChannel::Opacity, column(|f| f.3))
+}
+
+#[derive(Clone, Copy)]
+enum From {
+    Control(Option<ElementRef>, Option<[f32; 4]>),
+    Bottom,
+}
+
+/// A pop-up, menu or card that grows out of the control that opened it, or a new tab that comes up
+/// from the bottom, and goes back the way it came. It waits hidden until it is laid out, then plays
+/// from where its origin is measured; under Reduce Motion it shows in place.
+#[derive(Clone, Copy)]
+pub struct Grow {
+    motion: Motion,
+    at: ElementRef,
+    origin: Stored<browser_core::motion::Origin>,
+}
+
+impl Grow {
+    /// Out of what was just pressed.
+    pub fn from_press() -> Self {
+        Self::start(From::Control(None, press_rect()))
+    }
+
+    /// Out of `control`, or what was just pressed when `control` cannot be measured.
+    pub fn from_control(control: ElementRef) -> Self {
+        Self::start(From::Control(Some(control), press_rect()))
+    }
+
+    fn start(from: From) -> Self {
+        let grow = Self::idle();
+        grow.enter(from);
+        grow
+    }
+
+    fn idle() -> Self {
+        Grow { motion: motion(), at: element_ref(), origin: stored(browser_core::motion::Origin::IN_PLACE) }
+    }
+
+    fn enter(self, from: From) {
+        self.origin.replace(browser_core::motion::Origin::IN_PLACE);
+        if reduced() || matches!(from, From::Control(None, None)) {
+            self.motion.reset();
+            if !reduced() {
+                self.motion.entering(arriving());
+            }
+            return;
+        }
+        self.motion.value(MotionChannel::Opacity).set(0.);
+        drop(set_timeout(Duration::ZERO, move || drop(spawn(self.measure(from)))));
+    }
+
+    fn rest(self) {
+        self.origin.replace(browser_core::motion::Origin::IN_PLACE);
+        self.motion.stop();
+        self.motion.reset();
+    }
+
+    async fn measure(self, from: From) {
+        let rect = |m: Measurement| [m.page.x.0, m.page.y.0, m.frame.size.width.0, m.frame.size.height.0];
+        let shown = self.at.measure().await.map(rect);
+        let origin = match (from, shown) {
+            (_, None) => None,
+            (From::Bottom, Some(shown)) => Some(browser_core::motion::Origin::bottom(shown, window().height.0)),
+            (From::Control(control, pressed), Some(shown)) => {
+                let control = match control {
+                    Some(c) => c.measure().await.map(rect).filter(|r| r[2] > 0. && r[3] > 0.).or(pressed),
+                    None => pressed,
+                };
+                control.map(|c| browser_core::motion::Origin::control(c, shown))
+            }
+        };
+        let origin = origin.unwrap_or(browser_core::motion::Origin::IN_PLACE).or_in_place(reduced());
+        self.origin.replace(origin);
+        if origin == browser_core::motion::Origin::IN_PLACE {
+            self.motion.reset();
+        } else {
+            self.motion.entering(origin_spec(origin, false));
+        }
+    }
+
+    pub fn bind<E: Element>(self, element: E) -> E {
+        element.element_ref(&self.at).bind_motion(&self.motion)
+    }
+
+    /// Back into where it came from, then `then`.
+    pub fn leave(self, then: impl FnOnce() + 'static) {
+        drop(self.leaving(then));
+    }
+
+    fn leaving(self, then: impl FnOnce() + 'static) -> Option<Spawned<()>> {
+        let origin = self.origin.get().or_in_place(reduced());
+        if origin == browser_core::motion::Origin::IN_PLACE {
+            then();
+            return None;
+        }
+        drop(self.motion.play(origin_spec(origin, true)));
+        Some(set_timeout(EXIT, then))
+    }
+
+    /// Plays `leave` once `leaving` turns on, for an element whose going is timed elsewhere
+    /// (`presence`).
+    pub fn leave_when(self, leaving: impl Fn() -> bool + 'static) -> Self {
+        let was = Cell::new(browser_core::motion::Onset::default());
+        effect(move || {
+            if turned_on(&was, leaving()) {
+                untracked(|| self.leave(|| {}));
+            }
+        });
+        self
+    }
+}
+
+/// Something that stays built and shows while `shown` holds (a field and its list, a page): each
+/// time it shows for a new tab (`opening_new_tab`) it comes up from the bottom, and when it then
+/// goes it sinks back down before it hides. Otherwise it shows and hides in place. `leaves` false
+/// keeps it on screen once `shown` ends (a bar that stays), so only its entry moves.
+#[derive(Clone, Copy)]
+pub struct Rise {
+    grow: Grow,
+    visible: Signal<bool>,
+}
+
+impl Rise {
+    pub fn new(shown: impl Fn() -> bool + 'static, leaves: bool) -> Self {
+        let rise = Rise { grow: Grow::idle(), visible: signal(untracked(&shown)) };
+        let was = Cell::new(browser_core::motion::Onset::default());
+        let going: Stored<Option<Spawned<()>>> = stored(None);
+        effect(move || {
+            let now = shown();
+            let began = turned_on(&was, now);
+            untracked(|| {
+                if let Some(old) = going.replace(None) {
+                    old.cancel();
+                }
+                if now {
+                    rise.visible.set(true);
+                    if began {
+                        if new_tab_rise() {
+                            rise.grow.enter(From::Bottom);
+                        } else {
+                            rise.grow.rest();
+                        }
+                    }
+                } else if leaves && rise.visible.get_untracked() {
+                    let hide = move || {
+                        rise.visible.set(false);
+                        rise.grow.rest();
+                    };
+                    going.replace(rise.grow.leaving(hide));
+                }
+            })
+        });
+        rise
+    }
+
+    /// Whether it is on screen: while shown, and while it sinks after.
+    pub fn visible(self) -> bool {
+        self.visible.get()
+    }
+
+    pub fn bind<E: Element>(self, element: E) -> E {
+        self.grow.bind(element)
+    }
+}
+
+/// `Grow::bind` in a chain of styles.
+pub trait Grows: Element {
+    fn grows(self, grow: Grow) -> Self {
+        grow.bind(self)
+    }
+
+    fn rises(self, rise: Rise) -> Self {
+        rise.bind(self)
+    }
+}
+
+impl<E: Element> Grows for E {}
 
 pub fn fade_to(opacity: f32) -> Motion {
     entering(eased(SLIDE).values(MotionChannel::Opacity, [0., opacity]))
@@ -922,5 +1485,33 @@ mod tests {
         assert_eq!((spin.timing.duration_ms, spin.timing.iterations, spin.timing.easing), (900., None, Easing::Linear));
         let [(MotionChannel::Rotate, frames)] = spin.tracks.as_slice() else { panic!("{spin:?}") };
         assert_eq!(nsh_core::animation::keyframe_ends(frames, &spin.timing), Some((0., 360.)));
+    }
+
+    #[test]
+    fn origin_frames_grow_out_of_the_origin_and_go_back_into_it() {
+        let origin = browser_core::motion::Origin::control([0., 0., 20., 20.], [100., 100., 200., 100.]);
+        let entry = origin_frames(origin, false);
+        assert_eq!(entry.len(), usize::from(ORIGIN_STEPS) + 1);
+        assert_eq!(entry[0], (origin.dx, origin.dy, origin.scale, 0.));
+        let rest = entry[entry.len() - 1];
+        assert!(rest.0.abs() < 1e-3 && rest.1.abs() < 1e-3 && (rest.2 - 1.).abs() < 1e-3 && rest.3 == 1., "{rest:?}");
+        let exit = origin_frames(origin, true);
+        assert_eq!(exit[0], (0., 0., 1., 1.));
+        assert_eq!(exit[exit.len() - 1], (origin.dx, origin.dy, origin.scale, 0.));
+        assert!(exit.windows(2).all(|w| w[1].3 <= w[0].3), "an exit only fades out");
+    }
+
+    #[test]
+    fn in_place_frames_never_move() {
+        for leaving in [false, true] {
+            assert!(origin_frames(browser_core::motion::Origin::IN_PLACE, leaving).iter().all(|f| *f == (0., 0., 1., 1.)));
+        }
+    }
+
+    #[test]
+    fn origin_motion_takes_the_shared_durations() {
+        let origin = browser_core::motion::Origin::bottom([0., 100., 10., 10.], 800.);
+        assert_eq!(origin_spec(origin, false).timing.duration_ms, ms(browser_core::motion::SETTLE));
+        assert_eq!(origin_spec(origin, true).timing.duration_ms, ms(browser_core::motion::EXIT));
     }
 }

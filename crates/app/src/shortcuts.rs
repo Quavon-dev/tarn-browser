@@ -3,12 +3,13 @@
 
 use std::collections::HashMap;
 
+use gpui::prelude::FluentBuilder;
 use gpui::{
     Action, AnyElement, AnyView, App, Context, Div, Focusable, FontWeight, InteractiveElement, IntoElement, KeyBinding, KeyDownEvent, Keystroke, ParentElement,
     ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window, actions, div, point, px,
 };
-use ui::controls::key_hint;
-use ui::theme::{Elevation, TEXT, TEXT_SMALL, TEXT_TITLE, Theme};
+use ui::controls::{button, key_hint, note, segment, segmented, tab_stop, text_block};
+use ui::theme::{Elevation, TEXT, TEXT_TITLE, Theme};
 
 use browser_core::shortcuts::{self as core, Action as Shortcut, Keyboard, Keystrokes};
 
@@ -397,31 +398,119 @@ impl Browser {
     }
 }
 
-pub fn render(scroll: &ScrollHandle, cx: &mut Context<Browser>) -> AnyElement {
-    let column = |(title, items): &(&'static str, Vec<(&'static str, Keys)>)| {
-        div()
-            .w(px(250.))
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(div().pb_1().text_size(px(TEXT_SMALL)).font_weight(FontWeight::SEMIBOLD).text_color(Theme::muted()).child(title.to_uppercase()))
-            .children(items.iter().map(|(action, keys)| {
-                div().flex().flex_wrap().gap_x_3().child(div().max_w_full().child(*action)).child(
-                    key_hint(match keys {
-                        Keys::Bound(action) => gpui_action(*action).map_or(String::new(), |a| shown(a, cx)),
-                        Keys::Fixed(keys) => (*keys).to_owned(),
-                    })
-                    .max_w_full()
-                    .ml_auto(),
-                )
-            }))
+impl Browser {
+    fn record_shortcut(&mut self, action: Shortcut, window: &mut Window, cx: &mut Context<Self>) {
+        let me = cx.entity().downgrade();
+        let sheet = window.window_handle().window_id();
+        let interceptor = cx.intercept_keystrokes(move |event, window, cx| {
+            if window.window_handle().window_id() != sheet {
+                me.update(cx, |b, cx| {
+                    if let Some((_, interceptor)) = b.shortcut_recording.take() {
+                        cx.defer(move |_| drop(interceptor));
+                        cx.notify();
+                    }
+                })
+                .ok();
+                return;
+            }
+            cx.stop_propagation();
+            let keystroke = event.keystroke.clone();
+            if me.update(cx, |b, cx| b.recorded(&keystroke, cx)).unwrap_or(false) {
+                cx.defer(rebind);
+            }
+        });
+        self.shortcut_recording = Some((action, interceptor));
+        self.shortcut_error = None;
+        cx.notify();
+    }
+
+    fn recorded(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) -> bool {
+        let Some((action, interceptor)) = self.shortcut_recording.take() else { return false };
+        cx.defer(move |_| drop(interceptor));
+        cx.notify();
+        if keystroke.key == "escape" && keystroke.modifiers == gpui::Modifiers::none() {
+            return false;
+        }
+        if cfg!(windows) && keystroke.modifiers.platform {
+            self.shortcut_error = Some("The Windows key belongs to Windows; use Ctrl, or Alt with Shift or a digit.".to_owned());
+            return false;
+        }
+        match core::save(&MAC, &self.core.disk, action, &canonical(&keystroke.unparse())) {
+            Ok(()) => true,
+            Err(e) => {
+                self.shortcut_error = Some(e);
+                false
+            }
+        }
+    }
+
+    fn reset_shortcuts(&mut self, action: Option<Shortcut>, cx: &mut Context<Self>) {
+        self.shortcut_recording = None;
+        self.shortcut_error = core::reset(&MAC, &self.core.disk, action).err();
+        cx.defer(rebind);
+        cx.notify();
+    }
+
+    fn set_ctrl_tab(&mut self, choice: core::CtrlTab, cx: &mut Context<Self>) {
+        self.shortcut_recording = None;
+        self.shortcut_error = core::set_ctrl_tab(&MAC, &self.core.disk, choice).err();
+        cx.defer(rebind);
+        cx.notify();
+    }
+}
+
+/// The keys of one rebindable row: a button that records new keys, and Reset once they differ
+/// from the default.
+fn bound_keys(b: &Browser, n: usize, action: Shortcut, custom: bool, cx: &mut Context<Browser>) -> Div {
+    let on = b.shortcut_recording.as_ref().is_some_and(|(a, _)| *a == action);
+    let shown = match gpui_action(action) {
+        _ if on => "Press keys…".to_owned(),
+        Some(gpui) => shown(gpui, cx),
+        None => String::new(),
     };
-    let card = ui::controls::raised_surface(Theme::radius_card(), Elevation::Modal.offset_blur())
+    div()
+        .ml_auto()
+        .flex()
+        .items_center()
+        .gap_1()
+        .when(custom, |d| d.child(button(("shortcut-reset", n), "Reset", false).on_click(cx.listener(move |b, _, _, cx| b.reset_shortcuts(Some(action), cx)))))
+        .child(button(("shortcut", n), shown, on).on_click(cx.listener(move |b, _, window, cx| b.record_shortcut(action, window, cx))))
+}
+
+pub fn render(b: &Browser, cx: &mut Context<Browser>) -> AnyElement {
+    let stored = stored(&b.core.disk);
+    let defaults = core::keymap(&MAC, &Default::default());
+    let changed: Vec<Shortcut> = core::keymap(&MAC, &stored).into_iter().zip(&defaults).filter(|((k, _), (d, _))| k != d).map(|((_, a), _)| a).collect();
+    let mut n = 0usize;
+    let mut columns = Vec::new();
+    for (title, items) in sections() {
+        let mut column = div().w(px(250.)).flex().flex_col().gap_1().child(ui::controls::caption(title).pb_1());
+        for (name, keys) in items {
+            let line = div().min_h(px(26.)).flex().flex_wrap().items_center().gap_x_3().child(div().max_w_full().child(name));
+            column = column.child(match keys {
+                Keys::Bound(action) => {
+                    n += 1;
+                    line.child(bound_keys(b, n, action, changed.contains(&action), cx))
+                }
+                Keys::Fixed(keys) => line.child(key_hint(keys).max_w_full().ml_auto()),
+            });
+        }
+        columns.push(column);
+    }
+    let mode = core::ctrl_tab(&MAC, &b.core.disk);
+    let ctrl_tab = segmented("ctrl-tab").children(core::CtrlTab::ALL.into_iter().enumerate().map(|(ix, choice)| {
+        tab_stop(segment(("ctrl-tab", ix), choice.label(), choice == mode)).on_click(cx.listener(move |b, _, _, cx| b.set_ctrl_tab(choice, cx)))
+    }));
+    let how = if cfg!(windows) {
+        "Click a shortcut and press the new keys, with Ctrl, or Alt with Shift or a digit; Esc cancels."
+    } else {
+        "Click a shortcut and press the new keys, with ⌘ or ⌃; Esc cancels."
+    };
+    let list = div()
         .id("shortcuts")
-        .track_scroll(scroll)
-        .w(px(1100.))
-        .max_w_full()
-        .max_h_full()
+        .track_scroll(&b.shortcuts_scroll)
+        .flex_shrink()
+        .min_h_0()
         .overflow_y_scroll()
         .p_5()
         .flex()
@@ -436,7 +525,14 @@ pub fn render(scroll: &ScrollHandle, cx: &mut Context<Browser>) -> AnyElement {
                 .child(div().text_size(px(TEXT_TITLE)).font_weight(FontWeight::SEMIBOLD).child("Keyboard Shortcuts"))
                 .child(key_hint("Esc to close")),
         )
-        .child(div().flex().flex_wrap().gap_6().children(sections().iter().map(column)));
+        .child(div().flex().flex_wrap().items_center().gap_3().child(note(how).flex_1().pt_0()).when(!changed.is_empty(), |d| {
+            d.child(button("shortcut-reset-all", "Reset All", false).on_click(cx.listener(|b, _, _, cx| b.reset_shortcuts(None, cx))))
+        }))
+        .children(b.shortcut_error.clone().map(|e| note(e).pt_0().text_color(Theme::warning())))
+        .child(div().flex().flex_wrap().items_center().gap_3().child(text_block(browser_core::onboarding::CTRL_TAB, mode.note()).flex_1()).child(ctrl_tab))
+        .child(div().flex().flex_wrap().gap_6().children(columns));
+    let card =
+        ui::controls::raised_surface(Theme::radius_card(), Elevation::Modal.offset_blur()).w(px(1100.)).max_w_full().max_h_full().flex().flex_col().child(list);
     // A click beside the sheet closes it, as one outside a pop-up does.
     div()
         .flex_1()
@@ -587,5 +683,41 @@ mod tests {
         assert_eq!(keys(&crate::Find), Some("cmd-f"), "reserved");
         assert_eq!(keys(&crate::Back), Some("cmd-["), "a text field's own");
         assert_eq!(keys(&crate::CloseTab), Some("cmd-w"));
+    }
+
+    #[test]
+    fn shortcuts_list_every_key_binding() {
+        let listed = crate::shortcuts::sections()
+            .iter()
+            .flat_map(|(_, items)| items.iter())
+            .map(|(_, keys)| match keys {
+                super::Keys::Fixed(keys) => (*keys).to_owned(),
+                super::Keys::Bound(action) => crate::shortcuts::display(&browser_core::shortcuts::default(&crate::shortcuts::MAC, *action)),
+            })
+            .chain(crate::shortcuts::FIXED.iter().map(|(_, _, keys)| (*keys).to_owned()))
+            .collect::<Vec<_>>()
+            .join("  ");
+        for binding in include_str!("lib.rs").replace("KeyBinding::new(&shortcuts::platform(\"", "KeyBinding::new(\"").split("KeyBinding::new(\"").skip(1) {
+            let binding = binding.split('"').next().unwrap_or_default();
+            let (mods, key) = match binding.strip_suffix("--") {
+                Some(mods) => (mods, "-"),
+                None => binding.rsplit_once('-').unwrap_or(("", binding)),
+            };
+            let symbols: String = [("ctrl", "⌃"), ("alt", "⌥"), ("shift", "⇧"), ("cmd", "⌘")]
+                .iter()
+                .filter(|(m, _)| mods.split('-').any(|p| p == *m || (p == "secondary" && *m == "cmd")))
+                .map(|(_, s)| *s)
+                .collect();
+            let key = match key {
+                "escape" => "Esc".to_owned(),
+                "tab" => "⇥".to_owned(),
+                "left" => "←".to_owned(),
+                "right" => "→".to_owned(),
+                k if mods == "ctrl" && k.parse::<u8>().is_ok() => "1".to_owned(),
+                k => k.to_uppercase(),
+            };
+            let shown = format!("{symbols}{key}");
+            assert!(listed.split_whitespace().any(|k| k == shown), "{binding} is missing from SHORTCUTS");
+        }
     }
 }

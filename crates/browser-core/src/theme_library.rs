@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 use std::io::Read;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use store::{Id, Store};
 
@@ -18,16 +19,14 @@ pub const REVOKED_REPOS_SETTING: &str = "theme.revoked_repos";
 pub const SEARCH_EFFECT_SETTING: &str = "search_effect";
 pub const BACKDROP_SETTING: &str = "backdrop";
 pub const DESIGN_SETTING: &str = "design";
-pub const TRANSPARENCY_SETTING: &str = "design.transparency";
 pub const CORNERS_SETTING: &str = "design.corners";
 /// Classic's corners, apart from Glass's, so each design keeps its own.
 pub const CLASSIC_CORNERS_SETTING: &str = "design.classic_corners";
-pub const GLASS_BLUR: Switch = Switch { key: "design.blur", default: true };
-pub const LIQUID_GLASS: Switch = Switch { key: "design.liquid", default: false };
-pub const LIQUID_CLEARNESS_SETTING: &str = "design.liquid.clearness";
+pub const SEE_THROUGH: Switch = Switch { key: "design.see_through", default: false };
 /// Liquid Glass in the system's clear style instead of frosted.
 pub const LIQUID_CLEAR: Switch = Switch { key: "design.liquid.clear", default: false };
-const LIQUID_CLEARNESS_DEFAULT: u8 = 70;
+/// How clear Liquid Glass controls are, from 0 (tinted with the theme) to 100 (clear).
+pub const LIQUID_CLEARNESS: u8 = 70;
 
 pub fn revoked(store: &Store) -> String {
     store.setting(REVOKED_SETTING).ok().flatten().unwrap_or_default()
@@ -396,8 +395,40 @@ pub struct Look {
     pub transparency: u8,
 }
 
+static SYSTEM_GLASS: AtomicBool = AtomicBool::new(false);
+
+pub fn set_system_glass(on: bool) {
+    SYSTEM_GLASS.store(on, Ordering::Relaxed);
+}
+
+pub fn system_glass() -> bool {
+    SYSTEM_GLASS.load(Ordering::Relaxed)
+}
+
 pub fn glass_on(store: &Store) -> bool {
-    store.setting(DESIGN_SETTING).ok().flatten().as_deref() == Some("glass")
+    glass_or_default(store.setting(DESIGN_SETTING).ok().flatten().as_deref(), system_glass())
+}
+
+fn glass_or_default(design: Option<&str>, system_glass: bool) -> bool {
+    design.map_or(system_glass, |d| d == "glass")
+}
+
+pub const STYLES: [(bool, &str, &str); 2] = [(true, "Glass", "Buttons, tabs and pop-ups of glass"), (false, "Solid", "Flat and quiet")];
+
+pub fn style_name(glass: bool) -> &'static str {
+    if glass { "Glass" } else { "Solid" }
+}
+
+pub fn style_note(system_glass: bool) -> &'static str {
+    if system_glass {
+        "Glass gives buttons, tabs and the address field the system's Liquid Glass."
+    } else {
+        "Glass makes buttons, tabs and the address field look like glass."
+    }
+}
+
+pub fn set_see_through(store: &Store, on: bool) -> Result<(), String> {
+    if SEE_THROUGH.set(store, on) { Ok(()) } else { Err("The setting could not be saved.".to_owned()) }
 }
 
 pub fn set_glass_on(store: &Store, on: bool) -> Result<(), String> {
@@ -406,43 +437,19 @@ pub fn set_glass_on(store: &Store, on: bool) -> Result<(), String> {
 
 pub fn glass_settings(store: &Store) -> Glass {
     let default = Glass::default();
-    Glass {
-        transparency: store.setting(TRANSPARENCY_SETTING).ok().flatten().and_then(|v| v.parse::<u8>().ok()).map_or(default.transparency, |v| v.min(100)),
-        blur: GLASS_BLUR.on(store),
-        corners: store.setting(CORNERS_SETTING).ok().flatten().and_then(|v| Corners::parse(&v)).unwrap_or(default.corners),
+    Glass { corners: store.setting(CORNERS_SETTING).ok().flatten().and_then(|v| Corners::parse(&v)).unwrap_or(default.corners), ..default }
+}
+
+pub fn see_through_note(on: bool, reached: u8, safe: bool) -> &'static str {
+    match (on, reached) {
+        (true, _) if safe => "Safe mode keeps the window opaque until Tarn restarts.",
+        (true, 0) => "This theme's text cannot stay readable over the desktop, so the window stays opaque.",
+        _ => "Shows the desktop behind the window, blurred where the system can.",
     }
-}
-
-pub const TRANSPARENCY_STEPS: [u8; 5] = [20, 40, 60, 80, 100];
-
-pub fn transparency_note(requested: u8, reached: u8, safe: bool) -> String {
-    match reached {
-        _ if safe => "Safe mode keeps the window opaque until Tarn restarts.".to_owned(),
-        0 if requested > 0 => "This theme's text cannot stay readable over the desktop, so the window stays opaque.".to_owned(),
-        r if r < requested => format!("Held at {r} % so text stays readable on light and dark desktops."),
-        _ => "How much of the desktop shows through.".to_owned(),
-    }
-}
-
-pub fn set_transparency(store: &Store, percent: u8) -> Result<(), String> {
-    store.set_setting(TRANSPARENCY_SETTING, &percent.min(100).to_string()).map_err(|e| e.to_string())
-}
-
-pub fn set_blur(store: &Store, on: bool) -> Result<(), String> {
-    if GLASS_BLUR.set(store, on) { Ok(()) } else { Err("The setting could not be saved.".to_owned()) }
-}
-
-/// How clear Liquid Glass controls are, from 0 (tinted with the theme) to 100 (clear).
-pub fn liquid_clearness(store: &Store) -> u8 {
-    store.setting(LIQUID_CLEARNESS_SETTING).ok().flatten().and_then(|v| v.parse::<u8>().ok()).map_or(LIQUID_CLEARNESS_DEFAULT, |v| v.min(100))
 }
 
 pub fn set_liquid_clear(store: &Store, on: bool) -> Result<(), String> {
     if LIQUID_CLEAR.set(store, on) { Ok(()) } else { Err("The setting could not be saved.".to_owned()) }
-}
-
-pub fn set_liquid_clearness(store: &Store, percent: u8) -> Result<(), String> {
-    store.set_setting(LIQUID_CLEARNESS_SETTING, &percent.min(100).to_string()).map_err(|e| e.to_string())
 }
 
 /// Classic keeps the theme's own corners until the user picks others.
@@ -467,6 +474,7 @@ pub fn look(store: &Store, active: &Active, safe: bool, can: Backing) -> Look {
         tokens.radius = classic_corners(store).apply(tokens.radius);
         return Look { tokens, window: Backing::Opaque, transparency: 0 };
     }
+    let can = if SEE_THROUGH.on(store) { can } else { Backing::Opaque };
     let (tokens, window, transparency) = theme::glass(&tokens, glass_settings(store), can);
     Look { tokens, window, transparency }
 }
@@ -499,6 +507,12 @@ pub struct Card {
     pub unverified: bool,
     pub withdrawn: bool,
     pub repo_id: Option<u64>,
+}
+
+impl Card {
+    pub fn readable_note(&self) -> Option<String> {
+        (!self.adjusted.is_empty()).then(|| format!("Made readable: {} (its contrast was too low).", self.adjusted.join(", ")))
+    }
 }
 
 pub use crate::text::bounded_title as shown;
@@ -607,10 +621,133 @@ pub fn set_page_css(store: &Store, id: Id, on: bool) -> Result<(), String> {
 }
 
 pub fn reset(store: &Store) -> Result<(), String> {
-    for key in [DESIGN_SETTING, TRANSPARENCY_SETTING, CORNERS_SETTING, CLASSIC_CORNERS_SETTING, GLASS_BLUR.key, crate::frame::SETTING] {
+    for key in [DESIGN_SETTING, CORNERS_SETTING, CLASSIC_CORNERS_SETTING, SEE_THROUGH.key, crate::frame::SETTING] {
         store.delete_setting(key).map_err(|e| e.to_string())?;
     }
-    Selection { dark: ThemeRef::DARK, light: ThemeRef::LIGHT, match_system: false }.save(store).map_err(|e| e.to_string())
+    Selection { dark: ThemeRef::DARK, light: ThemeRef::LIGHT, match_system: true }.save(store).map_err(|e| e.to_string())
+}
+
+/// An installed theme, effect or backdrop that a look setting names, as another store installs it.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct Carried {
+    id: Id,
+    source: String,
+    css: String,
+    repo_id: i64,
+    owner_id: i64,
+    tag: String,
+    sha256: String,
+    #[serde(default)]
+    page_css: bool,
+    #[serde(default)]
+    your_colours: bool,
+}
+
+/// What `prefs::looks` sends for the look setting `key` set to `value`: the value itself, or the
+/// file it names. Nothing for a file that is gone or withdrawn.
+pub(crate) fn carry(store: &Store, key: &str, value: String) -> Option<serde_json::Value> {
+    let your_colours = store.setting(YOUR_COLOURS_THEME).ok().flatten().and_then(|v| v.parse::<Id>().ok());
+    let carried = match key {
+        theme::DARK_SETTING | theme::LIGHT_SETTING => match ThemeRef::parse(&value) {
+            Some(ThemeRef::Stored(id)) => store.theme(id).ok().flatten().map(|t| Carried {
+                id,
+                source: t.source,
+                css: t.css,
+                repo_id: t.repo_id,
+                owner_id: t.owner_id,
+                tag: t.tag,
+                sha256: t.sha256,
+                page_css: t.page_css,
+                your_colours: your_colours == Some(id),
+            }),
+            _ => return Some(value.into()),
+        },
+        SEARCH_EFFECT_SETTING => match EffectChoice::parse(&value) {
+            Some(EffectChoice::Installed(id)) => store.effect(id).ok().flatten().map(|e| Carried {
+                id,
+                source: e.source,
+                css: e.css,
+                repo_id: e.repo_id,
+                owner_id: e.owner_id,
+                tag: e.tag,
+                sha256: e.sha256,
+                page_css: false,
+                your_colours: false,
+            }),
+            _ => return Some(value.into()),
+        },
+        BACKDROP_SETTING => match BackdropChoice::parse(&value) {
+            Some(BackdropChoice::Installed(id)) => store.backdrop(id).ok().flatten().map(|b| Carried {
+                id,
+                source: b.source,
+                css: b.css,
+                repo_id: b.repo_id,
+                owner_id: b.owner_id,
+                tag: b.tag,
+                sha256: b.sha256,
+                page_css: false,
+                your_colours: false,
+            }),
+            _ => return Some(value.into()),
+        },
+        _ => return Some(value.into()),
+    }?;
+    if carried_withdrawn(store, &carried) {
+        return None;
+    }
+    serde_json::to_value(carried).ok()
+}
+
+fn carried_withdrawn(store: &Store, carried: &Carried) -> bool {
+    withdrawn(store, &carried.sha256, u64::try_from(carried.repo_id).ok().filter(|r| *r > 0)) || withdrawn(store, &sha256(carried.css.as_bytes()), None)
+}
+
+/// Installs a file `carry` sent for `key`, parsed and checked as any install is, and returns the
+/// setting's value that names it. `themes` maps the sending store's theme ids to this store's, so a
+/// theme named twice is installed once.
+pub(crate) fn take_carried(store: &Store, key: &str, value: serde_json::Value, themes: &mut std::collections::HashMap<Id, Id>) -> Option<String> {
+    let carried: Carried = serde_json::from_value(value).ok()?;
+    if carried_withdrawn(store, &carried) {
+        return None;
+    }
+    let Carried { id, source, css, repo_id, owner_id, tag, sha256, page_css, your_colours } = carried;
+    let origin = Origin { repo_id, owner_id, tag, sha256 };
+    let now = crate::now();
+    match key {
+        theme::DARK_SETTING | theme::LIGHT_SETTING => {
+            let taken = match themes.get(&id) {
+                Some(taken) => *taken,
+                None => {
+                    let taken = theme::save(store, 0, &source, &css, origin, now).ok()?;
+                    set_page_css(store, taken, page_css).ok()?;
+                    if your_colours {
+                        store.set_setting(YOUR_COLOURS_THEME, &taken.to_string()).ok()?;
+                    }
+                    themes.insert(id, taken);
+                    taken
+                }
+            };
+            Some(ThemeRef::Stored(taken).key())
+        }
+        SEARCH_EFFECT_SETTING => crate::effect_file::save(store, 0, &source, &css, origin, now).ok().map(|id| EffectChoice::Installed(id).key()),
+        BACKDROP_SETTING => crate::backdrop_file::save(store, 0, &source, &css, origin, now).ok().map(|id| BackdropChoice::Installed(id).key()),
+        _ => None,
+    }
+}
+
+/// The withdrawn file hashes and repositories of `store`, as `take_withdrawals` merges them.
+pub(crate) fn withdrawals(store: &Store) -> serde_json::Value {
+    remember_withdrawn_repos(store);
+    serde_json::json!([revoked(store), store.setting(REVOKED_REPOS_SETTING).ok().flatten().unwrap_or_default()])
+}
+
+pub(crate) fn take_withdrawals(store: &Store, value: &serde_json::Value) {
+    let (Some(hashes), Some(repos)) = (value[0].as_str(), value[1].as_str()) else { return };
+    let hashes = shield::revocations::merge(hashes, &shield::revocations::Revocations::default());
+    merge_revocations(store, &shield::revocations::Revocations { sha256: hashes.lines().map(str::to_owned).collect() });
+    let stored = store.setting(REVOKED_REPOS_SETTING).ok().flatten().unwrap_or_default();
+    let all: BTreeSet<u64> = stored.lines().chain(repos.lines()).filter_map(|l| l.parse().ok()).collect();
+    store.set_setting(REVOKED_REPOS_SETTING, &all.iter().map(u64::to_string).collect::<Vec<_>>().join("\n")).ok();
 }
 
 pub const YOUR_COLOURS_SETTING: &str = "your_colours";
@@ -758,17 +895,21 @@ mod tests {
     }
 
     #[test]
-    fn liquid_glass_starts_off_and_keeps_its_clearness_in_range() {
+    fn a_card_names_what_was_made_readable() {
+        let (_dir, store) = store();
+        let mut card = cards(&store).remove(0);
+        assert_eq!(card.readable_note(), None);
+        card.adjusted = vec!["muted".into(), "faint".into()];
+        assert_eq!(card.readable_note().as_deref(), Some("Made readable: muted, faint (its contrast was too low)."));
+    }
+
+    #[test]
+    fn glass_and_clear_glass_start_off() {
         let (_d, s) = store();
-        assert!(!LIQUID_GLASS.on(&s));
+        assert!(!glass_on(&s), "Solid until the user picks Glass");
         assert!(!LIQUID_CLEAR.on(&s), "frosted until the user picks clear");
         set_liquid_clear(&s, true).unwrap();
         assert!(LIQUID_CLEAR.on(&s));
-        assert_eq!(liquid_clearness(&s), 70);
-        set_liquid_clearness(&s, 250).unwrap();
-        assert_eq!(liquid_clearness(&s), 100);
-        s.set_setting(LIQUID_CLEARNESS_SETTING, "x").unwrap();
-        assert_eq!(liquid_clearness(&s), 70);
     }
 
     #[test]
@@ -900,7 +1041,10 @@ mod tests {
     fn the_backdrop_is_the_themes_fog_or_layers_until_the_user_picks_another() {
         let (_d, s) = store();
         let active = current(&s, false, false);
-        assert_eq!((backdrop_choice(&s), scene(&s, &active)), (BackdropChoice::Theme, Scene::fog(&active.parsed.tokens)), "today's fog by default");
+        assert_eq!((backdrop_choice(&s), scene(&s, &active)), (BackdropChoice::Theme, scene_of_theme(&active)), "the Tarn theme's own backdrop by default");
+        add(&s, "@tarn-theme { name: P; }", 1).unwrap();
+        let active = current(&s, false, false);
+        assert_eq!(scene(&s, &active), Scene::fog(&active.parsed.tokens), "a theme without layers draws its fog");
         let layered = add(&s, "@tarn-theme { name: L; } :root { --tarn-fog-1: #010203; } @tarn-layer waves { count: 2; }", 1).unwrap();
         let active = current(&s, false, false);
         assert_eq!(active.id, ThemeRef::Stored(layered));
@@ -951,10 +1095,10 @@ mod tests {
     }
 
     #[test]
-    fn a_new_profile_offers_three_built_in_themes() {
+    fn a_new_profile_offers_the_built_in_themes() {
         let (_d, s) = store();
         let names: Vec<String> = cards(&s).into_iter().filter(|c| c.badge == "Built in").map(|c| c.name).collect();
-        assert_eq!(names, ["Tarn", "Tarn Light", "High Contrast"]);
+        assert_eq!(names, ["Tarn", "Tarn Light", "High Contrast", "Lake", "Lake Light"]);
     }
 
     #[test]
@@ -968,7 +1112,7 @@ mod tests {
         select(&s, ThemeRef::BuiltIn("high-contrast"), Scheme::Dark).unwrap();
         assert_eq!(current(&s, false, false).id, ThemeRef::BuiltIn("high-contrast"));
         reset(&s).unwrap();
-        assert_eq!(Selection::load(&s), Selection { dark: ThemeRef::DARK, light: ThemeRef::LIGHT, match_system: false });
+        assert_eq!(Selection::load(&s), Selection { dark: ThemeRef::DARK, light: ThemeRef::LIGHT, match_system: true });
     }
 
     #[test]
@@ -1067,16 +1211,22 @@ mod tests {
         let (_d, s) = store();
         assert_eq!((glass_on(&s), glass_settings(&s)), (false, Glass { transparency: 60, blur: true, corners: Corners::Round }));
         set_glass_on(&s, true).unwrap();
-        set_transparency(&s, 250).unwrap();
-        set_blur(&s, false).unwrap();
         set_corners(&s, Corners::Rounder).unwrap();
-        assert_eq!((glass_on(&s), glass_settings(&s)), (true, Glass { transparency: 100, blur: false, corners: Corners::Rounder }));
-        s.set_setting(TRANSPARENCY_SETTING, "300").unwrap();
-        assert_eq!(glass_settings(&s).transparency, 60);
-        s.set_setting(TRANSPARENCY_SETTING, "x").unwrap();
+        s.set_setting("design.transparency", "100").unwrap();
+        s.set_setting("design.blur", "off").unwrap();
+        assert_eq!((glass_on(&s), glass_settings(&s)), (true, Glass { transparency: 60, blur: true, corners: Corners::Rounder }));
         s.set_setting(CORNERS_SETTING, "pointy").unwrap();
         s.set_setting(DESIGN_SETTING, "other").unwrap();
-        assert_eq!((glass_on(&s), glass_settings(&s).transparency, glass_settings(&s).corners), (false, 60, Corners::Round));
+        assert_eq!((glass_on(&s), glass_settings(&s).corners), (false, Corners::Round));
+    }
+
+    #[test]
+    fn glass_is_the_style_where_the_system_draws_liquid_glass_until_one_is_picked() {
+        assert!(glass_or_default(None, true));
+        assert!(!glass_or_default(None, false));
+        assert!(!glass_or_default(Some("classic"), true));
+        assert!(glass_or_default(Some("glass"), false));
+        assert!(!glass_or_default(Some("other"), true));
     }
 
     #[test]
@@ -1087,18 +1237,21 @@ mod tests {
         assert_eq!(look(&s, &active, false, Backing::Blurred), classic);
         set_glass_on(&s, true).unwrap();
         assert_eq!(look(&s, &active, true, Backing::Blurred), classic);
+        let solid_window = look(&s, &active, false, Backing::Blurred);
+        assert!(!solid_window.tokens.see_through && solid_window.window == Backing::Opaque && solid_window.transparency == 0);
+        set_see_through(&s, true).unwrap();
+        assert_eq!(look(&s, &active, true, Backing::Blurred), classic);
         let glassy = look(&s, &active, false, Backing::Blurred);
         assert!(glassy.tokens.see_through && glassy.window == Backing::Blurred && glassy.transparency > 0);
         assert_eq!(look(&s, &active, false, Backing::Opaque).window, Backing::Opaque);
     }
 
     #[test]
-    fn the_transparency_note_names_why_it_was_held() {
-        assert!(transparency_note(60, 0, true).starts_with("Safe mode"));
-        assert!(transparency_note(60, 0, false).contains("stays opaque"));
-        assert_eq!(transparency_note(0, 0, false), "How much of the desktop shows through.");
-        assert!(transparency_note(80, 40, false).starts_with("Held at 40 %"));
-        assert_eq!(transparency_note(60, 60, false), "How much of the desktop shows through.");
+    fn the_see_through_note_names_why_the_window_stays_opaque() {
+        assert!(see_through_note(true, 0, true).starts_with("Safe mode"));
+        assert!(see_through_note(true, 0, false).contains("stays opaque"));
+        assert!(see_through_note(true, 40, false).starts_with("Shows the desktop"));
+        assert!(see_through_note(false, 0, false).starts_with("Shows the desktop"));
     }
 
     #[test]
@@ -1115,13 +1268,12 @@ mod tests {
     fn reset_clears_the_design() {
         let (_d, s) = store();
         set_glass_on(&s, true).unwrap();
-        set_transparency(&s, 10).unwrap();
-        set_blur(&s, false).unwrap();
+        set_see_through(&s, true).unwrap();
         set_corners(&s, Corners::Theme).unwrap();
         set_classic_corners(&s, Corners::Square).unwrap();
         crate::frame::set_margin(&s, 0).unwrap();
         reset(&s).unwrap();
-        assert_eq!((glass_on(&s), glass_settings(&s)), (false, Glass::default()));
+        assert_eq!((glass_on(&s), glass_settings(&s), SEE_THROUGH.on(&s)), (false, Glass::default(), false));
         assert_eq!((classic_corners(&s), crate::frame::margin(&s)), (Corners::Theme, crate::frame::DEFAULT));
     }
 

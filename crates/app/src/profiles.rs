@@ -22,7 +22,6 @@ use crate::prefs::option_index;
 use crate::settings::level_description;
 use crate::shared::AppCore;
 use crate::spaces::SpaceCard;
-use crate::toolbar::shield_badge;
 
 actions!(profiles, [NewProfile, EditProfile, ConfirmProfile, NextField, PreviousField, NextOption, PreviousOption]);
 
@@ -363,6 +362,7 @@ impl Browser {
         self.forget_favicons((false, id));
         self.core.wiped_at.borrow_mut().remove(&(false, id));
         self.core.snippets_changed();
+        self.core.quick_links_changed();
         self.pages.retain(|k, _| k.private || self.core.disk.tab(k.id).is_ok());
         if !deleted.still_used {
             engine::DataStore::wipe_persistent(&deleted.store);
@@ -490,13 +490,13 @@ fn protection(editor: &ProfileEditor, window: &Window, cx: &mut Context<Browser>
         .child(caption("Shield"))
         .child(focus_ring(div().flex().flex_col().gap_1().mx(px(-4.)), ring(0)).children(ShieldLevel::ALL.into_iter().map(|level| {
             choice_row(level.as_str(), level == editor.level)
-                .child(text_block(shield_badge(level), level_description(level)))
+                .child(text_block(level.label(), level_description(level)))
                 .on_click(cx.listener(move |b, _, _, cx| b.update_editor(cx, |e| e.level = level)))
         })))
         .child(div().pt_3().pb_1().child(caption("Search engine")))
-        .child(div().flex().ml(px(-4.)).child(focus_ring(div().flex(), ring(1)).child(segmented().children(ENGINES.iter().enumerate().map(|(ix, e)| {
-            segment(("profile-engine", ix), e.name, ix == engine).on_click(cx.listener(move |b, _, _, cx| b.update_editor(cx, |e| e.engine = ix)))
-        })))))
+        .child(div().flex().ml(px(-4.)).child(focus_ring(div().flex(), ring(1)).child(segmented("profile-engine").children(ENGINES.iter().enumerate().map(
+            |(ix, e)| segment(("profile-engine", ix), e.name, ix == engine).on_click(cx.listener(move |b, _, _, cx| b.update_editor(cx, |e| e.engine = ix))),
+        )))))
 }
 
 /// Title, subtitle, body, the footer's leading controls, the confirm label and whether it is enabled.

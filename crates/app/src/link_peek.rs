@@ -4,6 +4,7 @@
 use std::rc::Rc;
 use std::time::Instant;
 
+use browser_core::https_page::{Failure, HttpsPage, Upgrade};
 use engine::{Event, Host, PromptKind, WebView};
 use futures::StreamExt;
 use futures::channel::mpsc;
@@ -55,6 +56,8 @@ pub struct LinkPeek {
     web_engine: Option<store::WebEngine>,
     generation: u64,
     url: Option<Url>,
+    /// Whether `url` is the user's own first load (`nav_policy::app_link_typed`), until a page commits.
+    typed: bool,
     title: String,
     /// The space a mini window's page moves to; `None` for a peek.
     space: Option<Id>,
@@ -222,6 +225,7 @@ impl Browser {
             host: Some(popup.clone()),
             page,
             url: Some(url),
+            typed,
             generation,
             ..std::mem::take(&mut self.link_peek)
         };
@@ -257,6 +261,7 @@ impl Browser {
                 // From here on the peek's own page judges what it loads, also after a rebuild.
                 self.link_peek.opener = Some(url.clone());
                 self.link_peek.url = Some(url);
+                self.link_peek.typed = false;
                 self.link_peek.title = title;
             }
             Event::TitleChanged(title) => self.link_peek.title = title,
@@ -281,19 +286,25 @@ impl Browser {
                 }
             }
             Event::Blocked { url, category: Some(category), .. } if category.warns() => {
-                let mini = self.link_peek.space.is_some();
-                let home = mini && self.switch_to_mini_space(window, cx);
-                if home {
-                    window.activate_window();
-                }
-                self.close_link_peek(cx);
-                let key = match (mini, home) {
-                    (false, _) => self.model.active,
-                    (true, true) => self.open_link_tab(&url, false, window, cx),
-                    (true, false) => None,
-                };
-                if let Some(key) = key {
+                if let Some(key) = self.peek_to_tab(&url, window, cx) {
                     self.show_blocked(key, url, category);
+                }
+            }
+            // A mini window's link that only HTTPS may open loads again in its tab, where a refusal or
+            // failed upgrade shows the HTTPS page.
+            Event::HttpsRefused(url) if self.link_peek.space.is_some() && self.refused_in_peek(&url) => {
+                self.peek_to_tab(&url, window, cx);
+            }
+            Event::Blocked { url, message, category: None }
+                if self.link_peek.space.is_some() && message == engine::nav_policy::HTTPS_ONLY_BLOCKED && self.refused_in_peek(&url) =>
+            {
+                self.peek_to_tab(&url, window, cx);
+            }
+            Event::Failed { url: Some(url), code, message } if self.link_peek.space.is_some() => {
+                let level = self.peek_level(&url);
+                let asked = self.link_peek.url.clone().filter(|a| Upgrade::asked(a).failed(&url, level, Failure::from_code(code as i64), &message).is_some());
+                if let Some(asked) = asked {
+                    self.peek_to_tab(&asked, window, cx);
                 }
             }
             Event::ShieldLevelChanged(url) | Event::RebuildForLink(url) => {
@@ -307,6 +318,31 @@ impl Browser {
             _ => {}
         }
         cx.notify();
+    }
+
+    fn peek_level(&self, url: &Url) -> shield::ShieldLevel {
+        self.link_peek.profile.and_then(|(private, p)| self.core.level(private, p, Some(url))).unwrap_or(shield::ShieldLevel::Lockdown)
+    }
+
+    fn refused_in_peek(&self, url: &Url) -> bool {
+        HttpsPage::refused(url, self.peek_level(url)).is_some()
+    }
+
+    /// A peek has no page to warn over: the tab under it, or for a mini window a new tab of its own
+    /// space that loads `url`, shows what it needs.
+    fn peek_to_tab(&mut self, url: &Url, window: &mut Window, cx: &mut Context<Self>) -> Option<TabKey> {
+        let mini = self.link_peek.space.is_some();
+        let typed = self.link_peek.typed && self.link_peek.url.as_ref() == Some(url);
+        let home = mini && self.switch_to_mini_space(window, cx);
+        if home {
+            window.activate_window();
+        }
+        self.close_link_peek(cx);
+        match (mini, home) {
+            (false, _) => self.model.active,
+            (true, true) => self.open_link_tab(url, typed, window, cx),
+            (true, false) => None,
+        }
     }
 
     /// Gives the peek's page the warning `check_blocked` gives a tab's, through its own `Blocked` event.

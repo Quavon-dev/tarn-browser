@@ -21,6 +21,311 @@ Reference: <files of the clients that have it, e.g. crates/app/...>.
 
 ## Open
 
+### Every site in Protection › Sites on iOS and Android (2026-12-06)
+
+What it does: Protection › Sites lists every site the profile set something for (its own Shield
+level, blocking paused, zoom, muted, hidden elements, answers, trusted certificates and the space
+rules), each removable, and the profile tab's Sites list names each of them once.
+Shared API: `browser_core::settings_layout::{site_rows, SiteSection}`, through
+`tarn_nsh_shared::panes::sites`.
+Reference: `crates/app/src/settings/privacy.rs`, `crates/app/src/settings/profile_card.rs` (`sites`),
+`linux/src/ui/settings.rs` (`sites`, `rules`).
+
+- [ ] iOS — Protection › Sites and the profile tab's Sites list in `mobile/app/src/ui/panels.rs`
+  have answers and trusted certificates only; the site Shield levels (`shell.rs`, `site_level`) and
+  the space rules (`features.rs`) still need their lists
+- [ ] Android — as iOS
+
+### Glass group cards, find bar, start card and top-strip tab (2026-12-05)
+
+What it does: with the Glass style on, the group cards, the find bar, the start page's search card
+and the selected tab in the top strip are Liquid Glass, as on macOS.
+Shared API: `tarn_nsh_shared::glass::{behind, backdrop, Liquid}`.
+Reference: `crates/app/src/sidebar.rs` (group card, `ui::glass::tinted`), `crates/app/src/content.rs`
+(`find_bar`, the start card), `crates/app/src/tab_strip.rs` (`tab_track`); the Linux top strip and
+sidebar list through `tarn_nsh_shared::motion::Track`.
+
+- [x] macOS
+- [x] Windows
+- [ ] Linux — group cards in `linux/src/ui/groups.rs`, the find bar and the start card in
+  `linux/src/ui.rs`
+- [ ] iOS — the Mac layout's selected top-strip chip in `mobile/app/src/ui/mac/sidebar.rs`, the find
+  bar and the start card
+- [ ] Android — as iOS
+
+### Arrow keys in first-run setup (2026-12-05)
+
+What it does: in first-run setup the arrow keys move between the looks, the tab placements and the
+Shield levels and pick the one they land on, and Tab stays inside setup instead of reaching the
+browser behind it.
+Shared API: `browser_core::focus::arrow_choice`, and `browser_core::onboarding::tour::arrow_key`
+for Left and Right on the looks.
+Reference: `crates/app/src/onboarding.rs` (`arrow_keys`, `setup_tab`), `crates/app/src/onboarding/tour.rs`.
+
+- [ ] Linux — the looks have it (`tour_arrow` in `linux/src/ui/onboarding.rs`); the tab placements
+  and Shield levels still need it; check that Tab cannot leave the tour
+
+### Text on Liquid Glass over the page with Chromium (2026-12-05)
+
+What it does: on macOS 26, the text and icons of cards on Liquid Glass over the page (toasts, the
+command bar, the tab hover card, tooltips, and the downloads, share, QR code and site pop-ups) turn
+dark while the glass under them turns light over a bright page, and light over a dark one; their
+warning and status colours stay readable on it.
+Shared API: `browser_core::theme::glass_ink`, through `ui::glass::{set_page, page_under,
+over_page}`.
+Reference: `crates/engine/src/webview.rs` (`page_colour`), `crates/engine/src/delegates.rs`
+(`PageColourChanged`), `crates/app/src/lib.rs` (`render_root`).
+
+- [ ] macOS with the Chromium engine: `engine::WebView::page_colour` and `Event::PageColourChanged`,
+  the page's background colour without a script on the page; until then the cards keep the theme's text
+
+### Gliding highlights on iPad and phone tabs (2026-12-04)
+
+What it does: the selected tab's highlight glides to the newly selected tab, its leading edge
+first, and a hover highlight follows the pointer from tab to tab, as in the desktop sidebars.
+Reduce Motion moves them at once.
+Shared API: `browser_core::motion::{Span, Glide}`, through `tarn_nsh_shared::motion::Track`
+(`Track::row`, `Track::around`).
+Reference: `crates/app/src/sidebar.rs`, `crates/app/src/tab_strip.rs`, `linux/src/ui.rs`
+(`sidebar_rows`, `tab_strip`).
+
+- [ ] iOS — the iPad sidebar's tab rows and the phone tab switcher in `mobile/app/src/ui`
+- [ ] Android — as iOS
+
+### Progress on the other Check for Updates buttons (2026-12-04)
+
+What it does: Check for Updates under Extensions and Check Now for Tarn's own updates turn into a
+spinner while they check and into a check mark once the check worked, like Sync Now.
+Shared API: `browser_core::motion::Progress`, through `ui::controls::progress_button`.
+Reference: `crates/app/src/settings/appearance.rs` (`Check`, `checked_well`).
+
+- [ ] macOS — Extensions needs a busy and result state for one check across the catalog fetch and
+  the queued updates (`crates/app/src/extensions.rs`, `check_extension_updates`); Check Now needs
+  Sparkle to report when a check it was asked for ends, which `platform::updater::Report` lacks on
+  macOS
+- [ ] Windows — Extensions as macOS; Check Now can follow `Report::{UpToDate, CheckFailed,
+  UpdateReady}`
+
+### Stacked notifications (2026-12-04)
+
+What it does: when several notifications are waiting, they stack with the newest in front and the
+older ones peeking above it, smaller and dimmer; pointing at the stack spreads it and holds every
+notification until the pointer leaves. Reduce Motion shows the stack without moving it.
+Shared API: `browser_core::motion::{stacked, STACK_SHOWN}`; the queue of held notifications still
+lives in the macOS shell and moves into `browser-core` with the first NSH port.
+Reference: `crates/app/src/toast.rs`.
+
+- [ ] Linux — `linux/src` holds a single toast; needs the shared queue and the stack drawing
+- [ ] iOS — `mobile/app/src/ui`, the same queue and stack
+- [ ] Android — as iOS
+
+### Page swipe follows the Touchpad gestures switch (2026-12-05)
+
+What it does: turning off Settings › Browsing › Tabs › Touchpad gestures also stops the two-finger
+swipe over the page from going back and forward, not only the swipe between spaces.
+Shared API: `browser_core::prefs::GESTURES`.
+Reference: `crates/app/src/browser/context.rs` (`view.set_gestures`), `crates/engine/src/webview.rs`
+(`set_gestures`).
+
+- [x] macOS
+- [x] Windows
+- [ ] Linux — `linux/src/webview/mod.rs` turns `enable-back-forward-navigation-gestures` on whenever
+  the view is mapped; pass the switch to the component and keep it off while the switch is off
+- [x] iOS — touch clients have no Touchpad gestures switch; the edge swipe is how they go back
+- [x] Android — as iOS
+
+### Page translation (2026-12-05)
+
+What it does: on a page whose declared language is none of the user's, a notice offers to translate
+it on the device, never under Lockdown; nothing about the page leaves the device.
+Shared API: `engine::translation::{offer, language, Step, MAX_NODES, MAX_CHARS, BATCH}`.
+Reference: `crates/app/src/translate.rs`, `crates/engine/src/translation.rs` and
+`translation.swift` (Apple's Translation framework, installed language packs only).
+
+- [x] macOS
+- [x] Windows — a documented gap, `docs/windows-plan.md`
+- [x] Linux — a documented gap, `docs/nsh-plan.md`
+- [ ] iOS — Apple's Translation framework with installed language packs only, as on macOS; the
+  notice and the `Step` scripts in `mobile/app`
+- [ ] Android — `android.view.translation.TranslationManager` on-device translators (API 31 and
+  later, where the device has a translation service) in `mobile/android`; no model download, which
+  would be a new connection; the shared notice as iOS
+
+### Page snapshots in the recent-tab switcher (2026-12-05)
+
+What it does: Ctrl+Tab's switcher shows a small picture of each recent tab's page, not only its
+site icon and title.
+Shared API: `browser_core::switcher::Switcher`; the web view operation `snapshot`
+(`docs/shared-core.md` §1).
+Reference: `crates/app/src/switcher.rs` (`snapshot_png`).
+
+- [x] macOS
+- [x] Windows
+- [ ] Linux — `tarn_nsh_shared::switcher::Card` carries no picture; ask each card's view for a
+  `snapshot` as `linux/src/ui/switcher.rs` opens the strip and show it on the card
+- [ ] iOS — the same `nsh-shared` strip, where `mobile/app` shows it for a hardware keyboard
+- [ ] Android — as iOS
+
+### Pause and resume Read Aloud (2026-12-05)
+
+What it does: Read Aloud in Reader pauses and resumes where it stopped, instead of only stopping.
+Shared API: none; each client's speech service.
+Reference: `crates/app/src/reader.rs` (`paused`, `speech.pause`, `speech.resume`).
+
+- [x] macOS
+- [x] Windows
+- [ ] Linux — `linux/src/speech.rs` runs `spd-say`, which can only be stopped; speech-dispatcher's
+  own protocol (SSIP) has `PAUSE` and `RESUME`
+- [ ] iOS — `AVSpeechSynthesizer.pauseSpeaking` and `continueSpeaking` behind `mobile/app/src/platform.rs`
+  (`speak`, `stop_speaking`)
+- [ ] Android — `TextToSpeech` has no pause: remember the last spoken offset
+  (`UtteranceProgressListener.onRangeStart`) and speak again from there
+
+### Shield card tilt (2026-12-05)
+
+What it does: the Shield card in Settings leans towards the pointer and its near ridges rise off
+its face as it turns over.
+Shared API: `ui::tilt::{frame, Pose}` projects the card pixel by pixel into an RGBA frame, so any
+shell that shows an image can draw it; it sits in `crates/ui`, which the NSH clients do not build.
+Reference: `crates/app/src/shield_card.rs` (`frame`).
+
+- [x] macOS
+- [x] Windows
+- [ ] Linux — move `tilt` into a crate the NSH clients build, then show its frames in place of the
+  flat card in `linux/src/ui/settings.rs` (`shield_card`) while the pointer is over it
+- [ ] iOS — the same frames in `mobile/app`, following a drag on the card
+- [ ] Android — as iOS
+
+### Saving a PDF shown in the page (2026-12-05)
+
+What it does: a PDF opened as the page shows in the browser's viewer, and the viewer's save button
+saves the document on screen into Downloads with no new request, under the per-tab download limit.
+Shared API: `engine::downloads::pdf_name`.
+Reference: `crates/engine/src/delegates.rs` (`save_shown_pdf`).
+
+- [x] macOS
+- [ ] Windows — not checked against Chromium's PDF viewer
+- [ ] Linux — `linux/src/webview/mod.rs` (`decide_response`) shows a PDF inline when WebKitGTK says
+  it can (its PDF.js viewer, a build option of the distribution's WebKitGTK) and downloads it
+  otherwise; check on each packaged distribution that it shows, and that its save button reaches
+  `download-started` as a main-frame download, then record it in `docs/nsh-plan.md`
+- [ ] iOS — WKWebView shows the PDF; nothing saves the document it shows
+- [x] Android — a documented gap, `docs/mobile-plan.md`
+
+### Startup and frame trace (2026-12-05)
+
+What it does: for developers, `TARN_STARTUP_TRACE=1` prints when each startup step first finished
+and `TARN_FRAME_TRACE=1` how long frames, tab and space switches and palette queries took, so a
+change to startup or rendering can be compared before and after (`README.md`, "Startup timing").
+Shared API: `engine::startup::{mark, frame, span, frame_set, frames_traced}`.
+Reference: `crates/app/src/lib.rs`, `crates/app/src/filters.rs`, `crates/app/src/browser/events.rs`.
+
+- [x] macOS
+- [x] Windows
+- [ ] Linux — call `engine::startup` at the same steps in `linux/src` (`main`, store open, first
+  window, rules attached, first page commit) and around the shell's switches
+- [ ] iOS — the same marks in `mobile/app`, read from the Xcode console
+- [ ] Android — the same marks in `mobile/app`, read from `logcat`
+
+### Certificate exceptions on Linux (2026-12-05)
+
+What it does: the certificate error page offers, under its details and after a second confirmation,
+to continue to the site, for one host, port and certificate in one profile, as hard rule 7's
+certificate exception describes (threat model S7).
+Shared API: `browser_core::cert_error::{CertPage, Exception, exceptions}`,
+`store::Store::cert_exceptions`.
+Reference: `crates/app/src/blocking.rs`, `mobile/app/src/cert.rs`, `mobile/app/src/ui/cert.rs`.
+
+- [x] macOS
+- [x] Windows
+- [ ] Linux — `NetworkSession::allow_tls_certificate_for_host` (pinned `webkit6` 0.6.1) takes the
+  exact certificate and holds for one network session, and Tarn already keeps one per profile and a
+  separate one for the private space, so profile scope and never in a private space are possible.
+  Still missing: it names no port, so an exception would hold on every port of the host, and it
+  cannot be withdrawn, so a removed exception holds until the profile's session is replaced or
+  Tarn quits. Both must be answered before the way through ships (`docs/nsh-plan.md` §4)
+- [x] iOS
+- [x] Android
+
+### Links that arrive before the first window (2026-12-05)
+
+What it does: a link opened from another app while Tarn is still starting opens once its first
+window shows, instead of being lost.
+Shared API: `browser_core::incoming::admit_links`.
+Reference: `crates/app/src/browser.rs` (`open_urls`).
+
+- [x] macOS
+- [x] Windows
+- [ ] Linux — NSH 0.5's `command-line` handler (nsh-platform-linux `app.rs`) keeps only links of
+  the app's own `schemes` while no window is shown and emits no `SecondInstance` for them; Tarn
+  claims no schemes, since NSH would then make itself the default browser with `xdg-mime`. Needs an
+  NSH change upstream (queue every argument for the first window) or Tarn's own handler
+- [ ] iOS — not checked for a link that arrives during launch
+- [ ] Android — as iOS
+
+### The space swipe follows the fingers (2026-12-05)
+
+What it does: a two-finger swipe over the sidebar moves the space list with the fingers and springs
+back or on to the next space when they lift, instead of switching once a step is reached.
+Shared API: `browser_core::gesture::{SLOP, SWITCH_SHARE}`.
+Reference: `crates/app/src/gestures.rs` (`follow`).
+
+- [x] macOS
+- [x] Windows
+- [ ] Linux — `linux/src/browser/swipe.rs` ends a gesture after 200 ms without scrolling, because
+  NSH 0.5 drops GDK's scroll-stop event before `on_wheel` (`nsh-platform-linux` `input.rs` passes
+  `WheelInput::Stop` only to its own scroll views); needs that event in `WheelEvent` upstream, then
+  the list offset following the deltas
+- [x] iOS — touch clients swipe with their own gestures layout
+- [x] Android — as iOS
+
+### Inline completion wherever the caret is (2026-12-05)
+
+What it does: the address field completes to a visited page after any typed character, a paste
+included, not only after one character typed at the end.
+Shared API: `browser_core::suggest::edit`.
+Reference: `crates/app/src/address.rs`.
+
+- [x] macOS
+- [x] Windows
+- [ ] Linux — NSH inputs report the new text but not the caret or the kind of edit, so
+  `linux/src/ui.rs` completes only when one character was added at the end; needs the caret from
+  NSH (GTK's editable has it) upstream
+- [ ] iOS — check what `mobile/app`'s address field completes
+- [ ] Android — as iOS
+
+### Pop-ups animate out (2026-12-05)
+
+What it does: panels, suggestions, popovers and tooltips fade and sink away when they close, as
+they rise into place when they open.
+Shared API: `tarn_nsh_shared::motion::EXIT`, `browser_core::motion`.
+Reference: `crates/app/src/browser.rs` (`overlay_exit`); `mobile/app/src/ui/panels.rs` animates a
+sheet out with `EXIT` before it removes it.
+
+- [x] macOS
+- [x] Windows
+- [ ] Linux — NSH removes a view at once, so keep each pop-up in `linux/src/ui` mounted for `EXIT`
+  while it animates out, as `mobile/app/src/ui/panels.rs` does
+- [ ] iOS — sheets do; check the other pop-ups in `mobile/app/src/ui`
+- [ ] Android — as iOS
+
+### A tab keeps its live page when it moves to another window (2026-12-05)
+
+What it does: showing a tab in another window, Open in Tab of a link peek and Open in Tarn of the
+mini window move the live page with its back history and state, instead of loading it again.
+Shared API: none; the shell moves the native view.
+Reference: `crates/app/src/tear_off.rs`, `crates/app/src/link_peek.rs` (`link_peek_to_tab`).
+
+- [x] macOS
+- [x] Windows
+- [ ] Linux — an NSH native component cannot hand its `WebKitWebView` to another, so
+  `linux/src/ui.rs` (`open_window`), `linux/src/browser/link_peek.rs` and the mini window load the
+  page again; GTK 4 can reparent the widget, so this needs a way in NSH or `linux/src/webview` to
+  give one component's view to another
+- [ ] iOS — one window and no live peek (`docs/mobile-plan.md`); not checked whether Open in Tarn of
+  the iPad mini window (`mobile/ios/src/mini_window.rs`) keeps the page
+- [ ] Android — not checked whether Open in Tarn of the mini window keeps the page
+
 ### Drag bookmarks in the sidebar (2026-12-05)
 
 What it does: a sidebar bookmark or folder can be dragged above or below another, into a folder
@@ -163,6 +468,19 @@ Reference: `crates/app/src/sidebar.rs` (`bookmarks`), `crates/app/src/library.rs
   and `Command::SidebarBookmarks` in `OFFERED`
 - [ ] Android — the same in `mobile/app`
 
+### Page menu with the page on top (2026-12-04)
+
+What it does: the page menu starts with the site, its Shield level and a star that saves it, then
+Share, Copy Link, Reader and Find as big buttons and the tab actions as one row; Capture and the
+less used items sit one step deeper, under Capture and More. On wide windows it is a card under or
+above the menu button.
+Shared API: none beyond what the old menu called; the structure is in `mobile/app/src/ui/menu.rs`.
+Reference: `mobile/app/src/ui/menu.rs`, `mobile/app/tests/page_menu.rs`.
+
+- [ ] Linux — its own page menu in `linux/src/ui/panels.rs` and `linux/src/ui/tools.rs`
+- [x] iOS
+- [x] Android
+
 ### Haptics on desktop trackpads (2026-12-03)
 
 What it does: a haptic trackpad answers a toggle, a closed tab, Reload, a copy or a rejected
@@ -240,17 +558,33 @@ Reference: `crates/engine/src/tarn_webkit.rs` (`ExtensionPage::set_servers`), `c
 - [x] iOS
 - [x] Android — private network only; cross-origin reads are a gap (`docs/mobile-plan.md`)
 
+### Original logo as the iOS home-screen icon (2026-12-04)
+
+What it does: Settings › Appearance › Logo › Original also puts the original icon on the home
+screen, as it already does in the Dock, the Windows taskbar and on Android.
+Shared API: `browser_core::prefs::ORIGINAL_LOGO`; `mobile/app/src/platform.rs` `set_app_icon`.
+Reference: Android's launcher aliases in `mobile/android/host/src/main/AndroidManifest.xml`, switched
+from `mobile/android/rust/src/system.rs`.
+
+- [ ] iOS — the bundle must declare the alternate icon (`CFBundleAlternateIcons`, from
+  `mobile/app/assets/brand/icon-original.png`); NSH's packager 0.5.0 refuses `CFBundleIcons` in
+  `ios.infoPlist`, so it needs packager support or a step after packaging; then call
+  `UIApplication.setAlternateIconName` from `mobile/ios/src/system.rs` and from `set_app_icon`
+
 ### Liquid Glass start page (2026-12-03)
 
-What it does: with Liquid Glass on, the start page's search card is glass and the logo is drawn as
-light contours on a glass tile (`GLASS_MARK_IMAGE`, the brand mark without its sky).
-Shared API: `browser_core::theme_library::{LIQUID_GLASS, LIQUID_CLEAR}`.
+What it does: with the Glass style on, the start page's search card is glass and the logo is drawn as
+light contours on a glass tile (`GLASS_MARK_IMAGE`, the brand mark without its tile). With
+Settings › Appearance › Logo › Original the start page shows the original logo as it is, since it
+has no separate tile to leave out.
+Shared API: `browser_core::theme_library::{glass_on, LIQUID_CLEAR}`.
 Reference: `crates/app/src/content.rs` (`start_mark`, `contours`, the start card).
 
 - [x] macOS
 - [ ] iOS — the start card and logo in `mobile/app` through `tarn_nsh_shared::glass`
-- Windows, Linux and Android have no glass material: documented gaps in `docs/windows-plan.md` §8,
-  `docs/nsh-plan.md` and `docs/mobile-plan.md`.
+- [ ] Windows — the start card in drawn glass (`ui::glass::floating`), as the other controls already are
+- [ ] Linux — the same through `tarn_nsh_shared::glass`
+- [ ] Android — the same through `tarn_nsh_shared::glass`
 
 ### Chrome extension APIs no client has yet (2026-12-03)
 
@@ -369,20 +703,6 @@ Reference: `crates/app/src/tabs.rs` (`ping_page`), `engine::input_idle` (macOS a
 - [ ] Linux — call `ping_while_used` in `linux/src/browser/tab_actions.rs` with the session's idle time
 - [ ] iOS — gate the ping in `mobile/app/src/shell.rs` on the time since the last touch
 - [ ] Android — as iOS
-
-### Dive intro on first launch (2026-11-29)
-
-What it does: the first-launch intro falls into the Tarn mark. Its four parts (mountains, ridge,
-foreground, lake) zoom and part around the lake, the view dives through the surface into water
-that darkens, and one line appears before setup.
-Shared API: `browser_core::onboarding::dive` (`pose`, `place`, `zoom`, `water`, `spot`, `FOCUS`,
-`DURATION`, `LINE`). Remove `onboarding::intro` once every client draws the dive.
-Reference: `crates/app/src/onboarding.rs` (`intro`, `mark_parts`, `render_layers`).
-
-- [x] Windows: the same code in `crates/app`
-- [ ] Linux: `linux/src/ui/onboarding.rs` needs the mark's parts as images and the `dive` poses
-- [ ] iOS: `mobile/app/src/ui/onboarding.rs`, the same
-- [ ] Android: the same
 
 ### Icons for apps pinned in first-run setup (2026-11-29)
 
@@ -539,7 +859,7 @@ Shared API: none; layout only.
 Reference: `crates/app/src/toolbar.rs` (`share_button`, `on_hover`), `linux/src/ui.rs` (`share_chip`).
 
 - [x] Windows — same code in `crates/app`
-- [x] Linux — Share only; its address field has no star
+- [ ] Linux — Share sits in the address field (`share_chip`); the bookmark star is still missing there
 - [ ] iOS — the desktop-style toolbar in `mobile/app/src/ui/mac/toolbar.rs` (iPad with a pointer)
   still shows Share as its own button
 - [ ] Android — the same toolbar on tablets with a pointer
@@ -567,21 +887,24 @@ Shared API: the clients' existing `find` / `clear_find` (`clearFind`) operations
 Reference: `crates/app/src/browser/views.rs` (`activate`) and the `find_after_load` handling in
 `crates/app/src/browser/events.rs`.
 
-- [ ] Linux — `linux/src/ui.rs`: on a tab switch with `ui.finding` set, `clear_find` the old tab and
-  `find_typed` the text in the new one.
+- [ ] Linux — `linux/src/ui.rs` already clears the old tab and searches the new one on a switch;
+  still missing: searching again once a tab that was asleep, or that navigated, has loaded (the
+  `find_after_load` of macOS).
 - [ ] iOS — `mobile/app/src/ui/panels.rs` (`find`): the same when the active tab changes while the
   find panel shows.
 - [ ] Android — as iOS, shared `mobile/app` code.
 
 ### See-through window for the Glass design (2026-11-25)
 
-What it does: with Settings › Appearance › Window › Style on Glass, the window lets the desktop show
+What it does: with Settings › Appearance › Window › Style on Glass and See-through window on
+(`browser_core::theme_library::SEE_THROUGH`, off by default), the window lets the desktop show
 through behind the sidebar and toolbar, as far as text stays readable.
 Shared API: `browser_core::theme_library::look` with the `Backing` the window can have.
 Reference: `crates/app/src/themes.rs` (`window_background`), `linux/src/browser/themes.rs`.
 
 - [ ] Windows — `crates/app/src/themes.rs` asks for `Backing::Opaque` off macOS; GPUI can give
-  acrylic (`Blurred`), which needs trying over CEF views before the transparency rows show there.
+  acrylic (`Blurred`), which needs trying over CEF views before the See-through window row, kept to
+  macOS in `crates/app/src/settings/appearance.rs` (`design_rows`), shows there.
 - [ ] Android — `mobile/app/src/themes.rs` asks for `Backing::Opaque`; the activity could show the
   wallpaper behind the chrome (`FLAG_SHOW_WALLPAPER`, blurred with `setBackgroundBlurRadius` on
   API 31+), with `mobile/android` passing `Backing::Clear` or `Blurred` up.
@@ -706,7 +1029,7 @@ Reference: `crates/engine/src/delegates.rs` (`auth_challenge`, `keychain_identit
 
 What it does: right-clicking (long-pressing) a text field on a page offers Insert Snippet…, which
 opens the same snippet list as the command bar; macOS and Windows also take multi-line snippet text
-in Settings, as the NSH pane does.
+on the Library's Snippets page, as the NSH pane does.
 Shared API: `palette::Command::InsertSnippet`, `browser_core::snippets`; web view operation
 `insert_text` / component `insertText`.
 Reference: `crates/app/src/snippets.rs`, `linux/src/browser/snippets.rs`,
@@ -714,7 +1037,7 @@ Reference: `crates/app/src/snippets.rs`, `linux/src/browser/snippets.rs`,
 
 - [ ] macOS — an entry in WebKit's editable-field menu (`crates/engine/src/delegates.rs`,
   `context_menu`) and Chromium's, sent to the shell as an engine event; a multi-line field for the
-  text in `crates/app/src/settings/snippets.rs` (`ui::TextInput` is one line)
+  text in `crates/app/src/library/snippets.rs` (`ui::TextInput` is one line)
 - [ ] Windows — the same in `crates/app` and the Chromium menu
 - [ ] Linux — WebKitGTK's `context-menu` signal for editable targets in `linux/src/webview`
 - [ ] iOS — the edit menu of a focused field in `mobile/ios`
@@ -734,19 +1057,6 @@ Reference: `crates/app/src/capture_overlay.rs`, `linux/src/ui/capture.rs`.
 - [ ] iOS — needs the Settings › Advanced › Developer pane first (entry below); then a two-tap distance on the
   shared overlay in `mobile/app`, with `State::developer` from `devkit::SETTING`
 - [ ] Android — same as iOS
-
-### Mini-player while the sidebar is hidden (2026-11-22)
-
-What it does: the mini-player of a tab left playing stays reachable when the sidebar is hidden,
-as on macOS, where the floating sidebar shows it.
-Shared API: `browser_core::media::Player`; `tarn_nsh_shared::mini_player`.
-Reference: `crates/app/src/mini_player.rs`, `crates/app/src/sidebar.rs`.
-
-- [x] Windows — same code in `crates/app`
-- [ ] Linux — `linux/src/ui.rs` draws the mini-player and runs its poll timer in the sidebar only;
-  show it (and keep the timer) while the sidebar is hidden
-- [x] iOS — above the bottom bar on phones, in the sidebar on iPad
-- [x] Android — above the bottom bar
 
 ### Springy previews, chevrons and the floating sidebar (2026-11-21)
 

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: The Tarn contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use browser_core::https_page::{Failure, HttpsPage};
 use browser_core::prompts::Prompt;
 use browser_core::suggest;
 use browser_core::tabs::TabKey;
@@ -83,10 +84,20 @@ impl<D: Platform> Shell<D> {
                 }
             }
             "failed" => {
+                let url = text(data, "url").and_then(|u| Url::parse(&u).ok());
+                let level = url.as_ref().map(|u| self.model.level_for(&self.core, key, u.as_str()));
                 if let Some(page) = self.pages.get_mut(&key) {
                     page.loading = false;
                     suggest::typed_visit(&mut page.typed, &text(data, "url").unwrap_or_default());
-                    page.error = text(data, "message");
+                    let message = text(data, "message");
+                    let message_text = message.as_deref().unwrap_or_default();
+                    let failure = Failure::from_event(data["domain"].as_str(), data["code"].as_i64(), message_text);
+                    let https = url.zip(level).and_then(|(u, l)| page.upgrade.failed(&u, l, failure, message_text));
+                    page.upgrade.clear();
+                    match https {
+                        Some(https) => page.https = Some(https),
+                        None => page.error = message,
+                    }
                 }
             }
             "certificate_error" => self.certificate_error(key, data),
@@ -103,6 +114,15 @@ impl<D: Platform> Shell<D> {
                     suggest::typed_visit(&mut page.typed, &url);
                 }
                 let reason = text(data, "reason").unwrap_or_default();
+                let refused = (reason == "https_only" && data["user"].as_bool() == Some(true))
+                    .then(|| Url::parse(&url).ok())
+                    .flatten()
+                    .and_then(|u| HttpsPage::refused(&u, self.model.level_for(&self.core, key, u.as_str())));
+                if let (Some(https), Some(page)) = (refused, self.pages.get_mut(&key)) {
+                    page.loading = false;
+                    page.https = Some(https);
+                    return Vec::new();
+                }
                 let offer = (reason == "local_network" && data.get("popup") != Some(&Value::Bool(true)))
                     .then(|| Url::parse(&url).ok())
                     .flatten()
@@ -147,6 +167,7 @@ impl<D: Platform> Shell<D> {
             "pressed" if self.wide && self.model.active != Some(key) && self.shown_split().is_some_and(|s| s.panes().contains(&key)) => self.activate(key),
             "pong" => self.hang.answered(key),
             "crashed" => return self.crashed(key),
+            "pullReload" => return vec![Effect::Command(key, "reload", Value::Null)],
             _ => {}
         }
         Vec::new()
@@ -198,8 +219,9 @@ impl<D: Platform> Shell<D> {
         if let Some(page) = self.pages.get_mut(&key) {
             // Android commits its own error page at the URL that failed, whoever started the load.
             let cert_failed_here = !page.engine_error_page && page.cert.as_ref().is_some_and(|c| Url::parse(&url).ok().as_ref() == Some(&c.error.url));
+            let https_failed_here = page.https.as_ref().is_some_and(|h| h.failure.is_some() && h.url.as_str() == url);
             let failed_here = page.awaiting_commit && (page.error.is_some() || page.cert.is_some()) && page.url == url;
-            let error_page = committed && (failed_here || cert_failed_here);
+            let error_page = committed && (failed_here || cert_failed_here || (!page.engine_error_page && https_failed_here));
             let error_page_finished = !committed && page.engine_error_page && page.committed.as_deref() == Some(url.as_str());
             if error_page_finished {
                 page.loading = false;
@@ -225,6 +247,8 @@ impl<D: Platform> Shell<D> {
             page.loading = if same_document { page.loading } else { committed };
             page.error = None;
             page.cert = None;
+            page.https = None;
+            page.upgrade.clear();
             page.engine_error_page = false;
         }
         let saved = if committed { Some(url) } else { self.pages.get(&key).and_then(|p| p.committed.clone()) };

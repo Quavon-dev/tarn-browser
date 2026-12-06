@@ -7,10 +7,11 @@ use nsh_core::keymap::When;
 use nsh_core::prelude::*;
 use tarn_nsh_shared::controls::{group, icon_button, label, pressable, section};
 use tarn_nsh_shared::icons as glyphs;
+use tarn_nsh_shared::motion::Grows;
 use tarn_nsh_shared::panes::{self, Pane, TAB_ICONS, TABS};
 
 use super::super::{Screen, Ui, panels, sheets};
-use crate::theme::{TEXT, TEXT_SMALL, TEXT_TITLE, Theme};
+use crate::theme::{Paint, TEXT, TEXT_SMALL, TEXT_TITLE, Theme};
 
 const WIDTH: f32 = 1000.;
 const HEIGHT: f32 = 700.;
@@ -52,14 +53,15 @@ fn nav_row(
         .h(px(NAV_ROW))
         .px_2()
         .rounded(px(Theme::radius_small()))
-        .bg(move || if selected() { Theme::selected() } else { Theme::clear() })
+        .bg(move || if selected() { Theme::lifted() } else { Theme::clear() })
+        .style_with(move |s| if selected() { s.shadow(Theme::raise()) } else { s })
         .selected(selected)
         .text_color(color)
         .child(glyphs::icon(glyph, NAV_GLYPH))
         .child(text(name).text_size(px(TEXT)).text_color(color).number_of_lines(1))
 }
 
-fn nav(ui: Ui, pane: Signal<Pane>) -> impl IntoElement {
+fn nav(ui: Ui, pane: Signal<Pane>, field: ElementRef) -> impl IntoElement {
     let rows = (0..TABS.len()).map(move |ix| {
         let shown = move || match ui.screen.get() {
             Screen::Extensions => panes::tab_of(Pane::Extensions) == ix,
@@ -85,7 +87,7 @@ fn nav(ui: Ui, pane: Signal<Pane>) -> impl IntoElement {
         .bg(Theme::panel_nav)
         .border_r_1()
         .border_color(Theme::separator)
-        .child(view().pb_2().child(panels::search_field(ui).h(px(NAV_ROW)).text_size(px(TEXT))))
+        .child(view().pb_2().child(panels::search_field(ui).element_ref(&field).h(px(NAV_ROW)).text_size(px(TEXT))))
         .child(scroll().flex_1().keyboard_taps(KeyboardTaps::Handled).child(view().gap(px(2.)).pb_4().children(rows.collect::<Vec<_>>())))
 }
 
@@ -136,8 +138,7 @@ fn kept_chip(ui: Ui) -> impl IntoElement {
         .px_2()
         .py(px(2.))
         .rounded_full()
-        .border_1()
-        .border_color(Theme::hairline)
+        .sunken()
         .text_color(Theme::muted)
         .child(glyphs::icon(glyphs::LOCK, 11.))
         .child(text(move || if private(ui) { "Kept in memory only" } else { "Counted on this device only" }).text_size(px(TEXT_SMALL)).text_color(Theme::muted))
@@ -160,8 +161,6 @@ fn header(ui: Ui, pane: Signal<Pane>) -> impl IntoElement {
         .gap_2()
         .h(px(HEADER_HEIGHT))
         .px_8()
-        .border_b_1()
-        .border_color(Theme::separator)
         .child(dynamic(move || {
             up().map(|to| {
                 icon_button(glyphs::icon(glyphs::CHEVRON_LEFT, NAV_GLYPH), "Back", move || {
@@ -174,7 +173,7 @@ fn header(ui: Ui, pane: Signal<Pane>) -> impl IntoElement {
         .child(when(move || ui.screen.get() == Screen::Settings && panes::tab_of(pane.get()) == 0, move || kept_chip(ui)))
 }
 
-fn shortcuts() -> View {
+pub(in crate::ui) fn shortcuts() -> View {
     let note =
         if cfg!(target_os = "android") { "Shortcuts work with a hardware keyboard; Ctrl stands for ⌘." } else { "Shortcuts work with a hardware keyboard." };
     view().gap_2().child(text(note).pt_3().px_1().text_size(px(TEXT_SMALL)).text_color(Theme::muted)).children(
@@ -186,7 +185,8 @@ fn shortcuts() -> View {
                     .gap_3()
                     .min_h(px(40.))
                     .px_3()
-                    .when(ix > 0, |v| v.border_t_1().border_color(Theme::separator))
+                    .relative()
+                    .when(ix > 0, |v| v.child(tarn_nsh_shared::grouped::rule_above()))
                     .child(label(does).flex_1().number_of_lines(1))
                     .child(text(keys).text_size(px(TEXT)).text_color(Theme::muted))
                     .into_element()
@@ -211,7 +211,8 @@ fn profiles(ui: Ui) -> View {
             .gap_3()
             .min_h(px(40.))
             .px_3()
-            .when(ix > 0, |v| v.border_t_1().border_color(Theme::separator))
+            .relative()
+            .when(ix > 0, |v| v.child(tarn_nsh_shared::grouped::rule_above()))
             .child(view().w(px(14.)).items_center().child(mark))
             .child(label(p.name.clone()).flex_1().number_of_lines(1))
             .child(this.then(|| value("This window")))
@@ -234,8 +235,7 @@ fn body(ui: Ui, pane: Signal<Pane>) -> AnyElement {
 
 fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
     match pane {
-        Pane::Shortcuts => Some(shortcuts()),
-        Pane::Profiles => Some(view().child(profiles(ui)).children(panels::pane_body(ui, pane))),
+        Pane::Profile => Some(view().children(panels::pane_body(ui, pane)).child(profiles(ui))),
         Pane::Extensions => Some(view().child(super::super::extensions::pane(ui))),
         p => panels::pane_body(ui, p),
     }
@@ -275,6 +275,21 @@ pub(super) fn window(ui: Ui) -> impl IntoElement {
                     ui.show(Screen::Browse);
                 }
             });
+            let field = element_ref();
+            for ix in 0..TABS.len() {
+                on_key_with(&format!("mod+{}", ix + 1), always, move |_| {
+                    if live() {
+                        pane.set(panes::first(ix));
+                        ui.settings_query.set(String::new());
+                        ui.show(Screen::Settings);
+                    }
+                });
+            }
+            on_key_with("mod+f", always, move |_| {
+                if live() {
+                    field.focus();
+                }
+            });
             view()
                 .absolute()
                 .inset_0()
@@ -284,7 +299,7 @@ pub(super) fn window(ui: Ui) -> impl IntoElement {
                 .pointer_events(move || if live() { PointerEvents::Auto } else { PointerEvents::None })
                 .child(
                     view()
-                        .bind_motion(&tarn_nsh_shared::motion::popup_in())
+                        .grows(tarn_nsh_shared::motion::Grow::from_press().leave_when(move || !live()))
                         .relative()
                         .w(px(WIDTH))
                         .max_w(relative(WINDOW_SHARE))
@@ -294,10 +309,8 @@ pub(super) fn window(ui: Ui) -> impl IntoElement {
                         .rounded(px(Theme::radius_card()))
                         .overflow_hidden()
                         .bg(Theme::panel)
-                        .border_1()
-                        .border_color(Theme::hairline)
-                        .shadow(Theme::elevation(16., 40.))
-                        .child(nav(ui, pane))
+                        .style_with(|s| s.shadow(Theme::raise().into_iter().chain(Theme::elevation(16., 40.))))
+                        .child(nav(ui, pane, field))
                         .child(content(ui, pane))
                         .child(traffic_lights(ui)),
                 )

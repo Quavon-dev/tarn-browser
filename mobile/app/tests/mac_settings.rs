@@ -23,6 +23,7 @@ fn the_mac_settings_window_shows_one_pane_at_a_time() {
     app.set_viewport(Size::new(Points(1376.), Points(1032.))).unwrap();
     app.wait_for("label:Menu").unwrap();
     app.press("label:Menu").unwrap();
+    app.press("label:More").unwrap();
     app.wait_for("label:Settings").unwrap();
     app.press("label:Settings").unwrap();
     app.press("label:Appearance").unwrap();
@@ -34,7 +35,7 @@ fn the_mac_settings_window_shows_one_pane_at_a_time() {
     app.press("label:Window and sidebar").unwrap();
     app.wait_for("label:Compact density: Off").unwrap();
     app.set_viewport(Size::new(Points(400.), Points(800.))).unwrap();
-    app.wait_for("label:Match system appearance: Off").unwrap();
+    app.wait_for("label:Match system appearance: On").unwrap();
     assert_eq!(app.screen().count("label:Compact density: Off"), Ok(0), "the pane narrowed to touch drops the Mac-only switch");
     app.set_viewport(Size::new(Points(1376.), Points(1032.))).unwrap();
 
@@ -45,22 +46,31 @@ fn the_mac_settings_window_shows_one_pane_at_a_time() {
     app.press("label:Shortcuts and page text").unwrap();
     app.wait_for("Search the text of visited pages").unwrap();
 
-    app.press("label:Advanced").unwrap();
-    app.wait_for("label:Shortcuts").unwrap();
-    app.press("label:Shortcuts").unwrap();
+    app.type_text("label:Search settings", "keys").unwrap();
+    app.wait_for("label:Keyboard Shortcuts").unwrap();
+    app.press("label:Keyboard Shortcuts").unwrap();
+    app.wait_for_gone("label:Close Settings", WAIT).unwrap();
     app.wait_for("Open location").unwrap();
     for row in ["Pin or unpin tab", "Toggle sidebar", "Select tab 1–8", "Switch to space 1–9", "Close command bar, popover or Settings"] {
         app.wait_for(row).unwrap();
     }
     assert!(app.screen().shows("⌘D") || app.screen().shows("Ctrl+D"), "rows show the shared table's keys");
+    app.press_key("mod+,").unwrap();
+    app.wait_for("label:Close Settings").unwrap();
+    app.press_key("mod+2").unwrap();
+    app.wait_for("label:Shortcuts and page text").unwrap();
 
-    app.press("label:Personal").unwrap();
+    app.press_key("mod+1").unwrap();
     app.wait_for("label:Change Design").unwrap();
     for part in ["label:Flip", "label:Share Card", "parameters removed", "HTTPS upgrades", "local visits blocked"] {
         app.wait_for(part).unwrap();
     }
     assert!(!app.screen().shows("Parameters removed"), "the card's numbers show once, beside the card");
-    assert_eq!(app.screen().texts().iter().filter(|t| t.starts_with("Protected ")).count(), 2, "the card and the column beside it say since when");
+    assert_eq!(
+        app.screen().texts().iter().filter(|t| t.starts_with("Protected ")).count(),
+        1,
+        "the column beside the card says since when; the card's back has the date"
+    );
     let (card, flip) = (bounds_of(&app, "label:/^Shield card of/"), bounds_of(&app, "label:Flip"));
     assert!(card.origin.x.0 + card.size.width.0 <= flip.origin.x.0, "the actions sit beside the card in a wide pane: {card:?} {flip:?}");
     let design = bounds_of(&app, "label:Change Design");
@@ -77,8 +87,8 @@ fn the_mac_settings_window_shows_one_pane_at_a_time() {
     assert!(levels.origin.x.0 >= card.origin.x.0 + card.size.width.0, "the Shield level sits in the column beside the card: {card:?} {levels:?}");
     assert!(levels.origin.y.0 >= below && levels.origin.y.0 + levels.size.height.0 <= flip.origin.y.0, "under the numbers, above the actions: {levels:?}");
     assert_eq!(app.screen().texts().iter().filter(|t| **t == "Shield level").count(), 1, "no second Shield level section");
-    let motto = |s: &nsh_testing::Screen| s.texts().iter().filter(|t| **t == "Trackers blocked, links cleaned").count() == 2;
-    assert!(motto(app.screen()), "the level's meaning shows under it as well as on the card");
+    let motto = |s: &nsh_testing::Screen| s.texts().iter().filter(|t| **t == "Trackers blocked, links cleaned").count() == 1;
+    assert!(motto(app.screen()), "the level's meaning shows under it, not on the card");
     assert!(!app.screen().shows("Counted on this device only and never sent anywhere."), "the header badge already says it");
     app.press("label:Strict").unwrap();
     app.wait_until("Strict is the profile's level", WAIT, |s| s.selected("label:Strict").unwrap_or(false)).unwrap();

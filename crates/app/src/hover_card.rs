@@ -63,8 +63,15 @@ pub struct HoverCard {
 }
 
 /// A PNG snapshot as the BGRA image GPUI draws, kept out of GPUI's image cache so it can be dropped.
-pub(crate) fn decode(png: &[u8]) -> Option<Arc<RenderImage>> {
+/// With an `aspect`, its centre is cut to that width over height, so it fills a rounded frame
+/// exactly: GPUI rounds an image at its own size, not at its frame's.
+pub(crate) fn decode(png: &[u8], aspect: Option<f32>) -> Option<Arc<RenderImage>> {
     let mut rgba = image::load_from_memory_with_format(png, image::ImageFormat::Png).ok()?.into_rgba8();
+    if let Some(aspect) = aspect {
+        let (w, h) = rgba.dimensions();
+        let (cw, ch) = if w as f32 > h as f32 * aspect { ((h as f32 * aspect).round() as u32, h) } else { (w, (w as f32 / aspect).round() as u32) };
+        rgba = image::imageops::crop_imm(&rgba, (w - cw.min(w)) / 2, (h - ch.min(h)) / 2, cw.min(w), ch.min(h)).to_image();
+    }
     for pixel in rgba.pixels_mut() {
         pixel.0.swap(0, 2);
     }
@@ -169,6 +176,7 @@ impl Browser {
         let reduce = self.pref(Pref::ReduceMotion);
         let browser = cx.entity().downgrade();
         let leaving = self.hover_card.leaving.take();
+        let opener = window.window_handle().window_id();
         cx.defer(move |cx| {
             if let Some(old) = leaving {
                 old.update(cx, |_, window, _| window.remove_window()).ok();
@@ -180,6 +188,7 @@ impl Browser {
                 shot,
                 closing: None,
                 opened: Instant::now(),
+                opener,
             });
             if let Some(host) = host {
                 host.ignore_mouse();
@@ -221,7 +230,7 @@ impl Browser {
                 Either::Right(_) => None,
             };
             let image = match png {
-                Some(png) => cx.background_spawn(async move { decode(&png) }).await,
+                Some(png) => cx.background_spawn(async move { decode(&png, Some(SHOT_WIDTH / SHOT_HEIGHT)) }).await,
                 None => None,
             };
             this.update(cx, |b, cx| {
@@ -288,6 +297,7 @@ pub struct CardWindow {
     /// Where the entrance stood when the card closed: its opacity and how far it was still ahead.
     closing: Option<(f32, f32)>,
     opened: Instant,
+    opener: gpui::WindowId,
 }
 
 impl CardWindow {
@@ -301,7 +311,14 @@ impl CardWindow {
 }
 
 impl Render for CardWindow {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let under = ui::glass::page_under(self.opener, window.bounds());
+        ui::glass::over_page(browser_core::theme::GlassPopup::Large, under, || self.card(window, cx))
+    }
+}
+
+impl CardWindow {
+    fn card(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let (title, place, state) = self.lines.clone();
         let card = popover(Theme::radius_panel(), POPOVER_INSET)
             .px_3()
@@ -313,7 +330,7 @@ impl Render for CardWindow {
                 let frame =
                     div().w(px(SHOT_WIDTH)).h(px(SHOT_HEIGHT)).mb_1p5().flex_none().rounded(px(Theme::radius_row())).overflow_hidden().bg(Theme::hover());
                 d.child(match self.shot.clone() {
-                    Some(shot) => frame.child(img(shot).size_full().object_fit(ObjectFit::Cover)),
+                    Some(shot) => frame.child(img(shot).size_full().rounded(px(Theme::radius_row())).object_fit(ObjectFit::Fill)),
                     None => frame,
                 })
             })

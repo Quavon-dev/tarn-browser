@@ -55,10 +55,12 @@ pub enum Pref {
     ChromiumNetworkTime,
     ShieldSites,
     MiniWindow,
+    OriginalLogo,
+    QuickLinks,
 }
 
 impl Pref {
-    pub const ALL: [Pref; 44] = [
+    pub const ALL: [Pref; 46] = [
         Pref::CompactToolbar,
         Pref::SidebarToolbar,
         Pref::SidebarChats,
@@ -103,6 +105,8 @@ impl Pref {
         Pref::ChromiumNetworkTime,
         Pref::ShieldSites,
         Pref::MiniWindow,
+        Pref::OriginalLogo,
+        Pref::QuickLinks,
     ];
 
     pub(crate) fn key(self) -> &'static str {
@@ -151,6 +155,8 @@ impl Pref {
             Pref::ChromiumNetworkTime => browser_core::prefs::CHROMIUM_NETWORK_TIME.key,
             Pref::ShieldSites => browser_core::prefs::SHIELD_SITES.key,
             Pref::MiniWindow => browser_core::prefs::MINI_WINDOW.key,
+            Pref::OriginalLogo => browser_core::prefs::ORIGINAL_LOGO.key,
+            Pref::QuickLinks => browser_core::quick_links::SHOW.key,
         }
     }
 
@@ -182,6 +188,8 @@ impl Pref {
                 | Pref::AutoPictureInPicture
                 | Pref::ShieldSites
                 | Pref::MiniWindow
+                | Pref::QuickLinks
+                | Pref::NewTabStartPage
         )
     }
 
@@ -255,13 +263,6 @@ impl Choice {
 /// The accent choice that keeps the theme's own accent.
 pub const THEME_ACCENT: &str = "Theme";
 
-/// Puts the user's accent over the theme's; "Theme" keeps the theme's.
-pub fn apply_accent(store: &Store) {
-    if let Some(ix) = Choice::Accent.load(store).checked_sub(1) {
-        ui::theme::Theme::set_accent(ui::theme::ACCENTS[ix].1);
-    }
-}
-
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub struct Prefs(u64);
 
@@ -331,6 +332,10 @@ impl Browser {
             if pref == Pref::Gestures {
                 #[cfg(windows)]
                 engine::set_swipe_navigation(on);
+            }
+            if pref == Pref::OriginalLogo {
+                crate::shared::show_logo(on);
+                cx.refresh_windows();
             }
             if pref == Pref::AgentControl {
                 crate::agent::set_enabled(on, cx);
@@ -444,7 +449,20 @@ impl Browser {
 
     /// The floating sidebar steps aside and the field takes the keyboard, on the start page too.
     pub fn new_tab_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let replaced = self.model.active.filter(|_| self.pref(Pref::NewTabStartPage) && !self.overlay_open() && !self.inline_editing());
+        let committed = self.model.active.and_then(|k| self.tab_url(k)).unwrap_or_default();
+        let pending = self.model.active.and_then(|k| self.pages.get(&k)?.retry.as_ref().map(|u| u.to_string()));
+        if self.model.new_tab_reuses(&committed, pending.as_deref(), &self.splits).is_none() {
+            return self.start_page(self.pref(Pref::NewTabStartPage), window, cx);
+        }
+        self.open_command(CommandMode::Current, window, cx);
+        self.command.update(cx, |input, cx| input.set_text(String::new(), cx));
+        if self.peek.window.is_some() {
+            self.close_peek(cx);
+        }
+    }
+
+    pub(crate) fn start_page(&mut self, replace: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let replaced = self.model.active.filter(|_| replace && !self.overlay_open() && !self.inline_editing());
         if replaced.is_some() {
             if let Some(view) = self.active_view() {
                 view.set_visible(false);
@@ -616,6 +634,8 @@ mod tests {
             (Pref::ChromiumNetworkTime, prefs::CHROMIUM_NETWORK_TIME),
             (Pref::ShieldSites, prefs::SHIELD_SITES),
             (Pref::MiniWindow, prefs::MINI_WINDOW),
+            (Pref::OriginalLogo, prefs::ORIGINAL_LOGO),
+            (Pref::QuickLinks, browser_core::quick_links::SHOW),
         ] {
             assert_eq!((pref.key(), pref.default()), (switch.key, switch.default), "{pref:?}");
         }

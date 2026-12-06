@@ -160,7 +160,14 @@ impl Browser {
     }
 
     pub fn space_rule_rows(&self) -> Vec<(Id, String, String)> {
-        let name = |id| self.model.spaces.iter().find(|s| !s.private && s.space.id == id).map(|s| engine::view_policy::title(&s.space.name));
+        let Some((false, profile)) = self.model.profile() else { return Vec::new() };
+        let name = |id| {
+            self.model
+                .spaces
+                .iter()
+                .find(|s| !s.private && s.space.id == id && s.space.profile_id == profile)
+                .map(|s| engine::view_policy::title(&s.space.name))
+        };
         self.core.disk.space_rules().unwrap_or_default().into_iter().filter_map(|r| Some((r.id, r.host_pattern, name(r.space_id)?))).collect()
     }
 

@@ -130,10 +130,12 @@ added, with the key named.
 Gaps, with their reason:
 
 - **Certificate exceptions.** Linux shows the certificate error page and its certificate viewer but
-  offers no way through. WebKitGTK (pinned `webkit6` 0.6.1, WebKitGTK 2.5x) can accept a certificate
-  only for a host, in every session, until Tarn quits (`allow_tls_certificate_for_host`): no port,
-  no session scope and no withdrawal. That cannot honour hard rule 7's exception for one host, port
-  and profile, never in a private space.
+  offers no way through yet (`docs/port-backlog.md`). WebKitGTK (pinned `webkit6` 0.6.1) accepts the
+  exact certificate for a host in one network session (`NetworkSession::allow_tls_certificate_for_host`),
+  and Tarn keeps one session per profile and a separate one for the private space, so profile scope
+  and never in a private space are possible. The gap is the rest of hard rule 7's exception: the call
+  names no port, so an exception would hold on every port of the host, and nothing withdraws it, so a
+  removed exception holds until the profile's session is replaced or Tarn quits.
 
 - **Store links in frames.** WebKitGTK's navigation policy decision names no frame: the pinned
   `webkit6` 0.6.1 `NavigationAction` has only `frame_name`, the target name a page may give, and
@@ -179,6 +181,7 @@ Gaps, with their reason:
 | **Secrets** (API token, sync key) | Keychain | Android Keystore | Secret Service (libsecret) |
 | **Data directory** | App container | App-private storage | `$XDG_DATA_HOME/tarn`, mode `0700` |
 | **Default browser** | `com.apple.developer.web-browser` entitlement | `ROLE_BROWSER` via `RoleManager` | `.desktop` file, set through GIO as the XDG default (`mimeapps.list`) for http, https and HTML; Settings › your profile offers Make Default when the installed `de.quavon.tarn.desktop` is not the default. Gap: not in the Flatpak, whose sandbox keeps its own `mimeapps.list` and no portal sets the default browser |
+| **App icon choice** (Settings › Appearance › Logo) | `setAlternateIconName`; not built yet, as NSH's packager cannot declare the alternate icon (`docs/port-backlog.md`) | A launcher `activity-alias` per icon, switched with `PackageManager` once the user leaves Tarn; launchers built on Launcher3 (Pixel, AOSP) remove a home-screen shortcut to the entry that goes, so the user places Tarn there again | The window icon through GTK, where the desktop shows one (X11, KDE Plasma). Gap: the launcher, and GNOME on Wayland, take the icon from the installed `de.quavon.tarn.desktop`, which is system-wide, so a per-user choice cannot change it |
 | **Updates** | App Store | Play Store, plus a signed APK on GitHub | Distribution packages; engine updates come from the distribution |
 | **Nightly channel** | Gap: the App Store installs only what Apple reviewed; nightlies go to TestFlight's external `Nightly` group | Gap: the Play Store decides which build installs; nightlies go to its open testing track | Gap: the package manager installs from the repositories the user added; `linux-repo.yml` publishes releases only |
 | **System share** (share menu More…) | `UIActivityViewController` | `ACTION_SEND` chooser | Gap: Linux desktops have no system share sheet: xdg-desktop-portal has no share portal, and neither GTK 4 nor NSH has a share API, so the share menu leaves More… out |
@@ -221,7 +224,7 @@ Each phase ends with an exit check, run on real devices where the platform needs
 `linux/README.md`). Exit checks ran in Docker under Xvfb only (`linux/evidence/README.md`); every
 check passed there except the camera prompt (no device) and the AT-SPI role of the NSH address
 field (NSH gap, see P0). Not verified: a real Wayland or X11 desktop, HiDPI, a composed IME, a
-screen reader, window position on restore (GTK 4 leaves it to the window manager), and the
+screen reader (Orca has not been run against Tarn; only the AT-SPI tree was read), window position on restore (GTK 4 leaves it to the window manager), and the
 filter-list download against the published feed (the daily update uses `shield::update`, as on macOS;
 tests use a test-signed bundle and no network).
 - **Web view:** `tarn.webview` implements contract v2 for WebKitGTK 6.0, with three Linux additions
@@ -268,9 +271,8 @@ tests use a test-signed bundle and no network).
   | Find, zoom 125 % | Pass: 5 matches | `find.png`, `zoom-125.png`, `find-zoom.txt` |
   | AT-SPI tree | Pass for names: every button, segment and switch is named; switches are checkable (`check box`) | `atspi-tree.txt`, `settings.png` |
 
-*Design:* the Linux app follows the macOS app (`crates/ui/src/theme.rs`): navy
-backdrop gradient in the brand mark's lake blues, an inset sidebar card with the blue gradient,
-lake-blue 16 % edge and elevation shadow, a Safari-style address capsule that shows the host at rest (`Not Secure — host`
+*Design:* the Linux app follows the macOS app (`crates/ui/src/theme.rs`): the built-in theme's
+slate backdrop gradient, an inset sidebar card with its gradient, a faint cool edge and elevation shadow, a Safari-style address capsule that shows the host at rest (`Not Secure — host`
 in amber for http, long hosts cut at the start), a Spotlight-style start card with the brand mark over
 the theme's backdrop, the drifting ASCII fog by default (`tarn_nsh_shared::backdrop`, a canvas redrawn every `browser_core::backdrop::Scene::period` that holds its frame after `browser_core::effects::IDLE`
 without input, one still frame under the desktop's reduced motion), an accent edge on the active tab row, an accent-tinted New Tab
@@ -285,12 +287,12 @@ icons and brand mark are `crates/ui`'s own files. Deviations:
   hidden, as under a panel, so WebKitGTK repaints them afterwards) and the palette sits over a 35 % black dim of the
   backdrop instead of the page.
 - The find pill shows the number of matches, not "3 of 17": WebKitGTK's find controller reports a count only.
-- The address field's inline completion (`suggest::edit`) runs only when one character was typed at the end of what was typed before (the first key replaces the address selected on focus), since NSH inputs report the new text but not the caret or the kind of edit, so a paste never completes; Enter on the completed text opens the visited page it completes to.
+- The address field's inline completion (`suggest::edit`) runs only when one character was typed at the end of what was typed before (the first key replaces the address selected on focus), since NSH inputs report the new text but not the caret or the kind of edit, so a paste never completes yet (`docs/port-backlog.md`); Enter on the completed text opens the visited page it completes to.
 - Motion uses `tarn_nsh_shared::motion` (POP, FADE, EXIT, SLIDE, SETTLE as on macOS): pop-ups, the palette, prompts,
   toasts and the find pill rise into place with a small overshoot while they fade in without one; state glyphs pop in;
   tab rows grow and shrink, the sidebar and space switches move as layout animations; switch knobs spring to their side. All of it lands at once under the desktop's reduced motion or Settings › Appearance › Reduce motion
-  (`tarn_nsh_shared::motion::reduced`; NSH's own transitions follow only the desktop's). Pop-ups do not animate out (NSH removes a
-  view at once) and a space switch does not slide its list sideways; the start-page backdrop, the tab close button and the reload and tab-row spinners (`tarn_nsh_shared::motion`, turned on the UI thread) move. The backdrop and spinners stand still while the window is not the active one (`lifecycle()`), as on macOS.
+  (`tarn_nsh_shared::motion::reduced`; NSH's own transitions follow only the desktop's). Pop-ups do not animate out yet (NSH removes a
+  view at once unless the shell keeps it while it moves, `docs/port-backlog.md`) and a space switch does not slide its list sideways; the start-page backdrop, the tab close button and the reload and tab-row spinners (`tarn_nsh_shared::motion`, turned on the UI thread) move. The backdrop and spinners stand still while the window is not the active one (`lifecycle()`), as on macOS.
 - Pop-ups (panels, suggestions, popovers, tooltips) are views and NSH overlays inside the main window, and menus are
   GTK popovers of it, so none floats over another app's window when Tarn is behind it (checked with a second GTK
   window over an open panel: `linux/evidence/backlog-popup-*.png`). There is no window level to manage.
@@ -304,7 +306,8 @@ icons and brand mark are `crates/ui`'s own files. Deviations:
   session, data stores) and each keeps its own tab model, space, pages, panels, notices and toasts
   (`linux/src/ui.rs`: one `Browser` and `Ui` per window). A tab is live in one window at a time: a new
   window never opens on a tab another shows, and showing it in a second window puts it to sleep in the
-  first (the page reloads there; macOS moves the live view with its state). A window reloads its
+  first (the page reloads there; macOS moves the live view with its state, which needs a way to hand
+  a component's WebKit view to another, `docs/port-backlog.md`). A window reloads its
   spaces and tabs when it gains the focus. Download events reach every window and are recorded once.
   Closing a window burns its burner tab and deletes its saved row; closing the last one quits and
   keeps its row. The main window hides when closed while others stay open (NSH closes a main
@@ -360,21 +363,18 @@ icons and brand mark are `crates/ui`'s own files. Deviations:
   leaves the screen) has no Linux counterpart. Gap: WebKitGTK has no Picture-in-Picture; WebKit's
   video presentation mode exists only on its Cocoa ports, and the pinned `webkit6` 0.6.1 has no API
   for it.
-- Links from other apps: a launch that reaches the running Tarn before its first window opens is
-  lost. Gap: NSH 0.5's `command-line` handler (nsh-platform-linux `app.rs`) forwards only URLs of
-  the app's own `schemes` while no window is shown and emits no `SecondInstance` for it; Tarn
-  claims no schemes, since NSH would make itself the default browser with `xdg-mime`. Launches
-  after the window opens arrive.
+- Links from other apps: launches after the first window opens arrive; one that reaches the
+  running Tarn before then is lost, because NSH 0.5's `command-line` handler keeps only links of
+  the app's own schemes until a window shows (`docs/port-backlog.md`).
 - Ctrl+Tab and Ctrl+Shift+Tab show the recent-tab switcher strip with site icons and titles in
-  place of snapshots, or step down the tab list when Settings › Advanced › Shortcuts › Ctrl+Tab says so.
+  place of snapshots, or step down the tab list when the Keyboard Shortcuts sheet's Ctrl+Tab choice says so.
   NSH 0.5 reports no key release, so the shell asks GDK whether Ctrl is still held and switches
   once it is not (`linux/src/ui/switcher.rs`); Return or a click switches, Esc cancels.
 - A two-finger horizontal swipe over the sidebar switches to the previous or next space, never
   towards one that does not exist (`linux/src/browser/swipe.rs`, through NSH `on_wheel` point
-  deltas; mouse wheel lines are ignored). Gap: NSH 0.5's `WheelEvent` has no touch phase
-  (nsh-platform-linux `wheel_event` drops GDK's zero-delta scroll-stop event, `gdk::ScrollEvent::is_stop`),
-  so a gesture ends after 200 ms without scrolling and the list does not follow the fingers and
-  spring back as with macOS `gestures::follow`. The direction follows the content, so it matches
+  deltas; mouse wheel lines are ignored). A gesture ends after 200 ms without scrolling and the
+  list does not yet follow the fingers and spring back as with macOS `gestures::follow`, because
+  NSH 0.5 does not pass GDK's scroll-stop event to `on_wheel` (`docs/port-backlog.md`). The direction follows the content, so it matches
   the fingers with natural scrolling on. Settings › Browsing › Tabs › Touchpad gestures turns it off
   (`browser_core::prefs::GESTURES`, on by default as on macOS).
 - Settings › Browsing › Tabs also has "New tab opens" and "After closing a tab" from `browser_core::prefs`,
@@ -387,7 +387,7 @@ icons and brand mark are `crates/ui`'s own files. Deviations:
 - A two-finger horizontal swipe over the page goes back or forward, drawn by WebKitGTK
   (`enable-back-forward-navigation-gestures`, as WebKit's own swipe on macOS). As on macOS such a
   step is the page's, not the user's history step, for the navigation policy. Settings › Browsing › Tabs ›
-  Touchpad gestures does not turn this page swipe off yet; it covers the space swipe.
+  Touchpad gestures turns off the space swipe but not yet this page swipe (`docs/port-backlog.md`).
 - Take Screenshot (Ctrl+Alt+Shift+S, rebindable, or "Take Screenshot" in the command bar; macOS
   ⌘⌥S, whose Ctrl+Alt+S is Swap split panes on Linux) saves the visible page as a new PNG in
   Downloads under the page's title (`browser_core::capture`), copies it to the clipboard, lists it
@@ -444,15 +444,20 @@ scripts, styles and zaps; nothing under Lockdown; no private or burner data on d
 `linux/evidence/feature-*.png`. Deviations: no download pause/resume (gap: WebKitGTK's `WebKitDownload` offers only `cancel`, with no
 resume data and no way to continue the same transfer; fetching the URL again would be a new download,
 not a resume), Read Aloud only
-with `spd-say` (no pause), the Shield card (the Mac's glacier lake from `browser_core::shield_card`, words drawn as native
-text over its SVG landscape since NSH's SVG renderer draws no text) flips and takes a New Design but does not tilt, and Share card saves its front as a PNG through the save dialog (the
-desktop's image loaders draw the SVG); Settings is a sheet with grouped navigation (You: Profile, Profiles; Browser:
-General, Appearance, Tabs, Search, Privacy, Permissions, Shortcuts) over scrolling panes, without the Mac's cross-fade,
-and the History, Downloads, Reading List and Archived Tabs panels replace the page, so they neither grow in nor slide; memory per tab only where the web
+with `spd-say` (no pause yet), the Shield card (the Mac's deep-water card from `browser_core::shield_card`, words drawn as native
+text over its SVG since NSH's SVG renderer draws no text) flips and takes a New Design but does not tilt yet, and Share card saves its front as a PNG through the save dialog (the
+desktop's image loaders draw the SVG); Settings replaces the page and uses the shared layout of
+`browser_core::settings_layout`: six tabs (your profile, Browsing, Appearance, Protection,
+Extensions & AI, Advanced), each with its panes under More and one search over all of them, without
+the Mac's cross-fade;
+the History, Downloads, Reading List and Archived Tabs panels replace the page, so they neither grow in nor slide; memory per tab only where the web
 process can be told apart; Open in Tab of a link peek, and Open in Tarn of the mini window for a link
-from another app, load the page again in the new tab, since an NSH native component cannot hand its
-WebKit view to another, so the page's back history stays behind;
-skipped: translation, startup trace.
+from another app, load the page again in the new tab, since an NSH native component cannot yet hand its
+WebKit view to another, so the page's back history stays behind; the Ctrl+Tab switcher shows no page
+snapshots and the startup and frame trace is not wired yet. Those not built yet are in
+`docs/port-backlog.md`. Gap: no page translation. Linux desktops have no on-device translation
+service and WebKitGTK has none, and fetching a translation model would be a new connection
+(`AGENTS.md` hard rule 8), so Linux offers no Translate notice.
 
 **P3: iOS app.**
 - Phone and tablet layouts: tab switcher, bottom toolbar, sheets for settings and Shield.
@@ -466,7 +471,7 @@ skipped: translation, startup trace.
 - Exit: internal-test build on Play.
 
 **P5: sync and parity.**
-- M9 sync between desktop and mobile (desktop and Linux built through `browser_core::sync`; iOS and Android wait on folder access, `docs/port-backlog.md`), extensions on iOS if `WKWebExtensionController` allows it, and Bitwarden through the system AutoFill providers on mobile.
+- M9 sync between desktop and mobile (built on every client through `browser_core::sync`, §5), extensions on iOS if `WKWebExtensionController` allows it, and Bitwarden through the system AutoFill providers on mobile.
 
 ### Themes and search bar effects on Linux
 
@@ -492,13 +497,20 @@ These figures were measured with particles drawn as solid dots; since 2026-11-21
 glow (a radial gradient here, a blurred shadow on macOS and Windows), and Glow runs at 24 fps with
 a light running around the card instead of a ring pulsing at 8 fps; not yet measured again.
 
-The Glass design (Settings › Appearance › Design, or Glass Design in the command bar) asks the core for
-`Backing::Clear` while GDK reports a composited display and `Backing::Opaque` otherwise; with Clear the
+The Glass design (Settings › Appearance › Design, or Glass Design in the command bar) with its See-through
+window switch on (off by default) asks the core for `Backing::Clear` while GDK reports a composited display and `Backing::Opaque` otherwise; with Clear the
 windows get NSH's `transparent` attribute and the theme's backdrop lets the desktop through, at the
 transparency the core keeps readable. Without a compositor only the rounder corners and softer edges
-apply, and Settings offers no Transparency. Gap: no blur behind the window, because GTK 4 and NSH have no
+apply, and Settings offers no See-through window. Gap: no blur behind the window, because GTK 4 and NSH have no
 API to ask for one; a compositor set to blur translucent windows on its own may still do it.
-Gap: no Liquid Glass, as GTK 4 has no glass material like macOS 26's; Settings does not offer it.
+GTK 4 has no glass material like macOS 26's, so Liquid Glass is drawn by Tarn (`browser_core::theme::drawn_glass`):
+a tinted fill with a sheen and light rims, without blur or refraction; Frosted and Clear are not offered.
+It reaches the buttons, segmented controls and pop-ups of `tarn_nsh_shared`, the toolbar and sidebar
+buttons, the pinned tiles, the selected tab and every address field, whose glass is tinted with the
+fixed `Secure` fill and keeps its own edge (`tarn_nsh_shared::glass::secure`, S29); the start page's card,
+the find bar and the group cards are not glass on Linux yet (`docs/port-backlog.md`).
+Gap: text on a card over the page does not follow the system's glass (`browser_core::theme::glass_ink`),
+because there is no system glass: Tarn's drawn glass over the page keeps the theme's text readable itself.
 
 ### Agent control on Linux
 

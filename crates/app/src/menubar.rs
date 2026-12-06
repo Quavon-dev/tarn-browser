@@ -185,8 +185,10 @@ pub fn listen(root: Div, b: &Browser, cx: &mut Context<Browser>) -> Div {
         .on_action(cx.listener(|b, _: &ShowHistory, w, cx| b.open_library(Page::History, None, w, cx)))
         .on_action(cx.listener(|b, _: &ManageBookmarks, w, cx| b.open_library(Page::Bookmarks(None), None, w, cx)))
         .on_action(cx.listener(|b, _: &ShowMemory, w, cx| b.open_library(Page::Memory, None, w, cx)))
+        .on_action(cx.listener(|b, _: &crate::library::OpenNotes, w, cx| b.open_library(Page::Notes, None, w, cx)))
+        .on_action(cx.listener(|b, _: &crate::library::OpenSnippets, w, cx| b.open_library(Page::Snippets, None, w, cx)))
         .on_action(cx.listener(|b, _: &ImportBrowserData, w, cx| b.open_library(Page::Import, None, w, cx)))
-        .on_action(cx.listener(|b, _: &ManageProfiles, w, cx| b.open_settings_pane(SettingsPane::Profiles, w, cx)))
+        .on_action(cx.listener(|b, _: &ManageProfiles, w, cx| b.open_settings_pane(SettingsPane::Profile, w, cx)))
         .when(mute, |d| {
             d.on_action(cx.listener(|b, _: &ToggleMute, _, cx| {
                 if let Some(key) = b.model.active {
@@ -264,6 +266,7 @@ impl Browser {
             self.pref(crate::prefs::Pref::SidebarChats),
             self.pref(crate::prefs::Pref::SidebarBookmarks),
             self.pref(crate::prefs::Pref::AutoHideSidebar),
+            self.pref(crate::prefs::Pref::QuickLinks),
         )
             .hash(&mut hash);
         self.core.themes.borrow().glass.hash(&mut hash);
@@ -282,7 +285,7 @@ impl Browser {
         }
     }
 
-    fn site_image(&self, url: &str) -> Option<Image> {
+    pub(crate) fn site_image(&self, url: &str) -> Option<Image> {
         Some(self.favicon(url).map_or(Image::Symbol("globe"), |icon| Image::Png(icon.bytes().to_vec())))
     }
 
@@ -331,7 +334,14 @@ impl Browser {
             );
             history_items.push(MenuItem::separator());
         }
-        history_items.push(history.action("Show History", ShowHistory));
+        history_items.extend([
+            history.action("Show History", ShowHistory),
+            history.action(browser_core::page_history::BACK_COMMAND, crate::page_history::ShowBackHistory),
+            history.action(browser_core::page_history::FORWARD_COMMAND, crate::page_history::ShowForwardHistory),
+            MenuItem::separator(),
+            history.action("Notes", crate::library::OpenNotes),
+            history.action("Snippets", crate::library::OpenSnippets),
+        ]);
 
         let pinned = self.model.active_tab().is_some_and(|t| t.kind != TabKind::Ephemeral);
         let muted = self.model.active.is_some_and(|k| self.tab_muted(k));
@@ -442,6 +452,7 @@ impl Browser {
             view.item("Toolbar in Sidebar", Box::new(crate::ToggleSidebarToolbar), None, self.pref(crate::prefs::Pref::SidebarToolbar)),
             view.item("Chats in Sidebar", Box::new(crate::ToggleSidebarChats), None, self.pref(crate::prefs::Pref::SidebarChats)),
             view.item("Bookmarks in Sidebar", Box::new(crate::ToggleSidebarBookmarks), None, self.pref(crate::prefs::Pref::SidebarBookmarks)),
+            view.item("Quick Links on Start Page", Box::new(crate::quick_links::ToggleQuickLinks), None, self.pref(crate::prefs::Pref::QuickLinks)),
             view.item("Compact Toolbar", Box::new(crate::ToggleCompactToolbar), None, compact),
             view.item("Auto-Hide Sidebar", Box::new(crate::ToggleAutoHideSidebar), None, auto_hide),
             view.item("Glass Design", Box::new(crate::ToggleGlassDesign), None, self.core.themes.borrow().glass),

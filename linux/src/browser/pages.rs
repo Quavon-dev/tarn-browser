@@ -341,6 +341,9 @@ impl Browser {
             _ => return,
         };
         let kind = data["kind"].as_str().unwrap_or_default().to_owned();
+        if counter == Counter::HttpsUpgrades {
+            self.pages.entry(key).or_default().upgrade.record(Url::parse(url).ok().as_ref().and_then(Url::host_str));
+        }
         if !self.counted.entry(key).or_default().insert(kind) {
             return;
         }
@@ -395,6 +398,12 @@ impl Browser {
             done: old.as_ref().map_or(0, |o| o.done),
             total: old.as_ref().and_then(|o| o.total),
         };
+        if known
+            && item.state == "finished"
+            && let (browser_core::toast::Tone::Warning, warning) = browser_core::toast::finished(&item.name, true, "")
+        {
+            self.show_warning(warning);
+        }
         let wiped = |p: Id| self.core.wiped_at.borrow().get(&(private, p)).is_some_and(|at| started < *at);
         let keeps = owner.filter(|p| self.core.keeps_records(private, *p) && !wiped(*p));
         if record && let Some(profile) = keeps {

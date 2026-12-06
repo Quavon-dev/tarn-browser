@@ -5,14 +5,13 @@ use nsh_base::button;
 use nsh_core::prelude::*;
 use tarn_nsh_shared::controls::group;
 use tarn_nsh_shared::icons as glyphs;
-use tarn_nsh_shared::motion::{SCRIM, fade_to, pop_out, slide_up};
+use tarn_nsh_shared::motion::{Grow, Grows, SCRIM, fade_to, pop_out};
 
 use super::{Screen, Ui, caption, label};
 use crate::theme::{ICON, SHEET_WIDTH, TEXT_SMALL, TOUCH_TARGET, Theme};
 
 const TARGET: f32 = 52.;
 const TILE: f32 = 40.;
-const TRAVEL: f32 = 420.;
 
 fn glyph(source: &'static str, size: f32) -> View {
     view().items_center().justify_center().child(glyphs::icon(source, size))
@@ -29,12 +28,12 @@ fn round_target(name: &'static str, source: impl Fn() -> &'static str + 'static,
                 .on_press(press)
                 .w(px(TARGET))
                 .h(px(TARGET))
-                .rounded_full()
+                .rounded(px(Theme::radius_control(TARGET)))
                 .items_center()
                 .justify_center()
                 .bg(move || if primary { Theme::accent() } else { Theme::control() })
-                .text_color(move || if primary { Theme::on_fill(Theme::accent()) } else { Theme::text() })
-                .active(|s| tarn_nsh_shared::motion::pressed(s.opacity(0.75)))
+                .text_color(move || if primary { Theme::accent_label() } else { Theme::text() })
+                .active(move |s| tarn_nsh_shared::motion::pressed(if primary { s.bg(Theme::accent_pressed()) } else { s.opacity(0.75) }))
                 .child({
                     let source = computed(source);
                     dynamic(move || glyph(source.get(), ICON).bind_motion(&tarn_nsh_shared::motion::fade_in()))
@@ -64,21 +63,17 @@ pub fn share_sheet(ui: Ui) -> impl IntoElement {
 
 fn sheet(ui: Ui) -> impl IntoElement {
     let scrim = fade_to(SCRIM);
-    let panel = slide_up(TRAVEL);
-    let close =
-        move |next: Screen| {
-            pop_out(scrim, SCRIM, move || ui.show(next));
-            drop(panel.play(
-                MotionSpec::new(KeyframeTiming::new(tarn_nsh_shared::motion::EXIT.as_secs_f32() * 1000.)).values(MotionChannel::TranslateY, [0., TRAVEL]),
-            ));
-        };
+    let panel = Grow::from_press();
+    let close = move |next: Screen| {
+        pop_out(scrim, SCRIM, || {});
+        panel.leave(move || ui.show(next));
+    };
     let copied = signal(false);
     let page = ui.read(|s| (s.share_url(), s.active_page().map(|p| browser_core::text::bounded_title(&p.title)).unwrap_or_default()));
     let (url, title) = page;
-    let host = url.as_deref().map(browser_core::command::display_host).unwrap_or_default();
-    let site = url.as_deref().and_then(browser_core::command::host_of).unwrap_or_else(|| host.clone());
+    let site = url.as_deref().map(browser_core::command::display_host).unwrap_or_default();
     let icon = url.as_deref().and_then(|u| ui.read(|s| s.site_icon(u)));
-    let shown_title = if title.trim().is_empty() { host.clone() } else { title };
+    let shown_title = if title.trim().is_empty() { site.clone() } else { title };
     let link = url.clone();
     let shared = url.clone();
     let copy = move || {
@@ -124,7 +119,7 @@ fn sheet(ui: Ui) -> impl IntoElement {
                 .border_color(Theme::surface_edge)
                 .shadow(Theme::elevation(-4., 24.))
                 .pb_safe_area_plus(px(12.))
-                .bind_motion(&panel)
+                .grows(panel)
                 .child(view().items_center().pt_2().child(view().w(px(36.)).h(px(5.)).rounded_full().bg(Theme::faint)))
                 .child(
                     view()
@@ -139,7 +134,7 @@ fn sheet(ui: Ui) -> impl IntoElement {
                             view()
                                 .flex_1()
                                 .child(label(shown_title).font_weight(FontWeight::SEMIBOLD).number_of_lines(1))
-                                .child(caption(host).number_of_lines(1)),
+                                .child(caption(super::bars::resting(ui)()).number_of_lines(1)),
                         )
                         .child(tarn_nsh_shared::controls::icon_button(glyph(glyphs::CLOSE, ICON), "Close", move || close(Screen::Browse))),
                 )

@@ -22,6 +22,7 @@ pub mod qr;
 pub mod reader;
 pub mod request_filter;
 pub mod startup;
+pub mod still;
 pub mod tarn_ext;
 pub mod translation;
 #[cfg(target_os = "linux")]

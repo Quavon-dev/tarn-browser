@@ -157,6 +157,7 @@ pub(crate) fn start(cx: &mut App) -> bool {
     let mut filters = crate::filters::Status::default();
     filters.updates = core.disk.setting(crate::filters::SETTING).ok().flatten().as_deref() != Some("off");
     let prefs = Cell::new(Prefs::load(&core.disk));
+    show_logo(prefs.get().get(crate::prefs::Pref::OriginalLogo));
     #[cfg(any(feature = "chromium", windows))]
     allow_google_requests(prefs.get());
     let (reports, mut update_reports) = mpsc::unbounded();
@@ -179,6 +180,7 @@ pub(crate) fn start(cx: &mut App) -> bool {
     });
     browser_core::theme_fetch::merge_cached_catalog(&core.disk, &crate::themes::catalog_dir());
     crate::themes::remember_withdrawn_repos(&core);
+    browser_core::theme_library::set_system_glass(crate::themes::liquid_available());
     crate::themes::apply(&core, crate::themes::system_light(cx));
     if !core.chromium_allowed() {
         core.default_web_engine.set(store::WebEngine::WebKit);
@@ -363,8 +365,13 @@ pub(crate) fn count_chromium_blocks(core: &AppCore) {
     }
 }
 
+/// The browser window used last, in front of every other browser window.
+pub(crate) fn front_browser(cx: &App) -> Option<gpui::WindowHandle<Browser>> {
+    cx.window_stack().unwrap_or_else(|| cx.windows()).into_iter().find_map(|w| w.downcast::<Browser>())
+}
+
 fn toast_front(tone: browser_core::toast::Tone, text: impl Into<gpui::SharedString>, action: Option<crate::toast::Action>, cx: &mut App) {
-    let front = cx.window_stack().unwrap_or_else(|| cx.windows()).into_iter().find_map(|w| w.downcast::<Browser>());
+    let front = front_browser(cx);
     if let Some(handle) = front {
         handle.update(cx, |b, _, cx| b.show_toast_as(tone, text, action, cx)).ok();
     }
@@ -511,7 +518,7 @@ pub(crate) fn new_window(start: WindowStart, cx: &mut App) {
 }
 
 pub(crate) fn open_new_window(start: WindowStart, cx: &mut App) -> Option<gpui::WindowHandle<Browser>> {
-    let front = cx.window_stack().unwrap_or_else(|| cx.windows()).into_iter().find_map(|w| w.downcast::<Browser>());
+    let front = front_browser(cx);
     let placed = front.and_then(|h| h.update(cx, |_, window, cx| (window_frame(window), window.display(cx).map(|d| d.id()))).ok());
     let (row, display) = match placed {
         Some(([x, y, width, height], display)) => {
@@ -607,9 +614,24 @@ pub(crate) fn open_window(
         window_min_size: Some(size(px(720.), px(480.))),
         ..Default::default()
     };
-    cx.open_window(options, |window, cx| cx.new(|cx| Browser::new(row, torn, start, window, cx)))
-        .inspect_err(|e| eprintln!("tarn: could not open window: {e}"))
-        .ok()
+    let opened = cx.open_window(options, |window, cx| cx.new(|cx| Browser::new(row, torn, start, window, cx)));
+    #[cfg(windows)]
+    engine::menu::set_app_icon(crate::content::original_logo().then_some(ORIGINAL_ICON));
+    opened.inspect_err(|e| eprintln!("tarn: could not open window: {e}")).ok()
+}
+
+#[cfg(target_os = "macos")]
+const ORIGINAL_ICON: &[u8] = include_bytes!("../../../packaging/Tarn-original.icns");
+#[cfg(windows)]
+const ORIGINAL_ICON: &[u8] = include_bytes!("../../../packaging/windows/tarn-original.ico");
+
+/// Draws the mark the user chose in the app and shows it as the app's icon.
+pub(crate) fn show_logo(original: bool) {
+    crate::content::set_original_logo(original);
+    if original {
+        std::thread::spawn(|| std::sync::LazyLock::force(&crate::content::MARK_IMAGES[1]));
+    }
+    engine::menu::set_app_icon(original.then_some(ORIGINAL_ICON));
 }
 
 /// Whether `window` is the one in use: active itself, or holding the keyboard in a Chromium page,
@@ -622,17 +644,21 @@ pub(crate) fn window_in_use(window: &gpui::Window) -> bool {
 pub(crate) const WINDOW_BUTTONS: (f64, f64) = (20., 20.);
 
 /// Keeps the window's own buttons at `at`: AppKit lays its title bar out again when the window
-/// resizes, becomes active or leaves full screen. The last bounds change of leaving full screen
+/// resizes, becomes active or leaves full screen, at times after the change is reported, so the
+/// buttons are placed again on the next frame. The last bounds change of leaving full screen
 /// arrives while the window still counts as full screen, so the buttons are placed again once
 /// the transition is over.
 pub(crate) fn keep_window_buttons<T: 'static>(at: (f64, f64), window: &mut gpui::Window, cx: &mut gpui::Context<T>) -> [gpui::Subscription; 2] {
-    let place = move |window: &mut gpui::Window| {
+    let now = move |window: &mut gpui::Window| {
         if let Some(host) = engine::Host::from_window(window) {
             host.place_window_buttons(at.0, at.1);
         }
     };
+    let place = move |window: &mut gpui::Window| {
+        now(window);
+        window.on_next_frame(move |window, _| now(window));
+    };
     place(window);
-    window.on_next_frame(move |window, _| place(window));
     let bounds = cx.observe_window_bounds(window, move |_, window, cx| {
         place(window);
         if window.is_fullscreen() {

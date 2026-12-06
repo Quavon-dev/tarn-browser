@@ -13,6 +13,7 @@ fn site_css_typed_in_the_site_sheet_is_saved() {
     config.clock = nsh_core::time::Clock::manual(std::time::SystemTime::now());
     let mut app = Headless::start(config).unwrap();
     app.wait_for("label:Tabs 1").unwrap();
+    app.press("label:New Tab").unwrap();
     app.type_text("id:address", "example.com").unwrap();
     app.submit("id:address").unwrap();
     app.press("label:Menu").unwrap();

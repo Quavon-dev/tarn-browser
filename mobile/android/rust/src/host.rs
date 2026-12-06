@@ -295,8 +295,8 @@ pub fn release_store(store: &str) -> bool {
     call_string("releaseStore", store)
 }
 
-pub fn open_private_space() -> bool {
-    call("openPrivateSpace", "()V", |_| Some(Vec::new())).is_some()
+pub fn open_private_space(looks: &str) -> bool {
+    call_string("openPrivateSpace", looks)
 }
 
 pub fn close_private_space() -> bool {
@@ -321,7 +321,7 @@ mod tests {
         assert!(host().is_none());
         assert_eq!(space(), Space::Normal);
         assert!(!wipe_store("tarn-x"));
-        assert!(!open_private_space());
+        assert!(!open_private_space("{}"));
         assert!(fetch("https://api.github.com/", 1, "a", 1, 1).is_err());
     }
 }

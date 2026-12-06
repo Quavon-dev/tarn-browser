@@ -55,15 +55,15 @@ pub(super) fn later(ui: Ui, wait: Duration, f: impl FnOnce() + 'static) {
     ui.root.run(|| drop(set_timeout(wait, f)));
 }
 
-fn alt_held() -> bool {
-    held(webkit6::gdk::ModifierType::ALT_MASK)
-}
-
-pub(super) fn held(mask: webkit6::gdk::ModifierType) -> bool {
-    use webkit6::gdk;
-    use webkit6::prelude::*;
-    let keyboard = gdk::Display::default().and_then(|d| d.default_seat()).and_then(|s| s.keyboard());
-    keyboard.is_some_and(|k| k.modifier_state().contains(mask))
+pub(super) async fn held(mask: webkit6::gdk::ModifierType) -> bool {
+    run_on_main_thread(move || {
+        use webkit6::gdk;
+        use webkit6::prelude::*;
+        let keyboard = gdk::Display::default().and_then(|d| d.default_seat()).and_then(|s| s.keyboard());
+        keyboard.is_some_and(|k| k.modifier_state().contains(mask))
+    })
+    .await
+    .unwrap_or(false)
 }
 
 fn busy(ui: Ui) -> bool {
@@ -179,8 +179,18 @@ fn poll(ui: Ui) {
         c.serial += 1;
         serial = c.serial;
     });
+    ui.root.run(|| {
+        drop(spawn(async move {
+            let held = held(webkit6::gdk::ModifierType::ALT_MASK).await;
+            if ui.hover_card.with_untracked(|c| c.serial) == serial {
+                rest(ui, serial, held);
+            }
+        }))
+    });
+}
+
+fn rest(ui: Ui, serial: u64, held: bool) {
     let Some((key, wait)) = ui.hover_card.with_untracked(|c| c.rest.due(Instant::now())) else { return };
-    let held = alt_held();
     // A page snapshot shows for an awake tab outside a private space, or for any awake one with Alt.
     let page = !key.private && read(ui, |b| b.pref(browser_core::prefs::PAGE_PREVIEWS)) == Some(true);
     let live = (held || page) && REFS.with_borrow(|refs| refs.contains_key(&(ui.window, key)));

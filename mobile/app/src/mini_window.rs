@@ -78,6 +78,18 @@ impl<D: Platform> Shell<D> {
         Some((if mini.title.is_empty() { mini.url.clone() } else { mini.title.clone() }, site))
     }
 
+    /// The mini window's load of a plain-HTTP address failed after the upgrade to HTTPS: its tab
+    /// shows the HTTPS page.
+    fn mini_https_failed(&self, data: &Value) -> bool {
+        use browser_core::https_page::{Failure, Upgrade};
+        let text = |k: &str| data[k].as_str().unwrap_or_default();
+        let (Some(mini), Ok(failed)) = (self.mini.as_ref(), Url::parse(text("url"))) else { return false };
+        let Ok(asked) = Url::parse(&mini.url) else { return false };
+        let level = self.core.level(false, mini.profile, Some(&failed)).unwrap_or(shield::ShieldLevel::Lockdown);
+        let failure = Failure::from_event(data["domain"].as_str(), data["code"].as_i64(), text("message"));
+        Upgrade::asked(&asked).failed(&failed, level, failure, "").is_some()
+    }
+
     /// The mini window page's events; returns the commands its view gets back.
     pub fn mini_event(&mut self, name: &str, data: &Value) -> Vec<(&'static str, Value)> {
         let text = |k: &str| data[k].as_str().unwrap_or_default().to_owned();
@@ -86,6 +98,7 @@ impl<D: Platform> Shell<D> {
             EVENT => self.mini = None,
             // The mini window shows no warning, error or certificate page, notice or new view, so a tab
             // that does opens the address as a link.
+            "failed" if self.mini_https_failed(data) => self.mini_to_tab(),
             "blocked" | "popup" | "certificate_error" | "crashed" if data["popup"] != Value::Bool(true) => {
                 if let Some(mini) = self.mini.as_mut().filter(|_| !text("url").is_empty()) {
                     mini.url = text("url");
@@ -97,6 +110,7 @@ impl<D: Platform> Shell<D> {
                 let profile = self.mini.as_ref().map(|m| (false, m.profile));
                 self.download(MINI_KEY, profile, data, browser_core::now());
             }
+            "pullReload" => return vec![("reload", Value::Null)],
             "prompt" => return data["id"].as_u64().map(|id| ("answer", json!({ "id": id, "accept": false }))).into_iter().collect(),
             "committed" | "finished" if !text("url").is_empty() => {
                 if let Some(mini) = self.mini.as_mut() {

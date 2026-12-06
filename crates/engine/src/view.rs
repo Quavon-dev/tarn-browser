@@ -353,6 +353,17 @@ impl WebView {
         both!(self, v => v.forward())
     }
 
+    /// The back (`true`) or forward list, nearest page first, read when the user asks to see it.
+    pub fn history_list(&self, back: bool) -> Vec<crate::view_policy::HistoryItem> {
+        both!(self, v => v.history_list(back))
+    }
+
+    /// Goes to the page `offset` entries back (negative) or forward in the tab's list, if that
+    /// entry still holds `url`.
+    pub fn go_to_history(&self, offset: i32, url: &Url) {
+        both!(self, v => v.go_to_history(offset, url))
+    }
+
     pub fn reload_from_origin(&self) {
         both!(self, v => v.reload_from_origin())
     }
@@ -371,6 +382,10 @@ impl WebView {
 
     pub fn zoom(&self) -> f64 {
         both!(self, v => v.zoom())
+    }
+
+    pub fn page_colour(&self) -> Option<u32> {
+        webkit_only!(self, v => v.page_colour(), None)
     }
 
     pub fn set_zoom(&self, zoom: f64) {

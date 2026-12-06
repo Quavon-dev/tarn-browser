@@ -90,6 +90,8 @@ pub enum Command {
     TogglePin,
     ToggleMute,
     ShowHistory,
+    BackHistory,
+    ForwardHistory,
     RenameTab,
     ResetTitle,
     ReturnToPinned,
@@ -143,9 +145,13 @@ pub enum Command {
     MakeLiveFolder,
     OpenLiveSource,
     StopLiveFolder,
+    AddQuickLink,
+    ToggleQuickLinks,
+    OpenNotes,
+    OpenSnippets,
 }
 
-pub const COMMANDS: [(&str, &str, Command); 92] = [
+pub const COMMANDS: [(&str, &str, Command); 98] = [
     ("Settings", "preferences options", Command::Settings),
     ("Open File\u{2026}", "local disk html pdf image text document view", Command::OpenFile),
     ("New Tab Group", "group", Command::NewGroup),
@@ -185,6 +191,8 @@ pub const COMMANDS: [(&str, &str, Command); 92] = [
     ("Pin or Unpin Tab", "", Command::TogglePin),
     ("Mute or Unmute Site", "sound audio silence", Command::ToggleMute),
     ("Show History", "visited", Command::ShowHistory),
+    (crate::page_history::BACK_COMMAND, "previous pages back list go to visited", Command::BackHistory),
+    (crate::page_history::FORWARD_COMMAND, "next pages forward list go to visited", Command::ForwardHistory),
     ("Rename Tab", "title name", Command::RenameTab),
     ("Reset Tab Title", "rename name", Command::ResetTitle),
     ("Return to Pinned URL", "home back pinned", Command::ReturnToPinned),
@@ -238,6 +246,10 @@ pub const COMMANDS: [(&str, &str, Command); 92] = [
     (crate::live_folder::MAKE_LIVE, "folder feed rss atom github pull requests issues", Command::MakeLiveFolder),
     (crate::live_folder::OPEN_SOURCE, "live folder feed refresh update", Command::OpenLiveSource),
     (crate::live_folder::STOP, "live folder feed stop", Command::StopLiveFolder),
+    ("Add Quick Link\u{2026}", "start page new tab site tile favorite", Command::AddQuickLink),
+    ("Show or Hide Quick Links", "start page new tab sites tiles favorites", Command::ToggleQuickLinks),
+    ("Open Notes", "library write ideas markdown export", Command::OpenNotes),
+    ("Open Snippets", "library text expansion templates signature edit", Command::OpenSnippets),
 ];
 
 impl Command {
@@ -279,6 +291,10 @@ pub struct State {
     pub side_panel: bool,
     /// Whether the folder of the active tab is live (`live_folder::active_folder`).
     pub live_folder: Option<bool>,
+    /// Whether the active tab can go back and forward.
+    pub back: bool,
+    pub forward: bool,
+    pub quick_links: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -301,7 +317,7 @@ impl State {
             TogglePin => tab && !self.pin_blocked,
             ToggleSplitView => tab && !self.split,
             CloseSplit | FocusNextPane | FocusPreviousPane | SwapPanes | RotateSplitLayout | RemoveFromSplitView => self.split,
-            SaveSnapshot | Snapshots | SetUpTarn | ShareSpace | ImportSpace => !self.private,
+            SaveSnapshot | Snapshots | SetUpTarn | ShareSpace | ImportSpace | AddQuickLink | OpenNotes | OpenSnippets => !self.private,
             OpenInTarn => self.mini_window,
             CloseSidePanel => self.side_panel,
             MakeLiveFolder => self.live_folder == Some(false),
@@ -316,6 +332,8 @@ impl State {
             SleepOthers => tab && self.sleep_others,
             CloseAllTabs => self.unpinned,
             StopLoading => tab && self.loading,
+            BackHistory => tab && self.back,
+            ForwardHistory => tab && self.forward,
             ToastAction => self.toast.is_some(),
             SiteSettings | ReloadFromOrigin => tab && !self.no_page,
             ReloadInChromium | ReloadInWebKit => tab,
@@ -332,6 +350,7 @@ impl State {
         match command {
             Command::TogglePin => pick(self.pinned, "Unpin Tab", "Pin Tab"),
             Command::ToggleMute => pick(self.muted == Some(true), "Unmute Site", "Mute Site"),
+            Command::ToggleQuickLinks => pick(self.quick_links, "Hide Quick Links", "Show Quick Links"),
             Command::Reader if self.reader.is_some() => pick(self.reader == Some(true), "Hide Reader", "Show Reader"),
             Command::ToastAction => self.toast.clone().unwrap_or_default(),
             _ => command.label().to_owned(),
@@ -353,6 +372,12 @@ pub fn ranked(query: &str, state: &State, offered: impl Fn(Command) -> bool, ext
 pub fn rows(query: &str, state: State, offered: impl Fn(Command) -> bool, extra: &[(String, &str)]) -> Vec<(String, Row)> {
     let room = if listing(query) { usize::MAX } else { PLAIN_ROOM };
     ranked(query, &state, offered, extra).into_iter().take(room).collect()
+}
+
+/// The keys said under a list of suggestions and what each does, as key and name: on a row's
+/// actions, Esc goes back and nothing opens more actions.
+pub fn footer_hints(on_actions: bool) -> &'static [(&'static str, &'static str)] {
+    if on_actions { &[("esc", "Back"), ("\u{21a9}", "Open")] } else { &[("\u{21a9}", "Open"), ("\u{2192}", "Actions")] }
 }
 
 /// Whether the command bar shows `sections` instead of ranked rows: nothing typed yet.
@@ -403,7 +428,7 @@ fn page_detail(url: &str) -> String {
 pub fn sections(state: &State, offered: impl Fn(Command) -> bool, data: &Data) -> Vec<(Section, Vec<Entry>)> {
     let command = |c: Command| Entry { item: Item::Command(c), label: state.name(c), detail: String::new() };
     let usable = |c: &&Command| state.shows(**c) && offered(**c);
-    let now: Vec<Entry> = NOW.iter().filter(usable).take(NOW_ROWS).map(|c| command(*c)).collect();
+    let now: Vec<Entry> = NOW.iter().filter(|_| !state.no_page).filter(usable).take(NOW_ROWS).map(|c| command(*c)).collect();
     let tab = |t: &Tab| Entry { item: Item::Tab(t.id), label: display_title(&t.custom_title, &t.title, &t.url), detail: "Switch to Tab".to_owned() };
     let mut shown: HashSet<&str> = HashSet::new();
     let mut favorites: Vec<Entry> = Vec::new();
@@ -492,6 +517,14 @@ pub fn shake(t: f32) -> f32 {
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_footer_offers_a_way_back_from_a_rows_actions() {
+        let names = |on: bool| footer_hints(on).iter().map(|(_, name)| *name).collect::<Vec<_>>();
+        assert_eq!(names(false), ["Open", "Actions"]);
+        assert_eq!(names(true), ["Back", "Open"]);
+        assert_eq!(footer_hints(true)[0].0, "esc");
+    }
+
     fn names(query: &str, state: State) -> Vec<String> {
         rows(query, state, |_| true, &[]).into_iter().map(|(n, _)| n).collect()
     }
@@ -568,6 +601,14 @@ mod tests {
     }
 
     #[test]
+    fn page_history_is_offered_only_where_the_tab_can_go_that_way() {
+        assert!(names("back history", State::default()).is_empty());
+        assert_eq!(names("back history", State { back: true, ..State::default() }), ["Show Back History"]);
+        assert_eq!(names("forward history", State { forward: true, ..State::default() }), ["Show Forward History"]);
+        assert!(names("forward history", State { forward: true, no_tab: true, ..State::default() }).is_empty());
+    }
+
+    #[test]
     fn tab_commands_need_a_tab_and_page_commands_a_page() {
         let none = State { no_tab: true, ..State::default() };
         assert!(names("copy link", none.clone()).is_empty());
@@ -596,6 +637,12 @@ mod tests {
         assert_eq!(names("> mini window", State { mini_window: true, ..State::default() }), ["Open Mini Window in Tarn"]);
         let close = |state: State| names("> close side panel", state).iter().any(|n| n == "Close Side Panel");
         assert!(!close(State::default()) && close(State { side_panel: true, ..State::default() }), "only while a side panel shows");
+    }
+
+    #[test]
+    fn quick_links_are_named_by_their_state_and_added_outside_private_spaces() {
+        assert_eq!(names("> quick links", State { quick_links: true, ..State::default() }), ["Hide Quick Links", "Add Quick Link\u{2026}"]);
+        assert_eq!(names("> quick links", State { private: true, ..State::default() }), ["Show Quick Links"]);
     }
 
     #[test]
@@ -705,6 +752,8 @@ mod tests {
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].0, Section::QuickActions);
         assert!(found[0].1.iter().all(|e| !matches!(e.item, Item::Command(Command::Settings | Command::ReopenClosedTab | Command::Ask))));
+        let blank = sections(&State { no_page: true, ..State::default() }, |_| true, &data);
+        assert!(blank.iter().all(|(s, _)| *s != Section::Now), "a blank new tab has no page to copy, bookmark, pin or read");
         assert!(sectioned("  ") && !sectioned("a"));
     }
 

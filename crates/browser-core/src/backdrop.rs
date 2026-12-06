@@ -20,6 +20,9 @@ pub const MAX_COLORS: usize = 4;
 pub const CARD_PAD: f32 = 24.;
 pub const CARD_DIM: f32 = 0.3;
 pub const SCRIM: f32 = 0.5;
+pub const FOG_STRENGTH: f32 = 0.5;
+pub const SCRIM_FEATHER: f32 = 40.;
+const FEATHER_STEPS: usize = 20;
 /// Advance and line height of the monospace text prims, per pixel of font size.
 pub const CELL: (f32, f32) = (0.602, 1.1);
 pub const FOG_SIZE: f32 = 10.;
@@ -67,14 +70,15 @@ pub enum Paint {
 }
 
 /// What the shells paint, in order. `Text` is one line of monospace text at `size` pixels with its
-/// top-left at `origin`; `Scrim` is filled with the shell's page colour at `alpha`.
+/// top-left at `origin`; `Scrim` is filled with the shell's page colour at `alpha` and fades out over
+/// `feather` past its edge.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Prim {
     Rect { rect: Rect, radius: f32, paint: Paint },
     Circle { center: (f32, f32), radius: f32, paint: Paint },
     Line { from: (f32, f32), to: (f32, f32), width: f32, color: u32 },
     Text { origin: (f32, f32), text: String, size: f32, color: u32 },
-    Scrim { rect: Rect, radius: f32, alpha: f32 },
+    Scrim { rect: Rect, radius: f32, alpha: f32, feather: f32 },
 }
 
 /// The pointer over the start page backdrop, in memory only.
@@ -265,6 +269,16 @@ impl Scene {
         self.layers.iter().any(Layer::reacts)
     }
 
+    /// Whether shells give it the pointer and taps: it reacts, and motion is not reduced, which draws one still frame.
+    pub fn takes_input(&self, reduce: bool) -> bool {
+        !reduce && self.reacts()
+    }
+
+    pub fn strength(&self) -> f32 {
+        let todays_fog = !self.layers.is_empty() && self.layers.iter().all(|l| !l.dims);
+        if todays_fog { FOG_STRENGTH } else { 1. }
+    }
+
     /// Whether frames change over time, so shells keep redrawing.
     pub fn moves(&self) -> bool {
         self.reacts() || self.layers.iter().any(|l| l.speed > 0.)
@@ -370,7 +384,8 @@ fn split_line(from: (f32, f32), to: (f32, f32), width: f32, color: u32, guard: R
 /// The box a prim may paint in.
 pub fn bounds(prim: &Prim) -> Rect {
     match prim {
-        Prim::Rect { rect, .. } | Prim::Scrim { rect, .. } => *rect,
+        Prim::Rect { rect, .. } => *rect,
+        Prim::Scrim { rect, feather, .. } => rect.pad(*feather),
         Prim::Circle { center, radius, .. } => Rect::new(center.0 - radius, center.1 - radius, 2. * radius, 2. * radius),
         Prim::Line { from, to, width, .. } => {
             let (x, y) = (from.0.min(to.0) - width / 2., from.1.min(to.1) - width / 2.);
@@ -392,6 +407,28 @@ pub fn alpha(prim: &Prim) -> f32 {
         Prim::Line { color, .. } | Prim::Text { color, .. } => alpha_of(*color),
         Prim::Scrim { alpha, .. } => *alpha,
     }
+}
+
+/// A feathered scrim as nested fills, outermost first, for a shell that cannot blur: where each
+/// one is laid over the next, together they dim `rect` by at least `alpha` and fade out over
+/// `feather`. The innermost fill is sized as if the canvas truncated every alpha to 8 bits, so
+/// `rect` is never dimmed less than `alpha`.
+pub fn feather_steps(rect: Rect, radius: f32, alpha: f32, feather: f32) -> impl Iterator<Item = (Rect, f32, f32)> {
+    let strength = |j: usize| {
+        let t = 1. - j as f32 / (FEATHER_STEPS + 1) as f32;
+        alpha * t * t * (3. - 2. * t)
+    };
+    let outer: Vec<(Rect, f32, f32)> = (1..=FEATHER_STEPS)
+        .rev()
+        .map(|j| {
+            let pad = feather * j as f32 / FEATHER_STEPS as f32;
+            let beyond = if j == FEATHER_STEPS { 0. } else { strength(j + 1) };
+            (rect.pad(pad), radius + pad, 1. - (1. - strength(j)) / (1. - beyond))
+        })
+        .collect();
+    let kept: f32 = outer.iter().map(|(.., a)| 1. - (a * 255.).floor() / 255.).product();
+    let inner = ((1. - (1. - alpha) / kept) * 255.).ceil() / 255.;
+    outer.into_iter().chain(std::iter::once((rect, radius, inner.clamp(0., 1.))))
 }
 
 fn distance(a: (f32, f32), b: (f32, f32)) -> f32 {
@@ -496,7 +533,7 @@ fn compose(scene: &Scene, size: (f32, f32), card: Rect, t: f32, input: &Input, c
     }
     let mut prims: Vec<Prim> = layers.into_iter().flat_map(|(out, _)| out.into_iter().map(|(p, _)| p)).collect();
     if covered {
-        prims.push(Prim::Scrim { rect: guard, radius: CARD_PAD, alpha: SCRIM });
+        prims.push(Prim::Scrim { rect: guard, radius: CARD_PAD, alpha: SCRIM, feather: SCRIM_FEATHER });
     }
     prims
 }
@@ -1120,6 +1157,14 @@ mod tests {
     }
 
     #[test]
+    fn todays_fog_is_drawn_at_half_strength_and_a_backdrop_file_in_full() {
+        assert_eq!(Scene::fog(&Tokens::DARK).strength(), FOG_STRENGTH);
+        assert_eq!(Scene { layers: vec![Layer::new(Kind::named("glyphs").unwrap())] }.strength(), 1.);
+        assert_eq!(Scene { layers: vec![Layer::new(Kind::named("creature").unwrap())] }.strength(), 1.);
+        assert_eq!(Scene::default().strength(), 1.);
+    }
+
+    #[test]
     fn glyphs_keep_the_fog_frame_rate_and_still_scenes_stop() {
         use std::time::Duration;
         assert_eq!(Scene::fog(&Tokens::DARK).period(), Duration::from_secs_f32(fog::FRAME));
@@ -1161,6 +1206,23 @@ mod tests {
     }
 
     #[test]
+    fn feather_steps_dim_the_rect_by_alpha_and_fade_out() {
+        let rect = CARD.pad(CARD_PAD);
+        let steps: Vec<(Rect, f32, f32)> = feather_steps(rect, CARD_PAD, SCRIM, SCRIM_FEATHER).collect();
+        assert_eq!(steps.last().map(|(r, radius, _)| (*r, *radius)), Some((rect, CARD_PAD)));
+        assert_eq!(steps[0].0, rect.pad(SCRIM_FEATHER));
+        let dim = |x: f32, alpha: &dyn Fn(f32) -> f32| 1. - steps.iter().filter(|(r, ..)| r.x <= x).fold(1., |kept, (.., a)| kept * (1. - alpha(*a)));
+        let at = |x: f32| dim(x, &|a| a);
+        let inside = rect.x + 1.;
+        assert!((SCRIM..SCRIM + 0.03).contains(&at(inside)), "{}", at(inside));
+        assert!(dim(inside, &|a| (a * 255.).floor() / 255.) >= SCRIM, "a canvas that truncates alpha still dims the card fully");
+        let fade: Vec<f32> = (0..=SCRIM_FEATHER as usize).map(|d| at(rect.x - d as f32 - 0.5)).collect();
+        assert!(fade.windows(2).all(|w| w[1] <= w[0] && w[0] - w[1] < 0.06), "{fade:?}");
+        assert_eq!(at(rect.x - SCRIM_FEATHER - 1.), 0.);
+        assert!(steps.iter().all(|(.., a)| (0. ..1.).contains(a)));
+    }
+
+    #[test]
     fn the_card_stays_readable() {
         for scene in [every_kind(), Scene { layers: vec![layer("glyphs", |_| {})] }, Scene { layers: vec![layer("grid", |_| {}), layer("waves", |_| {})] }] {
             for t in [0.5, 3., 20.] {
@@ -1175,7 +1237,7 @@ mod tests {
                     }
                 }
                 assert!(touched);
-                assert_eq!(prims.last(), Some(&Prim::Scrim { rect: guard, radius: CARD_PAD, alpha: SCRIM }), "a scrim behind the card");
+                assert_eq!(prims.last(), Some(&Prim::Scrim { rect: guard, radius: CARD_PAD, alpha: SCRIM, feather: SCRIM_FEATHER }), "a scrim behind the card");
             }
         }
         let far = Rect::new(-500., -500., 10., 10.);
@@ -1234,6 +1296,7 @@ mod tests {
         let still_frame = still(&scene, SIZE, CARD);
         assert_eq!(still_frame, frame(&scene, SIZE, CARD, STILL, &Input::default()));
         assert_eq!(still_frame, still(&scene, SIZE, CARD));
+        assert!(scene.takes_input(false) && !scene.takes_input(true), "reduced motion takes no pointer or taps");
     }
 
     #[test]
@@ -1310,7 +1373,7 @@ mod tests {
         for prims in run(&mut stage, (2560., 1440.), 12, &Input::default()) {
             assert!(prims.len() <= MAX_PRIMS + 1, "{}", prims.len());
             let guard = CARD.pad(CARD_PAD);
-            assert_eq!(prims.last(), Some(&Prim::Scrim { rect: guard, radius: CARD_PAD, alpha: SCRIM }));
+            assert_eq!(prims.last(), Some(&Prim::Scrim { rect: guard, radius: CARD_PAD, alpha: SCRIM, feather: SCRIM_FEATHER }));
             for p in &prims[..prims.len() - 1] {
                 let b = bounds(p);
                 assert!([b.x, b.y, b.w, b.h].iter().all(|v| v.is_finite()));

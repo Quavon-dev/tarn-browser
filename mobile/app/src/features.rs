@@ -44,7 +44,24 @@ impl<D: Platform> Shell<D> {
         }
     }
 
+    /// The Gestures layout's tip that fits now, if the profile's hint throttle allows one and no
+    /// notice shows; none in a private space or a burner tab.
+    pub fn gesture_hint(&self, typing: bool) -> Option<browser_core::hints::Gesture> {
+        if self.notice.is_some() {
+            return None;
+        }
+        let at = browser_core::hints::Moment { tabs: self.tab_count(), loads: self.finished_loads };
+        self.core.gesture_hint(self.model.profile(), at, browser_core::now(), typing)
+    }
+
+    pub fn gesture_learned(&self, gesture: browser_core::hints::Gesture) {
+        self.core.gesture_learned(self.model.profile(), gesture);
+    }
+
     pub fn notice_tone(&self) -> browser_core::toast::Tone {
+        if self.can_undo() {
+            return browser_core::toast::Tone::Undo;
+        }
         self.tone.as_ref().filter(|(text, _)| self.notice.as_ref() == Some(text)).map_or_else(Default::default, |(_, tone)| *tone)
     }
 
@@ -102,13 +119,18 @@ impl<D: Platform> Shell<D> {
         self.core.restore_downloads(private, id, &list);
     }
 
-    pub(crate) fn download_notice(&mut self, text: String, warns: bool) {
-        browser_core::toast::push_notice(&mut self.download_notices, (text, warns), |n| n.1);
+    pub(crate) fn download_notice(&mut self, text: String, tone: browser_core::toast::Tone) {
+        browser_core::toast::push_notice(&mut self.download_notices, (text, tone), |n| n.1 == browser_core::toast::Tone::Warning);
+        self.show_download_notice();
+    }
+
+    pub(crate) fn show_download_notice(&mut self) {
         self.notice = self.download_notices.first().map(|n| n.0.clone());
+        self.tone = self.download_notices.first().map(|(text, tone)| (text.clone(), *tone));
     }
 
     pub fn notice_held(&self) -> bool {
-        self.download_notices.first().is_some_and(|(text, warns)| *warns && self.notice.as_ref() == Some(text))
+        self.download_notices.first().is_some_and(|(text, tone)| *tone == browser_core::toast::Tone::Warning && self.notice.as_ref() == Some(text))
     }
 
     pub fn dismiss_notice(&mut self) {
@@ -119,7 +141,7 @@ impl<D: Platform> Shell<D> {
         if self.download_notices.first().is_some_and(|(text, _)| self.notice.as_ref() == Some(text)) {
             self.download_notices.remove(0);
         }
-        self.notice = self.download_notices.first().map(|n| n.0.clone());
+        self.show_download_notice();
     }
 
     pub fn undo_close(&mut self) -> bool {
@@ -507,6 +529,11 @@ impl<D: Platform> Shell<D> {
         saved
     }
 
+    pub fn bookmarks(&self) -> Vec<Bookmark> {
+        let Some(id) = self.profile_id() else { return Vec::new() };
+        self.store().bookmarks(id).unwrap_or_default()
+    }
+
     pub fn reading_list(&self) -> Vec<Bookmark> {
         let Some(id) = self.profile_id() else { return Vec::new() };
         bookmarks::reading_list_pages(self.store().bookmarks(id).unwrap_or_default())
@@ -630,6 +657,9 @@ impl<D: Platform> Shell<D> {
 
     pub fn set_switch(&mut self, switch: browser_core::prefs::Switch, on: bool) {
         switch.set(&self.core.disk, on);
+        if switch == browser_core::prefs::ORIGINAL_LOGO && !D::private_process() {
+            crate::platform::set_app_icon(on);
+        }
     }
 
     pub fn set_choice(&mut self, switch: browser_core::prefs::Switch, on: bool) {

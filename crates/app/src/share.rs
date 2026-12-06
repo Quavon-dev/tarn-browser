@@ -247,7 +247,7 @@ impl ShareMenuWindow {
             _ => icon(glyph, 15., if self.enabled(entry) { Theme::muted() } else { Theme::faint() }).into_any_element(),
         };
         let keys = Self::shortcut(entry, cx);
-        list_row(("share", ix), self.selected == Some(ix))
+        let row = list_row(("share", ix), self.selected == Some(ix))
             .h(px(ROW))
             .mx(px(PAD))
             .px_2()
@@ -255,8 +255,8 @@ impl ShareMenuWindow {
             .when(!self.enabled(entry), |d| d.text_color(Theme::faint()))
             .child(div().flex_1().one_line(label))
             .when(!keys.is_empty(), |d| d.child(div().text_size(px(TEXT_SMALL)).text_color(Theme::faint()).child(keys)))
-            .on_click(cx.listener(move |this, _, window, cx| this.choose(entry, window, cx)))
-            .into_any_element()
+            .on_click(cx.listener(move |this, _, window, cx| this.choose(entry, window, cx)));
+        ui::motion::stagger_in(row, ("share-in", ix), ix, reduce)
     }
 
     fn header(&self, favicon: AnyElement) -> gpui::Div {
@@ -278,11 +278,18 @@ fn display_url(url: &str) -> String {
 }
 
 impl Render for ShareMenuWindow {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let under = self.main.and_then(|main| ui::glass::page_under(main.window_id(), window.bounds()));
+        ui::glass::over_page(browser_core::theme::GlassPopup::Focused, under, || self.card(window, cx))
+    }
+}
+
+impl ShareMenuWindow {
+    fn card(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let reduce = self.reduce(cx);
         let favicon = self.browser.upgrade().map(|b| crate::sidebar::site_icon(b.read(cx), &self.url, 28.)).unwrap_or_else(|| div().into_any_element());
         let mut ix = 0;
-        let mut list = div().flex().flex_col();
+        let mut list = ui::glide::rows("share-glide", div().flex().flex_col());
         for (n, group) in GROUPS.iter().enumerate() {
             if n > 0 {
                 list = list.child(div().h(px(1.)).mx_3().bg(Theme::separator()));

@@ -10,6 +10,7 @@ pub const DROP: f32 = 24.;
 pub const FLING: f32 = 550.;
 pub const RESISTANCE: f32 = 0.25;
 pub const MAX_LIFT: f32 = 72.;
+pub const STEP: f32 = 48.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Axis {
@@ -50,6 +51,30 @@ pub fn released(axis: Axis, (dx, dy): (f32, f32), (vx, vy): (f32, f32), width: f
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    Back,
+    Forward,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Across {
+    Switch(Swipe),
+    Step(Step),
+}
+
+pub fn across(on_page: bool, (dx, vx): (f32, f32), width: f32, (back, forward): (bool, bool)) -> Option<Across> {
+    if !on_page {
+        return released(Axis::Sideways, (dx, 0.), (vx, 0.), width, false).map(Across::Switch);
+    }
+    let far = dx.abs() >= STEP || (vx.abs() >= FLING && vx.signum() == dx.signum());
+    match far.then_some(if dx > 0. { Step::Back } else { Step::Forward })? {
+        Step::Back if back => Some(Across::Step(Step::Back)),
+        Step::Forward if forward => Some(Across::Step(Step::Forward)),
+        _ => None,
+    }
+}
+
 pub fn neighbour<T: Copy + PartialEq>(order: &[T], active: Option<T>, swipe: Swipe) -> Option<T> {
     let at = order.iter().position(|k| Some(*k) == active)?;
     match swipe {
@@ -63,14 +88,123 @@ pub fn follow(dx: f32, has_neighbour: bool) -> f32 {
     if has_neighbour { dx } else { dx * RESISTANCE }
 }
 
+pub fn pages(dx: f32, width: f32, previous: bool, next: bool) -> [f32; 3] {
+    let shown = follow(dx, if dx < 0. { next } else { previous });
+    [shown - width, shown, shown + width]
+}
+
 pub fn lift(dy: f32) -> f32 {
     (dy * 0.5).clamp(-MAX_LIFT, 0.)
+}
+
+pub const TUCK: f32 = 32.;
+pub const REVEAL: f32 = 16.;
+pub const AT_TOP: f32 = 4.;
+pub const SCROLL_EVERY_MS: u64 = 100;
+pub const FLING_GAP_MS: u64 = 100;
+pub const FLING_MS: u64 = 2500;
+
+pub fn scroll_due(last: Option<(f32, bool)>, since_ms: u64, (y, end): (f32, bool)) -> bool {
+    last.is_none_or(|(last, was_end)| y != last && (since_ms >= SCROLL_EVERY_MS || (y <= AT_TOP && last > AT_TOP) || (end && !was_end)))
+}
+
+pub fn by_user(dragged: bool, holding: bool, since_release_ms: u64, since_last_ms: u64) -> bool {
+    dragged && (holding || (since_release_ms <= FLING_MS && since_last_ms <= FLING_GAP_MS))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Scene<K> {
+    pub tab: Option<K>,
+    pub loading: bool,
+    pub typing: bool,
+    pub covered: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct Follow<K> {
+    turn: Option<f32>,
+    scene: Scene<K>,
+}
+
+impl<K> Default for Follow<K> {
+    fn default() -> Self {
+        Follow { turn: None, scene: Scene { tab: None, loading: false, typing: false, covered: false } }
+    }
+}
+
+impl<K: Copy + PartialEq> Follow<K> {
+    pub fn seen(&mut self, scene: Scene<K>) -> bool {
+        let before = std::mem::replace(&mut self.scene, scene);
+        let shows = scene.typing || scene.covered || before.tab != scene.tab || (scene.loading && !before.loading);
+        if shows {
+            self.turn = None;
+        }
+        shows
+    }
+
+    pub fn folded(&mut self) {
+        self.turn = None;
+    }
+
+    pub fn scrolled(&mut self, y: f32, end: bool, tucked: bool) -> Option<bool> {
+        if self.scene.typing || self.scene.covered {
+            return None;
+        }
+        if y <= AT_TOP || end {
+            self.turn = Some(y);
+            return tucked.then_some(false);
+        }
+        let turn = self.turn.map_or(y, |t| if tucked { t.max(y) } else { t.min(y) });
+        let flips = if tucked { turn - y >= REVEAL } else { y - turn >= TUCK };
+        self.turn = Some(if flips { y } else { turn });
+        flips.then_some(!tucked)
+    }
+}
+
+pub const TAP_MS: f64 = 500.;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Press {
+    id: u32,
+    at: (f32, f32),
+    since: f64,
+    spoiled: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Tap(Option<Press>);
+
+impl Tap {
+    pub fn down(&mut self, id: u32, at: (f32, f32), ms: f64, fingers: usize) {
+        match &mut self.0 {
+            Some(press) if press.id != id && ms - press.since <= TAP_MS => press.spoiled = true,
+            _ => self.0 = Some(Press { id, at, since: ms, spoiled: fingers > 1 }),
+        }
+    }
+
+    pub fn moved(&mut self, id: u32, (x, y): (f32, f32)) {
+        if let Some(press) = self.0.as_mut().filter(|p| p.id == id && axis(x - p.at.0, y - p.at.1).is_some()) {
+            press.spoiled = true;
+        }
+    }
+
+    pub fn up(&mut self, id: u32, at: (f32, f32), ms: f64) -> Option<(f32, f32)> {
+        self.moved(id, at);
+        let press = self.0.filter(|p| p.id == id)?;
+        self.0 = None;
+        (!press.spoiled && ms - press.since <= TAP_MS).then_some(press.at)
+    }
+
+    pub fn cancel(&mut self) {
+        self.0 = None;
+    }
 }
 
 pub const CLOSE_SHARE: f32 = 0.3;
 pub const DECK_REACH: i32 = 3;
 pub const DECK_GAP: f32 = 24.;
 pub const STILLS_KEPT: usize = 8;
+const STILL_SCALE: f32 = 2.;
 const PROJECTION: f32 = 0.12;
 const PNG: &str = "data:image/png;base64,";
 
@@ -113,10 +247,24 @@ impl<K> Default for Stills<K> {
     }
 }
 
+pub fn still_bound(width: f32, height: f32) -> (u32, u32) {
+    let side = |v: f32| (v.max(1.) * STILL_SCALE).ceil() as u32;
+    (side(width), side(height))
+}
+
 impl<K: Copy + PartialEq> Stills<K> {
-    pub fn ask(&mut self, key: K, seq: u64) {
+    pub fn ask(&mut self, key: K, seq: u64, private: bool) -> bool {
         self.asked.retain(|(k, _)| *k != key);
+        if private {
+            self.kept.retain(|(k, _)| *k != key);
+            return false;
+        }
         self.asked.push((key, seq));
+        true
+    }
+
+    pub fn awaits(&self, key: K, seq: Option<u64>) -> bool {
+        seq.is_some_and(|seq| self.asked.contains(&(key, seq)))
     }
 
     pub fn answer(&mut self, key: K, seq: Option<u64>, png: Option<&str>) -> bool {
@@ -140,6 +288,11 @@ impl<K: Copy + PartialEq> Stills<K> {
         self.kept.retain(|(k, _)| live.contains(k));
         self.asked.retain(|(k, _)| live.contains(k));
     }
+
+    pub fn forget(&mut self, key: K) {
+        self.kept.retain(|(k, _)| *k != key);
+        self.asked.retain(|(k, _)| *k != key);
+    }
 }
 
 #[cfg(test)]
@@ -155,6 +308,51 @@ mod tests {
     }
 
     #[test]
+    fn a_tap_is_one_quick_finger_that_never_leaves_the_slop() {
+        let mut tap = Tap::default();
+        tap.down(1, (100., 100.), 0., 1);
+        tap.moved(1, (104., 97.));
+        assert_eq!(tap.up(1, (103., 98.), 120.), Some((100., 100.)));
+        assert_eq!(tap.up(1, (103., 98.), 130.), None);
+
+        tap.down(1, (100., 100.), 0., 1);
+        tap.moved(1, (160., 100.));
+        tap.moved(1, (101., 100.));
+        assert_eq!(tap.up(1, (100., 100.), 200.), None, "a drag that returns");
+
+        tap.down(1, (100., 100.), 0., 1);
+        assert_eq!(tap.up(1, (100., 100.), TAP_MS + 1.), None, "a hold");
+
+        tap.down(1, (100., 100.), 0., 1);
+        tap.down(2, (300., 400.), 40., 2);
+        assert_eq!(tap.up(2, (300., 400.), 80.), None, "the second finger");
+        assert_eq!(tap.up(1, (100., 100.), 90.), None, "the first of two");
+
+        tap.down(3, (50., 50.), 0., 2);
+        assert_eq!(tap.up(3, (50., 50.), 60.), None, "while another finger is down");
+
+        tap.down(4, (50., 50.), 0., 1);
+        tap.cancel();
+        assert_eq!(tap.up(4, (50., 50.), 60.), None, "a cancelled touch");
+    }
+
+    #[test]
+    fn a_touch_that_never_ended_does_not_spoil_later_taps() {
+        let mut tap = Tap::default();
+        tap.down(1, (100., 100.), 0., 1);
+        tap.down(2, (200., 200.), TAP_MS + 1., 1);
+        assert_eq!(tap.up(2, (200., 200.), TAP_MS + 50.), Some((200., 200.)), "a new id after the press went stale");
+
+        tap.down(3, (100., 100.), 0., 1);
+        tap.down(3, (150., 150.), 100., 1);
+        assert_eq!(tap.up(3, (150., 150.), 150.), Some((150., 150.)), "the same id going down again");
+
+        tap.down(4, (100., 100.), 0., 1);
+        tap.down(5, (200., 200.), TAP_MS + 1., 2);
+        assert_eq!(tap.up(5, (200., 200.), TAP_MS + 50.), None, "a stale press with its finger still down");
+    }
+
+    #[test]
     fn a_sideways_swipe_switches_once_far_or_fast_enough() {
         let width = 400.;
         assert_eq!(released(Axis::Sideways, (-120., 0.), (0., 0.), width, false), Some(Swipe::Next));
@@ -163,6 +361,21 @@ mod tests {
         assert_eq!(released(Axis::Sideways, (-60., 0.), (-900., 0.), width, false), Some(Swipe::Next), "a fling commits");
         assert_eq!(released(Axis::Sideways, (-60., 0.), (900., 0.), width, false), None, "turned back before lifting");
         assert_eq!(released(Axis::Sideways, (-300., 0.), (0., 0.), width, true), None, "a collapsed bar does not switch");
+    }
+
+    #[test]
+    fn a_swipe_from_the_page_pill_steps_through_history_and_from_the_bar_switches_tabs() {
+        let (width, both) = (400., (true, true));
+        assert_eq!(across(true, (60., 0.), width, both), Some(Across::Step(Step::Back)));
+        assert_eq!(across(true, (-60., 0.), width, both), Some(Across::Step(Step::Forward)));
+        assert_eq!(across(true, (20., 900.), width, both), Some(Across::Step(Step::Back)), "a flick steps");
+        assert_eq!(across(true, (30., 0.), width, both), None, "short and slow springs back");
+        assert_eq!(across(true, (20., -900.), width, both), None, "turned back before lifting");
+        assert_eq!(across(true, (60., 0.), width, (false, true)), None, "nothing to go back to");
+        assert_eq!(across(true, (-300., 0.), width, (true, false)), None, "nothing ahead, and no tab switch either");
+        assert_eq!(across(false, (-300., 0.), width, both), Some(Across::Switch(Swipe::Next)));
+        assert_eq!(across(false, (120., 0.), width, both), Some(Across::Switch(Swipe::Previous)));
+        assert_eq!(across(false, (60., 0.), width, both), None, "the bar keeps its longer switch distance");
     }
 
     #[test]
@@ -195,6 +408,15 @@ mod tests {
         assert_eq!(lift(-40.), -20.);
         assert_eq!(lift(-400.), -MAX_LIFT);
         assert_eq!(lift(30.), 0.);
+    }
+
+    #[test]
+    fn the_page_follows_the_finger_with_the_previous_tab_left_and_the_next_right() {
+        assert_eq!(pages(0., 400., true, true), [-400., 0., 400.]);
+        assert_eq!(pages(-100., 400., true, true), [-500., -100., 300.], "the next tab comes in from the right");
+        assert_eq!(pages(100., 400., true, true), [-300., 100., 500.], "the previous tab comes in from the left");
+        assert_eq!(pages(-100., 400., true, false), [-425., -25., 375.], "no next tab: the page resists");
+        assert_eq!(pages(100., 400., false, true), [-375., 25., 425.], "no previous tab: the page resists");
     }
 
     #[test]
@@ -249,11 +471,11 @@ mod tests {
         let mut stills = Stills::default();
         let png = "data:image/png;base64,AAAA";
         assert!(!stills.answer(1, Some(5), Some(png)), "never asked");
-        stills.ask(1, 5);
+        stills.ask(1, 5, false);
         assert!(!stills.answer(2, Some(5), Some(png)), "another tab's answer");
         assert!(stills.answer(1, Some(5), Some("data:text/html,<b>")), "answered, but not a PNG");
         assert_eq!(stills.get(1), None);
-        stills.ask(1, 6);
+        stills.ask(1, 6, false);
         assert!(stills.answer(1, Some(6), Some(png)));
         assert_eq!(stills.get(1).as_deref(), Some(png));
         let kept = stills.get(1).unwrap();
@@ -261,10 +483,118 @@ mod tests {
         stills.keep_only(&[2]);
         assert_eq!(stills.get(1), None);
         for key in 0..=STILLS_KEPT as u64 {
-            stills.ask(key, key);
+            stills.ask(key, key, false);
             stills.answer(key, Some(key), Some(png));
         }
         assert_eq!(stills.get(0), None, "the oldest goes past the limit");
         assert_eq!(stills.get(STILLS_KEPT as u64).as_deref(), Some(png));
+    }
+
+    #[test]
+    fn a_closed_tab_takes_its_still_and_its_pending_answer_along() {
+        let mut stills = Stills::default();
+        let png = "data:image/png;base64,AAAA";
+        stills.ask(1, 1, false);
+        assert!(stills.answer(1, Some(1), Some(png)));
+        stills.ask(1, 2, false);
+        stills.ask(2, 3, false);
+        assert!(stills.answer(2, Some(3), Some(png)));
+        stills.forget(1);
+        assert_eq!(stills.get(1), None, "a new tab that reuses the id starts without a still");
+        assert!(!stills.answer(1, Some(2), Some(png)), "the closed tab's late answer is not taken");
+        assert_eq!(stills.get(1), None);
+        assert_eq!(stills.get(2).as_deref(), Some(png), "other tabs keep theirs");
+    }
+
+    #[test]
+    fn a_private_tab_is_never_asked_and_keeps_no_still() {
+        let mut stills = Stills::default();
+        let png = "data:image/png;base64,AAAA";
+        assert!(!stills.ask(1, 1, true));
+        assert!(!stills.awaits(1, Some(1)));
+        assert!(!stills.answer(1, Some(1), Some(png)), "an answer nobody asked for is dropped");
+        assert_eq!(stills.get(1), None);
+        assert!(stills.ask(2, 2, false));
+        assert!(stills.awaits(2, Some(2)));
+        assert!(stills.answer(2, Some(2), Some(png)));
+        assert!(!stills.ask(2, 3, true), "a tab seen in a private space drops what it had");
+        assert_eq!(stills.get(2), None);
+    }
+
+    #[test]
+    fn a_still_is_bounded_to_twice_the_page_area() {
+        assert_eq!(still_bound(390., 664.5), (780, 1329));
+        assert_eq!(still_bound(0., -4.), (2, 2));
+    }
+
+    #[test]
+    fn reading_on_tucks_the_bar_and_a_little_scroll_up_brings_it_back() {
+        let mut follow = Follow::<u8>::default();
+        let mut tucked = false;
+        let mut to = |follow: &mut Follow<u8>, y: f32| {
+            let flip = follow.scrolled(y, false, tucked);
+            if let Some(t) = flip {
+                tucked = t;
+            }
+            flip
+        };
+        assert_eq!(to(&mut follow, 0.), None, "at the top and shown");
+        assert_eq!(to(&mut follow, 20.), None, "inside the dead zone");
+        assert_eq!(to(&mut follow, 10.), None, "jitter does nothing");
+        assert_eq!(to(&mut follow, 10. + TUCK), Some(true), "read on past the dead zone from where it turned");
+        assert_eq!(to(&mut follow, 400.), None, "stays tucked");
+        assert_eq!(to(&mut follow, 400. - REVEAL + 1.), None, "too little back");
+        assert_eq!(to(&mut follow, 400. - REVEAL), Some(false), "a little up shows it");
+        assert_eq!(to(&mut follow, 300.), None, "stays shown going up");
+        assert_eq!(to(&mut follow, 300. + TUCK - 1.), None);
+        assert_eq!(to(&mut follow, 300. + TUCK), Some(true));
+        assert_eq!(to(&mut follow, -30.), Some(false), "the top, even bouncing past it, shows it");
+        assert_eq!(to(&mut follow, AT_TOP), None);
+        assert_eq!(to(&mut follow, 200.), Some(true));
+        assert_eq!(follow.scrolled(900., true, true), Some(false), "the end of the page shows it");
+        assert_eq!(follow.scrolled(880., false, false), None, "the taller bar pulling the page back does not tuck it");
+    }
+
+    #[test]
+    fn a_load_a_switch_the_keyboard_or_a_cover_brings_the_bar_back() {
+        let page = Scene { tab: Some(1), loading: false, typing: false, covered: false };
+        let mut follow = Follow::default();
+        assert!(follow.seen(page), "the first tab");
+        assert!(!follow.seen(page), "nothing changed");
+        assert!(follow.seen(Scene { loading: true, ..page }), "a load");
+        assert!(!follow.seen(Scene { loading: true, ..page }), "still the same load");
+        assert!(!follow.seen(page), "a load ending keeps it as it is");
+        assert!(follow.seen(Scene { tab: Some(2), ..page }), "another tab");
+        assert!(follow.seen(Scene { tab: Some(2), typing: true, ..page }), "the keyboard");
+        assert_eq!(follow.scrolled(500., false, false), None, "no tucking while typing");
+        assert!(follow.seen(Scene { tab: Some(2), covered: true, ..page }), "a menu or the deck");
+        assert_eq!(follow.scrolled(500., false, false), None, "no tucking under a menu");
+        assert!(!follow.seen(Scene { tab: Some(2), ..page }));
+        assert_eq!(follow.scrolled(500., false, false), None, "a scroll after a reveal starts afresh");
+        assert_eq!(follow.scrolled(500. + TUCK, false, false), Some(true));
+        follow.folded();
+        assert_eq!(follow.scrolled(520., false, false), None, "the user's own swipe up starts afresh too");
+    }
+
+    #[test]
+    fn only_a_drag_and_the_fling_after_it_count_as_the_users_scroll() {
+        assert!(by_user(true, true, 0, 900), "dragging the page");
+        assert!(by_user(true, false, 16, 16), "its fling, frame after frame");
+        assert!(!by_user(true, false, 300, FLING_GAP_MS + 1), "the fling ended: a script's scroll after it");
+        assert!(!by_user(true, false, FLING_MS + 1, 16), "a page scrolling itself every frame after a drag");
+        assert!(!by_user(false, true, 0, 0), "a tap that jumps to a fragment");
+        assert!(!by_user(false, false, 0, 0), "find in page or a page's own scrolling");
+    }
+
+    #[test]
+    fn scroll_reports_are_throttled_but_reaching_the_top_always_counts() {
+        assert!(scroll_due(None, 0, (300., false)), "the first one");
+        assert!(!scroll_due(Some((300., false)), 16, (340., false)), "within one interval");
+        assert!(scroll_due(Some((300., false)), SCROLL_EVERY_MS, (340., false)));
+        assert!(!scroll_due(Some((300., false)), SCROLL_EVERY_MS, (300., false)), "nothing moved");
+        assert!(scroll_due(Some((300., false)), 16, (0., false)), "the top, at once");
+        assert!(!scroll_due(Some((0., false)), 16, (-3., false)), "already at the top");
+        assert!(scroll_due(Some((300., false)), 16, (340., true)), "the end, at once");
+        assert!(!scroll_due(Some((340., true)), 16, (360., true)), "already at the end");
     }
 }

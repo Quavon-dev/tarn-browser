@@ -6,14 +6,15 @@ cannot run code, reach the network, or hide or fake security UI (origin chip, "N
 Shield, prompts and warnings use a fixed palette no token reaches). Parsing and all rules live in
 `browser_core::theme`; the shells only apply the result.
 
-Tarn, Tarn Light and High Contrast are built in, because safe mode, the fallback for a theme that
-cannot be used and accessibility must work offline; every other theme of Tarn's is in the official
-catalog, `Quavon-dev/tarn-themes`, listed at themes.tarnbrowser.com. Its Install in Tarn button
-opens a confirmation in Settings › Appearance built from Tarn's own signed catalog copy, as the
-extension store's does (`docs/shared-core.md` §1); Settings › Appearance links the site and checks
-installed official themes for updates when asked. A pick of a theme that moved
-there (Graphite, Ember) becomes its official copy, installed from the file compiled into Tarn
-(`theme::RETIRED`), which is byte for byte the catalog's, so catalog updates and withdrawals reach it.
+Tarn, Tarn Light, High Contrast, Lake and Lake Light are built in, because safe mode, the fallback
+for a theme that cannot be used and accessibility must work offline, and Lake keeps the blue look
+Tarn had before Slate; every other theme of Tarn's is in the official catalog,
+`Quavon-dev/tarn-themes`, listed at themes.tarnbrowser.com. Its Install in Tarn button opens a
+confirmation in Settings › Appearance built from Tarn's own signed catalog copy, as the extension
+store's does (`docs/shared-core.md` §1); Settings › Appearance links the site and checks installed
+official themes for updates when asked. A pick of a theme that moved there (Graphite, Ember) becomes
+its official copy, installed from the file compiled into Tarn (`theme::RETIRED`), which is byte for
+byte the catalog's, so catalog updates and withdrawals reach it.
 
 Sources: built-in themes, the official catalog (signed index), a GitHub release asset named
 `theme.css`, a local file, the colour editor, your own CSS in Settings › Appearance, or the colour
@@ -38,8 +39,11 @@ Tokens (defaults are Tarn's dark theme; a missing or invalid one keeps its defau
 | Token | Value |
 |---|---|
 | `--tarn-backdrop`, `--tarn-sidebar` | colour or `linear-gradient(<angle>deg, <colour>, <colour>)` |
-| `--tarn-sidebar-edge`, `--tarn-space-label`, `--tarn-surface`, `--tarn-surface-edge`, `--tarn-page`, `--tarn-panel`, `--tarn-panel-nav`, `--tarn-panel-row`, `--tarn-separator`, `--tarn-control`, `--tarn-raised`, `--tarn-group`, `--tarn-hover`, `--tarn-pressed`, `--tarn-hairline`, `--tarn-text`, `--tarn-muted`, `--tarn-faint`, `--tarn-accent`, `--tarn-fog-1`, `--tarn-fog-2`, `--tarn-fog-3`, `--tarn-fog-4` | `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb()`, `rgba()`, `hsl()`, `hsla()` (numbers only), a CSS colour name or `transparent` |
+| `--tarn-sidebar-edge`, `--tarn-space-label`, `--tarn-surface`, `--tarn-surface-edge`, `--tarn-page`, `--tarn-panel`, `--tarn-panel-nav`, `--tarn-panel-row`, `--tarn-separator`, `--tarn-control`, `--tarn-raised`, `--tarn-group`, `--tarn-hover`, `--tarn-pressed`, `--tarn-hairline`, `--tarn-selected`, `--tarn-lit`, `--tarn-well`, `--tarn-well-edge`, `--tarn-ring`, `--tarn-text`, `--tarn-muted`, `--tarn-faint`, `--tarn-accent`, `--tarn-fog-1`, `--tarn-fog-2`, `--tarn-fog-3`, `--tarn-fog-4` | `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb()`, `rgba()`, `hsl()`, `hsla()` (numbers only), a CSS colour name or `transparent` |
+| `--tarn-on-accent` | the colour of text and glyphs on the accent, such as a primary button's label or a check mark; unset means white, or dark text on a pale accent. A colour under 3:1 on the accent is replaced the same way. A switch's knob stays white |
+| `--tarn-accent-hover`, `--tarn-accent-pressed` | the accent's fill on a primary button under the pointer and while pressed; unset means the accent a shade lighter and a shade darker, or the other way where the label would drop under 3:1. A colour that drops the label under 3:1 is replaced the same way, and an accent picked in Settings › Appearance takes its own shades (a theme's `--tarn-on-accent` stays while it keeps 3:1). With the Glass style on, it takes a light and a dark veil instead, so the glass still shows |
 | `--tarn-radius-small`, `--tarn-radius-row`, `--tarn-radius-group`, `--tarn-radius-tile`, `--tarn-radius-panel`, `--tarn-radius-card` | `0` to `24px` |
+| `--tarn-radius-control` | `pill` (the default) or `0` to `24px`: buttons, segmented controls, tabs in a bar and toasts |
 | `--tarn-shadow` | `0` to `1.5` |
 | `--tarn-fog` | `on`, `still` or `off` |
 | `--tarn-search-effect` | `none`, `glow`, `flames`, `aurora` or `sparkle`: drawn around the search field on the start page and in the command bar (one still frame with Reduce Motion); Settings › Appearance › Search Bar Effect overrides it |
@@ -47,12 +51,17 @@ Tokens (defaults are Tarn's dark theme; a missing or invalid one keeps its defau
 | `--tarn-effect`, `--tarn-effect-colors`, `--tarn-effect-intensity`, `--tarn-effect-speed` | the effect a theme carries, as in an effect file (below); `--tarn-effect` names the same four kinds as `--tarn-search-effect` and wins over it |
 | `--tarn-font` | an installed font family |
 
-No theme token makes the window see-through. The Glass design (Settings › Appearance › Style: under Window on desktop, under Design on iOS and Android)
-does that for any theme, in `browser_core::theme::glass`, holding transparency back until every
+A theme that sets `--tarn-accent` but not `--tarn-selected` marks selected rows, segments and tabs
+in its accent at 32 % opacity, and the accent picked in Settings › Appearance replaces it there.
+The selection fill is held to 40 % opacity so it never hides the text of what it marks.
+
+No theme token makes the window see-through. The Glass design's See-through window switch (Settings › Appearance, under Window on
+desktop; off until the user turns it on) does that for any theme, in `browser_core::theme::glass`, holding transparency back until every
 text colour stays readable over a white and a black desktop.
 
-Liquid Glass (macOS 26 and later, `browser_core::theme_library::LIQUID_GLASS`) puts the system's
-glass under controls with `ui::glass`. The glass is a native view below GPUI's layer, so it shows
+The Glass design also puts glass under controls with `ui::glass`, from the same setting
+(`browser_core::theme_library::glass_on`): Tarn's drawn glass (`browser_core::theme::drawn_glass`),
+or on macOS 26 and later the system's Liquid Glass. The glass is a native view below GPUI's layer, so it shows
 only where nothing GPUI draws covers it: while it is on, the fills under controls (the window's
 backdrop, the sidebar, cards, the settings window) are drawn as native layers too, with their alpha
 raised to what GPUI's summed alpha would show, and the theme's colours tint the glass. The system's
@@ -101,9 +110,14 @@ colour's wash slides.
 
 ## Safety nets
 
-- **Contrast:** text, muted text, the space name and placeholders are moved until they are
-  readable on every background they sit on; if no colour works, text and backgrounds return to the
-  defaults. Settings lists what was adjusted.
+- **Contrast:** text, muted text, placeholders (`--tarn-faint`, also the shortcuts and details in
+  menus and pop-ups) and the space name are moved, lighter or darker and up to opaque, until they
+  reach 4.5:1 (the space name 3:1) on every background they sit on, also under the selected, hover
+  and pressed fills of the sidebar, the backdrop, pop-ups and menus (`--tarn-surface`) and
+  settings rows (a row on its panel). If no colour works, text, backgrounds and those fills return
+  to the defaults. Settings lists what was adjusted. When you pick an accent, a selection fill
+  taken from the theme's accent follows it only while every text colour can stay readable on it;
+  otherwise the theme's own fill stays.
 - **Safe mode:** hold Shift while Tarn opens its first window to use the built-in theme without
   website styles for that run.
 - **Bad stored theme:** a theme that no longer parses falls back to the built-in theme of the same
@@ -184,17 +198,20 @@ is read only while it is over the start page, kept in memory for the next frame 
 or sent. Reduce Motion draws one still frame without reactions, and the backdrop stops animating
 while the window is inactive or idle, as the fog does.
 
-Whatever a backdrop file draws, what overlaps the start card is dimmed and a scrim is drawn behind the
-card, so the card stays readable (today's fog thins around the card by itself and is left as it is); a
-frame has at most 6 000 primitives, the deepest dropped first.
+Whatever a backdrop file draws, what overlaps the start card is dimmed and a scrim, which fades out at its edge, is drawn
+behind the card, so the card stays readable (today's fog thins around the card by itself and is left as it is). Every
+client draws today's fog at half strength and any other backdrop in full; a frame has at most 6 000 primitives, the
+deepest dropped first.
 Parsing lives in `browser_core::backdrop_file`, drawing in `browser_core::backdrop`, the same on
 every client.
 
 A theme carries a backdrop with the same `@tarn-layer` blocks in its file. Settings › Appearance ›
 Backdrop chooses the theme's (the default), none, or an installed backdrop; the command palette's
 Next Backdrop goes through them in turn. The theme's backdrop is its own layers, or today's fog drawn
-from its `--tarn-fog` tokens when it has none, so nothing changes until a user picks or installs
-one. Official backdrops come from the same signed catalog as official themes (`backdrops` beside
+from its `--tarn-fog` tokens when it has none; the built-in Tarn and Tarn Light themes carry a peak
+mirrored in a tarn, drawn as three still `sprite` layers and a fourth whose frames move ripples on
+the water.
+Official backdrops come from the same signed catalog as official themes (`backdrops` beside
 `themes` and `effects`, each pinned by size, sha256, layer count and whether it reacts, installed
 from themes.tarnbrowser.com or updated with Check for Updates); a backdrop from a file is
 Unverified. A withdrawn backdrop is no longer drawn and the theme's shows instead, with a notice.
@@ -228,7 +245,9 @@ a backdrop's four layers are creatures.
   edges, schooling and a startle radius. It runs in fixed, seeded steps of 1/60 s in the core, so
   the same input gives the same frames, and starts over when the backdrop changes; a resize keeps
   it.
-- **Reactions.** `react` works as for other layers; `click: food` draws the flock to a click or tap.
+- **Reactions.** `react` works as for other layers. In a layer with a `react`, a click or tap startles the flock
+  (`click: startle`, the default, with `startle` and `startle-time`); `click: food` draws the flock to it, with or
+  without a `react`. A layer with neither takes no pointer or clicks.
 
 Formulas are maths only (the `AGENTS.md` exception "Formulas in backdrops"): numbers, `+ - * / % ^`,
 comparisons, `and`, `or`, `not`, a fixed set of functions (`sin`, `cos`, `atan2`, `min`, `max`,

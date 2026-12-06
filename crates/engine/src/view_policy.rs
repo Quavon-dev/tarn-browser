@@ -281,6 +281,14 @@ pub fn title(raw: &str) -> String {
 /// Entries kept on each side of a saved back list.
 pub const MAX_SAVED_HISTORY: usize = 50;
 
+/// One page of a tab's back or forward list, read from the engine when the user asks to see the
+/// list and never kept: its address and its title as the engine holds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HistoryItem {
+    pub url: Url,
+    pub title: String,
+}
+
 /// A tab's back and forward lists, saved for an engine that cannot restore its own (Chromium):
 /// `back` oldest first, `forward` nearest first.
 #[derive(Debug, Clone, PartialEq, Eq)]

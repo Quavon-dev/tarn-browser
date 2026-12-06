@@ -83,6 +83,9 @@ struct Tab {
     silenced: Rc<Cell<bool>>,
     /// The page and certificates of the last refused certificate, for the error page that follows.
     cert_failure: RefCell<Option<CertFailure>>,
+    /// The main-frame URL whose load failed since the last navigation began, for the error page
+    /// Chromium may commit after it.
+    failed_load: RefCell<Option<Url>>,
     /// The URLs a back, forward or reload the shell asked for may go to, and whether the main frame's current
     /// navigation was started by the user (shell, click or history), which its redirects keep.
     history_step: RefCell<Vec<Url>>,
@@ -484,6 +487,7 @@ fn string_at(value: Option<Value>, path: &[&str]) -> Option<String> {
 }
 
 type Step = (&'static str, String, Option<String>);
+type HistoryEntry = Option<(Url, String)>;
 
 /// Each call names its host, which is recorded again if the clear fails.
 fn clear_storage_calls(host: &str, origins: &[String]) -> Vec<Step> {
@@ -737,7 +741,8 @@ wrap_load_handler! {
             }
             let (can_go_back, can_go_forward) = history_flags(&tab);
             let title = tab.title.borrow().clone();
-            emit(&tab, Event::Committed { url, title, can_go_back, can_go_forward });
+            let error_page = tab.failed_load.take().is_some_and(|failed| failed == url);
+            emit(&tab, Event::Committed { url, title, can_go_back, can_go_forward, error_page });
         }
 
         fn on_load_end(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, _http_status_code: i32) {
@@ -774,6 +779,7 @@ wrap_load_handler! {
             if code == sys::cef_errorcode_t::ERR_ABORTED {
                 return;
             }
+            tab.failed_load.replace(url.clone());
             emit(&tab, Event::Failed { url, code: code as isize, message: crate::page::bounded(&string(error_text)) });
         }
     }
@@ -847,6 +853,7 @@ wrap_request_handler! {
                 }
                 return i32::from(refused);
             }
+            tab.failed_load.take();
             if super::outdated() {
                 emit(&tab, Event::WebEngineOutdated);
                 return 1;
@@ -948,7 +955,7 @@ wrap_request_handler! {
                 return 1;
             }
             if url.port().is_some() && nav_policy::level_action(site, left, site.filtered, shell, &url) == nav_policy::LevelAction::BlockInsecure {
-                emit(&tab, Event::Blocked { url, message: "This site is set to HTTPS only; the insecure link was blocked.".into(), category: None });
+                emit(&tab, if user_started { Event::HttpsRefused(url) } else { Event::Blocked { url, message: nav_policy::HTTPS_ONLY_BLOCKED.into(), category: None } });
                 return 1;
             }
             // Windows has no WebKit: a Lockdown site gets a Chromium view of its own without JavaScript,
@@ -1672,31 +1679,37 @@ fn popup_verdict(tab: &Tab, main_frame: bool, url: &Url, user_gesture: i32) -> O
 
 wrap_navigation_entry_visitor! {
     struct HistoryUrls {
-        urls: Rc<RefCell<Vec<Option<Url>>>>,
+        entries: Rc<RefCell<Vec<HistoryEntry>>>,
         current: Rc<Cell<Option<usize>>>,
     }
 
     impl NavigationEntryVisitor {
         fn visit(&self, entry: Option<&mut NavigationEntry>, current: i32, _index: i32, _total: i32) -> i32 {
             if current == 1 {
-                self.current.set(Some(self.urls.borrow().len()));
+                self.current.set(Some(self.entries.borrow().len()));
             }
-            self.urls.borrow_mut().push(entry.and_then(|e| Url::parse(&CefString::from(&e.url()).to_string()).ok()));
+            let read = |e: &mut NavigationEntry| Some((Url::parse(&CefString::from(&e.url()).to_string()).ok()?, CefString::from(&e.title()).to_string()));
+            self.entries.borrow_mut().push(entry.and_then(read));
             1
         }
     }
+}
+
+/// Chromium's own history list, each entry's address and title, and the index of the current one.
+fn history_entries(browser: &Browser) -> (Vec<HistoryEntry>, Option<usize>) {
+    let (entries, current) = (Rc::new(RefCell::new(Vec::new())), Rc::new(Cell::new(None)));
+    if let Some(host) = browser.host() {
+        host.navigation_entries(Some(&mut HistoryUrls::new(entries.clone(), current.clone())), 0);
+    }
+    (entries.take(), current.get())
 }
 
 /// The URLs of the history entries whose index `side` picks against the current one: where the
 /// shell's step may go, since Chromium's back skips entries a page added without a gesture. A step
 /// to any other URL, a same-document one included, is not the user's.
 fn history_urls(browser: &Browser, side: impl Fn(usize, usize) -> bool) -> Vec<Url> {
-    let (urls, current) = (Rc::new(RefCell::new(Vec::new())), Rc::new(Cell::new(None)));
-    if let Some(host) = browser.host() {
-        host.navigation_entries(Some(&mut HistoryUrls::new(urls.clone(), current.clone())), 0);
-    }
-    let Some(current) = current.get() else { return Vec::new() };
-    urls.take().into_iter().enumerate().filter(|(i, _)| side(*i, current)).filter_map(|(_, url)| url).collect()
+    let (entries, Some(current)) = history_entries(browser) else { return Vec::new() };
+    entries.into_iter().enumerate().filter(|(i, _)| side(*i, current)).filter_map(|(_, entry)| entry.map(|(url, _)| url)).collect()
 }
 
 fn page_origin(browser: Option<&mut Browser>) -> Option<String> {
@@ -2472,6 +2485,7 @@ impl WebView {
             recent_prompts: RefCell::default(),
             silenced: Rc::default(),
             cert_failure: RefCell::default(),
+            failed_load: RefCell::default(),
             history_step: RefCell::default(),
             user_started: Cell::new(false),
             navigating: RefCell::new(None),
@@ -3448,6 +3462,45 @@ impl WebView {
             *self.0.tab.history_step.borrow_mut() = if b.can_go_forward() == 1 { history_urls(&b, |i, current| i > current) } else { Vec::new() };
             b.go_forward();
         }
+    }
+
+    /// The back (`true`) or forward list of Chromium's own, nearest page first, up to the first entry
+    /// without a readable address or the blank page a view starts on.
+    pub fn history_list(&self, back: bool) -> Vec<crate::view_policy::HistoryItem> {
+        let Some(browser) = self.browser() else { return Vec::new() };
+        let (entries, Some(current)) = history_entries(&browser) else { return Vec::new() };
+        let order: Vec<usize> = if back { (0..current).rev().collect() } else { (current + 1..entries.len()).collect() };
+        order
+            .into_iter()
+            .map_while(|i| entries[i].clone())
+            .take_while(|(url, _)| url.as_str() != "about:blank")
+            .map(|(url, title)| crate::view_policy::HistoryItem { url, title })
+            .collect()
+    }
+
+    /// Goes to the page `offset` entries back (negative) or forward in Chromium's own list, as the
+    /// user's Back does, through DevTools, so nothing runs in the page; only if that entry still
+    /// holds `url`.
+    pub fn go_to_history(&self, offset: i32, url: &Url) {
+        let (Some(browser), Some(host)) = (self.browser(), self.browser_host()) else { return };
+        let (entries, current) = history_entries(&browser);
+        let index = current.and_then(|c| c.checked_add_signed(offset as isize)).filter(|_| offset != 0);
+        let Some(index) = index.filter(|i| entries.get(*i).and_then(Option::as_ref).is_some_and(|(u, _)| u == url)) else { return };
+        let url = url.clone();
+        let tab = self.0.tab.clone();
+        call(&self.0.tab, &host.clone(), "Page.getNavigationHistory", "{}", move |history| {
+            let entry = value_at(history, &["entries"]).and_then(|v| v.list()).and_then(|list| list.value(index));
+            let id = value_at(entry.clone(), &["id"]).filter(|v| v.get_type() == ValueType::INT).map(|v| v.int());
+            let same = string_at(entry, &["url"]).and_then(|u| Url::parse(&u).ok()).as_ref() == Some(&url);
+            let Some(id) = id.filter(|_| same) else { return };
+            *tab.history_step.borrow_mut() = vec![url.clone()];
+            let stepping = tab.clone();
+            call(&tab, &host, "Page.navigateToHistoryEntry", &format!("{{\"entryId\":{id}}}"), move |done| {
+                if done.is_none() && *stepping.history_step.borrow() == [url] {
+                    stepping.history_step.take();
+                }
+            });
+        });
     }
 
     /// Steps back (`true`) or forward into the restored list past Chromium's own: the page there

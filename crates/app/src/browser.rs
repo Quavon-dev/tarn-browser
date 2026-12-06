@@ -28,10 +28,12 @@ use crate::settings::SettingsWindow;
 use engine::favicon;
 
 mod command_bar;
-mod context;
+pub(crate) mod context;
 mod events;
 mod profile;
 mod views;
+
+pub(crate) use context::Cmd;
 
 const MAX_SUGGESTIONS: usize = 8;
 type FaviconMemo = HashMap<String, Option<Arc<Image>>>;
@@ -110,6 +112,7 @@ pub struct PageState {
     /// retrying cannot run the counters up.
     pub local_counted: bool,
     pub https_counted: bool,
+    pub upgrade: browser_core::https_page::Upgrade,
     /// The address the user last loaded in this tab, until a page commits; Reload loads it again
     /// while the view has no page.
     pub retry: Option<Url>,
@@ -294,6 +297,8 @@ pub struct Browser {
     pub(crate) views: HashMap<TabKey, Rc<WebView>>,
     /// `Theme::generation` the views' corner radius was set for.
     theme_generation: u32,
+    /// Every window redraws on the next frame for a new page colour.
+    page_colour_redraw: bool,
     pub pages: HashMap<TabKey, PageState>,
     pub command: Entity<TextInput>,
     pub command_mode: Option<CommandMode>,
@@ -414,6 +419,8 @@ pub struct Browser {
     pub(crate) samples: crate::memory::Samples,
     pub(crate) new_tab_group: Option<Id>,
     pub(crate) launcher_from: Option<TabKey>,
+    pub(crate) quick_link_card: Option<crate::quick_links::LinkCard>,
+    pub(crate) quick_links_hovered: bool,
     /// Menus open from this window; a second can open before the first has closed.
     pub(crate) menu_open: usize,
     pub(crate) seen: HashMap<TabKey, Instant>,
@@ -450,6 +457,7 @@ pub struct Browser {
     pub(crate) app_menu_anchor: Rc<Cell<Bounds<Pixels>>>,
     /// The button the next menu drops from; without one it opens at the pointer.
     pub(crate) menu_at: Option<Bounds<Pixels>>,
+    pub(crate) history_press: crate::page_history::Press,
     pub(crate) link_peek: crate::link_peek::LinkPeek,
     pub(crate) auth: Option<crate::auth_window::AuthFlow>,
     /// The extension whose side panel this window shows beside the sidebar, and its width.
@@ -472,6 +480,10 @@ pub struct Browser {
     pub(crate) setup: Option<crate::onboarding::Setup>,
     pub(crate) tab_switcher: Option<crate::switcher::Open>,
     pub(crate) shortcuts_scroll: gpui::ScrollHandle,
+    /// The action whose new keys the next keystroke sets on the shortcuts sheet, and the
+    /// interceptor that catches it.
+    pub(crate) shortcut_recording: Option<(browser_core::shortcuts::Action, gpui::Subscription)>,
+    pub(crate) shortcut_error: Option<String>,
     /// The sidebar's chats, read again once the store or the profile changes.
     pub(crate) chat_rows: std::cell::RefCell<browser_core::sidebar::ChatList>,
     pub(crate) chats_open: bool,
@@ -583,6 +595,7 @@ impl Browser {
             model: browser_core::tabs::Model::new(live_tabs),
             views: HashMap::new(),
             theme_generation: ui::theme::Theme::generation(),
+            page_colour_redraw: false,
             pages: HashMap::new(),
             command,
             command_mode: None,
@@ -675,6 +688,8 @@ impl Browser {
             samples: Default::default(),
             new_tab_group: None,
             launcher_from: None,
+            quick_link_card: None,
+            quick_links_hovered: false,
             menu_open: 0,
             seen: HashMap::new(),
             back_forward: Default::default(),
@@ -702,6 +717,7 @@ impl Browser {
             share_menu: Default::default(),
             app_menu_anchor: Default::default(),
             menu_at: None,
+            history_press: Default::default(),
             link_peek: Default::default(),
             auth: None,
             side_panel: None,
@@ -719,6 +735,8 @@ impl Browser {
             setup: None,
             tab_switcher: None,
             shortcuts_scroll: gpui::ScrollHandle::new(),
+            shortcut_recording: None,
+            shortcut_error: None,
             chat_rows: Default::default(),
             chats_open: true,
             bookmarks_open: false,
@@ -748,6 +766,9 @@ impl Browser {
                 b.menu.reset();
                 b.sync_shared(window, cx);
                 b.follow_space_theme(window, cx);
+                if b.model.active.is_none() && !b.overlay_open() && b.setup.is_none() {
+                    b.open_command(CommandMode::NewTab, window, cx);
+                }
             } else if b.inline_editing() && !b.command.read(cx).menu_open() {
                 b.close_command(window, cx);
             }

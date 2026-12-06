@@ -27,6 +27,7 @@ const MAX_CARD: f32 = 240.;
 /// The selected card's ring stands this far off its edge.
 const RING: f32 = 4.;
 const GAP: f32 = 20.;
+const STILL_ASPECT: f32 = 16. / 10.;
 const MARGIN: f32 = 40.;
 /// So few pixels that the GPU's smoothing, stretching them over the page, reads as a blur.
 const BACKDROP_WIDTH: f32 = 24.;
@@ -182,7 +183,7 @@ impl Browser {
         view.snapshot_png(Some(f64::from(width)), move |png| drop(tx.unbounded_send(png)));
         cx.spawn(async move |this, cx| {
             let Some(Some(png)) = rx.next().await else { return };
-            let Some(image) = cx.background_spawn(async move { crate::hover_card::decode(&png) }).await else { return };
+            let Some(image) = cx.background_spawn(async move { crate::hover_card::decode(&png, card.map(|_| STILL_ASPECT)) }).await else { return };
             this.update(cx, |b, cx| {
                 // A still that arrives after its switcher closed and another opened is dropped.
                 if let Some(open) = b.tab_switcher.as_mut().filter(|o| o.opened == opened) {
@@ -286,7 +287,7 @@ impl Render for Strip {
                 let still = div()
                     .relative()
                     .w(px(card))
-                    .h(px(card * 10. / 16.))
+                    .h(px(card / STILL_ASPECT))
                     .rounded(px(radius))
                     .overflow_hidden()
                     .bg(Theme::panel())
@@ -294,7 +295,7 @@ impl Render for Strip {
                     .border_color(text(0.12))
                     .shadow(Elevation::Page.shadow());
                 let still = match shots.get(key) {
-                    Some(shot) => still.child(img(shot.clone()).size_full().object_fit(ObjectFit::Cover)).child(
+                    Some(shot) => still.child(img(shot.clone()).size_full().rounded(px(radius - 1.)).object_fit(ObjectFit::Fill)).child(
                         div()
                             .absolute()
                             .left(px(8.))

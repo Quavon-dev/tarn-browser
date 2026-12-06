@@ -83,7 +83,7 @@ public final class MiniActivity extends Activity {
         open.setText("Open in Tarn");
         open.setOnClickListener(v -> {
             page.emit("open");
-            startActivity(new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT));
+            startActivity(new Intent(this, BrowserActivity.class).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT));
         });
         ImageButton close = new ImageButton(this);
         close.setImageResource(android.R.drawable.ic_menu_close_clear_cancel);

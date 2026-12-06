@@ -3,6 +3,7 @@
 
 package dev.tarn.android;
 
+import android.content.res.TypedArray;
 import android.graphics.Bitmap;
 import android.net.Uri;
 import android.net.http.SslCertificate;
@@ -16,6 +17,7 @@ import android.view.ContextThemeWrapper;
 import android.view.MenuItem;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
 import android.webkit.GeolocationPermissions;
@@ -77,6 +79,7 @@ final class TarnWebView implements NshComponent {
     private static final long POPUP_WAIT_MS = 5_000;
     private static final int POPUP_BURST = Native.popupBurst();
     private static final int DOWNLOAD_BURST = Native.downloadBurst();
+    private static final int HISTORY_SHOWN = Native.historyShown();
     private static final long BURST_WINDOW_MS = Native.burstWindowMs();
     private static final long POLL_MS = 100;
     private static final long SCRIPT_WAIT_MS = 10_000;
@@ -93,6 +96,8 @@ final class TarnWebView implements NshComponent {
 
     private final NshComponentContext context;
     private final FrameLayout container;
+    private final PullLayout pull;
+    private final FrameLayout pageHolder;
     private final boolean noPersonalizedLearning;
     private final Prompts prompts = new Prompts();
     private final Set<String> upgraded = Collections.synchronizedSet(new HashSet<>());
@@ -154,12 +159,31 @@ final class TarnWebView implements NshComponent {
     private boolean documentStarted;
     private volatile boolean javaScriptOn;
     private boolean skipCache;
+    /** Mirrors {@code browser_core::gesture::scroll_due} and {@code by_user}. */
+    private static final long SCROLL_EVERY_MS = 100;
+    private static final long FLING_GAP_MS = 100;
+    private static final long FLING_MS = 2500;
+    private static final float AT_TOP = 4f;
+    private float downX;
+    private float downY;
+    private boolean holding;
+    private boolean dragged;
+    private long userScrolledAt;
+    private long releasedAt;
+    private float scrolledY = Float.NaN;
+    private boolean scrolledEnd;
+    private long scrolledAt;
 
     TarnWebView(NshComponentContext context, boolean noPersonalizedLearning) {
         this.context = context;
         this.noPersonalizedLearning = noPersonalizedLearning;
         container = new FrameLayout(context.getContext());
         container.setContentDescription("Web content");
+        pull = new PullLayout(context.getContext());
+        pull.setOnRefreshListener(() -> emit("pullReload"));
+        pageHolder = new FrameLayout(context.getContext());
+        pull.addView(pageHolder, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        container.addView(pull, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         LIVE.add(this);
     }
 
@@ -189,7 +213,18 @@ final class TarnWebView implements NshComponent {
             case "zaps" -> zaps = parseZaps(value);
             case "sortDownloads" -> sortDownloads = Boolean.TRUE.equals(value);
             case "safeBrowsing" -> safeBrowsing = !Boolean.FALSE.equals(value);
-            case "dark" -> dark = Boolean.TRUE.equals(value);
+            case "dark" -> {
+                dark = Boolean.TRUE.equals(value);
+                pull.setProgressBackgroundColorSchemeColor(floating(dark));
+            }
+            case "accent" -> {
+                if (value instanceof List<?> rgba && rgba.size() == 4 && rgba.stream().allMatch(c -> c instanceof Number)) {
+                    float[] c = new float[4];
+                    for (int i = 0; i < 4; i++) c[i] = ((Number) rgba.get(i)).floatValue();
+                    pull.setColorSchemeColors(android.graphics.Color.argb(c[3], c[0], c[1], c[2]));
+                }
+                return;
+            }
             case "splitLinks" -> {
                 splitLinks = Boolean.TRUE.equals(value);
                 return;
@@ -256,12 +291,20 @@ final class TarnWebView implements NshComponent {
                 skipCache = "reloadFromOrigin".equals(name);
                 appliedSeq = null;
                 apply();
+            } else {
+                pull.setRefreshing(false);
             }
             return;
         }
         switch (name) {
             case "back" -> step(-1);
             case "forward" -> step(1);
+            case "readHistory" -> readHistory(Boolean.TRUE.equals(map.get("back")));
+            case "goToHistory" -> {
+                int offset = map.get("offset") instanceof Number n ? n.intValue() : 0;
+                String url = Prompts.text(map, "url");
+                if (offset != 0 && Math.abs(offset) <= HISTORY_SHOWN && url != null && Native.historyMatches(url, historyUrl(offset))) step(offset);
+            }
             case "reload" -> reload();
             case "reloadFromOrigin" -> {
                 web.getSettings().setCacheMode(WebSettings.LOAD_NO_CACHE);
@@ -295,6 +338,7 @@ final class TarnWebView implements NshComponent {
     }
 
     private static final String DEFAULT_LEVEL_KEY = "*";
+    private static final Set<String> ENDS_PULL = Set.of("finished", "failed", "stopped", "certificate_error", "crashed", "storeInstall", "external");
 
     private static List<String> parseCommands(Object value) {
         if (!(value instanceof List<?> list)) return null;
@@ -648,7 +692,7 @@ final class TarnWebView implements NshComponent {
             UNSENT.clear();
             for (Map<String, Object> data : held) emitMap("download", data);
         }
-        if (web != null && dark != builtDark) {
+        if (web != null && dark != builtDark && !retheme()) {
             rebuildOnCurrentPage();
         }
         if (web == null || !Objects.equals(store, builtStore)) {
@@ -674,6 +718,16 @@ final class TarnWebView implements NshComponent {
         }
     }
 
+    private int floating(boolean dark) {
+        int theme = dark ? android.R.style.Theme_Material_NoActionBar : android.R.style.Theme_Material_Light_NoActionBar;
+        TypedArray attrs = new ContextThemeWrapper(context.getContext(), theme).obtainStyledAttributes(new int[] {android.R.attr.colorBackgroundFloating});
+        try {
+            return attrs.getColor(0, android.graphics.Color.WHITE);
+        } finally {
+            attrs.recycle();
+        }
+    }
+
     private boolean build() {
         tearDown();
         String name = Stores.profileName(store);
@@ -681,8 +735,7 @@ final class TarnWebView implements NshComponent {
             emit("failed", "url", loadUrl == null ? "" : loadUrl, "message", "This profile's data store is not available here");
             return false;
         }
-        int theme = dark ? android.R.style.Theme_Material_NoActionBar : android.R.style.Theme_Material_Light_NoActionBar;
-        PageView view = new PageView(new ContextThemeWrapper(context.getContext(), theme), noPersonalizedLearning);
+        PageView view = new PageView(new ContextThemeWrapper(context.getContext(), theme(dark)), noPersonalizedLearning);
         view.setAssistantMenu(() -> assistantMenu, this::askSelection);
         view.setExtensionMenu(new PageView.ExtensionMenu() {
             private Map<String, Object> ctx;
@@ -701,8 +754,9 @@ final class TarnWebView implements NshComponent {
         builtDark = dark;
         Stores.attach(view, name);
         configure(view, name);
-        container.addView(view, new FrameLayout.LayoutParams(
+        pageHolder.addView(view, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        pull.setPage(view);
         web = view;
         profileName = name;
         builtStore = store;
@@ -769,10 +823,30 @@ final class TarnWebView implements NshComponent {
             linkMenu(menu, view);
             extensionMenu(menu, view);
         });
+        int slop = ViewConfiguration.get(view.getContext()).getScaledTouchSlop();
         view.setOnTouchListener((touched, event) -> {
-            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) emit("pressed");
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    downX = event.getX();
+                    downY = event.getY();
+                    holding = true;
+                    dragged = false;
+                    emit("pressed");
+                    break;
+                case MotionEvent.ACTION_MOVE:
+                    if (Math.hypot(event.getX() - downX, event.getY() - downY) > slop) dragged = true;
+                    break;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    holding = false;
+                    releasedAt = SystemClock.elapsedRealtime();
+                    break;
+                default:
+                    break;
+            }
             return false;
         });
+        view.setOnScrollChangeListener((scrolling, x, y, oldX, oldY) -> scrolled(y / scrolling.getResources().getDisplayMetrics().density, !scrolling.canScrollVertically(1)));
         view.setFindListener((activeMatch, matches, done) -> {
             if (!done) return;
             if (matches > 0) {
@@ -797,7 +871,9 @@ final class TarnWebView implements NshComponent {
         if (web == null) return;
         PageView old = web;
         web = null;
-        container.removeView(old);
+        pull.setPage(null);
+        pull.setRefreshing(false);
+        pageHolder.removeView(old);
         old.destroy();
         Stores.detach(profileName);
         profileName = null;
@@ -935,6 +1011,26 @@ final class TarnWebView implements NshComponent {
         return !javaScriptOn && action == Native.CONTINUE_JS && (top != null || pending != null);
     }
 
+    private static int theme(boolean dark) {
+        return dark ? android.R.style.Theme_Material_NoActionBar : android.R.style.Theme_Material_Light_NoActionBar;
+    }
+
+    private boolean retheme() {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) return false;
+        web.getContext().getTheme().applyStyle(theme(dark), true);
+        WebSettings settings = web.getSettings();
+        boolean allowed = WebSettingsCompat.isAlgorithmicDarkeningAllowed(settings);
+        WebSettingsCompat.setAlgorithmicDarkeningAllowed(settings, !allowed);
+        WebSettingsCompat.setAlgorithmicDarkeningAllowed(settings, allowed);
+        builtDark = dark;
+        PageView view = web;
+        boolean wanted = dark;
+        if (javaScriptOn) view.evaluateJavascript("matchMedia('(prefers-color-scheme: dark)').matches", result -> {
+            if (web == view && builtDark == wanted && String.valueOf(!wanted).equals(result)) rebuildOnCurrentPage();
+        });
+        return true;
+    }
+
     private void rebuildOnCurrentPage() {
         Page current = top;
         if (current != null) {
@@ -982,10 +1078,10 @@ final class TarnWebView implements NshComponent {
         if (Native.levelAction(target, site, viewLevel, true) == Native.REBUILD) viewLevel = site;
         int action = Native.levelAction(target, site, viewLevel, true);
         if (action == Native.BLOCK_INSECURE) {
-            block(target, "https_only");
+            blockInsecure(target, true);
             return;
         }
-        String allowed = documentVerdict(target, site);
+        String allowed = documentVerdict(target, site, true);
         if (allowed == null) return;
         if (leavesJavaScriptOff(action)) {
             if (!rebuildKeeping(viewLevel)) return;
@@ -1065,7 +1161,7 @@ final class TarnWebView implements NshComponent {
         return true;
     }
 
-    private String documentVerdict(String target, int site) {
+    private String documentVerdict(String target, int site, boolean user) {
         if (!isWeb(target)) return target;
         int verdict = Native.stricter(Native.verdict(target, target, Native.MAIN_FRAME, site),
                 extensionVerdict(target, target, site, Native.MAIN_FRAME));
@@ -1076,7 +1172,7 @@ final class TarnWebView implements NshComponent {
         if (verdict == Native.VERDICT_MAKE_HTTPS) {
             String secure = "https" + target.substring("http".length());
             if (!upgraded.add(secure)) {
-                block(target, "https_only");
+                blockInsecure(target, user);
                 return null;
             }
             Hooks.log("upgraded " + target + " -> " + secure);
@@ -1108,7 +1204,7 @@ final class TarnWebView implements NshComponent {
             blockLocal(target);
             return false;
         }
-        String allowed = documentVerdict(target, pageLevel);
+        String allowed = documentVerdict(target, pageLevel, false);
         if (allowed == null) return false;
         setJavaScript(leavesJavaScriptOff(action) ? Native.CONTINUE_NO_JS : action);
         fileAccess(null);
@@ -1137,8 +1233,12 @@ final class TarnWebView implements NshComponent {
         if (isWeb(url)) {
             int verdict = Native.stricter(Native.verdict(url, url, Native.MAIN_FRAME, site),
                     extensionVerdict(url, url, site, Native.MAIN_FRAME));
+            if (verdict == Native.VERDICT_BLOCK) {
+                block(url, "shield");
+                return;
+            }
             if (verdict != Native.VERDICT_ALLOW) {
-                block(url, verdict == Native.VERDICT_BLOCK ? "shield" : "https_only");
+                blockInsecure(url, true);
                 return;
             }
         }
@@ -1165,15 +1265,33 @@ final class TarnWebView implements NshComponent {
 
     private void reload() {
         String url = web.getUrl();
-        if (url == null && loadUrl != null) {
-            appliedSeq = null;
-            apply();
+        if (url == null) {
+            if (loadUrl != null) {
+                appliedSeq = null;
+                apply();
+            } else {
+                pull.setRefreshing(false);
+            }
             return;
         }
         Page current = top;
         startNavigation(url, current == null ? levelFor(url) : current.level(), true, url, false);
         fileAccess(isFile(url) ? url : null);
         web.reload();
+    }
+
+    private void readHistory(boolean back) {
+        WebBackForwardList list = web.copyBackForwardList();
+        List<Map<String, Object>> entries = new ArrayList<>();
+        for (int n = 1; n <= HISTORY_SHOWN; n++) {
+            WebHistoryItem item = list.getItemAtIndex(list.getCurrentIndex() + (back ? -n : n));
+            if (item == null || item.getUrl() == null) break;
+            Map<String, Object> entry = new LinkedHashMap<>();
+            entry.put("url", item.getUrl());
+            entry.put("title", item.getTitle() == null ? "" : item.getTitle());
+            entries.add(entry);
+        }
+        emit("historyList", "back", back, "entries", entries);
     }
 
     private String historyUrl(int offset) {
@@ -1330,6 +1448,12 @@ final class TarnWebView implements NshComponent {
         emit("stopped");
     }
 
+    private void blockInsecure(String url, boolean user) {
+        refusedUrl = url;
+        emit("blocked", "url", url, "reason", "https_only", "user", user);
+        emit("stopped");
+    }
+
     /**
      * A sign-in sheet cancels every request to its extension's redirect host before it is made
      * ({@code router::auth_stops}); a main-frame one is reported ({@code authStop}) for the core to judge.
@@ -1341,6 +1465,19 @@ final class TarnWebView implements NshComponent {
         return true;
     }
 
+    private void scrolled(float y, boolean end) {
+        long now = SystemClock.elapsedRealtime();
+        if (!(dragged && (holding || (now - releasedAt <= FLING_MS && now - userScrolledAt <= FLING_GAP_MS)))) return;
+        userScrolledAt = now;
+        boolean due = Float.isNaN(scrolledY)
+            || (y != scrolledY && (now - scrolledAt >= SCROLL_EVERY_MS || (y <= AT_TOP && scrolledY > AT_TOP) || (end && !scrolledEnd)));
+        if (!due) return;
+        scrolledY = y;
+        scrolledEnd = end;
+        scrolledAt = now;
+        emit("scrolled", "y", (double) y, "end", end);
+    }
+
     private void emit(String event, Object... pairs) {
         Map<String, Object> data = new LinkedHashMap<>();
         for (int i = 0; i + 1 < pairs.length; i += 2) data.put((String) pairs[i], pairs[i + 1]);
@@ -1350,6 +1487,7 @@ final class TarnWebView implements NshComponent {
     private void emitMap(String event, Map<String, Object> data) {
         Host.onMain(() -> {
             if (destroyed) return;
+            if (ENDS_PULL.contains(event)) pull.setRefreshing(false);
             if (Hooks.LOGS) Hooks.log("tab " + tab + " event " + event + " " + (data.containsKey("png") ? data.keySet() : data));
             context.emit(event, data);
         });
@@ -1524,6 +1662,7 @@ final class TarnWebView implements NshComponent {
         public void onPageStarted(WebView view, String url, Bitmap favicon) {
             Hooks.log("started " + url);
             documentStarted = true;
+            dragged = false;
             String answered = refusedFrame;
             refusedFrame = null;
             Page started = pending;
@@ -1599,6 +1738,12 @@ final class TarnWebView implements NshComponent {
                     emitSameDocument(view, url);
                 }
             }
+        }
+
+        @Override
+        public void onFormResubmission(WebView view, Message dontResend, Message resend) {
+            pull.setRefreshing(false);
+            super.onFormResubmission(view, dontResend, resend);
         }
 
         @Override

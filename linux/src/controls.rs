@@ -28,16 +28,19 @@ pub fn icon_button(icon: &str, name: &str, on: impl Fn() + 'static) -> nsh_base:
 
 /// An icon button whose tooltip goes on `side`: one that would land on the page is hidden behind the web view.
 pub fn icon_button_at(icon: &str, name: &str, side: Placement, on: impl Fn() + 'static) -> nsh_base::ButtonElement {
-    let glyph = view().size_full().items_center().justify_center().tooltip(tip(name, side)).child(icons::icon(icon, icon_size()));
-    tarn_nsh_shared::controls::icon_button(glyph, name.to_owned(), on)
+    tarn_nsh_shared::controls::icon_button(glyph(icon, name, side), name.to_owned(), on)
+}
+
+fn glyph(icon: &str, name: &str, side: Placement) -> View {
+    view().size_full().items_center().justify_center().tooltip(tip(name, side)).child(icons::icon(icon, icon_size()))
 }
 
 pub fn row<M>(name: impl IntoProp<Option<SharedString>, M>, on: impl Fn() + 'static) -> nsh_base::ButtonElement {
     pressable(name, on).flex_row().items_center().gap_2().px_2().h(px(ROW_HEIGHT)).rounded(px(Theme::radius_row()))
 }
 
-pub fn segmented<T: Copy + PartialEq + 'static>(options: Vec<(T, String)>, selected: T, on: impl Fn(T) + Clone + 'static) -> View {
-    tarn_nsh_shared::controls::segmented(segments(options, selected, on))
+pub fn segmented<T: Copy + PartialEq + 'static>(id: impl Into<String>, options: Vec<(T, String)>, selected: T, on: impl Fn(T) + Clone + 'static) -> View {
+    tarn_nsh_shared::controls::segmented(id, segments(options, selected, on))
 }
 
 pub fn choices<T: Copy + PartialEq + 'static>(name: &str, options: Vec<(T, String)>, selected: T, on: impl Fn(T) + Clone + 'static) -> View {
@@ -59,5 +62,5 @@ pub fn switch(on: bool, name: &str, toggle: impl Fn() + 'static) -> nsh_base::Bu
 }
 
 pub fn group_row() -> View {
-    view().flex_row().items_center().gap_3().px_3().min_h(px(40.)).border_b_1().border_color(Theme::separator())
+    view().flex_row().items_center().gap_3().px_3().min_h(px(40.)).relative().child(tarn_nsh_shared::grouped::rule())
 }

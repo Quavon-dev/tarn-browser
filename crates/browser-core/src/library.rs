@@ -124,6 +124,123 @@ pub fn downloads<'a>(downloads: &'a [Download], query: &'a str) -> impl Iterator
     downloads.iter().filter(move |d| query.is_empty() || fuzzy_score(query, &download_name(d)).is_some())
 }
 
+/// The Library's home sections, in sentence case.
+pub const OPEN_TABS: &str = "Open tabs";
+pub const LIBRARY: &str = "Library";
+
+/// A page the Library's home lists, each pushed when opened.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shelf {
+    History,
+    Bookmarks,
+    ReadingList,
+    Downloads,
+    Snapshots,
+    Memory,
+    Import,
+    Notes,
+    Snippets,
+}
+
+/// Where a download Tarn knows of stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DownloadStage {
+    Saving,
+    Paused,
+    /// Waiting for the user to keep or delete it; nothing is saved yet.
+    Held,
+    Ended,
+}
+
+impl DownloadStage {
+    /// Still to finish: saving or paused, not held for an answer.
+    pub fn in_progress(self) -> bool {
+        matches!(self, DownloadStage::Saving | DownloadStage::Paused)
+    }
+}
+
+/// What the Library's home says beside each page, quietly: how much it holds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Counts {
+    pub bookmarks: usize,
+    pub reading_list: usize,
+    pub downloading: usize,
+    pub snapshots: usize,
+    /// What the open tabs use together, once it has been measured.
+    pub memory: Option<u64>,
+}
+
+impl Counts {
+    pub fn new(marks: &[Bookmark], downloads: impl IntoIterator<Item = DownloadStage>, snapshots: usize, memory: Option<u64>) -> Self {
+        let folder = crate::bookmarks::reading_list(marks);
+        let pages = || marks.iter().filter(|b| b.url.is_some());
+        Counts {
+            bookmarks: pages().count(),
+            reading_list: folder.map_or(0, |f| pages().filter(|b| b.parent_id == Some(f)).count()),
+            downloading: downloads.into_iter().filter(|d| d.in_progress()).count(),
+            snapshots,
+            memory,
+        }
+    }
+
+    pub fn label(&self, shelf: Shelf) -> Option<String> {
+        let tally = |n: usize| (n > 0).then(|| crate::shield_card::thousands(n as u64));
+        match shelf {
+            Shelf::Bookmarks => tally(self.bookmarks),
+            Shelf::ReadingList => tally(self.reading_list),
+            Shelf::Downloads => (self.downloading > 0).then(|| format!("{} in progress", crate::shield_card::thousands(self.downloading as u64))),
+            Shelf::Snapshots => tally(self.snapshots),
+            Shelf::Memory => self.memory.filter(|b| *b > 0).map(memory_size),
+            Shelf::History | Shelf::Import | Shelf::Notes | Shelf::Snippets => None,
+        }
+    }
+}
+
+/// "312 MB", "1.4 GB".
+pub fn memory_size(bytes: u64) -> String {
+    const MB: f64 = 1024. * 1024.;
+    let mb = bytes as f64 / MB;
+    if mb < 1000. { format!("{mb:.0} MB") } else { format!("{:.1} GB", mb / 1024.) }
+}
+
+/// A file's size: "1 byte", "7 bytes", "12 KB", "1.5 MB", "3.00 GB".
+pub fn file_size(bytes: u64) -> String {
+    match bytes {
+        1 => "1 byte".to_owned(),
+        0..1_000 => format!("{bytes} bytes"),
+        1_000..999_500 => format!("{:.0} KB", bytes as f64 / 1e3),
+        999_500..999_950_000 => format!("{:.1} MB", bytes as f64 / 1e6),
+        _ => format!("{:.2} GB", bytes as f64 / 1e9),
+    }
+}
+
+/// What the processes use together, each counted once, once one of them has been measured.
+pub fn memory_used(pids: impl IntoIterator<Item = i32>, footprint: impl Fn(i32) -> Option<u64>) -> Option<u64> {
+    pids.into_iter().collect::<HashSet<_>>().into_iter().filter_map(footprint).reduce(|a, b| a + b)
+}
+
+/// What a Library row holds, as far as its keys go.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowKind {
+    Bookmark,
+    Snapshot,
+    Visit,
+    /// A tab, a page link, a download, an import source or an action.
+    Other,
+}
+
+/// Whether the remove key removes a row of `row`'s kind: bookmarks, snapshots and visits, and
+/// only while the search is empty, so the key edits the search otherwise.
+pub fn removes(row: Option<RowKind>, query: &str) -> bool {
+    query.is_empty() && row.is_some_and(|r| r != RowKind::Other)
+}
+
+/// What the keys do on the selected Library row, said once under the list: Return opens it, and
+/// `remove_key` removes it where it can (`removes`).
+pub fn footer_hints<'a>(remove_key: &'a str, row: Option<RowKind>, query: &str) -> Vec<(&'a str, &'static str)> {
+    std::iter::once(("\u{21a9}", "Open")).chain(removes(row, query).then_some((remove_key, "Remove"))).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -260,5 +377,100 @@ mod tests {
         assert!(download_missing(&download(2, &gone)));
         assert!(!download_missing(&Download { state: "failed".into(), ..download(3, &gone) }));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_home_counts_pages_reading_list_downloads_snapshots_and_memory() {
+        let bm = |id, parent: Option<Id>, url: Option<&str>, title: &str| Bookmark {
+            id,
+            profile_id: 1,
+            parent_id: parent,
+            url: url.map(Into::into),
+            title: title.into(),
+            position: id,
+            created_at: 0,
+        };
+        let marks = [
+            bm(1, None, None, crate::bookmarks::READING_LIST),
+            bm(2, Some(1), Some("https://read.test/"), "Later"),
+            bm(3, None, Some("https://a.test/"), "A"),
+            bm(4, None, None, "Folder"),
+            bm(5, Some(4), Some("https://b.test/"), "B"),
+        ];
+        let downloads = [DownloadStage::Saving, DownloadStage::Held, DownloadStage::Ended];
+        let counts = Counts::new(&marks, downloads, 2, Some(1_503_238_553));
+        assert_eq!(counts, Counts { bookmarks: 3, reading_list: 1, downloading: 1, snapshots: 2, memory: Some(1_503_238_553) });
+        let label = |s| counts.label(s);
+        assert_eq!(
+            [Shelf::Bookmarks, Shelf::ReadingList, Shelf::Downloads, Shelf::Snapshots, Shelf::Memory].map(label),
+            [Some("3".into()), Some("1".into()), Some("1 in progress".into()), Some("2".into()), Some("1.4 GB".into())]
+        );
+        assert_eq!([Shelf::History, Shelf::Import, Shelf::Notes, Shelf::Snippets].map(label), [None, None, None, None]);
+    }
+
+    #[test]
+    fn an_empty_or_unmeasured_page_says_nothing() {
+        let counts = Counts::new(&[], [], 0, None);
+        for shelf in [Shelf::Bookmarks, Shelf::ReadingList, Shelf::Downloads, Shelf::Snapshots, Shelf::Memory] {
+            assert_eq!(counts.label(shelf), None, "{shelf:?}");
+        }
+        assert_eq!(Counts { bookmarks: 1234, ..counts }.label(Shelf::Bookmarks).as_deref(), Some(crate::shield_card::thousands(1234).as_str()));
+        assert_eq!(Counts { memory: Some(0), ..counts }.label(Shelf::Memory), None);
+    }
+
+    #[test]
+    fn memory_reads_in_megabytes_then_gigabytes() {
+        assert_eq!(memory_size(312 * 1024 * 1024), "312 MB");
+        assert_eq!(memory_size(1_503_238_553), "1.4 GB");
+    }
+
+    #[test]
+    fn a_small_file_reads_in_bytes_not_as_zero_megabytes() {
+        assert_eq!(file_size(7), "7 bytes");
+        assert_eq!(file_size(12_400), "12 KB");
+        assert_eq!(file_size(1_500_000), "1.5 MB");
+        assert_eq!(file_size(3_000_000_000), "3.00 GB");
+    }
+
+    #[test]
+    fn a_size_that_rounds_up_to_the_next_unit_reads_in_that_unit() {
+        assert_eq!(file_size(1), "1 byte");
+        assert_eq!(file_size(2), "2 bytes");
+        assert_eq!(file_size(999_499), "999 KB");
+        assert_eq!(file_size(999_500), "1.0 MB");
+        assert_eq!(file_size(999_949_999), "999.9 MB");
+        assert_eq!(file_size(999_950_000), "1.00 GB");
+    }
+
+    #[test]
+    fn saving_and_paused_downloads_are_in_progress_and_held_ones_are_not() {
+        use DownloadStage::*;
+        assert_eq!([Saving, Paused, Held, Ended].map(DownloadStage::in_progress), [true, true, false, false]);
+        assert_eq!(Counts::new(&[], [Paused, Saving, Held, Ended, Saving], 0, None).downloading, 3);
+    }
+
+    #[test]
+    fn memory_used_counts_each_measured_process_once() {
+        let footprint = |pid| [(1, 100), (2, 50)].into_iter().find(|(p, _)| *p == pid).map(|(_, b)| b);
+        assert_eq!(memory_used([3], footprint), None, "nothing measured yet");
+        assert_eq!(memory_used([], footprint), None);
+        assert_eq!(memory_used([1, 1, 2, 3], footprint), Some(150));
+    }
+
+    #[test]
+    fn the_footer_says_return_opens_and_the_platform_key_removes() {
+        let open = ("\u{21a9}", "Open");
+        assert_eq!(footer_hints("\u{2318}\u{232b}", Some(RowKind::Bookmark), ""), [open, ("\u{2318}\u{232b}", "Remove")]);
+        assert_eq!(footer_hints("Delete", Some(RowKind::Visit), "")[1], ("Delete", "Remove"));
+        assert_eq!(footer_hints("Delete", Some(RowKind::Snapshot), "")[1], ("Delete", "Remove"));
+    }
+
+    #[test]
+    fn the_footer_names_remove_only_where_the_key_removes() {
+        let open = vec![("\u{21a9}", "Open")];
+        assert_eq!(footer_hints("Delete", Some(RowKind::Other), ""), open, "tabs, page links, downloads and actions");
+        assert_eq!(footer_hints("Delete", None, ""), open, "no row selected");
+        assert_eq!(footer_hints("Delete", Some(RowKind::Bookmark), "news"), open, "the key edits the search");
+        assert!(!removes(Some(RowKind::Other), "") && removes(Some(RowKind::Visit), ""));
     }
 }

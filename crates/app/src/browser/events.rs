@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::*;
+use browser_core::https_page::{Failure, HttpsPage};
 
 impl Browser {
     pub(super) fn on_event(&mut self, key: TabKey, event: Event, window: &mut Window, cx: &mut Context<Self>) {
@@ -24,8 +25,9 @@ impl Browser {
                 }
             }
             Event::LinkHovered(link) => return self.link_hovered(key, link.as_deref(), cx),
+            Event::Scrolled { .. } => return,
             Event::AssistantSelection(command) => return self.ask_selection(key, command, cx),
-            Event::Committed { url, title, can_go_back, can_go_forward } => {
+            Event::Committed { url, title, can_go_back, can_go_forward, error_page } => {
                 self.link_hovered(key, None, cx);
                 engine::startup::mark("first page commit");
                 // A link stays the page's until it shows a page: a view slept or never made loads it as a link again.
@@ -55,10 +57,13 @@ impl Browser {
                 self.apply_site_zoom(key, Some(&url), left_host);
                 self.apply_site_mute(key, &url, left_host);
                 let page = self.pages.entry(key).or_default();
-                page.blocked = None;
+                if !error_page {
+                    page.blocked = None;
+                }
                 page.cert = None;
                 page.visit = None;
                 (page.local_counted, page.https_counted) = (false, false);
+                page.upgrade.clear();
                 self.forget_article(key, window, cx);
                 let unfiltered = self.views.get(&key).is_some_and(|v| !v.is_chromium() && !v.filtered());
                 if unfiltered && !crate::blocking::site_host(&url).is_some_and(|h| self.site_paused_in(key, h)) {
@@ -101,6 +106,13 @@ impl Browser {
                     None => self.notify_offer(key, message, None),
                 }
             }
+            Event::HttpsRefused(url) => {
+                suggest::typed_visit(&mut self.pages.entry(key).or_default().typed, url.as_str());
+                match HttpsPage::refused(&url, self.level_for_tab(key, url.as_str())) {
+                    Some(https) => self.show_blocked_page(key, BlockedPage::Https(https)),
+                    None => self.notify_offer(key, nav_policy::HTTPS_ONLY_BLOCKED.to_owned(), None),
+                }
+            }
             Event::StoreInstall(id) => self.store_link(key, id, window, cx),
             Event::PopupBlocked(url) => {
                 let message = nav_policy::popup_blocked_notice(url.as_ref());
@@ -132,14 +144,20 @@ impl Browser {
             Event::Failed { url, code, message } => {
                 // The latches stay: a page can make a load fail at will while it keeps showing, and an
                 // undercount after a failed upgrade beats a counter a page can run up.
+                let level = url.as_ref().map(|u| self.level_for_tab(key, u.as_str()));
                 let page = self.pages.entry(key).or_default();
                 page.loading = false;
                 page.cert = None;
-                if let Some(url) = url {
+                if let Some(url) = &url {
                     suggest::typed_visit(&mut page.typed, url.as_str());
                 }
+                let https = url.zip(level).and_then(|(u, l)| page.upgrade.failed(&u, l, Failure::from_code(code as i64), &message));
+                page.upgrade.clear();
                 if !IGNORED_LOAD_ERRORS.contains(&code) {
-                    page.error = Some(message);
+                    match https {
+                        Some(https) => self.show_blocked_page(key, BlockedPage::Https(https)),
+                        None => page.error = Some(message),
+                    }
                 }
                 self.find_loaded(key, cx);
             }
@@ -292,6 +310,9 @@ impl Browser {
             }
             Event::Protected(protection, target) => {
                 let page = self.pages.entry(key).or_default();
+                if protection == engine::Protection::HttpsUpgrade {
+                    page.upgrade.record(target.as_deref());
+                }
                 let (latch, counter) = match protection {
                     engine::Protection::HttpsUpgrade => (&mut page.https_counted, Counter::HttpsUpgrades),
                     engine::Protection::LocalNetwork => (&mut page.local_counted, Counter::LocalBlocked),
@@ -353,6 +374,17 @@ impl Browser {
                 }
             }
             // A tab of another space is not closed from here; it sleeps, and loads again when shown.
+            Event::PageColourChanged if self.model.active != Some(key) => return,
+            Event::PageColourChanged => {
+                let colour = self.views.get(&key).and_then(|v| v.page_colour());
+                if colour.is_some_and(|c| ui::glass::set_page_colour(window.window_handle().window_id(), c)) && !self.page_colour_redraw {
+                    self.page_colour_redraw = true;
+                    cx.on_next_frame(window, |b, _, cx| {
+                        b.page_colour_redraw = false;
+                        cx.refresh_windows();
+                    });
+                }
+            }
             Event::Closed if self.model.tab(key).is_none() => self.hibernate(key, cx),
             Event::Closed => self.close_tab(key, window, cx),
         }
@@ -674,10 +706,11 @@ impl Browser {
         self.answer_prompt(false, false, window, cx);
     }
 
-    /// Enter answers an alert or confirm whose card holds the focus; permission and download
-    /// warnings stay mouse-only, behind their click guard.
+    /// Enter answers the prompt in front with its main button when its card holds the focus and
+    /// `prompts::return_answers` allows its kind: an alert or a confirm. Every other prompt is
+    /// answered only through its buttons, behind their click guard.
     pub(crate) fn prompt_key(&mut self, event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let simple = self.active_prompt().is_some_and(|p| matches!(p.kind, PromptKind::Alert | PromptKind::Confirm));
+        let simple = self.active_prompt().is_some_and(|p| browser_core::prompts::return_answers(crate::content::kind_name(&p.kind)));
         let plain = !event.keystroke.modifiers.modified();
         if event.keystroke.key == "enter" && !event.is_held && plain && simple && !self.overlay_open() && self.focus.is_focused(window) {
             cx.stop_propagation();

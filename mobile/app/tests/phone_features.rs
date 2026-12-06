@@ -4,10 +4,11 @@
 use nsh_core::platform::Appearance;
 use nsh_core::{KeyboardTaps, MountItem};
 use nsh_engine::{EngineConfig, Root};
-use nsh_testing::{DialogAnswer, Headless, WAIT};
+use nsh_testing::{Headless, WAIT};
 
 fn settings(app: &mut Headless, search: &str, hit: &str) {
     app.press("label:Menu").unwrap();
+    app.press("label:More").unwrap();
     app.wait_for("label:Settings").unwrap();
     app.press("label:Settings").unwrap();
     app.type_text("label:Search settings", search).unwrap();
@@ -31,7 +32,6 @@ fn phone_snippets_assistant_tabs_capture_and_density() {
     let mut config = EngineConfig::new(Root::of::<tarn_mobile::App>());
     config.clock = nsh_core::time::Clock::manual(std::time::SystemTime::now());
     let mut app = Headless::start(config).unwrap();
-    app.on_dialog(|_| DialogAnswer::Press("Delete".into()));
     let passes = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let seen = passes.clone();
     let appearance = std::sync::Arc::new(std::sync::Mutex::new(None));
@@ -49,8 +49,13 @@ fn phone_snippets_assistant_tabs_capture_and_density() {
     });
     app.wait_for("label:Menu").unwrap();
     assert!(passes.load(std::sync::atomic::Ordering::Relaxed), "an address suggestion takes the first tap while the keyboard is up");
-    app.wait_for("label:Close Setup").unwrap();
-    app.press("label:Close Setup").unwrap();
+    app.wait_for("label:Get started").unwrap();
+    if app.screen().matches("label:Skip Intro").unwrap() {
+        app.press("label:Skip Intro").unwrap();
+    }
+    app.press("label:Get started").unwrap();
+    app.wait_for("label:Skip").unwrap();
+    app.press("label:Skip").unwrap();
     assert!(!app.screen().matches("label:Play").unwrap(), "no mini-player without media");
     assert!(!app.screen().matches("label:Pause").unwrap());
 
@@ -80,18 +85,22 @@ fn phone_snippets_assistant_tabs_capture_and_density() {
     settings(&mut app, "Snippets", "Snippets");
     app.wait_for("label:Delete sig").unwrap();
     app.press("label:Delete sig").unwrap();
+    app.wait_for("Delete ;sig?").expect("Tarn draws the confirmation");
+    app.run_for(browser_core::prompts::BYPASS_DELAY).unwrap();
+    app.press("label:Delete").unwrap();
     app.wait_for("No snippets yet.").unwrap();
+    app.wait_for_gone("Delete ;sig?", WAIT).unwrap();
     app.press("label:Done").unwrap();
 
     settings(&mut app, "Density", "Window and sidebar");
-    app.wait_for("label:Match system appearance: Off").unwrap();
-    assert_eq!(app.screen().count("label:Compact density: Off"), Ok(0), "compact density is for the Mac layout only");
-    app.press("label:Match system appearance: Off").unwrap();
     app.wait_for("label:Match system appearance: On").unwrap();
-    assert_eq!(*appearance.lock().unwrap(), Some(Appearance::System), "matching the system leaves the appearance to it");
+    assert_eq!(app.screen().count("label:Compact density: Off"), Ok(0), "compact density is for the Mac layout only");
     app.press("label:Match system appearance: On").unwrap();
     app.wait_for("label:Match system appearance: Off").unwrap();
     assert_eq!(*appearance.lock().unwrap(), Some(Appearance::Dark), "the status bar follows Tarn Dark");
+    app.press("label:Match system appearance: Off").unwrap();
+    app.wait_for("label:Match system appearance: On").unwrap();
+    assert_eq!(*appearance.lock().unwrap(), Some(Appearance::System), "matching the system leaves the appearance to it");
     app.press("label:Done").unwrap();
 
     settings(&mut app, "licence", "About Tarn");
@@ -101,6 +110,7 @@ fn phone_snippets_assistant_tabs_capture_and_density() {
     app.press("label:Done").unwrap();
     app.wait_for_gone("label:Back to Settings", WAIT).unwrap();
     app.press("label:Menu").unwrap();
+    app.press("label:More").unwrap();
     app.wait_for("label:Settings").unwrap();
     app.press("label:Settings").unwrap();
     app.wait_for("label:Search settings").unwrap();
@@ -109,7 +119,9 @@ fn phone_snippets_assistant_tabs_capture_and_density() {
 
     open(&mut app, "example.com");
     open(&mut app, "example.org");
-    app.press("label:Tabs 3").unwrap();
+    app.press("label:Tabs 2").unwrap();
+    app.wait_for("label:example.org").unwrap();
+    app.long_press("label:example.org").unwrap();
     app.wait_for("label:Clean Up").unwrap();
     assert!(!app.screen().matches("label:Group with Assistant").unwrap(), "Group with Assistant waits for AI in Settings");
     app.press("Done").unwrap();
@@ -117,9 +129,13 @@ fn phone_snippets_assistant_tabs_capture_and_density() {
     app.press("label:Menu").unwrap();
     app.wait_for("label:Find in Page").unwrap();
     assert!(!app.screen().matches("label:Ask Assistant").unwrap(), "Ask Assistant waits for AI in Settings");
-    for entry in ["Take Screenshot", "Capture Area", "Capture Element", "Capture Full Page", "Insert Snippet…"] {
+    assert!(app.screen().matches("label:Insert Snippet…").unwrap(), "the Menu lists Insert Snippet…");
+    app.press("label:Capture").unwrap();
+    for entry in ["Take Screenshot", "Capture Area", "Capture Element", "Capture Full Page"] {
         assert!(app.screen().matches(&format!("label:{entry}")).unwrap(), "the Menu lists {entry}");
     }
+    app.press("label:Back to Menu").unwrap();
+    app.wait_for("label:Find in Page").unwrap();
     app.press("label:Menu").unwrap();
     app.wait_for_gone("label:Find in Page", WAIT).unwrap();
 
@@ -133,7 +149,9 @@ fn phone_snippets_assistant_tabs_capture_and_density() {
     assert!(app.screen().matches("label:API key").unwrap(), "Claude API asks for its key");
     app.press("label:Done").unwrap();
 
-    app.press("label:Tabs 3").unwrap();
+    app.press("label:Tabs 2").unwrap();
+    app.wait_for("label:example.org").unwrap();
+    app.long_press("label:example.org").unwrap();
     app.wait_for("label:Group with Assistant").expect("AI on offers Group with Assistant");
     assert!(app.screen().matches("label:Clean Up").unwrap());
     app.press("Done").unwrap();

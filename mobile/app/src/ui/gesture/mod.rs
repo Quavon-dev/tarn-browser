@@ -3,32 +3,35 @@
 
 mod bar;
 mod deck;
+mod hint;
+mod pages;
 
 use std::cell::RefCell;
 use std::sync::Arc;
 use std::time::Duration;
 
-use browser_core::gesture::Stills;
+use browser_core::gesture::{Follow, still_bound};
 use browser_core::haptics::Event;
 use browser_core::tabs::TabKey;
 use nsh_base::button;
 use nsh_core::prelude::*;
-use serde_json::{Value, json};
+use serde_json::Value;
 use tarn_nsh_shared::haptics::play;
 use tarn_nsh_shared::motion as m;
 
-use super::{Screen, Ui, bars, icons};
-use crate::shell::Effect;
+use super::{Screen, Ui, bars};
 use crate::theme::{MARK_SIZE, Paint, TOUCH_TARGET, Theme, themed};
 
-pub(super) use bar::bottom;
+pub(super) use bar::{bottom, scrolled};
 pub(super) use deck::{deck, top_of_face};
+pub(super) use pages::{PageSlide, Swiping, following};
 
 const MARK: f32 = MARK_SIZE * 1.3;
 const BREATH: Duration = Duration::from_millis(3200);
+const PAINTED: Duration = Duration::from_millis(600);
 
 thread_local! {
-    static STILLS: RefCell<Stills<TabKey>> = RefCell::new(Stills::default());
+    static FOLLOW: RefCell<Follow<TabKey>> = RefCell::new(Follow::default());
 }
 
 pub(super) fn spring() -> Spring {
@@ -92,28 +95,35 @@ pub(super) fn start(ui: Ui) -> impl IntoElement {
             float.stop();
         }
     });
-    view()
-        .flex_1()
-        .relative()
-        .child(button().accessibility_label("Search or enter an address").absolute().inset(px(0.)).on_press(move || {
-            light();
-            ui.edit_address();
-        }))
-        .child(
+    let placed = signal(browser_core::backdrop::Rect::default());
+    let open = move || {
+        light();
+        ui.edit_address();
+    };
+    let open_space = view()
+        .absolute()
+        .inset_0()
+        .pointer_events(PointerEvents::BoxNone)
+        .accessibility_elements_hidden(true)
+        .child(themed(move || (!Theme::scene().takes_input(m::reduced())).then(|| button().on_press(open).absolute().inset(px(0.)))));
+    view().flex_1().relative().child(tarn_nsh_shared::backdrop::backdrop(move || placed.get())).child(open_space).child(
+        view().flex_1().items_center().justify_center().gap_4().pointer_events(PointerEvents::BoxNone).child(
             view()
-                .flex_1()
                 .items_center()
-                .justify_center()
                 .gap_4()
-                .pointer_events(PointerEvents::BoxNone)
+                .on_layout(move |b: &Bounds<Points>| placed.set(tarn_nsh_shared::backdrop::rect(b)))
                 .child(
-                    view()
-                        .pointer_events(PointerEvents::None)
-                        .bind_motion(&arrive())
-                        .child(view().bind_motion(&float).child(image(icons::MARK).w(px(MARK)).h(px(MARK)))),
+                    button().accessibility_label("Search or enter an address").on_press(open).child(
+                        view()
+                            .pointer_events(PointerEvents::None)
+                            .bind_motion(&arrive())
+                            .child(view().bind_motion(&float).child(image(super::logo(ui)).w(px(MARK)).h(px(MARK)))),
+                    ),
                 )
-                .child(themed(move || bars::private_badge(ui))),
-        )
+                .child(themed(move || bars::private_badge(ui)))
+                .child(themed(move || super::quick_links::row(ui, |v| v.w_full().max_w(px(super::SEARCH_WIDTH)).px(px(super::SEARCH_SIDE))))),
+        ),
+    )
 }
 
 pub(super) fn held(name: impl IntoReactive<SharedString>) -> View {
@@ -121,7 +131,7 @@ pub(super) fn held(name: impl IntoReactive<SharedString>) -> View {
 }
 
 pub(super) fn round(name: impl IntoReactive<SharedString>) -> View {
-    held(name).w(px(TOUCH_TARGET)).h(px(TOUCH_TARGET)).items_center().justify_center().rounded_full().smooth_press()
+    held(name).w(px(TOUCH_TARGET)).h(px(TOUCH_TARGET)).items_center().justify_center().rounded(px(Theme::radius_control(TOUCH_TARGET))).smooth_press()
 }
 
 pub(super) trait PressStyle: Interactive + Styled + Sized {
@@ -133,53 +143,56 @@ pub(super) trait PressStyle: Interactive + Styled + Sized {
 
 impl<T: Interactive + Styled> PressStyle for T {}
 
-pub(super) fn menu_actions(ui: Ui) -> impl IntoElement {
-    themed(move || {
-        super::surface(Theme::radius_panel())
-            .flex_row()
-            .justify_around()
-            .items_center()
-            .min_h(px(TOUCH_TARGET + 8.))
-            .child(bars::back(ui))
-            .child(bars::forward(ui))
-            .child(bars::reload(ui))
-            .child(
-                super::icon_button(icons::SHARE, "Share", move || ui.show(Screen::Share))
-                    .disabled(move || ui.read(|s| s.share_url().is_none()))
-                    .disabled_style(|s| s.opacity(0.35)),
-            )
-    })
-}
-
 pub(super) fn settle(value: AnimatedValue) {
     drop(value.spring(0., spring()));
 }
 
 pub(super) fn remember(ui: Ui) {
     let Some((key, (width, height))) = super::capture::active_page(ui) else { return };
-    if !ui.gesture.get_untracked() || untracked(|| !page_shown(ui)) {
+    if untracked(|| !page_shown(ui)) {
         return;
     }
-    ui.act_on_screen(|s| {
-        let seq = s.next_seq();
-        STILLS.with(|stills| stills.borrow_mut().ask(key, seq));
-        vec![Effect::Command(key, "snapshotRect", json!({ "seq": seq, "x": 0, "y": 0, "width": width, "height": height }))]
+    ui.act_on_screen(|s| s.ask_still(key, (width, height)));
+}
+
+/// WebKit reports a load finished before it paints, so the still waits for the first frames.
+pub(super) fn loaded(ui: Ui, key: TabKey) {
+    spawn(async move {
+        timer(PAINTED).await;
+        if ui.read(|s| s.model.active == Some(key)) {
+            remember(ui);
+        }
     });
 }
 
 pub(super) fn answered(ui: Ui, key: TabKey, data: &Value) -> bool {
-    let ours = STILLS.with(|stills| stills.borrow_mut().answer(key, data["seq"].as_u64(), data["png"].as_str()));
-    if ours {
-        ui.stills.update(|n| *n += 1);
+    let seq = data["seq"].as_u64();
+    if !super::SHELL.with(|s| s.borrow().as_ref().is_some_and(|s| s.stills.awaits(key, seq))) {
+        return false;
     }
-    ours
+    let png = data["png"].as_str().map(str::to_owned);
+    let area = ui.area.get_untracked().size;
+    let bound = still_bound(area.width.0, area.height.0);
+    spawn(async move {
+        let small = match png {
+            Some(png) => blocking(move || engine::still::fit(&png, bound)).await.ok().flatten(),
+            None => None,
+        };
+        if super::SHELL.with(|s| s.borrow_mut().as_mut().is_some_and(|s| s.stills.answer(key, seq, small.as_deref()))) {
+            ui.stills.update(|n| *n += 1);
+        }
+    });
+    true
 }
 
 pub(super) fn still(ui: Ui, key: TabKey) -> Option<Arc<str>> {
     ui.stills.get();
-    STILLS.with(|stills| stills.borrow().get(key))
+    if ui.read(|s| key.private || s.model.private()) {
+        return None;
+    }
+    super::SHELL.with(|s| s.borrow().as_ref().and_then(|s| s.stills.get(key)))
 }
 
-pub(super) fn keep_only(live: &[TabKey]) {
-    STILLS.with(|stills| stills.borrow_mut().keep_only(live));
+pub(super) fn keep_space_stills() {
+    super::SHELL.with(|s| s.borrow_mut().as_mut().map(super::AppShell::keep_space_stills));
 }

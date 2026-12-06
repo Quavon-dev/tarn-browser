@@ -2,14 +2,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use browser_core::cert_error::{CertDetails, CertError, CertPage, Problem, Step};
+use browser_core::https_page::HttpsPage;
 use browser_core::shield_card::date;
 use browser_core::toast::Tone;
 use nsh_core::prelude::*;
-use tarn_nsh_shared::controls::{group, list_row, pill, row_action, section_with, secure_button, secure_ghost, secure_surface};
+use tarn_nsh_shared::controls::{group, list_row, lit_secure_surface, pill, row_action, section_with, secure_button, secure_ghost, warning_band, warning_head};
 use tarn_nsh_shared::icons as glyphs;
 
 use super::{Screen, Ui, framed, label, small};
-use crate::theme::{Paint, Secure, TEXT_HEADING, Theme};
+use crate::theme::{Paint, Secure, Theme};
 
 const CARD_WIDTH: f32 = 560.;
 const FIELD_WIDTH: f32 = 84.;
@@ -28,7 +29,9 @@ pub fn page(ui: Ui) -> impl IntoElement {
     });
     dynamic(move || {
         let browsing = ui.screen.get() == Screen::Browse && !ui.editing.get();
-        shown.get().filter(|_| browsing).map(|shown: Shown| untracked(|| card(ui, shown)))
+        let shown = shown.get().filter(|_| browsing)?;
+        let _redraw_on_theme_change = Theme::tokens();
+        Some(untracked(|| card(ui, shown)))
     })
 }
 
@@ -45,7 +48,7 @@ fn card(ui: Ui, (page, may_continue): Shown) -> View {
             })
         }
     };
-    let actions = if mac { view().flex_row().flex_wrap().items_center().gap_2() } else { view().gap_2() };
+    let actions = warning_band(mac);
     let actions = if step == Step::Confirm {
         actions.child(secure_button("Cancel", go(Step::Details), true)).child(secure_button("Trust Certificate", move || trust(ui), false))
     } else {
@@ -86,26 +89,42 @@ fn card(ui: Ui, (page, may_continue): Shown) -> View {
                 .child(small("Tarn asks for your device passcode, Face ID or fingerprint next.").text_color(Secure::faint)),
         ),
     };
-    let card = secure_surface(Theme::radius_card())
-        .w_full()
-        .max_w(px(CARD_WIDTH))
+    let body = view()
         .p_5()
         .gap_3()
-        .test_id("cert-error")
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .gap_2()
-                .child(view().text_color(tint).child(glyphs::icon(glyphs::TRIANGLE_ALERT, 22.)))
-                .child(text(cert.heading()).flex_1().text_size(px(TEXT_HEADING)).font_weight(FontWeight::BOLD)),
-        )
-        .child(label(cert.site()).font_weight(FontWeight::BOLD).number_of_lines(2))
+        .child(warning_head(glyphs::TRIANGLE_ALERT, tint(), cert.heading().to_owned(), cert.site()))
         .child(label(cert.reason(if mac { "device" } else { "phone" })).text_color(Secure::muted))
         .children((!revoked).then(|| small(CertError::WARNING).text_color(Secure::faint)))
         .children(way_through)
-        .children(viewer.then(|| viewer_list(ui, &cert)))
-        .child(actions);
+        .children(viewer.then(|| viewer_list(ui, &cert)));
+    let card = lit_secure_surface(Theme::radius_card(), (18., 48.)).w_full().max_w(px(CARD_WIDTH)).test_id("cert-error").child(body).child(actions);
+    view().absolute().inset_0().z_index(2).paint(Theme::backdrop()).child(scroll().flex_1().child(view().items_center().px_4().pt_6().pb_6().child(card)))
+}
+
+/// The page for a plain-HTTP load the site's Shield level kept from showing; no way to the
+/// insecure address.
+pub fn https_page(ui: Ui) -> impl IntoElement {
+    let shown = computed(move || ui.read(|s| s.pages.get(&s.model.active?)?.https.clone()));
+    dynamic(move || {
+        let browsing = ui.screen.get() == Screen::Browse && !ui.editing.get();
+        let page = shown.get().filter(|_| browsing)?;
+        let _redraw_on_theme_change = Theme::tokens();
+        Some(untracked(|| https_card(ui, &page)))
+    })
+}
+
+fn https_card(ui: Ui, page: &HttpsPage) -> View {
+    let actions = warning_band(ui.mac.get_untracked())
+        .child(secure_button(HttpsPage::GO_BACK, move || ui.act_on_screen(|s| s.leave_cert_page()), true))
+        .child(secure_button(HttpsPage::TRY_HTTPS, move || ui.act_on_screen(|s| s.try_https()), false));
+    let body = view()
+        .p_5()
+        .gap_3()
+        .child(warning_head(glyphs::SHIELD, Secure::warning(), HttpsPage::HEADING.to_owned(), page.site()))
+        .child(label(page.reason()).text_color(Secure::muted))
+        .children(page.detail().map(|d| small(d).text_color(Secure::faint)))
+        .child(small(HttpsPage::SETTINGS_HINT).text_color(Secure::faint));
+    let card = lit_secure_surface(Theme::radius_card(), (18., 48.)).w_full().max_w(px(CARD_WIDTH)).test_id("https-required").child(body).child(actions);
     view().absolute().inset_0().z_index(2).paint(Theme::backdrop()).child(scroll().flex_1().child(view().items_center().px_4().pt_6().pb_6().child(card)))
 }
 

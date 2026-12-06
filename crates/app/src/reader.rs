@@ -251,7 +251,7 @@ pub fn render(b: &Browser, cx: &mut Context<Browser>) -> Option<AnyElement> {
         .child(
             button("reader-larger", "A+", false).on_click(cx.listener(|b, _, _, cx| b.set_reader_layout(|l| l.size = (l.size + 1).min(SIZES.len() - 1), cx))),
         )
-        .child(segmented().children(WIDTHS.iter().enumerate().map(|(ix, (_, name))| {
+        .child(segmented("reader-width").children(WIDTHS.iter().enumerate().map(|(ix, (_, name))| {
             segment(("reader-width", ix), *name, ix == width).on_click(cx.listener(move |b, _, _, cx| b.set_reader_layout(|l| l.width = ix, cx)))
         })))
         .child(button("reader-speak", speak, false).on_click(cx.listener(|b, _, _, cx| b.read_aloud(cx))))

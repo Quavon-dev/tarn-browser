@@ -6,8 +6,9 @@ use std::sync::{Arc, PoisonError, RwLock};
 
 use browser_core::backdrop::Scene;
 use browser_core::effects::Style;
-use browser_core::theme::{self, Scheme, Tokens};
-use gpui::{Background, BoxShadow, Rgba, SharedString, linear_color_stop, linear_gradient, point, px, rgb, rgba};
+use browser_core::theme::{self, Behind, DrawnGlass, GlassInk, GlassPopup, Scheme, SystemGlass, Tokens};
+pub use browser_core::type_scale;
+use gpui::{Background, BoxShadow, FontWeight, Rgba, SharedString, linear_color_stop, linear_gradient, point, px, rgb, rgba};
 
 pub struct Theme;
 
@@ -16,16 +17,19 @@ pub const ROW_HEIGHT: f32 = 34.;
 /// Sidebar and tab strip rows and the gap between them, regular then compact (`prefs::COMPACT`).
 pub const TAB_ROW: [f32; 2] = [30., 24.];
 pub const ROW_GAP: [f32; 2] = [1., 0.];
-pub const TEXT: f32 = 13.;
-pub const TEXT_SMALL: f32 = 11.5;
-pub const TEXT_TITLE: f32 = 15.;
+pub const TEXT: f32 = type_scale::BODY.size;
+pub const TEXT_SMALL: f32 = type_scale::DETAIL.size;
+pub const TEXT_LABEL: f32 = type_scale::LABEL.size;
+pub const TEXT_TITLE: f32 = type_scale::TITLE.size;
+/// What the user types into the start card and the command bar.
+pub const TEXT_QUERY: f32 = 15.;
 /// The system's monospaced font, for code.
 #[cfg(not(windows))]
 pub const MONO_FONT: &str = "Menlo";
 #[cfg(windows)]
 pub const MONO_FONT: &str = "Consolas";
 /// A modal card's heading.
-pub const TEXT_HEADING: f32 = 18.;
+pub const TEXT_HEADING: f32 = type_scale::TITLE.size;
 /// A letter in a small badge.
 pub const TEXT_TINY: f32 = 10.;
 /// Clearance for the window's traffic lights, matching `traffic_light_position` in the app.
@@ -65,6 +69,24 @@ const MONOGRAM: [u32; 10] = [0xff453a, 0xff9f0a, 0xe6b800, 0x30d158, 0x40c8e0, 0
 
 static LIQUID: AtomicU32 = AtomicU32::new(u32::MAX);
 static LIQUID_CLEAR: AtomicBool = AtomicBool::new(false);
+static DRAWN: RwLock<Option<(u8, [DrawnGlass; 2])>> = RwLock::new(None);
+
+thread_local! {
+    static INK: std::cell::Cell<Option<GlassInk>> = const { std::cell::Cell::new(None) };
+}
+
+fn glass_ink() -> Option<GlassInk> {
+    INK.get().filter(|ink| !ink.opaque)
+}
+
+fn ink(pick: fn(&GlassInk) -> u32, theirs: impl FnOnce() -> u32) -> Rgba {
+    rgba(glass_ink().as_ref().map_or_else(theirs, pick))
+}
+
+/// `style`'s weight as GPUI takes it.
+pub fn weight(style: type_scale::Style) -> FontWeight {
+    FontWeight(f32::from(style.weight))
+}
 
 fn get<T>(f: impl FnOnce(&Tokens) -> T) -> T {
     f(&TOKENS.read().unwrap_or_else(PoisonError::into_inner))
@@ -89,6 +111,7 @@ impl Theme {
         SURFACE_FILL.store(browser_core::theme::secure_fill(&tokens, scheme == Scheme::Light, |t| t.surface), Ordering::Relaxed);
         *FONT.write().unwrap_or_else(PoisonError::into_inner) = font.map(SharedString::from);
         LIGHT.store(scheme == Scheme::Light, Ordering::Relaxed);
+        Theme::set_drawn_glass(Theme::drawn_clearness());
         GENERATION.fetch_add(1, Ordering::Relaxed);
     }
     /// Changes whenever the tokens change, for caches of drawn colours.
@@ -137,6 +160,48 @@ impl Theme {
     }
     pub fn set_liquid(clearness: Option<u8>) {
         LIQUID.store(clearness.map_or(u32::MAX, |v| u32::from(v.min(100))), Ordering::Relaxed);
+    }
+    /// Builds `f` without Liquid Glass, for an in-window modal: the platform draws its glass below
+    /// all of GPUI's drawing, so glass and its fills under a modal card would show through it.
+    pub fn without_liquid<R>(f: impl FnOnce() -> R) -> R {
+        let kept = LIQUID.swap(u32::MAX, Ordering::Relaxed);
+        let built = f();
+        LIQUID.store(kept, Ordering::Relaxed);
+        built
+    }
+    /// Liquid Glass drawn by Tarn where the system has none, at `clearness` (0 to 100), or off.
+    pub fn set_drawn_glass(clearness: Option<u8>) {
+        *DRAWN.write().unwrap_or_else(PoisonError::into_inner) = drawn_for(&Self::tokens(), clearness);
+    }
+    fn drawn_clearness() -> Option<u8> {
+        DRAWN.read().unwrap_or_else(PoisonError::into_inner).map(|(c, _)| c)
+    }
+    /// The drawn Liquid Glass of a control over `behind`, while it is on.
+    pub fn drawn_glass(behind: Behind) -> Option<DrawnGlass> {
+        DRAWN.read().unwrap_or_else(PoisonError::into_inner).map(|(_, g)| g[usize::from(behind == Behind::Page)])
+    }
+    /// Liquid Glass is on, the system's or the drawn one.
+    pub fn glass_on() -> bool {
+        Self::liquid().is_some() || Self::drawn_clearness().is_some()
+    }
+    /// The edges of raised cards and controls are outlines Glass keeps (`Tokens::outlined`).
+    pub fn outlined() -> bool {
+        get(|t| t.outlined())
+    }
+    /// The text colours on the system's Liquid Glass over a page in `under`, while it is on.
+    pub fn glass_ink(popup: GlassPopup, under: Option<u32>) -> Option<GlassInk> {
+        let glass = SystemGlass { popup, light: Theme::is_light(), clear: Theme::liquid_clear(), clearness: Theme::liquid()? };
+        theme::glass_ink(&Theme::tokens(), glass, under?)
+    }
+    pub fn with_ink<R>(ink: Option<GlassInk>, f: impl FnOnce() -> R) -> R {
+        let before = INK.replace(ink);
+        let out = f();
+        INK.set(before);
+        out
+    }
+    /// A card over the page is drawn on its opaque fill instead of the glass (`GlassInk::opaque`).
+    pub fn opaque_over_page() -> bool {
+        INK.get().is_some_and(|ink| ink.opaque)
     }
     /// The theme's surface, as strong as Liquid Glass is tinted.
     pub fn liquid_tint() -> Option<Rgba> {
@@ -225,10 +290,10 @@ impl Theme {
         get(|t| rgba(t.hover))
     }
     pub fn selected() -> Rgba {
-        get(|t| rgba(t.accent & 0xffffff00 | 0x52))
+        get(|t| rgba(t.selected))
     }
     pub fn lifted() -> Rgba {
-        if Self::is_light() { Self::surface() } else { Self::pressed() }
+        rgba(browser_core::theme::lifted(&Self::tokens(), Self::is_light()))
     }
     /// Only under the opaque light-theme card: through a translucent fill it reads as a stain.
     pub fn lifted_shadow() -> Vec<BoxShadow> {
@@ -238,16 +303,31 @@ impl Theme {
         get(|t| rgba(t.pressed))
     }
     pub fn hairline() -> Rgba {
-        get(|t| rgba(t.hairline))
+        ink(|i| i.hairline, || get(|t| t.hairline))
+    }
+    pub fn lit() -> Rgba {
+        get(|t| rgba(t.lit))
+    }
+    pub fn switch_off() -> Rgba {
+        rgba(browser_core::theme::switch_off(&Self::tokens(), Self::is_light()))
+    }
+    pub fn well() -> Rgba {
+        get(|t| rgba(t.well))
+    }
+    pub fn well_edge() -> Rgba {
+        get(|t| rgba(t.well_edge))
+    }
+    pub fn ring() -> Rgba {
+        ink(|i| i.ring, || get(|t| t.ring))
     }
     pub fn text() -> Rgba {
-        get(|t| rgba(t.text))
+        ink(|i| i.text, || get(|t| t.text))
     }
     pub fn muted() -> Rgba {
-        get(|t| rgba(t.muted))
+        ink(|i| i.muted, || get(|t| t.muted))
     }
     pub fn faint() -> Rgba {
-        get(|t| rgba(t.faint))
+        ink(|i| i.faint, || get(|t| t.faint))
     }
     /// A sleeping tab's title: muted, so it reads apart from awake tabs in full text colour.
     pub fn asleep() -> Rgba {
@@ -259,17 +339,29 @@ impl Theme {
     /// The accent as text, a focus ring or a caret, adjusted to stay readable on the theme
     /// (`Tokens::accent_text`).
     pub fn accent_text() -> Rgba {
-        match ACCENT_TEXT.load(Ordering::Relaxed) {
-            0 => get(|t| rgba(t.accent_text())),
-            cached => rgba(cached),
+        match (glass_ink(), ACCENT_TEXT.load(Ordering::Relaxed)) {
+            (Some(ink), _) => rgba(ink.accent_text),
+            (None, 0) => get(|t| rgba(t.accent_text())),
+            (None, cached) => rgba(cached),
         }
     }
     pub fn accent_soft() -> Rgba {
         get(|t| rgba(t.accent & 0xffffff00 | 0x47))
     }
-    /// Text and glyphs drawn on the accent: white in every theme, as on macOS.
+    /// White in every theme, as on macOS: a switch's knob and text on the fixed security accent.
     pub fn on_accent() -> Rgba {
         rgb(0xf4f9fd)
+    }
+    /// Text and glyphs on the theme's accent (`Tokens::on_accent`).
+    pub fn accent_label() -> Rgba {
+        get(|t| rgba(t.on_accent()))
+    }
+    /// A primary control's fill under the pointer and while pressed (`Tokens::accent_hover`).
+    pub fn accent_hover() -> Rgba {
+        get(|t| rgba(t.accent_hover()))
+    }
+    pub fn accent_pressed() -> Rgba {
+        get(|t| rgba(t.accent_pressed()))
     }
     /// Text and glyphs on `fill`, a user or theme colour such as the accent: white unless
     /// that drops under 3:1 there, a translucent fill taken over the surface.
@@ -277,14 +369,6 @@ impl Theme {
         let b = |v: f32| (v * 255.).round() as u32;
         let packed = |c: Rgba| b(c.r) << 24 | b(c.g) << 16 | b(c.b) << 8 | b(c.a);
         rgba(browser_core::theme::on_fill(packed(fill), packed(Self::surface())))
-    }
-    /// Replaces the theme's accent with `color` (`0xRRGGBB`), the user's pick in Settings.
-    pub fn set_accent(color: u32) {
-        let mut tokens = TOKENS.write().unwrap_or_else(PoisonError::into_inner);
-        tokens.accent = color << 8 | 0xff;
-        ACCENT_TEXT.store(tokens.accent_text(), Ordering::Relaxed);
-        drop(tokens);
-        GENERATION.fetch_add(1, Ordering::Relaxed);
     }
     /// The search bar effect to draw, `browser_core::theme_library::search_effect`.
     pub fn search_effect() -> Style {
@@ -323,6 +407,10 @@ impl Theme {
     pub fn radius_card() -> f32 {
         get(|t| t.radius[5])
     }
+    /// A control's corner at `height`: the theme's `control_radius`, so `PILL` gives a capsule.
+    pub fn radius_control(height: f32) -> f32 {
+        get(|t| t.control_radius).min(height / 2.)
+    }
     /// The black wash that dims a page under a layer over it, at `alpha`.
     pub fn scrim(alpha: f32) -> Rgba {
         Rgba { r: 0., g: 0., b: 0., a: alpha }
@@ -349,6 +437,12 @@ impl Theme {
 
     pub fn profile_color(name: &str) -> Option<Rgba> {
         browser_core::space_card::color_rgb(name, &PROFILE_COLORS).map(rgb)
+    }
+    /// The dot of a space where it stands out (`Tokens::space_mark`).
+    pub fn space_mark(color: &str, private: bool) -> Rgba {
+        let color = browser_core::space_card::color_rgb(color, &PROFILE_COLORS);
+        let light = Theme::is_light();
+        get(|t| rgba(t.space_mark(color, private, light)))
     }
 
     /// A stable colour per host, so a site keeps its tint across tiles, rows and sessions.
@@ -399,8 +493,8 @@ impl Secure {
     fn base() -> &'static Tokens {
         if Theme::is_light() { &Tokens::LIGHT } else { &Tokens::DARK }
     }
-    fn pick(dark: u32, light: u32) -> Rgba {
-        rgba(if Theme::is_light() { light } else { dark })
+    fn pick(dark: u32, light: u32) -> u32 {
+        if Theme::is_light() { light } else { dark }
     }
     pub fn surface() -> Rgba {
         Theme::secure_fill(&SURFACE_FILL)
@@ -413,6 +507,18 @@ impl Secure {
     }
     pub fn hairline() -> Rgba {
         rgba(Self::base().hairline)
+    }
+    pub fn ring() -> Rgba {
+        rgba(Self::base().ring)
+    }
+    pub fn lit() -> Rgba {
+        rgba(Self::base().lit)
+    }
+    pub fn well() -> Rgba {
+        rgba(Self::base().well)
+    }
+    pub fn well_edge() -> Rgba {
+        rgba(Self::base().well_edge)
     }
     pub fn control() -> Rgba {
         rgba(Self::base().control)
@@ -438,17 +544,23 @@ impl Secure {
     }
     /// The Shield glyph when a site runs at Strict or Lockdown.
     pub fn shield_raised() -> Rgba {
-        Self::pick(theme::SHIELD_RAISED_DARK, theme::SHIELD_RAISED_LIGHT)
+        ink(|i| i.shield_raised, || Self::pick(theme::SHIELD_RAISED_DARK, theme::SHIELD_RAISED_LIGHT))
     }
     pub fn danger() -> Rgba {
-        Self::pick(theme::DANGER_DARK, theme::DANGER_LIGHT)
+        ink(|i| i.danger, || Self::pick(theme::DANGER_DARK, theme::DANGER_LIGHT))
     }
     pub fn warning() -> Rgba {
-        Self::pick(theme::WARNING_DARK, theme::WARNING_LIGHT)
+        ink(|i| i.warning, || Self::pick(theme::WARNING_DARK, theme::WARNING_LIGHT))
     }
     pub fn success() -> Rgba {
-        Self::pick(theme::SUCCESS_DARK, theme::SUCCESS_LIGHT)
+        ink(|i| i.success, || Self::pick(theme::SUCCESS_DARK, theme::SUCCESS_LIGHT))
     }
+}
+
+/// The drawn glass over the window and over the page for `tokens`, worked out once per theme and
+/// clearness.
+fn drawn_for(tokens: &Tokens, clearness: Option<u8>) -> Option<(u8, [DrawnGlass; 2])> {
+    clearness.map(|c| (c, [Behind::Window, Behind::Page].map(|behind| theme::drawn_glass(tokens, c, behind))))
 }
 
 #[cfg(test)]
@@ -459,6 +571,67 @@ mod tests {
     fn hex(c: Rgba) -> u32 {
         let b = |v: f32| (v * 255.).round() as u32;
         b(c.r) << 24 | b(c.g) << 16 | b(c.b) << 8 | b(c.a)
+    }
+
+    #[test]
+    fn text_on_glass_over_the_page_takes_the_ink_only_inside_its_scope() {
+        let ink = GlassInk {
+            text: 0x010203ff,
+            muted: 0x040506ff,
+            faint: 0x070809ff,
+            accent_text: 0x0a0b0cff,
+            hairline: 0x0d0e0f1a,
+            ring: 0x10111259,
+            warning: 0x131415ff,
+            danger: 0x161718ff,
+            success: 0x191a1bff,
+            shield_raised: 0x1c1d1eff,
+            opaque: false,
+        };
+        let inked = [ink.text, ink.muted, ink.faint, ink.accent_text, ink.hairline, ink.ring, ink.warning, ink.danger, ink.success, ink.shield_raised];
+        let read = || {
+            [
+                Theme::text(),
+                Theme::muted(),
+                Theme::faint(),
+                Theme::accent_text(),
+                Theme::hairline(),
+                Theme::ring(),
+                Theme::warning(),
+                Theme::danger(),
+                Theme::success(),
+                Secure::shield_raised(),
+            ]
+            .map(hex)
+        };
+        let (inside, nested) = Theme::with_ink(Some(ink), || (read(), Theme::with_ink(None, read)));
+        assert_eq!(inside, inked);
+        assert!(nested.iter().zip(inked).all(|(a, b)| *a != b), "a card without ink inside one with it keeps the theme's");
+        assert!(read().iter().zip(inked).all(|(a, b)| *a != b), "the ink ends with its scope");
+    }
+
+    #[test]
+    fn a_card_that_turns_opaque_over_the_page_keeps_the_theme_colours_and_no_glass() {
+        let theirs = [Theme::text(), Theme::muted(), Theme::accent_text(), Theme::warning(), Secure::shield_raised()].map(hex);
+        let ink = GlassInk {
+            text: 0x010203ff,
+            muted: 0x040506ff,
+            faint: 0x070809ff,
+            accent_text: 0x0a0b0cff,
+            hairline: 0x0d0e0f1a,
+            ring: 0x10111259,
+            warning: 0x131415ff,
+            danger: 0x161718ff,
+            success: 0x191a1bff,
+            shield_raised: 0x1c1d1eff,
+            opaque: true,
+        };
+        let inside = Theme::with_ink(Some(ink), || {
+            assert!(Theme::opaque_over_page());
+            [Theme::text(), Theme::muted(), Theme::accent_text(), Theme::warning(), Secure::shield_raised()].map(hex)
+        });
+        assert_eq!(inside, theirs);
+        assert!(!Theme::opaque_over_page());
     }
 
     #[test]
@@ -484,8 +657,11 @@ mod tests {
     fn a_hostile_theme_cannot_reach_security_colours() {
         let dark = [Secure::text(), Secure::chip(), Secure::warning(), Secure::danger(), Secure::shield_raised(), Secure::muted(), Secure::surface()];
         assert_eq!(hex(Theme::text()), Tokens::DARK.text, "the default look is today's");
-        assert_eq!(hex(Theme::accent()), 0x1f75b0ff);
+        assert_eq!(hex(Theme::accent()), Tokens::DARK.accent);
         assert_eq!(Theme::radius_card(), 16.);
+        assert_eq!(Theme::radius_control(26.), 13.);
+        Theme::set_tokens(Tokens { control_radius: 6., ..Tokens::DARK }, Scheme::Dark, None);
+        assert_eq!((Theme::radius_control(26.), Theme::radius_control(8.)), (6., 4.));
         let hostile = browser_core::theme::parse(
             ":root { --tarn-text: #173350; --tarn-raised: #f4f9fd; --tarn-panel-nav: #f4f9fd; --tarn-surface: #f4f9fd; --tarn-accent: #d9ecfa; \
              --tarn-muted: #d9ecfa; --tarn-backdrop: #ffb340; --tarn-warning: #ffb340; --tarn-danger: #000 }",
@@ -511,11 +687,21 @@ mod tests {
         Theme::set_tokens(Tokens::LIGHT, Scheme::Light, Some("Inter".into()));
         assert_eq!(Theme::font(), "Inter");
         readable();
-        Theme::set_accent(0x0a7aff);
+        Theme::set_tokens(Tokens::LIGHT.with_accent(0x0a7aff), Scheme::Light, Some("Inter".into()));
         assert_eq!(hex(Theme::accent()), 0x0a7affff);
-        assert_eq!(hex(Theme::selected()), 0x0a7aff52);
+        assert_eq!(hex(Theme::selected()), Tokens::LIGHT.selected, "a picked accent leaves the selection fill to the theme");
         Theme::set_tokens(Tokens::DARK, Scheme::Dark, None);
         assert_eq!(Theme::font(), SYSTEM_FONT);
+    }
+
+    #[test]
+    fn drawn_glass_holds_more_back_over_the_page() {
+        for tokens in [Tokens::DARK, Tokens::LIGHT] {
+            let (clearness, [window, page]) = drawn_for(&tokens, Some(100)).unwrap();
+            assert_eq!(clearness, 100);
+            assert!(page.tint & 0xff >= window.tint & 0xff, "{:08x} {:08x}", page.tint, window.tint);
+            assert!(drawn_for(&tokens, None).is_none());
+        }
     }
 
     #[test]

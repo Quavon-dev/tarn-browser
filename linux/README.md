@@ -85,7 +85,7 @@ Same store schema and setting keys as macOS (`block_annoyances`, `history_text`,
   Rename, Edit, New and Delete, and `Alt+1` … `Alt+9` for spaces 1–9 (macOS's ⌃1 … ⌃9, as on Windows);
 - profiles (`browser_core::profiles`): Create Profile (name, colour, first space, Shield level, search
   engine, shared data) and Edit Profile, the switcher with colour dots, New Profile… and Manage
-  Profiles… in the Space panel, and the Settings › your profile › Profiles list with Edit…, Delete… (asks once
+  Profiles… in the Space panel, and the profiles list on Settings › your profile with Edit…, Delete… (asks once
   more) and the Developer badge. Deleting retires the profile's own store like macOS: its
   `NetworkSession` is released, the folder is listed in `retired_stores` and removed three seconds
   later or at the next launch;
@@ -113,9 +113,9 @@ Same store schema and setting keys as macOS (`block_annoyances`, `history_text`,
   installed malware set (Block malware sites on) is `flagged` and waits, unsaved, for Keep or Delete
   in the Downloads panel (`downloadKeep`); no pause or resume (WebKitGTK cannot);
 - Library (the sidebar's Library button): one search over open tabs, bookmarks, history and
-  downloads (`browser_core::library`), links to History, Reading List, Downloads, Snapshots and
-  Memory; history rows open (an open tab of that address first), Open in New Tab and Copy Link;
-- keyboard shortcuts rebound in Settings (typed as `Ctrl+Shift+Y`; Linux has its own action list),
+  downloads (`browser_core::library`), links to History, Reading List, Downloads, Snapshots,
+  Memory, Notes and Snippets; history rows open (an open tab of that address first), Open in New Tab and Copy Link;
+- keyboard shortcuts rebound in the Keyboard Shortcuts sheet (Ctrl+/; typed as `Ctrl+Shift+Y`; Linux has its own action list),
   with the macOS rows Close all tabs (`Ctrl+Shift+K`), Select last tab (`Ctrl+9`), Copy link as
   Markdown (`Ctrl+Alt+C`), Close window (`Ctrl+Shift+W`), Reload without cache (`Ctrl+Shift+R`) and
   Keyboard shortcuts (`Ctrl+/`, a sheet of every key, also a command); `Ctrl+Page Down` and
@@ -168,8 +168,8 @@ Same store schema and setting keys as macOS (`block_annoyances`, `history_text`,
   window full screen on F11, and back and forward by a two-finger swipe over the page
   (`docs/nsh-plan.md`, P2).
 
-Not ported: Picture in Picture (WebKitGTK has none), on-device translation and the startup trace
-(macOS-only).
+Not ported: Picture in Picture and on-device translation (WebKitGTK has neither, `docs/nsh-plan.md`);
+the startup trace is not built yet (`docs/port-backlog.md`).
 
 ## Build and test (Docker; no Linux desktop is needed)
 

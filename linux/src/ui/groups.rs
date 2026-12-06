@@ -30,7 +30,7 @@ pub(super) fn new_group(ui: Ui, tab: Option<TabKey>) {
 /// Opens a new tab in group `id`, its address field focused as for any new tab.
 fn new_tab_in(ui: Ui, id: Id) {
     let before = read(ui, |b| b.model.active).flatten();
-    super::new_tab(ui);
+    super::open_new_tab(ui, false);
     act(ui, |b| {
         if let Some(key) = b.model.active.filter(|k| Some(*k) != before) {
             b.set_tab_group(key, Some(id));
@@ -72,6 +72,11 @@ fn card_glyph(icon: &str, open: bool, color: Rgba) -> View {
     view().w(px(18.)).h(px(18.)).flex_none().items_center().justify_center().text_color(color).child(inside)
 }
 
+/// Row `ix` of a card's rows, rising in after the ones above it when the card opens.
+fn rising(opening: tarn_nsh_shared::motion::Opening, ix: ReadSignal<usize>, row: AnyElement) -> AnyElement {
+    view().flex_col().bind_motion(&opening.row(ix.get_untracked())).child(row).into_element()
+}
+
 fn chevron(item: ReadSignal<Row>) -> View {
     view().text_color(Theme::muted()).child(tarn_nsh_shared::motion::chevron(move || item.with(|r| r.open), 12.))
 }
@@ -82,25 +87,32 @@ pub(super) fn group_card(ui: Ui, id: Id, item: ReadSignal<Row>) -> AnyElement {
     let hovered = signal(false);
     let cards = move || ui.snap.with(|s| s.cards);
     let shown = move || !cards() || hovered.get();
-    let header = controls::row(move || Some(SharedString::from(name())), move || act(ui, |b| b.toggle_group(id)))
-        .h(move || px(Theme::tab_row() - 2.))
-        .pl(px(6.))
-        .pr(px(2.))
-        .child(dynamic(move || {
-            let (label, color, icon, open) = item.with(|r| (r.label.clone(), r.color, r.icon.clone(), r.open));
-            if cards() { card_glyph(&icon, open, rgb(color)) } else { badge(&icon, &label, rgb(color)) }
-        }))
-        .child(label(name).font_weight(FontWeight::MEDIUM).truncate())
-        .child(chevron(item))
-        .child(view().flex_1())
-        .child(dynamic(move || match item.with(|r| r.summary.clone()) {
-            Some(summary) => super::chrome::summary(ui, summary).into_element(),
-            None => icon_button(icons::CLOSE, "Close Group and Its Tabs", move || act(ui, |b| b.close_group(id)))
-                .opacity(move || if shown() { 1_f32 } else { 0. })
-                .pointer_events(move || if shown() { PointerEvents::Auto } else { PointerEvents::None })
-                .focus(|s| s.opacity(1_f32))
-                .into_element(),
-        }));
+    let opening = tarn_nsh_shared::motion::Opening::default();
+    let header = controls::row(
+        move || Some(SharedString::from(name())),
+        move || {
+            opening.open();
+            act(ui, |b| b.toggle_group(id));
+        },
+    )
+    .h(move || px(Theme::tab_row() - 2.))
+    .pl(px(6.))
+    .pr(px(2.))
+    .child(dynamic(move || {
+        let (label, color, icon, open) = item.with(|r| (r.label.clone(), r.color, r.icon.clone(), r.open));
+        if cards() { card_glyph(&icon, open, rgb(color)) } else { badge(&icon, &label, rgb(color)) }
+    }))
+    .child(label(name).font_weight(FontWeight::MEDIUM).truncate())
+    .child(chevron(item))
+    .child(view().flex_1())
+    .child(dynamic(move || match item.with(|r| r.summary.clone()) {
+        Some(summary) => super::chrome::summary(ui, summary).into_element(),
+        None => icon_button(icons::CLOSE, "Close Group and Its Tabs", move || act(ui, |b| b.close_group(id)))
+            .opacity(move || if shown() { 1_f32 } else { 0. })
+            .pointer_events(move || if shown() { PointerEvents::Auto } else { PointerEvents::None })
+            .focus(|s| s.opacity(1_f32))
+            .into_element(),
+    }));
     let header = super::keyboard_row(ui, item.with_untracked(Row::id), header);
     let tabs = view()
         .flex_col()
@@ -108,9 +120,7 @@ pub(super) fn group_card(ui: Ui, id: Id, item: ReadSignal<Row>) -> AnyElement {
         .p(px(INNER_PAD))
         .rounded(px(Theme::radius_row() + INNER_PAD))
         .bg(move || if cards() { Theme::clear() } else { Theme::raised() })
-        .border_1()
-        .border_color(move || if cards() { Theme::clear() } else { Theme::hairline() })
-        .child(each(move || item.with(|r| r.panes.clone()), |r| r.id(), move |pane, _| list_row(ui, false, pane)));
+        .child(each(move || item.with(|r| r.panes.clone()), |r| r.id(), move |pane, ix| rising(opening, ix, list_row(ui, false, pane, None))));
     view()
         .flex_col()
         .gap(px(2.))
@@ -123,7 +133,7 @@ pub(super) fn group_card(ui: Ui, id: Id, item: ReadSignal<Row>) -> AnyElement {
             (false, _) => Theme::group(),
         })
         .border_1()
-        .border_color(move || if target.get() && ui.dragging.with(Option::is_some) { Theme::accent() } else { Theme::hairline() })
+        .border_color(move || if target.get() && ui.dragging.with(Option::is_some) { Theme::accent() } else { Theme::clear() })
         .on_mouse_enter(move |_: &MouseEvent| target.set(true))
         .on_mouse_leave(move |_: &MouseEvent| target.set(false))
         .on_context_menu(move |_: &ContextMenuEvent| show(ui, Panel::Group(id)))
@@ -142,18 +152,25 @@ pub(super) fn group_card(ui: Ui, id: Id, item: ReadSignal<Row>) -> AnyElement {
 /// them up; its header, and an open empty one, take a dropped tab.
 pub(super) fn folder_card(ui: Ui, id: Id, item: ReadSignal<Row>) -> AnyElement {
     let name = move || item.with(|r| r.label.clone());
-    let header = controls::row(move || Some(SharedString::from(name())), move || act(ui, |b| b.toggle_folder(id)))
-        .h(move || px(Theme::tab_row() - 2.))
-        .pl(px(6.))
-        .pr(px(6.))
-        .child(dynamic(move || {
-            let (icon, open) = item.with(|r| (r.icon.clone(), r.open));
-            card_glyph(&icon, open, Theme::muted())
-        }))
-        .child(label(name).font_weight(FontWeight::MEDIUM).truncate())
-        .child(chevron(item))
-        .child(view().flex_1())
-        .child(dynamic(move || item.with(|r| r.summary.clone()).map(|summary| super::chrome::summary(ui, summary))));
+    let opening = tarn_nsh_shared::motion::Opening::default();
+    let header = controls::row(
+        move || Some(SharedString::from(name())),
+        move || {
+            opening.open();
+            act(ui, |b| b.toggle_folder(id));
+        },
+    )
+    .h(move || px(Theme::tab_row() - 2.))
+    .pl(px(6.))
+    .pr(px(6.))
+    .child(dynamic(move || {
+        let (icon, open) = item.with(|r| (r.icon.clone(), r.open));
+        card_glyph(&icon, open, Theme::muted())
+    }))
+    .child(label(name).font_weight(FontWeight::MEDIUM).truncate())
+    .child(chevron(item))
+    .child(view().flex_1())
+    .child(dynamic(move || item.with(|r| r.summary.clone()).map(|summary| super::chrome::summary(ui, summary))));
     let header = super::keyboard_row(ui, item.with_untracked(Row::id), header);
     let empty = view()
         .flex_row()
@@ -170,12 +187,10 @@ pub(super) fn folder_card(ui: Ui, id: Id, item: ReadSignal<Row>) -> AnyElement {
         .p(px(INNER_PAD))
         .rounded(px(Theme::radius_tile()))
         .bg(Theme::group())
-        .border_1()
-        .border_color(Theme::hairline())
         .on_context_menu(move |_: &ContextMenuEvent| show(ui, Panel::Folder(id)))
         .child(view().on_mouse_up(move |_: &MouseEvent| super::chrome::drop_into_folder(ui, id)).child(header))
-        .child(each(move || item.with(|r| r.panes.clone()), |r| r.id(), move |pane, _| list_row(ui, true, pane)))
-        .child(when(move || item.with(|r| r.open && r.panes.is_empty()), move || empty.clone()))
+        .child(each(move || item.with(|r| r.panes.clone()), |r| r.id(), move |pane, ix| rising(opening, ix, list_row(ui, true, pane, None))))
+        .child(when(move || item.with(|r| r.open && r.panes.is_empty()) && ui.dragging.with(Option::is_some), move || empty.clone()))
         .into_element()
 }
 

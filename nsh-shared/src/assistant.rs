@@ -25,12 +25,12 @@ use store::{Id, Store};
 use url::Url;
 
 use crate::controls::{
-    accent_pill, add_button, confirm, described, editor, editor_actions, empty, field, group, hint, label, list_row, open_row, pill, pressable, row_action,
-    section_with, segmented, signal_field, switch_row,
+    accent_pill, add_button, confirm, described, editor, editor_actions, empty, field, glowing_tile, group, hint, label, list_row, open_row, pill, pressable,
+    row_action, section_with, segmented, signal_field, switch_row, target_size,
 };
 use crate::icons;
-use crate::panes::{Fold, fold};
-use crate::theme::{TEXT, TEXT_SMALL, TEXT_TITLE, Theme};
+use crate::panes::{Fold, Folds};
+use crate::theme::{Paint, TEXT, TEXT_SMALL, TEXT_TITLE, Theme, faded, glow};
 
 pub const ABOUT: &str = "Answers questions in a chat beside the page. Never in a private space, a burner tab or on a Lockdown page.";
 pub use browser_core::assistant::{NOT_CONNECTED, NOT_HERE, SENT};
@@ -496,6 +496,7 @@ fn providers<H: Host>(host: H, changed: impl Fn() + Copy + 'static) -> View {
     let chosen = host.with_store(settings::provider);
     let gap = host.platform().ollama_gap;
     segmented(
+        "ai-provider",
         Provider::offered()
             .filter(|p| *p != Provider::Ollama || gap.is_none())
             .filter(|p| !p.is_cli() || Cli::available() || *p == chosen)
@@ -514,6 +515,7 @@ fn providers<H: Host>(host: H, changed: impl Fn() + Copy + 'static) -> View {
 fn claude_models<H: Host>(host: H, changed: impl Fn() + Copy + 'static) -> View {
     let chosen = host.with_store(settings::claude_model);
     segmented(
+        "ai-claude-model",
         settings::CLAUDE_MODELS
             .iter()
             .enumerate()
@@ -546,23 +548,33 @@ fn toggle_all_access<H: Host>(host: H, cli: Provider, changed: impl Fn() + 'stat
         host.with_store(|s| settings::set_all_access(s, None));
         return changed();
     }
-    let ask = |title: String, detail: String, yes: &'static str| {
-        nsh_base::alert_dialog().title(title).description(detail).cancel("cancel", "Cancel").action("yes", yes).show()
+    let at = use_context::<crate::confirm::Confirmations>();
+    let ask = move |title: String, detail: String, yes: &'static str, then: Box<dyn FnOnce()>| {
+        let options = nsh_base::alert_dialog().title(title).description(detail).cancel("cancel", "Cancel").action("yes", yes);
+        crate::confirm::ask_in(at, options, true, move |id| {
+            if id.as_deref() == Some("yes") {
+                then()
+            }
+        });
     };
     let (title, detail) = settings::all_access_first(cli);
-    let first = ask(title, detail, "Continue");
-    Owner::detached().run(|| {
-        drop(spawn(async move {
-            if first.await.is_ok_and(|a| a.action.as_deref() == Some("yes")) {
-                let (title, detail) = settings::ALL_ACCESS_SECOND;
-                let second = ask(title.to_owned(), detail.to_owned(), "Turn On All Access");
-                if second.await.is_ok_and(|a| a.action.as_deref() == Some("yes")) {
+    ask(
+        title,
+        detail,
+        "Continue",
+        Box::new(move || {
+            let (title, detail) = settings::ALL_ACCESS_SECOND;
+            ask(
+                title.to_owned(),
+                detail.to_owned(),
+                "Turn On All Access",
+                Box::new(move || {
                     host.with_store(|s| settings::set_all_access(s, Some(cli)));
                     changed();
-                }
-            }
-        }))
-    });
+                }),
+            );
+        }),
+    );
 }
 
 pub const PLACEHOLDERS: &str =
@@ -733,7 +745,8 @@ fn size(bytes: usize) -> String {
 
 /// Settings › Extensions & AI for the current profile: the switch, the provider, Connect and Disconnect, and
 /// what is sent where, then the Commands and Chats folds under More.
-pub fn settings_pane<H: Host>(host: H, chat: Chat, folds: Signal<Vec<Fold>>) -> AnyElement {
+/// `more` adds the client's own folds to the group under More.
+pub fn settings_pane<H: Host>(host: H, chat: Chat, folds: Signal<Vec<Fold>>, more: impl Fn(Folds) -> Folds + Copy + 'static) -> AnyElement {
     let rev = signal(0u64);
     let chats = signal(0u64);
     let token = signal(String::new());
@@ -766,7 +779,9 @@ pub fn settings_pane<H: Host>(host: H, chat: Chat, folds: Signal<Vec<Fold>>) -> 
     dynamic(move || {
         rev.get();
         let Some(profile) = host.origin().filter(|o| o.kind == ProfileKind::Normal).map(|o| o.profile) else {
-            return Some(view().gap_2().child(hint(ABOUT)).child(group().child(empty(icons::LOCK, NOT_HERE, None))));
+            let more = more(Folds::default());
+            let more = (!more.is_empty()).then(|| view().child(section_with("More", "")).child(more.view()));
+            return Some(view().gap_2().child(hint(ABOUT)).child(group().child(empty(icons::LOCK, NOT_HERE, None))).children(more));
         };
         let on = ai_on(host, profile);
         let chosen = host.with_store(settings::provider);
@@ -891,24 +906,32 @@ pub fn settings_pane<H: Host>(host: H, chat: Chat, folds: Signal<Vec<Fold>>) -> 
                         .child(group().p_3().child(hint(SENT)))
                 })
                 .child(section_with("More", ""))
-                .when(on, |v| v.child(fold(folds, Fold::Commands, icons::COMMAND, None, move || commands_section(host, profile))))
-                .child(fold(
-                    folds,
-                    Fold::Chats,
-                    icons::HISTORY,
-                    move || {
-                        chats.get();
-                        Some(SharedString::from(saved_chats(chat_count(host, profile))))
-                    },
-                    move || chats_section(host, profile, chats),
-                )),
+                .child({
+                    let rows = Folds::default();
+                    let rows = if on { rows.fold(folds, Fold::Commands, icons::COMMAND, None, move || commands_section(host, profile)) } else { rows };
+                    more(rows.fold(
+                        folds,
+                        Fold::Chats,
+                        icons::HISTORY,
+                        move || {
+                            chats.get();
+                            Some(SharedString::from(saved_chats(chat_count(host, profile))))
+                        },
+                        move || chats_section(host, profile, chats),
+                    ))
+                    .view()
+                }),
         )
     })
     .into_element()
 }
 
 fn refuse(raw: &str) {
-    drop(nsh_base::alert_dialog().title("This link cannot be opened").description(links::shown("", raw)).cancel("ok", "OK").show());
+    crate::confirm::ask(
+        nsh_base::alert_dialog().title("This link cannot be opened").description(links::shown("", raw)).cancel("ok", "OK").close_on_escape(true),
+        true,
+        drop,
+    );
 }
 
 /// Opens `raw` after the confirmation `links::classify` asks for, showing the whole address, in a
@@ -920,19 +943,17 @@ fn follow<H: Host>(host: H, chat: Chat, raw: &str) {
         LinkAction::ConfirmMailto(url) => ("Write an email?".to_owned(), url),
         _ => return refuse(raw),
     };
-    let answer = nsh_base::alert_dialog().title(title).description(url.as_str().to_owned()).cancel("cancel", "Cancel").action("open", "Open").show();
-    Owner::detached().run(|| {
-        drop(spawn(async move {
-            if answer.await.is_ok_and(|a| a.action.as_deref() == Some("open")) {
-                if !chat.here(host) {
-                    refuse(url.as_str());
-                } else if url.scheme() == "mailto" {
-                    drop(open_url(url.as_str()));
-                } else {
-                    host.open(url);
-                }
+    let options = nsh_base::alert_dialog().title(title).description(url.as_str().to_owned()).cancel("cancel", "Cancel").action("open", "Open");
+    crate::confirm::ask(options, true, move |answer| {
+        if answer.as_deref() == Some("open") {
+            if !chat.here(host) {
+                refuse(url.as_str());
+            } else if url.scheme() == "mailto" {
+                drop(open_url(url.as_str()));
+            } else {
+                host.open(url);
             }
-        }))
+        }
     });
 }
 
@@ -1037,6 +1058,10 @@ fn tab_picker<H: Host>(host: H, open: Signal<bool>) -> View {
 /// sizes, the question field and Send or Stop.
 pub fn panel<H: Host>(host: H, chat: Chat, close: impl Fn() + Copy + 'static) -> AnyElement {
     view().flex_col().p_3().h_full().min_h(px(0.)).bg(Theme::panel()).child(chat_body(host, chat, Some(close))).into_element()
+}
+
+pub fn float() -> Vec<nsh_core::element::BoxShadow> {
+    Theme::raise().into_iter().chain(Theme::elevation(8., 28.)).collect()
 }
 
 /// The panel on a card that paints its own background, as the desktop draws it beside the page.
@@ -1165,10 +1190,9 @@ fn chip<H: Host>(host: H, chat: Chat, ix: usize, name: String) -> AnyElement {
         .gap_1()
         .pl_3()
         .max_w(relative(1.))
-        .rounded_full()
+        .rounded(px(Theme::radius_control(target_size())))
         .bg(Theme::control())
-        .border_1()
-        .border_color(Theme::hairline())
+        .raised()
         .child(label(name.clone()).text_size(px(TEXT_SMALL)).number_of_lines(1_u32).flex_shrink(1.).min_w(px(0.)))
         .child(row_action(icons::CLOSE, format!("Remove {name}"), move || chat.apply(host, Event::RemovePill(ix))))
         .into_element()
@@ -1214,7 +1238,7 @@ fn chat_body<H: Host, C: Fn() + Copy + 'static>(host: H, chat: Chat, close: Opti
                     .flex_shrink(1.)
                     .h(px(26.))
                     .px_2()
-                    .rounded_full()
+                    .rounded(px(Theme::radius_control(26.)))
                     .text_color(Theme::muted)
                     .child(text(name).text_size(px(TEXT_SMALL)).text_color(Theme::muted).number_of_lines(1_u32).flex_shrink(1.).min_w(px(0.)))
                     .child(icons::icon(if model_open.get() { icons::CHEVRON_DOWN } else { icons::CHEVRON_UP }, 10.)),
@@ -1245,7 +1269,11 @@ fn chat_body<H: Host, C: Fn() + Copy + 'static>(host: H, chat: Chat, close: Opti
                         .py_2()
                         .rounded(px(Theme::radius_group()))
                         .rounded_br(px(Theme::radius_small()))
-                        .bg(Theme::selected())
+                        .bg_linear(deg(180.))
+                        .gradient_from(faded(Theme::accent(), 0.22))
+                        .gradient_to(faded(Theme::accent(), 0.14))
+                        .border_1()
+                        .border_color(faded(Theme::accent(), 0.3))
                         .child(label(row.text.clone()).selectable(true))
                         .into_element();
                 }
@@ -1265,7 +1293,7 @@ fn chat_body<H: Host, C: Fn() + Copy + 'static>(host: H, chat: Chat, close: Opti
                 let copy = (!row.streaming && !row.text.is_empty() && row.text != browser_core::assistant::FORGOTTEN).then(|| row.text.clone());
                 let latest = ix == last && asked && !can_cancel;
                 answer
-                    .children(row.by.clone().map(hint))
+                    .children(row.by.clone().map(|by| view().self_start().px_2().py(px(2.)).rounded_full().bg(Theme::hover).child(hint(by))))
                     .when(row.interrupted, |b| b.opacity(0.6).child(hint("Interrupted; not sent again.")))
                     .when(copy.is_some() || latest, |b| b.child(bubble_actions(host, chat, copy, latest).ml(px(-8.))))
                     .into_element()
@@ -1277,7 +1305,7 @@ fn chat_body<H: Host, C: Fn() + Copy + 'static>(host: H, chat: Chat, close: Opti
                 .gap_3()
                 .px_2()
                 .py_6()
-                .child(view().text_color(Theme::faint).child(icons::icon(icons::SPARKLES, 24.)))
+                .child(glowing_tile(icons::SPARKLES, 40., Theme::accent_text()))
                 .child(label("Ask about the page or anything. Type / for a command.").text_color(Theme::muted).text_center())
                 .child(
                     view()
@@ -1333,20 +1361,19 @@ fn chat_body<H: Host, C: Fn() + Copy + 'static>(host: H, chat: Chat, close: Opti
             view()
                 .w(px(28.))
                 .h(px(28.))
-                .rounded_full()
+                .rounded(px(Theme::radius_control(28.)))
                 .items_center()
                 .justify_center()
                 .bg(fill)
-                .text_color(move || if ready() { Theme::on_fill(fill()) } else { Theme::faint() })
+                .style_with(move |s| if ready() { s.shadow(vec![glow(Theme::accent())]) } else { s })
+                .text_color(move || if ready() { Theme::accent_label() } else { Theme::faint() })
                 .child(icons::icon(glyph, if can_cancel { 11. } else { 15. })),
         );
         let composer = view()
             .gap_1()
             .p_1()
             .rounded(px(Theme::radius_tile()))
-            .bg(Theme::raised())
-            .border_1()
-            .border_color(Theme::hairline())
+            .sunken()
             .when(has_chips, |v| v.child(view().flex_row().flex_wrap().gap_1().p_1().children(chips)))
             .child(
                 signal_field("Ask anything, or type / for commands", chat.question)
@@ -1421,6 +1448,7 @@ pub fn group_tabs<H: Host>(
     let cancel = Arc::new(AtomicBool::new(false));
     let stop = cancel.clone();
     let sent = request.sent;
+    let at = use_context::<crate::confirm::Confirmations>();
     run(
         host,
         false,
@@ -1437,7 +1465,7 @@ pub fn group_tabs<H: Host>(
         move |end| {
             let proposal = end.and_then(|()| proposal(&output.borrow(), &sent));
             match proposal {
-                Ok(groups) => confirm_groups(sent, groups, here, apply),
+                Ok(groups) => confirm_groups(at, sent, groups, here, apply),
                 Err(why) => failed(why),
             }
         },
@@ -1450,6 +1478,7 @@ fn proposal(output: &str, sent: &HashSet<Id>) -> Result<Vec<(String, Vec<Id>)>, 
 }
 
 fn confirm_groups(
+    at: Option<crate::confirm::Confirmations>,
     sent: HashSet<Id>,
     groups: Vec<(String, Vec<Id>)>,
     here: impl Fn() -> bool + Copy + 'static,
@@ -1460,18 +1489,16 @@ fn confirm_groups(
     }
     let groups: Vec<(String, Vec<Id>)> = groups.into_iter().map(|(name, ids)| (name.chars().filter(|c| !store::is_invisible(*c)).collect(), ids)).collect();
     let names = groups.iter().map(|(name, ids)| format!("{name} ({})", ids.len())).collect::<Vec<_>>().join(", ");
-    let answer = nsh_base::alert_dialog()
+    let options = nsh_base::alert_dialog()
         .title("Group tabs as the assistant suggests?")
         .description(format!("{names}. You can undo this."))
         .cancel("cancel", "Cancel")
         .action("group", "Group Tabs")
-        .show();
-    Owner::detached().run(|| {
-        drop(spawn(async move {
-            if answer.await.is_ok_and(|a| a.action.as_deref() == Some("group")) && here() {
-                apply(sent, groups);
-            }
-        }))
+        .close_on_escape(true);
+    crate::confirm::ask_in(at, options, false, move |answer| {
+        if answer.as_deref() == Some("group") && here() {
+            apply(sent, groups);
+        }
     });
 }
 

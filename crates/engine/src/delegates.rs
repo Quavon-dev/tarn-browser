@@ -569,6 +569,10 @@ define_class!(
                 }
                 return;
             }
+            if key_path.is_some_and(|k| k.to_string() == "underPageBackgroundColor") {
+                self.emit(Event::PageColourChanged);
+                return;
+            }
             if key_path.is_some_and(|k| matches!(k.to_string().as_str(), "URL" | "canGoBack" | "canGoForward")) {
                 // Loads report their URL through `Committed`; this catches same-document changes
                 // such as pushState.
@@ -755,8 +759,8 @@ define_class!(
             }
             match nav_policy::level_action(site, state.level, state.filtered, from_shell, &url) {
                 nav_policy::LevelAction::BlockInsecure => {
-                    let message = "This site is set to HTTPS only; the insecure link was blocked.".to_owned();
-                    self.emit(Event::Blocked { url, message, category: None });
+                    let message = nav_policy::HTTPS_ONLY_BLOCKED.to_owned();
+                    self.emit(if user_started { Event::HttpsRefused(url) } else { Event::Blocked { url, message, category: None } });
                     handler.call((WKNavigationActionPolicy::Cancel, prefs));
                 }
                 nav_policy::LevelAction::Rebuild => {
@@ -928,7 +932,7 @@ define_class!(
             *self.ivars().committed_origin.borrow_mut() = origin;
             *self.ivars().committed_url.borrow_mut() = committed;
             if let Some((url, title, back, forward)) = page_state(web_view) {
-                self.emit(Event::Committed { url, title, can_go_back: back, can_go_forward: forward });
+                self.emit(Event::Committed { url, title, can_go_back: back, can_go_forward: forward, error_page: false });
             }
         }
 
@@ -1482,7 +1486,7 @@ impl Delegate {
             return;
         }
         let message = error.localizedDescription().to_string();
-        self.emit(Event::Failed { url, code: error.code(), message });
+        self.emit(Event::Failed { url: failing_url(error).or(url), code: error.code(), message });
     }
 
     /// The credential that answers a server-trust challenge for a certificate the user confirmed,

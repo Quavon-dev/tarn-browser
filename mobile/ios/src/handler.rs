@@ -5,6 +5,7 @@ use std::cell::Cell;
 use std::ffi::c_void;
 use std::ptr::NonNull;
 use std::rc::{Rc, Weak};
+use std::time::Instant;
 
 use block2::{DynBlock, RcBlock};
 use engine::cert::{Problem, bounded_chain};
@@ -19,7 +20,7 @@ use objc2_foundation::{
 };
 use objc2_ui_kit::{
     UIAction, UIContextMenuConfiguration, UIMenu, UIMenuBuilder, UIMenuElement, UIMenuElementAttributes, UIMenuElementState, UIMenuOptions, UIMenuRoot,
-    UIMenuSystem, UIResponder, UIView,
+    UIMenuSystem, UIResponder, UIScrollView, UIView,
 };
 use objc2_web_kit::{
     WKDownload, WKFrameInfo, WKMediaCaptureType, WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationResponse,
@@ -36,6 +37,7 @@ use crate::webkit::WebView;
 pub struct State {
     inner: Weak<Inner>,
     level: ShieldLevel,
+    scrolled: Cell<Option<((f32, bool), Instant)>>,
 }
 
 #[link(name = "Security", kind = "framework")]
@@ -216,15 +218,24 @@ define_class!(
                 Some(inner) => {
                     let policy = inner.decide(web, action, preferences, self.ivars().level);
                     // SAFETY: plain property reads on the live navigation action and its frame, on the main thread.
-                    let resend = unsafe { action.navigationType() == WKNavigationType::FormResubmitted && action.targetFrame().is_none_or(|f| f.isMainFrame()) };
+                    let main = unsafe { action.targetFrame().is_none_or(|f| f.isMainFrame()) };
+                    // SAFETY: a plain property read on the live navigation action, on the main thread.
+                    let resend = main && unsafe { action.navigationType() == WKNavigationType::FormResubmitted };
                     if policy != WKNavigationActionPolicy::Allow {
                         inner.end_popup();
+                        if main {
+                            inner.end_pull();
+                        }
                     } else if resend {
                         // SAFETY: the request of a live navigation action, read on the main thread.
                         let url = ns_url(unsafe { action.request() }.URL());
                         let (handler, preferences, web, action, weak) = (handler.copy(), preferences.retain(), web.retain(), action.retain(), Rc::downgrade(&inner));
                         let reply = RcBlock::new(move |send: Bool| {
-                            let inner = weak.upgrade().filter(|_| send.as_bool());
+                            let alive = weak.upgrade();
+                            if let Some(i) = alive.as_ref().filter(|_| !send.as_bool()) {
+                                i.end_pull();
+                            }
+                            let inner = alive.filter(|_| send.as_bool());
                             if inner.as_ref().is_some_and(|i| i.defer_frame(&web, &action, &preferences, &handler)) {
                                 return;
                             }
@@ -409,8 +420,16 @@ define_class!(
     }
 
     impl Handler {
+        #[unsafe(method(pullReload:))]
+        fn pull_reload(&self, _control: &AnyObject) {
+            self.emit("pullReload", json!(null));
+        }
+
         #[unsafe(method(observeValueForKeyPath:ofObject:change:context:))]
         fn observe(&self, path: Option<&NSString>, object: Option<&AnyObject>, _change: Option<&NSDictionary>, _context: *mut c_void) {
+            if let Some(scroll) = object.and_then(|o| o.downcast_ref::<UIScrollView>()) {
+                return self.scrolled(scroll);
+            }
             let Some(web) = object.and_then(|o| o.downcast_ref::<WebView>()) else { return };
             if path.is_some_and(|p| p.to_string() == "title") {
                 self.emit("title", json!({ "title": web.title().map(|t| t.to_string()).unwrap_or_default() }));
@@ -464,13 +483,28 @@ fn is_download(response: &WKNavigationResponse) -> bool {
 
 impl Handler {
     pub fn new(mtm: MainThreadMarker, inner: Weak<Inner>, level: ShieldLevel) -> Retained<Self> {
-        let this = Self::alloc(mtm).set_ivars(State { inner, level });
+        let this = Self::alloc(mtm).set_ivars(State { inner, level, scrolled: Cell::new(None) });
         // SAFETY: NSObject's designated initializer on a freshly allocated instance.
         unsafe { msg_send![super(this), init] }
     }
 
     fn inner(&self) -> Option<Rc<Inner>> {
         self.ivars().inner.upgrade()
+    }
+
+    fn scrolled(&self, scroll: &UIScrollView) {
+        if !(scroll.isTracking() || scroll.isDecelerating()) {
+            return;
+        }
+        let (offset, inset) = (scroll.contentOffset().y, scroll.adjustedContentInset());
+        let end = offset + scroll.bounds().size.height - inset.bottom >= scroll.contentSize().height - 1.;
+        let now = ((offset + inset.top) as f32, end);
+        let last = self.ivars().scrolled.get();
+        let since = last.map_or(0, |(_, at)| at.elapsed().as_millis() as u64);
+        if browser_core::gesture::scroll_due(last.map(|(now, _)| now), since, now) {
+            self.ivars().scrolled.set(Some((now, Instant::now())));
+            self.emit("scrolled", json!({ "y": now.0, "end": end }));
+        }
     }
 
     fn emit(&self, name: &str, data: serde_json::Value) {
@@ -492,7 +526,11 @@ impl Handler {
             return self.emit("stopped", json!({}));
         }
         let info = error.userInfo();
-        let url = info.objectForKey(&NSString::from_str("NSErrorFailingURLStringKey")).and_then(|v| v.downcast::<NSString>().ok()).map(|s| s.to_string());
+        let url = info
+            .objectForKey(&NSString::from_str("NSErrorFailingURLStringKey"))
+            .and_then(|v| v.downcast::<NSString>().ok())
+            .or_else(|| info.objectForKey(&NSString::from_str("NSErrorFailingURLKey")).and_then(|v| v.downcast::<NSURL>().ok()?.absoluteString()))
+            .map(|s| s.to_string());
         // NSURLErrorSecureConnectionFailed through NSURLErrorServerCertificateNotYetValid; the
         // error carries the server trust that failed.
         if domain == "NSURLErrorDomain"
@@ -503,10 +541,12 @@ impl Handler {
             // SAFETY: Foundation stores a SecTrustRef under this key, kept alive by `trust`.
             let (problem, chain) = unsafe { evaluate(Retained::as_ptr(&trust).cast()) };
             let chain: Vec<String> = chain.iter().map(|der| der.iter().map(|b| format!("{b:02x}")).collect()).collect();
-            let Some(problem) = problem else { return self.emit("failed", json!({ "url": url, "message": error.localizedDescription().to_string() })) };
+            let Some(problem) = problem else {
+                return self.emit("failed", json!({ "url": url, "message": error.localizedDescription().to_string(), "domain": domain, "code": code }));
+            };
             return self.emit("certificate_error", json!({ "url": failed.as_str(), "problem": problem.as_str(), "chain": chain }));
         }
-        self.emit("failed", json!({ "url": url, "message": error.localizedDescription().to_string() }));
+        self.emit("failed", json!({ "url": url, "message": error.localizedDescription().to_string(), "domain": domain, "code": code }));
     }
 
     /// The credential that answers a server-trust challenge for a certificate the user confirmed,

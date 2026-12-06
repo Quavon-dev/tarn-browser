@@ -83,8 +83,6 @@ pub fn offered(action: Action) -> bool {
             | Action::FindNext
             | Action::FindPrevious
             | Action::PictureInPicture
-            | Action::ToggleLibrary
-            | Action::Minimize
             | Action::ToggleFullScreen
             | Action::HideTarn
             | Action::HideOthers
@@ -249,6 +247,8 @@ mod tests {
             (Action::CopyCleanLink, "ctrl+alt+shift+c"),
             (Action::ManageBookmarks, "ctrl+alt+b"),
             (Action::NewWindow, "ctrl+n"),
+            (Action::ToggleLibrary, "ctrl+shift+a"),
+            (Action::Minimize, "ctrl+m"),
         ] {
             assert_eq!(of(action), keys, "{action:?}");
         }

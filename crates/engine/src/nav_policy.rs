@@ -261,6 +261,8 @@ pub fn page_left(frame: Option<Url>, target: &Url, reload: bool, redirect: bool)
 /// The notice for a navigation `into_private_network` refused; shells offer to open it anyway.
 pub const LOCAL_NETWORK_BLOCKED: &str = "An address on your local network was blocked.";
 
+pub const HTTPS_ONLY_BLOCKED: &str = "This site is set to HTTPS only; the insecure link was blocked.";
+
 pub fn open_anyway_notice(url: &Url) -> Option<String> {
     if !url.username().is_empty() || url.password().is_some() || !shield::rules::local_target(url) {
         return None;

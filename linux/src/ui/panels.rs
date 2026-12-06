@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use nsh_core::element::IntoProp;
+use std::rc::Rc;
+
 use nsh_core::prelude::*;
 use shield::ShieldLevel;
 
@@ -9,16 +11,17 @@ use super::tools::{Command, line, note};
 use super::{Panel, Ui, act, confirmed, read, show, site_tile};
 use crate::browser::library::Link;
 use crate::browser::{Browser, ZOOM_STEPS};
-use crate::controls::{body, card, group, icon_button, label, pill, segmented, small, title};
+use crate::controls::{body, card, group, group_row, icon_button, label, pill, segmented, small, title};
 use crate::icons;
 use crate::shortcuts::{self, Action};
 use crate::theme::Theme;
 use crate::theme::{SYSTEM_FONT, Secure};
 use browser_core::library::LIST_ROWS;
-use browser_core::shield_card::{motto, thousands};
+use browser_core::menus;
+use browser_core::shield_card::motto;
 use browser_core::tab_menu;
 use store::TabKind;
-use tarn_nsh_shared::controls::{caps_label, glyph_row, glyph_switch};
+use tarn_nsh_shared::controls::{described, glyph_row, glyph_switch, row_action, section_with, small_label};
 
 const PANEL_WIDTH: f32 = 720.;
 const SITE_WIDTH: f32 = 340.;
@@ -31,7 +34,7 @@ enum Side {
 }
 
 pub(super) fn levels() -> Vec<(ShieldLevel, String)> {
-    ShieldLevel::ALL.iter().map(|l| (*l, capitalised(l.as_str()))).collect()
+    ShieldLevel::ALL.iter().map(|l| (*l, l.label().to_owned())).collect()
 }
 
 pub(super) fn capitalised(s: &str) -> String {
@@ -78,7 +81,7 @@ fn shield_panel(ui: Ui) -> AnyElement {
     let set = move |level: Option<ShieldLevel>| act(ui, |b| b.set_site_level(level));
     if host.is_empty() {
         let profile = heading(ui, label("Shield level").font_weight(FontWeight::BOLD));
-        let levels = segmented(levels(), default, move |l| super::pick_level(ui, l));
+        let levels = segmented("site-default-shield", levels(), default, move |l| super::pick_level(ui, l));
         return popover().gap_3().child(profile).child(levels).child(super::lockdown_confirm(ui)).child(small(motto(default).1)).into_element();
     }
     let (glyph, color, connection) =
@@ -99,28 +102,14 @@ fn shield_panel(ui: Ui) -> AnyElement {
                     .child(small(connection).text_color(color).font_family(SYSTEM_FONT)),
             ),
         )
+        .children(browser_core::shield_card::stopped_chip(total).map(tarn_nsh_shared::controls::stopped_chip))
         .child(icon_button(icons::CLOSE, "Close", move || show(ui, Panel::None)));
     let body = popover().gap_3().child(header);
-    let summary = view()
-        .flex_col()
-        .px_3()
-        .py_2()
-        .rounded(px(Theme::radius_group()))
-        .bg(Theme::panel_row())
-        .border_1()
-        .border_color(Theme::surface_edge())
-        .child(text(thousands(total.max(0) as u64)).text_size(px(22.)).font_weight(FontWeight::BOLD).text_color(Theme::text()))
-        .child(small("stopped on this site in this profile"));
     let mut choices = vec![(None, "Default".to_owned())];
     choices.extend(levels().into_iter().map(|(l, name)| (Some(l), name)));
     let effective = ShieldLevel::parse(&level).unwrap_or_default();
-    let meaning = if overridden {
-        motto(effective).1.to_owned()
-    } else {
-        let (name, words) = motto(default);
-        format!("Follows the profile: {name} — {}", words.to_lowercase())
-    };
     let chosen = overridden.then_some(effective);
+    let meaning = browser_core::shield_card::site_shield_line(chosen, default, total);
     let zoom_button = |icon: &'static str, name: &str, step: i32, limit: f64| {
         icon_button(icon, name, move || act(ui, move |b| b.zoom(step))).disabled((zoom - limit).abs() < 0.001).disabled_style(|s| s.text_color(Theme::faint()))
     };
@@ -146,7 +135,7 @@ fn shield_panel(ui: Ui) -> AnyElement {
         )
         .child(
             glyph_row(icons::APP_WINDOW, "Pop-ups")
-                .child(segmented(popup_choices, popups, move |rule| act(ui, move |b| b.set_site_popups(rule))))
+                .child(segmented("site-popups", popup_choices, popups, move |rule| act(ui, move |b| b.set_site_popups(rule))))
                 .border_b_1()
                 .border_color(Theme::separator()),
         )
@@ -188,19 +177,18 @@ fn shield_panel(ui: Ui) -> AnyElement {
     .text_color(Theme::accent_text())
     .child(small(if more { "Fewer site settings" } else { "More site settings" }).text_color(Theme::accent_text()))
     .child(icons::icon(if more { icons::CHEVRON_DOWN } else { icons::CHEVRON_RIGHT }, 12.));
-    body.child(summary)
-        .child(
-            view()
-                .flex_col()
-                .gap(px(6.))
-                .child(caps_label("Shield for this site"))
-                .child(view().flex_row().child(segmented(choices, chosen, set)))
-                .child(small(meaning).px_1()),
-        )
-        .child(list)
-        .child(view().flex_row().items_center().child(toggle).child(view().flex_1()).child(clear_site(ui, &host)))
-        .children(more.then(|| site_extras(ui, &host)))
-        .into_element()
+    body.child(
+        view()
+            .flex_col()
+            .gap(px(6.))
+            .child(small_label("Shield for this site"))
+            .child(view().flex_row().child(segmented("site-shield", choices, chosen, set)))
+            .child(small(meaning).px_1()),
+    )
+    .child(list)
+    .child(view().flex_row().items_center().child(toggle).child(view().flex_1()).child(clear_site(ui, &host)))
+    .children(more.then(|| site_extras(ui, &host)))
+    .into_element()
 }
 
 fn permission_row(ui: Ui, row: browser_core::permissions::PermissionRow) -> AnyElement {
@@ -212,7 +200,7 @@ fn permission_row(ui: Ui, row: browser_core::permissions::PermissionRow) -> AnyE
     glyph_row(glyph, row.label)
         .border_t_1()
         .border_color(Theme::separator())
-        .child(segmented(choices, decision, move |d| {
+        .child(segmented(format!("permission-{}-{}", row.origin, row.kind), choices, decision, move |d| {
             let (origin, kind) = (origin.clone(), kind.clone());
             act(ui, move |b| b.set_site_permission(&origin, &kind, Some(d)));
         }))
@@ -281,14 +269,12 @@ fn site_extras(ui: Ui, host: &str) -> View {
         .child(editor)
         .child(view().flex_row().justify_end().child(pill("Save", save)));
     if !private {
-        out = out.child(
-            view()
-                .flex_row()
-                .items_center()
-                .gap_2()
-                .child(label("Always open in").flex_1())
-                .child(segmented(routes, routed, move |id| act(ui, |b| b.route_site(&route_host, id)))),
-        );
+        out = out.child(view().flex_row().items_center().gap_2().child(label("Always open in").flex_1()).child(segmented(
+            "site-route",
+            routes,
+            routed,
+            move |id| act(ui, |b| b.route_site(&route_host, id)),
+        )));
     }
     if zappable {
         out = out.child(view().flex_row().items_center().child(label("Hidden elements").flex_1()).child(pill("Zap Element", move || {
@@ -379,7 +365,7 @@ fn history_panel(ui: Ui) -> AnyElement {
         .collect();
     let closed = (!closed.is_empty())
         .then(|| view().flex_col().gap(px(1.)).child(section("Recently Closed".to_owned())).children(closed).child(section("History".to_owned())));
-    let clear = (count > 0).then(|| super::clear_history_choice(ui, "Clear History…"));
+    let clear = (count > 0).then(|| super::clear_history_choice(ui, "Clear history…"));
     popover()
         .flex_1()
         .child(heading(
@@ -396,8 +382,9 @@ fn history_panel(ui: Ui) -> AnyElement {
                 .children(browser_core::import::available().then(|| pill("Import", move || super::import::open(ui))))
                 .children(clear),
         ))
-        .child(search_field(ui))
+        .child(tarn_nsh_shared::grouped::well(search_field(ui)))
         .child(scroll().flex_1().child(view().flex_col().gap(px(1.)).children(closed).child(rows)))
+        .child(super::library::key_hints(ui, ui.library_query))
         .into_element()
 }
 
@@ -405,12 +392,11 @@ fn download_row(name: String, note: String, warning: bool) -> View {
     let glyph = if warning { icons::TRIANGLE_ALERT } else { icons::glyph(browser_core::glyphs::file_glyph(&name)) };
     let tint = move || if warning { Secure::warning() } else { Theme::muted() };
     view().flex_row().items_center().gap(px(10.)).min_h(px(44.)).px_2().child(tarn_nsh_shared::controls::glyph_tile(glyph, 28., Theme::control, tint)).child(
-        view()
-            .flex_col()
-            .flex_1()
-            .min_w(px(0.))
-            .child(label(name).truncate())
-            .child(small(note).text_color(if warning { Secure::warning() } else { Theme::muted() }).truncate()),
+        view().flex_col().flex_1().min_w(px(0.)).child(label(name).truncate()).child(small(note).text_color(if warning {
+            Secure::warning()
+        } else {
+            Theme::muted()
+        })),
     )
 }
 
@@ -433,7 +419,7 @@ pub(super) fn saved_download(ui: Ui, d: store::Download) -> AnyElement {
     let path = d.path.clone();
     let file = std::path::Path::new(&d.path);
     let name = browser_core::library::download_name(&d);
-    let size = std::fs::metadata(file).map(|m| crate::memory::size(m.len())).ok();
+    let size = std::fs::metadata(file).map(|m| browser_core::library::file_size(m.len())).ok();
     let host = url::Url::parse(&d.url).ok().and_then(|u| u.host_str().map(str::to_owned));
     let ended = matches!(d.state.as_str(), "failed" | "cancelled").then(|| capitalised(&d.state));
     let missing = browser_core::library::download_missing(&d);
@@ -463,8 +449,8 @@ fn downloads_panel(ui: Ui) -> AnyElement {
         .map(|d| {
             let running = d.state == "started";
             let state = match (running, d.total) {
-                (true, Some(total)) => format!("{} of {}", crate::memory::size(d.done), crate::memory::size(total)),
-                (true, None) => crate::memory::size(d.done),
+                (true, Some(total)) => format!("{} of {}", browser_core::library::file_size(d.done), browser_core::library::file_size(total)),
+                (true, None) => browser_core::library::file_size(d.done),
                 _ => capitalised(&d.state),
             };
             let flagged = d.state == "flagged";
@@ -806,51 +792,124 @@ fn organize_panel(ui: Ui) -> AnyElement {
 }
 
 fn sidebar_panel(ui: Ui) -> AnyElement {
-    let Some((reopenable, tabs, unpinned, duplicates, keymap)) = read(ui, |b| {
-        (
-            b.model.closed_tabs.newest().is_some(),
-            !b.model.tabs.is_empty(),
-            !b.model.ephemeral_keys().is_empty(),
-            !b.duplicate_tabs().is_empty(),
-            shortcuts::keymap(&shortcuts::stored(&b.core.disk)),
-        )
+    let Some((state, active)) = read(ui, |b| {
+        let state = menus::Sidebar {
+            reopenable: b.model.closed_tabs.newest().is_some(),
+            tabs: !b.model.tabs.is_empty(),
+            sidebar_open: ui.sidebar.get_untracked(),
+            auto_hide: b.auto_hide_sidebar(),
+            profiles: b.saved_profiles().into_iter().map(|p| (p.id, browser_core::text::bounded_title(&p.name))).collect(),
+            current_profile: b.current_profile(),
+            unpinned: !b.model.ephemeral_keys().is_empty(),
+            duplicates: !b.duplicate_tabs().is_empty(),
+        };
+        (state, b.model.active)
     }) else {
         return view().into_element();
     };
-    let keys = |action: Action| keymap.iter().find(|(_, a)| *a == action).map(|(k, _)| shortcuts::display(k));
-    let closing = |name: &str, keys: Option<String>, run: fn(&mut Browser)| {
-        menu_row(name, keys, move || {
-            ui.panel.set(Panel::None);
-            act(ui, run);
-        })
+    let run = move |command| {
+        use menus::Command as C;
+        ui.panel.set(Panel::None);
+        match command {
+            C::NewTab => super::run_action(ui, Action::NewTab),
+            C::ReopenClosed => act(ui, Browser::reopen),
+            C::NewFolder => act(ui, |b| b.new_folder(None)),
+            C::NewGroup => super::groups::new_group(ui, active),
+            C::BookmarkAll => super::library::bookmark_all_tabs(ui),
+            C::ToggleSidebar => super::run_action(ui, Action::ToggleSidebar),
+            C::AutoHideSidebar => super::set_auto_hide_sidebar(ui),
+            C::NewProfile => super::profiles::open_profile_card(ui, None),
+            C::EditProfile(id) => super::profiles::open_profile_card(ui, Some(id)),
+            C::CloseAll => act(ui, Browser::close_all_tabs),
+            C::CloseDuplicates => act(ui, Browser::close_duplicates),
+            _ => {}
+        }
     };
-    let tab_rows = group()
-        .child(menu_row("New Tab", keys(Action::NewTab), move || super::run_action(ui, Action::NewTab)))
-        .children(reopenable.then(|| closing("Reopen Closed Tab", keys(Action::ReopenClosedTab), Browser::reopen)));
-    let list_rows = group()
-        .child(closing("New Folder", None, |b| b.new_folder(None)))
-        .children(tabs.then(|| {
-            menu_row("Bookmark All Tabs", None, move || {
+    popover().child(heading(ui, title("Tabs"))).children(menu_rows(ui, menus::sidebar(&state), Rc::new(run))).into_element()
+}
+
+pub(super) fn toolbar_menu(ui: Ui) -> AnyElement {
+    let site = ui.snap.with_untracked(|s| !s.host.is_empty());
+    let Some((state, active)) = read(ui, |b| {
+        let state = menus::Toolbar {
+            sidebar: b.pref(browser_core::prefs::SIDEBAR_TOOLBAR),
+            compact: b.compact_toolbar(),
+            active: b.model.active.map(|k| (site, b.can_mute(k).then(|| b.tab_muted(k)))),
+        };
+        (state, b.model.active)
+    }) else {
+        return view().into_element();
+    };
+    let run = move |command| {
+        use menus::Command as C;
+        ui.panel.set(Panel::None);
+        match command {
+            C::SidebarToolbar(on) => super::set_pref(browser_core::prefs::SIDEBAR_TOOLBAR, on),
+            C::CompactToolbar(on) => {
+                super::set_pref(browser_core::prefs::SIDEBAR_TOOLBAR, false);
+                super::set_pref(browser_core::prefs::COMPACT_TOOLBAR, on);
+            }
+            C::Settings => super::open_settings(ui, tarn_nsh_shared::panes::Pane::Appearance),
+            C::SiteSettings => show(ui, Panel::Shield),
+            C::ToggleMute => act(ui, |b| active.into_iter().for_each(|k| b.toggle_site_muted(k))),
+            _ => {}
+        }
+    };
+    popover().child(heading(ui, title("Toolbar"))).children(menu_rows(ui, menus::toolbar(&state), Rc::new(run))).into_element()
+}
+
+/// The Shield levels of the profile on screen; Lockdown asks first when it deletes website data.
+pub(super) fn shield_menu(ui: Ui) -> AnyElement {
+    let current = read(ui, |b| b.default_level()).unwrap_or_default();
+    let run = move |command| {
+        if let menus::Command::Shield(level) = command {
+            super::pick_level(ui, level);
+            if ui.confirm.with_untracked(|c| c.as_deref() != Some("lockdown")) {
                 ui.panel.set(Panel::None);
-                super::library::bookmark_all_tabs(ui);
-            })
-        }))
-        .child(menu_row("Hide Tabs", keys(Action::ToggleSidebar), move || {
-            ui.panel.set(Panel::None);
-            super::run_action(ui, Action::ToggleSidebar);
-        }));
-    let profile_rows = group()
-        .child(menu_row("New Profile…", None, move || {
-            ui.panel.set(Panel::None);
-            super::profiles::open_profile_card(ui, None);
-        }))
-        .child(menu_row("Edit Profile", None, move || super::open_settings(ui, tarn_nsh_shared::panes::Pane::Profile)));
-    let close_rows = (unpinned || duplicates).then(|| {
-        group()
-            .children(unpinned.then(|| closing("Close All Tabs", keys(Action::CloseAllTabs), Browser::close_all_tabs)))
-            .children(duplicates.then(|| closing("Close Duplicate Tabs", None, Browser::close_duplicates)))
-    });
-    popover().child(heading(ui, title("Tabs"))).child(tab_rows).child(list_rows).child(profile_rows).children(close_rows).into_element()
+            }
+        }
+    };
+    popover()
+        .child(heading(ui, title("Shield Level")))
+        .children(menu_rows(ui, menus::shield(current), Rc::new(run)))
+        .child(super::lockdown_confirm(ui))
+        .into_element()
+}
+
+/// Rows of a menu the shared core lists; a submenu becomes a titled list of choices.
+pub(super) fn menu_rows(ui: Ui, items: Vec<menus::Item>, run: Rc<dyn Fn(menus::Command)>) -> Vec<View> {
+    rows_of(ui, items, &run, false)
+}
+
+fn rows_of(ui: Ui, items: Vec<menus::Item>, run: &Rc<dyn Fn(menus::Command)>, choices: bool) -> Vec<View> {
+    let mut out = Vec::new();
+    let mut rows = Vec::new();
+    for item in items {
+        match item {
+            menus::Item::Command { command, label, enabled, checked, key } => {
+                let (run, keys) = (run.clone(), key.and_then(|a| super::shortcut_of(ui, a)));
+                let choice = choices || checked || matches!(command, menus::Command::SwitchSpace(_) | menus::Command::Shield(_));
+                let row = if choice { choice_row(&label, checked, keys, move || run(command)) } else { menu_row(&label, keys, move || run(command)) };
+                rows.push(row.disabled(move || !enabled).disabled_style(|s| s.text_color(Theme::faint())).into_element());
+            }
+            menus::Item::Separator => out.extend((!rows.is_empty()).then(|| group().children(std::mem::take(&mut rows)))),
+            menus::Item::Submenu(name, inner) => {
+                out.extend((!rows.is_empty()).then(|| group().children(std::mem::take(&mut rows))));
+                out.push(view().flex_col().child(section(name.to_owned())).children(rows_of(ui, inner, run, true)));
+            }
+        }
+    }
+    out.extend((!rows.is_empty()).then(|| group().children(rows)));
+    out
+}
+
+fn choice_row(name: &str, checked: bool, keys: Option<String>, press: impl Fn() + 'static) -> nsh_base::ButtonElement {
+    crate::controls::row(name.to_owned(), press)
+        .px_2()
+        .gap(px(10.))
+        .child(view().w(px(16.)).items_center().text_color(Theme::accent_text()).children(checked.then(|| icons::icon(icons::CHECK, 14.))))
+        .child(label(name.to_owned()).flex_1())
+        .children(keys.map(|k| tarn_nsh_shared::controls::key_caps(&k)))
 }
 
 fn address_panel(ui: Ui) -> AnyElement {
@@ -871,22 +930,94 @@ fn address_panel(ui: Ui) -> AnyElement {
         .into_element()
 }
 
+fn shortcut_rows(ui: Ui) -> View {
+    let Some(stored) = read(ui, |b| shortcuts::stored(&b.core.disk)) else { return view() };
+    let map = shortcuts::keymap(&stored);
+    let mut out =
+        view().flex_col().gap_2().child(section_with("Keyboard", "Click a shortcut and type keys with Ctrl, such as Ctrl+Shift+Y. Enter saves, Esc cancels."));
+    if let Some(error) = ui.shortcut_error.get_untracked() {
+        out = out.child(note(error).text_color(Theme::warning()));
+    }
+    let mode = read(ui, |b| shortcuts::ctrl_tab(&b.core.disk)).unwrap_or(browser_core::shortcuts::CtrlTab::Recent);
+    let modes = browser_core::shortcuts::CtrlTab::ALL.map(|m| (m, m.label().to_owned())).to_vec();
+    out = out.child(group().child(described(
+        super::settings::setting_row(
+            browser_core::onboarding::CTRL_TAB,
+            segmented("ctrl-tab", modes, mode, move |m| {
+                let result = read(ui, |b| shortcuts::set_ctrl_tab(&b.core.disk, m)).unwrap_or(Ok(()));
+                ui.shortcut_error.set(result.err());
+                ui.keys_rev.update(|r| *r += 1);
+                act(ui, |_| {});
+            }),
+        ),
+        mode.note(),
+    )));
+    for (name, rows) in shortcuts::sections() {
+        let mut grp = group();
+        for (row_label, action) in rows {
+            let keys = map.iter().find(|(_, a)| *a == action).map(|(k, _)| k.clone()).unwrap_or_default();
+            let custom = stored.contains_key(&action.setting_key());
+            let editing = ui.shortcut_edit.get_untracked() == Some(action);
+            let control: AnyElement = if editing {
+                super::text_field(ui.shortcut_text, "ctrl+shift+y", 160.)
+                    .auto_focus(true)
+                    .on_submit(move |v: &str| {
+                        let raw = v.to_owned();
+                        let result = read(ui, |b| shortcuts::save(&b.core.disk, action, &raw)).unwrap_or(Ok(()));
+                        ui.shortcut_error.set(result.err());
+                        ui.shortcut_edit.set(None);
+                        ui.keys_rev.update(|r| *r += 1);
+                        act(ui, |_| {});
+                    })
+                    .into_element()
+            } else {
+                pill(shortcuts::display(&keys), move || {
+                    ui.shortcut_text.set(String::new());
+                    ui.shortcut_error.set(None);
+                    ui.shortcut_edit.set(Some(action));
+                    act(ui, |_| {});
+                })
+                .into_element()
+            };
+            let reset = custom.then(|| {
+                row_action(icons::UNDO_2, format!("Reset {row_label}"), move || {
+                    let result = read(ui, |b| shortcuts::reset(&b.core.disk, Some(action))).unwrap_or(Ok(()));
+                    ui.shortcut_error.set(result.err());
+                    ui.keys_rev.update(|r| *r += 1);
+                    act(ui, |_| {});
+                })
+            });
+            grp = grp.child(group_row().child(label(row_label).flex_1()).children(reset).child(control));
+        }
+        for (_, row_label, keys) in shortcuts::FIXED.iter().filter(|(section, ..)| *section == name) {
+            grp = grp.child(group_row().child(label(*row_label).flex_1()).child(small(*keys)));
+        }
+        out = out.child(section_with(name, "")).child(grp);
+    }
+    if !stored.is_empty() {
+        out = out.child(view().flex_row().justify_end().child(pill("Reset All", move || {
+            let result = read(ui, |b| shortcuts::reset(&b.core.disk, None)).unwrap_or(Ok(()));
+            ui.shortcut_error.set(result.err());
+            ui.keys_rev.update(|r| *r += 1);
+            act(ui, |_| {});
+        })));
+    }
+    out
+}
+
 fn shortcuts_panel(ui: Ui) -> AnyElement {
-    let map = read(ui, |b| shortcuts::keymap(&shortcuts::stored(&b.core.disk))).unwrap_or_default();
-    let columns = shortcuts::sections().map(|(name, rows)| {
-        let bound = rows.into_iter().map(|(row_label, action)| {
-            let keys = map.iter().find(|(_, a)| *a == action).map(|(k, _)| shortcuts::display(k)).unwrap_or_default();
-            line(row_label).child(tarn_nsh_shared::controls::key_caps(&keys)).into_element()
-        });
-        let fixed =
-            shortcuts::FIXED.iter().filter(|(section, ..)| *section == name).map(|(_, row_label, keys)| line(*row_label).child(small(*keys)).into_element());
-        view().flex_col().w(px(250.)).gap_1().child(caps_label(name)).children(bound.chain(fixed).collect::<Vec<_>>()).into_element()
-    });
     let sheet = element_ref();
-    super::peek::later(ui, std::time::Duration::ZERO, move || sheet.focus());
+    if ui.shortcut_edit.get_untracked().is_none() {
+        super::peek::later(ui, std::time::Duration::ZERO, move || {
+            if ui.shortcut_edit.get_untracked().is_none() {
+                sheet.focus();
+            }
+        });
+    }
     popover()
+        .flex_1()
         .child(heading(ui, title("Keyboard Shortcuts")))
-        .child(scroll().flex_1().focusable(true).element_ref(&sheet).child(view().flex_row().flex_wrap().gap_6().children(columns.collect::<Vec<_>>())))
+        .child(scroll().flex_1().focusable(true).element_ref(&sheet).child(shortcut_rows(ui)))
         .into_element()
 }
 
@@ -923,6 +1054,13 @@ pub fn panel_view(ui: Ui) -> AnyElement {
             Panel::Chats => super::chrome::chats_menu(ui),
             Panel::SidebarBookmarks => super::chrome::bookmarks_menu(ui),
             Panel::Profile(id) => super::chrome::profile_menu(ui, id),
+            Panel::Toolbar => toolbar_menu(ui),
+            Panel::ShieldLevel => shield_menu(ui),
+            Panel::PageHistory => super::page_history::panel(ui),
+            Panel::QuickLink(ix) => super::quick_links::card_panel(ui, ix),
+            Panel::QuickLinkMenu(ix) => super::quick_links::menu_panel(ui, ix),
+            Panel::Notes => super::library::notes_panel(ui),
+            Panel::SnippetList => super::library::snippets_panel(ui),
         };
         let panel = ui.panel.get_untracked();
         let (width, side) = match panel {
@@ -933,19 +1071,20 @@ pub fn panel_view(ui: Ui) -> AnyElement {
             Panel::NewSpace => (SPACE_CARD_WIDTH, Side::Centre),
             Panel::Downloads => (380., Side::Start),
             Panel::Sidebar | Panel::Organize | Panel::Chats | Panel::SidebarBookmarks | Panel::Profile(_) | Panel::SpaceMenu(_) => (320., Side::Start),
+            Panel::Toolbar | Panel::ShieldLevel | Panel::QuickLinkMenu(_) => (320., Side::Centre),
             Panel::Settings => (PANEL_WIDTH + 200., Side::Centre),
             _ => (PANEL_WIDTH, Side::Centre),
         };
         // Menus of the sidebar's bottom edge open upwards from it.
         let footer = matches!(panel, Panel::Profile(_) | Panel::SpaceMenu(_));
         let content = match panel {
-            Panel::Settings | Panel::Setup => view().flex_col().flex_1().child(body).into_element(),
+            Panel::Settings | Panel::Setup | Panel::Shortcuts => view().flex_col().flex_1().child(body).into_element(),
             // Sized to its rows, and scrolling once they outgrow the window.
             _ if footer => scroll().flex_shrink(1.).min_h(px(0.)).child(body).into_element(),
             _ => scroll().flex_1().child(body).into_element(),
         };
         let column = view().flex_col().child(content);
-        let column = if panel == Panel::Setup { column.w_full() } else { column.w(px(width)) };
+        let column = if panel == Panel::Setup { column.w_full() } else { column.w(px(width)).max_w(relative(1.)) };
         let column = if footer { column.flex_shrink(1.).min_h(px(0.)) } else { column.flex_1() };
         let outside = matches!(panel, Panel::NewSpace | Panel::Space)
             .then(|| nsh_base::button().accessibility_label("Close").on_press(move || show(ui, Panel::None)).absolute().inset_0());

@@ -526,12 +526,18 @@ pub fn summary(download: &Download, previous: Option<&store::InstalledTheme>) ->
         _ => {}
     }
     if let (Some(before), Some(after)) = (&before, &parsed) {
-        let changed: Vec<&str> = editable_colors(&before.tokens)
+        let mut changed: Vec<&str> = editable_colors(&before.tokens)
             .into_iter()
             .zip(editable_colors(&after.tokens))
             .filter(|(a, b)| a.1 != b.1 && (a.0 != "search-color" || before.tokens.search_color != after.tokens.search_color))
+            .filter(|(a, _)| {
+                let follows = |t: &crate::theme::Tokens| t.selected == crate::theme::accent_selection(t.accent);
+                a.0 != "selected" || !follows(&before.tokens) || !follows(&after.tokens)
+            })
             .map(|(a, _)| a.0)
             .collect();
+        let on_accent = |t: &crate::theme::Tokens| [("on-accent", t.on_accent), ("accent-hover", t.accent_hover), ("accent-pressed", t.accent_pressed)];
+        changed.extend(on_accent(&before.tokens).into_iter().zip(on_accent(&after.tokens)).filter(|(a, b)| a.1 != b.1).map(|(a, _)| a.0));
         if !changed.is_empty() {
             lines.push(format!("Changes colours: {}.", changed.join(", ")));
         }
@@ -619,6 +625,8 @@ mod tests {
         let without = Download { css: ":root { --tarn-accent: #222 }".into(), ..update.clone() };
         assert!(!summary(&without, None)[0].contains("backdrop"));
         assert!(summary(&without, Some(&with("@tarn-layer waves { }"))).join("\n").contains("Removes its backdrop."));
+        let labelled = summary(&without, Some(&with(":root { --tarn-accent: #222; --tarn-on-accent: #fff }"))).join("\n");
+        assert!(labelled.contains("Changes colours: on-accent."), "{labelled}");
     }
 
     #[test]
