@@ -6,13 +6,12 @@ use std::rc::Rc;
 use browser_core::tabs::TabKey;
 use devkit::json_view::{MAX_BYTES, Tree};
 use devkit::responsive::{PRESETS, Preset, fit};
+use engine::page_scripts::SOURCE_MAX_CHARS;
 use engine::view_policy::MIN_PAGE_ZOOM;
 use serde_json::{Value, json};
 
 use super::Browser;
 use super::pages::Request;
-
-pub const SOURCE_MAX_CHARS: usize = 512 * 1024;
 
 impl Browser {
     pub fn developer(&self) -> bool {

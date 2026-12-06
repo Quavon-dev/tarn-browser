@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use devkit::json_view::{self, Kind, Tree};
+use engine::page_scripts::SOURCE_MAX_CHARS;
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, div,
     prelude::FluentBuilder, px,
@@ -13,9 +14,6 @@ use ui::theme::{TEXT_SMALL, Theme};
 use url::Url;
 
 use crate::browser::{Browser, TabKey};
-
-/// The longest page source shown, in UTF-16 units as the page script cuts it.
-pub const SOURCE_MAX_CHARS: usize = 512 * 1024;
 
 /// A view Tarn draws in place of a tab's page: its JSON document, or its source.
 pub struct DevPage {

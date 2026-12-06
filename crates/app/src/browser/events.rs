@@ -1083,7 +1083,7 @@ impl Browser {
         }
         let Some((view, url)) = self.views.get(&key).and_then(|v| Some((v, v.url()?))) else { return };
         let events = self.events.clone();
-        view.page_source(&url.clone(), crate::devtools::SOURCE_MAX_CHARS, move |text| {
+        view.page_source(&url.clone(), engine::page_scripts::SOURCE_MAX_CHARS, move |text| {
             events.unbounded_send(Msg::Source(key, url.clone(), text)).ok();
         });
     }
