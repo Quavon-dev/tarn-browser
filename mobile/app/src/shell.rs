@@ -687,7 +687,9 @@ impl<D: Platform> Shell<D> {
             }
             let order = self.model.visible_tab_order();
             let at = order.iter().position(|k| *k == a)?;
-            order[at + 1..].iter().chain(order[..at].iter().rev()).find(|k| !keys.contains(k)).copied()
+            let after = order[at + 1..].iter().find(|k| !keys.contains(k));
+            let before = order[..at].iter().rev().find(|k| !keys.contains(k));
+            if browser_core::prefs::CLOSE_SELECTS_PREVIOUS.on(&self.core.disk) { before.or(after) } else { after.or(before) }.copied()
         });
         let closed = tabs
             .iter()

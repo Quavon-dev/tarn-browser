@@ -157,6 +157,20 @@ fn web_inspector_follows_the_developer_switch_and_the_developer_profile() {
 }
 
 #[test]
+fn closing_the_active_tab_goes_to_the_next_or_the_previous_one() {
+    let (_dir, mut shell) = open();
+    shell.new_tab(Some("https://b.test/"));
+    shell.new_tab(Some("https://c.test/"));
+    let [before, middle, after] = shell.model.visible_tab_order()[..] else { panic!("three tabs") };
+    shell.activate(middle);
+    shell.close_tab(middle);
+    assert_eq!(shell.model.active, Some(after));
+    shell.set_switch(browser_core::prefs::CLOSE_SELECTS_PREVIOUS, true);
+    shell.close_tab(after);
+    assert_eq!(shell.model.active, Some(before));
+}
+
+#[test]
 fn bookmarks_are_added_renamed_moved_and_deleted() {
     let (_dir, mut shell) = open();
     visit(&mut shell, "https://a.test/", "A page");

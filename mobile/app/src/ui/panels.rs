@@ -809,6 +809,19 @@ fn tile_shape_choice(ui: Ui) -> View {
     )
 }
 
+fn switch_segment(ui: Ui, switch: browser_core::prefs::Switch, name: &str, on: bool) -> Segment {
+    (
+        name.to_owned(),
+        Box::new(move || ui.read_data(|s| s.switch_on(switch)) == on),
+        Box::new(move || {
+            ui.act(|s| {
+                s.set_switch(switch, on);
+                Vec::new()
+            })
+        }),
+    )
+}
+
 fn switch_line(ui: Ui, switch: browser_core::prefs::Switch, name: &'static str, about: impl Into<SharedString>) -> AnyElement {
     let flip = move || {
         ui.act(|s| {
@@ -1168,19 +1181,15 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
                 "new-tab-opens",
                 [("Address bar", false), ("Empty tab", true)]
                     .into_iter()
-                    .map(|(name, empty)| {
-                        let switch = browser_core::prefs::NEW_TAB_START_PAGE;
-                        (
-                            name.to_owned(),
-                            Box::new(move || ui.read_data(|s| s.switch_on(switch)) == empty) as Box<dyn Fn() -> bool>,
-                            Box::new(move || {
-                                ui.act(|s| {
-                                    s.set_switch(switch, empty);
-                                    Vec::new()
-                                })
-                            }) as Box<dyn Fn()>,
-                        )
-                    })
+                    .map(|(name, empty)| switch_segment(ui, browser_core::prefs::NEW_TAB_START_PAGE, name, empty))
+                    .collect(),
+            ))
+            .child(section("After closing a tab"))
+            .child(segmented(
+                "after-closing-a-tab",
+                [("Next tab", false), ("Previous tab", true)]
+                    .into_iter()
+                    .map(|(name, previous)| switch_segment(ui, browser_core::prefs::CLOSE_SELECTS_PREVIOUS, name, previous))
                     .collect(),
             )),
         Pane::Search => body

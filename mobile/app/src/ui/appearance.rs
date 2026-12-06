@@ -71,6 +71,9 @@ impl Host for Looks {
     fn desktop(self) -> bool {
         false
     }
+    fn accent(self) -> bool {
+        true
+    }
     fn motion(self) -> bool {
         true
     }
