@@ -766,6 +766,7 @@ final class TarnWebView implements NshComponent {
         }
         PageView view = new PageView(new ContextThemeWrapper(context.getContext(), theme(dark)), noPersonalizedLearning);
         view.setAssistantMenu(() -> assistantMenu, this::askSelection);
+        view.setSnippetMenu(() -> emit("insertSnippet"));
         view.setExtensionMenu(new PageView.ExtensionMenu() {
             private Map<String, Object> ctx;
 

@@ -302,6 +302,11 @@ pub extern "system" fn Java_dev_tarn_android_Native_assistantCommandsLabel(mut e
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_tarn_android_Native_insertSnippetLabel(mut env: JNIEnv, _: JClass) -> jstring {
+    java_string(&mut env, Some(engine::view_policy::INSERT_SNIPPET.to_owned()))
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_tarn_android_Native_maxMenuCommands(_: JNIEnv, _: JClass) -> jint {
     jint::try_from(engine::view_policy::MAX_MENU_COMMANDS).unwrap_or(jint::MAX)
 }

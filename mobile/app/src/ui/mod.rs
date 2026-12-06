@@ -213,6 +213,12 @@ impl Ui {
         if &*e.name == browser_core::extensions::STORE_EVENT {
             extensions::store_link(self, key, e.data["id"].as_str().unwrap_or_default());
         }
+        if &*e.name == "insertSnippet" {
+            if self.read(|s| s.model.active == Some(key)) {
+                sheets::open_insert_snippet(self);
+            }
+            return;
+        }
         if &*e.name == "pong" {
             return self.run_quietly(|s| s.event(key, &e.name, &e.data, browser_core::now()));
         }
