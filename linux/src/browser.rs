@@ -5,6 +5,7 @@ pub mod blocking;
 pub mod bookmarks;
 mod capture;
 mod devtools;
+pub use devtools::SOURCE_MAX_CHARS;
 pub mod extensions;
 mod fullscreen;
 mod groups;
@@ -209,6 +210,7 @@ pub struct Browser {
     window_mode: nsh_core::desktop::WindowMode,
     restore_mode: nsh_core::desktop::WindowMode,
     pub json_pages: HashMap<TabKey, (String, Rc<devkit::json_view::Tree>)>,
+    pub source_pages: HashMap<TabKey, (String, Rc<str>)>,
     pub local_servers: Option<Vec<u16>>,
     responsive: Option<usize>,
     responsive_zoom: HashMap<TabKey, f64>,
@@ -331,6 +333,7 @@ impl Browser {
             window_mode: Default::default(),
             restore_mode: Default::default(),
             json_pages: HashMap::new(),
+            source_pages: HashMap::new(),
             local_servers: None,
             responsive: None,
             responsive_zoom: HashMap::new(),
@@ -1276,7 +1279,7 @@ impl Browser {
                 }
             }
             link_peek::PEEK_EVENT => self.open_link_peek(key, &text("url")),
-            "article" | "pageText" | "textFound" | "picked" | "mediaState" | "pageKeep" | "liveItems" => self.on_script_event(key, name, data),
+            "article" | "pageText" | "textFound" | "picked" | "mediaState" | "pageKeep" | "liveItems" | "pageSource" => self.on_script_event(key, name, data),
             "iconLinks" => self.on_icon_event(key, data, None),
             "shielded" => self.on_shielded(key, data),
             "process" => {

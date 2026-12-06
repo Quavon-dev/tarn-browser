@@ -29,6 +29,7 @@ pub enum Request {
     IconData(TabKey, super::icons::Profile, String, engine::favicon::Ticket),
     Capture { key: TabKey, profile: Id, url: String, started: i64 },
     Json(TabKey),
+    Source(TabKey),
     Live(TabKey),
     Assistant(TabKey),
     AssistantTab(TabKey),
@@ -168,6 +169,7 @@ impl Browser {
             ("mediaState", Some(Request::Media(k))) if k == key => self.media_answered(key, text),
             ("liveItems", Some(Request::Live(k))) if k == key => self.fill_live_folders(key, data["url"].as_str().unwrap_or_default(), text),
             ("pageKeep", Some(Request::Keep(k))) if k == key => self.keep_answered(key, text),
+            ("pageSource", Some(Request::Source(k))) if k == key => self.show_source(key, data["url"].as_str().unwrap_or_default(), text),
             ("picked", Some(Request::PickRect(k, page))) if k == key => self.element_picked(key, data["rect"].as_str().unwrap_or_default(), page),
             _ => {}
         }

@@ -334,7 +334,8 @@ fn act_dyn(ui: Ui, f: &mut dyn FnMut(&mut Browser), rebuild: bool) {
         let shown = shown
             && !b.switcher.as_ref().is_some_and(|s| s.shown)
             && b.reader.as_ref().is_none_or(|r| b.model.active != Some(r.key))
-            && b.active_json().is_none();
+            && b.active_json().is_none()
+            && b.active_source().is_none();
         b.heavy_shown = b.heavy_tabs();
         let snap = snapshot::snapshot_with(b, shown, &b.heavy_shown);
         let now = tabs(b);
@@ -2862,6 +2863,7 @@ fn content(ui: Ui) -> View {
         .child(when(move || !ui.editing.get(), move || panels::panel_view(ui)))
         .child(themed(move || tools::reader_view(ui)))
         .child(themed(move || devtools::json_view(ui)))
+        .child(themed(move || devtools::source_view(ui)))
         .child(themed(move || start_card(ui)))
         .child(themed(move || blocking::page(ui)))
         .child(themed(move || blocking::cert_page(ui)))

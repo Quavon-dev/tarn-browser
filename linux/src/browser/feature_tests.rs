@@ -2518,3 +2518,25 @@ fn the_logo_choice_is_kept_and_reaches_the_start_page() {
     let b = Browser::open(dir.path());
     assert!(crate::snapshot::snapshot(&b, true).original_logo, "kept after a restart");
 }
+
+#[test]
+fn view_source_shows_the_markup_until_closed_or_the_page_changes() {
+    let (_dir, mut b) = browser();
+    let key = b.model.active.unwrap();
+    visit(&mut b, key, "https://a.test/");
+    b.view_source();
+    let seq = asked(&b, "readSource").last().and_then(|a| a["seq"].as_u64()).expect("the page's source is read");
+    b.on_event(key, "pageSource", &json!({ "seq": seq, "url": "https://a.test/", "text": "<html></html>" }));
+    assert_eq!(b.active_source().map(|(s, cut)| (s.to_string(), cut)), Some(("<html></html>".to_owned(), false)));
+    b.view_source();
+    assert!(b.active_source().is_none(), "View Page Source again shows the page");
+    b.view_source();
+    let seq = asked(&b, "readSource").last().and_then(|a| a["seq"].as_u64()).unwrap();
+    b.on_event(key, "pageSource", &json!({ "seq": seq, "url": "https://a.test/", "text": "<html></html>" }));
+    visit(&mut b, key, "https://b.test/");
+    assert!(b.active_source().is_none(), "leaving the page closes it");
+    b.view_source();
+    let seq = asked(&b, "readSource").last().and_then(|a| a["seq"].as_u64()).unwrap();
+    b.on_event(key, "pageSource", &json!({ "seq": seq, "url": "https://b.test/", "text": "" }));
+    assert!(b.active_source().is_none() && b.toast.is_some(), "an unreadable page says so");
+}

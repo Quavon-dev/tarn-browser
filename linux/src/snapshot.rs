@@ -203,6 +203,8 @@ pub struct Snapshot {
     pub devtools: bool,
     pub responsive: Option<devkit::responsive::Preset>,
     pub json: Option<std::rc::Rc<devkit::json_view::Tree>>,
+    /// The active tab's source (View Page Source) and whether it was cut.
+    pub source: Option<(std::rc::Rc<str>, bool)>,
     pub local_servers: Option<Vec<u16>>,
     /// The mini-player: its tab, title and whether it plays.
     pub media: Option<(TabKey, String, bool)>,
@@ -613,7 +615,9 @@ pub fn snapshot_with(b: &Browser, web_shown: bool, heavy: &HashSet<TabKey>) -> S
             .hovered_link
             .get()
             .filter(|(key, _)| {
-                !b.pages.get(key).is_some_and(|p| p.blocked.is_some() || p.cert.is_some() || p.https.is_some()) && !b.json_pages.contains_key(key)
+                !b.pages.get(key).is_some_and(|p| p.blocked.is_some() || p.cert.is_some() || p.https.is_some())
+                    && !b.json_pages.contains_key(key)
+                    && !b.source_pages.contains_key(key)
             })
             .map(|(key, text)| (key, text.to_owned())),
         reader: b.reader.clone().filter(|r| Some(r.key) == key),
@@ -637,6 +641,7 @@ pub fn snapshot_with(b: &Browser, web_shown: bool, heavy: &HashSet<TabKey>) -> S
         devtools: b.devtools_on(),
         responsive: b.responsive_preset(),
         json: b.active_json(),
+        source: b.active_source(),
         local_servers: b.local_servers.clone(),
         media: b.mini_player(),
         media_polls: b.player.polls(),
