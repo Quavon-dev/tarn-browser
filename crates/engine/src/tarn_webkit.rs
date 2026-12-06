@@ -40,7 +40,6 @@ const SETUP: &str = "const tarnPost = window.webkit && window.webkit.messageHand
     globalThis.__tarnExtDoc = tarnDoc; globalThis.__tarnExtPost = s => tarnPost.postMessage(tarnDoc + String(s)); tarnPost.postMessage(tarnDoc + '\\u0001');";
 const PAGE_SETUP: &str = "const tarnPost = window.webkit && window.webkit.messageHandlers.tarnExt; if (!tarnPost) return; globalThis.__tarnExtPost = s => tarnPost.postMessage(String(s)); tarnPost.postMessage('\\u0001');";
 const POPUP_SIZE: (f64, f64) = (360.0, 480.0);
-const MAX_POPUP: (f64, f64) = (800.0, 600.0);
 
 /// The worlds of one profile's content controllers: WebKit can only remove every user script of a
 /// controller at once, so the others are put back around the worlds' scripts.
@@ -594,17 +593,11 @@ define_class!(
 
 fn fit_popover(view: &WKWebView) {
     let Some(popover) = POPOVERS.with_borrow(|p| p.get(&address(view)).cloned()) else { return };
-    let script = NSString::from_str("[document.documentElement.scrollWidth, document.documentElement.scrollHeight].join(' ')");
-    let done = RcBlock::new(move |result: *mut AnyObject, _error: *mut NSError| {
-        // SAFETY: WebKit passes a retained result or null; it is read only after a class check.
-        let text = unsafe { result.as_ref() }.and_then(|r| r.downcast_ref::<NSString>()).map(|s| s.to_string()).unwrap_or_default();
-        let mut parts = text.split(' ').filter_map(|n| n.parse::<f64>().ok());
-        if let (Some(width), Some(height)) = (parts.next(), parts.next()) {
-            popover.setContentSize(NSSize::new(width.clamp(40.0, MAX_POPUP.0), height.clamp(24.0, MAX_POPUP.1)));
+    crate::webview::run_isolated(view, crate::page_scripts::POPUP_SIZE_SCRIPT, move |answer| {
+        if let Some((width, height)) = crate::page_scripts::popup_size(&answer) {
+            popover.setContentSize(NSSize::new(width, height));
         }
     });
-    // SAFETY: main-thread call on a live web view; the extension's own page answers in its own world.
-    unsafe { view.evaluateJavaScript_completionHandler(&script, Some(&done)) };
 }
 
 /// An extension page's rules: the profile's built-in list, or its own (`PageSpec::rules`)
@@ -812,6 +805,7 @@ impl ExtensionPage {
         let edge = if host.view.isFlipped() { NSRectEdge::MaxY } else { NSRectEdge::MinY };
         popover.showRelativeToRect_ofView_preferredEdge(host.rect(x, y, 1.0, 1.0), &host.view, edge);
         POPOVERS.with_borrow_mut(|p| p.insert(address(&*self.view), popover));
+        fit_popover(&self.view);
     }
 
     /// Shows the page at `frame` (shell points, origin top-left) inside `host`, as a side panel
