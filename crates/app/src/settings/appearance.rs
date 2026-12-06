@@ -899,6 +899,8 @@ impl SettingsWindow {
                     .h(px(46.))
                     .flex()
                     .rounded(px(Theme::radius_row()))
+                    .border_1()
+                    .border_color(Theme::hairline())
                     .overflow_hidden()
                     .child(div().w(px(36.)).h_full().rounded_l(px(Theme::radius_row())).bg(rgba(sidebar)))
                     .child(

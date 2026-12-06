@@ -3,7 +3,7 @@
 
 use super::*;
 use browser_core::settings_layout::Fold;
-use ui::controls::{empty_state, last_row, leading_icon, row_action};
+use ui::controls::{empty_state, last_row, leading_icon, row_action, text_lines};
 
 const OFF: &str = "Extension downloads are off in Protection › Connections Tarn makes.";
 
@@ -322,7 +322,7 @@ impl SettingsWindow {
                 if let (true, Some(id)) = (e.options, e.install_id.clone()) {
                     actions = actions.child(row_action(("extension-options", ix), Icon::Gear, "Options").on_click(cx.listener(move |this, _, _, cx| {
                         let id = id.clone();
-                        this.with_browser(cx, move |b, _, _| b.open_extension_options(id))
+                        this.in_main(cx, move |b, _, _| b.open_extension_options(id))
                     })));
                 }
                 if let Some(id) = e.install_id.clone() {
@@ -446,15 +446,18 @@ impl SettingsWindow {
         let current = s.profile.as_ref().is_some_and(|c| c.id == id && c.is_private == p.is_private);
         row(ix == 0)
             .child(if p.is_private { icon(Icon::Person, 14., Theme::warning()).into_any_element() } else { profile_dot(&p.color, 12.).into_any_element() })
-            .child(label(bounded_title(&p.name)))
-            .when(current, |d| d.child(value("This window")))
-            .when(p.is_private, |d| d.child(value("Private, not saved")))
-            .when(p.is_dev, |d| d.child(value("Developer")))
+            .child({
+                let tags = [(current, "This window"), (p.is_private, "Private, not saved"), (p.is_dev, "Developer")]
+                    .into_iter()
+                    .filter_map(|(on, tag)| on.then_some(tag))
+                    .collect::<Vec<_>>();
+                if tags.is_empty() { label(bounded_title(&p.name)) } else { text_lines(bounded_title(&p.name), tags.join(" \u{00B7} ")) }
+            })
             .child(value(p.shield_level.label()))
             .when(!p.is_private, |d| {
                 d.child(
                     row_action(("edit-profile", ix), Icon::Pencil, "Edit…")
-                        .on_click(cx.listener(move |this, _, _, cx| this.with_browser(cx, |b, w, cx| b.open_profile_editor(Some(id), w, cx)))),
+                        .on_click(cx.listener(move |this, _, _, cx| this.in_main(cx, move |b, w, cx| b.open_profile_editor(Some(id), w, cx)))),
                 )
             })
             .when(!p.is_private && deletable, |d| {
@@ -475,7 +478,7 @@ impl SettingsWindow {
             .child(heading(
                 "Profiles",
                 icon_text_button("new-profile", Icon::Plus, "New Profile…")
-                    .on_click(cx.listener(|this, _, _, cx| this.with_browser(cx, |b, w, cx| b.open_profile_editor(None, w, cx)))),
+                    .on_click(cx.listener(|this, _, _, cx| this.in_main(cx, |b, w, cx| b.open_profile_editor(None, w, cx)))),
             ))
             .child(list)
             .child(note(

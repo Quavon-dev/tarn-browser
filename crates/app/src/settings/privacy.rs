@@ -423,7 +423,7 @@ impl SettingsWindow {
                     list = list.child(
                         row(ix == 0).child(label(format!("localhost:{port}"))).child(
                             row_action(("open-server", ix), Icon::ExternalLink, "Open")
-                                .on_click(cx.listener(move |this, _, _, cx| this.with_browser(cx, |b, w, cx| b.open_local_server(port, w, cx)))),
+                                .on_click(cx.listener(move |this, _, _, cx| this.in_main(cx, move |b, w, cx| b.open_local_server(port, w, cx)))),
                         ),
                     );
                 }

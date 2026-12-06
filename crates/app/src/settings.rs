@@ -506,11 +506,21 @@ impl SettingsWindow {
         self.main.update(cx, |b, window, cx| f(b, window, cx)).ok();
     }
 
+    /// Brings the browser that owns Settings forward for something that opens there, so it acts on the profile Settings shows.
+    fn in_main(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut Browser, &mut Window, &mut Context<Browser>) + 'static) {
+        self.raise(self.main, cx, f);
+    }
+
     /// Brings the browser window used last forward for something that opens there, as File's items do.
     fn in_browser(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut Browser, &mut Window, &mut Context<Browser>) + 'static) {
-        let Some(front) = crate::shared::front_browser(cx) else { return };
+        if let Some(front) = crate::shared::front_browser(cx) {
+            self.raise(front, cx, f);
+        }
+    }
+
+    fn raise(&mut self, browser: WindowHandle<Browser>, cx: &mut Context<Self>, f: impl FnOnce(&mut Browser, &mut Window, &mut Context<Browser>) + 'static) {
         self.stored = None;
-        front
+        browser
             .update(cx, |_, window, cx| {
                 window.activate_window();
                 cx.defer_in(window, f);
@@ -787,7 +797,7 @@ impl SettingsWindow {
         let repo = self.repo_input.read(cx).text().trim().to_owned();
         if let Some(page) = browser_core::extensions::web_store_page(&repo).and_then(|p| url::Url::parse(&p).ok()) {
             self.repo_input.update(cx, |input, cx| input.set_text("", cx));
-            self.with_browser(cx, move |b, w, cx| {
+            self.in_main(cx, move |b, w, cx| {
                 b.core.extensions.borrow_mut().notices.push(browser_core::extensions::WEB_STORE_NOTE.to_owned());
                 b.new_tab(&page, w, cx);
             });
@@ -1004,8 +1014,8 @@ impl Render for SettingsWindow {
             .on_action(cx.listener(|_, _: &CloseTab, window, _| window.remove_window()))
             .on_action(cx.listener(|_, _: &crate::CloseWindow, window, _| window.remove_window()))
             .on_action(cx.listener(|_, _: &CloseOverlay, window, _| window.remove_window()))
-            .on_action(cx.listener(|this, _: &NewProfile, _, cx| this.with_browser(cx, |b, w, cx| b.open_profile_editor(None, w, cx))))
-            .on_action(cx.listener(|this, _: &EditProfile, _, cx| this.with_browser(cx, |b, w, cx| b.edit_current_profile(w, cx))))
+            .on_action(cx.listener(|this, _: &NewProfile, _, cx| this.in_main(cx, |b, w, cx| b.open_profile_editor(None, w, cx))))
+            .on_action(cx.listener(|this, _: &EditProfile, _, cx| this.in_main(cx, |b, w, cx| b.edit_current_profile(w, cx))))
             .when(crate::shared::front_browser(cx).is_some(), |d| {
                 d.on_action(cx.listener(|this, _: &crate::NewTab, _, cx| this.in_browser(cx, |b, w, cx| b.new_tab_page(w, cx))))
                     .on_action(cx.listener(|this, _: &crate::BurnerTab, _, cx| this.in_browser(cx, |b, w, cx| b.open_burner(w, cx))))
@@ -1101,11 +1111,13 @@ impl SettingsWindow {
             } else {
                 group().child(row(true).child(label("Check for updates automatically")).child(value("Not set up in this build")))
             })
-            .child(group().mt_3().child(row(true).child(label("Tarn version")).child(value(platform::updater::VERSION))).child(
-                row(false).child(text_block("Set up Tarn again", "The first-run choices: tabs, colours, frame, search, Shield and apps.")).child(
-                    button("setup-again", "Start…", false).on_click(cx.listener(|this, _, _, cx| this.with_browser(cx, |b, w, cx| b.open_setup(w, cx)))),
+            .child(
+                group().mt_3().child(row(true).child(label("Tarn version")).child(value(platform::updater::VERSION))).child(
+                    row(false)
+                        .child(text_block("Set up Tarn again", "The first-run choices: tabs, colours, frame, search, Shield and apps."))
+                        .child(button("setup-again", "Start…", false).on_click(cx.listener(|this, _, _, cx| this.in_main(cx, |b, w, cx| b.open_setup(w, cx))))),
                 ),
-            ))
+            )
             .child(section("More"))
             .child(
                 self.folds(
@@ -1187,7 +1199,7 @@ impl SettingsWindow {
         row(first).child(text_block(title, detail)).child(ui::controls::row_action(id, Icon::ExternalLink, "Open").on_click(cx.listener(
             move |this, _, _, cx| {
                 if let Ok(url) = url::Url::parse(url) {
-                    this.with_browser(cx, |b, w, cx| b.new_tab(&url, w, cx));
+                    this.in_main(cx, move |b, w, cx| b.new_tab(&url, w, cx));
                 }
             },
         )))

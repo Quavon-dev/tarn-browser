@@ -465,6 +465,7 @@ impl Browser {
             if keys.len() == 1 { "tab is" } else { "tabs are" },
             if keys.len() == 1 { "it" } else { "them" }
         );
+        window.activate_window();
         let answer = window.prompt(PromptLevel::Info, "Reload open tabs in Chromium?", Some(&detail), &["Reload Tabs", "Not Now"], cx);
         cx.spawn_in(window, async move |this, cx| {
             if answer.await == Ok(0) {
@@ -503,6 +504,7 @@ impl Browser {
 
     /// Shown the first time Chromium is chosen anywhere; `then` runs once the user accepts it.
     fn show_google_notice(&mut self, window: &mut Window, cx: &mut Context<Self>, then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static) {
+        window.activate_window();
         let answer = window.prompt(PromptLevel::Info, "Chromium connects to Google", Some(GOOGLE_NOTICE), &["Use Chromium", "Cancel"], cx);
         cx.spawn_in(window, async move |this, cx| {
             if answer.await == Ok(0) {
