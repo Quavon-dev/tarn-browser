@@ -756,8 +756,9 @@ fn allowed_here<K: Copy + PartialEq>(session: Option<&Session<K>>, page: Option<
     page.and_then(super::site_of).is_none_or(|site| session.is_some_and(|s| s.site_allowed(&site) == Some(true)))
 }
 
-/// A screenshot token without its count of scrolls, which a page that keeps scrolling a box
-/// changes all the time: the screenshot still answers, but no point may use it.
+/// A screenshot token without its count of scrolls and open shadow roots, which a page that keeps
+/// scrolling a box or adding components changes all the time: the screenshot still answers, but no
+/// point may use it.
 fn view_of(token: &str) -> &str {
     token.rsplit_once(',').map_or(token, |(view, _)| view)
 }

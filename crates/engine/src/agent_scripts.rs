@@ -94,7 +94,7 @@ const sensitive = el => {
     if (password) st.password.add(el);
     return hit;
 };
-const VIEW = () => [innerWidth, innerHeight, scrollX, scrollY, st.moves].join();
+const VIEW = () => [innerWidth, innerHeight, scrollX, scrollY, st.moves + ':' + shadowRoots.length].join();
 const up = el => el.assignedSlot || el.parentElement || (el.getRootNode() instanceof ShadowRoot ? el.getRootNode().host : null);
 const composedClosest = (el, sel) => { for (let e = el; e; e = up(e)) if (e.matches(sel)) return e; return null; };
 const ours = el => st.filled.has(el) && st.filled.get(el) === el.value;
@@ -212,8 +212,8 @@ const run = () => { switch (act.kind) {
         };
         send(start, from, 'down', 1);
         if (start.focus) start.focus({ preventScroll: true });
-        // Steps of at most 4 CSS pixels, so a control that follows the pointer stays under it as with a mouse.
-        const steps = act.to ? Math.min(200, Math.max(1, Math.ceil(Math.hypot(to.clientX - from.clientX, to.clientY - from.clientY) / 4))) : 0;
+        // Steps of one CSS pixel (at most 2000), so a control that follows the pointer stays under it as with a mouse.
+        const steps = act.to ? Math.min(2000, Math.max(1, Math.ceil(Math.hypot(to.clientX - from.clientX, to.clientY - from.clientY)))) : 0;
         for (let i = 1; i <= steps; i++) {
             const p = { clientX: from.clientX + (to.clientX - from.clientX) * i / steps, clientY: from.clientY + (to.clientY - from.clientY) * i / steps };
             send(hit(p) || end, p, 'move', 1);

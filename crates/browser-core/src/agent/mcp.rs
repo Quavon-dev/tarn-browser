@@ -326,7 +326,7 @@ fn tools() -> Value {
         tool(
             "drag",
             "Drag",
-            "Presses at one point of this tab's latest screenshot, moves to another and releases there, as a mouse drag. Asks as click does.",
+            "Presses at one point of this tab's latest screenshot, moves to another and releases there, as a mouse drag; start on the middle of what you move. Asks as click does.",
             schema(json!({ "tab": tab, "x": pixel, "y": pixel, "to_x": pixel, "to_y": pixel }), &["tab", "x", "y", "to_x", "to_y"]),
             false,
             true
