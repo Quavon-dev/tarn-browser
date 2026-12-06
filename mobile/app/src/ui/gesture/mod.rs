@@ -10,7 +10,7 @@ use std::cell::RefCell;
 use std::sync::Arc;
 use std::time::Duration;
 
-use browser_core::gesture::{Follow, still_bound};
+use browser_core::gesture::{Follow, StillWait, still_bound};
 use browser_core::haptics::Event;
 use browser_core::tabs::TabKey;
 use nsh_base::button;
@@ -29,9 +29,11 @@ pub(super) use pages::{PageSlide, Swiping, following};
 const MARK: f32 = MARK_SIZE * 1.3;
 const BREATH: Duration = Duration::from_millis(3200);
 const PAINTED: Duration = Duration::from_millis(600);
+const RESTED: Duration = Duration::from_millis(1000);
 
 thread_local! {
     static FOLLOW: RefCell<Follow<TabKey>> = RefCell::new(Follow::default());
+    static WAIT: RefCell<StillWait<TabKey>> = RefCell::new(StillWait::default());
 }
 
 pub(super) fn spring() -> Spring {
@@ -148,18 +150,28 @@ pub(super) fn settle(value: AnimatedValue) {
 }
 
 pub(super) fn remember(ui: Ui) {
-    let Some((key, (width, height))) = super::capture::active_page(ui) else { return };
-    if untracked(|| !page_shown(ui)) {
+    if untracked(|| !page_shown(ui) || !ui.browsing() || ui.read(|s| s.active_page().is_some_and(|p| p.loading))) {
         return;
     }
+    let Some((key, (width, height))) = super::capture::active_page(ui) else { return };
     ui.act_on_screen(|s| s.ask_still(key, (width, height)));
 }
 
 /// WebKit reports a load finished before it paints, so the still waits for the first frames.
 pub(super) fn loaded(ui: Ui, key: TabKey) {
+    remember_after(ui, key, PAINTED);
+}
+
+pub(super) fn scrolling(ui: Ui, key: TabKey) {
+    remember_after(ui, key, RESTED);
+}
+
+fn remember_after(ui: Ui, key: TabKey, wait: Duration) {
+    let active = move || ui.read(|s| s.model.active);
+    let Some(turn) = WAIT.with(|w| w.borrow_mut().wait(key, active())) else { return };
     spawn(async move {
-        timer(PAINTED).await;
-        if ui.read(|s| s.model.active == Some(key)) {
+        timer(wait).await;
+        if WAIT.with(|w| w.borrow_mut().due(key, turn, active())) {
             remember(ui);
         }
     });

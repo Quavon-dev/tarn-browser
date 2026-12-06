@@ -3,6 +3,7 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use browser_core::gesture::{self as moves, Across, Axis, Step, Swipe};
@@ -18,7 +19,7 @@ use tarn_nsh_shared::motion as m;
 use tarn_nsh_shared::motion::Grows;
 
 use super::super::{Screen, Ui, above_keyboard, bars, small};
-use super::{FOLLOW, PressStyle, Swiping, held, hint, light, page_shown, remember, round, settle, spring};
+use super::{FOLLOW, PressStyle, Swiping, held, hint, light, page_shown, round, settle, spring};
 use crate::theme::{ICON, Secure, TEXT_SMALL, TEXT_TITLE, TOUCH_TARGET, Theme, themed};
 
 const ROW: f32 = 58.;
@@ -126,7 +127,6 @@ fn sideways(ui: Ui, row: View, slide: AnimatedValue, origin: Rc<Origin>) -> View
 }
 
 fn follow(ui: Ui, swiping: Swiping) {
-    remember(ui);
     let (active, previous, next) = ui.read(|s| {
         let (order, active) = (s.model.visible_tab_order(), s.model.active);
         (active, moves::neighbour(&order, active, Swipe::Previous), moves::neighbour(&order, active, Swipe::Next))
@@ -336,13 +336,20 @@ fn handle(ui: Ui) -> View {
 
 fn stack(ui: Ui) -> impl IntoElement {
     let count = computed(move || ui.read(|s| s.tab_count()));
+    let shown = computed(move || {
+        let (private, active) = ui.read(|s| (s.model.private(), s.model.active));
+        (count.get(), private, active.filter(|_| page_shown(ui)).and_then(|key| super::still(ui, key)))
+    });
     let radius = Theme::radius_tile().min(SQUARE_RADIUS);
     behind(held(move || SharedString::from(format!("Tabs {}", count.get()))).w(px(TOUCH_TARGET)).h(px(TOUCH_TARGET)).rounded(px(radius)).smooth_press(), radius)
         .on_press(move || {
             play(Event::Overview);
             ui.toggle(Screen::Tabs);
         })
-        .child(dynamic(move || thumb(ui, count.get(), radius)))
+        .child(dynamic(move || {
+            let (count, private, still) = shown.get();
+            thumb(count, private, still, radius)
+        }))
 }
 
 fn done(ui: Ui) -> impl IntoElement {
@@ -359,16 +366,11 @@ fn behind(button: View, radius: f32) -> View {
     tarn_nsh_shared::glass::behind(button, radius, Theme::surface, || false)
 }
 
-fn thumb(ui: Ui, count: usize, radius: f32) -> View {
-    let (private, still) = ui.read(|s| (s.model.private(), s.model.active));
-    let still = still.filter(|_| page_shown(ui)).and_then(|key| super::still(ui, key));
+fn thumb(count: usize, private: bool, still: Option<Arc<str>>, radius: f32) -> View {
     let number = |size: f32, color: Rgba| text(count.to_string()).text_size(px(size)).font_weight(FontWeight::BOLD).text_color(color);
     let shot = view().absolute().inset_0().rounded(px(radius)).overflow_hidden().border_1().border_color(Theme::hairline()).shadow(Theme::elevation(1., 4.));
     let shot = match &still {
-        Some(png) => {
-            let (width, height) = super::super::capture::active_page(ui).map_or((1., 1.), |(_, (w, h))| (w as f32, h as f32));
-            shot.bg(Theme::page()).child(image(SharedString::from(png.clone())).w_full().aspect_ratio(width / height.max(1.)))
-        }
+        Some(png) => shot.bg(Theme::page()).child(image(SharedString::from(png.clone())).w_full().h_full().object_top()),
         None if private => shot.bg(Theme::control()).items_center().justify_center().child(number(TEXT_SMALL, Theme::muted())),
         None => shot
             .bg(if Theme::liquid().is_some() { Theme::clear() } else { Theme::surface() })
