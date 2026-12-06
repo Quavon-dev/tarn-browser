@@ -311,29 +311,50 @@ fn tabs(ui: Ui) -> impl IntoElement {
             })
         }
     };
+    // On a phone the cards stand in one column, where the selected card's fill glides between them.
+    let track = (!ui.wide()).then(|| tarn_nsh_shared::motion::Track::new(false));
+    let list = view().flex_row().flex_wrap().gap_3().child(each(
+        cards,
+        |c: &Vec<(TabKey, String, String)>| c.iter().map(|p| p.0).collect::<Vec<_>>(),
+        move |card, ix| {
+            let panes = card.get_untracked();
+            let keys: Vec<TabKey> = panes.iter().map(|p| p.0).collect();
+            let id = keys.first().map_or(0, |k| k.id.cast_unsigned());
+            let count = panes.len();
+            let current = computed(move || ui.read(|s| s.model.active.is_some_and(|a| keys.contains(&a))));
+            let current = move || current.get();
+            let glides = move || current() && track.is_some();
+            let card = view()
+                .bind_motion(&tarn_nsh_shared::motion::stagger_in(ix.get_untracked()))
+                .w(move || card_span(ui, count))
+                .rounded(px(Theme::radius_tile()))
+                .bg(move || {
+                    if glides() {
+                        Theme::clear()
+                    } else if current() {
+                        Theme::selected()
+                    } else {
+                        Theme::surface()
+                    }
+                })
+                .border_2()
+                .border_color(move || if current() { Theme::accent_text() } else { Theme::surface_edge() })
+                .style_with(move |s| if glides() { s } else { s.shadow(Theme::elevation(2., 6.)) })
+                .child(view().flex_row().children(panes.into_iter().map(|(key, title, url)| tab_card(ui, key, title, url).flex_1().min_w_0())));
+            match track {
+                Some(track) => track.row(id, current, card),
+                None => card,
+            }
+        },
+    ));
+    let list = match track {
+        Some(track) => track.around(Theme::selected, Theme::hover, Theme::radius_tile(), vec![list.into_element()]),
+        None => list,
+    };
     view()
         .gap_3()
         .child(caption(move || ui.read(|s| s.model.current_space().map(|c| c.space.name.clone()).unwrap_or_default())).text_color(Theme::space_label))
-        .child(view().flex_row().flex_wrap().gap_3().child(each(
-            cards,
-            |c: &Vec<(TabKey, String, String)>| c.iter().map(|p| p.0).collect::<Vec<_>>(),
-            move |card, ix| {
-                let panes = card.get_untracked();
-                let keys: Vec<TabKey> = panes.iter().map(|p| p.0).collect();
-                let count = panes.len();
-                let current = computed(move || ui.read(|s| s.model.active.is_some_and(|a| keys.contains(&a))));
-                let current = move || current.get();
-                view()
-                    .bind_motion(&tarn_nsh_shared::motion::stagger_in(ix.get_untracked()))
-                    .w(move || card_span(ui, count))
-                    .rounded(px(Theme::radius_tile()))
-                    .bg(move || if current() { Theme::selected() } else { Theme::surface() })
-                    .border_2()
-                    .border_color(move || if current() { Theme::accent_text() } else { Theme::surface_edge() })
-                    .shadow(Theme::elevation(2., 6.))
-                    .child(view().flex_row().children(panes.into_iter().map(|(key, title, url)| tab_card(ui, key, title, url).flex_1().min_w_0())))
-            },
-        )))
+        .child(list)
         .child(
             view()
                 .flex_row()
