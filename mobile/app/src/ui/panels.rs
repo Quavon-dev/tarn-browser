@@ -1819,6 +1819,7 @@ fn find(ui: Ui) -> impl IntoElement {
         .pl_3()
         .shadow(Theme::elevation(4., 14.))
         .grows(shown)
+        .map(|v| tarn_nsh_shared::glass::behind(v, FIND_RADIUS, Theme::surface, || false))
         .child(icon(icons::SEARCH, Theme::muted))
         .child(tarn_nsh_shared::motion::shake_on(
             move || count().is_some_and(|(n, _)| n == 0),

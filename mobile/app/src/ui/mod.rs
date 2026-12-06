@@ -900,8 +900,9 @@ fn search_card(ui: Ui) -> impl IntoElement {
         .h(px(SEARCH_ROW))
         .px_4()
         .rounded(px(Theme::radius_card()))
-        .bg(Theme::surface())
+        .bg(move || if Theme::liquid().is_some() { Theme::clear() } else { Theme::surface() })
         .raised()
+        .child(tarn_nsh_shared::glass::backdrop(Theme::radius_card(), Theme::surface))
         .child(controls::icon(icons::SEARCH, Theme::muted))
         .child(caption("Search or enter an address"));
     view()
