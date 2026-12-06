@@ -101,8 +101,9 @@ pub struct ViewItem {
     pub assistant: Value,
     /// The `extensionMenu` prop: what the tab's extensions add to its context menu, or null.
     pub extension_menu: Value,
-    /// The `agentSites` prop: the sites an agent window's gate lets through, or null for no gate.
+    /// The `agentSites` prop: the sites the agent's gate on a tab it controls lets through, or null for no gate.
     pub agent_sites: Value,
+    pub extensions: bool,
     pub opener: String,
     pub active: bool,
     /// Its place in the split on screen.
@@ -481,7 +482,8 @@ pub fn views(b: &Browser, shown: bool) -> Vec<ViewItem> {
                 gestures,
                 assistant: page.and_then(|p| b.model.assistant_menu_for(&b.core, commands.as_ref(), &p.url)).map_or(Value::Null, Value::from),
                 extension_menu: b.extension_menu(key),
-                agent_sites: b.agent_sites.clone().map_or(Value::Null, Value::from),
+                agent_sites: b.agent_gate(key).map_or(Value::Null, Value::from),
+                extensions: b.model.agent_profile.is_none(),
                 opener: page.and_then(|p| p.opener).map(|k| format!("{}-{}", k.private, k.id)).unwrap_or_default(),
                 active: shown && (b.model.active == Some(key) || panes.contains(&key)),
                 pane: panes.iter().position(|k| *k == key).filter(|_| shown),
@@ -531,7 +533,8 @@ fn peek_item(b: &Browser) -> Option<PeekItem> {
         gestures: b.pref(browser_core::prefs::GESTURES),
         assistant: Value::Null,
         extension_menu: Value::Null,
-        agent_sites: b.agent_sites.clone().map_or(Value::Null, Value::from),
+        agent_sites: b.agent_sites.clone().filter(|_| b.model.agent_profile.is_some()).map_or(Value::Null, Value::from),
+        extensions: b.model.agent_profile.is_none(),
         opener: peek.opener.map(|k| format!("{}-{}", k.private, k.id)).unwrap_or_default(),
         active: true,
         pane: None,

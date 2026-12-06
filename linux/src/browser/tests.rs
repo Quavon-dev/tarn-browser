@@ -259,7 +259,7 @@ fn an_agent_window_refuses_pop_ups_peeks_tear_off_and_permissions_and_burns_on_c
     let dir = tempfile::tempdir().unwrap();
     let core = Browser::open_core(dir.path());
     let themes = themes::Themes::open(&core.disk, &dir.path().join("filters"));
-    let mut b = Browser::new_agent(core, SavedWindow::default(), themes).unwrap();
+    let mut b = Browser::new_agent(core, SavedWindow::default(), themes, None).unwrap();
     let key = active(&b);
     let profile = b.model.agent_profile.unwrap();
     assert_eq!(b.agent_sites, Some(Vec::new()), "the gate starts closed");
