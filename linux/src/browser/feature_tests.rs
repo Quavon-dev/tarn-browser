@@ -123,7 +123,7 @@ fn a_finished_executable_download_warns_until_dismissed() {
     let (_dir, mut b) = browser();
     let key = b.model.active.unwrap();
     b.on_download(key, &json!({ "id": "3", "state": "finished", "name": "report.pdf", "path": "/d/report.pdf", "url": "https://d.test/report.pdf" }), true);
-    assert!(b.toast.is_none());
+    assert!(b.toast.as_ref().is_some_and(|t| t.tone == browser_core::toast::Tone::Success && !t.held), "a harmless download's notice goes by itself");
     b.on_download(
         key,
         &json!({ "id": "2", "state": "finished", "name": "Setup.AppImage", "path": "/d/Setup.AppImage", "url": "https://d.test/Setup.AppImage" }),
