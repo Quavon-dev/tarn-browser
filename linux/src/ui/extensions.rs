@@ -28,8 +28,6 @@ use store::{Id, Store};
 const TICK: std::time::Duration = std::time::Duration::from_secs(5);
 const OPTIONS_NEEDS_WINDOW: &str = "Open a window of this profile to see the extension's options.";
 const PANEL_NEEDS_WINDOW: &str = "Open a window of this profile to see the extension's side panel.";
-const POPUP_WIDTH: f32 = 360.;
-const POPUP_HEIGHT: f32 = 480.;
 
 pub(super) fn route(core: Rc<Core<Data>>) {
     let mut notes = extensions::init(core);
@@ -167,7 +165,7 @@ pub(super) fn popup_panel(ui: Ui) -> AnyElement {
     dynamic(move || {
         let (_, _, page, _) = ui.ext_popup.get()?;
         let close = move || show_popup(ui, None);
-        let page = native(popup::NAME).prop("page", JsonValue::from(page)).w(px(POPUP_WIDTH)).h(px(POPUP_HEIGHT));
+        let page = native(popup::NAME).prop("fits", JsonValue::from(true)).prop("page", JsonValue::from(page));
         Some(view().flex_row().justify_end().mb_2().child(
             card().flex_col().gap_2().p_2().shadow(Theme::elevation(4., 14.)).child(page).child(view().flex_row().justify_end().child(pill("Close", close))),
         ))
