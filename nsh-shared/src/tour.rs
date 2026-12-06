@@ -154,16 +154,31 @@ fn ghost(label: &'static str, read: Read, press: impl Fn() + 'static) -> nsh_bas
 
 /// Glass segments, the chosen one lit.
 type Segment = (String, Rc<dyn Fn() -> bool>, Rc<dyn Fn()>);
+/// A segment group's buttons and what each one's press does, for `segment_arrow`.
+type SegmentGroup = Rc<Vec<(ElementRef, Rc<dyn Fn()>)>>;
 
 fn segments(options: Vec<Segment>, read: Read) -> View {
     let narrow_target = touch();
+    let group: SegmentGroup = Rc::new(options.iter().map(|(_, _, press)| (element_ref(), press.clone())).collect());
+    for (ix, (r, _)) in group.iter().enumerate() {
+        let group = group.clone();
+        watch(*r, move |within| {
+            if within {
+                ON_SEGMENT.set(Some((ix, group.clone())));
+            } else if ON_SEGMENT.with_borrow(|s| s.as_ref().is_some_and(|(at, _)| *at == ix)) {
+                ON_SEGMENT.set(None);
+            }
+        });
+    }
     glass(read).flex_row().p(px(3.)).gap(px(2.)).rounded(px(12.)).mt(px(22.)).children(
         options
             .into_iter()
-            .map(|(name, on, press)| {
+            .zip(group.iter().map(|(r, _)| *r).collect::<Vec<_>>())
+            .map(|((name, on, press), r)| {
                 let lit = on.clone();
                 let ink = on.clone();
                 tab_stop(nsh_base::button().accessibility_label(name.clone()).on_press(move || press()))
+                    .element_ref(&r)
                     .selected(move || on())
                     .min_h(px(if narrow_target { 40. } else { 30. }))
                     .px(px(16.))
@@ -350,6 +365,19 @@ thread_local! {
     static WITHIN: Cell<bool> = const { Cell::new(false) };
     static ON_LOOK: Cell<Option<usize>> = const { Cell::new(None) };
     static LOOK_CARDS: RefCell<Vec<ElementRef>> = const { RefCell::new(Vec::new()) };
+    static ON_SEGMENT: RefCell<Option<(usize, SegmentGroup)>> = const { RefCell::new(None) };
+}
+
+/// An arrow key on a focused segment, such as a tab placement or a Shield level, picks and
+/// focuses the one it moves to (`browser_core::focus::arrow_choice`); false when no segment has
+/// the keyboard.
+pub fn segment_arrow(key: &str) -> bool {
+    let Some((at, group)) = ON_SEGMENT.with_borrow(Clone::clone) else { return false };
+    if let Some((r, press)) = browser_core::focus::arrow_choice(key, at, group.len()).and_then(|to| group.get(to)) {
+        press();
+        r.focus();
+    }
+    true
 }
 
 /// What has the keyboard in the tour.

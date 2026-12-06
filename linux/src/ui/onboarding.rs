@@ -1223,13 +1223,18 @@ pub fn panel(ui: Ui) -> AnyElement {
         not_editing,
         move |_| if ui.setup.with_untracked(|s| s.as_ref().is_some_and(|s| s.intro.is_some())) { end_intro(ui) } else { next(ui) },
     );
+    for key in ["up", "down"] {
+        on_key_with(key, KeyOptions { pass_through: true, ..not_editing }, move |_| {
+            tour::segment_arrow(key);
+        });
+    }
     on_key_with("left", KeyOptions { pass_through: true, ..not_editing }, move |_| {
-        if !tour_arrow(ui, "left") {
+        if !tour::segment_arrow("left") && !tour_arrow(ui, "left") {
             nudge(ui, -1.)
         }
     });
     on_key_with("right", KeyOptions { pass_through: true, ..not_editing }, move |_| {
-        if !tour_arrow(ui, "right") {
+        if !tour::segment_arrow("right") && !tour_arrow(ui, "right") {
             nudge(ui, 1.)
         }
     });
