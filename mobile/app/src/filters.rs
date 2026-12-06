@@ -176,4 +176,18 @@ mod tests {
         shell.listed(key, "https://adult.test/", "adult", true);
         assert!(shell.pages[&key].blocked.is_none(), "a refused pop-up keeps the notice");
     }
+
+    #[test]
+    fn visit_anyway_waits_from_when_a_background_tab_shows_its_warning() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut shell = Shell::<Memory>::open(dir.path());
+        let key = shell.new_tab(Some("https://ok.test/")).unwrap();
+        let front = shell.new_tab(Some("https://front.test/")).unwrap();
+        shell.listed(key, "https://evil.test/x", "malware", false);
+        assert_eq!(shell.model.active, Some(front));
+        shell.warning_shown = Instant::now() - Duration::from_secs(5);
+        shell.activate(key);
+        shell.visit_anyway();
+        assert!(shell.profile_props().unwrap().site_exceptions.is_empty(), "a press as the tab comes to front is ignored");
+    }
 }

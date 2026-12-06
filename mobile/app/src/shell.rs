@@ -517,6 +517,9 @@ impl<D: Platform> Shell<D> {
             self.back_forward.shown(*tab, now);
             self.used.insert(*tab, now);
         }
+        if self.model.active != Some(key) && self.pages.get(&key).is_some_and(|p| p.blocked.is_some()) {
+            browser_core::prompts::restart(&mut self.warning_shown, now);
+        }
         self.model.active = Some(key);
         if self.notice.is_none() || self.download_notices.iter().any(|n| self.notice.as_ref() == Some(&n.0)) {
             self.show_download_notice();
