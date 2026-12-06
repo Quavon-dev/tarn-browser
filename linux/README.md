@@ -92,7 +92,8 @@ Same store schema and setting keys as macOS (`block_annoyances`, `history_text`,
 - site panel: dark mode and site CSS (`styles` prop), Zap Element (`pick`, `zaps` prop), hidden
   elements with Show Again;
 - reader view (`readArticle`) with text size and width; Read Aloud through speech-dispatcher's
-  `spd-say`, shown only when it is on `PATH` (Read Aloud / Stop, no pause: `spd-say` has none);
+  `spd-say`, shown only when it is on `PATH` (Read Aloud, Pause and Resume from the last word
+  heard, through SSML marks, and Stop);
 - full-text history (`readText`, off by default) feeding address suggestions; Find in Tabs
   (`Ctrl+Shift+F`, `findText`);
 - site icons (`readIconLinks`, `fetchIcon`): fetched inside the tab after each https load, kept per profile

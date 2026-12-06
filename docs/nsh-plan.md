@@ -450,13 +450,14 @@ scripts, styles and zaps; nothing under Lockdown; no private or burner data on d
 `linux/evidence/feature-*.png`. Deviations: no download pause/resume (gap: WebKitGTK's `WebKitDownload` offers only `cancel`, with no
 resume data and no way to continue the same transfer; fetching the URL again would be a new download,
 not a resume), Read Aloud only
-with `spd-say` (no pause yet), the Shield card (the Mac's deep-water card from `browser_core::shield_card`, words drawn as native
+with `spd-say`, the Shield card (the Mac's deep-water card from `browser_core::shield_card`, words drawn as native
 text over its SVG since NSH's SVG renderer draws no text) flips and takes a New Design but does not tilt yet, and Share card saves its front as a PNG through the save dialog (the
 desktop's image loaders draw the SVG); Settings replaces the page and uses the shared layout of
 `browser_core::settings_layout`: six tabs (your profile, Browsing, Appearance, Protection,
 Extensions & AI, Advanced), each with its panes under More and one search over all of them, without
 the Mac's cross-fade;
-the History, Downloads, Reading List and Archived Tabs panels replace the page, so they neither grow in nor slide; memory per tab only where the web
+the History, Downloads, Reading List and Archived Tabs panels replace the page, so they do not grow in, though moving
+between Library pages slides them in from the side as on macOS; memory per tab only where the web
 process can be told apart; Open in Tab of a link peek, and Open in Tarn of the mini window for a link
 from another app, load the page again in the new tab, since an NSH native component cannot yet hand its
 WebKit view to another, so the page's back history stays behind; the Ctrl+Tab switcher shows no page
