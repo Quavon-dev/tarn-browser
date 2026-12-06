@@ -520,6 +520,9 @@ All notable changes to Tarn are documented in this file. The format is based on
 - A style you pick yourself, in Settings › Appearance while first-run setup is open or in setup's
   own style step, stays when you then pick a browser to come from or start fresh, on every client.
   Before, the browser's layout put Solid back.
+- Editing a profile that has no colour, such as Personal, no longer selects blue and saves it
+  when you only rename the profile: the editor offers No Color and starts on it. On macOS,
+  Windows and Linux; iOS and Android do not edit a profile's colour.
 - On Linux, a page you open from the address field on the start page, or a tab you switch to from
   it, is no longer covered by first-run setup you left unfinished. Setup still shows on the start
   page.
