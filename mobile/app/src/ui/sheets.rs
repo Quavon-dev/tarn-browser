@@ -1038,8 +1038,24 @@ pub fn shield_week(ui: Ui) -> impl IntoElement {
     })
 }
 
+/// The card leans towards a finger dragged over it, as far as it leans under the pointer on the
+/// desktop (`ui::tilt`), and springs back when it lifts.
+fn leaning(face: View, (across, down): (AnimatedValue, AnimatedValue), half_w: f32, half_h: f32) -> View {
+    const LEAN: f32 = 11.5;
+    face.bind_transform(nsh_core::TransformKind::RotateY, &across.interpolate(&[-half_w, half_w], &[-LEAN, LEAN]))
+        .bind_transform(nsh_core::TransformKind::RotateX, &down.interpolate(&[-half_h, half_h], &[LEAN, -LEAN]))
+        .claim_touches(TouchClaim::on_pan(PanActivation::default()))
+        .pan_values(Some(&across), Some(&down))
+        .on_pan_end(move |_: &PanEvent| {
+            let spring = Spring::new(420.).damping_ratio(0.8);
+            drop(across.spring(0., spring));
+            drop(down.spring(0., spring));
+        })
+}
+
 pub fn shield_card(ui: Ui) -> impl IntoElement {
     let flipped = signal(false);
+    let lean = (animated_value(0.), animated_value(0.));
     let card = computed(move || read_card(ui));
     // The face fades in when it shows and when it turns, not when its counts or the room change.
     let shown_side = stored(None::<bool>);
@@ -1070,6 +1086,8 @@ pub fn shield_card(ui: Ui) -> impl IntoElement {
                 .active(|s| tarn_nsh_shared::motion::pressed(s.opacity(0.85)))
                 .bind_motion(&fade)
                 .child(picture(&face(base, &shapes), W as f32, H as f32, &shield_words(&labels), scale));
+            let face = view().flex_none().child(face);
+            let face = if tarn_nsh_shared::motion::reduced() { face } else { leaning(face, lean, W as f32 * scale / 2., H as f32 * scale / 2.) };
             let design = move || {
                 ui.act(|s| {
                     if let Some((private, id)) = s.model.profile() {
