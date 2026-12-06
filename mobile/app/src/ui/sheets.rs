@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: The Tarn contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use browser_core::shield_card::{Card, H, Label, W, back, day_totals, face, front, front_svg, stamps_text, thousands};
+use browser_core::shield_card::{Card, H, Label, W, back, day_totals, engraving_svg, face, front, front_svg, stamps_text, thousands};
 use browser_core::space_card::SpaceDraft;
 use browser_core::tabs::TabKey;
 use browser_core::theme::ThemeRef;
@@ -1045,10 +1045,14 @@ pub fn shield_week(ui: Ui) -> impl IntoElement {
     })
 }
 
+/// How far the card leans at its edge, in degrees, as under the pointer on the desktop.
+const LEAN: f32 = 11.5;
+/// How far the engraved mark floats above the card, in card points, as on the desktop (`TILT_LIFT`).
+const RIDGE_LIFT: f32 = 11.;
+
 /// The card leans towards a finger dragged over it, as far as it leans under the pointer on the
 /// desktop (`ui::tilt`), and springs back when it lifts.
 fn leaning(face: View, (across, down): (AnimatedValue, AnimatedValue), half_w: f32, half_h: f32) -> View {
-    const LEAN: f32 = 11.5;
     face.bind_transform(nsh_core::TransformKind::RotateY, &across.interpolate(&[-half_w, half_w], &[-LEAN, LEAN]))
         .bind_transform(nsh_core::TransformKind::RotateX, &down.interpolate(&[-half_h, half_h], &[LEAN, -LEAN]))
         .claim_touches(TouchClaim::on_pan(PanActivation::default()))
@@ -1058,6 +1062,19 @@ fn leaning(face: View, (across, down): (AnimatedValue, AnimatedValue), half_w: f
             drop(across.spring(0., spring));
             drop(down.spring(0., spring));
         })
+}
+
+/// The engraved mark, floating above the face: it slides towards the side the card leans to, as
+/// its near ridges rise off the face on the desktop's tilted frame.
+fn ridges(card: &Card, (across, down): (AnimatedValue, AnimatedValue), scale: f32) -> View {
+    let (half_w, half_h, rise) = (W as f32 * scale / 2., H as f32 * scale / 2., RIDGE_LIFT * LEAN.to_radians().sin() * scale);
+    view()
+        .absolute()
+        .left(px(0.))
+        .top(px(0.))
+        .child(picture(&engraving_svg(card), W as f32, H as f32, &[], scale))
+        .bind_transform(nsh_core::TransformKind::TranslateX, &across.interpolate(&[-half_w, half_w], &[-rise, rise]))
+        .bind_transform(nsh_core::TransformKind::TranslateY, &down.interpolate(&[-half_h, half_h], &[-rise, rise]))
 }
 
 pub fn shield_card(ui: Ui) -> impl IntoElement {
@@ -1074,7 +1091,8 @@ pub fn shield_card(ui: Ui) -> impl IntoElement {
             let room = card_room(ui);
             let wide = room >= W as f32 + HERO_GAP + HERO_COLUMN;
             let scale = (room / W as f32).min(1.);
-            let (base, shapes, labels) = if turned { back(&card) } else { front(&card, true) };
+            let still = tarn_nsh_shared::motion::reduced();
+            let (base, shapes, labels) = if turned { back(&card) } else { front(&card, still) };
             let counts = card.counters.iter().map(|(name, n)| format!("{name}: {}", thousands((*n).max(0) as u64))).collect::<Vec<_>>().join(", ");
             let name = if turned {
                 format!("Shield card, stamps side: {}. Tap to turn.", stamps_text(&card.stamps))
@@ -1092,9 +1110,10 @@ pub fn shield_card(ui: Ui) -> impl IntoElement {
                 .shadow(Theme::elevation(6., 18.))
                 .active(|s| tarn_nsh_shared::motion::pressed(s.opacity(0.85)))
                 .bind_motion(&fade)
-                .child(picture(&face(base, &shapes), W as f32, H as f32, &shield_words(&labels), scale));
+                .child(picture(&face(base, &shapes), W as f32, H as f32, &shield_words(&labels), scale))
+                .children((!turned && !still).then(|| ridges(&card, lean, scale)));
             let face = view().flex_none().child(face);
-            let face = if tarn_nsh_shared::motion::reduced() { face } else { leaning(face, lean, W as f32 * scale / 2., H as f32 * scale / 2.) };
+            let face = if still { face } else { leaning(face, lean, W as f32 * scale / 2., H as f32 * scale / 2.) };
             let design = move || {
                 ui.act(|s| {
                     if let Some((private, id)) = s.model.profile() {
