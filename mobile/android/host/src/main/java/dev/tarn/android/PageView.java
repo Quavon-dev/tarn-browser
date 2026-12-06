@@ -23,10 +23,12 @@ final class PageView extends WebView {
     private static final int ASK = 0x7a5e0000;
     private static final int ORDER = 200;
     private static final int EXTENSION = 0x7a5f0000;
+    private static final int SNIPPET = 0x7a5d0000;
     private final boolean noPersonalizedLearning;
     private Supplier<List<String>> assistantMenu = () -> null;
     private Consumer<String> askAssistant = command -> {};
     private ExtensionMenu extensionMenu;
+    private Runnable insertSnippet = () -> {};
     private boolean topReached;
 
     /** What the tab's extensions add to a selection's toolbar, as `Native.extensionMenu` lists it. */
@@ -67,6 +69,10 @@ final class PageView extends WebView {
         askAssistant = ask;
     }
 
+    void setSnippetMenu(Runnable insert) {
+        insertSnippet = insert;
+    }
+
     void setExtensionMenu(ExtensionMenu menu) {
         extensionMenu = menu;
     }
@@ -92,6 +98,7 @@ final class PageView extends WebView {
         @Override
         public boolean onCreateActionMode(ActionMode mode, Menu menu) {
             if (!wrapped.onCreateActionMode(mode, menu)) return false;
+            if (getHitTestResult().getType() == HitTestResult.EDIT_TEXT_TYPE) menu.add(Menu.NONE, SNIPPET, ORDER - 1, Native.insertSnippetLabel());
             commands = assistantMenu.get();
             if (commands != null) {
                 menu.add(Menu.NONE, ASK, ORDER, Native.askSelectionLabel());
@@ -123,6 +130,11 @@ final class PageView extends WebView {
 
         @Override
         public boolean onActionItemClicked(ActionMode mode, MenuItem item) {
+            if (item.getItemId() == SNIPPET) {
+                insertSnippet.run();
+                mode.finish();
+                return true;
+            }
             int chosen = item.getItemId() - EXTENSION;
             if (chosen >= 0 && chosen < extensions.size() && extensionMenu != null) {
                 extensionMenu.choose(extensions.get(chosen)[0], extensions.get(chosen)[1]);

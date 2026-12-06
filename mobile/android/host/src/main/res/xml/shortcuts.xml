@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="private_window"
+        android:enabled="true"
+        android:shortcutShortLabel="@string/private_window_short"
+        android:shortcutLongLabel="@string/private_window">
+        <intent
+            android:action="de.quavon.tarn.WINDOW"
+            android:targetPackage="de.quavon.tarn"
+            android:targetClass="dev.tarn.android.BrowserActivity">
+            <extra android:name="mode" android:value="--private-window" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="burner_window"
+        android:enabled="true"
+        android:shortcutShortLabel="@string/burner_window_short"
+        android:shortcutLongLabel="@string/burner_window">
+        <intent
+            android:action="de.quavon.tarn.WINDOW"
+            android:targetPackage="de.quavon.tarn"
+            android:targetClass="dev.tarn.android.BrowserActivity">
+            <extra android:name="mode" android:value="--burner-window" />
+        </intent>
+    </shortcut>
+</shortcuts>

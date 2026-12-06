@@ -12,6 +12,8 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Message;
 import android.os.SystemClock;
+import android.security.KeyChain;
+import android.security.KeyChainException;
 import android.view.ContextMenu;
 import android.view.ContextThemeWrapper;
 import android.view.MenuItem;
@@ -19,6 +21,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
+import android.webkit.ClientCertRequest;
 import android.webkit.CookieManager;
 import android.webkit.GeolocationPermissions;
 import android.webkit.HttpAuthHandler;
@@ -50,6 +53,8 @@ import com.longbridge.nsh.NshComponentContext;
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.IOException;
+import java.security.PrivateKey;
+import java.security.cert.X509Certificate;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -767,6 +772,7 @@ final class TarnWebView implements NshComponent {
         }
         PageView view = new PageView(new ContextThemeWrapper(context.getContext(), theme(dark)), noPersonalizedLearning);
         view.setAssistantMenu(() -> assistantMenu, this::askSelection);
+        view.setSnippetMenu(() -> emit("insertSnippet"));
         view.setExtensionMenu(new PageView.ExtensionMenu() {
             private Map<String, Object> ctx;
 
@@ -1598,6 +1604,25 @@ final class TarnWebView implements NshComponent {
         return uri.getScheme() + "://" + uri.getHost() + (uri.getPort() == -1 ? "" : ":" + uri.getPort());
     }
 
+    /** Off the main thread, as KeyChain asks: the chosen certificate's key and chain, or none. */
+    private static void sendCertificate(ClientCertRequest request, String alias) {
+        if (alias == null) {
+            request.ignore();
+            return;
+        }
+        try {
+            PrivateKey key = KeyChain.getPrivateKey(Host.app, alias);
+            X509Certificate[] chain = KeyChain.getCertificateChain(Host.app, alias);
+            if (key == null || chain == null) {
+                request.ignore();
+            } else {
+                request.proceed(key, chain);
+            }
+        } catch (KeyChainException | InterruptedException e) {
+            request.ignore();
+        }
+    }
+
     private void prompt(Prompts.Answer answer, Map<String, Object> data) {
         if (prompts.full()) {
             answer.answer(false, Map.of());
@@ -1864,6 +1889,30 @@ final class TarnWebView implements NshComponent {
                     handler.proceed(user, password == null ? "" : password);
                 } else {
                     handler.cancel();
+                }
+            }, data);
+        }
+
+        /**
+         * Only the page's own site may ask; the user picks from the system's certificates in its
+         * chooser, and Cancel sends none, so the page loads as it would without one.
+         */
+        @Override
+        public void onReceivedClientCertRequest(WebView view, ClientCertRequest request) {
+            Page page = pending != null ? pending : top;
+            String challenge = "https://" + request.getHost() + (request.getPort() == 443 ? "" : ":" + request.getPort()) + "/";
+            if (page == null || !Native.mayAskCredentials(challenge, page.url(), 0)) {
+                request.ignore();
+                return;
+            }
+            Map<String, Object> data = new LinkedHashMap<>();
+            data.put("kind", "certificate");
+            data.put("origin", origin(challenge));
+            prompt((accept, args) -> {
+                if (accept && Host.activity != null) {
+                    KeyChain.choosePrivateKeyAlias(Host.activity, alias -> sendCertificate(request, alias), request.getKeyTypes(), request.getPrincipals(), request.getHost(), request.getPort(), null);
+                } else {
+                    request.ignore();
                 }
             }, data);
         }

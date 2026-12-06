@@ -407,6 +407,17 @@ fn only_choosing_lockdown_asks_before_it_deletes_site_data() {
 }
 
 #[test]
+fn a_certificate_request_is_asked_each_time_and_never_remembered() {
+    let (_dir, mut shell) = open();
+    let key = active(&shell);
+    for id in [1, 2] {
+        assert_eq!(shell.event(key, "prompt", &json!({ "id": id, "kind": "certificate", "origin": "https://a.test" }), id), vec![]);
+        let pick = Answer { accept: true, text: None, user: None, password: None, remember: true };
+        assert_eq!(shell.answer(pick), vec![Effect::Command(key, "answer", json!({ "id": id, "accept": true }))]);
+    }
+}
+
+#[test]
 fn prompts_queue_answer_and_remember_permissions() {
     let (_dir, mut shell) = open();
     let key = active(&shell);
@@ -1602,6 +1613,17 @@ fn links_from_other_apps_open_as_links_of_an_opaque_page_and_a_flood_is_capped()
     let flood: Vec<String> = (0..12).map(|i| format!("https://{i}.test/")).collect();
     shell.open_app_links(flood, now);
     assert_eq!(shell.tab_count(), 2 + 8, "at most ten links in ten seconds");
+}
+
+#[test]
+fn the_app_icons_shortcuts_open_the_private_space_or_a_burner_tab() {
+    let (_dir, mut shell) = open();
+    let now = std::time::Instant::now();
+    shell.open_app_links(vec![browser_core::incoming::BURNER_WINDOW_ARG.into()], now);
+    assert!(shell.in_burner());
+    assert_eq!(shell.tab_count(), 1, "no link opens for it");
+    shell.open_app_links(vec![browser_core::incoming::PRIVATE_WINDOW_ARG.into()], now);
+    assert!(shell.model.private() && !shell.in_burner());
 }
 
 #[test]

@@ -770,16 +770,91 @@ fn tab_row(bar: Bar, key: TabKey, depth: usize, track: Option<motion::Track>) ->
         Some(track) => track.row(key.id.cast_unsigned(), active, row),
         None => row,
     }
-    .on_mouse_enter(move |_: &MouseEvent| {
+    .on_mouse_enter(move |e: &MouseEvent| {
         bar.slid.set(None);
         hovered.set(true);
+        rest_on(ui, key, e.page_position.y.0 - e.position.y.0);
     })
     .on_mouse_leave(move |_: &MouseEvent| {
         if bar.slid.get_untracked() == Some(key) {
             bar.slid.set(None);
         }
         hovered.set(false);
+        if ui.rest.with(|r| r.leave(key)) {
+            ui.hover_card.set(None);
+        }
     })
+}
+
+/// The pointer came to rest on `key`'s row, whose top is `y` in the window: its card shows once
+/// it has rested `CARD_DELAY` there.
+fn rest_on(ui: Ui, key: TabKey, y: f32) {
+    if !ui.read_data(|s| s.switch_on(browser_core::prefs::HOVER_CARDS)) {
+        return;
+    }
+    if ui.rest.with(|r| r.enter(key, nsh_core::time::now())) {
+        ui.hover_card.set(None);
+    }
+    set_timeout(browser_core::hover::CARD_DELAY, move || {
+        if ui.rest.with(|r| r.due(nsh_core::time::now())).is_some_and(|(k, wait)| k == key && wait.is_zero()) {
+            ui.hover_card.set(Some((key, y)));
+        }
+    });
+}
+
+const CARD_WIDTH: f32 = 240.;
+const CARD_GAP: f32 = 8.;
+const SHOT_HEIGHT: f32 = 135.;
+
+/// The card beside the sidebar for the tab row the pointer rests on: its title and address, over a
+/// still of its page while Tab previews is Page, never for a private space's tab, whose card also
+/// goes at once.
+pub(super) fn hover_card(ui: Ui) -> AnyElement {
+    tarn_nsh_shared::motion::presence_sprung(
+        move || ui.hover_card.get().filter(|(key, _)| ui.read(|s| s.model.tab(*key).is_some())),
+        |(key, _)| key.private,
+        move |card| {
+            let key = card.get_untracked().0;
+            let page = !key.private && ui.read_data(|s| s.switch_on(browser_core::prefs::PAGE_PREVIEWS));
+            let lines = move || {
+                ui.read(|s| {
+                    let (place, state) = browser_core::hover::card_lines(&s.tab_url(key), asleep(s, key), false);
+                    (s.tab_title(key), if state.is_empty() { place } else { format!("{place} \u{b7} {state}") })
+                })
+            };
+            let top = move || {
+                let tall = if page { SHOT_HEIGHT + 60. } else { 56. };
+                (card.get().1).min(window().height.0 - tall - CARD_GAP).max(CARD_GAP)
+            };
+            view()
+                .absolute()
+                .left(px(WIDTH + MARGIN + CARD_GAP))
+                .top(move || px(top()))
+                .w(px(CARD_WIDTH))
+                .pointer_events(PointerEvents::None)
+                .test_id("hover-card")
+                .px_3()
+                .py_2()
+                .flex_col()
+                .gap_1()
+                .rounded(px(Theme::radius_panel()))
+                .bg(Theme::panel)
+                .border_1()
+                .border_color(Theme::surface_edge)
+                .shadow(Theme::elevation(10., 30.))
+                .child(page.then(|| {
+                    view()
+                        .h(px(SHOT_HEIGHT))
+                        .mb_1()
+                        .rounded(px(Theme::radius_row()))
+                        .overflow_hidden()
+                        .bg(Theme::hover)
+                        .child(super::super::gesture::top_of_face(ui, key))
+                }))
+                .child(text(move || SharedString::from(lines().0)).text_size(px(TEXT)).font_weight(FontWeight::MEDIUM).truncate())
+                .child(text(move || SharedString::from(lines().1)).text_size(px(TEXT_SMALL)).text_color(Theme::muted).truncate())
+        },
+    )
 }
 
 /// `key`'s title, noted for the ghost its row leaves when the tab closes.

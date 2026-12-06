@@ -129,6 +129,8 @@ final class Native {
 
     static native String assistantCommandsLabel();
 
+    static native String insertSnippetLabel();
+
     static native int maxMenuCommands();
 
     static native String selectionAnswer(String answer);

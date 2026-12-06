@@ -93,6 +93,11 @@ fn body(ui: Ui, prompt: PromptRequest) -> AnyElement {
             .child(pill("Send Again", move || answer(ui, true, false, None, None, None)).text_color(Secure::danger))
             .child(accent_pill("Cancel", move || answer(ui, false, false, None, None, None)))
             .into_element(),
+        "certificate" => buttons
+            .justify_end()
+            .child(tarn_nsh_shared::controls::secure_ghost("Cancel", move || answer(ui, false, false, None, None, None)))
+            .child(secure_button("Choose Certificate\u{2026}", move || answer(ui, true, false, None, None, None), false))
+            .into_element(),
         "text" => {
             let value = signal(prompt.default.clone().unwrap_or_default());
             view()

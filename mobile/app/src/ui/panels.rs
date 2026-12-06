@@ -292,7 +292,7 @@ fn card_span(ui: Ui, panes: usize) -> Points {
 fn tabs(ui: Ui) -> impl IntoElement {
     let cards = move || {
         ui.read(|s| {
-            let keys: Vec<TabKey> = s.model.tabs.iter().map(|t| s.model.key(t)).collect();
+            let keys: Vec<TabKey> = s.model.tabs.iter().filter(|t| t.kind != store::TabKind::Tile).map(|t| s.model.key(t)).collect();
             let card = |key: TabKey| {
                 let t = s.model.tab(key)?;
                 let page = s.pages.get(&key);
@@ -358,6 +358,7 @@ fn tabs(ui: Ui) -> impl IntoElement {
     view()
         .gap_3()
         .child(caption(move || ui.read(|s| s.model.current_space().map(|c| c.space.name.clone()).unwrap_or_default())).text_color(Theme::space_label))
+        .child(tiles(ui))
         .child(list)
         .child(
             view()
@@ -411,6 +412,70 @@ fn tabs(ui: Ui) -> impl IntoElement {
         )
 }
 
+/// The tiles above the cards, one row while they fit, then as few rows as fit, filled evenly.
+fn tiles(ui: Ui) -> View {
+    let keys = computed(move || ui.read(|s| s.model.tabs.iter().filter(|t| t.kind == store::TabKind::Tile).map(|t| s.model.key(t)).collect::<Vec<TabKey>>()));
+    let width = move || browser_core::tabs::tile_row(window().width.0.min(SHEET_WIDTH) - GAP * 4.0, GAP, keys.with(Vec::len)).1;
+    view().flex_row().flex_wrap().gap(px(GAP)).child(each(
+        move || keys.get(),
+        |k: &TabKey| *k,
+        move |key, _| {
+            let key = key.get_untracked();
+            let current = move || ui.read(|s| s.model.active == Some(key));
+            let url = move || ui.read(|s| s.tab_url(key));
+            view()
+                .accessible(true)
+                .role(AccessibilityRole::Button)
+                .label(move || SharedString::from(ui.read(|s| s.tab_title(key))))
+                .w(move || px(width()))
+                .h(px(TOUCH_TARGET))
+                .items_center()
+                .justify_center()
+                .rounded(px(Theme::radius_tile()))
+                .bg(move || if current() { Theme::selected() } else { Theme::surface() })
+                .border_2()
+                .border_color(move || if current() { Theme::accent_text() } else { Theme::surface_edge() })
+                .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Theme::panel_row())))
+                .on_press(move || {
+                    ui.act(|s| {
+                        s.activate(key);
+                        Vec::new()
+                    });
+                    ui.show(Screen::Browse);
+                })
+                .on_long_press(move |_: &PressEvent| tile_menu(ui, key))
+                .test_id("tile")
+                .child(dynamic(move || {
+                    let url = url();
+                    let host = browser_core::command::host_of(&url).unwrap_or_default();
+                    tarn_nsh_shared::controls::site_tile(ui.read(|s| s.site_icon(&url)), &host, TAB_ICON)
+                }))
+        },
+    ))
+}
+
+fn tile_menu(ui: Ui, key: TabKey) {
+    tarn_nsh_shared::haptics::play(browser_core::haptics::Event::LongPress);
+    let answer = alert_dialog()
+        .title(browser_core::text::bounded_title(&ui.read(|s| s.tab_title(key))))
+        .action_sheet()
+        .action("remove", "Remove from Tiles")
+        .cancel("cancel", "Cancel")
+        .show();
+    spawn(async move {
+        if answer.await.ok().and_then(|a| a.action).as_deref() == Some("remove") {
+            toggle_tile(ui, key);
+        }
+    });
+}
+
+fn toggle_tile(ui: Ui, key: TabKey) {
+    ui.act(|s| {
+        browser_core::sidebar::toggle_tile(&mut s.model, &s.core, key);
+        Vec::new()
+    });
+}
+
 fn tab_card(ui: Ui, key: TabKey, title: String, url: String) -> View {
     let current = move || ui.read(|s| s.model.active == Some(key));
     let movable = move || ui.read(|s| !s.in_burner() && !s.move_targets(key).is_empty());
@@ -439,6 +504,10 @@ fn tab_card(ui: Ui, key: TabKey, title: String, url: String) -> View {
                         .text_color(move || if ui.read(|s| s.model.lifecycle.live().any(|l| l == key)) { Theme::text() } else { Theme::asleep() }),
                 )
                 .child(dynamic(move || movable().then(|| icon_button(icons::CHEVRON_RIGHT, "Move to Space", move || ui.show(Screen::Move(key))))))
+                .child(dynamic(move || {
+                    ui.read(|s| !s.in_burner())
+                        .then(|| tarn_nsh_shared::controls::icon_button(glyph_icon(glyphs::LAYOUT_GRID), "Add to Tiles", move || toggle_tile(ui, key)))
+                }))
                 .child(dynamic(move || {
                     let menu = ui.read(|s| s.splits.menu(s.model.active, key));
                     (ui.wide() && menu.enabled).then(|| {
@@ -762,7 +831,7 @@ pub(super) fn layout_rows(ui: Ui) -> Vec<AnyElement> {
 /// Settings › Appearance › Design, below Corners: the Mac layout's sidebar; the address stays in the toolbar on touch.
 pub(super) fn sidebar_rows(ui: Ui) -> Vec<AnyElement> {
     use browser_core::prefs::{DIM_SLEEPING, PULL_REQUEST_GROUP, SIDEBAR_BOOKMARKS, SIDEBAR_CARDS, SIDEBAR_CHATS, TileShape, UNREAD_DOTS};
-    use browser_core::settings::{GROUPS_NOTE, UNREAD_NOTE};
+    use browser_core::settings::{GROUPS_NOTE, PREVIEWS_NOTE, UNREAD_NOTE};
     vec![
         switch_line(ui, PULL_REQUEST_GROUP, "Group pull requests", "Pull and merge request tabs you open from now on gather under the pinned tabs."),
         mac_only(ui, move || choice_row("Pinned sites", TileShape::NOTE, tile_shape_choice(ui))),
@@ -779,6 +848,7 @@ pub(super) fn sidebar_rows(ui: Ui) -> Vec<AnyElement> {
         mac_only(ui, move || {
             switch_line(ui, DIM_SLEEPING, "Dim sleeping tabs", "Grey out the icons of tabs that sleep to save memory, with a moon beside them.")
         }),
+        mac_only(ui, move || choice_row("Tab previews", format!("{} {}", PREVIEWS_NOTE.0, PREVIEWS_NOTE.1), tab_previews(ui))),
     ]
 }
 
@@ -810,6 +880,34 @@ fn muted_sites(ui: Ui) -> impl IntoElement {
                 .child(framed(view().children(rows.collect::<Vec<_>>())))
         })
     })
+}
+
+fn tab_previews(ui: Ui) -> View {
+    use browser_core::prefs::{HOVER_CARDS, PAGE_PREVIEWS};
+    let shown = move || ui.read_data(|s| (s.switch_on(HOVER_CARDS), s.switch_on(PAGE_PREVIEWS)));
+    let set = move |cards: bool, page: bool| {
+        ui.act(|s| {
+            s.set_switch(HOVER_CARDS, cards);
+            s.set_switch(PAGE_PREVIEWS, page);
+            Vec::new()
+        })
+    };
+    segmented(
+        "tab-previews",
+        [("Page", (true, true)), ("Title", (true, false)), ("Off", (false, false))]
+            .into_iter()
+            .map(|(name, (cards, page))| -> Segment {
+                (
+                    name.to_owned(),
+                    Box::new(move || {
+                        let (on, pictured) = shown();
+                        on == cards && (!on || pictured == page)
+                    }),
+                    Box::new(move || set(cards, page)),
+                )
+            })
+            .collect(),
+    )
 }
 
 fn mac_only<E: IntoElement>(ui: Ui, row: impl Fn() -> E + 'static) -> AnyElement {
