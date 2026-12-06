@@ -757,6 +757,24 @@ fn a_download_warning_shows_on_any_tab_in_front_and_a_harmless_notice_only_on_it
 }
 
 #[test]
+fn a_private_download_warning_stays_in_the_private_space() {
+    let (_dir, mut shell) = open();
+    visit(&mut shell, "https://a.test/", "A");
+    let normal = active(&shell);
+    shell.enter_private();
+    visit(&mut shell, "https://p.test/", "P");
+    let private = active(&shell);
+    shell.event(private, "download", &json!({ "id": "1", "state": "finished", "name": "secret.exe", "path": "/secret.exe" }), 3);
+    assert!(shell.notice.as_deref().is_some_and(|n| n.contains("secret.exe")));
+    shell.switch_space(0);
+    assert_eq!(shell.model.active, Some(normal));
+    assert!(shell.notice.as_deref().is_none_or(|n| !n.contains("secret.exe")), "a private warning is not shown in the normal space");
+    shell.enter_private();
+    assert_eq!(shell.model.active, Some(private));
+    assert!(shell.notice.as_deref().is_some_and(|n| n.contains("secret.exe")), "and is still there back in the private space");
+}
+
+#[test]
 fn clearing_the_downloads_list_keeps_running_downloads() {
     let (_dir, mut shell) = open();
     visit(&mut shell, "https://a.test/", "A");

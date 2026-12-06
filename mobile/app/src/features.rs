@@ -157,25 +157,34 @@ impl<D: Platform> Shell<D> {
 
     pub(crate) fn download_notice(&mut self, text: String, tone: browser_core::toast::Tone) {
         let tab = self.model.active.filter(|_| tone != browser_core::toast::Tone::Warning);
-        self.download_notices.push((text, tone, tab), |n| n.1 == browser_core::toast::Tone::Warning);
+        let private = self.front_private();
+        self.download_notices.push((text, tone, tab, private), |n| n.1 == browser_core::toast::Tone::Warning);
         self.show_download_notice();
     }
 
     /// The first waiting download notice of the tab in front.
-    fn front_download(&self) -> Option<&(String, browser_core::toast::Tone, Option<TabKey>)> {
-        self.download_notices.front(|n| n.2.is_none_or(|tab| Some(tab) == self.model.active))
+    fn front_download(&self) -> Option<&(String, browser_core::toast::Tone, Option<TabKey>, bool)> {
+        self.download_notices.front(|n| self.shows_here(n))
+    }
+
+    /// A download notice shows in the space it came from: a warning on any of its tabs, any other notice on its own tab.
+    fn shows_here(&self, n: &(String, browser_core::toast::Tone, Option<TabKey>, bool)) -> bool {
+        n.3 == self.front_private() && n.2.is_none_or(|tab| Some(tab) == self.model.active)
+    }
+
+    fn front_private(&self) -> bool {
+        self.model.active.map_or_else(|| self.model.private(), |key| key.private)
     }
 
     pub(crate) fn show_download_notice(&mut self) {
-        let shown = self.front_download().map(|(text, tone, _)| (text.clone(), *tone));
+        let shown = self.front_download().map(|(text, tone, ..)| (text.clone(), *tone));
         self.notice = shown.as_ref().map(|n| n.0.clone());
         self.tone = shown;
     }
 
     /// The download notices of the tab in front waiting behind the notice shown, nearest first.
     pub fn notices_behind(&self) -> Vec<(String, browser_core::toast::Tone)> {
-        let active = self.model.active;
-        let behind = self.download_notices.behind(|n| n.2.is_none_or(|tab| Some(tab) == active), self.is_download_notice());
+        let behind = self.download_notices.behind(|n| self.shows_here(n), self.is_download_notice());
         behind.into_iter().map(|n| (n.0.clone(), n.1)).collect()
     }
 
@@ -184,7 +193,7 @@ impl<D: Platform> Shell<D> {
     }
 
     pub fn notice_held(&self) -> bool {
-        self.front_download().is_some_and(|(text, tone, _)| *tone == browser_core::toast::Tone::Warning && self.notice.as_ref() == Some(text))
+        self.front_download().is_some_and(|(text, tone, ..)| *tone == browser_core::toast::Tone::Warning && self.notice.as_ref() == Some(text))
     }
 
     pub fn dismiss_notice(&mut self) {
@@ -192,8 +201,8 @@ impl<D: Platform> Shell<D> {
             let effects = self.notification_went(std::time::Instant::now());
             self.ext.queued.extend(effects);
         }
-        let active = self.model.active;
-        self.download_notices.take(|(text, _, tab)| tab.is_none_or(|t| Some(t) == active) && self.notice.as_ref() == Some(text));
+        let shown = self.download_notices.iter().find(|n| self.shows_here(n) && self.notice.as_ref() == Some(&n.0)).cloned();
+        self.download_notices.take(|n| Some(n) == shown.as_ref());
         self.show_download_notice();
     }
 
