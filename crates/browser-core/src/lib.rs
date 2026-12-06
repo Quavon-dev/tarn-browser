@@ -99,6 +99,7 @@ pub mod text;
 pub mod theme;
 pub mod theme_fetch;
 pub mod theme_library;
+pub mod tilt;
 pub mod tls;
 pub mod toast;
 pub mod type_scale;

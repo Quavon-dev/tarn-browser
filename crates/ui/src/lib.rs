@@ -14,4 +14,4 @@ pub mod progress;
 pub mod text;
 pub mod text_input;
 pub mod theme;
-pub mod tilt;
+pub use browser_core::tilt;
