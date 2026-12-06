@@ -760,7 +760,15 @@ wrap_load_handler! {
             let (can_go_back, can_go_forward) = history_flags(&tab);
             let title = tab.title.borrow().clone();
             emit(&tab, Event::Finished { url, title, can_go_back, can_go_forward });
-            if let Some(host) = browser.and_then(|b| b.host()) {
+            #[cfg(windows)]
+            let lockdown_view = tab.lockdown_view.get();
+            #[cfg(not(windows))]
+            let lockdown_view = false;
+            if lockdown_view {
+                if tab.page_colour.take().is_some() {
+                    emit(&tab, Event::PageColourChanged);
+                }
+            } else if let Some(host) = browser.and_then(|b| b.host()) {
                 let weak = Rc::downgrade(&tab);
                 isolated(&tab, host, crate::page_scripts::PAGE_COLOUR_SCRIPT, false, move |answer| {
                     let Some(tab) = weak.upgrade() else { return };

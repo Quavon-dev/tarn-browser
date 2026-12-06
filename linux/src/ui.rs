@@ -1020,6 +1020,32 @@ fn holds(r: &snapshot::Row, f: &dyn Fn(&snapshot::Row) -> bool) -> bool {
     f(r) || r.panes.iter().any(|p| holds(p, f))
 }
 
+/// The loose `rows` built near the part of the list `seen` shows (its top below theirs and its
+/// height), the others as spacers of their height, except those `browser_core::sidebar::kept` keeps.
+fn slots(rows: &[(bool, snapshot::Row)], cards: &HashMap<store::Id, f32>, dragged: Option<TabKey>, focus: Option<String>, seen: (f32, f32)) -> Vec<Slot> {
+    let heights: Vec<f32> = rows
+        .iter()
+        .map(|(_, r)| match r.kind {
+            RowKind::Group(id) => cards.get(&id).copied().unwrap_or(Theme::tab_row()),
+            _ => Theme::tab_row(),
+        })
+        .collect();
+    let focused = focus.and_then(|focus| rows.iter().position(|(_, r)| holds(r, &|r| r.id() == focus)));
+    let held = |r: &snapshot::Row| matches!(r.kind, RowKind::Group(_)) || holds(r, &|r| r.active || matches!(r.kind, RowKind::Tab(k) if dragged == Some(k)));
+    let keep = |ix: usize| browser_core::sidebar::kept(ix, rows.len(), focused, rows[ix].0 || held(&rows[ix].1));
+    let mut gaps = 0;
+    browser_core::sidebar::spans(&heights, ROW_GAP, browser_core::sidebar::near(seen.0, seen.1), keep)
+        .into_iter()
+        .map(|span| match span {
+            browser_core::sidebar::Span::Row(ix) => Slot::Row(rows[ix].0, rows[ix].1.clone()),
+            browser_core::sidebar::Span::Gap(height) => {
+                gaps += 1;
+                Slot::Gap(gaps, height)
+            }
+        })
+        .collect()
+}
+
 /// The section's rows, with its loose tabs' highlights gliding between them. Loose rows away from
 /// the part of the list `seen` shows (its scroll offset and height) stand as spacers of their
 /// height, except those `browser_core::sidebar::kept` keeps; group cards stay built, so their
@@ -1034,32 +1060,8 @@ fn sidebar_rows(ui: Ui, pinned: bool, seen: Signal<(f32, f32)>) -> View {
                 return rows.into_iter().map(|r| Slot::Row(false, r)).collect::<Vec<_>>();
             }
             let rows = ui.leaving.around(&rows);
-            let heights: Vec<f32> = cards.with(|cards| {
-                rows.iter()
-                    .map(|(_, r)| match r.kind {
-                        RowKind::Group(id) => cards.get(&id).copied().unwrap_or(Theme::tab_row()),
-                        _ => Theme::tab_row(),
-                    })
-                    .collect()
-            });
-            let (dragged, focus) = (ui.dragging.get(), ui.row_focus.get());
-            let focused = focus.and_then(|focus| rows.iter().position(|(_, r)| holds(r, &|r| r.id() == focus)));
-            let held =
-                |r: &snapshot::Row| matches!(r.kind, RowKind::Group(_)) || holds(r, &|r| r.active || matches!(r.kind, RowKind::Tab(k) if dragged == Some(k)));
-            let keep = |ix: usize| browser_core::sidebar::kept(ix, rows.len(), focused, rows[ix].0 || held(&rows[ix].1));
             let (scrolled, height) = seen.get();
-            let near = browser_core::sidebar::near(scrolled - top.get(), height);
-            let mut gaps = 0;
-            browser_core::sidebar::spans(&heights, ROW_GAP, near, keep)
-                .into_iter()
-                .map(|span| match span {
-                    browser_core::sidebar::Span::Row(ix) => Slot::Row(rows[ix].0, rows[ix].1.clone()),
-                    browser_core::sidebar::Span::Gap(height) => {
-                        gaps += 1;
-                        Slot::Gap(gaps, height)
-                    }
-                })
-                .collect()
+            cards.with(|cards| slots(&rows, cards, ui.dragging.get(), ui.row_focus.get(), (scrolled - top.get(), height)))
         },
         |slot| match slot {
             Slot::Row(gone, r) => (Some(*gone), r.id()),
@@ -4055,6 +4057,36 @@ mod tests {
         assert_eq!(order, [id(super::RowKind::Tab(pinned)), id(super::RowKind::Folder(folder)), "tidy".to_owned(), id(super::RowKind::Tab(first))]);
         b.set_pref(browser_core::prefs::SIDEBAR_TOOLBAR, false);
         assert_eq!(super::keyboard_order(&crate::snapshot::snapshot(&b, true)), order, "the Classic toolbar keeps the same sidebar, Tidy included");
+    }
+
+    #[test]
+    fn a_long_tab_list_builds_the_rows_in_view_and_the_active_and_focused_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut b = crate::browser::Browser::open(dir.path());
+        let tabs: Vec<_> = (0..200).map(|n| b.new_tab(&format!("https://row{n}.test/")).unwrap()).collect();
+        b.activate(tabs[10]);
+        let snap = crate::snapshot::snapshot(&b, true);
+        let rows: Vec<_> = super::loose_rows(&snap).into_iter().map(|r| (false, r)).collect();
+        let at = |key| rows.iter().position(|(_, r)| r.kind == super::RowKind::Tab(key)).unwrap();
+        let built = |slots: &[super::Slot]| {
+            slots
+                .iter()
+                .filter_map(|s| if let super::Slot::Row(_, r) = s { Some(r.kind.clone()) } else { None })
+                .map(|k| rows.iter().position(|(_, r)| r.kind == k).unwrap())
+                .collect::<Vec<_>>()
+        };
+        let row = super::Theme::tab_row() + super::ROW_GAP;
+        let focus = rows[at(tabs[150])].1.id();
+        let slots = super::slots(&rows, &std::collections::HashMap::new(), None, Some(focus), (row * 100., row * 10.));
+        let shown = built(&slots);
+        assert!((90..120).all(|ix| shown.contains(&ix)), "the rows in view, a view above and two below are built: {shown:?}");
+        assert!(shown.contains(&at(tabs[10])), "the active row stays built off screen");
+        assert!((at(tabs[150]) - 2..=at(tabs[150]) + 2).all(|ix| shown.contains(&ix)), "the focused row and its neighbours stay built");
+        assert!(shown.contains(&0) && shown.contains(&(rows.len() - 1)), "the list's ends stay built");
+        assert!(!shown.contains(&40) && !shown.contains(&170), "rows far from the view are spacers");
+        assert!(slots.iter().any(|s| matches!(s, super::Slot::Gap(..))));
+        let tall: f32 = slots.iter().map(|s| if let super::Slot::Gap(_, h) = s { *h + super::ROW_GAP } else { row }).sum();
+        assert!((tall - row * rows.len() as f32).abs() < row, "the spacers keep the list's height");
     }
 
     #[test]

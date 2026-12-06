@@ -662,12 +662,14 @@ impl<D: Platform> Shell<D> {
     }
 
     fn set_site_muted(&mut self, private: bool, profile: Id, host: &str, muted: bool, save: bool) -> Vec<crate::shell::Effect> {
-        let keys: Vec<TabKey> = self
-            .pages
-            .keys()
-            .copied()
-            .filter(|k| k.private == private && self.model.profile_of(&self.core, *k) == Some(profile) && self.tab_host(*k).as_deref() == Some(host))
-            .collect();
+        let keys = browser_core::site::tabs_on_host(
+            self.pages.keys().copied(),
+            private,
+            profile,
+            host,
+            |k| self.model.profile_of(&self.core, k),
+            |k| self.tab_host(k),
+        );
         let tabs = self.pages.iter_mut().filter(|(k, _)| keys.contains(k)).map(|(_, p)| &mut p.muted_host);
         browser_core::site::set_site_muted(self.core.store(private), profile, host, muted, save, tabs);
         keys.into_iter().map(|key| crate::shell::Effect::Command(key, "mute", serde_json::json!({ "muted": muted }))).collect()
@@ -676,9 +678,9 @@ impl<D: Platform> Shell<D> {
     /// A finished load mutes the new page when its site is muted; a Lockdown mute ends once the
     /// tab leaves its host.
     pub(crate) fn mute_on_load(&mut self, key: TabKey) -> Option<crate::shell::Effect> {
-        let host = self.tab_host(key);
-        if let Some(page) = self.pages.get_mut(&key).filter(|p| p.muted_host.is_some() && p.muted_host != host) {
-            page.muted_host = None;
+        let url = self.tab_url(key);
+        if let Some(page) = self.pages.get_mut(&key) {
+            browser_core::site::keep_unsaved_mute(&mut page.muted_host, &url);
         }
         self.tab_muted(key).then(|| crate::shell::Effect::Command(key, "mute", serde_json::json!({ "muted": true })))
     }

@@ -15,6 +15,8 @@ use shield::{Category, ShieldLevel};
 use store::{Id, Profile, WebEngine};
 use url::Url;
 
+use crate::tabs::TabKey;
+
 pub type Overrides = Rc<RefCell<HashMap<String, ShieldLevel>>>;
 pub type Hosts = Rc<RefCell<HashSet<String>>>;
 /// Pop-up rules by page origin, as stored in the `permissions` table under kind `popups`.
@@ -249,10 +251,51 @@ pub fn set_site_muted<'a>(store: &store::Store, profile: Id, host: &str, muted: 
     }
 }
 
+/// The tabs among `keys` that show `host` in `profile`, on the private side or the regular one.
+pub fn tabs_on_host(
+    keys: impl IntoIterator<Item = TabKey>,
+    private: bool,
+    profile: Id,
+    host: &str,
+    profile_of: impl Fn(TabKey) -> Option<Id>,
+    host_of: impl Fn(TabKey) -> Option<String>,
+) -> Vec<TabKey> {
+    keys.into_iter().filter(|k| k.private == private && profile_of(*k) == Some(profile) && host_of(*k).as_deref() == Some(host)).collect()
+}
+
+/// Ends a tab's unsaved mute once it shows a page of another host than the one muted.
+pub fn keep_unsaved_mute(unsaved: &mut Option<String>, url: &str) {
+    if unsaved.is_some() && *unsaved != mute_host(url) {
+        *unsaved = None;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use store::Store;
+
+    #[test]
+    fn a_site_mute_reaches_the_profiles_tabs_on_its_host() {
+        let key = |id, private| TabKey { id, private };
+        let (a, b, c, d) = (key(1, false), key(2, false), key(3, true), key(4, false));
+        let profile_of = |k: TabKey| Some(if k.id == 4 { 9 } else { 1 });
+        let host_of = |k: TabKey| Some(if k.id == 2 { "b.test" } else { "a.test" }.to_owned());
+        assert_eq!(tabs_on_host([a, b, c, d], false, 1, "a.test", profile_of, host_of), [a]);
+        assert_eq!(tabs_on_host([a, b, c, d], true, 1, "a.test", profile_of, host_of), [c]);
+    }
+
+    #[test]
+    fn an_unsaved_mute_ends_when_the_tab_leaves_its_host() {
+        let mut unsaved = Some("a.test".to_owned());
+        keep_unsaved_mute(&mut unsaved, "https://a.test/next");
+        assert_eq!(unsaved.as_deref(), Some("a.test"));
+        keep_unsaved_mute(&mut unsaved, "https://b.test/");
+        assert_eq!(unsaved, None);
+        unsaved = Some("a.test".into());
+        keep_unsaved_mute(&mut unsaved, "about:blank");
+        assert_eq!(unsaved, None);
+    }
 
     fn sets() -> RefCell<Sets> {
         let set = |d: &str| DomainSet::from_bytes(&DomainSet::encode([d])).map(Arc::new);

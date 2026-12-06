@@ -1334,8 +1334,8 @@ impl Browser {
         let mut dropped = Vec::new();
         let page = self.pages.entry(key).or_default();
         let new_url = page.url != url;
-        if !finished && page.muted_host.as_deref() != Url::parse(&url).ok().as_ref().and_then(Url::host_str) {
-            page.muted_host = None;
+        if !finished {
+            browser_core::site::keep_unsaved_mute(&mut page.muted_host, &url);
         }
         page.url = url.clone();
         if !title.is_empty() || new_url {
@@ -1516,7 +1516,7 @@ impl Browser {
     /// as `burn`; a window in the user's profile only lets go of its tabs.
     pub fn burn_agent(&mut self) {
         let Some(profile) = self.model.agent_profile else { return };
-        let throwaway = self.model.private();
+        let throwaway = self.model.agent_throwaway();
         if let Some(store) = self.core.profiles.borrow().get(&(true, profile)).filter(|_| throwaway).map(|rt| rt.data.key.burner()) {
             self.released.push(store);
         }
