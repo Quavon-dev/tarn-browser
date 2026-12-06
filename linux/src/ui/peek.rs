@@ -129,14 +129,15 @@ pub(super) fn edge(ui: Ui) -> AnyElement {
     .into_element()
 }
 
-/// The sidebar floating over the page while the pointer rests at the window's edge; it fades in
-/// once each time it opens.
+/// The sidebar floating over the page while the pointer rests at the window's edge; it springs in
+/// from the edge once each time it opens.
 pub(super) fn floating(ui: Ui) -> AnyElement {
     let open = computed(move || !ui.sidebar.get() && ui.floating.with(|f| f.hover.open));
     when(
         move || open.get(),
         move || {
-            tarn_nsh_shared::motion::fading(view())
+            view()
+                .bind_motion(&tarn_nsh_shared::motion::spring_in(MotionChannel::TranslateX, -tarn_nsh_shared::motion::POPUP_TRAVEL))
                 .absolute()
                 .left(px(INSET))
                 .top(px(CARD_TOP))
@@ -257,7 +258,7 @@ pub(super) fn window_height(ui: Ui, height: f32) {
 /// keeps its place while its picture arrives, and goes at once for a private tab, or when its tab
 /// is gone, so nothing of that tab stays on screen.
 pub(super) fn card(ui: Ui) -> AnyElement {
-    tarn_nsh_shared::motion::presence(
+    tarn_nsh_shared::motion::presence_sprung(
         move || {
             let (shown, y, height) = ui.hover_card.with(|c| c.shown.clone().map(|s| (s, c.y, c.height)))?;
             let open = ui.snap.with(|_| read(ui, |b| b.model.tab(shown.key).is_some())) == Some(true);

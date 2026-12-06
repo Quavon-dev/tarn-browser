@@ -64,7 +64,7 @@ pub(super) fn mini_window(ui: Ui) -> impl IntoElement {
 /// The peeked link over the page: it fades in, and fades out when dismissed, except for a link
 /// opened from a private tab, which goes at once.
 pub(super) fn layer(ui: Ui) -> AnyElement {
-    tarn_nsh_shared::motion::presence(move || ui.snap.with(|s| s.link_peek.clone()), |p| p.view.key.private, move |peek| card(ui, peek))
+    tarn_nsh_shared::motion::presence_sprung(move || ui.snap.with(|s| s.link_peek.clone()), |p| p.view.key.private, move |peek| card(ui, peek))
 }
 
 fn header(ui: Ui, peek: ReadSignal<PeekItem>, open: &'static str, press: fn(Ui)) -> View {

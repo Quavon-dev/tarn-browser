@@ -184,15 +184,15 @@ pub fn pressed<S: Styled>(style: S) -> S {
     style.scale(|| browser_core::motion::press_scale(1., reduced())).duration(|| transition_ms(PRESS))
 }
 
-/// A right chevron that turns down while `open` over `GROW`, as its rows open, and back from
-/// wherever it is when it changes again.
+/// A right chevron that turns down while `open` over `SETTLE`, a little past and back, as its rows
+/// open, and back from wherever it is when it changes again.
 pub fn chevron(open: impl Fn() -> bool + 'static, size: f32) -> View {
     view()
         .child(crate::icons::icon(crate::icons::CHEVRON_RIGHT, size))
         .rotate(move || radians(if open() { std::f32::consts::FRAC_PI_2 } else { 0. }))
         .transition_transform()
-        .duration(|| transition_ms(GROW))
-        .ease_out()
+        .duration(|| transition_ms(SETTLE))
+        .ease_bezier(0.34, 1.56, 0.64, 1.)
 }
 
 /// One sideways shake of `palette::shake` over `SHAKE`.
@@ -1039,11 +1039,36 @@ where
     presence_with(value, instant, move |current, fade| content(current).bind_motion(&fade))
 }
 
+pub fn presence_sprung<T, V>(
+    value: impl Fn() -> Option<T> + 'static,
+    instant: impl Fn(&T) -> bool + 'static,
+    content: impl Fn(ReadSignal<T>) -> V + 'static,
+) -> AnyElement
+where
+    T: Clone + PartialEq + 'static,
+    V: Element + IntoElements + 'static,
+{
+    shown_while(value, instant, true, move |current, fade| content(current).bind_motion(&fade))
+}
+
 /// `presence` that hands `content` its fade to bind where it shows, for content drawn elsewhere
 /// than where it is built (an overlay).
 pub fn presence_with<T, V>(
     value: impl Fn() -> Option<T> + 'static,
     instant: impl Fn(&T) -> bool + 'static,
+    content: impl Fn(ReadSignal<T>, Motion) -> V + 'static,
+) -> AnyElement
+where
+    T: Clone + PartialEq + 'static,
+    V: IntoElements + 'static,
+{
+    shown_while(value, instant, false, content)
+}
+
+fn shown_while<T, V>(
+    value: impl Fn() -> Option<T> + 'static,
+    instant: impl Fn(&T) -> bool + 'static,
+    sprung: bool,
     content: impl Fn(ReadSignal<T>, Motion) -> V + 'static,
 ) -> AnyElement
 where
@@ -1061,6 +1086,7 @@ where
             let last = kept.get_untracked();
             let quick = now.as_ref().or(last.as_ref()).is_some_and(|t| reduced() || instant(t));
             match fade_for(last.is_some(), returning, now.is_some(), quick) {
+                Fade::In if sprung => drop(fade.play(arriving())),
                 Fade::In => drop(fade.play(eased(FADE).values(MotionChannel::Opacity, [0., 1.]))),
                 Fade::Shown => {
                     fade.stop();
