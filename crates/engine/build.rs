@@ -5,8 +5,8 @@ use std::env;
 use std::path::PathBuf;
 use std::process::Command;
 
-/// Compiles the Swift shims the enabled features need into static libraries: `translation` for
-/// macOS, `foundation-models` for macOS and iOS. The Swift runtime ships with both systems; each
+/// Compiles the Swift shims the enabled features need into static libraries: `translation` and
+/// `foundation-models`, each for macOS and iOS. The Swift runtime ships with both systems; each
 /// framework is weak-linked, since it exists only from macOS 15 (Translation) or 26 / iOS 26.
 fn main() {
     println!("cargo:rerun-if-changed=src/translation.swift");

@@ -16,6 +16,7 @@ pub mod shell;
 pub mod snippets;
 pub mod theme;
 pub mod themes;
+pub mod translate;
 pub mod ui;
 
 pub use ui::App;

@@ -183,6 +183,9 @@ impl Inner {
                     args.get("text").and_then(Value::as_str).filter(|t| t.len() <= browser_core::snippets::MAX_SNIPPET).map(page_scripts::insert_text_script);
                 self.run(body, move |answer| context.emit("textInserted", json!({ "seq": seq, "inserted": browser_core::snippets::inserted(&answer) })));
             }
+            "translationStep" => self.run(engine::translation::Step::from_args(args).map(|step| step.script()), move |text| {
+                context.emit("translationStep", json!({ "seq": seq, "url": shown, "text": text }))
+            }),
             "pictureInPicture" => {
                 self.picture_in_picture(args, move |text| context.emit("pictureInPicture", json!({ "seq": seq, "url": shown, "text": text })))
             }

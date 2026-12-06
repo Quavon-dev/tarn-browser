@@ -4,6 +4,8 @@
 use std::time::Duration;
 
 use browser_core::github::{FetchError, Hop, Reply};
+#[cfg(target_os = "ios")]
+use nsh_core::prelude::blocking;
 use nsh_core::prelude::{run_on_main_thread, timer};
 #[cfg(target_os = "android")]
 use tarn_mobile_android::system;
@@ -300,6 +302,41 @@ pub fn warm_up(store: String) {
     drop(run_on_main_thread(move || system::warm_up(&store)));
     #[cfg(not(target_os = "android"))]
     let _ = store;
+}
+
+/// Whether pages translate on this device: iOS 26 in builds with the `translation` feature.
+pub fn translates() -> bool {
+    #[cfg(target_os = "ios")]
+    return system::translates();
+    #[cfg(not(target_os = "ios"))]
+    false
+}
+
+/// The user's preferred languages, first the one pages are translated into.
+pub fn preferred_languages() -> Vec<String> {
+    #[cfg(target_os = "ios")]
+    return system::preferred_languages();
+    #[cfg(not(target_os = "ios"))]
+    vec!["en".to_owned()]
+}
+
+/// `code`'s name in the user's language, such as "German" for `de`.
+pub fn language_name(code: &str) -> String {
+    #[cfg(target_os = "ios")]
+    return system::language_name(code);
+    #[cfg(not(target_os = "ios"))]
+    code.to_owned()
+}
+
+/// Translates `texts` with the language packs already on the device; nothing is downloaded.
+pub async fn translate(texts: Vec<String>, source: String, target: String) -> Result<Vec<String>, engine::translation::TranslateError> {
+    #[cfg(target_os = "ios")]
+    return blocking(move || system::translate(&texts, &source, &target)).await.unwrap_or(Err(engine::translation::TranslateError::Failed));
+    #[cfg(not(target_os = "ios"))]
+    {
+        let _ = (texts, source, target);
+        Err(engine::translation::TranslateError::Failed)
+    }
 }
 
 /// Whether other apps hand Tarn web links: only on Android.
