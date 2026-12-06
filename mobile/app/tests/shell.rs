@@ -1605,6 +1605,17 @@ fn links_from_other_apps_open_as_links_of_an_opaque_page_and_a_flood_is_capped()
 }
 
 #[test]
+fn the_app_icons_shortcuts_open_the_private_space_or_a_burner_tab() {
+    let (_dir, mut shell) = open();
+    let now = std::time::Instant::now();
+    shell.open_app_links(vec![browser_core::incoming::BURNER_WINDOW_ARG.into()], now);
+    assert!(shell.in_burner());
+    assert_eq!(shell.tab_count(), 1, "no link opens for it");
+    shell.open_app_links(vec![browser_core::incoming::PRIVATE_WINDOW_ARG.into()], now);
+    assert!(shell.model.private() && !shell.in_burner());
+}
+
+#[test]
 fn a_localhost_link_from_another_app_is_judged_as_a_link_until_settings_turns_it_on() {
     let (_dir, mut shell) = open();
     let now = std::time::Instant::now();

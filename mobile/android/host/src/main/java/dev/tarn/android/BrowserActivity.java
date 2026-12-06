@@ -16,6 +16,8 @@ public final class BrowserActivity extends ShellActivity {
     /** One byte past the largest space file the shell reads (`browser_core::space_share`), so a larger one is refused there. */
     private static final int MAX_SPACE_FILE = (1 << 20) + 1;
     private static final String OPENED = "opened";
+    /** The app icon's shortcuts (`res/xml/shortcuts.xml`): `mode` names the window, as `browser_core::incoming::window_mode` reads it. */
+    private static final String WINDOW = "de.quavon.tarn.WINDOW";
 
     @Override
     protected void onCreate(Bundle state) {
@@ -33,6 +35,11 @@ public final class BrowserActivity extends ShellActivity {
 
     /** A web link goes to the shell as a link from another app; a shared space file is copied for the shell to read once. */
     private void opened(Intent intent) {
+        if (intent != null && WINDOW.equals(intent.getAction())) {
+            String mode = intent.getStringExtra("mode");
+            if (mode != null) Host.linkOpened(mode);
+            return;
+        }
         Uri data = intent == null || !Intent.ACTION_VIEW.equals(intent.getAction()) ? null : intent.getData();
         String scheme = data == null ? null : data.getScheme();
         if ("http".equals(scheme) || "https".equals(scheme)) {

@@ -467,6 +467,18 @@ impl<D: Platform> Shell<D> {
     /// of an opaque page so Shield judges every hop of it (S10), or as typed for a loopback address
     /// `nav_policy::app_link_typed` lets through; a flood is capped.
     pub fn open_app_links(&mut self, urls: Vec<String>, now: std::time::Instant) {
+        let (modes, urls): (Vec<String>, Vec<String>) = urls.into_iter().partition(|u| browser_core::incoming::window_mode(u).is_some());
+        if let Some(mode) = modes.last().and_then(|m| browser_core::incoming::window_mode(m))
+            && browser_core::incoming::admit(&mut self.incoming, now, 1) == 1
+        {
+            match mode {
+                browser_core::incoming::WindowMode::Private => self.enter_private(),
+                browser_core::incoming::WindowMode::Burner => self.open_burner(),
+            }
+        }
+        if urls.is_empty() {
+            return;
+        }
         let (urls, dropped) = browser_core::incoming::admit_links(&mut self.incoming, now, urls);
         let localhost = self.switch_on(browser_core::prefs::LOCALHOST_FROM_APPS_MOBILE);
         let links: Vec<(Url, bool)> = urls.iter().filter_map(|u| browser_core::incoming::app_link(u, localhost)).collect();
