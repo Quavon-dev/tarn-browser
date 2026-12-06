@@ -1005,10 +1005,12 @@ fn elsewhere_screen(ui: Ui, command: browser_core::palette::Command) -> Option<S
 fn sites(ui: Ui) -> impl IntoElement {
     dynamic(move || {
         let entries = ui.read_data(|s| {
-            s.permissions()
+            s.site_overrides()
                 .into_iter()
-                .map(|p| (layout::SiteSection::Answers, p.site))
+                .map(|(h, _)| (layout::SiteSection::Overrides, h))
+                .chain(s.permissions().into_iter().map(|p| (layout::SiteSection::Answers, p.site)))
                 .chain(s.cert_exceptions().into_iter().map(|e| (layout::SiteSection::Certificates, e.host)))
+                .chain(s.space_rule_rows().into_iter().map(|(_, h, _)| (layout::SiteSection::SpaceRules, h)))
                 .collect::<Vec<_>>()
         });
         let open = move || open_hit(ui, Hit { pane: Pane::Privacy, fold: Some(Fold::Sites) });
@@ -1288,7 +1290,8 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
             })),
         Pane::Privacy => {
             let lists_on = move || ui.read_data(|s| FILTER_SWITCHES.iter().filter(|(key, _, _)| s.filter_switch(key)).count());
-            let site_settings = move || ui.read_data(|s| s.permissions().len() + s.cert_exceptions().len());
+            let site_settings =
+                move || ui.read_data(|s| s.site_overrides().len() + s.permissions().len() + s.cert_exceptions().len() + s.space_rule_rows().len());
             body.child(
                 Folds::default()
                     .fold(
@@ -1351,9 +1354,13 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
                         move || {
                             view()
                                 .gap_2()
+                                .child(section_with(layout::SiteSection::Overrides.title(), "Shield levels you set for single sites."))
+                                .child(overrides(ui))
                                 .child(section_with("Site answers", "A site you forget asks again next time; Lockdown sites never ask."))
                                 .child(permissions(ui))
                                 .child(super::cert::settings(ui))
+                                .child(section_with(layout::SiteSection::SpaceRules.title(), ""))
+                                .child(space_rules(ui))
                                 .into_element()
                         },
                     )
@@ -1446,6 +1453,57 @@ pub(super) fn your_data(ui: Ui) -> View {
 pub(super) use tarn_nsh_shared::controls::confirm;
 
 /// The profile's remembered site permissions, each with Allow, Block and Forget.
+fn overrides(ui: Ui) -> impl IntoElement {
+    dynamic(move || {
+        let rows = ui.read_data(|s| s.site_overrides());
+        if rows.is_empty() {
+            return framed(group().child(empty(glyphs::SHIELD, "No site overrides. Set one with the Shield button in the address bar.", None))).into_element();
+        }
+        let items: Vec<AnyElement> = rows
+            .into_iter()
+            .enumerate()
+            .map(|(ix, (host, level))| {
+                let name = engine::view_policy::title(&host);
+                let remove = move || {
+                    let host = host.clone();
+                    ui.act(move |s| {
+                        s.remove_site_override(&host);
+                        Vec::new()
+                    })
+                };
+                list_row(ix, name.clone(), level.label()).child(row_action(glyphs::TRASH, format!("Remove the override for {name}"), remove)).into_element()
+            })
+            .collect();
+        framed(group().child(items)).into_element()
+    })
+}
+
+fn space_rules(ui: Ui) -> impl IntoElement {
+    dynamic(move || {
+        let rows = ui.read_data(|s| s.space_rule_rows());
+        if rows.is_empty() {
+            return framed(group().child(empty(glyphs::FOLDER, "No rules. “Always open in” in a site's settings sends its new tabs to a space.", None)))
+                .into_element();
+        }
+        let items: Vec<AnyElement> = rows
+            .into_iter()
+            .enumerate()
+            .map(|(ix, (id, host, space))| {
+                let remove = move || {
+                    ui.act(move |s| {
+                        s.delete_space_rule(id);
+                        Vec::new()
+                    })
+                };
+                list_row(ix, host.clone(), format!("Opens in {space}"))
+                    .child(row_action(glyphs::TRASH, format!("Remove the rule for {host}"), remove))
+                    .into_element()
+            })
+            .collect();
+        framed(group().child(items)).into_element()
+    })
+}
+
 fn permissions(ui: Ui) -> impl IntoElement {
     dynamic(move || {
         let rows = ui.read_data(|s| s.permissions());

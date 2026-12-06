@@ -1030,6 +1030,22 @@ impl<D: Platform> Shell<D> {
         true
     }
 
+    pub fn site_overrides(&self) -> Vec<(String, ShieldLevel)> {
+        let Some(profile) = self.model.profile() else { return Vec::new() };
+        let profiles = self.core.profiles.borrow();
+        let Some(rt) = profiles.get(&profile) else { return Vec::new() };
+        let mut list: Vec<_> = rt.overrides.borrow().iter().map(|(h, l)| (h.clone(), *l)).collect();
+        list.sort();
+        list
+    }
+
+    pub fn remove_site_override(&mut self, host: &str) {
+        let Some((private, id)) = self.model.profile() else { return };
+        if self.core.set_site_override(private, id, host, None).is_ok() && !private {
+            self.push_rules(id, std::time::Instant::now());
+        }
+    }
+
     pub fn default_level(&self) -> ShieldLevel {
         let Some((private, id)) = self.model.profile() else { return ShieldLevel::Standard };
         self.core.store(private).profile(id).map(|p| p.shield_level).unwrap_or_default()

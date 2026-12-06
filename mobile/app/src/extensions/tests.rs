@@ -388,6 +388,20 @@ fn a_site_set_to_lockdown_drops_the_rules_there_until_it_is_lifted() {
     assert_eq!(rules().len(), 1, "lifting it brings them back");
 }
 
+#[test]
+fn a_site_override_is_listed_and_removing_it_brings_the_rules_back() {
+    let mut s = setup();
+    let now = Instant::now();
+    gate(&mut s, "https://shop.test/cart", now);
+    s.shell.answer_ask(true, true, now);
+    let rules = || ext::RULES.with(|m| m.borrow().get(&s.store_id).cloned()).unwrap();
+    assert!(s.shell.set_site_level(Some(ShieldLevel::Lockdown)));
+    assert_eq!(s.shell.site_overrides(), [("shop.test".to_owned(), ShieldLevel::Lockdown)]);
+    s.shell.remove_site_override("shop.test");
+    assert!(s.shell.site_overrides().is_empty());
+    assert_eq!(rules().len(), 1);
+}
+
 fn background_events(effects: &[Effect]) -> Vec<Value> {
     effects.iter().filter_map(|e| if let Effect::PagePost(_, PageKind::Background, json) = e { serde_json::from_str(json).ok() } else { None }).collect()
 }
