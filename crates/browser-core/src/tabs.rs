@@ -222,6 +222,11 @@ impl Model {
         Some(self.confine(core, false, space.id))
     }
 
+    /// Whether the agent's window runs in a throwaway profile that `burn_agent` deletes.
+    pub fn agent_throwaway(&self) -> bool {
+        self.agent_throwaway
+    }
+
     /// The agent's profile keeps Strict for its whole life (S31).
     pub fn shield_fixed(&self, private: bool, profile: Id) -> bool {
         private && self.agent_profile == Some(profile)
@@ -2019,6 +2024,7 @@ mod tests {
         assert_eq!(model.spaces.len(), 1, "the window shows only the agent's space");
         let profile = model.current_space().unwrap().space.profile_id;
         assert_eq!(model.agent_profile, Some(profile));
+        assert!(model.agent_throwaway());
         assert_eq!(core.store(true).profile(profile).unwrap().shield_level, ShieldLevel::Strict);
         assert!(!core.keeps_records(true, profile));
         let a = model.new_tab(&core, "https://a.test/", None, TabPlacement::Side).unwrap();
@@ -2062,6 +2068,7 @@ mod tests {
             private = throwaway(&core, "Other", false).unwrap().0;
         }
         assert_eq!(private.id, profile, "a private profile shares the user profile's id");
+        assert!(!reset.agent_throwaway(), "the user's profile is never the throwaway one");
         assert_eq!(reset.burn_agent(&core), None, "a window whose space went with a profile reset still never burns");
         assert_eq!(core.store(true).spaces(private.id).unwrap().len(), 1, "no private profile is touched");
         assert_eq!(agent.burn_agent(&core), None, "the user's profile is never burned");

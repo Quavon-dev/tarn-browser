@@ -1516,7 +1516,7 @@ impl Browser {
     /// as `burn`; a window in the user's profile only lets go of its tabs.
     pub fn burn_agent(&mut self) {
         let Some(profile) = self.model.agent_profile else { return };
-        let throwaway = self.model.private();
+        let throwaway = self.model.agent_throwaway();
         if let Some(store) = self.core.profiles.borrow().get(&(true, profile)).filter(|_| throwaway).map(|rt| rt.data.key.burner()) {
             self.released.push(store);
         }
