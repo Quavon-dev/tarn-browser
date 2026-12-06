@@ -2497,12 +2497,8 @@ fn start_card(ui: Ui) -> AnyElement {
                 .text_color(Theme::muted())
                 .child(icons::icon(icons::SEARCH, 17.))
                 .child(field);
-            let card = view()
-                .flex_col()
-                .w(px(CARD_WIDTH))
-                .rounded(px(Theme::radius_card()))
-                .bg(Theme::surface())
-                .raised()
+            let card = view().flex_col().w(px(CARD_WIDTH)).rounded(px(Theme::radius_card())).bg(Theme::surface()).raised();
+            let card = tarn_nsh_shared::glass::behind(card, Theme::radius_card(), Theme::surface, || false)
                 .child(input_row)
                 .child(invalid_note(ui))
                 .child(when(typing, move || suggestion_rows(ui, ui.command, false, opening).mb_1().border_t_1().border_color(Theme::hairline())))
@@ -2818,16 +2814,8 @@ fn find_bar(ui: Ui) -> AnyElement {
                 .text_color(Theme::text());
             let previous = format!("Previous match ({})", crate::shortcuts::display(crate::shortcuts::FIND_PREVIOUS));
             let next = format!("Next match ({})", crate::shortcuts::display(crate::shortcuts::FIND_NEXT));
-            let pill = view()
-                .flex_row()
-                .items_center()
-                .gap_2()
-                .w(px(FIND_WIDTH))
-                .h(px(36.))
-                .pl_3()
-                .pr_1()
-                .rounded(px(FIND_RADIUS))
-                .lifted((6., 18.))
+            let pill = view().flex_row().items_center().gap_2().w(px(FIND_WIDTH)).h(px(36.)).pl_3().pr_1().rounded(px(FIND_RADIUS)).lifted((6., 18.));
+            let pill = tarn_nsh_shared::glass::behind(pill, FIND_RADIUS, Theme::surface, || false)
                 .text_color(Theme::muted())
                 .child(icons::icon(icons::SEARCH, 14.))
                 .child(tarn_nsh_shared::motion::shake_on(move || ui.snap.with(|s| s.found == Some(0)), field))
