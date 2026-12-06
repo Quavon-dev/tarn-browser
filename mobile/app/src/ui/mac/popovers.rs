@@ -309,9 +309,16 @@ fn site_settings(ui: Ui, host: Option<String>, secure: bool) -> impl IntoElement
         .child(view().flex_row().items_center().h(px(FOOTER)).px_3().border_t_1().border_color(Theme::separator).child(toggle))
 }
 
-fn copy(ui: Ui, clean: bool) {
+fn copy(ui: Ui, clean: bool, copied: Signal<Option<bool>>) {
     ui.copy_link(None, clean);
-    ui.show(Screen::Browse);
+    copied.set(Some(clean));
+    Owner::detached().run(|| {
+        drop(set_timeout(tarn_nsh_shared::motion::CONFIRM, move || {
+            if ui.screen.get_untracked() == Screen::Share {
+                ui.show(Screen::Browse);
+            }
+        }))
+    });
 }
 
 fn share_menu(ui: Ui) -> impl IntoElement {
@@ -330,12 +337,17 @@ fn share_body(ui: Ui, url: String, title: String) -> impl IntoElement {
     let tile = site_tile(ui.read(|s| s.site_icon(&url)), &host, 28.);
     let row = move |glyph: &'static str, name: &'static str, press: Box<dyn Fn()>| pop::row(pop::ROW, Some(glyph), name, None, press).into_element();
     let more = url.clone();
+    let copied = signal(None);
+    let copy_row = move |glyph: &'static str, name: &'static str, clean: bool| {
+        dynamic(move || Some(row(if copied.get() == Some(clean) { glyphs::CHECK } else { glyph }, name, Box::new(move || copy(ui, clean, copied)))))
+            .into_element()
+    };
     view()
         .flex_col()
         .child(pop::header(tile, if title.trim().is_empty() { host.clone() } else { title }, shown))
         .child(pop::rows(vec![
-            row(glyphs::LINK, "Copy Link", Box::new(move || copy(ui, false))),
-            row(glyphs::BROOM_SPARKLES, "Copy Clean Link", Box::new(move || copy(ui, true))),
+            copy_row(glyphs::LINK, "Copy Link", false),
+            copy_row(glyphs::BROOM_SPARKLES, "Copy Clean Link", true),
             row(glyphs::QR_CODE, "Show QR Code", Box::new(move || ui.show(Screen::Qr))),
         ]))
         .child(pop::separator())
