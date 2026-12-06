@@ -112,7 +112,7 @@ impl SettingsWindow {
             }
             list
         };
-        div().child(section("Sites")).child(list)
+        div().flex().flex_col().child(section("Sites")).child(list)
     }
 
     pub(super) fn profile_tab(&mut self, s: &Snapshot, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
