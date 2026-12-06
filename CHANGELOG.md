@@ -6,6 +6,8 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-07
+
 ### Changed
 
 - On Linux a finished download shows its notice over the page and the notice goes away by itself
@@ -16,13 +18,6 @@ All notable changes to Tarn are documented in this file. The format is based on
 - A new tab opens the start page by default on every client, with your theme's backdrop, pinned
   tabs and quick links, and setup picks it for every browser you come from. Settings › New tab
   opens still switches back to going straight to typing; a choice you already made stays.
-- Settings are shorter on every client: the profile tab lists your profiles and, once each, every
-  site you set something for, leading to its controls under Protection › Sites, where space rules
-  now live too. Notes and Snippets move to the Library (the menu on iOS and Android), and the
-  shortcut keys are changed in the Keyboard Shortcuts sheet (⌘/ or the command bar). Open Notes,
-  Open Snippets and Keyboard Shortcuts are in the command bar, and searching Settings for them
-  still finds them. In the Settings window ⌘1–6 picks a tab and ⌘F searches (Ctrl on Windows and
-  Linux).
 - On iOS and Android, the tabs button of the Gestures bar is a rounded square that shows the current
   page, with the tab count at its corner and a card edge behind it when more tabs are open, and the
   tab overview shows each tab's page in both layouts. The pictures stay in memory, scaled down, and
@@ -96,15 +91,99 @@ All notable changes to Tarn are documented in this file. The format is based on
   neighbouring tab slides in beside it, showing its last preview or its icon and title until it has
   one; let go short of the switch and both spring back. With Reduce Motion the page cross-fades
   instead of sliding.
-- Settings are shorter on every client. Six tabs replace the fourteen panes: your profile (Shield
-  card, Shield level and default browser), Browsing, Appearance, Protection, Extensions & AI and
-  Advanced. Each tab shows its main settings first; the rest sit in rows that open in place, and
-  Search opens the row that holds what you typed. Privacy is now Protection, and the site
-  permissions and certificate exceptions moved into its Sites row. No setting was removed. On
-  macOS and Windows, ⌘1–6 (Ctrl+1–6) switches tabs.
 - Buttons, segmented controls, choice buttons, chips and toasts are pill-shaped on every client;
   fields, rows, menus and cards keep their rounded corners. A theme can give controls other corners
   with `--tarn-radius-control` (`pill` or `0` to `24px`), and Square corners keep them square.
+- Settings are shorter on every client. Six tabs replace the fourteen panes: your profile,
+  Browsing, Appearance, Protection, Extensions & AI and Advanced. Each tab shows its main settings
+  first; the rest sit in rows that open in place, and Search opens the row that holds what you
+  typed. Privacy is now Protection. The profile tab lists your profiles and, once each, every site
+  you set something for, leading to its controls under Protection › Sites, where site permissions,
+  certificate exceptions and space rules now live. Notes and Snippets move to the Library (the menu
+  on iOS and Android), and the shortcut keys are changed in the Keyboard Shortcuts sheet (⌘/ or the
+  command bar). Open Notes, Open Snippets and Keyboard Shortcuts are in the command bar, and
+  searching Settings for them still finds them. No setting was removed. In the Settings window ⌘1–6
+  picks a tab and ⌘F searches (Ctrl on Windows and Linux).
+- On macOS, an AI agent's screenshots on a Retina screen are 1280 pixels wide instead of 2560:
+  a quarter of the pixels, so they arrive faster and cost the agent less to read.
+- An AI agent waiting for a page to load or show some text learns it is there up to 150 ms
+  sooner. On macOS, Windows and Linux.
+- With Chromium on macOS and Windows, the switch in Settings › Advanced that lets Chromium check the
+  time with Google is now called Let Chromium check the time with Google and says that Tarn blocks
+  the request while it is off. It is still off by default.
+- Pop-ups, the address palette, prompts, toasts, the find bar and switches spring into place on
+  Linux, iOS and Android as on macOS and Windows, pop-ups with a small overshoot. Reduce Motion
+  turns it off.
+- More of Tarn moves instead of snapping: on macOS and Windows an in-window question fades its
+  backdrop in and rises into place, and a screenshot or measuring selection fades in under its
+  hint; on macOS and Windows the Shield card fades in, as it already did on iOS and Android;
+  on every client the find bar shakes when the page has no match. Reduce Motion keeps all of it
+  still.
+- A new app icon and logo: a bold blue peak over a light lake with a white outline, on a warm
+  white tile. It replaces the old mountain-lake picture in the Dock, the taskbar, the start page
+  and setup, on every client.
+- A new first-launch intro on every client: the view glides low over a lake towards a range of
+  ASCII mountains, tilts up and stops; a line of light traces the middle peak, which is Tarn's
+  logo, rises onto the new icon with the line "The calm, private browser.", and setup follows. A click, a tap, Return or Esc skips it, and it does
+  not play with reduced motion. It replaces the dive into the logo on macOS and Windows and the
+  night-sky intro on Linux, iOS and Android.
+- Settings › Appearance › Logo switches between the new logo, the default, and the original one, on
+  every client: on the start page and in setup, and as the app's icon in the Dock while Tarn runs,
+  on Tarn's windows and their taskbar buttons on Windows (a pinned button keeps the installed icon),
+  in the Android app list once you leave Tarn (some launchers then remove Tarn's home-screen
+  shortcut, which can be placed again), and on Linux windows where the desktop shows a window icon.
+  The iOS home-screen icon stays the new one for now, and with Liquid Glass the start page draws the
+  original logo without the glass outline.
+- The Shield card in Settings › Profile has a new design: deep blue water with Tarn's mark engraved
+  in it, the profile's name, its Shield level and three counters on the front, and on the back the
+  date it started counting, four stamps (its years, then 100, 1K and 10K stopped, faint until
+  reached) and the way to the next one. Change Design moves the mark and the light a little. The
+  card looks the same in light and dark themes, and Share Card and Save as Image show the new front.
+  On every client.
+- Settings on Linux, iOS and Android are grouped more simply. Linux splits Appearance into Layout,
+  Window and Sidebar, puts motion and shortcut tips in one section, and moves the filter-list
+  update switch into the Shield group. iOS and Android show the two tab memory choices in one card,
+  Sort downloads and Set Up Tarn Again together, and the three suggestion and history switches in
+  one group. On all three the Glass row is called Style, with shorter notes for it and Corners.
+- Liquid Glass (macOS and iOS 26 and later) offers Frosted or Clear glass under Settings ›
+  Appearance, as the system's own setting does; the slider beside it is now Tint, how strongly the
+  theme's colours tint the glass. On macOS the start page's search card is glass too, and its logo
+  becomes an outline of its mountains and lake on glass.
+- Pinned sites sit closer together in the sidebar on macOS, Windows, Linux and the iPad's Mac
+  layout; on macOS, Windows and Linux the shield in the sidebar's round address field is a circle
+  set evenly into it.
+- Pinned sites stay at the top of the sidebar while the tabs below them scroll. On macOS, Windows,
+  Linux and the iPad's Mac layout.
+- Tidy, the assistant's grouping and their Undo move each tab to its new place with an animation
+  instead of jumping, on every client; on Linux, iOS and Android a group Tidy makes fades in with
+  its tabs. Reduce Motion turns it off.
+- The address field and Tarn's security surfaces take the theme's colour for their fill: banners
+  such as the agent-control banner, prompts, notifications, the site settings card, blocking and
+  certificate pages, download warnings, the link peek's origin, the private and Shield chips and
+  theme badges, so under Graphite they are grey instead of Tarn's blue. Their text, warning and
+  danger colours, icons, edges, buttons and hover states keep their fixed colours, and a theme
+  whose fill would make any of them hard to read keeps Tarn's. On every client.
+- Windows gets each automatic Chromium update in the same release as macOS, instead of waiting for
+  the next full release.
+- Graphite and Ember are official themes now, installed from
+  [themes.tarnbrowser.com](https://themes.tarnbrowser.com): Install in Tarn there opens a
+  confirmation in Settings › Appearance, built from Tarn's signed copy of the
+  [tarn-themes](https://github.com/Quavon-dev/tarn-themes) catalog, and nothing is downloaded
+  until you press Install. Settings › Appearance › Browse Themes opens the site, and Check for
+  Updates updates the official themes you installed. Tarn, Tarn Light and High Contrast stay
+  built in. If you use Graphite or Ember, Tarn installs its official copy from the
+  file it already has, with no download, and keeps showing it. On every client.
+- Settings are easier to read. Choices with long names, such as when tabs sleep or the search
+  engine, open in a menu behind a button with a clearer pop-up arrow; on iOS and Android only a row
+  of more choices than fit the width does. On macOS, Windows and Linux a long description keeps one
+  short line, and the info mark beside it opens the finer print, by click or keyboard; General
+  holds fewer one-row sections. On macOS and Windows rows also have more room and the long Tabs and
+  Appearance lists are split into smaller groups. What a setting sends off the device stays in its
+  visible line.
+- Pinned sites in the sidebar are square tiles, and the open one is a brighter card (with a soft
+  shadow in light themes) in place of an accent fill and outline; resting tiles lose their
+  outline in dark themes. Settings › Appearance › Pinned sites now picks Square, Wide (the
+  earlier shorter tiles) or Compact. On every client with the tile sidebar.
 
 ### Added
 
@@ -208,18 +287,9 @@ All notable changes to Tarn are documented in this file. The format is based on
   Shield card. Return goes on, ← goes back and Esc skips the rest, keeping what you already picked
   and Tarn's defaults for everything else. A new install follows the system's light or dark
   appearance until you pick a look.
-
 - Pull to reload on iOS and Android: pulling a page down from its very top reloads it, with the
   platform's own spinner in the theme's accent, in every layout. Pulling further down the page
   just scrolls.
-
-- On macOS, an AI agent's screenshots on a Retina screen are 1280 pixels wide instead of 2560:
-  a quarter of the pixels, so they arrive faster and cost the agent less to read.
-- An AI agent waiting for a page to load or show some text learns it is there up to 150 ms
-  sooner. On macOS, Windows and Linux.
-
-### Added
-
 - An AI agent controlling Tarn can now click and drag at a point of its latest screenshot
   (`click_at` and `drag`, `tarn click-at` and `tarn drag`), so it can use what a page draws
   without numbered elements, such as a chess board. The same checks as a click apply. On macOS,
@@ -302,7 +372,6 @@ All notable changes to Tarn are documented in this file. The format is based on
   Give the CLI all access, off by default and asked twice before it turns on, lets it use its own
   tools in your home folder without asking; the chat shows "All access" while it is on. Not in the
   Flatpak, whose sandbox cannot start programs outside it; iOS and Android cannot start other programs.
-
 - On Android, Settings › Links from other apps has Open localhost links from other apps, on by
   default as on the desktop. The mini window choice shows only on Android tablets, where other apps
   hand Tarn links.
@@ -430,7 +499,7 @@ All notable changes to Tarn are documented in this file. The format is based on
 - iOS and Android block ads, trackers, cookie banners and known malware and pop-up ad sites with
   the same signed filter lists as the desktop clients. Tarn downloads them from GitHub once a day
   while it is open, checks their signature and age on the device, and keeps the last good lists if
-  an update fails. Pages wait for the installed lists when the app starts. Settings › Privacy shows
+  an update fails. Pages wait for the installed lists when the app starts. Settings › Protection shows
   the date of the installed lists and the last update error, and Download filter-list updates (on by
   default) turns the download off. A site on the malware list is stopped with a notice that says why,
   and a download from one waits until you keep it; a redirect to a pop-up ad site offers to open it
@@ -452,10 +521,10 @@ All notable changes to Tarn are documented in this file. The format is based on
   or shown (the Shield card's site list, assistant chats in the sidebar, address-field
   suggestions, tab page previews). Each starts as before and stays a switch in Settings; every
   client shows the ones it has.
-- Settings › Privacy › Remember which sites Shield protected: off, the Shield card keeps its totals
+- Settings › Protection › Remember which sites Shield protected: off, the Shield card keeps its totals
   but no longer lists sites, the Shield button no longer counts per site, and the list is deleted,
   in the private space too. On every client.
-- On iOS and Android, Settings › Privacy › Malware now also switches off the web view's Safe
+- On iOS and Android, Settings › Protection › Malware now also switches off the web view's Safe
   Browsing check, which sends shortened hashes of the addresses you visit to Apple or Google.
 - Gestures, a new layout for iOS and Android (Settings › Appearance › Layout, on phones and
   tablets; Touch stays the default): the page gets the whole screen over a calm gradient in the
@@ -476,85 +545,6 @@ All notable changes to Tarn are documented in this file. The format is based on
 - Every release and nightly carries `Tarn-<tag>.intoto.jsonl`, SLSA build provenance for the
   files its `SHA256SUMS` lists, so they can be checked with `gh attestation verify --bundle`
   (`SECURITY.md`).
-
-### Changed
-
-- With Chromium on macOS and Windows, the switch in Settings › Advanced that lets Chromium check the
-  time with Google is now called Let Chromium check the time with Google and says that Tarn blocks
-  the request while it is off. It is still off by default.
-- Pop-ups, the address palette, prompts, toasts, the find bar and switches spring into place on
-  Linux, iOS and Android as on macOS and Windows, pop-ups with a small overshoot. Reduce Motion
-  turns it off.
-- More of Tarn moves instead of snapping: on macOS and Windows an in-window question fades its
-  backdrop in and rises into place, and a screenshot or measuring selection fades in under its
-  hint; on macOS and Windows the Shield card fades in, as it already did on iOS and Android;
-  on every client the find bar shakes when the page has no match. Reduce Motion keeps all of it
-  still.
-- A new app icon and logo: a bold blue peak over a light lake with a white outline, on a warm
-  white tile. It replaces the old mountain-lake picture in the Dock, the taskbar, the start page
-  and setup, on every client.
-- A new first-launch intro on every client: the view glides low over a lake towards a range of
-  ASCII mountains, tilts up and stops; a line of light traces the middle peak, which is Tarn's
-  logo, rises onto the new icon with the line "The calm, private browser.", and setup follows. A click, a tap, Return or Esc skips it, and it does
-  not play with reduced motion. It replaces the dive into the logo on macOS and Windows and the
-  night-sky intro on Linux, iOS and Android.
-- Settings › Appearance › Logo switches between the new logo, the default, and the original one, on
-  every client: on the start page and in setup, and as the app's icon in the Dock while Tarn runs,
-  on Tarn's windows and their taskbar buttons on Windows (a pinned button keeps the installed icon),
-  in the Android app list once you leave Tarn (some launchers then remove Tarn's home-screen
-  shortcut, which can be placed again), and on Linux windows where the desktop shows a window icon.
-  The iOS home-screen icon stays the new one for now, and with Liquid Glass the start page draws the
-  original logo without the glass outline.
-- The Shield card in Settings › Profile has a new design: deep blue water with Tarn's mark engraved
-  in it, the profile's name, its Shield level and three counters on the front, and on the back the
-  date it started counting, four stamps (its years, then 100, 1K and 10K stopped, faint until
-  reached) and the way to the next one. Change Design moves the mark and the light a little. The
-  card looks the same in light and dark themes, and Share Card and Save as Image show the new front.
-  On every client.
-- Settings on Linux, iOS and Android are grouped more simply. Linux splits Appearance into Layout,
-  Window and Sidebar, puts motion and shortcut tips in one section, and moves the filter-list
-  update switch into the Shield group. iOS and Android show the two tab memory choices in one card,
-  Sort downloads and Set Up Tarn Again together, and the three suggestion and history switches in
-  one group. On all three the Glass row is called Style, with shorter notes for it and Corners.
-- Liquid Glass (macOS and iOS 26 and later) offers Frosted or Clear glass under Settings ›
-  Appearance, as the system's own setting does; the slider beside it is now Tint, how strongly the
-  theme's colours tint the glass. On macOS the start page's search card is glass too, and its logo
-  becomes an outline of its mountains and lake on glass.
-- Pinned sites sit closer together in the sidebar on macOS, Windows, Linux and the iPad's Mac
-  layout; on macOS, Windows and Linux the shield in the sidebar's round address field is a circle
-  set evenly into it.
-- Pinned sites stay at the top of the sidebar while the tabs below them scroll. On macOS, Windows,
-  Linux and the iPad's Mac layout.
-- Tidy, the assistant's grouping and their Undo move each tab to its new place with an animation
-  instead of jumping, on every client; on Linux, iOS and Android a group Tidy makes fades in with
-  its tabs. Reduce Motion turns it off.
-- The address field and Tarn's security surfaces take the theme's colour for their fill: banners
-  such as the agent-control banner, prompts, notifications, the site settings card, blocking and
-  certificate pages, download warnings, the link peek's origin, the private and Shield chips and
-  theme badges, so under Graphite they are grey instead of Tarn's blue. Their text, warning and
-  danger colours, icons, edges, buttons and hover states keep their fixed colours, and a theme
-  whose fill would make any of them hard to read keeps Tarn's. On every client.
-- Windows gets each automatic Chromium update in the same release as macOS, instead of waiting for
-  the next full release.
-- Graphite and Ember are official themes now, installed from
-  [themes.tarnbrowser.com](https://themes.tarnbrowser.com): Install in Tarn there opens a
-  confirmation in Settings › Appearance, built from Tarn's signed copy of the
-  [tarn-themes](https://github.com/Quavon-dev/tarn-themes) catalog, and nothing is downloaded
-  until you press Install. Settings › Appearance › Browse Themes opens the site, and Check for
-  Updates updates the official themes you installed. Tarn, Tarn Light and High Contrast stay
-  built in. If you use Graphite or Ember, Tarn installs its official copy from the
-  file it already has, with no download, and keeps showing it. On every client.
-- Settings are easier to read. Choices with long names, such as when tabs sleep or the search
-  engine, open in a menu behind a button with a clearer pop-up arrow; on iOS and Android only a row
-  of more choices than fit the width does. On macOS, Windows and Linux a long description keeps one
-  short line, and the info mark beside it opens the finer print, by click or keyboard; General
-  holds fewer one-row sections. On macOS and Windows rows also have more room and the long Tabs and
-  Appearance lists are split into smaller groups. What a setting sends off the device stays in its
-  visible line.
-- Pinned sites in the sidebar are square tiles, and the open one is a brighter card (with a soft
-  shadow in light themes) in place of an accent fill and outline; resting tiles lose their
-  outline in dark themes. Settings › Appearance › Pinned sites now picks Square, Wide (the
-  earlier shorter tiles) or Compact. On every client with the tile sidebar.
 
 ### Removed
 
@@ -876,9 +866,13 @@ All notable changes to Tarn are documented in this file. The format is based on
   one readable column with each tab's site and host; a private space or burner tab says so in the
   address bar and on the start page; Settings search keeps its results after a change; Extensions
   and QR Code have a way back to where they were opened; Menu rows all have a fitting icon and one
-  height; the address bar's text is centred; the Shield sheet no longer says Standard blocks
-  trackers on mobile, where no filter lists are installed yet; and Android's Downloads describes
+  height; the address bar's text is centred; and Android's Downloads describes
   where files are kept.
+
+### Security
+
+- Chromium 158.0.8127.108 (CEF 158.0.7) with its security fixes, in Chromium tabs on macOS and on
+  Windows.
 
 ## [0.1.9] - 2026-11-30
 
@@ -2092,7 +2086,8 @@ All notable changes to Tarn are documented in this file. The format is based on
 - One address field for URLs, search, open tabs and app actions, with configurable shortcuts.
 - Split View, link peek, tab groups, pinned tabs that remember their page and sleeping tabs.
 
-[Unreleased]: https://github.com/Quavon-dev/tarn-browser/compare/v0.1.9...HEAD
+[Unreleased]: https://github.com/Quavon-dev/tarn-browser/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/Quavon-dev/tarn-browser/compare/v0.1.9...v1.0.0
 [0.1.9]: https://github.com/Quavon-dev/tarn-browser/compare/v0.1.8...v0.1.9
 [0.1.8]: https://github.com/Quavon-dev/tarn-browser/compare/v0.1.7...v0.1.8
 [0.1.7]: https://github.com/Quavon-dev/tarn-browser/compare/v0.1.6...v0.1.7

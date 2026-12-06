@@ -10543,13 +10543,13 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 =====
-cef 158.0.0+158.0.6
+cef 158.1.0+158.0.7
 Licence: Apache-2.0 OR MIT
 Source: https://github.com/tauri-apps/cef-rs
 Authors: Wu Yu Wei <yuweiwu@pm.me>, Bill Avery <wravery@gmail.com>, csmoe <csmoe@msn.com>
 (The crate ships no licence file; the licence named above applies, its text is at the end.)
 =====
-cef-dll-sys 158.0.0+158.0.6
+cef-dll-sys 158.1.0+158.0.7
 Licence: Apache-2.0 OR MIT
 Source: https://github.com/tauri-apps/cef-rs
 Authors: Wu Yu Wei <yuweiwu@pm.me>, Bill Avery <wravery@gmail.com>, csmoe <csmoe@msn.com>
