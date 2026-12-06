@@ -1053,14 +1053,17 @@ impl Browser {
         switch.on(&self.core.disk)
     }
 
-    pub fn set_pref(&mut self, switch: Switch, on: bool) {
-        switch.set(&self.core.disk, on);
+    pub fn set_pref(&mut self, switch: Switch, on: bool) -> bool {
+        let saved = switch.set(&self.core.disk, on);
+        if !saved {
+            self.show_toast_as(browser_core::toast::Tone::Warning, browser_core::prefs::not_saved(switch.key), None);
+        }
+        saved
     }
 
     pub fn set_choice(&mut self, switch: Switch, on: bool) {
         if !self.core.set_switch(switch, on) {
-            let name = browser_core::onboarding::privacy::choice(switch).map_or(switch.key, |c| c.name);
-            self.show_toast(format!("Tarn could not save {name}."), None);
+            self.show_toast_as(browser_core::toast::Tone::Warning, browser_core::prefs::not_saved(switch.key), None);
         }
         if switch.key == browser_core::extensions::EVERY_SITE_SETTING {
             self.core.disk.profiles().unwrap_or_default().into_iter().for_each(|p| crate::extensions::reload(p.id));
@@ -1075,7 +1078,9 @@ impl Browser {
 
     pub fn toggle_setting(&mut self, key: &str) {
         let on = self.setting_on(key);
-        self.core.disk.set_setting(key, if on { "off" } else { "on" }).ok();
+        if self.core.disk.set_setting(key, if on { "off" } else { "on" }).is_err() {
+            self.show_toast_as(browser_core::toast::Tone::Warning, browser_core::prefs::not_saved(key), None);
+        }
     }
 
     pub fn compact_toolbar(&self) -> bool {

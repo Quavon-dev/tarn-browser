@@ -60,7 +60,7 @@ pub trait Host: Copy + 'static {
     }
     fn open_link(self, url: &'static str);
     /// Saves the logo choice and shows it, in the app and as its icon where the platform allows.
-    fn set_logo(self, original: bool) -> bool;
+    fn set_logo(self, original: bool);
     fn store_link_allowed(self, tab: TabKey, store_url: &str) -> bool;
 }
 
@@ -588,7 +588,8 @@ fn logo_row<H: Host>(pane: Pane<H>) -> View {
         .into_iter()
         .map(|(name, value)| -> Segment {
             let pick = move || {
-                pane.quietly(saved(host.set_logo(value)));
+                host.set_logo(value);
+                pane.quietly(Ok(()));
             };
             (name.to_owned(), Box::new(move || value == original), Box::new(pick))
         })

@@ -636,7 +636,10 @@ impl<D: Platform> Shell<D> {
     }
 
     pub fn set_setting_on(&mut self, key: &str, on: bool) -> Vec<Effect> {
-        self.core.disk.set_setting(key, if on { "on" } else { "off" }).ok();
+        if self.core.disk.set_setting(key, if on { "on" } else { "off" }).is_err() {
+            self.toast_as(browser_core::toast::Tone::Warning, browser_core::prefs::not_saved(key));
+            return Vec::new();
+        }
         if key == crate::scripts::HISTORY_TEXT && !on {
             self.core.disk.clear_history_text().ok();
         }
@@ -656,7 +659,9 @@ impl<D: Platform> Shell<D> {
     }
 
     pub fn set_switch(&mut self, switch: browser_core::prefs::Switch, on: bool) {
-        switch.set(&self.core.disk, on);
+        if !switch.set(&self.core.disk, on) {
+            return self.toast_as(browser_core::toast::Tone::Warning, browser_core::prefs::not_saved(switch.key));
+        }
         if switch == browser_core::prefs::ORIGINAL_LOGO && !D::private_process() {
             crate::platform::set_app_icon(on);
         }
@@ -664,8 +669,7 @@ impl<D: Platform> Shell<D> {
 
     pub fn set_choice(&mut self, switch: browser_core::prefs::Switch, on: bool) {
         if !self.core.set_switch(switch, on) {
-            let name = browser_core::onboarding::privacy::choice(switch).map_or(switch.key, |c| c.name);
-            self.notice = Some(format!("Tarn could not save {name}."));
+            self.toast_as(browser_core::toast::Tone::Warning, browser_core::prefs::not_saved(switch.key));
         }
         if switch.key == shield::update::SETTING {
             self.filters.updates = self.filter_updates();
@@ -718,5 +722,30 @@ impl<D: Platform> Shell<D> {
             self.toast_as(browser_core::toast::Tone::Warning, format!("The layout could not be saved: {e}"));
         }
         Vec::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use browser_core::prefs::NEW_TAB_START_PAGE;
+
+    use super::*;
+
+    #[test]
+    fn a_switch_the_store_refuses_keeps_its_stored_value_and_warns() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut shell = Shell::<crate::data::Memory>::open(dir.path());
+        shell.notice = None;
+        let writer = store::Store::open(dir.path()).unwrap();
+        writer
+            .batch(|s| {
+                s.set_setting("held", "on")?;
+                shell.set_switch(NEW_TAB_START_PAGE, false);
+                Ok(())
+            })
+            .unwrap();
+        assert!(shell.switch_on(NEW_TAB_START_PAGE));
+        assert_eq!(shell.notice.as_deref(), Some("Tarn could not save this setting."));
+        assert_eq!(shell.notice_tone(), browser_core::toast::Tone::Warning);
     }
 }

@@ -525,6 +525,10 @@ All notable changes to Tarn are documented in this file. The format is based on
   Windows and Linux; iOS and Android do not edit a profile's colour.
 - A new tab whose first page was still loading when Tarn quit reopens at that address instead of
   as an empty tab, on every client.
+- When a switch such as New tab opens the start page cannot be saved, every client now says so
+  ("Tarn could not save this setting.") and keeps showing the value that is stored, instead of
+  silently losing the change on restart.
+
 - On Linux, a page you open from the address field on the start page, or a tab you switch to from
   it, is no longer covered by first-run setup you left unfinished. Setup still shows on the start
   page.

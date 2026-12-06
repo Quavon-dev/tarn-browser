@@ -430,8 +430,11 @@ pub(super) fn settings(ui: Ui) -> View {
     let on = SWITCH.on(&super::core().disk);
     let toggle = move || {
         let on = !SWITCH.on(&super::core().disk);
-        act(ui, |b| b.set_pref(SWITCH, on));
-        set_enabled(on);
+        let mut saved = false;
+        act(ui, |b| saved = b.set_pref(SWITCH, on));
+        if saved {
+            set_enabled(on);
+        }
     };
     let mut out = view().pt_2().child(group().child(described(switch(on, "Let AI agents control Tarn", toggle), agent::DETAIL)));
     if on {
