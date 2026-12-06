@@ -159,7 +159,8 @@ The Linux packages are `.deb` for Debian 13 and Ubuntu 26.04, `.rpm` for Fedora 
 
 Settings › Protection › Passkeys and security keys (on at first) lets sites ask for a passkey or a
 security key to sign you in (WebAuthn); off, WebKit tabs hide passkey sign-in from every site and
-open pages follow once they reload (macOS). Passkeys saved in Apple Passwords (iCloud Keychain)
+open pages follow once they reload (macOS), and Chromium tabs (macOS with Chromium, Windows) once
+Tarn restarts. Passkeys saved in Apple Passwords (iCloud Keychain)
 also need Apple's `com.apple.developer.web-browser.public-key-credential` entitlement in the signed
 app, which Apple grants per developer team; a build without it offers security keys only. Tarn
 cannot fill passwords from Apple Passwords: macOS gives third-party browsers no API to read them

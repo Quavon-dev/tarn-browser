@@ -8,6 +8,11 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Changed
 
+- On Linux a finished download shows its notice over the page and the notice goes away by itself
+  for a harmless file; on iOS and Android a download notice shows only on the tab it came from, in
+  Tarn's security colours. On iPad and Android tablets Share sits in the address field, shown only
+  for a page that can be shared. Check for Updates and Check Now show their progress on macOS and
+  Windows.
 - A new tab opens the start page by default on every client, with your theme's backdrop, pinned
   tabs and quick links, and setup picks it for every browser you come from. Settings › New tab
   opens still switches back to going straight to typing; a choice you already made stays.
@@ -103,6 +108,43 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Added
 
+- Features that macOS already had now reach the other clients:
+  - Linux: Liquid Glass group cards, find bar, start card and start page; notices stacked behind
+    the one shown; page pictures in the recent-tab switcher; the Shield card fades in and leans
+    towards the pointer; panels and the command bar fade out; bookmarks are dragged in the sidebar
+    and moved up or down in the Library; a peeked page's alert, confirm and prompt are asked in the
+    peek; Pause and Resume for Read Aloud; View Page Source; Show or Hide Inspector; Insert Snippet
+    in a text field's menu; Insert into Page in the assistant; Give AI full access; Share and the
+    bookmark star in the address field; a check mark after Copy Link and Bookmark; download notices
+    float over the page; asking before a form is sent again; Agent setup as code with Copy; a custom
+    space colour; brand icons for apps pinned in setup; installing an extension from a folder;
+    New Private Window and New Burner Window in the desktop entry; the arrow keys in first-run
+    setup; the startup and frame trace; the Library's own rows narrowed by its search; a new
+    profile's first space named after it; an extension's pop-up takes its page's size; the find bar
+    follows the tab you switch to; and the Library's pages turn and the chevrons spring.
+  - iOS and Android: Settings › Advanced › Developer with Web Inspector; Measure; a bookmarks
+    manager with Bookmark Tab and Bookmark All Tabs, and bookmarks in the tablet sidebar; Edit
+    Profile and a profiles list to switch; deleting a profile with its last space; Mute Site; the
+    tile grid on phones; Save as PDF and Print… (Print only on Android); View Page Source; Pause and
+    Resume for Read Aloud; page pictures in the recent-tab switcher; the warning page with Visit
+    Anyway and the adult and pop-up switches for listed sites; Insert Snippet in a text field's
+    menu; Insert into Page in the assistant; the accent colour and the after-closing-a-tab choice;
+    archiving unused tabs; the YouTube ad script; Liquid Glass on the start page, find bar and
+    selected tab; gliding highlights on the iPad sidebar and the phone tab switcher; the Shield card
+    leans under a finger; a custom space colour; brand icons for apps pinned in setup; a new
+    profile's first space named after it; an extension's pop-up takes its page's size; the find bar
+    follows the tab you switch to; a check mark after Copy Link in the iPad share menu; Netflix
+    keeps playing while its tab is hidden; and every site with its own settings is listed under
+    Protection › Sites.
+  - iOS: Picture in Picture for a playing video when its tab goes away.
+  - iPad and Android tablets: Tab previews when the pointer rests on a tab.
+  - Android: New Private Window and New Burner Window in the app
+    icon's shortcuts, and the See-through window switch.
+  - macOS: haptic feedback on Force Touch trackpads (Settings › Appearance › Motion), an extension's
+    pop-up takes its page's size, and Insert Snippet in a text field's menu.
+  - Windows and macOS with Chromium: the Passkeys and security keys switch; on Windows the Liquid
+    Glass start page; on macOS with Chromium, text on Liquid Glass follows the page's colour under
+    it.
 - Themes can set the colour of text and check marks on the accent (`--tarn-on-accent`) and the
   accent's colour on a primary button under the pointer and while pressed (`--tarn-accent-hover`,
   `--tarn-accent-pressed`), on every client. Without them a primary button in the Solid style turns a
@@ -667,11 +709,12 @@ All notable changes to Tarn are documented in this file. The format is based on
   WebKit tabs, instead of only highlighting the matches until you press Enter.
 - On Windows, Settings › Extensions no longer speaks of Safari extensions and the Mac App Store
   when none are installed, and says which extensions "Allow extensions on every site" covers there.
-- On Windows, a page that closes its own window, such as a sign-in pop-up once you are signed in,
-  closes its tab instead of leaving it open on a blank page; a link peek, an extension's sign-in
-  window or an extension's pop-up that closes itself closes too.
-- On macOS and Windows, switching to a space with no tabs, such as a new private space, puts the
-  cursor in its start page's field, so you can type an address straight away.
+- On Windows, Linux, iOS and Android, a page that closes its own window, such as a sign-in pop-up
+  once you are signed in, closes its tab instead of leaving it open on a blank page; on Windows a
+  link peek, an extension's sign-in window or an extension's pop-up that closes itself closes too.
+- On macOS, Windows, Linux and the iPad and Android tablet layouts, switching to a space with no
+  tabs, such as a new private space, puts the cursor in its start page's field, so you can type an
+  address straight away.
 - On Windows, the keyboard shortcuts sheet and tooltips name Page Up, Page Down, the arrow keys,
   Enter, Backspace and Delete in words instead of Mac symbols, and a long list of keys wraps
   inside its column instead of running over the next one.
