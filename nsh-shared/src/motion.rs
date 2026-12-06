@@ -235,6 +235,33 @@ pub fn popping_up<E: Element>(element: E) -> E {
     element.bind_motion(&popup_in())
 }
 
+/// `popping_up` for a pop-up kept on screen while it goes (`presence_with`): once `leaving` turns
+/// on it fades and sinks `POPUP_TRAVEL` over `EXIT`, and stands in place again if it comes back
+/// first. Reduce Motion keeps it still.
+pub fn popping_up_while<E: Element>(element: E, leaving: impl Fn() -> bool + 'static) -> E {
+    let rise = popup_in();
+    let was = Cell::new(false);
+    effect(move || {
+        let now = leaving();
+        if was.replace(now) == now {
+            return;
+        }
+        untracked(|| {
+            if now && !reduced() {
+                drop(rise.play(sinking()));
+            } else if !now {
+                rise.stop();
+                rise.reset();
+            }
+        });
+    });
+    element.bind_motion(&rise)
+}
+
+fn sinking() -> MotionSpec {
+    eased(EXIT).values(MotionChannel::Opacity, [1., 0.]).values(MotionChannel::TranslateY, [0., POPUP_TRAVEL])
+}
+
 pub fn layout(duration: Duration) -> LayoutTransition {
     LayoutTransition::new(LayoutCurve::EaseOut, ms(duration))
 }
@@ -1439,6 +1466,14 @@ mod tests {
         assert!(rise.iter().any(|y| *y < 0.), "it swings past its place");
         assert!(shown.windows(2).all(|w| w[0] <= w[1] && w[1] <= 1.));
         assert_eq!(spec.timing.duration_ms, ms(SETTLE));
+    }
+
+    #[test]
+    fn a_popup_fades_and_sinks_as_it_goes() {
+        let spec = sinking();
+        let ends: Vec<_> = spec.tracks.iter().map(|(channel, frames)| (*channel, nsh_core::animation::keyframe_ends(frames, &spec.timing))).collect();
+        assert_eq!(ends, [(MotionChannel::Opacity, Some((1., 0.))), (MotionChannel::TranslateY, Some((0., POPUP_TRAVEL)))]);
+        assert_eq!(spec.timing.duration_ms, ms(EXIT));
     }
 
     #[test]

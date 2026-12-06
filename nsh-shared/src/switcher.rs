@@ -64,11 +64,11 @@ pub fn strip(
                 .items_center()
                 .justify_center()
                 .overflow_hidden()
-                .opacity(if on { 1. } else { 0.72 })
-                .child(match card.snapshot {
-                    Some(png) => image(png).w_full().h_full().into_element(),
-                    None => site_tile(card.icon, &card.host, ICON).into_element(),
-                });
+                .opacity(if on { 1. } else { 0.72 });
+            let still = match card.snapshot {
+                Some(png) => still.child(image(png).w_full().h_full().object_fit(ResizeMode::Cover)),
+                None => still.child(site_tile(card.icon, &card.host, ICON)),
+            };
             let still = view()
                 .p(px(RING))
                 .rounded(px(RADIUS_TILE + RING))

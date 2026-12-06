@@ -425,6 +425,10 @@ impl Browser {
         self.toast = queue.pop();
     }
 
+    pub fn toasts_behind(&self) -> Vec<Toast> {
+        self.toasts_waiting.iter().take(browser_core::motion::STACK_SHOWN - 1).cloned().collect()
+    }
+
     pub fn expire_toast(&mut self, serial: u64) {
         if self.toast.as_ref().is_some_and(|t| t.serial == serial) {
             self.dismiss_toast();

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use browser_core::https_page::{Failure, HttpsPage, Upgrade};
+use browser_core::prompts::Prompt;
 use browser_core::tabs::TabKey;
 use serde_json::{Value, json};
 use shield::{Category, ShieldLevel};
@@ -30,6 +31,8 @@ pub struct LinkPeek {
     /// For an extension's sign-in window: its request and the redirect it stops at
     /// (`router::auth_stops`) without loading it.
     pub auth: Option<(u64, String)>,
+    /// The page's `alert`, `confirm` or `prompt`, asked in the peek's own card.
+    pub prompt: Option<Prompt>,
 }
 
 impl Browser {
@@ -83,8 +86,18 @@ impl Browser {
     fn show_peek(&mut self, opener: Option<TabKey>, profile: (bool, Id), space: Option<Id>, url: &str, link: bool) {
         let seq = self.next_seq();
         let level = self.core.level(profile.0, profile.1, Url::parse(url).ok().as_ref()).unwrap_or_default();
-        self.link_peek =
-            Some(LinkPeek { opener, profile, space, url: url.to_owned(), title: String::new(), load: (url.to_owned(), seq), level, link, auth: None });
+        self.link_peek = Some(LinkPeek {
+            opener,
+            profile,
+            space,
+            url: url.to_owned(),
+            title: String::new(),
+            load: (url.to_owned(), seq),
+            level,
+            link,
+            auth: None,
+            prompt: None,
+        });
     }
 
     /// Loads `url` in a fresh view of the open peek or mini window: the page it shows would judge
@@ -137,9 +150,16 @@ impl Browser {
                 }
                 self.link_peek_to_tab();
             }
+            // A mini window or a burner tab declines, so a page never raises a window or replaces a tab.
             "prompt" => {
-                if let Some(id) = data["id"].as_u64() {
-                    self.peek_outbox.push(("answer", json!({ "id": id, "accept": false })));
+                let asks = !self.mini_window() && !self.model.burner_shown() && self.link_peek.as_ref().is_some_and(|p| p.prompt.is_none());
+                match (Prompt::from_event(data).filter(|p| asks && matches!(p.kind.as_str(), "alert" | "confirm" | "text")), self.link_peek.as_mut()) {
+                    (Some(prompt), Some(peek)) => peek.prompt = Some(prompt),
+                    _ => {
+                        if let Some(id) = data["id"].as_u64() {
+                            self.peek_outbox.push(("answer", json!({ "id": id, "accept": false })));
+                        }
+                    }
                 }
             }
             _ => {}
@@ -153,6 +173,13 @@ impl Browser {
             "title" => peek.title = text("title"),
             _ => {}
         }
+    }
+
+    /// Answers the peek's dialog, or with `silence` blocks the page's further ones.
+    pub fn answer_peek_prompt(&mut self, accept: bool, text: &str, silence: bool) {
+        let Some(prompt) = self.link_peek.as_mut().and_then(|p| p.prompt.take()) else { return };
+        let args = if silence { prompt.silence() } else { prompt.answer(accept, Some(text.to_owned()), None, None) };
+        self.peek_outbox.push(("answer", args));
     }
 
     /// A warning or an HTTPS page the mini window's load needs; the tab shows it.

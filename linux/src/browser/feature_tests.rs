@@ -1441,8 +1441,15 @@ fn a_shift_clicked_link_peeks_in_the_openers_profile_and_moves_into_a_tab() {
     assert!(crate::snapshot::snapshot(&b, false).link_peek.is_none(), "hidden while a panel covers the page");
     b.on_peek_event("committed", &json!({ "url": "https://b.test/next", "title": "Next" }));
     assert_eq!(crate::snapshot::snapshot(&b, true).link_peek.map(|p| (p.host, p.title)), Some(("b.test".into(), "Next".into())));
-    b.on_peek_event("prompt", &json!({ "id": 4, "kind": "alert", "origin": "https://b.test" }));
-    assert_eq!(b.peek_outbox, vec![("answer", json!({ "id": 4, "accept": false }))], "the peek's dialogs are declined");
+    b.on_peek_event("prompt", &json!({ "id": 4, "kind": "text", "origin": "https://b.test" }));
+    assert!(b.peek_outbox.is_empty(), "the peek asks its dialog in its own card");
+    assert_eq!(crate::snapshot::snapshot(&b, true).link_peek.and_then(|p| p.prompt).map(|p| p.id), Some(4));
+    b.on_peek_event("prompt", &json!({ "id": 5, "kind": "camera", "origin": "https://b.test" }));
+    assert_eq!(b.peek_outbox, vec![("answer", json!({ "id": 5, "accept": false }))], "a permission or a second dialog is declined");
+    b.peek_outbox.clear();
+    b.answer_peek_prompt(true, "yes", false);
+    assert_eq!(b.peek_outbox, vec![("answer", json!({ "id": 4, "accept": true, "text": "yes" }))]);
+    assert!(b.link_peek.as_ref().is_some_and(|p| p.prompt.is_none()));
     b.link_peek_to_tab();
     assert!(b.link_peek.is_none());
     assert_eq!(b.model.tabs.len(), 2);
@@ -1564,6 +1571,8 @@ fn a_single_link_from_another_app_opens_in_a_mini_window_that_moves_into_its_rou
     assert!(!b.open_app_links(&links(&["https://b.test/"])), "a second link while one shows opens as a tab");
     assert_eq!(b.model.tabs.len(), before + 1);
     assert!(b.mini_window(), "switching tabs leaves the mini window");
+    b.on_peek_event("prompt", &json!({ "id": 9, "kind": "confirm", "origin": "https://docs.test" }));
+    assert_eq!(std::mem::take(&mut b.peek_outbox), vec![("answer", json!({ "id": 9, "accept": false }))], "a mini window declines its dialogs");
 
     b.on_peek_event("committed", &json!({ "url": "https://docs.test/b", "title": "B" }));
     b.link_peek_to_tab();

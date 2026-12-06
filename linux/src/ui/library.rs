@@ -778,7 +778,18 @@ fn mark_row(ui: Ui, marks: &[Bookmark], mark: &Bookmark, edit: Option<MarkEdit>,
                     .into_iter()
                     .map(|f| pill(bounded_title(&f.title), to(Some(f.id))).disabled(parent == Some(f.id)).into_element()),
             );
-            Some(view().flex_col().gap_1().child(note("Move to folder")).child(view().flex_row().flex_wrap().gap_2().children(targets)))
+            let searching = ui.mark_query.with_untracked(|q| !q.trim().is_empty());
+            let step = |name: &'static str, up: bool| {
+                let to = bookmarks::step(marks, id, up).filter(|_| !searching);
+                pill(name, move || {
+                    if let Some((target, place)) = to {
+                        act(ui, move |b| b.drop_bookmark(id, target, place));
+                    }
+                })
+                .disabled(to.is_none())
+            };
+            let order = view().flex_row().gap_2().child(step("Move Up", true)).child(step("Move Down", false));
+            Some(view().flex_col().gap_1().child(order).child(note("Move to folder")).child(view().flex_row().flex_wrap().gap_2().children(targets)))
         }
         _ => asked,
     };

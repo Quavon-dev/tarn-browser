@@ -109,6 +109,8 @@ pub struct ViewItem {
     pub pane: Option<usize>,
 }
 
+pub type SwitcherCard = (TabKey, String, String);
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct PeekItem {
     pub view: ViewItem,
@@ -118,6 +120,7 @@ pub struct PeekItem {
     pub insecure: bool,
     /// The redirect an extension's sign-in window stops at; `Null` for a peek or mini window.
     pub auth_redirect: Value,
+    pub prompt: Option<browser_core::prompts::Prompt>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -185,6 +188,8 @@ pub struct Snapshot {
     pub agent: Option<browser_core::agent::control::Banner>,
     pub folders: Vec<(Id, String)>,
     pub toast: Option<crate::browser::Toast>,
+    /// The toasts waiting behind the one shown, as many as the stack draws.
+    pub toasts_behind: Vec<crate::browser::Toast>,
     pub link: Option<(TabKey, String)>,
     pub reader: Option<crate::browser::ReaderView>,
     pub article: bool,
@@ -198,8 +203,8 @@ pub struct Snapshot {
     pub quick_links: Option<(std::rc::Rc<Vec<browser_core::quick_links::QuickLink>>, bool)>,
     pub link_peek: Option<PeekItem>,
     pub mini_window: Option<PeekItem>,
-    /// The recent-tab switcher's cards (host and title) and the selected one.
-    pub switcher: Option<(Vec<(String, String)>, usize)>,
+    /// The recent-tab switcher's cards (tab, host and title) and the selected one.
+    pub switcher: Option<(Vec<SwitcherCard>, usize)>,
     pub fullscreen: bool,
     pub devtools: bool,
     pub responsive: Option<devkit::responsive::Preset>,
@@ -533,7 +538,7 @@ fn peek_item(b: &Browser) -> Option<PeekItem> {
     };
     let tab = if peek.opener.is_some() { format!("{}{PEEK_TAB}", view.opener) } else { format!("{private}{MINI_TAB}{}", peek.profile.1) };
     let auth_redirect = peek.auth.as_ref().map_or(Value::Null, |(_, redirect)| Value::from(redirect.clone()));
-    Some(PeekItem { view, tab, title: browser_core::text::bounded_title(&peek.title), host, insecure, auth_redirect })
+    Some(PeekItem { view, tab, title: browser_core::text::bounded_title(&peek.title), host, insecure, auth_redirect, prompt: peek.prompt.clone() })
 }
 
 #[cfg(test)]
@@ -613,6 +618,7 @@ pub fn snapshot_with(b: &Browser, web_shown: bool, heavy: &HashSet<TabKey>) -> S
         agent: b.agent_banner.clone(),
         folders: b.model.folders.iter().map(|f| (f.id, f.name.clone())).collect(),
         toast: b.toast.clone(),
+        toasts_behind: b.toasts_behind(),
         link: b
             .hovered_link
             .get()
@@ -635,7 +641,9 @@ pub fn snapshot_with(b: &Browser, web_shown: bool, heavy: &HashSet<TabKey>) -> S
         mini_window,
         switcher: b.switcher.as_ref().filter(|open| open.shown).map(|open| {
             let card = |key: &TabKey| {
-                b.model.tab(*key).map(|t| (crate::ui::host_of(&t.url), browser_core::text::bounded_title(&tab_label(t, b, *key)))).unwrap_or_default()
+                let (host, title) =
+                    b.model.tab(*key).map(|t| (crate::ui::host_of(&t.url), browser_core::text::bounded_title(&tab_label(t, b, *key)))).unwrap_or_default();
+                (*key, host, title)
             };
             (open.order.iter().map(card).collect(), open.index)
         }),

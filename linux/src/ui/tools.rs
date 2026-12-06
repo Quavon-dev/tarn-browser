@@ -18,6 +18,7 @@ use crate::speech::{self, SPEEDS};
 use crate::theme::{ROW_HEIGHT, Theme};
 use nsh_core::{RevealOptions, ScrollAlignment};
 use store::TabKind;
+use tarn_nsh_shared::motion::Smooth;
 
 const TOAST_TIME: Duration = Duration::from_secs(5);
 /// A toast with a button stays longer, so there is time to reach it.
@@ -646,27 +647,46 @@ fn take_toast_action(ui: Ui) {
     act(ui, Browser::take_toast_action);
 }
 
+/// The toast, with the ones waiting behind it peeking out above, smaller and dimmer; pointing at
+/// the stack spreads it and holds the toast's clock.
 pub fn toast_bar(ui: Ui) -> AnyElement {
     let shown = computed(move || ui.snap.with(|s| s.toast.clone()));
+    let behind = computed(move || ui.snap.with(|s| s.toasts_behind.clone()));
+    let height = signal(0.);
     dynamic(move || {
         let toast = shown.get()?;
         let held = toast.held;
         let action = toast.action.map(|action| tarn_nsh_shared::controls::toast_action(action.label(), move || take_toast_action(ui)));
-        Some(
-            view().flex_row().justify_center().child(tarn_nsh_shared::motion::popping_up(
-                tarn_nsh_shared::controls::toast(toast.tone)
-                    .mt_2()
-                    .max_w(px(560.))
-                    .on_mouse_enter(move |_: &MouseEvent| hold_toast(ui, true))
-                    .on_mouse_leave(move |_: &MouseEvent| hold_toast(ui, false))
-                    .child(label(toast.text).flex_shrink(1.).number_of_lines(2))
-                    .children(action)
-                    .child(tarn_nsh_shared::controls::toast_close(
-                        move || if held { None } else { ui.toast_clock.get() },
-                        move || act(ui, |b| b.expire_toast(toast.serial)),
-                    )),
-            )),
-        )
+        let front = tarn_nsh_shared::controls::toast(toast.tone)
+            .on_layout(move |b: &Bounds<Points>| height.set(b.size.height.0))
+            .child(label(toast.text).flex_shrink(1.).number_of_lines(2))
+            .children(action)
+            .child(tarn_nsh_shared::controls::toast_close(
+                move || if held { None } else { ui.toast_clock.get() },
+                move || act(ui, |b| b.expire_toast(toast.serial)),
+            ));
+        let cards = behind.get().into_iter().enumerate().rev().map(|(ix, toast)| {
+            let place = move || browser_core::motion::stacked(ix + 1, height.get(), ui.toast_hovered.get());
+            tarn_nsh_shared::controls::toast(toast.tone)
+                .absolute()
+                .left(px(0.))
+                .right(px(0.))
+                .bottom(px(0.))
+                .translate_y(move || px(-place().0))
+                .scale(move || place().1)
+                .opacity(move || place().2)
+                .smooth()
+                .child(label(toast.text).flex_shrink(1.).number_of_lines(2))
+        });
+        let stack = view()
+            .relative()
+            .mt_2()
+            .max_w(px(560.))
+            .on_mouse_enter(move |_: &MouseEvent| hold_toast(ui, true))
+            .on_mouse_leave(move |_: &MouseEvent| hold_toast(ui, false))
+            .children(cards.collect::<Vec<_>>())
+            .child(front);
+        Some(view().flex_row().justify_center().child(tarn_nsh_shared::motion::popping_up(stack)))
     })
 }
 

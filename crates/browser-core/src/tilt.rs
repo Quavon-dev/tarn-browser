@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! A flat card seen in perspective: it leans away under the pointer, a layer on it rises off its
-//! face and it turns over. GPUI cannot transform an element, so the card is projected pixel by pixel.
+//! face and it turns over. Neither GPUI nor NSH transforms an element in 3D, so the card is projected
+//! pixel by pixel.
 
 const TILT: f32 = 0.2;
 /// The eye's distance from the card, in pixels.
@@ -24,6 +25,32 @@ pub struct Pose {
     pub flip: f32,
     /// 0 to 1; pushes the card in.
     pub press: f32,
+}
+
+const RATES: [f32; 5] = [12., 12., 8., 6.5, 25.];
+
+impl Pose {
+    /// The pose of `at`: tilt across and down, glow, flip and press.
+    pub fn at([across, down, glow, flip, press]: [f32; 5]) -> Pose {
+        Pose { tilt: (across, down), glow, flip, press }
+    }
+}
+
+/// Where the card heads: towards the pointer at `aim` while it is over it, turned over when
+/// `flipped`, pushed in while `pressed`.
+pub fn goal(aim: Option<(f32, f32)>, flipped: bool, pressed: bool) -> [f32; 5] {
+    let flip = if flipped { 1. } else { 0. };
+    match aim {
+        Some((across, down)) => [across, down, 1., flip, if pressed { 1. } else { 0. }],
+        None => [0., 0., 0., flip, 0.],
+    }
+}
+
+/// `at` eased towards `goal` over `passed` seconds, at most a frame's worth, each part at its
+/// own rate; a part lands once it is close.
+pub fn eased(at: [f32; 5], goal: [f32; 5], passed: f32) -> [f32; 5] {
+    let passed = passed.clamp(0., 0.05);
+    std::array::from_fn(|i| if (goal[i] - at[i]).abs() < 0.002 { goal[i] } else { at[i] + (goal[i] - at[i]) * (1. - (-passed * RATES[i]).exp()) })
 }
 
 /// The card as straight-alpha BGRA, `margin` pixels larger than `front` on every side. `back` is
@@ -111,4 +138,32 @@ pub fn frame(front: &Texture, back: &Texture, raised: (&Texture, f32, f32, f32),
             [c[2] / a, c[1] / a, c[0] / a, c[3]].map(|v| (v * 255.).round().clamp(0., 255.) as u8)
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_card_at_rest_fills_its_place_in_the_frame() {
+        let face = [255u8; 4 * 4 * 4];
+        let tex = Texture { rgba: &face, width: 4, height: 4 };
+        let out = frame(&tex, &tex, (&tex, 0., 0., 0.), 2, &Pose::at(goal(None, false, false)));
+        assert_eq!(out.len(), 8 * 8 * 4);
+        let alpha = |x: usize, y: usize| out[(y * 8 + x) * 4 + 3];
+        assert_eq!((alpha(4, 4), alpha(0, 0)), (255, 0), "the card inside its margin, nothing around it");
+    }
+
+    #[test]
+    fn the_pose_eases_towards_the_pointer_and_lands() {
+        let goal = goal(Some((1., -0.5)), true, false);
+        assert_eq!(goal, [1., -0.5, 1., 1., 0.]);
+        let mut at = [0.; 5];
+        at = eased(at, goal, 0.016);
+        assert!(at.iter().zip(goal).all(|(a, g)| a.abs() <= g.abs()) && at[0] > 0.);
+        for _ in 0..200 {
+            at = eased(at, goal, 1.);
+        }
+        assert_eq!(at, goal);
+    }
 }
