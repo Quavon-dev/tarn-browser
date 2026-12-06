@@ -173,6 +173,7 @@ pub struct Browser {
     pub player: browser_core::media::Player,
     /// The tab and committed address Insert Snippet opened on.
     snippet_page: Option<(TabKey, String)>,
+    pub find_after_load: Option<TabKey>,
     pub swipe: swipe::Swipe,
     pub released: Vec<crate::data::StoreKey>,
     pub retired: Vec<String>,
@@ -301,6 +302,7 @@ impl Browser {
             keeping: HashMap::new(),
             player: Default::default(),
             snippet_page: None,
+            find_after_load: None,
             swipe: Default::default(),
             released: Vec::new(),
             retired: Vec::new(),
@@ -1197,6 +1199,9 @@ impl Browser {
             "committed" | "finished" => {
                 if name == "committed" {
                     self.hovered_link.set(key, None);
+                    if self.model.active == Some(key) {
+                        self.find_after_load = Some(key);
+                    }
                 }
                 self.on_page(key, name == "finished", data);
             }

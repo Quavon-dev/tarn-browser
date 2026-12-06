@@ -321,6 +321,17 @@ fn act_dyn(ui: Ui, f: &mut dyn FnMut(&mut Browser), rebuild: bool) {
             b.outbox.extend(before.map(|prev| (prev, "clearFind", serde_json::Value::Null)));
             b.clear_find();
             b.find_typed(text);
+            b.find_after_load = b.model.active.filter(|k| b.pages.get(k).is_none_or(|p| p.loading));
+        }
+        match find_text.as_deref() {
+            None => b.find_after_load = None,
+            Some(text) => {
+                if b.find_after_load.is_some_and(|k| b.model.active == Some(k) && b.pages.get(&k).is_some_and(|p| !p.loading)) {
+                    b.find_after_load = None;
+                    b.clear_find();
+                    b.find_typed(text);
+                }
+            }
         }
         let to_screen = browser_core::split::on_screen(b.shown_split(), b.model.active);
         let panes_move = browser_core::split::follows(&on_screen, &to_screen).then_some((on_screen, to_screen));
