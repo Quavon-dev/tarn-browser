@@ -505,6 +505,7 @@ fn apply(f: impl FnOnce(&mut AppShell) -> Vec<Effect>) -> (Vec<Effect>, Option<P
         let panes = (window().width.0 >= WIDE_LAYOUT && !split::resizing() && browser_core::split::follows(&shares, &to)).then_some((shares, to));
         shell.model.seen();
         effects.extend(shell.settle_media(before));
+        effects.extend(shell.settle_pip());
         effects.extend(shell.take_effects());
         (effects, panes)
     })

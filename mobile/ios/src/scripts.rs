@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use block2::RcBlock;
-use engine::page_scripts::{self, PICKER};
+use engine::page_scripts::{self, PICKER, PipMode};
 use engine::view_policy::SnapshotArea;
 use objc2::MainThreadOnly;
 use objc2::rc::Retained;
@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 use shield::ShieldLevel;
 
 use crate::component::Inner;
+use crate::webkit::WebView;
 
 const CANCEL_PICK: &str = "if (window.tarnPick) window.tarnPick();";
 const TAPPABLE: &str = "const tarnRoot = document.documentElement, tarnTap = () => {};\ntarnRoot.addEventListener('click', tarnTap, true);\ntry {\n";
@@ -42,6 +43,20 @@ fn save_download(name: &str, data: &NSData) -> Result<String, String> {
         .map_err(|e| e.to_string())
 }
 
+/// `WKMediaPlaybackStatePlaying`.
+const MEDIA_PLAYING: isize = 1;
+
+fn run_in_shell_world(web: &WebView, body: &str, done: impl Fn(String) + 'static) {
+    // SAFETY: main thread (the web view is main-thread only); the script runs in the shell's isolated world, not the page's.
+    let world = unsafe { WKContentWorld::defaultClientWorld(web.mtm()) };
+    let block = RcBlock::new(move |value: *mut AnyObject, _error: *mut NSError| {
+        // SAFETY: WebKit passes the script's result, or null, on the main thread for the duration of the call.
+        let text = unsafe { value.as_ref() }.and_then(|v| v.downcast_ref::<NSString>()).map(|s| s.to_string()).unwrap_or_default();
+        done(text);
+    });
+    web.call_async(&NSString::from_str(body), None, None, &world, Some(&block));
+}
+
 pub(crate) fn fnv(text: &str) -> u64 {
     text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
 }
@@ -56,14 +71,30 @@ impl Inner {
     fn run(&self, body: Option<String>, done: impl Fn(String) + 'static) {
         let web = self.web().filter(|_| !self.locked());
         let (Some(web), Some(body)) = (web, body) else { return done(String::new()) };
-        // SAFETY: main thread (marker); the script runs in the shell's isolated world, not the page's.
-        let world = unsafe { WKContentWorld::defaultClientWorld(self.mtm) };
-        let block = RcBlock::new(move |value: *mut AnyObject, _error: *mut NSError| {
-            // SAFETY: WebKit passes the script's result, or null, on the main thread for the duration of the call.
-            let text = unsafe { value.as_ref() }.and_then(|v| v.downcast_ref::<NSString>()).map(|s| s.to_string()).unwrap_or_default();
-            done(text);
+        run_in_shell_world(&web, &body, done);
+    }
+
+    /// Entering asks WebKit first whether the page plays, so a page that plays nothing gets no
+    /// script, and with it no gesture, when its tab leaves the screen.
+    fn picture_in_picture(&self, args: &Value, done: impl Fn(String) + 'static) {
+        let mode = match args.get("mode").and_then(Value::as_str) {
+            Some("enter") => PipMode::Enter,
+            Some("exit") => PipMode::Exit,
+            _ => PipMode::Toggle,
+        };
+        if mode != PipMode::Enter {
+            return self.run(Some(page_scripts::picture_in_picture_script(mode)), done);
+        }
+        let Some(web) = self.web().filter(|_| !self.locked()) else { return done(String::new()) };
+        let (page, done) = (web.clone(), Rc::new(done));
+        let handler = RcBlock::new(move |state: isize| match state {
+            MEDIA_PLAYING => {
+                let done = done.clone();
+                run_in_shell_world(&page, &page_scripts::picture_in_picture_script(PipMode::Enter), move |text| done(text));
+            }
+            _ => done("none".into()),
         });
-        web.call_async(&NSString::from_str(&body), None, None, &world, Some(&block));
+        web.request_playback_state(&handler);
     }
 
     /// In the shell's world, so the page cannot lift the password and card field guard.
@@ -151,6 +182,9 @@ impl Inner {
                 let body =
                     args.get("text").and_then(Value::as_str).filter(|t| t.len() <= browser_core::snippets::MAX_SNIPPET).map(page_scripts::insert_text_script);
                 self.run(body, move |answer| context.emit("textInserted", json!({ "seq": seq, "inserted": browser_core::snippets::inserted(&answer) })));
+            }
+            "pictureInPicture" => {
+                self.picture_in_picture(args, move |text| context.emit("pictureInPicture", json!({ "seq": seq, "url": shown, "text": text })))
             }
             "media" => self.run(browser_core::page_ops::media_command(args).map(page_scripts::media_command_script), |_| {}),
             "mute" => self.run(Some(page_scripts::mute_script(args.get("muted").and_then(Value::as_bool) == Some(true))), |_| {}),

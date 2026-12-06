@@ -49,6 +49,7 @@ abstract class ShellActivity extends Activity {
     protected void onResume() {
         super.onResume();
         Host.activity = this;
+        Host.showWallpaper(this);
     }
 
     @Override
