@@ -388,6 +388,21 @@ impl Ui {
         });
     }
 
+    /// Switches to space `ix`. An empty space opens its start field where a keyboard is at hand;
+    /// on touch the keyboard stays closed, since it would cover the space the user just chose.
+    pub fn choose_space(self, ix: usize) {
+        let mut empty = false;
+        self.act(|s| {
+            empty = s.choose_space(ix, browser_core::now());
+            Vec::new()
+        });
+        if empty && self.mac.get_untracked() {
+            self.show(Screen::Browse);
+            self.new_tab.set(false);
+            self.edit_address();
+        }
+    }
+
     pub fn edit_address(self) {
         if self.mac.get_untracked() {
             mac::open_palette(self);

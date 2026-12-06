@@ -811,14 +811,15 @@ impl<D: Platform> Shell<D> {
         !D::private_process()
     }
 
-    pub fn switch_space(&mut self, ix: usize) {
+    /// Whether the space had no tab, so the switch opened an empty one.
+    pub fn switch_space(&mut self, ix: usize) -> bool {
         if !self.model.spaces.get(ix).is_some_and(Self::shows) {
-            return;
+            return false;
         }
         let _span = (ix != self.model.space_ix).then(|| engine::startup::span(engine::startup::SPACE_SWITCH)).flatten();
         let leaving_burner = self.in_burner() && ix != self.model.space_ix;
         if self.model.switch_space(&self.core, ix).is_none() {
-            return;
+            return false;
         }
         if leaving_burner {
             self.drop_burner();
@@ -834,9 +835,13 @@ impl<D: Platform> Shell<D> {
         }
         self.ensure_extensions();
         match self.model.pick(|_| false) {
-            Some(key) => self.activate(key),
+            Some(key) => {
+                self.activate(key);
+                false
+            }
             None => {
                 self.new_tab(None);
+                true
             }
         }
     }
@@ -926,7 +931,8 @@ impl<D: Platform> Shell<D> {
         self.model.closed_tabs.retain(&self.model.spaces);
         if self.model.current_space().is_none() {
             let ix = self.model.spaces.iter().position(|s| Some((s.private, s.space.profile_id)) == profile).unwrap_or(0);
-            return self.switch_space(ix);
+            self.switch_space(ix);
+            return;
         }
         self.model.reload_space(&self.core);
         if self.model.active.is_some_and(|k| gone.contains(&k)) {

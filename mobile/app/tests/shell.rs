@@ -1844,3 +1844,16 @@ fn a_page_that_closes_its_window_closes_its_tab() {
     assert_eq!(shell.tab_count(), 1);
     assert_ne!(shell.model.active, Some(popup));
 }
+
+#[test]
+fn switching_to_a_space_without_tabs_says_it_opened_an_empty_one() {
+    let (_dir, mut shell) = open();
+    assert!(add_space(&mut shell, "Work"));
+    let work = shell.model.space_ix;
+    let tab = active(&shell);
+    assert!(!shell.choose_space(0, 1), "Home still has its tab");
+    shell.core.disk.delete_tab(tab.id).unwrap();
+    shell.model.reload_spaces(&shell.core);
+    assert!(shell.choose_space(work, 2));
+    assert_eq!(shell.tab_count(), 1);
+}

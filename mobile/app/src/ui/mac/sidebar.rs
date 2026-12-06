@@ -507,7 +507,7 @@ fn space_items(bar: Bar) -> Vec<AnyElement> {
         .map(|(to, name, current)| {
             menu_check(name, current, move || {
                 bar.menu.set(None);
-                act(bar.ui, |s| s.choose_space(to, browser_core::now()));
+                bar.ui.choose_space(to);
             })
             .into_element()
         })
@@ -1458,7 +1458,7 @@ fn space_dots(bar: Bar) -> View {
     });
     let pick = move |ix| {
         motion::space_switch();
-        act(ui, move |s| s.choose_space(ix, browser_core::now()));
+        ui.choose_space(ix);
     };
     tarn_nsh_shared::sidebar::space_dots(dots, more, pick, move || open_menu(bar, Target::Space, Point::new(Points(0.), Points(0.))))
 }
@@ -1539,11 +1539,9 @@ pub(super) fn sidebar(ui: Ui) -> impl IntoElement {
                     swipe.set(state);
                     if let Some(step) = step {
                         tarn_nsh_shared::motion::space_switch();
-                        act(ui, |s| {
-                            if let Some(ix) = s.neighbour_space(step) {
-                                s.choose_space(ix, browser_core::now());
-                            }
-                        });
+                        if let Some(ix) = ui.read(|s| s.neighbour_space(step)) {
+                            ui.choose_space(ix);
+                        }
                     }
                 })
                 .child(tile_row)

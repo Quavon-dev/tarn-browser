@@ -371,11 +371,11 @@ impl<D: Platform> Shell<D> {
         self.model.reload_space(&self.core);
     }
 
-    pub fn choose_space(&mut self, ix: usize, now: i64) {
+    pub fn choose_space(&mut self, ix: usize, now: i64) -> bool {
         if ix != self.model.space_ix {
             self.switched_at = Some(now);
         }
-        self.switch_space(ix);
+        self.switch_space(ix)
     }
 
     pub fn follow_schedule(&mut self, weekday: u8, hour: u8, now: i64) -> bool {
