@@ -24,8 +24,14 @@ use crate::data::Platform;
 pub const SUGGESTIONS: usize = 6;
 /// A phone or tablet keeps six tabs live unless Settings says otherwise, where the desktop clients keep ten.
 pub const LIVE_TABS_DEFAULT: usize = 1;
-pub const FILTER_SWITCHES: [(&str, &str, bool); 4] =
-    [("block_ads", "Ads", true), ("block_trackers", "Trackers", true), ("block_annoyances", "Cookie banners", true), ("block_malware", "Malware", true)];
+pub const FILTER_SWITCHES: [(&str, &str, bool); 6] = [
+    ("block_ads", "Ads", true),
+    ("block_trackers", "Trackers", true),
+    ("block_annoyances", "Cookie banners", true),
+    ("block_malware", "Malware", true),
+    ("block_popups", "Pop-ups and ad redirects", true),
+    ("block_adult", "Adult content", false),
+];
 pub const BURNER_PREFIX: &str = "burner:";
 /// What Android's main process writes into a new private session's data folder before starting it: `prefs::looks` of the main store.
 pub const LOOKS_FILE: &str = "looks.json";

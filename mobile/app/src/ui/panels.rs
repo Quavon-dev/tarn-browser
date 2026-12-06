@@ -1313,7 +1313,7 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
                                                     *name,
                                                     move || ui.read_data(|s| s.filter_switch(key)),
                                                     move || {
-                                                        if *key == "block_malware" {
+                                                        if browser_core::site::SET_SWITCHES.iter().any(|(_, set, _)| set == key) {
                                                             let mut change = None;
                                                             ui.act(|s| {
                                                                 change = Some(s.toggle_set_switch(key));
