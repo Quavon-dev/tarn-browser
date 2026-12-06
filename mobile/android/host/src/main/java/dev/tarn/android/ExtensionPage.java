@@ -223,6 +223,17 @@ final class ExtensionPage implements NshComponent {
 
     private final class Client extends WebViewClient {
         @Override
+        public void onPageFinished(WebView view, String url) {
+            if (view != web) return;
+            view.evaluateJavascript("(() => {" + Native.popupSizeScript() + "})()", result -> {
+                String text = TarnWebView.decoded(result);
+                Map<String, Object> data = new LinkedHashMap<>();
+                data.put("text", text == null ? "" : text);
+                if (!destroyed) context.emit("extensionPopupSize", data);
+            });
+        }
+
+        @Override
         public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
             if (!request.isForMainFrame() && "about".equals(request.getUrl().getScheme())) return false;
             return !Objects.equals(host(request.getUrl().toString()), servedHost);

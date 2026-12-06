@@ -11,7 +11,7 @@ use block2::{DynBlock, RcBlock};
 use engine::tarn_ext::SCHEME;
 use nsh_platform_ios::{ComponentContext, Components, NativeComponent};
 use objc2::rc::Retained;
-use objc2::runtime::{NSObjectProtocol, ProtocolObject};
+use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject};
 use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_foundation::{NSArray, NSData, NSDictionary, NSError, NSHTTPURLResponse, NSObject, NSString, NSURL, NSURLRequest};
 use objc2_ui_kit::{UIView, UIViewAutoresizing};
@@ -26,7 +26,7 @@ use shield::rules::builtin_rules;
 use url::Url;
 
 use crate::data::{StoreKind, store_kind};
-use crate::ext_scripts::{HANDLER, MESSAGE, PAGE_FAILED, POST, SERVERS, page_script};
+use crate::ext_scripts::{HANDLER, MESSAGE, PAGE_FAILED, POPUP_SIZE, POST, SERVERS, page_script};
 use crate::webkit::WebView;
 use crate::{stores, tarn_ext};
 
@@ -329,6 +329,21 @@ impl Page {
         self.evaluate(built, &script);
     }
 
+    /// Tells the shell how large the page asks to be (`page_scripts::POPUP_SIZE_SCRIPT`).
+    fn measure(&self) {
+        let built = self.built.borrow();
+        let Some(built) = built.as_ref() else { return };
+        let context = self.context.clone();
+        // SAFETY: main thread (marker); the script runs in the shell's isolated world, not the page's.
+        let world = unsafe { WKContentWorld::defaultClientWorld(self.mtm) };
+        let block = RcBlock::new(move |value: *mut AnyObject, _error: *mut NSError| {
+            // SAFETY: WebKit passes the script's result, or null, on the main thread for the duration of the call.
+            let text = unsafe { value.as_ref() }.and_then(|v| v.downcast_ref::<NSString>()).map(|s| s.to_string()).unwrap_or_default();
+            context.emit(POPUP_SIZE, json!({ "text": text }));
+        });
+        built.web.call_async(&NSString::from_str(engine::page_scripts::POPUP_SIZE_SCRIPT), None, None, &world, Some(&block));
+    }
+
     fn evaluate(&self, built: &Built, script: &str) {
         // SAFETY: main thread (marker); the extension's own page runs in the page world.
         let world = unsafe { WKContentWorld::pageWorld(self.mtm) };
@@ -369,6 +384,13 @@ define_class!(
         fn committed(&self, _web: &WebView, _navigation: Option<&WKNavigation>) {
             if let Some(page) = self.ivars().page.upgrade() {
                 page.held.take();
+            }
+        }
+
+        #[unsafe(method(webView:didFinishNavigation:))]
+        fn finished(&self, _web: &WebView, _navigation: Option<&WKNavigation>) {
+            if let Some(page) = self.ivars().page.upgrade() {
+                page.measure();
             }
         }
     }

@@ -141,6 +141,8 @@ final class Native {
 
     static native String keepScript();
 
+    static native String popupSizeScript();
+
     static native String liveItemsScript(String page);
 
     static native String scrollScript(double x, double y);

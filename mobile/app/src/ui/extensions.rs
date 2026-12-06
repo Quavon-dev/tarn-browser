@@ -22,11 +22,11 @@ use tarn_nsh_shared::motion::Grows;
 use tarn_nsh_shared::theme::Secure;
 
 use super::{SHELL, Screen, Ui, glyph_row, label};
-use crate::extensions::{MESSAGE, PAGE_FAILED, POST, PageView, SERVERS, TICK};
+use crate::extensions::{MESSAGE, PAGE_FAILED, POPUP_SIZE, POST, PageView, SERVERS, TICK};
 use crate::platform::ext;
 use crate::theme::{TEXT_TITLE, TOUCH_TARGET, Theme};
 
-const POPUP_HEIGHT: f32 = 480.;
+const POPUP_SIZE_DEFAULT: (f32, f32) = (360., 480.);
 pub const NO_WORLDS: &str = "Content scripts are not supported by this Android System WebView. Extensions' network rules, pages and storage still work.";
 
 thread_local! {
@@ -224,6 +224,7 @@ fn page_view(ui: Ui, page: PageView, hidden: bool) -> impl IntoElement {
     PAGES.with(|p| p.borrow_mut().insert((page.install_id.clone(), page.kind), handle));
     let (profile, install_id, kind) = (page.profile, page.install_id.clone(), page.kind);
     let servers_of = install_id.clone();
+    let size = signal(POPUP_SIZE_DEFAULT);
     native("tarn.extpage")
         .element_ref(&handle)
         .prop("profile", json!(page.store_id))
@@ -245,10 +246,18 @@ fn page_view(ui: Ui, page: PageView, hidden: bool) -> impl IntoElement {
         .on_native_event(move |e: &NativeEvent| match &*e.name {
             MESSAGE => ui.act(|s| s.page_message(profile, &install_id, kind, &e.data, Instant::now())),
             PAGE_FAILED => ui.act(|s| s.extension_page_failed(profile, &install_id, kind, Instant::now())),
+            POPUP_SIZE if kind == PageKind::Popup => {
+                if let Some((w, h)) = e.data.get("text").and_then(serde_json::Value::as_str).and_then(engine::page_scripts::popup_size) {
+                    size.set((w as f32, h as f32));
+                }
+            }
             _ => {}
         })
-        .style_when(move || hidden, |s| s.hidden())
-        .style_when(move || !hidden, |s| s.h(px(POPUP_HEIGHT)).w_full())
+        .style_with(move |s| match hidden {
+            true => s.hidden(),
+            false if ui.wide() => s.h(px(size.get().1)).w(px(size.get().0)),
+            false => s.h(px(size.get().1)).w_full(),
+        })
 }
 
 /// The hidden background pages of the running extensions.

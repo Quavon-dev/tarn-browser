@@ -415,7 +415,7 @@ final class TarnWebView implements NshComponent {
         return web == null || !javaScriptOn || page == null || levelFor(page.url()) == Native.LOCKDOWN;
     }
 
-    private static String decoded(String json) {
+    static String decoded(String json) {
         if (json == null) return null;
         try {
             return new JSONTokener(json).nextValue() instanceof String text ? text : null;

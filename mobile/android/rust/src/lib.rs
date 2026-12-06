@@ -338,6 +338,11 @@ pub extern "system" fn Java_dev_tarn_android_Native_keepScript(mut env: JNIEnv, 
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_tarn_android_Native_popupSizeScript(mut env: JNIEnv, _: JClass) -> jstring {
+    java_string(&mut env, Some(engine::page_scripts::POPUP_SIZE_SCRIPT.to_owned()))
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_tarn_android_Native_liveItemsScript(mut env: JNIEnv, _: JClass, page: JString) -> jstring {
     let script = string(&mut env, &page).and_then(|p| url::Url::parse(&p).ok()).and_then(|u| engine::page_scripts::live_items_script(&u));
     java_string(&mut env, script)
