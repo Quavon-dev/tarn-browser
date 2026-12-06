@@ -351,6 +351,12 @@ decisions come from `browser_core::tarn_ext`.
   relative images and styles do not load on iOS or Android; desktop clients read the file's own folder.
 - **Gap: PDF on Android.** Android System WebView has no PDF viewer, so an opened PDF shows nothing; iOS
   WebKit shows it.
+- **Gap: saving a PDF shown as the page on iOS.** WKWebView hands the document it shows to the app
+  only through the private UI delegate call `_webView:saveDataToFile:suggestedFilename:mimeType:originatingURL:`,
+  which macOS answers (`engine::delegates`) and an App Store app may not. The public calls do not
+  return it: `createPDFWithConfiguration:` draws what the viewer shows, one page, and
+  `createWebArchiveData` keeps no document bytes (both tried in WebKit on macOS with a three-page PDF); loading the address
+  again would be a new request. Save Page as PDF in the share menu still saves that drawing.
 - **Gap: the last match after Find on Android.** `WebView.clearMatches`, the only public way to end a find,
   stops it with the selection cleared, so closing Find does not leave the last match selected as it does on
   the other clients.
