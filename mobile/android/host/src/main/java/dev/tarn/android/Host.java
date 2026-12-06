@@ -32,6 +32,9 @@ import android.os.Looper;
 import android.os.PowerManager;
 
 import androidx.core.content.FileProvider;
+import androidx.webkit.Profile;
+import androidx.webkit.ProfileStore;
+import androidx.webkit.WebViewFeature;
 
 import java.io.File;
 import java.io.IOException;
@@ -95,6 +98,14 @@ final class Host {
     /** 1 on a tablet, where a link from another app may open in a mini window ({@link MiniActivity}). */
     static int miniWindows() {
         return app != null && app.getResources().getConfiguration().smallestScreenWidthDp >= 600 ? 1 : 0;
+    }
+
+    /** Starts a renderer for the store's profile ahead of its first page, as WebKit keeps a page process ready. */
+    @Profile.ExperimentalWarmUpRendererProcess
+    static void warmUp(String store) {
+        String name = Stores.profileName(store);
+        if (name == null || name.isEmpty() || !WebViewFeature.isFeatureSupported(WebViewFeature.WARM_UP_RENDERER_PROCESS)) return;
+        ProfileStore.getInstance().getOrCreateProfile(name).warmUpRendererProcess();
     }
 
     /** Lets the wallpaper show behind the chrome while the Glass design's See-through window is on. */

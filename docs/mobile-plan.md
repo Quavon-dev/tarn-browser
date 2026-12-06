@@ -403,7 +403,9 @@ decisions come from `browser_core::tarn_ext`.
   private `_WKProcessPoolConfiguration` (`setPrewarmsProcessesAutomatically:`), which the desktop
   uses (`engine::webview::share_process_pool`); an App Store app may not call private API, and the
   public `WKProcessPool` has no such option, so a new tab starts its process when it opens. Android
-  needs none: every WebView of the app shares one renderer process, which stays up while a view exists.
+  starts the renderer of a profile's WebView profile as Tarn opens that profile, with androidx.webkit's
+  `Profile.warmUpRendererProcess` (experimental, where the WebView reports `WARM_UP_RENDERER_PROCESS`);
+  a WebView's renderer may be shared with the app's other WebViews, so later tabs find it running.
 - **Gap: the passkeys and security keys switch.** WebKit turns WebAuthn off for a page only
   through its private `_WKFeature` flags, which the desktop uses (`engine::WebView::set_passkeys`)
   and an App Store app may not call, so iOS pages keep WebKit's own WebAuthn. Android System

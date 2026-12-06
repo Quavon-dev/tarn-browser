@@ -294,6 +294,14 @@ pub fn set_see_through(on: bool) {
     let _ = on;
 }
 
+/// Starts a page process for the store's pages ahead of its first tab; only Android's WebView offers it.
+pub fn warm_up(store: String) {
+    #[cfg(target_os = "android")]
+    drop(run_on_main_thread(move || system::warm_up(&store)));
+    #[cfg(not(target_os = "android"))]
+    let _ = store;
+}
+
 /// Whether other apps hand Tarn web links: only on Android.
 pub const RECEIVES_LINKS: bool = cfg!(target_os = "android");
 

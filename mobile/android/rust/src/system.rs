@@ -98,6 +98,11 @@ pub fn mini_windows() -> bool {
     crate::host::call_int("miniWindows") == Some(1)
 }
 
+/// Starts the renderer of the store's WebView profile ahead of its first page.
+pub fn warm_up(store: &str) {
+    crate::host::call_string("warmUp", store);
+}
+
 /// Shows the wallpaper behind the window while the See-through window look asks for it.
 pub fn set_see_through(on: bool) {
     crate::host::call_string("setSeeThrough", if on { "on" } else { "" });

@@ -487,6 +487,9 @@ impl<D: Platform> Shell<D> {
     fn open_current_profile(&self) {
         if let Some((private, id)) = self.model.profile() {
             self.core.open_profile(private, id, downloads_sink);
+            if let Some(store) = self.core.profiles.borrow().get(&(private, id)).map(|rt| rt.data.store_id()) {
+                crate::platform::warm_up(store);
+            }
         }
     }
 
