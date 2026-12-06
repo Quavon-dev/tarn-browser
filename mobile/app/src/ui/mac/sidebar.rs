@@ -1622,11 +1622,13 @@ fn strip_chip(ui: Ui, (key, pinned): (TabKey, bool)) -> AnyElement {
         .h(move || px(Theme::tab_row()))
         .gap(px(8.))
         .rounded(px(Theme::radius_row()))
-        .bg(move || if active() { Theme::selected() } else { Theme::clear() })
+        .relative()
+        .bg(move || if active() && Theme::liquid().is_none() { Theme::selected() } else { Theme::clear() })
         .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Theme::pressed())))
-        .style_with(move |s| if active() { s.shadow(Theme::raise()) } else { s })
+        .style_with(move |s| if active() && Theme::liquid().is_none() { s.shadow(Theme::raise()) } else { s })
         .smooth()
         .bind_motion(&rise)
+        .child(view().absolute().inset_0().rounded(px(Theme::radius_row())).liquid_when(active))
         .child(view().w(px(GLYPH)).h(px(GLYPH)).flex_none().items_center().justify_center().child(tab_icon(ui, key, GLYPH, 14.)));
     if pinned {
         return chip.w(move || px(Theme::tab_row() + 6.)).justify_center().into_element();
