@@ -236,6 +236,14 @@ pub extern "system" fn Java_dev_tarn_android_Native_pageTextScript(mut env: JNIE
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_tarn_android_Native_pageSourceScript(mut env: JNIEnv, _: JClass, page: JString) -> jstring {
+    let script = string(&mut env, &page)
+        .and_then(|p| url::Url::parse(&p).ok())
+        .and_then(|u| engine::page_scripts::page_source_script(&u, engine::page_scripts::SOURCE_MAX_CHARS));
+    java_string(&mut env, script)
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_tarn_android_Native_iconLinksScript(mut env: JNIEnv, _: JClass, page: JString) -> jstring {
     let script = string(&mut env, &page).and_then(|p| url::Url::parse(&p).ok()).and_then(|u| engine::page_scripts::icon_links_script(&u));
     java_string(&mut env, script)

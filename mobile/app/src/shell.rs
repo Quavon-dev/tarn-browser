@@ -177,6 +177,8 @@ pub struct Shell<D: Platform> {
     pub transfers: Vec<crate::scripts::Transfer>,
     pub transfers_moved: std::time::Instant,
     pub reader: Option<crate::scripts::Reader>,
+    /// View Page Source: the tab and the markup it held.
+    pub source: Option<(TabKey, String)>,
     pub find_tabs: crate::scripts::FindTabs,
     pub picking: Option<(TabKey, u64)>,
     /// Capture Element waiting for its pick: the tab, the request and the visible page in CSS pixels.
@@ -281,6 +283,7 @@ impl<D: Platform> Shell<D> {
             transfers: Vec::new(),
             transfers_moved: std::time::Instant::now(),
             reader: None,
+            source: None,
             find_tabs: crate::scripts::FindTabs::default(),
             picking: None,
             capturing: None,
@@ -756,6 +759,9 @@ impl<D: Platform> Shell<D> {
         self.by_page.remove(&key);
         if self.reader.as_ref().is_some_and(|r| r.key == key) {
             self.reader = None;
+        }
+        if self.source.as_ref().is_some_and(|(k, _)| *k == key) {
+            self.source = None;
         }
         self.visits.remove(&key);
         self.crashed.remove(&key);

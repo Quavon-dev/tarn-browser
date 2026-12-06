@@ -24,7 +24,7 @@ use url::Url;
 use super::super::{Screen, Ui, bars};
 use crate::theme::{TEXT_TITLE, TOOLBAR_HEIGHT, Theme, themed};
 
-const OFFERED: [Command; 46] = [
+const OFFERED: [Command; 47] = [
     Command::ReturnToPinned,
     Command::OpenFile,
     Command::ReopenClosedTab,
@@ -37,6 +37,7 @@ const OFFERED: [Command; 46] = [
     Command::CaptureFullPage,
     Command::InsertSnippet,
     Command::Reader,
+    Command::ViewSource,
     Command::SaveForLater,
     Command::BurnerTab,
     Command::FindInTabs,
@@ -507,6 +508,7 @@ fn run(ui: Ui, command: Command) {
         Command::CaptureFullPage => ui.act(|s| s.capture_full_page()),
         Command::InsertSnippet => super::super::sheets::open_insert_snippet(ui),
         Command::Reader => ui.act(|s| s.open_reader()),
+        Command::ViewSource => ui.act(|s| s.view_source()),
         Command::SaveForLater => quiet(|s| {
             s.save_for_later(browser_core::now());
         }),

@@ -78,6 +78,14 @@ pub fn insert_snippet(ui: Ui) -> impl IntoElement {
         .child(rows)
 }
 
+pub fn source(ui: Ui) -> impl IntoElement {
+    dynamic(move || {
+        let markup = ui.read(|s| s.source.as_ref().map(|(_, t)| t.clone()))?;
+        let mono = if cfg!(target_os = "ios") { "Menlo" } else { "monospace" };
+        Some(text(markup).font_family(mono).text_size(px(crate::theme::TEXT_SMALL)).text_color(Theme::text).selectable(true).px_1())
+    })
+}
+
 pub fn reader(ui: Ui) -> impl IntoElement {
     let size = signal(TEXT_TITLE);
     let speaking = signal(false);
@@ -1122,6 +1130,7 @@ pub fn licence(ix: usize) -> impl IntoElement {
 pub fn heading_for(screen: Screen) -> Option<&'static str> {
     Some(match screen {
         Screen::Reader => "Reader",
+        Screen::Source => "Page Source",
         Screen::FindTabs => "Find in Tabs",
         Screen::Qr => "QR Code",
         Screen::Snippets => "Insert Snippet",

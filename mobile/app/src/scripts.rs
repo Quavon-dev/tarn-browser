@@ -32,6 +32,7 @@ pub enum Script {
     Assistant,
     AssistantTab,
     Live,
+    Source,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -308,6 +309,18 @@ impl<D: Platform> Shell<D> {
 
     pub fn close_reader(&mut self) {
         self.reader = None;
+        self.source = None;
+    }
+
+    /// Shows the active tab's markup, or the page again while it shows.
+    pub fn view_source(&mut self) -> Vec<Effect> {
+        if self.source.take().is_some() {
+            return Vec::new();
+        }
+        match self.model.active {
+            Some(key) => self.ask(key, Script::Source, "readSource", json!({})),
+            None => Vec::new(),
+        }
     }
 
     pub(crate) fn script_event(&mut self, key: TabKey, name: &str, data: &Value) -> Vec<Effect> {
@@ -342,6 +355,14 @@ impl<D: Platform> Shell<D> {
                 {
                     let page = text(data, "text");
                     self.store().set_history_text(id, visit, &url, store::clip_history_text(&page)).ok();
+                }
+            }
+            "pageSource" => {
+                if self.answer_for(key, data, Script::Source).is_some() {
+                    match text(data, "text") {
+                        t if t.is_empty() => self.notice = Some("Tarn can't read this page's source.".into()),
+                        t => self.source = Some((key, t)),
+                    }
                 }
             }
             "iconLinks" => return self.icon_links(key, data),

@@ -431,6 +431,9 @@ pub fn popup_size(answer: &str) -> Option<(f64, f64)> {
     (width.is_finite() && height.is_finite() && width > 0. && height > 0.).then(|| (width.clamp(25., 800.), height.clamp(25., 600.)))
 }
 
+/// The most of a page's markup View Page Source shows, in UTF-16 code units.
+pub const SOURCE_MAX_CHARS: usize = 512 * 1024;
+
 /// The page's markup as it is now, its doctype first and without Shield's site styles, cut after
 /// `max_chars`; empty once the tab shows another origin. It copies the document the tab holds into
 /// an inert one, so nothing is requested again and none of the page's code runs. An async function

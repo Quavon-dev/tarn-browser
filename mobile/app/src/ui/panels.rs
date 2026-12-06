@@ -100,6 +100,7 @@ fn sheet_body(ui: Ui, screen: Screen) -> Option<AnyElement> {
         Screen::Shortcuts => super::mac::shortcuts().into_element(),
         Screen::Spaces => spaces(ui).into_element(),
         Screen::Reader => sheets::reader(ui).into_element(),
+        Screen::Source => sheets::source(ui).into_element(),
         Screen::FindTabs => sheets::find_tabs(ui).into_element(),
         Screen::Qr => sheets::qr(ui).into_element(),
         Screen::Snippets => sheets::insert_snippet(ui).into_element(),

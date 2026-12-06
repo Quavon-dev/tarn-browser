@@ -70,6 +70,7 @@ pub enum Screen {
     Spaces,
     Find,
     Reader,
+    Source,
     FindTabs,
     Qr,
     Share,
@@ -1092,6 +1093,12 @@ pub fn App() -> impl IntoElement {
     effect(move || match reading() {
         Some(_) => ui.show(Screen::Reader),
         None if ui.screen.get_untracked() == Screen::Reader => ui.show(Screen::Browse),
+        None => {}
+    });
+    let source = move || ui.read(|s| s.source.as_ref().map(|(k, _)| *k));
+    effect(move || match source() {
+        Some(_) => ui.show(Screen::Source),
+        None if ui.screen.get_untracked() == Screen::Source => ui.show(Screen::Browse),
         None => {}
     });
     let follow = move || {
