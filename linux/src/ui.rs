@@ -3130,7 +3130,7 @@ fn escape(ui: Ui) {
         tools::close_reader(ui);
     } else {
         act(ui, |b| {
-            if b.toast.is_some() {
+            if b.toast().is_some() {
                 b.dismiss_toast();
             } else if b.active_page().is_some_and(|p| p.loading) {
                 b.stop();

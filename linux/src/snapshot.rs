@@ -617,7 +617,7 @@ pub fn snapshot_with(b: &Browser, web_shown: bool, heavy: &HashSet<TabKey>) -> S
         notice: b.notice.clone(),
         agent: b.agent_banner.clone(),
         folders: b.model.folders.iter().map(|f| (f.id, f.name.clone())).collect(),
-        toast: b.toast.clone(),
+        toast: b.toast().cloned(),
         toasts_behind: b.toasts_behind(),
         link: b
             .hovered_link

@@ -153,9 +153,8 @@ pub struct Browser {
     pub tab_placement: browser_core::layout::TabPlacement,
     pub notice: Option<Notice>,
     pub downloads: Vec<DownloadItem>,
-    pub toast: Option<Toast>,
+    toasts: browser_core::toast::Queue<Toast>,
     pub hovered_link: browser_core::link_status::Hovered,
-    toasts_waiting: Vec<Toast>,
     pub reader: Option<ReaderView>,
     pub articles: HashSet<TabKey>,
     pub requests: HashMap<u64, Request>,
@@ -285,9 +284,8 @@ impl Browser {
             tab_placement,
             notice: None,
             downloads: Vec::new(),
-            toast: None,
+            toasts: Default::default(),
             hovered_link: Default::default(),
-            toasts_waiting: Vec::new(),
             reader: None,
             articles: HashSet::new(),
             requests: HashMap::new(),
@@ -411,52 +409,47 @@ impl Browser {
     }
 
     fn push_toast(&mut self, mut toast: Toast) {
-        for t in self.toast.iter().chain(&self.toasts_waiting).filter(|t| !t.held && t.action != toast.action) {
+        for t in self.toasts.iter().filter(|t| !t.held && t.action != toast.action) {
             if let Some(ToastAction::Notification(n)) = &t.action {
                 crate::extensions::notification_event(n.0, &n.1, &n.2, false);
             }
         }
         self.toast_serial += 1;
         toast.serial = self.toast_serial;
-        let mut queue: Vec<Toast> = self.toast.take().into_iter().chain(std::mem::take(&mut self.toasts_waiting)).collect();
-        browser_core::toast::push_notice(&mut queue, toast, |t| t.held);
-        self.toasts_waiting = queue.split_off(1.min(queue.len()));
-        self.toast = queue.pop();
+        self.toasts.push(toast, |t| t.held);
+    }
+
+    /// The toast shown.
+    pub fn toast(&self) -> Option<&Toast> {
+        self.toasts.front(|_| true)
     }
 
     pub fn toasts_behind(&self) -> Vec<Toast> {
-        browser_core::toast::behind(self.toasts_waiting.iter().cloned(), |_| false)
+        self.toasts.behind(|_| true, true).into_iter().cloned().collect()
     }
 
     pub fn expire_toast(&mut self, serial: u64) {
-        if self.toast.as_ref().is_some_and(|t| t.serial == serial) {
+        if self.toast().is_some_and(|t| t.serial == serial) {
             self.dismiss_toast();
         }
     }
 
     /// Drops the toasts whose button is `action`, as when an extension clears its notification.
     pub fn withdraw_toast(&mut self, action: &ToastAction) -> bool {
-        let waiting = self.toasts_waiting.len();
-        self.toasts_waiting.retain(|t| t.action.as_ref() != Some(action));
-        if self.toast.as_ref().is_some_and(|t| t.action.as_ref() == Some(action)) {
-            self.toast = (!self.toasts_waiting.is_empty()).then(|| self.toasts_waiting.remove(0));
-            return true;
-        }
-        waiting != self.toasts_waiting.len()
+        self.toasts.retain(|t| t.action.as_ref() != Some(action))
     }
 
     /// Takes the toast away and shows the next one waiting; an extension's notification hears it went.
     pub fn dismiss_toast(&mut self) {
-        if let Some(ToastAction::Notification(n)) = self.toast.as_ref().and_then(|t| t.action.as_ref()) {
+        if let Some(ToastAction::Notification(n)) = self.toasts.take(|_| true).and_then(|t| t.action) {
             crate::extensions::notification_event(n.0, &n.1, &n.2, false);
         }
-        self.toast = (!self.toasts_waiting.is_empty()).then(|| self.toasts_waiting.remove(0));
     }
 
     /// A toast naming `keys` after `command` ran from a menu or the command bar, if the profile's
     /// hint throttle allows one and no other toast shows; none in a private space or a burner tab.
     pub fn offer_hint(&mut self, command: &str, keys: &str, typing: bool) {
-        if self.toast.is_some() {
+        if self.toast().is_some() {
             return;
         }
         if let Some(text) = self.core.feature_hint(self.model.profile(), command, keys, now(), typing) {
@@ -465,8 +458,7 @@ impl Browser {
     }
 
     pub fn take_toast_action(&mut self) {
-        let action = self.toast.take().and_then(|t| t.action);
-        self.dismiss_toast();
+        let action = self.toasts.take(|_| true).and_then(|t| t.action);
         match action {
             Some(ToastAction::Undo(serial)) => self.undo_close(serial),
             Some(ToastAction::UndoSort(sort)) => {

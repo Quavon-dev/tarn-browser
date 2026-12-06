@@ -359,13 +359,13 @@ fn a_cleared_extension_notification_takes_its_toast_away() {
     let note = |id: &str| (profile, "ext".to_owned(), id.to_owned());
     let (p, install, id) = note("n1");
     assert!(b.on_extension_note(&Note::Notify { profile: p, install, id, text: "Ext: hi".into() }));
-    assert!(b.toast.is_some());
+    assert!(b.toast().is_some());
     let (p, install, id) = note("n2");
     assert!(!b.on_extension_note(&Note::Unnotify { profile: p, install, id }), "another notification's id");
-    assert!(b.toast.is_some());
+    assert!(b.toast().is_some());
     let (p, install, id) = note("n1");
     assert!(b.on_extension_note(&Note::Unnotify { profile: p, install, id }));
-    assert!(b.toast.is_none());
+    assert!(b.toast().is_none());
 }
 
 #[test]
@@ -490,11 +490,11 @@ fn popups_open_as_new_tabs_and_downloads_are_listed() {
     b.on_download(key, &json!({ "id": "1", "state": "finished", "name": "a.pdf", "path": path, "url": "https://d.test/a.pdf" }), true);
     assert_eq!(b.downloads.len(), 1);
     assert_eq!(b.downloads[0].state, "finished");
-    assert_eq!(b.toast.as_ref().map(|t| (t.text.as_str(), t.held)), Some(("Downloaded “a.pdf”", false)), "a finished download floats a notice that goes");
+    assert_eq!(b.toast().map(|t| (t.text.as_str(), t.held)), Some(("Downloaded “a.pdf”", false)), "a finished download floats a notice that goes");
     assert_eq!(crate::snapshot::snapshot(&b, true).downloading, None);
     assert_eq!(b.core.disk.downloads(b.model.profile().unwrap().1).unwrap()[0].path, path);
     b.on_download(key, &json!({ "id": "2", "state": "failed", "name": "b.pdf", "message": "Network gone" }), true);
-    assert_eq!(b.toast.as_ref().map(|t| (t.text.as_str(), t.held)), Some(("Download failed: Network gone", true)), "a failure stays until dismissed");
+    assert_eq!(b.toast().map(|t| (t.text.as_str(), t.held)), Some(("Download failed: Network gone", true)), "a failure stays until dismissed");
 }
 
 #[test]
@@ -704,14 +704,29 @@ fn a_held_warning_outlasts_later_toasts_until_dismissed() {
     let (_dir, mut b) = browser();
     b.show_warning("flagged");
     b.show_toast("Zoom 110%", None);
-    assert_eq!(b.toast.as_ref().map(|t| t.text.as_str()), Some("flagged"));
-    let serial = b.toast.as_ref().unwrap().serial;
+    assert_eq!(b.toast().map(|t| t.text.as_str()), Some("flagged"));
+    let serial = b.toast().unwrap().serial;
     b.dismiss_toast();
-    assert_eq!(b.toast.as_ref().map(|t| t.text.as_str()), Some("Zoom 110%"));
+    assert_eq!(b.toast().map(|t| t.text.as_str()), Some("Zoom 110%"));
     b.show_toast("Zoom 125%", None);
-    assert_eq!(b.toast.as_ref().map(|t| t.text.as_str()), Some("Zoom 125%"), "a harmless toast gives way");
+    assert_eq!(b.toast().map(|t| t.text.as_str()), Some("Zoom 125%"), "a harmless toast gives way");
     b.expire_toast(serial);
-    assert!(b.toast.is_some(), "an old serial expires nothing");
+    assert!(b.toast().is_some(), "an old serial expires nothing");
+}
+
+#[test]
+fn withdrawing_a_toast_takes_only_the_one_with_that_button() {
+    let (_dir, mut b) = browser();
+    b.show_warning("flagged");
+    b.show_toast("Saved", Some(ToastAction::Reveal("/tmp/a".into())));
+    assert!(!b.withdraw_toast(&ToastAction::Reveal("/tmp/b".into())), "no toast has that button");
+    assert!(b.withdraw_toast(&ToastAction::Reveal("/tmp/a".into())));
+    assert_eq!(b.toast().map(|t| t.text.as_str()), Some("flagged"));
+    assert!(b.toasts_behind().is_empty());
+    b.show_toast("Saved", Some(ToastAction::Reveal("/tmp/a".into())));
+    b.dismiss_toast();
+    assert!(b.withdraw_toast(&ToastAction::Reveal("/tmp/a".into())), "the shown toast goes too");
+    assert!(b.toast().is_none());
 }
 
 #[test]
@@ -722,7 +737,7 @@ fn the_toasts_waiting_stack_behind_the_shown_one_up_to_what_the_stack_draws() {
     }
     b.show_toast("Zoom 110%", None);
     let behind: Vec<_> = b.toasts_behind().into_iter().map(|t| t.text).collect();
-    assert_eq!(b.toast.as_ref().map(|t| t.text.as_str()), Some("one"));
+    assert_eq!(b.toast().map(|t| t.text.as_str()), Some("one"));
     assert_eq!(behind, ["two", "three"]);
     assert_eq!(behind.len(), browser_core::motion::STACK_SHOWN - 1);
 }
