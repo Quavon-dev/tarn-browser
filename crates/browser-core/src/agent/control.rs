@@ -1311,11 +1311,18 @@ mod tests {
         c.call(1, None, None, Tool::WaitFor { tab: 1, text: Some("secret".into()), ms: 5000 }, "w", &ctx(&allowed, 4000));
         let e = ans(&mut c, Choice::Allow, &ctx(&allowed, 4100));
         let run = runs(&e)[0].0;
-        assert!(c.raw(run, Raw::Script(String::new()), &ctx(&allowed, 4150)).is_empty(), "the first probe is answered, so the next tick may probe");
         let moved = [page(3, "https://other.test/")];
-        assert!(runs(&c.tick(&ctx(&moved, 4200))).is_empty(), "no probe of the new site");
-        let e = c.raw(run, Raw::Script(String::new()), &ctx(&moved, 4300));
-        assert!(matches!(&replies(&e)[0].1, Outcome::Error(t) if t.contains("moved")));
+        let e = c.raw(run, Raw::Script(String::new()), &ctx(&moved, 4200));
+        assert!(matches!(&replies(&e)[0].1, Outcome::Error(t) if t.contains("moved")), "the probe out while the tab moved answers so");
+
+        let mut c = approved(Choice::Look);
+        c.call(1, None, None, Tool::TabsList, "l", &ctx(&allowed, 2000));
+        c.call(1, None, None, Tool::WaitFor { tab: 1, text: Some("secret".into()), ms: 5000 }, "w", &ctx(&allowed, 4000));
+        let e = ans(&mut c, Choice::Allow, &ctx(&allowed, 4100));
+        assert!(c.raw(runs(&e)[0].0, Raw::Script(String::new()), &ctx(&allowed, 4150)).is_empty());
+        assert!(c.tick(&ctx(&moved, 4200)).is_empty(), "between probes, no probe of the new site and no answer yet");
+        let e = c.tick(&ctx(&moved, 9200));
+        assert_eq!(replies(&e), vec![("w", Outcome::Text(TIMED_OUT.into()))], "the wait ends at its deadline");
     }
 
     #[test]
