@@ -514,6 +514,8 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
+- A new tab whose first page was still loading when Tarn quit reopens at that address instead of
+  as an empty tab, on every client.
 - On Linux, a page you open from the address field on the start page, or a tab you switch to from
   it, is no longer covered by first-run setup you left unfinished. Setup still shows on the start
   page.

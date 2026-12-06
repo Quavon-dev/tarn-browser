@@ -676,6 +676,10 @@ impl Browser {
             }
             CommandMode::Current | CommandMode::FindInTabs | CommandMode::Snippets => {
                 self.navigate(&url, window, cx);
+                if let Some(key) = self.model.active {
+                    let shown = self.views.get(&key).and_then(|v| v.committed_url());
+                    self.model.note_pending(&self.core, key, url.as_str(), shown.as_ref().map(Url::as_str));
+                }
                 if credit {
                     self.mark_typed(&url);
                 }

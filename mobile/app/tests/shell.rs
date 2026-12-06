@@ -239,6 +239,24 @@ fn an_empty_tab_closed_while_its_first_page_loads_reopens_at_that_page() {
 }
 
 #[test]
+fn a_tab_whose_first_page_never_loaded_reopens_at_it_after_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    {
+        let mut shell = TestShell::open(dir.path());
+        shell.navigate("https://a.test/");
+        finish(&mut shell, "https://a.test/", "A");
+        shell.new_tab(None);
+        shell.navigate("https://b.test/");
+        shell.open_typed_in_new_tab("https://c.test/");
+        shell.new_tab(None);
+    }
+    let shell = TestShell::open(dir.path());
+    let mut urls: Vec<_> = shell.model.tabs.iter().map(|t| t.url.as_str()).collect();
+    urls.sort();
+    assert_eq!(urls, ["", "https://a.test/", "https://b.test/", "https://c.test/"]);
+}
+
+#[test]
 fn what_new_tab_opens_gets_a_tab_and_nothing_else_does() {
     let (_dir, mut shell) = open();
     shell.navigate("https://a.test/");
@@ -983,7 +1001,7 @@ fn a_finished_load_after_a_commit_keeps_a_same_document_url() {
 }
 
 #[test]
-fn only_a_commit_saves_a_tab_url() {
+fn only_a_commit_saves_a_popups_url() {
     let (_dir, mut shell) = open();
     shell.navigate("https://public.test/");
     finish(&mut shell, "https://public.test/", "Public");
@@ -999,6 +1017,16 @@ fn only_a_commit_saves_a_tab_url() {
         shell.views().iter().all(|v| v.load.as_ref().is_none_or(|l| l.url != "https://public.test/redirect")),
         "a reopened popup does not reload its redirect as a typed load"
     );
+}
+
+#[test]
+fn reloading_a_hung_popup_saves_no_url_before_it_commits() {
+    let (_dir, mut shell) = open();
+    shell.navigate("https://public.test/");
+    finish(&mut shell, "https://public.test/", "Public");
+    shell.event(active(&shell), "popup", &json!({ "url": "https://public.test/redirect" }), 3);
+    shell.reload_hung();
+    assert_eq!(shell.model.active_tab().unwrap().url, "");
 }
 
 #[test]
@@ -1018,7 +1046,7 @@ fn a_failed_load_keeps_its_error_when_the_error_page_finishes() {
     shell.event(key, "failed", &json!({ "url": "https://nowhere.test/", "message": "host not found" }), 1);
     shell.event(key, "finished", &json!({ "url": "https://nowhere.test/", "title": "" }), 2);
     assert_eq!(shell.active_page().unwrap().error.as_deref(), Some("host not found"));
-    assert_eq!(shell.model.active_tab().unwrap().url, "");
+    assert_eq!(shell.model.active_tab().unwrap().url, "https://nowhere.test/", "a typed address is kept so a restart reopens it");
     shell.event(key, "committed", &json!({ "url": "https://nowhere.test/", "title": "Webpage not available" }), 3);
     let page = shell.active_page().unwrap();
     assert_eq!(page.error.as_deref(), Some("host not found"), "Android commits its own error page after failed");

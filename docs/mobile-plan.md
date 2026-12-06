@@ -823,12 +823,15 @@ both platforms; `tarn-mobile-android` is a member of `mobile/Cargo.toml`, `andro
 - a main-frame request Shield refused on Android was reported as `finished`, and the shell stored the refused
   URL on the tab, so restoring the tab loaded it as a user-started shell load (seen on the tablet before the
   fix: a restored tab loaded `localhost:8771/local-from-public`). Android no longer reports `finished` or a
-  commit for a URL it refused, and a tab's saved URL now comes only from a commit (see the review fixes).
+  commit for a URL it refused, and a tab's saved URL now comes from a commit, or from an address the user
+  opened while the tab shows no web page (see the review fixes).
 
 Review fixes (impact and security review of the integration): a popup tab saves no URL until it commits, so
 an evicted, reopened or relaunched tab never reloads a blocked redirect as a typed load (checked on the
 tablet: no request after a relaunch, `android/tablet/08-*`); a tab's saved URL, a closed tab's entry and the
-title are taken only from the last commit (a later `finished` updates the address shown, not the saved URL),
+title are taken from the last commit (a later `finished` updates the address shown, not the saved URL), except
+that an address the user opens in a tab without a web page is saved when its load starts, so it reopens there
+if it never commits; a popup or link load still saves nothing before it commits,
 page events for a tab without a view are ignored, and a page that has not committed opens no popup; the opener is the opener tab's last committed
 page, not a load still in flight; a `finished` event is dropped only while a load awaits its commit, so a
 same-document URL change (`pushState`) still ends the load; iOS forgets the opener when the popup's
