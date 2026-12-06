@@ -73,7 +73,7 @@ pub(super) fn switcher(ui: Ui) -> impl IntoElement {
             ui.read(|s| {
                 let card = |key: &TabKey| {
                     let url = s.tab_url(*key);
-                    tarn_nsh_shared::switcher::Card { icon: s.site_icon(&url), host: super::sidebar::host(&url), title: s.tab_title(*key) }
+                    tarn_nsh_shared::switcher::Card { icon: s.site_icon(&url), host: super::sidebar::host(&url), title: s.tab_title(*key), shot: None }
                 };
                 keys.iter().map(card).collect()
             })

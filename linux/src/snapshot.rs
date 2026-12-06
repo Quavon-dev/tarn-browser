@@ -109,6 +109,8 @@ pub struct ViewItem {
     pub pane: Option<usize>,
 }
 
+pub type SwitcherCard = (TabKey, String, String);
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct PeekItem {
     pub view: ViewItem,
@@ -197,8 +199,8 @@ pub struct Snapshot {
     pub quick_links: Option<(std::rc::Rc<Vec<browser_core::quick_links::QuickLink>>, bool)>,
     pub link_peek: Option<PeekItem>,
     pub mini_window: Option<PeekItem>,
-    /// The recent-tab switcher's cards (host and title) and the selected one.
-    pub switcher: Option<(Vec<(String, String)>, usize)>,
+    /// The recent-tab switcher's cards (tab, host and title) and the selected one.
+    pub switcher: Option<(Vec<SwitcherCard>, usize)>,
     pub fullscreen: bool,
     pub devtools: bool,
     pub responsive: Option<devkit::responsive::Preset>,
@@ -633,7 +635,9 @@ pub fn snapshot_with(b: &Browser, web_shown: bool, heavy: &HashSet<TabKey>) -> S
         mini_window,
         switcher: b.switcher.as_ref().filter(|open| open.shown).map(|open| {
             let card = |key: &TabKey| {
-                b.model.tab(*key).map(|t| (crate::ui::host_of(&t.url), browser_core::text::bounded_title(&tab_label(t, b, *key)))).unwrap_or_default()
+                let (host, title) =
+                    b.model.tab(*key).map(|t| (crate::ui::host_of(&t.url), browser_core::text::bounded_title(&tab_label(t, b, *key)))).unwrap_or_default();
+                (*key, host, title)
             };
             (open.order.iter().map(card).collect(), open.index)
         }),

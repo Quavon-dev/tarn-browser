@@ -275,6 +275,8 @@ pub struct Ui {
     /// Over the page outside a split, whether a dragged tab would join it on the left.
     page_drop: Signal<Option<bool>>,
     tear_hint: Signal<Option<&'static str>>,
+    /// Pictures of the recent-tab switcher's pages, by tab, while it is open.
+    switcher_shots: Signal<HashMap<TabKey, String>>,
     /// The sidebar bookmark being dragged, and the row and place it would drop on.
     mark_drag: Signal<Option<store::Id>>,
     mark_drop: Signal<Option<(store::Id, browser_core::bookmarks::Place)>>,
@@ -718,6 +720,7 @@ fn web_views(ui: Ui) -> View {
                         if &*event.name == "snapshot" {
                             if !agent::shot(ui, &event.data) {
                                 peek::shot(ui, key, &event.data["png"]);
+                                switcher::shot(ui, key, &event.data["png"]);
                             }
                             return;
                         }
@@ -3447,6 +3450,7 @@ fn ui_for(window: u64, mut browser: Browser) -> Ui {
         split_drop: signal(None),
         page_drop: signal(None),
         tear_hint: signal(None),
+        switcher_shots: signal(HashMap::new()),
         mark_drag: signal(None),
         mark_drop: signal(None),
         size: signal((0., 0.)),
