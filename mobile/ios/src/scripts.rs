@@ -58,7 +58,7 @@ fn run_in_shell_world(web: &WebView, body: &str, done: impl Fn(String) + 'static
 }
 
 pub(crate) fn fnv(text: &str) -> u64 {
-    text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
+    engine::agent_socket::fnv(text.as_bytes())
 }
 
 impl Inner {
