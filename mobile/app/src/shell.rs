@@ -86,6 +86,8 @@ pub struct ViewProps {
     pub zaps: BTreeMap<String, Vec<String>>,
     pub sort_downloads: bool,
     pub safe_browsing: bool,
+    /// Web Inspector may attach: the developer tools are on or the profile is the Developer profile.
+    pub inspectable: bool,
     pub cert_exceptions: Vec<browser_core::cert_error::Exception>,
     pub load: Option<Load>,
     /// The selection menu's assistant commands; none where the assistant may not see the page.
@@ -105,6 +107,7 @@ pub struct ProfileProps {
     pub zaps: BTreeMap<String, Vec<String>>,
     pub sort_downloads: bool,
     pub safe_browsing: bool,
+    pub inspectable: bool,
     pub cert_exceptions: Vec<browser_core::cert_error::Exception>,
     pub assistant: Option<Vec<String>>,
 }
@@ -409,6 +412,7 @@ impl<D: Platform> Shell<D> {
             zaps,
             sort_downloads: self.setting_on(crate::scripts::SORT_DOWNLOADS),
             safe_browsing: browser_core::onboarding::privacy::BLOCK_DANGEROUS.on(&self.core.disk),
+            inspectable: self.developer() || rt.profile.is_dev,
             cert_exceptions: self.cert_exceptions_of(private, profile_id),
             assistant: None,
         })
@@ -438,6 +442,7 @@ impl<D: Platform> Shell<D> {
                 zaps: props.zaps.clone(),
                 sort_downloads: props.sort_downloads,
                 safe_browsing: props.safe_browsing,
+                inspectable: props.inspectable,
                 cert_exceptions: props.cert_exceptions.clone(),
                 load: self.loads.get(&key).filter(|_| !self.filters_held).cloned(),
                 assistant: self.model.assistant_menu_for(&self.core, props.assistant.as_ref(), &self.tab_url(key)),

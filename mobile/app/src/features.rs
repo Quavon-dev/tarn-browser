@@ -631,6 +631,23 @@ impl<D: Platform> Shell<D> {
         browser_core::settings::suggestions(&self.core.disk)
     }
 
+    pub fn developer(&self) -> bool {
+        self.setting_on(devkit::SETTING)
+    }
+
+    pub fn has_dev_profile(&self) -> bool {
+        self.core.disk.profiles().unwrap_or_default().iter().any(|p| p.is_dev)
+    }
+
+    /// Switches to the Developer profile, creating it first when there is none.
+    pub fn open_dev_profile(&mut self) {
+        let Some(space) = browser_core::profiles::dev_space(&self.core.disk, &uuid::Uuid::new_v4().to_string()) else { return };
+        self.model.reload_spaces(&self.core);
+        if let Some(ix) = self.model.spaces.iter().position(|s| !s.private && s.space.id == space.id) {
+            self.switch_space(ix);
+        }
+    }
+
     pub fn setting_on(&self, key: &str) -> bool {
         self.core.disk.setting(key).ok().flatten().is_some_and(|v| v == "on")
     }

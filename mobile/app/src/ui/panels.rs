@@ -871,7 +871,6 @@ pub(super) fn tab_name(ui: Ui, tab: usize) -> String {
 
 fn offered(ui: Ui, pane: Pane) -> bool {
     untracked(|| match pane {
-        Pane::Developer => false,
         Pane::Ai => tarn_nsh_shared::assistant::offered(super::assistant::Host(ui)),
         Pane::Extensions => !ui.mac.get() || !ui.read(|s| s.model.private()),
         _ => true,
@@ -1407,7 +1406,38 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
         Pane::Ai => body.child(tarn_nsh_shared::assistant::settings_pane(super::assistant::Host(ui), ui.chat, ui.settings_folds, |more| more)),
         Pane::Extensions => body.child(framed(group().child(command_row("Extensions", glyphs::BRACES, move || ui.show(Screen::Extensions))))),
         Pane::Sync => body.child(super::sync::pane(ui)),
-        Pane::Developer => return None,
+        Pane::Developer => body
+            .child(framed(group().child(described(
+                switch_row(
+                    "Web Inspector",
+                    move || ui.read_data(|s| s.developer()),
+                    move || {
+                        ui.act(|s| {
+                            let on = s.developer();
+                            s.set_setting_on(devkit::SETTING, !on)
+                        })
+                    },
+                ),
+                if cfg!(target_os = "android") {
+                    "Lets Chrome's DevTools on a connected computer inspect pages. Never while a page is at Lockdown."
+                } else {
+                    "Lets Safari's Web Inspector on a connected Mac inspect pages. Never on Lockdown pages."
+                },
+            ))))
+            .child(framed(group().child(described(
+                command_row(
+                    if ui.read_data(|s| s.has_dev_profile()) { "Open Developer Profile" } else { "Create Developer Profile" },
+                    glyphs::CODE,
+                    move || {
+                        ui.act(|s| {
+                            s.open_dev_profile();
+                            Vec::new()
+                        });
+                        ui.show(Screen::Browse);
+                    },
+                ),
+                "A separate profile where Web Inspector is always on.",
+            )))),
     })
 }
 

@@ -1362,6 +1362,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9e9de72ce2ad1f90dc62fa25f0f430ef85eb4b0d8fa0be4f30373bc40a21d28e"
 
 [[package]]
+name = "devkit"
+version = "0.1.9"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "digest"
 version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5354,6 +5361,7 @@ version = "0.1.9"
 dependencies = [
  "ai",
  "browser-core",
+ "devkit",
  "engine",
  "nsh-base",
  "nsh-core",

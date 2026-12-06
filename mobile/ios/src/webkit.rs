@@ -80,6 +80,8 @@ impl WebView {
         pub fn take_snapshot(&self, configuration: Option<&WKSnapshotConfiguration>, done: &DynBlock<dyn Fn(*mut UIImage, *mut NSError)>);
         #[unsafe(method(scrollView))]
         pub fn scroll_view(&self) -> Retained<UIScrollView>;
+        #[unsafe(method(setInspectable:))]
+        pub fn set_inspectable(&self, inspectable: bool);
         #[unsafe(method(pauseAllMediaPlaybackWithCompletionHandler:))]
         pub fn pause_media(&self, done: Option<&DynBlock<dyn Fn()>>);
         #[unsafe(method(addObserver:forKeyPath:options:context:))]

@@ -127,6 +127,7 @@ final class TarnWebView implements NshComponent {
     private Map<String, List<String>> zaps = Map.of();
     private boolean sortDownloads;
     private boolean safeBrowsing = true;
+    private boolean inspectable;
     private boolean dark;
     private boolean splitLinks;
     private List<String> assistantMenu;
@@ -213,6 +214,11 @@ final class TarnWebView implements NshComponent {
             case "zaps" -> zaps = parseZaps(value);
             case "sortDownloads" -> sortDownloads = Boolean.TRUE.equals(value);
             case "safeBrowsing" -> safeBrowsing = !Boolean.FALSE.equals(value);
+            case "inspectable" -> {
+                inspectable = Boolean.TRUE.equals(value);
+                applyDebugging();
+                return;
+            }
             case "dark" -> {
                 dark = Boolean.TRUE.equals(value);
                 pull.setProgressBackgroundColorSchemeColor(floating(dark));
@@ -334,6 +340,7 @@ final class TarnWebView implements NshComponent {
     public void destroy() {
         destroyed = true;
         LIVE.remove(this);
+        applyDebugging();
         tearDown();
     }
 
@@ -789,9 +796,23 @@ final class TarnWebView implements NshComponent {
             }
         });
         viewLevel = level;
+        applyDebugging();
         appliedSeq = null;
         Hooks.log("tab " + tab + " web view on store " + (name.isEmpty() ? "process default" : name));
         return true;
+    }
+
+    /** WebView debugging is one switch for the whole process, so it stays off while any page is at Lockdown. */
+    private static void applyDebugging() {
+        boolean wanted = false;
+        for (TarnWebView view : LIVE) {
+            if (view.viewLevel == Native.LOCKDOWN) {
+                wanted = false;
+                break;
+            }
+            wanted |= view.inspectable;
+        }
+        WebView.setWebContentsDebuggingEnabled(wanted);
     }
 
     private void configure(PageView view, String name) {
@@ -1050,6 +1071,7 @@ final class TarnWebView implements NshComponent {
         extensions.apply();
         appliedSeq = seq;
         viewLevel = keptLevel;
+        applyDebugging();
         if (active) {
             web.onResume();
         } else {

@@ -77,6 +77,7 @@ pub(crate) struct Props {
     dark: bool,
     accent: Option<[f64; 4]>,
     pub(crate) split_links: bool,
+    inspectable: bool,
     /// The certificates the user confirmed in this profile (threat model S7).
     pub(crate) cert_exceptions: engine::cert::Exceptions,
     /// The commands a selection's edit menu offers after Ask Assistant about Selection; none hides both.
@@ -318,6 +319,7 @@ impl Inner {
         unsafe {
             scroll.addObserver_forKeyPath_options_context(&handler, &NSString::from_str(SCROLLED), NSKeyValueObservingOptions::empty(), std::ptr::null_mut())
         };
+        web.set_inspectable(self.props.borrow().inspectable && level != ShieldLevel::Lockdown);
         self.root.addSubview(&web);
         *self.built.borrow_mut() = Some(Built {
             web,
@@ -771,6 +773,13 @@ impl NativeComponent for TarnWebView {
                 }
                 "splitLinks" => {
                     props.split_links = value.and_then(Value::as_bool).unwrap_or(false);
+                    return;
+                }
+                "inspectable" => {
+                    props.inspectable = value.and_then(Value::as_bool).unwrap_or(false);
+                    if let Some(built) = self.0.built.borrow().as_ref() {
+                        built.web.set_inspectable(props.inspectable && built.level != ShieldLevel::Lockdown);
+                    }
                     return;
                 }
                 "assistantMenu" => {
