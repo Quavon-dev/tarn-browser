@@ -232,7 +232,7 @@ fn tab_items(bar: Bar, key: TabKey) -> Vec<AnyElement> {
             drift: s.return_url(key).and_then(|u| u.host_str().map(browser_core::text::bounded_title)),
             drifted: s.model.pinned_drift(key, &s.tab_url(key)).is_some(),
             grouped: t.group_id.is_some(),
-            muted: None,
+            muted: s.can_mute(key).then(|| s.tab_muted(key)),
             sleepable: false,
             sleep_others: false,
             others: !bar::other_unpinned(&s.model, key).is_empty(),
@@ -248,7 +248,7 @@ fn tab_items(bar: Bar, key: TabKey) -> Vec<AnyElement> {
 
 fn offered(command: tab_menu::Command) -> bool {
     use tab_menu::Command as C;
-    !matches!(command, C::SwitchEngine | C::RotateSplit | C::CloseSplit | C::ToggleMute | C::Sleep | C::SleepOthers)
+    !matches!(command, C::SwitchEngine | C::RotateSplit | C::CloseSplit | C::Sleep | C::SleepOthers)
 }
 
 fn tab_entries(bar: Bar, key: TabKey, items: Vec<tab_menu::Item>) -> Vec<AnyElement> {
@@ -286,6 +286,7 @@ fn run_tab(bar: Bar, ui: Ui, key: TabKey, command: tab_menu::Command) {
             bar::toggle_tile(&mut s.model, &s.core, key);
         }),
         C::Rename => bar.renaming.set(Some(key)),
+        C::ToggleMute => ui.act(|s| s.toggle_site_muted(key)),
         C::ResetTitle => act(ui, |s| {
             s.core.store(key.private).set_tab_custom_title(key.id, "").ok();
             s.model.reload_space(&s.core);
@@ -309,7 +310,7 @@ fn run_tab(bar: Bar, ui: Ui, key: TabKey, command: tab_menu::Command) {
         C::ReturnToPinned => act(ui, |s| s.return_to_pinned(key)),
         C::SetPinnedUrl => act(ui, |s| s.set_pinned_url(key)),
         C::Bookmark => super::super::bookmarks::bookmark_tab(ui, Some(key)),
-        C::SwitchEngine | C::RotateSplit | C::CloseSplit | C::ToggleMute | C::Sleep | C::SleepOthers => {}
+        C::SwitchEngine | C::RotateSplit | C::CloseSplit | C::Sleep | C::SleepOthers => {}
     }
 }
 
@@ -757,6 +758,10 @@ fn tab_row(bar: Bar, key: TabKey, depth: usize, track: Option<motion::Track>) ->
             (bar.look.get_untracked().dots && bar.renaming.get() != Some(key) && ui.read(|s| s.model.unread(key)))
                 .then(|| view().w(px(6.)).h(px(6.)).flex_none().rounded_full().bg(Theme::muted).accessible(true).label("Changed since you last looked"))
         }))
+        .child(when(
+            move || ui.read(|s| s.tab_muted(key)),
+            move || view().text_color(Theme::muted).accessible(true).label("Site muted").child(glyphs::icon(glyphs::VOLUME_X, 12.)),
+        ))
         .child(state_glyph(bar, key, shown))
         .child(when(closable, move || close.clone()));
     let row =

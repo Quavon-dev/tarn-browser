@@ -782,6 +782,36 @@ pub(super) fn sidebar_rows(ui: Ui) -> Vec<AnyElement> {
     ]
 }
 
+/// Settings › Protection › Sites › Muted sites: the profile's muted sites, each with Unmute.
+fn muted_sites(ui: Ui) -> impl IntoElement {
+    dynamic(move || {
+        let sites = ui.read(|s| s.muted_sites());
+        (!sites.is_empty()).then(|| {
+            let rows = sites.into_iter().map(move |host| {
+                let unmute = {
+                    let host = host.clone();
+                    move || ui.act(|s| s.unmute_site(&host))
+                };
+                view()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .min_h(px(TOUCH_TARGET))
+                    .px_3()
+                    .relative()
+                    .child(tarn_nsh_shared::grouped::rule())
+                    .child(label(browser_core::text::bounded_title(&host)).flex_1().number_of_lines(1))
+                    .child(pill("Unmute", unmute))
+                    .into_element()
+            });
+            view()
+                .gap_2()
+                .child(section_with("Muted sites", "Sites whose sound stays off in this profile."))
+                .child(framed(view().children(rows.collect::<Vec<_>>())))
+        })
+    })
+}
+
 fn mac_only<E: IntoElement>(ui: Ui, row: impl Fn() -> E + 'static) -> AnyElement {
     when(move || ui.mac.get(), row).into_element()
 }
@@ -1419,6 +1449,7 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
                                 .child(super::cert::settings(ui))
                                 .child(section_with(layout::SiteSection::SpaceRules.title(), ""))
                                 .child(space_rules(ui))
+                                .child(muted_sites(ui))
                                 .into_element()
                         },
                     )

@@ -548,6 +548,7 @@ final class TarnWebView implements NshComponent {
                 double seconds = args.get("seconds") instanceof Number n ? n.doubleValue() : Double.NaN;
                 runAsync(page == null ? null : Native.mediaCommandScript(Prompts.text(args, "action"), seconds), SCRIPT_WAIT_MS, text -> {});
             }
+            case "mute" -> runAsync(page == null ? null : Native.muteScript(Boolean.TRUE.equals(args.get("muted"))), SCRIPT_WAIT_MS, text -> {});
             case "snapshotRect" -> snapshotRect(seq, args);
             case "screenshot" -> screenshot(seq, args);
             case "print" -> {

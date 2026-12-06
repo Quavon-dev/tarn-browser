@@ -218,6 +218,7 @@ its own text and a selector hiding part of itself.
 | event | `liveItems` | `{seq, url, text}` | The shell hands the answer for the page it still shows to `browser_core::live_folder::apply`, which keeps at most 25 checked items and lets go of the tabs a refresh deleted |
 | command | `scrollTo` | `{x, y}` | Runs `engine::page_scripts::scroll_script`, which retries while the page grows toward the offset until the user scrolls. The shell sends it after the first `finished` of a slept tab's page at the address it slept on; nothing runs under Lockdown |
 | command | `media` | `{action, seconds?}` | `play`, `pause` or `seekBy` on that element, checked with `browser_core::page_ops::media_command` and run as `engine::page_scripts::media_command_script`; no answer. WebKit runs it as the user's gesture; Android runs it in the page world without one, so `play` works only where the page has allowed playback |
+| command | `mute` | `{muted}` | Mutes or unmutes the page's media elements, and those that start playing later, with `engine::page_scripts::mute_script`; no answer. The shell sends it when the user mutes or unmutes the site and after each `finished` of a muted site's page; nothing runs under Lockdown (gap below) |
 | command | `snapshotRect` | `{seq, fullPage: true}` or `{seq, x, y, width, height}` | Checked with `browser_core::page_ops::snapshot_area` (CSS pixels of the visible page, sides cut to `engine::view_policy::SNAPSHOT_MAX_SIDE` and the height to `SNAPSHOT_MAX_PIXELS` at the component's device scale). iOS and Android draw only the visible page, so a full page is the visible one there (gap below) |
 | event | `snapshotRect` | `{seq, png}` | A PNG `data:` URI, or null when the area was refused or nothing was drawn |
 | command | `screenshot` | `{seq, name, copy}`, plus `fullPage: true` or `x, y, width, height` | Saves the visible page, or the area (`browser_core::capture::area_args`, checked with `page_ops::snapshot_area`; a refused area saves nothing), as a new PNG under the sanitised `name` in the component's Downloads folder (`capture::save_new`; on Android the private session's folder in a private space) and copies it to the clipboard when `copy` is true (Linux, iOS; not Android, see gaps). The shell sends `copy: browser_core::capture::copies(private)`, so a private space or burner tab never puts a capture on the clipboard or the pasteboard; a missing `copy` copies nothing |
@@ -368,6 +369,11 @@ decisions come from `browser_core::tarn_ext`.
 - **Gap: screenshots on Android's clipboard.** Android's clipboard holds an image only as a content
   URI, which any app reading the clipboard could then open, so the `screenshot` command saves the PNG
   to Downloads without copying it.
+- **Gap: Mute Site at Lockdown.** Neither engine has a page mute: WKWebView's public mute
+  (`setMicrophoneCaptureState`, `setCameraCaptureState`) covers only capture devices, and Android
+  System WebView's `WebView` and `WebSettings` (`android.jar`, API 37) have no audio control. The
+  `mute` command therefore mutes media from a script, which Lockdown never runs, so Mute Site is not
+  offered on a page at Lockdown.
 - **Gap: a signal that a page started playing.** Neither WKWebView on iOS nor Android System WebView
   reports when a page starts playing media, so the mini-player (`browser_core::media::Player`) asks a
   tab when the user leaves it, after a button press and while its media plays; media that starts later

@@ -69,6 +69,8 @@ pub struct Page {
     /// The engine committed its own error page for the failed load (Android), so it is a history
     /// entry Go Back leaves; iOS commits none.
     pub engine_error_page: bool,
+    /// The host muted at Lockdown, which is not saved: the mute lasts while the tab stays on it.
+    pub muted_host: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

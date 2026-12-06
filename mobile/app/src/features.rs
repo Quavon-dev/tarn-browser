@@ -615,6 +615,70 @@ impl<D: Platform> Shell<D> {
         self.store().bookmarks_signature(self.profile_id()?).ok()
     }
 
+    fn tab_host(&self, key: TabKey) -> Option<String> {
+        Url::parse(&self.tab_url(key)).ok().filter(|u| matches!(u.scheme(), "http" | "https")).and_then(|u| u.host_str().map(str::to_owned))
+    }
+
+    /// The profile's muted sites, saved per profile.
+    pub fn muted_sites(&self) -> Vec<String> {
+        self.model.profile().and_then(|(private, p)| self.core.store(private).muted_sites(p).ok()).unwrap_or_default()
+    }
+
+    pub fn tab_muted(&self, key: TabKey) -> bool {
+        let Some(host) = self.tab_host(key) else { return false };
+        let saved = self.model.profile_of(&self.core, key).and_then(|p| self.core.store(key.private).muted_sites(p).ok()).unwrap_or_default();
+        saved.contains(&host) || self.pages.get(&key).is_some_and(|p| p.muted_host.as_deref() == Some(host.as_str()))
+    }
+
+    /// Whether Mute Site is offered for the tab: on a web page, but not at Lockdown, where no
+    /// script runs and neither engine has a page mute (docs/mobile-plan.md).
+    pub fn can_mute(&self, key: TabKey) -> bool {
+        self.tab_host(key).is_some() && self.model.level_for(&self.core, key, &self.tab_url(key)) != shield::ShieldLevel::Lockdown
+    }
+
+    pub fn toggle_site_muted(&mut self, key: TabKey) -> Vec<crate::shell::Effect> {
+        let (Some(host), Some(profile)) = (self.tab_host(key), self.model.profile_of(&self.core, key)) else { return Vec::new() };
+        let muted = !self.tab_muted(key);
+        let save = browser_core::site::saves_mute(muted, self.model.level_for(&self.core, key, &self.tab_url(key)));
+        let effects = self.set_site_muted(key.private, profile, &host, muted, save);
+        let shown = browser_core::text::bounded_title(host.trim_start_matches("www."));
+        self.toast_as(browser_core::toast::Tone::Info, if muted { format!("Muted {shown}") } else { format!("Unmuted {shown}") });
+        effects
+    }
+
+    pub fn unmute_site(&mut self, host: &str) -> Vec<crate::shell::Effect> {
+        let Some((private, profile)) = self.model.profile() else { return Vec::new() };
+        self.set_site_muted(private, profile, host, false, true)
+    }
+
+    fn set_site_muted(&mut self, private: bool, profile: Id, host: &str, muted: bool, save: bool) -> Vec<crate::shell::Effect> {
+        if save {
+            self.core.store(private).set_site_muted(profile, host, muted).ok();
+        }
+        let keys: Vec<TabKey> = self
+            .pages
+            .keys()
+            .copied()
+            .filter(|k| k.private == private && self.model.profile_of(&self.core, *k) == Some(profile) && self.tab_host(*k).as_deref() == Some(host))
+            .collect();
+        for key in &keys {
+            if let Some(page) = self.pages.get_mut(key) {
+                page.muted_host = (muted && !save).then(|| host.to_owned());
+            }
+        }
+        keys.into_iter().map(|key| crate::shell::Effect::Command(key, "mute", serde_json::json!({ "muted": muted }))).collect()
+    }
+
+    /// A finished load mutes the new page when its site is muted; a Lockdown mute ends once the
+    /// tab leaves its host.
+    pub(crate) fn mute_on_load(&mut self, key: TabKey) -> Option<crate::shell::Effect> {
+        let host = self.tab_host(key);
+        if let Some(page) = self.pages.get_mut(&key).filter(|p| p.muted_host.is_some() && p.muted_host != host) {
+            page.muted_host = None;
+        }
+        self.tab_muted(key).then(|| crate::shell::Effect::Command(key, "mute", serde_json::json!({ "muted": true })))
+    }
+
     pub fn bookmarks(&self) -> Vec<Bookmark> {
         let Some(id) = self.profile_id() else { return Vec::new() };
         self.store().bookmarks(id).unwrap_or_default()
@@ -942,5 +1006,23 @@ mod tests {
         let space = shell.profile_space(work).unwrap();
         assert_eq!(shell.model.spaces[space].space.profile_id, work);
         assert_ne!(shell.profile_space(home), Some(space));
+    }
+
+    #[test]
+    fn a_muted_site_is_saved_per_profile_and_reaches_its_tabs_and_their_next_loads() {
+        use crate::shell::Effect;
+        let dir = tempfile::tempdir().unwrap();
+        let mut shell = Shell::<Memory>::open(dir.path());
+        let key = shell.new_tab(Some("https://music.test/a")).unwrap();
+        shell.pages.entry(key).or_default().committed = Some("https://music.test/a".into());
+        assert!(shell.can_mute(key) && !shell.tab_muted(key));
+        let effects = shell.toggle_site_muted(key);
+        assert!(shell.tab_muted(key));
+        assert_eq!(shell.muted_sites(), ["music.test"]);
+        assert!(matches!(effects.as_slice(), [Effect::Command(k, "mute", v)] if *k == key && v["muted"] == true));
+        assert!(shell.mute_on_load(key).is_some(), "the next page of the site is muted too");
+        shell.unmute_site("music.test");
+        assert!(!shell.tab_muted(key) && shell.muted_sites().is_empty());
+        assert!(shell.mute_on_load(key).is_none());
     }
 }

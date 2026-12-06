@@ -153,6 +153,7 @@ impl Inner {
                 self.run(body, move |answer| context.emit("textInserted", json!({ "seq": seq, "inserted": browser_core::snippets::inserted(&answer) })));
             }
             "media" => self.run(browser_core::page_ops::media_command(args).map(page_scripts::media_command_script), |_| {}),
+            "mute" => self.run(Some(page_scripts::mute_script(args.get("muted").and_then(Value::as_bool) == Some(true))), |_| {}),
             "snapshotRect" => self.snapshot_rect(args, move |png| context.emit("snapshotRect", json!({ "seq": seq, "png": png }))),
             "screenshot" => self.screenshot(args, move |saved| {
                 context.emit(

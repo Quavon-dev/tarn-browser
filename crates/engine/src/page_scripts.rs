@@ -691,6 +691,24 @@ pub fn page_keep(answer: &str) -> PageKeep {
     PageKeep { edited: value["edited"].as_bool().unwrap_or(false), scroll: (offset("x"), offset("y")) }
 }
 
+/// Mutes or unmutes the page's media elements, and those that start playing later, for engines
+/// without a page mute: a function body for the engine's isolated world.
+pub fn mute_script(muted: bool) -> String {
+    format!(
+        r"const muted = {muted};
+        if (!window.tarnMuted) {{
+            window.tarnMuted = new Set();
+            document.addEventListener('play', e => {{
+                if (window.tarnMute && !e.target.muted) {{ e.target.muted = true; window.tarnMuted.add(e.target); }}
+            }}, true);
+        }}
+        window.tarnMute = muted;
+        for (const m of muted ? document.querySelectorAll('audio, video') : []) if (!m.muted) {{ m.muted = true; window.tarnMuted.add(m); }}
+        if (!muted) {{ for (const m of window.tarnMuted) m.muted = false; window.tarnMuted.clear(); }}
+        return '';"
+    )
+}
+
 /// Scrolls back to `(x, y)`, retrying while the page grows toward it, until the user scrolls. An
 /// async function body for the engine's isolated world.
 pub fn scroll_script((x, y): (f64, f64)) -> String {
@@ -723,6 +741,13 @@ pub fn reveal_script((x, y, width, height): (i32, i32, i32, i32), zoom: f64) -> 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_mute_script_mutes_media_now_and_as_it_plays_and_unmutes_only_what_it_muted() {
+        let on = super::mute_script(true);
+        assert!(on.contains("const muted = true;") && on.contains("addEventListener('play'") && on.contains("querySelectorAll('audio, video')"));
+        assert!(super::mute_script(false).contains("const muted = false;"));
+    }
+
     #[test]
     fn page_source_reads_only_the_origin_it_was_asked_for() {
         let script = super::page_source_script(&url::Url::parse("https://a.test/x?y").unwrap(), 10).unwrap();
