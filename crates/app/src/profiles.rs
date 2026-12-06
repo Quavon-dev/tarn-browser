@@ -25,8 +25,6 @@ use crate::spaces::SpaceCard;
 
 actions!(profiles, [NewProfile, EditProfile, ConfirmProfile, NextField, PreviousField, NextOption, PreviousOption]);
 
-const DEFAULT_COLOR: usize = 2;
-
 pub fn bind_keys(cx: &mut App) {
     let ctx = Some("ProfileEditor");
     cx.bind_keys([
@@ -45,7 +43,7 @@ pub struct ProfileEditor {
     editing: Option<Id>,
     protection: bool,
     pub(crate) name: Entity<TextInput>,
-    pub(crate) color: usize,
+    pub(crate) color: Option<usize>,
     share: Option<Id>,
     level: ShieldLevel,
     engine: usize,
@@ -56,8 +54,8 @@ pub struct ProfileEditor {
     _subscription: Subscription,
 }
 
-use browser_core::space_card::name_too_long;
 pub use browser_core::space_card::valid_name;
+use browser_core::space_card::{name_too_long, step_profile_color};
 
 use browser_core::command::engine_key;
 
@@ -172,7 +170,7 @@ impl Browser {
             TextInputEvent::MenuClosed => b.space_menu_closed(cx),
             _ => cx.notify(),
         });
-        let color = profile.and_then(|p| PROFILE_COLORS.iter().position(|(n, _)| *n == p.color)).unwrap_or(DEFAULT_COLOR);
+        let color = browser_core::space_card::profile_color_index(profile.as_ref().map(|p| p.color.as_str()), &PROFILE_COLORS);
         self.profile_editor = Some(ProfileEditor {
             editing,
             protection: false,
@@ -256,7 +254,7 @@ impl Browser {
                 e.level = ShieldLevel::ALL[shift(ix, ShieldLevel::ALL.len())];
             }
             (true, _) => e.engine = shift(e.engine, ENGINES.len()),
-            (false, 1) => e.color = (e.color as isize + step).rem_euclid(PROFILE_COLORS.len() as isize) as usize,
+            (false, 1) => e.color = step_profile_color(e.color, step, e.editing.is_some(), PROFILE_COLORS.len()),
             (false, 2) => e.share = if step > 0 { candidates.first().copied() } else { None },
             (false, 3) => {
                 let ix = candidates.iter().position(|id| Some(*id) == e.share).unwrap_or(0);
@@ -280,7 +278,7 @@ impl Browser {
         }
         let Some(editor) = self.profile_editor.take() else { return };
         self.close_command(window, cx);
-        let color = PROFILE_COLORS[editor.color].0;
+        let color = browser_core::space_card::profile_color_name(editor.color, &PROFILE_COLORS);
         match editor.editing {
             Some(id) => {
                 if self.core.disk.set_profile(id, &name, color).is_ok()
@@ -446,7 +444,7 @@ fn details(b: &Browser, editor: &ProfileEditor, window: &Window, cx: &mut Contex
             d.when_some(message, |d, message| d.child(div().text_size(px(TEXT_SMALL)).text_color(Theme::warning()).child(message)))
         })
         .child(div().pt_2().child(caption("Color")))
-        .child(color_row("profile-color", Some(editor.color), false, ring(1), cx, |e, ix| e.color = ix.unwrap_or(e.color), None))
+        .child(color_row("profile-color", editor.color, editor.editing.is_some(), ring(1), cx, |e, ix| e.color = ix, None))
         .when(!candidates.is_empty(), |d| {
             d.child(
                 div()
