@@ -857,7 +857,9 @@ fn start(ui: Ui) -> impl IntoElement {
                             let r = tarn_nsh_shared::backdrop::rect(b);
                             placed.set(browser_core::backdrop::Rect::new(r.x + SEARCH_SIDE, r.y, r.w - 2. * SEARCH_SIDE, r.h));
                         })
-                        .child(image(logo(ui)).w(px(START_MARK)).h(px(START_MARK)))
+                        .child(themed(move || {
+                            tarn_nsh_shared::icons::start_mark(ui.read_data(|s| s.switch_on(browser_core::prefs::ORIGINAL_LOGO)), START_MARK)
+                        }))
                         .child(themed(move || bars::private_badge(ui)))
                         .child(themed(move || search_card(ui)))
                         .child(themed(move || view().w_full().px(px(SEARCH_SIDE)).children(start_pins(ui))))

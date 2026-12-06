@@ -270,6 +270,17 @@ pub fn logo(original: bool, size: f32) -> Svg {
     svg(ImageSrc::svg_markup(if original { MARK_ORIGINAL } else { MARK })).w(px(size)).h(px(size))
 }
 
+/// The start page's mark: with the Glass style on, the brand mark as contours a little larger,
+/// light on a dark page and dark on a light one; the original logo stays as it is.
+pub fn start_mark(original: bool, size: f32) -> Svg {
+    use crate::theme::Theme;
+    let ink = if Theme::is_light() { 40 } else { 255 };
+    match browser_core::theme_library::glass_mark(MARK, ink).filter(|_| Theme::liquid().is_some() && !original) {
+        Some(glass) => svg(ImageSrc::svg_markup(&glass)).w(px(size * 1.2)).h(px(size * 1.2)),
+        None => logo(original, size),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
