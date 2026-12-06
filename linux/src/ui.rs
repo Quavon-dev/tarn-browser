@@ -1648,6 +1648,40 @@ fn share_chip(ui: Ui, hovered: Signal<bool>) -> AnyElement {
     .into_element()
 }
 
+fn star_chip(ui: Ui, hovered: Signal<bool>) -> AnyElement {
+    themed(move || {
+        (!ui.snap.with(|s| s.host.is_empty())).then(|| {
+            let width = tarn_nsh_shared::controls::target_size();
+            let marked = move || ui.snap.with(|s| s.bookmarked);
+            let shown = move || hovered.get() || marked() || ui.ticked.get() == Some("bookmark");
+            let press = move || {
+                if marked() {
+                    act(ui, Browser::unbookmark_tab);
+                } else {
+                    let mut done = None;
+                    act(ui, |b| done = b.bookmark_tab(None));
+                    if done.is_some() {
+                        tools::tick(ui, "bookmark", || {});
+                    }
+                }
+            };
+            let glyph = dynamic(move || Some(tools::ticked_glyph(ui, "bookmark", if marked() { icons::STAR_FILL } else { icons::STAR }, CHIP_GLYPH)));
+            controls::pressable(move || Some(SharedString::from(if marked() { "Remove Bookmark" } else { "Bookmark This Tab" })), press)
+                .items_center()
+                .justify_center()
+                .h(px(CHIP))
+                .w(move || px(if shown() { width } else { 0. }))
+                .overflow_hidden()
+                .rounded(px(Theme::radius_row() - 1. - CHIP_INSET))
+                .opacity(move || if shown() { 1_f32 } else { 0. })
+                .text_color(move || if marked() { Theme::accent_text() } else { Theme::muted() })
+                .focus(move |s| s.w(px(width)).opacity(1_f32))
+                .child(glyph)
+        })
+    })
+    .into_element()
+}
+
 fn address(ui: Ui) -> View {
     let hovered = signal(false);
     let host = move || ui.snap.with(|s| if s.url == START_URL || s.url.is_empty() { String::new() } else { crate::input::display_host(&s.url) });
@@ -1689,6 +1723,7 @@ fn address(ui: Ui) -> View {
         .child(view().flex_row().flex_1().min_w(px(0.)).h_full().on_context_menu(move |_: &ContextMenuEvent| address_menu(ui)).child(shown))
         .child(request_mark(ui))
         .child(reader_chip(ui))
+        .child(star_chip(ui, hovered))
         .child(share_chip(ui, hovered));
     view().flex_row().flex_1().justify_center().child(capsule)
 }
