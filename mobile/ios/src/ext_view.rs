@@ -107,12 +107,27 @@ fn web_origin(frame: &WKFrameInfo) -> Option<String> {
     crate::handler::security_origin(&origin).filter(|u| matches!(u.scheme(), "http" | "https")).map(|u| u.origin().ascii_serialization())
 }
 
+/// Netflix's pages always report themselves visible (`engine::page_scripts::ALWAYS_VISIBLE`), in the page world.
+pub(crate) fn always_visible(mtm: MainThreadMarker) -> Retained<WKUserScript> {
+    // SAFETY: main-thread creation of a fresh script in the page world, whose source checks the host itself.
+    unsafe {
+        WKUserScript::initWithSource_injectionTime_forMainFrameOnly_inContentWorld(
+            WKUserScript::alloc(mtm),
+            &NSString::from_str(engine::page_scripts::ALWAYS_VISIBLE),
+            WKUserScriptInjectionTime::AtDocumentStart,
+            false,
+            &WKContentWorld::pageWorld(mtm),
+        )
+    }
+}
+
 /// Every user script of the view again: Tarn's own site styles, then each install's guarded scripts.
 pub(crate) fn install_scripts(built: &Built, mtm: MainThreadMarker) {
     // SAFETY: main thread (marker); the controller belongs to this view, the scripts are copied by
     // WebKit and run only in the shell's or the install's isolated world.
     unsafe {
         built.controller.removeAllUserScripts();
+        built.controller.addUserScript(&always_visible(mtm));
         if let Some(site) = &built.site_script {
             built.controller.addUserScript(site);
         }

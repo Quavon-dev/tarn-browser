@@ -201,6 +201,14 @@ fn address_field(ui: Ui) -> impl IntoElement {
                 ui.read(|s| s.active_page().is_some_and(|p| p.article))
                     .then(|| chip_button(glyphs::BOOK_OPEN, "Reader", move || ui.read(|s| s.reader.is_some()), move || ui.act(|s| s.open_reader())))
             })
+        }))
+        .child(themed(move || {
+            dynamic(move || {
+                ui.read(|s| s.share_url().is_some()).then(|| {
+                    chip_button(glyphs::SHARE, "Share", move || ui.screen.get() == Screen::Share, move || ui.toggle(Screen::Share))
+                        .element_ref(&ui.popovers.share)
+                })
+            })
         }));
     view()
         .flex_row()
@@ -249,10 +257,7 @@ fn page_actions(ui: Ui) -> View {
         let name = if in_split(ui) { "Close Split View" } else { "Open Split View" };
         tool_button(glyphs::SPLIT_ADD, name, Placement::Left, move || toggle_split(ui)).disabled(move || ui.read(|s| s.model.active.is_none()))
     };
-    let share = tool_button(glyphs::SHARE, "Share", Placement::Left, move || ui.toggle(Screen::Share))
-        .disabled(move || ui.read(|s| s.share_url().is_none()))
-        .element_ref(&ui.popovers.share);
-    tools().child(dynamic(split)).child(share)
+    tools().child(dynamic(split))
 }
 
 pub(super) fn toolbar(ui: Ui) -> impl IntoElement {

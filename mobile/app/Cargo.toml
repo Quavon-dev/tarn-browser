@@ -12,7 +12,7 @@ browser-core.workspace = true
 engine.workspace = true
 shield.workspace = true
 store.workspace = true
-nsh-core.workspace = true
+nsh-core = { workspace = true, features = ["svg"] }
 nsh-base.workspace = true
 tarn-nsh-shared.workspace = true
 serde_json.workspace = true

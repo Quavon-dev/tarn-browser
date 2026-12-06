@@ -431,7 +431,7 @@ fn hour_name(hour: u8) -> String {
     format!("{hour:02}:00")
 }
 
-fn swatches(chosen: impl Fn() -> String + Copy + 'static, pick: impl Fn(&'static str) + Copy + 'static, none: bool) -> View {
+fn swatches(chosen: impl Fn() -> String + Copy + 'static, pick: impl Fn(&'static str) + Copy + 'static, none: bool, custom: Option<AnyElement>) -> View {
     let options = none.then_some("").into_iter().chain(PROFILE_COLORS.iter().map(|(name, _)| *name));
     view().flex_row().flex_wrap().gap_1().children(
         options
@@ -458,8 +458,38 @@ fn swatches(chosen: impl Fn() -> String + Copy + 'static, pick: impl Fn(&'static
                     )
                     .into_element()
             })
+            .chain(custom)
             .collect::<Vec<_>>(),
     )
+}
+
+/// The Custom swatch after the palette: shows the typed colour once it parses.
+fn custom_swatch(on: Signal<bool>, typed: Signal<String>, pick: impl Fn() + 'static) -> AnyElement {
+    let colour = move || browser_core::space_card::custom_color(&typed.get()).and_then(|c| Theme::profile_color(&c));
+    button()
+        .accessibility_label("Custom Color")
+        .w(px(TOUCH_TARGET))
+        .h(px(TOUCH_TARGET))
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .border_2()
+        .border_color(move || if on.get() { Theme::accent() } else { Theme::clear() })
+        .selected(move || on.get())
+        .on_press(pick)
+        .child(
+            view()
+                .w(px(SWATCH))
+                .h(px(SWATCH))
+                .rounded_full()
+                .border_1()
+                .border_color(Theme::hairline)
+                .items_center()
+                .justify_center()
+                .bg(move || colour().unwrap_or_else(Theme::control))
+                .child(dynamic(move || colour().is_none().then(|| caption("#")))),
+        )
+        .into_element()
 }
 
 pub fn space_card(ui: Ui, editing: Option<usize>) -> impl IntoElement {
@@ -471,7 +501,10 @@ pub fn space_card_parts(ui: Ui, editing: Option<usize>) -> (View, View) {
     let draft = signal(ui.read(|s| s.space_draft(editing)));
     let profiles = ui.read_data(|s| s.profiles());
     let known = signal(profiles.clone());
-    let ready = move || ui.read_data(|s| known.with(|p| draft.get().ready(&s.model.spaces, p).is_some()));
+    let custom_on = signal(draft.get_untracked().color.starts_with('#'));
+    let typed = signal(if custom_on.get_untracked() { draft.get_untracked().color } else { String::new() });
+    let custom_ok = move || !custom_on.get() || browser_core::space_card::custom_color(&typed.get()).is_some();
+    let ready = move || custom_ok() && ui.read_data(|s| known.with(|p| draft.get().ready(&s.model.spaces, p).is_some()));
     let back = move || ui.show(if ui.mac.get_untracked() { Screen::Browse } else { Screen::Spaces });
     on_key_with("escape", KeyOptions { when: nsh_core::keymap::When::Always, ..KeyOptions::default() }, move |_| back());
     let confirm = move || {
@@ -577,13 +610,37 @@ pub fn space_card_parts(ui: Ui, editing: Option<usize>) -> (View, View) {
                         }
                     }))
                     .child(section("Profile Color"))
-                    .child(swatches(move || draft.get().profile_color, move |c| draft.update(|d| d.profile_color = c.to_owned()), false))
+                    .child(swatches(move || draft.get().profile_color, move |c| draft.update(|d| d.profile_color = c.to_owned()), false, None))
             })
         }))
         .child(section(if new { "Space Name" } else { "Name" }))
         .child(field(if new { "Space Name" } else { "Name" }, |d| d.name.clone(), |d, v| d.name = v))
         .child((!private).then(|| {
-            view().gap_2().child(section("Color")).child(swatches(move || draft.get().color, move |c| draft.update(|d| d.color = c.to_owned()), true))
+            let pick = move |c: &'static str| {
+                custom_on.set(false);
+                draft.update(|d| d.color = c.to_owned());
+            };
+            let chosen = move || if custom_on.get() { String::from("#") } else { draft.get().color };
+            let custom = custom_swatch(custom_on, typed, move || {
+                custom_on.set(true);
+                if let Some(c) = browser_core::space_card::custom_color(&typed.get_untracked()) {
+                    draft.update(|d| d.color = c);
+                }
+            });
+            view().gap_2().child(section("Color")).child(swatches(chosen, pick, true, Some(custom))).child(dynamic(move || {
+                custom_on.get().then(|| {
+                    text_field("Custom Color", "#3a7bd5")
+                        .test_id("Custom Color")
+                        .value(move || typed.get())
+                        .on_change(move |v: &str| {
+                            typed.set(v.to_owned());
+                            if let Some(c) = browser_core::space_card::custom_color(v) {
+                                draft.update(|d| d.color = c);
+                            }
+                        })
+                        .on_submit(move |_: &str| dismiss_keyboard())
+                })
+            }))
         }))
         .child(section("Icon"))
         .child(view().flex_row().flex_wrap().gap_1().children(icons_grid))

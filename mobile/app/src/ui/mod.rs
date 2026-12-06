@@ -191,6 +191,12 @@ impl Ui {
     }
 
     fn event(self, key: TabKey, e: &NativeEvent) {
+        if matches!(&*e.name, "pressed" | "scrolled") {
+            self.run_quietly(|s| {
+                s.note_input(nsh_core::time::now());
+                Vec::new()
+            });
+        }
         if &*e.name == "pressed" && self.read(|s| s.model.active == Some(key)) {
             return;
         }
@@ -1111,6 +1117,12 @@ pub fn App() -> impl IntoElement {
     });
     effect(move || {
         if lifecycle() == nsh_core::platform::Lifecycle::Active {
+            untracked(|| {
+                ui.run_quietly(|s| {
+                    s.note_input(nsh_core::time::now());
+                    Vec::new()
+                })
+            });
             untracked(|| sync::run(ui));
             spawn(async {
                 crate::platform::device_state().await;

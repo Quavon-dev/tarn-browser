@@ -1725,6 +1725,25 @@ fn find(ui: Ui) -> impl IntoElement {
         ui.act(|s| s.active_command("find", json!({ "text": text, "backwards": backwards })));
     };
     let count = move || ui.read(|s| s.found).filter(|_| !query.get().is_empty());
+    let shown_on: Rc<std::cell::Cell<Option<(TabKey, bool)>>> = Rc::new(std::cell::Cell::new(None));
+    effect(move || {
+        let now = ui.read(|s| s.model.active.map(|k| (k, s.active_page().is_none_or(|p| p.loading))));
+        let before = shown_on.replace(now);
+        let Some((key, loading)) = now.filter(|_| before.is_some()) else { return };
+        let left = before.map(|(k, _)| k).filter(|k| *k != key);
+        let loaded = before.is_some_and(|(k, was)| k != key || was) && !loading;
+        untracked(|| {
+            if let Some(left) = left {
+                ui.act_on_screen(|s| {
+                    s.found = None;
+                    vec![crate::shell::Effect::Command(left, "clearFind", Value::Null)]
+                });
+            }
+            if loaded && !query.get_untracked().is_empty() {
+                search(false);
+            }
+        });
+    });
     let always = KeyOptions { when: When::Always, ..KeyOptions::default() };
     on_key_with("mod+g", always, move |_| search(false));
     on_key_with("shift+mod+g", always, move |_| search(true));

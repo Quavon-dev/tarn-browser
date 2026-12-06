@@ -1247,6 +1247,16 @@ fn the_shown_page_is_pinged_and_offers_wait_and_reload_once_it_stops_answering()
 }
 
 #[test]
+fn the_page_is_pinged_only_while_the_user_touches_it() {
+    let (_dir, mut shell) = open();
+    finish(&mut shell, "https://slow.test/", "Slow");
+    let touched = std::time::Instant::now();
+    shell.note_input(touched);
+    assert!(shell.ping_page(touched + engine::lifecycle::PING_WHILE_USED, true).is_empty(), "no ping once the user left the device");
+    assert_eq!(shell.ping_page(touched, true).len(), 1, "a recent touch lets the ping go");
+}
+
+#[test]
 fn a_page_waiting_on_its_own_dialog_is_not_hung() {
     let (_dir, mut shell) = open();
     finish(&mut shell, "https://slow.test/", "Slow");

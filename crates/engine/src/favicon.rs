@@ -129,6 +129,20 @@ pub fn normalize(encoded: &str) -> Option<Vec<u8>> {
     Some(png)
 }
 
+/// A PNG of `width` by `height` premultiplied RGBA pixels, as an SVG rasteriser draws them.
+pub fn png_from_premultiplied(width: u32, height: u32, mut pixels: Vec<u8>) -> Option<Vec<u8>> {
+    for px in pixels.as_chunks_mut::<4>().0 {
+        if let a @ 1..=254 = px[3] {
+            for c in &mut px[..3] {
+                *c = (u16::from(*c) * 255 / u16::from(a)).min(255) as u8;
+            }
+        }
+    }
+    let mut png = Vec::new();
+    RgbaImage::from_raw(width, height, pixels)?.write_to(&mut Cursor::new(&mut png), ImageFormat::Png).ok()?;
+    Some(png)
+}
+
 pub fn data_uri(png: &[u8]) -> String {
     format!("data:image/png;base64,{}", STANDARD.encode(png))
 }
@@ -256,6 +270,15 @@ mod tests {
         let mut png = Vec::new();
         RgbaImage::new(width, height).write_to(&mut Cursor::new(&mut png), ImageFormat::Png).unwrap();
         STANDARD.encode(png)
+    }
+
+    #[test]
+    fn premultiplied_pixels_become_a_straight_alpha_png() {
+        let png = png_from_premultiplied(2, 1, vec![0x40, 0, 0, 0x80, 1, 2, 3, 0xff]).unwrap();
+        let image = image::load_from_memory(&png).unwrap().to_rgba8();
+        assert_eq!(image.get_pixel(0, 0).0, [0x7f, 0, 0, 0x80]);
+        assert_eq!(image.get_pixel(1, 0).0, [1, 2, 3, 0xff]);
+        assert!(png_from_premultiplied(2, 2, vec![0; 4]).is_none(), "too few pixels");
     }
 
     #[test]

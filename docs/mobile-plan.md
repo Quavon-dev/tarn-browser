@@ -377,6 +377,25 @@ decisions come from `browser_core::tarn_ext`.
 - **Gap: the Claude Code and Codex CLIs.** Neither iOS nor Android lets an app start a program the user
   installed, so there is no CLI for `tarn-cli-bridge` to run; `assistant::settings::Provider::offered`
   leaves both CLIs, and so all-access mode, out there.
+- **Gap: agent control.** Hard rule 7 allows the agent socket only on desktop, and only for
+  connections from the same OS user account. iOS runs no program the user installed and suspends an
+  app in the background, so no agent on the device can reach a socket in Tarn's sandbox; Android
+  gives every app its own user id, so an agent app is another account the listener must refuse.
+  Neither the agent window nor Use My Logins and Use My Tabs exists there, and so Settings ›
+  Extensions & AI has no Give AI full access switch, which turns agent control on together with the
+  assistant: the assistant keeps its own switch.
+- **Gap: a page process started ahead on iOS.** WebKit keeps a page process ready only through its
+  private `_WKProcessPoolConfiguration` (`setPrewarmsProcessesAutomatically:`), which the desktop
+  uses (`engine::webview::share_process_pool`); an App Store app may not call private API, and the
+  public `WKProcessPool` has no such option, so a new tab starts its process when it opens. Android
+  needs none: every WebView of the app shares one renderer process, which stays up while a view exists.
+- **Gap: the passkeys and security keys switch.** WebKit turns WebAuthn off for a page only
+  through its private `_WKFeature` flags, which the desktop uses (`engine::WebView::set_passkeys`)
+  and an App Store app may not call, so iOS pages keep WebKit's own WebAuthn. Android System
+  WebView answers no WebAuthn request unless the app sets `WebSettingsCompat.setWebAuthenticationSupport`,
+  which `TarnWebView` does not: its browser mode makes Credential Manager sign in for other sites'
+  origins, which Google Play services allows only for browsers on its privileged list. Pages there
+  have no passkeys, so Settings › Protection has no switch on either client.
 - **Mini window on tablets.** A single link from another app opens in a window of its own while
   `browser_core::prefs::MINI_WINDOW` is on (`Shell::open_mini_window`): on an Android tablet
   (smallest width 600 dp) `MiniActivity`, at launch bounds where the system has free-form windows

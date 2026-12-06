@@ -22,7 +22,6 @@ use objc2_web_kit::{
 };
 use serde_json::{Value, json};
 use shield::ShieldLevel;
-use shield::rules::builtin_rules;
 use url::Url;
 
 use crate::data::{StoreKind, store_kind};
@@ -132,24 +131,15 @@ impl Page {
     }
 
     fn compile(self: &Rc<Self>, level: ShieldLevel) {
-        // SAFETY: main thread (marker); the default store exists in an app container.
-        let Some(store) = (unsafe { WKContentRuleListStore::defaultStore(self.mtm) }) else { return };
         self.compiling.set(true);
         let this = Rc::downgrade(self);
-        let done = RcBlock::new(move |list: *mut WKContentRuleList, _error: *mut NSError| {
-            // SAFETY: WebKit passes a valid rule list or null, retained for the duration of the call.
-            let list = unsafe { Retained::retain(list) };
+        stores::builtin_list(level, self.mtm, move |result| {
             let Some(page) = this.upgrade() else { return };
             page.compiling.set(false);
-            if let Some(list) = list {
-                stores::keep_rule_list(level, list);
+            if result.is_ok() {
                 page.update();
             }
         });
-        let rules = NSString::from_str(&builtin_rules(&level.policy()));
-        let id = NSString::from_str(&format!("tarn.builtin.{}", level.as_str()));
-        // SAFETY: main thread; the arguments are valid and WebKit copies the block.
-        unsafe { store.compileContentRuleListForIdentifier_encodedContentRuleList_completionHandler(Some(&id), Some(&rules), Some(&done)) };
     }
 
     fn build(self: &Rc<Self>, props: Props, url: &Url, list: &WKContentRuleList) {
