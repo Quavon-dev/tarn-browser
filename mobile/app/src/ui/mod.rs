@@ -212,6 +212,7 @@ impl Ui {
         if &*e.name == "scrolled" {
             if let Some(y) = e.data["y"].as_f64() {
                 gesture::scrolled(self, key, y as f32, e.data["end"].as_bool().unwrap_or(false));
+                gesture::scrolling(self, key);
             }
             return;
         }
@@ -301,6 +302,9 @@ impl Ui {
         // Another screen cancels a pending recent-tab switch, so its delayed commit cannot close it.
         if self.switcher.with_untracked(Option::is_some) {
             self.switcher.set(None);
+        }
+        if screen == Screen::Tabs {
+            gesture::remember(self);
         }
         if self.editing.get_untracked() {
             dismiss_keyboard();
@@ -1196,9 +1200,10 @@ pub fn App() -> impl IntoElement {
         live.get();
         untracked(gesture::keep_space_stills);
     });
+    let shown = computed(move || ui.read(|s| s.model.active).filter(|_| ui.browsing()));
     effect(move || {
-        if ui.screen.get() == Screen::Tabs {
-            untracked(|| gesture::remember(ui));
+        if let Some(key) = shown.get() {
+            untracked(|| gesture::loaded(ui, key));
         }
     });
     effect(move || {

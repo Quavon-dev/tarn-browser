@@ -204,6 +204,7 @@ pub const CLOSE_SHARE: f32 = 0.3;
 pub const DECK_REACH: i32 = 3;
 pub const DECK_GAP: f32 = 24.;
 pub const STILLS_KEPT: usize = 8;
+const STILLS_ASKED: usize = 4;
 const STILL_SCALE: f32 = 2.;
 const PROJECTION: f32 = 0.12;
 const PNG: &str = "data:image/png;base64,";
@@ -254,10 +255,14 @@ pub fn still_bound(width: f32, height: f32) -> (u32, u32) {
 
 impl<K: Copy + PartialEq> Stills<K> {
     pub fn ask(&mut self, key: K, seq: u64, private: bool) -> bool {
-        self.asked.retain(|(k, _)| *k != key);
         if private {
-            self.kept.retain(|(k, _)| *k != key);
+            self.forget(key);
             return false;
+        }
+        if self.asked.iter().filter(|(k, _)| *k == key).count() >= STILLS_ASKED
+            && let Some(oldest) = self.asked.iter().position(|(k, _)| *k == key)
+        {
+            self.asked.remove(oldest);
         }
         self.asked.push((key, seq));
         true
@@ -268,9 +273,10 @@ impl<K: Copy + PartialEq> Stills<K> {
     }
 
     pub fn answer(&mut self, key: K, seq: Option<u64>, png: Option<&str>) -> bool {
-        let Some(ix) = self.asked.iter().position(|a| Some(*a) == seq.map(|s| (key, s))) else { return false };
-        self.asked.remove(ix);
-        if let Some(png) = png.filter(|p| p.starts_with(PNG) && p.len() > PNG.len()) {
+        let Some(seq) = seq.filter(|s| self.asked.contains(&(key, *s))) else { return false };
+        let png = png.filter(|p| p.starts_with(PNG) && p.len() > PNG.len());
+        self.asked.retain(|(k, s)| *k != key || *s > seq || (png.is_none() && *s < seq));
+        if let Some(png) = png {
             self.kept.retain(|(k, _)| *k != key);
             self.kept.push((key, Arc::from(png)));
             if self.kept.len() > STILLS_KEPT {
@@ -292,6 +298,37 @@ impl<K: Copy + PartialEq> Stills<K> {
     pub fn forget(&mut self, key: K) {
         self.kept.retain(|(k, _)| *k != key);
         self.asked.retain(|(k, _)| *k != key);
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct StillWait<K> {
+    last: Option<(K, u64)>,
+    turns: u64,
+}
+
+impl<K> Default for StillWait<K> {
+    fn default() -> Self {
+        StillWait { last: None, turns: 0 }
+    }
+}
+
+impl<K: Copy + PartialEq> StillWait<K> {
+    pub fn wait(&mut self, key: K, active: Option<K>) -> Option<u64> {
+        if active != Some(key) {
+            return None;
+        }
+        self.turns += 1;
+        self.last = Some((key, self.turns));
+        Some(self.turns)
+    }
+
+    pub fn due(&mut self, key: K, turn: u64, active: Option<K>) -> bool {
+        let due = self.last == Some((key, turn)) && active == Some(key);
+        if due {
+            self.last = None;
+        }
+        due
     }
 }
 
@@ -504,6 +541,53 @@ mod tests {
         assert!(!stills.answer(1, Some(2), Some(png)), "the closed tab's late answer is not taken");
         assert_eq!(stills.get(1), None);
         assert_eq!(stills.get(2).as_deref(), Some(png), "other tabs keep theirs");
+    }
+
+    #[test]
+    fn a_new_ask_keeps_the_answer_already_on_its_way_and_an_older_one_never_replaces_a_newer() {
+        let mut stills = Stills::default();
+        let (first, second) = ("data:image/png;base64,AAAA", "data:image/png;base64,BBBB");
+        stills.ask(1, 1, false);
+        stills.ask(1, 2, false);
+        assert!(stills.awaits(1, Some(1)), "the page shown before the second ask is still wanted");
+        assert!(stills.answer(1, Some(1), Some(first)));
+        assert_eq!(stills.get(1).as_deref(), Some(first));
+        assert!(stills.answer(1, Some(2), Some(second)));
+        assert_eq!(stills.get(1).as_deref(), Some(second));
+        stills.ask(1, 3, false);
+        stills.ask(1, 4, false);
+        assert!(stills.answer(1, Some(4), Some(second)));
+        assert!(!stills.answer(1, Some(3), Some(first)), "an older picture arriving late");
+        assert_eq!(stills.get(1).as_deref(), Some(second));
+        for seq in 10..30 {
+            stills.ask(1, seq, false);
+        }
+        assert!(!stills.awaits(1, Some(10)), "unanswered asks are not kept without end");
+        assert!(stills.awaits(1, Some(29)));
+    }
+
+    #[test]
+    fn a_failed_capture_leaves_the_one_before_it_wanted() {
+        let mut stills = Stills::default();
+        let png = "data:image/png;base64,AAAA";
+        stills.ask(1, 1, false);
+        stills.ask(1, 2, false);
+        assert!(stills.answer(1, Some(2), None));
+        assert!(stills.answer(1, Some(1), Some(png)), "the earlier picture still counts");
+        assert_eq!(stills.get(1).as_deref(), Some(png));
+    }
+
+    #[test]
+    fn only_the_latest_wait_for_the_shown_tab_takes_a_still() {
+        let mut wait = StillWait::default();
+        let first = wait.wait(1, Some(1)).unwrap();
+        assert_eq!(wait.wait(2, Some(1)), None, "a tab loading out of sight does not wait");
+        assert!(wait.due(1, first, Some(1)), "and leaves the shown tab's wait alone");
+        assert!(!wait.due(1, first, Some(1)), "taken once");
+        let older = wait.wait(1, Some(1)).unwrap();
+        let newer = wait.wait(1, Some(1)).unwrap();
+        assert!(!wait.due(1, older, Some(1)), "a newer wait replaces it");
+        assert!(!wait.due(1, newer, Some(2)), "the tab is no longer shown");
     }
 
     #[test]

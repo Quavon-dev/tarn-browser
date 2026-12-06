@@ -74,13 +74,10 @@ fn pages(ui: Ui, s: Swiping) -> View {
         .children(beside.collect::<Vec<_>>())
 }
 
-fn capture(png: std::sync::Arc<str>) -> impl IntoElement {
-    image(SharedString::from(png)).w_full().h_full()
-}
-
 fn beside(ui: Ui, key: TabKey) -> AnyElement {
-    dynamic(move || match super::still(ui, key) {
-        Some(png) => capture(png).into_element(),
+    let still = computed(move || super::still(ui, key));
+    dynamic(move || match still.get() {
+        Some(png) => image(SharedString::from(png)).w_full().h_full().object_top().into_element(),
         None => super::deck::placeholder(ui, key, true),
     })
 }
