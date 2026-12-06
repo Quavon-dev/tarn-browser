@@ -330,6 +330,7 @@ fn act_dyn(ui: Ui, f: &mut dyn FnMut(&mut Browser), rebuild: bool) {
         let forgotten = std::mem::take(&mut b.forgotten);
         let groups = std::mem::take(&mut b.forgotten_groups);
         let regrouped = b.regrouped_space.take();
+        let start_field = std::mem::take(&mut b.start_field);
         let shown = shown
             && !b.switcher.as_ref().is_some_and(|s| s.shown)
             && b.reader.as_ref().is_none_or(|r| b.model.active != Some(r.key))
@@ -359,9 +360,11 @@ fn act_dyn(ui: Ui, f: &mut dyn FnMut(&mut Browser), rebuild: bool) {
         for (_, other) in windows.iter_mut().filter(|(w, _)| **w != ui.window) {
             groups.iter().for_each(|(private, id)| other.model.closed_tabs.forget_group(*private, *id));
         }
-        Some((done, regrouped, pages, panes_move, gone, rebacked))
+        Some((done, regrouped, pages, panes_move, gone, rebacked, start_field))
     });
-    let Some(((icons, commands, released, retired, cancelled, kept, snap, moved, forgotten, mode), regrouped, pages, panes_move, gone, rebacked)) = done else {
+    let Some(((icons, commands, released, retired, cancelled, kept, snap, moved, forgotten, mode), regrouped, pages, panes_move, gone, rebacked, start_field)) =
+        done
+    else {
         return;
     };
     if rebacked {
@@ -407,6 +410,9 @@ fn act_dyn(ui: Ui, f: &mut dyn FnMut(&mut Browser), rebuild: bool) {
     send_commands(ui, commands);
     if rebuild {
         ui.rev.update(|r| *r += 1);
+    }
+    if start_field {
+        new_tab(ui);
     }
     for other in WINDOWS.with_borrow(Vec::clone).into_iter().filter(|o| o.window != ui.window) {
         if let Some(key) = moved

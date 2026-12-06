@@ -755,3 +755,10 @@ fn a_plain_http_load_an_https_only_level_stops_shows_the_https_page() {
     b.leave_blocked();
     assert!(b.pages[&key].https.is_none());
 }
+
+#[test]
+fn switching_to_an_empty_space_puts_the_cursor_in_its_start_field() {
+    let (_dir, mut b) = browser();
+    b.private_space();
+    assert!(b.start_field);
+}

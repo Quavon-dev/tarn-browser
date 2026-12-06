@@ -163,6 +163,7 @@ pub struct Browser {
     pub find_query: String,
     pub counted: HashMap<TabKey, HashSet<String>>,
     pub switched_at: Option<i64>,
+    pub start_field: bool,
     pub processes: HashMap<TabKey, i32>,
     pub samples: crate::memory::Samples,
     pub used: HashMap<TabKey, std::time::Instant>,
@@ -292,6 +293,7 @@ impl Browser {
             find_query: String::new(),
             counted: HashMap::new(),
             switched_at: None,
+            start_field: false,
             processes: HashMap::new(),
             samples: Default::default(),
             used: HashMap::new(),
@@ -382,6 +384,7 @@ impl Browser {
     pub fn private_space(&mut self) {
         if let Some(ix) = self.model.private_space(&self.core) {
             self.switch_space(ix);
+            self.start_field = self.new_tab_reuses();
         }
     }
 
