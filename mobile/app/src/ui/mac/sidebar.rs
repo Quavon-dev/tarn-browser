@@ -802,6 +802,15 @@ fn rest_on(ui: Ui, key: TabKey, y: f32) {
     });
 }
 
+/// Scrolling moves the rows from under the pointer and the card, so the card goes until the
+/// pointer rests on a row again.
+fn leave_list(ui: Ui) {
+    ui.rest.with(|r| *r = browser_core::hover::Rest::default());
+    if ui.hover_card.get_untracked().is_some() {
+        ui.hover_card.set(None);
+    }
+}
+
 const CARD_WIDTH: f32 = 240.;
 const CARD_GAP: f32 = 8.;
 const SHOT_HEIGHT: f32 = 135.;
@@ -1850,7 +1859,7 @@ pub(super) fn sidebar(ui: Ui) -> impl IntoElement {
                     }
                 })
                 .child(tile_row)
-                .child(scroll().flex_1().min_h(px(0.)).child(list)),
+                .child(scroll().flex_1().min_h(px(0.)).on_scroll(move |_: &ScrollEvent| leave_list(ui)).child(list)),
         )
         .child(super::super::media::bar(ui, true))
         .child(footer(bar))
