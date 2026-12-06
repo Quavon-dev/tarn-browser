@@ -1073,7 +1073,9 @@ impl Browser {
 
     pub fn toggle_setting(&mut self, key: &str) {
         let on = self.setting_on(key);
-        self.core.disk.set_setting(key, if on { "off" } else { "on" }).ok();
+        if self.core.disk.set_setting(key, if on { "off" } else { "on" }).is_err() {
+            self.show_toast_as(browser_core::toast::Tone::Warning, browser_core::prefs::not_saved(key), None);
+        }
     }
 
     pub fn compact_toolbar(&self) -> bool {

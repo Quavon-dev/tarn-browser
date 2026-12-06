@@ -471,6 +471,9 @@ impl tarn_nsh_shared::snippets::Host for Notes {
     fn changed(self) {
         act(self.0, |b| b.snippets_changed());
     }
+    fn warn(self, text: String) {
+        act(self.0, |b| b.show_toast_as(browser_core::toast::Tone::Warning, text, None));
+    }
 }
 
 impl tarn_nsh_shared::notes::Host for Notes {

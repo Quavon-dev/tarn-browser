@@ -1092,6 +1092,12 @@ impl tarn_nsh_shared::snippets::Host for Notes {
             Vec::new()
         });
     }
+    fn warn(self, text: String) {
+        self.0.act(|s| {
+            s.toast_as(browser_core::toast::Tone::Warning, text);
+            Vec::new()
+        });
+    }
 }
 
 impl tarn_nsh_shared::notes::Host for Notes {
@@ -1389,7 +1395,13 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
                                         move || {
                                             ui.act(|s| {
                                                 let on = browser_core::theme_fetch::downloads_on(&s.core.disk);
-                                                s.core.disk.set_setting(browser_core::theme_fetch::DOWNLOADS_SETTING, if on { "off" } else { "on" }).ok();
+                                                if s.core.disk.set_setting(browser_core::theme_fetch::DOWNLOADS_SETTING, if on { "off" } else { "on" }).is_err()
+                                                {
+                                                    s.toast_as(
+                                                        browser_core::toast::Tone::Warning,
+                                                        browser_core::prefs::not_saved(browser_core::theme_fetch::DOWNLOADS_SETTING),
+                                                    );
+                                                }
                                                 Vec::new()
                                             })
                                         },

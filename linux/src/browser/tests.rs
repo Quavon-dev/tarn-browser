@@ -770,3 +770,19 @@ fn a_switch_the_store_refuses_keeps_its_stored_value_and_warns() {
     let toast = b.toast.as_ref().unwrap();
     assert_eq!((toast.text.as_str(), toast.tone), ("Tarn could not save this setting.", browser_core::toast::Tone::Warning));
 }
+
+#[test]
+fn a_setting_the_store_refuses_keeps_its_stored_value_and_warns() {
+    let (dir, mut b) = browser();
+    let writer = store::Store::open(dir.path()).unwrap();
+    writer
+        .batch(|s| {
+            s.set_setting("held", "on")?;
+            b.toggle_setting(browser_core::theme_fetch::DOWNLOADS_SETTING);
+            Ok(())
+        })
+        .unwrap();
+    assert!(b.setting_on(browser_core::theme_fetch::DOWNLOADS_SETTING));
+    let toast = b.toast.as_ref().unwrap();
+    assert_eq!((toast.text.as_str(), toast.tone), ("Tarn could not save this setting.", browser_core::toast::Tone::Warning));
+}

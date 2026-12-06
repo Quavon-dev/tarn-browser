@@ -18,6 +18,7 @@ pub trait Host: Copy + 'static {
     fn with_store<R>(self, f: impl FnOnce(&Store) -> R) -> R;
     /// The profile's snippets changed; shells reload what their fields expand.
     fn changed(self);
+    fn warn(self, text: String);
 }
 
 /// A snippet being added (`was` none) or edited.
@@ -81,7 +82,9 @@ pub fn pane<H: Host>(host: H) -> AnyElement {
         let has_snippets = !list.is_empty();
         let expands = host.with_store(|s| EXPAND.on(s));
         let toggle = move || {
-            host.with_store(|s| EXPAND.set(s, !expands));
+            if !host.with_store(|s| EXPAND.set(s, !expands)) {
+                host.warn(browser_core::prefs::not_saved(EXPAND.key));
+            }
             host.changed();
             rev.update(|r| *r += 1);
         };
