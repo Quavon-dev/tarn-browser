@@ -496,6 +496,10 @@ pub fn pick(ui: Ui, command: Command) {
 pub fn run_from_menu(ui: Ui, command: Command) {
     let shortcut = action(&command).and_then(|a| Some((a, super::shortcut_of(ui, a)?)));
     run(ui, command);
+    offer_hint(ui, shortcut);
+}
+
+fn offer_hint(ui: Ui, shortcut: Option<(Action, String)>) {
     let Some((action, keys)) = shortcut else { return };
     let typing = ui.editing.get_untracked() || ui.finding.get_untracked() || ui.find_tabs.get_untracked() || ui.panel.get_untracked() != Panel::None;
     act(ui, |b| b.offer_hint(browser_core::shortcuts::label(action), &keys, typing));
@@ -507,6 +511,47 @@ pub fn copy_link(ui: Ui, clean: bool) {
     if let Some(link) = link {
         set_clipboard(link);
     }
+}
+
+pub(super) fn tick(ui: Ui, what: &'static str, then: impl FnOnce() + 'static) {
+    ui.ticked.set(Some(what));
+    super::peek::later(ui, browser_core::motion::CONFIRM, move || {
+        if ui.ticked.get_untracked() == Some(what) {
+            ui.ticked.set(None);
+            then();
+        }
+    });
+}
+
+pub(super) fn ticked_glyph(ui: Ui, what: &'static str, glyph: &'static str, size: f32) -> AnyElement {
+    dynamic(move || {
+        if ui.ticked.get() == Some(what) {
+            view().text_color(Theme::accent_text()).bind_motion(&tarn_nsh_shared::motion::pop_in()).child(icons::icon(icons::CHECK, size)).into_element()
+        } else {
+            icons::icon(glyph, size).into_element()
+        }
+    })
+}
+
+pub(super) fn copy_row(ui: Ui, name: &'static str, command: Command) -> nsh_base::ButtonElement {
+    let panel = ui.panel.get_untracked();
+    let shortcut = action(&command).and_then(|a| Some((a, super::shortcut_of(ui, a)?)));
+    let keys = shortcut.as_ref().map(|(_, k)| k.clone());
+    let clean = command == Command::CopyCleanLink;
+    crate::controls::row(name.to_owned(), move || {
+        copy_link(ui, clean);
+        offer_hint(ui, shortcut.clone());
+        tick(ui, name, move || {
+            if ui.panel.get_untracked() == panel {
+                ui.panel.set(Panel::None);
+            }
+        });
+    })
+    .px_2()
+    .gap(px(10.))
+    .child(view().w(px(16.)).items_center().text_color(Theme::muted()).child(ticked_glyph(ui, name, icons::glyph(browser_core::command::glyph(name)), 15.)))
+    .child(label(name.to_owned()).flex_1())
+    .children(keys.map(|k| tarn_nsh_shared::controls::key_caps(&k)))
 }
 
 pub fn copy_page(ui: Ui, markdown: bool) {
@@ -810,8 +855,8 @@ pub fn share_panel(ui: Ui) -> AnyElement {
         .gap_1()
         .p_2()
         .child(header.px_2().pt_1())
-        .child(item("Copy Link", Command::CopyLink, Some(Action::CopyLink)))
-        .child(item("Copy Clean Link", Command::CopyCleanLink, Some(Action::CopyCleanLink)))
+        .child(copy_row(ui, "Copy Link", Command::CopyLink))
+        .child(copy_row(ui, "Copy Clean Link", Command::CopyCleanLink))
         .child(item("Show QR Code", Command::ShowQrCode, None))
         .child(
             view().flex_col().gap_1().pt_1().border_t_1().border_color(Theme::hairline()).child(item("Save Page as PDF", Command::SavePdf, None)).child(item(
