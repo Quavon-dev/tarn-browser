@@ -80,6 +80,11 @@ pub struct Tokens {
     pub muted: u32,
     pub faint: u32,
     pub accent: u32,
+    /// Text and glyphs on the accent, and the accent's fill under the pointer and while pressed;
+    /// `None` derives them from the accent (`Tokens::on_accent`, `Tokens::accent_hover`).
+    pub on_accent: Option<u32>,
+    pub accent_hover: Option<u32>,
+    pub accent_pressed: Option<u32>,
     pub fog: [u32; 4],
     /// small, row, group, tile, panel, card.
     pub radius: [f32; 6],
@@ -127,6 +132,9 @@ impl Tokens {
         muted: 0xc8d3e0cc,
         faint: 0xc8d3e0c2,
         accent: 0x336ccdff,
+        on_accent: None,
+        accent_hover: None,
+        accent_pressed: None,
         fog: [0x22344aff, 0x46678cff, 0xdfe8f2ff, 0x8fb3dfff],
         radius: [6., 9., 12., 14., 12., 16.],
         control_radius: PILL,
@@ -167,6 +175,9 @@ impl Tokens {
         muted: 0x17263acc,
         faint: 0x17263ab3,
         accent: 0x2563c4ff,
+        on_accent: None,
+        accent_hover: None,
+        accent_pressed: None,
         fog: [0xdde4ecff, 0xb5c4d6ff, 0x56708fff, 0x2563c4ff],
         radius: [6., 9., 12., 14., 12., 16.],
         control_radius: PILL,
@@ -225,6 +236,11 @@ const COLORS: [(&str, Slot); 28] = [
     ("fog-3", |t| &mut t.fog[2]),
     ("fog-4", |t| &mut t.fog[3]),
 ];
+
+type OptionalSlot = fn(&mut Tokens) -> &mut Option<u32>;
+
+const ACCENT_COLORS: [(&str, OptionalSlot); 3] =
+    [("on-accent", |t| &mut t.on_accent), ("accent-hover", |t| &mut t.accent_hover), ("accent-pressed", |t| &mut t.accent_pressed)];
 
 const RADII: [&str; 6] = ["small", "row", "group", "tile", "panel", "card"];
 
@@ -479,7 +495,13 @@ fn parse_inner(css: &str, source: Source, readable: bool) -> Result<Parsed, Them
         0 => accent_selection(tokens.accent),
         s => s & 0xffffff00 | (s & 0xff).min(MAX_SELECTED_ALPHA),
     };
-    let adjusted = if readable { enforce_contrast(&mut tokens, meta.scheme) } else { Vec::new() };
+    let mut adjusted = if readable { enforce_contrast(&mut tokens, meta.scheme) } else { Vec::new() };
+    let used = [tokens.on_accent(), tokens.accent_hover(), tokens.accent_pressed()];
+    for ((name, slot), used) in ACCENT_COLORS.into_iter().zip(used) {
+        if readable && slot(&mut tokens).is_some_and(|own| own != used) {
+            adjusted.push(name.to_owned());
+        }
+    }
     let mut sheets = Vec::new();
     let (mut rules, mut any_bytes) = (0, 0);
     for (hosts, body) in sites {
@@ -547,6 +569,8 @@ fn read_tokens(body: &[Node], tokens: &mut Tokens, font: &mut Option<String>, na
                 }
                 !floor
             })
+        } else if let Some((_, slot)) = ACCENT_COLORS.iter().find(|(n, _)| *n == key) {
+            color(value).map(|c| *slot(tokens) = Some(c)).is_some()
         } else if key == "backdrop" || key == "sidebar" {
             gradient(value).map(|g| *if key == "backdrop" { &mut tokens.backdrop } else { &mut tokens.sidebar } = g).is_some()
         } else if key == "radius-control" {
@@ -1106,7 +1130,7 @@ pub fn secure_fill(tokens: &Tokens, light: bool, slot: fn(&Tokens) -> u32) -> u3
     if fill & 0xff == 0xff && [base.text, base.muted, base.faint, base.accent].into_iter().chain(fixed).all(readable) { fill } else { own }
 }
 
-/// Text, glyphs and a switch's knob on the accent: white in every theme, as on macOS.
+/// White, as on macOS: a switch's knob in every theme, and the label `on_fill` prefers on a fill.
 pub const ON_ACCENT: u32 = 0xf4f9fdff;
 
 /// The fill of a row the keyboard is on: the surface in a light scheme, the pressed tint in a dark one.
@@ -1167,6 +1191,9 @@ pub const ACCENT_TEXT_FLOOR: f32 = 4.5;
 /// The contrast a mark that is not text needs on every background (`Tokens::mark`).
 pub const MARK_FLOOR: f32 = 3.;
 
+/// How far a primary control's fill moves towards white or black when hovered or pressed.
+const ACCENT_SHADE: f32 = 0.15;
+
 fn text_slot<'a>(t: &'a mut Tokens, name: &str) -> &'a mut u32 {
     match name {
         "text" => &mut t.text,
@@ -1207,12 +1234,13 @@ impl Tokens {
         let accent = rgb << 8 | 0xff;
         let mut t = *self;
         t.replace_accent(accent);
+        (t.accent_hover, t.accent_pressed) = (None, None);
         let rows = FLOORS.into_iter().try_for_each(|(name, floor)| {
             let backgrounds = t.backgrounds_for();
             let slot = text_slot(&mut t, name);
             readable(*slot, &backgrounds, floor).map(|c| *slot = c)
         });
-        if rows.is_some() { t } else { Tokens { accent, ..*self } }
+        if rows.is_some() { t } else { Tokens { accent, accent_hover: None, accent_pressed: None, ..*self } }
     }
 
     fn replace_accent(&mut self, accent: u32) {
@@ -1291,6 +1319,31 @@ impl Tokens {
     /// `ACCENT_TEXT_FLOOR` on every background, otherwise lightened or darkened until it does.
     pub fn accent_text(&self) -> u32 {
         readable(self.accent | 0xff, &self.text_backgrounds(), ACCENT_TEXT_FLOOR).unwrap_or(self.text)
+    }
+
+    /// Text and glyphs on the accent, such as a primary button's label: the theme's
+    /// `--tarn-on-accent` while it keeps `MARK_FLOOR` on the accent, else what `on_fill` picks.
+    pub fn on_accent(&self) -> u32 {
+        let fill = over(self.accent, self.surface | 0xff);
+        self.on_accent.filter(|&c| contrast(c, fill) >= MARK_FLOOR).unwrap_or_else(|| on_fill(self.accent, self.surface))
+    }
+
+    /// The accent's fill under the pointer: the theme's while the label keeps `MARK_FLOOR` on it,
+    /// drawn over the surface or over the accent, else the accent a shade lighter, or darker where lighter would not keep it.
+    pub fn accent_hover(&self) -> u32 {
+        self.accent_state(self.accent_hover, [0xffffffff, 0x000000ff])
+    }
+
+    /// The accent's fill while pressed: as `accent_hover`, a shade darker before lighter.
+    pub fn accent_pressed(&self) -> u32 {
+        self.accent_state(self.accent_pressed, [0x000000ff, 0xffffffff])
+    }
+
+    fn accent_state(&self, own: Option<u32>, towards: [u32; 2]) -> u32 {
+        let label = self.on_accent();
+        let surface = self.surface | 0xff;
+        let keeps = |fill: u32| [surface, over(self.accent, surface)].into_iter().all(|bg| contrast(label, over(fill, bg)) >= MARK_FLOOR);
+        own.into_iter().chain(towards.map(|t| toward(self.accent, t, ACCENT_SHADE))).find(|&c| keeps(c)).unwrap_or(self.accent)
     }
 
     /// A small mark in `color` (`0xRRGGBBAA`), such as the current space's dot: the colour itself
@@ -1415,7 +1468,7 @@ pub fn tinted(base: &Tokens, colours: [u32; 2], intensity: u8, angle: f32, schem
     let (a, b) = (shade(colours[0]), shade(colours[1]));
     let glow = toward(colours[0] << 8 | 0xff, 0xffffffff, 0.45);
     let follows_accent = base.selected == accent_selection(base.accent);
-    let mut t = Tokens { accent: colours[0] << 8 | 0xff, ..*base };
+    let mut t = Tokens { accent: colours[0] << 8 | 0xff, accent_hover: None, accent_pressed: None, ..*base };
     t.backdrop = Gradient { angle, from: toward(base.backdrop.from, a, k), to: toward(base.backdrop.to, b, k) };
     t.sidebar = Gradient { angle, from: toward(base.sidebar.from, a, k * 0.9), to: toward(base.sidebar.to, b, k * 0.9) };
     for slot in [&mut t.surface, &mut t.page, &mut t.panel, &mut t.panel_nav, &mut t.panel_row] {
@@ -1790,6 +1843,11 @@ fn tokens_css(meta: &Meta, tokens: &Tokens, font: Option<&str>) -> String {
     let mut copy = *tokens;
     for (name, slot) in COLORS {
         out.push_str(&format!("  --tarn-{name}: {};\n", hex(*slot(&mut copy))));
+    }
+    for (name, slot) in ACCENT_COLORS {
+        if let Some(c) = *slot(&mut copy) {
+            out.push_str(&format!("  --tarn-{name}: {};\n", hex(c)));
+        }
     }
     for (name, r) in RADII.iter().zip(tokens.radius) {
         out.push_str(&format!("  --tarn-radius-{name}: {r}px;\n"));
@@ -2195,26 +2253,86 @@ mod tests {
     }
 
     #[test]
+    fn a_theme_sets_the_label_and_states_of_the_accent() {
+        let css = ":root { --tarn-accent: #ffd60a; --tarn-on-accent: #3a2a00; --tarn-accent-hover: #ffe04a; --tarn-accent-pressed: rgb(224, 184, 0); }";
+        let p = parse(css, Source::Unverified).unwrap();
+        assert!(p.warnings.is_empty() && !p.adjusted.iter().any(|a| a.contains("accent")), "{:?} {:?}", p.warnings, p.adjusted);
+        let t = p.tokens;
+        assert_eq!((t.on_accent, t.accent_hover, t.accent_pressed), (Some(0x3a2a00ff), Some(0xffe04aff), Some(0xe0b800ff)));
+        assert_eq!((t.on_accent(), t.accent_hover(), t.accent_pressed()), (0x3a2a00ff, 0xffe04aff, 0xe0b800ff));
+        assert_eq!(parse(&to_css(&p), Source::Yours).unwrap().tokens, t, "a copy keeps them");
+        assert!(parse(":root { --tarn-on-accent: url(x) }", Source::Yours).unwrap().warnings.iter().any(|w| w.contains("--tarn-on-accent")));
+    }
+
+    #[test]
+    fn the_accent_label_and_states_default_to_todays_look() {
+        for t in [Tokens::DARK, Tokens::LIGHT] {
+            assert_eq!((t.on_accent, t.accent_hover, t.accent_pressed), (None, None, None));
+            assert_eq!(t.on_accent(), on_fill(t.accent, t.surface));
+            assert_eq!(t.on_accent(), ON_ACCENT, "white on Tarn's accent");
+            assert_eq!(t.accent_hover(), toward(t.accent, 0xffffffff, ACCENT_SHADE), "a shade lighter under the pointer");
+            assert_eq!(t.accent_pressed(), toward(t.accent, 0x000000ff, ACCENT_SHADE), "a shade darker while pressed");
+        }
+        let yellow = Tokens { accent: 0xffd60aff, ..Tokens::DARK };
+        assert_eq!(yellow.on_accent(), Tokens::LIGHT.text, "a pale accent takes a dark label");
+        assert_eq!(yellow.accent_hover(), toward(yellow.accent, 0xffffffff, ACCENT_SHADE));
+    }
+
+    #[test]
+    fn an_unreadable_accent_label_or_state_falls_back() {
+        let p = parse(":root { --tarn-on-accent: #3a6fd0; --tarn-accent-hover: #ffffff; --tarn-accent-pressed: #f0f4f8 }", Source::Unverified).unwrap();
+        assert_eq!(p.adjusted, ["on-accent", "accent-hover", "accent-pressed"]);
+        let t = p.tokens;
+        assert_eq!(t.on_accent(), on_fill(t.accent, t.surface), "a label under 3:1 on the accent gives way");
+        assert_eq!((t.accent_hover(), t.accent_pressed()), (toward(t.accent, 0xffffffff, ACCENT_SHADE), toward(t.accent, 0x000000ff, ACCENT_SHADE)));
+        let veil = parse(":root { --tarn-accent-hover: #ffffff80 }", Source::Unverified).unwrap();
+        assert_eq!(veil.adjusted, ["accent-hover"], "a translucent fill is checked over the accent too");
+        let dark_label = Tokens { accent: 0x8ab4f8ff, on_accent: Some(0x0f1b28ff), ..Tokens::DARK };
+        assert_eq!(dark_label.on_accent(), 0x0f1b28ff);
+        let picked = Tokens { accent_hover: Some(0x123456ff), accent_pressed: Some(0x123456ff), ..Tokens::DARK }.with_accent(0xd9a400);
+        assert_eq!((picked.accent_hover, picked.accent_pressed), (None, None), "a picked accent derives its own states");
+    }
+
+    #[test]
+    fn every_accent_keeps_its_label_readable_when_hovered_and_pressed() {
+        let themes = BUILT_IN.iter().chain(&RETIRED).map(|(_, css)| parse(css, Source::BuiltIn).unwrap().tokens);
+        for tokens in themes {
+            let accents = std::iter::once(tokens.accent).chain(crate::prefs::ACCENTS.map(|(_, c)| c << 8 | 0xff)).chain([0xffd60aff, 0xffffffff, 0x000000ff]);
+            for accent in accents {
+                let t = Tokens { accent, ..tokens };
+                for fill in [t.accent, t.accent_hover(), t.accent_pressed()] {
+                    assert!(contrast(t.on_accent(), over(fill, t.surface | 0xff)) >= MARK_FLOOR, "{accent:08x}: {fill:08x}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn the_authoring_reference_lists_every_token() {
         let reference = include_str!("../../../docs/themes.md");
         let reference = &reference[reference.find("## Authoring reference").unwrap()..];
-        let names = COLORS.iter().map(|(n, _)| (*n).to_owned()).chain(RADII.iter().map(|r| format!("radius-{r}"))).chain(
-            [
-                "radius-control",
-                "backdrop",
-                "sidebar",
-                "shadow",
-                "fog",
-                "font",
-                "search-effect",
-                "search-color",
-                "effect",
-                "effect-colors",
-                "effect-intensity",
-                "effect-speed",
-            ]
-            .map(String::from),
-        );
+        let names = COLORS
+            .iter()
+            .map(|(n, _)| (*n).to_owned())
+            .chain(ACCENT_COLORS.iter().map(|(n, _)| (*n).to_owned()))
+            .chain(RADII.iter().map(|r| format!("radius-{r}")))
+            .chain(
+                [
+                    "radius-control",
+                    "backdrop",
+                    "sidebar",
+                    "shadow",
+                    "fog",
+                    "font",
+                    "search-effect",
+                    "search-color",
+                    "effect",
+                    "effect-colors",
+                    "effect-intensity",
+                    "effect-speed",
+                ]
+                .map(String::from),
+            );
         for name in names {
             assert!(reference.contains(&format!("`--tarn-{name}`")), "--tarn-{name} is missing from the authoring reference");
         }
@@ -2857,6 +2975,8 @@ mod tests {
         let t = parse(&store.theme(copy).unwrap().unwrap().css, Source::Yours).unwrap().tokens;
         assert_eq!((t.accent, t.sidebar.to), (0x123456ff, 0x000000aa));
         set_color(&store, copy, "page", "#ffffff", 2).unwrap();
+        let css = store.theme(copy).unwrap().unwrap().css.replace(":root {", ":root {\n  --tarn-accent-hover: #345678;\n  --tarn-accent-pressed: #123456;");
+        save(&store, copy, "yours", &css, Origin::default(), 2).unwrap();
         set_color(&store, copy, "accent", "#654321", 2).unwrap();
         let written = parse_as_written(&store.theme(copy).unwrap().unwrap().css, Source::Yours).unwrap().tokens;
         assert_eq!(
@@ -2865,6 +2985,11 @@ mod tests {
             "edits keep the colours as written, not the readable fallback"
         );
         assert_eq!(written.selected, 0x65432152, "a selection taken from the accent follows an edited accent");
+        assert_eq!(
+            (written.accent_hover, written.accent_pressed),
+            (Some(0x345678ff), Some(0x123456ff)),
+            "editing the accent keeps the states written in the file"
+        );
         assert!(set_color(&store, copy, "accent", "url(x)", 2).is_err());
         assert!(set_color(&store, copy, "danger", "#000", 2).is_err());
 

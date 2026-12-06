@@ -81,7 +81,7 @@ impl Dialog {
         let buttons = self.answers.iter().enumerate().rev().map(|(ix, (label, is_cancel))| {
             let main = ix == 0 && !is_cancel;
             button(("dialog-answer", ix), label.clone(), main)
-                .when(main, |b| b.shadow(glow(Theme::accent())).child(key_cap_on("\u{21a9}", Theme::on_fill(Theme::accent()))))
+                .when(main, |b| b.shadow(glow(Theme::accent())).child(key_cap_on("\u{21a9}", Theme::accent_label())))
                 .on_click(cx.listener(move |this, _, window, cx| this.answer(ix, window, cx)))
         });
         let tile = match self.level {

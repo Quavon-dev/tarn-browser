@@ -125,7 +125,7 @@ pub fn layer(state: Signal<Option<Overlay>>, area_hint: &'static str, done: impl
                     .rounded(px(Theme::radius_row()))
                     .bg(Theme::accent())
                     .pointer_events(PointerEvents::None)
-                    .child(text(measure::label(rect)).text_size(px(TEXT_SMALL)).text_color(|| Theme::on_fill(Theme::accent())).number_of_lines(1_u32)),
+                    .child(text(measure::label(rect)).text_size(px(TEXT_SMALL)).text_color(Theme::accent_label).number_of_lines(1_u32)),
             )
         });
         let crosshair = dynamic(move || {
@@ -142,9 +142,16 @@ pub fn layer(state: Signal<Option<Overlay>>, area_hint: &'static str, done: impl
                     .pointer_events(PointerEvents::None)
                     .child(line().left(px(left)).top(px(0.)).bottom(px(0.)).w(px(1.)))
                     .child(line().top(px(top)).left(px(0.)).right(px(0.)).h(px(1.)))
-                    .child(view().absolute().left(px(label_left)).top(px(label_top)).px_2().rounded(px(Theme::radius_row())).bg(Theme::accent()).child(
-                        text(measure::point_label((x, y))).text_size(px(TEXT_SMALL)).text_color(|| Theme::on_fill(Theme::accent())).number_of_lines(1_u32),
-                    )),
+                    .child(
+                        view()
+                            .absolute()
+                            .left(px(label_left))
+                            .top(px(label_top))
+                            .px_2()
+                            .rounded(px(Theme::radius_row()))
+                            .bg(Theme::accent())
+                            .child(text(measure::point_label((x, y))).text_size(px(TEXT_SMALL)).text_color(Theme::accent_label).number_of_lines(1_u32)),
+                    ),
             )
         });
         let surface = view()

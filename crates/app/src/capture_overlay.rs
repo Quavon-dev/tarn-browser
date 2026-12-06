@@ -206,7 +206,7 @@ pub(crate) fn render(b: &Browser, key: TabKey, cx: &mut Context<Browser>) -> Opt
                         .py_0p5()
                         .rounded(px(Theme::radius_small()))
                         .bg(Theme::accent())
-                        .text_color(Theme::on_accent())
+                        .text_color(Theme::accent_label())
                         .text_size(px(TEXT_SMALL))
                         .whitespace_nowrap()
                         .child(measure::label(css)),
@@ -281,7 +281,7 @@ fn crosshair(overlay: &Overlay) -> Option<[gpui::Div; 3]> {
         .py_0p5()
         .rounded(px(Theme::radius_small()))
         .bg(Theme::accent())
-        .text_color(Theme::on_accent())
+        .text_color(Theme::accent_label())
         .text_size(px(TEXT_SMALL))
         .whitespace_nowrap()
         .child(measure::point_label(overlay.css((x, y))));

@@ -80,7 +80,7 @@ pub fn new_tab_mark() -> View {
         .justify_center()
         .rounded(px(Theme::radius_small()))
         .bg(Theme::accent)
-        .text_color(|| Theme::on_fill(Theme::accent()))
+        .text_color(Theme::accent_label)
         .child(icons::icon(icons::PLUS, 11.))
 }
 

@@ -1369,8 +1369,15 @@ fn chat(view: &ChatView, b: &Browser, window: &mut Window, cx: &mut Context<Brow
             .rounded(px(Theme::radius_control(28.)))
             .bg(fill)
             .when(ready, |d| d.cursor_pointer().shadow(ui::controls::glow(fill)))
-            .child(icon(glyph, size, if ready { Theme::on_fill(fill) } else { Theme::faint() }));
-        tab_stop(ui::motion::on_pointer(id, button, move |d, hovered, held| if ready { d.opacity(1. - 0.12 * hovered - 0.12 * held) } else { d }))
+            .child(icon(glyph, size, if ready { Theme::accent_label() } else { Theme::faint() }));
+        let (hover, pressed) = (Theme::accent_hover(), Theme::accent_pressed());
+        tab_stop(ui::motion::on_pointer(
+            id,
+            button,
+            move |d, hovered, held| {
+                if ready { d.bg(ui::motion::mix(ui::motion::mix(fill, hover, hovered), pressed, held)) } else { d }
+            },
+        ))
     };
     let send = if view.can_cancel {
         round("assistant-cancel", Icon::Square, 11.).tooltip(tooltip("Stop", None)).on_click(cx.listener(|b, _, _, cx| b.cancel_answer(cx)))

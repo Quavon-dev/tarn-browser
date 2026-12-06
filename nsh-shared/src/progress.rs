@@ -101,7 +101,7 @@ pub fn progress_pill(
             .children(glyph)
             .child(pill_text(text, primary).number_of_lines(1))
     };
-    let tint = move || if primary { crate::glass::on_filled(crate::theme::Theme::accent()) } else { crate::theme::Theme::text() };
+    let tint = move || if primary { crate::glass::on_accent() } else { crate::theme::Theme::text() };
     let size = crate::controls::icon_size() - 3.;
     let label = view()
         .relative()

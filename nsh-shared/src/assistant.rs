@@ -1366,7 +1366,7 @@ fn chat_body<H: Host, C: Fn() + Copy + 'static>(host: H, chat: Chat, close: Opti
                 .justify_center()
                 .bg(fill)
                 .style_with(move |s| if ready() { s.shadow(vec![glow(Theme::accent())]) } else { s })
-                .text_color(move || if ready() { Theme::on_fill(fill()) } else { Theme::faint() })
+                .text_color(move || if ready() { Theme::accent_label() } else { Theme::faint() })
                 .child(icons::icon(glyph, if can_cancel { 11. } else { 15. })),
         );
         let composer = view()

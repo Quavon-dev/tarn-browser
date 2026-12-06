@@ -67,7 +67,7 @@ pub fn button(id: impl Into<ElementId>, text: impl Into<SharedString>, primary: 
 
 /// `button` at `height`, for the one action a page leads with.
 pub fn tall_button(id: impl Into<ElementId>, text: impl Into<SharedString>, primary: bool, height: f32) -> Stateful<Div> {
-    let colors = if primary { (Theme::accent(), Theme::on_fill(Theme::accent())) } else { (Theme::control(), Theme::text()) };
+    let colors = if primary { (Theme::accent(), Theme::accent_label()) } else { (Theme::control(), Theme::text()) };
     pill(
         id,
         None,
@@ -88,7 +88,7 @@ fn themed_button(id: impl Into<ElementId>, glyph: Option<Icon>, text: impl Into<
 }
 
 fn themed_pill(id: impl Into<ElementId>, glyph: Option<Icon>, content: AnyElement, primary: bool, enabled: bool) -> Stateful<Div> {
-    let colors = if primary { (Theme::accent(), Theme::on_fill(Theme::accent())) } else { (Theme::control(), Theme::text()) };
+    let colors = if primary { (Theme::accent(), Theme::accent_label()) } else { (Theme::control(), Theme::text()) };
     pill(id, glyph, content, BUTTON_HEIGHT, (primary, enabled, true), (colors.0, Theme::ring(), Theme::lit(), colors.1), (Theme::hover(), Theme::pressed()))
 }
 
@@ -96,7 +96,7 @@ fn themed_pill(id: impl Into<ElementId>, glyph: Option<Icon>, content: AnyElemen
 /// the button narrows to fit, and when the action ends `ok` a check mark stands in for `CONFIRM`.
 pub fn progress_button(id: impl Into<ElementId>, text: impl Into<SharedString>, primary: bool, busy: bool, ok: bool) -> Stateful<Div> {
     let id = id.into();
-    let color = if primary { Theme::on_fill(Theme::accent()) } else { Theme::text() };
+    let color = if primary { Theme::accent_label() } else { Theme::text() };
     let label = crate::progress::label(ElementId::NamedChild(Box::new(id.clone()), "progress".into()), text.into(), busy, ok, color);
     themed_pill(id, None, label.into_any_element(), primary, true)
 }
@@ -105,7 +105,7 @@ pub fn select_button(id: impl Into<ElementId>, text: impl Into<SharedString>) ->
     let chip = div().size(px(18.)).flex().flex_none().items_center().justify_center().rounded(px(Theme::radius_control(18.))).bg(Theme::accent()).child(icon(
         Icon::ChevronsUpDown,
         11.,
-        Theme::on_fill(Theme::accent()),
+        Theme::accent_label(),
     ));
     themed_button(id, None, text, false, true).pr(px(4.)).gap_2().child(chip)
 }
@@ -169,8 +169,12 @@ fn pill(
     (fill, edge, lit, color): (Rgba, Rgba, Rgba, Rgba),
     (hover, pressed): (Rgba, Rgba),
 ) -> Stateful<Div> {
-    // A filled button lightens under the pointer and darkens when pressed; a plain one takes the fill.
-    let (hover, pressed) = if primary { (gpui::rgba(0xffffff26), gpui::rgba(0x00000026)) } else { (hover, pressed) };
+    // Glass shows through a filled button, so there it takes a light and a dark veil.
+    let (hover, pressed) = match (primary, themed && !Theme::glass_on()) {
+        (true, true) => (Theme::accent_hover(), Theme::accent_pressed()),
+        (true, false) => (gpui::rgba(0xffffff26), gpui::rgba(0x00000026)),
+        (false, _) => (hover, pressed),
+    };
     let radius = Theme::radius_control(height);
     div()
         .id(id)
@@ -816,7 +820,7 @@ pub fn radio(on: bool) -> Div {
             d.relative()
                 .bg(Theme::accent())
                 .child(ring_outside(2., Theme::accent_soft()))
-                .child(div().w(px(6.)).h(px(6.)).rounded_full().bg(Theme::on_accent()))
+                .child(div().w(px(6.)).h(px(6.)).rounded_full().bg(Theme::accent_label()))
         })
 }
 
