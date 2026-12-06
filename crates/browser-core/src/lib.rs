@@ -138,16 +138,31 @@ pub fn data_dir(base: Option<&Path>) -> Option<PathBuf> {
 /// Marks a portable Tarn: a file of this name beside the executable keeps its data in `Data` there.
 const PORTABLE_MARKER: &str = "tarn-portable";
 
-/// The data folder of a portable Tarn, on Windows only, decided once per run. macOS keeps site data
-/// under `~/Library/WebKit` and secrets in the Keychain; Linux has no portable download yet.
+/// The data folder of a portable Tarn, on Windows and Linux, decided once per run. macOS keeps site
+/// data under `~/Library/WebKit` and secrets in the Keychain.
 pub fn portable_dir() -> Option<PathBuf> {
     static DIR: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
-    DIR.get_or_init(|| if cfg!(windows) { portable_dir_beside(&std::env::current_exe().ok()?) } else { None }).clone()
+    DIR.get_or_init(|| if cfg!(any(windows, target_os = "linux")) { portable_dir_beside(&std::env::current_exe().ok()?) } else { None }).clone()
 }
 
 fn portable_dir_beside(exe: &Path) -> Option<PathBuf> {
     let dir = exe.parent().filter(|d| d.is_absolute())?;
-    dir.join(PORTABLE_MARKER).is_file().then(|| dir.join("Data"))
+    (dir.join(PORTABLE_MARKER).is_file() && owned_by_us(dir)).then(|| dir.join("Data"))
+}
+
+/// Whether only this user can put a marker into `dir`: a marker in a folder others can write, such
+/// as `/tmp`, would otherwise move a user's profile there.
+#[cfg(target_os = "linux")]
+fn owned_by_us(dir: &Path) -> bool {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    // `/proc/self` belongs to the process's own user; this crate forbids the unsafe call to `getuid`.
+    let (Ok(us), Ok(dir)) = (std::fs::metadata("/proc/self"), std::fs::metadata(dir)) else { return false };
+    dir.uid() == us.uid() && dir.permissions().mode() & 0o022 == 0
+}
+
+#[cfg(not(target_os = "linux"))]
+fn owned_by_us(_: &Path) -> bool {
+    true
 }
 
 /// `xdg` is `XDG_DATA_HOME` on Linux and `LOCALAPPDATA` on Windows.
@@ -529,6 +544,14 @@ mod tests {
         std::fs::write(dir.path().join(PORTABLE_MARKER), "").unwrap();
         assert_eq!(portable_dir_beside(&exe), Some(dir.path().join("Data")));
         assert_eq!(portable_dir_beside(Path::new("tarn")), None, "only an absolute path names a folder");
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            for (mode, portable) in [(0o700, true), (0o755, true), (0o775, false), (0o777, false), (0o1777, false)] {
+                std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(mode)).unwrap();
+                assert_eq!(portable_dir_beside(&exe).is_some(), portable, "mode {mode:o}");
+            }
+        }
     }
 
     fn downloads() -> Rc<dyn Fn(Event)> {
