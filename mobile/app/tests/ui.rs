@@ -137,6 +137,18 @@ fn the_phone_shell_opens_tabs_spaces_and_settings() {
     app.wait_for("label:Close Tab").unwrap();
     assert!(app.screen().shows("Clean Up"), "the phone Tabs sheet sorts two loose tabs");
     assert!(!app.screen().shows("Group with Assistant"), "Group with Assistant waits for AI in Settings");
+    assert!(app.screen().shows("Close All Tabs"), "the phone Tabs sheet closes all unpinned tabs");
+    app.on_dialog(|d| match d.buttons.iter().find(|b| b.text == "Rename") {
+        Some(b) => nsh_testing::DialogAnswer::Press(b.text.clone()),
+        None => nsh_testing::default_answer(d).unwrap(),
+    });
+    app.press("label:Tab Actions >> nth=1").unwrap();
+    app.wait_for("label:Tab name").expect("Rename in a card's actions opens a field for the name");
+    app.clear("label:Tab name").unwrap();
+    app.type_text("label:Tab name", "Mail").unwrap();
+    app.submit("label:Tab name").unwrap();
+    app.wait_for_gone("label:Tab name", WAIT).expect("Return saves the name");
+    assert!(app.screen().shows("Mail"), "the card shows the new name");
     app.press("label:Close Tab >> nth=1").unwrap();
     app.press("label:Back to Page").unwrap();
     app.wait_for("label:Tabs 1").unwrap();
@@ -144,6 +156,24 @@ fn the_phone_shell_opens_tabs_spaces_and_settings() {
     app.wait_for("Reopen Closed Tab").unwrap();
     app.press("Reopen Closed Tab").unwrap();
     app.wait_for("label:Tabs 2").unwrap();
+
+    for address in ["https://gitlab.com/b", "https://github.com/a"] {
+        app.press("label:Menu").unwrap();
+        app.wait_for("label:Find in Page").unwrap();
+        app.press("label:More").unwrap();
+        app.press("New Tab >> nth=0").unwrap();
+        app.wait_for("label:Cancel").unwrap();
+        app.type_text("id:address", address).unwrap();
+        app.submit("id:address").unwrap();
+    }
+    tab_list(&mut app, "Tabs 4", "github.com");
+    app.wait_for("label:Clean Up").unwrap();
+    app.press("label:Clean Up").unwrap();
+    app.wait_for("Sorted 2 tabs into groups").unwrap();
+    app.wait_for("Development").expect("the phone Tabs sheet lists the sorted group under its name");
+    app.press("label:Undo Sort").unwrap();
+    app.wait_for_gone("Development", WAIT).expect("Undo Sort takes the group back");
+    app.press("Done").unwrap();
 
     app.press("label:Menu").unwrap();
     app.wait_for("Private Space").unwrap();

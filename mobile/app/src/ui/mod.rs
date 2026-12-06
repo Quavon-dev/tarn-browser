@@ -158,6 +158,8 @@ pub struct Ui {
     /// The Gestures layout's tip shown by the bar.
     pub hint: Signal<Option<browser_core::hints::Gesture>>,
     pub listing: Signal<bool>,
+    /// The card in the Tabs sheet whose name is being edited.
+    pub renaming: Signal<Option<TabKey>>,
     pub page_overlay: Signal<Option<tarn_nsh_shared::page_overlay::Overlay>>,
     pub popovers: mac::popovers::Anchors,
     pub pointer: tarn_nsh_shared::request::Pointer,
@@ -305,6 +307,9 @@ impl Ui {
         }
         self.editing.set(false);
         self.new_tab.set(false);
+        if screen != Screen::Tabs && self.renaming.with_untracked(Option::is_some) {
+            self.renaming.set(None);
+        }
         let current = self.screen.get_untracked();
         if matches!(screen, Screen::Extensions | Screen::Qr) && current != screen {
             self.opener.set(current);
@@ -355,6 +360,29 @@ impl Ui {
         if let Some(link) = link {
             set_clipboard(link);
             tarn_nsh_shared::haptics::play(browser_core::haptics::Event::Copied);
+        }
+    }
+
+    /// Runs a command of the tab menu; `rename` starts the layout's own field for Rename.
+    pub fn run_tab_command(self, key: TabKey, command: browser_core::tab_menu::Command, rename: impl FnOnce()) {
+        use browser_core::tab_menu::Command as C;
+        match command {
+            C::Reload => self.act(|s| s.active_command("reload", serde_json::Value::Null)),
+            C::CopyLink => self.copy_link(Some(key), false),
+            C::CopyCleanLink => self.copy_link(Some(key), true),
+            C::Rename => rename(),
+            C::Bookmark => bookmarks::bookmark_tab(self, Some(key)),
+            _ => {
+                self.act(|s| {
+                    if command == C::Open {
+                        s.activate(key);
+                    }
+                    s.run_tab_command(key, command).1
+                });
+                if matches!(command, C::Open | C::Duplicate | C::Split) {
+                    self.show(Screen::Browse);
+                }
+            }
         }
     }
 
@@ -1081,6 +1109,7 @@ pub fn App() -> impl IntoElement {
         asked_history: signal(0),
         hint: signal(None),
         listing: signal(false),
+        renaming: signal(None),
         root: Owner::current(),
         page_overlay: signal(None),
         popovers: mac::popovers::Anchors::default(),
