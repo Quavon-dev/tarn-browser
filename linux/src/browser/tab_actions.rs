@@ -194,10 +194,9 @@ impl Browser {
     }
 
     pub fn toggle_site_muted(&mut self, key: TabKey) {
-        let Some(url) = self.tab_url(key).and_then(|u| Url::parse(&u).ok()) else { return };
-        let (Some(profile), Some(host)) = (self.model.profile_of(&self.core, key), url.host_str().map(str::to_owned)) else { return };
+        let (Some(url), Some(profile), Some(host)) = (self.tab_url(key), self.model.profile_of(&self.core, key), self.tab_host(key)) else { return };
         let muted = !self.tab_muted(key);
-        let save = browser_core::site::saves_mute(muted, self.level_for(key, url.as_str()));
+        let save = browser_core::site::saves_mute(muted, self.level_for(key, &url));
         self.set_site_muted(key.private, profile, &host, muted, save);
         let shown = host_tail(host.trim_start_matches("www."), 40);
         self.show_toast(if muted { format!("Muted {shown}") } else { format!("Unmuted {shown}") }, None);
@@ -278,6 +277,17 @@ mod tests {
         assert!(urls(&b).contains(&"https://a.test/".to_owned()), "the close reopened since is skipped");
         b.undo();
         assert_eq!(urls(&b).len(), 3, "nothing is left to undo");
+    }
+
+    #[test]
+    fn mute_site_saves_only_a_web_host() {
+        let (_dir, mut b) = browser();
+        let web = b.model.active.unwrap();
+        visit(&mut b, web, "https://music.test/");
+        b.toggle_site_muted(web);
+        let shell = b.new_tab("tarn://settings").unwrap();
+        b.toggle_site_muted(shell);
+        assert_eq!(b.muted_sites(), ["music.test"]);
     }
 
     #[test]
