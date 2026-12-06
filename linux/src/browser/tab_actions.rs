@@ -213,12 +213,14 @@ impl Browser {
     }
 
     fn set_site_muted(&mut self, private: bool, profile: Id, host: &str, muted: bool, save: bool) {
-        let keys: Vec<TabKey> = self
-            .pages
-            .keys()
-            .copied()
-            .filter(|k| k.private == private && self.model.profile_of(&self.core, *k) == Some(profile) && self.tab_host(*k).as_deref() == Some(host))
-            .collect();
+        let keys = browser_core::site::tabs_on_host(
+            self.pages.keys().copied(),
+            private,
+            profile,
+            host,
+            |k| self.model.profile_of(&self.core, k),
+            |k| self.tab_host(k),
+        );
         let tabs = self.pages.iter_mut().filter(|(k, _)| keys.contains(k)).map(|(_, p)| &mut p.muted_host);
         browser_core::site::set_site_muted(self.core.store(private), profile, host, muted, save, tabs);
     }

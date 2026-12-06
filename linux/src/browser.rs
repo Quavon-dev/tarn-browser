@@ -1334,8 +1334,8 @@ impl Browser {
         let mut dropped = Vec::new();
         let page = self.pages.entry(key).or_default();
         let new_url = page.url != url;
-        if !finished && page.muted_host.as_deref() != Url::parse(&url).ok().as_ref().and_then(Url::host_str) {
-            page.muted_host = None;
+        if !finished {
+            browser_core::site::keep_unsaved_mute(&mut page.muted_host, &url);
         }
         page.url = url.clone();
         if !title.is_empty() || new_url {
