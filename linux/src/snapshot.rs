@@ -120,6 +120,7 @@ pub struct PeekItem {
     pub insecure: bool,
     /// The redirect an extension's sign-in window stops at; `Null` for a peek or mini window.
     pub auth_redirect: Value,
+    pub prompt: Option<browser_core::prompts::Prompt>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -536,7 +537,7 @@ fn peek_item(b: &Browser) -> Option<PeekItem> {
     };
     let tab = if peek.opener.is_some() { format!("{}{PEEK_TAB}", view.opener) } else { format!("{private}{MINI_TAB}{}", peek.profile.1) };
     let auth_redirect = peek.auth.as_ref().map_or(Value::Null, |(_, redirect)| Value::from(redirect.clone()));
-    Some(PeekItem { view, tab, title: browser_core::text::bounded_title(&peek.title), host, insecure, auth_redirect })
+    Some(PeekItem { view, tab, title: browser_core::text::bounded_title(&peek.title), host, insecure, auth_redirect, prompt: peek.prompt.clone() })
 }
 
 #[cfg(test)]

@@ -21,6 +21,36 @@ const HEADER: f32 = 44.;
 const PAD: f32 = 8.;
 const MINI: (f32, f32) = (880., 640.);
 
+thread_local! {
+    /// The page view of each window's peek or mini window, which its commands go to.
+    static PEEK_VIEWS: std::cell::RefCell<std::collections::HashMap<u64, ElementRef>> = std::cell::RefCell::default();
+}
+
+fn send_commands(ui: Ui) {
+    let commands = BROWSERS.with_borrow_mut(|w| w.get_mut(&ui.window).map(|b| std::mem::take(&mut b.peek_outbox))).unwrap_or_default();
+    let Some(web) = PEEK_VIEWS.with_borrow(|v| v.get(&ui.window).copied()) else { return };
+    for (name, args) in commands {
+        web.command(name, args);
+    }
+}
+
+fn answer(ui: Ui, accept: bool, silence: bool) {
+    let (text, ..) = super::take_answers(ui);
+    act(ui, |b| b.answer_peek_prompt(accept, &text, silence));
+    send_commands(ui);
+}
+
+/// The page's dialog, asked above the page in the peek.
+fn dialog(ui: Ui, peek: ReadSignal<PeekItem>) -> AnyElement {
+    let shown = computed(move || peek.with(|p| p.prompt.clone()));
+    dynamic(move || {
+        let prompt = shown.get()?;
+        let card = super::prompt_card(ui, &prompt, move |accept| answer(ui, accept, false), move || answer(ui, false, true), None::<fn()>);
+        Some(view().mx(px(PAD)).mb(px(PAD)).child(tarn_nsh_shared::motion::popping_up(card)))
+    })
+    .into_element()
+}
+
 pub(super) fn close(ui: Ui) {
     act(ui, |b| b.close_link_peek());
 }
@@ -102,6 +132,7 @@ fn card(ui: Ui, peek: ReadSignal<PeekItem>) -> View {
         .border_color(Theme::surface_edge)
         .shadow(Theme::elevation(18., 48.))
         .child(header(ui, peek, "Open in Tab", to_tab))
+        .child(dialog(ui, peek))
         .child(page(ui, peek));
     // While it fades out after closing it takes no input, so a click reaches the page below.
     let live = move || if ui.snap.with(|s| s.link_peek.is_some()) { PointerEvents::Auto } else { PointerEvents::None };
@@ -131,6 +162,7 @@ fn fresh_view(ui: Ui, peek: ReadSignal<PeekItem>) -> AnyElement {
 
 fn web_view(ui: Ui, peek: ReadSignal<PeekItem>) -> impl IntoElement {
     let web = element_ref();
+    PEEK_VIEWS.with_borrow_mut(|v| v.insert(ui.window, web));
     let prop = move |f: fn(&ViewItem) -> JsonValue| move || peek.with(|p| f(&p.view));
     native(webview::NAME)
         .prop("tab", move || peek.with(|p| JsonValue::from(p.tab.clone())))
@@ -157,10 +189,7 @@ fn web_view(ui: Ui, peek: ReadSignal<PeekItem>) -> impl IntoElement {
                 return;
             }
             act_quietly(ui, |b| b.on_peek_event(&event.name, &event.data));
-            let commands = BROWSERS.with_borrow_mut(|w| w.get_mut(&ui.window).map(|b| std::mem::take(&mut b.peek_outbox))).unwrap_or_default();
-            for (name, args) in commands {
-                web.command(name, args);
-            }
+            send_commands(ui);
         })
         .element_ref(&web)
         .size_full()
