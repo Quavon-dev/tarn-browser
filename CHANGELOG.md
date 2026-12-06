@@ -121,10 +121,13 @@ All notable changes to Tarn are documented in this file. The format is based on
     New Private Window and New Burner Window in the desktop entry; the arrow keys in first-run
     setup; the startup and frame trace; the Library's own rows narrowed by its search; a new
     profile's first space named after it; an extension's pop-up takes its page's size; the find bar
-    follows the tab you switch to; and the Library's pages turn and the chevrons spring.
-  - iOS and Android: Settings › Advanced › Developer with Web Inspector; Measure; a bookmarks
-    manager with Bookmark Tab and Bookmark All Tabs, and bookmarks in the tablet sidebar; Edit
-    Profile and a profiles list to switch; deleting a profile with its last space; Mute Site; the
+    follows the tab you switch to; the Library's pages turn and the chevrons spring; a PDF saved from
+    the viewer is named after the document; and Use My Logins and Use My Tabs for agent control,
+    each off until you turn it on, with the same approvals and limits as on macOS.
+  - iOS and Android: Settings › Advanced › Developer with Web Inspector; Measure; waiting notices
+    stack behind the one shown; a bookmarks manager with Bookmark Tab and Bookmark All Tabs, and
+    bookmarks in the tablet sidebar; Edit Profile and a profiles list to switch; deleting a profile
+    with its last space; Mute Site; the
     tile grid on phones; Save as PDF and Print… (Print only on Android); View Page Source; Pause and
     Resume for Read Aloud; page pictures in the recent-tab switcher; the warning page with Visit
     Anyway and the adult and pop-up switches for listed sites; Insert Snippet in a text field's
@@ -135,13 +138,18 @@ All notable changes to Tarn are documented in this file. The format is based on
     profile's first space named after it; an extension's pop-up takes its page's size; the find bar
     follows the tab you switch to; a check mark after Copy Link in the iPad share menu; Netflix
     keeps playing while its tab is hidden; and every site with its own settings is listed under
-    Protection › Sites.
-  - iOS: Picture in Picture for a playing video when its tab goes away.
+    Protection › Sites; on phones, Tab Actions on each card in the Tabs sheet (rename, duplicate,
+    close others, sleep, move to a space) with Close All Tabs, Sleep Inactive Tabs and reopening a
+    recently closed tab, and Clean Up's groups shown in the Tabs sheet; and a check mark after
+    Bookmark Tab.
+  - iOS: Picture in Picture for a playing video when its tab goes away, and on-device page
+    translation with the language packs already installed, in builds with translation.
   - iPad and Android tablets: Tab previews when the pointer rests on a tab.
   - Android: New Private Window and New Burner Window in the app
     icon's shortcuts, and the See-through window switch.
-  - macOS: haptic feedback on Force Touch trackpads (Settings › Appearance › Motion), an extension's
-    pop-up takes its page's size, and Insert Snippet in a text field's menu.
+  - macOS: haptic feedback on Force Touch trackpads (Settings › Appearance › Motion), an
+    extension's pop-up takes its page's size, and Insert Snippet in a text field's menu; on macOS
+    and Windows a snippet's text in the Library can run over several lines.
   - Windows and macOS with Chromium: the Passkeys and security keys switch; on Windows the Liquid
     Glass start page; on macOS with Chromium, text on Liquid Glass follows the page's colour under
     it.

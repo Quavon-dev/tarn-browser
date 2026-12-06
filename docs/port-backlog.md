@@ -32,20 +32,6 @@ Reference: `crates/app/src/onboarding.rs` (`arrow_keys`, `setup_tab`), `crates/a
 
 - [ ] Linux — the arrow keys move and pick (`nsh-shared/src/tour.rs`); keeping Tab inside setup needs NSH: nsh-base 0.5 has no inert or focus-scope prop, and `key_focus::is_stop` in `nsh-platform-linux` checks only a view's own `can_target` and visibility
 
-### Stacked notifications (2026-12-04)
-
-What it does: when several notifications are waiting, they stack with the newest in front and the
-older ones peeking above it, smaller and dimmer; pointing at the stack spreads it and holds every
-notification until the pointer leaves. Reduce Motion shows the stack without moving it.
-Shared API: `browser_core::motion::{stacked, STACK_SHOWN}`, `browser_core::toast::behind` (which
-notices stack); the queue of held notifications still lives in each shell (`crates/app/src/toast.rs`,
-`linux/src/browser.rs` `toasts_waiting`, mobile `download_notices`) and belongs in `browser-core`.
-Reference: `crates/app/src/toast.rs`, `linux/src/browser.rs`.
-
-- [x] Linux
-- [ ] iOS — only download notices stack (`notices_behind`); the other notices still replace one another
-- [ ] Android — as iOS
-
 ### Page translation (2026-12-05)
 
 What it does: on a page whose declared language is none of the user's, a notice offers to translate
@@ -57,11 +43,8 @@ Reference: `crates/app/src/translate.rs`, `crates/engine/src/translation.rs` and
 - [x] macOS
 - [x] Windows — a documented gap, `docs/windows-plan.md`
 - [x] Linux — a documented gap, `docs/nsh-plan.md`
-- [ ] iOS — Apple's Translation framework with installed language packs only, as on macOS; the
-  notice and the `Step` scripts in `mobile/app`
-- [ ] Android — `android.view.translation.TranslationManager` on-device translators (API 31 and
-  later, where the device has a translation service) in `mobile/android`; no model download, which
-  would be a new connection; the shared notice as iOS
+- [x] iOS — builds with the `translation` feature, in the client world, as on macOS
+- [ ] Android — needs the page text read and written back outside the page's world: androidx.webkit 1.18.0's execution worlds (`JS_INJECTION_IN_FRAME_AND_WORLD`, as the extension code uses) look like the route; not yet checked that a script there can rewrite text unseen by the page, then `TranslationManager` for installed language pairs only
 
 ### Saving a PDF shown in the page (2026-12-05)
 
@@ -72,7 +55,7 @@ Reference: `crates/engine/src/delegates.rs` (`save_shown_pdf`).
 
 - [x] macOS
 - [ ] Windows — not checked against Chromium's PDF viewer
-- [ ] Linux — checked on Fedora 43 (WebKitGTK 2.54) and recorded in `docs/nsh-plan.md`; Debian, Ubuntu and Arch packages not yet checked; saved files are named `document.pdf`, not by `pdf_name`
+- [ ] Linux — saves and names the file (`engine::downloads::shown_pdf_name`) on Fedora 43 (WebKitGTK 2.54), recorded in `docs/nsh-plan.md`; the Debian, Ubuntu and Arch packages are not yet checked
 - [x] iOS — a documented gap, `docs/mobile-plan.md`
 - [x] Android — a documented gap, `docs/mobile-plan.md`
 
@@ -140,7 +123,7 @@ Reference: `crates/app/src/address.rs`.
 - [ ] Linux — NSH inputs report the new text but not the caret or the kind of edit, so
   `linux/src/ui.rs` completes only when one character was added at the end; needs the caret from
   NSH (GTK's editable has it) upstream
-- [ ] iOS — check what `mobile/app`'s address field completes
+- [ ] iOS — completes only after a character typed at the end, as Linux: NSH's `onChangeText` carries no caret or edit kind, and `onPaste` has side effects on iOS and arrives late on Linux; needs the caret or edit kind with `onChangeText` in NSH
 - [ ] Android — as iOS
 
 ### A tab keeps its live page when it moves to another window (2026-12-05)
@@ -156,9 +139,8 @@ Reference: `crates/app/src/tear_off.rs`, `crates/app/src/link_peek.rs` (`link_pe
   `linux/src/ui.rs` (`open_window`), `linux/src/browser/link_peek.rs` and the mini window load the
   page again; GTK 4 can reparent the widget, so this needs a way in NSH or `linux/src/webview` to
   give one component's view to another
-- [ ] iOS — one window and no live peek (`docs/mobile-plan.md`); not checked whether Open in Tarn of
-  the iPad mini window (`mobile/ios/src/mini_window.rs`) keeps the page
-- [ ] Android — not checked whether Open in Tarn of the mini window keeps the page
+- [ ] iOS — Open in Tarn of the mini window (`mobile/app/src/mini_window.rs`, `mini_to_tab`) loads the page again; the mini window's `TarnWebView` inner could be re-keyed to the new tab's component
+- [ ] Android — as iOS; `MiniActivity` is a separate Activity, so its WebView would move between Activities
 
 ### Drag bookmarks in the sidebar (2026-12-05)
 
@@ -214,21 +196,6 @@ Reference: `nsh-shared/src/haptics.rs`, the `play` call sites in `mobile/app/src
 - [ ] Windows — haptic touchpads through `Windows.Devices.Haptics`, with the same row
 - [x] iOS
 - [x] Android
-
-### Check mark that confirms Copy Link and Bookmark (2026-12-03)
-
-What it does: after Copy Link in the share menu, or bookmarking the shown tab from its button or
-shortcut, the button's glyph turns into a check mark for a moment and then turns back; with Reduce
-Motion the check mark appears without rising in.
-Shared API: `browser_core::motion::CONFIRM` (how long the check mark stays).
-Reference: `crates/app/src/share.rs` (`copied`), `crates/app/src/toolbar.rs` (`bookmark_button`),
-`crates/app/src/library/browser_api.rs` (`bookmark_tab`, `bookmarked_at`).
-
-- [x] macOS
-- [x] Windows — same code in `crates/app`
-- [x] Linux
-- [ ] iOS — Copy Link in the tablet share menu is done; the Bookmark controls added since (Bookmark Tab) have no check mark yet
-- [ ] Android — as iOS
 
 ### Extension servers (2026-12-03)
 
@@ -358,20 +325,6 @@ Reference: `crates/app/src/sidebar.rs` (`content`), `crates/app/src/toolbar.rs` 
   and the address field must raise the on-screen keyboard under a field at the top; the Mac layout
   also has no automatic hiding of the sidebar yet
 
-### Sidebar row windowing (2026-11-28, fb7e0b29)
-
-What it does: with hundreds of loose tabs the sidebar builds only the rows near the visible part of
-the list and stands in spacers of their exact height for the rest, so scrolling stays smooth.
-Shared API: `browser_core::sidebar::spans`, which turns row heights, the near range and a keep rule into rows
-and spacers; the keep rule (the first, last, active, animating, renamed, dragged and keyboard-focused rows)
-lives in `crates/app/src/sidebar.rs`.
-Reference: `crates/app/src/sidebar.rs`.
-
-- [x] Windows — same code in `crates/app`
-- [ ] Linux — nsh-core 0.5 has `virtual_list` and scroll positions (`on_scroll`, `ScrollState`), so `browser_core::sidebar::spans` with spacers fits; still needed: measured heights for group and folder cards, a keep rule for leaving rows and keyboard order (`ROW_REFS`) for rows not built
-- [ ] iOS — the tab list in `mobile/app/src/ui/mac/sidebar.rs` builds every row; the same two changes
-- [ ] Android — the same
-
 ### End a stuck page process on Windows and with Chromium on macOS (2026-11-28, 35d20ac2)
 
 What it does: a page process that keeps running a loop after its tab closed or slept is ended after
@@ -430,10 +383,7 @@ Reference: `crates/app/src/agent.rs`, `crates/app/src/settings/ai.rs`.
   turn passkeys off (`engine::WebView::set_passkeys` does nothing there), so WebAuthn must be
   refused per view before the modes can be offered. The same holds for Chromium tabs on macOS,
   which Use My Tabs refuses and an agent's window never uses.
-- [ ] Linux — the two switches in Settings › Extensions & AI, `Ctx::{profile_on, profile, tabs_on, yours}` from the front window's
-  profile and the user's windows in `linux/src/ui/agent.rs`, `Effect::Switch` (today it ends the
-  session), a per-tab gate and the bar in every window, no extensions or history in the agent's
-  window.
+- [x] Linux — `linux/src/ui/agent.rs`; a tab the agent used opens no pop-ups, Ctrl-click tabs or link peeks
 - [x] iOS — a documented gap, `docs/mobile-plan.md`
 - [x] Android — a documented gap, `docs/mobile-plan.md`
 
@@ -469,22 +419,6 @@ Reference: `crates/engine/src/delegates.rs` (`auth_challenge`, `keychain_identit
   across the app, so per-profile and private-space behaviour needs `WebView.clearClientCertPreferences`,
   checked on a device
 
-### Insert Snippet in the page's context menu (2026-11-22)
-
-What it does: right-clicking (long-pressing) a text field on a page offers Insert Snippet…, which
-opens the same snippet list as the command bar; macOS and Windows also take multi-line snippet text
-on the Library's Snippets page, as the NSH pane does.
-Shared API: `palette::Command::InsertSnippet`, `browser_core::snippets`; web view operation
-`insert_text` / component `insertText`.
-Reference: `crates/app/src/snippets.rs`, `linux/src/browser/snippets.rs`,
-`nsh-shared/src/snippets.rs`.
-
-- [ ] macOS — the menu entry is done for WebKit and Chromium (engine event `InsertSnippet`); a multi-line field for the text in `crates/app/src/library/snippets.rs` is still missing
-- [ ] Windows — as macOS; type-checked, not run on Windows
-- [x] Linux
-- [x] iOS — shown when WebKit offers Cut, Paste or Select
-- [x] Android
-
 ### New Private Window and New Burner Window from the Dock (2026-11-19)
 
 What it does: the app icon's menu (Dock on macOS, jump list on Windows) opens a new window straight
@@ -496,24 +430,6 @@ Reference: `crates/app/src/lib.rs` (`set_dock_menu`), `crates/app/src/shared.rs`
 - [x] Linux — desktop entry actions
 - [ ] iOS — NSH 0.5's `SceneDelegate` handles no Home Screen quick action (`windowScene:performActionForShortcutItem:completionHandler:`, `UISceneConnectionOptions.shortcutItem`); needs an NSH change
 - [x] Android — launcher shortcuts
-
-### Tab actions and Mute Site (2026-11-17)
-
-What it does: Mute Site (saved per profile, a Lockdown mute lasts while the tab stays on the host;
-a mark on the tab and a Muted sites list in Settings › Protection), Rename Tab and Reset Title,
-Return to Pinned URL and Set Pinned URL to Current Page, Duplicate Tab, Close All, Other and Below,
-Sleep Tab, Other and All Inactive Tabs, reopening a chosen recently closed tab, Delete Folder,
-the sidebar menu, and closing a pinned tab unloads it.
-Shared API: `browser_core::site::saves_mute`, `Store::{muted_sites, set_site_muted}`,
-`browser_core::tabs::{custom_title, Model::return_url, Model::bookmark_all,
-Model::folder_contents}`, `ClosedTabs::{recent, take}`; web view `set_muted` (NSH: `muted` prop).
-macOS reference: `crates/app/src/browser/context.rs` (`tab_menu`, `sidebar_menu`, `folder_menu`),
-`crates/app/src/tabs.rs`; Linux: `linux/src/browser/tab_actions.rs`, `linux/src/ui/panels.rs`.
-
-- [x] Windows — same code in `crates/app`
-- [x] Linux — `linux/src/browser/tab_actions.rs`, the Tab, Sidebar, Folder and History panels
-- [ ] iOS — Mute Site is done (page script; not on Lockdown pages, a documented gap); the other tab actions in the phone and Touch tab sheet are still missing
-- [ ] Android — as iOS
 
 ### Group and folder icons (2026-11-17)
 
@@ -527,22 +443,4 @@ macOS reference: `crates/app/src/sidebar.rs` (`chosen_icon`, `icon_picker`, `gro
 - [x] Windows — same code in `crates/app`; no Emoji & Symbols button, since GPUI cannot open the Windows emoji panel
 - [x] Linux — `linux/src/ui.rs` `folder_icon`, `linux/src/ui/panels.rs` `icon_choice`, `linux/src/ui/groups.rs` `badge` and the group panel
 - [ ] iOS — the tablet layout has them; the phone and Touch layouts have no folders or tab groups yet
-- [ ] Android — as iOS
-
-### Clean Up (2026-11-16, reworked 2026-11-17)
-
-What it does: Tidy, on the rule above the loose tabs, sorts the space's loose tabs into tab groups by what each page
-is (on this device: a known site decides, else host labels, path and title words), into the user's own
-group when that group already holds two or more tabs of the same host and no other group does,
-orders category groups and keeps tabs of one host together; Undo Sort in its toast puts the layout
-back. It also archives tabs unused for longer than Settings › Browsing › Tabs allows.
-Shared API: `browser_core::cleanup::{plan, apply, undo, category}`. `apply` and `undo` each run one
-`Store::apply_layout` transaction; `plan` and `category` take no `Store`. Archiving goes through
-`Model::archive_unused`.
-macOS reference: `crates/app/src/browser/context.rs` (`clean_up_tabs`, `undo_sort`), `crates/app/src/toast.rs`
-(`Action::UndoSort`), `crates/app/src/sidebar.rs` (`tidy`).
-
-- [x] Windows — same code in `crates/app`
-- [x] Linux — `linux/src/ui/chrome.rs` (`tidy`), `linux/src/ui/groups.rs` (group card and panel), `linux/src/browser/groups.rs` (`clean_up_tabs`, `undo_sort`, `ToastAction::UndoSort`), Settings › Browsing › Tabs in `linux/src/ui/settings.rs`
-- [ ] iOS — archiving unused tabs and its setting are done; the phone and Touch layouts are still missing
 - [ ] Android — as iOS
