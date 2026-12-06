@@ -671,7 +671,7 @@ const NOTICE_TIME: Duration = Duration::from_secs(5);
 /// The notice: it pops in, a new one pops in in its place, and the last fades out once dismissed;
 /// in a private space, or as the offer to open a local file, it goes at once.
 fn notice(ui: Ui) -> impl IntoElement {
-    let message = computed(move || ui.read(|s| s.notice.clone().map(|m| (m, s.can_open_anyway(), s.notice_tone()))));
+    let message = computed(move || ui.read(|s| s.notice.clone().map(|m| (m, s.can_open_anyway(), s.notice_tone(), s.is_download_notice()))));
     let shown = computed(move || ui.read(|s| (s.notice.clone(), s.undo.clone())));
     let timer: Rc<RefCell<Option<Spawned<()>>>> = Rc::default();
     let clock = signal(None);
@@ -697,13 +697,15 @@ fn notice(ui: Ui) -> impl IntoElement {
     tarn_nsh_shared::motion::presence(
         move || message.get(),
         // The offer to open a local file is a security surface, which comes and goes at once.
-        move |(_, local, _)| *local || ui.read(|s| s.model.private()),
+        move |(_, local, ..)| *local || ui.read(|s| s.model.private()),
         move |shown| {
             let live = move || message.with(Option::is_some);
             view().flex_col().px_3().pointer_events(move || if live() { PointerEvents::Auto } else { PointerEvents::None }).child(dynamic(move || {
-                let (m, local, tone) = shown.get();
+                let (m, local, tone, download) = shown.get();
+                // Download notices keep the security colours (threat model S29).
+                let secure = local || download;
                 Some({
-                    let base = if local {
+                    let base = if secure {
                         tarn_nsh_shared::controls::secure_surface(Theme::radius_control(TOUCH_TARGET + 16.))
                             .flex_row()
                             .items_center()
@@ -723,7 +725,7 @@ fn notice(ui: Ui) -> impl IntoElement {
                                 .flex_shrink(1.)
                                 .flex_grow(if local { 1. } else { 0. })
                                 .test_id("notice")
-                                .text_color(move || if local { Secure::text() } else { Theme::text() }),
+                                .text_color(move || if secure { Secure::text() } else { Theme::text() }),
                         )
                         .child(local.then(|| {
                             tarn_nsh_shared::controls::secure_button(

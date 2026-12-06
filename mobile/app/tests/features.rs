@@ -637,6 +637,21 @@ fn a_finished_download_that_can_run_code_warns() {
 }
 
 #[test]
+fn a_download_warning_shows_only_on_the_tab_in_front_when_it_came() {
+    let (_dir, mut shell) = open();
+    visit(&mut shell, "https://a.test/", "A");
+    let key = active(&shell);
+    shell.event(key, "download", &json!({ "id": "1", "state": "finished", "name": "tool.exe", "path": "/tool.exe" }), 3);
+    assert!(shell.is_download_notice() && shell.notice_held());
+    shell.new_tab(Some("https://b.test/"));
+    assert!(shell.notice.is_none(), "another tab does not show it");
+    shell.activate(key);
+    assert!(shell.notice.as_deref().is_some_and(|n| n.contains("tool.exe")), "it waits for its tab");
+    shell.dismiss_notice();
+    assert!(shell.notice.is_none());
+}
+
+#[test]
 fn clearing_the_downloads_list_keeps_running_downloads() {
     let (_dir, mut shell) = open();
     visit(&mut shell, "https://a.test/", "A");

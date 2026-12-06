@@ -120,17 +120,28 @@ impl<D: Platform> Shell<D> {
     }
 
     pub(crate) fn download_notice(&mut self, text: String, tone: browser_core::toast::Tone) {
-        browser_core::toast::push_notice(&mut self.download_notices, (text, tone), |n| n.1 == browser_core::toast::Tone::Warning);
+        let tab = self.model.active;
+        browser_core::toast::push_notice(&mut self.download_notices, (text, tone, tab), |n| n.1 == browser_core::toast::Tone::Warning);
         self.show_download_notice();
     }
 
+    /// The first waiting download notice of the tab in front.
+    fn front_download(&self) -> Option<&(String, browser_core::toast::Tone, Option<TabKey>)> {
+        self.download_notices.iter().find(|n| n.2.is_none_or(|tab| Some(tab) == self.model.active))
+    }
+
     pub(crate) fn show_download_notice(&mut self) {
-        self.notice = self.download_notices.first().map(|n| n.0.clone());
-        self.tone = self.download_notices.first().map(|(text, tone)| (text.clone(), *tone));
+        let shown = self.front_download().map(|(text, tone, _)| (text.clone(), *tone));
+        self.notice = shown.as_ref().map(|n| n.0.clone());
+        self.tone = shown;
+    }
+
+    pub fn is_download_notice(&self) -> bool {
+        self.front_download().is_some_and(|(text, ..)| self.notice.as_ref() == Some(text))
     }
 
     pub fn notice_held(&self) -> bool {
-        self.download_notices.first().is_some_and(|(text, tone)| *tone == browser_core::toast::Tone::Warning && self.notice.as_ref() == Some(text))
+        self.front_download().is_some_and(|(text, tone, _)| *tone == browser_core::toast::Tone::Warning && self.notice.as_ref() == Some(text))
     }
 
     pub fn dismiss_notice(&mut self) {
@@ -138,8 +149,9 @@ impl<D: Platform> Shell<D> {
             let effects = self.notification_went(std::time::Instant::now());
             self.ext.queued.extend(effects);
         }
-        if self.download_notices.first().is_some_and(|(text, _)| self.notice.as_ref() == Some(text)) {
-            self.download_notices.remove(0);
+        let active = self.model.active;
+        if let Some(ix) = self.download_notices.iter().position(|(text, _, tab)| tab.is_none_or(|t| Some(t) == active) && self.notice.as_ref() == Some(text)) {
+            self.download_notices.remove(ix);
         }
         self.show_download_notice();
     }
