@@ -355,6 +355,16 @@ fn a_point_acts_only_in_its_screenshots_view_and_asks_like_a_click_in_a_view() {
         run(24, point_third()).starts_with("error:the page changed, scrolled or resized"),
         "a shadow root added since the screenshot refuses the point, as its scrolls are not watched yet"
     );
+    let fourth = run(25, AgentScript::Sensitive { signed_in: false }.source()).strip_prefix("0:").expect("no secret field").to_owned();
+    let point_fourth =
+        || AgentScript::Act { target: 0, act: Act::Point { x: 10, y: 150, to: None, width, doc: &fourth }, confirmed: false, submits: true }.source();
+    assert_eq!(run(26, point_fourth()), "ok");
+    let swap = "document.body.lastChild.remove(); document.body.append(document.createElement('div')); document.body.lastChild.attachShadow({ mode: 'open' }); return 'x';";
+    assert_eq!(run(27, swap.into()), "x");
+    assert!(
+        run(28, point_fourth()).starts_with("error:the page changed, scrolled or resized"),
+        "a shadow root swapped for another since the screenshot refuses the point too"
+    );
 }
 
 #[test]

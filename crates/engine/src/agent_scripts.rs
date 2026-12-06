@@ -79,9 +79,9 @@ st.secret = st.secret || new WeakSet();
 st.password = st.password || new WeakSet();
 st.filled = st.filled || new WeakMap();
 if (!st.hiding) { st.hiding = true; addEventListener('pagehide', () => { st.doc = Math.random().toString(36).slice(2) + Date.now().toString(36); }, true); }
-if (st.moves === undefined) { st.moves = 0; st.moved = () => { st.moves++; }; st.watched = new WeakSet(); addEventListener('resize', st.moved); }
+if (st.moves === undefined) { st.moves = 0; st.moved = () => { st.moves++; }; st.watched = new WeakSet(); st.seen = 0; addEventListener('resize', st.moved); }
 const shadowRoots = [];
-const watch = root => { if (!st.watched.has(root)) { st.watched.add(root); root.addEventListener('scroll', st.moved, true); } for (const host of root.querySelectorAll('*')) if (host.shadowRoot) { shadowRoots.push(host.shadowRoot); watch(host.shadowRoot); } };
+const watch = root => { if (!st.watched.has(root)) { st.watched.add(root); st.seen++; root.addEventListener('scroll', st.moved, true); } for (const host of root.querySelectorAll('*')) if (host.shadowRoot) { shadowRoots.push(host.shadowRoot); watch(host.shadowRoot); } };
 watch(document);
 const sensitive = el => {
     if (!el || !/^(input|select)$/.test(el.localName)) return false;
@@ -94,7 +94,7 @@ const sensitive = el => {
     if (password) st.password.add(el);
     return hit;
 };
-const VIEW = () => [innerWidth, innerHeight, scrollX, scrollY, st.moves + ':' + shadowRoots.length].join();
+const VIEW = () => [innerWidth, innerHeight, scrollX, scrollY, st.moves + ':' + st.seen + ':' + shadowRoots.length].join();
 const up = el => el.assignedSlot || el.parentElement || (el.getRootNode() instanceof ShadowRoot ? el.getRootNode().host : null);
 const composedClosest = (el, sel) => { for (let e = el; e; e = up(e)) if (e.matches(sel)) return e; return null; };
 const ours = el => st.filled.has(el) && st.filled.get(el) === el.value;
