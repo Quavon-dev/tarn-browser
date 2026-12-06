@@ -56,7 +56,7 @@ fn seq(args: &Value) -> u64 {
 
 #[test]
 fn cookie_banner_lists_follow_their_switch() {
-    let (_dir, shell) = open();
+    let (_dir, mut shell) = open();
     assert!(shell.views()[0].lists.contains(&"annoyances".to_owned()));
     shell.set_filter_switch("block_annoyances", false);
     assert!(!shell.views()[0].lists.contains(&"annoyances".to_owned()));

@@ -3,7 +3,7 @@
 
 use browser_core::command::ENGINES;
 use browser_core::profiles::NewProfile;
-use browser_core::space_card::name_too_long;
+use browser_core::space_card::{name_too_long, profile_color_index, profile_color_name};
 use browser_core::space_share;
 use nsh_core::file_dialog::{FileFilter, SaveDialog};
 use nsh_core::prelude::*;
@@ -19,12 +19,11 @@ use crate::icons;
 use crate::theme::Theme;
 use tarn_nsh_shared::theme::PROFILE_COLORS;
 
-const DEFAULT_COLOR: usize = 2;
 const SWATCH: f32 = 24.;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Form {
-    color: usize,
+    color: Option<usize>,
     level: ShieldLevel,
     engine: usize,
     share: Option<Id>,
@@ -33,12 +32,8 @@ pub struct Form {
 
 impl Default for Form {
     fn default() -> Form {
-        Form { color: DEFAULT_COLOR, level: ShieldLevel::Standard, engine: 0, share: None, error: None }
+        Form { color: profile_color_index(None, &PROFILE_COLORS), level: ShieldLevel::Standard, engine: 0, share: None, error: None }
     }
-}
-
-fn color_index(name: &str) -> Option<usize> {
-    PROFILE_COLORS.iter().position(|(n, _)| *n == name)
 }
 
 fn open(ui: Ui, editing: Option<Id>) {
@@ -51,7 +46,7 @@ pub fn open_profile_card(ui: Ui, editing: Option<Id>) {
     if editing.is_some() && profile.is_none() {
         return;
     }
-    ui.form.set(Form { color: profile.as_ref().and_then(|p| color_index(&p.color)).unwrap_or(DEFAULT_COLOR), ..Form::default() });
+    ui.form.set(Form { color: profile_color_index(profile.as_ref().map(|p| p.color.as_str()), &PROFILE_COLORS), ..Form::default() });
     ui.card_name.set(profile.map(|p| p.name).unwrap_or_default());
     open(ui, editing);
 }
@@ -68,7 +63,7 @@ fn swatches(ui: Ui, selected: Option<usize>, none: bool, pick: fn(&mut Form, Opt
     let swatch = move |ix: Option<usize>| {
         let (name, fill) = match ix {
             Some(ix) => (PROFILE_COLORS[ix].0, Theme::profile_color(PROFILE_COLORS[ix].0).unwrap_or(Theme::faint())),
-            None => ("none", Theme::control()),
+            None => ("No Color", Theme::control()),
         };
         let on = selected == ix;
         crate::controls::pressable(name.to_owned(), move || update(ui, |f| pick(f, ix)))
@@ -112,7 +107,7 @@ fn profile_card(ui: Ui, editing: Option<Id>) -> View {
         .child(note(subtitle))
         .child(field(ui, "Name", ui.card_name))
         .child(name_note(move || ui.card_name.get(), others.iter().filter(|p| Some(p.id) != editing).map(|p| p.name.clone()).collect()))
-        .child(view().flex_col().gap_1().child(small("Color")).child(swatches(ui, Some(form.color), false, |f, ix| f.color = ix.unwrap_or(f.color))));
+        .child(view().flex_col().gap_1().child(small("Color")).child(swatches(ui, form.color, editing.is_some(), |f, ix| f.color = ix)));
     if editing.is_none() {
         let engines: Vec<(usize, String)> = ENGINES.iter().enumerate().map(|(ix, e)| (ix, e.name.to_owned())).collect();
         body = body
@@ -172,7 +167,7 @@ fn confirm(ui: Ui) {
     let mut result: Result<(), String> = Ok(());
     act(ui, |b| {
         result = match editing {
-            Some(id) if b.edit_profile(id, &name, PROFILE_COLORS[form.color].0) => Ok(()),
+            Some(id) if b.edit_profile(id, &name, profile_color_name(form.color, &PROFILE_COLORS)) => Ok(()),
             Some(_) => Err("Choose a name no other profile has.".to_owned()),
             None => b.create_profile(&new_profile(&form, &name, [name.as_str(), "", ""])),
         };
@@ -190,7 +185,7 @@ fn confirm(ui: Ui) {
 }
 
 fn new_profile<'a>(form: &Form, name: &'a str, space: [&'a str; 3]) -> NewProfile<'a> {
-    NewProfile { name, color: PROFILE_COLORS[form.color].0, level: form.level, engine: ENGINES[form.engine].name, share: form.share, space }
+    NewProfile { name, color: profile_color_name(form.color, &PROFILE_COLORS), level: form.level, engine: ENGINES[form.engine].name, share: form.share, space }
 }
 
 pub fn card_panel(ui: Ui, editing: Option<Id>) -> AnyElement {

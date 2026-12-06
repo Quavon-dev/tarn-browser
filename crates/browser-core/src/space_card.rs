@@ -60,6 +60,20 @@ pub fn color_rgb(stored: &str, palette: &[(&str, u32)]) -> Option<u32> {
     u32::from_str_radix(&hex[1..], 16).ok()
 }
 
+pub fn profile_color_index(stored: Option<&str>, palette: &[(&str, u32)]) -> Option<usize> {
+    palette.iter().position(|(name, _)| *name == stored.unwrap_or(DEFAULT_PROFILE_COLOR))
+}
+
+pub fn profile_color_name<'a>(index: Option<usize>, palette: &[(&'a str, u32)]) -> &'a str {
+    index.and_then(|ix| palette.get(ix)).map_or("", |(name, _)| name)
+}
+
+pub fn step_profile_color(current: Option<usize>, step: isize, none: bool, len: usize) -> Option<usize> {
+    let none = usize::from(none);
+    let ix = current.map_or(0, |c| c + none) as isize + step;
+    (ix.rem_euclid((len + none) as isize) as usize).checked_sub(none)
+}
+
 pub fn space_name(raw: &str, spaces: &[SpaceRef], private: bool, profile: Option<Id>, editing: Option<Id>) -> Option<String> {
     let taken = spaces.iter().filter(|s| s.private == private && Some(s.space.profile_id) == profile && Some(s.space.id) != editing);
     valid_name(raw, taken.map(|s| s.space.name.as_str()))
@@ -221,6 +235,21 @@ mod tests {
         assert_eq!(color_rgb("#ff8800", &palette), Some(0xff8800));
         assert_eq!(color_rgb("ff8800", &palette), None, "a stored custom colour starts with #");
         assert_eq!(color_rgb("", &palette), None);
+    }
+
+    #[test]
+    fn the_profile_editor_starts_on_the_profiles_own_colour() {
+        let palette = [("red", 1), ("blue", 2)];
+        assert_eq!(profile_color_index(None, &palette), Some(1), "a new profile starts on the default colour");
+        assert_eq!(profile_color_index(Some("red"), &palette), Some(0));
+        assert_eq!(profile_color_index(Some(""), &palette), None, "a profile without a colour keeps none");
+        assert_eq!(profile_color_name(None, &palette), "");
+        assert_eq!(profile_color_name(Some(0), &palette), "red");
+        assert_eq!(step_profile_color(None, 1, true, 2), Some(0));
+        assert_eq!(step_profile_color(Some(0), -1, true, 2), None);
+        assert_eq!(step_profile_color(None, -1, true, 2), Some(1));
+        assert_eq!(step_profile_color(Some(1), 1, false, 2), Some(0));
+        assert_eq!(step_profile_color(Some(0), -1, false, 2), Some(1));
     }
 
     fn space(id: Id, profile_id: Id, name: &str, private: bool) -> SpaceRef {

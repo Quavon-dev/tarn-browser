@@ -654,7 +654,11 @@ impl<D: Platform> Shell<D> {
         match input {
             Some(Input::Navigate(url) | Input::Search(url)) => {
                 match self.model.active.filter(|_| !new_tab) {
-                    Some(key) => self.load_in(key, url.as_str(), None),
+                    Some(key) => {
+                        self.load_in(key, url.as_str(), None);
+                        let shown = self.pages.get(&key).and_then(|p| p.committed.clone());
+                        self.model.note_pending(&self.core, key, url.as_str(), shown.as_deref());
+                    }
                     None => {
                         self.new_tab(Some(url.as_str()));
                     }
@@ -1221,8 +1225,12 @@ impl<D: Platform> Shell<D> {
         self.core.disk.setting(key).ok().flatten().map_or(default, |v| v == "on")
     }
 
-    pub fn set_filter_switch(&self, key: &str, on: bool) {
-        self.core.disk.set_setting(key, if on { "on" } else { "off" }).ok();
+    pub fn set_filter_switch(&mut self, key: &str, on: bool) -> bool {
+        let saved = self.core.disk.set_setting(key, if on { "on" } else { "off" }).is_ok();
+        if !saved {
+            self.toast_as(browser_core::toast::Tone::Warning, browser_core::prefs::not_saved(key));
+        }
+        saved
     }
 
     pub fn clear_data(&mut self) {

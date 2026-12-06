@@ -445,6 +445,7 @@ pub struct Choices {
     pub engine: usize,
     pub shield: ShieldLevel,
     pub apps: Vec<usize>,
+    glass_chosen: bool,
 }
 
 /// What setup writes into: the store, the shell's key syntax and the profile and space it shows.
@@ -476,13 +477,17 @@ impl Choices {
             engine: ENGINES.iter().position(|e| Some(e.name) == engine.as_deref()).unwrap_or(0),
             shield,
             apps: Vec::new(),
+            glass_chosen: false,
         }
     }
 
     pub fn pick_source(&mut self, source: Source) {
         let p = source.preset();
         self.source = Some(source);
-        (self.tabs, self.ctrl_tab, self.glass, self.margin) = (p.tabs, p.ctrl_tab, p.glass, p.margin);
+        (self.tabs, self.ctrl_tab, self.margin) = (p.tabs, p.ctrl_tab, p.margin);
+        if !self.glass_chosen {
+            self.glass = p.glass;
+        }
         (self.address_in_sidebar, self.start_page, self.archive) = (p.address_in_sidebar, true, p.archive);
     }
 
@@ -855,6 +860,7 @@ impl Flow {
     pub fn choose<K: Keystrokes>(&mut self, t: &Target<K>, change: impl FnOnce(&mut Choices)) -> Follow {
         let before = self.choices.clone();
         change(&mut self.choices);
+        self.keep_chosen_style(t, &before);
         let step = self.step();
         if self.choices == before {
             return Follow::default();
@@ -872,16 +878,34 @@ impl Flow {
         follow
     }
 
+    fn keep_chosen_style<K: Keystrokes>(&mut self, t: &Target<K>, before: &Choices) {
+        if self.choices.source == before.source && self.choices.glass != before.glass {
+            self.choices.glass_chosen = true;
+            return;
+        }
+        self.take_outside_style(t, before.glass);
+    }
+
+    fn take_outside_style<K: Keystrokes>(&mut self, t: &Target<K>, known: bool) {
+        let stored = theme_library::glass_on(t.store);
+        if stored != known {
+            for c in [&mut self.choices, &mut self.entered] {
+                (c.glass, c.glass_chosen) = (stored, true);
+            }
+        }
+    }
+
     /// After a write failed, shows what the store holds, so picking the same choice tries again.
     fn reload<K: Keystrokes>(&mut self, t: &Target<K>) {
         let kept = self.choices.clone();
-        self.choices = Choices { source: kept.source, apps: kept.apps, ..Choices::current(t) };
+        self.choices = Choices { source: kept.source, apps: kept.apps, glass_chosen: kept.glass_chosen, ..Choices::current(t) };
         self.sync_picker();
     }
 
     fn moved<K: Keystrokes>(&mut self, t: &Target<K>, at: usize) {
         self.at = at;
         self.sync_picker();
+        self.take_outside_style(t, self.choices.glass);
         self.entered = self.choices.clone();
         self.colours_before = (crate::theme::Selection::load(t.store), crate::prefs::accent_choice(t.store));
     }
@@ -942,6 +966,7 @@ impl Flow {
 
     /// Skip: the step goes back to how it was when it opened, then setup moves on.
     pub fn skip<K: Keystrokes>(&mut self, t: &Target<K>) -> Follow {
+        self.take_outside_style(t, self.choices.glass);
         if self.scene.is_some() {
             return self.skip_tour(t);
         }
@@ -1206,6 +1231,52 @@ mod tests {
         }
         let touch = Flow::new(&t, Client::Phone, Vec::new(), false);
         assert!(!touch.steps.contains(&Step::CtrlTab));
+    }
+
+    #[test]
+    fn a_style_picked_in_settings_during_setup_outlasts_every_preset() {
+        let store = Store::open_in_memory().unwrap();
+        let (t, mut f) = flow(&store);
+        theme_library::set_glass_on(&store, true).unwrap();
+        f.start_fresh(&t);
+        assert!(theme_library::glass_on(&store), "Start fresh keeps the Glass picked in Settings");
+        f.pick_source(&t, Source::Chrome);
+        assert!(theme_library::glass_on(&store) && f.choices.glass, "so does any later source");
+
+        let store = Store::open_in_memory().unwrap();
+        let (t, mut f) = flow(&store);
+        f.go(&t, Scene::Card);
+        theme_library::set_glass_on(&store, true).unwrap();
+        let mut after = f.choices.clone();
+        after.pick_source(Source::Fresh);
+        f.choose(&t, |c| *c = after);
+        assert!(theme_library::glass_on(&store), "also when the shell picks on a copy of the choices first");
+        f.choose(&t, |c| c.pick_source(Source::Dia));
+        assert!(theme_library::glass_on(&store));
+        theme_library::set_glass_on(&store, false).unwrap();
+        f.every_detail(&t);
+        assert!(!f.choices.glass, "the next step shows the style Settings holds");
+
+        let store = Store::open_in_memory().unwrap();
+        let (t, mut f) = flow(&store);
+        f.go(&t, Scene::Card);
+        f.pick_source(&t, Source::Chrome);
+        theme_library::set_glass_on(&store, true).unwrap();
+        f.skip(&t);
+        assert!(theme_library::glass_on(&store), "skipping the tour after a pick keeps it too");
+    }
+
+    #[test]
+    fn a_style_picked_in_setup_outlasts_a_later_preset() {
+        let store = Store::open_in_memory().unwrap();
+        let (t, mut f) = detail(&store);
+        f.at = f.steps.iter().position(|s| *s == Step::Design).unwrap();
+        f.choose(&t, |c| c.glass = true);
+        assert!(theme_library::glass_on(&store));
+        f.go(&t, Scene::Card);
+        f.choose(&t, |c| c.pick_source(Source::Chrome));
+        assert!(theme_library::glass_on(&store), "Chrome's Solid does not replace the Glass picked");
+        assert_eq!(TabPlacement::load(&store), TabPlacement::Top, "the rest of the preset still applies");
     }
 
     #[test]

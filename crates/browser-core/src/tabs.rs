@@ -696,6 +696,21 @@ impl Model {
         self.groups.iter().find(|g| self.pull_request_group && g.name == PULL_REQUESTS).map(|g| g.id)
     }
 
+    pub fn note_pending<D: WebsiteData>(&mut self, core: &Core<D>, key: TabKey, url: &str, shown: Option<&str>) {
+        let web = |url: &str| Url::parse(url).is_ok_and(|u| matches!(u.scheme(), "http" | "https"));
+        let store = core.store(key.private);
+        if web(url)
+            && !shown.is_some_and(web)
+            && store.tab(key.id).is_ok_and(|t| t.url != url)
+            && store.update_tab_page(key.id, url, "").is_ok()
+            && key.private == self.private()
+            && let Some(t) = self.tabs.iter_mut().find(|t| t.id == key.id)
+        {
+            t.url = url.to_owned();
+            t.title.clear();
+        }
+    }
+
     pub fn note_page<D: WebsiteData>(&mut self, core: &Core<D>, key: TabKey, url: &str) -> bool {
         let store = core.store(key.private);
         if Url::parse(url).ok().and_then(|u| crate::agent::web_site(&u)).is_none() || !store.mark_tab_page_seen(key.id).unwrap_or(false) {
@@ -1201,6 +1216,22 @@ mod tests {
         model.reload_spaces(&core);
         model.switch_space(&core, 0).unwrap();
         (dir, core, model)
+    }
+
+    #[test]
+    fn a_tab_without_a_page_keeps_the_address_it_is_opening() {
+        let (_dir, core, mut model) = opened();
+        let key = model.new_tab(&core, "", None, TabPlacement::default()).unwrap();
+        model.reload_space(&core);
+        model.note_pending(&core, key, "tarn://start", None);
+        assert_eq!(core.disk.tab(key.id).unwrap().url, "", "only web addresses");
+        model.note_pending(&core, key, "https://a.test/", Some("about:blank"));
+        assert_eq!(core.disk.tab(key.id).unwrap().url, "https://a.test/");
+        assert_eq!(model.tab(key).unwrap().url, "https://a.test/");
+        model.note_pending(&core, key, "https://b.test/", Some("tarn://start"));
+        assert_eq!(core.disk.tab(key.id).unwrap().url, "https://b.test/", "the latest address while none commits");
+        model.note_pending(&core, key, "https://c.test/", Some("https://b.test/"));
+        assert_eq!(core.disk.tab(key.id).unwrap().url, "https://b.test/", "a shown page keeps its address until the next commits");
     }
 
     #[test]

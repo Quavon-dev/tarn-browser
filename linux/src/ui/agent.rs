@@ -581,13 +581,20 @@ pub(super) fn bar(ui: Ui) -> AnyElement {
 
 /// Settings › Extensions & AI › Agent control, for every profile: the switch, how to connect an agent and what it did.
 fn set_control(ui: Ui, on: bool) {
-    act(ui, |b| b.set_pref(SWITCH, on));
-    set_enabled(on);
+    let mut saved = false;
+    act(ui, |b| saved = b.set_pref(SWITCH, on));
+    if saved {
+        set_enabled(on);
+    }
 }
 
 /// Let agents use your profile or your tabs; turning one off ends a session in that mode.
 fn flip(ui: Ui, switch: Switch) {
-    act(ui, |b| b.set_pref(switch, !switch.on(&b.core.disk)));
+    let mut saved = false;
+    act(ui, |b| saved = b.set_pref(switch, !switch.on(&b.core.disk)));
+    if !saved {
+        return;
+    }
     let disk = &super::core().disk;
     let modes = (PROFILE.on(disk), TABS.on(disk));
     with(|a| a.modes = modes);

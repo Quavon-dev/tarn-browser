@@ -1353,6 +1353,12 @@ impl tarn_nsh_shared::snippets::Host for Notes {
             Vec::new()
         });
     }
+    fn warn(self, text: String) {
+        self.0.act(|s| {
+            s.toast_as(browser_core::toast::Tone::Warning, text);
+            Vec::new()
+        });
+    }
 }
 
 impl tarn_nsh_shared::notes::Host for Notes {
@@ -1602,7 +1608,7 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
                                                         if browser_core::site::SET_SWITCHES.iter().any(|(_, set, _)| set == key) {
                                                             let mut change = None;
                                                             ui.act(|s| {
-                                                                change = Some(s.toggle_set_switch(key));
+                                                                change = s.toggle_set_switch(key);
                                                                 Vec::new()
                                                             });
                                                             if let Some(change) = change {
@@ -1610,11 +1616,14 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
                                                             }
                                                             return;
                                                         }
+                                                        let mut saved = false;
                                                         ui.act(|s| {
-                                                            s.set_filter_switch(key, !s.filter_switch(key));
+                                                            saved = s.set_filter_switch(key, !s.filter_switch(key));
                                                             Vec::new()
                                                         });
-                                                        super::filters::switched(ui);
+                                                        if saved {
+                                                            super::filters::switched(ui);
+                                                        }
                                                     },
                                                 )
                                                 .relative()
@@ -1684,7 +1693,13 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
                                         move || {
                                             ui.act(|s| {
                                                 let on = browser_core::theme_fetch::downloads_on(&s.core.disk);
-                                                s.core.disk.set_setting(browser_core::theme_fetch::DOWNLOADS_SETTING, if on { "off" } else { "on" }).ok();
+                                                if s.core.disk.set_setting(browser_core::theme_fetch::DOWNLOADS_SETTING, if on { "off" } else { "on" }).is_err()
+                                                {
+                                                    s.toast_as(
+                                                        browser_core::toast::Tone::Warning,
+                                                        browser_core::prefs::not_saved(browser_core::theme_fetch::DOWNLOADS_SETTING),
+                                                    );
+                                                }
                                                 Vec::new()
                                             })
                                         },

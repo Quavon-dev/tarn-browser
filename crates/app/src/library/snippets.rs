@@ -119,8 +119,11 @@ impl LibraryWindow {
         let expand = EXPAND.on(&crate::shared::core(cx).disk);
         let toggle = group().child(
             last_row(switch_row("snippet-expand", true, text_block("Expand ;name in the address and command bar", EXPAND_NOTE), expand)).on_click(cx.listener(
-                move |_, _, _, cx| {
-                    EXPAND.set(&crate::shared::core(cx).disk, !expand);
+                move |this, _, _, cx| {
+                    if !EXPAND.set(&crate::shared::core(cx).disk, !expand) {
+                        let text = browser_core::prefs::not_saved(EXPAND.key);
+                        this.browser.update(cx, |b, cx| b.show_toast_as(browser_core::toast::Tone::Warning, text, None, cx)).ok();
+                    }
                     cx.notify();
                 },
             )),

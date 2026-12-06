@@ -2019,7 +2019,11 @@ fn compact_address(ui: Ui) -> View {
 
 /// Sets an app-wide switch and redraws every window with it.
 pub(super) fn set_pref(switch: browser_core::prefs::Switch, on: bool) {
-    act_everywhere(move |b| b.set_pref(switch, on));
+    let mut saved = false;
+    act_everywhere(|b| saved = b.set_pref(switch, on));
+    if !saved {
+        return;
+    }
     if switch == browser_core::prefs::PULL_REQUEST_GROUP {
         for ui in WINDOWS.with_borrow(Vec::clone) {
             act(ui, |b| drop(b.model.reload_space(&b.core)));
@@ -2040,10 +2044,12 @@ fn window_icon(original: bool) {
     }));
 }
 
-/// Runs `f` once, on a window's browser, for a change every window shows, and redraws them all.
+/// Runs `f` once, on the front window's browser, for a change every window shows, and redraws them all.
 pub(super) fn act_everywhere(f: impl FnOnce(&mut Browser)) {
     let mut f = Some(f);
-    for ui in WINDOWS.with_borrow(Vec::clone) {
+    let mut windows = WINDOWS.with_borrow(Vec::clone);
+    windows.sort_by_key(|ui| FOCUSED.with(Cell::get) != ui.window);
+    for ui in windows {
         act(ui, |b| f.take().into_iter().for_each(|f| f(b)));
     }
 }

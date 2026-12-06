@@ -408,6 +408,8 @@ impl Browser {
                 }
             }
             cx.refresh_windows();
+        } else {
+            self.show_toast_as(browser_core::toast::Tone::Warning, browser_core::prefs::not_saved(pref.key()), None, cx);
         }
     }
 

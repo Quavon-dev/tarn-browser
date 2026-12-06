@@ -65,7 +65,9 @@ impl Browser {
 
     pub fn toggle_off_setting(&mut self, key: &str) {
         let on = !self.setting_off(key);
-        self.core.disk.set_setting(key, if on { "off" } else { "on" }).ok();
+        if self.core.disk.set_setting(key, if on { "off" } else { "on" }).is_err() {
+            return self.show_toast_as(browser_core::toast::Tone::Warning, browser_core::prefs::not_saved(key), None);
+        }
         if key == HISTORY_TEXT && on {
             self.core.disk.clear_history_text().ok();
             self.core.store(true).clear_history_text().ok();

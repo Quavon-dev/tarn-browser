@@ -66,6 +66,7 @@ pub struct Page {
     pub can_forward: bool,
     pub loading: bool,
     pub opening: bool,
+    pub committed: Option<String>,
     pub load: Option<(String, u64)>,
     pub level: ShieldLevel,
     /// The user paused ad, tracker and cookie-banner blocking on the site of the shell's last load.
@@ -607,7 +608,11 @@ impl Browser {
             Some(Input::Navigate(url)) if (new_tab || blank) && self.open_routed(url.as_str()) => {}
             Some(Input::Navigate(url) | Input::Search(url)) => {
                 match self.model.active.filter(|_| !new_tab) {
-                    Some(key) => self.load(key, url.as_str()),
+                    Some(key) => {
+                        self.load(key, url.as_str());
+                        let shown = self.pages.get(&key).and_then(|p| p.committed.clone());
+                        self.model.note_pending(&self.core, key, url.as_str(), shown.as_deref());
+                    }
                     None => {
                         self.new_tab(url.as_str());
                     }
@@ -1057,14 +1062,17 @@ impl Browser {
         switch.on(&self.core.disk)
     }
 
-    pub fn set_pref(&mut self, switch: Switch, on: bool) {
-        switch.set(&self.core.disk, on);
+    pub fn set_pref(&mut self, switch: Switch, on: bool) -> bool {
+        let saved = switch.set(&self.core.disk, on);
+        if !saved {
+            self.show_toast_as(browser_core::toast::Tone::Warning, browser_core::prefs::not_saved(switch.key), None);
+        }
+        saved
     }
 
     pub fn set_choice(&mut self, switch: Switch, on: bool) {
         if !self.core.set_switch(switch, on) {
-            let name = browser_core::onboarding::privacy::choice(switch).map_or(switch.key, |c| c.name);
-            self.show_toast(format!("Tarn could not save {name}."), None);
+            self.show_toast_as(browser_core::toast::Tone::Warning, browser_core::prefs::not_saved(switch.key), None);
         }
         if switch.key == browser_core::extensions::EVERY_SITE_SETTING {
             self.core.disk.profiles().unwrap_or_default().into_iter().for_each(|p| crate::extensions::reload(p.id));
@@ -1079,7 +1087,9 @@ impl Browser {
 
     pub fn toggle_setting(&mut self, key: &str) {
         let on = self.setting_on(key);
-        self.core.disk.set_setting(key, if on { "off" } else { "on" }).ok();
+        if self.core.disk.set_setting(key, if on { "off" } else { "on" }).is_err() {
+            self.show_toast_as(browser_core::toast::Tone::Warning, browser_core::prefs::not_saved(key), None);
+        }
     }
 
     pub fn compact_toolbar(&self) -> bool {
@@ -1338,6 +1348,9 @@ impl Browser {
             browser_core::site::keep_unsaved_mute(&mut page.muted_host, &url);
         }
         page.url = url.clone();
+        if !finished {
+            page.committed = Some(url.clone());
+        }
         if !title.is_empty() || new_url {
             page.title = title.clone();
         }
@@ -1346,7 +1359,8 @@ impl Browser {
         if !finished && url != START_URL {
             page.opening = false;
         }
-        page.loading = !finished || (page.opening && url == START_URL);
+        let own_blank = finished && page.opening && url == START_URL;
+        page.loading = !finished || own_blank;
         if !finished && url != START_URL && matches!(&self.notice, Some(Notice::Open { key: k, .. }) if *k == key) {
             self.notice = None;
         }
@@ -1375,7 +1389,9 @@ impl Browser {
         if !finished {
             self.ext_navigated(key);
         }
-        self.core.store(key.private).update_tab_page(key.id, &url, &page_title).ok();
+        if !own_blank {
+            self.core.store(key.private).update_tab_page(key.id, &url, &page_title).ok();
+        }
         if !finished && self.model.note_page(&self.core, key, &url) {
             self.model.reload_space(&self.core);
             self.regrouped_space = self.core.store(key.private).tab(key.id).ok().map(|t| (key.private, t.space_id));

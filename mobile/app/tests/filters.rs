@@ -159,25 +159,25 @@ fn pages_wait_for_the_cached_filter_lists_at_launch() {
 fn switching_malware_off_and_on_quickly_ends_with_its_set_installed() {
     use browser_core::site::Sets;
     let dir = tempfile::tempdir().unwrap();
-    let shell = open(&dir);
+    let mut shell = open(&dir);
     let set = || shield::domains::DomainSet::from_bytes(&shield::domains::DomainSet::encode(["evil.test"])).map(std::sync::Arc::new);
     let read = |keep: &[shield::Category]| Sets { malware: set().filter(|_| keep.contains(&shield::Category::Malware)), ..Sets::default() };
     let mut live = Sets { malware: set(), ..Sets::default() };
 
-    let off = shell.toggle_set_switch("block_malware");
+    let off = shell.toggle_set_switch("block_malware").unwrap();
     assert!(!off.read, "switching off reads nothing");
     live.install(Sets::default(), &off.keep);
     assert!(live.malware.is_none(), "dropped at once");
 
-    let on = shell.toggle_set_switch("block_malware");
+    let on = shell.toggle_set_switch("block_malware").unwrap();
     assert!(on.read);
     live.install(Sets::default(), &on.keep);
-    let off_again = shell.toggle_set_switch("block_malware");
+    let off_again = shell.toggle_set_switch("block_malware").unwrap();
     live.install(Sets::default(), &off_again.keep);
     live.install(read(&on.keep), &shell.set_categories());
     assert!(live.malware.is_none(), "a read that ends after the switch went off installs nothing");
 
-    let on = shell.toggle_set_switch("block_malware");
+    let on = shell.toggle_set_switch("block_malware").unwrap();
     live.install(Sets::default(), &on.keep);
     live.install(read(&on.keep), &shell.set_categories());
     assert!(live.malware.is_some() && shell.filter_switch("block_malware"));
@@ -212,7 +212,7 @@ fn a_cache_read_never_puts_back_sets_older_than_the_installed_bundle() {
 #[test]
 fn the_switches_choose_the_domain_sets() {
     let dir = tempfile::tempdir().unwrap();
-    let shell = open(&dir);
+    let mut shell = open(&dir);
     assert_eq!(shell.set_categories(), [shield::Category::Malware, shield::Category::Popups], "adult content stays off by default");
     shell.set_filter_switch("block_malware", false);
     assert_eq!(shell.set_categories(), [shield::Category::Popups]);
@@ -229,7 +229,7 @@ fn the_malware_set_follows_the_setup_choice_as_it_follows_settings() {
     shell.set_choice(BLOCK_DANGEROUS, true);
     let on = shell.sets_change();
     assert!(on.read && on.keep.contains(&shield::Category::Malware), "setup turning it on reads the set back");
-    assert_eq!(shell.toggle_set_switch("block_malware").keep, off.keep, "the Settings switch takes the same path");
+    assert_eq!(shell.toggle_set_switch("block_malware").unwrap().keep, off.keep, "the Settings switch takes the same path");
 }
 
 #[test]
@@ -263,16 +263,16 @@ fn a_sleeping_private_window_a_page_opened_leaves_nothing_behind_when_the_space_
 fn an_install_decodes_again_after_any_set_switch_change_during_its_wait() {
     use shield::Category;
     let dir = tempfile::tempdir().unwrap();
-    let shell = open(&dir);
+    let mut shell = open(&dir);
     let (decoded, switches) = (shell.set_categories(), shell.set_switches());
     assert_eq!(shell.sets_to_decode(&decoded, switches), None, "nothing changed, so the decoded sets go in");
-    shell.toggle_set_switch("block_adult");
+    shell.toggle_set_switch("block_adult").unwrap();
     let again = shell.sets_to_decode(&decoded, switches).expect("adult was switched on during the wait");
     assert!(again.contains(&Category::Adult) && again.contains(&Category::Malware), "{again:?}");
     let switches = shell.set_switches();
     assert_eq!(shell.sets_to_decode(&again, switches), None);
-    shell.toggle_set_switch("block_malware");
-    shell.toggle_set_switch("block_malware");
+    shell.toggle_set_switch("block_malware").unwrap();
+    shell.toggle_set_switch("block_malware").unwrap();
     let back = shell.sets_to_decode(&again, switches).expect("malware went off and on again during the wait");
     assert_eq!(back, again, "the same categories, decoded again so the set dropped meanwhile comes back");
 }
@@ -291,4 +291,24 @@ fn every_listed_site_switch_is_offered_with_the_desktop_default() {
         let offered = tarn_mobile::shell::FILTER_SWITCHES.iter().find(|(k, ..)| *k == key);
         assert_eq!(offered.map(|(.., d)| *d), Some(default), "{key}");
     }
+}
+
+#[test]
+fn a_filter_switch_the_store_refuses_keeps_its_stored_value_warns_and_changes_no_lists() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut shell = open(&dir);
+    let switches = shell.set_switches();
+    let writer = store::Store::open(dir.path()).unwrap();
+    writer
+        .batch(|s| {
+            s.set_setting("held", "on")?;
+            assert!(shell.toggle_set_switch("block_malware").is_none(), "no sets change after a failed write");
+            assert!(!shell.set_filter_switch("block_ads", false));
+            Ok(())
+        })
+        .unwrap();
+    assert!(shell.filter_switch("block_malware") && shell.filter_switch("block_ads"));
+    assert_eq!(shell.set_switches(), switches);
+    assert_eq!(shell.notice.as_deref(), Some("Tarn could not save this setting."));
+    assert_eq!(shell.notice_tone(), browser_core::toast::Tone::Warning);
 }
