@@ -14,17 +14,16 @@ use objc2::rc::Retained;
 use objc2::runtime::{Bool, NSObjectProtocol, ProtocolObject};
 use objc2::{MainThreadMarker, msg_send, sel};
 use objc2_foundation::{
-    NSError, NSInteger, NSKeyValueObservingOptions, NSObjectNSKeyValueObserverRegistration, NSOperationQueue, NSString, NSURL, NSURLCredential,
+    NSInteger, NSKeyValueObservingOptions, NSObjectNSKeyValueObserverRegistration, NSOperationQueue, NSString, NSURL, NSURLCredential,
     NSURLCredentialPersistence, NSURLRequest,
 };
 use objc2_ui_kit::{UIColor, UIControlEvents, UIRefreshControl, UIUserInterfaceStyle, UIView, UIViewAutoresizing};
 use objc2_web_kit::{
-    WKContentRuleList, WKContentRuleListStore, WKContentWorld, WKNavigationAction, WKNavigationActionPolicy, WKNavigationType, WKPermissionDecision,
-    WKUserContentController, WKWebViewConfiguration, WKWebpagePreferences,
+    WKContentRuleList, WKContentWorld, WKNavigationAction, WKNavigationActionPolicy, WKNavigationType, WKPermissionDecision, WKUserContentController,
+    WKWebViewConfiguration, WKWebpagePreferences,
 };
 use serde_json::{Value, json};
 use shield::ShieldLevel;
-use shield::rules::builtin_rules;
 use url::Url;
 
 use crate::find;
@@ -255,31 +254,15 @@ impl Inner {
     }
 
     fn compile(self: &Rc<Self>, level: ShieldLevel, seq: Option<u64>) {
-        // SAFETY: main thread (marker); the default store exists in an app container.
-        let Some(store) = (unsafe { WKContentRuleListStore::defaultStore(self.mtm) }) else {
-            return self.rules_failed(seq, "no content rule list store".into());
-        };
         self.compiling.set(true);
         let this = Rc::clone(self);
-        let done = RcBlock::new(move |list: *mut WKContentRuleList, error: *mut NSError| {
+        stores::builtin_list(level, self.mtm, move |result| {
             this.compiling.set(false);
-            // SAFETY: WebKit passes a valid rule list or null, retained for the duration of the call.
-            match unsafe { Retained::retain(list) } {
-                Some(list) => {
-                    stores::keep_rule_list(level, list);
-                    this.flush();
-                }
-                None => {
-                    // SAFETY: WebKit passes a valid error or null.
-                    let message = unsafe { error.as_ref() }.map(|e| e.localizedDescription().to_string()).unwrap_or_default();
-                    this.rules_failed(seq, message);
-                }
+            match result {
+                Ok(_) => this.flush(),
+                Err(message) => this.rules_failed(seq, message),
             }
         });
-        let rules = NSString::from_str(&builtin_rules(&level.policy()));
-        let id = NSString::from_str(&format!("tarn.builtin.{}", level.as_str()));
-        // SAFETY: main thread; the arguments are valid and WebKit copies the block.
-        unsafe { store.compileContentRuleListForIdentifier_encodedContentRuleList_completionHandler(Some(&id), Some(&rules), Some(&done)) };
     }
 
     fn rules_failed(&self, seq: Option<u64>, message: String) {
@@ -838,6 +821,9 @@ impl Drop for TarnWebView {
 }
 
 pub fn register(components: &Components) {
+    if let Some(mtm) = MainThreadMarker::new() {
+        stores::prepare_builtin_rules(mtm);
+    }
     crate::extpage::register(components);
     components.register("tarn.webview", Rc::new(|context: ComponentContext| -> Box<dyn NativeComponent> { Box::new(TarnWebView(inner(context))) }));
     components.register(
