@@ -728,6 +728,7 @@ mod tests {
         event(&mut b, "started", "");
         event(&mut b, "finished", "about:blank");
         assert_eq!(opening(&b), (true, true), "the new view's own about:blank does not end the typed load");
+        assert_eq!(b.core.store(key.private).tab(key.id).unwrap().url, "https://typed.test/", "nor does it replace the address a restart restores");
         event(&mut b, "committed", "https://typed.test/");
         assert_eq!(opening(&b), (false, false));
         event(&mut b, "committed", "about:blank");

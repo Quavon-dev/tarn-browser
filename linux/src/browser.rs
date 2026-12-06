@@ -1345,7 +1345,8 @@ impl Browser {
         if !finished && url != START_URL {
             page.opening = false;
         }
-        page.loading = !finished || (page.opening && url == START_URL);
+        let own_blank = finished && page.opening && url == START_URL;
+        page.loading = !finished || own_blank;
         if !finished && url != START_URL && matches!(&self.notice, Some(Notice::Open { key: k, .. }) if *k == key) {
             self.notice = None;
         }
@@ -1374,7 +1375,9 @@ impl Browser {
         if !finished {
             self.ext_navigated(key);
         }
-        self.core.store(key.private).update_tab_page(key.id, &url, &page_title).ok();
+        if !own_blank {
+            self.core.store(key.private).update_tab_page(key.id, &url, &page_title).ok();
+        }
         if !finished && self.model.note_page(&self.core, key, &url) {
             self.model.reload_space(&self.core);
             self.regrouped_space = self.core.store(key.private).tab(key.id).ok().map(|t| (key.private, t.space_id));
