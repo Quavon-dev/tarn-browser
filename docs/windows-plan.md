@@ -379,6 +379,11 @@ If item 1 fails, the fallback is a sidebar in its own WebView2 with the stricter
 
 ## 8. Open risks
 
+- **No sidebar calendar:** Windows offers its calendar store (`AppointmentManager.RequestStoreAsync`)
+  only to packaged apps that declare the `appointments` capability, and Tarn ships unpackaged, so
+  `platform::calendar` reports no store there: Settings does not offer the calendar and its
+  command palette entry says so (threat model S36).
+
 - **Liquid Glass is drawn:** Windows has no counterpart of macOS 26's glass material
   (`NSGlassEffectView`), so Tarn draws Liquid Glass itself (`browser_core::theme::drawn_glass`): a
   tinted fill with a sheen and light rims, without the system's blur or refraction. Frosted and

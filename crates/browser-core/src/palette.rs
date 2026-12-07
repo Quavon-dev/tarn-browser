@@ -152,10 +152,11 @@ pub enum Command {
     OpenNotes,
     OpenEasels,
     ClipToEasel,
+    SidebarCalendar,
     OpenSnippets,
 }
 
-pub const COMMANDS: [(&str, &str, Command); 102] = [
+pub const COMMANDS: [(&str, &str, Command); 103] = [
     ("Settings", "preferences options", Command::Settings),
     ("Open File\u{2026}", "local disk html pdf image text document view", Command::OpenFile),
     ("New Tab Group", "group", Command::NewGroup),
@@ -257,6 +258,7 @@ pub const COMMANDS: [(&str, &str, Command); 102] = [
     ("Open Notes", "library write ideas markdown export", Command::OpenNotes),
     ("Open Easels", "canvas board clips notes collage", Command::OpenEasels),
     ("Clip to Easel", "capture page screenshot canvas board save", Command::ClipToEasel),
+    ("Calendar in Sidebar", "events today meetings agenda schedule", Command::SidebarCalendar),
     ("Open Snippets", "library text expansion templates signature edit", Command::OpenSnippets),
 ];
 
@@ -303,6 +305,8 @@ pub struct State {
     pub back: bool,
     pub forward: bool,
     pub quick_links: bool,
+    /// The system has a calendar store the sidebar calendar can read.
+    pub calendar: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -326,6 +330,7 @@ impl State {
             ToggleSplitView => tab && !self.split,
             CloseSplit | FocusNextPane | FocusPreviousPane | SwapPanes | RotateSplitLayout | RemoveFromSplitView => self.split,
             SaveSnapshot | Snapshots | SetUpTarn | ShareSpace | ImportSpace | AddQuickLink | OpenNotes | OpenEasels | OpenSnippets => !self.private,
+            SidebarCalendar => self.calendar && !self.private,
             ClipToEasel => tab && !self.no_page && !self.private,
             OpenInTarn => self.mini_window,
             CloseSidePanel => self.side_panel,

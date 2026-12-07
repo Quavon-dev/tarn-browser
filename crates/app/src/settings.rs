@@ -551,6 +551,18 @@ impl SettingsWindow {
         }))
     }
 
+    /// The sidebar calendar's switch for the window's saved profile, where the system has a
+    /// calendar Tarn can read.
+    fn calendar_row(&self, cx: &mut Context<Self>) -> Option<ui::motion::Hover<Stateful<Div>>> {
+        let profile = saved_profile(&self.browser, cx).filter(|_| platform::calendar::access() != platform::calendar::Access::Unavailable)?;
+        let on = crate::shared::core(cx).disk.calendar_on(profile).unwrap_or(false);
+        let (title, note) = (browser_core::calendar::LABEL, browser_core::calendar::NOTE);
+        Some(switch_row(title, false, self.described(title, note, cx), on).on_click(cx.listener(move |this, _, _, cx| {
+            crate::haptics::play(browser_core::haptics::Event::Toggle, cx);
+            this.with_browser(cx, |b, _, cx| b.set_sidebar_calendar(!on, cx))
+        })))
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn choice_row(
         &self,
@@ -1336,7 +1348,8 @@ impl SettingsWindow {
                         browser_core::quick_links::SHOW_NOTE,
                         s.prefs.get(Pref::QuickLinks),
                         cx,
-                    )),
+                    ))
+                    .children(self.calendar_row(cx)),
             )
             .child(section("More"))
             .children(self.folded(Fold::Themes).then(|| self.appearance_message()).flatten())

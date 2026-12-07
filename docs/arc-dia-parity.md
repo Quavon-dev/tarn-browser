@@ -25,7 +25,7 @@ that could reveal something about the user, so it may only come as an opt-in (AG
 | 4 | Auto-archive old tabs on iOS and Android | Desktop and Linux have it |
 | 5 | Boosts: the user's own JavaScript per site | Bounded by threat model S34; extensions cover part of it |
 | 6 | Easels: a canvas of clips and notes | Built on macOS and Windows: notes and clips per profile; live clips, Linux and mobile not yet |
-| 7 | Live calendar in the sidebar | 🔒 From the operating system's calendar only (S36) |
+| 7 | Live calendar in the sidebar | 🔒 From the operating system's calendar only (S36); macOS code waits for the calendars entitlement |
 | 8 | Google Meet Picture in Picture with chat | |
 | 9 | Skills gallery (shared AI prompts) | Dropped: Dia only, and a hosted catalog needs its own repository; skills of the user's own exist |
 | 10 | AI chat about browsing history | 🔒 Sends history to the AI provider |
@@ -150,7 +150,7 @@ Counts are the rows of section 2, counted from the table by script; AI rows coun
 | Notes | Yes [S15] | Not found | in | all | `crates/browser-core/src/notes.rs:32`, `mobile/app/src/ui/panels.rs:1020` | Per profile; never sync |
 | Library (downloads, media, archive, notes in one place) | Yes [S15] | Not found | in | all | `crates/browser-core/src/library.rs:13`, `library` in `linux/src`, `mobile/app/src` | Tarn: tabs, history, bookmarks, Reading List, downloads, notes |
 | Screenshot capture | Yes (clips to Easels) [S16] | Not found | in | all | `crates/browser-core/src/capture.rs:12`, `capture::` in every shell | Area, element, full page (`CHANGELOG.md:1141`) |
-| Live Calendars in the sidebar | Yes [S17] | Not found | missing | — | not found | Opt-in, from the operating system's calendar only (threat model S36) |
+| Live Calendars in the sidebar | Yes [S17] | Not found | missing | — | `crates/browser-core/src/calendar.rs`, `crates/platform/src/calendar.rs` | Opt-in per profile, from the operating system's calendar only (threat model S36); the macOS code is not offered until a maintainer adds the calendars entitlement; Windows gap |
 
 ### Media and Picture in Picture
 

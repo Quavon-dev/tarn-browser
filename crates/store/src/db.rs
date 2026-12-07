@@ -412,12 +412,15 @@ const MIGRATIONS: &[&str] = &[
          url TEXT NOT NULL,
          image BLOB
      );",
+    "CREATE TABLE calendar_profiles (
+         profile_id INTEGER PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE
+     );",
 ];
 /// Tables that belong to no profile: never exported, reset or synced with one.
 #[cfg(test)]
 const PROFILE_NEUTRAL: [&str; 6] = ["settings", "themes", "effects", "backdrops", "windows", "sqlite_sequence"];
 /// Every table holding profile data, with the filter that selects one profile's rows.
-const PROFILE_TABLES: [(&str, &str); 38] = [
+const PROFILE_TABLES: [(&str, &str); 39] = [
     ("profiles", "id = ?1"),
     ("sync_tombstones", "profile_id = ?1"),
     ("spaces", "profile_id = ?1"),
@@ -456,6 +459,7 @@ const PROFILE_TABLES: [(&str, &str); 38] = [
     ("quick_links", "profile_id = ?1"),
     ("easels", "profile_id = ?1"),
     ("easel_items", "easel_id IN (SELECT id FROM easels WHERE profile_id = ?1)"),
+    ("calendar_profiles", "profile_id = ?1"),
 ];
 /// Sites kept per profile for the privacy report's list.
 const MAX_SHIELD_SITES: i64 = 200;
@@ -657,6 +661,27 @@ impl Store {
 
     pub fn set_profile_shield_level(&self, id: Id, level: ShieldLevel) -> Result<()> {
         self.conn.execute("UPDATE profiles SET shield_level = ?2 WHERE id = ?1", params![id, level.as_str()])?;
+        self.settings_changed();
+        Ok(())
+    }
+
+    /// Whether the sidebar calendar is on in the profile; off until `set_calendar` turns it on.
+    pub fn calendar_on(&self, profile_id: Id) -> Result<bool> {
+        Ok(self.conn.query_row("SELECT EXISTS (SELECT 1 FROM calendar_profiles WHERE profile_id = ?1)", [profile_id], |r| r.get(0))?)
+    }
+
+    /// Turns the sidebar calendar on or off in the profile; refused for a private profile.
+    pub fn set_calendar(&self, profile_id: Id, on: bool) -> Result<()> {
+        if !on {
+            self.conn.execute("DELETE FROM calendar_profiles WHERE profile_id = ?1", [profile_id])?;
+        } else {
+            let added = self
+                .conn
+                .execute("INSERT OR IGNORE INTO calendar_profiles (profile_id) SELECT id FROM profiles WHERE id = ?1 AND NOT is_private", [profile_id])?;
+            if added == 0 && !self.calendar_on(profile_id)? {
+                return Err(Error::Invalid("calendar"));
+            }
+        }
         self.settings_changed();
         Ok(())
     }
