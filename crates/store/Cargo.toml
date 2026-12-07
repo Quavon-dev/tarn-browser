@@ -9,7 +9,7 @@ publish.workspace = true
 
 [dependencies]
 rusqlite.workspace = true
-serde_json = "=1.0.154"
+serde_json = "=1.0.157"
 shield.workspace = true
 sync = { path = "../sync" }
 

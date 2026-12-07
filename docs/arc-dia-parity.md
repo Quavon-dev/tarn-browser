@@ -27,47 +27,47 @@ that could reveal something about the user, so it may only come as an opt-in (AG
 | 6 | Easels: a canvas of clips and notes | Large; stays on the device |
 | 7 | Live calendar in the sidebar | 🔒 From the operating system's calendar only (S36) |
 | 8 | Google Meet Picture in Picture with chat | |
-| 9 | Skills gallery (shared AI prompts) | Dropped: Dia only, and a hosted catalog needs its own repository; skills of the user's own exist |
-| 10 | AI chat about browsing history | 🔒 Sends history to the AI provider |
-| 11 | Tidy tab titles (AI renames pinned tabs) | Renaming by hand exists |
-| 12 | Five-second link previews (AI summary on hover) | 🔒 Loads pages the user has not clicked |
-| 13 | Browse for Me (AI reads several pages into one) | 🔒 Only with the user's own AI and search provider |
-| 14 | Voice question ("Call Arc") | |
-| 15 | Arc's Favorites imported as tiles | They become bookmarks today |
+| 9 | AI chat about browsing history | 🔒 Sends history to the AI provider |
+| 10 | Tidy tab titles (AI renames pinned tabs) | Renaming by hand exists |
+| 11 | Five-second link previews (AI summary of a link) | 🔒 Arc's comes on hover; Tarn's only on a gesture and sends on Summarise (S39) |
+| 12 | Browse for Me (AI reads several pages into one) | 🔒 Only with the user's own AI and search provider |
+| 13 | Voice question ("Call Arc") | |
+| 14 | Arc's Favorites imported as tiles | They become bookmarks today |
 
 ### Partly
 
 | # | Feature | What is missing |
 |---|---|---|
-| 16 | Favorites (tiles above the tabs) | Tablet Mac layout on iOS and Android |
-| 17 | Auto-archive and Archived Tabs | iOS and Android (same work as 4) |
-| 18 | Rename a tab | Phone layouts |
-| 19 | Tab hover previews | Tablet Mac layout on iOS and Android |
-| 20 | Live Folders | Filled from a feed address only; no GitHub or Linear sign-in |
-| 21 | Focus mode / auto-hide sidebar | iOS and Android tablets |
-| 22 | Rebinding shortcuts | iOS and Android |
-| 23 | Little Arc (small window for links from other apps) | iPhone (documented gap) and iPad |
-| 24 | Peek (preview a link over the page) | iOS and Android |
-| 25 | Picture in Picture that starts by itself | iOS; Linux and Android are engine gaps |
-| 26 | ChatGPT in the command bar | No OpenAI API provider yet (`AGENTS.md` hard rule 8 exception) |
-| 27 | Saved AI chats | Linux, iOS and Android |
-| 28 | Agent that browses for the user | iOS and Android |
-| 29 | Pinch to summarise | The pinch gesture; the summary exists |
-| 30 | A shortcut for nearly everything, with a list | iOS and Android (touch) |
-| 31 | Developer Mode (dev info, JSON viewer) | iOS and Android |
-| 32 | Web Inspector docked beside the page | Windows opens a separate window; Linux lacks the commands |
-| 33 | Insert an AI answer into the page | Linux, iOS and Android |
-| 34 | Import Arc history and bookmarks | macOS and Windows only (Arc never ran on Linux) |
-| 35 | Import Arc spaces, pinned tabs and folders | macOS and Windows only |
+| 15 | Favorites (tiles above the tabs) | Tablet Mac layout on iOS and Android |
+| 16 | Auto-archive and Archived Tabs | iOS and Android (same work as 4) |
+| 17 | Rename a tab | Phone layouts |
+| 18 | Tab hover previews | Tablet Mac layout on iOS and Android |
+| 19 | Live Folders | Filled from a feed address only; no GitHub or Linear sign-in |
+| 20 | Focus mode / auto-hide sidebar | iOS and Android tablets |
+| 21 | Rebinding shortcuts | iOS and Android |
+| 22 | Little Arc (small window for links from other apps) | iPhone (documented gap) and iPad |
+| 23 | Peek (preview a link over the page) | iOS and Android |
+| 24 | Picture in Picture that starts by itself | iOS; Linux and Android are engine gaps |
+| 25 | ChatGPT in the command bar | No OpenAI API provider yet (`AGENTS.md` hard rule 8 exception) |
+| 26 | Saved AI chats | Linux, iOS and Android |
+| 27 | Agent that browses for the user | iOS and Android |
+| 28 | Pinch to summarise | The pinch gesture; the summary exists |
+| 29 | A shortcut for nearly everything, with a list | iOS and Android (touch) |
+| 30 | Developer Mode (dev info, JSON viewer) | iOS and Android |
+| 31 | Web Inspector docked beside the page | Windows opens a separate window; Linux lacks the commands |
+| 32 | Insert an AI answer into the page | Linux, iOS and Android |
+| 33 | Import Arc history and bookmarks | macOS and Windows only (Arc never ran on Linux) |
+| 34 | Import Arc spaces, pinned tabs and folders | macOS and Windows only |
 
 ### Not done for privacy
 
 | # | Feature | Why |
 |---|---|---|
-| 36 | Share a space as a hosted link | Needs a Tarn-run server (hard rule 8) |
-| 37 | Sync through an account | No accounts or Tarn servers; folder sync exists instead |
-| 38 | Assistant memory of the user's preferences | Keeps more about the user; only as its own opt-in |
-| 39 | Connecting other apps (Google Chat and others) | Contacts new parties with the user's accounts |
+| 35 | Share a space as a hosted link | Needs a Tarn-run server (hard rule 8) |
+| 36 | Sync through an account | No accounts or Tarn servers; folder sync exists instead |
+| 37 | Assistant memory of the user's preferences | Keeps more about the user; only as its own opt-in |
+| 38 | Connecting other apps (Google Chat and others) | Contacts new parties with the user's accounts |
+| 39 | Skills gallery (shared AI prompts) | Needs a hosted catalog, a new connection (hard rule 8); skills of the user's own exist |
 
 ## 1. Summary
 
@@ -76,8 +76,8 @@ that could reveal something about the user, so it may only come as an opt-in (AG
 | in (all five clients) | 33 (2 of them only on pending branches: space dots, quick links) |
 | desktop (macOS/Windows only) | 3 |
 | partly | 17 |
-| missing | 14 |
-| not planned (deliberate privacy difference) | 4 |
+| missing | 13 |
+| not planned (deliberate privacy difference) | 5 |
 | **Total rows** | **71** |
 
 Counts are the rows of section 2, counted from the table by script; AI rows count under their status (in, partly, desktop). Section 4 lists what Tarn has and they don't; it is not counted.
@@ -176,13 +176,13 @@ Counts are the rows of section 2, counted from the table by script; AI rows coun
 | Chat across tabs (@-mention tabs) | No | Yes [S20] | in (AI, opt-in) | all | `Pill::Tab` in `crates/app`, `linux/src`, `mobile/app/src` | |
 | Ask about selected text (explain, rewrite, translate) | No | Yes [S20] | in (AI, opt-in) | all | `crates/browser-core/src/assistant.rs:739` (`BUILT_IN`) | |
 | Skills: saved prompts run by `/name` | No | Yes, custom + built-in [S20][S27] | in (AI, opt-in) | all | `crates/browser-core/src/assistant.rs:758` (`slash`), `nsh-shared/src/assistant.rs:593` | Built-ins: Summarize, Explain, Improve Writing, Fix Spelling, Translate |
-| Skills Gallery (shared skills) | No | Yes [S27] | missing | — | not found | Dropped: Dia only, and a hosted catalog needs its own repository; skills of the user's own exist |
+| Skills Gallery (shared skills) | No | Yes [S27] | not planned | — | not found | Needs a hosted catalog, a new connection (hard rule 8); skills of the user's own exist |
 | Chat with browsing history | No | Yes [S20] | missing | — | no history pill in `assistant.rs:77` | Would send history to the provider: needs its own opt-in |
 | Memory (assistant remembers preferences) | No | Yes, per profile [S20] | not planned | — | — | Keeps more about the user (rule 9); only as a separate opt-in |
 | Saved chats to reopen | No | Not found | partly (AI, opt-in) | Mac, Win | `crates/browser-core/src/assistant.rs:597` (`find_chats`), `CHANGELOG.md:1055` | `find_chats`/`chat_title` not found in `linux/` or `mobile/` |
 | Insert an answer into the page | No | Not found | desktop (AI, opt-in) | Mac, Win | `docs/port-backlog.md:721` | Linux/iOS/Android: open backlog |
 | Tidy Tab Titles (AI renames pinned tabs) | Arc Max [S18] | Not found | missing | — | not found | Local rename exists; no AI |
-| 5-second link previews (hover-summarise a link) | Arc Max [S18] | Not found | missing | — | not found | Would fetch an unclicked page and send it to the model: opt-in only |
+| 5-second link previews (hover-summarise a link) | Arc Max [S18] | Not found | missing | — | not found | Arc's comes on hover; Tarn's only on a gesture, sent on Summarise, opt-in (S39) |
 | Agent acts in the browser for the user | No | Limited, via skills [S28] | partly | Mac, Win, Linux | `crates/browser-core/src/agent/mcp.rs:51`, `docs/port-backlog.md:705` | Tarn: an outside agent over local MCP in its own window, off by default (S22/S31); iOS/Android gaps |
 | Connect third-party apps (Google Chat, etc.) | No | Yes [S20] | not planned | — | — | Contacts new parties with the user's accounts |
 
@@ -235,7 +235,7 @@ Counts are the rows of section 2, counted from the table by script; AI rows coun
 6. **Chat with browsing history** — medium in `browser-core::assistant` (a History pill); must be its own opt-in on top of AI, since it sends history to the provider (rule 9).
 7. **Saved assistant chats on Linux, iOS and Android** — small: `find_chats`/`chat_title` exist in core, only NSH wiring is missing; local data.
 8. **Hover previews and the tile grid on the mobile Mac layout** — small: backlog `:515` and `:1002`; no privacy issue.
-9. **Tidy Tab Titles / 5-second link previews** — small (titles) to medium (previews); opt-in only: previews fetch unclicked pages and send them to the model.
+9. **Tidy Tab Titles / 5-second link previews** — small (titles) to medium (previews); opt-in only: a preview loads on a gesture and is sent to the model only on Summarise (S39).
 10. **Browse for Me** — large: multi-page fetch plus synthesis; only with the user's own AI provider and search engine, off by default, never through a Tarn server.
 
 Per-site JavaScript Boosts and Live Calendars are left out of the top 10: both open a new surface, bounded by threat model S34 and S36.

@@ -405,10 +405,13 @@ Security and privacy
      The Chromium binaries of macOS and Windows releases and nightly builds may also get their
      Widevine Verified Media Path signature in the `release-signing` and `nightly-signing`
      environments: in a dedicated job that runs no build code, on artifacts it first verifies
-     against the build's attestation, before Developer ID signing and notarisation, which take the
-     artifacts only from that job; from the signing service Widevine names for it, named with its
-     endpoint in `docs/release.md` before first use, and only if it receives nothing but the
-     binaries' hashes; its credentials reach no build job, pull request or other workflow.
+     against the build's attestation, on macOS before Developer ID signing and notarisation and on
+     Windows before the installer is built and signed with the update key, each taking the
+     artifacts only from that job; on Windows only while its binaries ship without an Authenticode
+     signature (S4), which would change the signed file; from the signing service Widevine names for
+     it, named with its endpoint in `docs/release.md` before first use, and only if it receives
+     nothing but the binaries' hashes; its credentials reach no build job, pull request or other
+     workflow.
    - **A release started on GitHub** (`start-release.yml`). Its `sign` job creates the `v*` tag
      with the update app once a maintainer has approved its `release-signing` deployment, in place
      of a maintainer's signed tag.
