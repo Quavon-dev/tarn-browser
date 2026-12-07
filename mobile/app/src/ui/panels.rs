@@ -60,6 +60,7 @@ fn title(screen: Screen) -> &'static str {
         Screen::Downloads => "Downloads",
         Screen::Notes => "Notes",
         Screen::SnippetList => "Snippets",
+        Screen::Easels => "Easels",
         Screen::Shortcuts => "Keyboard Shortcuts",
         Screen::Spaces => "Spaces and Profiles",
         Screen::Extensions => "Extensions",
@@ -96,6 +97,7 @@ fn sheet_body(ui: Ui, screen: Screen) -> Option<AnyElement> {
         Screen::Downloads => downloads(ui).into_element(),
         Screen::Notes => view().child(tarn_nsh_shared::notes::pane(Notes(ui))).into_element(),
         Screen::SnippetList => view().child(tarn_nsh_shared::snippets::pane(Notes(ui))).into_element(),
+        Screen::Easels => view().child(tarn_nsh_shared::easels::pane(Notes(ui))).into_element(),
         Screen::Shortcuts => super::mac::shortcuts().into_element(),
         Screen::Spaces => spaces(ui).into_element(),
         Screen::Reader => sheets::reader(ui).into_element(),
@@ -165,6 +167,7 @@ pub(super) fn parent(ui: Ui, screen: Screen) -> Option<Screen> {
         | Screen::Downloads
         | Screen::Notes
         | Screen::SnippetList
+        | Screen::Easels
         | Screen::Spaces
         | Screen::Settings
         | Screen::Qr
@@ -1464,6 +1467,23 @@ impl tarn_nsh_shared::snippets::Host for Notes {
     fn warn(self, text: String) {
         self.0.act(|s| {
             s.toast_as(browser_core::toast::Tone::Warning, text);
+            Vec::new()
+        });
+    }
+}
+
+impl tarn_nsh_shared::easels::Host for Notes {
+    fn profile(self) -> Option<store::Id> {
+        tarn_nsh_shared::snippets::Host::profile(self)
+    }
+    fn with_store<R>(self, f: impl FnOnce(&store::Store) -> R) -> R {
+        tarn_nsh_shared::snippets::Host::with_store(self, f)
+    }
+    fn open(self, url: &str) {
+        self.0.show(Screen::Browse);
+        let url = url.to_owned();
+        self.0.act(move |s| {
+            s.new_tab(Some(&url));
             Vec::new()
         });
     }

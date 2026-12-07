@@ -449,6 +449,7 @@ fn library_links(ui: Ui, reading_list: bool, private: bool, counts: Counts, quer
         link("gauge", "Memory", Shelf::Memory, Panel::Memory),
         (!private).then(|| link("pencil", "Notes", Shelf::Notes, Panel::Notes)).flatten(),
         (!private).then(|| link("file-text", "Snippets", Shelf::Snippets, Panel::SnippetList)).flatten(),
+        (!private).then(|| link("layout-grid", "Easels", Shelf::Easels, Panel::Easels)).flatten(),
     ];
     let links: Vec<_> = links.into_iter().flatten().collect();
     (!links.is_empty()).then(|| view().flex_col().pt_3().child(section(LIBRARY)).child(crate::controls::group().children(links)))
@@ -553,6 +554,23 @@ impl tarn_nsh_shared::notes::Host for Notes {
 
 pub fn notes_panel(ui: Ui) -> AnyElement {
     popover().child(heading(ui, title("Notes"))).child(tarn_nsh_shared::notes::pane(Notes(ui))).into_element()
+}
+
+impl tarn_nsh_shared::easels::Host for Notes {
+    fn profile(self) -> Option<store::Id> {
+        tarn_nsh_shared::snippets::Host::profile(self)
+    }
+    fn with_store<R>(self, f: impl FnOnce(&store::Store) -> R) -> R {
+        tarn_nsh_shared::snippets::Host::with_store(self, f)
+    }
+    fn open(self, url: &str) {
+        super::show(self.0, Panel::None);
+        act(self.0, |b| b.open_url(url));
+    }
+}
+
+pub fn easels_panel(ui: Ui) -> AnyElement {
+    popover().child(heading(ui, title("Easels"))).child(tarn_nsh_shared::easels::pane(Notes(ui))).into_element()
 }
 
 pub fn snippets_panel(ui: Ui) -> AnyElement {

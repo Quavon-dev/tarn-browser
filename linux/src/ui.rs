@@ -160,6 +160,7 @@ pub enum Panel {
     QuickLinkMenu(usize),
     Notes,
     SnippetList,
+    Easels,
 }
 
 #[derive(Clone, Copy)]

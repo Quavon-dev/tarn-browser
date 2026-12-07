@@ -105,6 +105,7 @@ fn main(ui: Ui) -> View {
                 })))
                 .child(when(move || !ui.read(|s| s.model.private()), move || command_row("Notes", glyphs::PENCIL, move || ui.show(Screen::Notes))))
                 .child(when(move || !ui.read(|s| s.model.private()), move || command_row("Snippets", glyphs::FILE_TEXT, move || ui.show(Screen::SnippetList))))
+                .child(when(move || !ui.read(|s| s.model.private()), move || command_row("Easels", glyphs::LAYOUT_GRID, move || ui.show(Screen::Easels))))
                 .child(submenu_row(ui, "More", glyphs::ELLIPSIS, MenuPage::More)),
         ))
 }
@@ -350,6 +351,7 @@ fn capture(ui: Ui) -> View {
                 ui.act(|s| s.take_screenshot());
             }),
         ))
+        .child(when(move || !ui.read(|s| s.model.private()), move || row("Clip", "Clip to Easel", Box::new(move || super::capture::clip_to_easel(ui)))))
         .child(row("Area", "Capture Area", Box::new(move || super::capture::capture_area(ui))))
         .child(row("Element", "Capture Element", Box::new(move || super::capture::capture_element(ui))))
         .child(row(

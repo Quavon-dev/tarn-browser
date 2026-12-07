@@ -222,21 +222,6 @@ Reference: `crates/app/src/link_peek.rs` (`open_mini_window`, `link_peek_to_tab`
   (`nsh.json` may not set `UIApplicationSceneManifest`)
 - [x] Android
 
-### Easels (2026-12-07)
-
-What it does: canvases of notes and page clips per profile, kept on the device only; Clip to Easel
-takes the visible part of the active tab, never in a private space, a burner tab or at Lockdown
-(threat model S35). Live clips are not built on any client.
-Shared API: `store` easel tables (`easels`, `easel_items`) and their caps; the clip and open rules in
-`browser_core`.
-Reference: `crates/app/src/easel.rs`.
-
-- [x] macOS
-- [x] Windows — same code in `crates/app`; built by CI, not run
-- [ ] Linux — an easel overlay in `linux/src/ui`, a clip from the WebKitGTK snapshot
-- [ ] iOS — an easel sheet in `mobile/app/src/ui`, a clip from `WKWebView.takeSnapshot`
-- [ ] Android — as iOS, a clip from the WebView's drawing
-
 ### Sidebar calendar (2026-12-07)
 
 What it does: today's events from the system calendar in the sidebar, off until turned on per

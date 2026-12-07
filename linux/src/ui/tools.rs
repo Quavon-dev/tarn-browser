@@ -105,6 +105,8 @@ pub enum Command {
     ToggleQuickLinks,
     Notes,
     SnippetList,
+    Easels,
+    ClipToEasel,
     ViewSource,
 }
 
@@ -129,7 +131,9 @@ fn command_for(command: palette::Command) -> Option<Command> {
         C::TabsOnTop => Command::Key(Action::ToggleTabsOnTop),
         C::GesturesBar => Command::GesturesBar,
         C::TabDeck => Command::TabDeck,
-        C::OpenEasels | C::ClipToEasel | C::SidebarCalendar => return None,
+        C::SidebarCalendar => return None,
+        C::OpenEasels => Command::Easels,
+        C::ClipToEasel => Command::ClipToEasel,
         C::CloseAllTabs => Command::Key(Action::CloseAllTabs),
         C::SaveSnapshot => Command::SaveSnapshot,
         C::Snapshots => Command::Snapshots,
@@ -381,6 +385,8 @@ pub fn run(ui: Ui, command: Command) {
         Command::ReadingList => show(ui, Panel::ReadingList),
         Command::Notes => show(ui, Panel::Notes),
         Command::SnippetList => show(ui, Panel::SnippetList),
+        Command::Easels => show(ui, Panel::Easels),
+        Command::ClipToEasel => super::capture::clip_to_easel(ui),
         Command::Archived => show(ui, Panel::Archived),
         Command::ImportBrowserData => super::import::open(ui),
         Command::SetUpTarn => super::onboarding::reopen(ui),

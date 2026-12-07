@@ -92,6 +92,7 @@ pub enum Screen {
     PageHistory,
     Notes,
     SnippetList,
+    Easels,
     Shortcuts,
 }
 
@@ -239,6 +240,12 @@ impl Ui {
             return page_history::answered(self, key, &e.data);
         }
         if &*e.name == "snapshotRect" {
+            if self.read(|s| s.clip.as_ref().is_some_and(|c| c.answers(key, e.data["seq"].as_u64()))) {
+                return self.act(|s| {
+                    s.clip_shown(key, &e.data);
+                    Vec::new()
+                });
+            }
             if gesture::answered(self, key, &e.data) {
                 return;
             }

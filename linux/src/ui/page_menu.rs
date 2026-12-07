@@ -106,16 +106,17 @@ fn tool(ui: Ui, name: &'static str, command: Command, action: Option<Action>) ->
 }
 
 pub(super) fn capture_panel(ui: Ui) -> AnyElement {
-    sub(
-        ui,
-        "Capture",
-        vec![
-            tool(ui, "Take Screenshot", Command::Key(Action::TakeScreenshot), Some(Action::TakeScreenshot)),
-            tool(ui, "Capture Area", Command::CaptureArea, None),
-            tool(ui, "Capture Element", Command::CaptureElement, None),
-            tool(ui, "Capture Full Page", Command::CaptureFullPage, None),
-        ],
-    )
+    let clip = super::read(ui, |b| b.model.active.is_some_and(|k| !k.private)).unwrap_or(false);
+    let mut rows = vec![tool(ui, "Take Screenshot", Command::Key(Action::TakeScreenshot), Some(Action::TakeScreenshot))];
+    if clip {
+        rows.push(tool(ui, "Clip to Easel", Command::ClipToEasel, None));
+    }
+    rows.extend([
+        tool(ui, "Capture Area", Command::CaptureArea, None),
+        tool(ui, "Capture Element", Command::CaptureElement, None),
+        tool(ui, "Capture Full Page", Command::CaptureFullPage, None),
+    ]);
+    sub(ui, "Capture", rows)
 }
 
 pub(super) fn more_panel(ui: Ui) -> AnyElement {

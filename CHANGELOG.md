@@ -15,9 +15,11 @@ All notable changes to Tarn are documented in this file. The format is based on
   tabs, swipe up on a Mac trackpad or press its button for a deck of tab cards the keyboard drives.
   Turn it on in Settings › Layout › Tabs, the View menu or the command palette.
   Linux gets the same bar and tab deck, in Settings › Appearance › Tabs and the command palette.
-- Easels on macOS and Windows: canvases of notes and page clips, kept on this device per profile.
+- Easels on every client: canvases of notes and page clips, kept on this device per profile.
   Clip to Easel takes the visible part of a page, never in a private space, a burner tab or at
-  Lockdown; open them from the History menu or the command palette.
+  Lockdown. Open them from the History menu or the command palette on macOS and Windows, the
+  Library or the palette on Linux, where Clip to Easel sits under the page menu's Capture, and the
+  page menu, Capture or the tablet palette on iOS and Android.
 - A calendar in the sidebar on macOS: turn it on per profile in Settings and Tarn shows today's
   events from your Mac's calendars, after macOS asks once. Nothing leaves the Mac, events stay in
   memory and never show in a private space; a meeting link opens in a new tab.

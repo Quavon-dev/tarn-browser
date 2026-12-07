@@ -216,6 +216,7 @@ pub struct Shell<D: Platform> {
     /// Capture Element waiting for its pick: the tab, the request and the visible page in CSS pixels.
     pub capturing: Option<(TabKey, u64, (f64, f64))>,
     pub shots: HashMap<u64, crate::capture::Shot>,
+    pub(crate) clip: Option<browser_core::easel::PendingClip>,
     pub stills: browser_core::gesture::Stills<TabKey>,
     pub player: browser_core::media::Player,
     pub(crate) auto_pip: browser_core::media::AutoPip,
@@ -324,6 +325,7 @@ impl<D: Platform> Shell<D> {
             picking: None,
             capturing: None,
             shots: HashMap::new(),
+            clip: None,
             stills: Default::default(),
             player: Default::default(),
             auto_pip: Default::default(),
