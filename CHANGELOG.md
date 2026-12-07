@@ -20,9 +20,10 @@ All notable changes to Tarn are documented in this file. The format is based on
   Lockdown. Open them from the History menu or the command palette on macOS and Windows, the
   Library or the palette on Linux, where Clip to Easel sits under the page menu's Capture, and the
   page menu, Capture or the tablet palette on iOS and Android.
-- A calendar in the sidebar on macOS: turn it on per profile in Settings and Tarn shows today's
-  events from your Mac's calendars, after macOS asks once. Nothing leaves the Mac, events stay in
-  memory and never show in a private space; a meeting link opens in a new tab.
+- A calendar of today's events on macOS, Linux, iOS and Android: turn it on per profile and Tarn
+  shows your device's calendars in the sidebar, or on a phone's start page under the quick links,
+  after the system asks where it does. Nothing leaves the device, events stay in memory and never
+  show in a private space; a meeting link opens in a new tab.
 - Ask by Voice on macOS and iOS: hold the assistant's microphone button to speak your question; it
   is recognised on your device only and put into the question field, and nothing is sent until you
   press Send. Never in a private space, a burner tab or on a Lockdown page.

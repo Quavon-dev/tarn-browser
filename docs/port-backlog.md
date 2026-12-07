@@ -240,18 +240,6 @@ Reference: `crates/app/src/link_peek.rs`, `crates/app/src/assistant.rs`.
 - [ ] iOS — the button in the touch peek
 - [ ] Android — as iOS
 
-### Sidebar calendar (2026-12-07)
-
-What it does: today's events from the system calendar in the sidebar, off until turned on per
-profile, never in a private space, kept in memory only (threat model S36).
-Shared API: `platform::calendar` on macOS; the agenda and day maths in the shared crates.
-Reference: `crates/app/src/calendar.rs`, `crates/platform/src/calendar.rs`.
-
-- [x] macOS
-- [ ] Linux — Evolution Data Server, Flatpak limited to its calendar bus names (S36)
-- [ ] iOS — EventKit, as macOS
-- [ ] Android — the calendar provider
-
 ### Installed browser icons in first-run setup on Windows (2026-11-29)
 
 What it does: the "Where are you coming from?" tiles show the icon of each browser installed on
