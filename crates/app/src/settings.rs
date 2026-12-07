@@ -77,6 +77,9 @@ const TAB_ICONS: [Icon; 6] = [Icon::Person, Icon::Globe, Icon::Palette, Icon::Sh
 
 pub(crate) use browser_core::profiles::{LOCKDOWN_WIPE, lockdown_question};
 
+const PLACEMENTS: [browser_core::layout::TabPlacement; 3] =
+    [browser_core::layout::TabPlacement::Side, browser_core::layout::TabPlacement::Top, browser_core::layout::TabPlacement::Gestures];
+
 type Pick = fn(&mut Browser, usize, &mut Context<Browser>);
 
 pub(crate) fn level_description(level: ShieldLevel) -> &'static str {
@@ -546,6 +549,18 @@ impl SettingsWindow {
             crate::haptics::play(browser_core::haptics::Event::Toggle, cx);
             this.with_browser(cx, |b, _, cx| b.set_pref(pref, !on, cx))
         }))
+    }
+
+    /// The sidebar calendar's switch for the window's saved profile, where the system has a
+    /// calendar Tarn can read.
+    fn calendar_row(&self, cx: &mut Context<Self>) -> Option<ui::motion::Hover<Stateful<Div>>> {
+        let profile = saved_profile(&self.browser, cx).filter(|_| platform::calendar::access() != platform::calendar::Access::Unavailable)?;
+        let on = crate::shared::core(cx).disk.calendar_on(profile).unwrap_or(false);
+        let (title, note) = (browser_core::calendar::LABEL, browser_core::calendar::NOTE);
+        Some(switch_row(title, false, self.described(title, note, cx), on).on_click(cx.listener(move |this, _, _, cx| {
+            crate::haptics::play(browser_core::haptics::Event::Toggle, cx);
+            this.with_browser(cx, |b, _, cx| b.set_sidebar_calendar(!on, cx))
+        })))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1264,7 +1279,7 @@ impl SettingsWindow {
                 .on_click(cx.listener(move |this, _, _, cx| this.with_browser(cx, |b, _, cx| b.set_choice(Choice::Accent, ix, cx))))
         }));
         let toolbar = if s.prefs.get(Pref::SidebarToolbar) { 0 } else { 1 + s.prefs.get(Pref::CompactToolbar) as usize };
-        let top = self.browser.upgrade().is_some_and(|b| b.read(cx).tab_placement == browser_core::layout::TabPlacement::Top) as usize;
+        let tabs = self.browser.upgrade().and_then(|b| PLACEMENTS.iter().position(|p| *p == b.read(cx).tab_placement)).unwrap_or(0);
         let motion = "Pop-ups, cards, tabs and the sidebar appear without animation, and the search bar effect and the backdrop hold still.";
         let reduce_motion = if s.reduce && !s.prefs.get(Pref::ReduceMotion) {
             let system = if cfg!(windows) {
@@ -1310,16 +1325,19 @@ impl SettingsWindow {
                         false,
                         "Tabs",
                         (
-                            "In the sidebar, or in a strip across the top.",
-                            format!("With tabs on top the sidebar is hidden ({}).", crate::shortcuts::shown(&crate::ToggleTabsOnTop, cx)),
+                            "In the sidebar, in a strip across the top, or behind a gestures bar at the bottom.",
+                            format!(
+                                "With tabs on top or the gestures bar the sidebar is hidden; Toggle Sidebar ({}) brings it back. Swipe sideways on the bar to switch tabs, up to see them all.",
+                                crate::shortcuts::shown(&crate::ToggleSidebar, cx)
+                            ),
                         ),
-                        &["Sidebar", "Top"],
-                        top,
+                        &["Sidebar", "Top", "Gestures"],
+                        tabs,
                         |b, ix, cx| {
-                            let placement = if ix == 1 { browser_core::layout::TabPlacement::Top } else { browser_core::layout::TabPlacement::Side };
-                            b.core.disk.set_setting(browser_core::layout::TABS_SETTING, placement.key()).ok();
-                            b.set_tabs_on_top(ix == 1, cx);
-                            crate::shared::others(cx, |b, _, cx| b.set_tabs_on_top(ix == 1, cx));
+                            let placement = PLACEMENTS[ix];
+                            placement.save(&b.core.disk).ok();
+                            b.set_tab_placement(placement, cx);
+                            crate::shared::others(cx, move |b, _, cx| b.set_tab_placement(placement, cx));
                         },
                         cx,
                     ))
@@ -1330,7 +1348,8 @@ impl SettingsWindow {
                         browser_core::quick_links::SHOW_NOTE,
                         s.prefs.get(Pref::QuickLinks),
                         cx,
-                    )),
+                    ))
+                    .children(self.calendar_row(cx)),
             )
             .child(section("More"))
             .children(self.folded(Fold::Themes).then(|| self.appearance_message()).flatten())

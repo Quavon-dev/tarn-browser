@@ -46,7 +46,7 @@ Linux, iOS and Android.
 
 > [!NOTE]
 > **Pre-1.0:** features, settings and stored data can change between releases.
-> **Coming from Arc?** Tarn imports its spaces, pinned tabs and folders: [move from Arc](https://tarnbrowser.com/guides/move-from-arc).
+> **Coming from Arc?** Tarn imports its spaces with their pinned and open tabs and folders, Favorites as tiles and Air Traffic Control rules: [move from Arc](https://tarnbrowser.com/guides/move-from-arc).
 
 
 ## Screenshots
@@ -161,7 +161,8 @@ Linux, iOS and Android.
   shortcuts.
 - **A shortcut for nearly everything,** most of them rebindable in the Keyboard Shortcuts sheet;
   <kbd>⌘</kbd><kbd>/</kbd> or Keyboard Shortcuts in the command bar opens it.
-- **Tabs that stay out of the way:** vertical tabs or tabs on top, pinned tabs that remember their
+- **Tabs that stay out of the way:** vertical tabs, tabs on top or a gestures bar with a deck of
+  tab cards, pinned tabs that remember their
   page, tiles, folders, tab groups, Split View with up to four tabs, link peek and a mini window for
   links from other apps. Unused tabs sleep, and the heaviest background tabs sleep once they use
   over 1 GB.
@@ -205,6 +206,9 @@ Linux, iOS and Android.
   profile. On desktop, import history and bookmarks from Firefox, Chrome and other Chromium
   browsers, and cookies from Firefox everywhere and from Chromium browsers on macOS and Linux.
   History, notes, cookies, passwords and site data never sync.
+- **Easels** on macOS and Windows: canvases of notes and clips of the pages you visit, per profile and on
+  this device only. Clip to Easel takes the visible page; never in a private space, a burner tab
+  or on a Lockdown page.
 - **Extensions** from the official [catalog](https://extensions.tarnbrowser.com), installed only
   after Tarn has checked the signed catalog and you have confirmed.
 

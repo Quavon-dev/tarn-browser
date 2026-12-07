@@ -6,6 +6,23 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- Importing from Arc brings its open tabs into their spaces, its Favorites as tiles in every
+  imported space and its Air Traffic Control rules as space rules; a site you already route keeps
+  its rule.
+- macOS and Windows get the Gestures layout: tabs behind a bar under the page, swipe on it to change
+  tabs, swipe up on a Mac trackpad or press its button for a deck of tab cards the keyboard drives.
+  Turn it on in Settings › Layout › Tabs, the View menu or the command palette.
+- Easels on macOS and Windows: canvases of notes and page clips, kept on this device per profile.
+  Clip to Easel takes the visible part of a page, never in a private space, a burner tab or at
+  Lockdown; open them from the History menu or the command palette.
+
+### Fixed
+
+- A page stuck in a loop under Chromium on macOS no longer keeps its process running after Tarn
+  gives up on it.
+
 ## [0.2.0] - 2026-12-07
 
 ### Changed

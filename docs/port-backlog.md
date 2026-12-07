@@ -283,8 +283,37 @@ Reference: `mobile/app/src/ui/gesture/`.
 - [x] Android — same code in `mobile/app`; built, not yet run on an emulator
 - [ ] Linux — a touchscreen layout in `linux/src/ui.rs` behind the same setting, if Linux tablets are
   to get it; NSH pans and haptics are the same calls
-- [ ] macOS — no touchscreen; decide whether trackpad swipes on a compact bar are wanted
-- [ ] Windows — as macOS, for touchscreen PCs
+- [x] macOS — a bar under the page with trackpad swipes and a keyboard-driven deck (`crates/app/src/tab_deck.rs`)
+- [x] Windows — same code in `crates/app`; built by CI, not run
+
+### Easels (2026-12-07)
+
+What it does: canvases of notes and page clips per profile, kept on the device only; Clip to Easel
+takes the visible part of the active tab, never in a private space, a burner tab or at Lockdown
+(threat model S35). Live clips are not built on any client.
+Shared API: `store` easel tables (`easels`, `easel_items`) and their caps; the clip and open rules in
+`browser_core`.
+Reference: `crates/app/src/easel.rs`.
+
+- [x] macOS
+- [x] Windows — same code in `crates/app`; built by CI, not run
+- [ ] Linux — an easel overlay in `linux/src/ui`, a clip from the WebKitGTK snapshot
+- [ ] iOS — an easel sheet in `mobile/app/src/ui`, a clip from `WKWebView.takeSnapshot`
+- [ ] Android — as iOS, a clip from the WebView's drawing
+
+### Sidebar calendar (2026-12-07)
+
+What it does: today's events from the system calendar in the sidebar, off until turned on per
+profile, never in a private space, kept in memory only (threat model S36).
+Shared API: `platform::calendar` on macOS; the agenda and day maths in the shared crates.
+Reference: `crates/app/src/calendar.rs` (built, not offered until a maintainer adds the calendars
+entitlement and usage description).
+
+- [ ] macOS — needs `com.apple.security.personal-information.calendars` and
+  `NSCalendarsFullAccessUsageDescription`
+- [ ] Linux — Evolution Data Server, Flatpak limited to its calendar bus names (S36)
+- [ ] iOS — EventKit, as macOS
+- [ ] Android — the calendar provider
 
 ### Installed browser icons in first-run setup on Windows (2026-11-29)
 

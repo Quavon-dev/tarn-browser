@@ -148,9 +148,9 @@ impl Browser {
         let t = Target { store: &core.disk, keys: &crate::shortcuts::MAC, profile, space, now: browser_core::now() };
         let follow = act(s, &t);
         s.error = follow.error.clone();
-        let top = s.flow.choices.tabs == TabPlacement::Top;
+        let tabs = s.flow.choices.tabs;
         if follow.tabs {
-            self.set_tabs_on_top(top, cx);
+            self.set_tab_placement(tabs, cx);
         }
         if follow.theme {
             cx.defer(crate::themes::changed);

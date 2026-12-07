@@ -685,7 +685,7 @@ impl Browser {
         self.commit_rename(cx);
         self.hide_hover_card(cx);
         self.tab_switcher = None;
-        if self.command_mode.is_some() {
+        if self.command_mode.is_some() || self.easels.is_some() {
             self.close_command(window, cx);
         }
         if let Some(view) = self.active_view() {

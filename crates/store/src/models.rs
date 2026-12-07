@@ -272,6 +272,34 @@ pub struct Note {
     pub updated: i64,
 }
 
+/// A canvas of notes and clips the user keeps in a profile; `updated` is in milliseconds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Easel {
+    pub id: Id,
+    pub profile_id: Id,
+    pub title: String,
+    pub updated: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EaselItemKind {
+    Note,
+    Clip,
+}
+
+/// A note or a clip on an easel: `frame` is x, y, width and height in points; a clip has the PNG
+/// the user took, the address of its page and an optional caption in `text`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EaselItem {
+    pub id: Id,
+    pub easel_id: Id,
+    pub kind: EaselItemKind,
+    pub frame: (f32, f32, f32, f32),
+    pub text: String,
+    pub url: String,
+    pub image: Option<Vec<u8>>,
+}
+
 /// A named copy of a space's tabs and groups; its data is read only to restore it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Snapshot {

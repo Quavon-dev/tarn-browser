@@ -72,7 +72,7 @@ pub struct SwitchToSpace {
 }
 
 /// Actions on the active tab's page, which do nothing while no tab is open.
-const NEED_A_TAB: [&dyn Action; 27] = [
+const NEED_A_TAB: [&dyn Action; 28] = [
     &crate::BookmarkTab,
     &crate::Print,
     &crate::Reload,
@@ -84,6 +84,7 @@ const NEED_A_TAB: [&dyn Action; 27] = [
     &crate::capture::CopyMarkdownLink,
     &crate::capture::CopyTitle,
     &crate::capture::TakeScreenshot,
+    &crate::easel::ClipToEasel,
     &crate::capture::CaptureArea,
     &crate::capture::CaptureElement,
     &crate::capture::CaptureFullPage,
@@ -340,6 +341,7 @@ impl Browser {
             history.action(browser_core::page_history::FORWARD_COMMAND, crate::page_history::ShowForwardHistory),
             MenuItem::separator(),
             history.action("Notes", crate::library::OpenNotes),
+            history.action("Easels", crate::easel::OpenEasels),
             history.action("Snippets", crate::library::OpenSnippets),
         ]);
 
@@ -449,6 +451,7 @@ impl Browser {
         let mut view_items = vec![
             view.action(if self.sidebar_open { "Hide Sidebar" } else { "Show Sidebar" }, crate::ToggleSidebar),
             view.item("Tabs on Top", Box::new(crate::ToggleTabsOnTop), None, self.tab_placement == browser_core::layout::TabPlacement::Top),
+            view.item("Gestures Bar", Box::new(crate::ToggleGesturesBar), None, self.tab_placement == browser_core::layout::TabPlacement::Gestures),
             view.item("Toolbar in Sidebar", Box::new(crate::ToggleSidebarToolbar), None, self.pref(crate::prefs::Pref::SidebarToolbar)),
             view.item("Chats in Sidebar", Box::new(crate::ToggleSidebarChats), None, self.pref(crate::prefs::Pref::SidebarChats)),
             view.item("Bookmarks in Sidebar", Box::new(crate::ToggleSidebarBookmarks), None, self.pref(crate::prefs::Pref::SidebarBookmarks)),

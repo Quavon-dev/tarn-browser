@@ -177,20 +177,34 @@ pub enum Bookmark {
     Folder { title: String, children: Vec<Bookmark> },
 }
 
-/// A sidebar space: its pinned tabs and their folders, in sidebar order.
+/// A sidebar space: its pinned tabs and their folders, and its open tabs, in sidebar order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Space {
     pub title: String,
     /// The source's icon for the space, unchecked; empty for none.
     pub icon: String,
     pub pinned: Vec<Bookmark>,
+    /// Pages only, without folders.
+    pub open: Vec<Bookmark>,
 }
 
-/// A source's sidebar: its spaces, and the Favorites shared by every space of the profile.
+/// A source's rule that sends links to a space: `text`, unchecked, is what a link's address
+/// contains (`contains`) or matches, and `space` indexes `Sidebar::spaces`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Route {
+    pub text: String,
+    pub contains: bool,
+    pub space: usize,
+}
+
+/// A source's sidebar: its spaces, the Favorites shared by every space of the profile, and the
+/// rules that send links to its spaces.
 #[derive(Debug, Default)]
 pub struct Sidebar {
     pub spaces: Parsed<Space>,
+    /// Pages only, without folders.
     pub favorites: Vec<Bookmark>,
+    pub routes: Parsed<Route>,
 }
 
 /// What a parser read, and how many rows it left out as unreadable or unsupported.
@@ -300,12 +314,15 @@ impl Source {
         }
     }
 
-    /// The source's spaces with their pinned tabs and folders; `None` for a browser without them.
-    /// Arc keeps every profile's sidebar in one file two folders above the profiles.
+    /// The source's spaces with their tabs and folders; `None` for a browser without them.
+    /// Arc keeps every profile's sidebar, and its link rules, in files two folders above the profiles.
     pub fn sidebar(&self) -> Option<Result<Sidebar>> {
         let profile = self.dir.file_name()?.to_str()?;
         match self.browser {
-            Browser::Arc => Some(arc::sidebar(&self.dir.parent()?.parent()?.join("StorableSidebar.json"), profile)),
+            Browser::Arc => {
+                let dir = self.dir.parent()?.parent()?;
+                Some(arc::sidebar(&dir.join("StorableSidebar.json"), &dir.join("StorableLinkRouting.json"), profile))
+            }
             _ => None,
         }
     }

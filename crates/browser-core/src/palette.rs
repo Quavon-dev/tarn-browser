@@ -69,6 +69,8 @@ pub enum Command {
     ToastAction,
     ToggleSidebar,
     TabsOnTop,
+    GesturesBar,
+    TabDeck,
     AutoHideSidebar,
     CompactToolbar,
     SidebarToolbar,
@@ -148,10 +150,13 @@ pub enum Command {
     AddQuickLink,
     ToggleQuickLinks,
     OpenNotes,
+    OpenEasels,
+    ClipToEasel,
+    SidebarCalendar,
     OpenSnippets,
 }
 
-pub const COMMANDS: [(&str, &str, Command); 98] = [
+pub const COMMANDS: [(&str, &str, Command); 103] = [
     ("Settings", "preferences options", Command::Settings),
     ("Open File\u{2026}", "local disk html pdf image text document view", Command::OpenFile),
     ("New Tab Group", "group", Command::NewGroup),
@@ -170,6 +175,8 @@ pub const COMMANDS: [(&str, &str, Command); 98] = [
     ("Notification Action", "toast undo reveal restart", Command::ToastAction),
     ("Toggle Sidebar", "show hide", Command::ToggleSidebar),
     ("Tabs on Top", "layout strip horizontal sidebar", Command::TabsOnTop),
+    ("Gestures Bar", "layout bottom swipe trackpad tabs", Command::GesturesBar),
+    ("Show Tab Deck", "overview all tabs cards grid", Command::TabDeck),
     ("Auto-Hide Sidebar", "floating", Command::AutoHideSidebar),
     ("Compact Toolbar", "toggle address", Command::CompactToolbar),
     ("Toolbar in Sidebar", "address navigation back forward layout", Command::SidebarToolbar),
@@ -249,6 +256,9 @@ pub const COMMANDS: [(&str, &str, Command); 98] = [
     ("Add Quick Link\u{2026}", "start page new tab site tile favorite", Command::AddQuickLink),
     ("Show or Hide Quick Links", "start page new tab sites tiles favorites", Command::ToggleQuickLinks),
     ("Open Notes", "library write ideas markdown export", Command::OpenNotes),
+    ("Open Easels", "canvas board clips notes collage", Command::OpenEasels),
+    ("Clip to Easel", "capture page screenshot canvas board save", Command::ClipToEasel),
+    ("Calendar in Sidebar", "events today meetings agenda schedule", Command::SidebarCalendar),
     ("Open Snippets", "library text expansion templates signature edit", Command::OpenSnippets),
 ];
 
@@ -295,6 +305,8 @@ pub struct State {
     pub back: bool,
     pub forward: bool,
     pub quick_links: bool,
+    /// The system has a calendar store the sidebar calendar can read.
+    pub calendar: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -317,7 +329,9 @@ impl State {
             TogglePin => tab && !self.pin_blocked,
             ToggleSplitView => tab && !self.split,
             CloseSplit | FocusNextPane | FocusPreviousPane | SwapPanes | RotateSplitLayout | RemoveFromSplitView => self.split,
-            SaveSnapshot | Snapshots | SetUpTarn | ShareSpace | ImportSpace | AddQuickLink | OpenNotes | OpenSnippets => !self.private,
+            SaveSnapshot | Snapshots | SetUpTarn | ShareSpace | ImportSpace | AddQuickLink | OpenNotes | OpenEasels | OpenSnippets => !self.private,
+            SidebarCalendar => self.calendar && !self.private,
+            ClipToEasel => tab && !self.no_page && !self.private,
             OpenInTarn => self.mini_window,
             CloseSidePanel => self.side_panel,
             MakeLiveFolder => self.live_folder == Some(false),

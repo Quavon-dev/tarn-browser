@@ -672,6 +672,7 @@ fn list(b: &Browser, cx: &mut Context<Browser>) -> Stateful<Div> {
         .px(px(TILE_GAP))
         .pb_2();
     let rows = crate::tab_strip::tab_track("sidebar-glide", rows)
+        .children(crate::calendar::section(b, cx))
         .when(b.pref(Pref::SidebarChats), |d| d.children(chats(b, cx)))
         .when(b.pref(Pref::SidebarBookmarks), |d| d.children(bookmarks(b, cx)))
         .child(pinned(b, cx))

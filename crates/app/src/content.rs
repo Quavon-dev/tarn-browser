@@ -338,6 +338,12 @@ fn floating_panel(b: &mut Browser, items: Vec<(Ghost, gpui::Div)>, reduce: bool,
     div().flex_1().min_h_0().relative().flex().flex_col().p(px(frame)).pt_0().pl(px(left)).text_color(Theme::text()).child(area).children(cards)
 }
 
+/// A page-sized overlay on a raised card, as the shortcuts sheet sits on one.
+fn sheet(body: impl IntoElement) -> gpui::Div {
+    let card = ui::controls::raised_surface(Theme::radius_card(), ui::theme::Elevation::Modal.offset_blur());
+    div().flex_1().min_h_0().flex().p_2().child(card.flex_1().min_w_0().flex().flex_col().occlude().child(body))
+}
+
 fn page_body(b: &mut Browser, window: &mut Window, blocked: Option<&crate::blocking::BlockedPage>, reduce: bool, cx: &mut Context<Browser>) -> AnyElement {
     let exit = b.overlay_exit.map(|at| progress(at, EXIT));
     let leaving = |body: AnyElement| match exit {
@@ -354,6 +360,10 @@ fn page_body(b: &mut Browser, window: &mut Window, blocked: Option<&crate::block
         leaving(editor)
     } else if let Some(setup) = crate::onboarding::render(b, window, cx) {
         setup
+    } else if let Some(easels) = crate::easel::render(b, window, cx) {
+        leaving(pop_in(sheet(easels), "easels", reduce))
+    } else if let Some(deck) = crate::tab_deck::render_deck(b, window, cx) {
+        leaving(pop_in(sheet(deck), "tab-deck", reduce))
     } else if b.shortcuts_open {
         leaving(pop_in(div().flex_1().min_h_0().flex().flex_col().child(crate::shortcuts::render(b, cx)), "shortcuts", reduce))
     } else if let Some(reader) = crate::reader::render(b, cx) {

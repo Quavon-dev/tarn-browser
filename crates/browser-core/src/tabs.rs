@@ -615,9 +615,10 @@ impl Model {
     /// Where a new tab goes among the loose unpinned tabs of the current space: a link's tab after
     /// its opener and the tabs opened from it, or from those, just below it, in opening order. Any
     /// other new tab (typed, or a link from a pinned tab, a tile, a folder or another space) goes
-    /// on top with tabs at the side and at the end with tabs on top, where the strip reads left to right.
+    /// on top with tabs at the side and at the end with tabs on top or behind the gestures bar,
+    /// where the strip and the deck read left to right.
     fn insert_index(&self, opened: Opened, placement: TabPlacement) -> usize {
-        let fallback = if placement == TabPlacement::Top { usize::MAX } else { 0 };
+        let fallback = if placement == TabPlacement::Side { 0 } else { usize::MAX };
         let Opened::Link(opener) = opened else { return fallback };
         let mut zone: Vec<&Tab> = self.tabs.iter().filter(|t| t.kind == TabKind::Ephemeral && t.folder_id.is_none()).collect();
         zone.sort_by_key(|t| t.position);
@@ -1549,22 +1550,24 @@ mod tests {
     }
 
     #[test]
-    fn with_tabs_on_top_new_tabs_go_last() {
-        let (_dir, core, mut model) = opened();
-        let s = model.spaces[0].space.id;
-        let pinned = core.disk.create_tab(s, TabKind::Pinned, None, "https://pinned.test/", "").unwrap().id;
-        let mut open = |opened: Opened| {
-            let key = model.open_tab(&core, "https://a.test/", None, opened, TabPlacement::Top).unwrap();
-            model.reload_space(&core);
-            key
-        };
-        let a = open(Opened::Typed);
-        let b = open(Opened::Typed);
-        let a1 = open(Opened::Link(a));
-        let from_pinned = open(Opened::Link(TabKey { private: false, id: pinned }));
-        let c = open(Opened::Typed);
-        let loose = model.tabs.iter().filter(|t| t.kind == TabKind::Ephemeral).map(|t| t.id).collect::<Vec<_>>();
-        assert_eq!(loose, [a.id, a1.id, b.id, from_pinned.id, c.id]);
+    fn with_tabs_on_top_or_the_gestures_bar_new_tabs_go_last() {
+        for placement in [TabPlacement::Top, TabPlacement::Gestures] {
+            let (_dir, core, mut model) = opened();
+            let s = model.spaces[0].space.id;
+            let pinned = core.disk.create_tab(s, TabKind::Pinned, None, "https://pinned.test/", "").unwrap().id;
+            let mut open = |opened: Opened| {
+                let key = model.open_tab(&core, "https://a.test/", None, opened, placement).unwrap();
+                model.reload_space(&core);
+                key
+            };
+            let a = open(Opened::Typed);
+            let b = open(Opened::Typed);
+            let a1 = open(Opened::Link(a));
+            let from_pinned = open(Opened::Link(TabKey { private: false, id: pinned }));
+            let c = open(Opened::Typed);
+            let loose = model.tabs.iter().filter(|t| t.kind == TabKind::Ephemeral).map(|t| t.id).collect::<Vec<_>>();
+            assert_eq!(loose, [a.id, a1.id, b.id, from_pinned.id, c.id], "{placement:?}");
+        }
     }
 
     #[test]

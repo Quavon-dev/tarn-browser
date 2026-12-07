@@ -542,17 +542,35 @@ pub(super) fn tarn_process(pid: u32) -> bool {
     read && std::fs::canonicalize(String::from_utf16_lossy(&path[..len as usize])).is_ok_and(|p| &p == own)
 }
 
+/// The bundle's `Frameworks` folder, which holds the Chromium helpers.
+#[cfg(target_os = "macos")]
+fn frameworks() -> Option<&'static Path> {
+    static OWN: OnceLock<Option<PathBuf>> = OnceLock::new();
+    OWN.get_or_init(|| contents().and_then(|c| c.join("Frameworks").canonicalize().ok())).as_deref()
+}
+
+/// The executable of the helper Chromium runs pages in (`scripts/bundle.sh`).
+#[cfg(target_os = "macos")]
+const RENDERER_HELPER: &str = "tarn Helper (Renderer)";
+
+/// Whether `executable` is this bundle's Chromium renderer helper, the process a Chromium tab's
+/// page runs in.
+#[cfg(target_os = "macos")]
+pub fn renderer_helper(executable: &Path) -> bool {
+    executable.file_name().is_some_and(|name| name == RENDERER_HELPER)
+        && frameworks().is_some_and(|own| executable.canonicalize().is_ok_and(|p| p.starts_with(own)))
+}
+
 /// Whether `pid` is another running process of this bundle (a Chromium helper).
 #[cfg(target_os = "macos")]
 pub(super) fn tarn_process(pid: u32) -> bool {
     unsafe extern "C" {
         fn proc_pidpath(pid: std::ffi::c_int, buffer: *mut c_void, size: u32) -> std::ffi::c_int;
     }
-    static OWN: OnceLock<Option<PathBuf>> = OnceLock::new();
     if pid == std::process::id() {
         return false;
     }
-    let (Some(own), Ok(pid)) = (OWN.get_or_init(|| contents().and_then(|c| c.join("Frameworks").canonicalize().ok())), i32::try_from(pid)) else {
+    let (Some(own), Ok(pid)) = (frameworks(), i32::try_from(pid)) else {
         return false;
     };
     // PROC_PIDPATHINFO_MAXSIZE.

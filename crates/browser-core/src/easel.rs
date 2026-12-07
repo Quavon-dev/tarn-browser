@@ -1,0 +1,173 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Easels (`store::Easel`): canvases of notes and page clips the user keeps per profile, on this
+//! device only. A clip is a picture of a page the user has open in the easel's profile, never of
+//! a private space, a burner tab or a Lockdown page; easels are never synced (threat model S35).
+
+use shield::ShieldLevel;
+use store::{EASEL_CANVAS, Easel, EaselItem, EaselItemKind, Id, MAX_CLIP, MAX_CLIP_URL, MAX_EASEL_TEXT, MIN_EASEL_ITEM, Store};
+use url::Url;
+
+pub const INTRO: &str = "Easels keep notes and clips of pages in this profile on this device. Clip the page you are on with Clip to Easel.";
+pub const PRIVATE: &str = "Easels belong to a saved profile. Open them outside a private space.";
+pub const EMPTY: &str = "No easels yet.";
+pub const EMPTY_EASEL: &str = "Add a note, or clip a page with Clip to Easel.";
+pub const UNTITLED: &str = "Clips";
+pub const NO_CLIP: &str = "Clips are not taken in a private space, a burner tab or on a Lockdown page";
+pub const TOO_BIG: &str = "This clip is too large to keep";
+
+const NOTE_SIZE: (f32, f32) = (220., 140.);
+pub const CLIP_WIDTH: f32 = 320.;
+const CLIP_MAX_HEIGHT: f32 = 400.;
+const PADDING: f32 = 24.;
+const GAP: f32 = 16.;
+const PER_ROW: usize = 4;
+
+/// Whether a page may be clipped to an easel: never from a private space or burner tab, whose
+/// profile keeps no easels, and never from a page at Lockdown.
+pub fn may_clip(private: bool, level: ShieldLevel) -> bool {
+    !private && level != ShieldLevel::Lockdown
+}
+
+/// The address a clip keeps: an http(s) page, without its credentials.
+fn clip_url(url: &str) -> Option<String> {
+    let mut url = Url::parse(url).ok().filter(|u| matches!(u.scheme(), "http" | "https") && u.has_host())?;
+    url.set_username("").ok()?;
+    url.set_password(None).ok()?;
+    Some(url.to_string()).filter(|u| u.len() <= MAX_CLIP_URL)
+}
+
+/// Width and height of a PNG from its header, when it is one.
+fn png_size(png: &[u8]) -> Option<(u32, u32)> {
+    let header = png.get(..24).filter(|h| h.starts_with(b"\x89PNG\r\n\x1a\n") && &h[12..16] == b"IHDR")?;
+    let read = |at: usize| u32::from_be_bytes([header[at], header[at + 1], header[at + 2], header[at + 3]]);
+    Some((read(16), read(20))).filter(|(w, h)| *w > 0 && *h > 0)
+}
+
+/// The size a clip of a `width` × `height` picture takes on the canvas.
+fn clip_size((width, height): (u32, u32)) -> (f32, f32) {
+    let h = (CLIP_WIDTH * height as f32 / width as f32).clamp(MIN_EASEL_ITEM, CLIP_MAX_HEIGHT);
+    (CLIP_WIDTH, h)
+}
+
+/// Where a new item of `size` goes on an easel that has `count` items: rows of `PER_ROW`, kept on
+/// the canvas.
+fn place(count: usize, (w, h): (f32, f32)) -> (f32, f32, f32, f32) {
+    let column = (count % PER_ROW) as f32;
+    let row = (count / PER_ROW) as f32;
+    let x = PADDING + column * (CLIP_WIDTH + GAP);
+    let y = PADDING + row * (CLIP_MAX_HEIGHT / 2. + GAP);
+    moved((0., 0., w, h), (x, y))
+}
+
+/// `frame` moved by `(dx, dy)`, kept whole on the canvas.
+pub fn moved((x, y, w, h): (f32, f32, f32, f32), (dx, dy): (f32, f32)) -> (f32, f32, f32, f32) {
+    let (w, h) = (w.clamp(MIN_EASEL_ITEM, EASEL_CANVAS.0), h.clamp(MIN_EASEL_ITEM, EASEL_CANVAS.1));
+    ((x + dx).clamp(0., EASEL_CANVAS.0 - w), (y + dy).clamp(0., EASEL_CANVAS.1 - h), w, h)
+}
+
+/// The easel a clip goes to: the one used last, or a new one when the profile has none.
+fn target(store: &Store, profile: Id) -> Result<Easel, String> {
+    let latest = store.easels(profile).map_err(|e| e.to_string())?.into_iter().next();
+    match latest {
+        Some(easel) => Ok(easel),
+        None => store.save_easel(profile, None, UNTITLED).map_err(|_| "The easel could not be made.".to_owned()),
+    }
+}
+
+/// Adds a clip of `url` to the profile's latest easel; the easel's title, or what to tell the user.
+pub fn add_clip(store: &Store, profile: Id, png: Vec<u8>, url: &str) -> Result<String, String> {
+    let url = clip_url(url).ok_or_else(|| NO_CLIP.to_owned())?;
+    let size = png_size(&png).ok_or_else(|| "The clip could not be read.".to_owned())?;
+    if png.len() > MAX_CLIP {
+        return Err(TOO_BIG.into());
+    }
+    let easel = target(store, profile)?;
+    let count = store.easel_items(profile, easel.id).map_err(|e| e.to_string())?.len();
+    let item =
+        EaselItem { id: 0, easel_id: easel.id, kind: EaselItemKind::Clip, frame: place(count, clip_size(size)), text: String::new(), url, image: Some(png) };
+    store.add_easel_item(profile, easel.id, &item).map_err(|_| "The easel is full.".to_owned())?;
+    Ok(easel.title)
+}
+
+/// Adds a note to the profile's easel `easel`; what to tell the user when it cannot.
+pub fn add_note(store: &Store, profile: Id, easel: Id, text: &str) -> Result<Id, String> {
+    if text.trim().is_empty() {
+        return Err("Write some text.".into());
+    }
+    if text.len() > MAX_EASEL_TEXT {
+        return Err(format!("A note holds up to {} KB.", MAX_EASEL_TEXT / 1024));
+    }
+    let count = store.easel_items(profile, easel).map_err(|e| e.to_string())?.len();
+    let item =
+        EaselItem { id: 0, easel_id: easel, kind: EaselItemKind::Note, frame: place(count, NOTE_SIZE), text: text.into(), url: String::new(), image: None };
+    store.add_easel_item(profile, easel, &item).map_err(|_| "The note could not be added.".to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn png(width: u32, height: u32) -> Vec<u8> {
+        let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+        png.extend(width.to_be_bytes());
+        png.extend(height.to_be_bytes());
+        png
+    }
+
+    #[test]
+    fn only_a_saved_profiles_page_below_lockdown_is_clipped() {
+        assert!(may_clip(false, ShieldLevel::Strict));
+        assert!(!may_clip(true, ShieldLevel::Standard), "private spaces and burner tabs");
+        assert!(!may_clip(false, ShieldLevel::Lockdown));
+    }
+
+    #[test]
+    fn a_clip_keeps_a_web_address_without_credentials() {
+        assert_eq!(clip_url("https://me:pw@a.test/p?q#f").as_deref(), Some("https://a.test/p?q#f"));
+        for url in ["file:///etc/hosts", "javascript:alert(1)", "data:text/html,x", "tarn://settings", "about:blank", "not a url"] {
+            assert_eq!(clip_url(url), None, "{url}");
+        }
+        assert_eq!(clip_url(&format!("https://a.test/{}", "a".repeat(MAX_CLIP_URL))), None);
+    }
+
+    #[test]
+    fn a_pngs_size_comes_from_its_header_and_sets_the_clips() {
+        assert_eq!(png_size(&png(800, 600)), Some((800, 600)));
+        assert_eq!(png_size(b"GIF89a"), None);
+        assert_eq!(png_size(&png(0, 600)), None);
+        assert_eq!(clip_size((800, 600)), (CLIP_WIDTH, 240.));
+        assert_eq!(clip_size((10, 100_000)), (CLIP_WIDTH, CLIP_MAX_HEIGHT));
+        assert_eq!(clip_size((100_000, 1)), (CLIP_WIDTH, MIN_EASEL_ITEM));
+    }
+
+    #[test]
+    fn items_are_placed_in_rows_and_stay_on_the_canvas() {
+        assert_eq!(place(0, NOTE_SIZE), (PADDING, PADDING, NOTE_SIZE.0, NOTE_SIZE.1));
+        assert_eq!(place(1, NOTE_SIZE).0, PADDING + CLIP_WIDTH + GAP);
+        assert_eq!(place(PER_ROW, NOTE_SIZE).1, PADDING + CLIP_MAX_HEIGHT / 2. + GAP);
+        let far = place(10_000, NOTE_SIZE);
+        assert!(far.1 + far.3 <= EASEL_CANVAS.1);
+        assert_eq!(moved((10., 10., 100., 100.), (-50., 5.)), (0., 15., 100., 100.));
+        assert_eq!(moved((0., 0., 100., 100.), (1e9, 1e9)), (EASEL_CANVAS.0 - 100., EASEL_CANVAS.1 - 100., 100., 100.));
+    }
+
+    #[test]
+    fn clips_and_notes_land_on_the_latest_easel_of_a_saved_profile() {
+        let store = Store::open_in_memory().unwrap();
+        let profile = store.create_profile("P", "u1", false).unwrap().id;
+        assert_eq!(add_clip(&store, profile, png(800, 600), "https://a.test/").unwrap(), UNTITLED);
+        let easel = store.easels(profile).unwrap()[0].id;
+        add_note(&store, profile, easel, "idea").unwrap();
+        let items = store.easel_items(profile, easel).unwrap();
+        assert_eq!(items.iter().map(|i| i.kind).collect::<Vec<_>>(), [EaselItemKind::Clip, EaselItemKind::Note]);
+        assert_ne!(items[0].frame, items[1].frame);
+        assert!(add_clip(&store, profile, png(800, 600), "file:///x").is_err());
+        assert!(add_clip(&store, profile, b"nope".to_vec(), "https://a.test/").is_err());
+        assert!(add_note(&store, profile, easel, " ").is_err());
+        let private = store.create_profile("Private", "u-p", true).unwrap().id;
+        assert!(add_clip(&store, private, png(800, 600), "https://a.test/").is_err());
+        assert!(store.easels(private).unwrap().is_empty());
+    }
+}

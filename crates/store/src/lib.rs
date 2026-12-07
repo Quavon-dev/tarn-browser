@@ -8,12 +8,14 @@ mod models;
 mod sync;
 
 pub use db::{
-    Error, MAX_AI_NAME, MAX_AI_TEMPLATE, MAX_BACKDROP_CSS, MAX_CHAT, MAX_CHATS, MAX_EFFECT_CSS, MAX_HISTORY_TEXT, MAX_NOTE, MAX_NOTE_TITLE, MAX_NOTES,
-    MAX_QUICK_LINKS, MAX_SITE_CSS, MAX_SNIPPET, MAX_SNIPPET_NAME, MAX_THEME_CSS, MISSING_CHAT, SHIELD_SITES, Store, clip_history_text, valid_snippet_name,
+    EASEL_CANVAS, Error, MAX_AI_NAME, MAX_AI_TEMPLATE, MAX_BACKDROP_CSS, MAX_CHAT, MAX_CHATS, MAX_CLIP, MAX_CLIP_URL, MAX_EASEL_ITEMS, MAX_EASEL_TEXT,
+    MAX_EASEL_TITLE, MAX_EASELS, MAX_EFFECT_CSS, MAX_HISTORY_TEXT, MAX_NOTE, MAX_NOTE_TITLE, MAX_NOTES, MAX_QUICK_LINKS, MAX_SITE_CSS, MAX_SNIPPET,
+    MAX_SNIPPET_NAME, MAX_THEME_CSS, MIN_EASEL_ITEM, MISSING_CHAT, SHIELD_SITES, Store, clip_history_text, valid_snippet_name,
 };
 pub use models::{
-    AiCommand, Bookmark, Chat, ChatTitle, ChatTurn, Counter, Download, Folder, Group, HistoryEntry, Id, InstalledBackdrop, InstalledEffect, InstalledExtension,
-    InstalledTheme, Layout, Note, Profile, SavedWindow, Schedule, ShieldDay, ShieldStats, Slot, Snapshot, Snippet, Space, SpaceRule, Tab, TabKind, WebEngine,
+    AiCommand, Bookmark, Chat, ChatTitle, ChatTurn, Counter, Download, Easel, EaselItem, EaselItemKind, Folder, Group, HistoryEntry, Id, InstalledBackdrop,
+    InstalledEffect, InstalledExtension, InstalledTheme, Layout, Note, Profile, SavedWindow, Schedule, ShieldDay, ShieldStats, Slot, Snapshot, Snippet, Space,
+    SpaceRule, Tab, TabKind, WebEngine,
 };
 
 pub fn is_bidi(c: char) -> bool {

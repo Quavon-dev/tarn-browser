@@ -75,6 +75,13 @@ pub fn across(on_page: bool, (dx, vx): (f32, f32), width: f32, (back, forward): 
     }
 }
 
+/// Whether a trackpad swipe over the desktop gestures bar opens the tab deck: mostly upwards and
+/// far enough, from how far its scroll travelled (`dy` negative upwards, as content scrolls). The
+/// bar's sideways swipes switch tabs as the toolbar's do.
+pub fn opens_deck((dx, dy): (f32, f32)) -> bool {
+    axis(dx, dy) == Some(Axis::Upright) && released(Axis::Upright, (dx, dy), (0., 0.), 0., false) == Some(Swipe::Overview)
+}
+
 pub fn neighbour<T: Copy + PartialEq>(order: &[T], active: Option<T>, swipe: Swipe) -> Option<T> {
     let at = order.iter().position(|k| Some(*k) == active)?;
     match swipe {
@@ -209,6 +216,31 @@ const STILL_SCALE: f32 = 2.;
 const PROJECTION: f32 = 0.12;
 const PNG: &str = "data:image/png;base64,";
 
+/// What a key does in the desktop tab deck: move the selection, open or close the selected card.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeckKey {
+    Select(usize),
+    Open(usize),
+    Close(usize),
+}
+
+/// The deck's answer to `key` with card `selected` of `count`, laid out in rows of `columns`.
+pub fn deck_key(key: &str, selected: usize, count: usize, columns: usize) -> Option<DeckKey> {
+    let last = count.checked_sub(1)?;
+    let (at, columns) = (selected.min(last), columns.max(1));
+    Some(match key {
+        "left" => DeckKey::Select(at.saturating_sub(1)),
+        "right" => DeckKey::Select((at + 1).min(last)),
+        "up" => DeckKey::Select(at.checked_sub(columns).unwrap_or(at)),
+        "down" => DeckKey::Select(if at + columns <= last { at + columns } else { at }),
+        "home" => DeckKey::Select(0),
+        "end" => DeckKey::Select(last),
+        "enter" | "space" => DeckKey::Open(at),
+        "backspace" | "delete" => DeckKey::Close(at),
+        _ => return None,
+    })
+}
+
 pub fn closes(dy: f32, vy: f32, height: f32) -> bool {
     dy < 0. && (-dy >= height * CLOSE_SHARE || vy <= -FLING)
 }
@@ -335,6 +367,30 @@ impl<K: Copy + PartialEq> StillWait<K> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deck_keys_move_by_card_and_by_row_and_act_on_the_selection() {
+        assert_eq!(deck_key("right", 0, 5, 3), Some(DeckKey::Select(1)));
+        assert_eq!(deck_key("right", 4, 5, 3), Some(DeckKey::Select(4)), "the last card stays");
+        assert_eq!(deck_key("left", 0, 5, 3), Some(DeckKey::Select(0)));
+        assert_eq!(deck_key("down", 1, 5, 3), Some(DeckKey::Select(4)));
+        assert_eq!(deck_key("down", 2, 5, 3), Some(DeckKey::Select(2)), "no card below");
+        assert_eq!(deck_key("up", 4, 5, 3), Some(DeckKey::Select(1)));
+        assert_eq!(deck_key("up", 1, 5, 3), Some(DeckKey::Select(1)));
+        assert_eq!((deck_key("home", 3, 5, 3), deck_key("end", 0, 5, 3)), (Some(DeckKey::Select(0)), Some(DeckKey::Select(4))));
+        assert_eq!(deck_key("enter", 9, 5, 0), Some(DeckKey::Open(4)), "a stale selection clamps");
+        assert_eq!(deck_key("backspace", 2, 5, 3), Some(DeckKey::Close(2)));
+        assert_eq!(deck_key("a", 2, 5, 3), None);
+        assert_eq!(deck_key("enter", 0, 0, 3), None, "an empty deck takes no key");
+    }
+
+    #[test]
+    fn a_trackpad_swipe_up_opens_the_deck() {
+        assert!(opens_deck((2., -RISE)));
+        assert!(!opens_deck((0., -RISE + 1.)), "a short swipe stays");
+        assert!(!opens_deck((-80., -RISE)), "mostly sideways switches tabs instead");
+        assert!(!opens_deck((0., DROP * 3.)), "down does nothing");
+    }
 
     #[test]
     fn a_short_move_stays_a_tap_and_a_longer_one_locks_to_its_main_axis() {
