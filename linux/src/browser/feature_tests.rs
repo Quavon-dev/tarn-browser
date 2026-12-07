@@ -1450,10 +1450,13 @@ fn a_shift_clicked_link_peeks_in_the_openers_profile_and_moves_into_a_tab() {
     b.answer_peek_prompt(true, "yes", false);
     assert_eq!(b.peek_outbox, vec![("answer", json!({ "id": 4, "accept": true, "text": "yes" }))]);
     assert!(b.link_peek.as_ref().is_some_and(|p| p.prompt.is_none()));
-    b.link_peek_to_tab();
+    let shown = crate::snapshot::snapshot(&b, true).link_peek.map(|p| p.tab);
+    assert_eq!(crate::snapshot::peek_tab(&b), shown, "the page moves from the view the peek shows");
+    let moved = b.link_peek_to_tab();
     assert!(b.link_peek.is_none());
     assert_eq!(b.model.tabs.len(), 2);
     let tab = b.model.active.unwrap();
+    assert_eq!(moved, Some(tab), "into the new tab's view");
     assert_ne!(tab, key);
     assert_eq!(b.pages[&tab].load.as_ref().map(|(u, _)| u.as_str()), Some("https://b.test/next"));
     assert!(b.pages[&tab].link, "the page's link, not the user's address");
@@ -1575,10 +1578,13 @@ fn a_single_link_from_another_app_opens_in_a_mini_window_that_moves_into_its_rou
     assert_eq!(std::mem::take(&mut b.peek_outbox), vec![("answer", json!({ "id": 9, "accept": false }))], "a mini window declines its dialogs");
 
     b.on_peek_event("committed", &json!({ "url": "https://docs.test/b", "title": "B" }));
-    b.link_peek_to_tab();
+    let shown = crate::snapshot::snapshot(&b, true).mini_window.map(|p| p.tab);
+    assert_eq!(crate::snapshot::peek_tab(&b), shown, "the page moves from the mini window's view");
+    let moved = b.link_peek_to_tab();
     assert!(!b.mini_window());
     assert_eq!(b.model.space_ix, work, "Open in Tarn moves the page into the space it would open in");
     let tab = b.model.active.unwrap();
+    assert_eq!(moved, Some(tab));
     assert_eq!(b.pages[&tab].load.as_ref().map(|(u, _)| u.as_str()), Some("https://docs.test/b"));
     assert!(b.pages[&tab].link);
 

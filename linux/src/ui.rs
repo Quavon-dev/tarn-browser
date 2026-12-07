@@ -16,6 +16,7 @@ mod library;
 mod link_peek;
 mod onboarding;
 mod page_history;
+mod page_menu;
 mod panels;
 mod peek;
 mod profiles;
@@ -126,6 +127,8 @@ pub enum Panel {
     History,
     Downloads,
     Tab,
+    PageCapture,
+    PageMore,
     Space,
     NewSpace,
     Memory,
@@ -173,6 +176,7 @@ pub struct Ui {
     over_tabs: Stored<bool>,
     rested: Signal<Option<TabKey>>,
     slide: motion::Slide,
+    swipe_offset: AnimatedValue,
     panes: motion::PaneMotion<TabKey>,
     icons: Signal<crate::browser::icons::SiteIcons>,
     panel: Signal<Panel>,
@@ -699,7 +703,7 @@ fn web_views(ui: Ui) -> View {
                 });
                 let rect = move || item.with(|v| split::view_rect(ui, key, v.active, v.pane));
                 native(webview::NAME)
-                    .prop("tab", JsonValue::from(format!("{}-{}", key.private, key.id)))
+                    .prop("tab", JsonValue::from(crate::snapshot::view_tab(key)))
                     .prop("extensions", JsonValue::from(item.with_untracked(|v| v.extensions)))
                     .prop("profile", move || JsonValue::from(item.with(|v| v.profile.clone())))
                     .prop("level", move || JsonValue::from(item.with(|v| v.level.clone())))
@@ -1411,38 +1415,37 @@ fn sidebar(ui: Ui, card: bool) -> View {
         .on_context_menu(move |_: &ContextMenuEvent| show(ui, Panel::Sidebar))
         .child(header)
         .child(
-            over_tabs(ui, view())
-                .flex_col()
-                .flex_1()
-                .min_h(px(0.))
-                .on_wheel(move |e: &WheelEvent| {
-                    if let WheelDelta::Points(p) = e.delta {
-                        let step = BROWSERS.with_borrow_mut(|w| w.get_mut(&ui.window)?.swiped(p.x.0, p.y.0, std::time::Instant::now()));
-                        if let Some(step) = step {
-                            space_switch();
-                            act(ui, |b| b.swipe_to(step));
+            view().flex_col().flex_1().min_h(px(0.)).overflow_hidden().child(
+                over_tabs(ui, view())
+                    .flex_col()
+                    .flex_1()
+                    .min_h(px(0.))
+                    .on_wheel(move |e: &WheelEvent| {
+                        if let WheelDelta::Points(p) = e.delta {
+                            sidebar_swipe(ui, p.x.0, p.y.0);
                         }
-                    }
-                })
-                // The tiles stay put above the list, which scrolls beneath them.
-                .child(view().flex_none().px_1().child(when(move || ui.snap.with(|s| !s.tiles.is_empty()), move || tiles(ui).pb(px(2.)))))
-                .child(
-                    scroll()
-                        .flex_1()
-                        .min_h(px(0.))
-                        .on_layout(move |b: &Bounds<Points>| {
-                            if seen.get_untracked().1 != b.size.height.0 {
-                                seen.update(|s| s.1 = b.size.height.0);
-                            }
-                        })
-                        .on_scroll(move |e: &ScrollEvent| {
-                            let (built, height) = seen.get_untracked();
-                            if browser_core::sidebar::moved_far(built, e.offset.y.0, height) {
-                                seen.update(|s| s.0 = e.offset.y.0);
-                            }
-                        })
-                        .child(list),
-                ),
+                    })
+                    .bind_translate_x(&ui.swipe_offset)
+                    // The tiles stay put above the list, which scrolls beneath them.
+                    .child(view().flex_none().px_1().child(when(move || ui.snap.with(|s| !s.tiles.is_empty()), move || tiles(ui).pb(px(2.)))))
+                    .child(
+                        scroll()
+                            .flex_1()
+                            .min_h(px(0.))
+                            .on_layout(move |b: &Bounds<Points>| {
+                                if seen.get_untracked().1 != b.size.height.0 {
+                                    seen.update(|s| s.1 = b.size.height.0);
+                                }
+                            })
+                            .on_scroll(move |e: &ScrollEvent| {
+                                let (built, height) = seen.get_untracked();
+                                if browser_core::sidebar::moved_far(built, e.offset.y.0, height) {
+                                    seen.update(|s| s.0 = e.offset.y.0);
+                                }
+                            })
+                            .child(list),
+                    ),
+            ),
         )
         .child(mini_player(ui))
         .child(chrome::pills(ui))
@@ -3414,6 +3417,32 @@ fn keep_placement(ui: Ui, here: WindowRef) {
     });
 }
 
+fn sidebar_swipe(ui: Ui, dx: f32, dy: f32) {
+    swipe_paused(ui);
+    let Some(shown) = BROWSERS.with_borrow_mut(|w| w.get_mut(&ui.window)?.swiped(dx, dy, std::time::Instant::now(), SIDEBAR_WIDTH)) else { return };
+    if !motion::reduced() {
+        ui.swipe_offset.set(shown);
+    }
+    peek::later(ui, crate::browser::swipe::SWIPE_GAP, move || swipe_paused(ui));
+}
+
+fn swipe_paused(ui: Ui) {
+    let landed = BROWSERS.with_borrow_mut(|w| w.get_mut(&ui.window)?.swipe_paused(std::time::Instant::now(), SIDEBAR_WIDTH, motion::reduced()));
+    let Some(landed) = landed else { return };
+    let from = match landed {
+        Ok((to, start)) => {
+            space_switch();
+            act(ui, |b| b.switch_space_by_user(to));
+            start
+        }
+        Err(shown) => shown,
+    };
+    ui.swipe_offset.set(from);
+    if from != 0. {
+        drop(ui.swipe_offset.spring(0., Spring::new(motion::ms(motion::SLIDE_TO)).damping_ratio(motion::SPRING_DAMPING)));
+    }
+}
+
 fn new_window(ui: Ui) {
     let (width, height) = read(ui, |b| (b.window().width, b.window().height)).unwrap_or_default();
     open_browser_window(Browser::window_row(&core(), SavedWindow { width, height, ..SavedWindow::default() }), None);
@@ -3421,7 +3450,13 @@ fn new_window(ui: Ui) {
 
 pub(crate) fn tear_off(ui: Ui, key: TabKey) {
     let mut torn = None;
-    act(ui, |b| torn = b.tear_off(key));
+    act(ui, |b| {
+        torn = b.tear_off(key);
+        if torn.is_some() {
+            let tab = crate::snapshot::view_tab(key);
+            webview::hand_off(&tab, &tab);
+        }
+    });
     if let Some((row, torn)) = torn {
         open_browser_window(row, Some(torn));
     }
@@ -3564,6 +3599,7 @@ fn ui_for(window: u64, mut browser: Browser) -> Ui {
         over_tabs: stored(false),
         rested: signal(None),
         slide: motion::Slide::new(!auto_hide),
+        swipe_offset: animated_value(0.),
         panes: Default::default(),
         icons: signal(Default::default()),
         panel: signal(Panel::None),

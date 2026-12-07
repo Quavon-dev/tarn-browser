@@ -201,21 +201,21 @@ impl Browser {
     }
 
     /// A mini window's page moves into a tab of its own space.
-    pub fn link_peek_to_tab(&mut self) {
-        let Some(peek) = self.link_peek.take_if(|p| p.auth.is_none()) else { return };
+    pub fn link_peek_to_tab(&mut self) -> Option<TabKey> {
+        let peek = self.link_peek.take_if(|p| p.auth.is_none())?;
         if peek.space.is_some() {
             match self.mini_space(&peek) {
                 Some(ix) if ix != self.model.space_ix => self.switch_space(ix),
                 Some(_) => {}
-                None => return,
+                None => return None,
             }
         }
         if Some(peek.profile) != self.model.profile() {
-            return;
+            return None;
         }
-        if let Some(key) = self.new_tab(&peek.url) {
-            self.pages.entry(key).or_default().link = peek.link;
-        }
+        let key = self.new_tab(&peek.url)?;
+        self.pages.entry(key).or_default().link = peek.link;
+        Some(key)
     }
 
     fn mini_space(&self, peek: &LinkPeek) -> Option<usize> {

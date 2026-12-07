@@ -81,6 +81,73 @@ fn ask(state: &Rc<State>, name: &str, args: JsonValue, answer: &str) -> JsonValu
 
 #[test]
 #[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
+fn the_built_in_rules_are_prepared_on_the_gtk_thread_when_asked_from_another() {
+    on_display_thread(|| {
+        std::thread::spawn(filters::prepare_builtin).join().expect("asking from NSH's engine thread does not panic");
+        assert!(spin_until(|| ShieldLevel::ALL.iter().all(|l| filters::prepared(*l)), 60), "every level's built-in rules are compiled");
+    });
+}
+
+#[test]
+#[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
+fn a_handed_off_page_moves_live_into_the_view_that_shows_its_new_tab() {
+    on_display_thread(a_handed_off_page_moves_live_into_the_view_that_shows_its_new_tab_in_a_view);
+}
+
+fn shell_view(state: Rc<State>) -> (TarnWebView, gtk::Box) {
+    let outer = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    outer.append(state.container());
+    (TarnWebView(state, Some(outer.clone())), outer)
+}
+
+fn a_handed_off_page_moves_live_into_the_view_that_shows_its_new_tab_in_a_view() {
+    let state = view(ShieldLevel::Standard, "burner:0123456789abcdef0123456789abcdef");
+    *state.tab.borrow_mut() = "false-1-peek".to_owned();
+    VIEWS.with_borrow_mut(|views| views.push(Rc::downgrade(&state)));
+    let web = open(&state);
+    page_eval(&web, "window.kept = 42; 'ok'");
+    let (peek, _) = shell_view(state.clone());
+    std::thread::spawn(|| hand_off("false-1-peek", "false-7")).join().expect("the shell hands off from NSH's engine thread");
+    drop(peek);
+    assert!(PARKED.with_borrow(|p| p.iter().any(|(_, s)| Rc::ptr_eq(s, &state))), "the page waits for the view of its new tab");
+    assert!(web.is_muted(), "unheard while it waits");
+
+    let (mut tab, outer) = shell_view(Rc::new(State { container: Some(gtk::Box::new(gtk::Orientation::Vertical, 0)), ..State::default() }));
+    tab.set_prop("tab", Some(&json!("false-7")));
+    assert!(Rc::ptr_eq(&tab.0, &state), "the new tab's view took the page over");
+    assert!(!web.is_muted(), "heard again in its new view");
+    assert_eq!(state.container().parent().as_ref(), Some(outer.upcast_ref::<gtk::Widget>()));
+    assert_eq!(*state.tab.borrow(), "false-7");
+    state.events.borrow_mut().clear();
+    tab.set_prop("load", Some(&json!({ "url": "http://page.test/", "seq": 3 })));
+    assert!(spin_until(|| event(&state, "finished").is_some(), 10), "the new view hears where the page is");
+    assert_eq!(event(&state, "playing"), Some(json!({ "playing": false })), "and whether it plays or captures");
+    assert!(!spin_until(|| event(&state, "started").is_some(), 2), "the page does not load again");
+    assert_eq!(page_eval(&web, "String(window.kept)"), "42", "its script state lives on");
+
+    hand_off("false-7", "false-9");
+    let (mut other, _) = shell_view(Rc::new(State { container: Some(gtk::Box::new(gtk::Orientation::Vertical, 0)), ..State::default() }));
+    other.set_prop("tab", Some(&json!("false-9")));
+    assert!(Rc::ptr_eq(&other.0, &state), "a view still shown hands its page over too");
+
+    hand_off("false-9", "false-11");
+    let (mut last, _) = shell_view(Rc::new(State { container: Some(gtk::Box::new(gtk::Orientation::Vertical, 0)), ..State::default() }));
+    last.set_prop("load", Some(&json!({ "url": "http://page.test/", "seq": 8 })));
+    state.events.borrow_mut().clear();
+    last.set_prop("tab", Some(&json!("false-11")));
+    assert!(Rc::ptr_eq(&last.0, &state));
+    assert!(!spin_until(|| event(&state, "started").is_some(), 2), "a load asked before the tab was named does not load it again either");
+
+    tab.command("stop", &json!({}));
+    drop(tab);
+    drop(other);
+    assert!(state.web().is_some(), "the views it left neither stop nor close the page");
+    drop(last);
+    assert!(state.web().is_none(), "the view that holds the page closes it");
+}
+
+#[test]
+#[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
 fn contract_v3_scripts_run_in_the_tarn_world_and_styles_and_zaps_apply() {
     on_display_thread(contract_v3_scripts_run_in_the_tarn_world_and_styles_and_zaps_apply_in_a_view);
 }
@@ -1210,7 +1277,7 @@ fn a_popup_shares_its_openers_prompt_and_popup_limits() {
 fn a_popup_shares_its_openers_prompt_and_popup_limits_in_a_view() {
     let opener = Rc::new(State::default());
     *opener.tab.borrow_mut() = "false-1".to_owned();
-    let mut popup = TarnWebView(Rc::new(State::default()));
+    let mut popup = TarnWebView(Rc::new(State::default()), None);
     VIEWS.with_borrow_mut(|views| views.extend([Rc::downgrade(&opener), Rc::downgrade(&popup.0)]));
     popup.set_prop("tab", Some(&json!("false-2")));
     popup.set_prop("burstsOf", Some(&json!("false-1")));
@@ -1218,7 +1285,7 @@ fn a_popup_shares_its_openers_prompt_and_popup_limits_in_a_view() {
     assert!(!popup.0.admit_popup(), "the opener used the popups");
     assert!((0..policy::PROMPT_BURST).all(|_| popup.0.admit_prompt()));
     assert!(!opener.admit_prompt(), "the popup used the prompts");
-    let alone = TarnWebView(Rc::new(State::default()));
+    let alone = TarnWebView(Rc::new(State::default()), None);
     assert!(alone.0.admit_popup());
 }
 
@@ -1526,7 +1593,7 @@ fn the_users_own_reload_of_a_posted_page_asks_to_send_it_again_in_a_view() {
     page_eval(&web, "document.forms[0].submit(); 'ok'");
     assert!(spin_until(|| event(&state, "finished").is_some_and(|p| p["url"] == format!("{base}sent")), 30), "the form was sent: {:?}", state.events.borrow());
     state.events.borrow_mut().clear();
-    let mut shell = std::mem::ManuallyDrop::new(TarnWebView(state.clone()));
+    let mut shell = std::mem::ManuallyDrop::new(TarnWebView(state.clone(), None));
     shell.command("reload", &json!({}));
     assert!(spin_until(|| event(&state, "prompt").is_some(), 20), "the user's reload asks first: {:?}", state.events.borrow());
     assert_eq!(event(&state, "prompt").unwrap()["kind"], "resend form");

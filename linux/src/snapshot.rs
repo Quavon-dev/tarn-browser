@@ -484,7 +484,7 @@ pub fn views(b: &Browser, shown: bool) -> Vec<ViewItem> {
                 extension_menu: b.extension_menu(key),
                 agent_sites: b.agent_gate(key).map_or(Value::Null, Value::from),
                 extensions: b.model.agent_profile.is_none(),
-                opener: page.and_then(|p| p.opener).map(|k| format!("{}-{}", k.private, k.id)).unwrap_or_default(),
+                opener: page.and_then(|p| p.opener).map(view_tab).unwrap_or_default(),
                 active: shown && (b.model.active == Some(key) || panes.contains(&key)),
                 pane: panes.iter().position(|k| *k == key).filter(|_| shown),
             }
@@ -498,8 +498,22 @@ const PEEK_TAB: &str = "-peek";
 const MINI_TAB: &str = "-mini-";
 
 pub fn mini_owner(tab: &str) -> Option<(bool, store::Id)> {
-    let (private, profile) = tab.split_once(MINI_TAB)?;
+    let (private, rest) = tab.split_once(MINI_TAB)?;
+    let profile = rest.split_once('-').map_or(rest, |(profile, _)| profile);
     Some((private.parse().ok()?, profile.parse().ok()?))
+}
+
+pub fn view_tab(key: TabKey) -> String {
+    format!("{}-{}", key.private, key.id)
+}
+
+/// The tab name of the link peek's or mini window's view.
+pub fn peek_tab(b: &Browser) -> Option<String> {
+    let peek = b.link_peek.as_ref()?;
+    Some(match peek.opener {
+        Some(opener) => format!("{}{PEEK_TAB}", view_tab(opener)),
+        None => format!("{}{MINI_TAB}{}-{}", peek.profile.0, peek.profile.1, b.window().id),
+    })
 }
 
 pub fn tab_key(tab: &str) -> Option<TabKey> {
@@ -535,11 +549,11 @@ fn peek_item(b: &Browser) -> Option<PeekItem> {
         extension_menu: Value::Null,
         agent_sites: b.agent_sites.clone().filter(|_| b.model.agent_profile.is_some()).map_or(Value::Null, Value::from),
         extensions: b.model.agent_profile.is_none(),
-        opener: peek.opener.map(|k| format!("{}-{}", k.private, k.id)).unwrap_or_default(),
+        opener: peek.opener.map(view_tab).unwrap_or_default(),
         active: true,
         pane: None,
     };
-    let tab = if peek.opener.is_some() { format!("{}{PEEK_TAB}", view.opener) } else { format!("{private}{MINI_TAB}{}", peek.profile.1) };
+    let tab = peek_tab(b)?;
     let auth_redirect = peek.auth.as_ref().map_or(Value::Null, |(_, redirect)| Value::from(redirect.clone()));
     Some(PeekItem { view, tab, title: browser_core::text::bounded_title(&peek.title), host, insecure, auth_redirect, prompt: peek.prompt.clone() })
 }

@@ -46,6 +46,17 @@ pub(super) fn focus_row(ui: Ui, row: nsh_base::ButtonElement, what: Focused) -> 
     row.element_ref(&r)
 }
 
+/// Opens a Library row's item; with Ctrl held, by click or Ctrl+Enter, the Library stays open, as
+/// on macOS (`open_and_stay`).
+pub(super) fn open_item(ui: Ui, open: impl FnOnce(&mut Browser) + 'static) {
+    drop(spawn(async move {
+        if !super::peek::held(webkit6::gdk::ModifierType::CONTROL_MASK).await {
+            ui.panel.set(Panel::None);
+        }
+        act(ui, open);
+    }));
+}
+
 /// F2 renames the focused bookmark row; Delete deletes it (asking first) or removes the focused
 /// History row, only while `query` is empty, as the macOS Library does.
 pub(super) fn bind_row_keys(ui: Ui, query: Signal<String>) {
@@ -456,8 +467,7 @@ fn library_results(ui: Ui, history: &[store::HistoryEntry], home: (Counts, bool,
         .map(|(key, name, url)| {
             let host = url::Url::parse(&url).ok().and_then(|u| u.host_str().map(str::to_owned)).unwrap_or_default();
             grouped::raised_when_focused(super::panels::library_row(ui, Some(SharedString::from(name.clone())), &host, name, move || {
-                ui.panel.set(Panel::None);
-                act(ui, |b| b.activate(key));
+                open_item(ui, move |b| b.activate(key));
             }))
             .into_element()
         })
@@ -643,9 +653,8 @@ fn folder_panel(ui: Ui, name: &'static str, empty: &'static str, other: (&'stati
             let open = url.clone();
             let name = if b.title.is_empty() { url.clone() } else { b.title.clone() };
             super::panels::library_row(ui, Some(SharedString::from(b.title.clone())), &host, name, move || {
-                ui.panel.set(Panel::None);
                 let url = open.clone();
-                act(ui, move |br| {
+                open_item(ui, move |br| {
                     br.new_tab(&url);
                 });
             })
@@ -718,9 +727,8 @@ fn mark_row(ui: Ui, marks: &[Bookmark], mark: &Bookmark, edit: Option<MarkEdit>,
             let host = url::Url::parse(url).ok().and_then(|u| u.host_str().map(str::to_owned)).unwrap_or_default();
             let open = url.clone();
             super::panels::library_row(ui, Some(SharedString::from(name.clone())), &host, name.clone(), move || {
-                ui.panel.set(Panel::None);
                 let url = open.clone();
-                act(ui, move |b| b.open_bookmark(&url));
+                open_item(ui, move |b| b.open_bookmark(&url));
             })
             .child(super::panels::copy_link(ui, "Copy Link", url.clone()))
         }

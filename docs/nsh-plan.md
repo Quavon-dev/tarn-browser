@@ -370,12 +370,12 @@ icons and brand mark are `crates/ui`'s own files. Deviations:
   place of snapshots, or step down the tab list when the Keyboard Shortcuts sheet's Ctrl+Tab choice says so.
   NSH 0.5 reports no key release, so the shell asks GDK whether Ctrl is still held and switches
   once it is not (`linux/src/ui/switcher.rs`); Return or a click switches, Esc cancels.
-- A two-finger horizontal swipe over the sidebar switches to the previous or next space, never
-  towards one that does not exist (`linux/src/browser/swipe.rs`, through NSH `on_wheel` point
-  deltas; mouse wheel lines are ignored). A gesture ends after 200 ms without scrolling and the
-  list does not yet follow the fingers and spring back as with macOS `gestures::follow`, because
-  NSH 0.5 does not pass GDK's scroll-stop event to `on_wheel` (`docs/port-backlog.md`). The direction follows the content, so it matches
-  the fingers with natural scrolling on. Settings › Browsing › Tabs › Touchpad gestures turns it off
+- A two-finger horizontal swipe over the sidebar moves the space list with the fingers and, when
+  they lift, lands on the previous or next space or springs back, never towards one that does not
+  exist (`browser_core::sidebar::WheelPan` over the `Pan` macOS uses; `linux/src/browser/swipe.rs`, through NSH
+  `on_wheel` point deltas; mouse wheel lines are ignored). NSH 0.5 does not pass GDK's scroll-stop
+  event to `on_wheel`, so a gesture ends after 200 ms without scrolling. The direction follows the
+  content, so it matches the fingers with natural scrolling on. Settings › Browsing › Tabs › Touchpad gestures turns it off
   (`browser_core::prefs::GESTURES`, on by default as on macOS).
 - Settings › Browsing › Tabs also has "New tab opens" and "After closing a tab" from `browser_core::prefs`,
   with the macOS defaults.
@@ -459,18 +459,16 @@ Extensions & AI, Advanced), each with its panes under More and one search over a
 the Mac's cross-fade;
 the History, Downloads, Reading List and Archived Tabs panels replace the page, so they do not grow in, though moving
 between Library pages slides them in from the side as on macOS; memory per tab only where the web
-process can be told apart; Open in Tab of a link peek, and Open in Tarn of the mini window for a link
-from another app, load the page again in the new tab, since an NSH native component cannot yet hand its
-WebKit view to another, so the page's back history stays behind; the Ctrl+Tab switcher shows no page
+process can be told apart; the Ctrl+Tab switcher shows no page
 snapshots and the startup and frame trace is not wired yet. Those not built yet are in
 `docs/port-backlog.md`. Gap: no page translation. Linux desktops have no on-device translation
 service and WebKitGTK has none, and fetching a translation model would be a new connection
 (`AGENTS.md` hard rule 8), so Linux offers no Translate notice. Gap: no web process started ahead for a new tab. WebKitGTK 6
 (2.54) has no API to prewarm a web process; WebKit's prewarming of the macOS client is not exposed by
 `WebKitWebContext` or `WebKitNetworkSession`, so a new tab waits for its process to start. Gap: no
-Move Inspector to Other Side. WebKitGTK's `WebKitWebInspector` docks the inspector in the view or
-opens it in a window of its own (`attach`, `detach`) and offers no side to dock on; Show or Hide
-Inspector is offered. Gap: no
+Move Inspector to Other Side in the command palette. The inspector's own toolbar docks it to the left,
+right or bottom of the page or opens it in a window of its own, but WebKitGTK's `WebKitWebInspector`
+can only attach or detach it and has no call that picks the side; Show or Hide Inspector is offered. Gap: no
 Passkeys and security keys switch. WebKitGTK 2.54 exposes no WebAuthn to pages
 (`PublicKeyCredential` and `navigator.credentials` are undefined) and lists no feature that turns
 it on, so pages cannot sign in with passkeys and the switch would have nothing to turn on.

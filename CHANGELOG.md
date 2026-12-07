@@ -18,8 +18,19 @@ All notable changes to Tarn are documented in this file. The format is based on
   Clip to Easel takes the visible part of a page, never in a private space, a burner tab or at
   Lockdown; open them from the History menu or the command palette.
 
+- Linux: a two-finger swipe over the sidebar moves the space list with your fingers and lands on
+  the next or previous space; Ctrl-click a Library item to open it and keep the Library open; the
+  page menu puts the site, its Shield level, a Reading List star, Share, Copy Link, Reader and Find
+  on top.
+
+### Changed
+
+- On Linux a tab dragged to another window, or a link peek or mini window opened as a tab, keeps
+  its live page and back history instead of loading it again.
+
 ### Fixed
 
+- Linux no longer opens a blank window at start while it prepares the built-in content rules.
 - A page stuck in a loop under Chromium on macOS no longer keeps its process running after Tarn
   gives up on it.
 
@@ -440,8 +451,7 @@ All notable changes to Tarn are documented in this file. The format is based on
   Open links from other apps in switches between Mini Window, the default, and New Tab; several
   links at once still open as tabs. It is on by default because it reveals nothing new: the page
   loads in the same space, profile and Shield level, with the same checks, as the tab it would have
-  opened in. On Linux, Open in Tarn loads the page again in the tab, so its back history stays
-  behind. Android can be chosen as the browser for links from other apps now and opens each in a
+  opened in. On Linux, Open in Tarn keeps the live page and its back history. Android can be chosen as the browser for links from other apps now and opens each in a
   new tab, as a link, so Shield checks every step of it. On an Android tablet a single link opens in
   a mini window of its own, in a free-form window where the tablet has them and over Tarn
   otherwise, with Open in Tarn and close, and the same setting in Settings › General; Open in Tarn

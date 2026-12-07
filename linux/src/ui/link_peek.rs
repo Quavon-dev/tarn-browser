@@ -75,7 +75,12 @@ pub(super) fn close(ui: Ui) {
 
 pub(super) fn to_tab(ui: Ui) {
     let mini = super::read(ui, |b| b.mini_window()) == Some(true);
-    act(ui, |b| b.link_peek_to_tab());
+    act(ui, |b| {
+        let from = crate::snapshot::peek_tab(b);
+        if let Some((from, key)) = from.zip(b.link_peek_to_tab()) {
+            crate::webview::hand_off(&from, &crate::snapshot::view_tab(key));
+        }
+    });
     if let Some(here) = WINDOW_REFS.with_borrow(|refs| refs.get(&ui.window).cloned()).filter(|_| mini) {
         here.show();
         here.focus();

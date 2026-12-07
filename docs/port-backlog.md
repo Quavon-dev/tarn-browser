@@ -95,22 +95,6 @@ Reference: `crates/app/src/browser.rs` (`open_urls`).
 - [x] iOS — no change needed: iOS receives no web links
 - [x] Android — no change needed: `Host.LINKS` holds links until the shell is active
 
-### The space swipe follows the fingers (2026-12-05)
-
-What it does: a two-finger swipe over the sidebar moves the space list with the fingers and springs
-back or on to the next space when they lift, instead of switching once a step is reached.
-Shared API: `browser_core::gesture::{SLOP, SWITCH_SHARE}`.
-Reference: `crates/app/src/gestures.rs` (`follow`).
-
-- [x] macOS
-- [x] Windows
-- [ ] Linux — `linux/src/browser/swipe.rs` ends a gesture after 200 ms without scrolling, because
-  NSH 0.5 drops GDK's scroll-stop event before `on_wheel` (`nsh-platform-linux` `input.rs` passes
-  `WheelInput::Stop` only to its own scroll views); needs that event in `WheelEvent` upstream, then
-  the list offset following the deltas
-- [x] iOS — touch clients swipe with their own gestures layout
-- [x] Android — as iOS
-
 ### Inline completion wherever the caret is (2026-12-05)
 
 What it does: the address field completes to a visited page after any typed character, a paste
@@ -135,10 +119,7 @@ Reference: `crates/app/src/tear_off.rs`, `crates/app/src/link_peek.rs` (`link_pe
 
 - [x] macOS
 - [x] Windows
-- [ ] Linux — an NSH native component cannot hand its `WebKitWebView` to another, so
-  `linux/src/ui.rs` (`open_window`), `linux/src/browser/link_peek.rs` and the mini window load the
-  page again; GTK 4 can reparent the widget, so this needs a way in NSH or `linux/src/webview` to
-  give one component's view to another
+- [x] Linux
 - [ ] iOS — Open in Tarn of the mini window (`mobile/app/src/mini_window.rs`, `mini_to_tab`) loads the page again; the mini window's `TarnWebView` inner could be re-keyed to the new tab's component
 - [ ] Android — as iOS; `MiniActivity` is a separate Activity, so its WebView would move between Activities
 
@@ -155,35 +136,6 @@ Reference: `crates/app/src/sidebar.rs` (`bookmark_drag`, `DraggedBookmark`), `cr
 - [x] Linux — Move Up and Move Down in the Library's Move to Folder editor
 - [ ] iOS — pointer drag and Move Up and Move Down are done; a touch long-press drag needs NSH: nsh 0.5 `PanActivation` has no long-press start
 - [ ] Android — as iOS
-
-### Bookmarks in the sidebar and a Library that stays open (2026-12-03)
-
-What it does: the sidebar lists the profile's bookmarks under a folded Bookmarks header, folders
-open in place and a page opens in a tab; Ctrl-click or Ctrl-Enter in the Library opens an item and
-keeps the Library open.
-Shared API: `browser_core::bookmarks::{sidebar_rows, SidebarRow}`, `browser_core::prefs::SIDEBAR_BOOKMARKS`,
-`palette::Command::SidebarBookmarks`, `store::Store::bookmarks_signature`.
-Reference: `crates/app/src/sidebar.rs` (`bookmarks`), `crates/app/src/library.rs` (`open_and_stay`),
-`linux/src/ui/chrome.rs` (`bookmarks`), `linux/src/browser/sidebar.rs` (`sidebar_bookmarks`).
-
-- [x] macOS
-- [x] Windows
-- [ ] Linux — the sidebar bookmarks exist; keeping the Library open on Ctrl-click needs NSH: nsh-base 0.5 `Button` drops the modifier keys of a press
-- [x] iOS
-- [x] Android — same code in `mobile/app`
-
-### Page menu with the page on top (2026-12-04)
-
-What it does: the page menu starts with the site, its Shield level and a star that saves it, then
-Share, Copy Link, Reader and Find as big buttons and the tab actions as one row; Capture and the
-less used items sit one step deeper, under Capture and More. On wide windows it is a card under or
-above the menu button.
-Shared API: none beyond what the old menu called; the structure is in `mobile/app/src/ui/menu.rs`.
-Reference: `mobile/app/src/ui/menu.rs`, `mobile/app/tests/page_menu.rs`.
-
-- [ ] Linux — its own page menu in `linux/src/ui/panels.rs` and `linux/src/ui/tools.rs`
-- [x] iOS
-- [x] Android
 
 ### Haptics on desktop trackpads (2026-12-03)
 
