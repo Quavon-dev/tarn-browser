@@ -207,6 +207,7 @@ pub struct LibraryWindow {
     snapshots: Vec<Snapshot>,
     /// The system's own screenshots, read when the Downloads page opens and only while the switch is on.
     screenshots: Vec<browser_core::system_screenshots::Shot>,
+    screenshots_on: bool,
     sources: Vec<Source>,
     renaming: Option<(Named, Entity<TextInput>, [Subscription; 2])>,
     scroll: ScrollHandle,
@@ -253,11 +254,15 @@ impl LibraryWindow {
         subscriptions.extend(browser.upgrade().map(|b| {
             cx.observe(&b, |this, b, cx| {
                 let b = b.read(cx);
+                let shows = this.shows_screenshots(b);
                 let seen = (b.downloads_popover.changed, b.model.current_space().map(|s| (s.private, s.space.profile_id)));
                 if this.downloads_seen != Some(seen) {
                     this.downloads_seen = Some(seen);
                     this.downloads = b.downloads();
                     this.check_files(cx);
+                }
+                if this.screenshots_on != shows {
+                    this.reload_screenshots(cx);
                 }
                 cx.notify();
             })
@@ -286,6 +291,7 @@ impl LibraryWindow {
             downloads_seen: None,
             snapshots: Vec::new(),
             screenshots: Vec::new(),
+            screenshots_on: false,
             sources: Vec::new(),
             renaming: None,
             scroll: ScrollHandle::new(),
@@ -299,6 +305,7 @@ impl LibraryWindow {
             _subscriptions: subscriptions,
         };
         library.reload_snapshots(cx);
+        library.reload_screenshots(cx);
         library.check_files(cx);
         let found = match edit {
             Some(Named::Bookmark(id)) => {
@@ -500,7 +507,9 @@ impl LibraryWindow {
     }
 
     fn reload_screenshots(&mut self, cx: &mut Context<Self>) {
-        if !self.browser.upgrade().is_some_and(|b| self.shows_screenshots(b.read(cx))) {
+        self.screenshots_on = self.browser.upgrade().is_some_and(|b| self.shows_screenshots(b.read(cx)));
+        if !self.screenshots_on {
+            self.screenshots.clear();
             return;
         }
         cx.spawn(async move |this, cx| {
