@@ -30,6 +30,11 @@ All notable changes to Tarn are documented in this file. The format is based on
 - On macOS, a finished download can be dragged out of the downloads list into Finder or another
   app, which gets a copy; the file stays where it is. A file that was moved or deleted, or that
   Tarn could not mark as downloaded, is not offered. Windows, Linux, iOS and Android follow.
+- Share All Spaces… (the space menu and the command palette, on every client) saves every space of
+  the current profile that can be shared in one `.tarnspace` file. Import Space… and opening such a
+  file add the spaces together, or update the ones an earlier import of the file made, after one
+  confirmation. Private spaces are never included, and a Tarn that predates this change reports
+  the file as made by a newer Tarn.
 
 ## [0.2.0] - 2026-12-07
 

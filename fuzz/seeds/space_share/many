@@ -1,0 +1,22 @@
+{
+  "format": "tarn-space",
+  "version": 2,
+  "spaces": [
+    {
+      "id": "0123456789abcdef0123456789abcdef",
+      "name": "Work",
+      "icon": "code",
+      "color": "blue",
+      "items": [
+        { "type": "folder", "name": "Docs", "items": [{ "type": "tab", "title": "Docs", "url": "https://docs.example/" }] }
+      ]
+    },
+    {
+      "id": "fedcba9876543210fedcba9876543210",
+      "name": "Play",
+      "icon": "",
+      "color": "",
+      "items": [{ "type": "tab", "title": "Game", "url": "https://game.example/" }]
+    }
+  ]
+}

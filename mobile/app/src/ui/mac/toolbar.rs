@@ -24,7 +24,7 @@ use url::Url;
 use super::super::{Screen, Ui, bars};
 use crate::theme::{TEXT_TITLE, TOOLBAR_HEIGHT, Theme, themed};
 
-const OFFERED: [Command; 54] = [
+const OFFERED: [Command; 55] = [
     Command::ReturnToPinned,
     Command::OpenFile,
     Command::ReopenClosedTab,
@@ -73,6 +73,7 @@ const OFFERED: [Command; 54] = [
     Command::SyncNow,
     Command::SetUpTarn,
     Command::ShareSpace,
+    Command::ShareAllSpaces,
     Command::ImportSpace,
     Command::AddQuickLink,
     Command::ToggleQuickLinks,
@@ -547,6 +548,7 @@ fn run(ui: Ui, command: Command) {
         Command::SyncNow => super::super::sync::run(ui),
         Command::SetUpTarn => super::super::onboarding::open(ui),
         Command::ShareSpace => super::super::space_share::share(ui, ui.read(|s| s.model.space_ix)),
+        Command::ShareAllSpaces => super::super::space_share::share_all(ui),
         Command::ImportSpace => super::super::space_share::import(ui),
         Command::ToggleSplitView => toggle_split(ui),
         Command::RotateSplitLayout => on_active(ui, |s, k| {

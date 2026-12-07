@@ -28,6 +28,7 @@ pub enum Command {
     RenameSpace,
     EditSpace,
     ShareSpace,
+    ShareAllSpaces,
     ImportSpace,
     HideSpace(bool),
     DeleteSpace,
@@ -139,6 +140,7 @@ pub fn space(s: &Space) -> Vec<Item> {
         Item::new(Command::EditSpace, "Edit Space…"),
         Item::new(Command::NewSpace, "New Space…").key(Action::NewSpace),
         Item::new(Command::ShareSpace, "Share Space…").enabled(!s.private),
+        Item::new(Command::ShareAllSpaces, "Share All Spaces…").enabled(!s.private),
         Item::new(Command::ImportSpace, "Import Space…").enabled(s.importable),
         match s.hidden {
             true => Item::new(Command::HideSpace(false), "Show Space"),
@@ -262,6 +264,7 @@ mod tests {
         assert_eq!(labels(&items)[..4], ["A", "B", "-", "Rename"]);
         assert!(matches!(find(&items, Command::SwitchSpace(1)), Some(Item::Command { checked: true, .. })));
         assert!(matches!(find(&items, Command::ShareSpace), Some(Item::Command { enabled: false, .. })));
+        assert!(matches!(find(&items, Command::ShareAllSpaces), Some(Item::Command { enabled: false, .. })));
         assert!(matches!(find(&items, Command::HideSpace(true)), Some(Item::Command { enabled: false, .. })));
         let other = space(&Space { current: false, hidden: true, ..s });
         assert_eq!(labels(&other)[0], "Edit Space…");

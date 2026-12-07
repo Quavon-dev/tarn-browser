@@ -225,7 +225,7 @@ pub use crate::fetch::fetch;
 
 /// Reads a `.tarnspace` file Files or another app opened Tarn with, inside the security scope the
 /// system granted for it when it lies outside the app's container.
-pub fn read_opened(path: &std::path::Path) -> Result<browser_core::space_share::Shared, &'static str> {
+pub fn read_opened(path: &std::path::Path) -> Result<Vec<browser_core::space_share::Shared>, &'static str> {
     let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
     // SAFETY: a plain call on a valid file URL; it is balanced below whenever it returns true.
     let scoped = unsafe { url.startAccessingSecurityScopedResource() };

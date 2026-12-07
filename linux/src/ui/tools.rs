@@ -54,6 +54,7 @@ pub enum Command {
     SiteSettings,
     EditSpace,
     ShareSpace,
+    ShareAllSpaces,
     ImportSpace,
     ShowQrCode,
     SavePdf,
@@ -118,6 +119,7 @@ fn command_for(command: palette::Command) -> Option<Command> {
         C::NewSpace => Command::Key(Action::NewSpace),
         C::EditSpace => Command::EditSpace,
         C::ShareSpace => Command::ShareSpace,
+        C::ShareAllSpaces => Command::ShareAllSpaces,
         C::ImportSpace => Command::ImportSpace,
         C::PrivateSpace => Command::Key(Action::PrivateSpace),
         C::BurnerTab => Command::BurnerTab,
@@ -368,6 +370,7 @@ pub fn run(ui: Ui, command: Command) {
                 super::profiles::share_space(ui, key);
             }
         }
+        Command::ShareAllSpaces => super::profiles::share_all_spaces(ui),
         Command::ImportSpace => super::profiles::import_space(ui),
         Command::ShowQrCode => show_qr(ui),
         Command::SavePdf => save_pdf(ui),

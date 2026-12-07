@@ -60,6 +60,7 @@ pub enum Command {
     NewSpace,
     EditSpace,
     ShareSpace,
+    ShareAllSpaces,
     ImportSpace,
     PrivateSpace,
     BurnerTab,
@@ -152,7 +153,7 @@ pub enum Command {
     OpenSnippets,
 }
 
-pub const COMMANDS: [(&str, &str, Command); 99] = [
+pub const COMMANDS: [(&str, &str, Command); 100] = [
     ("Settings", "preferences options", Command::Settings),
     ("Open File\u{2026}", "local disk html pdf image text document view", Command::OpenFile),
     ("New Tab Group", "group", Command::NewGroup),
@@ -162,6 +163,7 @@ pub const COMMANDS: [(&str, &str, Command); 99] = [
     ("New Space", "workspace profile", Command::NewSpace),
     ("Edit Space", "workspace rename color icon", Command::EditSpace),
     ("Share Space\u{2026}", "workspace export send file tarnspace", Command::ShareSpace),
+    ("Share All Spaces\u{2026}", "workspaces profile export backup send file tarnspace", Command::ShareAllSpaces),
     ("Import Space\u{2026}", "workspace open file tarnspace shared", Command::ImportSpace),
     ("Private Space", "incognito", Command::PrivateSpace),
     ("Burner Tab", "throwaway incognito temporary private", Command::BurnerTab),
@@ -321,7 +323,7 @@ impl State {
             TogglePin => tab && !self.pin_blocked,
             ToggleSplitView => tab && !self.split,
             CloseSplit | FocusNextPane | FocusPreviousPane | SwapPanes | RotateSplitLayout | RemoveFromSplitView => self.split,
-            SaveSnapshot | Snapshots | SetUpTarn | ShareSpace | ImportSpace | AddQuickLink | OpenNotes | OpenSnippets => !self.private,
+            SaveSnapshot | Snapshots | SetUpTarn | ShareSpace | ShareAllSpaces | ImportSpace | AddQuickLink | OpenNotes | OpenSnippets => !self.private,
             OpenInTarn => self.mini_window,
             CloseSidePanel => self.side_panel,
             MakeLiveFolder => self.live_folder == Some(false),
