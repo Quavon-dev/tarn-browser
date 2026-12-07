@@ -57,6 +57,11 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.2.0" date="2026-12-07" type="development">
+      <description>
+        <p>A calmer, more finished look with Glass controls on every client, the start page on every new tab with quick links, bookmarks and backdrops, shorter Settings, Gestures on iOS and Android with ad and tracker blocking there too, optional encrypted sync and more extension support.</p>
+      </description>
+    </release>
     <release version="0.1.9" date="2026-11-30" type="development">
       <description>
         <p>A first-run setup that sets Tarn up like the browser you come from, the toolbar in the sidebar with recent chats and tab groups as cards, frame and design settings in one place, motion on every client, Chrome extensions on more clients, and lower memory and power use.</p>

@@ -1,7 +1,7 @@
-cef_version=158.0.6+g23f1736+chromium-158.0.8127.89
-chromium_version=158.0.8127.89
-release_date=2026-11-23
+cef_version=158.0.7+g8900448+chromium-158.0.8127.108
+chromium_version=158.0.8127.108
+release_date=2026-12-01
 host=cef-builds.spotifycdn.com
-sha256_macosarm64=53f687e1a662820c352ceb884e342ddcf5ff1610bc166c4ae09f1e0cbb278d9d
-sha256_macosx64=8452a95fd8d90fdcd70450efc10ad46a6dc34b19bbebd6f294d6a7d8c475edf6
-sha256_windows64=1da0b9fe0e915bd41448939f944003d848f8d9e4d15c7d85d7a17cce656b1a9a
+sha256_macosarm64=45a375d112040bd5b1aa38df1dedb6152b5bc44fd5cf5ee5fca85a3050aa7647
+sha256_macosx64=6f1e4bd48023e639dbdca3fa16beaffcefe2903fdace7cb45a1e5a0a7295acd8
+sha256_windows64=023833365c59078555fc083642083dfdd047213bc91f2fbf54074089bfc3e9af
