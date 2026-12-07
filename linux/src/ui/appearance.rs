@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 
+use browser_core::layout::TabPlacement;
 use nsh_core::prelude::*;
 use store::{Id, Store};
 use tarn_nsh_shared::appearance::{Host, Layout, appearance};
@@ -117,7 +118,7 @@ fn layout(ui: Ui) -> Layout {
         COMPACT_TOOLBAR, DIM_SLEEPING, HOVER_CARDS, PAGE_PREVIEWS, PULL_REQUEST_GROUP, SIDEBAR_BOOKMARKS, SIDEBAR_CARDS, SIDEBAR_CHATS, SIDEBAR_TOOLBAR,
         SMALL_TILES, TileShape, UNREAD_DOTS, WIDE_TILES,
     };
-    let (auto_hide, top) = read(ui, |b| (b.auto_hide_sidebar(), b.tabs_on_top())).unwrap_or_default();
+    let (auto_hide, placement) = read(ui, |b| (b.auto_hide_sidebar(), b.tab_placement)).unwrap_or_default();
     let on = move |s: Switch| read(ui, |b| b.pref(s)).unwrap_or(s.default);
     let toolbar = if on(SIDEBAR_TOOLBAR) { 0 } else { 1 + on(COMPACT_TOOLBAR) as usize };
     let previews = if !on(HOVER_CARDS) {
@@ -145,9 +146,15 @@ fn layout(ui: Ui) -> Layout {
             ),
             choice(
                 "Tabs",
-                "In the sidebar, or in a strip across the top with the sidebar hidden.",
+                "In the sidebar, in a strip across the top, or behind a gestures bar under the page, the last two with the sidebar hidden.",
                 None,
-                segmented("tabs-on-top", [(false, "Sidebar".to_owned()), (true, "Top".to_owned())].to_vec(), top, super::set_tabs_on_top),
+                segmented(
+                    "tabs-on-top",
+                    [(TabPlacement::Side, "Sidebar".to_owned()), (TabPlacement::Top, "Top".to_owned()), (TabPlacement::Gestures, "Gestures".to_owned())]
+                        .to_vec(),
+                    placement,
+                    super::set_tab_placement,
+                ),
             ),
             frame_row(ui),
             toggle(browser_core::quick_links::SHOW, browser_core::quick_links::SHOW_LABEL, browser_core::quick_links::SHOW_NOTE, None),

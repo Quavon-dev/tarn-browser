@@ -19,8 +19,7 @@ impl Browser {
     }
 
     pub fn toggle_gestures_bar(&mut self, cx: &mut Context<Self>) {
-        let next = if self.tab_placement == TabPlacement::Gestures { TabPlacement::Side } else { TabPlacement::Gestures };
-        next.save(&self.core.disk).ok();
+        let next = self.tab_placement.toggled_to(TabPlacement::Gestures, &self.core.disk);
         self.set_tab_placement(next, cx);
     }
 

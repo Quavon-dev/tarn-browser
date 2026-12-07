@@ -18,7 +18,10 @@ use crate::theme::themed;
 const POLL: Duration = Duration::from_millis(50);
 
 pub(super) fn press(ui: Ui, forward: bool) {
-    act(ui, |b| Switcher::press(&mut b.switcher, &b.model, forward, tarn_nsh_shared::switcher::PER_ROW));
+    act(ui, |b| {
+        b.deck = None;
+        Switcher::press(&mut b.switcher, &b.model, forward, tarn_nsh_shared::switcher::PER_ROW);
+    });
     let Some(at) = presses(ui) else { return };
     watch(ui, at);
     // A first press: the strip, and the page it hides, show only if Ctrl is still held after a moment.
@@ -50,9 +53,15 @@ fn watch(ui: Ui, at: u64) {
     });
 }
 
-/// Asks each card's page for a picture as the strip opens; a tab with no live page keeps its icon.
-fn ask_shots(ui: Ui, keys: Option<Vec<TabKey>>) {
-    let Some(keys) = keys else { return ui.switcher_shots.set(HashMap::new()) };
+/// Asks each card's page for a picture as the strip or the deck opens, and forgets them all once
+/// both are closed (`None`); a tab with no live page keeps its icon.
+pub(super) fn ask_shots(ui: Ui, keys: Option<Vec<TabKey>>) {
+    let Some(keys) = keys else {
+        if ui.snap.with_untracked(|s| s.switcher.is_none() && s.deck.is_none()) {
+            ui.switcher_shots.set(HashMap::new());
+        }
+        return;
+    };
     for key in keys {
         if ui.switcher_shots.with_untracked(|s| s.contains_key(&key)) {
             continue;
@@ -66,7 +75,8 @@ fn ask_shots(ui: Ui, keys: Option<Vec<TabKey>>) {
 /// A page's picture for its card, while the strip is open.
 pub(super) fn shot(ui: Ui, key: TabKey, png: &JsonValue) {
     let Some(png) = png.as_str().filter(|p| p.starts_with("data:image/png;base64,")) else { return };
-    if ui.snap.with_untracked(|s| s.switcher.as_ref().is_some_and(|(cards, _)| cards.iter().any(|(k, ..)| *k == key))) {
+    let carded = |cards: &Option<(Vec<crate::snapshot::SwitcherCard>, usize)>| cards.as_ref().is_some_and(|(cards, _)| cards.iter().any(|(k, ..)| *k == key));
+    if ui.snap.with_untracked(|s| carded(&s.switcher) || carded(&s.deck)) {
         ui.switcher_shots.update(|s| drop(s.insert(key, png.to_owned())));
     }
 }

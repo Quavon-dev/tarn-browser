@@ -4,6 +4,7 @@
 pub mod blocking;
 pub mod bookmarks;
 mod capture;
+pub mod deck;
 mod devtools;
 pub mod extensions;
 mod fullscreen;
@@ -204,6 +205,8 @@ pub struct Browser {
     pub guard_since: std::time::Instant,
     pub link_peek: Option<link_peek::LinkPeek>,
     pub switcher: Option<browser_core::switcher::Switcher>,
+    pub deck: Option<deck::Deck>,
+    pub bar_swipe: deck::BarSwipe,
     pub peek_outbox: Vec<(&'static str, Value)>,
     pub page_fullscreen: browser_core::fullscreen::PageFullScreen,
     pub window_request: Option<nsh_core::desktop::WindowMode>,
@@ -332,6 +335,8 @@ impl Browser {
             guard_since: std::time::Instant::now(),
             link_peek: None,
             switcher: None,
+            deck: None,
+            bar_swipe: Default::default(),
             peek_outbox: Vec::new(),
             page_fullscreen: Default::default(),
             window_request: None,
@@ -540,6 +545,7 @@ impl Browser {
     pub fn open_tab(&mut self, url: &str, opened: Opened) -> Option<TabKey> {
         let key = self.model.open_tab(&self.core, url, None, opened, self.tab_placement)?;
         self.model.reload_space(&self.core);
+        self.deck = None;
         self.activate(key);
         Some(key)
     }
@@ -1098,10 +1104,6 @@ impl Browser {
 
     pub fn tabs_on_top(&self) -> bool {
         self.tab_placement == browser_core::layout::TabPlacement::Top
-    }
-
-    pub fn toggle_tabs_on_top(&mut self) {
-        self.tab_placement = self.tab_placement.toggled(&self.core.disk);
     }
 
     pub fn auto_hide_sidebar(&self) -> bool {

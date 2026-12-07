@@ -82,6 +82,11 @@ pub fn opens_deck((dx, dy): (f32, f32)) -> bool {
     axis(dx, dy) == Some(Axis::Upright) && released(Axis::Upright, (dx, dy), (0., 0.), 0., false) == Some(Swipe::Overview)
 }
 
+/// How many cards `card` wide, `gap` apart, fit on a row `width` wide; at least one.
+pub fn deck_columns(width: f32, card: f32, gap: f32) -> usize {
+    (((width + gap) / (card + gap)).floor() as usize).max(1)
+}
+
 pub fn neighbour<T: Copy + PartialEq>(order: &[T], active: Option<T>, swipe: Swipe) -> Option<T> {
     let at = order.iter().position(|k| Some(*k) == active)?;
     match swipe {
@@ -385,6 +390,15 @@ mod tests {
         assert_eq!(deck_key("down", true, 1, 5, 3), Some(DeckKey::Select(4)), "a held arrow still moves");
         assert_eq!(deck_key("a", false, 2, 5, 3), None);
         assert_eq!(deck_key("enter", false, 0, 0, 3), None, "an empty deck takes no key");
+    }
+
+    #[test]
+    fn the_deck_fits_as_many_cards_as_the_row_holds() {
+        assert_eq!(deck_columns(0., 200., 10.), 1);
+        assert_eq!(deck_columns(f32::NAN, 200., 10.), 1);
+        assert_eq!(deck_columns(200., 200., 10.), 1);
+        assert_eq!(deck_columns(620., 200., 10.), 3);
+        assert_eq!(deck_columns(619., 200., 10.), 2);
     }
 
     #[test]

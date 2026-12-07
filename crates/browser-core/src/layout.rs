@@ -88,7 +88,13 @@ impl TabPlacement {
 
     /// The other placement, kept for the windows opened from now on.
     pub fn toggled(self, store: &Store) -> TabPlacement {
-        let next = if self == TabPlacement::Top { TabPlacement::Side } else { TabPlacement::Top };
+        self.toggled_to(TabPlacement::Top, store)
+    }
+
+    /// `to`, or back to the sidebar when the window shows `to` already, kept for the windows
+    /// opened from now on.
+    pub fn toggled_to(self, to: TabPlacement, store: &Store) -> TabPlacement {
+        let next = if self == to { TabPlacement::Side } else { to };
         next.save(store).ok();
         next
     }
@@ -202,6 +208,9 @@ mod tests {
         assert_eq!(TabPlacement::load(&store), TabPlacement::Gestures);
         assert_eq!(TabPlacement::Gestures.shown(true), TabPlacement::Side, "a tablet's Mac layout has no gestures bar");
         assert_eq!(TabPlacement::Gestures.toggled(&store), TabPlacement::Top, "Tabs on Top leaves the bar for the strip");
+        assert_eq!(TabPlacement::Top.toggled_to(TabPlacement::Gestures, &store), TabPlacement::Gestures);
+        assert_eq!(TabPlacement::Gestures.toggled_to(TabPlacement::Gestures, &store), TabPlacement::Side, "the bar goes back to the sidebar");
+        assert_eq!(TabPlacement::load(&store), TabPlacement::Side);
     }
 
     #[test]

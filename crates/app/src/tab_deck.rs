@@ -132,12 +132,11 @@ pub fn render_deck(b: &mut Browser, window: &mut Window, cx: &mut Context<Browse
 
 /// Every tab, those of a collapsed folder or group too, as the strip lists them with the sidebar hidden.
 pub(crate) fn order(b: &Browser) -> Vec<crate::browser::TabKey> {
-    let strip = browser_core::sidebar::strip(&b.model);
-    strip.pinned.into_iter().chain(strip.tabs).filter(|k| b.model.tab(*k).is_some()).collect()
+    browser_core::sidebar::deck(&b.model)
 }
 
 fn columns(width: f32) -> usize {
-    (((width - 2. * PADDING + GAP) / (CARD_WIDTH + GAP)).floor() as usize).max(1)
+    browser_core::gesture::deck_columns(width - 2. * PADDING, CARD_WIDTH, GAP)
 }
 
 impl Browser {
