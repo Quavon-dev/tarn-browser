@@ -417,6 +417,43 @@ impl Browser {
     /// Opens the chat with the active page as a pill. A page the assistant may not see is never
     /// read; the session says why it was not added.
     pub(crate) fn ask_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.attach_page(None, window, cx);
+    }
+
+    /// A trackpad pinch on a page: `None` as it starts, then the fingers' last spread over their first.
+    pub(crate) fn page_pinched(&mut self, scale: Option<f64>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(scale) = scale else {
+            self.pinch_from = None;
+            let Some(key) = self.model.active else { return };
+            if let Some(view) = self.views.get(&key).filter(|_| self.assistant_offered_on(key)) {
+                let events = self.events.clone();
+                view.page_scale(move |s| {
+                    if browser_core::gesture::unzoomed(s) {
+                        events.unbounded_send(Msg::PinchUnzoomed(key)).ok();
+                    }
+                });
+            }
+            return;
+        };
+        let from = self.pinch_from.take().filter(|key| self.model.active == Some(*key) && self.assistant_offered_on(*key));
+        if from.is_some() && browser_core::gesture::summarises(scale) {
+            self.attach_page(Some(commands::SUMMARIZE), window, cx);
+        }
+    }
+
+    pub(crate) fn pinch_unzoomed(&mut self, key: TabKey) {
+        if self.model.active == Some(key) {
+            self.pinch_from = Some(key);
+        }
+    }
+
+    fn assistant_offered_on(&self, key: TabKey) -> bool {
+        self.tab_url(key)
+            .is_some_and(|url| Url::parse(&url).is_ok_and(|u| matches!(u.scheme(), "http" | "https")) && self.model.assistant_offered(&self.core, Some(&url)))
+    }
+
+    /// `ask_page`, with `command` put in an empty question field once the chat holds the page.
+    fn attach_page(&mut self, command: Option<&'static str>, window: &mut Window, cx: &mut Context<Self>) {
         self.toggle_assistant(true, window, cx);
         let Some(key) = self.model.active else { return };
         let (Some(profile), Some(url)) = (self.profile_of(key), self.tab_url(key).and_then(|u| Url::parse(&u).ok())) else { return };
@@ -436,7 +473,7 @@ impl Browser {
                 let page = url.to_string();
                 view.page_text(&url, core::MAX_PILL_BYTES, move |read, text| {
                     if core::read_here(&read, Some(&page)) {
-                        events.unbounded_send(Msg::AssistantPill(key, origin, Pill::Page { url: page.clone(), title: title.clone(), text })).ok();
+                        events.unbounded_send(Msg::AssistantPill(key, origin, Pill::Page { url: page.clone(), title: title.clone(), text }, command)).ok();
                     }
                 });
             }
@@ -445,10 +482,18 @@ impl Browser {
     }
 
     /// Adds a pill `key`'s page answered, while the tab still shows the page it was read from.
-    pub(crate) fn add_read_pill(&mut self, key: TabKey, origin: Origin, pill: Pill, cx: &mut Context<Self>) {
+    pub(crate) fn add_read_pill(&mut self, key: TabKey, origin: Origin, pill: Pill, command: Option<&'static str>, cx: &mut Context<Self>) {
         let (Pill::Page { url, .. } | Pill::Tab { url, .. }) = &pill else { return };
-        if core::read_here(url, self.tab_url(key).as_deref()) {
-            self.add_pill(origin, pill, cx);
+        if !core::read_here(url, self.tab_url(key).as_deref()) {
+            return;
+        }
+        self.add_pill(origin, pill.clone(), cx);
+        let held = self.assistant.session.as_ref().is_some_and(|s| s.holds(&pill));
+        if let Some(name) = command.filter(|_| held && self.assistant.input.read(cx).text().trim().is_empty()) {
+            self.assistant.input.update(cx, |i, cx| {
+                i.set_text(format!("/{name} "), cx);
+                i.append_selected("", cx);
+            });
         }
     }
 
@@ -580,7 +625,7 @@ impl Browser {
         let page = url.to_string();
         view.page_text(&url, core::MAX_PILL_BYTES, move |read, text| {
             if core::read_here(&read, Some(&page)) {
-                events.unbounded_send(Msg::AssistantPill(key, origin, Pill::Tab { url: page.clone(), title: title.clone(), text })).ok();
+                events.unbounded_send(Msg::AssistantPill(key, origin, Pill::Tab { url: page.clone(), title: title.clone(), text }, None)).ok();
             }
         });
         cx.notify();

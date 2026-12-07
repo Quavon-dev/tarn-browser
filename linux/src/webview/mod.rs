@@ -1612,6 +1612,36 @@ fn take_handoff(to: &str, except: &Rc<State>) -> Option<Rc<State>> {
     })
 }
 
+/// Sends `gesture::PINCH_EVENT` for a touchpad pinch that began with the page at its smallest
+/// zoom; the page still gets every event.
+fn pinch(state: &Rc<State>) -> gtk::GestureZoom {
+    let zoom = gtk::GestureZoom::new();
+    zoom.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let armed = Rc::new(Cell::new(false));
+    let scale = Rc::new(Cell::new(1.));
+    let (weak, began, from) = (Rc::downgrade(state), armed.clone(), scale.clone());
+    zoom.connect_begin(move |_, _| {
+        began.set(false);
+        from.set(1.);
+        let Some(state) = weak.upgrade() else { return };
+        let began = began.clone();
+        scripts::run(&state, Some(engine::page_scripts::PAGE_SCALE.to_owned()), move |_, _, answer| {
+            began.set(browser_core::gesture::unzoomed(engine::page_scripts::page_scale(&answer)));
+        });
+    });
+    let changed = scale.clone();
+    zoom.connect_scale_changed(move |_, s| changed.set(s));
+    let weak = Rc::downgrade(state);
+    zoom.connect_end(move |_, _| {
+        if armed.replace(false)
+            && let Some(state) = weak.upgrade()
+        {
+            state.emit(browser_core::gesture::PINCH_EVENT, json!({ "scale": scale.get() }));
+        }
+    });
+    zoom
+}
+
 /// A web view as the shell places it: `outer` holds the container of the state it shows, which
 /// another view can take over (`hand_off`); `None` outside the shell.
 pub struct TarnWebView(Rc<State>, Option<gtk::Box>);
@@ -1634,6 +1664,7 @@ impl TarnWebView {
             }
         });
         state.container().add_controller(pressed);
+        state.container().add_controller(pinch(&state));
         VIEWS.with_borrow_mut(|views| {
             views.retain(|v| v.strong_count() > 0);
             views.push(Rc::downgrade(&state));

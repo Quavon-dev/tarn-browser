@@ -427,6 +427,49 @@ impl Host {
         Some(EventMonitor(monitor))
     }
 
+    /// Calls `pinched(None)` when a trackpad pinch starts over a page in the host's window, a
+    /// WebKit view or Chromium's child window, and `pinched(Some(scale))` when it ends, `scale`
+    /// being the fingers' last spread over their first. The page still gets every event.
+    pub fn on_page_pinch(&self, pinched: impl Fn(Option<f64>) + 'static) -> Option<EventMonitor> {
+        use objc2_app_kit::NSEventPhase;
+        let host = self.view.clone();
+        let window = host.window()?.windowNumber();
+        let scale = std::cell::Cell::new(None::<f64>);
+        let handler = RcBlock::new(move |event: NonNull<NSEvent>| -> *mut NSEvent {
+            // SAFETY: AppKit passes a valid event for the duration of the handler.
+            let e = unsafe { event.as_ref() };
+            let phase = e.phase();
+            if phase == NSEventPhase::Began {
+                let in_child = MainThreadMarker::new().and_then(|mtm| e.window(mtm)).and_then(|w| w.parentWindow()).is_some_and(|p| p.windowNumber() == window);
+                // SAFETY: the handler runs on the main thread, and the superview is returned retained.
+                let over_page = in_child
+                    || (e.windowNumber() == window
+                        && unsafe { host.superview() }.is_some_and(|frame| {
+                            let point = frame.convertPoint_fromView(e.locationInWindow(), None);
+                            host.hitTest(point).is_some_and(|hit| !std::ptr::eq(Retained::as_ptr(&hit), Retained::as_ptr(&host)))
+                        }));
+                scale.set(over_page.then_some(1.));
+                if over_page {
+                    pinched(None);
+                }
+            }
+            if let Some(s) = scale.get() {
+                scale.set(Some(s * (1. + e.magnification())));
+            }
+            if phase == NSEventPhase::Ended {
+                if let Some(s) = scale.take() {
+                    pinched(Some(s));
+                }
+            } else if phase == NSEventPhase::Cancelled {
+                scale.set(None);
+            }
+            event.as_ptr()
+        });
+        // SAFETY: as in `on_navigation_buttons`.
+        let monitor = unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::Magnify, &handler) }?;
+        Some(EventMonitor(monitor))
+    }
+
     /// Calls `pressed` for Esc in the host's window, also while a web view has keyboard focus,
     /// and keeps the key from the page.
     pub fn on_escape(&self, pressed: impl Fn() + 'static) -> Option<EventMonitor> {

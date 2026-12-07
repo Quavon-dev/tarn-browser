@@ -643,6 +643,13 @@ fn pip_script(pick: &str, shown: &str, enter: &str) -> String {
 /// `lifecycle::Hang`'s ping: it reads nothing, and answers only once the page's main thread is free.
 pub const PING: &str = "return '';";
 
+/// The page's pinch zoom, 1 while it is not zoomed in; `page_scale` parses it.
+pub const PAGE_SCALE: &str = "return String(window.visualViewport ? visualViewport.scale : 1);";
+
+pub fn page_scale(answer: &str) -> f64 {
+    answer.parse().unwrap_or(1.)
+}
+
 /// Most UTF-16 units of the page's selection `SELECTED_TEXT` hands over.
 pub const SELECTION_MAX: usize = 64 * 1024;
 

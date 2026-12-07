@@ -396,6 +396,11 @@ impl WebView {
         both!(self, v => v.stop())
     }
 
+    /// The page's pinch zoom, 1 while it is not zoomed in.
+    pub fn page_scale(&self, done: impl Fn(f64) + 'static) {
+        both!(self, v => v.page_scale(done))
+    }
+
     pub fn zoom(&self) -> f64 {
         both!(self, v => v.zoom())
     }

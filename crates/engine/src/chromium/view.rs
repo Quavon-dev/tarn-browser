@@ -3700,6 +3700,11 @@ impl WebView {
         self.browser_host().map_or(1.0, |h| 1.2f64.powf(h.zoom_level()))
     }
 
+    /// The page's pinch zoom; 1 under Lockdown, where no script of Tarn's runs.
+    pub fn page_scale(&self, done: impl Fn(f64) + 'static) {
+        self.read_isolated(crate::page_scripts::PAGE_SCALE, move |answer| done(crate::page_scripts::page_scale(&answer)));
+    }
+
     pub fn page_colour(&self) -> Option<u32> {
         self.0.tab.page_colour.get()
     }

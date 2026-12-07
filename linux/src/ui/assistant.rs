@@ -172,7 +172,18 @@ pub fn attach(ui: Ui, pages: Vec<(Origin, Pill, Option<String>)>) {
         if matches!(pill, Pill::Selection { .. }) && !ui.assistant.get_untracked() {
             open(ui, false);
         }
-        ui.chat.ask_selection(Host(ui), origin, pill, command.as_deref());
+        match (&pill, command) {
+            (Pill::Page { .. }, Some(command)) => ui.chat.offer_page(Host(ui), origin, pill, &command),
+            (_, command) => ui.chat.ask_selection(Host(ui), origin, pill, command.as_deref()),
+        }
+    }
+}
+
+/// A pinch on the page: the chat opens with the page attached and Summarize in its question field.
+pub fn summarise(ui: Ui) {
+    open(ui, false);
+    if ui.assistant.get_untracked() {
+        act(ui, Browser::summarise_page);
     }
 }
 

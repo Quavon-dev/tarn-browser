@@ -379,6 +379,11 @@ If item 1 fails, the fallback is a sidebar in its own WebView2 with the stricter
 
 ## 8. Open risks
 
+- **No pinch to summarise:** Chromium takes a precision touchpad's pinch through DirectManipulation
+  inside its own child window, so no message for it reaches the shell's window hooks; the macOS
+  client sees the pinch through an AppKit event monitor (`engine::Host::on_page_pinch`), which has
+  no Windows counterpart.
+
 - **No sidebar calendar:** Windows offers its calendar store (`AppointmentManager.RequestStoreAsync`)
   only to packaged apps that declare the `appointments` capability, and Tarn ships unpackaged, so
   `platform::calendar` reports no store there: neither Settings nor the command palette offers

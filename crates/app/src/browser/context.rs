@@ -969,6 +969,15 @@ impl Browser {
             }
         }));
         let (tx, mut rx) = mpsc::unbounded();
+        self.page_pinch = self.host.as_ref().and_then(|h| h.on_page_pinch(move |scale| drop(tx.unbounded_send(scale))));
+        self._tasks.push(cx.spawn_in(window, async move |this, cx| {
+            while let Some(scale) = rx.next().await {
+                if this.update_in(cx, |b, window, cx| b.page_pinched(scale, window, cx)).is_err() {
+                    break;
+                }
+            }
+        }));
+        let (tx, mut rx) = mpsc::unbounded();
         self.page_clicks = self.host.as_ref().and_then(|h| h.on_page_mouse_down(move || drop(tx.unbounded_send(()))));
         self._tasks.push(cx.spawn_in(window, async move |this, cx| {
             while rx.next().await.is_some() {

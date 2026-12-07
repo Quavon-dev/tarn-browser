@@ -776,6 +776,12 @@ fn web_views(ui: Ui) -> View {
                         if &*event.name == "jsonText" {
                             return devtools::json_text(ui, key, event.data.clone());
                         }
+                        if &*event.name == browser_core::gesture::PINCH_EVENT {
+                            if read(ui, |b| b.pinch_summarises(key, &event.data)) == Some(true) {
+                                assistant::summarise(ui);
+                            }
+                            return;
+                        }
                         if &*event.name == "insertSnippet" {
                             if read(ui, |b| b.model.active == Some(key)) == Some(true) {
                                 tools::run(ui, tools::Command::InsertSnippet);

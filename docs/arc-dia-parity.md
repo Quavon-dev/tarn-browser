@@ -31,7 +31,7 @@ could reveal something about the user, so it may only come as an opt-in (AGENTS.
 | 6 | Developer Mode | The JSON viewer and the local-server list on iOS and Android |
 | 7 | ChatGPT in the command bar | Starting a chat from the address field: not confirmed |
 | 8 | Voice question ("Call Arc") | Windows (an offline recogniser); Android waits for a maintainer's decision on `RECORD_AUDIO`; Linux is a documented gap |
-| 9 | Pinch to summarise | macOS, Windows and Linux (iOS and Android have it) |
+| 9 | Pinch to summarise | Windows is a documented gap: Chromium takes a precision touchpad's pinch inside its own window |
 | 10 | Little Arc (small window for links from other apps) | iPad, which needs Apple's default-browser entitlement and a scene manifest NSH does not let Tarn set; iPhone is a documented gap |
 | 11 | Live Folders | Filled from a feed address only; no GitHub or Linear sign-in |
 | 12 | Web Inspector docked beside the page | Windows opens DevTools in its own window; on Linux Move Inspector to Other Side is not in the command palette (WebKitGTK gap) |
@@ -174,7 +174,7 @@ Counts are the rows of section 2, counted from the table by script; AI rows coun
 | Feature | Arc | Dia | Tarn status | Tarn clients | Evidence | Notes |
 |---|---|---|---|---|---|---|
 | Browse for Me (AI reads several pages, builds one) | Arc Search [S29][S30] | No mobile app found [S28] | missing | — | not found | Needs a search provider and an AI provider: opt-in with the user's own provider only |
-| Pinch to Summarize | Arc Search [S31] | — | partly (AI, opt-in) | iOS, And | `crates/browser-core/src/gesture.rs:126` (`PINCH_EVENT`), `Chat::offer_page` | A pinch-in on a page zoomed all the way out attaches it with Summarize ready; Send sends it. macOS, Windows and Linux: no trackpad pinch yet |
+| Pinch to Summarize | Arc Search [S31] | — | partly (AI, opt-in) | Mac, Linux, iOS, And | `crates/browser-core/src/gesture.rs:126` (`PINCH_EVENT`, `unzoomed`), `engine::Host::on_page_pinch`, `Chat::offer_page` | A pinch-in on a page zoomed all the way out attaches it with Summarize ready; Send sends it. Windows is a documented gap (`docs/windows-plan.md` §8) |
 | Call Arc (voice query) | Arc Search [S29] | — | partly (AI, opt-in) | Mac, iOS | `crates/browser-core/src/voice.rs:56`, `crates/engine/src/listen.rs` | Recognised on the device only (threat model S41). Linux: a documented gap, no on-device recogniser (`docs/nsh-plan.md` §6); Windows: no offline recogniser yet (SAPI dictation); Android: needs `RECORD_AUDIO`, which waits for a maintainer's decision (`docs/port-backlog.md:224`) |
 | Ad, tracker, pop-up and cookie-banner blocking on mobile | Arc Search [S32] | — | in | iOS, And (and desktop) | Shield, `mobile/app/src/filters.rs` | |
 | Blocked-count transparency | Arc Search [S33] | — | in | all | Shield card, `crates/browser-core/src/shield_card.rs` | |
@@ -216,7 +216,6 @@ Counts are the rows of section 2, counted from the table by script; AI rows coun
 4. **Developer Mode on iOS and Android** — small to medium: the JSON viewer and local-server list from `crates/devkit` in `mobile/app`.
 5. **Shortcut rebinding on iOS and Android** — small: the editor the desktop has, over `browser_core::shortcuts`, for hardware keyboards.
 6. **Ask by voice on Windows** — medium: an offline recogniser behind `engine::listen`.
-7. **Pinch to summarise on desktop** — small, if the trackpad reports a pinch past the page's minimum zoom.
 
 Per-site JavaScript and the calendar are built. Live Folders from GitHub or Linear would contact them with the user's account (hard rule 8), so they are not planned without a maintainer's exception.
 

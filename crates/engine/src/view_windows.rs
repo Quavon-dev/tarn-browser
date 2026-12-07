@@ -329,6 +329,10 @@ impl WebView {
         self.view.zoom()
     }
 
+    pub fn page_scale(&self, done: impl Fn(f64) + 'static) {
+        self.view.page_scale(done);
+    }
+
     pub fn page_colour(&self) -> Option<u32> {
         None
     }

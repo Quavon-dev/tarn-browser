@@ -291,6 +291,39 @@ fn a_selection_and_a_loaded_tab_reach_the_assistant_and_a_sleeping_tab_is_never_
 }
 
 #[test]
+fn a_pinch_at_the_smallest_zoom_offers_a_summary_only_where_the_assistant_may_see_the_page() {
+    use browser_core::assistant::Pill;
+    let (_dir, mut b) = browser();
+    let key = b.model.active.unwrap();
+    visit(&mut b, key, "https://news.test/a");
+    let pinch = |scale: f64| json!({ "scale": scale });
+    assert!(!b.pinch_summarises(key, &pinch(0.4)), "nothing while AI is off");
+    let profile = b.model.profile().unwrap().1;
+    b.core.disk.set_profile_ai(profile, true).unwrap();
+    assert!(b.pinch_summarises(key, &pinch(0.4)));
+    assert!(!b.pinch_summarises(key, &pinch(0.9)), "a small pinch is not enough");
+
+    b.outbox.clear();
+    b.summarise_page();
+    let seq = asked(&b, "readText")[0]["seq"].as_u64().unwrap();
+    b.on_event(key, "pageText", &json!({ "seq": seq, "url": "https://news.test/a", "text": "story" }));
+    let (_, pill, command) = b.assistant_pages.pop().unwrap();
+    assert!(matches!(pill, Pill::Page { ref text, .. } if text == "story"));
+    assert_eq!(command.as_deref(), Some(browser_core::assistant::commands::SUMMARIZE));
+
+    let other = b.new_tab("https://b.test/").unwrap();
+    b.activate(key);
+    assert!(!b.pinch_summarises(other, &pinch(0.4)), "only the page on screen");
+    b.set_site_level(Some(ShieldLevel::Lockdown));
+    assert!(!b.pinch_summarises(key, &pinch(0.4)), "never on a Lockdown page");
+    b.set_site_level(None);
+    b.private_space();
+    let private = b.model.active.unwrap();
+    visit(&mut b, private, "https://news.test/a");
+    assert!(!b.pinch_summarises(private, &pinch(0.4)), "never in a private space");
+}
+
+#[test]
 fn page_text_is_kept_only_when_switched_on_and_never_in_private() {
     let (_dir, mut b) = browser();
     let key = b.model.active.unwrap();

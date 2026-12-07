@@ -131,6 +131,12 @@ pub fn summarises(scale: f64) -> bool {
     scale.is_finite() && scale > 0. && scale <= SUMMARY_PINCH
 }
 
+/// Whether a desktop page whose pinch zoom is `page_scale` sits at its smallest zoom, so a pinch
+/// that starts there may summarise it.
+pub fn unzoomed(page_scale: f64) -> bool {
+    page_scale.is_finite() && page_scale <= 1.01
+}
+
 pub fn by_user(dragged: bool, holding: bool, since_release_ms: u64, since_last_ms: u64) -> bool {
     dragged && (holding || (since_release_ms <= FLING_MS && since_last_ms <= FLING_GAP_MS))
 }
@@ -427,6 +433,13 @@ mod tests {
         assert!(!summarises(0.8), "a small pinch is not enough");
         assert!(!summarises(1.4), "a spread is not a pinch-in");
         assert!(!summarises(0.) && !summarises(f64::NAN) && !summarises(-0.5));
+    }
+
+    #[test]
+    fn only_a_page_at_its_smallest_zoom_is_unzoomed() {
+        assert!(unzoomed(1.) && unzoomed(1.005));
+        assert!(!unzoomed(1.5), "a zoomed-in page pinches back first");
+        assert!(!unzoomed(f64::NAN));
     }
 
     #[test]

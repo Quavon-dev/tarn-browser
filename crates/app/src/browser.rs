@@ -150,8 +150,11 @@ pub(crate) enum Msg {
     Handover(TabKey, std::rc::Weak<WebView>, Option<engine::handover::Storage>),
     /// A page's article (`probe`: whether it has one), for the reader.
     Article(TabKey, Url, bool, String),
-    /// A page or another tab read for the assistant: the tab, who asked and the pill.
-    AssistantPill(TabKey, browser_core::assistant::Origin, browser_core::assistant::Pill),
+    /// A page or another tab read for the assistant: the tab, who asked, the pill and the command
+    /// to put in an empty question field once the chat holds it.
+    AssistantPill(TabKey, browser_core::assistant::Origin, browser_core::assistant::Pill, Option<&'static str>),
+    /// A pinch started on the tab's page at its smallest zoom.
+    PinchUnzoomed(TabKey),
     /// The selection a tab's menu asked the assistant about: the tab, who asked, the page it was
     /// read from, the raw text and the command.
     AssistantSelection(TabKey, browser_core::assistant::Origin, String, String, Option<String>),
@@ -416,6 +419,9 @@ pub struct Browser {
     pub(crate) slide: Option<crate::sidebar::Slide>,
     nav_buttons: Option<engine::menu::EventMonitor>,
     page_clicks: Option<engine::menu::EventMonitor>,
+    page_pinch: Option<engine::menu::EventMonitor>,
+    /// The tab a trackpad pinch started on while its page sat at its smallest zoom.
+    pub(crate) pinch_from: Option<TabKey>,
     pub profile_editor: Option<crate::profiles::ProfileEditor>,
     pub renaming: Option<crate::groups::Rename>,
     pub peek: crate::peek::Peek,
@@ -575,7 +581,8 @@ impl Browser {
                     Msg::Zap(key, page, selector) => b.zap_picked(key, page, selector, cx),
                     Msg::Article(key, url, probe, text) => b.on_article(key, url, probe, text, window, cx),
                     Msg::Peek(generation, event) => b.on_peek_event(generation, event, window, cx),
-                    Msg::AssistantPill(key, origin, pill) => b.add_read_pill(key, origin, pill, cx),
+                    Msg::AssistantPill(key, origin, pill, command) => b.add_read_pill(key, origin, pill, command, cx),
+                    Msg::PinchUnzoomed(key) => b.pinch_unzoomed(key),
                     Msg::PeekSummary(generation, origin, pill) => b.peek_summary(generation, origin, pill, window, cx),
                     Msg::Browse(generation, event) => b.on_browse_event(generation, event, cx),
                     Msg::BrowseRead(generation, url, title, answer) => b.browse_read(generation, &url, &title, &answer, cx),
@@ -694,6 +701,8 @@ impl Browser {
             slide: None,
             nav_buttons: None,
             page_clicks: None,
+            page_pinch: None,
+            pinch_from: None,
             profile_editor: None,
             renaming: None,
             peek: Default::default(),

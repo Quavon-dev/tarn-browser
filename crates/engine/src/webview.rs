@@ -1093,6 +1093,11 @@ impl WebView {
         unsafe { self.view.pageZoom() }
     }
 
+    pub fn page_scale(&self, done: impl Fn(f64) + 'static) {
+        // SAFETY: main-thread read of a live web view.
+        done(unsafe { self.view.magnification() });
+    }
+
     pub fn page_colour(&self) -> Option<u32> {
         // SAFETY: main-thread read of a live web view's colour, converted to a new sRGB colour it owns.
         let color = unsafe { self.view.underPageBackgroundColor().colorUsingColorSpace(&objc2_app_kit::NSColorSpace::sRGBColorSpace()) }?;
