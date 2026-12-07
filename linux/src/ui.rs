@@ -551,7 +551,7 @@ pub fn show(ui: Ui, panel: Panel) {
 
 fn tab_menu(ui: Ui, key: TabKey) {
     ui.tab_menu.set(Some(key));
-    if matches!(ui.panel.get_untracked(), Panel::Tab | Panel::PageCapture | Panel::PageMore) {
+    if ui.panel.get_untracked() == Panel::Tab {
         act(ui, |_| {});
     } else {
         show(ui, Panel::Tab);
@@ -703,7 +703,7 @@ fn web_views(ui: Ui) -> View {
                 });
                 let rect = move || item.with(|v| split::view_rect(ui, key, v.active, v.pane));
                 native(webview::NAME)
-                    .prop("tab", JsonValue::from(format!("{}-{}", key.private, key.id)))
+                    .prop("tab", JsonValue::from(crate::snapshot::view_tab(key)))
                     .prop("extensions", JsonValue::from(item.with_untracked(|v| v.extensions)))
                     .prop("profile", move || JsonValue::from(item.with(|v| v.profile.clone())))
                     .prop("level", move || JsonValue::from(item.with(|v| v.level.clone())))
@@ -3450,7 +3450,13 @@ fn new_window(ui: Ui) {
 
 pub(crate) fn tear_off(ui: Ui, key: TabKey) {
     let mut torn = None;
-    act(ui, |b| torn = b.tear_off(key));
+    act(ui, |b| {
+        torn = b.tear_off(key);
+        if torn.is_some() {
+            let tab = crate::snapshot::view_tab(key);
+            webview::hand_off(&tab, &tab);
+        }
+    });
     if let Some((row, torn)) = torn {
         open_browser_window(row, Some(torn));
     }

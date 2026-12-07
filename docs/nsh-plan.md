@@ -459,18 +459,16 @@ Extensions & AI, Advanced), each with its panes under More and one search over a
 the Mac's cross-fade;
 the History, Downloads, Reading List and Archived Tabs panels replace the page, so they do not grow in, though moving
 between Library pages slides them in from the side as on macOS; memory per tab only where the web
-process can be told apart; Open in Tab of a link peek, and Open in Tarn of the mini window for a link
-from another app, load the page again in the new tab, since an NSH native component cannot yet hand its
-WebKit view to another, so the page's back history stays behind; the Ctrl+Tab switcher shows no page
+process can be told apart; the Ctrl+Tab switcher shows no page
 snapshots and the startup and frame trace is not wired yet. Those not built yet are in
 `docs/port-backlog.md`. Gap: no page translation. Linux desktops have no on-device translation
 service and WebKitGTK has none, and fetching a translation model would be a new connection
 (`AGENTS.md` hard rule 8), so Linux offers no Translate notice. Gap: no web process started ahead for a new tab. WebKitGTK 6
 (2.54) has no API to prewarm a web process; WebKit's prewarming of the macOS client is not exposed by
 `WebKitWebContext` or `WebKitNetworkSession`, so a new tab waits for its process to start. Gap: no
-Move Inspector to Other Side. WebKitGTK's `WebKitWebInspector` docks the inspector in the view or
-opens it in a window of its own (`attach`, `detach`) and offers no side to dock on; Show or Hide
-Inspector is offered. Gap: no
+Move Inspector to Other Side in the command palette. The inspector's own toolbar docks it to the left,
+right or bottom of the page or opens it in a window of its own, but WebKitGTK's `WebKitWebInspector`
+can only attach or detach it and has no call that picks the side; Show or Hide Inspector is offered. Gap: no
 Passkeys and security keys switch. WebKitGTK 2.54 exposes no WebAuthn to pages
 (`PublicKeyCredential` and `navigator.credentials` are undefined) and lists no feature that turns
 it on, so pages cannot sign in with passkeys and the switch would have nothing to turn on.
