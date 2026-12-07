@@ -855,8 +855,11 @@ impl Model {
         self.spaces.get(ix).is_some_and(|s| holds(s, key, self.profile_of(core, key)))
     }
 
-    /// The other spaces the tab can move to.
+    /// The other spaces the tab can move to; none for a favorite shown from another space.
     pub fn move_targets<D: WebsiteData>(&self, core: &Core<D>, key: TabKey) -> Vec<usize> {
+        if self.foreign(key) {
+            return Vec::new();
+        }
         let profile = self.profile_of(core, key);
         self.spaces.iter().enumerate().filter(|(ix, s)| *ix != self.space_ix && holds(s, key, profile)).map(|(ix, _)| ix).collect()
     }
@@ -921,9 +924,9 @@ impl Model {
     }
 
     /// Moves the tab's row to the space at `ix` with the page it shows; false when that space
-    /// belongs to another profile.
+    /// belongs to another profile or the tab is a favorite shown from another space.
     pub fn move_to_space<D: WebsiteData>(&self, core: &Core<D>, key: TabKey, ix: usize, url: &str) -> bool {
-        let Some(tab) = self.tab(key).filter(|_| self.same_profile(core, key, ix)) else { return false };
+        let Some(tab) = self.tab(key).filter(|_| !self.foreign(key) && self.same_profile(core, key, ix)) else { return false };
         let store = core.store(key.private);
         store.update_tab_page(key.id, url, &tab.title).ok();
         store.move_tab_to_space(key.id, self.spaces[ix].space.id).is_ok()
@@ -1739,6 +1742,7 @@ mod tests {
         let onto_foreign = DropAt::before(&model, foreign).unwrap();
         assert!(drop_tab(&mut model, &core, loose, onto_foreign).is_none());
         assert!(land_on(&mut model, &core, own, foreign).is_none() && land_on(&mut model, &core, foreign, own).is_none());
+        assert!(model.move_targets(&core, foreign).is_empty() && !model.move_to_space(&core, foreign, 0, "https://b.test/"));
         assert_eq!(core.disk.tabs(b).unwrap(), before, "the other space's rows are untouched");
         assert!(drop_tab(&mut model, &core, loose, DropAt::zone(TabKind::Tile, None, None)).is_some(), "an own tab still moves");
     }
