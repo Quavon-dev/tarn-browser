@@ -81,14 +81,24 @@ pub(crate) fn detail(cost: Option<Cost>, asleep: bool) -> String {
 const WEB_CONTENT: &str = "com.apple.WebKit.WebContent";
 
 /// Whether a page process that outlived its closed tab is still spinning and may be killed: `stuck`
-/// since the tab went, the same process (not a reused id), a WebKit page process and no view left
-/// that could be using it.
+/// since the tab went, the same process (not a reused id), a WebKit page process or this bundle's
+/// Chromium renderer, and no view left that could be using it.
 #[cfg(any(target_os = "macos", test))]
 fn should_end(cpu_before_ns: u64, cpu_after_ns: u64, waited: Duration, same_start: bool, executable: Option<&Path>, in_use: bool) -> bool {
     !in_use
         && same_start
         && engine::lifecycle::stuck(cpu_before_ns, cpu_after_ns, waited)
-        && executable.and_then(Path::file_name).is_some_and(|name| name == WEB_CONTENT)
+        && executable.is_some_and(|e| e.file_name().is_some_and(|name| name == WEB_CONTENT) || chromium_renderer(e))
+}
+
+#[cfg(all(target_os = "macos", feature = "chromium"))]
+fn chromium_renderer(executable: &Path) -> bool {
+    engine::chromium::renderer_helper(executable)
+}
+
+#[cfg(not(all(target_os = "macos", feature = "chromium")))]
+fn chromium_renderer(_executable: &Path) -> bool {
+    false
 }
 
 /// Ends the page process of a view that was just dropped if it keeps running a loop: WebKit can
@@ -171,6 +181,17 @@ mod tests {
         assert!(!should_end(0, busy, wait, true, Some(Path::new("/usr/bin/yes")), false));
         assert!(!should_end(0, busy, wait, true, Some(Path::new("/S/com.apple.WebKit.WebContent.CaptivePortal")), false));
         assert!(!should_end(0, busy, wait, true, None, false));
+        assert!(
+            !should_end(
+                0,
+                busy,
+                wait,
+                true,
+                Some(Path::new("/tmp/x.app/Contents/Frameworks/tarn Helper (Renderer).app/Contents/MacOS/tarn Helper (Renderer)")),
+                false
+            ),
+            "only this bundle's renderer"
+        );
         assert!(!should_end(0, busy, wait * 2, true, web, false), "a late check measures the time it really waited");
     }
 
