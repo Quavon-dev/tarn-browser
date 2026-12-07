@@ -1028,6 +1028,7 @@ pub(super) fn sidebar_rows(ui: Ui) -> Vec<AnyElement> {
     use browser_core::prefs::{DIM_SLEEPING, PULL_REQUEST_GROUP, SIDEBAR_BOOKMARKS, SIDEBAR_CARDS, SIDEBAR_CHATS, TileShape, UNREAD_DOTS};
     use browser_core::settings::{GROUPS_NOTE, PREVIEWS_NOTE, UNREAD_NOTE};
     vec![
+        super::calendar::settings_line(ui),
         switch_line(ui, PULL_REQUEST_GROUP, "Group pull requests", "Pull and merge request tabs you open from now on gather under the pinned tabs."),
         mac_only(ui, move || choice_row("Pinned sites", TileShape::NOTE, tile_shape_choice(ui))),
         mac_only(ui, move || {

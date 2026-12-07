@@ -112,6 +112,20 @@ fn address(ui: Ui) -> View {
     view().flex_row().items_center().gap_1().px(px(2.)).child(pill).child(themed(move || extensions::buttons(ui)))
 }
 
+/// Today's events at the top of the sidebar, while the profile has the calendar on (S36).
+pub(super) fn calendar(ui: Ui) -> AnyElement {
+    tarn_nsh_shared::calendar::section(
+        &crate::calendar::SOURCE_EDS,
+        ui.calendar,
+        move || ui.snap.with(|s| s.calendar),
+        move |url| {
+            act(ui, |b| {
+                b.open_link_tab(url.as_str(), false);
+            });
+        },
+    )
+}
+
 /// The profile's latest assistant chats under a header that folds them and starts a new one.
 pub(super) fn chats(ui: Ui) -> AnyElement {
     themed(move || {

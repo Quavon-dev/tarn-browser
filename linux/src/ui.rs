@@ -167,6 +167,7 @@ pub enum Panel {
 pub struct Ui {
     window: u64,
     chat: tarn_nsh_shared::assistant::Chat,
+    calendar: tarn_nsh_shared::calendar::Calendar,
     assistant: Signal<bool>,
     snap: Signal<Snapshot>,
     /// The tabs and tiles changes added to the space on screen, which come in moving once.
@@ -1413,6 +1414,7 @@ fn sidebar(ui: Ui, card: bool) -> View {
         .gap(px(2.))
         .px_1()
         .pb_2()
+        .child(chrome::calendar(ui))
         .child(chrome::chats(ui))
         .child(chrome::bookmarks(ui))
         .child(sidebar_rows(ui, true, seen))
@@ -2040,6 +2042,24 @@ fn compact_address(ui: Ui) -> View {
             )
         }))
         .child(share_chip(ui, hovered))
+}
+
+/// Turns the sidebar calendar on or off in the window's profile, for every window, or says why not.
+pub(super) fn set_calendar(ui: Ui, on: bool) {
+    let source = &crate::calendar::SOURCE_EDS;
+    let Some((private, profile)) = read(ui, |b| b.model.profile().map(|(private, id)| (private || b.model.burner_shown(), id))).flatten() else { return };
+    match ui.calendar.set(source, &core().disk, profile, private, on) {
+        Ok(ask) => {
+            if ask {
+                ui.calendar.ask(source);
+            }
+            for other in WINDOWS.with_borrow(Vec::clone) {
+                other.calendar.forget();
+                act(other, |_| ());
+            }
+        }
+        Err(why) => act(ui, |b| b.show_toast(why, None)),
+    }
 }
 
 /// Sets an app-wide switch and redraws every window with it.
@@ -3644,6 +3664,7 @@ fn ui_for(window: u64, mut browser: Browser) -> Ui {
     let ui = Ui {
         window,
         chat: tarn_nsh_shared::assistant::Chat::new(),
+        calendar: tarn_nsh_shared::calendar::Calendar::new(),
         assistant: signal(false),
         open: signal(true),
         snap: signal(Snapshot::default()),

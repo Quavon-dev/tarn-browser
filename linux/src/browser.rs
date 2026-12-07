@@ -210,6 +210,8 @@ pub struct Browser {
     pub deck: Option<deck::Deck>,
     pub bar_swipe: deck::BarSwipe,
     pub peek_outbox: Vec<(&'static str, Value)>,
+    /// Whether the sidebar calendar is on in a profile, by the settings revision it was read at.
+    pub calendar_shown: std::cell::Cell<Option<(Id, u64, bool)>>,
     /// The page Summarise read in the peek, for the window's chat to summarise.
     pub peek_summary: Option<(browser_core::assistant::Origin, browser_core::assistant::Pill)>,
     pub(crate) clip: Option<browser_core::easel::PendingClip>,
@@ -344,6 +346,7 @@ impl Browser {
             deck: None,
             bar_swipe: Default::default(),
             peek_outbox: Vec::new(),
+            calendar_shown: std::cell::Cell::new(None),
             peek_summary: None,
             clip: None,
             page_fullscreen: Default::default(),

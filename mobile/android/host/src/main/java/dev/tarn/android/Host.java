@@ -115,6 +115,26 @@ final class Host {
         return Translation.answer(request);
     }
 
+    static int calendarAccess() {
+        return Calendars.access();
+    }
+
+    static int askCalendar() {
+        return Calendars.ask();
+    }
+
+    static int calendarAnswer() {
+        return Calendars.answer();
+    }
+
+    static int calendarOffset(String seconds) {
+        return Calendars.utcOffset(seconds);
+    }
+
+    static String calendarEvents(String from, String to) {
+        return Calendars.events(from, to);
+    }
+
     /** 1 on a tablet, where a link from another app may open in a mini window ({@link MiniActivity}). */
     static int miniWindows() {
         return app != null && app.getResources().getConfiguration().smallestScreenWidthDp >= 600 ? 1 : 0;

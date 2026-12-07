@@ -106,6 +106,28 @@ fn toggle(switch: Switch, name: &str, about: &str, more: Option<&str>) -> View {
         .child(view().px_3().child(about_note(about.to_owned(), more)))
 }
 
+/// The sidebar calendar's switch for the window's profile, where the session has a calendar
+/// store, outside a private space and a burner tab.
+fn calendar_row(ui: Ui) -> View {
+    let available = (crate::calendar::SOURCE_EDS.access)() != browser_core::calendar::Access::Unavailable;
+    let profile = read(ui, |b| b.model.profile().filter(|(private, _)| !private && !b.model.burner_shown()).map(|(_, id)| id)).flatten().filter(|_| available);
+    let Some(profile) = profile else { return view() };
+    let saved = move || super::core().disk.calendar_on(profile).unwrap_or(false);
+    let on = signal(saved());
+    view()
+        .flex_col()
+        .pb_2()
+        .child(tarn_nsh_shared::controls::switch_row(
+            browser_core::calendar::LABEL,
+            move || on.get(),
+            move || {
+                super::set_calendar(ui, !on.get_untracked());
+                on.set(saved());
+            },
+        ))
+        .child(view().px_3().child(about_note(browser_core::calendar::NOTE.to_owned(), None)))
+}
+
 fn about_note(about: String, more: Option<&str>) -> AnyElement {
     match more {
         Some(more) => note_more(about, more.to_owned()).into_element(),
@@ -176,6 +198,7 @@ fn layout(ui: Ui) -> Layout {
             ),
             toggle(SIDEBAR_CHATS, "Chats", "Your latest assistant chats under the pinned sites, while the profile's AI is on.", None),
             toggle(SIDEBAR_BOOKMARKS, "Bookmarks", "The profile's bookmarks and folders, folded until you open them.", None),
+            calendar_row(ui),
             toggle(UNREAD_DOTS, "Mark changed tabs", UNREAD_NOTE.0, Some(UNREAD_NOTE.1)),
             toggle(PULL_REQUEST_GROUP, "Group pull requests", "Pull and merge request tabs you open from now on gather under the pinned tabs.", None),
             toggle(DIM_SLEEPING, "Dim sleeping tabs", "Grey out the icons of tabs that sleep to save memory, with a moon beside them.", None),

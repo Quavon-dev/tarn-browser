@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #[cfg(target_os = "ios")]
+pub mod calendar;
+#[cfg(target_os = "ios")]
 mod component;
 #[cfg(target_os = "ios")]
 mod cookies;

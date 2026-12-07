@@ -17,6 +17,7 @@
       "NSCameraUsageDescription": "A website you visit asks to use the camera.",
       "NSMicrophoneUsageDescription": "A website you visit asks to use the microphone.",
       "NSFaceIDUsageDescription": "Tarn asks for Face ID before it trusts a site's certificate you confirmed.",
+      "NSCalendarsFullAccessUsageDescription": "If you turn on the calendar in the sidebar, Tarn shows today's events from your calendars there. They stay on this device.",
       "NSUserActivityTypes": ["de.quavon.tarn.mini"],
       "UTExportedTypeDeclarations": [
         {

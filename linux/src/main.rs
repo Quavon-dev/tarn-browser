@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 mod browser;
+mod calendar;
 mod controls;
 mod data;
 mod desktop;

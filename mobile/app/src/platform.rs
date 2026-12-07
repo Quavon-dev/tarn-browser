@@ -129,6 +129,34 @@ impl ai::Transport for Unavailable {
     }
 }
 
+#[cfg(target_os = "ios")]
+pub static CALENDAR: tarn_nsh_shared::calendar::Source = tarn_nsh_shared::calendar::Source {
+    access: tarn_mobile_ios::calendar::access,
+    request: tarn_mobile_ios::calendar::request,
+    events: tarn_mobile_ios::calendar::events,
+    utc_offset: tarn_mobile_ios::calendar::utc_offset,
+    denied: "Tarn may not read your calendar. Allow it in Settings › Privacy & Security › Calendars.",
+};
+
+#[cfg(target_os = "android")]
+pub static CALENDAR: tarn_nsh_shared::calendar::Source = tarn_nsh_shared::calendar::Source {
+    access: tarn_mobile_android::calendar::access,
+    request: tarn_mobile_android::calendar::request,
+    events: tarn_mobile_android::calendar::events,
+    utc_offset: tarn_mobile_android::calendar::utc_offset,
+    denied: "Tarn may not read your calendar. Allow it in Settings › Apps › Tarn › Permissions.",
+};
+
+/// A build for neither phone has no calendar to read.
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+pub static CALENDAR: tarn_nsh_shared::calendar::Source = tarn_nsh_shared::calendar::Source {
+    access: || browser_core::calendar::Access::Unavailable,
+    request: |done| done(false),
+    events: |_, _| Vec::new(),
+    utc_offset: |_| 0,
+    denied: "",
+};
+
 pub struct Transport;
 
 impl Hop for Transport {

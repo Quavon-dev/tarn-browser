@@ -8,11 +8,15 @@
 use store::{Id, Store};
 use url::Url;
 
+pub mod ical;
+
 pub const LABEL: &str = "Calendar in sidebar";
-pub const NOTE: &str = "Shows today's events from your computer's calendar in this profile's sidebar. Tarn reads them only from the system's calendar, after its permission prompt, keeps them only in memory and contacts nobody for them.";
+/// The switch's name on a phone, which shows the calendar on the start page.
+pub const START_LABEL: &str = "Calendar on start page";
+pub const NOTE: &str = "Shows today's events from your device's calendar in this profile. Tarn reads them only from the system's calendar, after its permission prompt, keeps them only in memory and contacts nobody for them.";
 pub const PRIVATE: &str = "The calendar is not shown in a private space.";
 pub const DENIED: &str = "Tarn may not read your calendar. Allow it in System Settings › Privacy & Security › Calendars.";
-pub const UNAVAILABLE: &str = "This computer has no calendar Tarn can read.";
+pub const UNAVAILABLE: &str = "This device has no calendar Tarn can read.";
 pub const NONE_LEFT: &str = "Nothing else today.";
 pub const TITLE: &str = "Today";
 const UNTITLED: &str = "Untitled event";
@@ -20,7 +24,7 @@ const UNTITLED: &str = "Untitled event";
 pub const REFRESH_SECS: i64 = 60;
 const MAX_EVENTS: usize = 50;
 const MAX_TITLE: usize = 200;
-const DAY: i64 = 24 * 60 * 60;
+pub(crate) const DAY: i64 = 24 * 60 * 60;
 
 /// An event as the system's calendar store gives it; times are seconds since the epoch.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -41,6 +45,50 @@ pub struct Row {
     pub time: String,
     pub now: bool,
     pub link: Option<Url>,
+}
+
+/// What the system lets Tarn read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Access {
+    /// The system has not asked the user yet.
+    Unasked,
+    Granted,
+    Denied,
+    /// This system has no calendar store Tarn can read.
+    Unavailable,
+}
+
+/// Today's events read for one profile, kept in memory while the calendar is shown; dropped
+/// with it (`Reads::default()`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Reads {
+    profile: Option<Id>,
+    read_at: i64,
+    events: Vec<Event>,
+    reading: bool,
+}
+
+impl Reads {
+    /// Whether `profile`'s events should be read now: none read for it yet, or a refresh old.
+    pub fn due(&self, profile: Id, now: i64) -> bool {
+        !self.reading && (self.profile != Some(profile) || !(self.read_at..self.read_at + REFRESH_SECS).contains(&now))
+    }
+
+    pub fn start(&mut self) {
+        self.reading = true;
+    }
+
+    /// Keeps what a read started with `start` found; a read the calendar was dropped during is ignored.
+    pub fn finish(&mut self, profile: Id, now: i64, events: Vec<Event>) {
+        if self.reading {
+            *self = Self { profile: Some(profile), read_at: now, events, reading: false };
+        }
+    }
+
+    /// The agenda once `profile`'s events have been read.
+    pub fn rows(&self, profile: Id, now: i64, offset: impl Fn(i64) -> i64) -> Option<Vec<Row>> {
+        (self.profile == Some(profile)).then(|| agenda(&self.events, now, offset))
+    }
 }
 
 /// Whether the profile has the calendar on: off until the user turns it on, and never in a
@@ -115,6 +163,23 @@ mod tests {
         assert!(!shown(&store, other, false), "only in the profile where it was turned on");
         let private = store.create_profile("Private", "u-p", true).unwrap().id;
         assert!(store.set_calendar(private, true).is_err());
+    }
+
+    #[test]
+    fn events_are_read_once_a_refresh_and_a_dropped_calendar_ignores_a_late_read() {
+        let (a, b) = (Id::from(1), Id::from(2));
+        let mut reads = Reads::default();
+        assert!(reads.due(a, 100) && reads.rows(a, 100, |_| 0).is_none());
+        reads.start();
+        assert!(!reads.due(a, 100), "one read at a time");
+        reads.finish(a, 100, vec![event("Call", 200, 300)]);
+        assert_eq!(reads.rows(a, 150, |_| 0).map(|r| r.len()), Some(1));
+        assert!(reads.rows(b, 150, |_| 0).is_none(), "only the profile it was read for");
+        assert!(!reads.due(a, 100 + REFRESH_SECS - 1) && reads.due(a, 100 + REFRESH_SECS) && reads.due(b, 101));
+        reads.start();
+        reads = Reads::default();
+        reads.finish(a, 160, vec![event("Late", 200, 300)]);
+        assert!(reads.rows(a, 160, |_| 0).is_none(), "a read that ends after the calendar was dropped keeps nothing");
     }
 
     #[test]

@@ -14,6 +14,22 @@ impl Browser {
         self.pref(prefs::SIDEBAR_TOOLBAR) && self.tab_placement == browser_core::layout::TabPlacement::Side
     }
 
+    /// The profile whose sidebar shows today's events: the calendar is on there, and never in a
+    /// private space or a burner tab (S36).
+    pub fn calendar_profile(&self) -> Option<Id> {
+        let (private, profile) = self.model.profile().filter(|(private, _)| !private && !self.model.burner_shown())?;
+        let rev = self.core.disk.settings_changes();
+        let on = match self.calendar_shown.get() {
+            Some((p, r, on)) if p == profile && r == rev => on,
+            _ => {
+                let on = browser_core::calendar::shown(&self.core.disk, profile, private);
+                self.calendar_shown.set(Some((profile, rev, on)));
+                on
+            }
+        };
+        on.then_some(profile)
+    }
+
     /// The profile's latest chats, while its AI is on, it is not private and the sidebar shows them.
     pub fn sidebar_chats(&self) -> Option<Vec<ChatRow>> {
         if !self.pref(prefs::SIDEBAR_CHATS) {
