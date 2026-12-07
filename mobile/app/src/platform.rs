@@ -72,6 +72,7 @@ pub static ASSISTANT: tarn_nsh_shared::assistant::Platform = tarn_nsh_shared::as
     keyring: "the Keychain on this device",
     ollama_gap: Some("Ollama does not run on iOS."),
     on_device: ON_DEVICE,
+    link_preview: false,
 };
 
 #[cfg(target_os = "android")]
@@ -81,6 +82,7 @@ pub static ASSISTANT: tarn_nsh_shared::assistant::Platform = tarn_nsh_shared::as
     keyring: "the Android Keystore",
     ollama_gap: Some("Android sends assistant requests over HTTPS only, and Ollama answers over plain HTTP."),
     on_device: None,
+    link_preview: false,
 };
 
 /// A build for neither phone keeps no key and sends nothing.
@@ -91,6 +93,7 @@ pub static ASSISTANT: tarn_nsh_shared::assistant::Platform = tarn_nsh_shared::as
     keyring: "this build's secret store",
     ollama_gap: Some("This build has no network transport."),
     on_device: None,
+    link_preview: false,
 };
 
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
