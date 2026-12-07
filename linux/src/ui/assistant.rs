@@ -180,7 +180,7 @@ pub fn attach(ui: Ui, pages: Vec<(Origin, Pill, Option<String>)>) {
 }
 
 /// A pinch on the page: the chat opens with the page attached and Summarize in its question field.
-pub fn summarise(ui: Ui) {
+pub fn summarise_page(ui: Ui) {
     open(ui, false);
     if ui.assistant.get_untracked() {
         act(ui, Browser::summarise_page);

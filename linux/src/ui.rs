@@ -778,7 +778,7 @@ fn web_views(ui: Ui) -> View {
                         }
                         if &*event.name == browser_core::gesture::PINCH_EVENT {
                             if read(ui, |b| b.pinch_summarises(key, &event.data)) == Some(true) {
-                                assistant::summarise(ui);
+                                assistant::summarise_page(ui);
                             }
                             return;
                         }
