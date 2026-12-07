@@ -1437,6 +1437,14 @@ impl SettingsWindow {
                                         ))
                                         .child(self.pref_row(
                                             false,
+                                            Pref::FavoritesEverywhere,
+                                            "Favorites in every space",
+                                            browser_core::settings::FAVORITES_NOTE,
+                                            s.prefs.get(Pref::FavoritesEverywhere),
+                                            cx,
+                                        ))
+                                        .child(self.pref_row(
+                                            false,
                                             Pref::UnreadDots,
                                             "Mark changed tabs",
                                             browser_core::settings::UNREAD_NOTE,

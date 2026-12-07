@@ -123,6 +123,7 @@ actions!(
         ToggleSidebarToolbar,
         ToggleSidebarChats,
         ToggleSidebarBookmarks,
+        ToggleFavoritesEverywhere,
         ToggleGlassDesign,
         NextSearchEffect,
         NextBackdrop,
@@ -163,6 +164,7 @@ pub(crate) fn command_action(command: browser_core::palette::Command) -> Option<
         C::SidebarToolbar => &ToggleSidebarToolbar,
         C::SidebarChats => &ToggleSidebarChats,
         C::SidebarBookmarks => &ToggleSidebarBookmarks,
+        C::FavoritesEverywhere => &ToggleFavoritesEverywhere,
         C::GlassDesign => &ToggleGlassDesign,
         C::NextSearchEffect => &NextSearchEffect,
         C::NextBackdrop => &NextBackdrop,
@@ -569,6 +571,9 @@ impl Browser {
             .on_action(
                 cx.listener(|b, _: &ToggleSidebarBookmarks, _, cx| b.set_pref(prefs::Pref::SidebarBookmarks, !b.pref(prefs::Pref::SidebarBookmarks), cx)),
             )
+            .on_action(cx.listener(|b, _: &ToggleFavoritesEverywhere, _, cx| {
+                b.set_pref(prefs::Pref::FavoritesEverywhere, !b.pref(prefs::Pref::FavoritesEverywhere), cx)
+            }))
             .on_action(cx.listener(|b, _: &NextSearchEffect, _, cx| {
                 if let Err(e) = browser_core::theme_library::next_effect(&b.core.disk) {
                     b.show_toast_as(browser_core::toast::Tone::Warning, e, None, cx);

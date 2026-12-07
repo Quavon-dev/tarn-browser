@@ -923,10 +923,13 @@ pub(super) fn layout_rows(ui: Ui) -> Vec<AnyElement> {
 
 /// Settings › Appearance › Design, below Corners: the Mac layout's sidebar; the address stays in the toolbar on touch.
 pub(super) fn sidebar_rows(ui: Ui) -> Vec<AnyElement> {
-    use browser_core::prefs::{DIM_SLEEPING, PULL_REQUEST_GROUP, SIDEBAR_BOOKMARKS, SIDEBAR_CARDS, SIDEBAR_CHATS, TileShape, UNREAD_DOTS};
-    use browser_core::settings::{GROUPS_NOTE, PREVIEWS_NOTE, UNREAD_NOTE};
+    use browser_core::prefs::{
+        DIM_SLEEPING, FAVORITES_EVERYWHERE, PULL_REQUEST_GROUP, SIDEBAR_BOOKMARKS, SIDEBAR_CARDS, SIDEBAR_CHATS, TileShape, UNREAD_DOTS,
+    };
+    use browser_core::settings::{FAVORITES_NOTE, GROUPS_NOTE, PREVIEWS_NOTE, UNREAD_NOTE};
     vec![
         switch_line(ui, PULL_REQUEST_GROUP, "Group pull requests", "Pull and merge request tabs you open from now on gather under the pinned tabs."),
+        switch_line(ui, FAVORITES_EVERYWHERE, "Favorites in every space", FAVORITES_NOTE),
         mac_only(ui, move || choice_row("Pinned sites", TileShape::NOTE, tile_shape_choice(ui))),
         mac_only(ui, move || {
             choice_row(

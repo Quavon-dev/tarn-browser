@@ -180,6 +180,7 @@ fn command_for(command: palette::Command) -> Option<Command> {
         C::SidebarToolbar => Command::Pref(browser_core::prefs::SIDEBAR_TOOLBAR),
         C::SidebarChats => Command::Pref(browser_core::prefs::SIDEBAR_CHATS),
         C::SidebarBookmarks => Command::Pref(browser_core::prefs::SIDEBAR_BOOKMARKS),
+        C::FavoritesEverywhere => Command::Pref(browser_core::prefs::FAVORITES_EVERYWHERE),
         C::ReloadFromOrigin => Command::Key(Action::ReloadFromOrigin),
         C::CloseWindow => Command::Key(Action::CloseWindow),
         C::KeyboardShortcuts => Command::Key(Action::ToggleShortcuts),

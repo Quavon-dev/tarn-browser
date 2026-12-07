@@ -24,7 +24,7 @@ use url::Url;
 use super::super::{Screen, Ui, bars};
 use crate::theme::{TEXT_TITLE, TOOLBAR_HEIGHT, Theme, themed};
 
-const OFFERED: [Command; 53] = [
+const OFFERED: [Command; 54] = [
     Command::ReturnToPinned,
     Command::OpenFile,
     Command::ReopenClosedTab,
@@ -61,6 +61,7 @@ const OFFERED: [Command; 53] = [
     Command::NextBackdrop,
     Command::SidebarChats,
     Command::SidebarBookmarks,
+    Command::FavoritesEverywhere,
     Command::Ask,
     Command::AskPage,
     Command::ShowHistory,
@@ -585,6 +586,10 @@ fn run(ui: Ui, command: Command) {
         }),
         Command::SidebarBookmarks => ui.act(|s| {
             s.set_switch(browser_core::prefs::SIDEBAR_BOOKMARKS, !s.switch_on(browser_core::prefs::SIDEBAR_BOOKMARKS));
+            Vec::new()
+        }),
+        Command::FavoritesEverywhere => ui.act(|s| {
+            s.set_switch(browser_core::prefs::FAVORITES_EVERYWHERE, !s.switch_on(browser_core::prefs::FAVORITES_EVERYWHERE));
             Vec::new()
         }),
         Command::AddQuickLink => ui.show(Screen::QuickLink(None)),

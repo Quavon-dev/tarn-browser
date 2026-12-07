@@ -21,6 +21,9 @@ All notable changes to Tarn are documented in this file. The format is based on
   Web Inspector is then available on pages from localhost, 127.0.0.1 and ::1 in any profile, never in
   a private space or at Lockdown. macOS, Windows, Linux and iOS have it; Android's WebView can only
   be inspected for every page at once, so it keeps to the Developer switch and profile.
+- Settings › Appearance has a Favorites in every space switch, off until you turn it on, also in the
+  command palette on every client: with it on, each space of a profile shows the profile's favorite
+  tiles, once per site. Other profiles and private spaces keep their own.
 
 ## [0.2.0] - 2026-12-07
 

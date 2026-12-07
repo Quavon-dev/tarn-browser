@@ -74,6 +74,7 @@ pub enum Command {
     SidebarToolbar,
     SidebarChats,
     SidebarBookmarks,
+    FavoritesEverywhere,
     GlassDesign,
     NextSearchEffect,
     NextBackdrop,
@@ -151,7 +152,7 @@ pub enum Command {
     OpenSnippets,
 }
 
-pub const COMMANDS: [(&str, &str, Command); 98] = [
+pub const COMMANDS: [(&str, &str, Command); 99] = [
     ("Settings", "preferences options", Command::Settings),
     ("Open File\u{2026}", "local disk html pdf image text document view", Command::OpenFile),
     ("New Tab Group", "group", Command::NewGroup),
@@ -175,6 +176,7 @@ pub const COMMANDS: [(&str, &str, Command); 98] = [
     ("Toolbar in Sidebar", "address navigation back forward layout", Command::SidebarToolbar),
     ("Chats in Sidebar", "assistant ai conversations show hide", Command::SidebarChats),
     ("Bookmarks in Sidebar", "favorites favourites folders show hide panel", Command::SidebarBookmarks),
+    ("Favorites in Every Space", "favourites tiles pinned sites profile spaces share show hide", Command::FavoritesEverywhere),
     ("Glass Design", "liquid classic translucent transparent blur appearance look", Command::GlassDesign),
     ("Next Search Bar Effect", "effect glow flames aurora sparkle animation appearance", Command::NextSearchEffect),
     ("Next Backdrop", "backdrop fog background start page animation appearance", Command::NextBackdrop),

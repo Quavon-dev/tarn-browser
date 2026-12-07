@@ -917,7 +917,7 @@ impl<D: Platform> Shell<D> {
         if switch.key == shield::update::SETTING {
             self.filters.updates = self.filter_updates();
         }
-        if switch == browser_core::prefs::PULL_REQUEST_GROUP {
+        if matches!(switch, browser_core::prefs::PULL_REQUEST_GROUP | browser_core::prefs::FAVORITES_EVERYWHERE) {
             self.model.reload_space(&self.core);
         }
         if switch.key == browser_core::extensions::EVERY_SITE_SETTING {

@@ -351,6 +351,15 @@ impl Model {
             _ => HashSet::new(),
         };
         self.pull_request_group = crate::prefs::PULL_REQUEST_GROUP.on(&core.disk);
+        let mut tabs = tabs;
+        if let Some(s) = self.spaces.get(self.space_ix).filter(|s| !s.private && self.confined.is_none() && crate::prefs::FAVORITES_EVERYWHERE.on(&core.disk)) {
+            let mut seen: HashSet<String> = tabs.iter().filter(|t| t.kind == TabKind::Tile).map(|t| t.url.clone()).collect();
+            let others = self.spaces.iter().filter(|o| !o.private && o.space.profile_id == s.space.profile_id && o.space.id != s.space.id);
+            for other in others {
+                let tiles = core.disk.tabs(other.space.id).unwrap_or_default().into_iter().filter(|t| t.kind == TabKind::Tile);
+                tabs.extend(tiles.filter(|t| seen.insert(t.url.clone())));
+            }
+        }
         self.folders = folders;
         self.groups = groups;
         std::mem::replace(&mut self.tabs, tabs)
@@ -505,13 +514,14 @@ impl Model {
     }
 
     pub fn zone_len(&self, kind: TabKind, folder: Option<Id>) -> usize {
-        self.tabs.iter().filter(|t| t.kind == kind && t.folder_id == folder).count()
+        let space = self.current_space().map(|s| s.space.id);
+        self.tabs.iter().filter(|t| t.kind == kind && t.folder_id == folder && Some(t.space_id) == space).count()
     }
 
     /// `tab`'s index in its zone, the index `Store::move_tab` takes; stored positions keep gaps
     /// after a close, so they are not indexes.
     pub fn zone_index(&self, tab: &Tab) -> usize {
-        self.tabs.iter().filter(|t| t.kind == tab.kind && t.folder_id == tab.folder_id && t.position < tab.position).count()
+        self.tabs.iter().filter(|t| t.kind == tab.kind && t.folder_id == tab.folder_id && t.space_id == tab.space_id && t.position < tab.position).count()
     }
 
     /// The index `Store::move_tab` takes to put `dragged` just before `target`, or just after it
@@ -1669,6 +1679,36 @@ mod tests {
         model.reload_space(&core);
         assert_eq!(model.tile_toggle(ids[0]), Some((TabKind::Tile, 1)));
         assert_eq!(model.tile_toggle(tile), Some((TabKind::Ephemeral, 3)));
+    }
+
+    #[test]
+    fn favorites_in_every_space_show_in_the_profile_only() {
+        let (_dir, core, mut model) = opened();
+        let profile = model.spaces[0].space.profile_id;
+        let (a, b) = (model.spaces[0].space.id, core.disk.create_space(profile, "B", "").unwrap().id);
+        let other = core.disk.create_profile("Other", "other", false).unwrap();
+        let elsewhere = core.disk.create_space(other.id, "C", "").unwrap().id;
+        for (space, url) in [(a, "https://a.test/"), (b, "https://b.test/"), (b, "https://a.test/"), (elsewhere, "https://c.test/")] {
+            core.disk.create_tab(space, TabKind::Tile, None, url, "").unwrap();
+        }
+        model.reload_spaces(&core);
+        let tiles = |model: &Model| model.tabs.iter().filter(|t| t.kind == TabKind::Tile).map(|t| t.url.clone()).collect::<Vec<_>>();
+        let ix = |model: &Model, id| model.spaces.iter().position(|s| s.space.id == id).unwrap();
+        let (ia, ib, ic) = (ix(&model, a), ix(&model, b), ix(&model, elsewhere));
+        model.switch_space(&core, ib).unwrap();
+        assert_eq!(tiles(&model), ["https://b.test/", "https://a.test/"]);
+        model.switch_space(&core, ia).unwrap();
+        assert_eq!(tiles(&model), ["https://a.test/"]);
+        assert!(crate::prefs::FAVORITES_EVERYWHERE.set(&core.disk, true));
+        model.reload_space(&core);
+        assert_eq!(tiles(&model), ["https://a.test/", "https://b.test/"]);
+        model.switch_space(&core, ib).unwrap();
+        assert_eq!(tiles(&model), ["https://b.test/", "https://a.test/"], "one tile per address, the space's own first");
+        model.switch_space(&core, ic).unwrap();
+        assert_eq!(tiles(&model), ["https://c.test/"], "never across profiles");
+        let private = model.private_space(&core).unwrap();
+        model.switch_space(&core, private).unwrap();
+        assert!(tiles(&model).is_empty(), "never in a private space");
     }
 
     #[test]

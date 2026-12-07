@@ -15,6 +15,7 @@ pub enum Pref {
     SidebarToolbar,
     SidebarChats,
     SidebarBookmarks,
+    FavoritesEverywhere,
     SmallTiles,
     WideTiles,
     SidebarCards,
@@ -63,11 +64,12 @@ pub enum Pref {
 }
 
 impl Pref {
-    pub const ALL: [Pref; 49] = [
+    pub const ALL: [Pref; 50] = [
         Pref::CompactToolbar,
         Pref::SidebarToolbar,
         Pref::SidebarChats,
         Pref::SidebarBookmarks,
+        Pref::FavoritesEverywhere,
         Pref::SmallTiles,
         Pref::WideTiles,
         Pref::SidebarCards,
@@ -121,6 +123,7 @@ impl Pref {
             Pref::SidebarToolbar => browser_core::prefs::SIDEBAR_TOOLBAR.key,
             Pref::SidebarChats => browser_core::prefs::SIDEBAR_CHATS.key,
             Pref::SidebarBookmarks => browser_core::prefs::SIDEBAR_BOOKMARKS.key,
+            Pref::FavoritesEverywhere => browser_core::prefs::FAVORITES_EVERYWHERE.key,
             Pref::SmallTiles => browser_core::prefs::SMALL_TILES.key,
             Pref::WideTiles => browser_core::prefs::WIDE_TILES.key,
             Pref::SidebarCards => browser_core::prefs::SIDEBAR_CARDS.key,
@@ -378,7 +381,7 @@ impl Browser {
             if let (Pref::NightlyUpdates, Some(updater)) = (pref, &self.core.updater) {
                 updater.set_nightly(on);
             }
-            if pref == Pref::PullRequestGroup {
+            if matches!(pref, Pref::PullRequestGroup | Pref::FavoritesEverywhere) {
                 self.reload_space();
                 crate::shared::others(cx, |b, _, _| b.reload_space());
             }
@@ -640,6 +643,7 @@ mod tests {
             (Pref::SidebarToolbar, prefs::SIDEBAR_TOOLBAR),
             (Pref::SidebarChats, prefs::SIDEBAR_CHATS),
             (Pref::SidebarBookmarks, prefs::SIDEBAR_BOOKMARKS),
+            (Pref::FavoritesEverywhere, prefs::FAVORITES_EVERYWHERE),
             (Pref::SmallTiles, prefs::SMALL_TILES),
             (Pref::WideTiles, prefs::WIDE_TILES),
             (Pref::SidebarCards, prefs::SIDEBAR_CARDS),
