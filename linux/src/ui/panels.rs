@@ -597,8 +597,9 @@ fn pills(name: &str, buttons: Vec<AnyElement>) -> Option<View> {
     (!buttons.is_empty()).then(|| view().flex_col().child(section(name.to_owned())).child(view().flex_row().flex_wrap().gap_2().children(buttons)))
 }
 
-fn offered(command: tab_menu::Command) -> bool {
-    !matches!(command, tab_menu::Command::SwitchEngine | tab_menu::Command::Rename)
+fn offered(active: bool, command: tab_menu::Command) -> bool {
+    use tab_menu::Command as C;
+    !matches!(command, C::SwitchEngine | C::Rename) && (active || !matches!(command, C::CopyLink | C::CopyCleanLink))
 }
 
 fn tab_state(b: &Browser, key: browser_core::tabs::TabKey, spaces: &[(usize, String)]) -> Option<tab_menu::Tab> {
@@ -729,12 +730,7 @@ fn tab_panel(ui: Ui) -> AnyElement {
         .children(rename)
         .children(active.then(|| super::page_menu::deeper(ui)))
         .children(burner.then(|| note("Burner tab: nothing is kept after it closes")))
-        .children(tab_rows(
-            ui,
-            key,
-            tab_menu::items(&state, |c| offered(c) && !matches!(c, tab_menu::Command::CopyLink | tab_menu::Command::CopyCleanLink)),
-            &keys,
-        ))
+        .children(tab_rows(ui, key, tab_menu::items(&state, |c| offered(active, c)), &keys))
         .children(pills("Move into a folder", folder_buttons))
         .into_element()
 }
@@ -1111,4 +1107,18 @@ fn panel_card(ui: Ui, current: ReadSignal<Panel>, leaving: impl Fn() -> bool + C
         }))
     })
     .into_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use browser_core::tab_menu::Command;
+
+    #[test]
+    fn the_active_tab_menu_copies_the_exact_and_the_clean_link() {
+        assert!(super::offered(true, Command::CopyLink));
+        assert!(super::offered(true, Command::CopyCleanLink));
+        assert!(!super::offered(false, Command::CopyLink));
+        assert!(!super::offered(false, Command::CopyCleanLink));
+        assert!(!super::offered(true, Command::Rename));
+    }
 }
