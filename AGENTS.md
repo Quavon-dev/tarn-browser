@@ -402,6 +402,13 @@ Security and privacy
      signing keys off CI. Pass the Android sideload key only to the dedicated signing job, which
      runs no build code and verifies the APK against the pinned signing certificate before
      uploading it.
+     The Chromium binaries of macOS and Windows releases and nightly builds may also get their
+     Widevine Verified Media Path signature in the `release-signing` and `nightly-signing`
+     environments: in a dedicated job that runs no build code, on artifacts it first verifies
+     against the build's attestation, before Developer ID signing and notarisation, which take the
+     artifacts only from that job; from the signing service Widevine names for it, named with its
+     endpoint in `docs/release.md` before first use, and only if it receives nothing but the
+     binaries' hashes; its credentials reach no build job, pull request or other workflow.
    - **A release started on GitHub** (`start-release.yml`). Its `sign` job creates the `v*` tag
      with the update app once a maintainer has approved its `release-signing` deployment, in place
      of a maintainer's signed tag.
@@ -590,7 +597,14 @@ Security and privacy
    repository on GitHub, fetched only when the user opens the gallery, installs a skill or checks
    for updates, never in the background, behind the same switch as the theme and extension catalogs
    and its default, and verified as threat model S38 describes before anything in it is shown; its
-   row then names it.
+   row then names it. Exception, decided by the maintainers: on macOS and Windows, Tarn may install
+   Google's Widevine content decryption module for Chromium tabs from Google's component update
+   service, that component alone, while every other Chromium component stays off; it is off until
+   the user agrees, in Settings or on a question a site raises only after the user starts playback
+   there, which names Google and what it receives; the agreement holds for the device, and turning
+   it off deletes the module; it checks for an update of the module at most once a day while a
+   Chromium tab is open, and otherwise under every condition threat model S32 lists; its row then
+   names Google's Widevine download and what it receives.
 9. **No unsafe shortcuts.** Do not add `unsafe` to a crate that forbids it or remove
    `#![forbid(unsafe_code)]`; every new `unsafe` block states its invariant (threat model S21). Do
    not write your own cryptography; use what `crates/sync` and the platform already use.

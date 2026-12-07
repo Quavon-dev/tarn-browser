@@ -421,10 +421,11 @@ icons and brand mark are `crates/ui`'s own files. Deviations:
 - Gap: no Picture in Picture. WebKitGTK has no Picture-in-Picture API; WebKit's video presentation
   modes exist only in its Cocoa ports, so Linux has no Picture in Picture command (macOS ⌘⌃P).
 - Gap: no protected media (DRM). WebKitGTK comes with no commercial content decryption module:
-  FairPlay exists only in Apple's ports, and Widevine is Google's, licensed per browser and fetched
-  by Chrome's component updater, which Tarn may not do on its own (`AGENTS.md` hard rule 8). So
-  services that need Widevine or FairPlay, such as Netflix, Disney+, Apple TV+ and Spotify's web
-  player, have nothing to decrypt with on Linux.
+  FairPlay exists only in Apple's ports, and as far as checked WebKitGTK has no interface to load
+  Google's desktop Widevine module (its encrypted-media support targets set-top-box CDM frameworks);
+  the download `AGENTS.md` hard rule 8 allows covers Chromium on macOS and Windows only. So services
+  that need Widevine or FairPlay, such as Netflix, Disney+, Apple TV+ and Spotify's web player, have
+  nothing to decrypt with on Linux.
 - Not a gap but a design decision: Linux uses only the distribution's WebKitGTK, never a bundled
   Chromium, so the macOS features of the Chromium engine (a site or tab opened in Chromium, the
   default web engine choice, Chromium's update gate) do not exist there.
