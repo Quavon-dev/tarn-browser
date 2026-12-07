@@ -5385,6 +5385,7 @@ version = "0.2.0"
 dependencies = [
  "ai",
  "browser-core",
+ "devkit",
  "engine",
  "jni 0.21.1",
  "serde_json",
@@ -5399,6 +5400,7 @@ version = "0.2.0"
 dependencies = [
  "block2",
  "browser-core",
+ "devkit",
  "engine",
  "nsh-platform-ios",
  "objc2",
@@ -5418,6 +5420,7 @@ version = "0.1.0"
 dependencies = [
  "ai",
  "browser-core",
+ "devkit",
  "nsh-base",
  "nsh-core",
  "shield",

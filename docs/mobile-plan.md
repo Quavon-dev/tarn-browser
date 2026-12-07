@@ -679,7 +679,7 @@ v3, with host tests in `app/tests/features.rs` and `site_ui.rs`:
 - pinch to summarise: a pinch-in on a page already at its minimum zoom opens the assistant with the
   page attached and `/Summarize` in the question field, only where AI is on and the assistant may see
   the page; nothing is sent until Send (the `pinched` event above).
-Not on mobile: shortcut rebinding, memory panel, live peek; the startup trace is not built yet
+Not on mobile: memory panel, live peek; the startup trace is not built yet
 (`docs/port-backlog.md`). Page translation (`mobile/app/src/translate.rs`) offers itself in the notice
 as on the Mac, with the `translationStep` command running `engine::translation::Step` in a world the
 page cannot see; iOS translates with Apple's Translation framework from iOS 26 in builds with the
@@ -1168,7 +1168,8 @@ button, with the page still shown behind them; New Space and Edit Space as the s
 popover above the sidebar's space switcher; the start card's space and Shield pills; the Settings window with one pane at a time, the profile pane
 listing every profile, the Keyboard Shortcuts sheet read from
 `browser_core::shortcuts`, and Back stepping from a licence to the list and then to the pane. A hardware
-keyboard runs the macOS shortcuts from the same table (⌘ on iPad, Ctrl on Android), the sidebar's shown
+keyboard runs the macOS shortcuts from the same table (⌘ on iPad, Ctrl on Android), rebound in that
+sheet through `tarn_nsh_shared::keys::HardwareKeys` with the desktop's keymap and conflict rules, the sidebar's shown
 state is stored like the macOS one (`sidebar_open`), and the address and palette fields have
 autocorrection, spell-check and capitals off.
 The sidebar is the macOS one: Chats, the Tidy rule, loose tabs before group and folder cards, the

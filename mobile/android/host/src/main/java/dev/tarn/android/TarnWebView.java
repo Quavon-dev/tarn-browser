@@ -546,6 +546,7 @@ final class TarnWebView implements NshComponent {
             }
             case "readResultLinks" -> runAsync(page == null ? null : Native.resultLinksScript(url), SCRIPT_WAIT_MS, text -> emit("resultLinks", "seq", seq, "url", url, "text", text));
             case "readSource" -> runSync(page == null ? null : Native.pageSourceScript(url), text -> emit("pageSource", "seq", seq, "url", url, "text", text));
+            case "readJson" -> runSync(page == null ? null : Native.jsonTextScript(url), text -> emit("jsonText", "seq", seq, "url", url, "text", text));
             case "readIconLinks" -> runAsync(page == null ? null : Native.iconLinksScript(url), SCRIPT_WAIT_MS, text -> emit("iconLinks", "seq", seq, "url", url, "text", text));
             case "fetchIcon" -> {
                 List<String> urls = new ArrayList<>();

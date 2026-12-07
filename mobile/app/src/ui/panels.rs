@@ -98,7 +98,7 @@ fn sheet_body(ui: Ui, screen: Screen) -> Option<AnyElement> {
         Screen::Notes => view().child(tarn_nsh_shared::notes::pane(Notes(ui))).into_element(),
         Screen::SnippetList => view().child(tarn_nsh_shared::snippets::pane(Notes(ui))).into_element(),
         Screen::Easels => view().child(tarn_nsh_shared::easels::pane(Notes(ui))).into_element(),
-        Screen::Shortcuts => super::mac::shortcuts().into_element(),
+        Screen::Shortcuts => super::mac::shortcuts(ui).into_element(),
         Screen::Spaces => spaces(ui).into_element(),
         Screen::Reader => sheets::reader(ui).into_element(),
         Screen::Source => sheets::source(ui).into_element(),
@@ -1894,7 +1894,8 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
                     },
                 ),
                 "A separate profile where Web Inspector is always on.",
-            )))),
+            ))))
+            .child(super::devtools::servers_section(ui)),
     })
 }
 

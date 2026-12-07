@@ -12,6 +12,7 @@ description = "Design tokens, icons and controls shared by Tarn's Native Shell a
 [dependencies]
 ai = { path = "../crates/ai" }
 browser-core = { path = "../crates/browser-core" }
+devkit = { path = "../crates/devkit" }
 store = { path = "../crates/store" }
 shield = { path = "../crates/shield" }
 url = "=2.5.9"

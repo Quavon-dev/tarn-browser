@@ -649,7 +649,7 @@ fn pick(ui: Ui, pick: Pick) {
         Pick::Run(command) => {
             run(ui, command);
             let action = shortcuts::for_command(command).filter(|a| super::input::offered(*a));
-            if let Some((action, keys)) = action.and_then(|a| Some((a, shortcuts::keys_for(a, super::input::keyboard())?))) {
+            if let Some((action, keys)) = action.and_then(|a| Some((a, super::input::keys_for(ui, a)?))) {
                 let typing = ui.editing.get_untracked();
                 ui.act(|s| {
                     s.offer_hint(shortcuts::label(action), &keys, typing);
@@ -784,6 +784,7 @@ fn command_rows(ui: Ui, opening: Opening) -> impl IntoElement {
     dynamic(move || {
         let found = listed.get();
         let shown = found.iter().any(|(_, p)| !matches!(p, Pick::Copy(_)));
+        let keys_for = super::input::shown_keys(ui);
         let items = found.into_iter().enumerate().map(move |(ix, (name, pick_row))| {
             let answer = matches!(pick_row, Pick::Copy(_));
             let (glyph, command) = match &pick_row {
@@ -801,7 +802,7 @@ fn command_rows(ui: Ui, opening: Opening) -> impl IntoElement {
                     command
                         .and_then(shortcuts::for_command)
                         .filter(|a| super::input::offered(*a))
-                        .and_then(|a| shortcuts::keys_for(a, super::input::keyboard()))
+                        .and_then(&keys_for)
                         .map(|k| row_keys(&k, move || picked(ui, ix + 1))),
                 )
         });
@@ -837,7 +838,7 @@ fn suggestion_rows(ui: Ui, opening: Opening) -> impl IntoElement {
 /// The actions page of the row `item` named `name`; Run shows the command's keys.
 fn action_rows(ui: Ui, item: Item, name: String) -> impl IntoElement {
     let keys = match item {
-        Item::Command(c) => shortcuts::for_command(c).filter(|a| super::input::offered(*a)).and_then(|a| shortcuts::keys_for(a, super::input::keyboard())),
+        Item::Command(c) => shortcuts::for_command(c).filter(|a| super::input::offered(*a)).and_then(|a| super::input::keys_for(ui, a)),
         _ => None,
     };
     let rows_ = item_actions(ui, &item).into_iter().enumerate().map(move |(ix, (label, action))| {
@@ -855,6 +856,7 @@ fn action_rows(ui: Ui, item: Item, name: String) -> impl IntoElement {
 /// The empty bar's sections; Enter opens nothing until a row is picked.
 fn section_rows(ui: Ui, sectioned: &Sectioned, opening: Opening) -> impl IntoElement {
     let mut list = view().flex_col().gap(px(tarn_nsh_shared::toolbar::TOOL_GAP));
+    let keys_for = super::input::shown_keys(ui);
     for (ix, (section, entry)) in sectioned.iter().enumerate() {
         if ix == 0 || sectioned[ix - 1].0 != *section {
             list = list.child(row_section(&browser_core::type_scale::sentence_case(section.title())));
@@ -869,7 +871,7 @@ fn section_rows(ui: Ui, sectioned: &Sectioned, opening: Opening) -> impl IntoEle
                 .children(
                     shortcuts::for_command(*c)
                         .filter(|a| super::input::offered(*a))
-                        .and_then(|a| shortcuts::keys_for(a, super::input::keyboard()))
+                        .and_then(&keys_for)
                         .map(|k| row_keys(&k, move || ui.picked.get() == Some(ix))),
                 ),
             Item::Tab(_) | Item::Bookmark(_) | Item::History(_) => {

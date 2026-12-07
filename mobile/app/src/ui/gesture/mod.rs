@@ -124,7 +124,8 @@ pub(super) fn start(ui: Ui) -> impl IntoElement {
                 )
                 .child(themed(move || bars::private_badge(ui)))
                 .child(themed(move || super::quick_links::row(ui, |v| v.w_full().max_w(px(super::SEARCH_WIDTH)).px(px(super::SEARCH_SIDE)))))
-                .child(themed(move || view().w_full().max_w(px(super::SEARCH_WIDTH)).px(px(super::SEARCH_SIDE)).child(super::calendar::start(ui)))),
+                .child(themed(move || view().w_full().max_w(px(super::SEARCH_WIDTH)).px(px(super::SEARCH_SIDE)).child(super::calendar::start(ui))))
+                .child(themed(move || view().w_full().max_w(px(super::SEARCH_WIDTH)).px(px(super::SEARCH_SIDE)).child(super::devtools::server_strip(ui)))),
         ),
     )
 }

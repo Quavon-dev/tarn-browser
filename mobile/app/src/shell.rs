@@ -217,6 +217,10 @@ pub struct Shell<D: Platform> {
     pub reader: Option<crate::scripts::Reader>,
     /// View Page Source: the tab and the markup it held.
     pub source: Option<(TabKey, String)>,
+    /// The JSON documents read in tabs with the developer tools on, with the address each was read from.
+    pub json_pages: HashMap<TabKey, (String, Rc<devkit::json_view::Tree>)>,
+    /// The common dev ports a server listens on, once probed.
+    pub local_servers: Option<Vec<u16>>,
     pub find_tabs: crate::scripts::FindTabs,
     pub picking: Option<(TabKey, u64)>,
     /// Capture Element waiting for its pick: the tab, the request and the visible page in CSS pixels.
@@ -329,6 +333,8 @@ impl<D: Platform> Shell<D> {
             warning_shown: std::time::Instant::now(),
             reader: None,
             source: None,
+            json_pages: HashMap::new(),
+            local_servers: None,
             find_tabs: crate::scripts::FindTabs::default(),
             picking: None,
             capturing: None,
@@ -842,6 +848,7 @@ impl<D: Platform> Shell<D> {
         if self.source.as_ref().is_some_and(|(k, _)| *k == key) {
             self.source = None;
         }
+        self.forget_devtools(key);
         self.visits.remove(&key);
         self.crashed.remove(&key);
         self.translation.forget(key);

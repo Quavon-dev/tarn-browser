@@ -36,6 +36,7 @@ pub enum Script {
     AssistantTab,
     Live,
     Source,
+    Json,
     Pip,
     TranslateLanguage,
     TranslateRead,
@@ -186,6 +187,7 @@ impl<D: Platform> Shell<D> {
         effects.extend(self.request_icon(key));
         effects.extend(self.mute_on_load(key));
         effects.extend(self.offer_translation(key));
+        effects.extend(self.read_json(key));
         effects
     }
 

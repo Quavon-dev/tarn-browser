@@ -977,11 +977,7 @@ fn start_card(b: &Browser, window: &Window, reduce: bool, mark: AnyElement, cx: 
             .text_size(px(TEXT_SMALL))
             .text_color(Theme::muted())
             .child(icon(Icon::Code, ICON_SMALL, Theme::muted()))
-            .child(match &b.local_servers {
-                None => "Looking for local servers…",
-                Some(p) if p.is_empty() => "No local servers on common dev ports",
-                Some(_) => "Local servers",
-            })
+            .child(devkit::localhost::heading(b.local_servers.as_deref()))
             .children(ports.into_iter().map(|port| {
                 chip(div())
                     .id(("server", port as usize))

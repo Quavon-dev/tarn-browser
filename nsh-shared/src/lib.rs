@@ -17,6 +17,8 @@ pub mod grouped;
 pub mod haptics;
 pub mod icons;
 pub mod import_scene;
+pub mod json_view;
+pub mod keys;
 pub mod mini_player;
 pub mod motion;
 pub mod notes;

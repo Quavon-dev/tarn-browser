@@ -149,6 +149,10 @@ impl Inner {
                 let body = url.as_ref().and_then(|u| page_scripts::page_source_script(u, page_scripts::SOURCE_MAX_CHARS));
                 self.run(body, move |text| context.emit("pageSource", json!({ "seq": seq, "url": shown, "text": text })));
             }
+            "readJson" => {
+                let body = url.as_ref().and_then(|u| page_scripts::json_text_script(u, devkit::json_view::MAX_BYTES));
+                self.run(body, move |text| context.emit("jsonText", json!({ "seq": seq, "url": shown, "text": text })));
+            }
             "readIconLinks" => {
                 let body = url.as_ref().and_then(page_scripts::icon_links_script);
                 self.run(body, move |text| context.emit("iconLinks", json!({ "seq": seq, "url": shown, "text": text })));

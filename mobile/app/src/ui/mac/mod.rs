@@ -7,7 +7,7 @@ pub(super) mod settings;
 mod sidebar;
 mod toolbar;
 
-pub(super) use input::TouchKeys;
+pub(super) use input::keys;
 pub(super) use settings::shortcuts;
 pub(super) use sidebar::{Ghost, OnScreen, note_leaving};
 pub(super) use toolbar::{Sectioned, item_actions, open_entry, run_action, sections};

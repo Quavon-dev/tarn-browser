@@ -206,6 +206,9 @@ impl<D: Platform> Shell<D> {
             if self.source.as_ref().is_some_and(|(k, _)| *k == key) {
                 self.source = None;
             }
+            if !same_document {
+                self.json_pages.remove(&key);
+            }
             if self.picking.is_some_and(|(k, _)| k == key) {
                 self.picking = None;
             }

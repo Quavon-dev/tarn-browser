@@ -149,7 +149,8 @@ Every shell's web view offers the same operations and reports the same events. T
   store). Linux's component implements `reloadFromOrigin`, `clearCache` and `readJson` (answered
   by `jsonText`); iOS (WebKit's `reloadFromOrigin`) and Android (one reload with
   `WebSettings.LOAD_NO_CACHE`, back to `LOAD_DEFAULT` when the page finishes, fails or stops) have
-  `reloadFromOrigin`; they do not have the others yet;
+  `reloadFromOrigin` and `readJson`, which Android runs in the page world as its other reads; they
+  do not have `clearCache` yet;
 - `download`: an extension's `downloads.download` (S18) saved through the view's profile and its
   download checks as a link the user saved there, under the name it asked for, kept in Downloads;
   it answers with the download's id once it saves, or why it did not, and its `Download*` events

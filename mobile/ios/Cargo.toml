@@ -12,6 +12,7 @@ translation = ["engine/translation"]
 
 [dependencies]
 browser-core.workspace = true
+devkit.workspace = true
 engine.workspace = true
 shield.workspace = true
 serde_json.workspace = true

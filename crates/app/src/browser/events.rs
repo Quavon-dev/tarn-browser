@@ -1177,12 +1177,7 @@ impl Browser {
     }
 
     pub fn cycle_responsive(&mut self, cx: &mut Context<Self>) {
-        let next = match self.responsive {
-            None => Some(0),
-            Some(i) if i + 1 < devkit::responsive::PRESETS.len() => Some(i + 1),
-            Some(_) => None,
-        };
-        self.set_responsive(next, cx);
+        self.set_responsive(devkit::responsive::next(self.responsive), cx);
     }
 
     pub(super) fn set_responsive(&mut self, preset: Option<usize>, cx: &mut Context<Self>) {

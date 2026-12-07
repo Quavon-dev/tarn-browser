@@ -157,6 +157,58 @@ fn web_inspector_follows_the_developer_switch_and_the_developer_profile() {
 }
 
 #[test]
+fn json_pages_are_read_only_with_the_developer_tools_and_never_at_lockdown() {
+    let (_dir, mut shell) = open();
+    assert!(command(&visit(&mut shell, "https://api.test/a.json", "A"), "readJson").is_none(), "off by default");
+    shell.set_setting_on("developer_tools", true);
+    let args = command(&visit(&mut shell, "https://api.test/a.json", "A"), "readJson").unwrap().clone();
+    assert_eq!(args["maxBytes"], json!(devkit::json_view::MAX_BYTES));
+    shell.set_site_level(Some(shield::ShieldLevel::Lockdown));
+    assert!(command(&visit(&mut shell, "https://api.test/b.json", "B"), "readJson").is_none(), "never at Lockdown");
+    shell.set_site_level(None);
+    shell.set_setting_on("developer_tools", false);
+    shell.open_dev_profile();
+    assert!(command(&visit(&mut shell, "https://api.test/a.json", "A"), "readJson").is_some(), "always in the Developer profile");
+}
+
+#[test]
+fn the_json_viewer_shows_the_page_it_read_until_the_page_changes() {
+    let (_dir, mut shell) = open();
+    shell.set_setting_on("developer_tools", true);
+    let args = command(&visit(&mut shell, "https://api.test/a.json", "A"), "readJson").unwrap().clone();
+    let key = active(&shell);
+    let answer = json!({ "seq": seq(&args), "url": "https://api.test/a.json", "text": r#"{"a":[1,2]}"# });
+    assert!(!shell.json_answer(key, &json!({ "seq": seq(&args) + 1, "url": "https://api.test/a.json" })), "another request's answer");
+    assert!(shell.json_answer(key, &answer));
+    assert!(!shell.json_answer(key, &answer), "answered once");
+    shell.show_json(key, &json!({ "url": "https://api.test/other.json" }), devkit::json_view::Tree::parse("{}").unwrap());
+    assert!(shell.active_json().is_none(), "a tree read from another page is dropped");
+    shell.show_json(key, &answer, devkit::json_view::Tree::parse(r#"{"a":[1,2]}"#).unwrap());
+    let rows = shell.active_json().unwrap().rows.len();
+    shell.toggle_json_node(&[0]);
+    assert_ne!(shell.active_json().unwrap().rows.len(), rows, "a node opens or closes");
+    shell.set_json_raw(true);
+    assert!(shell.active_json().unwrap().raw);
+    shell.source = Some((TabKey { private: false, id: i64::MAX }, String::new()));
+    assert!(shell.active_json().is_some(), "another tab's source leaves the viewer");
+    shell.source = Some((key, String::new()));
+    assert!(shell.active_json().is_none(), "this tab's source covers it");
+    shell.source = None;
+    shell.event(key, "committed", &json!({ "url": "https://api.test/b.json", "title": "", "canGoBack": true, "canGoForward": false }), 4);
+    assert!(shell.active_json().is_none(), "leaving the page closes the viewer");
+}
+
+#[test]
+fn a_local_server_opens_in_a_new_tab() {
+    let (_dir, mut shell) = open();
+    visit(&mut shell, "https://a.test/", "A");
+    let before = active(&shell);
+    shell.open_local_server(5173);
+    assert_ne!(active(&shell), before);
+    assert_eq!(shell.model.tab(active(&shell)).unwrap().url, "http://localhost:5173/");
+}
+
+#[test]
 fn the_youtube_ad_script_follows_its_switch() {
     let (_dir, mut shell) = open();
     visit(&mut shell, "https://www.youtube.com/", "YouTube");

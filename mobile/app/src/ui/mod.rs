@@ -10,6 +10,7 @@ mod calendar;
 mod capture;
 mod cert;
 mod controls;
+mod devtools;
 mod extensions;
 mod filters;
 mod gesture;
@@ -254,6 +255,9 @@ impl Ui {
                 return;
             }
             return capture::shown(self, key, &e.data);
+        }
+        if &*e.name == "jsonText" {
+            return devtools::json_text(self, key, e.data.clone());
         }
         if &*e.name == "iconData" {
             let (name, data) = (e.name.to_string(), e.data.clone());
@@ -1009,7 +1013,8 @@ fn start(ui: Ui) -> impl IntoElement {
                         .child(themed(move || search_card(ui)))
                         .child(themed(move || view().w_full().px(px(SEARCH_SIDE)).children(start_pins(ui))))
                         .child(themed(move || quick_links::row(ui, |v| v.w_full().px(px(SEARCH_SIDE)))))
-                        .child(themed(move || view().w_full().px(px(SEARCH_SIDE)).child(calendar::start(ui)))),
+                        .child(themed(move || view().w_full().px(px(SEARCH_SIDE)).child(calendar::start(ui))))
+                        .child(themed(move || view().w_full().px(px(SEARCH_SIDE)).child(devtools::server_strip(ui)))),
                 )
         },
     )
@@ -1393,6 +1398,7 @@ pub fn App() -> impl IntoElement {
                 .child(start(ui))
                 .child(gesture_start(ui))
                 .child(gesture::following(ui))
+                .child(devtools::json_page(ui))
                 .child(cert::page(ui))
                 .child(cert::https_page(ui))
                 .child(cert::warning_page(ui))

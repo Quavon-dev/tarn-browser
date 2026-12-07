@@ -27,38 +27,37 @@ could reveal something about the user, so it may only come as an opt-in (AGENTS.
 |---|---|---|
 | 3 | Peek (preview a link over the page) | iOS and Android |
 | 4 | Five-second link previews (AI summary of a link) | 🔒 iOS and Android, which need the link preview first (3) |
-| 5 | Rebinding shortcuts | iOS and Android, which take shortcuts from a hardware keyboard |
-| 6 | Developer Mode | The JSON viewer and the local-server list on iOS and Android |
-| 7 | ChatGPT in the command bar | Starting a chat from the address field: not confirmed |
-| 8 | Voice question ("Call Arc") | Windows (an offline recogniser); Android waits for a maintainer's decision on `RECORD_AUDIO`; Linux is a documented gap |
-| 9 | Pinch to summarise | Windows is a documented gap: Chromium takes a precision touchpad's pinch inside its own window |
-| 10 | Little Arc (small window for links from other apps) | iPad, which needs Apple's default-browser entitlement and a scene manifest NSH does not let Tarn set; iPhone is a documented gap |
-| 11 | Live Folders | Filled from a feed address only; no GitHub or Linear sign-in |
-| 12 | Web Inspector docked beside the page | Windows opens DevTools in its own window; on Linux Move Inspector to Other Side is not in the command palette (WebKitGTK gap) |
-| 13 | Picture in Picture that starts by itself | Linux and Android are engine gaps |
-| 14 | Google Meet Picture in Picture with chat | Android: no isolated world on demand (engine gap, `docs/mobile-plan.md:352`); Linux has the chat without Picture in Picture video |
-| 15 | Live calendar in the sidebar | 🔒 Windows is a documented gap (its calendar store is for packaged apps only) |
-| 16 | Agent that browses for the user | iOS and Android are a documented gap (hard rule 7) |
-| 17 | Easels | Live clips; clips of Chromium tabs on macOS |
-| 18 | Import from Arc (history, bookmarks, spaces, open tabs, Favorites, Air Traffic Control) | macOS and Windows only: Arc never ran on Linux, and iOS and Android cannot read another app's data |
+| 5 | Developer Mode | Responsive sizes on iOS and Android, whose `zoom` scales text only; they need a page-scale web view operation |
+| 6 | ChatGPT in the command bar | Starting a chat from the address field: not confirmed |
+| 7 | Voice question ("Call Arc") | Windows (an offline recogniser); Android waits for a maintainer's decision on `RECORD_AUDIO`; Linux is a documented gap |
+| 8 | Pinch to summarise | Windows is a documented gap: Chromium takes a precision touchpad's pinch inside its own window |
+| 9 | Little Arc (small window for links from other apps) | iPad, which needs Apple's default-browser entitlement and a scene manifest NSH does not let Tarn set; iPhone is a documented gap |
+| 10 | Live Folders | Filled from a feed address only; no GitHub or Linear sign-in |
+| 11 | Web Inspector docked beside the page | Windows opens DevTools in its own window; on Linux Move Inspector to Other Side is not in the command palette (WebKitGTK gap) |
+| 12 | Picture in Picture that starts by itself | Linux and Android are engine gaps |
+| 13 | Google Meet Picture in Picture with chat | Android: no isolated world on demand (engine gap, `docs/mobile-plan.md:352`); Linux has the chat without Picture in Picture video |
+| 14 | Live calendar in the sidebar | 🔒 Windows is a documented gap (its calendar store is for packaged apps only) |
+| 15 | Agent that browses for the user | iOS and Android are a documented gap (hard rule 7) |
+| 16 | Easels | Live clips; clips of Chromium tabs on macOS |
+| 17 | Import from Arc (history, bookmarks, spaces, open tabs, Favorites, Air Traffic Control) | macOS and Windows only: Arc never ran on Linux, and iOS and Android cannot read another app's data |
 
 ### Not done for privacy
 
 | # | Feature | Why |
 |---|---|---|
-| 19 | Share a space as a hosted link | Needs a Tarn-run server (hard rule 8) |
-| 20 | Sync through an account | No accounts or Tarn servers; folder sync exists instead |
-| 21 | Assistant memory of the user's preferences | Keeps more about the user; only as its own opt-in |
-| 22 | Connecting other apps (Google Chat and others) | Contacts new parties with the user's accounts |
-| 23 | Skills gallery (shared AI prompts) | Needs a hosted catalog, a new connection (hard rule 8); skills of the user's own exist |
+| 18 | Share a space as a hosted link | Needs a Tarn-run server (hard rule 8) |
+| 19 | Sync through an account | No accounts or Tarn servers; folder sync exists instead |
+| 20 | Assistant memory of the user's preferences | Keeps more about the user; only as its own opt-in |
+| 21 | Connecting other apps (Google Chat and others) | Contacts new parties with the user's accounts |
+| 22 | Skills gallery (shared AI prompts) | Needs a hosted catalog, a new connection (hard rule 8); skills of the user's own exist |
 
 ## 1. Summary
 
 | Tarn status | Rows |
 |---|---|
-| in (all five clients) | 45 |
+| in (all five clients) | 46 |
 | desktop (macOS/Windows only) | 4 |
-| partly | 15 |
+| partly | 14 |
 | missing | 2 |
 | not planned (deliberate privacy difference) | 5 |
 | **Total rows** | **71** |
@@ -106,7 +105,7 @@ Counts are the rows of section 2, counted from the table by script; AI rows coun
 |---|---|---|---|---|---|---|
 | Command bar with app actions | Yes, ⌘T [S11] | Not found | in | all | `crates/browser-core/src/palette.rs:53` (`Command`), `palette::` in `linux/src`, `mobile/app/src` | Tarn: one field, leading `>` lists actions |
 | Search open tabs / Switch to Tab | Yes [S11] | Tab Search [S21] | in | all | `crates/app/src/find_tabs.rs`, `find_tabs` in `linux/src`, `mobile/app/src` | |
-| Shortcut rebinding | Not found | Not found | partly | Mac, Win, Linux | `crates/browser-core/src/shortcuts.rs:324` (`rebindable`) | iOS and Android take shortcuts from a hardware keyboard (`mobile/app/src/ui/mac/settings.rs:176`) but have no rebinding |
+| Shortcut rebinding | Not found | Not found | in | all (hardware keyboard on tablets) | `crates/browser-core/src/shortcuts.rs:324` (`rebindable`), `nsh-shared/src/keys.rs` (`HardwareKeys`), `mobile/app/src/ui/mac/settings.rs` (`shortcuts`) | iOS and Android rebind in the Keyboard Shortcuts sheet of the Mac layout, where a hardware keyboard drives Tarn |
 
 ### Little Arc / mini window / peek
 
@@ -205,7 +204,7 @@ Counts are the rows of section 2, counted from the table by script; AI rows coun
 | Feature | Arc | Dia | Tarn status | Tarn clients | Evidence | Notes |
 |---|---|---|---|---|---|---|
 | Shortcut for nearly every action, listed in a sheet | Command bar actions [S11] | Not found | in | all | `crates/browser-core/src/shortcuts.rs:220` (`bindings`); ⌘/ sheet in README; `mobile/app/src/ui/mac/settings.rs:176` | iOS and Android with a hardware keyboard |
-| Developer Mode (URL-bar dev info, JSON formatter, hotkey) | Yes [S9][S35] | Not found | partly | Mac, Win, Linux | `crates/devkit/src/` (JSON viewer, responsive sizes, local servers), `mobile/app/src/ui/panels.rs:1869`, `mobile/app/src/features.rs:912` (Measure) | iOS and Android have the Web Inspector switch, the Developer profile and Measure, but no JSON viewer or local-server list |
+| Developer Mode (URL-bar dev info, JSON formatter, hotkey) | Yes [S9][S35] | Not found | partly | Mac, Win, Linux; iOS and And. without responsive sizes | `crates/devkit/src/` (JSON viewer, responsive sizes, local servers), `nsh-shared/src/json_view.rs`, `mobile/app/src/devtools.rs` | iOS and Android have Measure in the menu, not responsive sizes: their `zoom` scales text only (`docs/mobile-plan.md`) |
 | Inspector docked beside the page | DevTools (Chromium) | DevTools | partly | Mac, Linux | `docs/port-backlog.md:270` | Windows opens DevTools in a window of its own; Linux docks it from the inspector's own toolbar, but Move Inspector to Other Side is not in the command palette, a WebKitGTK gap (`docs/nsh-plan.md:469`); iOS and Android inspect from a connected computer |
 
 ## 3. Most valuable of what is left
@@ -213,9 +212,7 @@ Counts are the rows of section 2, counted from the table by script; AI rows coun
 1. **Link peek on iOS and Android** — medium: a sheet with a second web view in `mobile/app` over the engine hooks both clients already have; it also brings Summarise in a link preview (threat model S39) to them.
 2. **Browse for Me** — large: multi-page fetch plus synthesis; only with the user's own AI provider and search engine, off by default, never through a Tarn server.
 3. **OpenAI API provider** — medium: a provider in `crates/ai` with the user's own key in the platform secret store, as hard rule 8's exception bounds it.
-4. **Developer Mode on iOS and Android** — small to medium: the JSON viewer and local-server list from `crates/devkit` in `mobile/app`.
-5. **Shortcut rebinding on iOS and Android** — small: the editor the desktop has, over `browser_core::shortcuts`, for hardware keyboards.
-6. **Ask by voice on Windows** — medium: an offline recogniser behind `engine::listen`.
+4. **Ask by voice on Windows** — medium: an offline recogniser behind `engine::listen`.
 
 Per-site JavaScript and the calendar are built. Live Folders from GitHub or Linear would contact them with the user's account (hard rule 8), so they are not planned without a maintainer's exception.
 
