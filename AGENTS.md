@@ -580,7 +580,17 @@ Security and privacy
    signed in as them, to OpenAI; it is off until chosen, carries only what the AI request row
    lists, is sent only when the user sends a question, runs through `tarn-cli-bridge` with its
    tools off as for the Claude Code CLI (outside the all-access mode of hard rule 7), and its row
-   then names OpenAI.
+   then names OpenAI. Exception, decided by the maintainers: a user who picks the OpenAI API as the
+   assistant's provider in Settings › AI, with their own API key, sends the AI request to OpenAI's
+   API; it is off until chosen, carries only what the AI request row lists, is sent only when the
+   user presses Send, Retry, a command or Group with Assistant, keeps the key only in the platform
+   secret store (threat model S3), asks OpenAI to store no response and turns off its tools and web
+   search (S2), and its row then names OpenAI's API. Exception, decided by the maintainers: Tarn may
+   offer a skills gallery from a signed catalog in this project's `Quavon-dev/tarn-skills`
+   repository on GitHub, fetched only when the user opens the gallery, installs a skill or checks
+   for updates, never in the background, behind the same switch as the theme and extension catalogs
+   and its default, and verified as threat model S38 describes before anything in it is shown; its
+   row then names it.
 9. **No unsafe shortcuts.** Do not add `unsafe` to a crate that forbids it or remove
    `#![forbid(unsafe_code)]`; every new `unsafe` block states its invariant (threat model S21). Do
    not write your own cryptography; use what `crates/sync` and the platform already use.

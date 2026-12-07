@@ -23,11 +23,11 @@ that could reveal something about the user, so it may only come as an opt-in (AG
 | 2 | Import Arc's Air Traffic Control routes | Tarn has the host routing to import into |
 | 3 | Import Arc's Easels, Notes and Boosts | Arc exports only part of this data |
 | 4 | Auto-archive old tabs on iOS and Android | Desktop and Linux have it |
-| 5 | Boosts: the user's own JavaScript per site | Needs a threat-model row; extensions cover part of it |
+| 5 | Boosts: the user's own JavaScript per site | Bounded by threat model S34; extensions cover part of it |
 | 6 | Easels: a canvas of clips and notes | Large; stays on the device |
-| 7 | Live calendar in the sidebar | 🔒 Needs a calendar account |
+| 7 | Live calendar in the sidebar | 🔒 From the operating system's calendar only (S36) |
 | 8 | Google Meet Picture in Picture with chat | |
-| 9 | Skills gallery (shared AI prompts) | 🔒 A hosted gallery is a new connection |
+| 9 | Skills gallery (shared AI prompts) | 🔒 A signed catalog, `AGENTS.md` hard rule 8 exception and S38 |
 | 10 | AI chat about browsing history | 🔒 Sends history to the AI provider |
 | 11 | Tidy tab titles (AI renames pinned tabs) | Renaming by hand exists |
 | 12 | Five-second link previews (AI summary on hover) | 🔒 Loads pages the user has not clicked |
@@ -49,7 +49,7 @@ that could reveal something about the user, so it may only come as an opt-in (AG
 | 23 | Little Arc (small window for links from other apps) | iPhone (documented gap) and iPad |
 | 24 | Peek (preview a link over the page) | iOS and Android |
 | 25 | Picture in Picture that starts by itself | iOS; Linux and Android are engine gaps |
-| 26 | ChatGPT in the command bar | No OpenAI provider |
+| 26 | ChatGPT in the command bar | No OpenAI API provider yet (`AGENTS.md` hard rule 8 exception) |
 | 27 | Saved AI chats | Linux, iOS and Android |
 | 28 | Agent that browses for the user | iOS and Android |
 | 29 | Pinch to summarise | The pinch gesture; the summary exists |
@@ -137,7 +137,7 @@ Counts are the rows of section 2, counted from the table by script; AI rows coun
 | Feature | Arc | Dia | Tarn status | Tarn clients | Evidence | Notes |
 |---|---|---|---|---|---|---|
 | Boosts: per-site CSS | Yes [S13] | Not found | in | all | `crates/app/src/site_settings.rs:54`, `mobile/app/src/features.rs:553` | |
-| Boosts: per-site JavaScript | Yes, off by default since CVE-2024-45489 [S14] | Not found | missing | — | not found | Extensions cover part of it; user JS on pages would need a threat-model row |
+| Boosts: per-site JavaScript | Yes, off by default since CVE-2024-45489 [S14] | Not found | missing | — | not found | Extensions cover part of it; bounded by threat model S34 (isolated world, off by default) |
 | Zap element (hide parts of a page) | Yes [S13] | Not found | in | all | `crates/app/src/zaps.rs:24`, `zaps` in `linux/src`, `mobile/app/src` | |
 | Themes, colours, backdrops | Yes [S3] | Not found | in | all | `crates/browser-core/src/theme.rs:184`, `crates/browser-core/src/backdrop.rs:17` | Theme catalog, colour editor; `pr/tarn-backdrop` adds a drawn backdrop |
 | Start page quick links | Not found | Not found | in (pending branch) | all | `pr/quick-links` 9fc153b5 touches app, linux, mobile, nsh-shared | Not on main yet; not an Arc/Dia comparison point |
@@ -150,7 +150,7 @@ Counts are the rows of section 2, counted from the table by script; AI rows coun
 | Notes | Yes [S15] | Not found | in | all | `crates/browser-core/src/notes.rs:32`, `mobile/app/src/ui/panels.rs:1020` | Per profile; never sync |
 | Library (downloads, media, archive, notes in one place) | Yes [S15] | Not found | in | all | `crates/browser-core/src/library.rs:13`, `library` in `linux/src`, `mobile/app/src` | Tarn: tabs, history, bookmarks, Reading List, downloads, notes |
 | Screenshot capture | Yes (clips to Easels) [S16] | Not found | in | all | `crates/browser-core/src/capture.rs:12`, `capture::` in every shell | Area, element, full page (`CHANGELOG.md:1141`) |
-| Live Calendars in the sidebar | Yes [S17] | Not found | missing | — | not found | Needs a calendar account; would be opt-in |
+| Live Calendars in the sidebar | Yes [S17] | Not found | missing | — | not found | Opt-in, from the operating system's calendar only (threat model S36) |
 
 ### Media and Picture in Picture
 
@@ -172,11 +172,11 @@ Counts are the rows of section 2, counted from the table by script; AI rows coun
 | Feature | Arc | Dia | Tarn status | Tarn clients | Evidence | Notes |
 |---|---|---|---|---|---|---|
 | Ask on Page / chat about the current page | Arc Max, removed Aug 2025 [S18][S19] | Yes [S20] | in (AI, opt-in) | all | `crates/browser-core/src/assistant.rs:77` (`Pill::Page`), `nsh-shared/src/assistant.rs` | |
-| ChatGPT in the command bar | Arc Max [S18] | n/a | partly (AI, opt-in) | all | `crates/ai/src/` (claude_api, cli, ollama, local) | No OpenAI provider; starting a chat from the address field: not confirmed |
+| ChatGPT in the command bar | Arc Max [S18] | n/a | partly (AI, opt-in) | all | `crates/ai/src/` (claude_api, cli, ollama, local) | No OpenAI API provider yet (the Codex CLI reaches OpenAI); starting a chat from the address field: not confirmed |
 | Chat across tabs (@-mention tabs) | No | Yes [S20] | in (AI, opt-in) | all | `Pill::Tab` in `crates/app`, `linux/src`, `mobile/app/src` | |
 | Ask about selected text (explain, rewrite, translate) | No | Yes [S20] | in (AI, opt-in) | all | `crates/browser-core/src/assistant.rs:739` (`BUILT_IN`) | |
 | Skills: saved prompts run by `/name` | No | Yes, custom + built-in [S20][S27] | in (AI, opt-in) | all | `crates/browser-core/src/assistant.rs:758` (`slash`), `nsh-shared/src/assistant.rs:593` | Built-ins: Summarize, Explain, Improve Writing, Fix Spelling, Translate |
-| Skills Gallery (shared skills) | No | Yes [S27] | missing | — | not found | A hosted gallery would be a new connection |
+| Skills Gallery (shared skills) | No | Yes [S27] | missing | — | not found | A signed catalog on GitHub (`AGENTS.md` hard rule 8 exception, threat model S38) |
 | Chat with browsing history | No | Yes [S20] | missing | — | no history pill in `assistant.rs:77` | Would send history to the provider: needs its own opt-in |
 | Memory (assistant remembers preferences) | No | Yes, per profile [S20] | not planned | — | — | Keeps more about the user (rule 9); only as a separate opt-in |
 | Saved chats to reopen | No | Not found | partly (AI, opt-in) | Mac, Win | `crates/browser-core/src/assistant.rs:597` (`find_chats`), `CHANGELOG.md:1055` | `find_chats`/`chat_title` not found in `linux/` or `mobile/` |
@@ -238,7 +238,7 @@ Counts are the rows of section 2, counted from the table by script; AI rows coun
 9. **Tidy Tab Titles / 5-second link previews** — small (titles) to medium (previews); opt-in only: previews fetch unclicked pages and send them to the model.
 10. **Browse for Me** — large: multi-page fetch plus synthesis; only with the user's own AI provider and search engine, off by default, never through a Tarn server.
 
-Per-site JavaScript Boosts and Live Calendars are left out of the top 10: the first weakens the page-isolation story (would need a threat-model row) and the second depends on third-party accounts.
+Per-site JavaScript Boosts and Live Calendars are left out of the top 10: both open a new surface, bounded by threat model S34 and S36.
 
 ## 4. What Tarn does that Arc and Dia do not (from code)
 
