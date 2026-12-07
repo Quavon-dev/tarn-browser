@@ -5,6 +5,7 @@
 //! device only. A clip is a picture of a page the user has open in the easel's profile, never of
 //! a private space, a burner tab or a Lockdown page; easels are never synced (threat model S35).
 
+use crate::tabs::TabKey;
 use shield::ShieldLevel;
 use store::{EASEL_CANVAS, Easel, EaselItem, EaselItemKind, Id, MAX_CLIP, MAX_CLIP_URL, MAX_EASEL_TEXT, MIN_EASEL_ITEM, Store};
 use url::Url;
@@ -16,6 +17,9 @@ pub const EMPTY_EASEL: &str = "Add a note, or clip a page with Clip to Easel.";
 pub const UNTITLED: &str = "Clips";
 pub const NO_CLIP: &str = "Clips are not taken in a private space, a burner tab or on a Lockdown page";
 pub const TOO_BIG: &str = "This clip is too large to keep";
+pub const CHANGED: &str = "The page changed before it was clipped.";
+pub const FAILED: &str = "The page could not be clipped.";
+const PNG_URL: &str = "data:image/png;base64,";
 
 const NOTE_SIZE: (f32, f32) = (220., 140.);
 pub const CLIP_WIDTH: f32 = 320.;
@@ -31,7 +35,7 @@ pub fn may_clip(private: bool, level: ShieldLevel) -> bool {
 }
 
 /// The address a clip keeps: an http(s) page, without its credentials.
-fn clip_url(url: &str) -> Option<String> {
+pub fn clip_url(url: &str) -> Option<String> {
     let mut url = Url::parse(url).ok().filter(|u| matches!(u.scheme(), "http" | "https") && u.has_host())?;
     url.set_username("").ok()?;
     url.set_password(None).ok()?;
@@ -89,6 +93,49 @@ pub fn add_clip(store: &Store, profile: Id, png: Vec<u8>, url: &str) -> Result<S
         EaselItem { id: 0, easel_id: easel.id, kind: EaselItemKind::Clip, frame: place(count, clip_size(size)), text: String::new(), url, image: Some(png) };
     store.add_easel_item(profile, easel.id, &item).map_err(|_| "The easel is full.".to_owned())?;
     Ok(easel.title)
+}
+
+/// A clip asked of a tab's visible page, waiting for the picture its `snapshotRect` answer carries.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PendingClip {
+    pub key: TabKey,
+    pub seq: u64,
+    profile: Id,
+    url: String,
+}
+
+impl PendingClip {
+    /// A clip of `key`'s page at `url` in `profile` at Shield `level`, or what to tell the user.
+    pub fn ask(key: TabKey, seq: u64, profile: Option<Id>, url: Option<&str>, level: ShieldLevel) -> Result<Self, &'static str> {
+        let (Some(profile), Some(url)) = (profile, url.filter(|u| clip_url(u).is_some())) else { return Err(NO_CLIP) };
+        if !may_clip(key.private, level) {
+            return Err(NO_CLIP);
+        }
+        Ok(PendingClip { key, seq, profile, url: url.to_owned() })
+    }
+
+    pub fn answers(&self, key: TabKey, seq: Option<u64>) -> bool {
+        key == self.key && seq == Some(self.seq)
+    }
+
+    /// Keeps `png`, a `data:image/png;base64,` address, when the tab still shows the same page in
+    /// the same profile below Lockdown; the easel's title, or what to tell the user.
+    pub fn finish(&self, store: &Store, profile: Option<Id>, url: Option<&str>, level: ShieldLevel, png: Option<&str>) -> Result<String, String> {
+        if profile != Some(self.profile) || url != Some(self.url.as_str()) || !may_clip(self.key.private, level) {
+            return Err(CHANGED.into());
+        }
+        let png = png
+            .and_then(|p| engine::still::fit(p, (2 * CLIP_WIDTH as u32, u32::MAX)))
+            .and_then(|p| p.strip_prefix(PNG_URL).and_then(engine::agent_scripts::unbase64))
+            .ok_or_else(|| FAILED.to_owned())?;
+        add_clip(store, self.profile, png, &self.url)
+    }
+}
+
+/// A clip's picture as an address an image view shows.
+pub fn image_url(store: &Store, profile: Id, item: Id) -> Option<String> {
+    let png = store.easel_image(profile, item).ok().flatten()?;
+    Some(format!("{PNG_URL}{}", engine::agent_scripts::base64(&png)))
 }
 
 /// Adds a note to the profile's easel `easel`; what to tell the user when it cannot.
@@ -169,5 +216,45 @@ mod tests {
         let private = store.create_profile("Private", "u-p", true).unwrap().id;
         assert!(add_clip(&store, private, png(800, 600), "https://a.test/").is_err());
         assert!(store.easels(private).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_pending_clip_keeps_its_picture_only_while_the_tab_shows_the_same_page() {
+        let store = Store::open_in_memory().unwrap();
+        let profile = store.create_profile("P", "u1", false).unwrap().id;
+        let key = TabKey { private: false, id: 7 };
+        let url = "https://a.test/";
+        let picture = |w: u32, h: u32| {
+            format!("{PNG_URL}{}", engine::agent_scripts::base64(&engine::favicon::png_from_premultiplied(w, h, vec![255; (w * h * 4) as usize]).unwrap()))
+        };
+        let data = picture(1280, 960);
+        assert_eq!(PendingClip::ask(TabKey { private: true, id: 7 }, 1, Some(profile), Some(url), ShieldLevel::Standard), Err(NO_CLIP));
+        assert_eq!(PendingClip::ask(key, 1, Some(profile), Some(url), ShieldLevel::Lockdown), Err(NO_CLIP));
+        assert_eq!(PendingClip::ask(key, 1, None, Some(url), ShieldLevel::Standard), Err(NO_CLIP));
+        assert_eq!(
+            PendingClip::ask(key, 1, Some(profile), Some("tarn://start"), ShieldLevel::Standard),
+            Err(NO_CLIP),
+            "a page that is not on the web takes no still"
+        );
+        let clip = PendingClip::ask(key, 1, Some(profile), Some(url), ShieldLevel::Standard).unwrap();
+        assert!(clip.answers(key, Some(1)) && !clip.answers(key, Some(2)) && !clip.answers(TabKey { private: false, id: 8 }, Some(1)));
+        let changed = [
+            (Some(profile + 1), Some(url), ShieldLevel::Standard),
+            (Some(profile), Some("https://b.test/"), ShieldLevel::Standard),
+            (Some(profile), Some(url), ShieldLevel::Lockdown),
+        ];
+        for (p, u, level) in changed {
+            assert_eq!(clip.finish(&store, p, u, level, Some(&data)), Err(CHANGED.into()));
+        }
+        assert_eq!(clip.finish(&store, Some(profile), Some(url), ShieldLevel::Strict, None), Err(FAILED.into()));
+        assert_eq!(clip.finish(&store, Some(profile), Some(url), ShieldLevel::Strict, Some("data:image/gif;base64,AAAA")), Err(FAILED.into()));
+        assert!(store.easels(profile).unwrap().is_empty());
+        assert_eq!(clip.finish(&store, Some(profile), Some(url), ShieldLevel::Strict, Some(&data)), Ok(UNTITLED.into()));
+        let easel = store.easels(profile).unwrap()[0].id;
+        let item = store.easel_items(profile, easel).unwrap()[0].id;
+        let kept = store.easel_image(profile, item).unwrap().unwrap();
+        assert_eq!(png_size(&kept), Some((640, 480)), "a clip is kept at most twice its width on the canvas, as on macOS");
+        assert_eq!(image_url(&store, profile, item), Some(format!("{PNG_URL}{}", engine::agent_scripts::base64(&kept))));
+        assert_eq!(image_url(&store, profile + 1, item), None);
     }
 }

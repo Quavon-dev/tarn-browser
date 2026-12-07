@@ -24,7 +24,7 @@ use url::Url;
 use super::super::{Screen, Ui, bars};
 use crate::theme::{TEXT_TITLE, TOOLBAR_HEIGHT, Theme, themed};
 
-const OFFERED: [Command; 53] = [
+const OFFERED: [Command; 55] = [
     Command::ReturnToPinned,
     Command::OpenFile,
     Command::ReopenClosedTab,
@@ -77,6 +77,8 @@ const OFFERED: [Command; 53] = [
     Command::ToggleQuickLinks,
     Command::OpenNotes,
     Command::OpenSnippets,
+    Command::OpenEasels,
+    Command::ClipToEasel,
     Command::KeyboardShortcuts,
 ];
 
@@ -328,9 +330,12 @@ fn offered(ui: Ui, command: Command) -> bool {
             Command::Reader => ui.read(|s| s.offers_reader()),
             Command::SavePdf => crate::platform::SAVES_PDF,
             Command::ZapElement => ui.read(|s| s.zappable()),
-            Command::TakeScreenshot | Command::CaptureArea | Command::CaptureElement | Command::CaptureFullPage | Command::InsertSnippet => {
-                ui.read(|s| s.offers_capture())
-            }
+            Command::TakeScreenshot
+            | Command::ClipToEasel
+            | Command::CaptureArea
+            | Command::CaptureElement
+            | Command::CaptureFullPage
+            | Command::InsertSnippet => ui.read(|s| s.offers_capture()),
             Command::SyncNow => {
                 !<crate::data::Data as crate::data::Platform>::private_process() && ui.read_data(|s| browser_core::sync::config(&s.core.disk).is_some())
             }
@@ -596,6 +601,8 @@ fn run(ui: Ui, command: Command) {
         Command::AskPage => super::super::assistant::open(ui, true),
         Command::OpenNotes => ui.show(Screen::Notes),
         Command::OpenSnippets => ui.show(Screen::SnippetList),
+        Command::OpenEasels => ui.show(Screen::Easels),
+        Command::ClipToEasel => super::super::capture::clip_to_easel(ui),
         Command::KeyboardShortcuts => ui.show(Screen::Shortcuts),
         _ => {}
     }

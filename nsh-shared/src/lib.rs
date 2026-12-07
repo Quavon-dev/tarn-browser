@@ -8,6 +8,7 @@ pub mod brands;
 pub mod card;
 pub mod confirm;
 pub mod controls;
+pub mod easels;
 pub mod extensions;
 pub mod glass;
 pub mod glide;

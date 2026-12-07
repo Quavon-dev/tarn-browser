@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use browser_core::easel::{CLIP_WIDTH, EMPTY, EMPTY_EASEL, INTRO, NO_CLIP, PRIVATE, add_clip, add_note, may_clip, moved};
+use browser_core::easel::{CHANGED, CLIP_WIDTH, EMPTY, EMPTY_EASEL, FAILED, INTRO, NO_CLIP, PRIVATE, add_clip, add_note, clip_url, may_clip, moved};
 use browser_core::toast::Tone;
 use futures::StreamExt;
 use futures::channel::mpsc;
@@ -190,7 +190,7 @@ impl Browser {
     }
 
     fn may_clip(&self, key: crate::browser::TabKey, url: &str) -> bool {
-        may_clip(key.private, self.level_for_tab(key, url))
+        clip_url(url).is_some() && may_clip(key.private, self.level_for_tab(key, url))
     }
 
     /// A picture of the visible part of the active tab, added to the latest easel of the tab's own
@@ -208,9 +208,9 @@ impl Browser {
             let Some(png) = rx.next().await else { return };
             this.update(cx, |b, cx| {
                 if b.profile_of(key) != Some(profile) || b.tab_url(key).as_deref() != Some(url.as_str()) || !b.may_clip(key, &url) {
-                    return b.show_toast_as(Tone::Info, "The page changed before it was clipped.", None, cx);
+                    return b.show_toast_as(Tone::Info, CHANGED, None, cx);
                 }
-                let added = png.ok_or_else(|| "The page could not be clipped.".to_owned()).and_then(|png| add_clip(&b.core.disk, profile, png, &url));
+                let added = png.ok_or_else(|| FAILED.to_owned()).and_then(|png| add_clip(&b.core.disk, profile, png, &url));
                 match added {
                     Ok(title) => {
                         b.show_toast_as(Tone::Success, format!("Clipped to {title}"), None, cx);

@@ -1788,6 +1788,35 @@ fn measure_opens_over_a_still_of_the_page_only_with_the_developer_tools_on() {
 }
 
 #[test]
+fn clip_to_easel_keeps_the_visible_page_in_the_profiles_latest_easel_but_never_a_burner_tab() {
+    let (_dir, mut b) = browser();
+    let key = b.model.active.unwrap();
+    let profile = b.model.profile().unwrap().1;
+    visit(&mut b, key, "https://site.test/");
+    b.outbox.clear();
+    b.clip_to_easel((800., 600.));
+    let still = asked(&b, "snapshotRect")[0].clone();
+    assert_eq!((still["width"].as_f64(), still["height"].as_f64()), (Some(800.), Some(600.)));
+    let seq = still["seq"].as_u64().unwrap();
+    let png = format!(
+        "data:image/png;base64,{}",
+        engine::agent_scripts::base64(&engine::favicon::png_from_premultiplied(800, 600, vec![255; 800 * 600 * 4]).unwrap())
+    );
+    assert!(!b.clip_shown(key, &json!({ "seq": seq + 1, "png": png })), "another still is not the clip");
+    assert!(b.clip_shown(key, &json!({ "seq": seq, "png": png })));
+    let easel = b.core.disk.easels(profile).unwrap()[0].id;
+    assert_eq!(b.core.disk.easel_items(profile, easel).unwrap().len(), 1);
+    assert!(!b.clip_shown(key, &json!({ "seq": seq, "png": png })), "a clip is kept once");
+
+    b.open_burner();
+    let burner = b.model.active.unwrap();
+    visit(&mut b, burner, "https://site.test/");
+    b.outbox.clear();
+    b.clip_to_easel((800., 600.));
+    assert!(asked(&b, "snapshotRect").is_empty(), "a burner tab is never clipped");
+}
+
+#[test]
 fn snippets_expand_in_shell_fields_and_insert_only_on_request() {
     let (_dir, mut b) = browser();
     let key = b.model.active.unwrap();

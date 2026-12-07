@@ -24,7 +24,7 @@ that could reveal something about the user, so it may only come as an opt-in (AG
 | 3 | Import Arc's Easels, Notes and Boosts | Arc exports only part of this data |
 | 4 | Auto-archive old tabs on iOS and Android | Desktop and Linux have it |
 | 5 | Boosts: the user's own JavaScript per site | Bounded by threat model S34; extensions cover part of it |
-| 6 | Easels: a canvas of clips and notes | Built on macOS and Windows: notes and clips per profile; live clips, Linux and mobile not yet |
+| 6 | Easels: a canvas of clips and notes | Built on every client: notes and clips per profile; live clips not yet |
 | 7 | Live calendar in the sidebar | 🔒 From the operating system's calendar only (threat model S36); macOS code waits for the calendars entitlement |
 | 8 | Google Meet Picture in Picture with chat | |
 | 9 | AI chat about browsing history | 🔒 Sends history to the AI provider |
@@ -146,7 +146,7 @@ Counts are the rows of section 2, counted from the table by script; AI rows coun
 
 | Feature | Arc | Dia | Tarn status | Tarn clients | Evidence | Notes |
 |---|---|---|---|---|---|---|
-| Easels (canvas of clips, notes, live captures) | Yes, ZIP export Oct 2026 [S15] | Not found | desktop | Mac, Win | `crates/browser-core/src/easel.rs`, `crates/app/src/easel.rs` | Notes and clips of the visible page per profile (S35); no live clips, no clips of Chromium tabs on macOS; Linux, iOS and Android not yet |
+| Easels (canvas of clips, notes, live captures) | Yes, ZIP export Oct 2026 [S15] | Not found | in | all | `crates/browser-core/src/easel.rs`, `crates/app/src/easel.rs`, `nsh-shared/src/easels.rs` | Notes and clips of the visible page per profile (S35); no live clips, no clips of Chromium tabs on macOS |
 | Notes | Yes [S15] | Not found | in | all | `crates/browser-core/src/notes.rs:32`, `mobile/app/src/ui/panels.rs:1020` | Per profile; never sync |
 | Library (downloads, media, archive, notes in one place) | Yes [S15] | Not found | in | all | `crates/browser-core/src/library.rs:13`, `library` in `linux/src`, `mobile/app/src` | Tarn: tabs, history, bookmarks, Reading List, downloads, notes |
 | Screenshot capture | Yes (clips to Easels) [S16] | Not found | in | all | `crates/browser-core/src/capture.rs:12`, `capture::` in every shell | Area, element, full page (`CHANGELOG.md:1141`) |
@@ -231,7 +231,7 @@ Counts are the rows of section 2, counted from the table by script; AI rows coun
 2. **Auto-archive on iOS and Android** — small to medium: `browser_core::cleanup` already decides; wire the setting and an Archived Tabs list into `mobile/app`; no privacy issue.
 3. **Link peek on iOS and Android** — medium: a sheet with a second web view in `mobile/app` plus engine hooks; no privacy issue.
 4. **Auto Picture in Picture on iOS** — small to medium: the `pictureInPicture` command in `mobile/ios` (backlog `:655`); Linux and Android stay engine gaps.
-5. **Easels / a clip board for captures and notes** — built on macOS and Windows (`browser_core::easel`, `store` `easels`); Linux, iOS and Android still need their canvas, and live clips are not built.
+5. **Easels / a clip board for captures and notes** — built on every client (`browser_core::easel`, `store` `easels`, `nsh-shared::easels`); live clips are not built.
 6. **Chat with browsing history** — medium in `browser-core::assistant` (a History pill); must be its own opt-in on top of AI, since it sends history to the provider (rule 9).
 7. **Saved assistant chats on Linux, iOS and Android** — small: `find_chats`/`chat_title` exist in core, only NSH wiring is missing; local data.
 8. **Hover previews and the tile grid on the mobile Mac layout** — small: backlog `:515` and `:1002`; no privacy issue.

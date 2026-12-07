@@ -24,6 +24,7 @@ use store::TabKind;
 use tarn_nsh_shared::controls::{described, glyph_row, glyph_switch, row_action, section_with, small_label};
 
 const PANEL_WIDTH: f32 = 720.;
+const EASELS_WIDTH: f32 = 1080.;
 const SITE_WIDTH: f32 = 340.;
 const SPACE_CARD_WIDTH: f32 = 420.;
 
@@ -740,6 +741,9 @@ fn tab_panel(ui: Ui) -> AnyElement {
         }
         rows.push(tool("Zap Element", Command::ZapElement, None));
         rows.push(tool("Take Screenshot", Command::Key(Action::TakeScreenshot), Some(Action::TakeScreenshot)));
+        if !key.private {
+            rows.push(tool("Clip to Easel", Command::ClipToEasel, None));
+        }
         rows.push(tool("Capture Area", Command::CaptureArea, None));
         rows.push(tool("Capture Element", Command::CaptureElement, None));
         rows.push(tool("Capture Full Page", Command::CaptureFullPage, None));
@@ -1036,6 +1040,7 @@ fn library_depth(panel: Panel) -> Option<u8> {
         | Panel::Memory
         | Panel::Notes
         | Panel::SnippetList
+        | Panel::Easels
         | Panel::Import => Some(1),
         _ => None,
     }
@@ -1088,6 +1093,7 @@ fn panel_card(ui: Ui, current: ReadSignal<Panel>, leaving: impl Fn() -> bool + C
             Panel::QuickLinkMenu(ix) => super::quick_links::menu_panel(ui, ix),
             Panel::Notes => super::library::notes_panel(ui),
             Panel::SnippetList => super::library::snippets_panel(ui),
+            Panel::Easels => super::library::easels_panel(ui),
         };
         let (width, side) = match panel {
             Panel::Share => (320., Side::End),
@@ -1099,6 +1105,7 @@ fn panel_card(ui: Ui, current: ReadSignal<Panel>, leaving: impl Fn() -> bool + C
             Panel::Sidebar | Panel::Organize | Panel::Chats | Panel::SidebarBookmarks | Panel::Profile(_) | Panel::SpaceMenu(_) => (320., Side::Start),
             Panel::Toolbar | Panel::ShieldLevel | Panel::QuickLinkMenu(_) => (320., Side::Centre),
             Panel::Settings => (PANEL_WIDTH + 200., Side::Centre),
+            Panel::Easels => (EASELS_WIDTH, Side::Centre),
             _ => (PANEL_WIDTH, Side::Centre),
         };
         // Menus of the sidebar's bottom edge open upwards from it.

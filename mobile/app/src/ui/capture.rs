@@ -42,6 +42,13 @@ pub fn capture_element(ui: Ui) {
     }
 }
 
+pub fn clip_to_easel(ui: Ui) {
+    ui.show(Screen::Browse);
+    if let Some((_, page)) = active_page(ui) {
+        ui.act(|s| s.clip_to_easel(page));
+    }
+}
+
 pub fn capture_area(ui: Ui) {
     open_overlay(ui, Overlay::area);
 }
