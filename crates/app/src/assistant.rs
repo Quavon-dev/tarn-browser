@@ -448,7 +448,7 @@ impl Browser {
             return self.show_toast_as(browser_core::toast::Tone::Warning, core::NOT_HERE, None, cx);
         }
         let on = self.assistant_origin().is_some_and(|(_, on)| on);
-        self.send_as(Some((origin, on)), String::new(), commands::SUMMARIZE, false, cx);
+        self.send_as(Some((origin, on)), String::new(), commands::SUMMARY_PROMPT, false, cx);
     }
 
     /// Opens the chat with `note` as a pill, for the Notes page's Ask.

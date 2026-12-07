@@ -865,7 +865,7 @@ pub mod commands {
     ];
 
     /// The command Summarise in a link preview runs.
-    pub const SUMMARIZE: &str = BUILT_IN[0].1;
+    pub const SUMMARY_PROMPT: &str = BUILT_IN[0].1;
 
     pub fn all(custom: &[store::AiCommand]) -> Vec<(String, String)> {
         BUILT_IN.iter().map(|(n, t)| ((*n).to_owned(), (*t).to_owned())).chain(custom.iter().map(|c| (c.name.clone(), c.template.clone()))).collect()
@@ -1439,7 +1439,7 @@ mod tests {
         assert!(!busy.summarise(ME, page("secret")), "only an empty chat takes a summary");
         let mut s = session();
         assert!(s.summarise(ME, page("secret")));
-        let (id, first) = started(&s.send("", commands::SUMMARIZE, 0, ME, true, |_| ShieldLevel::Standard));
+        let (id, first) = started(&s.send("", commands::SUMMARY_PROMPT, 0, ME, true, |_| ShieldLevel::Standard));
         assert!(first.blocks.iter().any(|b| b.text.contains("secret")));
         s.apply(Event::Chunk { id, text: "the secret is".into() });
         s.apply(Event::Done { id });
