@@ -4,6 +4,7 @@
 use browser_core::site::site_host;
 use browser_core::tabs::TabKey;
 use serde_json::{Value, json};
+use shield::Category;
 use store::Id;
 use url::Url;
 
@@ -71,7 +72,8 @@ impl<D: Platform> Shell<D> {
     /// The site and title the sheet shows above the page.
     pub fn peek_heading(&self) -> Option<(String, String)> {
         let peek = self.shown_peek()?;
-        let site = Url::parse(&peek.url).ok().map(|u| site_host(&u).map_or_else(|| u.to_string(), str::to_owned)).unwrap_or_default();
+        let shown = peek.page.as_deref().unwrap_or(&peek.load.url);
+        let site = Url::parse(shown).ok().map(|u| site_host(&u).map_or_else(|| u.to_string(), str::to_owned)).unwrap_or_default();
         Some((site, peek.title.clone()))
     }
 
@@ -90,13 +92,34 @@ impl<D: Platform> Shell<D> {
             }
             // As on desktop, a window the peeked page opens on its own does not open.
             "popup" if flag("page") => {}
-            // The sheet shows no warning, error or certificate page or new tab, so a tab that does
-            // opens the address as the link it was.
-            "popup" | "blocked" | "certificate_error" | "crashed" if !flag("popup") => {
+            "popup" => {
+                let Some(peek) = self.peek.clone() else { return Vec::new() };
+                let Some(from) = peek.page else {
+                    self.notice = Some("Tarn did not open a link from a page that is still loading.".into());
+                    return Vec::new();
+                };
+                let before = self.model.active;
+                self.open_popup_tab(peek.opener, from, &text("url"), flag("link"), flag("split"), false);
+                if self.model.active != before {
+                    self.peek = None;
+                }
+            }
+            "blocked" if flag("popup") => {}
+            // The sheet shows no warning, certificate or HTTPS page, so a tab that does opens the
+            // address as the link it was.
+            "blocked" | "certificate_error" | "crashed" if name != "blocked" || self.peek_warns(data) => {
                 if let Some(peek) = self.peek.as_mut().filter(|_| !text("url").is_empty()) {
                     peek.url = text("url");
                 }
                 self.peek_to_tab();
+            }
+            "blocked" => {
+                let reason = text("reason");
+                let listed = Category::parse(&text("category")).zip(Url::parse(&text("url")).ok()).filter(|_| reason == "listed");
+                self.notice = Some(match listed {
+                    Some((category, url)) => engine::nav_policy::blocked_message(category, &url),
+                    None => crate::events::blocked_message(&reason).to_owned(),
+                });
             }
             "download" => {
                 let profile = self.peek.as_ref().map(|p| p.profile);
@@ -135,7 +158,23 @@ impl<D: Platform> Shell<D> {
         }
     }
 
+    /// A block only a tab shows: a listed warning, or HTTPS-only refusing the user's own load.
+    fn peek_warns(&self, data: &Value) -> bool {
+        match data["reason"].as_str() {
+            Some("listed") => data["category"].as_str().and_then(Category::parse).is_some_and(Category::warns),
+            Some("https_only") => data["user"].as_bool() == Some(true),
+            _ => false,
+        }
+    }
+
     pub fn close_link_peek(&mut self) {
         self.peek = None;
+    }
+
+    /// Closes a peek of `profile`, whose data or tabs go.
+    pub(crate) fn close_link_peek_of(&mut self, profile: impl Fn((bool, Id)) -> bool) {
+        if self.peek.as_ref().is_some_and(|p| profile(p.profile)) {
+            self.peek = None;
+        }
     }
 }

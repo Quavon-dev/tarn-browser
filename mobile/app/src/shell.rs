@@ -1012,6 +1012,7 @@ impl<D: Platform> Shell<D> {
             self.forget(key);
         }
         self.drop_extensions(id);
+        self.close_link_peek_of(|p| p == (false, id));
         self.core.profiles.borrow_mut().remove(&(false, id));
         if !deleted.still_used {
             D::wipe_persistent(&deleted.store);
@@ -1121,8 +1122,9 @@ impl<D: Platform> Shell<D> {
         for key in keys {
             self.forget(key);
         }
-        // Private tab ids start again in the next session, so no private pane may outlive this one.
+        // Private tab ids start again in the next session, so no private pane or peek may outlive this one.
         self.splits.retain(|k| !k.private);
+        self.close_link_peek_of(|(private, _)| private);
         let burner: HashSet<TabKey> = self.model.burner_tabs(&self.core).into_iter().collect();
         self.by_page.retain(|k| !k.private || burner.contains(k));
         self.download_notices.clear();
@@ -1251,9 +1253,7 @@ impl<D: Platform> Shell<D> {
         if !private && self.mini.as_ref().is_some_and(|m| m.profile == id) {
             self.mini = None;
         }
-        if self.peek.as_ref().is_some_and(|p| p.profile == (private, id)) {
-            self.peek = None;
-        }
+        self.close_link_peek_of(|p| p == (private, id));
         let before = self.store_id(private, id);
         if let Some(rt) = self.core.profiles.borrow_mut().remove(&(private, id)) {
             D::wipe_persistent(&rt.own_store);
@@ -1359,6 +1359,11 @@ impl<D: Platform> Shell<D> {
             self.notice = Some("Tarn did not open a popup from a page that is still loading.".into());
             return;
         };
+        self.open_popup_tab(opener, from, url, link, split, by_page);
+    }
+
+    /// Opens `url` as `opener`'s pop-up tab, judged from the page `from` (S10).
+    pub(crate) fn open_popup_tab(&mut self, opener: TabKey, from: String, url: &str, link: bool, split: bool, by_page: bool) {
         if self.in_burner() {
             self.notice = Some("A burner tab does not open pop-ups.".into());
             return;

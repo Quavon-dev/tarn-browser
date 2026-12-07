@@ -9,8 +9,9 @@ All notable changes to Tarn are documented in this file. The format is based on
 ### Added
 
 - On iOS and Android, Peek in a link's long-press menu opens the link in a sheet over the page, in
-  the page's profile and Shield, with the same checks as Open Link in New Tab. Open in Tab loads it
-  in a tab, and Close or a tap beside the sheet dismisses it.
+  the page's profile and Shield. It gets the pop-up limit and the local-network check of Open Link
+  in New Tab, also in a burner tab, and the page's own pop-ups stay closed. Open in Tab loads it in
+  a new tab, or in the burner tab it came from, and Close or a tap beside the sheet dismisses it.
 
 ## [0.2.0] - 2026-12-07
 
