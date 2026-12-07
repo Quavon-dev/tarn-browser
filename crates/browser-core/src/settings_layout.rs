@@ -521,7 +521,7 @@ pub fn connections(c: &Connections) -> Vec<ConnectionRow> {
         row(
             Connection::Ai,
             "AI requests",
-            "Anthropic (with your API key or through your Claude Code CLI), OpenAI through your Codex CLI, or Ollama on this computer, only when you press Send, Retry, a command, Group with Assistant or Tidy Tab Titles in a profile whose assistant is on in Settings › Extensions & AI; never from a private space, a burner tab or a Lockdown page.",
+            "Anthropic (with your API key or through your Claude Code CLI), OpenAI through your Codex CLI, or Ollama on this computer, only when you press Send, Retry, a command, Group with Assistant, Tidy Tab Titles or Summarise (in a link preview on macOS and Windows) in a profile whose assistant is on in Settings › Extensions & AI; never from a private space, a burner tab or a Lockdown page.",
         ),
     ]
     .into_iter()

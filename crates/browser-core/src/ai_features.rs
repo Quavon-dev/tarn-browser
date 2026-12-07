@@ -9,7 +9,7 @@ use std::collections::HashSet;
 use shield::ShieldLevel;
 use store::{Id, Store};
 
-use crate::assistant::{Pill, settings};
+use crate::assistant::{Origin, Pill, settings};
 
 /// The chat's button that adds matching history, on every client.
 pub const ADD_HISTORY: &str = "Add Matching History";
@@ -21,15 +21,17 @@ pub const MAX_HISTORY_ENTRIES: usize = 50;
 pub enum AiFeature {
     History,
     TidyTitles,
+    Summary,
 }
 
 impl AiFeature {
-    pub const ALL: [AiFeature; 2] = [AiFeature::History, AiFeature::TidyTitles];
+    pub const ALL: [AiFeature; 3] = [AiFeature::History, AiFeature::TidyTitles, AiFeature::Summary];
 
     pub fn key(self) -> &'static str {
         match self {
             AiFeature::History => "history",
             AiFeature::TidyTitles => "tidy_titles",
+            AiFeature::Summary => "link_summary",
         }
     }
 
@@ -37,6 +39,7 @@ impl AiFeature {
         match self {
             AiFeature::History => "Chat with history",
             AiFeature::TidyTitles => "Tidy Tab Titles",
+            AiFeature::Summary => "Summarise link previews",
         }
     }
 
@@ -49,6 +52,9 @@ impl AiFeature {
             AiFeature::TidyTitles => {
                 "Shortens the titles of pinned tabs when you choose Tidy Tab Titles: the site, without a path, and title of each pinned web tab go to the assistant's provider. You see the new titles before they apply and can undo them."
             }
+            AiFeature::Summary => {
+                "Adds Summarise to a link preview: when you click it, the previewed page's address without query or fragment, its title and text go to the assistant's provider, and the summary shows in the chat. Never for a local file, a home-network page or a private, burner or Lockdown page, and not while a CLI runs with all access."
+            }
         }
     }
 
@@ -59,7 +65,12 @@ impl AiFeature {
             let provider = settings::provider(store);
             settings::all_access(store, provider)
         };
-        store.profile(profile).is_ok_and(|p| p.ai_enabled) && store.ai_feature(profile, self.key()) && (self != AiFeature::History || !all_access())
+        store.profile(profile).is_ok_and(|p| p.ai_enabled) && store.ai_feature(profile, self.key()) && (self == AiFeature::TidyTitles || !all_access())
+    }
+
+    /// Whether the feature needs a link preview, which only macOS and Windows offer it from so far.
+    pub fn needs_link_preview(self) -> bool {
+        self == AiFeature::Summary
     }
 
     pub fn set(self, store: &Store, profile: Id, on: bool) -> bool {
@@ -67,10 +78,24 @@ impl AiFeature {
     }
 }
 
-/// Takes attached history out of `session` while its switch is off, before a send or a retry.
+/// Whether a link preview offers Summarise for the page at `url` it shows: its switch is on and
+/// the assistant may read that page, a web page that is no local file or home-network address
+/// (S39). `origin` is the preview's profile and kind with the page's own level.
+pub fn summary_offered(store: &Store, origin: Origin, url: &url::Url) -> bool {
+    matches!(url.scheme(), "http" | "https")
+        && !shield::rules::local_target(url)
+        && crate::assistant::allowed(origin)
+        && AiFeature::Summary.on(store, origin.profile)
+}
+
+/// Takes attached history, and what Summarise gave, out of `session` while their switch is off or
+/// a CLI has all access, before a send or a retry.
 pub fn before_send(store: &Store, session: &mut crate::assistant::Session) {
     if !AiFeature::History.on(store, session.profile()) {
         session.drop_history();
+    }
+    if !AiFeature::Summary.on(store, session.profile()) {
+        session.drop_summary();
     }
 }
 
@@ -143,8 +168,30 @@ mod tests {
         settings::set_provider(&store, settings::Provider::ClaudeCli);
         settings::set_all_access(&store, Some(settings::Provider::ClaudeCli));
         assert!(!AiFeature::History.on(&store, p), "never with CLI all access (S17)");
+        assert!(!AiFeature::Summary.on(&store, p), "never with CLI all access (S17)");
         assert!(AiFeature::TidyTitles.on(&store, p), "Tidy Tab Titles runs with the CLI's tools off, as grouping does");
         AiFeature::TidyTitles.set(&store, p, false);
         assert!(!AiFeature::TidyTitles.on(&store, p));
+    }
+
+    #[test]
+    fn summarise_is_offered_only_for_a_web_page_the_assistant_may_read_with_its_switch_on() {
+        use crate::assistant::ProfileKind;
+        let store = Store::open_in_memory().unwrap();
+        let p = store.create_profile("P", "uuid", false).unwrap().id;
+        store.set_profile_ai(p, true).unwrap();
+        let me = Origin { profile: p, kind: ProfileKind::Normal, level: ShieldLevel::Standard };
+        let page = url::Url::parse("https://news.test/a").unwrap();
+        assert!(!summary_offered(&store, me, &page), "off by default");
+        AiFeature::Summary.set(&store, p, true);
+        assert!(summary_offered(&store, me, &page));
+        for raw in ["file:///Users/me/taxes.pdf", "http://192.168.1.1/", "http://localhost:3000/", "about:blank"] {
+            assert!(!summary_offered(&store, me, &url::Url::parse(raw).unwrap()), "{raw}");
+        }
+        for origin in [Origin { kind: ProfileKind::Private, ..me }, Origin { kind: ProfileKind::Burner, ..me }, Origin { level: ShieldLevel::Lockdown, ..me }] {
+            assert!(!summary_offered(&store, origin, &page), "{origin:?}");
+        }
+        store.set_profile_ai(p, false).unwrap();
+        assert!(!summary_offered(&store, me, &page), "AI off");
     }
 }

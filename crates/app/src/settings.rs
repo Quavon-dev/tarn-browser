@@ -210,7 +210,7 @@ struct Snapshot {
     private: bool,
     burner: bool,
     ai_provider: browser_core::assistant::settings::Provider,
-    ai_features: [bool; 2],
+    ai_features: [bool; 3],
     ollama_model: String,
     claude_model: usize,
     cli_path: Option<String>,

@@ -946,7 +946,7 @@ pub fn settings_pane<H: Host>(host: H, chat: Chat, folds: Signal<Vec<Fold>>, mor
                         .child(section_with("What is sent", ""))
                         .child(group().p_3().child(hint(SENT)))
                         .child(section_with("Features", "Each sends more than your question; off until you turn it on."))
-                        .child(group().children(AiFeature::ALL.map(|feature| {
+                        .child(group().children(AiFeature::ALL.into_iter().filter(|f| !f.needs_link_preview()).map(|feature| {
                             let on = host.with_store(|s| s.ai_feature(profile, feature.key()));
                             let flip = move || {
                                 host.with_store(|s| feature.set(s, profile, !on));

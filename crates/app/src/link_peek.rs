@@ -22,10 +22,14 @@ use ui::text::bounded_title;
 use ui::theme::{Secure, TEXT, TEXT_SMALL, TOOLBAR_HEIGHT, Theme};
 use url::Url;
 
+use browser_core::assistant::{Origin, Pill};
+
 use crate::browser::{Browser, TabKey, page_corner};
 use crate::prefs::Pref;
 
 actions!(tarn, [OpenInTarn]);
+
+const SUMMARISE: &str = "Summarise";
 
 const MAX_WIDTH: f32 = 1100.;
 /// The mini window's card at most, for a link from another app.
@@ -58,6 +62,9 @@ pub struct LinkPeek {
     url: Option<Url>,
     /// Whether `url` is the user's own first load (`nav_policy::app_link_typed`), until a page commits.
     typed: bool,
+    /// Whether the header offers Summarise for the page now (`Browser::peek_summary_origin`),
+    /// judged again on each of the peek's events.
+    pub(crate) summary: bool,
     title: String,
     /// The space a mini window's page moves to; `None` for a peek.
     space: Option<Id>,
@@ -317,10 +324,43 @@ impl Browser {
             }
             _ => {}
         }
+        self.link_peek.summary = self.peek_summary_origin().is_some();
         cx.notify();
     }
 
-    fn peek_level(&self, url: &Url) -> shield::ShieldLevel {
+    /// The peek's profile and kind with its page's level, and that page, where its Summarise is
+    /// offered: a peek over this window's page, not a mini window (S39).
+    pub(crate) fn peek_summary_origin(&self) -> Option<(Origin, Url)> {
+        let url = self.link_peek.view.as_ref().filter(|_| !self.link_peek.mini_window()).and_then(|v| v.url())?;
+        let (_, profile) = self.link_peek.profile.filter(|(private, _)| !private)?;
+        let (window, _) = self.assistant_origin().filter(|(o, _)| o.profile == profile && browser_core::assistant::allowed(*o))?;
+        let origin = Origin { level: self.peek_level(&url), ..window };
+        browser_core::ai_features::summary_offered(&self.core.disk, origin, &url).then_some((origin, url))
+    }
+
+    /// Summarise in a link peek: reads the page it shows, in its isolated world, for the chat.
+    pub(crate) fn summarise_peek(&mut self) {
+        let (Some((origin, url)), Some(view)) = (self.peek_summary_origin(), self.link_peek.view.clone()) else { return };
+        let (events, generation, title, page) = (self.events.clone(), self.link_peek.generation, self.link_peek.title.clone(), url.to_string());
+        view.page_text(&url, browser_core::assistant::MAX_PILL_BYTES, move |read, text| {
+            if browser_core::assistant::read_here(&read, Some(&page)) {
+                events.unbounded_send(crate::browser::Msg::PeekSummary(generation, origin, Pill::Page { url: page.clone(), title: title.clone(), text })).ok();
+            }
+        });
+    }
+
+    /// Opens the chat with the peeked page as a pill and runs Summarize on it, while the same peek
+    /// still shows that page and still offers Summarise.
+    pub(crate) fn peek_summary(&mut self, generation: u64, origin: Origin, pill: Pill, window: &mut Window, cx: &mut Context<Self>) {
+        let Pill::Page { url, .. } = &pill else { return };
+        let shown = self.peek_summary_origin().filter(|_| generation == self.link_peek.generation).map(|(_, u)| u.to_string());
+        if !browser_core::assistant::read_here(url, shown.as_deref()) {
+            return;
+        }
+        self.summarise_in_chat(origin, pill, window, cx);
+    }
+
+    pub(crate) fn peek_level(&self, url: &Url) -> shield::ShieldLevel {
         self.link_peek.profile.and_then(|(private, p)| self.core.level(private, p, Some(url))).unwrap_or(shield::ShieldLevel::Lockdown)
     }
 
@@ -449,6 +489,8 @@ pub struct LinkPeekWindow {
     focus: FocusHandle,
     /// What the header showed, kept while the card fades out.
     header: (Option<String>, bool, String),
+    /// Whether the header offers Summarise (S39).
+    summary: bool,
     /// The page, its frame and since when, while the card fades out with it.
     leaving: Option<(Rc<WebView>, Frame, Instant)>,
     resizing: Option<(Point<Pixels>, Size<Pixels>)>,
@@ -513,7 +555,18 @@ impl LinkPeekWindow {
         });
         let subscriptions = closes.into_iter().chain([resized]).chain(browser.upgrade().map(|b| cx.observe(&b, |_, _, cx| cx.notify()))).collect();
         let host = Host::from_window(window);
-        LinkPeekWindow { browser, reduce, mini, focus, header: Default::default(), leaving: None, resizing: None, host, _subscriptions: subscriptions }
+        LinkPeekWindow {
+            browser,
+            reduce,
+            mini,
+            focus,
+            header: Default::default(),
+            summary: false,
+            leaving: None,
+            resizing: None,
+            host,
+            _subscriptions: subscriptions,
+        }
     }
 
     fn resize_to(&mut self, to: Point<Pixels>, edges: (bool, bool), window: &Window, cx: &mut Context<Self>) {
@@ -591,6 +644,7 @@ impl Render for LinkPeekWindow {
             let crate::toolbar::Site { host, insecure, .. } = crate::toolbar::site_of(b.link_peek.url.clone());
             let insecure = insecure || b.link_peek.profile.zip(b.link_peek.url.as_ref()).is_some_and(|(profile, url)| b.cert_excepted_in(profile, url));
             self.header = (host, insecure, bounded_title(&b.link_peek.title));
+            self.summary = b.link_peek.summary;
         }
         let (host, insecure, title) = self.header.clone();
         let header = div()
@@ -602,6 +656,13 @@ impl Render for LinkPeekWindow {
             .items_center()
             .gap_2()
             .child(drag_title(self.host.clone(), host, insecure, title))
+            .when(self.summary, |d| {
+                d.child(
+                    button("peek-summarise", SUMMARISE, false)
+                        .tooltip(tooltip("Summarise this page with the assistant", None))
+                        .on_click(cx.listener(|this, _, _, cx| this.with_main(cx, |b, _, _| b.summarise_peek()))),
+                )
+            })
             .child(
                 button("peek-open", if self.mini { "Open in Tarn" } else { "Open in Tab" }, true)
                     .tooltip(crate::shortcuts::tip(if self.mini { "Open in Tarn" } else { "Open in Tab" }, &crate::OpenFile))

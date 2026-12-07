@@ -427,6 +427,30 @@ impl Browser {
         }
     }
 
+    /// Summarise from a link peek (S39): a chat holding only the peeked page, sent at the level the
+    /// peek judged it by. A chat already asked in stays saved and the question typed stays; one with
+    /// only attachments is left alone.
+    pub(crate) fn summarise_in_chat(&mut self, origin: Origin, pill: Pill, window: &mut Window, cx: &mut Context<Self>) {
+        if self.assistant.session.as_ref().is_some_and(|s| core::view(s).can_cancel) {
+            return self.show_toast_as(browser_core::toast::Tone::Info, "Wait for the answer to finish, then Summarise again.", None, cx);
+        }
+        if self.assistant.session.as_ref().is_some_and(|s| core::view(s).rows.is_empty() && !core::view(s).chips.is_empty()) {
+            self.toggle_assistant(true, window, cx);
+            return self.show_toast_as(browser_core::toast::Tone::Info, "Send or remove what is attached, then Summarise again.", None, cx);
+        }
+        self.toggle_assistant(true, window, cx);
+        if self.assistant.session.as_ref().is_none_or(|s| !core::view(s).rows.is_empty()) {
+            let typed = self.assistant.input.read(cx).text().to_owned();
+            self.new_chat(window, cx);
+            self.assistant.input.update(cx, |i, cx| i.set_text(typed, cx));
+        }
+        if !self.assistant.session.as_mut().is_some_and(|s| s.summarise(origin, pill)) {
+            return self.show_toast_as(browser_core::toast::Tone::Warning, core::NOT_HERE, None, cx);
+        }
+        let on = self.assistant_origin().is_some_and(|(_, on)| on);
+        self.send_as(Some((origin, on)), String::new(), commands::SUMMARIZE, false, cx);
+    }
+
     /// Opens the chat with `note` as a pill, for the Notes page's Ask.
     pub(crate) fn ask_note(&mut self, note: &store::Note, window: &mut Window, cx: &mut Context<Self>) {
         window.activate_window();
@@ -513,11 +537,16 @@ impl Browser {
 
     /// `from_input`: the question came from the field, which empties once it is sent.
     fn send(&mut self, question: String, template: &str, from_input: bool, cx: &mut Context<Self>) {
+        self.send_as(None, question, template, from_input, cx);
+    }
+
+    /// `send` from `origin` in place of the active page's.
+    fn send_as(&mut self, origin: Option<(Origin, bool)>, question: String, template: &str, from_input: bool, cx: &mut Context<Self>) {
         self.sync_session();
         if self.assistant.session.as_ref().is_none_or(|s| !core::view(s).can_send) {
             return;
         }
-        let Some((origin, on)) = self.page_origin() else { return };
+        let Some((origin, on)) = origin.or_else(|| self.page_origin()) else { return };
         let answer = provider(&self.core.disk, true);
         self.assistant.connect = None;
         let Some(session) = self.assistant.session.as_mut() else { return };

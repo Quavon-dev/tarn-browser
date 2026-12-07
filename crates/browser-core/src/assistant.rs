@@ -18,6 +18,7 @@ const MAX_URL_BYTES: usize = 2048;
 const MAX_NOTICE_BYTES: usize = 300;
 const TAG: &str = "tarn-block";
 const WAIT: &str = "Wait a moment before sending again.";
+const SUMMARY_DROPPED: &str = "The previewed page and its summary were removed from this chat: Summarise is off or a CLI has all access.";
 const NO_HISTORY: &str = "Nothing in your history matches what you typed.";
 const HISTORY_FIRST: &str = "Type what to look for in your history, then press Add Matching History.";
 /// What an answer reads once it used content from a site now in Lockdown.
@@ -31,7 +32,7 @@ pub const NOT_SAVED: &str = "This chat could not be saved: it was deleted or rea
 pub const ASK: &str = "{question}";
 
 /// What a send carries, as every client says it in Settings and the chat.
-pub const SENT: &str = "Nothing is sent until you press Send or a command. A send carries your question, the earlier turns of this chat and only what you attached: a page (its address without query or fragment, its title and text), a note or, with Chat with history on, the history entries you added. Group with Assistant in Clean Up sends the id, site and title of loose tabs, and Tidy Tab Titles the site and title of pinned tabs, only when you press it.";
+pub const SENT: &str = "Nothing is sent until you press Send or a command. A send carries your question, the earlier turns of this chat and only what you attached: a page (its address without query or fragment, its title and text), a note or, with Chat with history on, the history entries you added. Group with Assistant in Clean Up sends the id, site and title of loose tabs, Tidy Tab Titles the site and title of pinned tabs and, on macOS and Windows, Summarise in a link preview that page, only when you press it.";
 /// Why the assistant does not open in a private space, a burner tab or on a Lockdown page.
 pub const NOT_HERE: &str = "The assistant is not available in a private space, a burner tab or on a Lockdown page.";
 /// Why a send to the Claude API stopped before anything was sent.
@@ -267,6 +268,10 @@ pub struct Session {
     notice: Option<String>,
     will_send: Vec<(String, usize)>,
     removed: Vec<(String, usize)>,
+    /// The page Summarise in a link preview started this chat with, while the chat holds it.
+    summary: Option<String>,
+    /// A chat Summarise started, which is never saved.
+    unsaved: bool,
 }
 
 impl Session {
@@ -284,6 +289,8 @@ impl Session {
             notice: None,
             will_send: Vec::new(),
             removed: Vec::new(),
+            summary: None,
+            unsaved: false,
         })
     }
 
@@ -337,7 +344,7 @@ impl Session {
     /// written. The title is the first question's first line. Notes are never sources: they stay
     /// in the profile. A chat whose every turn was taken back is deleted.
     pub fn save_with(&mut self, store: &store::Store, level_of: impl Fn(&url::Url) -> ShieldLevel) -> Option<Id> {
-        if self.streaming.is_some() {
+        if self.streaming.is_some() || self.unsaved {
             return None;
         }
         self.forget_locked(&level_of);
@@ -467,6 +474,34 @@ impl Session {
                 self.notice = Some(if query.trim().is_empty() { HISTORY_FIRST } else { NO_HISTORY }.to_owned());
                 vec![Effect::Render]
             }
+        }
+    }
+
+    /// Starts Summarise's chat with `pill`, the previewed page; only an empty chat takes it. Such a
+    /// chat is never saved and goes whole with `drop_summary`.
+    pub fn summarise(&mut self, origin: Origin, pill: Pill) -> bool {
+        let Pill::Page { url, .. } = &pill else { return false };
+        if !self.history.is_empty() || !self.pills.is_empty() {
+            return false;
+        }
+        let url = url.clone();
+        self.apply(Event::AddPill(origin, pill.clone()));
+        let held = self.holds(&pill);
+        if held {
+            (self.summary, self.unsaved) = (Some(url), true);
+        }
+        held
+    }
+
+    /// Ends what Summarise gave this chat, for a send made while its switch is off or a CLI has all
+    /// access (`ai_features::before_send`): its page and every answer go, with a notice; what the
+    /// user attached since stays.
+    pub fn drop_summary(&mut self) {
+        if let Some(url) = self.summary.take() {
+            self.pills.retain(|a| !matches!(&a.pill, Pill::Page { url: u, .. } if *u == url));
+            self.forget_since(0);
+            self.notice = Some(SUMMARY_DROPPED.to_owned());
+            self.refreshed(vec![Effect::Render]);
         }
     }
 
@@ -827,6 +862,9 @@ pub mod commands {
         ("Fix Spelling", "Fix the spelling and grammar of {selection} and change nothing else. {question}"),
         ("Translate", "Translate {selection} into the language named here, or English if none is: {question}"),
     ];
+
+    /// The command Summarise in a link preview runs.
+    pub const SUMMARIZE: &str = BUILT_IN[0].1;
 
     pub fn all(custom: &[store::AiCommand]) -> Vec<(String, String)> {
         BUILT_IN.iter().map(|(n, t)| ((*n).to_owned(), (*t).to_owned())).chain(custom.iter().map(|c| (c.name.clone(), c.template.clone()))).collect()
@@ -1391,6 +1429,32 @@ mod tests {
         let (_, next) = started(&send(&mut s, "more", 2 * MIN_SEND_INTERVAL_MS));
         assert_eq!(labels(&next), ["Question 1", "Answer 1"]);
         assert!(!next.blocks.iter().any(|b| b.text.contains("secret")));
+    }
+
+    #[test]
+    fn a_summary_chat_holds_only_its_page_is_never_saved_and_goes_whole_once_summarise_may_not_send() {
+        let mut busy = session();
+        busy.apply(Event::AddPill(ME, page("other")));
+        assert!(!busy.summarise(ME, page("secret")), "only an empty chat takes a summary");
+        let mut s = session();
+        assert!(s.summarise(ME, page("secret")));
+        let (id, first) = started(&s.send("", commands::SUMMARIZE, 0, ME, true, |_| ShieldLevel::Standard));
+        assert!(first.blocks.iter().any(|b| b.text.contains("secret")));
+        s.apply(Event::Chunk { id, text: "the secret is".into() });
+        s.apply(Event::Done { id });
+        let (retried, again) = started(&s.retry(MIN_SEND_INTERVAL_MS, ME, true, |_| ShieldLevel::Standard));
+        assert!(again.blocks.iter().any(|b| b.text.contains("secret")), "Retry still has its page");
+        s.apply(Event::Done { id: retried });
+        let dir = tempfile::tempdir().unwrap();
+        let core = crate::TestCore::open(dir.path(), false);
+        assert!(s.save_with(&core.disk, |_| ShieldLevel::Standard).is_none(), "never saved");
+        s.apply(Event::AddPill(ME, Pill::Note(7, "kept".into())));
+        s.drop_summary();
+        assert_eq!(view(&s).notice.as_deref(), Some(SUMMARY_DROPPED));
+        let (_, after) = started(&s.send("more", ASK, 2 * MIN_SEND_INTERVAL_MS, ME, true, |_| ShieldLevel::Standard));
+        assert!(!after.blocks.iter().any(|b| b.text.contains("secret")), "neither the page nor its answers");
+        assert!(after.blocks.iter().any(|b| b.text.contains("kept")), "what the user attached since stays");
+        assert!(s.save_with(&core.disk, |_| ShieldLevel::Standard).is_none(), "still never saved");
     }
 
     #[test]
