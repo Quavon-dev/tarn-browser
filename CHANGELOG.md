@@ -45,6 +45,8 @@ All notable changes to Tarn are documented in this file. The format is based on
   installed language packs only; nothing leaves the phone.
 - Android: sites that ask for a client certificate show the system's certificate picker; Cancel
   sends none.
+- Android: Open in Tarn in the mini window keeps the page and its back history instead of loading
+  it again.
 - On iPhone and Android phones, pinching in on a page already at its smallest zoom opens the
   assistant with the page attached and /Summarize ready; nothing is sent until you press Send.
 - iOS and Android can install an extension from a folder in Settings › Extensions, with the same

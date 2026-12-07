@@ -107,7 +107,7 @@ Reference: `crates/app/src/tear_off.rs`, `crates/app/src/link_peek.rs` (`link_pe
 - [x] Windows
 - [x] Linux
 - [ ] iOS — Open in Tarn of the mini window (`mobile/app/src/mini_window.rs`, `mini_to_tab`) loads the page again; the mini window's `TarnWebView` inner could be re-keyed to the new tab's component
-- [ ] Android — as iOS; `MiniActivity` is a separate Activity, so its WebView would move between Activities
+- [x] Android — Open in Tarn of the mini window adopts its live page and history
 
 ### Drag bookmarks in the sidebar (2026-12-05)
 
