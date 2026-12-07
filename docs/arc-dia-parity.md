@@ -43,7 +43,7 @@ that could reveal something about the user, so it may only come as an opt-in (AG
 | 17 | Auto-archive and Archived Tabs | iOS and Android (same work as 4) |
 | 18 | Rename a tab | Phone layouts |
 | 19 | Tab hover previews | Tablet Mac layout on iOS and Android |
-| 20 | Live Folders | Filled from a feed address only; no GitHub or Linear sign-in |
+| 20 | Live Folders | Filled from a feed address or a GitHub or GitLab list page you open; no sign-in integration |
 | 21 | Focus mode / auto-hide sidebar | iOS and Android tablets |
 | 22 | Rebinding shortcuts | iOS and Android |
 | 23 | Little Arc (small window for links from other apps) | iPhone (documented gap) and iPad |
@@ -96,7 +96,7 @@ Counts are the rows of section 2, counted from the table by script; AI rows coun
 | Auto-archive unused tabs + Archived Tabs | Yes, 12 h to 30 days [S5][S6] | Not found | partly | Mac, Win, Linux | `crates/browser-core/src/cleanup.rs:110`, `docs/port-backlog.md:982` ("archives tabs unused for longer than Settings › Browsing › Tabs allows") | iOS/Android: no archive found in `mobile/` |
 | Rename a tab | Yes [S9] | Not found | partly | Mac, Win, Linux; mobile Mac layout only | `mobile/app/src/ui/mac/sidebar.rs:800` (`rename_field`) | Phone layouts: not found |
 | Tab hover previews | Not found | Yes [S23] | partly | Mac, Win, Linux | `crates/app/src/hover_card.rs:133`, `docs/port-backlog.md:515` | iOS/Android Mac layout: open backlog |
-| Live Folders (auto-filled folder) | Yes, GitHub PRs [S4] | Live Groups [S10] | partly | all (mobile in Mac layout) | `crates/browser-core/src/live_folder.rs:40`, `mobile/app/src/ui/mac/sidebar.rs:397` | Tarn fills from a feed address, no GitHub/Linear sign-in integration |
+| Live Folders (auto-filled folder) | Yes, GitHub PRs [S4] | Live Groups [S10] | partly | all (mobile in Mac layout) | `crates/browser-core/src/live_folder.rs:40`, `mobile/app/src/ui/mac/sidebar.rs:397` | Tarn fills from a feed, or a GitHub or GitLab pull request, merge request or issue list you open, with no sign-in integration |
 | Space switcher icons at the sidebar's foot | Yes [S3] | n/a | in (pending branch) | all | `pr/space-dots` e2731ffc touches `crates/app`, `linux/src`, `mobile/app`, `nsh-shared` | Not on main yet |
 
 ### Spaces and profiles

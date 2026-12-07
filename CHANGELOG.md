@@ -24,6 +24,9 @@ All notable changes to Tarn are documented in this file. The format is based on
 - Settings › Appearance has a Favorites in every space switch, off until you turn it on, also in the
   command palette on every client: with it on, each space of a profile shows the profile's favorite
   tiles, once per site. Other profiles and private spaces keep their own.
+- A live folder can follow a merge request or issue list on gitlab.com as it already follows a
+  GitHub list: open the project's list in a tab and the folder fills with that project's merge
+  requests and issues. Tarn still makes no request of its own.
 
 ## [0.2.0] - 2026-12-07
 
