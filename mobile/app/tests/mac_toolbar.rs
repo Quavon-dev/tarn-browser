@@ -48,6 +48,16 @@ fn the_mac_toolbar_opens_a_command_palette() {
     app.wait_for("label:Mac").unwrap();
     app.press("label:Mac").unwrap();
     app.wait_for("label:Close Settings").unwrap();
+    app.wait_for("label:Reload").unwrap();
+    let (reload, field) = (bounds_of(&app, "label:Reload"), bounds(&app, "capsule"));
+    assert!(
+        reload.origin.y.0 + reload.size.height.0 <= field.origin.y.0
+            && field.origin.x.0 + field.size.width.0 <= tarn_nsh_shared::sidebar::WIDTH + 2. * tarn_nsh_shared::sidebar::MARGIN,
+        "Design: Sidebar puts Reload above the address, both in the sidebar: {reload:?} {field:?}"
+    );
+    // These checks read the address field in the bar above the page: Design: Classic.
+    app.press("label:Window and sidebar").unwrap();
+    app.press("label:Classic >> nth=0").unwrap();
     app.press("label:Close Settings").unwrap();
     app.wait_for_gone("label:Close Settings", WAIT).unwrap();
 

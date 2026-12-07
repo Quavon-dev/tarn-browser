@@ -1253,3 +1253,34 @@ fn a_group_takes_a_listed_symbol_or_one_emoji_as_its_icon() {
     shell.set_icon(false, id, "");
     assert_eq!(icon(&shell), "");
 }
+
+#[test]
+fn auto_hide_hides_the_sidebar_and_turning_it_off_brings_it_back() {
+    use browser_core::prefs::{AUTO_HIDE_SIDEBAR, ToolbarDesign};
+    let (dir, mut shell) = open();
+    assert!(shell.sidebar_docked() && !shell.switch_on(AUTO_HIDE_SIDEBAR));
+    assert!(shell.sidebar_chrome(), "Design: Sidebar is the default");
+    for (switch, on) in ToolbarDesign::Classic.switches() {
+        shell.set_choice(switch, on);
+    }
+    assert!(shell.sidebar_docked() && !shell.sidebar_chrome(), "Classic keeps the address above the page");
+    shell.set_auto_hide_sidebar(true);
+    assert!(shell.switch_on(AUTO_HIDE_SIDEBAR) && !shell.sidebar_open);
+    shell.toggle_sidebar();
+    shell.toggle_tabs_on_top();
+    shell.toggle_tabs_on_top();
+    assert!(!shell.sidebar_open, "back at the side, the sidebar keeps hiding");
+    shell.toggle_tabs_on_top();
+    shell.toggle_sidebar();
+    assert!(shell.sidebar_docked(), "the sidebar button brings it back from tabs on top");
+    shell.toggle_sidebar();
+    shell.toggle_tabs_on_top();
+    shell.set_auto_hide_sidebar(false);
+    shell.toggle_tabs_on_top();
+    assert!(!shell.switch_on(AUTO_HIDE_SIDEBAR) && shell.sidebar_docked(), "turned off with tabs on top, it shows again at the side");
+    shell.set_auto_hide_sidebar(true);
+    shell.toggle_sidebar();
+    drop(shell);
+    let shell = TestShell::open(dir.path());
+    assert!(!shell.sidebar_open, "a shown sidebar starts hidden again while it hides automatically");
+}

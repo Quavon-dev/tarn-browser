@@ -286,7 +286,7 @@ impl<D: Platform> Shell<D> {
         };
         let themes = crate::themes::Themes::open(&core.disk, dir);
         let layout = browser_core::layout::Layout::load(&core.disk);
-        let sidebar_open = browser_core::layout::sidebar_open(&core.disk);
+        let sidebar_open = browser_core::layout::sidebar_open(&core.disk) && !browser_core::prefs::AUTO_HIDE_SIDEBAR.on(&core.disk);
         let tab_placement = browser_core::layout::TabPlacement::load(&core.disk);
         let opened = dir.join("Opened");
         browser_core::open_file::clear(&opened);

@@ -35,7 +35,7 @@ fn the_mac_sidebar_pins_groups_and_files_tabs_from_its_rows_and_menus() {
     app.wait_for("label:Close Settings").unwrap();
     // These checks read groups and folders as plain rows; tests/mac_cards.rs covers the cards.
     app.press("label:Window and sidebar").unwrap();
-    app.press("label:Classic").unwrap();
+    app.press("label:Classic >> nth=1").unwrap();
     app.press("label:Close Settings").unwrap();
     app.wait_for_gone("label:Close Settings", WAIT).unwrap();
 

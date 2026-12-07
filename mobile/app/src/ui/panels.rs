@@ -984,9 +984,36 @@ pub(super) fn layout_rows(ui: Ui) -> Vec<AnyElement> {
         switch_line(ui, browser_core::quick_links::SHOW, browser_core::quick_links::SHOW_LABEL, browser_core::quick_links::SHOW_NOTE),
         super::quick_links::settings_row(ui),
         mac_only(ui, move || choice_row("Tabs", "In the sidebar, or in a strip across the top with the sidebar hidden.", tabs())),
+        mac_only(ui, move || {
+            choice_row("Design", format!("{} {}", browser_core::settings::DESIGN_NOTE.0, browser_core::settings::DESIGN_NOTE.1), toolbar_design(ui))
+        }),
         mac_only(ui, move || choice_row("Frame", "The room between the page and the window.", presets())),
         when(move || ui.mac.get() && margin() > 0, move || choice_row("Thickness", "How wide the frame is.", thickness())).into_element(),
     ]
+}
+
+fn toolbar_design(ui: Ui) -> View {
+    use browser_core::prefs::ToolbarDesign;
+    segmented(
+        "toolbar-design",
+        ToolbarDesign::ALL
+            .into_iter()
+            .map(|design| -> Segment {
+                (
+                    design.name().to_owned(),
+                    Box::new(move || ui.read_data(|s| ToolbarDesign::of(&s.core.disk)) == design),
+                    Box::new(move || {
+                        ui.act(|s| {
+                            for (switch, on) in design.switches() {
+                                s.set_choice(switch, on);
+                            }
+                            Vec::new()
+                        })
+                    }),
+                )
+            })
+            .collect(),
+    )
 }
 
 /// Settings › Appearance › Design, below Corners: the Mac layout's sidebar; the address stays in the toolbar on touch.
@@ -1010,6 +1037,7 @@ pub(super) fn sidebar_rows(ui: Ui) -> Vec<AnyElement> {
             switch_line(ui, DIM_SLEEPING, "Dim sleeping tabs", "Grey out the icons of tabs that sleep to save memory, with a moon beside them.")
         }),
         mac_only(ui, move || choice_row("Tab previews", format!("{} {}", PREVIEWS_NOTE.0, PREVIEWS_NOTE.1), tab_previews(ui))),
+        mac_only(ui, move || auto_hide_line(ui)),
     ]
 }
 
@@ -1143,6 +1171,18 @@ fn switch_line(ui: Ui, switch: browser_core::prefs::Switch, name: &'static str, 
         })
     };
     described(switch_row(name, move || ui.read_data(|s| s.switch_on(switch)), flip), about.into()).into_element()
+}
+
+fn auto_hide_line(ui: Ui) -> AnyElement {
+    use browser_core::prefs::AUTO_HIDE_SIDEBAR;
+    let flip = move || {
+        ui.act(|s| {
+            s.set_auto_hide_sidebar(!s.switch_on(AUTO_HIDE_SIDEBAR));
+            Vec::new()
+        })
+    };
+    let about = "The sidebar hides and slides in over the page while the pointer rests at the left edge; the sidebar button shows it too.";
+    described(switch_row("Hide sidebar automatically", move || ui.read_data(|s| s.switch_on(AUTO_HIDE_SIDEBAR)), flip), about).into_element()
 }
 
 fn pane_heading(name: &'static str) -> impl IntoElement {

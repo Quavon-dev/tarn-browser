@@ -55,6 +55,51 @@ pub const COMPACT_NOTE: &str = "Shorter rows and gaps in the sidebar and the tab
 pub const COMPACT_TOOLBAR: Switch = Switch { key: "compact_toolbar", default: false };
 /// Back, Forward, Reload and the address field at the top of the sidebar.
 pub const SIDEBAR_TOOLBAR: Switch = Switch { key: "sidebar_toolbar", default: true };
+/// The sidebar stays hidden and slides in over the page at the window's left edge.
+pub const AUTO_HIDE_SIDEBAR: Switch = Switch { key: "auto_hide_sidebar", default: false };
+
+/// Where the address field sits (Settings › Appearance › Design), kept in `SIDEBAR_TOOLBAR` and
+/// `COMPACT_TOOLBAR`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToolbarDesign {
+    Sidebar,
+    Classic,
+    Compact,
+}
+
+impl ToolbarDesign {
+    pub const ALL: [ToolbarDesign; 3] = [ToolbarDesign::Sidebar, ToolbarDesign::Classic, ToolbarDesign::Compact];
+
+    pub fn of(store: &Store) -> ToolbarDesign {
+        match (SIDEBAR_TOOLBAR.on(store), COMPACT_TOOLBAR.on(store)) {
+            (true, _) => ToolbarDesign::Sidebar,
+            (false, false) => ToolbarDesign::Classic,
+            (false, true) => ToolbarDesign::Compact,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            ToolbarDesign::Sidebar => "Sidebar",
+            ToolbarDesign::Classic => "Classic",
+            ToolbarDesign::Compact => "Compact",
+        }
+    }
+
+    /// The switches to save for this design; Sidebar keeps the bar it falls back to as it was.
+    pub fn switches(self) -> Vec<(Switch, bool)> {
+        match self {
+            ToolbarDesign::Sidebar => vec![(SIDEBAR_TOOLBAR, true)],
+            ToolbarDesign::Classic | ToolbarDesign::Compact => vec![(SIDEBAR_TOOLBAR, false), (COMPACT_TOOLBAR, self == ToolbarDesign::Compact)],
+        }
+    }
+
+    /// Whether the bar above the page is the slim one: Sidebar falls back to it while the sidebar
+    /// is hidden or the tabs are on top.
+    pub fn slim(self) -> bool {
+        self != ToolbarDesign::Classic
+    }
+}
 /// The profile's latest assistant chats under the pinned sites.
 pub const SIDEBAR_CHATS: Switch = Switch { key: "sidebar_chats", default: true };
 /// The profile's bookmarks in the sidebar, folded until opened.
@@ -207,7 +252,7 @@ pub fn accented(tokens: Tokens, store: &Store) -> Tokens {
 
 /// The settings that say only how Tarn looks. Android's private space runs in a process with a
 /// store of its own, which takes these from the main store when it opens (`looks`, `take_looks`).
-pub const LOOKS: [&str; 20] = [
+pub const LOOKS: [&str; 22] = [
     crate::layout::SETTING,
     crate::layout::TABS_SETTING,
     ORIGINAL_LOGO.key,
@@ -215,6 +260,8 @@ pub const LOOKS: [&str; 20] = [
     HAPTICS.key,
     COMPACT.key,
     COMPACT_TOOLBAR.key,
+    SIDEBAR_TOOLBAR.key,
+    AUTO_HIDE_SIDEBAR.key,
     ACCENT,
     crate::theme::DARK_SETTING,
     crate::theme::LIGHT_SETTING,
@@ -281,6 +328,18 @@ mod tests {
         assert!(!SIDEBAR_TOOLBAR.on(&store), "someone who picked a toolbar before keeps it");
         assert!(SIDEBAR_CARDS.on(&store) && SIDEBAR_CHATS.on(&store), "the sidebar is the same with every toolbar");
         assert_eq!(stored_default(&store, GESTURES), GESTURES.default);
+    }
+
+    #[test]
+    fn a_toolbar_design_saves_and_reads_back_and_auto_hide_starts_off() {
+        let store = Store::open_in_memory().unwrap();
+        assert_eq!(ToolbarDesign::of(&store), ToolbarDesign::Sidebar);
+        assert!(!AUTO_HIDE_SIDEBAR.on(&store));
+        for design in ToolbarDesign::ALL {
+            design.switches().into_iter().for_each(|(switch, on)| assert!(switch.set(&store, on)));
+            assert_eq!(ToolbarDesign::of(&store), design);
+        }
+        assert!(ToolbarDesign::Compact.slim() && ToolbarDesign::Sidebar.slim() && !ToolbarDesign::Classic.slim());
     }
 
     #[test]

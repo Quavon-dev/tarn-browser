@@ -934,19 +934,51 @@ impl<D: Platform> Shell<D> {
         browser_core::sidebar::chat_profile(&self.model, &self.core)
     }
 
-    /// Tabs on top hide the sidebar of the Mac layout; back at the side it shows as it was.
+    /// Tabs on top hide the sidebar of the Mac layout; back at the side it shows as it was, or
+    /// stays hidden while it hides automatically.
     pub fn toggle_tabs_on_top(&mut self) {
         self.tab_placement = self.tab_placement.toggled(&self.core.disk);
         browser_core::prompts::restart(&mut self.transfers_moved, std::time::Instant::now() + tarn_nsh_shared::motion::SLIDE);
+        if !self.tabs_on_top() && self.sidebar_open && self.switch_on(browser_core::prefs::AUTO_HIDE_SIDEBAR) {
+            self.toggle_sidebar();
+        }
     }
 
     pub fn toggle_sidebar(&mut self) {
         if self.tabs_on_top() {
-            return self.toggle_tabs_on_top();
+            self.toggle_tabs_on_top();
+            if !self.sidebar_open {
+                self.toggle_sidebar();
+            }
+            return;
         }
         self.sidebar_open = !self.sidebar_open;
         // The downloads pop-over hangs from the sidebar, so the slide moves its Keep button.
         browser_core::prompts::restart(&mut self.transfers_moved, std::time::Instant::now() + tarn_nsh_shared::motion::SLIDE);
+        if let Err(e) = browser_core::layout::save_sidebar(&self.core.disk, self.sidebar_open) {
+            self.toast_as(browser_core::toast::Tone::Warning, format!("The sidebar setting could not be saved: {e}"));
+        }
+    }
+
+    pub fn sidebar_docked(&self) -> bool {
+        self.sidebar_open && !self.tabs_on_top()
+    }
+
+    /// Whether the docked sidebar holds the address field (Design: Sidebar).
+    pub fn sidebar_chrome(&self) -> bool {
+        self.sidebar_docked() && self.switch_on(browser_core::prefs::SIDEBAR_TOOLBAR)
+    }
+
+    /// Turns Hide Sidebar Automatically on or off: on hides the sidebar, off shows it again.
+    pub fn set_auto_hide_sidebar(&mut self, on: bool) {
+        self.set_switch(browser_core::prefs::AUTO_HIDE_SIDEBAR, on);
+        if self.switch_on(browser_core::prefs::AUTO_HIDE_SIDEBAR) != on || self.sidebar_open != on {
+            return;
+        }
+        if !self.tabs_on_top() {
+            return self.toggle_sidebar();
+        }
+        self.sidebar_open = !on;
         if let Err(e) = browser_core::layout::save_sidebar(&self.core.disk, self.sidebar_open) {
             self.toast_as(browser_core::toast::Tone::Warning, format!("The sidebar setting could not be saved: {e}"));
         }

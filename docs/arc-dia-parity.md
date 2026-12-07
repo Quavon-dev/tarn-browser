@@ -44,7 +44,6 @@ that could reveal something about the user, so it may only come as an opt-in (AG
 | 18 | Rename a tab | Phone layouts |
 | 19 | Tab hover previews | Tablet Mac layout on iOS and Android |
 | 20 | Live Folders | Filled from a feed address only; no GitHub or Linear sign-in |
-| 21 | Focus mode / auto-hide sidebar | iOS and Android tablets |
 | 22 | Rebinding shortcuts | iOS and Android |
 | 23 | Little Arc (small window for links from other apps) | iPhone (documented gap) and iPad |
 | 24 | Peek (preview a link over the page) | iOS and Android |
@@ -73,9 +72,9 @@ that could reveal something about the user, so it may only come as an opt-in (AG
 
 | Tarn status | Rows |
 |---|---|
-| in (all five clients) | 33 (2 of them only on pending branches: space dots, quick links) |
+| in (all five clients) | 34 (2 of them only on pending branches: space dots, quick links) |
 | desktop (macOS/Windows only) | 3 |
-| partly | 17 |
+| partly | 16 |
 | missing | 14 |
 | not planned (deliberate privacy difference) | 4 |
 | **Total rows** | **71** |
@@ -115,7 +114,7 @@ Counts are the rows of section 2, counted from the table by script; AI rows coun
 | Feature | Arc | Dia | Tarn status | Tarn clients | Evidence | Notes |
 |---|---|---|---|---|---|---|
 | Split View | Yes, multi-column [S3] | Yes, up to 3 [S24][S25] | in | all (tablets on mobile) | `crates/browser-core/src/split.rs:6`, `mobile/app/src/ui/split.rs`, `linux/src/browser/split.rs` | Tarn: up to four tabs; phones have no split (rule 5) |
-| Focus mode / auto-hide sidebar | Hide sidebar (not cited) | Focus Mode [S20] | partly | Mac, Win, Linux | `crates/browser-core/src/menus.rs:97` (`AutoHideSidebar`), `docs/port-backlog.md:498` | iOS/Android tablets: open backlog |
+| Focus mode / auto-hide sidebar | Hide sidebar (not cited) | Focus Mode [S20] | in | all (tablets on mobile) | `crates/browser-core/src/menus.rs:97` (`AutoHideSidebar`), `browser_core::prefs::AUTO_HIDE_SIDEBAR` | On iPad and Android tablets the sidebar button shows it where there is no pointer |
 
 ### Command bar and search
 
