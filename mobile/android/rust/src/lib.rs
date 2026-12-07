@@ -272,6 +272,12 @@ pub extern "system" fn Java_dev_tarn_android_Native_insertTextScript(mut env: JN
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_tarn_android_Native_translationStep(mut env: JNIEnv, _: JClass, args: JString) -> jstring {
+    let step = string(&mut env, &args).and_then(|a| serde_json::from_str(&a).ok()).and_then(|a| engine::translation::Step::from_args(&a));
+    java_string(&mut env, step.map(|s| s.script()))
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_tarn_android_Native_inserted(mut env: JNIEnv, _: JClass, answer: JString) -> jboolean {
     jboolean::from(browser_core::snippets::inserted(&string(&mut env, &answer).unwrap_or_default()))
 }

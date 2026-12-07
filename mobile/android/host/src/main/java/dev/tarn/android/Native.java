@@ -119,6 +119,8 @@ final class Native {
 
     static native String insertTextScript(String text);
 
+    static native String translationStep(String args);
+
     static native boolean inserted(String answer);
 
     static native String pingScript();

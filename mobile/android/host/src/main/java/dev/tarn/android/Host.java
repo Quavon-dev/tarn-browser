@@ -95,6 +95,26 @@ final class Host {
         LINKS.addLast(url);
     }
 
+    static int translates() {
+        return Translation.available() ? 1 : 0;
+    }
+
+    static String preferredLanguages() {
+        return Translation.preferredLanguages();
+    }
+
+    static String languageName(String code) {
+        return Translation.languageName(code);
+    }
+
+    static String startTranslation(String texts, String source, String target) {
+        return Translation.start(texts, source, target);
+    }
+
+    static String translation(String request) {
+        return Translation.answer(request);
+    }
+
     /** 1 on a tablet, where a link from another app may open in a mini window ({@link MiniActivity}). */
     static int miniWindows() {
         return app != null && app.getResources().getConfiguration().smallestScreenWidthDp >= 600 ? 1 : 0;
