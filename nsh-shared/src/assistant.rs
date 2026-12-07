@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use ai::local::Model;
 use ai::markdown::{Block, Span};
-use ai::{AiError, ApiToken, ClaudeApi, Cli, CliKind, Ollama, Secrets, Transport};
+use ai::{AiError, ApiToken, ClaudeApi, Cli, CliKind, Ollama, OpenAiApi, Secrets, Transport};
 use browser_core::ai_features::AiFeature;
 use browser_core::assistant::links::{self, LinkAction};
 use browser_core::assistant::settings::{self, Provider};
@@ -35,8 +35,6 @@ use crate::theme::{Paint, TEXT, TEXT_SMALL, TEXT_TITLE, Theme, faded, glow};
 
 pub const ABOUT: &str = "Answers questions in a chat beside the page. Never in a private space, a burner tab or on a Lockdown page.";
 pub use browser_core::assistant::{NOT_CONNECTED, NOT_HERE, SENT};
-pub const CLAUDE: &str =
-    "Claude API sends each request over HTTPS to Anthropic (api.anthropic.com) with your API key; Anthropic's terms apply to what it receives.";
 pub const OLLAMA: &str = "Ollama answers on this computer: requests go to 127.0.0.1 and never leave the device. Models that run in Ollama's cloud are refused.";
 pub const OFF: &str = "Turn on the assistant for this profile in Settings › Extensions & AI.";
 const FRAME: Duration = Duration::from_millis(33);
@@ -49,8 +47,8 @@ pub struct Platform {
     pub keyring: &'static str,
     /// Why Ollama cannot answer on this client; none where it can.
     pub ollama_gap: Option<&'static str>,
-    /// The system's on-device model and its name, which answers commands in place of the Claude
-    /// API where it can; none where the client has none.
+    /// The system's on-device model and its name, which answers commands in place of a cloud
+    /// provider where it can; none where the client has none.
     pub on_device: Option<(&'static dyn ai::LocalModel, &'static str)>,
     /// Whether the client has a link preview with Summarise, whose switch Settings then shows.
     pub link_preview: bool,
@@ -111,7 +109,7 @@ pub fn offered<H: Host>(host: H) -> bool {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Backend {
-    Claude(String),
+    Api(Provider, Option<String>),
     /// The CLI, its path, the Claude model and whether it runs with all access.
     Cli(Provider, Option<String>, Option<String>, bool),
     Ollama(String),
@@ -120,7 +118,7 @@ enum Backend {
 /// `asked`: a question the user sent, the only work an all-access CLI may do.
 fn backend<H: Host>(host: H, asked: bool) -> Result<Backend, String> {
     match host.with_store(settings::provider) {
-        Provider::ClaudeApi => Ok(Backend::Claude(host.with_store(settings::claude_model_id))),
+        api @ (Provider::ClaudeApi | Provider::OpenAiApi) => Ok(Backend::Api(api, host.with_store(|s| settings::model_id(s, api)))),
         cli @ (Provider::ClaudeCli | Provider::CodexCli) => {
             let (path, model, all_access) = host.with_store(|s| settings::cli_run(s, cli, asked));
             Ok(Backend::Cli(cli, path, model, all_access))
@@ -146,10 +144,15 @@ fn answer(
     let named = &mut |m: &str| (out.borrow_mut())(Msg::Model(m.to_owned()));
     let on_text = &mut |t: &str| (out.borrow_mut())(Msg::Text(t.to_owned()));
     match backend {
-        Backend::Claude(model) => {
-            let token = ai::secrets::load_token(platform.secrets)?.ok_or_else(|| AiError::Unavailable(NOT_CONNECTED.into()))?;
-            let api = ClaudeApi::new(token, Some(model.clone()), transport);
-            ai::local::answer(Model::Cloud(&api, Provider::ClaudeApi.name()), platform.on_device, on_device, req, cancel, named, on_text)
+        Backend::Api(api, model) => {
+            let account = api.key_account().ok_or_else(|| AiError::Unavailable(NOT_CONNECTED.into()))?;
+            let token = ai::secrets::load_token(platform.secrets, account)?.ok_or_else(|| AiError::Unavailable(NOT_CONNECTED.into()))?;
+            let cloud: Box<dyn ai::Provider> = match api {
+                Provider::OpenAiApi => Box::new(OpenAiApi::new(token, model.clone(), transport)),
+                Provider::ClaudeApi => Box::new(ClaudeApi::new(token, model.clone(), transport)),
+                Provider::ClaudeCli | Provider::CodexCli | Provider::Ollama => return Err(AiError::Unavailable(NOT_CONNECTED.into())),
+            };
+            ai::local::answer(Model::Cloud(cloud.as_ref(), api.name()), platform.on_device, on_device, req, cancel, named, on_text)
         }
         Backend::Cli(cli, path, model, all_access) => {
             let kind = if *cli == Provider::CodexCli { CliKind::Codex } else { CliKind::Claude };
@@ -609,17 +612,17 @@ fn providers<H: Host>(host: H, changed: impl Fn() + Copy + 'static) -> View {
     )
 }
 
-/// The Claude model choice, which `changed` follows.
-fn claude_models<H: Host>(host: H, changed: impl Fn() + Copy + 'static) -> View {
-    let chosen = host.with_store(settings::claude_model);
+/// The model choice of `provider`, which `changed` follows.
+fn models<H: Host>(host: H, provider: Provider, changed: impl Fn() + Copy + 'static) -> View {
+    let chosen = host.with_store(|s| settings::model(s, provider));
     segmented(
-        "ai-claude-model",
-        settings::CLAUDE_MODELS
+        "ai-model",
+        settings::models(provider)
             .iter()
             .enumerate()
             .map(|(ix, (_, name))| {
                 let pick = move || {
-                    host.with_store(|s| settings::set_claude_model(s, ix));
+                    host.with_store(|s| settings::set_model(s, provider, ix));
                     changed();
                 };
                 ((*name).to_owned(), Box::new(move || ix == chosen) as Box<dyn Fn() -> bool>, Box::new(pick) as Box<dyn Fn()>)
@@ -628,12 +631,12 @@ fn claude_models<H: Host>(host: H, changed: impl Fn() + Copy + 'static) -> View 
     )
 }
 
-/// What answers now: the Claude model's name, the CLI or Ollama's model, and all access when on.
+/// What answers now: the API's model, the CLI or Ollama's model, and all access when on.
 fn answers_with<H: Host>(host: H) -> String {
     let provider = host.with_store(settings::provider);
     let name = match provider {
-        Provider::ClaudeApi => settings::CLAUDE_MODELS[host.with_store(settings::claude_model)].1.to_owned(),
-        Provider::ClaudeCli => format!("Claude Code: {}", settings::CLAUDE_MODELS[host.with_store(settings::claude_model)].1),
+        Provider::ClaudeApi | Provider::OpenAiApi => settings::models(provider)[host.with_store(|s| settings::model(s, provider))].1.to_owned(),
+        Provider::ClaudeCli => format!("Claude Code: {}", settings::models(provider)[host.with_store(|s| settings::model(s, provider))].1),
         Provider::CodexCli => "Codex".to_owned(),
         Provider::Ollama => format!("Ollama: {}", host.with_store(settings::ollama_model)),
     };
@@ -850,24 +853,28 @@ pub fn settings_pane<H: Host>(host: H, chat: Chat, folds: Signal<Vec<Fold>>, mor
     let token = signal(String::new());
     let model = signal(host.with_store(settings::ollama_model));
     let cli = signal(String::new());
-    let connected: Signal<Option<Result<bool, String>>> = signal(None);
+    let connected: Signal<Vec<(&'static str, Result<bool, String>)>> = signal(Vec::new());
     let error: Signal<Option<String>> = signal(None);
     let secrets = host.platform().secrets;
-    let check = move || {
+    let check = move |account: &'static str| {
         Owner::detached().run(|| {
             drop(spawn(async move {
-                let found = blocking(move || ai::secrets::load_token(secrets).map(|t| t.is_some()).map_err(|e| e.to_string())).await;
-                connected.set(Some(found.unwrap_or_else(|e| Err(e.to_string()))));
+                let found = blocking(move || ai::secrets::load_token(secrets, account).map(|t| t.is_some()).map_err(|e| e.to_string())).await;
+                let found = found.unwrap_or_else(|e| Err(e.to_string()));
+                connected.update(|c| {
+                    c.retain(|(checked, _)| *checked != account);
+                    c.push((account, found));
+                });
             }))
         })
     };
-    check();
-    let keep = move |work: Box<dyn FnOnce() -> Result<(), AiError> + Send>| {
+    Provider::ALL.iter().filter_map(|p| p.key_account()).for_each(check);
+    let keep = move |account: &'static str, work: Box<dyn FnOnce() -> Result<(), AiError> + Send>| {
         error.set(None);
         Owner::detached().run(|| {
             drop(spawn(async move {
                 match blocking(work).await {
-                    Ok(Ok(())) => check(),
+                    Ok(Ok(())) => check(account),
                     Ok(Err(e)) => error.set(Some(e.to_string())),
                     Err(e) => error.set(Some(e.to_string())),
                 }
@@ -889,9 +896,10 @@ pub fn settings_pane<H: Host>(host: H, chat: Chat, folds: Signal<Vec<Fold>>, mor
             rev.update(|r| *r += 1);
         };
         let bump = move || rev.update(|r| *r += 1);
-        let claude = move || {
+        let api = move |kind: Provider| {
+            let account = kind.key_account().unwrap_or_default();
             let status = dynamic(move || {
-                let (glyph, color, line) = match connected.get() {
+                let (glyph, color, line) = match connected.get().into_iter().find(|(checked, _)| *checked == account).map(|(_, found)| found) {
                     None => (icons::KEY_ROUND, Theme::muted(), "Checking…".to_owned()),
                     Some(Ok(true)) => (icons::CIRCLE_CHECK, Theme::success(), format!("Connected · key kept in {}", platform.keyring)),
                     Some(Ok(false)) => (icons::KEY_ROUND, Theme::muted(), format!("Not connected · a key you enter is kept in {} only", platform.keyring)),
@@ -910,10 +918,10 @@ pub fn settings_pane<H: Host>(host: H, chat: Chat, folds: Signal<Vec<Fold>>, mor
                 let value = token.get_untracked().trim().to_owned();
                 token.set(String::new());
                 if !value.is_empty() {
-                    keep(Box::new(move || ai::secrets::store_token(secrets, &ApiToken::new(value))));
+                    keep(account, Box::new(move || ai::secrets::store_token(secrets, account, &ApiToken::new(value))));
                 }
             };
-            let disconnect = move || keep(Box::new(move || ai::secrets::delete_token(secrets)));
+            let disconnect = move || keep(account, Box::new(move || ai::secrets::delete_token(secrets, account)));
             view()
                 .gap_2()
                 .child(
@@ -923,10 +931,10 @@ pub fn settings_pane<H: Host>(host: H, chat: Chat, folds: Signal<Vec<Fold>>, mor
                         .child(status)
                         .child(signal_field("API key", token).masked(true).auto_correct(false).on_submit(move |_: &str| connect()))
                         .child(view().flex_row().flex_wrap().justify_end().gap_2().child(pill("Disconnect", disconnect)).child(accent_pill("Connect", connect)))
-                        .child(hint(CLAUDE)),
+                        .child(hint(kind.api_about().unwrap_or_default())),
                 )
                 .child(section_with("Model", ""))
-                .child(claude_models(host, bump))
+                .child(models(host, kind, bump))
         };
         let ollama = move || {
             let save = move || {
@@ -976,7 +984,7 @@ pub fn settings_pane<H: Host>(host: H, chat: Chat, folds: Signal<Vec<Fold>>, mor
                         settings::ALL_ACCESS_DETAIL,
                     )))
                 })
-                .when(kind == Provider::ClaudeCli, |v| v.child(section_with("Model", "")).child(claude_models(host, bump)))
+                .when(kind == Provider::ClaudeCli, |v| v.child(section_with("Model", "")).child(models(host, kind, bump)))
         };
         Some(
             view()
@@ -986,13 +994,15 @@ pub fn settings_pane<H: Host>(host: H, chat: Chat, folds: Signal<Vec<Fold>>, mor
                     v.child(section_with("Provider", "Who answers your questions."))
                         .child(providers(host, move || {
                             cli.set(String::new());
+                            token.set(String::new());
                             bump();
                         }))
                         .when_some(platform.ollama_gap, |v, why| v.child(hint(format!("{}: unavailable. {why}", Provider::Ollama.name()))))
                         .child(match chosen {
                             Provider::Ollama if platform.ollama_gap.is_none() => ollama().into_element(),
                             cli @ (Provider::ClaudeCli | Provider::CodexCli) => local_cli(cli).into_element(),
-                            _ => claude().into_element(),
+                            kind if kind.is_api() => api(kind).into_element(),
+                            _ => api(Provider::ClaudeApi).into_element(),
                         })
                         .child(dynamic(move || error.get().map(|e| hint(e).text_color(Theme::accent_text))))
                         .child(section_with("What is sent", ""))
@@ -1245,12 +1255,12 @@ fn chat_list<H: Host>(host: H, chat: Chat, open: Signal<bool>) -> AnyElement {
     .into_element()
 }
 
-/// The provider and, for Claude, the model, as Settings › Extensions & AI offers them.
+/// The provider and its model, as Settings › Extensions & AI offers them.
 fn model_picker<H: Host>(host: H, rev: Signal<u64>) -> View {
     rev.get();
     let bump = move || rev.update(|r| *r += 1);
-    let claude = matches!(host.with_store(settings::provider), Provider::ClaudeApi | Provider::ClaudeCli);
-    view().gap_1().child(providers(host, bump)).when(claude, |v| v.child(claude_models(host, bump)))
+    let provider = host.with_store(settings::provider);
+    view().gap_1().child(providers(host, bump)).when(!settings::models(provider).is_empty(), |v| v.child(models(host, provider, bump)))
 }
 
 fn bubble_actions<H: Host>(host: H, chat: Chat, copy: Option<String>, last: bool) -> View {
@@ -1658,18 +1668,26 @@ mod tests {
     use super::*;
 
     #[derive(Default)]
-    struct FakeSecrets(Mutex<Option<String>>);
+    struct FakeSecrets(Mutex<Vec<(String, String)>>);
+
+    impl FakeSecrets {
+        fn claude() -> &'static Self {
+            let account = Provider::ClaudeApi.key_account().unwrap();
+            Box::leak(Box::new(Self(Mutex::new(vec![(account.into(), "test-key".into())]))))
+        }
+    }
 
     impl Secrets for FakeSecrets {
-        fn get(&self, _: &str, _: &str) -> Result<Option<String>, AiError> {
-            Ok(self.0.lock().unwrap().clone())
+        fn get(&self, _: &str, account: &str) -> Result<Option<String>, AiError> {
+            Ok(self.0.lock().unwrap().iter().find(|(a, _)| a == account).map(|(_, s)| s.clone()))
         }
-        fn set(&self, _: &str, _: &str, secret: &str) -> Result<(), AiError> {
-            *self.0.lock().unwrap() = Some(secret.to_owned());
+        fn set(&self, service: &str, account: &str, secret: &str) -> Result<(), AiError> {
+            self.delete(service, account)?;
+            self.0.lock().unwrap().push((account.to_owned(), secret.to_owned()));
             Ok(())
         }
-        fn delete(&self, _: &str, _: &str) -> Result<(), AiError> {
-            *self.0.lock().unwrap() = None;
+        fn delete(&self, _: &str, account: &str) -> Result<(), AiError> {
+            self.0.lock().unwrap().retain(|(a, _)| a != account);
             Ok(())
         }
     }
@@ -1679,10 +1697,19 @@ mod tests {
 
     impl Transport for FakeTransport {
         fn post<'a>(&self, url: &str, headers: &[(&str, &str)], body: &[u8], _: u64, _: &'a AtomicBool) -> Result<Response<'a>, AiError> {
-            let key = headers.iter().find(|(n, _)| *n == "x-api-key").map(|(_, v)| (*v).to_owned()).unwrap_or_default();
+            let key = headers
+                .iter()
+                .find_map(|(n, v)| match *n {
+                    "x-api-key" => Some(*v),
+                    "authorization" => v.strip_prefix("Bearer "),
+                    _ => None,
+                })
+                .unwrap_or_default();
             self.0.lock().unwrap().push((url.to_owned(), format!("{key} {}", String::from_utf8_lossy(body))));
             let reply: &'static [u8] = if url.ends_with("/v1/messages") {
                 b"data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"Hi\"}}\n\ndata: {\"type\":\"message_stop\"}\n\n"
+            } else if url.ends_with("/v1/responses") {
+                b"data: {\"type\":\"response.output_text.delta\",\"delta\":\"Hi\"}\n\ndata: {\"type\":\"response.completed\"}\n\n"
             } else if url.ends_with("/api/show") {
                 b"{}"
             } else {
@@ -1728,12 +1755,12 @@ mod tests {
 
     #[test]
     fn commands_answer_on_the_device_and_name_it_while_questions_go_where_chosen() {
-        let secrets: &'static FakeSecrets = Box::leak(Box::new(FakeSecrets(Mutex::new(Some("test-key".into())))));
+        let secrets = FakeSecrets::claude();
         let with_device = platform(secrets, Some((&Device, "On-device")));
-        let (out, name, asked) = ask_on(&Backend::Claude(settings::CLAUDE_MODELS[0].0.into()), &with_device, true);
+        let (out, name, asked) = ask_on(&Backend::Api(Provider::ClaudeApi, Some(settings::CLAUDE_MODELS[0].0.into())), &with_device, true);
         assert_eq!((out.unwrap().as_str(), name.as_str()), ("device", "On-device"));
         assert!(asked.is_empty(), "a command the device answers sends nothing");
-        let (out, name, asked) = ask_on(&Backend::Claude(settings::CLAUDE_MODELS[0].0.into()), &with_device, false);
+        let (out, name, asked) = ask_on(&Backend::Api(Provider::ClaudeApi, Some(settings::CLAUDE_MODELS[0].0.into())), &with_device, false);
         assert_eq!((out.unwrap().as_str(), name.as_str(), asked.len()), ("Hi", "Claude API", 1));
         let (_, name, asked) = ask_on(&Backend::Ollama("llama3.2".into()), &with_device, true);
         assert_eq!(name, "Ollama on this computer (llama3.2)", "a local choice keeps its own model");
@@ -1751,11 +1778,11 @@ mod tests {
     #[test]
     fn claude_needs_a_stored_key_and_sends_it_only_to_anthropic() {
         let secrets: &'static FakeSecrets = Box::leak(Box::default());
-        let claude = Backend::Claude("claude-haiku-5-5".into());
+        let claude = Backend::Api(Provider::ClaudeApi, Some("claude-haiku-5-5".into()));
         let (result, asked) = ask(&claude, secrets);
         assert!(matches!(result, Err(AiError::Unavailable(ref m)) if m == NOT_CONNECTED));
         assert!(asked.is_empty(), "nothing is sent without a key");
-        ai::secrets::store_token(secrets, &ApiToken::new("test-key".into())).unwrap();
+        ai::secrets::store_token(secrets, Provider::ClaudeApi.key_account().unwrap(), &ApiToken::new("test-key".into())).unwrap();
         let (result, asked) = ask(&claude, secrets);
         assert_eq!(result.unwrap(), "Hi");
         assert_eq!(asked.len(), 1);
@@ -1765,8 +1792,24 @@ mod tests {
     }
 
     #[test]
+    fn openai_needs_its_own_key_and_sends_it_only_to_openai_storing_nothing() {
+        let secrets = FakeSecrets::claude();
+        let openai = Backend::Api(Provider::OpenAiApi, Some("gpt-6-luna".into()));
+        let (result, asked) = ask(&openai, secrets);
+        assert!(matches!(result, Err(AiError::Unavailable(ref m)) if m == NOT_CONNECTED));
+        assert!(asked.is_empty(), "the Claude key never goes to OpenAI");
+        ai::secrets::store_token(secrets, Provider::OpenAiApi.key_account().unwrap(), &ApiToken::new("openai-key".into())).unwrap();
+        let (result, asked) = ask(&openai, secrets);
+        assert_eq!(result.unwrap(), "Hi");
+        assert_eq!(asked.len(), 1);
+        assert_eq!(asked[0].0, "https://api.openai.com/v1/responses");
+        assert!(asked[0].1.starts_with("openai-key ") && asked[0].1.contains("\"store\":false") && asked[0].1.contains("\"gpt-6-luna\""));
+        assert!(!asked[0].1.contains("\"tools\""));
+    }
+
+    #[test]
     fn ollama_answers_on_loopback_without_the_key() {
-        let secrets: &'static FakeSecrets = Box::leak(Box::new(FakeSecrets(Mutex::new(Some("test-key".into())))));
+        let secrets = FakeSecrets::claude();
         let (result, asked) = ask(&Backend::Ollama("llama3.2".into()), secrets);
         assert_eq!(result.unwrap(), "local");
         assert!(asked.iter().all(|(url, body)| url.starts_with("http://127.0.0.1:11434/") && !body.contains("test-key")));
@@ -1805,7 +1848,7 @@ mod tests {
     #[derive(Clone, Copy)]
     struct Window;
 
-    static NO_KEYS: FakeSecrets = FakeSecrets(Mutex::new(None));
+    static NO_KEYS: FakeSecrets = FakeSecrets(Mutex::new(Vec::new()));
     static NO_NETWORK: Platform = Platform {
         secrets: &NO_KEYS,
         transport: || unreachable!(),

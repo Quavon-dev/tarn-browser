@@ -402,10 +402,11 @@ Later, moves, recent and search) `browser_core::bookmarks`.
 The engine choice already follows this: engine resolution is in `store` (`WebEngine::resolve`),
 and `engine::cookies` and `shield::matcher` are in shared crates.
 
-The AI providers (`ai::ClaudeApi`, `ai::Ollama`) send through `ai::Transport`: a POST with headers
-and a JSON body whose streamed answer fails past a byte cap or once the cancel flag is set, with no
-redirects. Before anything is sent, `ai::transport::allowed` admits only `https://api.anthropic.com`
-and plain HTTP to `127.0.0.1` (Ollama). macOS, Windows, Linux and iOS use `ai::UreqTransport`
+The AI providers (`ai::ClaudeApi`, `ai::OpenAiApi`, `ai::Ollama`) send through `ai::Transport`: a
+POST with headers and a JSON body whose streamed answer fails past a byte cap or once the cancel
+flag is set, with no redirects. Before anything is sent, `ai::transport::allowed` admits only
+`https://api.anthropic.com`, `https://api.openai.com` and plain HTTP to `127.0.0.1` (Ollama).
+`ai::OpenAiApi` uses the Responses API with `store: false` and names no tools. macOS, Windows, Linux and iOS use `ai::UreqTransport`
 (rustls with the platform's certificate verifier). Android uses
 `tarn_mobile_android::HostTransport`, which streams through the Java host's `Fetch.post`: that
 keeps the host's TLS key policy (`StrongKeys`) and proxy hooks, where rustls's platform verifier
@@ -434,8 +435,9 @@ this machine: a `-cloud` or `:cloud` name or a reported remote host is refused (
 Linux). Windows and Android have no
 on-device model (`docs/windows-plan.md` §8, `docs/mobile-plan.md`).
 
-The Claude API token lives behind `ai::Secrets` (`get`, `set`, `delete` by service and account;
-`ai::secrets::{store_token, load_token, delete_token}`), never in a file or the database.
+Each API's key lives behind `ai::Secrets` (`get`, `set`, `delete` by service and account;
+`ai::secrets::{store_token, load_token, delete_token}`, under the account
+`assistant::settings::Provider::key_account` names), never in a file or the database.
 `ai::secrets::Keyring` is the Keychain on macOS and iOS, the Credential Manager on Windows and the
 Secret Service over D-Bus on Linux (`oo7`, as `import` already uses). Android uses
 `tarn_mobile_android::Keystore`: the host's `Secrets.java` seals each value with AES-GCM under a key
@@ -657,7 +659,8 @@ system prompt (`Composed::system`); `Composed::user_message` is the user turn a 
 `{page}` names the selection. `tabs::Model::assistant_tabs` is the chat's tab picker: the current
 space's other web tabs the assistant may read, each `awake` only while its view is live; a
 sleeping tab is listed but never woken to be read.
-`settings` keeps the provider (Claude API or Ollama on this computer) and the Ollama model name. `commands::all` lists the built-ins and the profile's own
+`settings` keeps the provider (Claude or OpenAI API, a CLI, or Ollama on this computer), each API's
+model (`models`, `model_id`) and the Ollama model name. `commands::all` lists the built-ins and the profile's own
 (`store` table `ai_commands`, names at most `store::MAX_AI_NAME` bytes without control or invisible
 characters, removed with the profile and by Delete everything). `links::classify` refuses every
 scheme but `http`, `https` and `mailto`, any sign-in parts and local and home-network hosts

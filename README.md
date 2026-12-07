@@ -197,8 +197,8 @@ Linux, iOS and Android.
 
 ### Assistant and library
 
-- **AI only when you ask:** an assistant that reads the page with you, through the Claude API, your
-  own Claude Code or Codex CLI on desktop, the system's on-device model where it can answer or, on
+- **AI only when you ask:** an assistant that reads the page with you, through the Claude or OpenAI
+  API with your own key, your own Claude Code or Codex CLI on desktop, the system's on-device model where it can answer or, on
   desktop, Ollama on your own computer. On desktop, agents can browse in a window of their own over
   MCP (`tarn --mcp`) or shell commands (`tarn help`). Both are off until you turn them on in
   Settings › Extensions & AI, and Tarn asks before each agent and site.

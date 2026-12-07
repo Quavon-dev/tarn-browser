@@ -3,7 +3,9 @@
 
 use browser_core::ai_features::AiFeature;
 use browser_core::assistant::commands::BUILT_IN;
-use browser_core::assistant::settings::{self as ai_settings, CLAUDE_MODELS, Provider};
+use std::collections::HashMap;
+
+use browser_core::assistant::settings::{self as ai_settings, Provider};
 use gpui::{
     AnyElement, AppContext, Context, Entity, Focusable, IntoElement, ParentElement, PromptLevel, StatefulInteractiveElement, Styled, Subscription, Window, div,
     px,
@@ -28,8 +30,10 @@ pub(super) struct Pane {
     token: Entity<TextInput>,
     model: Entity<TextInput>,
     cli: Entity<TextInput>,
-    /// Whether the secret store holds a token; `None` until a background read answers.
-    connected: Option<bool>,
+    /// Whether the secret store holds each API's key, by account; missing until a background read answers.
+    connected: HashMap<&'static str, bool>,
+    /// The API whose key field is on screen: Connect stores the typed key under its account only.
+    shown_api: Option<Provider>,
     message: Option<String>,
     command_name: Entity<TextInput>,
     command_template: Entity<TextInput>,
@@ -52,7 +56,7 @@ fn placeholders() -> String {
 
 impl Pane {
     pub(super) fn new(cx: &mut Context<SettingsWindow>) -> Pane {
-        let token = cx.new(|cx| TextInput::new("Claude API key", cx).tab_stop().masked());
+        let token = cx.new(|cx| TextInput::new("API key", cx).tab_stop().masked());
         let model = cx.new(|cx| TextInput::new(ai_settings::DEFAULT_OLLAMA_MODEL, cx).tab_stop());
         let cli = cx.new(|cx| {
             TextInput::new(
@@ -94,9 +98,19 @@ impl Pane {
             cx.subscribe(&command_template, submit),
         ];
         cx.spawn(async move |this, cx| {
-            let found = cx.background_spawn(async { ai::secrets::load_token(&ai::secrets::Keyring).ok().flatten().is_some() }).await;
+            let found = cx
+                .background_spawn(async {
+                    Provider::ALL
+                        .iter()
+                        .filter_map(|p| p.key_account())
+                        .map(|account| (account, ai::secrets::load_token(&ai::secrets::Keyring, account).ok().flatten().is_some()))
+                        .collect::<Vec<_>>()
+                })
+                .await;
             this.update(cx, |this, cx| {
-                this.ai.connected.get_or_insert(found);
+                for (account, found) in found {
+                    this.ai.connected.entry(account).or_insert(found);
+                }
                 cx.notify();
             })
             .ok();
@@ -106,7 +120,8 @@ impl Pane {
             token,
             model,
             cli,
-            connected: None,
+            connected: HashMap::new(),
+            shown_api: None,
             message: None,
             command_name,
             command_template,
@@ -124,16 +139,16 @@ impl SettingsWindow {
     /// Stores the key in the platform's secret store only, never in settings, the database or a log.
     fn connect(&mut self, cx: &mut Context<Self>) {
         let key = self.ai.token.read(cx).text().trim().to_owned();
-        if key.is_empty() {
+        let Some(account) = self.ai.shown_api.and_then(Provider::key_account).filter(|_| !key.is_empty()) else {
             return;
-        }
+        };
         self.ai.token.update(cx, |t, cx| t.set_text("", cx));
         let token = ai::ApiToken::new(key);
         cx.spawn(async move |this, cx| {
-            let stored = cx.background_spawn(async move { ai::secrets::store_token(&ai::secrets::Keyring, &token).map_err(|e| e.to_string()) }).await;
+            let stored = cx.background_spawn(async move { ai::secrets::store_token(&ai::secrets::Keyring, account, &token).map_err(|e| e.to_string()) }).await;
             this.update(cx, |this, cx| {
                 this.ai.message = stored.as_ref().err().map(|e| format!("Could not store the key: {e}."));
-                this.ai.connected = Some(stored.is_ok());
+                this.ai.connected.insert(account, stored.is_ok());
                 cx.notify();
             })
             .ok();
@@ -142,9 +157,10 @@ impl SettingsWindow {
     }
 
     fn disconnect(&mut self, cx: &mut Context<Self>) {
-        let deleted = ai::secrets::delete_token(&ai::secrets::Keyring);
+        let Some(account) = self.ai.shown_api.and_then(Provider::key_account) else { return };
+        let deleted = ai::secrets::delete_token(&ai::secrets::Keyring, account);
         self.ai.message = deleted.as_ref().err().map(|e| format!("Could not delete the key: {e}."));
-        self.ai.connected = Some(deleted.is_err());
+        self.ai.connected.insert(account, deleted.is_err());
         cx.notify();
     }
 
@@ -457,12 +473,16 @@ impl SettingsWindow {
         );
         page = page.child(section("Provider"));
         page = match provider {
-            Provider::ClaudeApi => {
-                let connected = self.ai.connected.unwrap_or(false);
+            api @ (Provider::ClaudeApi | Provider::OpenAiApi) => {
+                if self.ai.shown_api != Some(api) {
+                    self.ai.shown_api = Some(api);
+                    self.ai.token.update(cx, |t, cx| t.set_text("", cx));
+                }
+                let connected = api.key_account().and_then(|a| self.ai.connected.get(a)).copied().unwrap_or(false);
                 let account = if connected {
                     row(false)
                         .child(leading_icon(Icon::KeyRound))
-                        .child(label("Claude API key"))
+                        .child(label(format!("{} key", api.name())))
                         .child(value("Connected"))
                         .child(tab_stop(button("ai-disconnect", "Disconnect", false)).on_click(cx.listener(|this, _, _, cx| this.disconnect(cx))))
                 } else {
@@ -472,12 +492,12 @@ impl SettingsWindow {
                         .child(div().flex_1().child(field(focused).py_0p5().child(self.ai.token.clone())))
                         .child(tab_stop(button("ai-connect", "Connect", true)).on_click(cx.listener(|this, _, _, cx| this.connect(cx))))
                 };
-                let models = self.claude_models(s, "Used for questions sent to the Claude API.", cx);
-                page.child(group().child(providers).child(account).child(models)).child(note(if cfg!(windows) {
-                    "The key is kept in Windows Credential Manager, never in Tarn's settings or database. Questions go to api.anthropic.com over HTTPS. Disconnect deletes the key."
-                } else {
-                    "The key is kept in the Keychain, never in Tarn's settings or database. Questions go to api.anthropic.com over HTTPS. Disconnect deletes the key."
-                }))
+                let models = self.models(api, s, "Used for the questions you send.", cx);
+                let kept = if cfg!(windows) { "Windows Credential Manager" } else { "the Keychain" };
+                page.child(group().child(providers).child(account).child(models)).child(note(format!(
+                    "The key is kept in {kept}, never in Tarn's settings or database. {} Disconnect deletes the key.",
+                    api.api_about().unwrap_or_default()
+                )))
             }
             cli @ (Provider::ClaudeCli | Provider::CodexCli) => {
                 let focused = self.ai.cli.focus_handle(cx).is_focused(window);
@@ -495,7 +515,7 @@ impl SettingsWindow {
                 .on_click(cx.listener(move |this, _, window, cx| this.toggle_all_access(cli, !all_access, window, cx)));
                 let mut cli_group = group().child(providers).child(path);
                 if cli == Provider::ClaudeCli {
-                    cli_group = cli_group.child(self.claude_models(s, "Passed to the CLI with --model.", cx));
+                    cli_group = cli_group.child(self.models(cli, s, "Passed to the CLI with --model.", cx));
                 }
                 let using = match &s.cli_path {
                     Some(path) => format!("Using {path}. "),
@@ -525,14 +545,14 @@ impl SettingsWindow {
         page.into_any_element()
     }
 
-    fn claude_models(&self, s: &Snapshot, detail: &'static str, cx: &mut Context<Self>) -> gpui::Div {
+    fn models(&self, provider: Provider, s: &Snapshot, detail: &'static str, cx: &mut Context<Self>) -> gpui::Div {
         wide_row(
             false,
             text_block("Model", detail),
-            segmented("ai-model").children(CLAUDE_MODELS.iter().enumerate().map(|(ix, (_, name))| {
-                tab_stop(segment(("ai-claude-model", ix), *name, ix == s.claude_model)).on_click(cx.listener(move |this, _, _, cx| {
+            segmented("ai-model").children(ai_settings::models(provider).iter().enumerate().map(|(ix, (_, name))| {
+                tab_stop(segment(("ai-model", ix), *name, ix == s.model)).on_click(cx.listener(move |this, _, _, cx| {
                     this.with_browser(cx, |b, _, cx| {
-                        ai_settings::set_claude_model(&b.core.disk, ix);
+                        ai_settings::set_model(&b.core.disk, provider, ix);
                         cx.notify();
                     });
                     cx.notify();

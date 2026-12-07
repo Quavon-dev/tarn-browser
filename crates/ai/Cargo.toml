@@ -3,7 +3,7 @@ name = "ai"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "AI providers (Claude API, Claude Code and Codex CLIs, Ollama) for Tarn's assistant, page summaries and tab grouping."
+description = "AI providers (Claude and OpenAI APIs, Claude Code and Codex CLIs, Ollama) for Tarn's assistant, page summaries and tab grouping."
 repository.workspace = true
 publish.workspace = true
 

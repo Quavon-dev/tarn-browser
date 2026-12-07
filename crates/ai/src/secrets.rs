@@ -5,7 +5,6 @@ use crate::claude_api::ApiToken;
 use crate::error::AiError;
 
 pub const SERVICE: &str = "de.quavon.tarn";
-const ACCOUNT: &str = "anthropic-api-token";
 
 /// The platform's secret store. Implementations never fall back to a plain file.
 pub trait Secrets: Send + Sync {
@@ -15,16 +14,16 @@ pub trait Secrets: Send + Sync {
     fn delete(&self, service: &str, account: &str) -> Result<(), AiError>;
 }
 
-pub fn store_token(secrets: &dyn Secrets, token: &ApiToken) -> Result<(), AiError> {
-    secrets.set(SERVICE, ACCOUNT, token.expose())
+pub fn store_token(secrets: &dyn Secrets, account: &str, token: &ApiToken) -> Result<(), AiError> {
+    secrets.set(SERVICE, account, token.expose())
 }
 
-pub fn load_token(secrets: &dyn Secrets) -> Result<Option<ApiToken>, AiError> {
-    Ok(secrets.get(SERVICE, ACCOUNT)?.map(ApiToken::new))
+pub fn load_token(secrets: &dyn Secrets, account: &str) -> Result<Option<ApiToken>, AiError> {
+    Ok(secrets.get(SERVICE, account)?.map(ApiToken::new))
 }
 
-pub fn delete_token(secrets: &dyn Secrets) -> Result<(), AiError> {
-    secrets.delete(SERVICE, ACCOUNT)
+pub fn delete_token(secrets: &dyn Secrets, account: &str) -> Result<(), AiError> {
+    secrets.delete(SERVICE, account)
 }
 
 /// The Keychain on macOS and iOS, the Credential Manager on Windows, the Secret Service on Linux.
@@ -195,25 +194,30 @@ pub(crate) mod tests {
         }
     }
 
+    const ANTHROPIC: &str = "anthropic-api-token";
+    const OPENAI: &str = "openai-api-key";
+
     #[test]
-    fn token_round_trip() {
+    fn each_api_keeps_its_own_key() {
         let secrets = Memory::default();
-        assert!(load_token(&secrets).unwrap().is_none());
-        store_token(&secrets, &ApiToken::new("sk-ant-secret-test".into())).unwrap();
-        assert_eq!(load_token(&secrets).unwrap().unwrap().expose(), "sk-ant-secret-test");
-        assert_eq!(secrets.get(SERVICE, ACCOUNT).unwrap().as_deref(), Some("sk-ant-secret-test"));
-        delete_token(&secrets).unwrap();
-        delete_token(&secrets).unwrap();
-        assert!(load_token(&secrets).unwrap().is_none());
+        assert!(load_token(&secrets, ANTHROPIC).unwrap().is_none());
+        store_token(&secrets, ANTHROPIC, &ApiToken::new("sk-ant-secret-test".into())).unwrap();
+        store_token(&secrets, OPENAI, &ApiToken::new("sk-proj-secret-test".into())).unwrap();
+        assert_eq!(load_token(&secrets, ANTHROPIC).unwrap().unwrap().expose(), "sk-ant-secret-test");
+        assert_eq!(secrets.get(SERVICE, OPENAI).unwrap().as_deref(), Some("sk-proj-secret-test"));
+        delete_token(&secrets, ANTHROPIC).unwrap();
+        delete_token(&secrets, ANTHROPIC).unwrap();
+        assert!(load_token(&secrets, ANTHROPIC).unwrap().is_none());
+        assert_eq!(load_token(&secrets, OPENAI).unwrap().unwrap().expose(), "sk-proj-secret-test", "Disconnect removes one key only");
     }
 
     #[cfg(any(target_os = "macos", target_os = "ios", windows, target_os = "linux"))]
     #[test]
     #[ignore = "touches the user's keychain"]
     fn keyring_round_trip() {
-        store_token(&Keyring, &ApiToken::new("sk-ant-keychain-test".into())).unwrap();
-        assert_eq!(load_token(&Keyring).unwrap().unwrap().expose(), "sk-ant-keychain-test");
-        delete_token(&Keyring).unwrap();
-        assert!(load_token(&Keyring).unwrap().is_none());
+        store_token(&Keyring, ANTHROPIC, &ApiToken::new("sk-ant-keychain-test".into())).unwrap();
+        assert_eq!(load_token(&Keyring, ANTHROPIC).unwrap().unwrap().expose(), "sk-ant-keychain-test");
+        delete_token(&Keyring, ANTHROPIC).unwrap();
+        assert!(load_token(&Keyring, ANTHROPIC).unwrap().is_none());
     }
 }

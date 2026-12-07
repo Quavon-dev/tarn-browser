@@ -400,7 +400,7 @@ decisions come from `browser_core::tarn_ext`.
   (`Fetch.post` is HTTPS only), so Android has no local model and `ai::local::route` answers
   Unavailable for a local choice there.
 - **Gap: Ollama on iOS.** Ollama does not run on iOS, so nothing answers on `127.0.0.1` there;
-  Settings › Extensions & AI offers the Claude API only and names this reason (`mobile/app/src/platform.rs`
+  Settings › Extensions & AI offers the Claude and OpenAI APIs only and names this reason (`mobile/app/src/platform.rs`
   `ASSISTANT`).
 - **Gap: the Claude Code and Codex CLIs.** Neither iOS nor Android lets an app start a program the user
   installed, so there is no CLI for `tarn-cli-bridge` to run; `assistant::settings::Provider::offered`
