@@ -22,7 +22,7 @@ impl Browser {
 
     /// The tab shows a Meet call Tarn's Meet script may read (S37).
     fn meet_allowed(&self, key: TabKey) -> bool {
-        let url = self.model.tab(key).map(|t| t.url.clone()).unwrap_or_default();
+        let url = self.tab_url(key).unwrap_or_default();
         browser_core::page_ops::meet_chat_allowed(&url, key.private, self.level_for(key, &url))
     }
 

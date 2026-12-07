@@ -1014,6 +1014,14 @@ pub fn line(name: impl Into<String>) -> View {
     view().flex_row().items_center().gap_2().min_h(px(32.)).child(body(name.into()).flex_1().truncate())
 }
 
+/// Site settings with their more settings open, where the site's script is edited.
+pub(super) fn edit_site_script(ui: Ui) {
+    ui.site_more.set(true);
+    if ui.panel.get_untracked() != Panel::Shield {
+        show(ui, Panel::Shield);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1026,13 +1034,5 @@ mod tests {
             }
         }
         assert_eq!(palette_command(&Command::Copy("1".into())), None);
-    }
-}
-
-/// Site settings with their more settings open, where the site's script is edited.
-pub(super) fn edit_site_script(ui: Ui) {
-    ui.site_more.set(true);
-    if ui.panel.get_untracked() != Panel::Shield {
-        show(ui, Panel::Shield);
     }
 }
