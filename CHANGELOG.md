@@ -23,6 +23,9 @@ All notable changes to Tarn are documented in this file. The format is based on
 - A calendar in the sidebar on macOS: turn it on per profile in Settings and Tarn shows today's
   events from your Mac's calendars, after macOS asks once. Nothing leaves the Mac, events stay in
   memory and never show in a private space; a meeting link opens in a new tab.
+- Ask by Voice on macOS and iOS: hold the assistant's microphone button to speak your question; it
+  is recognised on your device only and put into the question field, and nothing is sent until you
+  press Send. Never in a private space, a burner tab or on a Lockdown page.
 - Site scripts on every client: your own JavaScript for a site, run in an isolated world of that
   site's pages only. Off until you turn on Settings › Protection › Sites › Site scripts, each new
   or imported script starts switched off, and none runs in a private space or a burner tab.

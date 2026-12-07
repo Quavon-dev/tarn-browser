@@ -208,6 +208,23 @@ Reference: `crates/app/src/link_peek.rs` (`open_mini_window`, `link_peek_to_tab`
   (`nsh.json` may not set `UIApplicationSceneManifest`)
 - [x] Android
 
+### Ask by voice (2026-12-07)
+
+What it does: holding the assistant's microphone button records a question, recognised on the
+device only and put into the question field; nothing is sent until Send, never in a private space,
+a burner tab or on a Lockdown page (threat model S41).
+Shared API: `browser_core::voice::Voice`, `engine::listen::{listen, stop, Heard}`; NSH clients
+`assistant::Host::{listens, listen, stop_listening}`.
+Reference: `crates/app/src/assistant.rs`, `crates/engine/src/listen.rs`, `mobile/ios/src/system.rs`.
+
+- [x] macOS
+- [ ] Windows — an offline recogniser (SAPI dictation) behind `engine::listen`
+- [x] Linux — a documented gap, `docs/nsh-plan.md` §6
+- [x] iOS
+- [ ] Android — `createOnDeviceSpeechRecognizer` (API 31+) needs the `RECORD_AUDIO` permission, which
+  Tarn does not hold; it would also let pages the user allows use the microphone, so a maintainer
+  decides first (hard rule 7)
+
 ### Summarise in a link preview (2026-12-07)
 
 What it does: a Summarise button in an open link preview sends that page to the assistant in a new
