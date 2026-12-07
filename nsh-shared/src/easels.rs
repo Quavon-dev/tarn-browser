@@ -2,10 +2,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use std::collections::HashMap;
+use std::time::Duration;
 
-use browser_core::easel::{EMPTY, EMPTY_EASEL, INTRO, PRIVATE, add_note, image_url, moved};
+use browser_core::easel::{EMPTY, EMPTY_EASEL, INTRO, KEEP_LIVE, PRIVATE, REFRESH, Refresh, STOP_LIVE, add_note, image_url, moved, set_live};
 use nsh_core::prelude::*;
+use shield::ShieldLevel;
 use store::{EaselItem, EaselItemKind, Id, Store};
+use url::Url;
 
 use crate::controls::{Segment, add_button, choices, confirm, empty, field, group, hint, label, row_action, section_with};
 use crate::icons;
@@ -20,6 +23,7 @@ struct Pane {
     note: Signal<String>,
     error: Signal<Option<String>>,
     pictures: Stored<HashMap<Id, Option<String>>>,
+    live: LiveClips,
 }
 
 impl Pane {
@@ -38,18 +42,123 @@ pub trait Host: Copy + 'static {
     fn with_store<R>(self, f: impl FnOnce(&Store) -> R) -> R;
     /// Opens a clip's page in a tab of the current profile, closing the easels.
     fn open(self, url: &str);
+    /// The effective Shield level of `url` in the current profile.
+    fn level_of(self, url: &Url) -> ShieldLevel;
+    /// Drives the hidden view that takes live clips again (S35).
+    fn refresh(self, step: RefreshStep);
+}
+
+/// What the shell does with the live clips' hidden view of run `run`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RefreshStep {
+    /// Load `url` in the run's view, made on its first load in the current profile's own data
+    /// store with its Shield rules, never shown and with nothing kept in history; the load and its
+    /// redirects are judged as a page's, never the user's, and every hop passes
+    /// `Refresh::may_load`. Once the page has loaded, take a still of its visible part
+    /// (`snapshotRect`) and hand it to `LiveClips::taken`; when the load fails, or after
+    /// `browse::PAGE_TIMEOUT_MS` without a still, call `LiveClips::skipped`.
+    Load { run: u64, url: Url },
+    /// Close the run's view.
+    Close { run: u64 },
+}
+
+thread_local! {
+    static RUNS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// The window's live clips: the refresh running now, the easel last refreshed while the easels
+/// were open, and the clips taken again since the pane last drew them.
+#[derive(Clone, Copy)]
+pub struct LiveClips {
+    run: Stored<Option<(u64, Refresh)>>,
+    seen: Stored<Option<Id>>,
+    fresh: Stored<Vec<Id>>,
+    done: Signal<u64>,
+}
+
+impl Default for LiveClips {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl LiveClips {
+    pub fn new() -> Self {
+        Self { run: stored(None), seen: stored(None), fresh: stored(Vec::new()), done: signal(0) }
+    }
+
+    /// Takes the live clips of the profile's easel `easel` again, in place of a refresh running.
+    pub fn refresh<H: Host>(self, host: H, profile: Id, easel: Id) {
+        self.stop(host);
+        let Some((refresh, url)) = host.with_store(|s| Refresh::start(s, profile, easel, |u| host.level_of(u))) else { return };
+        let run = RUNS.get() + 1;
+        RUNS.set(run);
+        self.run.replace(Some((run, refresh)));
+        self.done.update(|d| *d += 1);
+        host.refresh(RefreshStep::Load { run, url });
+    }
+
+    /// Ends a refresh running and closes its view.
+    pub fn stop<H: Host>(self, host: H) {
+        if let Some((run, _)) = self.run.replace(None) {
+            host.refresh(RefreshStep::Close { run });
+            self.done.update(|d| *d += 1);
+        }
+    }
+
+    /// Takes `png`, the still of run `run`'s view showing `shown`, for the clip it loaded.
+    pub fn taken<H: Host>(self, host: H, run: u64, shown: &Url, png: Option<&str>) {
+        let next = self.run.with(|r| {
+            r.as_mut().filter(|(r, _)| *r == run).map(|(_, refresh)| {
+                let item = refresh.item();
+                let next = host.with_store(|s| refresh.taken(s, shown, |u| host.level_of(u), png));
+                (item, next)
+            })
+        });
+        if let Some((Some(item), _)) = &next {
+            self.fresh.with(|f| f.push(*item));
+        }
+        self.next(host, run, next.map(|(_, n)| n));
+    }
+
+    /// Leaves the clip run `run`'s view loads as it was: its page failed or took too long.
+    pub fn skipped<H: Host>(self, host: H, run: u64) {
+        let next = self.run.with(|r| r.as_mut().filter(|(r, _)| *r == run).map(|(_, refresh)| refresh.skipped()));
+        self.next(host, run, next);
+    }
+
+    fn next<H: Host>(self, host: H, run: u64, next: Option<Option<Url>>) {
+        match next {
+            Some(Some(url)) => host.refresh(RefreshStep::Load { run, url }),
+            Some(None) => {
+                self.run.replace(None);
+                host.refresh(RefreshStep::Close { run });
+            }
+            None => host.refresh(RefreshStep::Close { run }),
+        }
+        self.done.update(|d| *d += 1);
+    }
+
+    /// The clip being taken again now.
+    fn refreshing(self, item: Id) -> bool {
+        self.done.get();
+        self.run.with(|r| r.as_ref().is_some_and(|(_, refresh)| refresh.item() == Some(item)))
+    }
 }
 
 /// The current profile's easels: a picker, a field to make one, and the chosen easel's canvas of
 /// notes and clips, which the user drags by their heads, opens and removes.
-pub fn pane<H: Host>(host: H) -> AnyElement {
-    let pane = Pane { rev: signal(0), note: signal(String::new()), error: signal(None), pictures: stored(HashMap::new()) };
+/// Opening the pane, and choosing another easel in it, takes the easel's live clips again.
+pub fn pane<H: Host>(host: H, live: LiveClips) -> AnyElement {
+    live.seen.replace(None);
+    let pane = Pane { rev: signal(0), note: signal(String::new()), error: signal(None), pictures: stored(HashMap::new()), live };
     let Pane { rev, error, .. } = pane;
     let chosen: Signal<Option<Id>> = signal(None);
     let title = signal(String::new());
     let changed = move || pane.changed();
     dynamic(move || {
         rev.get();
+        pane.live.done.get();
         let Some(profile) = host.profile() else {
             return Some(view().gap_2().child(section_with("Easels", INTRO)).child(group().child(empty(icons::LOCK, PRIVATE, None))));
         };
@@ -109,7 +218,14 @@ fn board<H: Host>(host: H, profile: Id, easel: Id, title: String, pane: Pane) ->
     let Pane { note, error, .. } = pane;
     let changed = move || pane.changed();
     let items = host.with_store(|s| s.easel_items(profile, easel).unwrap_or_default());
-    pane.pictures.with(|p| p.retain(|id, _| items.iter().any(|i| i.id == *id)));
+    let fresh = pane.live.fresh.with(std::mem::take);
+    pane.pictures.with(|p| p.retain(|id, _| items.iter().any(|i| i.id == *id) && !fresh.contains(id)));
+    let live = pane.live;
+    if live.seen.with(|s| *s != Some(easel)) {
+        live.seen.replace(Some(easel));
+        drop(set_timeout(Duration::ZERO, move || live.refresh(host, profile, easel)));
+    }
+    let refresh = items.iter().any(|i| i.live).then(|| row_action(icons::RELOAD, REFRESH, move || live.refresh(host, profile, easel)));
     let add = move || match host.with_store(|s| add_note(s, profile, easel, &note.get_untracked())) {
         Ok(_) => {
             note.set(String::new());
@@ -119,14 +235,15 @@ fn board<H: Host>(host: H, profile: Id, easel: Id, title: String, pane: Pane) ->
         Err(message) => error.set(Some(message)),
     };
     let gone = title.clone();
-    let head = view().flex_row().items_center().gap_2().child(label(title).font_weight(FontWeight::SEMIBOLD).number_of_lines(1_u32).flex_1()).child(
-        row_action(icons::TRASH, format!("Delete {gone}"), move || {
-            confirm(format!("Delete {gone}?"), "Its notes and clips are removed from this profile.", "Delete", move || {
-                host.with_store(|s| s.delete_easel(profile, easel).ok());
-                changed();
-            })
-        }),
-    );
+    let head =
+        view().flex_row().items_center().gap_2().child(label(title).font_weight(FontWeight::SEMIBOLD).number_of_lines(1_u32).flex_1()).children(refresh).child(
+            row_action(icons::TRASH, format!("Delete {gone}"), move || {
+                confirm(format!("Delete {gone}?"), "Its notes and clips are removed from this profile.", "Delete", move || {
+                    host.with_store(|s| s.delete_easel(profile, easel).ok());
+                    changed();
+                })
+            }),
+        );
     let writer = view()
         .flex_row()
         .items_center()
@@ -176,11 +293,23 @@ fn card<H: Host>(host: H, profile: Id, item: EaselItem, drag: Signal<Option<(Id,
         .on_responder_terminate(move |_: &ResponderEvent| drag.set(None))
         .child(text(name).text_size(px(TEXT_SMALL)).text_color(Theme::muted).number_of_lines(1_u32));
     let url = item.url.clone();
+    let live = item.live;
+    let toggle = move || match host.with_store(|s| set_live(s, profile, id, !live)) {
+        Ok(()) => {
+            pane.error.set(None);
+            changed();
+        }
+        Err(message) => pane.error.set(Some(message.to_owned())),
+    };
     let head = view()
         .flex_row()
         .items_center()
         .h(px(28.))
         .child(handle)
+        .children(
+            (item.kind == EaselItemKind::Clip)
+                .then(|| row_action(icons::ZAP, if live { STOP_LIVE } else { KEEP_LIVE }, toggle).selected(move || live || pane.live.refreshing(id))),
+        )
         .children((item.kind == EaselItemKind::Clip).then(|| row_action(icons::ARROW_UP_RIGHT, "Open Page", move || host.open(&url))))
         .child(row_action(icons::CLOSE, "Remove", move || {
             host.with_store(|s| s.delete_easel_item(profile, id).ok());

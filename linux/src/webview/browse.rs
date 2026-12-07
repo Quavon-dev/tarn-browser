@@ -2,16 +2,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
 use futures_channel::oneshot;
 use nsh_core::JsonValue;
+use nsh_platform_linux::NativeComponent;
 use nsh_platform_linux::gtk4 as gtk;
 use shield::ShieldLevel;
 use url::Url;
 use webkit6::glib;
-use webkit6::prelude::WebViewExt;
+use webkit6::prelude::*;
 
 use super::policy::Levels;
 use super::{State, scripts, session};
@@ -22,7 +24,12 @@ pub struct Rules {
     pub levels: JsonValue,
     pub lists: Vec<String>,
     pub blocking: JsonValue,
+    pub store: Option<String>,
+    pub shown_in: Option<u64>,
 }
+
+pub const SLOT: &str = "tarn.hiddenViews";
+pub const LIVE: u64 = 1 << 63;
 
 /// What a hidden view saw: a page shown at its address, then the page's title and the text a
 /// script read from it. The title is taken with the text: WebKitGTK may tell a page's title only
@@ -59,6 +66,33 @@ impl Browsing {
 
 thread_local! {
     static RUNS: RefCell<Vec<Browsing>> = const { RefCell::new(Vec::new()) };
+    static SLOTS: RefCell<HashMap<u64, gtk::glib::WeakRef<gtk::Box>>> = RefCell::default();
+}
+
+pub struct Slot(gtk::Box);
+
+impl Default for Slot {
+    fn default() -> Self {
+        let slot = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        slot.set_can_target(false);
+        slot.set_can_focus(false);
+        Slot(slot)
+    }
+}
+
+impl NativeComponent for Slot {
+    fn widget(&self) -> gtk::Widget {
+        self.0.clone().upcast()
+    }
+
+    fn set_prop(&mut self, name: &str, value: Option<&JsonValue>) {
+        if let Some(window) = value.and_then(JsonValue::as_u64).filter(|_| name == "window") {
+            SLOTS.with_borrow_mut(|slots| {
+                slots.retain(|_, s| s.upgrade().is_some());
+                slots.insert(window, self.0.downgrade());
+            });
+        }
+    }
 }
 
 fn with_run<R>(run: u64, f: impl FnOnce(&mut Browsing) -> R) -> Option<R> {
@@ -93,7 +127,7 @@ pub fn load(run: u64, url: Url, rules: Rules, reply: oneshot::Sender<Seen>) {
     });
 }
 
-pub fn read(run: u64, script: String, reply: oneshot::Sender<Seen>) {
+fn reading(run: u64, reply: oneshot::Sender<Seen>) -> Option<(Rc<State>, u64)> {
     let found = with_run(run, move |b| match b.phase {
         Phase::Reading => {
             b.reply = Some(reply);
@@ -104,11 +138,29 @@ pub fn read(run: u64, script: String, reply: oneshot::Sender<Seen>) {
             None
         }
     });
-    let Some((state, seq)) = found.flatten() else { return };
-    scripts::run(&state, Some(script), move |s, _, text| {
-        if let Some(reply) = with_state(s, |b| if b.seq == seq && matches!(b.phase, Phase::Reading) { b.end() } else { None }).flatten() {
-            let title = s.web().and_then(|web| web.title()).map(|t| super::policy::title(&t)).unwrap_or_default();
-            reply.send(Seen::Read(title, text)).ok();
+    found.flatten()
+}
+
+fn answer(state: &State, seq: u64, text: String) {
+    if let Some(reply) = with_state(state, |b| if b.seq == seq && matches!(b.phase, Phase::Reading) { b.end() } else { None }).flatten() {
+        let title = state.web().and_then(|web| web.title()).map(|t| super::policy::title(&t)).unwrap_or_default();
+        reply.send(Seen::Read(title, text)).ok();
+    }
+}
+
+pub fn read(run: u64, script: String, reply: oneshot::Sender<Seen>) {
+    let Some((state, seq)) = reading(run, reply) else { return };
+    scripts::run(&state, Some(script), move |s, _, text| answer(s, seq, text));
+}
+
+pub fn still(run: u64, reply: oneshot::Sender<Seen>) {
+    let Some((state, seq)) = reading(run, reply) else { return };
+    let Some(web) = state.web() else { return answer(&state, seq, String::new()) };
+    let weak = Rc::downgrade(&state);
+    super::snapshot_texture(&state, &web, None, move |texture| {
+        if let Some(state) = weak.upgrade() {
+            let png = texture.map(|t| format!("data:image/png;base64,{}", glib::base64_encode(&t.save_to_png_bytes()))).unwrap_or_default();
+            answer(&state, seq, png);
         }
     });
 }
@@ -116,11 +168,16 @@ pub fn read(run: u64, script: String, reply: oneshot::Sender<Seen>) {
 pub fn close(run: u64) {
     let Some(ended) = RUNS.with_borrow_mut(|runs| runs.iter().position(|b| b.run == run).map(|at| runs.remove(at))) else { return };
     ended.state.drop_view();
-    session::release(&ended.key);
+    if let Some(slot) = ended.state.container().parent().and_downcast::<gtk::Box>() {
+        slot.remove(ended.state.container());
+    }
+    if matches!(ended.key, StoreKey::Burner(_)) {
+        session::release(&ended.key);
+    }
 }
 
 fn view(opener: &Url, rules: Rules) -> (StoreKey, Rc<State>) {
-    let key = StoreKey::Burner(uuid::Uuid::new_v4().simple().to_string());
+    let key = rules.store.as_deref().and_then(StoreKey::parse).unwrap_or_else(|| StoreKey::Burner(uuid::Uuid::new_v4().simple().to_string()));
     let state =
         Rc::new(State { container: Some(gtk::Box::new(gtk::Orientation::Vertical, 0)), sink: Cell::new(Some(heard as super::Sink)), ..State::default() });
     *state.profile.borrow_mut() = key.prop();
@@ -128,6 +185,10 @@ fn view(opener: &Url, rules: Rules) -> (StoreKey, Rc<State>) {
     *state.levels.borrow_mut() = Levels::parse(&rules.levels, rules.level);
     *state.lists.borrow_mut() = rules.lists;
     super::set_blocking(&state, &rules.blocking);
+    if let Some(slot) = rules.shown_in.and_then(|w| SLOTS.with_borrow(|s| s.get(&w).and_then(gtk::glib::WeakRef::upgrade))) {
+        state.container().set_can_target(false);
+        slot.append(state.container());
+    }
     (key, state)
 }
 
@@ -213,7 +274,14 @@ mod display_tests {
     }
 
     fn rules() -> Rules {
-        Rules { level: ShieldLevel::Standard, levels: json!({ "*": "standard", "locked.test": "lockdown" }), lists: Vec::new(), blocking: json!({}) }
+        Rules {
+            level: ShieldLevel::Standard,
+            levels: json!({ "*": "standard", "locked.test": "lockdown" }),
+            lists: Vec::new(),
+            blocking: json!({}),
+            store: None,
+            shown_in: None,
+        }
     }
 
     fn answer(mut rx: oneshot::Receiver<Seen>, secs: u64) -> Option<Seen> {
@@ -286,5 +354,42 @@ mod display_tests {
         assert!(rx.try_recv().is_err(), "a closed run's view answers nothing");
         close(7);
         assert!(RUNS.with_borrow(Vec::is_empty));
+    }
+
+    #[test]
+    #[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
+    fn a_live_clip_is_pictured_unseen_in_the_profiles_own_store() {
+        crate::webview::display_tests::on_display_thread(a_live_clip_is_pictured_unseen_in_the_profiles_own_store_in_a_view);
+    }
+
+    fn a_live_clip_is_pictured_unseen_in_the_profiles_own_store_in_a_view() {
+        let (proxy, requests) = proxy();
+        let key = StoreKey::parse("display-live-clips").unwrap();
+        let own = session::acquire(&key).unwrap();
+        let settings = webkit6::NetworkProxySettings::new(Some(&proxy), &[]);
+        own.set_proxy_settings(webkit6::NetworkProxyMode::Custom, Some(&settings));
+        let mut slot = Slot::default();
+        slot.set_prop("window", Some(&json!(3)));
+        let window = gtk::Window::new();
+        window.set_default_size(800, 600);
+        window.set_child(Some(&slot.widget()));
+        window.present();
+        let live = Rules { store: Some(key.prop()), shown_in: Some(3), ..rules() };
+        let run = LIVE | 1;
+        let (tx, rx) = oneshot::channel();
+        load(run, Url::parse("http://clip.test/").unwrap(), live, tx);
+        assert!(matches!(answer(rx, 30), Some(Seen::Shown(..))), "the clip's page showed");
+        let (tx, rx) = oneshot::channel();
+        still(run, tx);
+        let Some(Seen::Read(_, png)) = answer(rx, 20) else { panic!("the view answered") };
+        assert!(png.starts_with("data:image/png;base64,") && png.len() > 100, "a picture of the unseen view: {png:.40}");
+
+        let (tx, rx) = oneshot::channel();
+        load(run, Url::parse("http://a.test/start").unwrap(), Rules { store: Some(key.prop()), shown_in: Some(3), ..rules() }, tx);
+        assert_eq!(answer(rx, 20), Some(Seen::Skipped), "a redirect into the home network ends the clip");
+        assert!(requests.lock().unwrap().iter().all(|l| !l.contains("192.168.7.7")));
+        close(run);
+        assert!(slot.0.first_child().is_none(), "the view leaves the window");
+        assert_eq!(session::acquire(&key), Some(own), "the profile's store stays open");
     }
 }

@@ -297,12 +297,14 @@ pub enum EaselItemKind {
 }
 
 /// A note or a clip on an easel: `frame` is x, y, width and height in points; a clip has the PNG
-/// the user took, the address of its page and an optional caption in `text`.
+/// the user took, the address of its page and an optional caption in `text`. A `live` clip's
+/// picture is taken again from its page when the user opens the easel or refreshes it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EaselItem {
     pub id: Id,
     pub easel_id: Id,
     pub kind: EaselItemKind,
+    pub live: bool,
     pub frame: (f32, f32, f32, f32),
     pub text: String,
     pub url: String,

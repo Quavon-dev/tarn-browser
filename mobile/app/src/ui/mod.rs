@@ -5,7 +5,6 @@ mod appearance;
 mod assistant;
 mod bars;
 mod bookmarks;
-mod browse;
 mod calendar;
 mod capture;
 mod cert;
@@ -14,6 +13,7 @@ mod devtools;
 mod extensions;
 mod filters;
 mod gesture;
+mod hidden;
 mod mac;
 mod media;
 mod menu;
@@ -171,7 +171,9 @@ pub struct Ui {
     pub confirmations: tarn_nsh_shared::confirm::Confirmations,
     pub switcher: Signal<Option<browser_core::switcher::Switcher>>,
     pub chat: tarn_nsh_shared::assistant::Chat,
-    pub browse: Signal<Option<browse::Run>>,
+    pub browse: Signal<Option<hidden::Run>>,
+    pub live_view: Signal<Option<hidden::Run>>,
+    pub live: tarn_nsh_shared::easels::LiveClips,
     /// The Settings pane open now; its tab is the one Settings shows.
     pub settings_pane: Signal<tarn_nsh_shared::panes::Pane>,
     pub settings_folds: Signal<Vec<tarn_nsh_shared::panes::Fold>>,
@@ -1161,6 +1163,8 @@ pub fn App() -> impl IntoElement {
         switcher: signal(None),
         chat: tarn_nsh_shared::assistant::Chat::new(),
         browse: signal(None),
+        live_view: signal(None),
+        live: tarn_nsh_shared::easels::LiveClips::new(),
         settings_pane: signal(tarn_nsh_shared::panes::Pane::Profile),
         settings_folds: signal(Vec::new()),
         opener: signal(Screen::Browse),
@@ -1424,7 +1428,7 @@ pub fn App() -> impl IntoElement {
         .child(extensions::sign_in(ui))
         .child(extensions::servers_prompt(ui))
         .child(extensions::backgrounds(ui))
-        .child(browse::hidden(ui))
+        .child(hidden::views(ui))
         .child(mini_window(ui))
         .child(confirmations)
 }

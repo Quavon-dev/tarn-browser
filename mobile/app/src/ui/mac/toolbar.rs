@@ -25,7 +25,7 @@ use url::Url;
 use super::super::{Screen, Ui, bars};
 use crate::theme::{TEXT_TITLE, TOOLBAR_HEIGHT, Theme, themed};
 
-const OFFERED: [Command; 59] = [
+const OFFERED: [Command; 60] = [
     Command::ReturnToPinned,
     Command::OpenFile,
     Command::ReopenClosedTab,
@@ -83,6 +83,7 @@ const OFFERED: [Command; 59] = [
     Command::OpenNotes,
     Command::OpenSnippets,
     Command::OpenEasels,
+    Command::RefreshLiveClips,
     Command::ClipToEasel,
     Command::KeyboardShortcuts,
 ];
@@ -640,7 +641,7 @@ fn run(ui: Ui, command: Command) {
         Command::AskPage => super::super::assistant::open(ui, true),
         Command::OpenNotes => ui.show(Screen::Notes),
         Command::OpenSnippets => ui.show(Screen::SnippetList),
-        Command::OpenEasels => ui.show(Screen::Easels),
+        Command::OpenEasels | Command::RefreshLiveClips => ui.show(Screen::Easels),
         Command::ClipToEasel => super::super::capture::clip_to_easel(ui),
         Command::KeyboardShortcuts => ui.show(Screen::Shortcuts),
         _ => {}

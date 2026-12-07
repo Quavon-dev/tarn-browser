@@ -154,11 +154,12 @@ pub enum Command {
     OpenNotes,
     OpenEasels,
     ClipToEasel,
+    RefreshLiveClips,
     SidebarCalendar,
     OpenSnippets,
 }
 
-pub const COMMANDS: [(&str, &str, Command); 105] = [
+pub const COMMANDS: [(&str, &str, Command); 106] = [
     ("Settings", "preferences options", Command::Settings),
     ("Open File\u{2026}", "local disk html pdf image text document view", Command::OpenFile),
     ("New Tab Group", "group", Command::NewGroup),
@@ -262,6 +263,7 @@ pub const COMMANDS: [(&str, &str, Command); 105] = [
     ("Open Notes", "library write ideas markdown export", Command::OpenNotes),
     ("Open Easels", "canvas board clips notes collage", Command::OpenEasels),
     ("Clip to Easel", "capture page screenshot canvas board save", Command::ClipToEasel),
+    (crate::easel::REFRESH, "easel live clips reload update pictures", Command::RefreshLiveClips),
     ("Calendar in Sidebar", "events today meetings agenda schedule", Command::SidebarCalendar),
     ("Open Snippets", "library text expansion templates signature edit", Command::OpenSnippets),
 ];
@@ -335,7 +337,9 @@ impl State {
             TogglePin => tab && !self.pin_blocked,
             ToggleSplitView => tab && !self.split,
             CloseSplit | FocusNextPane | FocusPreviousPane | SwapPanes | RotateSplitLayout | RemoveFromSplitView => self.split,
-            SaveSnapshot | Snapshots | SetUpTarn | ShareSpace | ImportSpace | AddQuickLink | OpenNotes | OpenEasels | OpenSnippets => !self.private,
+            SaveSnapshot | Snapshots | SetUpTarn | ShareSpace | ImportSpace | AddQuickLink | OpenNotes | OpenEasels | RefreshLiveClips | OpenSnippets => {
+                !self.private
+            }
             SidebarCalendar => self.calendar && !self.private,
             ClipToEasel => tab && !self.no_page && !self.private,
             OpenInTarn => self.mini_window,

@@ -237,6 +237,7 @@ impl Browser {
             || is(&crate::CloseAllTabs) && self.model.ephemeral_keys().is_empty()
             || is(&ToggleMute) && self.model.active.and_then(|k| self.tab_url(k)).and_then(|u| crate::browser::tab_host(&u)).is_none()
             || is(&crate::CloseTab) && no_tab && !self.overlay_open()
+            || is(&crate::easel::RefreshLiveClips) && !self.easels.as_ref().is_some_and(|e| e.has_live())
             || no_tab && NEED_A_TAB.iter().any(|a| is(*a))
     }
 
@@ -342,6 +343,7 @@ impl Browser {
             MenuItem::separator(),
             history.action("Notes", crate::library::OpenNotes),
             history.action("Easels", crate::easel::OpenEasels),
+            history.action(browser_core::easel::REFRESH, crate::easel::RefreshLiveClips),
             history.action("Snippets", crate::library::OpenSnippets),
         ]);
 

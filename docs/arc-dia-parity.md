@@ -37,7 +37,7 @@ could reveal something about the user, so it may only come as an opt-in (AGENTS.
 | 12 | Google Meet Picture in Picture with chat | Android: no isolated world on demand (engine gap, `docs/mobile-plan.md:352`); Linux has the chat without Picture in Picture video |
 | 13 | Live calendar in the sidebar | 🔒 Windows is a documented gap (its calendar store is for packaged apps only) |
 | 14 | Agent that browses for the user | iOS and Android are a documented gap (hard rule 7) |
-| 15 | Easels | Live clips; clips of Chromium tabs on macOS |
+| 15 | Easels | Clips of Chromium tabs on macOS |
 | 16 | Import from Arc (history, bookmarks, spaces, open tabs, Favorites, Air Traffic Control) | macOS and Windows only: Arc never ran on Linux, and iOS and Android cannot read another app's data |
 
 ### Not done for privacy
@@ -127,7 +127,7 @@ Counts are the rows of section 2, counted from the table by script; AI rows coun
 
 | Feature | Arc | Dia | Tarn status | Tarn clients | Evidence | Notes |
 |---|---|---|---|---|---|---|
-| Easels (canvas of clips, notes, live captures) | Yes, ZIP export Oct 2026 [S15] | Not found | partly | all | `crates/browser-core/src/easel.rs`, `crates/app/src/easel.rs`, `nsh-shared/src/easels.rs` | Notes and clips of the visible page per profile (S35); no live clips, no clips of Chromium tabs on macOS |
+| Easels (canvas of clips, notes, live captures) | Yes, ZIP export Oct 2026 [S15] | Not found | partly | all | `crates/browser-core/src/easel.rs`, `crates/app/src/easel.rs`, `nsh-shared/src/easels.rs` | Notes, clips and live clips of the visible page per profile (S35); no clips of Chromium tabs on macOS |
 | Notes | Yes [S15] | Not found | in | all | `crates/browser-core/src/notes.rs:32`, `mobile/app/src/ui/panels.rs:1020` | Per profile; never sync |
 | Library (downloads, media, archive, notes in one place) | Yes [S15] | Not found | in | all | `crates/browser-core/src/library.rs:13`, `library` in `linux/src`, `mobile/app/src` | Tarn: tabs, history, bookmarks, Reading List, downloads, notes |
 | Screenshot capture | Yes (clips to Easels) [S16] | Not found | in | all | `crates/browser-core/src/capture.rs:12`, `capture::` in every shell | Area, element, full page (`CHANGELOG.md:1390`) |

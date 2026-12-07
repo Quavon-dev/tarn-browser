@@ -92,7 +92,7 @@ impl assistant::Host for Host {
 
     fn browse(self, step: BrowseStep) {
         match step {
-            BrowseStep::Load { run, url } => match read(self.0, browse_rules).flatten() {
+            BrowseStep::Load { run, url } => match read(self.0, hidden_rules).flatten() {
                 Some(rules) => self.0.root.run(|| drop(spawn(browse_page(self, run, url, rules)))),
                 None => self.0.chat.browse_skipped(self, run),
             },
@@ -101,13 +101,15 @@ impl assistant::Host for Host {
     }
 }
 
-fn browse_rules(b: &Browser) -> Option<Rules> {
+pub(super) fn hidden_rules(b: &Browser) -> Option<Rules> {
     let (private, id) = b.model.profile()?;
     Some(Rules {
         level: b.core.level(private, id, None)?,
         levels: b.levels_in(private, Some(id)),
         lists: b.lists(),
         blocking: b.blocking_in(private, Some(id)),
+        store: None,
+        shown_in: None,
     })
 }
 

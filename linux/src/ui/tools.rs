@@ -134,7 +134,7 @@ fn command_for(command: palette::Command) -> Option<Command> {
         C::GesturesBar => Command::GesturesBar,
         C::TabDeck => Command::TabDeck,
         C::SidebarCalendar => Command::SidebarCalendar,
-        C::OpenEasels => Command::Easels,
+        C::OpenEasels | C::RefreshLiveClips => Command::Easels,
         C::ClipToEasel => Command::ClipToEasel,
         C::CloseAllTabs => Command::Key(Action::CloseAllTabs),
         C::SaveSnapshot => Command::SaveSnapshot,

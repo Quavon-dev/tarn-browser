@@ -30,6 +30,7 @@ use engine::favicon;
 mod command_bar;
 pub(crate) mod context;
 mod events;
+pub(crate) mod hidden;
 mod profile;
 mod views;
 
@@ -165,6 +166,10 @@ pub(crate) enum Msg {
     /// What Browse for Me's script answered in the view of that generation, showing that page
     /// with that title.
     BrowseRead(u64, Url, String, String),
+    /// An event of a live clip's hidden view, with the view's generation.
+    Live(u64, Event),
+    /// The picture of the page a live clip's view of that generation showed at that address.
+    LiveShot(u64, Url, Option<Vec<u8>>),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -586,6 +591,8 @@ impl Browser {
                     Msg::PeekSummary(generation, origin, pill) => b.peek_summary(generation, origin, pill, window, cx),
                     Msg::Browse(generation, event) => b.on_browse_event(generation, event, cx),
                     Msg::BrowseRead(generation, url, title, answer) => b.browse_read(generation, &url, &title, &answer, cx),
+                    Msg::Live(generation, event) => b.on_live_event(generation, event, cx),
+                    Msg::LiveShot(generation, url, png) => b.live_shot(generation, &url, png, cx),
                     Msg::AssistantSelection(key, origin, url, raw, command) => {
                         if browser_core::assistant::read_here(&url, b.tab_url(key).as_deref()) {
                             b.selection_for_assistant(origin, &url, &raw, command, window, cx);

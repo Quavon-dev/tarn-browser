@@ -24,6 +24,7 @@ use browser_core::command::Engine;
 use browser_core::tabs::{TabChoice, TabKey};
 use browser_core::voice::{self, Act, Heard, MAX_LISTEN, Voice};
 
+const MODEL_CHIP_MAX: f32 = 140.;
 /// How long a voice notice shows above the question field, as long as a toast.
 const NOTICE_TIME: Duration = Duration::from_secs(4);
 /// An `onPress` this soon after a finger lifted from the microphone button ends that touch.
@@ -1582,9 +1583,8 @@ fn chat_body<H: Host, C: Fn() + Copy + 'static>(host: H, chat: Chat, close: Opti
                     .flex_row()
                     .items_center()
                     .gap_1()
-                    .self_start()
-                    .min_w(px(0.))
-                    .flex_shrink(1.)
+                    .flex_none()
+                    .max_w(px(MODEL_CHIP_MAX))
                     .h(px(26.))
                     .px_2()
                     .rounded(px(Theme::radius_control(26.)))
@@ -1737,17 +1737,24 @@ fn chat_body<H: Host, C: Fn() + Copy + 'static>(host: H, chat: Chat, close: Opti
             .child(
                 view()
                     .flex_row()
-                    .items_center()
+                    .items_end()
                     .gap_1()
-                    .child(row_action(icons::FILE_TEXT, "Attach Page", move || host.read_page()))
-                    .child(row_action(icons::APP_WINDOW, "Attach Tab", move || tabs_open.update(|o| *o = !*o)).selected(move || tabs_open.get()))
-                    .child(row_action(icons::PENCIL, "Attach Note", move || notes_open.update(|o| *o = !*o)).selected(move || notes_open.get()))
-                    .children(history.then(|| row_action(icons::HISTORY, browser_core::ai_features::ADD_HISTORY, move || chat.attach_history(host))))
-                    .children(host.listens().then(|| voice_button(host, chat)))
-                    .children(browse.then(|| row_action(icons::GLOBE, browse::BUTTON, move || chat.browse_for_me(host))))
-                    .child(view().flex_1())
-                    .child(model_chip)
-                    .child(send),
+                    .child(
+                        view()
+                            .flex_row()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_1()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .child(row_action(icons::FILE_TEXT, "Attach Page", move || host.read_page()))
+                            .child(row_action(icons::APP_WINDOW, "Attach Tab", move || tabs_open.update(|o| *o = !*o)).selected(move || tabs_open.get()))
+                            .child(row_action(icons::PENCIL, "Attach Note", move || notes_open.update(|o| *o = !*o)).selected(move || notes_open.get()))
+                            .children(history.then(|| row_action(icons::HISTORY, browser_core::ai_features::ADD_HISTORY, move || chat.attach_history(host))))
+                            .children(host.listens().then(|| voice_button(host, chat)))
+                            .children(browse.then(|| row_action(icons::GLOBE, browse::BUTTON, move || chat.browse_for_me(host)))),
+                    )
+                    .child(view().flex_row().items_center().gap_1().h(px(44.)).child(model_chip).child(send)),
             );
         Some(
             view()

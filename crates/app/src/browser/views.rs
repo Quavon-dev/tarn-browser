@@ -156,13 +156,6 @@ impl Browser {
         (generation, Rc::new(move |event| drop(events.unbounded_send(Msg::Peek(generation, event)))))
     }
 
-    /// Events of Browse for Me's hidden view, tagged so those of a view it replaced are dropped.
-    pub(crate) fn browse_sink(&mut self) -> (u64, Rc<dyn Fn(Event)>) {
-        self.next_generation += 1;
-        let (generation, events) = (self.next_generation, self.events.clone());
-        (generation, Rc::new(move |event| drop(events.unbounded_send(Msg::Browse(generation, event)))))
-    }
-
     #[cfg(feature = "chromium")]
     pub(crate) fn web_engine_for(&mut self, key: TabKey, url: &str) -> WebEngine {
         let tab = self.model.tab(key).and_then(|t| t.web_engine);
@@ -179,29 +172,29 @@ impl Browser {
 
     /// A web view of the profile's data store with the Shield rules for `url`.
     pub(crate) fn web_view(&mut self, host: &Host, private: bool, profile_id: Id, url: &str, sink: Rc<dyn Fn(Event)>) -> Option<WebView> {
-        self.web_view_in(host, private, profile_id, url, None, sink)
+        self.make_view(host, private, profile_id, url, None, sink)
     }
 
-    /// As `web_view`, in `data` in place of the profile's own store, then without extensions or
-    /// the inspector.
-    pub(crate) fn web_view_in(
+    /// As `web_view`; `hidden` makes a view without extensions or the inspector, in the store it
+    /// names or else the profile's own.
+    pub(super) fn make_view(
         &mut self,
         host: &Host,
         private: bool,
         profile_id: Id,
         url: &str,
-        data: Option<&DataStore>,
+        hidden: Option<Option<&DataStore>>,
         sink: Rc<dyn Fn(Event)>,
     ) -> Option<WebView> {
         let developer = self.developer;
         let sets = self.core.sets.clone();
-        let extensions = self.model.agent_profile.is_none() && data.is_none();
+        let extensions = self.model.agent_profile.is_none() && hidden.is_none();
         let rt = self.runtime(private, profile_id)?;
         let site_for = browser_core::site::site_for(rt.profile.clone(), rt.overrides.clone(), rt.rules.clone(), sets);
         let site = Url::parse(url).map_or(nav_policy::Site::new(rt.profile.shield_level), |u| site_for(&u));
-        let inspectable = (developer || rt.profile.is_dev) && data.is_none() && site.level != ShieldLevel::Lockdown;
+        let inspectable = (developer || rt.profile.is_dev) && hidden.is_none() && site.level != ShieldLevel::Lockdown;
         let features = engine::Features { filtered: site.filtered, extensions };
-        Some(WebView::new(host, data.unwrap_or(&rt.data), site.level, features, inspectable, site_for, sink))
+        Some(WebView::new(host, hidden.flatten().unwrap_or(&rt.data), site.level, features, inspectable, site_for, sink))
     }
 
     #[cfg_attr(not(feature = "chromium"), allow(unused_variables))]

@@ -239,6 +239,7 @@ pub(crate) fn command_action(command: browser_core::palette::Command) -> Option<
         C::OpenNotes => &library::OpenNotes,
         C::OpenEasels => &easel::OpenEasels,
         C::ClipToEasel => &easel::ClipToEasel,
+        C::RefreshLiveClips => &easel::RefreshLiveClips,
         C::SidebarCalendar => &calendar::ToggleSidebarCalendar,
         C::OpenSnippets => &library::OpenSnippets,
         C::ManageBookmarks => &menubar::ManageBookmarks,

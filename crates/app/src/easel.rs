@@ -2,15 +2,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
-use browser_core::easel::{CHANGED, CLIP_WIDTH, EMPTY, EMPTY_EASEL, FAILED, INTRO, NO_CLIP, PRIVATE, add_clip, add_note, clip_url, may_clip, moved};
+use browser_core::easel::{
+    CHANGED, CLIP_WIDTH, EMPTY, EMPTY_EASEL, FAILED, INTRO, KEEP_LIVE, NO_CLIP, PRIVATE, REFRESH, Refresh, STOP_LIVE, add_clip, add_note, clip_url, may_clip,
+    moved, set_live,
+};
 use browser_core::toast::Tone;
+use engine::{Event, WebView};
 use futures::StreamExt;
 use futures::channel::mpsc;
 use gpui::{
     AnyElement, AppContext, Context, Entity, Focusable, FontWeight, Image, ImageFormat, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
-    MouseMoveEvent, ParentElement, Pixels, Point, SharedString, StatefulInteractiveElement, Styled, Subscription, Window, actions, div, img,
+    MouseMoveEvent, ParentElement, Pixels, Point, SharedString, StatefulInteractiveElement, Styled, Subscription, Task, Window, actions, div, img,
     prelude::FluentBuilder, px,
 };
 use store::{EASEL_CANVAS, Easel, EaselItem, EaselItemKind, Id};
@@ -19,10 +25,12 @@ use ui::icon::Icon;
 use ui::text::OneLine;
 use ui::text_input::{TextInput, TextInputEvent};
 use ui::theme::{TEXT, TEXT_SMALL, Theme};
+use url::Url;
 
-use crate::browser::Browser;
+use crate::browser::hidden::{Step, step};
+use crate::browser::{Browser, Msg};
 
-actions!(tarn, [OpenEasels, ClipToEasel]);
+actions!(tarn, [OpenEasels, ClipToEasel, RefreshLiveClips]);
 
 const LIST_WIDTH: f32 = 240.;
 
@@ -43,11 +51,36 @@ pub(crate) struct Easels {
     title: Entity<TextInput>,
     text: Entity<TextInput>,
     error: Option<String>,
+    /// The live clips being taken again, which ends with the easels (S35).
+    live: Option<Live>,
     _inputs: [Subscription; 2],
 }
 
+/// One refresh of an easel's live clips: one page at a time, in a hidden view of the profile's
+/// own store.
+struct Live {
+    refresh: Refresh,
+    page: u64,
+    generation: u64,
+    committed: bool,
+    taking: bool,
+    view: Option<WebView>,
+    _timeout: Task<()>,
+}
+
+impl Easels {
+    pub(crate) fn has_live(&self) -> bool {
+        self.items.iter().any(|i| i.live)
+    }
+}
+
 pub fn listen(root: gpui::Div, cx: &mut Context<Browser>) -> gpui::Div {
-    root.on_action(cx.listener(|b, _: &OpenEasels, w, cx| b.toggle_easels(w, cx))).on_action(cx.listener(|b, _: &ClipToEasel, _, cx| b.clip_to_easel(cx)))
+    root.on_action(cx.listener(|b, _: &OpenEasels, w, cx| b.toggle_easels(w, cx)))
+        .on_action(cx.listener(|b, _: &ClipToEasel, _, cx| b.clip_to_easel(cx)))
+        .on_action(cx.listener(|b, _: &RefreshLiveClips, w, cx| match b.easels {
+            Some(_) => b.refresh_live(cx),
+            None => b.toggle_easels(w, cx),
+        }))
 }
 
 impl Browser {
@@ -84,9 +117,11 @@ impl Browser {
             title: title.clone(),
             text,
             error: None,
+            live: None,
             _inputs: inputs,
         });
         self.open_easel(first, cx);
+        self.refresh_live(cx);
         if let Some(view) = self.active_view() {
             view.set_visible(false);
         }
@@ -226,6 +261,124 @@ impl Browser {
         })
         .detach();
     }
+
+    /// Makes clip `id` live or a plain clip again; an easel keeps at most six live clips.
+    fn set_clip_live(&mut self, id: Id, live: bool, cx: &mut Context<Self>) {
+        let Some(e) = &mut self.easels else { return };
+        match set_live(&self.core.disk, e.profile, id, live) {
+            Ok(()) => {
+                e.items.iter_mut().filter(|i| i.id == id).for_each(|i| i.live = live);
+                e.error = None;
+            }
+            Err(why) => e.error = Some(why.to_owned()),
+        }
+        cx.notify();
+    }
+
+    /// Takes the open easel's live clips again, one page after another, in place of a refresh
+    /// still under way; only when the user opens the easel or asks for it (S35).
+    fn refresh_live(&mut self, cx: &mut Context<Self>) {
+        let Some((profile, open)) = self.easels.as_mut().and_then(|e| {
+            e.live = None;
+            Some((e.profile, e.open?))
+        }) else {
+            return;
+        };
+        let started = Refresh::start(&self.core.disk, profile, open, self.level_in(profile));
+        let (Some(e), Some((refresh, url))) = (self.easels.as_mut(), started) else { return };
+        e.live = Some(Live { refresh, page: 0, generation: 0, committed: false, taking: false, view: None, _timeout: Task::ready(()) });
+        self.live_load(url, true, cx);
+    }
+
+    /// Loads `url` in a new hidden view for its site's level, in place of the one before.
+    fn live_load(&mut self, url: Url, new_page: bool, cx: &mut Context<Self>) {
+        let Some(mut live) = self.easels.as_mut().and_then(|e| e.live.take()) else { return };
+        (live.view, live.committed, live.taking) = (None, false, false);
+        if new_page {
+            live.page += 1;
+            let page = live.page;
+            live._timeout = cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(Duration::from_millis(browser_core::browse::PAGE_TIMEOUT_MS)).await;
+                this.update(cx, |b, cx| b.live_timed_out(page, cx)).ok();
+            });
+        }
+        let profile = live.refresh.profile();
+        let level_of = self.level_in(profile);
+        let gate = Rc::new(move |u: &Url| Refresh::may_load(u, &level_of));
+        if let Some((generation, view)) = self.hidden_view(profile, &url, None, Msg::Live, gate) {
+            (live.generation, live.view) = (generation, Some(view));
+        }
+        let made = live.view.is_some();
+        let Some(e) = &mut self.easels else { return };
+        e.live = Some(live);
+        if !made {
+            self.live_skipped(cx);
+        }
+    }
+
+    fn live_of(&self, generation: u64) -> Option<Id> {
+        self.easels.as_ref()?.live.as_ref().filter(|l| l.generation == generation).map(|l| l.refresh.profile())
+    }
+
+    pub(crate) fn on_live_event(&mut self, generation: u64, event: Event, cx: &mut Context<Self>) {
+        let Some(profile) = self.live_of(generation) else { return };
+        let level_of = self.level_in(profile);
+        let Some(live) = self.easels.as_mut().and_then(|e| e.live.as_mut()) else { return };
+        live.committed |= matches!(event, Event::Committed { .. });
+        match step(event, live.committed) {
+            Step::Read(url, _) if !live.taking && Refresh::may_load(&url, &level_of) => {
+                live.taking = true;
+                let events = self.events.clone();
+                if let Some(view) = &live.view {
+                    view.snapshot_png(Some(f64::from(2. * CLIP_WIDTH)), move |png| drop(events.unbounded_send(Msg::LiveShot(generation, url.clone(), png))));
+                }
+            }
+            Step::Read(..) if !live.taking => self.live_skipped(cx),
+            Step::Rebuild(url) if Refresh::may_load(&url, &level_of) => self.live_load(url, false, cx),
+            Step::Rebuild(_) | Step::Skip => self.live_skipped(cx),
+            Step::Read(..) | Step::Keep => {}
+        }
+    }
+
+    pub(crate) fn live_shot(&mut self, generation: u64, shown: &Url, png: Option<Vec<u8>>, cx: &mut Context<Self>) {
+        let Some(profile) = self.live_of(generation) else { return };
+        let level_of = self.level_in(profile);
+        let Some(e) = &mut self.easels else { return };
+        let Some(live) = e.live.as_mut().filter(|l| l.taking) else { return };
+        let item = live.refresh.item();
+        let png = png.map(|p| format!("data:image/png;base64,{}", engine::agent_scripts::base64(&p)));
+        let next = live.refresh.taken(&self.core.disk, shown, level_of, png.as_deref());
+        if let Some(item) = item
+            && let Ok(Some(png)) = self.core.disk.easel_image(e.profile, item)
+        {
+            e.images.insert(item, Arc::new(Image::from_bytes(ImageFormat::Png, png)));
+        }
+        self.live_next(next, cx);
+    }
+
+    fn live_timed_out(&mut self, page: u64, cx: &mut Context<Self>) {
+        if self.easels.as_ref().and_then(|e| e.live.as_ref()).is_some_and(|l| l.page == page) {
+            self.live_skipped(cx);
+        }
+    }
+
+    fn live_skipped(&mut self, cx: &mut Context<Self>) {
+        let Some(live) = self.easels.as_mut().and_then(|e| e.live.as_mut()) else { return };
+        let next = live.refresh.skipped();
+        self.live_next(next, cx);
+    }
+
+    fn live_next(&mut self, next: Option<Url>, cx: &mut Context<Self>) {
+        match next {
+            Some(url) => self.live_load(url, true, cx),
+            None => {
+                if let Some(e) = &mut self.easels {
+                    e.live = None;
+                }
+            }
+        }
+        cx.notify();
+    }
 }
 
 pub fn render(b: &Browser, window: &mut Window, cx: &mut Context<Browser>) -> Option<gpui::Stateful<gpui::Div>> {
@@ -286,7 +439,12 @@ fn easel_row(easel: &Easel, e: &Easels, cx: &mut Context<Browser>) -> AnyElement
                     })),
             )
         })
-        .on_click(cx.listener(move |b, _, _, cx| b.open_easel(Some(id), cx)))
+        .on_click(cx.listener(move |b, _, _, cx| {
+            if b.easels.as_ref().is_some_and(|e| e.open != Some(id)) {
+                b.open_easel(Some(id), cx);
+                b.refresh_live(cx);
+            }
+        }))
         .into_any_element()
 }
 
@@ -323,7 +481,8 @@ fn board(easel: &Easel, e: &Easels, window: &mut Window, cx: &mut Context<Browse
                 .gap_2()
                 .items_center()
                 .child(group().flex_1().child(crate::settings::editor_row(true, "Note", &e.text, focused)))
-                .child(tab_stop(button("easel-add-note", "Add Note", false)).on_click(cx.listener(|b, _, _, cx| b.add_easel_note(cx)))),
+                .child(tab_stop(button("easel-add-note", "Add Note", false)).on_click(cx.listener(|b, _, _, cx| b.add_easel_note(cx))))
+                .when(e.has_live(), |d| d.child(tab_stop(button("easel-refresh", REFRESH, false)).on_click(cx.listener(|b, _, _, cx| b.refresh_live(cx))))),
         )
         .when(e.items.is_empty(), |d| d.child(note(EMPTY_EASEL)))
         .child(canvas)
@@ -346,7 +505,15 @@ fn item_card(item: &EaselItem, (x, y, w, h): (f32, f32, f32, f32), image: Option
             EaselItemKind::Clip => browser_core::command::display_host(&item.url),
         })))
         .when(item.kind == EaselItemKind::Clip, |d| {
+            let live = item.live;
             d.child(
+                icon_button(("easel-live", id as u64), Icon::Zap, true)
+                    .when(live, |d| d.bg(Theme::selected()))
+                    .tooltip(ui::controls::tooltip(if live { STOP_LIVE } else { KEEP_LIVE }, None))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(move |b, _, _, cx| b.set_clip_live(id, !live, cx))),
+            )
+            .child(
                 icon_button(("easel-open", id as u64), Icon::ArrowUpRight, true)
                     .tooltip(ui::controls::tooltip("Open Page", None))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

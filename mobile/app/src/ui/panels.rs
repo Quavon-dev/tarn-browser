@@ -97,7 +97,7 @@ fn sheet_body(ui: Ui, screen: Screen) -> Option<AnyElement> {
         Screen::Downloads => downloads(ui).into_element(),
         Screen::Notes => view().child(tarn_nsh_shared::notes::pane(Notes(ui))).into_element(),
         Screen::SnippetList => view().child(tarn_nsh_shared::snippets::pane(Notes(ui))).into_element(),
-        Screen::Easels => view().child(tarn_nsh_shared::easels::pane(Notes(ui))).into_element(),
+        Screen::Easels => view().child(tarn_nsh_shared::easels::pane(Notes(ui), ui.live)).into_element(),
         Screen::Shortcuts => super::mac::shortcuts(ui).into_element(),
         Screen::Spaces => spaces(ui).into_element(),
         Screen::Reader => sheets::reader(ui).into_element(),
@@ -1454,7 +1454,7 @@ pub(super) fn settings(ui: Ui) -> impl IntoElement {
 }
 
 #[derive(Clone, Copy)]
-struct Notes(Ui);
+pub(super) struct Notes(pub(super) Ui);
 
 impl tarn_nsh_shared::snippets::Host for Notes {
     fn profile(self) -> Option<store::Id> {
@@ -1491,6 +1491,12 @@ impl tarn_nsh_shared::easels::Host for Notes {
             s.new_tab(Some(&url));
             Vec::new()
         });
+    }
+    fn level_of(self, url: &url::Url) -> shield::ShieldLevel {
+        tarn_nsh_shared::assistant::Host::level_of(super::assistant::Host(self.0), url)
+    }
+    fn refresh(self, step: tarn_nsh_shared::easels::RefreshStep) {
+        super::hidden::refresh(self.0, step);
     }
 }
 

@@ -48,7 +48,7 @@ after the device owner's check, and there is no remote debugging.
 | prop | `blocking` | `{paused, exceptions, popups, sets}` | The profile's per-site choices for `browser_core::site::site`: paused hosts, malware hosts let through with Visit Anyway (in memory), pop-up rules by origin (`allow` / `block`) and the switched-on domain-set categories (`malware`, `adult`, `popups`), whose sets the component reads from the installed bundle. Linux only so far; iOS and Android ignore the prop and judge each site with the domain sets of the switched-on categories the shell installs from the bundle, with no paused sites, pop-up rules or exceptions |
 | prop | `load` | `{url, seq, opener?}` | A shell load (typed, restored, new tab); a new `seq` loads again even for the same URL. `opener` is the committed URL of the tab that emitted `popup`: the load is then judged as a popup from that page (`nav_policy` source `Popup`, private network checked against the opener, redirects before commit too) |
 | prop | `active` | bool | Foreground tab; background views may be suspended |
-| prop | `browse` | bool | Browse for Me's hidden view (S40). The component refuses, before the request, every main-frame navigation and redirect hop that `browser_core::browse::Browse::may_load` refuses with the site's level from `levels` (not http(s), credentials in the URL, a local or home-network target, a site at Lockdown), with `blocked` `nav_policy`; iOS in `decidePolicyForNavigationAction`, Android in `shouldOverrideUrlLoading` and the main-frame `shouldInterceptRequest`. It refuses every download before anything is written (iOS cancels the navigation or response, Android's download listener returns) and never carries another view's download events. Default false |
+| prop | `browse` | bool | A hidden view: Browse for Me's (S40) or the live clips' (S35). The component refuses, before the request, every main-frame navigation and redirect hop that `browser_core::browse::Browse::may_load` refuses with the site's level from `levels` (not http(s), credentials in the URL, a local or home-network target, a site at Lockdown), with `blocked` `nav_policy`; iOS in `decidePolicyForNavigationAction`, Android in `shouldOverrideUrlLoading` and the main-frame `shouldInterceptRequest`. It refuses every download before anything is written (iOS cancels the navigation or response, Android's download listener returns) and never carries another view's download events. Default false |
 | prop | `burstsOf` | string | The `tab` of the opener a popup tab came from: the view shares that tab's prompt and popup limits (S23). Linux only so far; iOS and Android still need it |
 | command | `back`, `forward`, `reload`, `stop` | none | |
 | command | `readHistory` | `{back}` | Answered by `historyList` with the back (`true`) or forward list, read now and not kept (`browser_core::page_history`). iOS: `backForwardList`; Android: `copyBackForwardList` |
@@ -308,6 +308,10 @@ v3 platform differences:
   `readText` (`maxChars` `browse::MAX_PAGE_CHARS`); the
   shell keeps no history, favicon or page text from it, declines its prompts and opens none of its pop-ups;
   `browse` makes the component refuse its downloads and every address `Browse::may_load` refuses;
+- the live clips' hidden view (S35) is the same, with `profile` the profile's own store and `opener` the
+  clip's own address on each load, and takes a still with `snapshotRect` `{seq, fullPage: true}` once the
+  page has finished. Both views are laid out at the page area's size off the screen, so the still shows
+  what a tab would;
 - `burner:` is the shell's mapping of a burner profile's `private:<id>` store (same id, so a platform
   releases both forms when the `Data` drops); `burner:` on iOS is its own `nonPersistentDataStore` per id (v2 shared one per session for every non-UUID
   id; `private:` keeps that); on Linux its own ephemeral `NetworkSession` per id; on Android a throwaway

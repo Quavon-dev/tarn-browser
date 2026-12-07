@@ -24,8 +24,14 @@ use crate::icons;
 use crate::memory;
 use crate::theme::Theme;
 use crate::webview;
+use crate::webview::browse::{self, Rules, Seen};
 use browser_core::closed::ARCHIVE_FOLDER;
+use futures_channel::oneshot;
+use nsh_core::JsonValue;
 use std::rc::Rc;
+use tarn_nsh_shared::easels::RefreshStep;
+
+const HIDDEN_VIEW: (f32, f32) = (1280., 800.);
 
 #[derive(Clone, PartialEq)]
 pub(super) enum Focused {
@@ -567,10 +573,65 @@ impl tarn_nsh_shared::easels::Host for Notes {
         super::show(self.0, Panel::None);
         act(self.0, |b| b.open_url(url));
     }
+    fn level_of(self, url: &url::Url) -> shield::ShieldLevel {
+        read(self.0, |b| b.model.profile().and_then(|(private, id)| b.core.level(private, id, Some(url)))).flatten().unwrap_or(shield::ShieldLevel::Lockdown)
+    }
+    fn refresh(self, step: RefreshStep) {
+        match step {
+            RefreshStep::Load { run, url } => {
+                let window = self.0.window;
+                let rules = read(self.0, |b| {
+                    let (private, id) = b.model.profile()?;
+                    Some(Rules { store: Some(b.store_prop_in(private, Some(id))), shown_in: Some(window), ..super::assistant::hidden_rules(b)? })
+                });
+                match rules.flatten() {
+                    Some(rules) => self.0.root.run(|| drop(spawn(refresh_clip(self, run, url, rules)))),
+                    None => self.0.live.skipped(self, run),
+                }
+            }
+            RefreshStep::Close { run } => drop(run_on_main_thread(move || browse::close(browse::LIVE | run))),
+        }
+    }
+}
+
+async fn refresh_clip(notes: Notes, run: u64, url: url::Url, rules: Rules) {
+    let live = notes.0.live;
+    let (tx, rx) = oneshot::channel();
+    if run_on_main_thread(move || browse::load(browse::LIVE | run, url, rules, tx)).await.is_err() {
+        return live.skipped(notes, run);
+    }
+    let shown = match rx.await {
+        Ok(Seen::Shown(shown)) => shown,
+        Ok(_) => return live.skipped(notes, run),
+        Err(_) => return,
+    };
+    let (tx, rx) = oneshot::channel();
+    if run_on_main_thread(move || browse::still(browse::LIVE | run, tx)).await.is_err() {
+        return live.skipped(notes, run);
+    }
+    match rx.await {
+        Ok(Seen::Read(_, png)) => live.taken(notes, run, &shown, Some(png.as_str()).filter(|p| !p.is_empty())),
+        Ok(_) => live.skipped(notes, run),
+        Err(_) => {}
+    }
 }
 
 pub fn easels_panel(ui: Ui) -> AnyElement {
-    popover().child(heading(ui, title("Easels"))).child(tarn_nsh_shared::easels::pane(Notes(ui))).into_element()
+    cleanup(move || ui.live.stop(Notes(ui)));
+    popover()
+        .child(heading(ui, title("Easels")))
+        .child(tarn_nsh_shared::easels::pane(Notes(ui), ui.live))
+        .child(
+            native(browse::SLOT)
+                .prop("window", JsonValue::from(ui.window))
+                .absolute()
+                .left(px(0.))
+                .top(px(0.))
+                .w(px(HIDDEN_VIEW.0))
+                .h(px(HIDDEN_VIEW.1))
+                .opacity(0.),
+        )
+        .into_element()
 }
 
 pub fn snippets_panel(ui: Ui) -> AnyElement {

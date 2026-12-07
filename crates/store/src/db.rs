@@ -514,6 +514,8 @@ pub const MAX_EASEL_TITLE: usize = 200;
 pub const MAX_EASEL_TEXT: usize = 16 * 1024;
 pub const MAX_CLIP: usize = 4 * 1024 * 1024;
 pub const MAX_CLIP_URL: usize = 2048;
+/// The most clips of one easel that are live.
+pub const MAX_LIVE_CLIPS: usize = 6;
 pub const EASEL_CANVAS: (f32, f32) = (4000., 3000.);
 pub const MIN_EASEL_ITEM: f32 = 40.;
 /// The most chats a profile keeps and the most bytes one chat's turns and sources take.
@@ -1759,15 +1761,17 @@ impl Store {
              WHERE e.profile_id = ?1 AND i.easel_id = ?2 ORDER BY i.id",
         )?;
         let rows = stmt.query_map(params![profile_id, easel_id], |r| {
-            let kind = match r.get::<_, String>(2)?.as_str() {
-                "note" => EaselItemKind::Note,
-                "clip" => EaselItemKind::Clip,
+            let (kind, live) = match r.get::<_, String>(2)?.as_str() {
+                "note" => (EaselItemKind::Note, false),
+                "clip" => (EaselItemKind::Clip, false),
+                "live" => (EaselItemKind::Clip, true),
                 _ => return Err(invalid(2)),
             };
             Ok(EaselItem {
                 id: r.get(0)?,
                 easel_id: r.get(1)?,
                 kind,
+                live,
                 frame: (r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?),
                 text: r.get(7)?,
                 url: r.get(8)?,
@@ -1791,15 +1795,16 @@ impl Store {
     }
 
     /// Adds `item` to the profile's easel `easel_id`, its text `visible`. A note needs text; a clip
-    /// needs a PNG of at most `MAX_CLIP` bytes and the http(s) address it came from. Refused for a
-    /// private profile, a frame outside `EASEL_CANVAS` and past `MAX_EASEL_ITEMS`.
+    /// needs a PNG of at most `MAX_CLIP` bytes and the http(s) address it came from, and starts
+    /// not live (`set_easel_live`). Refused for a private profile, a frame outside `EASEL_CANVAS`
+    /// and past `MAX_EASEL_ITEMS`.
     pub fn add_easel_item(&self, profile_id: Id, easel_id: Id, item: &EaselItem) -> Result<Id> {
         let text = visible(&item.text);
-        let clip_ok = |image: &Option<Vec<u8>>| image.as_ref().is_some_and(|png| png.len() <= MAX_CLIP && png.starts_with(b"\x89PNG\r\n\x1a\n"));
-        let fits = match item.kind {
-            EaselItemKind::Note => !text.trim().is_empty() && item.image.is_none() && item.url.is_empty(),
-            EaselItemKind::Clip => clip_ok(&item.image) && clip_url(&item.url),
-        };
+        let fits = !item.live
+            && match item.kind {
+                EaselItemKind::Note => !text.trim().is_empty() && item.image.is_none() && item.url.is_empty(),
+                EaselItemKind::Clip => clip_png(item.image.as_deref()) && clip_url(&item.url),
+            };
         if !fits || text.len() > MAX_EASEL_TEXT || !easel_frame(item.frame) {
             return Err(Error::Invalid("easel item"));
         }
@@ -1819,6 +1824,37 @@ impl Store {
         };
         self.touch_easel(easel_id);
         Ok(id)
+    }
+
+    /// Makes the profile's clip `id` live, or a plain clip again; refused once its easel has
+    /// `MAX_LIVE_CLIPS` live clips.
+    pub fn set_easel_live(&self, profile_id: Id, id: Id, live: bool) -> Result<()> {
+        let changed = self.conn.execute(
+            "UPDATE easel_items SET kind = CASE WHEN ?3 THEN 'live' ELSE 'clip' END
+             WHERE id = ?2 AND kind IN ('clip', 'live') AND easel_id IN (SELECT id FROM easels WHERE profile_id = ?1)
+               AND (NOT ?3 OR kind = 'live' OR (SELECT COUNT(*) FROM easel_items l WHERE l.easel_id = easel_items.easel_id AND l.kind = 'live') < ?4)",
+            params![profile_id, id, live, MAX_LIVE_CLIPS as i64],
+        )?;
+        if changed == 0 {
+            return Err(Error::Invalid("easel item"));
+        }
+        Ok(())
+    }
+
+    /// Replaces the picture of the profile's live clip `id` with `png`, a PNG of at most `MAX_CLIP`
+    /// bytes.
+    pub fn refresh_easel_clip(&self, profile_id: Id, id: Id, png: &[u8]) -> Result<()> {
+        if !clip_png(Some(png)) {
+            return Err(Error::Invalid("easel item"));
+        }
+        let changed = self.conn.execute(
+            "UPDATE easel_items SET image = ?3 WHERE id = ?2 AND kind = 'live' AND easel_id IN (SELECT id FROM easels WHERE profile_id = ?1)",
+            params![profile_id, id, png],
+        )?;
+        if changed == 0 {
+            return Err(Error::Invalid("easel item"));
+        }
+        Ok(())
     }
 
     /// Moves or resizes the profile's easel item `id` to `frame`, inside `EASEL_CANVAS`.
@@ -3143,6 +3179,10 @@ fn easel_frame((x, y, w, h): (f32, f32, f32, f32)) -> bool {
         && y + h <= EASEL_CANVAS.1
 }
 
+fn clip_png(png: Option<&[u8]>) -> bool {
+    png.is_some_and(|png| png.len() <= MAX_CLIP && png.starts_with(b"\x89PNG\r\n\x1a\n"))
+}
+
 fn clip_url(url: &str) -> bool {
     url.len() <= MAX_CLIP_URL && (url.starts_with("https://") || url.starts_with("http://")) && !url.chars().any(|c| c.is_whitespace() || c.is_control())
 }
@@ -3963,7 +4003,37 @@ mod tests {
     }
 
     fn easel_note(text: &str, frame: (f32, f32, f32, f32)) -> EaselItem {
-        EaselItem { id: 0, easel_id: 0, kind: EaselItemKind::Note, frame, text: text.into(), url: String::new(), image: None }
+        EaselItem { id: 0, easel_id: 0, kind: EaselItemKind::Note, live: false, frame, text: text.into(), url: String::new(), image: None }
+    }
+
+    #[test]
+    fn live_clips_stay_within_their_easel_cap_and_refresh_only_their_own_picture() {
+        let store = Store::open_in_memory().unwrap();
+        let (p, q) = (store.create_profile("P", "u1", false).unwrap().id, store.create_profile("Q", "u2", false).unwrap().id);
+        let easel = store.save_easel(p, None, "t").unwrap().id;
+        let png = b"\x89PNG\r\n\x1a\nrest".to_vec();
+        let clip = EaselItem { kind: EaselItemKind::Clip, url: "https://a.test/p".into(), image: Some(png.clone()), ..easel_note("", (0., 0., 100., 100.)) };
+        assert!(store.add_easel_item(p, easel, &EaselItem { live: true, ..clip.clone() }).is_err(), "a clip starts not live");
+        let note = store.add_easel_item(p, easel, &easel_note("n", (0., 0., 100., 100.))).unwrap();
+        assert!(store.set_easel_live(p, note, true).is_err(), "a note is never live");
+        let clips: Vec<Id> = (0..=MAX_LIVE_CLIPS).map(|_| store.add_easel_item(p, easel, &clip).unwrap()).collect();
+        assert!(store.refresh_easel_clip(p, clips[0], &png).is_err(), "only a live clip is refreshed");
+        for id in &clips[..MAX_LIVE_CLIPS] {
+            store.set_easel_live(p, *id, true).unwrap();
+        }
+        store.set_easel_live(p, clips[0], true).unwrap();
+        assert!(store.set_easel_live(p, clips[MAX_LIVE_CLIPS], true).is_err(), "at most MAX_LIVE_CLIPS per easel");
+        assert!(store.set_easel_live(q, clips[1], false).is_err(), "not another profile's clip");
+        store.set_easel_live(p, clips[1], false).unwrap();
+        store.set_easel_live(p, clips[MAX_LIVE_CLIPS], true).unwrap();
+        let live: Vec<bool> = store.easel_items(p, easel).unwrap().iter().map(|i| i.live).collect();
+        assert_eq!(live.iter().filter(|l| **l).count(), MAX_LIVE_CLIPS);
+        let fresh = b"\x89PNG\r\n\x1a\nnew".to_vec();
+        store.refresh_easel_clip(p, clips[0], &fresh).unwrap();
+        assert_eq!(store.easel_image(p, clips[0]).unwrap(), Some(fresh));
+        assert!(store.refresh_easel_clip(q, clips[0], &png).is_err(), "not another profile's clip");
+        assert!(store.refresh_easel_clip(p, clips[0], b"GIF89a").is_err());
+        assert!(store.refresh_easel_clip(p, clips[0], &[png.as_slice(), &vec![0; MAX_CLIP]].concat()).is_err());
     }
 
     #[test]

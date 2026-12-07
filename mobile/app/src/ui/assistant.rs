@@ -99,7 +99,7 @@ impl assistant::Host for Host {
     }
 
     fn browse(self, step: BrowseStep) {
-        super::browse::step(self.0, step);
+        super::hidden::browse(self.0, step);
     }
 }
 

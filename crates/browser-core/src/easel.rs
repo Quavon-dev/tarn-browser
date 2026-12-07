@@ -7,7 +7,7 @@
 
 use crate::tabs::TabKey;
 use shield::ShieldLevel;
-use store::{EASEL_CANVAS, Easel, EaselItem, EaselItemKind, Id, MAX_CLIP, MAX_CLIP_URL, MAX_EASEL_TEXT, MIN_EASEL_ITEM, Store};
+use store::{EASEL_CANVAS, Easel, EaselItem, EaselItemKind, Id, MAX_CLIP, MAX_CLIP_URL, MAX_EASEL_TEXT, MAX_LIVE_CLIPS, MIN_EASEL_ITEM, Store};
 use url::Url;
 
 pub const INTRO: &str = "Easels keep notes and clips of pages in this profile on this device. Clip the page you are on with Clip to Easel.";
@@ -19,6 +19,10 @@ pub const NO_CLIP: &str = "Clips are not taken in a private space, a burner tab 
 pub const TOO_BIG: &str = "This clip is too large to keep";
 pub const CHANGED: &str = "The page changed before it was clipped.";
 pub const FAILED: &str = "The page could not be clipped.";
+pub const KEEP_LIVE: &str = "Keep Live";
+pub const STOP_LIVE: &str = "Stop Live";
+pub const REFRESH: &str = "Refresh Live Clips";
+pub const LIVE_FULL: &str = "An easel keeps at most 6 live clips.";
 const PNG_URL: &str = "data:image/png;base64,";
 
 const NOTE_SIZE: (f32, f32) = (220., 140.);
@@ -89,8 +93,16 @@ pub fn add_clip(store: &Store, profile: Id, png: Vec<u8>, url: &str) -> Result<S
     }
     let easel = target(store, profile)?;
     let count = store.easel_items(profile, easel.id).map_err(|e| e.to_string())?.len();
-    let item =
-        EaselItem { id: 0, easel_id: easel.id, kind: EaselItemKind::Clip, frame: place(count, clip_size(size)), text: String::new(), url, image: Some(png) };
+    let item = EaselItem {
+        id: 0,
+        easel_id: easel.id,
+        kind: EaselItemKind::Clip,
+        live: false,
+        frame: place(count, clip_size(size)),
+        text: String::new(),
+        url,
+        image: Some(png),
+    };
     store.add_easel_item(profile, easel.id, &item).map_err(|_| "The easel is full.".to_owned())?;
     Ok(easel.title)
 }
@@ -147,9 +159,93 @@ pub fn add_note(store: &Store, profile: Id, easel: Id, text: &str) -> Result<Id,
         return Err(format!("A note holds up to {} KB.", MAX_EASEL_TEXT / 1024));
     }
     let count = store.easel_items(profile, easel).map_err(|e| e.to_string())?.len();
-    let item =
-        EaselItem { id: 0, easel_id: easel, kind: EaselItemKind::Note, frame: place(count, NOTE_SIZE), text: text.into(), url: String::new(), image: None };
+    let item = EaselItem {
+        id: 0,
+        easel_id: easel,
+        kind: EaselItemKind::Note,
+        live: false,
+        frame: place(count, NOTE_SIZE),
+        text: text.into(),
+        url: String::new(),
+        image: None,
+    };
     store.add_easel_item(profile, easel, &item).map_err(|_| "The note could not be added.".to_owned())
+}
+
+/// Makes the profile's clip `item` live, or a plain clip again, or says why not.
+pub fn set_live(store: &Store, profile: Id, item: Id, live: bool) -> Result<(), &'static str> {
+    store.set_easel_live(profile, item, live).map_err(|_| LIVE_FULL)
+}
+
+/// The live clips of an easel taken again, one after another, when the user opens the easel or
+/// presses `REFRESH`, never by itself (threat model S35). The shell loads each address in a hidden
+/// view of the easel's profile with its Shield rules, every address and redirect hop passing
+/// `Refresh::may_load`, and hands back the picture of the page it shows.
+#[derive(Clone, Debug)]
+pub struct Refresh {
+    profile: Id,
+    queue: Vec<(Id, Url)>,
+    current: Option<(Id, Url)>,
+}
+
+impl Refresh {
+    /// A refresh of the live clips of the profile's easel `easel` and the first address to load;
+    /// none when no live clip may load now.
+    pub fn start(store: &Store, profile: Id, easel: Id, level_of: impl Fn(&Url) -> ShieldLevel) -> Option<(Self, Url)> {
+        let mut queue: Vec<(Id, Url)> = store
+            .easel_items(profile, easel)
+            .ok()?
+            .into_iter()
+            .filter(|i| i.live)
+            .take(MAX_LIVE_CLIPS)
+            .filter_map(|i| Url::parse(&i.url).ok().filter(|u| Self::may_load(u, &level_of)).map(|u| (i.id, u)))
+            .collect();
+        queue.reverse();
+        let mut refresh = Refresh { profile, queue, current: None };
+        let first = refresh.next()?;
+        Some((refresh, first))
+    }
+
+    pub fn profile(&self) -> Id {
+        self.profile
+    }
+
+    /// The clip being taken again now.
+    pub fn item(&self) -> Option<Id> {
+        self.current.as_ref().map(|(id, _)| *id)
+    }
+
+    /// Whether the hidden view may load `url`, as an address or a redirect hop: a web page that is
+    /// no local file or home-network address (S10) and whose site is not at Lockdown.
+    pub fn may_load(url: &Url, level_of: impl Fn(&Url) -> ShieldLevel) -> bool {
+        crate::browse::Browse::may_load(url, level_of)
+    }
+
+    /// Keeps `png`, a `data:image/png;base64,` picture of the page the view shows at `shown`, as
+    /// the current clip's, when that page may still load; gives the next address to load.
+    pub fn taken(&mut self, store: &Store, shown: &Url, level_of: impl Fn(&Url) -> ShieldLevel, png: Option<&str>) -> Option<Url> {
+        if let Some((item, _)) = self.current.take()
+            && Self::may_load(shown, level_of)
+            && let Some(png) = png
+                .and_then(|p| engine::still::fit(p, (2 * CLIP_WIDTH as u32, u32::MAX)))
+                .and_then(|p| p.strip_prefix(PNG_URL).and_then(engine::agent_scripts::unbase64))
+        {
+            store.refresh_easel_clip(self.profile, item, &png).ok();
+        }
+        self.next()
+    }
+
+    /// Leaves the current clip as it was, its page failed or took too long, and gives the next
+    /// address to load.
+    pub fn skipped(&mut self) -> Option<Url> {
+        self.current = None;
+        self.next()
+    }
+
+    fn next(&mut self) -> Option<Url> {
+        self.current = self.queue.pop();
+        self.current.as_ref().map(|(_, url)| url.clone())
+    }
 }
 
 #[cfg(test)]
@@ -216,6 +312,40 @@ mod tests {
         let private = store.create_profile("Private", "u-p", true).unwrap().id;
         assert!(add_clip(&store, private, png(800, 600), "https://a.test/").is_err());
         assert!(store.easels(private).unwrap().is_empty());
+    }
+
+    #[test]
+    fn live_clips_refresh_only_their_own_pages_off_lockdown_and_the_home_network() {
+        let store = Store::open_in_memory().unwrap();
+        let profile = store.create_profile("P", "u1", false).unwrap().id;
+        let picture = |w: u32, h: u32| {
+            format!("{PNG_URL}{}", engine::agent_scripts::base64(&engine::favicon::png_from_premultiplied(w, h, vec![255; (w * h * 4) as usize]).unwrap()))
+        };
+        let clip = |url: &str| {
+            add_clip(&store, profile, png(800, 600), url).unwrap();
+            store.easel_items(profile, store.easels(profile).unwrap()[0].id).unwrap().last().unwrap().id
+        };
+        let (news, bank, router, plain) = (clip("https://news.test/"), clip("https://bank.test/"), clip("http://192.168.1.1/"), clip("https://plain.test/"));
+        let easel = store.easels(profile).unwrap()[0].id;
+        let level = |u: &Url| if u.host_str() == Some("bank.test") { ShieldLevel::Lockdown } else { ShieldLevel::Standard };
+        assert!(Refresh::start(&store, profile, easel, level).is_none(), "no live clip, no load");
+        for id in [news, bank, router] {
+            set_live(&store, profile, id, true).unwrap();
+        }
+        assert_eq!(LIVE_FULL, format!("An easel keeps at most {MAX_LIVE_CLIPS} live clips."));
+        let (mut refresh, first) = Refresh::start(&store, profile, easel, level).unwrap();
+        assert_eq!(first.as_str(), "https://news.test/", "the Lockdown and home-network clips load nothing");
+        assert_eq!(refresh.item(), Some(news));
+        let redirected = Url::parse("http://10.0.0.2/").unwrap();
+        assert_eq!(refresh.taken(&store, &redirected, level, Some(&picture(1280, 800))), None, "one page only");
+        assert_eq!(png_size(&store.easel_image(profile, news).unwrap().unwrap()), Some((800, 600)), "a home-network page is not kept");
+        let (mut again, first) = Refresh::start(&store, profile, easel, level).unwrap();
+        assert_eq!(again.taken(&store, &first, level, Some(&picture(1280, 800))), None);
+        assert_eq!(png_size(&store.easel_image(profile, news).unwrap().unwrap()), Some((640, 400)), "kept at the clip's width");
+        assert_eq!(png_size(&store.easel_image(profile, plain).unwrap().unwrap()), Some((800, 600)), "a plain clip stays");
+        let (mut skipped, _) = Refresh::start(&store, profile, easel, level).unwrap();
+        assert_eq!(skipped.skipped(), None);
+        assert_eq!(skipped.item(), None);
     }
 
     #[test]

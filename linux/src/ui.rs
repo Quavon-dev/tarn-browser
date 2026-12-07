@@ -168,6 +168,7 @@ pub struct Ui {
     window: u64,
     chat: tarn_nsh_shared::assistant::Chat,
     calendar: tarn_nsh_shared::calendar::Calendar,
+    live: tarn_nsh_shared::easels::LiveClips,
     assistant: Signal<bool>,
     snap: Signal<Snapshot>,
     /// The tabs and tiles changes added to the space on screen, which come in moving once.
@@ -3671,6 +3672,7 @@ fn ui_for(window: u64, mut browser: Browser) -> Ui {
         window,
         chat: tarn_nsh_shared::assistant::Chat::new(),
         calendar: tarn_nsh_shared::calendar::Calendar::new(),
+        live: tarn_nsh_shared::easels::LiveClips::new(),
         assistant: signal(false),
         open: signal(true),
         snap: signal(Snapshot::default()),
