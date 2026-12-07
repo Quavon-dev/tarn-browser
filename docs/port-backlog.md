@@ -258,11 +258,9 @@ Reference: `crates/app/src/easel.rs`.
 What it does: today's events from the system calendar in the sidebar, off until turned on per
 profile, never in a private space, kept in memory only (threat model S36).
 Shared API: `platform::calendar` on macOS; the agenda and day maths in the shared crates.
-Reference: `crates/app/src/calendar.rs` (built, not offered until a maintainer adds the calendars
-entitlement and usage description).
+Reference: `crates/app/src/calendar.rs`, `crates/platform/src/calendar.rs`.
 
-- [ ] macOS — needs `com.apple.security.personal-information.calendars` and
-  `NSCalendarsFullAccessUsageDescription`
+- [x] macOS
 - [ ] Linux — Evolution Data Server, Flatpak limited to its calendar bus names (S36)
 - [ ] iOS — EventKit, as macOS
 - [ ] Android — the calendar provider

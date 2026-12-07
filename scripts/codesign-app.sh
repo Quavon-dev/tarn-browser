@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Signs a Tarn.app that scripts/bundle.sh built, inside out, with TARN_SIGN_IDENTITY: hardened
 # runtime and a secure timestamp on every binary, the JIT entitlements on the GPU and renderer
-# helpers, camera and microphone on the plain helper and the app (scripts/check-entitlements.sh).
+# helpers, camera and microphone on the plain helper and the app, calendars on the app only
+# (scripts/check-entitlements.sh).
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -25,11 +26,12 @@ for flavor in "" " (GPU)" " (Renderer)" " (Plugin)" " (Alerts)"; do
   case "$flavor" in
     " (GPU)" | " (Renderer)") sign --entitlements "$root/packaging/Helper-JIT.entitlements" "$helper" ;;
     # Chromium captures audio and video in utility processes of the plain helper.
-    "") sign --entitlements "$root/packaging/Tarn.entitlements" "$helper" ;;
+    "") sign --entitlements "$root/packaging/Helper.entitlements" "$helper" ;;
     *) sign "$helper" ;;
   esac
 done
 sign "$app/Contents/MacOS/tarn-cli-bridge"
-# Sites the user allows may use the camera and microphone (WebKit captures in the app's process).
+# Sites the user allows may use the camera and microphone (WebKit captures in the app's process);
+# the sidebar calendar reads EventKit once the user turns it on.
 sign --entitlements "$root/packaging/Tarn.entitlements" "$app"
 codesign --verify --deep --strict "$app"

@@ -17,6 +17,9 @@ All notable changes to Tarn are documented in this file. The format is based on
 - Easels on macOS and Windows: canvases of notes and page clips, kept on this device per profile.
   Clip to Easel takes the visible part of a page, never in a private space, a burner tab or at
   Lockdown; open them from the History menu or the command palette.
+- A calendar in the sidebar on macOS: turn it on per profile in Settings and Tarn shows today's
+  events from your Mac's calendars, after macOS asks once. Nothing leaves the Mac, events stay in
+  memory and never show in a private space; a meeting link opens in a new tab.
 
 - Linux: a two-finger swipe over the sidebar moves the space list with your fingers and lands on
   the next or previous space; Ctrl-click a Library item to open it and keep the Library open; the

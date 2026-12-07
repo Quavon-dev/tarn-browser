@@ -63,6 +63,8 @@
 	<true/>
 	<key>LSMinimumSystemVersion</key>
 	<string>14.0</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>If you turn on the calendar in the sidebar, Tarn shows today's events from your calendars there. They stay on this Mac.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>A website you allow can use the camera, for example for a video call.</string>
 	<key>NSMicrophoneUsageDescription</key>
