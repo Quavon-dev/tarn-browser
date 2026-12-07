@@ -81,6 +81,15 @@ fn ask(state: &Rc<State>, name: &str, args: JsonValue, answer: &str) -> JsonValu
 
 #[test]
 #[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
+fn the_built_in_rules_are_prepared_on_the_gtk_thread_when_asked_from_another() {
+    on_display_thread(|| {
+        std::thread::spawn(filters::prepare_builtin).join().expect("asking from NSH's engine thread does not panic");
+        assert!(spin_until(|| ShieldLevel::ALL.iter().all(|l| filters::prepared(*l)), 60), "every level's built-in rules are compiled");
+    });
+}
+
+#[test]
+#[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
 fn contract_v3_scripts_run_in_the_tarn_world_and_styles_and_zaps_apply() {
     on_display_thread(contract_v3_scripts_run_in_the_tarn_world_and_styles_and_zaps_apply_in_a_view);
 }
