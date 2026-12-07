@@ -36,6 +36,8 @@ const PAD: f32 = 6.;
 const MAX_ROWS: usize = 5;
 const DRAG_DISTANCE: f64 = 4.;
 
+type Press = (Id, gpui::Point<gpui::Pixels>);
+
 /// The popover's window, the number of downloads saving per profile, the downloads saving or
 /// paused by (private, profile, id), and a counter that moves whenever the list may have changed.
 #[derive(Default)]
@@ -265,8 +267,8 @@ pub struct DownloadsWindow {
     closing: bool,
     /// The caret's centre from the card's left edge, if it points at a button.
     caret: Option<f32>,
-    /// Where the pointer went down on a row that can be dragged out.
-    press: std::rc::Rc<std::cell::Cell<Option<gpui::Point<gpui::Pixels>>>>,
+    /// The row, and where on it, the pointer went down on a row that can be dragged out.
+    press: std::rc::Rc<std::cell::Cell<Option<Press>>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -339,15 +341,15 @@ impl DownloadsWindow {
                 })
                 .into_any_element()
         };
-        let (press, dragged) = (self.press.clone(), PathBuf::from(&d.path));
+        let (press, dragged, id) = (self.press.clone(), PathBuf::from(&d.path), d.id);
         tab_stop(list_row(("download", d.id as u64), false).h(px(ROW)).px_2())
             .when(!gone, |d| d.on_click(move |_, _, _| reveal()))
             .when(browser_core::library::draggable(&d.state, file.flatten()), |row| {
                 let (down, up) = (press.clone(), press.clone());
-                row.on_mouse_down(MouseButton::Left, move |e, _, _| down.set(Some(e.position)))
+                row.on_mouse_down(MouseButton::Left, move |e, _, _| down.set(Some((id, e.position))))
                     .on_mouse_up(MouseButton::Left, move |_, _, _| up.set(None))
                     .on_mouse_move(move |e, window, _| {
-                        let Some(from) = press.get() else { return };
+                        let Some((_, from)) = press.get().filter(|(pressed, _)| *pressed == id) else { return };
                         let held = e.pressed_button == Some(MouseButton::Left);
                         if !held || (e.position - from).magnitude() > DRAG_DISTANCE {
                             press.set(None);
