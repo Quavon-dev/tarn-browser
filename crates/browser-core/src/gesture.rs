@@ -224,8 +224,9 @@ pub enum DeckKey {
     Close(usize),
 }
 
-/// The deck's answer to `key` with card `selected` of `count`, laid out in rows of `columns`.
-pub fn deck_key(key: &str, selected: usize, count: usize, columns: usize) -> Option<DeckKey> {
+/// The deck's answer to `key` with card `selected` of `count`, laid out in rows of `columns`; a held
+/// key never closes a card.
+pub fn deck_key(key: &str, held: bool, selected: usize, count: usize, columns: usize) -> Option<DeckKey> {
     let last = count.checked_sub(1)?;
     let (at, columns) = (selected.min(last), columns.max(1));
     Some(match key {
@@ -236,7 +237,7 @@ pub fn deck_key(key: &str, selected: usize, count: usize, columns: usize) -> Opt
         "home" => DeckKey::Select(0),
         "end" => DeckKey::Select(last),
         "enter" | "space" => DeckKey::Open(at),
-        "backspace" | "delete" => DeckKey::Close(at),
+        "backspace" | "delete" if !held => DeckKey::Close(at),
         _ => return None,
     })
 }
@@ -370,18 +371,20 @@ mod tests {
 
     #[test]
     fn deck_keys_move_by_card_and_by_row_and_act_on_the_selection() {
-        assert_eq!(deck_key("right", 0, 5, 3), Some(DeckKey::Select(1)));
-        assert_eq!(deck_key("right", 4, 5, 3), Some(DeckKey::Select(4)), "the last card stays");
-        assert_eq!(deck_key("left", 0, 5, 3), Some(DeckKey::Select(0)));
-        assert_eq!(deck_key("down", 1, 5, 3), Some(DeckKey::Select(4)));
-        assert_eq!(deck_key("down", 2, 5, 3), Some(DeckKey::Select(2)), "no card below");
-        assert_eq!(deck_key("up", 4, 5, 3), Some(DeckKey::Select(1)));
-        assert_eq!(deck_key("up", 1, 5, 3), Some(DeckKey::Select(1)));
-        assert_eq!((deck_key("home", 3, 5, 3), deck_key("end", 0, 5, 3)), (Some(DeckKey::Select(0)), Some(DeckKey::Select(4))));
-        assert_eq!(deck_key("enter", 9, 5, 0), Some(DeckKey::Open(4)), "a stale selection clamps");
-        assert_eq!(deck_key("backspace", 2, 5, 3), Some(DeckKey::Close(2)));
-        assert_eq!(deck_key("a", 2, 5, 3), None);
-        assert_eq!(deck_key("enter", 0, 0, 3), None, "an empty deck takes no key");
+        assert_eq!(deck_key("right", false, 0, 5, 3), Some(DeckKey::Select(1)));
+        assert_eq!(deck_key("right", false, 4, 5, 3), Some(DeckKey::Select(4)), "the last card stays");
+        assert_eq!(deck_key("left", false, 0, 5, 3), Some(DeckKey::Select(0)));
+        assert_eq!(deck_key("down", false, 1, 5, 3), Some(DeckKey::Select(4)));
+        assert_eq!(deck_key("down", false, 2, 5, 3), Some(DeckKey::Select(2)), "no card below");
+        assert_eq!(deck_key("up", false, 4, 5, 3), Some(DeckKey::Select(1)));
+        assert_eq!(deck_key("up", false, 1, 5, 3), Some(DeckKey::Select(1)));
+        assert_eq!((deck_key("home", false, 3, 5, 3), deck_key("end", false, 0, 5, 3)), (Some(DeckKey::Select(0)), Some(DeckKey::Select(4))));
+        assert_eq!(deck_key("enter", false, 9, 5, 0), Some(DeckKey::Open(4)), "a stale selection clamps");
+        assert_eq!(deck_key("backspace", false, 2, 5, 3), Some(DeckKey::Close(2)));
+        assert_eq!(deck_key("delete", true, 2, 5, 3), None, "a held key closes nothing");
+        assert_eq!(deck_key("down", true, 1, 5, 3), Some(DeckKey::Select(4)), "a held arrow still moves");
+        assert_eq!(deck_key("a", false, 2, 5, 3), None);
+        assert_eq!(deck_key("enter", false, 0, 0, 3), None, "an empty deck takes no key");
     }
 
     #[test]

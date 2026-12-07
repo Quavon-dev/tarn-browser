@@ -152,7 +152,8 @@ pub fn listen(root: Div, cx: &mut Context<Browser>) -> Div {
 /// Today's events at the top of the sidebar, while the profile has the calendar on.
 pub fn section(b: &Browser, cx: &mut Context<Browser>) -> Option<Div> {
     let Some(profile) = b.calendar_profile() else {
-        b.calendar.borrow_mut().events = Vec::new();
+        let mut cache = b.calendar.borrow_mut();
+        *cache = Cache { shown: cache.shown, ..Cache::default() };
         return None;
     };
     let now = browser_core::now() / 1000;

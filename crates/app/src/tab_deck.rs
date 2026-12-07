@@ -19,6 +19,8 @@ use crate::tabs::display_title;
 const CARD_WIDTH: f32 = 220.;
 const CARD_HEIGHT: f32 = 132.;
 const GAP: f32 = 12.;
+const SHEET_PADDING: f32 = 8.;
+const SHEET_BORDER: f32 = 1.;
 const PADDING: f32 = 24.;
 
 /// The gestures bar under the page: the tab deck, the active tab and a new tab. Swiping sideways
@@ -70,8 +72,9 @@ pub fn render_deck(b: &mut Browser, window: &mut Window, cx: &mut Context<Browse
     let keys = order(b);
     let selected = b.deck?.min(keys.len().saturating_sub(1));
     b.deck = Some(selected);
-    let width = f32::from(b.address.content.get().size.width).max(f32::from(window.viewport_size().width) / 2.);
-    b.deck_columns = columns(width);
+    let content = f32::from(b.address.content.get().size.width);
+    let width = if content > 0. { content } else { f32::from(window.viewport_size().width) };
+    b.deck_columns = columns(width - 2. * (SHEET_PADDING + SHEET_BORDER));
     let cards = keys.iter().enumerate().filter_map(|(ix, key)| {
         let t = b.model.tab(*key)?;
         let key = *key;
@@ -165,11 +168,11 @@ impl Browser {
     pub(crate) fn deck_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let Some(selected) = self.deck else { return };
         let m = e.keystroke.modifiers;
-        if m.control || m.platform || m.alt || m.function {
+        if m.control || m.platform || m.alt || m.function || window.context_stack().iter().any(|c| c.contains("TextInput")) {
             return;
         }
         let keys = order(self);
-        let Some(answer) = deck_key(&e.keystroke.key, selected, keys.len(), self.deck_columns) else { return };
+        let Some(answer) = deck_key(&e.keystroke.key, e.is_held, selected, keys.len(), self.deck_columns) else { return };
         cx.stop_propagation();
         match answer {
             DeckKey::Select(ix) => self.deck = Some(ix),

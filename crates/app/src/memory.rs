@@ -108,6 +108,7 @@ fn chromium_renderer(_executable: &Path) -> bool {
 pub(crate) fn end_stray_process(view: std::rc::Rc<engine::WebView>, cx: &mut gpui::App) {
     let Some(pid) = view.process_id() else { return };
     let site = view.url().as_ref().and_then(browser_core::agent::site_of);
+    let chromium = view.is_chromium();
     let (Some(started), Some(before)) = (platform::memory::started(pid), platform::memory::usage(pid)) else { return };
     let (view, since) = (std::rc::Rc::downgrade(&view), Instant::now());
     cx.spawn(async move |cx| {
@@ -116,7 +117,7 @@ pub(crate) fn end_stray_process(view: std::rc::Rc<engine::WebView>, cx: &mut gpu
             let mut in_use = view.strong_count() > 0;
             let mut checked = 0;
             crate::shared::each(cx, |b, _, _| {
-                in_use |= b.runs_in(pid, site.as_deref());
+                in_use |= b.runs_in(pid, site.as_deref(), chromium);
                 checked += 1;
             });
             in_use |= checked < crate::shared::browser_windows(cx);
@@ -137,12 +138,14 @@ pub(crate) fn end_stray_process(_view: std::rc::Rc<engine::WebView>, _cx: &mut g
 
 impl Browser {
     /// Whether one of this window's web views, link peek included, runs in the process or shows `site`.
+    /// For a Chromium renderer any Chromium view counts, since a view can keep another site's frame in it.
     #[cfg(target_os = "macos")]
-    fn runs_in(&self, pid: i32, site: Option<&str>) -> bool {
-        self.views
-            .values()
-            .chain(&self.link_peek.view)
-            .any(|v| v.process_id() == Some(pid) || site.is_some_and(|site| v.url().as_ref().and_then(browser_core::agent::site_of).as_deref() == Some(site)))
+    fn runs_in(&self, pid: i32, site: Option<&str>, chromium: bool) -> bool {
+        self.views.values().chain(&self.link_peek.view).any(|v| {
+            v.process_id() == Some(pid)
+                || (chromium && v.is_chromium())
+                || site.is_some_and(|site| v.url().as_ref().and_then(browser_core::agent::site_of).as_deref() == Some(site))
+        })
     }
 
     fn tab_processes(&self) -> Vec<(TabKey, i32)> {
