@@ -36,6 +36,10 @@ All notable changes to Tarn are documented in this file. The format is based on
   shown before you send) and rename your pinned tabs (Tidy Tab Titles, sending only their hosts and
   titles, undoable), on every client. Each is its own switch in Settings › Extensions & AI, off
   until you turn it on, and history is never added with CLI all access.
+- The assistant can answer through the OpenAI API with your own key, on every client. It is off
+  until you choose it in Settings › Extensions & AI, the key stays in your system's secret store,
+  and OpenAI is asked to store nothing, with its tools and web search off. Tidy Tab Titles,
+  link-preview Summarise and Browse for Me are not offered with it.
 - Browse for Me on every client, off by default: the assistant searches your search engine, reads
   up to 6 result pages out of sight, without your cookies, site data or history, and answers with
   its sources listed. Turn it on in Settings › Extensions & AI; never in a private space, a burner

@@ -215,7 +215,7 @@ struct Snapshot {
     ai_provider: browser_core::assistant::settings::Provider,
     ai_features: [bool; browser_core::ai_features::AiFeature::ALL.len()],
     ollama_model: String,
-    claude_model: usize,
+    model: usize,
     cli_path: Option<String>,
     all_access: bool,
     ai_commands: Vec<store::AiCommand>,
@@ -456,7 +456,12 @@ impl SettingsWindow {
                 .map(|(_, id)| browser_core::ai_features::AiFeature::ALL.map(|f| b.core.disk.ai_feature(id, f.key())))
                 .unwrap_or_default(),
             ollama_model: if self.shows(SettingsPane::Ai) { browser_core::assistant::settings::ollama_model(&b.core.disk) } else { String::new() },
-            claude_model: if self.shows(SettingsPane::Ai) { browser_core::assistant::settings::claude_model(&b.core.disk) } else { 0 },
+            model: if self.shows(SettingsPane::Ai) {
+                let disk = &b.core.disk;
+                browser_core::assistant::settings::model(disk, browser_core::assistant::settings::provider(disk))
+            } else {
+                0
+            },
             cli_path: if self.shows(SettingsPane::Ai) {
                 let disk = &b.core.disk;
                 browser_core::assistant::settings::cli_path(disk, browser_core::assistant::settings::provider(disk))

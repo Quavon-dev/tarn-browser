@@ -1253,6 +1253,9 @@ mod tests {
         let done = retitle_as_proposed(&mut model, &core, space, &renames);
         assert_eq!(done.text, "Renamed 1 tab");
         assert!(!tidy_offered(&model, &core), "no unnamed pinned tab is left");
+        assert!(crate::assistant::settings::set_provider(&core.disk, crate::assistant::settings::Provider::OpenAiApi));
+        assert!(!crate::ai_features::AiFeature::TidyTitles.on(&core.disk, profile), "never sent to the OpenAI API");
+        assert!(crate::assistant::settings::set_provider(&core.disk, crate::assistant::settings::Provider::ClaudeApi));
         assert!(model.next_undo_is_sort(&core));
         assert!(undo_sort(&mut model, &core, &done.undo.unwrap()));
         assert!(model.tabs.iter().all(|t| t.custom_title.is_empty()));

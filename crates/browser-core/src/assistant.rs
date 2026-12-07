@@ -39,8 +39,8 @@ pub const NOT_HERE: &str = "The assistant is not available in a private space, a
 /// Why Summarise in a link preview waits: an answer streams, or the chat holds pills not yet sent.
 pub const SUMMARY_BUSY: &str = "Wait for the answer to finish, then Summarise again.";
 pub const SUMMARY_ATTACHED: &str = "Send or remove what is attached, then Summarise again.";
-/// Why a send to the Claude API stopped before anything was sent.
-pub const NOT_CONNECTED: &str = "Connect a Claude API key in Settings › Extensions & AI first.";
+/// Why a send to the Claude or OpenAI API stopped before anything was sent.
+pub const NOT_CONNECTED: &str = "Connect your API key in Settings › Extensions & AI first.";
 
 /// A send through a command rather than a typed question; a local model answers it when one is available.
 pub fn on_device_task(template: &str) -> bool {
@@ -1052,7 +1052,7 @@ pub mod settings {
     pub const PROVIDER_KEY: &str = "ai_provider";
     pub const OLLAMA_MODEL_KEY: &str = "ai_ollama_model";
     pub const DEFAULT_OLLAMA_MODEL: &str = "llama3.2";
-    /// The system's on-device model, which answers commands in place of the Claude API where it can.
+    /// The system's on-device model, which answers commands in place of a cloud provider where it can.
     pub const ON_DEVICE: &str = "Apple's on-device model";
     const MAX_MODEL_CHARS: usize = 128;
 
@@ -1060,6 +1060,7 @@ pub mod settings {
     pub enum Provider {
         #[default]
         ClaudeApi,
+        OpenAiApi,
         ClaudeCli,
         CodexCli,
         Ollama,
@@ -1069,7 +1070,7 @@ pub mod settings {
     pub const CLI_OFFERED: bool = cfg!(any(target_os = "macos", target_os = "linux", windows));
 
     impl Provider {
-        pub const ALL: [Provider; 4] = [Provider::ClaudeApi, Provider::ClaudeCli, Provider::CodexCli, Provider::Ollama];
+        pub const ALL: [Provider; 5] = [Provider::ClaudeApi, Provider::OpenAiApi, Provider::ClaudeCli, Provider::CodexCli, Provider::Ollama];
 
         pub fn offered() -> impl Iterator<Item = Provider> {
             Self::ALL.into_iter().filter(|p| !p.is_cli() || CLI_OFFERED)
@@ -1079,9 +1080,35 @@ pub mod settings {
             matches!(self, Provider::ClaudeCli | Provider::CodexCli)
         }
 
+        /// Answers with the user's own API key, kept in the platform's secret store only (S3).
+        pub fn is_api(self) -> bool {
+            self.key_account().is_some()
+        }
+
+        pub fn key_account(self) -> Option<&'static str> {
+            match self {
+                Provider::ClaudeApi => Some("anthropic-api-token"),
+                Provider::OpenAiApi => Some("openai-api-key"),
+                _ => None,
+            }
+        }
+
+        pub fn api_about(self) -> Option<&'static str> {
+            match self {
+                Provider::ClaudeApi => {
+                    Some("Questions go over HTTPS to Anthropic (api.anthropic.com) with your API key; Anthropic's terms apply to what it receives.")
+                }
+                Provider::OpenAiApi => Some(
+                    "Questions go over HTTPS to OpenAI (api.openai.com) with your API key, asking OpenAI to store no response, with its tools and web search off; OpenAI's terms apply to what it receives.",
+                ),
+                _ => None,
+            }
+        }
+
         pub fn key(self) -> &'static str {
             match self {
                 Provider::ClaudeApi => "claude-api",
+                Provider::OpenAiApi => "openai-api",
                 Provider::ClaudeCli => "claude-cli",
                 Provider::CodexCli => "codex-cli",
                 Provider::Ollama => "ollama",
@@ -1091,6 +1118,7 @@ pub mod settings {
         pub fn name(self) -> &'static str {
             match self {
                 Provider::ClaudeApi => "Claude API",
+                Provider::OpenAiApi => "OpenAI API",
                 Provider::ClaudeCli => "Claude Code CLI",
                 Provider::CodexCli => "Codex CLI",
                 Provider::Ollama => "Ollama on this computer",
@@ -1115,7 +1143,7 @@ pub mod settings {
         match cli {
             Provider::ClaudeCli => Some("ai_claude_cli_path"),
             Provider::CodexCli => Some("ai_codex_cli_path"),
-            Provider::ClaudeApi | Provider::Ollama => None,
+            Provider::ClaudeApi | Provider::OpenAiApi | Provider::Ollama => None,
         }
     }
 
@@ -1191,25 +1219,43 @@ pub mod settings {
     /// How to run `cli`: its path, the Claude model it gets, and all access only for a question the
     /// user sent (`asked`), never for work such as tab grouping that carries other pages' titles.
     pub fn cli_run(store: &Store, cli: Provider, asked: bool) -> (Option<String>, Option<String>, bool) {
-        (cli_path(store, cli), (cli == Provider::ClaudeCli).then(|| claude_model_id(store)), asked && all_access(store, cli))
+        (cli_path(store, cli), (cli == Provider::ClaudeCli).then(|| model_id(store, cli)).flatten(), asked && all_access(store, cli))
     }
 
     pub const CLAUDE_MODEL_KEY: &str = "ai_claude_model";
     /// The Claude models Settings and the chat offer, by id and name; the first is the default.
     pub const CLAUDE_MODELS: [(&str, &str); 3] = [("claude-opus-5-5", "Opus 5.5"), ("claude-sonnet-5-5", "Sonnet 5.5"), ("claude-haiku-5-5", "Haiku 5.5")];
+    pub const OPENAI_MODEL_KEY: &str = "ai_openai_model";
+    /// OpenAI's models as its model list names them; the first is the default.
+    pub const OPENAI_MODELS: [(&str, &str); 3] = [("gpt-6.2-astra", "GPT-6.2 Astra"), ("gpt-6.2-sol", "GPT-6.2 Sol"), ("gpt-6-luna", "GPT-6 Luna")];
 
-    /// The chosen Claude model's index in `CLAUDE_MODELS`.
-    pub fn claude_model(store: &Store) -> usize {
-        let stored = store.setting(CLAUDE_MODEL_KEY).ok().flatten();
-        CLAUDE_MODELS.iter().position(|(id, _)| Some(*id) == stored.as_deref()).unwrap_or(0)
+    fn model_setting(provider: Provider) -> Option<(&'static str, &'static [(&'static str, &'static str)])> {
+        match provider {
+            Provider::ClaudeApi | Provider::ClaudeCli => Some((CLAUDE_MODEL_KEY, &CLAUDE_MODELS)),
+            Provider::OpenAiApi => Some((OPENAI_MODEL_KEY, &OPENAI_MODELS)),
+            Provider::CodexCli | Provider::Ollama => None,
+        }
     }
 
-    pub fn claude_model_id(store: &Store) -> String {
-        CLAUDE_MODELS[claude_model(store)].0.to_owned()
+    /// The models Settings and the chat offer for `provider`, by id and name; empty where the model is
+    /// not chosen from a list.
+    pub fn models(provider: Provider) -> &'static [(&'static str, &'static str)] {
+        model_setting(provider).map_or(&[], |(_, models)| models)
     }
 
-    pub fn set_claude_model(store: &Store, ix: usize) -> bool {
-        CLAUDE_MODELS.get(ix).is_some_and(|(id, _)| store.set_setting(CLAUDE_MODEL_KEY, id).is_ok())
+    /// The chosen model's index in `models(provider)`.
+    pub fn model(store: &Store, provider: Provider) -> usize {
+        let Some((key, models)) = model_setting(provider) else { return 0 };
+        let stored = store.setting(key).ok().flatten();
+        models.iter().position(|(id, _)| Some(*id) == stored.as_deref()).unwrap_or(0)
+    }
+
+    pub fn model_id(store: &Store, provider: Provider) -> Option<String> {
+        models(provider).get(model(store, provider)).map(|(id, _)| (*id).to_owned())
+    }
+
+    pub fn set_model(store: &Store, provider: Provider, ix: usize) -> bool {
+        model_setting(provider).is_some_and(|(key, models)| models.get(ix).is_some_and(|(id, _)| store.set_setting(key, id).is_ok()))
     }
 
     pub fn valid_model(name: &str) -> bool {
@@ -2089,17 +2135,25 @@ mod tests {
     }
 
     #[test]
-    fn the_claude_model_falls_back_to_the_first() {
+    fn each_api_keeps_its_own_model_and_falls_back_to_the_first() {
         use settings::*;
         let dir = tempfile::tempdir().unwrap();
         let core = crate::TestCore::open(dir.path(), false);
         let store = &core.disk;
-        assert_eq!(claude_model_id(store), CLAUDE_MODELS[0].0);
-        assert!(set_claude_model(store, 2));
-        assert_eq!((claude_model(store), claude_model_id(store)), (2, CLAUDE_MODELS[2].0.to_owned()));
-        assert!(!set_claude_model(store, 3));
-        store.set_setting(CLAUDE_MODEL_KEY, "gpt").unwrap();
-        assert_eq!(claude_model(store), 0);
+        assert_eq!(model_id(store, Provider::ClaudeApi).as_deref(), Some(CLAUDE_MODELS[0].0));
+        assert_eq!(model_id(store, Provider::OpenAiApi).as_deref(), Some(OPENAI_MODELS[0].0));
+        assert!(set_model(store, Provider::ClaudeApi, 2));
+        assert_eq!((model(store, Provider::ClaudeCli), model_id(store, Provider::ClaudeCli)), (2, Some(CLAUDE_MODELS[2].0.to_owned())), "the CLI shares it");
+        assert!(set_model(store, Provider::OpenAiApi, 1));
+        assert_eq!(model_id(store, Provider::OpenAiApi).as_deref(), Some(OPENAI_MODELS[1].0));
+        assert_eq!(model(store, Provider::ClaudeApi), 2, "each API its own");
+        assert!(!set_model(store, Provider::ClaudeApi, 3));
+        assert!(!set_model(store, Provider::Ollama, 0));
+        assert!(models(Provider::CodexCli).is_empty() && model_id(store, Provider::Ollama).is_none());
+        store.set_setting(CLAUDE_MODEL_KEY, "gpt-6.2-sol").unwrap();
+        assert_eq!(model(store, Provider::ClaudeApi), 0);
+        store.set_setting(OPENAI_MODEL_KEY, "claude-opus-5-5").unwrap();
+        assert_eq!(model(store, Provider::OpenAiApi), 0);
     }
 
     #[test]
@@ -2109,6 +2163,13 @@ mod tests {
         let core = crate::TestCore::open(dir.path(), false);
         let store = &core.disk;
         assert_eq!(provider(store), Provider::ClaudeApi);
+        assert!(set_provider(store, Provider::OpenAiApi));
+        assert_eq!(provider(store), Provider::OpenAiApi);
+        assert!(Provider::offered().any(|p| p == Provider::OpenAiApi), "on every client");
+        assert!(Provider::OpenAiApi.is_api() && !Provider::OpenAiApi.is_cli());
+        assert_eq!(Provider::ClaudeApi.key_account(), Some("anthropic-api-token"), "a key stored before stays found");
+        assert_ne!(Provider::OpenAiApi.key_account(), Provider::ClaudeApi.key_account());
+        assert!(Provider::ALL.iter().filter(|p| p.is_api()).count() == 2);
         assert!(set_provider(store, Provider::Ollama));
         assert_eq!(provider(store), Provider::Ollama);
         store.set_setting(PROVIDER_KEY, "elsewhere").unwrap();
@@ -2159,7 +2220,10 @@ mod tests {
         assert!(all_access(store, Provider::ClaudeCli));
         assert!(!all_access(store, Provider::CodexCli), "approved for one CLI only");
         assert!(!all_access(store, Provider::ClaudeApi));
-        assert_eq!(cli_run(store, Provider::ClaudeCli, true), (Some(at("/bin/claude")), Some(claude_model_id(store)), true));
+        assert!(set_all_access(store, Some(Provider::OpenAiApi)));
+        assert!(!all_access(store, Provider::OpenAiApi), "never for the OpenAI API (S17)");
+        assert!(set_all_access(store, Some(Provider::ClaudeCli)));
+        assert_eq!(cli_run(store, Provider::ClaudeCli, true), (Some(at("/bin/claude")), model_id(store, Provider::ClaudeCli), true));
         assert!(!cli_run(store, Provider::ClaudeCli, false).2, "never for work the user did not ask");
         assert_eq!(cli_run(store, Provider::CodexCli, true), (None, None, false));
         assert!(set_cli_path(store, Provider::ClaudeCli, &at("/bin/claude")));

@@ -53,25 +53,30 @@ impl AiFeature {
                 "Adds your history to a question when you press Add Matching History in the chat: at most 50 entries of this profile that match, each a title, an address without query or fragment and a date, sent with the question to the assistant's provider. You can remove them before sending. Never from a private space, a local file, a home-network or Lockdown page, and not while a CLI runs with all access."
             }
             AiFeature::TidyTitles => {
-                "Shortens the titles of pinned tabs when you choose Tidy Tab Titles: the site, without a path, and title of each pinned web tab go to the assistant's provider. You see the new titles before they apply and can undo them."
+                "Shortens the titles of pinned tabs when you choose Tidy Tab Titles: the site, without a path, and title of each pinned web tab go to the assistant's provider. You see the new titles before they apply and can undo them. Not offered with the OpenAI API."
             }
             AiFeature::Summary => {
-                "Adds Summarise to a link preview: when you click it, the previewed page's address without query or fragment, its title and text go to the assistant's provider, and the summary shows in the chat. Never for a local file, a home-network page or a private, burner or Lockdown page, and not while a CLI runs with all access."
+                "Adds Summarise to a link preview: when you click it, the previewed page's address without query or fragment, its title and text go to the assistant's provider, and the summary shows in the chat. Never for a local file, a home-network page or a private, burner or Lockdown page, not while a CLI runs with all access, and not offered with the OpenAI API."
             }
             AiFeature::Browse => {
-                "Adds Browse for Me to the chat: when you press it, your question goes to your search engine, and up to 6 result pages load out of sight at this profile's Shield level, without its cookies or site data and without adding to its history. Their addresses without query or fragment, titles and text then go with your question to the assistant's provider. A chat that used it is not saved. Never in a private space, a burner tab, at Lockdown or for a local file or home-network page, and not while a CLI runs with all access."
+                "Adds Browse for Me to the chat: when you press it, your question goes to your search engine, and up to 6 result pages load out of sight at this profile's Shield level, without its cookies or site data and without adding to its history. Their addresses without query or fragment, titles and text then go with your question to the assistant's provider. A chat that used it is not saved. Never in a private space, a burner tab, at Lockdown or for a local file or home-network page, not while a CLI runs with all access, and not offered with the OpenAI API."
             }
         }
     }
 
-    /// Whether `profile` may use it now: AI on, the feature switched on, and except for Tidy Tab
-    /// Titles no CLI with all access, which would run with what the question carries (S17).
+    /// Whether `profile` may use it now: AI on, the feature switched on, except for Tidy Tab Titles
+    /// no CLI with all access, which would run with what the question carries (S17), and Tidy Tab
+    /// Titles, link-preview summaries and Browse for Me never with the OpenAI API, which may send
+    /// only on Send, Retry, a command or Group with Assistant (`AGENTS.md` hard rule 8).
     pub fn on(self, store: &Store, profile: Id) -> bool {
-        let all_access = || {
-            let provider = settings::provider(store);
-            settings::all_access(store, provider)
+        let provider = settings::provider(store);
+        let allowed = match self {
+            AiFeature::TidyTitles => provider != settings::Provider::OpenAiApi,
+            AiFeature::Summary => provider != settings::Provider::OpenAiApi && !settings::all_access(store, provider),
+            AiFeature::History => !settings::all_access(store, provider),
+            AiFeature::Browse => provider != settings::Provider::OpenAiApi && !settings::all_access(store, provider),
         };
-        store.profile(profile).is_ok_and(|p| p.ai_enabled) && store.ai_feature(profile, self.key()) && (self == AiFeature::TidyTitles || !all_access())
+        store.profile(profile).is_ok_and(|p| p.ai_enabled) && store.ai_feature(profile, self.key()) && allowed
     }
 
     /// Whether the feature needs a link preview, which iOS and Android do not offer it from yet.
@@ -200,6 +205,13 @@ mod tests {
         for origin in [Origin { kind: ProfileKind::Private, ..me }, Origin { kind: ProfileKind::Burner, ..me }, Origin { level: ShieldLevel::Lockdown, ..me }] {
             assert!(!summary_offered(&store, origin, &page), "{origin:?}");
         }
+        AiFeature::Browse.set(&store, p, true);
+        assert!(AiFeature::Browse.on(&store, p));
+        assert!(settings::set_provider(&store, settings::Provider::OpenAiApi));
+        assert!(!summary_offered(&store, me, &page), "never sent to the OpenAI API");
+        assert!(!AiFeature::Browse.on(&store, p), "Browse for Me is never sent to the OpenAI API");
+        assert!(settings::set_provider(&store, settings::Provider::ClaudeApi));
+        assert!(summary_offered(&store, me, &page));
         store.set_profile_ai(p, false).unwrap();
         assert!(!summary_offered(&store, me, &page), "AI off");
     }

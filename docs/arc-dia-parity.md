@@ -3,7 +3,7 @@
 Checked against the code on 2026-12-07. Evidence paths are relative to the repository root. Arc and Dia come from public sources only, cited per row (sources at the end).
 
 Tarn status: **in** = all five clients · **desktop** = macOS and Windows only · **partly** = some clients or only part of the feature (the gap is named) · **missing** = not found in code · **not planned** = Tarn deliberately differs (AGENTS.md rule 9, PRIVACY.md: needs Tarn-run servers, accounts, or cloud AI or data retention on by default).
-AI rows marked **(AI, opt-in)** exist in Tarn only behind the AI switch, off by default, with the user's own provider (Claude API key, the Claude Code or Codex CLI on desktop, Ollama on desktop, Apple's on-device model on macOS and iOS: `PRIVACY.md:94`, `crates/ai/src/`).
+AI rows marked **(AI, opt-in)** exist in Tarn only behind the AI switch, off by default, with the user's own provider (Claude or OpenAI API key, the Claude Code or Codex CLI on desktop, Ollama on desktop, Apple's on-device model on macOS and iOS: `PRIVACY.md:94`, `crates/ai/src/`).
 
 Context: Arc stops working on 22 Dec 2026 and gets no new features since May 2025 [S1][S2]; Dia is Mac-first, with a Windows build [S20].
 
@@ -29,7 +29,7 @@ could reveal something about the user, so it may only come as an opt-in (AGENTS.
 | 4 | Five-second link previews (AI summary of a link) | 🔒 iOS and Android, which need the link preview first (3) |
 | 5 | Rebinding shortcuts | iOS and Android, which take shortcuts from a hardware keyboard |
 | 6 | Developer Mode | The JSON viewer and the local-server list on iOS and Android |
-| 7 | ChatGPT in the command bar | An OpenAI API provider with the user's own key (hard rule 8 allows it) |
+| 7 | ChatGPT in the command bar | Starting a chat from the address field: not confirmed |
 | 8 | Voice question ("Call Arc") | Windows (an offline recogniser); Android waits for a maintainer's decision on `RECORD_AUDIO`; Linux is a documented gap |
 | 9 | Pinch to summarise | macOS, Windows and Linux (iOS and Android have it) |
 | 10 | Little Arc (small window for links from other apps) | iPad, which needs Apple's default-browser entitlement and a scene manifest NSH does not let Tarn set; iPhone is a documented gap |
@@ -155,7 +155,7 @@ Counts are the rows of section 2, counted from the table by script; AI rows coun
 | Feature | Arc | Dia | Tarn status | Tarn clients | Evidence | Notes |
 |---|---|---|---|---|---|---|
 | Ask on Page / chat about the current page | Arc Max, removed Aug 2025 [S18][S19] | Yes [S20] | in (AI, opt-in) | all | `crates/browser-core/src/assistant.rs:83` (`Pill::Page`), `nsh-shared/src/assistant.rs` | |
-| ChatGPT in the command bar | Arc Max [S18] | n/a | partly (AI, opt-in) | all | `crates/ai/src/` (claude_api, cli, ollama, local), `crates/browser-core/src/palette.rs:249` (Ask Assistant) | No OpenAI API provider yet, which hard rule 8 allows; the Codex CLI reaches OpenAI on desktop |
+| ChatGPT in the command bar | Arc Max [S18] | n/a | partly (AI, opt-in) | all | `crates/ai/src/` (claude_api, openai_api, cli, ollama, local), `crates/browser-core/src/palette.rs:249` (Ask Assistant) | The OpenAI API with the user's own key on every client; starting a chat from the address field: not confirmed |
 | Chat across tabs (@-mention tabs) | No | Yes [S20] | in (AI, opt-in) | all | `Pill::Tab` in `crates/app`, `linux/src`, `mobile/app/src` | |
 | Ask about selected text (explain, rewrite, translate) | No | Yes [S20] | in (AI, opt-in) | all | `crates/browser-core/src/assistant.rs:862` (`BUILT_IN`) | |
 | Skills: saved prompts run by `/name` | No | Yes, custom + built-in [S20][S27] | in (AI, opt-in) | all | `crates/browser-core/src/assistant.rs:884` (`slash`), `nsh-shared/src/assistant.rs:452` | Built-ins: Summarize, Explain, Improve Writing, Fix Spelling, Translate |
