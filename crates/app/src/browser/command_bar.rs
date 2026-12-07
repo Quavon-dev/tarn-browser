@@ -428,6 +428,7 @@ impl Browser {
             reader: Some(self.reader_shown()),
             developer: self.devtools_on(),
             assistant: self.assistant_allowed(),
+            voice: engine::listen::AVAILABLE,
             mini_window: self.link_peek.mini_window(),
             side_panel: self.side_panel.is_some(),
             live_folder: browser_core::live_folder::active_folder(&self.model).map(|(_, live)| live),

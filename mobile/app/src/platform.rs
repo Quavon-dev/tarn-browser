@@ -347,6 +347,27 @@ pub async fn translate(texts: Vec<String>, source: String, target: String) -> Re
     }
 }
 
+/// Whether the device recognises speech on the device for the voice question (S41): iOS only.
+pub const LISTENS: bool = cfg!(target_os = "ios");
+
+pub fn listen() {
+    #[cfg(target_os = "ios")]
+    system::listen();
+}
+
+pub fn stop_listening() {
+    #[cfg(target_os = "ios")]
+    system::stop_listening();
+}
+
+/// What the recogniser reported since the last call.
+pub fn take_heard() -> Vec<engine::listen::Heard> {
+    #[cfg(target_os = "ios")]
+    return system::take_heard();
+    #[cfg(not(target_os = "ios"))]
+    Vec::new()
+}
+
 /// Whether other apps hand Tarn web links: only on Android.
 pub const RECEIVES_LINKS: bool = cfg!(target_os = "android");
 

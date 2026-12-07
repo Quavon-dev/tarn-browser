@@ -245,6 +245,7 @@ pub(crate) fn command_action(command: browser_core::palette::Command) -> Option<
         C::ImportBrowserData => &menubar::ImportBrowserData,
         C::Ask => &assistant::Ask,
         C::AskPage => &assistant::AskPage,
+        C::AskByVoice => &assistant::AskByVoice,
         C::ReadingList | C::Archived => return None,
     })
 }

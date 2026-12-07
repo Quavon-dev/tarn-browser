@@ -8,7 +8,7 @@
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ai::local::Model;
 use ai::markdown::{Block, Span};
@@ -20,6 +20,10 @@ use browser_core::assistant::view as chat_view;
 use browser_core::assistant::{ASK, ChatView, Effect, Event, Origin, Pill, ProfileKind, Role, Session, allowed, commands, on_device_task};
 use browser_core::cleanup;
 use browser_core::tabs::{TabChoice, TabKey};
+use browser_core::voice::{self, Act, Heard, MAX_LISTEN, Voice};
+
+/// How long a voice notice shows above the question field, as long as a toast.
+const NOTICE_TIME: Duration = Duration::from_secs(4);
 use nsh_core::prelude::*;
 use shield::ShieldLevel;
 use store::{Id, Store};
@@ -81,6 +85,14 @@ pub trait Host: Copy + 'static {
     }
     /// Types `text` into the active page's focused field; a Lockdown page refuses it with a notice.
     fn insert(self, _text: String) {}
+    /// Whether the device recognises speech on the device itself, for the voice question (S41).
+    fn listens(self) -> bool {
+        false
+    }
+    /// Starts the device's recogniser; the shell hands its reports to `Chat::voice_heard`.
+    fn listen(self) {}
+    /// Stops the recogniser; the last text and the final report follow.
+    fn stop_listening(self) {}
 }
 
 fn ai_on<H: Host>(host: H, profile: Id) -> bool {
@@ -258,6 +270,9 @@ pub struct Chat {
     view: Signal<Option<ChatView>>,
     tail: Signal<String>,
     question: Signal<String>,
+    voice: Stored<Voice>,
+    /// What the voice indicator shows: seconds left while listening, or the last press's notice.
+    voice_shown: Signal<Option<Result<u64, &'static str>>>,
 }
 
 impl Default for Chat {
@@ -268,7 +283,15 @@ impl Default for Chat {
 
 impl Chat {
     pub fn new() -> Self {
-        Self { session: stored(None), running: stored(None), view: signal(None), tail: signal(String::new()), question: signal(String::new()) }
+        Self {
+            session: stored(None),
+            running: stored(None),
+            view: signal(None),
+            tail: signal(String::new()),
+            question: signal(String::new()),
+            voice: stored(Voice::default()),
+            voice_shown: signal(None),
+        }
     }
 
     /// Binds the chat to the current profile, keeping its conversation when the profile is the
@@ -353,6 +376,66 @@ impl Chat {
         self.check();
         let effects = self.session.with(|s| s.as_mut().map(|(_, s)| s.apply(event))).unwrap_or_default();
         self.effects(host, effects);
+    }
+
+    /// The hold-to-talk press (S41): listens on this device until the release or 30 s, where the
+    /// assistant may run and the profile's AI is on.
+    pub fn voice_press<H: Host>(self, host: H) {
+        let origin = host.origin().filter(|o| ai_on(host, o.profile));
+        let draft = self.question.get_untracked();
+        match self.voice.with(|v| v.press(origin, &draft, Instant::now())) {
+            Act::Start => {
+                self.voice_shown.set(Some(Ok(MAX_LISTEN.as_secs())));
+                host.listen();
+            }
+            _ if !self.voice_active() => self.voice_notice(NOT_HERE),
+            _ => {}
+        }
+    }
+
+    fn voice_notice(self, notice: &'static str) {
+        self.voice_shown.set(Some(Err(notice)));
+        drop(set_timeout(NOTICE_TIME, move || {
+            if self.voice_shown.get_untracked() == Some(Err(notice)) {
+                self.voice_shown.set(None);
+            }
+        }));
+    }
+
+    pub fn voice_release<H: Host>(self, host: H) {
+        if self.voice.with(|v| v.release()) == Act::Stop {
+            host.stop_listening();
+        }
+    }
+
+    pub fn voice_active(self) -> bool {
+        self.voice.with(|v| v.active())
+    }
+
+    /// Stops a press at 30 s or once its page or space may no longer use the assistant.
+    pub fn voice_tick<H: Host>(self, host: H) {
+        let origin = host.origin().filter(|o| ai_on(host, o.profile));
+        let now = Instant::now();
+        if self.voice.with(|v| v.check(origin, now)) == Act::Stop {
+            host.stop_listening();
+        }
+        let left = self.voice.with(|v| v.active().then(|| v.left(now)));
+        if left.is_some() || matches!(self.voice_shown.get_untracked(), Some(Ok(_))) {
+            self.voice_shown.set(left.map(Ok));
+        }
+    }
+
+    /// A report from the recogniser: its text goes into the question field as typed text would.
+    pub fn voice_heard(self, heard: Heard) {
+        let notice = voice::notice(&heard);
+        if let Some(text) = self.voice.with(|v| v.heard(heard)) {
+            self.question.set(text);
+        }
+        if let Some(notice) = notice {
+            self.voice_notice(notice);
+        } else if !self.voice_active() {
+            self.voice_shown.set(None);
+        }
     }
 
     /// Sends the question field through `template`.
@@ -1447,6 +1530,7 @@ fn chat_body<H: Host, C: Fn() + Copy + 'static>(host: H, chat: Chat, close: Opti
                     .child(row_action(icons::APP_WINDOW, "Attach Tab", move || tabs_open.update(|o| *o = !*o)).selected(move || tabs_open.get()))
                     .child(row_action(icons::PENCIL, "Attach Note", move || notes_open.update(|o| *o = !*o)).selected(move || notes_open.get()))
                     .children(history.then(|| row_action(icons::HISTORY, browser_core::ai_features::ADD_HISTORY, move || chat.attach_history(host))))
+                    .children(host.listens().then(|| voice_button(host, chat)))
                     .child(view().flex_1())
                     .child(model_chip)
                     .child(send),
@@ -1464,11 +1548,36 @@ fn chat_body<H: Host, C: Fn() + Copy + 'static>(host: H, chat: Chat, close: Opti
                 .child(dynamic(move || notes_open.get().then(|| notes(host, chat, notes_open))))
                 .child(slash)
                 .child(dynamic(move || model_open.get().then(|| model_picker(host, model_rev))))
+                .child(dynamic(move || chat.voice_shown.get().map(voice_line)))
                 .child(composer)
                 .children(will_send),
         )
     })
     .into_element()
+}
+
+/// Hold to talk: the press starts listening, its end stops it.
+fn voice_button<H: Host>(host: H, chat: Chat) -> impl IntoElement {
+    let on = move || matches!(chat.voice_shown.get(), Some(Ok(_)));
+    row_action(icons::MIC, voice::HOLD, || {})
+        .on_press_down(move || chat.voice_press(host))
+        .on_press_up(move || chat.voice_release(host))
+        .style_with(move |s| if on() { s.bg(Theme::danger()).text_color(Theme::accent_label()) } else { s })
+}
+
+/// The recording indicator with the seconds left, or why the last press did not listen.
+fn voice_line(shown: Result<u64, &'static str>) -> View {
+    match shown {
+        Ok(left) => view()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .px_2()
+            .child(view().w(px(8.)).h(px(8.)).flex_none().rounded(px(4.)).bg(Theme::danger()))
+            .child(hint(voice::LISTENING).flex_1())
+            .child(hint(format!("{left} s"))),
+        Err(notice) => view().px_2().child(hint(notice).text_color(Theme::accent_text)),
+    }
 }
 
 fn notes<H: Host>(host: H, chat: Chat, open: Signal<bool>) -> View {

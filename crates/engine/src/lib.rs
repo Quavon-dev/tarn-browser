@@ -16,6 +16,7 @@ pub mod foundation_models;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub mod handover;
 pub mod lifecycle;
+pub mod listen;
 pub mod nav_policy;
 pub mod page_scripts;
 pub mod qr;

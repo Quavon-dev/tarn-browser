@@ -36,7 +36,7 @@ use url::Url;
 use crate::browser::{Browser, Msg};
 use crate::settings::SettingsPane;
 
-actions!(tarn, [ToggleAssistant, Ask, AskPage]);
+actions!(tarn, [ToggleAssistant, Ask, AskPage, AskByVoice]);
 
 pub(crate) const WIDTH: f32 = 340.;
 /// Streamed text reaches the chat at most this often, about once a frame.
@@ -106,6 +106,11 @@ pub(crate) struct Assistant {
     title: RefCell<Option<(store::Id, String)>>,
     /// The provider, Claude model and all-access mode, read again only when a setting changed.
     choice: Cell<Option<(u64, Choice, usize, bool)>>,
+    /// The voice question's press, its round (reports from an earlier round are dropped) and
+    /// the hold-to-talk button's focus.
+    voice: browser_core::voice::Voice,
+    voice_round: u64,
+    mic: gpui::FocusHandle,
     _inputs: [Subscription; 3],
 }
 
@@ -192,6 +197,9 @@ impl Assistant {
             rows_seen: Cell::new(0),
             title: RefCell::default(),
             choice: Cell::default(),
+            voice: browser_core::voice::Voice::default(),
+            voice_round: 0,
+            mic: cx.focus_handle(),
             _inputs: [submit, search, renamed],
         }
     }
@@ -201,6 +209,10 @@ pub(crate) fn listen(root: gpui::Div, cx: &mut Context<Browser>) -> gpui::Div {
     root.on_action(cx.listener(|b, _: &ToggleAssistant, w, cx| b.toggle_assistant(!b.assistant.open, w, cx)))
         .on_action(cx.listener(|b, _: &Ask, w, cx| b.toggle_assistant(true, w, cx)))
         .on_action(cx.listener(|b, _: &AskPage, w, cx| b.ask_page(w, cx)))
+        .on_action(cx.listener(|b, _: &AskByVoice, w, cx| {
+            b.toggle_assistant(true, w, cx);
+            b.assistant.mic.focus(w);
+        }))
 }
 
 impl Browser {
@@ -245,6 +257,82 @@ impl Browser {
             origin.level = self.level_for_tab(key, &url);
         }
         Some((origin, on))
+    }
+
+    fn voice_origin(&self) -> Option<Origin> {
+        self.page_origin().filter(|(_, on)| *on).map(|(o, _)| o)
+    }
+
+    /// The hold-to-talk press (S41): listens on this device until the release or 30 s.
+    fn voice_press(&mut self, cx: &mut Context<Self>) {
+        use browser_core::voice::Act;
+        let draft = self.assistant.input.read(cx).text().to_owned();
+        if self.assistant.voice.press(self.voice_origin(), &draft, Instant::now()) != Act::Start {
+            if !self.assistant.voice.active() {
+                self.show_toast_as(browser_core::toast::Tone::Warning, core::NOT_HERE, None, cx);
+            }
+            return;
+        }
+        self.assistant.voice_round += 1;
+        let round = self.assistant.voice_round;
+        let (tx, mut rx) = futures::channel::mpsc::unbounded();
+        engine::listen::listen(move |heard| drop(tx.unbounded_send(heard)));
+        cx.spawn(async move |this, cx| {
+            use futures::StreamExt;
+            while let Some(heard) = rx.next().await {
+                if this.update(cx, |b, cx| b.voice_heard(round, heard, cx)).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(250)).await;
+                if !this.update(cx, |b, cx| b.voice_tick(round, cx)).unwrap_or(false) {
+                    break;
+                }
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn voice_release(&mut self, cx: &mut Context<Self>) {
+        if self.assistant.voice.release() == browser_core::voice::Act::Stop {
+            engine::listen::stop();
+            cx.notify();
+        }
+    }
+
+    /// Stops a press at 30 s or once its page or space may no longer use the assistant; whether
+    /// the indicator still shows.
+    fn voice_tick(&mut self, round: u64, cx: &mut Context<Self>) -> bool {
+        if round != self.assistant.voice_round {
+            return false;
+        }
+        if self.assistant.voice.check(self.voice_origin(), Instant::now()) == browser_core::voice::Act::Stop {
+            engine::listen::stop();
+        }
+        cx.notify();
+        self.assistant.voice.active()
+    }
+
+    fn voice_heard(&mut self, round: u64, heard: browser_core::voice::Heard, cx: &mut Context<Self>) {
+        if round != self.assistant.voice_round {
+            return;
+        }
+        let notice = browser_core::voice::notice(&heard);
+        if let Some(text) = self.assistant.voice.heard(heard) {
+            self.assistant.input.update(cx, |i, cx| {
+                i.set_text(text, cx);
+                i.append_selected("", cx);
+            });
+        }
+        if let Some(notice) = notice {
+            self.show_toast_as(browser_core::toast::Tone::Warning, notice, None, cx);
+        }
+        cx.notify();
     }
 
     pub(crate) fn assistant_allowed(&self) -> bool {
@@ -295,6 +383,7 @@ impl Browser {
             window.focus(&self.assistant.input.focus_handle(cx));
         } else {
             self.refocus = true;
+            self.voice_release(cx);
         }
         cx.notify();
     }
@@ -1537,10 +1626,24 @@ fn chat(view: &ChatView, b: &Browser, window: &mut Window, cx: &mut Context<Brow
                             .on_click(cx.listener(|b, _, _, cx| b.add_history(cx))),
                     )
                 })
+                .when(engine::listen::AVAILABLE, |d| d.child(voice_button(b, cx)))
                 .child(div().flex_1())
                 .child(model_chip(b, cx))
                 .child(send),
         );
+    let listening = b.assistant.voice.active().then(|| {
+        div()
+            .id("assistant-listening")
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_2()
+            .text_size(px(TEXT_SMALL))
+            .text_color(Theme::muted())
+            .child(div().size(px(8.)).flex_none().rounded_full().bg(Theme::danger()))
+            .child(div().flex_1().child(browser_core::voice::LISTENING))
+            .child(format!("{} s", b.assistant.voice.left(Instant::now())))
+    });
     let picker_card = b.assistant.models.then(|| {
         let (provider, model, _) = b.chosen_model();
         model_picker(provider, model, cx)
@@ -1586,11 +1689,38 @@ fn chat(view: &ChatView, b: &Browser, window: &mut Window, cx: &mut Context<Brow
                 .children(picker)
                 .children(picker_card)
                 .when(!chips.is_empty(), |d| d.child(div().flex().flex_wrap().gap_1().children(chips)))
+                .children(listening)
                 .child(composer)
                 .child(div().px_2().text_center().text_size(px(ui::theme::TEXT_TINY)).text_color(Theme::faint()).child(will_send))
                 .children(menu),
         )
         .into_any_element()
+}
+
+/// Hold to talk with the pointer, or with Space or Return while focused; the release stops.
+fn voice_button(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
+    let on = b.assistant.voice.listening();
+    let holds = |e: &gpui::Keystroke| matches!(e.key.as_str(), "space" | "enter") && !e.modifiers.modified();
+    tab_stop(icon_button("assistant-voice", Icon::Mic, true))
+        .track_focus(&b.assistant.mic)
+        .when(on, |d| d.bg(Theme::danger()))
+        .tooltip(tooltip(browser_core::voice::HOLD, None))
+        .on_mouse_down(gpui::MouseButton::Left, cx.listener(|b, _, _, cx| b.voice_press(cx)))
+        .on_mouse_up(gpui::MouseButton::Left, cx.listener(|b, _, _, cx| b.voice_release(cx)))
+        .on_mouse_up_out(gpui::MouseButton::Left, cx.listener(|b, _, _, cx| b.voice_release(cx)))
+        .on_key_down(cx.listener(move |b, e: &gpui::KeyDownEvent, _, cx| {
+            if holds(&e.keystroke) {
+                cx.stop_propagation();
+                if !e.is_held {
+                    b.voice_press(cx);
+                }
+            }
+        }))
+        .on_key_up(cx.listener(move |b, e: &gpui::KeyUpEvent, _, cx| {
+            if holds(&e.keystroke) {
+                b.voice_release(cx);
+            }
+        }))
 }
 
 fn question(text: String) -> gpui::Div {

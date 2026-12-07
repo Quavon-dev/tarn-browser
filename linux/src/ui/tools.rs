@@ -200,7 +200,7 @@ fn command_for(command: palette::Command) -> Option<Command> {
         C::CompactToolbar => Command::CompactToolbar,
         C::ShowLibrary => Command::Key(Action::ToggleLibrary),
         C::Share => Command::Share,
-        C::ReloadInChromium | C::ReloadInWebKit | C::PictureInPicture | C::MoveInspector => return None,
+        C::ReloadInChromium | C::ReloadInWebKit | C::PictureInPicture | C::MoveInspector | C::AskByVoice => return None,
         C::ViewSource => Command::ViewSource,
         C::AddQuickLink => Command::AddQuickLink,
         C::ToggleQuickLinks => Command::ToggleQuickLinks,

@@ -1333,6 +1333,7 @@ pub fn App() -> impl IntoElement {
     });
     media::poll(ui);
     extensions::start(ui);
+    assistant::watch_voice(ui);
     filters::start(ui);
     space_share::opened(ui);
     let confirmations = tarn_nsh_shared::confirm::layer(ui.confirmations);
