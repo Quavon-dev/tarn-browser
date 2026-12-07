@@ -20,6 +20,7 @@ mod apis;
 mod dnr;
 mod extras;
 mod permissions;
+mod windows;
 pub use apis::{CookieOp, DOWNLOAD_START, MAX_NOTIFY, auth_redirect, auth_stops};
 pub use engine::tarn_ext::{MenuContext, MenuEntry, MenuGroup, MenuKind};
 pub use extras::{MAX_MENU_ITEMS, MAX_REGISTERED_BYTES, PageMenu, Registered};
@@ -201,6 +202,8 @@ pub enum Out {
     OpenSidePanel(String),
     /// Closes the install's open side panel.
     CloseSidePanel(String),
+    /// Closes the install's open page of that kind (`chrome.windows.remove`).
+    ClosePage(String, PageKind),
     /// Answered with `Router::cookies_read` or `Router::cookie_written`.
     Cookies {
         install_id: String,
@@ -269,6 +272,7 @@ struct Installed {
     background: bool,
     popup: Option<String>,
     options: bool,
+    options_path: Option<String>,
     sites: Vec<Pattern>,
     /// `host_permissions`: the servers its pages may be granted (`tarn_ext::servers`).
     hosts: Vec<Pattern>,
@@ -494,6 +498,7 @@ impl Router {
                 background: m.background.is_some(),
                 popup: m.action.as_ref().and_then(|a| a.popup.clone()),
                 options: m.options.is_some(),
+                options_path: m.options.clone(),
                 sites: m.wanted().into_iter().cloned().collect(),
                 hosts: m.host_permissions.clone(),
                 scripting: m.scripting,
@@ -795,6 +800,7 @@ impl Router {
             c if c.starts_with("declarativeNetRequest.") && page && self.dnr.contains_key(&sender.install_id) => {
                 return self.dnr_call(sender, id, c, &arg(0), env);
             }
+            c if c.starts_with("windows.") && page => return self.windows_call(sender, id, c, &arg(0), env),
             "commands.getAll" if page => Ok(self.commands_json(&sender.install_id)),
             c if c.starts_with("permissions.") && page => return self.permissions_call(sender, id, c, &arg(0), env),
             c if page && apis::api_of(c).is_some() => return self.api_call(sender, id, c, args, env),

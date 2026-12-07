@@ -35,6 +35,9 @@ All notable changes to Tarn are documented in this file. The format is based on
   file add the spaces together, or update the ones an earlier import of the file made, after one
   confirmation. Private spaces are never included, and a Tarn that predates this change reports
   the file as made by a newer Tarn.
+- Extensions can use `chrome.windows` for their own pages on every client: `getCurrent`, `getAll`,
+  `get`, `getLastFocused`, `create` for their options page and `remove` list and close only the
+  extension's own open popup, options and side panel pages, never your windows or tabs.
 - Settings › Extensions & AI installs a Firefox `.xpi` package like a `.zip` on every client; a
   Manifest V2 one is refused with the same message as any other.
 - Extensions that ask for the `declarativeNetRequest` permission can add network rules while they

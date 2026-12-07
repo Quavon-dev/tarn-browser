@@ -1718,6 +1718,51 @@ fn declarative_net_request_adds_dynamic_and_session_rules_under_the_static_caps(
 }
 
 #[test]
+fn windows_are_the_installs_own_open_pages_and_nothing_of_the_users() {
+    let mut w = world(json!({"options_ui": {"page": "options.html"}}));
+    let now = Instant::now();
+    w.ready(now);
+    assert_eq!(w.call("windows.getAll", json!([]), now)["result"], json!([]));
+    for call in ["windows.getCurrent", "windows.getLastFocused"] {
+        assert!(w.call(call, json!([]), now)["error"].is_string(), "{call}: no page, no window");
+    }
+    w.router.page_opened(ID, PageKind::Popup, now);
+    let all = w.call("windows.getAll", json!([{"populate": true}]), now)["result"].clone();
+    let id = all[0]["id"].clone();
+    assert!(all.as_array().unwrap().len() == 1 && all[0]["tabs"] == json!([]) && all[0]["focused"] == false && all[0]["type"] == "popup", "{all}");
+    assert_eq!(w.call("windows.get", json!([id]), now)["result"]["id"], id);
+    assert!(w.call("windows.get", json!([1]), now)["error"].as_str().unwrap().contains("No window with id"), "a window of the user's is not listed");
+    let popup = From::Page(PageKind::Popup);
+    let current = posts(&w.send(popup, json!({"id": 9, "call": "windows.getCurrent", "args": []}), now));
+    assert_eq!((current[0].1["result"]["id"].clone(), current[0].1["result"]["focused"].clone()), (id.clone(), json!(true)));
+
+    let create = |w: &mut World, args: Value| {
+        let out = w.send(BACKGROUND, json!({"id": 9, "call": "windows.create", "args": args}), now);
+        (posts(&out).into_iter().find(|(_, v)| v["id"] == 9).unwrap().1, out.contains(&Out::OpenOptions(ID.into())))
+    };
+    for bad in [
+        json!([]),
+        json!([{"url": "popup.html"}]),
+        json!([{"url": "https://evil.test/options.html"}]),
+        json!([{"url": "options.html?x=1"}]),
+        json!([{"url": "options.html", "tabId": 1}]),
+        json!([{"url": "options.html", "type": "tab"}]),
+    ] {
+        let (done, opened) = create(&mut w, bad.clone());
+        assert!(done["error"].is_string() && !opened, "{bad}");
+    }
+    let (done, opened) = create(&mut w, json!([{"url": "/options.html", "type": "popup"}]));
+    assert!(done["error"].is_null() && opened, "{done}");
+
+    let out = w.send(BACKGROUND, json!({"id": 9, "call": "windows.remove", "args": [id]}), now);
+    assert!(out.contains(&Out::ClosePage(ID.into(), PageKind::Popup)));
+    assert_eq!(w.call("windows.getAll", json!([]), now)["result"], json!([]));
+    assert!(w.call("windows.remove", json!([id]), now)["error"].is_string());
+    assert!(w.call("windows.update", json!([id, {}]), now)["error"].is_string());
+    assert!(posts(&w.send(CONTENT, json!({"id": 1, "call": "windows.getAll", "args": []}), now))[0].1["error"].is_string(), "a content script has no windows");
+}
+
+#[test]
 fn declarative_net_request_needs_the_permission_and_its_switch() {
     let mut w = world(json!({"permissions": ["storage"], "declarative_net_request": null}));
     let now = Instant::now();

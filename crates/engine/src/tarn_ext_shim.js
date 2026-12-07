@@ -255,6 +255,8 @@
                 return execute(d, ...rest);
             };
         }
+        chrome.windows = Object.fromEntries(['getCurrent', 'getAll', 'get', 'getLastFocused', 'create', 'remove'].map(op => [op, api('windows.' + op)]));
+        Object.assign(chrome.windows, { WINDOW_ID_NONE: -1, WINDOW_ID_CURRENT: -2, onCreated: event(new Set()), onRemoved: event(new Set()), onFocusChanged: event(new Set()), onBoundsChanged: event(new Set()) });
         if (config.dnr) {
             const ops = ['getEnabledRulesets', 'updateEnabledRulesets', 'getDynamicRules', 'updateDynamicRules', 'getSessionRules', 'updateSessionRules', 'isRegexSupported', 'getAvailableStaticRuleCount'];
             chrome.declarativeNetRequest = Object.fromEntries(ops.map(op => [op, api('declarativeNetRequest.' + op)]));
