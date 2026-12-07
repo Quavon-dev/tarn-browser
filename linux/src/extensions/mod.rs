@@ -326,6 +326,7 @@ fn carry_out(effects: Effects) {
                 }
             }
             Effect::StartBackground { profile, install_id } => drop(start_page(profile, &install_id, PageKind::Background)),
+            Effect::StartOffscreen { profile, install_id } => drop(start_page(profile, &install_id, PageKind::Offscreen)),
             Effect::Close(page) => {
                 let id = page.0;
                 drop(page);

@@ -915,21 +915,25 @@ fn open_page(core: &Rc<AppCore>, profile: Id, install: &str, kind: PageKind, hos
     ExtensionPage::new(host, &rt.data, level, spec, sink, closed)
 }
 
+/// Opens the install's background or offscreen page, which no window shows.
+fn start_hidden(core: &Rc<AppCore>, profile: Id, install: &str, kind: PageKind, cx: &mut App) {
+    let Some(host) = any_host(cx) else { return };
+    let url = core.tarn.borrow().rt.page_url(profile, install, kind, &policy(core, profile));
+    let Some(url) = url else { return };
+    if let Some(page) = open_page(core, profile, install, kind, &host) {
+        page.load(&url);
+        let replaced = core.tarn.borrow_mut().rt.page_opened(profile, install, kind, page, Instant::now());
+        drop(replaced);
+    }
+}
+
 /// Carries out the runtime's effects.
 fn run(core: &Rc<AppCore>, effects: Effects, cx: &mut App) {
     for effect in effects {
         match effect {
             Effect::Post { profile, install_id, target, json } => post(core, profile, &install_id, target, &json, cx),
-            Effect::StartBackground { profile, install_id } => {
-                let Some(host) = any_host(cx) else { continue };
-                let url = core.tarn.borrow().rt.page_url(profile, &install_id, PageKind::Background, &policy(core, profile));
-                let Some(url) = url else { continue };
-                if let Some(page) = open_page(core, profile, &install_id, PageKind::Background, &host) {
-                    page.load(&url);
-                    let replaced = core.tarn.borrow_mut().rt.page_opened(profile, &install_id, PageKind::Background, page, Instant::now());
-                    drop(replaced);
-                }
-            }
+            Effect::StartBackground { profile, install_id } => start_hidden(core, profile, &install_id, PageKind::Background, cx),
+            Effect::StartOffscreen { profile, install_id } => start_hidden(core, profile, &install_id, PageKind::Offscreen, cx),
             Effect::Close(page) => drop(page),
             Effect::OpenTab { profile, url, active } => {
                 if let Some(seed) = seed(core, profile) {

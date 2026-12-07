@@ -1763,6 +1763,67 @@ fn windows_are_the_installs_own_open_pages_and_nothing_of_the_users() {
 }
 
 #[test]
+fn an_offscreen_document_is_one_hidden_package_page_that_only_messages() {
+    let mut w = world(json!({"permissions": ["storage", "declarativeNetRequest", "offscreen"]}));
+    let now = Instant::now();
+    w.ready(now);
+    let doc = json!({"url": "ui/other.html?x=1", "reasons": ["DOM_PARSER"], "justification": "Parses HTML"});
+    assert_eq!(w.call("offscreen.hasDocument", json!([]), now)["result"], json!(false));
+    assert!(w.call("offscreen.closeDocument", json!([]), now)["error"].is_string());
+    for bad in [
+        json!({"url": "missing.html", "reasons": ["TESTING"], "justification": "x"}),
+        json!({"url": "https://evil.test/", "reasons": ["TESTING"], "justification": "x"}),
+        json!({"url": "ui/other.html", "reasons": ["NOPE"], "justification": "x"}),
+        json!({"url": "ui/other.html", "reasons": [], "justification": "x"}),
+        json!({"url": "ui/other.html", "reasons": ["TESTING"]}),
+        json!({"url": "ui/other.html", "reasons": ["TESTING"], "justification": "x", "extra": 1}),
+    ] {
+        assert!(w.call("offscreen.createDocument", json!([bad.clone()]), now)["error"].is_string(), "{bad}");
+    }
+    let out = w.send(BACKGROUND, json!({"id": 9, "call": "offscreen.createDocument", "args": [doc.clone()]}), now);
+    assert_eq!(out, [Out::StartOffscreen(ID.into())], "the call waits for the page");
+    assert_eq!(w.router.offscreen_path(ID), Some("ui/other.html?x=1"));
+    assert!(w.call("offscreen.createDocument", json!([doc]), now)["error"].as_str().unwrap().contains("single"));
+    assert_eq!(w.call("offscreen.hasDocument", json!([]), now)["result"], json!(true));
+    w.router.page_opened(ID, PageKind::Offscreen, now);
+    let page = From::Page(PageKind::Offscreen);
+    let heard = posts(&w.send(page, json!({"id": null, "call": "ready", "args": []}), now));
+    assert_eq!((heard[0].0, heard[0].1["id"].clone(), heard[0].1["error"].clone()), (Target::Page(PageKind::Background), json!(9), Value::Null));
+    let blocked = |w: &mut World, call: &str, args: Value| posts(&w.send(page, json!({"id": 4, "call": call, "args": args}), now))[0].1["error"].is_string();
+    for call in ["storage.local.get", "tabs.query", "windows.getAll", "offscreen.closeDocument", "scripting.executeScript", "alarms.getAll"] {
+        assert!(blocked(&mut w, call, json!([])), "{call}");
+    }
+    assert!(blocked(&mut w, "port.open", json!([-1, "tabs", "x", 1])));
+    let sent = w.send(BACKGROUND, json!({"id": 5, "call": "runtime.sendMessage", "args": ["hello"]}), now);
+    assert!(
+        posts(&sent).iter().any(|(to, v)| *to == Target::Page(PageKind::Offscreen) && v["event"] == "runtime.onMessage"),
+        "the background reaches the document"
+    );
+    let out = w.send(BACKGROUND, json!({"id": 6, "call": "offscreen.closeDocument", "args": []}), now);
+    assert!(out.contains(&Out::ClosePage(ID.into(), PageKind::Offscreen)));
+    assert_eq!(w.router.offscreen_path(ID), None);
+}
+
+#[test]
+fn an_offscreen_document_that_never_loads_fails_its_call_and_is_dropped() {
+    let mut w = world(json!({"permissions": ["declarativeNetRequest", "offscreen"]}));
+    let now = Instant::now();
+    w.ready(now);
+    let doc = json!({"url": "ui/other.html", "reasons": ["TESTING"], "justification": "x"});
+    w.send(BACKGROUND, json!({"id": 9, "call": "offscreen.createDocument", "args": [doc]}), now);
+    let tabs: [TabInfo; 0] = [];
+    let env = Env { locked: &|_| false, tabs: &tabs, access: &granted, store: None, now: now + REPLY_TIMEOUT };
+    let out = w.router.tick(&env);
+    assert!(out.contains(&Out::ClosePage(ID.into(), PageKind::Offscreen)));
+    assert!(posts(&out).iter().any(|(_, v)| v["id"] == 9 && v["error"].is_string()));
+    assert_eq!(w.router.offscreen_path(ID), None);
+    let switched_off = set_api("", "offscreen", false);
+    w.package.switch_off(&switched_off);
+    w.router.add(&w.package);
+    assert!(w.call("offscreen.hasDocument", json!([]), now)["error"].as_str().unwrap().contains("switched off"));
+}
+
+#[test]
 fn declarative_net_request_needs_the_permission_and_its_switch() {
     let mut w = world(json!({"permissions": ["storage"], "declarative_net_request": null}));
     let now = Instant::now();
@@ -2486,7 +2547,7 @@ fn main_world_scripts_and_inert_permissions_grant_nothing() {
     let run = frame_decision(&package, &NORMAL, &FrameNav { url: &frame, top: &top, main_frame: true }, |_| Access::Granted).run;
     assert_eq!(run, [1]);
     assert!(package.scripts.bootstrap.contains(r#""fontSettings":true"#));
-    assert_eq!(package.manifest.consent().0, ["declarativeNetRequest"]);
+    assert_eq!(package.manifest.consent().0, ["declarativeNetRequest", "offscreen"], "offscreen is listed with its switch; userScripts grants nothing");
     let resolver = Resolver::default();
     package.serve(&resolver);
     let handler = resolver.handler();

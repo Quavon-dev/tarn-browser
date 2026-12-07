@@ -183,6 +183,7 @@ impl Router {
             c if c.starts_with("downloads.") && private => Err(format!("downloads {NO_PRIVATE}")),
             "downloads.download" => return self.download(sender, id, &arg(0), env),
             "downloads.search" => Ok((self.search_downloads(install_id, &arg(0)), Vec::new())),
+            c if c.starts_with("offscreen.") => return self.offscreen_call(sender, id, c, &arg(0), env),
             c if c.starts_with("identity.") && private => Err(format!("identity {NO_PRIVATE}")),
             "identity.launchWebAuthFlow" => return self.auth_flow(sender, id, &arg(0), env),
             "identity.getRedirectURL" => Ok((self.redirect_url(install_id, arg(0).as_str()).into(), Vec::new())),

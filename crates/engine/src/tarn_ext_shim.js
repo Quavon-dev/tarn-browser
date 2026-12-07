@@ -278,6 +278,8 @@
         namespace('cookies', ['get', 'getAll', 'set', 'remove', 'getAllCookieStores'], []);
         namespace('downloads', ['download', 'search'], ['onChanged', 'onCreated', 'onErased']);
         namespace('identity', ['launchWebAuthFlow', 'getRedirectURL'], []);
+        namespace('offscreen', ['createDocument', 'closeDocument', 'hasDocument'], []);
+        if (chrome.offscreen) chrome.offscreen.Reason = Object.fromEntries(['TESTING', 'AUDIO_PLAYBACK', 'IFRAME_SCRIPTING', 'DOM_SCRAPING', 'BLOBS', 'DOM_PARSER', 'USER_MEDIA', 'DISPLAY_MEDIA', 'WEB_RTC', 'CLIPBOARD', 'LOCAL_STORAGE', 'WORKERS', 'BATTERY_STATUS', 'MATCH_MEDIA', 'GEOLOCATION'].map(r => [r, r]));
         if (chrome.cookies) chrome.cookies.onChanged = event(new Set());
         if (chrome.identity) chrome.identity.getRedirectURL = path => 'https://' + config.id + '.chromiumapp.org/' + String(path || '').replace(/^\/+/, '');
         chrome.permissions = Object.fromEntries(['request', 'contains', 'getAll', 'remove'].map(op => [op, api('permissions.' + op)]));

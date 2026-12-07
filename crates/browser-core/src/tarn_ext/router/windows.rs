@@ -36,11 +36,11 @@ impl Router {
             Some(id) => id,
             None => return Err("The window id must be a number.".to_owned()),
         };
-        let (kind, _) =
-            OWN.iter()
-                .find(|(_, id)| *id == wanted)
-                .filter(|(kind, _)| self.pages.contains_key(&(install_id.to_owned(), *kind)))
-                .ok_or_else(|| if wanted == WINDOW_NONE { "No window with id: -1.".to_owned() } else { format!("No window with id: {wanted}.") })?;
+        let (kind, _) = OWN
+            .iter()
+            .find(|(_, id)| *id == wanted)
+            .filter(|(kind, _)| self.pages.contains_key(&(install_id.to_owned(), *kind)))
+            .ok_or_else(|| if wanted == WINDOW_NONE { "No window with id: -1.".to_owned() } else { format!("No window with id: {wanted}.") })?;
         let window = self.own_windows(install_id, from).into_iter().find(|w| w["id"] == wanted).unwrap_or(Value::Null);
         Ok((*kind, window))
     }

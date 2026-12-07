@@ -28,6 +28,7 @@ pub const APIS: &[(&str, bool)] = &[
     ("cookies", false),
     ("downloads", false),
     ("identity", false),
+    ("offscreen", true),
 ];
 
 /// The switch `api` belongs to: the network-rule permission under either name.

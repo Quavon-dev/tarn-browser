@@ -235,6 +235,7 @@ fn page_view(ui: Ui, page: PageView, hidden: bool) -> impl IntoElement {
                 PageKind::Popup => "popup",
                 PageKind::Options => "options",
                 PageKind::SidePanel => "side panel",
+                PageKind::Offscreen => "offscreen",
             }),
         )
         .prop("world", json!(page.world))
@@ -260,7 +261,7 @@ fn page_view(ui: Ui, page: PageView, hidden: bool) -> impl IntoElement {
         })
 }
 
-/// The hidden background pages of the running extensions.
+/// The hidden background pages and offscreen documents of the running extensions.
 pub(super) fn backgrounds(ui: Ui) -> impl IntoElement {
     let pages = move || ui.read(|s| s.page_views());
     view().hidden().child(each(

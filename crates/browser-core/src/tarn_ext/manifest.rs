@@ -53,7 +53,7 @@ const MEDIA_KEYS: &[&str] = &["medianexttrack", "mediaplaypause", "mediaprevtrac
 const MAX_LIST: usize = 256;
 /// The permissions of the newer APIs: each has its switch and, switched off, its calls fail
 /// rather than its namespace going missing.
-pub const SWITCHED_APIS: &[&str] = &["webNavigation", "notifications", "sidePanel", "cookies", "downloads", "identity"];
+pub const SWITCHED_APIS: &[&str] = &["webNavigation", "notifications", "sidePanel", "cookies", "downloads", "identity", "offscreen"];
 const CSP_KEYS: &[&str] = &["extension_pages", "sandbox"];
 const RESOURCE_KEYS: &[&str] = &["resources", "matches", "extension_ids", "use_dynamic_url"];
 
@@ -369,7 +369,7 @@ pub fn parse(manifest: &Value) -> Result<Manifest, String> {
             "scripting" => scripting = true,
             "contextMenus" => context_menus = true,
             "fontSettings" => font_settings = true,
-            "offscreen" | "userScripts" => {}
+            "userScripts" => {}
             "declarativeNetRequest" => dnr = Some("declarativeNetRequest"),
             "declarativeNetRequestWithHostAccess" => dnr = dnr.or(Some("declarativeNetRequestWithHostAccess")),
             other => match SWITCHED_APIS.iter().find(|a| **a == other) {
@@ -715,7 +715,7 @@ mod tests {
             json!([{"resources": ["a.png"], "matches": ["<all_urls>"], "use_dynamic_url": true}, {"resources": ["b"], "extension_ids": ["x"]}]);
         m["content_security_policy"] = json!({"extension_pages": "script-src 'self' https://cdn.test; connect-src *", "sandbox": "sandbox"});
         m["storage"] = json!({"managed_schema": "/schema.json"});
-        m["permissions"] = json!(["offscreen", "userScripts", "fontSettings"]);
+        m["permissions"] = json!(["userScripts", "fontSettings"]);
         let parsed = parse(&m).unwrap();
         assert_eq!(parsed.content_scripts.iter().map(|c| c.main_world).collect::<Vec<_>>(), [true, false]);
         assert!(parsed.font_settings);

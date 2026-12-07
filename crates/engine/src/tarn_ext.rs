@@ -214,6 +214,8 @@ pub enum PageKind {
     Popup,
     Options,
     SidePanel,
+    /// A hidden document `chrome.offscreen` created, served and isolated like the background page.
+    Offscreen,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

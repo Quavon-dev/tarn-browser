@@ -242,22 +242,32 @@ from `mobile/android/rust/src/system.rs`.
   `ios.infoPlist`, so it needs packager support or a step after packaging; then call
   `UIApplication.setAlternateIconName` from `mobile/ios/src/system.rs` and from `set_app_icon`
 
-### Chrome extension APIs no client has yet (2026-12-03)
+### Subframe scripts and a worker background for extensions (2026-12-03)
 
-What it does: extensions that need them install and work: content scripts and `executeScript` in
-subframes, `chrome.offscreen`, the `permissions` and `windows` permissions, and a background that
-runs as a worker rather than a page. Each is a new surface and goes through `docs/threat-model.md`
-S18 first, on every client; `world: "MAIN"` scripts and uBlock Origin Lite's rules stay as S18
-records them.
-Shared API: `browser_core::tarn_ext::manifest` (the subset) and `browser_core::tarn_ext::router` (the
-`chrome.*` calls), `engine::tarn_ext` for engine hooks.
-Reference: none yet; the top-frame `run_extension_script` (`docs/shared-core.md` §1) is the pattern.
+What it does: extensions that need them install and work: `scripting.executeScript`, `insertCSS` and
+`removeCSS` in subframes (`frameIds`, `allFrames`), and a background that runs as a worker rather than
+a hidden page. Content scripts in subframes (`all_frames`), `permissions`, `chrome.windows` for an
+extension's own pages and `chrome.offscreen` are done on every client (`docs/threat-model.md` S18);
+`world: "MAIN"` scripts and uBlock Origin Lite's rules stay as S18 records them.
+Shared API: `browser_core::tarn_ext::router` (`injection` refuses all but frame 0, `TOP_FRAME_ONLY`),
+`engine::tarn_ext::{ScriptRun, ExtensionView::run_extension_script}` for the engine hook.
+Reference: the top-frame run in `linux/src/webview/ext.rs` (`run`), `mobile/android/rust/src/tarn_ext.rs`
+and `mobile/ios/src/tarn_ext.rs`, which every client does in the view's top frame today.
+
+Subframe scripts need a hook that addresses one frame and a map from the router's `FrameId` to it on
+each client; every client's hook evaluates in the top frame only.
 
 - [ ] macOS — WebKit and Chromium hooks in `crates/engine`
-- [ ] Windows — Chromium hooks in `crates/engine`
-- [ ] Linux — `linux/src/webview`
+- [ ] Windows — Chromium hook in `crates/engine`
+- [ ] Linux — `linux/src/webview/ext.rs` evaluates on the view, with no frame
 - [ ] iOS — `mobile/ios`
 - [ ] Android — `mobile/android`
+
+The worker background stays open on every client for a reason S18 turns on: Shield and an install's
+rule lists do not see a service worker's requests on Android (`docs/mobile-plan.md`, "WebSocket and
+service-worker requests are not seen") and on Windows they follow the first opener's profile
+(`docs/windows-plan.md`), so a worker would reach the network outside the install's rules. It runs as
+a hidden page of the install until an engine can bring a worker's requests under the same rules.
 
 ### Mini window for links from other apps (2026-12-02)
 

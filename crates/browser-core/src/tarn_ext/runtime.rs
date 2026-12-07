@@ -110,6 +110,12 @@ pub enum Effect<P> {
         install_id: String,
     },
     Close(P),
+    /// Starts the install's `PageKind::Offscreen` page, hidden, at `Runtime::page_url`; the shell
+    /// hands it to `Runtime::page_opened` like the background page.
+    StartOffscreen {
+        profile: Id,
+        install_id: String,
+    },
     OpenTab {
         profile: Id,
         url: Url,
@@ -338,6 +344,7 @@ impl<P, I: Clone> Runtime<P, I> {
             PageKind::Popup => package.target_url(self.profiles.get(&profile)?.router.popup(install_id)?),
             PageKind::Options => package.options_url(),
             PageKind::SidePanel => package.target_url(self.profiles.get(&profile)?.router.side_panel(install_id)?),
+            PageKind::Offscreen => package.target_url(self.profiles.get(&profile)?.router.offscreen_path(install_id)?),
         }
     }
 
@@ -595,6 +602,7 @@ impl<P, I: Clone> Runtime<P, I> {
                 Out::Notify { install_id, id, source, title, message } => Some(Effect::Notify { profile, install_id, id, source, title, message }),
                 Out::Unnotify { install_id, id } => Some(Effect::Unnotify { profile, install_id, id }),
                 Out::OpenSidePanel(install_id) => Some(Effect::OpenSidePanel { profile, install_id }),
+                Out::StartOffscreen(install_id) => Some(Effect::StartOffscreen { profile, install_id }),
                 Out::ClosePage(install_id, kind) => self.profiles.get_mut(&profile)?.pages.remove(&(install_id, kind)).map(Effect::Close),
                 Out::CloseSidePanel(install_id) => self.profiles.get_mut(&profile)?.pages.remove(&(install_id, PageKind::SidePanel)).map(Effect::Close),
                 Out::Cookies { request, op, .. } => Some(Effect::Cookies { profile, request, op }),
