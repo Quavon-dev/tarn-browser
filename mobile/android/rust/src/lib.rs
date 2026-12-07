@@ -4,6 +4,7 @@
 //! Android pieces of the Tarn mobile app: the JNI calls `tarn.webview` makes for navigation and
 //! Shield decisions, the bridge back to the Java host, and `Data`, the `WebsiteData` for Android.
 
+pub mod calendar;
 mod data;
 pub mod folders;
 mod host;

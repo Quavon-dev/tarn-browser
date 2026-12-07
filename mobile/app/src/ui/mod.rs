@@ -5,6 +5,7 @@ mod appearance;
 mod assistant;
 mod bars;
 mod bookmarks;
+mod calendar;
 mod capture;
 mod cert;
 mod controls;
@@ -151,6 +152,7 @@ pub struct Ui {
     pub collapsed: Signal<bool>,
     pub stills: Signal<u64>,
     pub swiping: Signal<Option<gesture::Swiping>>,
+    pub calendar: tarn_nsh_shared::calendar::Calendar,
     pub page_slide: gesture::PageSlide,
     /// The back and forward lists a long press asked the active tab for, shown once, and how many
     /// sides are still to answer.
@@ -1004,7 +1006,8 @@ fn start(ui: Ui) -> impl IntoElement {
                         .child(themed(move || bars::private_badge(ui)))
                         .child(themed(move || search_card(ui)))
                         .child(themed(move || view().w_full().px(px(SEARCH_SIDE)).children(start_pins(ui))))
-                        .child(themed(move || quick_links::row(ui, |v| v.w_full().px(px(SEARCH_SIDE))))),
+                        .child(themed(move || quick_links::row(ui, |v| v.w_full().px(px(SEARCH_SIDE)))))
+                        .child(themed(move || view().w_full().px(px(SEARCH_SIDE)).child(calendar::start(ui)))),
                 )
         },
     )
@@ -1132,6 +1135,7 @@ pub fn App() -> impl IntoElement {
         collapsed: signal(false),
         stills: signal(0),
         swiping: signal(None),
+        calendar: tarn_nsh_shared::calendar::Calendar::new(),
         page_slide: Default::default(),
         page_history: signal(None),
         asked_history: signal(0),

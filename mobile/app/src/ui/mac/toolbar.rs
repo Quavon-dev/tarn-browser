@@ -25,7 +25,7 @@ use url::Url;
 use super::super::{Screen, Ui, bars};
 use crate::theme::{TEXT_TITLE, TOOLBAR_HEIGHT, Theme, themed};
 
-const OFFERED: [Command; 58] = [
+const OFFERED: [Command; 59] = [
     Command::ReturnToPinned,
     Command::OpenFile,
     Command::ReopenClosedTab,
@@ -65,6 +65,7 @@ const OFFERED: [Command; 58] = [
     Command::NextBackdrop,
     Command::SidebarChats,
     Command::SidebarBookmarks,
+    Command::SidebarCalendar,
     Command::Ask,
     Command::AskPage,
     Command::ShowHistory,
@@ -330,6 +331,7 @@ fn state(ui: Ui) -> State {
         forward: s.active_page().is_some_and(|p| p.forward),
         no_page: s.active_url().is_empty(),
         quick_links: s.switch_on(browser_core::quick_links::SHOW),
+        calendar: (crate::platform::CALENDAR.access)() != browser_core::calendar::Access::Unavailable,
         developer: s.measures(),
         ..State::default()
     })
@@ -339,7 +341,9 @@ fn offered(ui: Ui, command: Command) -> bool {
     OFFERED.contains(&command)
         && match command {
             Command::ToggleSplitView | Command::TabsOnTop => ui.wide(),
-            Command::SidebarChats | Command::SidebarBookmarks | Command::AutoHideSidebar | Command::SidebarToolbar => !ui.read_data(|s| s.tabs_on_top()),
+            Command::SidebarChats | Command::SidebarBookmarks | Command::SidebarCalendar | Command::AutoHideSidebar | Command::SidebarToolbar => {
+                !ui.read_data(|s| s.tabs_on_top())
+            }
             Command::Reader => ui.read(|s| s.offers_reader()),
             Command::SavePdf => crate::platform::SAVES_PDF,
             Command::ZapElement => ui.read(|s| s.zappable()),
@@ -620,6 +624,7 @@ fn run(ui: Ui, command: Command) {
             s.set_switch(browser_core::prefs::SIDEBAR_BOOKMARKS, !s.switch_on(browser_core::prefs::SIDEBAR_BOOKMARKS));
             Vec::new()
         }),
+        Command::SidebarCalendar => super::super::calendar::set(ui, !super::super::calendar::on(ui)),
         Command::AddQuickLink => ui.show(Screen::QuickLink(None)),
         Command::ToggleQuickLinks => ui.act(|s| {
             s.set_switch(browser_core::quick_links::SHOW, !s.switch_on(browser_core::quick_links::SHOW));

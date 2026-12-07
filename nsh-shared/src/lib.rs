@@ -5,6 +5,7 @@ pub mod appearance;
 pub mod assistant;
 pub mod backdrop;
 pub mod brands;
+pub mod calendar;
 pub mod card;
 pub mod confirm;
 pub mod controls;

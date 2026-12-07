@@ -104,6 +104,7 @@ pub enum Command {
     Share,
     AddQuickLink,
     ToggleQuickLinks,
+    SidebarCalendar,
     Notes,
     SnippetList,
     Easels,
@@ -132,7 +133,7 @@ fn command_for(command: palette::Command) -> Option<Command> {
         C::TabsOnTop => Command::Key(Action::ToggleTabsOnTop),
         C::GesturesBar => Command::GesturesBar,
         C::TabDeck => Command::TabDeck,
-        C::SidebarCalendar => return None,
+        C::SidebarCalendar => Command::SidebarCalendar,
         C::OpenEasels => Command::Easels,
         C::ClipToEasel => Command::ClipToEasel,
         C::CloseAllTabs => Command::Key(Action::CloseAllTabs),
@@ -333,6 +334,7 @@ fn state(ui: Ui) -> Option<(palette::State, Vec<(String, SpaceCommand)>)> {
         back: ui.snap.with_untracked(|s| s.can_back),
         forward: ui.snap.with_untracked(|s| s.can_forward),
         quick_links: ui.snap.with_untracked(|s| s.quick_links.is_some()),
+        calendar: (crate::calendar::SOURCE_EDS.access)() != browser_core::calendar::Access::Unavailable,
         ..palette::State::default()
     };
     Some((state, spaces))
@@ -471,6 +473,7 @@ pub fn run(ui: Ui, command: Command) {
         Command::Share => show(ui, Panel::Share),
         Command::AddQuickLink => super::quick_links::open_card(ui, None),
         Command::ToggleQuickLinks => super::set_pref(browser_core::quick_links::SHOW, ui.snap.with_untracked(|s| s.quick_links.is_none())),
+        Command::SidebarCalendar => super::set_calendar(ui, ui.snap.with_untracked(|s| s.calendar.is_none())),
     }
 }
 

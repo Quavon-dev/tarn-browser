@@ -18,6 +18,7 @@
       "NSMicrophoneUsageDescription": "A website you visit asks to use the microphone, or you hold the assistant's microphone button to ask by voice.",
       "NSSpeechRecognitionUsageDescription": "While you hold the assistant's microphone button, your speech is turned into text on this device. Neither the audio nor the text is sent anywhere until you press Send.",
       "NSFaceIDUsageDescription": "Tarn asks for Face ID before it trusts a site's certificate you confirmed.",
+      "NSCalendarsFullAccessUsageDescription": "If you turn on the calendar in the sidebar, Tarn shows today's events from your calendars there. They stay on this device.",
       "NSUserActivityTypes": ["de.quavon.tarn.mini"],
       "UTExportedTypeDeclarations": [
         {

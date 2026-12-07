@@ -1850,6 +1850,7 @@ pub(super) fn sidebar(ui: Ui, busy: Option<Signal<bool>>) -> impl IntoElement {
                 .px(px(TILE_GAP))
                 .pb_2()
                 .text_size(px(TEXT))
+                .child(super::super::calendar::section(ui))
                 .child(look.chats.then(|| chats(bar)))
                 .child(look.bookmarks.then(|| bookmarks(bar)))
                 .child(pinned(bar))
