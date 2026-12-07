@@ -208,7 +208,9 @@ WebView2 plan and are kept for the security mapping; where they disagree, this s
   lines without touch phases, so the sidebar's and toolbar's swipes take a burst of them as one
   gesture, started after a pause of 180 ms and ended at the next. Only fractions of a line count,
   which a touchpad sends and a notched wheel does not; a free-spinning or fine-step mouse wheel
-  can still swipe.
+  can still swipe. The gestures bar switches tabs the same way, but its swipe up to the tab deck
+  needs the end of the gesture's vertical travel, which these lines do not mark, so on Windows the
+  deck opens from the bar's button, its active tab or the command palette.
 - **Updater** (`platform::updater`, release builds only): at launch and then daily (wall-clock,
   an hour after a failed check) while automatic checks are on, and on Check for Updates…, Tarn
   fetches `windows-update.json` and its `.sig` from the latest GitHub release next to the feed in

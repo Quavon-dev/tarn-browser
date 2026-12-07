@@ -161,7 +161,8 @@ Linux, iOS and Android.
   shortcuts.
 - **A shortcut for nearly everything,** most of them rebindable in the Keyboard Shortcuts sheet;
   <kbd>⌘</kbd><kbd>/</kbd> or Keyboard Shortcuts in the command bar opens it.
-- **Tabs that stay out of the way:** vertical tabs or tabs on top, pinned tabs that remember their
+- **Tabs that stay out of the way:** vertical tabs, tabs on top or a gestures bar with a deck of
+  tab cards, pinned tabs that remember their
   page, tiles, folders, tab groups, Split View with up to four tabs, link peek and a mini window for
   links from other apps. Unused tabs sleep, and the heaviest background tabs sleep once they use
   over 1 GB.

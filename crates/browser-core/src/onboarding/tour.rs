@@ -120,6 +120,7 @@ pub fn tabs_label(tabs: TabPlacement) -> &'static str {
     match tabs {
         TabPlacement::Side => "Tabs on the side",
         TabPlacement::Top => "Tabs on top",
+        TabPlacement::Gestures => "Tabs behind the gestures bar",
     }
 }
 

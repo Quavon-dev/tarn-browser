@@ -53,6 +53,7 @@ mod spaces;
 mod split;
 mod switcher;
 mod sync;
+mod tab_deck;
 mod tab_strip;
 mod tabs;
 mod tarn_ext;
@@ -106,6 +107,8 @@ actions!(
         Space9,
         ToggleSidebar,
         ToggleTabsOnTop,
+        ToggleGesturesBar,
+        ToggleTabDeck,
         Settings,
         CloseOverlay,
     ]
@@ -158,6 +161,8 @@ pub(crate) fn command_action(command: browser_core::palette::Command) -> Option<
         C::ToastAction => &toast::ToastAction,
         C::ToggleSidebar => &ToggleSidebar,
         C::TabsOnTop => &ToggleTabsOnTop,
+        C::GesturesBar => &ToggleGesturesBar,
+        C::TabDeck => &ToggleTabDeck,
         C::AutoHideSidebar => &ToggleAutoHideSidebar,
         C::CompactToolbar => &ToggleCompactToolbar,
         C::SidebarToolbar => &ToggleSidebarToolbar,
@@ -342,7 +347,8 @@ impl Browser {
                             d
                         }
                     })
-                    .child(timed("content", || content::render(self, window, cx))),
+                    .child(timed("content", || content::render(self, window, cx)))
+                    .when(self.tab_placement == TabPlacement::Gestures, |d| d.child(tab_deck::render_bar(self, cx))),
             )
             .children(assistant::render(self, window, cx))
             .child(watch)
@@ -367,6 +373,8 @@ impl Browser {
             .text_size(px(ui::theme::TEXT))
             .on_action(cx.listener(|b, _: &ToggleSidebar, _, cx| b.toggle_sidebar(cx)))
             .on_action(cx.listener(|b, _: &ToggleTabsOnTop, _, cx| b.toggle_tabs_on_top(cx)))
+            .on_action(cx.listener(|b, _: &ToggleGesturesBar, _, cx| b.toggle_gestures_bar(cx)))
+            .on_action(cx.listener(|b, _: &ToggleTabDeck, w, cx| b.toggle_tab_deck(w, cx)))
             .on_action(cx.listener(|b, _: &Settings, w, cx| b.open_settings(w, cx)))
             .on_action(cx.listener(|b, _: &AboutTarn, w, cx| b.open_settings_pane(settings::SettingsPane::General, w, cx)))
             .on_action(cx.listener(|b, _: &sync::SyncSettings, w, cx| b.open_settings_pane(settings::SettingsPane::Sync, w, cx)))
@@ -405,6 +413,7 @@ impl Browser {
                 cx.stop_propagation();
             }))
             .on_key_down(cx.listener(|b, e: &gpui::KeyDownEvent, w, cx| b.prompt_key(e, w, cx)))
+            .on_key_down(cx.listener(|b, e: &gpui::KeyDownEvent, w, cx| b.deck_key(e, w, cx)))
             .on_key_down(cx.listener(|b, e: &gpui::KeyDownEvent, w, cx| b.setup_key(e, w, cx)))
             .on_key_down(cx.listener(|b, e: &gpui::KeyDownEvent, w, cx| {
                 let m = e.keystroke.modifiers;

@@ -69,6 +69,8 @@ pub enum Command {
     ToastAction,
     ToggleSidebar,
     TabsOnTop,
+    GesturesBar,
+    TabDeck,
     AutoHideSidebar,
     CompactToolbar,
     SidebarToolbar,
@@ -151,7 +153,7 @@ pub enum Command {
     OpenSnippets,
 }
 
-pub const COMMANDS: [(&str, &str, Command); 98] = [
+pub const COMMANDS: [(&str, &str, Command); 100] = [
     ("Settings", "preferences options", Command::Settings),
     ("Open File\u{2026}", "local disk html pdf image text document view", Command::OpenFile),
     ("New Tab Group", "group", Command::NewGroup),
@@ -170,6 +172,8 @@ pub const COMMANDS: [(&str, &str, Command); 98] = [
     ("Notification Action", "toast undo reveal restart", Command::ToastAction),
     ("Toggle Sidebar", "show hide", Command::ToggleSidebar),
     ("Tabs on Top", "layout strip horizontal sidebar", Command::TabsOnTop),
+    ("Gestures Bar", "layout bottom swipe trackpad tabs", Command::GesturesBar),
+    ("Show Tab Deck", "overview all tabs cards grid", Command::TabDeck),
     ("Auto-Hide Sidebar", "floating", Command::AutoHideSidebar),
     ("Compact Toolbar", "toggle address", Command::CompactToolbar),
     ("Toolbar in Sidebar", "address navigation back forward layout", Command::SidebarToolbar),

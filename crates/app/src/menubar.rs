@@ -449,6 +449,7 @@ impl Browser {
         let mut view_items = vec![
             view.action(if self.sidebar_open { "Hide Sidebar" } else { "Show Sidebar" }, crate::ToggleSidebar),
             view.item("Tabs on Top", Box::new(crate::ToggleTabsOnTop), None, self.tab_placement == browser_core::layout::TabPlacement::Top),
+            view.item("Gestures Bar", Box::new(crate::ToggleGesturesBar), None, self.tab_placement == browser_core::layout::TabPlacement::Gestures),
             view.item("Toolbar in Sidebar", Box::new(crate::ToggleSidebarToolbar), None, self.pref(crate::prefs::Pref::SidebarToolbar)),
             view.item("Chats in Sidebar", Box::new(crate::ToggleSidebarChats), None, self.pref(crate::prefs::Pref::SidebarChats)),
             view.item("Bookmarks in Sidebar", Box::new(crate::ToggleSidebarBookmarks), None, self.pref(crate::prefs::Pref::SidebarBookmarks)),

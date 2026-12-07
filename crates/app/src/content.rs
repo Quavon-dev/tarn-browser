@@ -354,6 +354,8 @@ fn page_body(b: &mut Browser, window: &mut Window, blocked: Option<&crate::block
         leaving(editor)
     } else if let Some(setup) = crate::onboarding::render(b, window, cx) {
         setup
+    } else if let Some(deck) = crate::tab_deck::render_deck(b, window, cx) {
+        leaving(pop_in(deck, "tab-deck", reduce))
     } else if b.shortcuts_open {
         leaving(pop_in(div().flex_1().min_h_0().flex().flex_col().child(crate::shortcuts::render(b, cx)), "shortcuts", reduce))
     } else if let Some(reader) = crate::reader::render(b, cx) {

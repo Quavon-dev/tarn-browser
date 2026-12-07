@@ -215,7 +215,7 @@ impl Browser {
     }
 
     fn step_tab(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {
-        let keys = self.model.visible_tab_order();
+        let keys = if self.tab_placement == browser_core::layout::TabPlacement::Side { self.model.visible_tab_order() } else { crate::tab_deck::order(self) };
         let Some(ix) = keys.iter().position(|k| Some(*k) == self.model.active) else { return };
         let next = match step {
             Step::Previous => ix.checked_sub(1),
