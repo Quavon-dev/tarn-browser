@@ -53,6 +53,10 @@ pub mod extensions;
 mod load_gate;
 #[cfg(any(target_os = "macos", windows))]
 pub use load_gate::{hold_for_filter_lists, release_filter_lists, release_filter_matcher};
+#[cfg(any(target_os = "macos", windows))]
+mod native_window;
+#[cfg(any(target_os = "macos", windows))]
+pub use native_window::native_window;
 #[cfg(target_os = "macos")]
 pub mod menu;
 #[cfg(any(target_os = "macos", windows))]

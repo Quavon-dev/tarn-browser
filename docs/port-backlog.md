@@ -21,6 +21,20 @@ Reference: <files of the clients that have it, e.g. crates/app/...>.
 
 ## Open
 
+### Dragging a finished download out of the downloads list (2026-12-07)
+
+What it does: a finished download whose file is still there can be dragged from the downloads list
+to Finder, Explorer or another app, which gets a copy; the file stays where it is.
+Shared API: `browser_core::library::draggable` (which rows), `platform::file_drag::drag_file`
+(the drag itself, from the native window `engine::native_window` returns).
+Reference: `crates/app/src/downloads.rs` (`row`), `crates/platform/src/file_drag.rs`.
+
+- [x] macOS
+- [ ] Windows — `platform::file_drag::drag_file` returns `false`; it needs an OLE drag source (`DoDragDrop` with an `IDataObject` of the file's shell item and an `IDropSource`), which `windows-sys` in `crates/platform` does not wrap
+- [ ] Linux — NSH 0.5.0 has file drop events but no drag source and no handle to a view's GTK widget, so a `gtk::DragSource` has nothing to attach to; the downloads list is `linux/src/ui/panels.rs`
+- [ ] iOS — a `UIDragInteraction` on the downloads row in `mobile/ios`, handing the file's `NSItemProvider`; NSH 0.5.0 has no drag source
+- [ ] Android — `View.startDragAndDrop` with a `ClipData` of the file's content URI in `mobile/android/host`; NSH 0.5.0 has no drag source
+
 ### Arrow keys in first-run setup (2026-12-05)
 
 What it does: in first-run setup the arrow keys move between the looks, the tab placements and the

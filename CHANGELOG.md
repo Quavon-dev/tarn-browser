@@ -27,6 +27,9 @@ All notable changes to Tarn are documented in this file. The format is based on
 - A live folder can follow a merge request or issue list on gitlab.com as it already follows a
   GitHub list: open the project's list in a tab and the folder fills with that project's merge
   requests and issues. Tarn still makes no request of its own.
+- On macOS, a finished download can be dragged out of the downloads list into Finder or another
+  app, which gets a copy; the file stays where it is. A file that was moved or deleted, or that
+  Tarn could not mark as downloaded, is not offered. Windows, Linux, iOS and Android follow.
 
 ## [0.2.0] - 2026-12-07
 

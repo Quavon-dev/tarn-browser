@@ -7,8 +7,8 @@ use std::time::Instant;
 
 use browser_core::library::file_size as bytes;
 use gpui::{
-    Bounds, Context, FocusHandle, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render, StatefulInteractiveElement, Styled,
-    Subscription, WeakEntity, Window, WindowHandle, div, point, prelude::FluentBuilder, px, size, svg,
+    Bounds, Context, FocusHandle, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ParentElement, Render, StatefulInteractiveElement,
+    Styled, Subscription, WeakEntity, Window, WindowHandle, div, point, prelude::FluentBuilder, px, size, svg,
 };
 use store::{Download, Id};
 use ui::controls::{POPOVER_INSET, empty, icon_button, list_row, open_popup, popover, tab_stop, text_lines, tooltip};
@@ -34,6 +34,7 @@ const ROW: f32 = 48.;
 const FOOTER: f32 = 37.;
 const PAD: f32 = 6.;
 const MAX_ROWS: usize = 5;
+const DRAG_DISTANCE: f64 = 4.;
 
 /// The popover's window, the number of downloads saving per profile, the downloads saving or
 /// paused by (private, profile, id), and a counter that moves whenever the list may have changed.
@@ -264,6 +265,8 @@ pub struct DownloadsWindow {
     closing: bool,
     /// The caret's centre from the card's left edge, if it points at a button.
     caret: Option<f32>,
+    /// Where the pointer went down on a row that can be dragged out.
+    press: std::rc::Rc<std::cell::Cell<Option<gpui::Point<gpui::Pixels>>>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -277,7 +280,7 @@ impl DownloadsWindow {
             }
         })];
         subscriptions.extend(browser.upgrade().map(|b| cx.observe(&b, |_, _, cx| cx.notify())));
-        DownloadsWindow { browser, main, focus, rows: Vec::new(), seen: None, closing: false, caret, _subscriptions: subscriptions }
+        DownloadsWindow { browser, main, focus, rows: Vec::new(), seen: None, closing: false, caret, press: Default::default(), _subscriptions: subscriptions }
     }
 
     fn close(&mut self, refocus: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -336,8 +339,24 @@ impl DownloadsWindow {
                 })
                 .into_any_element()
         };
+        let (press, dragged) = (self.press.clone(), PathBuf::from(&d.path));
         tab_stop(list_row(("download", d.id as u64), false).h(px(ROW)).px_2())
             .when(!gone, |d| d.on_click(move |_, _, _| reveal()))
+            .when(browser_core::library::draggable(&d.state, file.flatten()), |row| {
+                let (down, up) = (press.clone(), press.clone());
+                row.on_mouse_down(MouseButton::Left, move |e, _, _| down.set(Some(e.position)))
+                    .on_mouse_up(MouseButton::Left, move |_, _, _| up.set(None))
+                    .on_mouse_move(move |e, window, _| {
+                        let Some(from) = press.get() else { return };
+                        let held = e.pressed_button == Some(MouseButton::Left);
+                        if !held || (e.position - from).magnitude() > DRAG_DISTANCE {
+                            press.set(None);
+                            if held {
+                                platform::file_drag::drag_file(engine::native_window(&*window), &dragged);
+                            }
+                        }
+                    })
+            })
             .child(tile(&name, if warn { Secure::warning() } else { Theme::muted() }))
             .child(
                 div()
