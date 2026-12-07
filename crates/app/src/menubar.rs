@@ -72,7 +72,7 @@ pub struct SwitchToSpace {
 }
 
 /// Actions on the active tab's page, which do nothing while no tab is open.
-const NEED_A_TAB: [&dyn Action; 27] = [
+const NEED_A_TAB: [&dyn Action; 28] = [
     &crate::BookmarkTab,
     &crate::Print,
     &crate::Reload,
@@ -84,6 +84,7 @@ const NEED_A_TAB: [&dyn Action; 27] = [
     &crate::capture::CopyMarkdownLink,
     &crate::capture::CopyTitle,
     &crate::capture::TakeScreenshot,
+    &crate::easel::ClipToEasel,
     &crate::capture::CaptureArea,
     &crate::capture::CaptureElement,
     &crate::capture::CaptureFullPage,
@@ -340,6 +341,7 @@ impl Browser {
             history.action(browser_core::page_history::FORWARD_COMMAND, crate::page_history::ShowForwardHistory),
             MenuItem::separator(),
             history.action("Notes", crate::library::OpenNotes),
+            history.action("Easels", crate::easel::OpenEasels),
             history.action("Snippets", crate::library::OpenSnippets),
         ]);
 

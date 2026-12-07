@@ -206,6 +206,9 @@ Linux, iOS and Android.
   profile. On desktop, import history and bookmarks from Firefox, Chrome and other Chromium
   browsers, and cookies from Firefox everywhere and from Chromium browsers on macOS and Linux.
   History, notes, cookies, passwords and site data never sync.
+- **Easels** on macOS and Windows: canvases of notes and clips of the pages you visit, per profile and on
+  this device only. Clip to Easel takes the visible page; never in a private space, a burner tab
+  or on a Lockdown page.
 - **Extensions** from the official [catalog](https://extensions.tarnbrowser.com), installed only
   after Tarn has checked the signed catalog and you have confirmed.
 

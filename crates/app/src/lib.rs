@@ -15,6 +15,7 @@ mod content;
 mod devtools;
 mod dialog;
 mod downloads;
+mod easel;
 use browser_core::ext_package;
 use browser_core::layout::TabPlacement;
 mod ext_sources;
@@ -234,6 +235,8 @@ pub(crate) fn command_action(command: browser_core::palette::Command) -> Option<
         C::AddQuickLink => &quick_links::AddQuickLink,
         C::ToggleQuickLinks => &quick_links::ToggleQuickLinks,
         C::OpenNotes => &library::OpenNotes,
+        C::OpenEasels => &easel::OpenEasels,
+        C::ClipToEasel => &easel::ClipToEasel,
         C::OpenSnippets => &library::OpenSnippets,
         C::ManageBookmarks => &menubar::ManageBookmarks,
         C::ImportBrowserData => &menubar::ImportBrowserData,
@@ -530,6 +533,7 @@ impl Browser {
         root = quick_links::listen(tabs::listen(root, cx), cx);
         let page = self.model.active.is_some();
         root = toast::listen(root.when(page, |r| qr::listen(reader::listen(r, cx), cx)), cx);
+        root = easel::listen(root, cx);
         root = find_tabs::listen(shortcuts::listen(root, cx).when(page, |r| snippets::listen(capture::listen(split::listen(r, cx), cx), cx)), cx);
         #[cfg(windows)]
         {
@@ -729,6 +733,7 @@ pub(crate) fn menus(dynamic: menubar::Dynamic) -> (Vec<Menu>, MenuMarks) {
                     MenuItem::action("Print…", Print),
                     MenuItem::action("Save Page as PDF", capture::SavePdf),
                     MenuItem::action("Take Screenshot", capture::TakeScreenshot),
+                    MenuItem::action("Clip to Easel", easel::ClipToEasel),
                     MenuItem::action("Capture Area", capture::CaptureArea),
                     MenuItem::action("Capture Element", capture::CaptureElement),
                     MenuItem::action("Capture Full Page", capture::CaptureFullPage),

@@ -150,6 +150,9 @@ impl Browser {
         if let Some(view) = self.active_view() {
             view.set_visible(false);
         }
+        if let Some(host) = &self.host {
+            host.focus();
+        }
         window.focus(&self.focus);
         cx.notify();
     }

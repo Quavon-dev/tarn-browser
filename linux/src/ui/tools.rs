@@ -125,7 +125,7 @@ fn command_for(command: palette::Command) -> Option<Command> {
         C::ToastAction => Command::ToastAction,
         C::ToggleSidebar => Command::Key(Action::ToggleSidebar),
         C::TabsOnTop => Command::Key(Action::ToggleTabsOnTop),
-        C::GesturesBar | C::TabDeck => return None,
+        C::GesturesBar | C::TabDeck | C::OpenEasels | C::ClipToEasel => return None,
         C::CloseAllTabs => Command::Key(Action::CloseAllTabs),
         C::SaveSnapshot => Command::SaveSnapshot,
         C::Snapshots => Command::Snapshots,
