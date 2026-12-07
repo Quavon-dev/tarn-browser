@@ -423,7 +423,7 @@ dependencies = [
 
 [[package]]
 name = "browser-core"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "cssparser",
  "engine",
@@ -500,9 +500,9 @@ dependencies = [
 
 [[package]]
 name = "cef"
-version = "158.0.0+158.0.6"
+version = "158.1.0+158.0.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "641d21feb20ed187b127c2ec63a3448acc8c70e45368ffcc69b34a7b6c029f86"
+checksum = "a3b51d945d25a84637b352200f9f328059f8567f39911f650738b62958415ecb"
 dependencies = [
  "cef-dll-sys",
  "libloading",
@@ -512,9 +512,9 @@ dependencies = [
 
 [[package]]
 name = "cef-dll-sys"
-version = "158.0.0+158.0.6"
+version = "158.1.0+158.0.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "06c4e45ae58fd251e0e9722b5f495f536adf77811ecb81ce5fabdb65ab68b43c"
+checksum = "e96183c69b273e0ac70c5db529f1933ff97d79cfffea71248859f0dab8f46662"
 dependencies = [
  "anyhow",
  "cc",
@@ -861,7 +861,7 @@ checksum = "9e9de72ce2ad1f90dc62fa25f0f430ef85eb4b0d8fa0be4f30373bc40a21d28e"
 
 [[package]]
 name = "devkit"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "serde_json",
 ]
@@ -998,7 +998,7 @@ checksum = "66b7e2430c6dff6a955451e2cfc438f09cea1965a9d6f87f7e3b90decc014099"
 
 [[package]]
 name = "engine"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "base64 0.22.1",
  "block2",
@@ -1517,7 +1517,7 @@ dependencies = [
 
 [[package]]
 name = "import"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "aes",
  "cbc",
@@ -2667,7 +2667,7 @@ dependencies = [
 
 [[package]]
 name = "shield"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "adblock",
  "ed25519-dalek",
@@ -2754,7 +2754,7 @@ checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
 
 [[package]]
 name = "store"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "rusqlite",
  "serde_json",
@@ -2798,7 +2798,7 @@ dependencies = [
 
 [[package]]
 name = "sync"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "argon2",
  "chacha20poly1305",
