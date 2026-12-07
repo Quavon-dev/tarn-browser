@@ -17,8 +17,8 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetKeyState, GetLastInputInfo, LASTINPUTINFO, SetFocus, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
 };
 use windows_sys::Win32::UI::Shell::{
-    DefSubclassProc, FOLDERID_LocalAppData, ILCreateFromPathW, ILFree, RemoveWindowSubclass, SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify,
-    SHGetKnownFolderPath, SHOpenFolderAndSelectItems, SetWindowSubclass, ShellExecuteW,
+    DefSubclassProc, FOLDERID_LocalAppData, FOLDERID_Screenshots, ILCreateFromPathW, ILFree, RemoveWindowSubclass, SHCNE_ASSOCCHANGED, SHCNF_IDLIST,
+    SHChangeNotify, SHGetKnownFolderPath, SHOpenFolderAndSelectItems, SetWindowSubclass, ShellExecuteW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GWLP_HWNDPARENT, GetClientRect, GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId, HTTRANSPARENT, HWND_TOP, MA_NOACTIVATE, MB_ICONWARNING,
@@ -239,9 +239,9 @@ unsafe extern "system" fn inactive_window(hwnd: HWND, message: u32, wparam: WPAR
 
 pub const MIN_ZOOM: f64 = 0.3;
 
-/// Windows saves screenshots in Pictures\Screenshots; there is no setting to read.
-pub fn screenshot_location() -> Option<std::path::PathBuf> {
-    None
+/// The Screenshots known folder, which follows a redirected Pictures folder.
+pub fn screenshot_location() -> Option<PathBuf> {
+    known_folder(&FOLDERID_Screenshots)
 }
 
 pub fn reveal_in_finder(path: &std::path::Path) {
@@ -554,10 +554,14 @@ pub(crate) fn token_user_sid(token: windows_sys::Win32::Foundation::HANDLE) -> s
 /// The user's Local AppData folder as the shell resolves it, the folder the installer uses too;
 /// for when `LOCALAPPDATA` is missing from the environment.
 pub fn local_app_data() -> Option<PathBuf> {
+    known_folder(&FOLDERID_LocalAppData)
+}
+
+fn known_folder(id: &windows_sys::core::GUID) -> Option<PathBuf> {
     use std::os::windows::ffi::OsStringExt;
     let mut path: windows_sys::core::PWSTR = std::ptr::null_mut();
     // SAFETY: `path` receives a NUL-terminated string the shell allocates, freed below.
-    let status = unsafe { SHGetKnownFolderPath(&FOLDERID_LocalAppData, 0, std::ptr::null_mut(), &mut path) };
+    let status = unsafe { SHGetKnownFolderPath(id, 0, std::ptr::null_mut(), &mut path) };
     let dir = (status >= 0 && !path.is_null()).then(|| {
         // SAFETY: `path` is a valid NUL-terminated wide string until it is freed below.
         let units = unsafe { std::slice::from_raw_parts(path, (0..).take_while(|&i| *path.add(i) != 0).count()) };

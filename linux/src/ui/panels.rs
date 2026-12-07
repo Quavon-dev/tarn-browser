@@ -436,16 +436,34 @@ pub(super) fn saved_download(ui: Ui, d: store::Download) -> AnyElement {
         .into_element()
 }
 
+pub(super) fn refresh_screenshots(ui: Ui) {
+    ui.root.run(|| {
+        drop(spawn(async move {
+            let shown = read(ui, |b| b.pref(browser_core::system_screenshots::SHOW) && !b.model.private()).unwrap_or(false);
+            let shots = if shown {
+                blocking(|| {
+                    let pictures = webkit6::glib::user_special_dir(webkit6::glib::UserDirectory::Pictures).map(|d| d.join("Screenshots"));
+                    browser_core::system_screenshots::folder(pictures).map(|d| browser_core::system_screenshots::list(&d)).unwrap_or_default()
+                })
+                .await
+                .unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+            act(ui, move |b| b.screenshots = shots);
+        }))
+    });
+}
+
 fn downloads_panel(ui: Ui) -> AnyElement {
     let (session, saved, shots) = read(ui, |b| {
         let saved = b.model.profile().map(|(p, id)| b.core.store(p).downloads(id).unwrap_or_default()).unwrap_or_default();
         let (store, now) = (b.core.store(b.model.private()), browser_core::now());
-        let shots: Vec<_> = (b.pref(browser_core::system_screenshots::SHOW) && !b.model.private())
-            .then(|| browser_core::system_screenshots::folder(None).map(|d| browser_core::system_screenshots::list(&d)))
-            .flatten()
-            .unwrap_or_default()
+        let shown = b.pref(browser_core::system_screenshots::SHOW) && !b.model.private();
+        let shots: Vec<_> = (shown.then_some(&b.screenshots))
             .into_iter()
-            .map(|s| (s.name, s.path, browser_core::library::ago(store, s.modified_ms, now)))
+            .flatten()
+            .map(|s| (s.name.clone(), s.path.clone(), browser_core::library::ago(store, s.modified_ms, now)))
             .collect();
         (b.downloads.clone(), saved, shots)
     })

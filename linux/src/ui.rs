@@ -543,6 +543,9 @@ pub fn show(ui: Ui, panel: Panel) {
             b.settle_downloads();
         }
     });
+    if next == Panel::Downloads {
+        panels::refresh_screenshots(ui);
+    }
 }
 
 fn tab_menu(ui: Ui, key: TabKey) {

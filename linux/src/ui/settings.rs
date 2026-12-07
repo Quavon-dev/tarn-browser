@@ -1085,7 +1085,8 @@ fn pane_body(ui: Ui, pane: Pane, head: View) -> Option<View> {
                                     switch(screenshots, "Show system screenshots in the Library", move || {
                                         act(ui, move |b| {
                                             b.set_pref(browser_core::system_screenshots::SHOW, !screenshots);
-                                        })
+                                        });
+                                        super::panels::refresh_screenshots(ui);
                                     }),
                                     "Lists the files in Pictures/Screenshots named like a screenshot on the Downloads page, newest first. Tarn reads only their names and dates and never opens or changes them.",
                                 ))

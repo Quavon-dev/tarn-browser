@@ -31,11 +31,13 @@ pub fn is_system_name(name: &str) -> bool {
         && PREFIXES.iter().any(|p| stem.strip_prefix(p).is_some_and(|rest| rest.chars().next().is_none_or(|c| !c.is_alphabetic())))
 }
 
-/// Where the system saves screenshots: the folder the macOS setting names (`configured`) or the Desktop there, and
-/// Pictures/Screenshots on Windows and Linux.
+/// Where the system saves screenshots: `configured`, which the platform reads from its own setting or known folder,
+/// else the Desktop on macOS and Pictures/Screenshots elsewhere.
 pub fn folder(configured: Option<PathBuf>) -> Option<PathBuf> {
-    let home = std::env::home_dir()?;
-    Some(if cfg!(target_os = "macos") { configured.unwrap_or_else(|| home.join("Desktop")) } else { home.join("Pictures").join("Screenshots") })
+    configured.or_else(|| {
+        let home = std::env::home_dir()?;
+        Some(if cfg!(target_os = "macos") { home.join("Desktop") } else { home.join("Pictures").join("Screenshots") })
+    })
 }
 
 /// The newest `MAX` system screenshots directly in `dir`, newest first; links and folders are skipped.
