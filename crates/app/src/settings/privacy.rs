@@ -442,6 +442,14 @@ impl SettingsWindow {
             .child(note(format!(
                 "Applies to every profile; open pages reload. Right-click a page and choose {inspect}; the toolbar gains responsive sizes and Clear Site Data."
             )))
+            .child(group().child(last_row(self.pref_row(
+                true,
+                Pref::LocalDevtools,
+                "Developer tools on local pages",
+                "Turns the inspector on for pages on localhost, 127.0.0.1 and ::1 in any profile, never in a private space or at Lockdown.",
+                s.prefs.get(Pref::LocalDevtools),
+                cx,
+            ))))
             .child(section("Developer profile"))
             .child(match dev_profile {
                 Some(name) => group().child(row(true).child(label(name)).child(value("Created"))),

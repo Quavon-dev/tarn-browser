@@ -2446,7 +2446,6 @@ impl WebView {
         self.0.tab.filtered.get()
     }
 
-    #[cfg(windows)]
     pub(crate) fn set_inspectable(&self, on: bool) {
         self.0.tab.inspectable.set(on && !self.lockdown_view());
     }

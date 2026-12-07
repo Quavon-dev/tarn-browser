@@ -1735,6 +1735,22 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
                     "Lets Safari's Web Inspector on a connected Mac inspect pages. Never on Lockdown pages."
                 },
             ))))
+            .when(!cfg!(target_os = "android"), |body| {
+                body.child(framed(group().child(described(
+                    switch_row(
+                        "Developer tools on local pages",
+                        move || ui.read_data(|s| s.switch_on(browser_core::devtools::LOCAL_PAGES)),
+                        move || {
+                            ui.act(|s| {
+                                let on = s.switch_on(browser_core::devtools::LOCAL_PAGES);
+                                s.set_switch(browser_core::devtools::LOCAL_PAGES, !on);
+                                Vec::new()
+                            })
+                        },
+                    ),
+                    "Lets Safari's Web Inspector inspect pages on localhost, 127.0.0.1 and ::1 in any profile, never in a private space or at Lockdown.",
+                ))))
+            })
             .child(framed(group().child(described(
                 command_row(
                     if ui.read_data(|s| s.has_dev_profile()) { "Open Developer Profile" } else { "Create Developer Profile" },

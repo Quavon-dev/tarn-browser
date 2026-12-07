@@ -548,6 +548,11 @@ impl WebView {
         }
     }
 
+    pub fn set_inspectable(&self, on: bool) {
+        // SAFETY: main-thread call on a live web view.
+        unsafe { self.view.setInspectable(on) };
+    }
+
     /// Opens Web Inspector, docked by WebKit itself, or closes it; only where it is on.
     pub fn toggle_inspector(&self) {
         // SAFETY: main-thread calls on a live web view. `_inspector` is WebKit's `_WKInspector`

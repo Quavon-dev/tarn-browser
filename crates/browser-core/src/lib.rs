@@ -33,6 +33,7 @@ pub mod creature_file;
 pub mod creature_flock;
 pub mod creature_paint;
 pub mod data;
+pub mod devtools;
 pub mod effect_file;
 pub mod effects;
 pub mod ext_package;

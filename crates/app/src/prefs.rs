@@ -58,10 +58,11 @@ pub enum Pref {
     OriginalLogo,
     QuickLinks,
     Haptics,
+    LocalDevtools,
 }
 
 impl Pref {
-    pub const ALL: [Pref; 47] = [
+    pub const ALL: [Pref; 48] = [
         Pref::CompactToolbar,
         Pref::SidebarToolbar,
         Pref::SidebarChats,
@@ -109,6 +110,7 @@ impl Pref {
         Pref::OriginalLogo,
         Pref::QuickLinks,
         Pref::Haptics,
+        Pref::LocalDevtools,
     ];
 
     pub(crate) fn key(self) -> &'static str {
@@ -160,6 +162,7 @@ impl Pref {
             Pref::OriginalLogo => browser_core::prefs::ORIGINAL_LOGO.key,
             Pref::QuickLinks => browser_core::quick_links::SHOW.key,
             Pref::Haptics => browser_core::prefs::HAPTICS.key,
+            Pref::LocalDevtools => browser_core::devtools::LOCAL_PAGES.key,
         }
     }
 
@@ -340,6 +343,10 @@ impl Browser {
             if pref == Pref::OriginalLogo {
                 crate::shared::show_logo(on);
                 cx.refresh_windows();
+            }
+            if pref == Pref::LocalDevtools {
+                self.sync_all_inspectable();
+                crate::shared::others(cx, |b, _, _| b.sync_all_inspectable());
             }
             if pref == Pref::AgentControl {
                 crate::agent::set_enabled(on, cx);
@@ -643,6 +650,7 @@ mod tests {
             (Pref::OriginalLogo, prefs::ORIGINAL_LOGO),
             (Pref::QuickLinks, browser_core::quick_links::SHOW),
             (Pref::Haptics, prefs::HAPTICS),
+            (Pref::LocalDevtools, browser_core::devtools::LOCAL_PAGES),
         ] {
             assert_eq!((pref.key(), pref.default()), (switch.key, switch.default), "{pref:?}");
         }

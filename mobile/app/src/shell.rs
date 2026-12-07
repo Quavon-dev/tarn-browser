@@ -474,6 +474,7 @@ impl<D: Platform> Shell<D> {
         let Some(props) = props else { return Vec::new() };
         let mut keys: Vec<TabKey> = self.model.lifecycle.live().filter(|k| self.model.tab(*k).is_some()).collect();
         keys.sort_by_key(|k| k.id);
+        let local = browser_core::devtools::LOCAL_PAGES.on(&self.core.disk) && !cfg!(target_os = "android");
         keys.into_iter()
             .map(|key| ViewProps {
                 key,
@@ -488,7 +489,7 @@ impl<D: Platform> Shell<D> {
                 zaps: props.zaps.clone(),
                 sort_downloads: props.sort_downloads,
                 safe_browsing: props.safe_browsing,
-                inspectable: props.inspectable,
+                inspectable: self.inspectable(key, props, local),
                 youtube: props.youtube.clone(),
                 cert_exceptions: props.cert_exceptions.clone(),
                 site_exceptions: props.site_exceptions.clone(),
@@ -497,6 +498,12 @@ impl<D: Platform> Shell<D> {
                 extension_menu: self.extension_menu(key),
             })
             .collect()
+    }
+
+    fn inspectable(&self, key: TabKey, props: &ProfileProps, local: bool) -> bool {
+        let page = Url::parse(&self.tab_url(key)).ok();
+        let level = self.model.profile_of(&self.core, key).and_then(|id| self.core.level(key.private, id, page.as_ref())).unwrap_or(ShieldLevel::Lockdown);
+        browser_core::devtools::inspectable(props.inspectable, false, local, key.private, level, page.as_ref())
     }
 
     fn open_current_profile(&self) {

@@ -448,7 +448,6 @@ pub fn views(b: &Browser, shown: bool) -> Vec<ViewItem> {
     let lists = b.lists();
     let sort_downloads = !b.setting_off(crate::browser::pages::SORT_DOWNLOADS);
     let youtube = b.setting_on(shield::groups::YOUTUBE_SETTING);
-    let developer = b.developer();
     let commands = b.model.assistant_commands(&b.core);
     let mut keys: Vec<TabKey> = b.model.lifecycle.live().filter(|k| b.model.tab(*k).is_some()).collect();
     keys.sort_by_key(|k| k.id);
@@ -474,7 +473,7 @@ pub fn views(b: &Browser, shown: bool) -> Vec<ViewItem> {
                 zaps,
                 sort_downloads,
                 youtube,
-                inspectable: developer || b.is_dev_tab(key),
+                inspectable: b.inspectable(key),
                 load: page.and_then(|p| p.load.clone()),
                 link: page.is_some_and(|p| p.link),
                 file: page.is_some_and(|p| p.file),

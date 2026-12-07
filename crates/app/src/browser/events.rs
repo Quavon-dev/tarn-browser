@@ -44,6 +44,7 @@ impl Browser {
                 }
                 self.tarn_committed(key, &url, window, cx);
                 self.dev_pages.remove(&key);
+                self.sync_inspectable(key);
                 let previous = self.store(key.private).tab(key.id).ok().and_then(|t| tab_host(&t.url));
                 self.page_changed(key, &url, &title, can_go_back, can_go_forward, true);
                 if self.model.note_page(&self.core, key, url.as_str()) {
@@ -1118,7 +1119,31 @@ impl Browser {
     }
 
     pub fn devtools_on(&self) -> bool {
-        self.developer || self.current_is_dev()
+        self.developer || self.current_is_dev() || self.model.active.is_some_and(|key| self.inspectable(key))
+    }
+
+    fn inspectable(&self, key: TabKey) -> bool {
+        let page = self.tab_url(key).and_then(|u| Url::parse(&u).ok());
+        let level = self.level_for_tab(key, page.as_ref().map_or("", Url::as_str));
+        level != ShieldLevel::Lockdown
+            && browser_core::devtools::inspectable(
+                self.developer,
+                self.is_dev_tab(key),
+                self.pref(crate::prefs::Pref::LocalDevtools),
+                key.private,
+                level,
+                page.as_ref(),
+            )
+    }
+
+    pub(crate) fn sync_inspectable(&self, key: TabKey) {
+        if let Some(view) = self.views.get(&key) {
+            view.set_inspectable(self.inspectable(key));
+        }
+    }
+
+    pub(crate) fn sync_all_inspectable(&self) {
+        self.views.keys().for_each(|key| self.sync_inspectable(*key));
     }
 
     /// Web Inspector availability is fixed when a view is created, so every live view is rebuilt.

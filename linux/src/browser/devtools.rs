@@ -43,7 +43,20 @@ impl Browser {
     }
 
     pub fn devtools_on(&self) -> bool {
-        self.developer() || self.current_is_dev()
+        self.developer() || self.current_is_dev() || self.model.active.is_some_and(|key| self.inspectable(key))
+    }
+
+    pub fn inspectable(&self, key: TabKey) -> bool {
+        let page = self.tab_url(key).and_then(|u| url::Url::parse(&u).ok());
+        let level = self.level_for(key, page.as_ref().map_or("", url::Url::as_str));
+        browser_core::devtools::inspectable(
+            self.developer(),
+            self.is_dev_tab(key),
+            self.pref(browser_core::devtools::LOCAL_PAGES),
+            key.private,
+            level,
+            page.as_ref(),
+        )
     }
 
     pub fn dev_profile(&self) -> Option<String> {

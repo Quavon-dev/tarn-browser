@@ -2060,6 +2060,18 @@ fn a_space_hides_and_its_profile_goes_with_its_last_space() {
 }
 
 #[test]
+fn local_pages_get_the_inspector_only_with_their_switch() {
+    let (_dir, mut b) = browser();
+    let key = b.model.active.unwrap();
+    visit(&mut b, key, "http://localhost:3000/");
+    assert!(!b.devtools_on() && crate::snapshot::views(&b, true).iter().all(|v| !v.inspectable));
+    b.set_pref(browser_core::devtools::LOCAL_PAGES, true);
+    assert!(b.devtools_on() && crate::snapshot::views(&b, true).iter().all(|v| v.inspectable));
+    visit(&mut b, key, "http://localhost.evil.test/");
+    assert!(!b.devtools_on() && crate::snapshot::views(&b, true).iter().all(|v| !v.inspectable));
+}
+
+#[test]
 fn developer_tools_follow_the_switch_and_the_developer_profile() {
     let (_dir, mut b) = browser();
     let key = b.model.active.unwrap();

@@ -85,7 +85,6 @@ struct Build {
     key: StoreKey,
     level: ShieldLevel,
     lists: Vec<String>,
-    inspectable: bool,
 }
 
 #[derive(Default)]
@@ -369,7 +368,7 @@ fn apply(state: &Rc<State>) {
     let youtube = state.youtube.get().then(|| shield::groups::YOUTUBE_GROUP.to_owned());
     let lists = state.lists.borrow().iter().cloned().chain(youtube).filter(|g| !unfiltered || !shield::groups::pausable(g)).collect();
     let level = state.level.get();
-    let wanted = Build { key, level, lists, inspectable: state.inspectable.get() && level != ShieldLevel::Lockdown };
+    let wanted = Build { key, level, lists };
     if state.built.borrow().as_ref() == Some(&wanted) {
         if state.web().is_some() {
             load(state, None);
@@ -399,6 +398,10 @@ fn apply(state: &Rc<State>) {
     });
 }
 
+fn inspectable(state: &State, level: ShieldLevel) -> bool {
+    state.inspectable.get() && level != ShieldLevel::Lockdown
+}
+
 fn build(state: &Rc<State>, wanted: &Build, filters: &[UserContentFilter]) {
     let Some(session) = session::acquire(&wanted.key) else {
         *state.built.borrow_mut() = None;
@@ -416,7 +419,7 @@ fn build(state: &Rc<State>, wanted: &Build, filters: &[UserContentFilter]) {
     if let Some(settings) = WebViewExt::settings(&web) {
         settings.set_enable_javascript(wanted.level.policy().javascript);
         settings.set_javascript_can_open_windows_automatically(false);
-        settings.set_enable_developer_extras(wanted.inspectable);
+        settings.set_enable_developer_extras(inspectable(state, wanted.level));
     }
     let weak = Rc::downgrade(state);
     web.connect_map(move |web| {
@@ -1597,7 +1600,12 @@ impl NativeComponent for TarnWebView {
             }
             "profile" => *state.profile.borrow_mut() = value.as_str().unwrap_or_default().to_owned(),
             "level" => state.level.set(value.as_str().and_then(ShieldLevel::parse).unwrap_or(ShieldLevel::Lockdown)),
-            "inspectable" => state.inspectable.set(value.as_bool() == Some(true)),
+            "inspectable" => {
+                state.inspectable.set(value.as_bool() == Some(true));
+                if let Some(settings) = state.web().and_then(|web| WebViewExt::settings(&web)) {
+                    settings.set_enable_developer_extras(inspectable(state, state.level.get()));
+                }
+            }
             "levels" => {
                 *state.levels.borrow_mut() = Levels::parse(value, state.level.get());
                 if let Some(content) = state.content.borrow().as_ref() {
