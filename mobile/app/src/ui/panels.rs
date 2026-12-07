@@ -324,6 +324,7 @@ fn tabs(ui: Ui) -> impl IntoElement {
             })
         }
     };
+    let editing = signal(None::<store::Id>);
     // On a phone the cards stand in one column, where the selected card's fill glides between them.
     let track = (!ui.wide()).then(|| tarn_nsh_shared::motion::Track::new(false));
     let list = view().flex_row().flex_wrap().gap_3().child(each(
@@ -331,8 +332,8 @@ fn tabs(ui: Ui) -> impl IntoElement {
         |c: &Card| (c.0.clone(), c.1.iter().map(|p| p.0).collect::<Vec<_>>()),
         move |card, ix| {
             let (heading, panes) = card.get_untracked();
-            if let Some((_, name)) = heading {
-                return view().w_full().pt_1().child(caption(name).text_color(Theme::space_label));
+            if let Some((group, name)) = heading {
+                return group_heading(ui, group, name, editing);
             }
             let keys: Vec<TabKey> = panes.iter().map(|p| p.0).collect();
             let id = keys.first().map_or(0, |k| k.id.cast_unsigned());
@@ -540,6 +541,73 @@ fn tab_sheet(ui: Ui, key: TabKey, title: String, items: Vec<browser_core::tab_me
             _ => {}
         }
     });
+}
+
+/// A group's name over its cards, with its icon and a button that shows the icons to choose from.
+fn group_heading(ui: Ui, id: store::Id, name: String, editing: Signal<Option<store::Id>>) -> View {
+    let stored = computed(move || ui.read(|s| s.model.groups.iter().find(|g| g.id == id).map(|g| g.icon.clone()).unwrap_or_default()));
+    let open = move || editing.get() == Some(id);
+    let set = move |icon: &str| {
+        ui.act(|s| {
+            s.set_icon(false, id, icon);
+            Vec::new()
+        })
+    };
+    let symbols = move || {
+        browser_core::icon::SYMBOLS.iter().filter_map(move |name| {
+            let glyph = glyphs::named(name)?;
+            let chosen = move || stored.get() == *name;
+            Some(
+                button()
+                    .accessibility_label(*name)
+                    .selected(chosen)
+                    .on_press(move || set(name))
+                    .w(px(TOUCH_TARGET))
+                    .h(px(TOUCH_TARGET))
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(Theme::radius_row()))
+                    .bg(move || if chosen() { Theme::selected() } else { Theme::clear() })
+                    .text_color(Theme::muted)
+                    .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Theme::pressed)))
+                    .child(glyphs::icon(glyph, 18.))
+                    .into_element(),
+            )
+        })
+    };
+    let picker = move || {
+        let emoji = signal(untracked(|| browser_core::icon::emoji(&stored.get()).to_owned()));
+        view().gap_2().child(view().flex_row().flex_wrap().children(symbols())).child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .child(
+                    text_field("Emoji", "Group emoji")
+                        .flex_1()
+                        .value(move || emoji.get())
+                        .on_change(move |v: &str| emoji.set(v.to_owned()))
+                        .on_submit(move |v: &str| set(v.trim())),
+                )
+                .child(dynamic(move || (!stored.get().is_empty()).then(|| pill("Remove Icon", move || set(""))))),
+        )
+    };
+    view()
+        .w_full()
+        .pt_1()
+        .gap_2()
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .child(dynamic(move || tarn_nsh_shared::sidebar::chosen_icon(&stored.get(), 14.)))
+                .child(caption(name).text_color(Theme::space_label).flex_1())
+                .child(tarn_nsh_shared::controls::icon_button(glyph_icon(glyphs::ELLIPSIS), "Change Group Icon", move || {
+                    editing.set((!open()).then_some(id));
+                })),
+        )
+        .child(dynamic(move || open().then(picker)))
 }
 
 fn rename_field(ui: Ui, key: TabKey) -> AnyElement {

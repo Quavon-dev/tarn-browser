@@ -23,7 +23,7 @@ use tarn_nsh_shared::theme::Secure;
 
 use super::{SHELL, Screen, Ui, glyph_row, label};
 use crate::extensions::{MESSAGE, PAGE_FAILED, POPUP_SIZE, POST, PageView, SERVERS, TICK};
-use crate::platform::ext;
+use crate::platform::{ext, folders};
 use crate::theme::{TEXT_TITLE, TOUCH_TARGET, Theme};
 
 const POPUP_SIZE_DEFAULT: (f32, f32) = (360., 480.);
@@ -129,6 +129,20 @@ impl Host for Exts {
             }
         });
         result
+    }
+    const PACKS_FOLDERS: bool = true;
+    async fn pick_packed_folder(self) -> Result<Option<Vec<u8>>, String> {
+        let Some(grant) = crate::platform::pick_folder().await else { return Ok(None) };
+        let synced = super::sync::picked(&grant) || self.0.read_data(|s| browser_core::sync::config(&s.core.disk)).is_some_and(|c| c.folder == grant);
+        let packed = blocking(move || {
+            let packed = folders::Dir::new(&grant).and_then(|d| d.packed());
+            if !synced {
+                folders::release(&grant);
+            }
+            packed
+        })
+        .await;
+        packed.map_err(|e| e.to_string())?.map(Some).map_err(|e| e.to_string())
     }
     fn open_link(self, url: &str) {
         let url = url.to_owned();

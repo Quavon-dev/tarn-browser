@@ -24,6 +24,33 @@ pub fn listed_name(name: String) -> String {
     }
 }
 
+/// Whether the folder holds a placeholder for a file `ext_package::zip_folder` would pack, counting
+/// the entries it counts; past its limits it refuses the folder itself.
+pub fn not_downloaded(dir: &std::path::Path, depth: usize, seen: &mut usize) -> std::io::Result<bool> {
+    use browser_core::ext_package::{MAX_DEPTH, MAX_ENTRIES};
+    if depth > MAX_DEPTH {
+        return Ok(false);
+    }
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') {
+            if !listed_name(name).starts_with('.') {
+                return Ok(true);
+            }
+            continue;
+        }
+        *seen += 1;
+        if *seen > MAX_ENTRIES {
+            return Ok(false);
+        }
+        if entry.file_type()?.is_dir() && not_downloaded(&entry.path(), depth + 1, seen)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 #[cfg(target_os = "ios")]
 mod native {
     use std::cell::{Cell, RefCell};
@@ -192,6 +219,18 @@ mod native {
             self.with(|path| Ok(path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()))
         }
 
+        /// The folder packed as a zip by `ext_package::zip_folder`, read within its security scope.
+        /// A file iCloud has not downloaded yet is a hidden placeholder the packing would leave out,
+        /// so a folder that holds one is refused.
+        pub fn packed(&self) -> io::Result<Vec<u8>> {
+            self.with(|path| {
+                if super::not_downloaded(&path, 0, &mut 0)? {
+                    return Err(io::Error::other("Some files in the folder are not downloaded yet. Open it in Files, then try again."));
+                }
+                browser_core::ext_package::zip_folder(&path).map_err(io::Error::other)
+            })
+        }
+
         fn with<R>(&self, f: impl FnOnce(PathBuf) -> io::Result<R>) -> io::Result<R> {
             autoreleasepool(|_| {
                 let data = NSData::with_bytes(&self.0);
@@ -302,5 +341,22 @@ mod tests {
         assert_eq!(listed_name(".0123.tarnsync.icloud".into()), "0123.tarnsync");
         assert_eq!(listed_name("0123.tarnsync".into()), "0123.tarnsync");
         assert_eq!(listed_name(".hidden".into()), ".hidden");
+    }
+
+    #[test]
+    fn a_folder_with_a_file_not_downloaded_is_seen_past_hidden_entries() {
+        let dir = std::env::temp_dir().join(format!("tarn-icloud-test-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("js")).unwrap();
+        std::fs::write(dir.join("manifest.json"), "{}").unwrap();
+        std::fs::write(dir.join("..eslintrc.icloud"), "").unwrap();
+        for n in 0..browser_core::ext_package::MAX_ENTRIES + 5 {
+            std::fs::write(dir.join(format!(".h{n}")), "").unwrap();
+        }
+        let hidden_only = not_downloaded(&dir, 0, &mut 0).unwrap();
+        std::fs::write(dir.join("js/.main.js.icloud"), "").unwrap();
+        let missing = not_downloaded(&dir, 0, &mut 0).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(!hidden_only, "a hidden file is never packed, so its placeholder is not missed");
+        assert!(missing);
     }
 }

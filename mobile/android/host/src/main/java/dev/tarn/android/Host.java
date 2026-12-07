@@ -524,6 +524,10 @@ final class Host {
         return Folders.read(tree, name, max);
     }
 
+    static void folderCopy(String tree, String dest, int maxEntries, int maxDepth, long maxBytes) throws IOException {
+        Folders.copy(tree, dest, maxEntries, maxDepth, maxBytes);
+    }
+
     static void folderWrite(String tree, String name, byte[] bytes) throws IOException {
         Folders.write(tree, name, bytes);
     }

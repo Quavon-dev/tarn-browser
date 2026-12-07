@@ -1235,3 +1235,21 @@ fn a_pinch_at_minimum_zoom_summarises_only_where_the_assistant_may_see_the_page(
     visit(&mut shell, "https://news.test/a", "A");
     assert!(!shell.pinch_summarises(active(&shell), &pinch(0.4)), "never in a private space");
 }
+
+#[test]
+fn a_group_takes_a_listed_symbol_or_one_emoji_as_its_icon() {
+    let (_dir, mut shell) = open();
+    let key = active(&shell);
+    shell.run_tab_command(key, browser_core::tab_menu::Command::NewGroup);
+    let (_, heading) = shell.sheet_order().into_iter().find(|(_, h)| h.is_some()).expect("a group heading");
+    let id = heading.unwrap().0;
+    let icon = |shell: &TestShell| shell.model.groups.iter().find(|g| g.id == id).unwrap().icon.clone();
+    shell.set_icon(false, id, "briefcase");
+    assert_eq!(icon(&shell), "briefcase");
+    shell.set_icon(false, id, "not a symbol");
+    assert_eq!(icon(&shell), "briefcase", "anything else is refused");
+    shell.set_icon(false, id, "\u{1F680}");
+    assert_eq!(icon(&shell), "\u{1F680}");
+    shell.set_icon(false, id, "");
+    assert_eq!(icon(&shell), "");
+}

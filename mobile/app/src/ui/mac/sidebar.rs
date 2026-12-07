@@ -258,19 +258,10 @@ fn stored_icon(ui: Ui, target: Target) -> String {
 
 fn set_icon(bar: Bar, target: Target, icon: &str) {
     bar.menu.set(None);
-    act(bar.ui, |s| {
-        let store = s.core.store(s.model.private());
-        let saved = match target {
-            Target::FolderIcon(id) => browser_core::icon::set_folder(store, id, icon),
-            Target::GroupIcon(id) => browser_core::icon::set_group(store, id, icon),
-            _ => return,
-        };
-        match saved {
-            Ok(()) => {
-                s.model.reload_space(&s.core);
-            }
-            Err(_) => s.toast_as(browser_core::toast::Tone::Warning, "Use one emoji or a listed symbol".to_owned()),
-        }
+    act(bar.ui, |s| match target {
+        Target::FolderIcon(id) => s.set_icon(true, id, icon),
+        Target::GroupIcon(id) => s.set_icon(false, id, icon),
+        _ => {}
     });
 }
 
