@@ -1203,3 +1203,35 @@ fn the_site_sheet_lists_and_changes_the_sites_permissions_and_lockdown_pages_are
     assert_eq!(shell.event(key, "prompt", &drm(4, "https://player.test"), 4), declined(4), "a frame of a Lockdown page");
     assert!(shell.active_prompt().is_none());
 }
+
+#[test]
+fn a_pinch_at_minimum_zoom_summarises_only_where_the_assistant_may_see_the_page() {
+    use browser_core::assistant::Pill;
+    use browser_core::gesture::PINCH_EVENT;
+    let (_dir, mut shell) = open();
+    visit(&mut shell, "https://news.test/a", "A");
+    let key = active(&shell);
+    let pinch = |scale: f64| json!({ "scale": scale });
+    assert!(!shell.pinch_summarises(key, &pinch(0.4)), "nothing while AI is off");
+    let profile = shell.model.profile().unwrap().1;
+    shell.core.disk.set_profile_ai(profile, true).unwrap();
+    assert!(shell.pinch_summarises(key, &pinch(0.4)));
+    assert!(!shell.pinch_summarises(key, &pinch(0.9)), "a small pinch is not enough");
+    assert!(shell.event(key, PINCH_EVENT, &pinch(0.4), 3).is_empty(), "the shell alone never reads the page for a pinch");
+
+    let read = shell.summarise_page();
+    let args = command(&read, "readText").expect("the page is read").clone();
+    shell.event(key, "pageText", &json!({ "seq": seq(&args), "url": "https://news.test/a", "text": "story" }), 4);
+    let (_, pill, run) = shell.assistant_pages.pop().unwrap();
+    assert!(matches!(pill, Pill::Page { ref text, .. } if text == "story"));
+    assert_eq!(run.as_deref(), Some(browser_core::assistant::commands::SUMMARIZE));
+
+    let other = TabKey { private: key.private, id: key.id + 1 };
+    assert!(!shell.pinch_summarises(other, &pinch(0.4)), "only the page on screen");
+    shell.set_site_level(Some(shield::ShieldLevel::Lockdown));
+    assert!(!shell.pinch_summarises(key, &pinch(0.4)), "never on a Lockdown page");
+    shell.set_site_level(None);
+    shell.enter_private();
+    visit(&mut shell, "https://news.test/a", "A");
+    assert!(!shell.pinch_summarises(active(&shell), &pinch(0.4)), "never in a private space");
+}

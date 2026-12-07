@@ -94,14 +94,27 @@ pub fn open(ui: Ui, page: bool) {
     }
 }
 
-/// Attaches what was read for the chat; a selection opens the chat first and a selection's
-/// command sends it.
+/// A pinch at the page's minimum zoom: the chat opens with the page attached and `/Summarize`
+/// ready, where the assistant may see it; Send sends it.
+pub fn summarise(ui: Ui) {
+    open(ui, false);
+    if ui.screen.get_untracked() == Screen::Assistant {
+        tarn_nsh_shared::haptics::play(browser_core::haptics::Event::LongPress);
+        ui.act_on_screen(|s| s.summarise_page());
+    }
+}
+
+/// Attaches what was read for the chat; a selection opens the chat first, a selection's command
+/// sends it, and a page read for a command puts that command in the question field.
 pub fn attach(ui: Ui, pages: Vec<(Origin, Pill, Option<String>)>) {
     for (origin, pill, command) in pages {
         if matches!(pill, Pill::Selection { .. }) {
             open(ui, false);
         }
-        ui.chat.ask_selection(Host(ui), origin, pill, command.as_deref());
+        match (&pill, command) {
+            (Pill::Page { .. }, Some(command)) => ui.chat.offer_page(Host(ui), origin, pill, &command),
+            (_, command) => ui.chat.ask_selection(Host(ui), origin, pill, command.as_deref()),
+        }
     }
 }
 

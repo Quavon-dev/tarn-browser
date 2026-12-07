@@ -52,7 +52,7 @@ that could reveal something about the user, so it may only come as an opt-in (AG
 | 26 | ChatGPT in the command bar | No OpenAI API provider yet (`AGENTS.md` hard rule 8 exception) |
 | 27 | Saved AI chats | Linux, iOS and Android |
 | 28 | Agent that browses for the user | iOS and Android |
-| 29 | Pinch to summarise | The pinch gesture; the summary exists |
+| 29 | Pinch to summarise | macOS, Windows and Linux (iOS and Android have it) |
 | 30 | A shortcut for nearly everything, with a list | iOS and Android (touch) |
 | 31 | Developer Mode (dev info, JSON viewer) | iOS and Android |
 | 32 | Web Inspector docked beside the page | Windows opens a separate window; Linux lacks the commands |
@@ -191,7 +191,7 @@ Counts are the rows of section 2, counted from the table by script; AI rows coun
 | Feature | Arc | Dia | Tarn status | Tarn clients | Evidence | Notes |
 |---|---|---|---|---|---|---|
 | Browse for Me (AI reads several pages, builds one) | Arc Search [S29][S30] | No mobile app found [S28] | missing | — | not found | Needs a search provider and an AI provider: opt-in with the user's own provider only |
-| Pinch to Summarize | Arc Search [S31] | — | partly (AI, opt-in) | iOS, And | Summarize command in `assistant.rs:739` | No pinch gesture |
+| Pinch to Summarize | Arc Search [S31] | — | in (AI, opt-in) | iOS, And | `browser_core::gesture::summarises`, `Chat::offer_page` | A pinch-in on a page zoomed all the way out attaches it with Summarize ready; Send sends it |
 | Call Arc (voice query) | Arc Search [S29] | — | missing | — | not found | |
 | Ad, tracker, pop-up and cookie-banner blocking on mobile | Arc Search [S32] | — | in | iOS, And (and desktop) | Shield, `mobile/app/src/filters.rs` | |
 | Blocked-count transparency | Arc Search [S33] | — | in | all | Shield card, `crates/browser-core/src/shield_card.rs` | |
