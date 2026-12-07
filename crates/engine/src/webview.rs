@@ -698,6 +698,11 @@ impl WebView {
         self.read_isolated(&crate::page_scripts::insert_text_script(text), done);
     }
 
+    /// Refuses every download of this view, and of pop-ups it opens, before anything is written.
+    pub fn refuse_downloads(&self) {
+        objc2::DefinedClass::ivars(&*self._delegate).no_downloads.set(true);
+    }
+
     pub fn set_agent_gate(&self, gate: Option<crate::agent_scripts::Gate>) {
         *objc2::DefinedClass::ivars(&*self._delegate).agent_gate.borrow_mut() = gate;
     }

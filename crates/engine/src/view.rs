@@ -206,6 +206,11 @@ impl WebView {
         both!(self, v => v.insert_text(text, done))
     }
 
+    /// Refuses every download of this view, and of pop-ups it opens, before anything is written.
+    pub fn refuse_downloads(&self) {
+        both!(self, v => v.refuse_downloads())
+    }
+
     /// Holds page-started main-frame navigations the gate refuses (`Event::AgentHeld`), for the
     /// tabs of an agent's window (S31) and an extension's sign-in window (S18).
     pub fn set_agent_gate(&self, gate: Option<crate::agent_scripts::Gate>) {

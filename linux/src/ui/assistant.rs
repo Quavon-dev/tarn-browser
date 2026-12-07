@@ -4,16 +4,19 @@
 use std::sync::Arc;
 
 use browser_core::assistant::{Origin, Pill};
+use browser_core::command::{ENGINES, Engine};
 use browser_core::tabs::{TabChoice, TabKey};
 use browser_core::toast::Tone;
+use futures_channel::oneshot;
 use nsh_core::prelude::*;
 use shield::ShieldLevel;
-use tarn_nsh_shared::assistant::{self, Platform};
+use tarn_nsh_shared::assistant::{self, BrowseStep, Platform};
 use tarn_nsh_shared::theme::{Paint, Theme};
 use url::Url;
 
 use super::{Ui, act, read};
 use crate::browser::Browser;
+use crate::webview::browse::{self, Rules, Seen};
 
 pub const WIDTH: f32 = 360.;
 
@@ -76,6 +79,58 @@ impl assistant::Host for Host {
 
     fn insert(self, text: String) {
         act(self.0, |b| b.insert_answer(&text));
+    }
+
+    fn search(self) -> (&'static Engine, ShieldLevel) {
+        let engines: &'static [Engine] = &ENGINES;
+        let chosen = read(self.0, |b| {
+            let (private, id) = b.model.profile()?;
+            Some((&engines[crate::input::engine_index(b.core.store(private), private, id)], b.core.level(private, id, None)?))
+        });
+        chosen.flatten().unwrap_or((&engines[0], ShieldLevel::Lockdown))
+    }
+
+    fn browse(self, step: BrowseStep) {
+        match step {
+            BrowseStep::Load { run, url } => match read(self.0, browse_rules).flatten() {
+                Some(rules) => self.0.root.run(|| drop(spawn(browse_page(self, run, url, rules)))),
+                None => self.0.chat.browse_skipped(self, run),
+            },
+            BrowseStep::Close { run } => drop(run_on_main_thread(move || browse::close(run))),
+        }
+    }
+}
+
+fn browse_rules(b: &Browser) -> Option<Rules> {
+    let (private, id) = b.model.profile()?;
+    Some(Rules {
+        level: b.core.level(private, id, None)?,
+        levels: b.levels_in(private, Some(id)),
+        lists: b.lists(),
+        blocking: b.blocking_in(private, Some(id)),
+    })
+}
+
+async fn browse_page(host: Host, run: u64, url: Url, rules: Rules) {
+    let chat = host.0.chat;
+    let (tx, rx) = oneshot::channel();
+    if run_on_main_thread(move || browse::load(run, url, rules, tx)).await.is_err() {
+        return chat.browse_skipped(host, run);
+    }
+    let (shown, title) = match rx.await {
+        Ok(Seen::Shown(shown, title)) => (shown, title),
+        Ok(_) => return chat.browse_skipped(host, run),
+        Err(_) => return,
+    };
+    let Some(script) = chat.browse_script(host, run, &shown) else { return };
+    let (tx, rx) = oneshot::channel();
+    if run_on_main_thread(move || browse::read(run, script, tx)).await.is_err() {
+        return chat.browse_skipped(host, run);
+    }
+    match rx.await {
+        Ok(Seen::Read(text)) => chat.browse_answered(host, run, &shown, &title, &text),
+        Ok(_) => chat.browse_skipped(host, run),
+        Err(_) => {}
     }
 }
 

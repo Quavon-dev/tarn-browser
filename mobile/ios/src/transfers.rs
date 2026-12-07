@@ -164,7 +164,7 @@ fn live(view: &Weak<Inner>) -> Option<Rc<Inner>> {
 }
 
 fn emit(origin: &Weak<Inner>, data: Value) {
-    let target = live(origin).or_else(|| VIEWS.with(|v| v.borrow().iter().find_map(live)));
+    let target = live(origin).or_else(|| VIEWS.with(|v| v.borrow().iter().filter_map(live).find(|v| !v.props.borrow().browse)));
     match target {
         Some(view) => view.emit("download", data),
         None => UNSENT.with(|u| u.borrow_mut().push(data)),
@@ -196,6 +196,9 @@ pub(crate) fn register(view: &Rc<Inner>) {
 }
 
 pub(crate) fn flush(view: &Rc<Inner>) {
+    if view.props.borrow().browse {
+        return;
+    }
     for data in UNSENT.with(|u| u.take()) {
         view.emit("download", data);
     }

@@ -22,6 +22,7 @@ pub mod assistant;
 pub mod backdrop;
 pub mod backdrop_file;
 pub mod bookmarks;
+pub mod browse;
 pub mod calendar;
 pub mod capture;
 pub mod cert_error;

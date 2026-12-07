@@ -36,6 +36,8 @@ use url::Url;
 use crate::browser::{Browser, Msg};
 use crate::settings::SettingsPane;
 
+mod browse;
+
 actions!(tarn, [ToggleAssistant, Ask, AskPage, AskByVoice]);
 
 pub(crate) const WIDTH: f32 = 340.;
@@ -111,6 +113,8 @@ pub(crate) struct Assistant {
     voice: browser_core::voice::Voice,
     voice_round: u64,
     mic: gpui::FocusHandle,
+    /// Browse for Me's run, while it loads pages (S40).
+    browse: Option<browse::Run>,
     _inputs: [Subscription; 3],
 }
 
@@ -200,6 +204,7 @@ impl Assistant {
             voice: browser_core::voice::Voice::default(),
             voice_round: 0,
             mic: cx.focus_handle(),
+            browse: None,
             _inputs: [submit, search, renamed],
         }
     }
@@ -349,6 +354,7 @@ impl Browser {
 
     fn end_run(&mut self) {
         self.assistant.run = None;
+        self.assistant.browse = None;
         self.assistant.connect = None;
     }
 
@@ -680,6 +686,7 @@ impl Browser {
 
     fn cancel_answer(&mut self, cx: &mut Context<Self>) {
         let Some(session) = self.assistant.session.as_mut().filter(|s| core::view(s).can_cancel) else { return };
+        self.assistant.browse = None;
         let effects = session.apply(Event::Cancel);
         self.run_effects(effects, None, cx);
         self.save_chat();
@@ -1627,6 +1634,13 @@ fn chat(view: &ChatView, b: &Browser, window: &mut Window, cx: &mut Context<Brow
                     )
                 })
                 .when(engine::listen::AVAILABLE, |d| d.child(voice_button(b, cx)))
+                .when(view.can_send && b.browse_offered(), |d| {
+                    d.child(
+                        tab_stop(icon_button("assistant-browse", Icon::Globe, true))
+                            .tooltip(tooltip(browser_core::browse::BUTTON, None))
+                            .on_click(cx.listener(|b, _, _, cx| b.browse_for_me(cx))),
+                    )
+                })
                 .child(div().flex_1())
                 .child(model_chip(b, cx))
                 .child(send),

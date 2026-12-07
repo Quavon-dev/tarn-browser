@@ -37,6 +37,8 @@ pub(crate) struct AppCore {
     /// A browser-data import is reading or writing; only one runs at a time.
     pub importing: Cell<bool>,
     pub themes: RefCell<crate::themes::State>,
+    /// Browse for Me's data stores with their profile, which Shield changes reach as a profile's do.
+    pub browse_stores: RefCell<Vec<(Id, std::rc::Weak<engine::DataStore>)>>,
 }
 
 impl Deref for AppCore {
@@ -180,6 +182,7 @@ pub(crate) fn start(cx: &mut App) -> bool {
         updater,
         importing: Cell::new(false),
         themes: RefCell::default(),
+        browse_stores: RefCell::default(),
     });
     browser_core::theme_fetch::merge_cached_catalog(&core.disk, &crate::themes::catalog_dir());
     crate::themes::remember_withdrawn_repos(&core);

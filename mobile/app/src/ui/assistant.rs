@@ -2,10 +2,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use browser_core::assistant::{Origin, Pill, allowed};
+use browser_core::command::{ENGINES, Engine};
 use browser_core::tabs::{TabChoice, TabKey};
 use nsh_core::prelude::*;
 use shield::ShieldLevel;
-use tarn_nsh_shared::assistant::{self, Platform};
+use tarn_nsh_shared::assistant::{self, BrowseStep, Platform};
 use url::Url;
 
 use super::{Screen, Ui};
@@ -86,6 +87,19 @@ impl assistant::Host for Host {
                 Vec::new()
             }
         });
+    }
+
+    fn search(self) -> (&'static Engine, ShieldLevel) {
+        untracked(|| {
+            self.0.read(|s| {
+                let level = s.model.profile().and_then(|key| s.core.profiles.borrow().get(&key).map(|rt| rt.profile.shield_level));
+                (&ENGINES[s.search_engine()], level.unwrap_or(ShieldLevel::Lockdown))
+            })
+        })
+    }
+
+    fn browse(self, step: BrowseStep) {
+        super::browse::step(self.0, step);
     }
 }
 

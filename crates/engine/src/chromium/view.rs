@@ -59,6 +59,8 @@ struct Tab {
     /// Files this view showed through `load_file`; only they get Open File's credit (S6).
     opened_files: RefCell<std::collections::HashSet<Url>>,
     agent_gate: RefCell<Option<crate::agent_scripts::Gate>>,
+    /// Every download is refused before anything is written (`WebView::refuse_downloads`).
+    no_downloads: Cell<bool>,
     /// The main-frame navigation under way started in the shell, so its redirects may reach a
     /// private address (S10).
     shell_chain: Cell<bool>,
@@ -1444,12 +1446,12 @@ wrap_download_handler! {
 
     impl DownloadHandler {
         fn can_download(&self, _browser: Option<&mut Browser>, _url: Option<&CefString>, _request_method: Option<&CefString>) -> i32 {
-            1
+            i32::from(tab(self.id).is_none_or(|t| !t.no_downloads.get()))
         }
 
         // Returning 1 without running the callback cancels; 0 would hand the download to Chrome.
         fn on_before_download(&self, browser: Option<&mut Browser>, download_item: Option<&mut DownloadItem>, suggested_name: Option<&CefString>, callback: Option<&mut BeforeDownloadCallback>) -> i32 {
-            if let (Some(tab), Some(item), Some(callback)) = (tab(self.id), download_item, callback) {
+            if let (Some(tab), Some(item), Some(callback)) = (tab(self.id).filter(|t| !t.no_downloads.get()), download_item, callback) {
                 let page = browser.and_then(|b| b.main_frame()).and_then(|f| Url::parse(&CefString::from(&f.url()).to_string()).ok());
                 let sink = tab.downloads.get().cloned().unwrap_or_else(|| tab.sink.borrow().clone());
                 tab.downloads_asked.borrow_mut().insert(item.id());
@@ -2418,6 +2420,7 @@ impl WebView {
         tab.filtered.set(opener.filtered.get());
         tab.inspectable.set(opener.inspectable.get());
         *tab.agent_gate.borrow_mut() = opener.agent_gate.borrow().clone();
+        tab.no_downloads.set(opener.no_downloads.get());
         if let Some(downloads) = opener.downloads.get() {
             let _ = tab.downloads.set(downloads.clone());
         }
@@ -2508,6 +2511,7 @@ impl WebView {
             shell_load: RefCell::new(None),
             opened_files: RefCell::default(),
             agent_gate: RefCell::default(),
+            no_downloads: Cell::new(false),
             shell_chain: Cell::new(false),
             last_find: RefCell::new(String::new()),
             select_first: Cell::new(None),
@@ -2869,6 +2873,10 @@ impl WebView {
 
     pub fn set_agent_gate(&self, gate: Option<crate::agent_scripts::Gate>) {
         *self.0.tab.agent_gate.borrow_mut() = gate;
+    }
+
+    pub fn refuse_downloads(&self) {
+        self.0.tab.no_downloads.set(true);
     }
 
     pub fn agent(&self, source: &str, done: impl Fn(String) + 'static) {

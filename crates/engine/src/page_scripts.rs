@@ -219,6 +219,27 @@ pub fn page_text_script(origin: &Url, max_chars: usize) -> Option<String> {
     ))
 }
 
+/// The addresses a search page at `origin` links from its main part (the whole body where it marks
+/// none), one per line in document order, at most 200; empty once the view shows another origin.
+/// Waits up to 5 s for the page's script to draw at least 5 links off its own host. An async
+/// function body for the engine's isolated world.
+pub fn result_links_script(origin: &Url) -> Option<String> {
+    let origin = script_string(&origin.origin().ascii_serialization())?;
+    Some(format!(
+        r"const links = () => {{
+            if (location.origin !== {origin} || !document.body) return [];
+            const root = document.querySelector('main, [role=main]') || document.body;
+            return Array.from(root.querySelectorAll('a[href]'))
+                .map(a => a.href)
+                .filter(h => /^https?:/i.test(h) && h.length <= 2048 && !/[\r\n]/.test(h))
+                .slice(0, 200);
+        }};
+        const off = () => links().filter(h => {{ try {{ return new URL(h).hostname !== location.hostname; }} catch (e) {{ return false; }} }}).length;
+        for (let i = 0; i < 10 && off() < 5; i++) await new Promise(r => setTimeout(r, 500));
+        return links().join('\n');"
+    ))
+}
+
 /// Fetches the first of `urls` that answers with at most `max_bytes`, as base64; an SVG icon is
 /// rasterised to PNG by the engine first. The engine makes the request, so the profile's content
 /// rules, proxy settings and user agent apply; cookies go only to the page's own origin. A

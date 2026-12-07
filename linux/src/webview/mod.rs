@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: The Tarn contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+pub mod browse;
 pub mod ext;
 pub mod filters;
 pub use engine::view_policy as policy;
@@ -156,6 +157,8 @@ struct State {
     no_extensions: Cell<bool>,
     /// The redirect an extension's sign-in window stops at; `None` outside one.
     auth_redirect: RefCell<Option<String>>,
+    opener: RefCell<Option<Url>>,
+    sink: Cell<Option<fn(&State, &str, &JsonValue)>>,
     #[cfg(test)]
     events: RefCell<Vec<(String, JsonValue)>>,
 }
@@ -173,6 +176,9 @@ impl State {
         }
         #[cfg(test)]
         self.events.borrow_mut().push((name.to_owned(), data.clone()));
+        if let Some(sink) = self.sink.get() {
+            sink(self, name, &data);
+        }
         let context = self.context.borrow().clone();
         if let Some(context) = context {
             context.emit(name, data);
@@ -586,11 +592,11 @@ fn decide_response(state: &State, decision: &webkit6::PolicyDecision) -> bool {
         .is_some_and(|v| v.trim_start().to_ascii_lowercase().starts_with("attachment"));
     match (attachment || !response.is_mime_type_supported(), response.is_main_frame_main_resource()) {
         (false, _) => ext::hold(state, response),
-        (true, true) => {
+        (true, true) if state.opener.borrow().is_none() => {
             decision.download();
             true
         }
-        (true, false) => {
+        (true, _) => {
             decision.ignore();
             true
         }
@@ -805,6 +811,16 @@ fn auth_stopped(state: &State, url: &Url, main_frame: bool) -> bool {
     stops
 }
 
+fn browse_refused(state: &State, url: &Url, likely_subframe: bool) -> bool {
+    let refused = state.opener.borrow().is_some()
+        && !(likely_subframe && matches!(url.scheme(), "data" | "about"))
+        && !browser_core::browse::Browse::may_load(url, |u| state.levels.borrow().level(u));
+    if refused {
+        state.emit("blocked", json!({ "url": url.as_str(), "reason": "nav_policy" }));
+    }
+    refused
+}
+
 fn allow_navigation(state: &Rc<State>, web: &WebView, action: &webkit6::NavigationAction, url: &Url, javascript: bool, main_frame: bool) {
     let nav_type = action.navigation_type();
     let form = matches!(nav_type, NavigationType::FormSubmitted | NavigationType::FormResubmitted);
@@ -892,7 +908,9 @@ fn decide_navigation(state: &Rc<State>, web: &WebView, decision: &webkit6::Polic
     let site = state.site(&url);
     let store = engine::nav_policy::StoreNav { redirect, shell_load: from_shell, page_link, clicked: nav_type == NavigationType::LinkClicked && gesture };
     let shell_started = from_shell || step || upgraded.as_ref().is_some_and(|(_, _, user)| *user);
-    if auth_stopped(state, &url, main_frame)
+    let likely_subframe = !from_shell && !gesture && nav_type == NavigationType::Other;
+    if browse_refused(state, &url, likely_subframe)
+        || auth_stopped(state, &url, main_frame)
         || gated(state, &uri, site.blocked, main_frame, from_shell)
         || store_install_intercepted(state, &url, store)
         || agent_held(state, &url, !shell_started, main_frame)
@@ -901,16 +919,17 @@ fn decide_navigation(state: &Rc<State>, web: &WebView, decision: &webkit6::Polic
         return true;
     }
     let page = state.page.borrow().clone();
+    let opener = state.opener.borrow().clone();
     let nav = Navigation {
         url: &url,
         site_filtered: site.filtered,
         filtered: !state.unfiltered.get(),
-        from_shell,
+        from_shell: from_shell && opener.is_none(),
         user_link: (link && gesture) || upgraded.as_ref().is_some_and(|(_, link, _)| *link),
         user_step: step || upgraded.as_ref().is_some_and(|(_, _, step)| *step),
-        page: page.as_ref(),
+        page: opener.as_ref().or(page.as_ref()),
         upgraded: upgraded.is_some(),
-        likely_subframe: !from_shell && !gesture && nav_type == NavigationType::Other,
+        likely_subframe,
         file_open,
     };
     let verdict = policy::navigation(&state.levels.borrow(), state.level.get(), &nav);

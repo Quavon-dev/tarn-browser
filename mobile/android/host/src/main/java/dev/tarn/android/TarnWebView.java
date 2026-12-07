@@ -160,6 +160,7 @@ final class TarnWebView implements NshComponent {
     private volatile String siteExceptions = "[]";
     /** The redirect an extension's sign-in sheet stops at; null outside one. */
     private volatile String authRedirect;
+    private volatile boolean browse;
     // WebView remembers a proceeded certificate per profile; it forgets on the first apply and
     // whenever the exceptions or the levels change, so a removed exception or Lockdown asks again.
     private boolean sslStale = true;
@@ -256,6 +257,10 @@ final class TarnWebView implements NshComponent {
             }
             case "splitLinks" -> {
                 splitLinks = Boolean.TRUE.equals(value);
+                return;
+            }
+            case "browse" -> {
+                browse = Boolean.TRUE.equals(value);
                 return;
             }
             case "authRedirect" -> {
@@ -539,6 +544,7 @@ final class TarnWebView implements NshComponent {
                 int max = args.get("maxChars") instanceof Number n ? n.intValue() : 0;
                 runSync(page == null ? null : Native.pageTextScript(url, max), text -> emit("pageText", "seq", seq, "url", url, "text", text));
             }
+            case "readResultLinks" -> runAsync(page == null ? null : Native.resultLinksScript(url), SCRIPT_WAIT_MS, text -> emit("resultLinks", "seq", seq, "url", url, "text", text));
             case "readSource" -> runSync(page == null ? null : Native.pageSourceScript(url), text -> emit("pageSource", "seq", seq, "url", url, "text", text));
             case "readIconLinks" -> runAsync(page == null ? null : Native.iconLinksScript(url), SCRIPT_WAIT_MS, text -> emit("iconLinks", "seq", seq, "url", url, "text", text));
             case "fetchIcon" -> {
@@ -750,6 +756,12 @@ final class TarnWebView implements NshComponent {
         return lower.endsWith(".") ? lower.substring(0, lower.length() - 1) : lower;
     }
 
+    private boolean browseRefuses(String url) {
+        if (!browse || Native.browseMayLoad(url, levelFor(url))) return false;
+        block(url, "nav_policy");
+        return true;
+    }
+
     private int levelFor(String url) {
         String host = url == null ? null : Uri.parse(url).getHost();
         Integer site = host == null ? null : levels.get(normalHost(host));
@@ -761,7 +773,7 @@ final class TarnWebView implements NshComponent {
     private void apply() {
         applyPosted = false;
         if (destroyed) return;
-        if (!UNSENT.isEmpty()) {
+        if (!browse && !UNSENT.isEmpty()) {
             List<Map<String, Object>> held = new ArrayList<>(UNSENT);
             UNSENT.clear();
             for (Map<String, Object> data : held) emitMap("download", data);
@@ -1542,7 +1554,7 @@ final class TarnWebView implements NshComponent {
     private void download(String url, String userAgent, String disposition, String mime, long length) {
         Page next = pending;
         if (next != null && url.equals(next.url())) endNavigation();
-        if (authRedirect != null) return;
+        if (authRedirect != null || browse) return;
         Page page = top;
         String cookies = null;
         CookieManager manager = profileName == null ? null : Stores.cookies(profileName);
@@ -1579,7 +1591,7 @@ final class TarnWebView implements NshComponent {
     }
 
     private static void deliver(TarnWebView from, Map<String, Object> data) {
-        TarnWebView target = from.destroyed ? LIVE.stream().findFirst().orElse(null) : from;
+        TarnWebView target = from.destroyed ? LIVE.stream().filter(v -> !v.browse).findFirst().orElse(null) : from;
         if (target == null) {
             UNSENT.add(data);
         } else {
@@ -1767,6 +1779,7 @@ final class TarnWebView implements NshComponent {
         public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
             String target = request.getUrl().toString();
             if (authStopped(target, request.isForMainFrame())) return true;
+            if (request.isForMainFrame() && browseRefuses(target)) return true;
             if (!request.isForMainFrame()) return isWeb(target) && Native.listed(target, false, siteExceptions) != null;
             if (!request.isRedirect() && request.hasGesture() && storeLink(target)) return true;
             return !pageNavigation(target, request.isRedirect());
@@ -1775,6 +1788,7 @@ final class TarnWebView implements NshComponent {
         @Override
         public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
             String target = request.getUrl().toString();
+            if (request.isForMainFrame() && browseRefuses(target)) return refused();
             if (isFile(target)) return inFileFolder(target) ? null : refused();
             if (!isWeb(target)) return null;
             int kind = kind(request);

@@ -36,6 +36,10 @@ All notable changes to Tarn are documented in this file. The format is based on
   shown before you send) and rename your pinned tabs (Tidy Tab Titles, sending only their hosts and
   titles, undoable), on every client. Each is its own switch in Settings › Extensions & AI, off
   until you turn it on, and history is never added with CLI all access.
+- Browse for Me on every client, off by default: the assistant searches your search engine, reads
+  up to 6 result pages out of sight, without your cookies, site data or history, and answers with
+  its sources listed. Turn it on in Settings › Extensions & AI; never in a private space, a burner
+  tab or at Lockdown, and never with CLI all access.
 - On macOS, Windows and Linux a link preview can be summarised in the assistant: turn on the
   summary in Settings › Extensions & AI, then click Summarise in the open preview; nothing is sent
   before that click, and never for a local file, a home-network page or a private, burner or

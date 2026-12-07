@@ -5,6 +5,7 @@ mod appearance;
 mod assistant;
 mod bars;
 mod bookmarks;
+mod browse;
 mod calendar;
 mod capture;
 mod cert;
@@ -169,6 +170,7 @@ pub struct Ui {
     pub confirmations: tarn_nsh_shared::confirm::Confirmations,
     pub switcher: Signal<Option<browser_core::switcher::Switcher>>,
     pub chat: tarn_nsh_shared::assistant::Chat,
+    pub browse: Signal<Option<browse::Run>>,
     /// The Settings pane open now; its tab is the one Settings shows.
     pub settings_pane: Signal<tarn_nsh_shared::panes::Pane>,
     pub settings_folds: Signal<Vec<tarn_nsh_shared::panes::Fold>>,
@@ -1149,6 +1151,7 @@ pub fn App() -> impl IntoElement {
         confirmations: tarn_nsh_shared::confirm::confirmations(),
         switcher: signal(None),
         chat: tarn_nsh_shared::assistant::Chat::new(),
+        browse: signal(None),
         settings_pane: signal(tarn_nsh_shared::panes::Pane::Profile),
         settings_folds: signal(Vec::new()),
         opener: signal(Screen::Browse),
@@ -1411,6 +1414,7 @@ pub fn App() -> impl IntoElement {
         .child(extensions::sign_in(ui))
         .child(extensions::servers_prompt(ui))
         .child(extensions::backgrounds(ui))
+        .child(browse::hidden(ui))
         .child(mini_window(ui))
         .child(confirmations)
 }
