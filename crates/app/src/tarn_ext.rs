@@ -40,6 +40,8 @@ pub(crate) const TICK: Duration = Duration::from_secs(5);
 /// How often an idle runtime is looked at again: the first tick after the first extension loads may
 /// come this late, within the 30 s Chrome allows an alarm.
 const IDLE_TICK: Duration = Duration::from_secs(30);
+/// A burst of rule updates compiles one WebKit content rule list, not one per call.
+const RULES_DEBOUNCE: Duration = Duration::from_millis(300);
 const OPTIONS_INSET: f64 = 16.;
 const OPTIONS_TOP: f64 = 48.;
 const OPTIONS_NEEDS_WINDOW: &str = "Open a window of this profile to see the extension's options.";
@@ -948,6 +950,12 @@ fn run(core: &Rc<AppCore>, effects: Effects, cx: &mut App) {
             Effect::ReloadTab { tab, .. } => in_tab_window(cx, tab, |b, key, window, cx| b.reload_as_link(key, window, cx)),
             Effect::ActionChanged(_) => cx.refresh_windows(),
             Effect::ScriptsChanged(profile) => sync_views(core, profile, cx),
+            Effect::RulesChanged(profile) => cx
+                .spawn(async move |cx: &mut AsyncApp| {
+                    cx.background_executor().timer(RULES_DEBOUNCE).await;
+                    cx.update(|cx| apply_rules(&crate::shared::core(cx), profile)).ok();
+                })
+                .detach(),
             Effect::Notify { profile, install_id, id, source, title, message } => {
                 let action = crate::toast::Action::Notification(Box::new((profile, install_id, id)));
                 notify(profile, &format!("{source}: {title} \u{2014} {message}"), action, cx)

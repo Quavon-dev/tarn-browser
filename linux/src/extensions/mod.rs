@@ -338,6 +338,7 @@ fn carry_out(effects: Effects) {
             Effect::ReloadTab { profile, tab } => with(|rt| note(rt, Note::ReloadTab { profile, tab })),
             Effect::ActionChanged(_) => with(|rt| note(rt, Note::Changed)),
             Effect::ScriptsChanged(profile) => with(|rt| rt.push(profile)),
+            Effect::RulesChanged(profile) => with(|rt| rt.push_rules(profile)),
             Effect::OpenSidePanel { profile, install_id } => with(|rt| note(rt, Note::OpenSidePanel { profile, install: install_id })),
             Effect::Notify { profile, install_id, id, source, title, message } => {
                 with(|rt| note(rt, Note::Notify { profile, install: install_id, id, text: format!("{source}: {title} \u{2014} {message}") }))

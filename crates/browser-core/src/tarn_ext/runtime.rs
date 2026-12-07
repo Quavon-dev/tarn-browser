@@ -136,6 +136,8 @@ pub enum Effect<P> {
     ActionChanged(Id),
     /// An install's content scripts changed: the shell gives the profile's views `Runtime::scripts` again.
     ScriptsChanged(Id),
+    /// An install's network rules changed: the shell applies `Runtime::update_rules` again.
+    RulesChanged(Id),
     /// Shows a notification of the extension named `source`, replacing one with the same `id`;
     /// a click or dismissal goes to `Runtime::notification_event`.
     Notify {
@@ -398,6 +400,10 @@ impl<P, I: Clone> Runtime<P, I> {
         package.switch_off(&row.api_switches);
         let p = self.profile(profile);
         p.router.add(&package);
+        if let Some(store) = call.store {
+            p.router.load_dnr(&id, store);
+        }
+        package.rules = p.router.dnr_rules(&id).unwrap_or(package.rules);
         package.serve(&p.resolver);
         let scripts = Rc::new(package.scripts.clone());
         p.loaded.insert(id.clone(), Loaded { package: Rc::new(package), scripts, row, stored, icon });
@@ -577,6 +583,14 @@ impl<P, I: Clone> Runtime<P, I> {
                     l.scripts = Rc::new(package.scripts.clone());
                     l.package = Rc::new(package);
                     Some(Effect::ScriptsChanged(profile))
+                }
+                Out::RulesChanged(install_id) => {
+                    let p = self.profiles.get_mut(&profile)?;
+                    let l = p.loaded.get_mut(&install_id)?;
+                    let mut package = (*l.package).clone();
+                    package.rules = p.router.dnr_rules(&install_id)?;
+                    l.package = Rc::new(package);
+                    Some(Effect::RulesChanged(profile))
                 }
                 Out::Notify { install_id, id, source, title, message } => Some(Effect::Notify { profile, install_id, id, source, title, message }),
                 Out::Unnotify { install_id, id } => Some(Effect::Unnotify { profile, install_id, id }),
@@ -1209,6 +1223,37 @@ mod tests {
         assert!(run(&mut rt, &once).is_empty() && run(&mut rt, &kept).is_empty(), "neither answer holds any more");
         assert!(store.extension_hosts(profile, "aa").unwrap().is_empty());
         assert!(rt.loaded(profile, "aa").unwrap().stored.is_empty());
+    }
+
+    #[test]
+    fn rules_an_install_adds_reach_the_profiles_rule_lists() {
+        let dir = tempfile::tempdir().unwrap();
+        let manifest = json!({"manifest_version": 3, "name": "Blocker", "version": "1", "permissions": ["declarativeNetRequest"],
+            "host_permissions": ["*://*/*"], "background": {"service_worker": "bg.js"}});
+        std::fs::write(dir.path().join("manifest.json"), manifest.to_string()).unwrap();
+        std::fs::write(dir.path().join("bg.js"), "").unwrap();
+        let package = super::super::load(dir.path(), None, "bb", "SEED", &[]).unwrap();
+        let mut rt = Rt::default();
+        rt.insert(
+            InstalledExtension { all_sites: true, source: "official:x".into(), ..row("bb", dir.path()) },
+            package,
+            Vec::new(),
+            None,
+            Reason::Load,
+            &call(),
+        );
+        let now = Instant::now();
+        let open = Policy { every_site: true, ..policy() };
+        assert_eq!(rt.update_rules(1, &open, now), Some(BTreeMap::new()));
+        rt.page_opened(1, "bb", PageKind::Background, "bg", now);
+        let sender = Sender { install_id: "bb".into(), from: From::Page(PageKind::Background), origin: None };
+        let add = r#"{"id":1,"call":"declarativeNetRequest.updateSessionRules","args":[{"addRules":[{"id":1,"action":{"type":"block"},"condition":{"urlFilter":"||ads.test^"}}]}]}"#;
+        let effects = rt.handle(1, &sender, add, &Call { tabs: &[], store: None, policy: &open, now });
+        assert!(effects.iter().any(|e| matches!(e, Effect::RulesChanged(1))));
+        assert!(rt.update_rules(1, &open, now).is_some());
+        assert!(rt.rules(1).unwrap()["bb"].contains("block"));
+        let locked = Policy { level: ShieldLevel::Lockdown, ..open };
+        assert!(rt.handle(1, &sender, add, &Call { tabs: &[], store: None, policy: &locked, now }).is_empty());
     }
 
     #[test]

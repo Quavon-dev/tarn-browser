@@ -17,6 +17,7 @@ use super::patterns::Pattern;
 use super::{Access, Package};
 
 mod apis;
+mod dnr;
 mod extras;
 mod permissions;
 pub use apis::{CookieOp, DOWNLOAD_START, MAX_NOTIFY, auth_redirect, auth_stops};
@@ -182,6 +183,8 @@ pub enum Out {
     ActionChanged(String),
     /// The install's registered content scripts changed (`Router::registered`).
     ScriptsChanged(String),
+    /// The install's network rules changed (`Router::dnr_rules`).
+    RulesChanged(String),
     /// Shows a notification from the extension named `source`, replacing one of the same `id`.
     Notify {
         install_id: String,
@@ -404,6 +407,7 @@ pub struct Router {
     /// Counts the changes to `menus`, for a shell that keeps a tab's `PageMenu`.
     menu_rev: u64,
     registered: HashMap<String, Vec<Registered>>,
+    dnr: HashMap<String, dnr::Dnr>,
     notes: HashMap<String, Vec<String>>,
     next_note: u64,
     notified: HashMap<String, VecDeque<Instant>>,
@@ -473,6 +477,9 @@ impl Router {
 
     pub fn add(&mut self, package: &Package) {
         let m = &package.manifest;
+        if m.dnr.is_some() {
+            self.add_dnr(&package.install_id, &m.rulesets, &package.rules);
+        }
         let title = m.action.as_ref().and_then(|a| a.title.clone()).map_or_else(|| package.name.clone(), |t| super::i18n::localize(&t, &package.messages));
         self.installs.insert(
             package.install_id.clone(),
@@ -526,6 +533,7 @@ impl Router {
         self.alarms.remove(install_id);
         self.menu_rev += u64::from(self.menus.remove(install_id).is_some());
         self.registered.remove(install_id);
+        self.dnr.remove(install_id);
         self.forget_requests(install_id);
         self.runs.retain(|_, r| r.install_id != install_id);
         self.installs.remove(install_id);
@@ -784,6 +792,9 @@ impl Router {
                 result
             }
             c if c.starts_with("scripting.") && page && scripting_allowed => return self.scripting_call(sender, id, c, &arg(0), env),
+            c if c.starts_with("declarativeNetRequest.") && page && self.dnr.contains_key(&sender.install_id) => {
+                return self.dnr_call(sender, id, c, &arg(0), env);
+            }
             "commands.getAll" if page => Ok(self.commands_json(&sender.install_id)),
             c if c.starts_with("permissions.") && page => return self.permissions_call(sender, id, c, &arg(0), env),
             c if page && apis::api_of(c).is_some() => return self.api_call(sender, id, c, args, env),

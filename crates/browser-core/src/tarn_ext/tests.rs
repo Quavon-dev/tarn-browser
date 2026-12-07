@@ -1644,6 +1644,92 @@ fn a_switched_off_api_runs_as_if_the_manifest_lacked_it() {
     assert!(posts(&w.send(CONTENT, set, Instant::now()))[0].1["error"].is_string(), "the call fails like a missing permission");
 }
 
+#[test]
+fn declarative_net_request_adds_dynamic_and_session_rules_under_the_static_caps() {
+    let (dir, package) = package(json!({
+        "declarative_net_request": {"rule_resources": [
+            {"id": "r", "enabled": true, "path": "rules.json"}, {"id": "more", "enabled": false, "path": "more.json"}
+        ]}
+    }));
+    std::fs::write(dir.path().join("more.json"), r#"[{"id":1,"action":{"type":"block"},"condition":{"urlFilter":"||more.test^","resourceTypes":["script"]}}]"#)
+        .unwrap();
+    let store = Store::open_in_memory().unwrap();
+    let profile = store.create_profile("P", "SEED", false).unwrap().id;
+    let mut router = Router::new(profile);
+    router.add(&package);
+    let tabs: [TabInfo; 0] = [];
+    let env = Env { locked: &|_| false, tabs: &tabs, access: &granted, store: Some(&store), now: Instant::now() };
+    let call = |router: &mut Router, call: &str, args: Value| {
+        let message = json!({"id": 3, "call": format!("declarativeNetRequest.{call}"), "args": args}).to_string();
+        let out = router.handle(&Sender { install_id: ID.into(), from: BACKGROUND, origin: None }, &message, &env);
+        (posts(&out).into_iter().find(|(_, v)| v["id"] == 3).unwrap().1, out.contains(&Out::RulesChanged(ID.into())))
+    };
+    let scope = Scope::Every { except: Vec::new() };
+    let filters = |router: &Router| -> Vec<String> {
+        let list = router.dnr_rules(ID).unwrap().content_rules(&scope).unwrap();
+        serde_json::from_str::<Vec<Value>>(&list).unwrap().iter().filter_map(|r| r["trigger"]["url-filter"].as_str().map(str::to_owned)).collect()
+    };
+    let block = |id: i64, filter: &str| json!({"id": id, "action": {"type": "block"}, "condition": {"urlFilter": filter, "resourceTypes": ["image"]}});
+
+    assert_eq!(call(&mut router, "getEnabledRulesets", json!([])).0["result"], json!(["r"]));
+    let (done, changed) = call(&mut router, "updateDynamicRules", json!([{"addRules": [block(7, "||dyn.test^")]}]));
+    assert!(done["error"].is_null() && changed, "{done}");
+    let (done, changed) = call(&mut router, "updateSessionRules", json!([{"addRules": [block(7, "||sess.test^")]}]));
+    assert!(done["error"].is_null() && changed, "ids are unique per set: {done}");
+    assert_eq!(filters(&router).iter().filter(|f| f.contains("dyn") || f.contains("sess") || f.contains("ads")).count(), 3);
+    assert_eq!(call(&mut router, "getDynamicRules", json!([])).0["result"], json!([block(7, "||dyn.test^")]));
+    assert_eq!(call(&mut router, "getSessionRules", json!([{"ruleIds": [8]}])).0["result"], json!([]));
+    let (done, changed) = call(&mut router, "updateDynamicRules", json!([{"addRules": [block(7, "||dup.test^")]}]));
+    assert!(done["error"].as_str().unwrap().contains("unique") && !changed);
+    assert!(call(&mut router, "updateDynamicRules", json!([{"removeRuleIds": [7], "addRules": [block(7, "||dyn2.test^")]}])).0["error"].is_null());
+    for bad in [
+        json!({"id": 9, "action": {"type": "redirect", "redirect": {"url": "https://x.test/"}}}),
+        json!({"id": 9, "priority": 2, "action": {"type": "block"}}),
+        json!({"id": 9, "action": {"type": "modifyHeaders"}}),
+        json!({"id": 9, "action": {"type": "allowAllRequests"}, "condition": {"resourceTypes": ["main_frame"]}}),
+    ] {
+        let (done, changed) = call(&mut router, "updateSessionRules", json!([{"addRules": [bad]}]));
+        assert!(done["error"].is_string() && !changed, "{bad}");
+    }
+    let regexes: Vec<Value> = (100..=100 + shield::dnr::MAX_REGEX_RULES as i64)
+        .map(|id| json!({"id": id, "action": {"type": "block"}, "condition": {"regexFilter": "^https://a"}}))
+        .collect();
+    assert!(call(&mut router, "updateDynamicRules", json!([{"addRules": regexes}])).0["error"].as_str().unwrap().contains("regexFilter"));
+    assert!(call(&mut router, "updateDynamicRules", json!([{"extra": 1}])).0["error"].is_string());
+
+    let (done, changed) = call(&mut router, "updateEnabledRulesets", json!([{"enableRulesetIds": ["more"], "disableRulesetIds": ["r"]}]));
+    assert!(done["error"].is_null() && changed, "{done}");
+    assert!(filters(&router).iter().any(|f| f.contains("more")) && !filters(&router).iter().any(|f| f.contains("ads")));
+    assert_eq!(call(&mut router, "getEnabledRulesets", json!([])).0["result"], json!(["more"]));
+    assert!(call(&mut router, "updateEnabledRulesets", json!([{"enableRulesetIds": ["nope"]}])).0["error"].is_string());
+    let count = call(&mut router, "getAvailableStaticRuleCount", json!([])).0["result"].as_u64().unwrap();
+    assert_eq!(count, shield::dnr::MAX_RULES as u64 - 3);
+    assert_eq!(call(&mut router, "isRegexSupported", json!([{"regex": "a|b"}])).0["result"], json!({"isSupported": false, "reason": "syntaxError"}));
+    assert_eq!(call(&mut router, "isRegexSupported", json!([{"regex": "^https://a"}])).0["result"], json!({"isSupported": true}));
+
+    let mut restarted = Router::new(profile);
+    restarted.add(&package);
+    restarted.load_dnr(ID, &store);
+    let after = filters(&restarted);
+    assert!(after.iter().any(|f| f.contains("dyn2")) && after.iter().any(|f| f.contains("more")), "dynamic rules and enabled rulesets come back: {after:?}");
+    assert!(!after.iter().any(|f| f.contains("sess")), "session rules do not");
+    store.delete_extension(profile, ID).unwrap();
+    assert!(store.extension_storage(profile, &Store::rules_key(ID)).unwrap().is_empty());
+}
+
+#[test]
+fn declarative_net_request_needs_the_permission_and_its_switch() {
+    let mut w = world(json!({"permissions": ["storage"], "declarative_net_request": null}));
+    let now = Instant::now();
+    w.ready(now);
+    assert!(w.call("declarativeNetRequest.getDynamicRules", json!([]), now)["error"].is_string());
+    let (_dir, mut with) = package(json!({}));
+    assert!(with.bootstrap(true).contains("\"dnr\":true"));
+    with.switch_off(&set_api("", "declarativeNetRequest", false));
+    assert!(with.bootstrap(true).contains("\"dnr\":false"));
+    assert!(with.manifest.dnr.is_none() && with.manifest.rulesets.is_empty());
+}
+
 impl World {
     /// The background page started and ready; returns what it heard once ready.
     fn ready(&mut self, now: Instant) -> Vec<(Target, Value)> {

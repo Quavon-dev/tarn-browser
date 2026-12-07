@@ -255,7 +255,11 @@
                 return execute(d, ...rest);
             };
         }
-        if (config.fontSettings) chrome.fontSettings = { getFontList: resolved([]) };
+        if (config.dnr) {
+            const ops = ['getEnabledRulesets', 'updateEnabledRulesets', 'getDynamicRules', 'updateDynamicRules', 'getSessionRules', 'updateSessionRules', 'isRegexSupported', 'getAvailableStaticRuleCount'];
+            chrome.declarativeNetRequest = Object.fromEntries(ops.map(op => [op, api('declarativeNetRequest.' + op)]));
+        }
+        if (config.fontSettings)chrome.fontSettings = { getFontList: resolved([]) };
         if (config.alarms) {
             chrome.alarms = Object.fromEntries(['create', 'get', 'getAll', 'clear', 'clearAll'].map(op => [op, api('alarms.' + op)]));
             chrome.alarms.onAlarm = event(alarmEvents.get('alarms.onAlarm'));

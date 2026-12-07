@@ -196,6 +196,8 @@ impl Package {
         self.off = m.apis.iter().copied().filter(|api| !api_on(switches, api)).collect();
         if !api_on(switches, "declarativeNetRequest") {
             m.rule_files.clear();
+            m.rulesets.clear();
+            m.dnr = None;
             self.rules = shield::dnr::Rules::default();
         }
         self.scripts.bootstrap = self.bootstrap(false);
@@ -224,6 +226,7 @@ impl Package {
             "storage": self.manifest.storage,
             "alarms": self.manifest.alarms,
             "scripting": self.manifest.scripting,
+            "dnr": self.manifest.dnr.is_some(),
             "contextMenus": self.manifest.context_menus,
             "apis": self.manifest.apis,
             "fontSettings": self.manifest.font_settings,
