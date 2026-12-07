@@ -36,6 +36,9 @@ All notable changes to Tarn are documented in this file. The format is based on
 - On iPad and Android tablets with a hardware keyboard, shortcuts can be changed in Settings › Keyboard
   Shortcuts, with the same conflict rules as desktop; undo, copy, paste, select all, find and Escape
   stay with the system.
+- With Developer Mode on, iOS and Android get Responsive Size in the page menu, and on tablets in the
+  toolbar. It shows the page at phone, tablet and laptop widths, scaled to fit, and the last step
+  returns it to its own size.
 - Site scripts on every client: your own JavaScript for a site, run in an isolated world of that
   site's pages only. Off until you turn on Settings › Protection › Sites › Site scripts, each new
   or imported script starts switched off, and none runs in a private space or a burner tab.
