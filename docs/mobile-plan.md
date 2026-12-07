@@ -345,6 +345,7 @@ decisions come from `browser_core::tarn_ext`.
   main-world document-start script can be limited only by origin rules, not by the gate's match patterns,
   `exclude_matches` and grants per frame, so it would style frames the core did not allow. Network rules,
   the action entry, popup, background page and storage still work there.
+  Site scripts (threat model S34) and the Meet script (S37) are off there for the same reason.
 - **Open File.** The `load` prop's `file: true` marks the shell's Open File load (`load_file`, S6). The
   system picker hands over the file's bytes, not its folder, so `browser_core::open_file::stage` copies it
   into a folder of its own under the data folder's `Opened` (a private space's under `Opened/private`,
