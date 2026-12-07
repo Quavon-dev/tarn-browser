@@ -47,8 +47,8 @@ Chromium that Tarn bundles, the update release notes name the Chromium version t
 
 ## Supported versions
 
-Only the latest release receives security fixes; please check that a problem still occurs there
-or on `main`.
+Tarn is in pre-release. Only the latest release receives security fixes; please check that a
+problem still occurs there or on `main`.
 
 Support covers every client in the release (macOS, Windows, Linux, iOS, Android) and lasts until
 the next release is published. From that moment the earlier release receives no more fixes,

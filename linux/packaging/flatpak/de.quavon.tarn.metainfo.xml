@@ -57,7 +57,7 @@
     </screenshot>
   </screenshots>
   <releases>
-    <release version="1.0.0" date="2026-12-07" type="stable">
+    <release version="0.2.0" date="2026-12-07" type="development">
       <description>
         <p>A calmer, more finished look with Glass controls on every client, the start page on every new tab with quick links, bookmarks and backdrops, shorter Settings, Gestures on iOS and Android with ad and tracker blocking there too, optional encrypted sync and more extension support.</p>
       </description>
