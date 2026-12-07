@@ -532,16 +532,22 @@ impl Model {
         self.zone_index(target) + usize::from(below) - usize::from(from_above)
     }
 
+    /// Whether `key` is a tile another space of the profile shows here (Favorites in every
+    /// space); it is changed only from its own space.
+    pub fn foreign(&self, key: TabKey) -> bool {
+        self.tab(key).is_some_and(|t| Some(t.space_id) != self.current_space().map(|s| s.space.id))
+    }
+
     /// Where adding `key` to the tiles or taking it out moves it: to the end of the tiles, or back
     /// to the end of the unpinned tabs.
     pub fn tile_toggle(&self, key: TabKey) -> Option<(TabKind, usize)> {
-        let kind = if self.tab(key)?.kind == TabKind::Tile { TabKind::Ephemeral } else { TabKind::Tile };
+        let kind = if self.tab(key).filter(|_| !self.foreign(key))?.kind == TabKind::Tile { TabKind::Ephemeral } else { TabKind::Tile };
         Some((kind, self.zone_len(kind, None)))
     }
 
     /// Where pinning or unpinning `key` moves it: the other kind, at the end of its loose tabs.
     pub fn pin_toggle(&self, key: TabKey) -> Option<(TabKind, usize)> {
-        let kind = if self.tab(key)?.kind == TabKind::Ephemeral { TabKind::Pinned } else { TabKind::Ephemeral };
+        let kind = if self.tab(key).filter(|_| !self.foreign(key))?.kind == TabKind::Ephemeral { TabKind::Pinned } else { TabKind::Ephemeral };
         Some((kind, self.zone_len(kind, None)))
     }
 
@@ -1709,6 +1715,32 @@ mod tests {
         let private = model.private_space(&core).unwrap();
         model.switch_space(&core, private).unwrap();
         assert!(tiles(&model).is_empty(), "never in a private space");
+    }
+
+    #[test]
+    fn a_favorite_shown_from_another_space_is_changed_from_its_own_space_only() {
+        use crate::sidebar::{DropAt, drop_tab, land_on};
+        let (_dir, core, mut model) = opened();
+        let profile = model.spaces[0].space.profile_id;
+        let (a, b) = (model.spaces[0].space.id, core.disk.create_space(profile, "B", "").unwrap().id);
+        let own = core.disk.create_tab(a, TabKind::Tile, None, "https://a.test/", "").unwrap().id;
+        let foreign = core.disk.create_tab(b, TabKind::Tile, None, "https://b.test/", "").unwrap().id;
+        let loose = core.disk.create_tab(a, TabKind::Ephemeral, None, "https://l.test/", "").unwrap().id;
+        assert!(crate::prefs::FAVORITES_EVERYWHERE.set(&core.disk, true));
+        model.reload_spaces(&core);
+        model.reload_space(&core);
+        let key = |id| TabKey { private: false, id };
+        let (own, foreign, loose) = (key(own), key(foreign), key(loose));
+        assert!(model.tab(foreign).is_some() && model.foreign(foreign) && !model.foreign(own));
+        assert_eq!((model.tile_toggle(foreign), model.pin_toggle(foreign)), (None, None));
+        assert!(model.tile_toggle(own).is_some() && model.pin_toggle(loose).is_some());
+        let before = core.disk.tabs(b).unwrap();
+        assert!(drop_tab(&mut model, &core, foreign, DropAt::zone(TabKind::Ephemeral, None, None)).is_none());
+        let onto_foreign = DropAt::before(&model, foreign).unwrap();
+        assert!(drop_tab(&mut model, &core, loose, onto_foreign).is_none());
+        assert!(land_on(&mut model, &core, own, foreign).is_none() && land_on(&mut model, &core, foreign, own).is_none());
+        assert_eq!(core.disk.tabs(b).unwrap(), before, "the other space's rows are untouched");
+        assert!(drop_tab(&mut model, &core, loose, DropAt::zone(TabKind::Tile, None, None)).is_some(), "an own tab still moves");
     }
 
     #[test]

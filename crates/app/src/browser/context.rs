@@ -95,6 +95,7 @@ impl Browser {
         let rest = self.model.other_tabs(key);
         let state = tab_menu::Tab {
             kind: tab.kind,
+            foreign: self.model.foreign(key),
             active,
             has_link: self.tab_url(key).is_some(),
             engine: (cfg!(feature = "chromium") && !key.private).then(|| (self.tab_web_engine(key), self.web_engine_switch(key).is_some())),

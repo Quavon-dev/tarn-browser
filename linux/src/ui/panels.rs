@@ -651,6 +651,7 @@ fn tab_state(b: &Browser, key: browser_core::tabs::TabKey, spaces: &[(usize, Str
     let targets = b.model.move_targets(&b.core, key);
     Some(tab_menu::Tab {
         kind: tab.kind,
+        foreign: b.model.foreign(key),
         active,
         has_link: b.tab_url(key).is_some(),
         engine: None,

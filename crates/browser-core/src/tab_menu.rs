@@ -48,6 +48,8 @@ pub enum Item {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tab {
     pub kind: TabKind,
+    /// A tile of another space of the profile (Favorites in every space), which only its own space changes.
+    pub foreign: bool,
     pub active: bool,
     pub has_link: bool,
     pub engine: Option<(WebEngine, bool)>,
@@ -74,7 +76,8 @@ pub fn pinnable(kind: TabKind, burner: bool) -> bool {
 pub fn items(tab: &Tab, offered: impl Fn(Command) -> bool) -> Vec<Item> {
     let key = |action: Action| tab.active.then_some(action);
     let command = |command: Command, label: &str, enabled: bool, action: Option<Action>| {
-        offered(command).then(|| Item::Command(command, label.to_owned(), enabled, action.filter(|_| enabled)))
+        (offered(command) && !(tab.foreign && matches!(command, Command::TogglePin | Command::ToggleTile | Command::MoveToSpace(_))))
+            .then(|| Item::Command(command, label.to_owned(), enabled, action.filter(|_| enabled)))
     };
     let ephemeral = tab.kind == TabKind::Ephemeral;
     let engine = tab.engine.and_then(|(current, switchable)| {
@@ -175,6 +178,7 @@ mod tests {
     fn tab(kind: TabKind) -> Tab {
         Tab {
             kind,
+            foreign: false,
             active: true,
             has_link: true,
             engine: None,
@@ -292,6 +296,13 @@ mod tests {
         assert!(unreachable.contains(&"Set Pinned URL to Current Page".to_owned()) && !unreachable.iter().any(|l| l.starts_with("Return to")));
         let tile = labels(&items(&tab(TabKind::Tile), all));
         assert!(tile.contains(&"(Pin Tab)".to_owned()) && tile.contains(&"(Rename)".to_owned()) && tile.contains(&"Remove from Tiles".to_owned()));
+    }
+
+    #[test]
+    fn a_favorite_of_another_space_offers_no_pin_tile_or_move() {
+        let foreign = labels(&items(&Tab { foreign: true, spaces: vec![(1, "Work".into())], ..tab(TabKind::Tile) }, all));
+        assert!(!foreign.iter().any(|l| l.contains("Pin") || l.contains("Tiles") || l.contains("Space") || l.contains("Work")), "{foreign:?}");
+        assert!(foreign.contains(&"Mute Site".to_owned()));
     }
 
     #[test]
