@@ -222,22 +222,6 @@ Reference: `crates/app/src/link_peek.rs` (`open_mini_window`, `link_peek_to_tab`
   (`nsh.json` may not set `UIApplicationSceneManifest`)
 - [x] Android
 
-### Gestures layout (2026-12-01)
-
-What it does: a full-screen layout for touch: one bar with the stacked tabs, a New Tab pill and the
-menu; swipes on it change tabs, open a deck of tab cards or tuck the bar away, and a card dragged up
-out of the deck closes its tab, with haptics and Reduce Motion fades.
-Shared API: `browser_core::layout::Layout::Gesture`, `browser_core::gesture` (swipe and deck decisions,
-`Stills` for in-memory previews).
-Reference: `mobile/app/src/ui/gesture/`.
-
-- [x] iOS
-- [x] Android — same code in `mobile/app`; built, not yet run on an emulator
-- [ ] Linux — a touchscreen layout in `linux/src/ui.rs` behind the same setting, if Linux tablets are
-  to get it; NSH pans and haptics are the same calls
-- [x] macOS — a bar under the page with trackpad swipes and a keyboard-driven deck (`crates/app/src/tab_deck.rs`)
-- [x] Windows — same code in `crates/app`; built by CI, not run
-
 ### Easels (2026-12-07)
 
 What it does: canvases of notes and page clips per profile, kept on the device only; Clip to Easel

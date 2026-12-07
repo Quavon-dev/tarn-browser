@@ -128,6 +128,12 @@ pub fn strip(model: &Model) -> Strip {
     Strip { pinned, tabs }
 }
 
+/// Every tab in the strip's order, the desktop tab deck's cards.
+pub fn deck(model: &Model) -> Vec<TabKey> {
+    let strip = strip(model);
+    strip.pinned.into_iter().chain(strip.tabs).filter(|k| model.tab(*k).is_some()).collect()
+}
+
 /// The most pinned tabs the start page shows under its card.
 pub const START_PINS: usize = 6;
 
@@ -964,6 +970,17 @@ mod tests {
         assert_eq!(shown.pinned, [tile, pinned]);
         assert_eq!(shown.tabs, model.ephemeral_keys());
         assert!(shown.tabs.contains(&a) && shown.tabs.contains(&b));
+    }
+
+    #[test]
+    fn the_deck_lists_pinned_tabs_then_the_others() {
+        let (_dir, core, mut model) = opened();
+        let pinned = tab(&core, &mut model, TabKind::Pinned, None);
+        let loose = tab(&core, &mut model, TabKind::Ephemeral, None);
+        let order = deck(&model);
+        assert_eq!(order.first(), Some(&pinned));
+        assert!(order.contains(&loose));
+        assert_eq!(order.len(), model.tabs.len());
     }
 
     #[test]

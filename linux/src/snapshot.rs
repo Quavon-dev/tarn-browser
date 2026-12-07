@@ -112,6 +112,11 @@ pub struct ViewItem {
 
 pub type SwitcherCard = (TabKey, String, String);
 
+fn card(b: &Browser, key: TabKey) -> SwitcherCard {
+    let (host, title) = b.model.tab(key).map(|t| (crate::ui::host_of(&t.url), browser_core::text::bounded_title(&tab_label(t, b, key)))).unwrap_or_default();
+    (key, host, title)
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct PeekItem {
     pub view: ViewItem,
@@ -206,6 +211,11 @@ pub struct Snapshot {
     pub mini_window: Option<PeekItem>,
     /// The recent-tab switcher's cards (tab, host and title) and the selected one.
     pub switcher: Option<(Vec<SwitcherCard>, usize)>,
+    /// The gestures bar while this window shows it: how many tabs the deck holds and the active
+    /// tab's card.
+    pub gestures: Option<(usize, Option<SwitcherCard>)>,
+    /// The open tab deck's cards and the selected one.
+    pub deck: Option<(Vec<SwitcherCard>, usize)>,
     pub fullscreen: bool,
     pub devtools: bool,
     pub responsive: Option<devkit::responsive::Preset>,
@@ -656,13 +666,12 @@ pub fn snapshot_with(b: &Browser, web_shown: bool, heavy: &HashSet<TabKey>) -> S
         quick_links: b.pref(browser_core::quick_links::SHOW).then(|| (b.core.quick_links(b.model.profile()), b.core.quick_links_editable(b.model.profile()))),
         link_peek,
         mini_window,
-        switcher: b.switcher.as_ref().filter(|open| open.shown).map(|open| {
-            let card = |key: &TabKey| {
-                let (host, title) =
-                    b.model.tab(*key).map(|t| (crate::ui::host_of(&t.url), browser_core::text::bounded_title(&tab_label(t, b, *key)))).unwrap_or_default();
-                (*key, host, title)
-            };
-            (open.order.iter().map(card).collect(), open.index)
+        switcher: b.switcher.as_ref().filter(|open| open.shown).map(|open| (open.order.iter().map(|k| card(b, *k)).collect(), open.index)),
+        gestures: b.gestures_bar().then(|| (b.deck_order().len(), b.model.active.map(|k| card(b, k)))),
+        deck: b.deck.map(|d| {
+            let cards: Vec<SwitcherCard> = b.deck_order().into_iter().map(|k| card(b, k)).collect();
+            let selected = d.selected.min(cards.len().saturating_sub(1));
+            (cards, selected)
         }),
         fullscreen: b.page_fullscreen.is_on(),
         devtools: b.devtools_on(),

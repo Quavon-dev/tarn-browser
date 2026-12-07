@@ -8,6 +8,7 @@ mod assistant;
 mod blocking;
 mod capture;
 mod chrome;
+mod deck;
 mod devtools;
 mod extensions;
 mod groups;
@@ -32,6 +33,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use tarn_nsh_shared::motion::Smooth;
 
+use browser_core::layout::TabPlacement;
 use browser_core::settings::Pressure;
 use browser_core::tabs::TabKey;
 use futures_util::StreamExt;
@@ -348,7 +350,7 @@ fn act_dyn(ui: Ui, f: &mut dyn FnMut(&mut Browser), rebuild: bool) {
         let to_screen = browser_core::split::on_screen(b.shown_split(), b.model.active);
         let panes_move = browser_core::split::follows(&on_screen, &to_screen).then_some((on_screen, to_screen));
         b.model.seen();
-        b.model.loose_first = !b.tabs_on_top();
+        b.model.loose_first = b.tab_placement == TabPlacement::Side;
         b.settle_media(before);
         b.keep_page_fullscreen(overlay, address, find);
         let moved = b.model.active.filter(|k| b.elsewhere.contains(k));
@@ -526,6 +528,9 @@ pub fn read<R>(ui: Ui, f: impl FnOnce(&Browser) -> R) -> Option<R> {
 
 pub fn show(ui: Ui, panel: Panel) {
     let next = if ui.panel.get_untracked() == panel { Panel::None } else { panel };
+    if next != Panel::None {
+        deck::close(ui);
+    }
     ui.css.set(None);
     ui.css_error.set(None);
     ui.shortcut_edit.set(None);
@@ -726,7 +731,8 @@ fn web_views(ui: Ui) -> View {
                     .prop("load", move || {
                         item.with(|v| v.load.as_ref().map_or(JsonValue::Null, |(u, s)| json!({ "url": u, "seq": s, "link": v.link, "file": v.file })))
                     })
-                    .prop("active", move || JsonValue::from(item.with(|v| v.active)))
+                    // Hidden under the deck, as on macOS, so the page lets go of the keyboard.
+                    .prop("active", move || JsonValue::from(item.with(|v| v.active) && ui.snap.with(|s| s.deck.is_none())))
                     .on_native_event(move |event: &NativeEvent| {
                         if &*event.name == browser_core::extensions::STORE_EVENT {
                             extensions::store_link(ui, key, event.data["id"].as_str().unwrap_or_default());
@@ -1751,6 +1757,7 @@ fn shield_chip(ui: Ui) -> nsh_base::ButtonElement {
 }
 
 fn open_palette(ui: Ui) {
+    deck::close(ui);
     ui.new_tab_card.set(false);
     if ui.editing.get_untracked() {
         return ui.address_ref.focus();
@@ -2057,22 +2064,32 @@ pub(super) fn act_everywhere(f: impl FnOnce(&mut Browser)) {
     }
 }
 
-/// Puts every window's tabs in the sidebar or on top, as Settings picks.
-pub(super) fn set_tabs_on_top(top: bool) {
+/// Puts every window's tabs in the sidebar, on top or behind the gestures bar, as Settings picks.
+pub(super) fn set_tab_placement(placement: TabPlacement) {
     for ui in WINDOWS.with_borrow(Vec::clone) {
-        if read(ui, |b| b.tabs_on_top()) == Some(!top) {
-            toggle_tabs_on_top(ui);
+        if read(ui, |b| b.tab_placement) != Some(placement) {
+            place_tabs(ui, placement);
         }
     }
 }
 
-/// Tabs on top hide this window's sidebar; back at the side it shows unless it hides automatically.
-fn toggle_tabs_on_top(ui: Ui) {
-    act(ui, Browser::toggle_tabs_on_top);
+/// Tabs on top or the gestures bar hide this window's sidebar; back at the side it shows unless it
+/// hides automatically.
+fn place_tabs(ui: Ui, placement: TabPlacement) {
+    act(ui, |b| b.place_tabs(placement));
+    placed(ui);
+}
+
+fn toggle_placement(ui: Ui, placement: TabPlacement) {
+    act(ui, |b| b.toggle_placement(placement));
+    placed(ui);
+}
+
+fn placed(ui: Ui) {
     ui.floated.replace(false);
-    let (top, auto_hide) = read(ui, |b| (b.tabs_on_top(), b.auto_hide_sidebar())).unwrap_or_default();
-    ui.slide.set(!top && !auto_hide);
-    ui.sidebar.set(!top && !auto_hide);
+    let (side, auto_hide) = read(ui, |b| (b.tab_placement == TabPlacement::Side, b.auto_hide_sidebar())).unwrap_or_default();
+    ui.slide.set(side && !auto_hide);
+    ui.sidebar.set(side && !auto_hide);
     act(ui, |b| b.sidebar_moved(slide_time()));
     peek::close(ui);
     peek::hide(ui);
@@ -2138,8 +2155,8 @@ fn strip_tab(ui: Ui, item: ReadSignal<snapshot::Row>, track: motion::Track) -> A
 }
 
 fn toggle_sidebar(ui: Ui) {
-    if read(ui, Browser::tabs_on_top) == Some(true) {
-        return toggle_tabs_on_top(ui);
+    if read(ui, |b| b.tab_placement != TabPlacement::Side) == Some(true) {
+        return place_tabs(ui, TabPlacement::Side);
     }
     ui.floated.replace(false);
     ui.sidebar.update(|o| *o = !*o);
@@ -2577,7 +2594,7 @@ fn chip_content(name: &'static str) -> View {
 
 fn start_card(ui: Ui) -> AnyElement {
     when(
-        move || ui.snap.with(|s| s.blank) && ui.panel.get() == Panel::None && !ui.editing.get(),
+        move || ui.snap.with(|s| s.blank && s.deck.is_none()) && ui.panel.get() == Panel::None && !ui.editing.get(),
         move || {
             let opening = motion::Opening::default();
             opening.open();
@@ -3048,9 +3065,16 @@ fn hang_bar(ui: Ui) -> AnyElement {
 
 fn content(ui: Ui) -> View {
     let covered = move || {
-        ui.snap
-            .with(|s| s.blank || s.reader.is_some() || s.blocked.is_some() || s.cert.is_some() || s.https.is_some() || s.json.is_some() || s.switcher.is_some())
-            || ui.panel.get() != Panel::None
+        ui.snap.with(|s| {
+            s.blank
+                || s.reader.is_some()
+                || s.blocked.is_some()
+                || s.cert.is_some()
+                || s.https.is_some()
+                || s.json.is_some()
+                || s.switcher.is_some()
+                || s.deck.is_some()
+        }) || ui.panel.get() != Panel::None
             || ui.editing.get()
     };
     let bare = move || covered() || ui.snap.with(|s| s.split.is_some() || s.fullscreen);
@@ -3072,6 +3096,7 @@ fn content(ui: Ui) -> View {
         .child(themed(move || blocking::cert_page(ui)))
         .child(themed(move || blocking::https_page(ui)))
         .child(switcher::layer(ui))
+        .child(deck::layer(ui))
         .child(
             web_views(ui)
                 .flex_grow(move || if covered() { 0.0_f32 } else { 1.0 })
@@ -3150,7 +3175,7 @@ fn run_action(ui: Ui, action: Action) {
         Action::ShowHistory => show(ui, Panel::History),
         Action::ToggleDownloads => show(ui, Panel::Downloads),
         Action::ToggleSidebar => toggle_sidebar(ui),
-        Action::ToggleTabsOnTop => toggle_tabs_on_top(ui),
+        Action::ToggleTabsOnTop => toggle_placement(ui, TabPlacement::Top),
         Action::NewSpace => show(ui, Panel::NewSpace),
         Action::PrivateSpace => act(ui, |b| b.private_space()),
         Action::Settings => show(ui, Panel::Settings),
@@ -3265,6 +3290,21 @@ fn escape(ui: Ui) {
 }
 
 /// F6 and Shift+F6: moves the keyboard between the page, the address field and the sidebar.
+/// The active tab's page; in split view the pane that has the focus.
+fn active_page(ui: Ui) -> Option<ElementRef> {
+    let focused = read(ui, |b| b.model.active).flatten();
+    let page = ui.snap.with_untracked(|s| {
+        let shown = || s.views.iter().filter(|v| v.active);
+        shown().find(|v| Some(v.key) == focused).or_else(|| shown().next()).map(|v| v.key)
+    });
+    page.and_then(|key| REFS.with_borrow(|refs| refs.get(&(ui.window, key)).map(|(_, r)| *r)))
+}
+
+/// Gives the keyboard to the active tab's page.
+fn focus_page(ui: Ui) {
+    active_page(ui).into_iter().for_each(|r| r.command("focus", JsonValue::Null));
+}
+
 fn cycle_focus(ui: Ui, back: bool) {
     use browser_core::focus::{Region, next_region};
     let editing = ui.editing.get_untracked();
@@ -3275,8 +3315,7 @@ fn cycle_focus(ui: Ui, back: bool) {
     } else {
         Region::Page
     };
-    let page = ui.snap.with_untracked(|s| s.views.iter().find(|v| v.active).map(|v| v.key));
-    let page = page.and_then(|key| REFS.with_borrow(|refs| refs.get(&(ui.window, key)).map(|(_, r)| *r)));
+    let page = active_page(ui);
     let sidebar = ui.sidebar.get_untracked() && !ui.snap.with_untracked(|s| s.fullscreen);
     let to = next_region(from, back, page.is_some(), sidebar);
     if to != Region::Address && editing {
@@ -3284,7 +3323,7 @@ fn cycle_focus(ui: Ui, back: bool) {
     }
     match to {
         Region::Address => open_palette(ui),
-        Region::Page => page.into_iter().for_each(|r| r.command("focus", JsonValue::Null)),
+        Region::Page => focus_page(ui),
         Region::Sidebar => {
             let target = ui.snap.with_untracked(|s| {
                 let order = keyboard_order(s);
@@ -3585,7 +3624,7 @@ fn new_ui(row: SavedWindow, torn: Option<browser_core::tabs::Torn>) -> Ui {
 fn ui_for(window: u64, mut browser: Browser) -> Ui {
     crate::webview::filters::prepare_builtin();
     browser.downloads = BROWSERS.with_borrow(|windows| windows.values().next().map(|b| b.downloads.clone())).unwrap_or_default();
-    let auto_hide = browser.auto_hide_sidebar() || browser.tabs_on_top();
+    let auto_hide = browser.auto_hide_sidebar() || browser.tab_placement != TabPlacement::Side;
     BROWSERS.with_borrow_mut(|windows| windows.insert(window, browser));
     let ui = Ui {
         window,
@@ -3911,6 +3950,7 @@ fn browser_window(ui: Ui) -> AnyElement {
                 .child(prompt_bar(ui))
                 .child(themed(move || find_bar(ui)))
                 .child(content(ui))
+                .child(when(move || !full.get(), move || deck::bar(ui)))
                 .child(when(move || !full.get(), move || themed(move || tools::toast_bar(ui)))),
         )
         .child(when(move || ui.assistant.get() && !full.get(), move || themed(move || assistant::panel(ui))))

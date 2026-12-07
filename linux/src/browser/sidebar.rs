@@ -11,7 +11,7 @@ use super::Browser;
 impl Browser {
     /// Whether the sidebar holds the address field; its top row keeps the navigation in every design.
     pub fn sidebar_chrome(&self) -> bool {
-        self.pref(prefs::SIDEBAR_TOOLBAR) && !self.tabs_on_top()
+        self.pref(prefs::SIDEBAR_TOOLBAR) && self.tab_placement == browser_core::layout::TabPlacement::Side
     }
 
     /// The profile's latest chats, while its AI is on, it is not private and the sidebar shows them.
@@ -66,7 +66,7 @@ mod tests {
         b.set_pref(prefs::SIDEBAR_TOOLBAR, false);
         assert!(!b.sidebar_chrome() && b.pref(prefs::SIDEBAR_CARDS), "the sidebar keeps its cards with the toolbar above the page");
         b.set_pref(prefs::SIDEBAR_TOOLBAR, true);
-        b.toggle_tabs_on_top();
+        b.place_tabs(browser_core::layout::TabPlacement::Top);
         assert!(!b.sidebar_chrome(), "tabs on top keep the toolbar above the page");
     }
 

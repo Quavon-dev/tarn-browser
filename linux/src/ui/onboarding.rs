@@ -148,7 +148,7 @@ fn run(ui: Ui, action: impl FnOnce(&mut Setup, &Target<crate::shortcuts::Linux>)
     }
     ui.setup.set(Some(s));
     if follow.tabs {
-        super::set_tabs_on_top(top);
+        super::set_tab_placement(if top { TabPlacement::Top } else { TabPlacement::Side });
     }
     if follow.theme {
         super::themes_changed();

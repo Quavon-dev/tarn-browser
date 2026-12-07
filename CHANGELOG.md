@@ -14,6 +14,7 @@ All notable changes to Tarn are documented in this file. The format is based on
 - macOS and Windows get the Gestures layout: tabs behind a bar under the page, swipe on it to change
   tabs, swipe up on a Mac trackpad or press its button for a deck of tab cards the keyboard drives.
   Turn it on in Settings › Layout › Tabs, the View menu or the command palette.
+  Linux gets the same bar and tab deck, in Settings › Appearance › Tabs and the command palette.
 - Easels on macOS and Windows: canvases of notes and page clips, kept on this device per profile.
   Clip to Easel takes the visible part of a page, never in a private space, a burner tab or at
   Lockdown; open them from the History menu or the command palette.
@@ -42,6 +43,7 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
+- In the Linux tab menu, Copy Link copies the exact address again, next to Copy Clean Link.
 - Linux no longer opens a blank window at start while it prepares the built-in content rules.
 - A page stuck in a loop under Chromium on macOS no longer keeps its process running after Tarn
   gives up on it.
