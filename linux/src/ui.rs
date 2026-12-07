@@ -386,7 +386,7 @@ fn act_dyn(ui: Ui, f: &mut dyn FnMut(&mut Browser), rebuild: bool) {
             forgotten,
             b.window_request.take(),
         );
-        let pages = std::mem::take(&mut b.assistant_pages);
+        let pages = (std::mem::take(&mut b.assistant_pages), b.peek_summary.take());
         let rebacked = b.themes.window != backing;
         for (_, other) in windows.iter_mut().filter(|(w, _)| **w != ui.window) {
             groups.iter().for_each(|(private, id)| other.model.closed_tabs.forget_group(*private, *id));
@@ -421,8 +421,12 @@ fn act_dyn(ui: Ui, f: &mut dyn FnMut(&mut Browser), rebuild: bool) {
     note_leaving(ui, gone);
     ui.snap.set(snap);
     ui.chat.sync(assistant::Host(ui));
+    let (pages, summary) = pages;
     if !pages.is_empty() {
         assistant::attach(ui, pages);
+    }
+    if let Some((origin, pill)) = summary {
+        assistant::summarise(ui, origin, pill);
     }
     if let Some(icons) = icons {
         ui.icons.set(icons);

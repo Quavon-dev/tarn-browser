@@ -521,11 +521,11 @@ impl Browser {
     /// only attachments is left alone.
     pub(crate) fn summarise_in_chat(&mut self, origin: Origin, pill: Pill, window: &mut Window, cx: &mut Context<Self>) {
         if self.assistant.session.as_ref().is_some_and(|s| core::view(s).can_cancel) {
-            return self.show_toast_as(browser_core::toast::Tone::Info, "Wait for the answer to finish, then Summarise again.", None, cx);
+            return self.show_toast_as(browser_core::toast::Tone::Info, core::SUMMARY_BUSY, None, cx);
         }
         if self.assistant.session.as_ref().is_some_and(|s| core::view(s).rows.is_empty() && !core::view(s).chips.is_empty()) {
             self.toggle_assistant(true, window, cx);
-            return self.show_toast_as(browser_core::toast::Tone::Info, "Send or remove what is attached, then Summarise again.", None, cx);
+            return self.show_toast_as(browser_core::toast::Tone::Info, core::SUMMARY_ATTACHED, None, cx);
         }
         self.toggle_assistant(true, window, cx);
         if self.assistant.session.as_ref().is_none_or(|s| !core::view(s).rows.is_empty()) {

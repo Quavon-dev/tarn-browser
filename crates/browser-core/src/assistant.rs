@@ -32,9 +32,12 @@ pub const NOT_SAVED: &str = "This chat could not be saved: it was deleted or rea
 pub const ASK: &str = "{question}";
 
 /// What a send carries, as every client says it in Settings and the chat.
-pub const SENT: &str = "Nothing is sent until you press Send or a command. A send carries your question, the earlier turns of this chat and only what you attached: a page (its address without query or fragment, its title and text), a note or, with Chat with history on, the history entries you added. Group with Assistant in Clean Up sends the id, site and title of loose tabs, Tidy Tab Titles the site and title of pinned tabs and, on macOS and Windows, Summarise in a link preview that page, only when you press it.";
+pub const SENT: &str = "Nothing is sent until you press Send or a command. A send carries your question, the earlier turns of this chat and only what you attached: a page (its address without query or fragment, its title and text), a note or, with Chat with history on, the history entries you added. Group with Assistant in Clean Up sends the id, site and title of loose tabs, Tidy Tab Titles the site and title of pinned tabs and, on macOS, Windows and Linux, Summarise in a link preview that page, only when you press it.";
 /// Why the assistant does not open in a private space, a burner tab or on a Lockdown page.
 pub const NOT_HERE: &str = "The assistant is not available in a private space, a burner tab or on a Lockdown page.";
+/// Why Summarise in a link preview waits: an answer streams, or the chat holds pills not yet sent.
+pub const SUMMARY_BUSY: &str = "Wait for the answer to finish, then Summarise again.";
+pub const SUMMARY_ATTACHED: &str = "Send or remove what is attached, then Summarise again.";
 /// Why a send to the Claude API stopped before anything was sent.
 pub const NOT_CONNECTED: &str = "Connect a Claude API key in Settings › Extensions & AI first.";
 

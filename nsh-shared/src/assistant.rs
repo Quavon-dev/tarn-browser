@@ -56,6 +56,8 @@ pub struct Platform {
     /// The system's on-device model and its name, which answers commands in place of the Claude
     /// API where it can; none where the client has none.
     pub on_device: Option<(&'static dyn ai::LocalModel, &'static str)>,
+    /// Whether the client has a link preview with Summarise, whose switch Settings then shows.
+    pub link_preview: bool,
 }
 
 pub trait Host: Copy + 'static {
@@ -475,6 +477,45 @@ impl Chat {
         {
             self.question.set(format!("/{name} "));
         }
+    }
+
+    /// Summarise in a link preview (S39): a chat that holds only the previewed page, from `origin`
+    /// at the preview's level, sends Summarize on it and is never saved. A chat with turns gives
+    /// way to a new one that keeps the typed question; the error is the notice to show.
+    pub fn summarise<H: Host>(self, host: H, origin: Origin, pill: Pill) -> Result<(), &'static str> {
+        let Pill::Page { url, .. } = &pill else { return Err(browser_core::assistant::NOT_HERE) };
+        let window = host.origin().is_some_and(|o| allowed(o) && o.profile == origin.profile);
+        let offered = window && Url::parse(url).is_ok_and(|u| host.with_store(|s| browser_core::ai_features::summary_offered(s, origin, &u)));
+        if !offered || !self.open(host) {
+            return Err(browser_core::assistant::NOT_HERE);
+        }
+        let shown = self.view.get_untracked();
+        if shown.as_ref().is_some_and(|v| v.can_cancel) {
+            return Err(browser_core::assistant::SUMMARY_BUSY);
+        }
+        if shown.as_ref().is_some_and(|v| v.rows.is_empty() && !v.chips.is_empty()) {
+            return Err(browser_core::assistant::SUMMARY_ATTACHED);
+        }
+        if shown.is_some_and(|v| !v.rows.is_empty()) {
+            let typed = self.question.get_untracked();
+            self.finish(host);
+            self.close();
+            if !self.open(host) {
+                return Err(browser_core::assistant::NOT_HERE);
+            }
+            self.question.set(typed);
+        }
+        if !self.session.with(|s| s.as_mut().is_some_and(|(_, s)| s.summarise(origin, pill))) {
+            self.render();
+            return Err(browser_core::assistant::NOT_HERE);
+        }
+        let on = ai_on(host, origin.profile);
+        self.history_check(host);
+        let effects =
+            self.session.with(|s| s.as_mut().map(|(_, s)| s.send("", commands::SUMMARY_PROMPT, now(), origin, on, |u| host.level_of(u)))).unwrap_or_default();
+        self.effects_for(host, effects, true);
+        self.save(host);
+        Ok(())
     }
 
     /// Where a send comes from now and whether the profile's AI switch is on; none without a chat.
@@ -1040,15 +1081,17 @@ pub fn settings_pane<H: Host>(host: H, chat: Chat, folds: Signal<Vec<Fold>>, mor
                         .child(section_with("What is sent", ""))
                         .child(group().p_3().child(hint(SENT)))
                         .child(section_with("Features", "Each sends more than your question; off until you turn it on."))
-                        .child(group().children(AiFeature::ALL.into_iter().filter(|f| !f.needs_link_preview()).map(|feature| {
-                            let on = host.with_store(|s| s.ai_feature(profile, feature.key()));
-                            let flip = move || {
-                                host.with_store(|s| feature.set(s, profile, !on));
-                                host.changed();
-                                bump();
-                            };
-                            described(switch_row(feature.label(), move || on, flip), feature.detail())
-                        })))
+                        .child(group().children(AiFeature::ALL.into_iter().filter(|f| host.platform().link_preview || !f.needs_link_preview()).map(
+                            |feature| {
+                                let on = host.with_store(|s| s.ai_feature(profile, feature.key()));
+                                let flip = move || {
+                                    host.with_store(|s| feature.set(s, profile, !on));
+                                    host.changed();
+                                    bump();
+                                };
+                                described(switch_row(feature.label(), move || on, flip), feature.detail())
+                            },
+                        )))
                 })
                 .child(section_with("More", ""))
                 .child({
@@ -1759,7 +1802,7 @@ mod tests {
     }
 
     fn platform(secrets: &'static FakeSecrets, on_device: Option<(&'static dyn ai::LocalModel, &'static str)>) -> Platform {
-        Platform { secrets, transport: || unreachable!(), keyring: "test", ollama_gap: None, on_device }
+        Platform { secrets, transport: || unreachable!(), keyring: "test", ollama_gap: None, on_device, link_preview: false }
     }
 
     fn ask(backend: &Backend, secrets: &'static FakeSecrets) -> (Result<String, AiError>, Vec<(String, String)>) {
@@ -1871,9 +1914,19 @@ mod tests {
     #[derive(Clone, Copy)]
     struct Window;
 
+    static NO_KEYS: FakeSecrets = FakeSecrets(Mutex::new(None));
+    static NO_NETWORK: Platform = Platform {
+        secrets: &NO_KEYS,
+        transport: || unreachable!(),
+        keyring: "test",
+        ollama_gap: Some("no network in tests"),
+        on_device: None,
+        link_preview: false,
+    };
+
     impl Host for Window {
         fn platform(self) -> &'static Platform {
-            unreachable!()
+            &NO_NETWORK
         }
         fn with_store<R>(self, f: impl FnOnce(&Store) -> R) -> R {
             STORE.with(f)
@@ -1992,6 +2045,61 @@ mod tests {
         chat.question.set("my draft".into());
         chat.offer_page(Window, shown, page(), commands::SUMMARIZE);
         assert_eq!(chat.question.get_untracked(), "my draft", "a draft is kept");
+        SHOWN.set(None);
+    }
+
+    #[test]
+    fn summarise_starts_nothing_where_it_is_not_offered_or_the_chat_holds_unsent_pills() {
+        let work = STORE.with(|s| s.create_profile("peek", "peek", false).and_then(|p| s.set_profile_ai(p.id, true).map(|()| p.id)).unwrap());
+        let runtime = nsh_core::element::Runtime::default();
+        let _entered = runtime.enter();
+        let shown = Origin { profile: work, kind: ProfileKind::Normal, level: ShieldLevel::Standard };
+        let page = |url: &str| Pill::Page { url: url.into(), title: "A".into(), text: "body".into() };
+        let chat = Chat::new();
+        SHOWN.set(Some(shown));
+        let not_here = Err(browser_core::assistant::NOT_HERE);
+        assert_eq!(chat.summarise(Window, shown, page("https://news.test/a")), not_here, "off until its switch is on");
+        assert!(STORE.with(|s| AiFeature::Summary.set(s, work, true)));
+        assert_eq!(chat.summarise(Window, shown, page("http://192.168.1.2/")), not_here, "never a home-network page");
+        assert_eq!(chat.summarise(Window, Origin { level: ShieldLevel::Lockdown, ..shown }, page("https://news.test/a")), not_here, "nor a Lockdown one");
+        SHOWN.set(Some(Origin { kind: ProfileKind::Private, ..shown }));
+        assert_eq!(chat.summarise(Window, shown, page("https://news.test/a")), not_here, "nor where the window's chat may not start");
+        SHOWN.set(Some(shown));
+        assert!(chat.view.get_untracked().is_none_or(|v| v.chips.is_empty() && v.rows.is_empty()), "a refusal attaches nothing");
+        assert!(chat.open(Window));
+        chat.attach(Window, shown, page("https://news.test/b"));
+        assert_eq!(chat.summarise(Window, shown, page("https://news.test/a")), Err(browser_core::assistant::SUMMARY_ATTACHED));
+        assert_eq!(chat.view.get_untracked().unwrap().chips.len(), 1, "what the user attached stays as it was");
+        SHOWN.set(None);
+    }
+
+    #[test]
+    fn summarise_sends_the_page_alone_in_a_new_chat_that_keeps_the_typed_question_and_is_never_saved() {
+        let work = STORE.with(|s| {
+            let p = s.create_profile("peek2", "peek2", false).unwrap().id;
+            s.set_profile_ai(p, true).unwrap();
+            assert!(AiFeature::Summary.set(s, p, true) && settings::set_provider(s, Provider::Ollama));
+            p
+        });
+        let runtime = nsh_core::element::Runtime::default();
+        let _entered = runtime.enter();
+        let shown = Origin { profile: work, kind: ProfileKind::Normal, level: ShieldLevel::Standard };
+        let page = |url: &str| Pill::Page { url: url.into(), title: "A".into(), text: "body".into() };
+        let chat = Chat::new();
+        SHOWN.set(Some(shown));
+        assert!(chat.open(Window));
+        chat.question.set("first".into());
+        chat.send(Window, ASK);
+        let asked = chat.saved();
+        assert!(asked.is_some() && chat.view.get_untracked().is_some_and(|v| !v.rows.is_empty()), "a chat with a turn");
+        chat.question.set("my draft".into());
+        assert_eq!(chat.summarise(Window, shown, page("https://news.test/a")), Ok(()));
+        let view = chat.view.get_untracked().unwrap();
+        assert_eq!(view.chips, ["Page 1: A"], "the chat holds only the page");
+        assert!(view.rows.len() == 1 && view.rows[0].text.starts_with("Summarize Page 1"), "and sent Summarize on it: {view:?}");
+        assert_eq!(chat.saved(), None, "which is never saved");
+        assert_eq!(chat.question.get_untracked(), "my draft", "the typed question stays");
+        assert!(STORE.with(|s| s.chat(work, asked.unwrap()).unwrap().is_some()), "the chat in use stays saved");
         SHOWN.set(None);
     }
 

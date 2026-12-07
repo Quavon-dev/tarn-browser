@@ -68,7 +68,7 @@ impl AiFeature {
         store.profile(profile).is_ok_and(|p| p.ai_enabled) && store.ai_feature(profile, self.key()) && (self == AiFeature::TidyTitles || !all_access())
     }
 
-    /// Whether the feature needs a link preview, which only macOS and Windows offer it from so far.
+    /// Whether the feature needs a link preview, which iOS and Android do not offer it from yet.
     pub fn needs_link_preview(self) -> bool {
         self == AiFeature::Summary
     }

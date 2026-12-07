@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: The Tarn contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use browser_core::assistant::{Origin, Pill};
 use browser_core::https_page::{Failure, HttpsPage, Upgrade};
 use browser_core::prompts::Prompt;
 use browser_core::tabs::TabKey;
@@ -33,6 +34,8 @@ pub struct LinkPeek {
     pub auth: Option<(u64, String)>,
     /// The page's `alert`, `confirm` or `prompt`, asked in the peek's own card.
     pub prompt: Option<Prompt>,
+    /// The read Summarise asked of the page, by its sequence number.
+    pub reading: Option<u64>,
 }
 
 impl Browser {
@@ -97,6 +100,7 @@ impl Browser {
             link,
             auth: None,
             prompt: None,
+            reading: None,
         });
     }
 
@@ -130,7 +134,45 @@ impl Browser {
         self.link_peek = None;
     }
 
+    /// Where Summarise may send the page the peek shows now (S39): never in a mini window or a
+    /// private space, only where the window's own chat may start, at the page's own level.
+    pub fn peek_summary_origin(&self) -> Option<(Origin, Url)> {
+        let peek = self.link_peek.as_ref().filter(|p| !p.profile.0 && !self.mini_window())?;
+        let url = Url::parse(&peek.url).ok()?;
+        let window = self.assistant_origin().filter(|o| o.profile == peek.profile.1 && browser_core::assistant::allowed(*o))?;
+        let level = self.core.level(false, peek.profile.1, Some(&url)).unwrap_or(ShieldLevel::Lockdown);
+        let origin = Origin { level, ..window };
+        browser_core::ai_features::summary_offered(&self.core.disk, origin, &url).then_some((origin, url))
+    }
+
+    /// Summarise in the peek: reads the page it shows for the chat; the text arrives in `peek_summary`.
+    pub fn summarise_peek(&mut self) {
+        if self.peek_summary_origin().is_none() {
+            return;
+        }
+        let seq = self.next_seq();
+        if let Some(peek) = self.link_peek.as_mut() {
+            peek.reading = Some(seq);
+        }
+        self.peek_outbox.push(("readText", json!({ "seq": seq, "maxChars": store::MAX_HISTORY_TEXT })));
+    }
+
+    /// The text Summarise asked for, kept while the same peek still shows that address and still offers Summarise.
+    fn peek_text(&mut self, data: &Value) {
+        let Some(peek) = self.link_peek.as_mut().filter(|p| p.reading.is_some() && p.reading == data["seq"].as_u64()) else { return };
+        peek.reading = None;
+        let (url, title) = (peek.url.clone(), peek.title.clone());
+        let Some((origin, _)) = self.peek_summary_origin() else { return };
+        if browser_core::assistant::read_here(data["url"].as_str().unwrap_or_default(), Some(&url)) {
+            let text = data["text"].as_str().unwrap_or_default().to_owned();
+            self.peek_summary = Some((origin, Pill::Page { url, title, text }));
+        }
+    }
+
     pub fn on_peek_event(&mut self, name: &str, data: &Value) {
+        if name == "pageText" {
+            return self.peek_text(data);
+        }
         let text = |k: &str| data[k].as_str().unwrap_or_default().to_owned();
         let auth = self.link_peek.as_ref().is_some_and(|p| p.auth.is_some());
         match name {

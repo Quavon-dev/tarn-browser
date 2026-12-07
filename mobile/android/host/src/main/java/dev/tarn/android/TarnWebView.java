@@ -19,6 +19,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
+import android.webkit.ClientCertRequest;
 import android.webkit.CookieManager;
 import android.webkit.GeolocationPermissions;
 import android.webkit.HttpAuthHandler;
@@ -147,6 +148,7 @@ final class TarnWebView implements NshComponent {
     private PageText findCache;
     private long findUsed;
     private Extensions extensions;
+    private Translation.World translation;
     private volatile String ruleStore;
     private volatile String certExceptions = "[]";
     private volatile String siteExceptions = "[]";
@@ -559,6 +561,11 @@ final class TarnWebView implements NshComponent {
                     search.accept(text);
                 });
             }
+            case "translationStep" -> {
+                String body = page == null || locked() || translation == null ? null : Native.translationStep(new JSONObject(args).toString());
+                if (translation == null) emit("translationStep", "seq", seq, "url", url, "text", "");
+                else translation.run(body, SCRIPT_WAIT_MS, text -> emit("translationStep", "seq", seq, "url", url, "text", text));
+            }
             case "insertText" -> {
                 String text = Prompts.text(args, "text");
                 String body = page == null || text == null ? null : Native.insertTextScript(text);
@@ -822,6 +829,7 @@ final class TarnWebView implements NshComponent {
         profileName = name;
         builtStore = store;
         ruleStore = store;
+        translation = new Translation.World(view);
         extensions = new Extensions(view, new Extensions.Owner() {
             @Override
             public String tab() {
@@ -965,6 +973,8 @@ final class TarnWebView implements NshComponent {
         findCache = null;
         if (extensions != null) extensions.clear();
         extensions = null;
+        if (translation != null) translation.clear();
+        translation = null;
         ruleStore = null;
         if (web == null) return;
         PageView old = web;
@@ -1918,6 +1928,24 @@ final class TarnWebView implements NshComponent {
                     handler.cancel();
                 }
             }, data);
+        }
+
+        @Override
+        public void onReceivedClientCertRequest(WebView view, ClientCertRequest request) {
+            Page page = pending != null ? pending : top;
+            Page shown = top;
+            String host = request.getHost();
+            String challenge = "https://" + (host.contains(":") && !host.startsWith("[") ? "[" + host + "]" : host) + ":" + request.getPort() + "/";
+            String origin = origin(challenge);
+            boolean known = ClientCertificates.answered(builtStore, request);
+            int failures = known ? 0 : authAttempts.getOrDefault(origin, 0);
+            if (view != web || page == null || !known && !active || shown != null && !sameSchemeAndPort(page.url(), shown.url())
+                    || !Native.mayAskCredentials(challenge, page.url(), failures)) {
+                request.ignore();
+                return;
+            }
+            if (!known) authAttempts.put(origin, failures + 1);
+            ClientCertificates.choose(view, builtStore, request);
         }
 
         @Override

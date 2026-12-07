@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use browser_core::assistant::{Origin, Pill};
 use browser_core::tabs::{TabChoice, TabKey};
+use browser_core::toast::Tone;
 use nsh_core::prelude::*;
 use shield::ShieldLevel;
 use tarn_nsh_shared::assistant::{self, Platform};
@@ -20,7 +21,8 @@ fn transport() -> Arc<dyn ai::Transport> {
     Arc::new(ai::UreqTransport)
 }
 
-static PLATFORM: Platform = Platform { secrets: &ai::secrets::Keyring, transport, keyring: "the Secret Service keyring", ollama_gap: None, on_device: None };
+static PLATFORM: Platform =
+    Platform { secrets: &ai::secrets::Keyring, transport, keyring: "the Secret Service keyring", ollama_gap: None, on_device: None, link_preview: true };
 
 #[derive(Clone, Copy)]
 pub struct Host(pub Ui);
@@ -87,6 +89,24 @@ pub fn open(ui: Ui, page: bool) {
     ui.assistant.set(true);
     if page {
         assistant::Host::read_page(host);
+    }
+}
+
+/// Summarise in a link peek: the chat opens beside the page in place of the peek and summarises
+/// the page read for it, or says why it cannot.
+pub fn summarise(ui: Ui, origin: Origin, pill: Pill) {
+    match ui.chat.summarise(Host(ui), origin, pill) {
+        Ok(()) => {
+            ui.assistant.set(true);
+            act(ui, Browser::close_link_peek);
+        }
+        Err(why) => {
+            let tone = if why == browser_core::assistant::NOT_HERE { Tone::Warning } else { Tone::Info };
+            if why == browser_core::assistant::SUMMARY_ATTACHED {
+                ui.assistant.set(true);
+            }
+            act(ui, |b| b.show_toast_as(tone, why, None));
+        }
     }
 }
 
