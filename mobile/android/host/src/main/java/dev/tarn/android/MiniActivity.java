@@ -82,6 +82,7 @@ public final class MiniActivity extends Activity {
         Button open = new Button(this);
         open.setText("Open in Tarn");
         open.setOnClickListener(v -> {
+            page.web.park();
             page.emit("open");
             startActivity(new Intent(this, BrowserActivity.class).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT));
         });

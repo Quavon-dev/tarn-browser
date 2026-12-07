@@ -658,7 +658,7 @@ fn page_props(page: NativeView, ui: Ui, item: impl Fn() -> ViewProps + Copy + 's
         .prop("splitLinks", move || json!(ui.wide()))
         .prop("assistantMenu", move || json!(item().assistant))
         .prop("extensionMenu", move || item().extension_menu)
-        .prop("load", move || item().load.map_or(Value::Null, |l| json!({ "url": l.url, "seq": l.seq, "opener": l.opener, "file": l.file })))
+        .prop("load", move || item().load.map_or(Value::Null, |l| json!({ "url": l.url, "seq": l.seq, "opener": l.opener, "file": l.file, "adopt": l.adopt })))
 }
 
 /// The page of a link from another app, which the platform shows in a window of its own with its
