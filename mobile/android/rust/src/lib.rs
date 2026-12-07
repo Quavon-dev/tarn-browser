@@ -237,6 +237,18 @@ pub extern "system" fn Java_dev_tarn_android_Native_pageTextScript(mut env: JNIE
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_tarn_android_Native_resultLinksScript(mut env: JNIEnv, _: JClass, page: JString) -> jstring {
+    let script = string(&mut env, &page).and_then(|p| url::Url::parse(&p).ok()).and_then(|u| engine::page_scripts::result_links_script(&u));
+    java_string(&mut env, script)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_tarn_android_Native_browseMayLoad(mut env: JNIEnv, _: JClass, url: JString, site: jint) -> jboolean {
+    let url = string(&mut env, &url).and_then(|u| url::Url::parse(&u).ok());
+    url.is_some_and(|u| browser_core::browse::Browse::may_load(&u, |_| policy::level(site))).into()
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_tarn_android_Native_pageSourceScript(mut env: JNIEnv, _: JClass, page: JString) -> jstring {
     let script = string(&mut env, &page)
         .and_then(|p| url::Url::parse(&p).ok())

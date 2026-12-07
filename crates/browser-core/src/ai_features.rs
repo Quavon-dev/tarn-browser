@@ -22,16 +22,18 @@ pub enum AiFeature {
     History,
     TidyTitles,
     Summary,
+    Browse,
 }
 
 impl AiFeature {
-    pub const ALL: [AiFeature; 3] = [AiFeature::History, AiFeature::TidyTitles, AiFeature::Summary];
+    pub const ALL: [AiFeature; 4] = [AiFeature::History, AiFeature::TidyTitles, AiFeature::Summary, AiFeature::Browse];
 
     pub fn key(self) -> &'static str {
         match self {
             AiFeature::History => "history",
             AiFeature::TidyTitles => "tidy_titles",
             AiFeature::Summary => "link_summary",
+            AiFeature::Browse => "browse_for_me",
         }
     }
 
@@ -40,6 +42,7 @@ impl AiFeature {
             AiFeature::History => "Chat with history",
             AiFeature::TidyTitles => "Tidy Tab Titles",
             AiFeature::Summary => "Summarise link previews",
+            AiFeature::Browse => crate::browse::BUTTON,
         }
     }
 
@@ -55,11 +58,14 @@ impl AiFeature {
             AiFeature::Summary => {
                 "Adds Summarise to a link preview: when you click it, the previewed page's address without query or fragment, its title and text go to the assistant's provider, and the summary shows in the chat. Never for a local file, a home-network page or a private, burner or Lockdown page, and not while a CLI runs with all access."
             }
+            AiFeature::Browse => {
+                "Adds Browse for Me to the chat: when you press it, your question goes to your search engine, and up to 6 result pages load out of sight at this profile's Shield level, without its cookies or site data and without adding to its history. Their addresses without query or fragment, titles and text then go with your question to the assistant's provider. A chat that used it is not saved. Never in a private space, a burner tab, at Lockdown or for a local file or home-network page, and not while a CLI runs with all access."
+            }
         }
     }
 
-    /// Whether `profile` may use it now: AI on, the feature switched on, and for history no CLI
-    /// with all access, which would run with what the question carries (S17).
+    /// Whether `profile` may use it now: AI on, the feature switched on, and except for Tidy Tab
+    /// Titles no CLI with all access, which would run with what the question carries (S17).
     pub fn on(self, store: &Store, profile: Id) -> bool {
         let all_access = || {
             let provider = settings::provider(store);
@@ -96,6 +102,9 @@ pub fn before_send(store: &Store, session: &mut crate::assistant::Session) {
     }
     if !AiFeature::Summary.on(store, session.profile()) {
         session.drop_summary();
+    }
+    if !AiFeature::Browse.on(store, session.profile()) {
+        session.drop_browsed();
     }
 }
 

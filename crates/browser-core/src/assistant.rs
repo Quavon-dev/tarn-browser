@@ -18,6 +18,7 @@ const MAX_URL_BYTES: usize = 2048;
 const MAX_NOTICE_BYTES: usize = 300;
 const TAG: &str = "tarn-block";
 const WAIT: &str = "Wait a moment before sending again.";
+const BROWSED_DROPPED: &str = "What Browse for Me read was removed from this chat: Browse for Me is off or a CLI has all access.";
 const SUMMARY_DROPPED: &str = "The previewed page and its summary were removed from this chat: Summarise is off or a CLI has all access.";
 const NO_HISTORY: &str = "Nothing in your history matches what you typed.";
 const HISTORY_FIRST: &str = "Type what to look for in your history, then press Add Matching History.";
@@ -32,7 +33,7 @@ pub const NOT_SAVED: &str = "This chat could not be saved: it was deleted or rea
 pub const ASK: &str = "{question}";
 
 /// What a send carries, as every client says it in Settings and the chat.
-pub const SENT: &str = "Nothing is sent until you press Send or a command. A send carries your question, the earlier turns of this chat and only what you attached: a page (its address without query or fragment, its title and text), a note or, with Chat with history on, the history entries you added. Group with Assistant in Clean Up sends the id, site and title of loose tabs, Tidy Tab Titles the site and title of pinned tabs and, on macOS and Windows, Summarise in a link preview that page, only when you press it.";
+pub const SENT: &str = "Nothing is sent until you press Send or a command. A send carries your question, the earlier turns of this chat and only what you attached: a page (its address without query or fragment, its title and text), a note or, with Chat with history on, the history entries you added. Group with Assistant in Clean Up sends the id, site and title of loose tabs, Tidy Tab Titles the site and title of pinned tabs, Browse for Me the pages it read for your question and, on macOS and Windows, Summarise in a link preview that page, only when you press it.";
 /// Why the assistant does not open in a private space, a burner tab or on a Lockdown page.
 pub const NOT_HERE: &str = "The assistant is not available in a private space, a burner tab or on a Lockdown page.";
 /// Why a send to the Claude API stopped before anything was sent.
@@ -255,6 +256,13 @@ struct Attached {
 }
 
 #[derive(Clone, Debug)]
+struct Browsed {
+    /// Where the first question it answered sits in `history`.
+    since: usize,
+    pages: Vec<String>,
+}
+
+#[derive(Clone, Debug)]
 pub struct Session {
     profile: Id,
     /// The saved chat this session continues; none until its first answer is saved.
@@ -272,6 +280,10 @@ pub struct Session {
     summary: Option<String>,
     /// A chat Summarise started, which is never saved.
     unsaved: bool,
+    /// What Browse for Me gave this chat, while the chat holds it.
+    browsed: Option<Browsed>,
+    /// While Browse for Me loads pages for the next send.
+    browsing: bool,
 }
 
 impl Session {
@@ -291,6 +303,8 @@ impl Session {
             removed: Vec::new(),
             summary: None,
             unsaved: false,
+            browsed: None,
+            browsing: false,
         })
     }
 
@@ -516,6 +530,77 @@ impl Session {
         self.refreshed(vec![Effect::Render]);
     }
 
+    /// Shows `text` as the chat's notice, such as why Browse for Me did not start.
+    pub fn notify(&mut self, text: &str) -> Vec<Effect> {
+        self.notice = Some(text.to_owned());
+        vec![Effect::Render]
+    }
+
+    /// Shows what Browse for Me does while its pages load, and holds sends until `browse_send`;
+    /// `None` when the run ended without a send.
+    pub fn browsing(&mut self, status: Option<String>) -> Vec<Effect> {
+        self.browsing = status.is_some();
+        self.notice = status;
+        vec![Effect::Render]
+    }
+
+    /// Sends `question` with the pages Browse for Me read, which stay attached in place of any it
+    /// read before, so a retry or a follow-up has them too; each answer while they are attached
+    /// lists their origins once done (S40). Such a chat is never saved, as one Summarise started,
+    /// so what the pages gave cannot outlive `drop_browsed`.
+    pub fn browse_send(
+        &mut self,
+        pages: Vec<Pill>,
+        question: &str,
+        at_ms: i64,
+        origin: Origin,
+        ai_enabled: bool,
+        level_of: impl Fn(&url::Url) -> ShieldLevel,
+    ) -> Vec<Effect> {
+        self.browsing = false;
+        if crate::browse::sources_line(&pages).is_none() {
+            self.notice = Some(crate::browse::NO_RESULTS.to_owned());
+            return vec![Effect::Render];
+        }
+        if self.streaming.is_some() {
+            return Vec::new();
+        }
+        if self.too_soon(at_ms) {
+            self.notice = Some(WAIT.to_owned());
+            return vec![Effect::Render];
+        }
+        let earlier = self.browsed.as_ref().map(|b| b.pages.clone()).unwrap_or_default();
+        while let Some(ix) = self.pills.iter().position(|a| a.pill.source().is_some_and(|u| earlier.iter().any(|e| e == u))) {
+            self.step(Event::RemovePill(ix));
+        }
+        let urls: Vec<String> = pages.iter().filter_map(|p| p.source().map(str::to_owned)).collect();
+        for page in pages.into_iter().filter(|p| matches!(p, Pill::Page { .. })) {
+            self.step(Event::AddPill(origin, page));
+        }
+        let asked = self.history.len();
+        let effects = self.send_step(question, ASK, at_ms, origin, ai_enabled, level_of);
+        if effects.iter().any(|e| matches!(e, Effect::Start { .. })) {
+            let since = self.browsed.as_ref().map_or(asked, |b| b.since.min(asked));
+            self.browsed = Some(Browsed { since, pages: urls });
+            self.unsaved = true;
+        } else {
+            self.pills.retain(|a| !a.pill.source().is_some_and(|u| urls.iter().any(|p| p == u)));
+        }
+        self.refreshed(effects)
+    }
+
+    /// Ends what Browse for Me gave this chat, for a send made while its switch is off or a CLI
+    /// has all access (`ai_features::before_send`): its pages and every answer since it ran go,
+    /// with a notice; what the user attached stays.
+    pub fn drop_browsed(&mut self) {
+        if let Some(browsed) = self.browsed.take() {
+            self.pills.retain(|a| !a.pill.source().is_some_and(|u| browsed.pages.iter().any(|p| p == u)));
+            self.forget_since(browsed.since);
+            self.notice = Some(BROWSED_DROPPED.to_owned());
+            self.refreshed(vec![Effect::Render]);
+        }
+    }
+
     pub fn apply(&mut self, event: Event) -> Vec<Effect> {
         let effects = self.step(event);
         self.refreshed(effects)
@@ -554,7 +639,7 @@ impl Session {
         ai_enabled: bool,
         level_of: impl Fn(&url::Url) -> ShieldLevel,
     ) -> Vec<Effect> {
-        if self.streaming.is_some() {
+        if self.streaming.is_some() || self.browsing {
             return Vec::new();
         }
         if !ai_enabled || origin.profile != self.profile || !allowed(origin) {
@@ -649,8 +734,19 @@ impl Session {
                     return Vec::new();
                 }
                 self.streaming = None;
-                if self.history.last().is_some_and(|t| t.text.is_empty()) {
-                    self.interrupt();
+                let sources = self.browsed.as_ref().and_then(|b| {
+                    let read: Vec<Pill> =
+                        self.pills.iter().filter(|a| a.pill.source().is_some_and(|u| b.pages.iter().any(|p| p == u))).map(|a| a.pill.clone()).collect();
+                    crate::browse::sources_line(&read)
+                });
+                match self.history.last_mut() {
+                    Some(answer) if !answer.text.is_empty() => {
+                        if let Some(line) = sources {
+                            answer.text = format!("{}\n\n{line}", answer.text.trim_end());
+                        }
+                    }
+                    Some(_) => self.interrupt(),
+                    None => {}
                 }
             }
             Event::Failed { id, message } => {
@@ -668,6 +764,10 @@ impl Session {
                 answer.by = Some(clean(&model, 128).replace('\n', " "));
             }
             Event::Cancel => {
+                if std::mem::take(&mut self.browsing) {
+                    self.notice = Some("Stopped.".to_owned());
+                    return vec![Effect::Render];
+                }
                 let Some(id) = self.streaming.take() else {
                     return Vec::new();
                 };
@@ -1237,8 +1337,8 @@ pub fn view(session: &Session) -> ChatView {
         will_send_bytes: session.will_send.iter().map(|(_, n)| n).sum(),
         will_send: session.will_send.clone(),
         notice: session.notice.clone(),
-        can_send: !streaming,
-        can_cancel: streaming,
+        can_send: !streaming && !session.browsing,
+        can_cancel: streaming || session.browsing,
     }
 }
 
@@ -1456,6 +1556,51 @@ mod tests {
         assert!(!after.blocks.iter().any(|b| b.text.contains("secret")), "neither the page nor its answers");
         assert!(after.blocks.iter().any(|b| b.text.contains("kept")), "what the user attached since stays");
         assert!(s.save_with(&core.disk, |_| ShieldLevel::Standard).is_none(), "still never saved");
+    }
+
+    #[test]
+    fn browse_for_me_sends_its_pages_lists_their_origins_and_goes_whole_once_switched_off() {
+        let mut s = session();
+        assert_eq!(s.browsing(Some("Searching DuckDuckGo…".into())), [Effect::Render]);
+        assert!(view(&s).can_cancel && !view(&s).can_send);
+        assert!(send(&mut s, "held", 0).is_empty(), "no other send while pages load");
+        assert_eq!(s.browse_send(Vec::new(), "tides?", 0, ME, true, |_| ShieldLevel::Standard), [Effect::Render]);
+        assert_eq!(view(&s).notice.as_deref(), Some(crate::browse::NO_RESULTS));
+        let read = |host: &str, text: &str| Pill::Page { url: format!("https://{host}/a?q=1"), title: host.into(), text: text.into() };
+        s.browsing(Some("Reading".into()));
+        let pages = vec![read("one.test", "high tide at six"), read("two.test", "low tide at noon")];
+        let (id, sent) = started(&s.browse_send(pages, "tides?", 0, ME, true, |_| ShieldLevel::Standard));
+        assert!(sent.blocks.iter().any(|b| b.text.contains("high tide")) && sent.blocks.iter().any(|b| b.text.contains("low tide")));
+        assert_eq!(sent.question, "tides?");
+        s.apply(Event::Chunk { id, text: "Six and noon.".into() });
+        s.apply(Event::Done { id });
+        assert_eq!(view(&s).rows[1].text, "Six and noon.\n\nSources:\nhttps://one.test\nhttps://two.test");
+        let (retried, again) = started(&s.retry(MIN_SEND_INTERVAL_MS, ME, true, |_| ShieldLevel::Standard));
+        assert!(again.blocks.iter().any(|b| b.text.contains("high tide")), "a retry still has the pages");
+        s.apply(Event::Chunk { id: retried, text: "Again.".into() });
+        s.apply(Event::Done { id: retried });
+        assert!(view(&s).rows[1].text.ends_with("https://two.test"), "and lists them again");
+        let (follow, _) = started(&send(&mut s, "and tomorrow?", 2 * MIN_SEND_INTERVAL_MS));
+        s.apply(Event::Chunk { id: follow, text: "Seven.".into() });
+        s.apply(Event::Done { id: follow });
+        assert!(view(&s).rows[3].text.ends_with("https://one.test\nhttps://two.test"), "a follow-up built on them lists them too");
+        let dir = tempfile::tempdir().unwrap();
+        let core = crate::TestCore::open(dir.path(), false);
+        assert!(s.save_with(&core.disk, |_| ShieldLevel::Standard).is_none(), "never saved");
+        let too_soon = s.browse_send(vec![read("three.test", "other")], "again?", 2 * MIN_SEND_INTERVAL_MS, ME, true, |_| ShieldLevel::Standard);
+        assert_eq!(too_soon, [Effect::Render]);
+        assert_eq!(view(&s).chips.len(), 2, "a send that did not start keeps the pages read before");
+        s.apply(Event::AddPill(ME, Pill::Note(7, "kept".into())));
+        s.drop_browsed();
+        assert_eq!(view(&s).notice.as_deref(), Some(BROWSED_DROPPED));
+        let (_, after) = started(&send(&mut s, "more", 4 * MIN_SEND_INTERVAL_MS));
+        assert!(!after.blocks.iter().any(|b| b.text.contains("tide") || b.text.contains("Six")), "neither the pages nor their answers");
+        assert!(after.blocks.iter().any(|b| b.text.contains("kept")));
+        let mut stopped = session();
+        stopped.browsing(Some("Reading".into()));
+        stopped.apply(Event::Cancel);
+        assert_eq!(view(&stopped).notice.as_deref(), Some("Stopped."));
+        assert!(view(&stopped).can_send);
     }
 
     #[test]

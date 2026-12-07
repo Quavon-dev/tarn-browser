@@ -279,7 +279,13 @@ define_class!(
 
         #[unsafe(method(webView:decidePolicyForNavigationResponse:decisionHandler:))]
         fn decide_response(&self, _web: &WebView, response: &WKNavigationResponse, handler: &ResponseHandler) {
-            handler.call((if is_download(response) { WKNavigationResponsePolicy::Download } else { WKNavigationResponsePolicy::Allow },));
+            let browse = self.inner().is_none_or(|i| i.props.borrow().browse);
+            let policy = match is_download(response) {
+                true if browse => WKNavigationResponsePolicy::Cancel,
+                true => WKNavigationResponsePolicy::Download,
+                false => WKNavigationResponsePolicy::Allow,
+            };
+            handler.call((policy,));
         }
 
         #[unsafe(method(webView:didStartProvisionalNavigation:))]

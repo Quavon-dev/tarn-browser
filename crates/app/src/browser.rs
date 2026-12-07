@@ -39,7 +39,7 @@ const MAX_SUGGESTIONS: usize = 8;
 type FaviconMemo = HashMap<String, Option<Arc<Image>>>;
 /// Visits found by their page text, listed after the title and address matches.
 const MAX_TEXT_MATCHES: usize = 3;
-const IGNORED_LOAD_ERRORS: [isize; 2] = [-999, 102];
+pub(crate) const IGNORED_LOAD_ERRORS: [isize; 2] = [-999, 102];
 const MAX_QUEUED_PROMPTS: usize = 8;
 const SAME_DOCUMENT_VISIT_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
 const MAX_SAME_DOCUMENT_URL: usize = 2048;
@@ -157,6 +157,11 @@ pub(crate) enum Msg {
     AssistantSelection(TabKey, browser_core::assistant::Origin, String, String, Option<String>),
     /// A link peek's page text for Summarise, with the peek's generation it was read in.
     PeekSummary(u64, browser_core::assistant::Origin, browser_core::assistant::Pill),
+    /// An event of Browse for Me's hidden view, with the view's generation.
+    Browse(u64, Event),
+    /// What Browse for Me's script answered in the view of that generation, showing that page
+    /// with that title.
+    BrowseRead(u64, Url, String, String),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -572,6 +577,8 @@ impl Browser {
                     Msg::Peek(generation, event) => b.on_peek_event(generation, event, window, cx),
                     Msg::AssistantPill(key, origin, pill) => b.add_read_pill(key, origin, pill, cx),
                     Msg::PeekSummary(generation, origin, pill) => b.peek_summary(generation, origin, pill, window, cx),
+                    Msg::Browse(generation, event) => b.on_browse_event(generation, event, cx),
+                    Msg::BrowseRead(generation, url, title, answer) => b.browse_read(generation, &url, &title, &answer, cx),
                     Msg::AssistantSelection(key, origin, url, raw, command) => {
                         if browser_core::assistant::read_here(&url, b.tab_url(key).as_deref()) {
                             b.selection_for_assistant(origin, &url, &raw, command, window, cx);

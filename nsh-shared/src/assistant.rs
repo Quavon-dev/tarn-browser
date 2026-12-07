@@ -18,7 +18,9 @@ use browser_core::assistant::links::{self, LinkAction};
 use browser_core::assistant::settings::{self, Provider};
 use browser_core::assistant::view as chat_view;
 use browser_core::assistant::{ASK, ChatView, Effect, Event, Origin, Pill, ProfileKind, Role, Session, allowed, commands, on_device_task};
+use browser_core::browse::{self, Browse};
 use browser_core::cleanup;
+use browser_core::command::Engine;
 use browser_core::tabs::{TabChoice, TabKey};
 use nsh_core::prelude::*;
 use shield::ShieldLevel;
@@ -81,6 +83,24 @@ pub trait Host: Copy + 'static {
     }
     /// Types `text` into the active page's focused field; a Lockdown page refuses it with a notice.
     fn insert(self, _text: String) {}
+    /// The current profile's chosen search engine and its own Shield level, which Browse for Me's
+    /// hidden view gets.
+    fn search(self) -> (&'static Engine, ShieldLevel);
+    /// Drives Browse for Me's hidden view (S40).
+    fn browse(self, step: BrowseStep);
+}
+
+/// What the shell does with Browse for Me's hidden view of run `run`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BrowseStep {
+    /// Load `url` in the run's view, made on its first load with a temporary data store at the
+    /// level `Host::search` gives and with nothing kept in history; every address and redirect hop
+    /// passes `Browse::may_load` as well as the checks of a tab. Once a page has loaded, run
+    /// `Chat::browse_script` there and hand its answer to `Chat::browse_answered`; after
+    /// `browse::PAGE_TIMEOUT_MS` without that, or when the load fails, call `Chat::browse_skipped`.
+    Load { run: u64, url: Url },
+    /// Close the run's view and drop its data store.
+    Close { run: u64 },
 }
 
 fn ai_on<H: Host>(host: H, profile: Id) -> bool {
@@ -258,6 +278,8 @@ pub struct Chat {
     view: Signal<Option<ChatView>>,
     tail: Signal<String>,
     question: Signal<String>,
+    /// Browse for Me's run now, with its number.
+    browse: Stored<Option<(u64, Browse)>>,
 }
 
 impl Default for Chat {
@@ -268,7 +290,14 @@ impl Default for Chat {
 
 impl Chat {
     pub fn new() -> Self {
-        Self { session: stored(None), running: stored(None), view: signal(None), tail: signal(String::new()), question: signal(String::new()) }
+        Self {
+            session: stored(None),
+            running: stored(None),
+            view: signal(None),
+            tail: signal(String::new()),
+            question: signal(String::new()),
+            browse: stored(None),
+        }
     }
 
     /// Binds the chat to the current profile, keeping its conversation when the profile is the
@@ -285,11 +314,13 @@ impl Chat {
         true
     }
 
-    /// Drops the conversation and stops its request.
+    /// Drops the conversation and stops its request. A Browse for Me run ends too; its view
+    /// closes on its next call here.
     pub fn close(self) {
         if let Some((_, _, cancel)) = self.running.replace(None) {
             cancel.store(true, Ordering::Relaxed);
         }
+        self.browse.replace(None);
         self.session.replace(None);
         self.view.set(None);
         self.tail.set(String::new());
@@ -342,6 +373,100 @@ impl Chat {
         self.check();
         let effects = self.session.with(|s| s.as_mut().map(|(_, s)| s.add_history(origin, &query, found))).unwrap_or_default();
         self.effects(host, effects);
+    }
+
+    /// Whether the chat offers Browse for Me now: the assistant is allowed and its switch is on (S40).
+    pub fn browse_offered<H: Host>(self, host: H) -> bool {
+        self.context(host).is_some_and(|(o, on)| on && allowed(o) && host.with_store(|s| AiFeature::Browse.on(s, o.profile)))
+    }
+
+    /// Starts Browse for Me for the question field: the shell loads the search in a hidden view.
+    pub fn browse_for_me<H: Host>(self, host: H) {
+        let Some((origin, _)) = self.context(host) else { return };
+        if self.session.with(|s| s.as_ref().is_some_and(|(_, s)| !chat_view(s).can_send)) {
+            return;
+        }
+        let (engine, level) = host.search();
+        let question = self.question.get_untracked();
+        match host.with_store(|store| Browse::start(store, origin, level, engine, &question)) {
+            Ok((run, url)) => {
+                let ticket = RUNS.get() + 1;
+                RUNS.set(ticket);
+                let status = run.status();
+                self.browse.replace(Some((ticket, run)));
+                self.question.set(String::new());
+                let effects = self.session.with(|s| s.as_mut().map(|(_, s)| s.browsing(Some(status)))).unwrap_or_default();
+                self.effects(host, effects);
+                host.browse(BrowseStep::Load { run: ticket, url });
+            }
+            Err(why) => {
+                let effects = self.session.with(|s| s.as_mut().map(|(_, s)| s.notify(why))).unwrap_or_default();
+                self.effects(host, effects);
+            }
+        }
+    }
+
+    /// The script to run in run `run`'s view, which shows `shown`; `None` when the run ended or the
+    /// view shows a page it may not keep, and then the view closes.
+    pub fn browse_script<H: Host>(self, host: H, run: u64, shown: &Url) -> Option<String> {
+        let script = self.browse.with(|b| b.as_ref().filter(|(r, _)| *r == run).map(|(_, b)| b.script(shown, |u| host.level_in(b.origin().profile, u))));
+        match script {
+            Some(Some(script)) => Some(script),
+            Some(None) => {
+                self.browse_skipped(host, run);
+                None
+            }
+            None => {
+                host.browse(BrowseStep::Close { run });
+                None
+            }
+        }
+    }
+
+    /// Takes what `browse_script` answered in run `run`'s view showing `shown`, titled `title`.
+    pub fn browse_answered<H: Host>(self, host: H, run: u64, shown: &Url, title: &str, answer: &str) {
+        let next = self.browse.with(|b| {
+            b.as_mut().filter(|(r, _)| *r == run).map(|(_, b)| {
+                let profile = b.origin().profile;
+                b.answered(shown, title, answer, |u| host.level_in(profile, u))
+            })
+        });
+        self.browse_next(host, run, next);
+    }
+
+    /// Skips the page run `run`'s view loads: it failed or took too long.
+    pub fn browse_skipped<H: Host>(self, host: H, run: u64) {
+        let next = self.browse.with(|b| b.as_mut().filter(|(r, _)| *r == run).map(|(_, b)| b.skipped()));
+        self.browse_next(host, run, next);
+    }
+
+    fn browse_next<H: Host>(self, host: H, run: u64, next: Option<Option<Url>>) {
+        match next {
+            Some(Some(url)) => {
+                let status = self.browse.with(|b| b.as_ref().map(|(_, b)| b.status())).unwrap_or_default();
+                let effects = self.session.with(|s| s.as_mut().map(|(_, s)| s.browsing(Some(status)))).unwrap_or_default();
+                self.effects(host, effects);
+                host.browse(BrowseStep::Load { run, url });
+            }
+            Some(None) => {
+                host.browse(BrowseStep::Close { run });
+                let Some((_, done)) = self.browse.replace(None) else { return };
+                let Some((origin, on)) = self.context(host) else {
+                    let effects = self.session.with(|s| s.as_mut().map(|(_, s)| s.browsing(None))).unwrap_or_default();
+                    return self.effects(host, effects);
+                };
+                self.history_check(host);
+                let question = done.question().to_owned();
+                let effects = match host.with_store(|store| done.finish(store)) {
+                    Ok(pages) => self.session.with(|s| s.as_mut().map(|(_, s)| s.browse_send(pages, &question, now(), origin, on, |u| host.level_of(u)))),
+                    Err(why) => self.session.with(|s| s.as_mut().map(|(_, s)| [s.browsing(None), s.notify(why)].concat())),
+                }
+                .unwrap_or_default();
+                self.effects(host, effects);
+                self.save(host);
+            }
+            None => host.browse(BrowseStep::Close { run }),
+        }
     }
 
     /// Attaches `pill` from `origin`, the page or note it came from now.
@@ -487,8 +612,16 @@ impl Chat {
 
     /// Stops an answer that is streaming and keeps the chat as it stands.
     pub fn finish<H: Host>(self, host: H) {
-        self.apply(host, Event::Cancel);
+        self.stop(host);
         self.save(host);
+    }
+
+    /// Stops an answer that is streaming, or Browse for Me while it loads pages.
+    pub fn stop<H: Host>(self, host: H) {
+        if let Some((run, _)) = self.browse.replace(None) {
+            host.browse(BrowseStep::Close { run });
+        }
+        self.apply(host, Event::Cancel);
     }
 
     fn render(self) {
@@ -1397,9 +1530,10 @@ fn chat_body<H: Host, C: Fn() + Copy + 'static>(host: H, chat: Chat, close: Opti
         let ready = move || can_cancel || can_send && !chat.question.with(|q| q.trim().is_empty());
         let fill = move || if ready() { Theme::accent() } else { Theme::control() };
         let (glyph, name) = if can_cancel { (icons::SQUARE, "Stop") } else { (icons::ARROW_UP, "Send") };
+        let browse = untracked(|| chat.browse_offered(host)) && can_send;
         let send = pressable(name, move || {
             if can_cancel {
-                chat.apply(host, Event::Cancel)
+                chat.stop(host)
             } else if ready() {
                 chat.submit(host)
             }
@@ -1447,6 +1581,7 @@ fn chat_body<H: Host, C: Fn() + Copy + 'static>(host: H, chat: Chat, close: Opti
                     .child(row_action(icons::APP_WINDOW, "Attach Tab", move || tabs_open.update(|o| *o = !*o)).selected(move || tabs_open.get()))
                     .child(row_action(icons::PENCIL, "Attach Note", move || notes_open.update(|o| *o = !*o)).selected(move || notes_open.get()))
                     .children(history.then(|| row_action(icons::HISTORY, browser_core::ai_features::ADD_HISTORY, move || chat.attach_history(host))))
+                    .children(browse.then(|| row_action(icons::GLOBE, browse::BUTTON, move || chat.browse_for_me(host))))
                     .child(view().flex_1())
                     .child(model_chip)
                     .child(send),
@@ -1757,6 +1892,7 @@ mod tests {
     thread_local! {
         static STORE: Store = Store::open_in_memory().unwrap();
         static SHOWN: std::cell::Cell<Option<Origin>> = const { std::cell::Cell::new(None) };
+        static STEPS: std::cell::RefCell<Vec<BrowseStep>> = const { std::cell::RefCell::new(Vec::new()) };
     }
 
     #[derive(Clone, Copy)]
@@ -1785,6 +1921,44 @@ mod tests {
         fn read_tab(self, _: TabKey) {}
         fn open(self, _: Url) {}
         fn changed(self) {}
+        fn search(self) -> (&'static Engine, ShieldLevel) {
+            (&browser_core::command::ENGINES[0], ShieldLevel::Standard)
+        }
+        fn browse(self, step: BrowseStep) {
+            STEPS.with_borrow_mut(|s| s.push(step));
+        }
+    }
+
+    #[test]
+    fn browse_for_me_drives_one_hidden_view_and_closes_it_when_the_run_ends() {
+        let runtime = nsh_core::element::Runtime::default();
+        let _entered = runtime.enter();
+        let profile = STORE.with(|s| s.create_profile("b", "b", false).and_then(|p| s.set_profile_ai(p.id, true).map(|()| p.id)).unwrap());
+        SHOWN.set(Some(Origin { profile, kind: ProfileKind::Normal, level: ShieldLevel::Standard }));
+        let steps = || -> Vec<BrowseStep> { STEPS.with_borrow_mut(std::mem::take) };
+        let chat = Chat::new();
+        assert!(chat.open(Window));
+        assert!(!chat.browse_offered(Window), "off by default");
+        assert!(STORE.with(|s| AiFeature::Browse.set(s, profile, true)));
+        assert!(chat.browse_offered(Window));
+        chat.question.set("tides".into());
+        chat.browse_for_me(Window);
+        let [BrowseStep::Load { run, url }] = <[BrowseStep; 1]>::try_from(steps()).unwrap() else { panic!("one load") };
+        assert_eq!(url.as_str(), "https://duckduckgo.com/?q=tides");
+        assert!(chat.question.get_untracked().is_empty());
+        assert!(chat.view.get_untracked().is_some_and(|v| v.can_cancel && !v.can_send));
+        assert!(chat.browse_script(Window, run + 1, &url).is_none());
+        assert_eq!(steps(), [BrowseStep::Close { run: run + 1 }], "a stale view closes");
+        assert!(chat.browse_script(Window, run, &url).is_some());
+        chat.browse_answered(Window, run, &url, "DuckDuckGo", "");
+        assert_eq!(steps(), [BrowseStep::Close { run }]);
+        assert_eq!(chat.view.get_untracked().and_then(|v| v.notice).as_deref(), Some(browse::NO_RESULTS));
+        chat.question.set("again".into());
+        chat.browse_for_me(Window);
+        let [BrowseStep::Load { run, .. }] = <[BrowseStep; 1]>::try_from(steps()).unwrap() else { panic!("one load") };
+        chat.stop(Window);
+        assert_eq!(steps(), [BrowseStep::Close { run }]);
+        assert!(chat.view.get_untracked().is_some_and(|v| v.can_send));
     }
 
     #[test]

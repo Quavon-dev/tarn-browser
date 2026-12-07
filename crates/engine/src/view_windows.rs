@@ -161,6 +161,11 @@ impl WebView {
         self.view.insert_text(text, done);
     }
 
+    /// Refuses every download of this view, and of pop-ups it opens, before anything is written.
+    pub fn refuse_downloads(&self) {
+        self.view.refuse_downloads();
+    }
+
     pub fn set_agent_gate(&self, gate: Option<crate::agent_scripts::Gate>) {
         self.view.set_agent_gate(gate);
     }

@@ -162,6 +162,8 @@ pub(crate) struct DelegateState {
     /// Files this view showed through `load_file`; only they get Open File's credit (S6).
     pub opened_files: RefCell<std::collections::HashSet<Url>>,
     pub agent_gate: RefCell<Option<crate::agent_scripts::Gate>>,
+    /// Every download is refused before anything is written (`WebView::refuse_downloads`).
+    pub no_downloads: Cell<bool>,
     /// Whether the main-frame navigation in flight was started by the main frame or the shell;
     /// a download response for one started by an iframe is cancelled.
     pub main_initiated: Cell<bool>,
@@ -240,6 +242,7 @@ impl DelegateState {
             shell_load: RefCell::default(),
             opened_files: RefCell::default(),
             agent_gate: RefCell::default(),
+            no_downloads: Cell::new(false),
             main_initiated: Cell::new(true),
             user_navigation: Cell::new(false),
             history_step: RefCell::default(),
@@ -761,7 +764,7 @@ define_class!(
             if wants_download {
                 // SAFETY: frame info is valid for the duration of this call.
                 let from_main = unsafe { action.sourceFrame() }.is_some_and(|f| unsafe { f.isMainFrame() });
-                let policy = if from_main { WKNavigationActionPolicy::Download } else { WKNavigationActionPolicy::Cancel };
+                let policy = if from_main && !state.no_downloads.get() { WKNavigationActionPolicy::Download } else { WKNavigationActionPolicy::Cancel };
                 handler.call((policy, prefs));
                 return;
             }
@@ -797,7 +800,7 @@ define_class!(
             let (main, download) = unsafe {
                 (response.isForMainFrame(), !response.canShowMIMEType() || is_attachment(&response.response()))
             };
-            let policy = match (download, main && self.ivars().main_initiated.get()) {
+            let policy = match (download, main && self.ivars().main_initiated.get() && !self.ivars().no_downloads.get()) {
                 (false, _) => WKNavigationResponsePolicy::Allow,
                 (true, true) => WKNavigationResponsePolicy::Download,
                 (true, false) => WKNavigationResponsePolicy::Cancel,
@@ -1099,6 +1102,7 @@ define_class!(
                 // Until its first commit a popup shows the opener-writable blank document, whatever it was asked to load (S5).
                 committed_url: RefCell::new(Url::parse("about:blank").ok()),
                 agent_gate: RefCell::new(state.agent_gate.borrow().clone()),
+                no_downloads: Cell::new(state.no_downloads.get()),
                 cert_exceptions: state.cert_exceptions.clone(),
                 ..DelegateState::new(Rc::new(|_| {}), state.site_for.clone(), state.level, state.filtered, state.downloads.clone(), true)
             };
@@ -1376,6 +1380,9 @@ impl Delegate {
     /// malware-list prompt for its host.
     fn save_shown_pdf(&self, data: &NSData, name: &str, origin: Option<Url>) {
         let state = self.ivars();
+        if state.no_downloads.get() {
+            return;
+        }
         let without_fragment = |u: &Url| {
             let mut u = u.clone();
             u.set_fragment(None);
@@ -1423,6 +1430,10 @@ impl Delegate {
 
     fn adopt_download(&self, download: &WKDownload) {
         let state = self.ivars();
+        if state.no_downloads.get() {
+            // SAFETY: cancelling a live download before it has a delegate or a destination.
+            return unsafe { download.cancel(None) };
+        }
         if !within_burst(&state.recent_downloads, DOWNLOAD_BURST) {
             // SAFETY: cancelling a live download; no completion handler needed.
             unsafe { download.cancel(None) };

@@ -22,7 +22,7 @@ pub fn locked(state: &State) -> bool {
     state.level.get() == ShieldLevel::Lockdown || page.as_ref().is_some_and(|p| state.levels.borrow().level(p) == ShieldLevel::Lockdown)
 }
 
-fn run(state: &Rc<State>, body: Option<String>, answer: impl FnOnce(&State, String, String) + 'static) {
+pub(super) fn run(state: &Rc<State>, body: Option<String>, answer: impl FnOnce(&State, String, String) + 'static) {
     let url = state.page.borrow().as_ref().map(Url::to_string).unwrap_or_default();
     let (Some(web), Some(body)) = (state.web().filter(|_| !locked(state)), body) else {
         return answer(state, url, String::new());
@@ -79,6 +79,10 @@ pub fn command(state: &Rc<State>, name: &str, args: &JsonValue) -> bool {
             let max = args["maxChars"].as_u64().unwrap_or(0).min(store::MAX_HISTORY_TEXT as u64) as usize;
             let body = page.as_ref().filter(|_| max > 0).and_then(|p| page_scripts::page_text_script(p, max));
             run(state, body, move |s, url, text| s.emit("pageText", json!({ "seq": seq, "url": url, "text": text })));
+        }
+        "readResultLinks" => {
+            let body = page.as_ref().and_then(page_scripts::result_links_script);
+            run(state, body, move |s, url, text| s.emit("resultLinks", json!({ "seq": seq, "url": url, "text": text })));
         }
         "findText" => {
             let query = args["query"].as_str().unwrap_or_default();

@@ -92,11 +92,17 @@ pub(crate) struct Props {
     pub(crate) extension_menu: browser_core::tarn_ext::router::PageMenu,
     /// The redirect an extension's sign-in sheet stops at; `None` outside one.
     pub(crate) auth_redirect: Option<String>,
+    /// Browse for Me's hidden view (S40): no download, and no main-frame navigation `Browse::may_load` refuses.
+    pub(crate) browse: bool,
 }
 
 impl Props {
     pub(crate) fn site(&self, url: &Url) -> ShieldLevel {
         self.levels().level(url)
+    }
+
+    pub(crate) fn browse_refuses(&self, url: &Url) -> bool {
+        self.browse && !browser_core::browse::Browse::may_load(url, |u| self.site(u))
     }
 
     pub(crate) fn levels(&self) -> Levels {
@@ -480,6 +486,10 @@ impl Inner {
             self.emit("blocked", json!({ "url": raw, "reason": "nav_policy" }));
             return WKNavigationActionPolicy::Cancel;
         };
+        if self.props.borrow().browse && (download || self.props.borrow().browse_refuses(&url)) {
+            self.emit("blocked", json!({ "url": url.as_str(), "reason": "nav_policy" }));
+            return WKNavigationActionPolicy::Cancel;
+        }
         let shell_file = shell_file && self.shell_load.borrow().as_ref() == Some(&url);
         let step = stepped && matches!(kind, WKNavigationType::BackForward | WKNavigationType::Reload) && self.opened_files.borrow().contains(&url);
         let source = if nav_policy::file_open(&url, shell_file || step) { Source::FileOpen } else { Source::Link };
@@ -834,6 +844,10 @@ impl NativeComponent for TarnWebView {
                 }
                 "extensionMenu" => {
                     props.extension_menu = value.map(browser_core::tarn_ext::router::PageMenu::from_json).unwrap_or_default();
+                    return;
+                }
+                "browse" => {
+                    props.browse = value.and_then(Value::as_bool).unwrap_or(false);
                     return;
                 }
                 "authRedirect" => {

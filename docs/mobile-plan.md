@@ -48,6 +48,7 @@ after the device owner's check, and there is no remote debugging.
 | prop | `blocking` | `{paused, exceptions, popups, sets}` | The profile's per-site choices for `browser_core::site::site`: paused hosts, malware hosts let through with Visit Anyway (in memory), pop-up rules by origin (`allow` / `block`) and the switched-on domain-set categories (`malware`, `adult`, `popups`), whose sets the component reads from the installed bundle. Linux only so far; iOS and Android ignore the prop and judge each site with the domain sets of the switched-on categories the shell installs from the bundle, with no paused sites, pop-up rules or exceptions |
 | prop | `load` | `{url, seq, opener?}` | A shell load (typed, restored, new tab); a new `seq` loads again even for the same URL. `opener` is the committed URL of the tab that emitted `popup`: the load is then judged as a popup from that page (`nav_policy` source `Popup`, private network checked against the opener, redirects before commit too) |
 | prop | `active` | bool | Foreground tab; background views may be suspended |
+| prop | `browse` | bool | Browse for Me's hidden view (S40). The component refuses, before the request, every main-frame navigation and redirect hop that `browser_core::browse::Browse::may_load` refuses with the site's level from `levels` (not http(s), credentials in the URL, a local or home-network target, a site at Lockdown), with `blocked` `nav_policy`; iOS in `decidePolicyForNavigationAction`, Android in `shouldOverrideUrlLoading` and the main-frame `shouldInterceptRequest`. It refuses every download before anything is written (iOS cancels the navigation or response, Android's download listener returns) and never carries another view's download events. Default false |
 | prop | `burstsOf` | string | The `tab` of the opener a popup tab came from: the view shares that tab's prompt and popup limits (S23). Linux only so far; iOS and Android still need it |
 | command | `back`, `forward`, `reload`, `stop` | none | |
 | command | `readHistory` | `{back}` | Answered by `historyList` with the back (`true`) or forward list, read now and not kept (`browser_core::page_history`). iOS: `backForwardList`; Android: `copyBackForwardList` |
@@ -199,6 +200,8 @@ its own text and a selector hiding part of itself.
 | event | `article` | `{seq, url, text}` | With `probe`: `"1"` when the page has an article, else empty. Without: JSON for `engine::reader::Article::parse`, which refuses anything malformed or too large; the shell draws the article as text and stores nothing of it. Read Aloud speaks the parsed text with the platform's on-device voice |
 | command | `readText` | `{seq, maxChars}` | Full-text history: runs `engine::page_scripts::page_text_script(origin, maxChars)`. The shell asks only after `finished` (never after a same-document change), with `maxChars` = `store::MAX_HISTORY_TEXT`, never for private or burner stores, and only while the setting is on |
 | event | `pageText` | `{seq, url, text}` | The shell keeps `store::clip_history_text(text)` with `Store::set_history_text` for its visit of `url` |
+| command | `readResultLinks` | `{seq}` | Browse for Me (S40): runs `engine::page_scripts::result_links_script(origin)`, an async body, for the committed URL's origin in the client world on iOS and the page world on Android (as `readIconLinks` there); nothing under Lockdown |
+| event | `resultLinks` | `{seq, url, text}` | The search page's result links, one per line; the shell hands them to `Chat::browse_answered` |
 | command | `readIconLinks` | `{seq}` | Site icons: runs `engine::page_scripts::icon_links_script(origin)`. The shell asks after `finished` only for `engine::favicon::icon_host(url, lockdown)` (https, default port, never Lockdown) when `favicon::Tracker::request` says so (no fresh icon stored, under `favicon::MAX_TRIES` failures this session, none in flight). Not on Android, where scripts run in the page world (see the gap below) |
 | event | `iconLinks` | `{seq, url, text}` | `href<TAB>sizes` lines, an empty line, then the hosts the page loaded from. The shell keeps only `engine::favicon::candidates(url, text)`, while the tab still shows `url`'s origin, and sends them in `fetchIcon`; none withdraws the request |
 | command | `fetchIcon` | `{seq, page, urls}` | Runs `engine::page_scripts::fetch_icon_script(page, urls, favicon::MAX_BYTES)` on at most `favicon::MAX_CANDIDATES` https `urls`, so it fetches nothing once the tab shows another origin than the `page` that asked |
@@ -298,6 +301,13 @@ v3 platform differences:
   (`browser_core::library::download_missing`). iOS keeps each file's absolute path, and the app's container
   path can change with an app update, so the check would call files that are still there missing; the list
   offers no Reveal or Open that a missing file would break;
+- Browse for Me's hidden view (S40) is one `tarn.webview` per run with `profile` `burner:<32 hex digits>` from a
+  fresh `Data::ephemeral` the shell holds for the run and drops when the run ends, the profile's `level`,
+  `levels` and `lists`, and every `load` with `opener` set to the search page, so each address and redirect
+  is judged as a page's pop-up and never reaches the home network. It reads pages with `readResultLinks` and
+  `readText` (`maxChars` `browse::MAX_PAGE_CHARS`); the
+  shell keeps no history, favicon or page text from it, declines its prompts and opens none of its pop-ups;
+  `browse` makes the component refuse its downloads and every address `Browse::may_load` refuses;
 - `burner:` is the shell's mapping of a burner profile's `private:<id>` store (same id, so a platform
   releases both forms when the `Data` drops); `burner:` on iOS is its own `nonPersistentDataStore` per id (v2 shared one per session for every non-UUID
   id; `private:` keeps that); on Linux its own ephemeral `NetworkSession` per id; on Android a throwaway

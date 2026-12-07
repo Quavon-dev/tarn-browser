@@ -107,6 +107,10 @@ final class Native {
 
     static native String pageTextScript(String page, int maxChars);
 
+    static native String resultLinksScript(String page);
+
+    static native boolean browseMayLoad(String url, int site);
+
     static native String pageSourceScript(String page);
 
     static native String iconLinksScript(String page);
