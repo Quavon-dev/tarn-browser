@@ -32,20 +32,6 @@ Reference: `crates/app/src/onboarding.rs` (`arrow_keys`, `setup_tab`), `crates/a
 
 - [ ] Linux — the arrow keys move and pick (`nsh-shared/src/tour.rs`); keeping Tab inside setup needs NSH: nsh-base 0.5 has no inert or focus-scope prop, and `key_focus::is_stop` in `nsh-platform-linux` checks only a view's own `can_target` and visibility
 
-### Page translation (2026-12-05)
-
-What it does: on a page whose declared language is none of the user's, a notice offers to translate
-it on the device, never under Lockdown; nothing about the page leaves the device.
-Shared API: `engine::translation::{offer, language, Step, MAX_NODES, MAX_CHARS, BATCH}`.
-Reference: `crates/app/src/translate.rs`, `crates/engine/src/translation.rs` and
-`translation.swift` (Apple's Translation framework, installed language packs only).
-
-- [x] macOS
-- [x] Windows — a documented gap, `docs/windows-plan.md`
-- [x] Linux — a documented gap, `docs/nsh-plan.md`
-- [x] iOS — builds with the `translation` feature, in the client world, as on macOS
-- [ ] Android — needs the page text read and written back outside the page's world: androidx.webkit 1.18.0's execution worlds (`JS_INJECTION_IN_FRAME_AND_WORLD`, as the extension code uses) look like the route; not yet checked that a script there can rewrite text unseen by the page, then `TranslationManager` for installed language pairs only
-
 ### Saving a PDF shown in the page (2026-12-05)
 
 What it does: a PDF opened as the page shows in the browser's viewer, and the viewer's save button
@@ -348,10 +334,8 @@ Reference: `crates/engine/src/delegates.rs` (`auth_challenge`, `keychain_identit
 - [x] Windows — same code in `crates/app` and the Chromium engine
 - [ ] Linux — WebKitGTK's `AuthenticationRequest` gives no list of accepted issuers (webkit6 0.6.1), and keeping key files per profile would store private keys in Tarn's data folder; a file picked for each request stores nothing but needs a maintainers' decision
 - [ ] iOS — an iOS app can use only certificates in its own keychain, so this needs a way to import one into Tarn first
-- [ ] Android — `onReceivedClientCertRequest` with `KeyChain.choosePrivateKeyAlias`, only for the
-  page's own site; `ClientCertRequest.proceed` makes WebView keep the choice for that host and port
-  across the app, so per-profile and private-space behaviour needs `WebView.clearClientCertPreferences`,
-  checked on a device
+- [x] Android — the system `KeyChain` picker, a pick kept per saved profile, host and port until
+  Tarn quits, asked each time in private and burner tabs
 
 ### New Private Window and New Burner Window from the Dock (2026-11-19)
 

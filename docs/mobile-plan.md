@@ -224,7 +224,7 @@ its own text and a selector hiding part of itself.
 | command | `scrollTo` | `{x, y}` | Runs `engine::page_scripts::scroll_script`, which retries while the page grows toward the offset until the user scrolls. The shell sends it after the first `finished` of a slept tab's page at the address it slept on; nothing runs under Lockdown |
 | command | `media` | `{action, seconds?}` | `play`, `pause` or `seekBy` on that element, checked with `browser_core::page_ops::media_command` and run as `engine::page_scripts::media_command_script`; no answer. WebKit runs it as the user's gesture; Android runs it in the page world without one, so `play` works only where the page has allowed playback |
 | command | `mute` | `{muted}` | Mutes or unmutes the page's media elements, and those that start playing later, with `engine::page_scripts::mute_script`; no answer. The shell sends it when the user mutes or unmutes the site and after each `finished` of a muted site's page; nothing runs under Lockdown (gap below) |
-| command | `translationStep` | `{seq?, step, start?, texts?}` | iOS only: runs `engine::translation::Step::from_args(args)` (`language`, `read` or `write`; a write of more than `BATCH` texts or past `MAX_NODES` is refused) in the client world; nothing under Lockdown. Emits `translationStep` `{seq, url, text}` |
+| command | `translationStep` | `{seq?, step, start?, texts?}` | Runs `engine::translation::Step::from_args(args)` (`language`, `read` or `write`; a write of more than `BATCH` texts or past `MAX_NODES` is refused) in the client world, on Android an androidx.webkit execution world of the top document; nothing under Lockdown. Emits `translationStep` `{seq, url, text}` |
 | command | `pictureInPicture` | `{seq?, mode}` | iOS only (Android gap below): runs `engine::page_scripts::picture_in_picture_script` for `enter`, `exit` or `toggle` in the client world, as the user's gesture; `enter` runs only while WebKit reports the page playing (`requestMediaPlaybackState`), nothing under Lockdown. The shell asks with `enter` for a tab that leaves the screen while `browser_core::prefs::AUTO_PICTURE_IN_PICTURE` is on and sends `exit` when `browser_core::media::AutoPip` says the tab is back. Emits `pictureInPicture` `{seq, url, text}` with `pip`, `open`, `exit`, `none` or `refused` |
 | command | `snapshotRect` | `{seq, fullPage: true}` or `{seq, x, y, width, height}` | Checked with `browser_core::page_ops::snapshot_area` (CSS pixels of the visible page, sides cut to `engine::view_policy::SNAPSHOT_MAX_SIDE` and the height to `SNAPSHOT_MAX_PIXELS` at the component's device scale). iOS and Android draw only the visible page, so a full page is the visible one there (gap below) |
 | event | `snapshotRect` | `{seq, png}` | A PNG `data:` URI, or null when the area was refused or nothing was drawn |
@@ -670,9 +670,11 @@ v3, with host tests in `app/tests/features.rs` and `site_ui.rs`:
   the page; nothing is sent until Send (the `pinched` event above).
 Not on mobile: shortcut rebinding, memory panel, live peek; the startup trace is not built yet
 (`docs/port-backlog.md`). Page translation (`mobile/app/src/translate.rs`) offers itself in the notice
-on iOS as on the Mac, with the `translationStep` command running `engine::translation::Step` in the
-client world; it translates with Apple's Translation framework from iOS 26 in builds with the
-`translation` feature, with installed language packs only. Android runs no
+as on the Mac, with the `translationStep` command running `engine::translation::Step` in a world the
+page cannot see; iOS translates with Apple's Translation framework from iOS 26 in builds with the
+`translation` feature, Android with the system's on-device translator (`TranslationManager`, Android 12
+and later) where WebView has execution worlds (`JS_INJECTION_IN_FRAME_AND_WORLD`), both with installed
+language packs only. Android runs no
 icon script and shows letter tiles for sites: Android WebView offers no isolated world for Tarn's icon
 scripts (a page could notice a Tarn user, `docs/threat-model.md`, page scripts on Android), and its own
 icon download cannot be limited to the hosts S14 allows, so the web view's icon download is switched

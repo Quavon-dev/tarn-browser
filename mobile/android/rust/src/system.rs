@@ -75,6 +75,29 @@ pub fn fetch(url: &str, max: u64) -> crate::host::Fetched {
     crate::host::fetch(url, max, USER_AGENT, CONNECT_TIMEOUT_SECS * 1000, TIMEOUT_SECS * 1000)
 }
 
+/// Whether pages translate here: Android 12 and later, with the system's translator and WebView's script worlds.
+pub fn translates() -> bool {
+    crate::host::call_int("translates") == Some(1)
+}
+
+pub fn preferred_languages() -> Vec<String> {
+    crate::host::call_text("preferredLanguages", &[]).map(|tags| tags.split(',').filter(|t| !t.is_empty()).map(str::to_owned).collect()).unwrap_or_default()
+}
+
+pub fn language_name(code: &str) -> String {
+    crate::host::call_text("languageName", &[code]).unwrap_or_else(|| code.to_owned())
+}
+
+/// Starts translating `texts` (a JSON array) with an installed language pair; the request to poll.
+pub fn start_translation(texts: &str, source: &str, target: &str) -> Option<String> {
+    crate::host::call_text("startTranslation", &[texts, source, target])
+}
+
+/// `None` while `request` runs, then its answer as `engine::translation::parse` reads it.
+pub fn translation(request: &str) -> Option<String> {
+    crate::host::call_text("translation", &[request])
+}
+
 /// The next link another app handed Tarn (`ACTION_VIEW`), if one waits.
 pub fn take_link() -> Option<String> {
     let read = |env: &mut jni::JNIEnv<'_>, value: jni::objects::JValueOwned<'_>| -> jni::errors::Result<Option<String>> {

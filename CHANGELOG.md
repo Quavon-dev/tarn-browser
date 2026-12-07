@@ -40,6 +40,10 @@ All notable changes to Tarn are documented in this file. The format is based on
   the next or previous space; Ctrl-click a Library item to open it and keep the Library open; the
   page menu puts the site, its Shield level, a Reading List star, Share, Copy Link, Reader and Find
   on top.
+- Android: pages in another language offer to translate on the device (Android 12 and later), with
+  installed language packs only; nothing leaves the phone.
+- Android: sites that ask for a client certificate show the system's certificate picker; Cancel
+  sends none.
 - On iPhone and Android phones, pinching in on a page already at its smallest zoom opens the
   assistant with the page attached and /Summarize ready; nothing is sent until you press Send.
 - iOS and Android can install an extension from a folder in Settings › Extensions, with the same
