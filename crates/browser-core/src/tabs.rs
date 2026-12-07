@@ -612,17 +612,19 @@ impl Model {
         Some(key)
     }
 
-    /// Where a new tab goes among the loose unpinned tabs of the current space: a link's tab after
-    /// its opener and the tabs opened from it, or from those, just below it, in opening order. Any
-    /// other new tab (typed, or a link from a pinned tab, a tile, a folder or another space) goes
-    /// on top with tabs at the side and at the end with tabs on top or behind the gestures bar,
-    /// where the strip and the deck read left to right.
+    /// Where a new tab goes among the loose unpinned tabs of the current space. With tabs at the
+    /// side every new tab goes on top. With tabs on top or behind the gestures bar, where the strip
+    /// and the deck read left to right, a tab a link in a loose unpinned tab opened goes after its
+    /// opener and the tabs opened from it, or from those, in opening order, and any other new tab
+    /// (typed, or a link from a pinned tab, a tile, a folder or another space) at the end.
     fn insert_index(&self, opened: Opened, placement: TabPlacement) -> usize {
-        let fallback = if placement == TabPlacement::Side { 0 } else { usize::MAX };
-        let Opened::Link(opener) = opened else { return fallback };
+        if placement == TabPlacement::Side {
+            return 0;
+        }
+        let Opened::Link(opener) = opened else { return usize::MAX };
         let mut zone: Vec<&Tab> = self.tabs.iter().filter(|t| t.kind == TabKind::Ephemeral && t.folder_id.is_none()).collect();
         zone.sort_by_key(|t| t.position);
-        let Some(at) = zone.iter().position(|t| self.key(t) == opener) else { return fallback };
+        let Some(at) = zone.iter().position(|t| self.key(t) == opener) else { return usize::MAX };
         let opened_from = |t: &&&Tab| {
             let mut key = self.key(t);
             for _ in 0..self.openers.len() {
@@ -1517,7 +1519,7 @@ mod tests {
     }
 
     #[test]
-    fn typed_tabs_go_on_top_and_link_tabs_stack_after_their_opener() {
+    fn with_tabs_at_the_side_every_new_tab_goes_on_top() {
         let (_dir, core, mut model) = opened();
         let s = model.spaces[0].space.id;
         let pinned = core.disk.create_tab(s, TabKind::Pinned, None, "https://pinned.test/", "").unwrap().id;
@@ -1531,13 +1533,8 @@ mod tests {
         let b = open(&mut model, Opened::Typed);
         assert_eq!(loose(&model), [b.id, a.id], "typed tabs go on top");
         let a1 = open(&mut model, Opened::Link(a));
-        let a2 = open(&mut model, Opened::Link(a));
-        let b1 = open(&mut model, Opened::Link(b));
-        assert_eq!(loose(&model), [b.id, b1.id, a.id, a1.id, a2.id], "links stack after their opener in opening order");
         let a11 = open(&mut model, Opened::Link(a1));
-        assert_eq!(loose(&model), [b.id, b1.id, a.id, a1.id, a11.id, a2.id]);
-        let a3 = open(&mut model, Opened::Link(a));
-        assert_eq!(loose(&model)[3..], [a1.id, a11.id, a2.id, a3.id], "a stack holds the tabs opened from its tabs too");
+        assert_eq!(loose(&model), [a11.id, a1.id, b.id, a.id], "link tabs go on top too");
         let from_pinned = open(&mut model, Opened::Link(TabKey { private: false, id: pinned }));
         assert_eq!(loose(&model)[0], from_pinned.id);
         let group = core.disk.create_group(s, "G").unwrap().id;
@@ -1545,6 +1542,8 @@ mod tests {
         model.reload_space(&core);
         let grouped = open(&mut model, Opened::Link(b));
         assert_eq!(model.tab(grouped).unwrap().group_id, Some(group), "a link's tab joins its opener's group");
+        let in_group = model.tabs.iter().filter(|t| t.group_id == Some(group)).map(|t| t.id).collect::<Vec<_>>();
+        assert_eq!(in_group, [grouped.id, b.id], "on top of the group");
         let typed = open(&mut model, Opened::Typed);
         assert_eq!(model.tab(typed).unwrap().group_id, None);
     }
@@ -1563,10 +1562,15 @@ mod tests {
             let a = open(Opened::Typed);
             let b = open(Opened::Typed);
             let a1 = open(Opened::Link(a));
+            let a2 = open(Opened::Link(a));
+            let b1 = open(Opened::Link(b));
+            let a11 = open(Opened::Link(a1));
+            let a3 = open(Opened::Link(a));
             let from_pinned = open(Opened::Link(TabKey { private: false, id: pinned }));
             let c = open(Opened::Typed);
             let loose = model.tabs.iter().filter(|t| t.kind == TabKind::Ephemeral).map(|t| t.id).collect::<Vec<_>>();
-            assert_eq!(loose, [a.id, a1.id, b.id, from_pinned.id, c.id], "{placement:?}");
+            let expected = [a.id, a1.id, a11.id, a2.id, a3.id, b.id, b1.id, from_pinned.id, c.id];
+            assert_eq!(loose, expected, "{placement:?}: links stack after their opener in opening order, other tabs go last");
         }
     }
 

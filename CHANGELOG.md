@@ -36,6 +36,9 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Changed
 
+- With tabs in the sidebar, a tab opened from a link or pop-up now opens on top of the unpinned
+  tabs, or of its group, like every other new tab, on every client; with tabs on top or the
+  gestures bar it still opens after the tab it came from.
 - iPad and Android tablets start with the Sidebar design, the address field in the sidebar, as on
   macOS; Settings › Appearance › Design switches back to Classic.
 - On Linux a tab dragged to another window, or a link peek or mini window opened as a tab, keeps

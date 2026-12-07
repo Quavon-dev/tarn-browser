@@ -473,10 +473,12 @@ space's tabs, folders and groups, the open folders, the active tab, the tab life
 reopen stack, with the sidebar's tab order, number-key slots, cycling, the tab a close selects,
 the tab to show when none is active, new tabs, pin, folder, group and move-to-space commands,
 which space a window reopens on and the private space. Where a new tab goes is one rule,
-`Model::insert_index` (`Model::open_tab` with `Opened::Typed` or `Opened::Link(opener)`): a typed or new
-tab on top of the unpinned tabs with tabs at the side, and at their end with tabs on top
-(`TabPlacement::shown`, so a phone always puts it on top), a tab a link or pop-up opened after its opener and the tabs opened
-from it before, in opening order, in the opener's group; the openers are kept in memory only.
+`Model::insert_index` (`Model::open_tab` with `Opened::Typed` or `Opened::Link(opener)`): with tabs at
+the side every new tab goes on top of the unpinned tabs (`TabPlacement::shown`, so a phone always puts
+it there); with tabs on top or the gestures bar a tab a link or pop-up in a loose unpinned tab opened
+goes after its opener and the tabs opened from it before, in opening order, and any other new tab
+(typed, or a link from a pinned tab, a tile or a folder) at their end. A link's tab
+joins the opener's group; the openers are kept in memory only.
 `browser_core::undo::Stack` (`Model::undo`) is the window's Undo: `Model::push_closed` puts a close on
 the reopen stack and the undo stack, `sidebar::drop_tab` and `sidebar::clean_up` add the move or Clean
 Up they made, and `Model::pop_undo` gives the newest step still undoable; each client runs a `Step`
