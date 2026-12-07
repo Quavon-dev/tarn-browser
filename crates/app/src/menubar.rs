@@ -400,6 +400,9 @@ impl Browser {
         tab_items.extend([MenuItem::separator(), tabs.action(state_label(&ToggleMute, muted).unwrap_or_default(), ToggleMute)]);
         if self.site().is_some() {
             tab_items.push(tabs.action("Site Settings…", crate::site_settings::SiteSettings));
+            if !self.model.private() {
+                tab_items.push(tabs.action("Edit Site Script…", crate::site_settings::EditSiteScript));
+            }
         }
         tab_items.extend([tabs.action("Sleep Other Tabs", crate::tabs::SleepOtherTabs), MenuItem::separator()]);
         tab_items.push(tabs.submenu("Spaces", None, |tabs| {

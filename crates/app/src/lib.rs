@@ -189,6 +189,7 @@ pub(crate) fn command_action(command: browser_core::palette::Command) -> Option<
         C::Memory => &menubar::ShowMemory,
         C::CloseDuplicates => &tabs::CloseDuplicateTabs,
         C::SiteSettings => &site_settings::SiteSettings,
+        C::EditSiteScript => &site_settings::EditSiteScript,
         C::ZapElement => &zaps::ZapElement,
         C::ToggleSplitView => &split::ToggleSplitView,
         C::FocusNextPane => &split::FocusNextPane,
@@ -498,6 +499,7 @@ impl Browser {
             .on_action(cx.listener(|b, _: &ToggleLibrary, w, cx| b.toggle_library(w, cx)))
             .on_action(cx.listener(|b, _: &ToggleDownloads, w, cx| b.toggle_downloads(w, cx)))
             .on_action(cx.listener(|b, _: &site_settings::SiteSettings, w, cx| b.toggle_site_settings(w, cx)))
+            .on_action(cx.listener(|b, _: &site_settings::EditSiteScript, w, cx| b.edit_site_script(w, cx)))
             .on_action(cx.listener(|b, _: &zaps::ZapElement, _, _| b.zap_element()))
             .when(bookmark, |d| {
                 d.on_action(cx.listener(|b, _: &BookmarkTab, w, cx| {

@@ -58,10 +58,11 @@ pub enum Pref {
     OriginalLogo,
     QuickLinks,
     Haptics,
+    SiteScripts,
 }
 
 impl Pref {
-    pub const ALL: [Pref; 47] = [
+    pub const ALL: [Pref; 48] = [
         Pref::CompactToolbar,
         Pref::SidebarToolbar,
         Pref::SidebarChats,
@@ -109,6 +110,7 @@ impl Pref {
         Pref::OriginalLogo,
         Pref::QuickLinks,
         Pref::Haptics,
+        Pref::SiteScripts,
     ];
 
     pub(crate) fn key(self) -> &'static str {
@@ -160,6 +162,7 @@ impl Pref {
             Pref::OriginalLogo => browser_core::prefs::ORIGINAL_LOGO.key,
             Pref::QuickLinks => browser_core::quick_links::SHOW.key,
             Pref::Haptics => browser_core::prefs::HAPTICS.key,
+            Pref::SiteScripts => browser_core::settings::SITE_SCRIPTS,
         }
     }
 
@@ -401,6 +404,22 @@ impl Browser {
                     crate::shared::each(cx, |b, window, cx| profiles.iter().for_each(|id| b.restart_views_here(false, *id, None, false, window, cx)));
                 });
             }
+            if pref == Pref::SiteScripts {
+                let profiles: Vec<_> = self.core.profiles.borrow().keys().filter(|(private, _)| !private).map(|(_, id)| *id).collect();
+                let changed: Vec<_> = profiles.into_iter().filter(|id| crate::site_settings::apply_site_scripts(&self.core, false, *id)).collect();
+                let hosts = browser_core::settings::enabled_site_script_hosts(&self.core.disk);
+                cx.defer(move |cx| {
+                    crate::shared::each(cx, |b, window, cx| {
+                        for id in &changed {
+                            hosts.iter().for_each(|host| b.restart_views_here(false, *id, Some(host), false, window, cx));
+                        }
+                        if !on {
+                            let profiles: Vec<_> = changed.iter().map(|id| (false, *id)).collect();
+                            b.restart_views_of(&profiles, true, window, cx);
+                        }
+                    });
+                });
+            }
             if pref == Pref::ExtensionsBitwarden {
                 let profiles: Vec<_> = self.core.profiles.borrow().keys().filter(|(private, _)| !private).map(|(_, id)| *id).collect();
                 for id in profiles {
@@ -533,7 +552,7 @@ fn prefs_default_and_roundtrip() {
     assert!(prefs.get(Pref::Gestures) && !prefs.get(Pref::CompactToolbar) && prefs.get(Pref::SidebarToolbar));
     assert!(prefs.get(Pref::BlockAds) && prefs.get(Pref::BlockMalware) && prefs.get(Pref::YouTubeAds) && !prefs.get(Pref::BlockAdult));
     assert!(prefs.get(Pref::UpdateChecks) && !prefs.get(Pref::HistoryText) && !prefs.get(Pref::SortDownloads));
-    assert!(!prefs.get(Pref::ExtensionsBitwarden) && !prefs.get(Pref::SearchShortcuts));
+    assert!(!prefs.get(Pref::ExtensionsBitwarden) && !prefs.get(Pref::SearchShortcuts) && !prefs.get(Pref::SiteScripts));
     assert_eq!(prefs.get(Pref::Passkeys), browser_core::settings::passkeys(&store), "the switch is the setting every client reads");
     store.set_setting(Pref::Passkeys.key(), "off").unwrap();
     assert!(!Prefs::load(&store).get(Pref::Passkeys) && !browser_core::settings::passkeys(&store));

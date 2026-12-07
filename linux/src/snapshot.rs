@@ -88,6 +88,7 @@ pub struct ViewItem {
     pub blocking: Value,
     pub styles: Value,
     pub theme_styles: Value,
+    pub site_scripts: Value,
     pub zaps: Value,
     pub sort_downloads: bool,
     pub youtube: bool,
@@ -458,8 +459,11 @@ pub fn views(b: &Browser, shown: bool) -> Vec<ViewItem> {
     keys.into_iter()
         .map(|key| {
             let page = b.pages.get(&key);
-            let (styles, theme_styles, zaps) =
-                site.entry((key.private, b.model.profile_of(&b.core, key))).or_insert_with(|| (b.styles(key), b.theme_styles(key), b.zaps(key))).clone();
+            let profile = b.model.profile_of(&b.core, key);
+            let (styles, theme_styles, site_scripts, zaps) = site
+                .entry((key.private, profile))
+                .or_insert_with(|| (b.styles(key), b.theme_styles(key), b.site_scripts_in(key.private, profile), b.zaps(key)))
+                .clone();
             ViewItem {
                 key,
                 born: b.model.lifecycle.born(key).unwrap_or_default(),
@@ -471,6 +475,7 @@ pub fn views(b: &Browser, shown: bool) -> Vec<ViewItem> {
                 blocking: b.blocking(key),
                 styles,
                 theme_styles,
+                site_scripts,
                 zaps,
                 sort_downloads,
                 youtube,
@@ -522,6 +527,7 @@ fn peek_item(b: &Browser) -> Option<PeekItem> {
         blocking: b.blocking_in(private, profile),
         styles: b.styles_in(private, profile),
         theme_styles: b.theme_styles_in(private, profile),
+        site_scripts: b.site_scripts_in(private, profile),
         zaps: b.zaps_in(private, profile),
         sort_downloads: !b.setting_off(crate::browser::pages::SORT_DOWNLOADS),
         youtube: b.setting_on(shield::groups::YOUTUBE_SETTING),

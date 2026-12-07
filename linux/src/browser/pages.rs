@@ -68,6 +68,9 @@ impl Browser {
         if self.core.disk.set_setting(key, if on { "off" } else { "on" }).is_err() {
             return self.show_toast_as(browser_core::toast::Tone::Warning, browser_core::prefs::not_saved(key), None);
         }
+        if key == browser_core::settings::SITE_SCRIPTS {
+            browser_core::settings::enabled_site_script_hosts(&self.core.disk).iter().for_each(|host| self.reload_host(host));
+        }
         if key == HISTORY_TEXT && on {
             self.core.disk.clear_history_text().ok();
             self.core.store(true).clear_history_text().ok();

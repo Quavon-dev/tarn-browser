@@ -209,6 +209,25 @@ pub fn apply_styles(state: &State, content: &UserContentManager) {
     }
 }
 
+/// The user's site scripts (S34), each in the top frame of its own host only, in a world of their
+/// own; none in a Lockdown view or for a host at Lockdown. A change applies from the next load.
+pub fn apply_site_scripts(state: &State, content: &UserContentManager) {
+    state.site_script_scripts.take().iter().for_each(|old| content.remove_script(old));
+    if state.level.get() == ShieldLevel::Lockdown {
+        return;
+    }
+    let scripts: Vec<UserScript> = page_scripts::site_scripts(&state.site_scripts.borrow(), &state.levels.borrow())
+        .iter()
+        .map(|(host, source)| {
+            let allow = [format!("http://{host}/*"), format!("https://{host}/*")];
+            let allow: Vec<&str> = allow.iter().map(String::as_str).collect();
+            UserScript::for_world(source, UserContentInjectedFrames::TopFrame, UserScriptInjectionTime::Start, page_scripts::SITE_SCRIPT_WORLD, &allow, &[])
+        })
+        .collect();
+    scripts.iter().for_each(|s| content.add_script(s));
+    *state.site_script_scripts.borrow_mut() = scripts;
+}
+
 pub fn apply_page_scripts(state: &State, content: &UserContentManager) {
     state.page_scripts.take().iter().for_each(|old| content.remove_script(old));
     let built = state.built.borrow();

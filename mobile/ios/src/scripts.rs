@@ -300,7 +300,7 @@ impl Inner {
 
     pub(crate) fn apply_content(self: &Rc<Self>) {
         let props = self.props.borrow().clone();
-        let (styles, zaps) = {
+        let (styles, zaps, user) = {
             let built = self.built.borrow();
             let Some(built) = built.as_ref() else { return };
             if built.level == ShieldLevel::Lockdown {
@@ -308,8 +308,34 @@ impl Inner {
             }
             let zaps = shield::lists::compile_zaps(props.zaps.iter().map(|(h, s)| (h.as_str(), s.as_str()))).unwrap_or_default();
             let sheets: Vec<(String, String)> = props.theme_styles.iter().chain(&props.styles).cloned().collect();
-            ((built.styles.as_ref() != Some(&sheets)).then_some(sheets), (built.zaps.as_ref() != Some(&zaps)).then_some(zaps))
+            let user = page_scripts::site_scripts(&props.site_scripts, &built.levels);
+            (
+                (built.styles.as_ref() != Some(&sheets)).then_some(sheets),
+                (built.zaps.as_ref() != Some(&zaps)).then_some(zaps),
+                (built.user_scripts.as_ref() != Some(&user)).then_some(user),
+            )
         };
+        if let Some(user) = user {
+            let mut built = self.built.borrow_mut();
+            let Some(built) = built.as_mut() else { return };
+            // SAFETY: main thread (marker); each script is the user's own, at document start in the
+            // main frame of its host only, in a world of its own apart from the page and the shell.
+            built.user_script_list = user
+                .iter()
+                .map(|(_, source)| unsafe {
+                    let world = WKContentWorld::worldWithName(&NSString::from_str(page_scripts::SITE_SCRIPT_WORLD), self.mtm);
+                    WKUserScript::initWithSource_injectionTime_forMainFrameOnly_inContentWorld(
+                        WKUserScript::alloc(self.mtm),
+                        &NSString::from_str(source),
+                        WKUserScriptInjectionTime::AtDocumentStart,
+                        true,
+                        &world,
+                    )
+                })
+                .collect();
+            built.user_scripts = Some(user);
+            crate::ext_view::install_scripts(built, self.mtm);
+        }
         if let Some(sheets) = styles {
             let mut built = self.built.borrow_mut();
             let Some(built) = built.as_mut() else { return };

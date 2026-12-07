@@ -796,6 +796,36 @@ impl<D: Platform> Shell<D> {
         true
     }
 
+    pub fn site_scripts_on(&self) -> bool {
+        browser_core::settings::site_scripts(&self.core.disk)
+    }
+
+    /// The site's script; none in a private space, where scripts never run.
+    pub fn site_script(&self) -> Option<store::SiteScript> {
+        let (Some(id), Some(host)) = (self.profile_id().filter(|_| !self.model.private()), self.active_host()) else { return None };
+        self.store().site_script_for(id, &host).ok().flatten()
+    }
+
+    pub fn save_site_script(&mut self, js: &str) -> bool {
+        let (Some(id), Some(host)) = (self.profile_id().filter(|_| !self.model.private()), self.active_host()) else { return false };
+        let was_on = self.site_script().is_some_and(|s| s.enabled);
+        if js.len() > store::MAX_SITE_SCRIPT || self.store().set_site_script(id, &host, js).is_err() {
+            self.toast_as(browser_core::toast::Tone::Warning, "Tarn could not save this script.".into());
+            return false;
+        }
+        if was_on {
+            self.reload_host(&host);
+        }
+        true
+    }
+
+    pub fn set_site_script_enabled(&mut self, host: &str, on: bool) {
+        let Some(id) = self.profile_id().filter(|_| !self.model.private()) else { return };
+        if self.store().set_site_script_enabled(id, host, on).is_ok() {
+            self.reload_host(host);
+        }
+    }
+
     pub fn site_zaps(&self) -> usize {
         match (self.profile_id(), self.active_host()) {
             (Some(id), Some(host)) => self.store().zapped_elements(id).unwrap_or_default().into_iter().filter(|(h, _)| *h == host).count(),
@@ -884,6 +914,9 @@ impl<D: Platform> Shell<D> {
         }
         if key == crate::scripts::HISTORY_TEXT && !on {
             self.core.disk.clear_history_text().ok();
+        }
+        if key == browser_core::settings::SITE_SCRIPTS {
+            browser_core::settings::enabled_site_script_hosts(&self.core.disk).iter().for_each(|host| self.reload_host(host));
         }
         Vec::new()
     }

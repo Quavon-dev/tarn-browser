@@ -14,7 +14,8 @@ use shield::ShieldLevel;
 
 use crate::models::{
     AiCommand, Bookmark, Chat, ChatTitle, ChatTurn, Counter, Download, Folder, Group, HistoryEntry, Id, InstalledBackdrop, InstalledEffect, InstalledExtension,
-    InstalledTheme, Layout, Note, Profile, SavedWindow, Schedule, ShieldDay, ShieldStats, Slot, Snapshot, Snippet, Space, SpaceRule, Tab, TabKind, WebEngine,
+    InstalledTheme, Layout, Note, Profile, SavedWindow, Schedule, ShieldDay, ShieldStats, SiteScript, Slot, Snapshot, Snippet, Space, SpaceRule, Tab, TabKind,
+    WebEngine,
 };
 
 const MIGRATIONS: &[&str] = &[
@@ -393,12 +394,19 @@ const MIGRATIONS: &[&str] = &[
          profile_id INTEGER PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
          links TEXT NOT NULL
      );",
+    "CREATE TABLE site_scripts (
+         profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+         host TEXT NOT NULL,
+         js TEXT NOT NULL,
+         enabled INTEGER NOT NULL DEFAULT 0,
+         PRIMARY KEY (profile_id, host)
+     );",
 ];
 /// Tables that belong to no profile: never exported, reset or synced with one.
 #[cfg(test)]
 const PROFILE_NEUTRAL: [&str; 6] = ["settings", "themes", "effects", "backdrops", "windows", "sqlite_sequence"];
 /// Every table holding profile data, with the filter that selects one profile's rows.
-const PROFILE_TABLES: [(&str, &str); 36] = [
+const PROFILE_TABLES: [(&str, &str); 37] = [
     ("profiles", "id = ?1"),
     ("sync_tombstones", "profile_id = ?1"),
     ("spaces", "profile_id = ?1"),
@@ -423,6 +431,7 @@ const PROFILE_TABLES: [(&str, &str); 36] = [
     ("shield_sites", "profile_id = ?1"),
     ("site_css", "profile_id = ?1"),
     ("site_dark", "profile_id = ?1"),
+    ("site_scripts", "profile_id = ?1"),
     ("snapshots", "profile_id = ?1"),
     ("space_rules", "space_id IN (SELECT id FROM spaces WHERE profile_id = ?1)"),
     ("zapped_elements", "profile_id = ?1"),
@@ -474,6 +483,18 @@ pub const MISSING_CHAT: &str = "missing chat";
 
 /// The most CSS one site may keep, in bytes.
 pub const MAX_SITE_CSS: usize = 64 * 1024;
+/// The most JavaScript one site's script may hold, in bytes.
+pub const MAX_SITE_SCRIPT: usize = 64 * 1024;
+
+fn site_script_input(host: &str, js: &str) -> Result<()> {
+    if js.len() > MAX_SITE_SCRIPT {
+        return Err(Error::Invalid("site script over 64 KiB"));
+    }
+    if host.is_empty() || host.ends_with('.') || !host.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'-' | b'_')) {
+        return Err(Error::Invalid("site scripts need a host name"));
+    }
+    Ok(())
+}
 /// The largest theme file kept, in bytes (`browser_core::theme::MAX_THEME_BYTES`).
 pub const MAX_THEME_CSS: usize = 256 * 1024;
 const THEME_COLUMNS: &str = "id, source, repo_id, owner_id, tag, name, version, scheme, css, sha256, page_css, installed_at";
@@ -2105,6 +2126,58 @@ impl Store {
             )?;
         }
         self.checkpoint().ok();
+        Ok(())
+    }
+
+    /// The profile's site scripts, switched on or off, by host.
+    pub fn site_scripts(&self, profile_id: Id) -> Result<Vec<SiteScript>> {
+        let mut stmt = self.conn.prepare("SELECT host, js, enabled FROM site_scripts WHERE profile_id = ?1 ORDER BY host")?;
+        let rows = stmt.query_map([profile_id], |r| Ok(SiteScript { host: r.get(0)?, js: r.get(1)?, enabled: r.get(2)? }))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn site_script_for(&self, profile_id: Id, host: &str) -> Result<Option<SiteScript>> {
+        Ok(self
+            .conn
+            .query_row("SELECT host, js, enabled FROM site_scripts WHERE profile_id = ?1 AND host = ?2", params![profile_id, host], |r| {
+                Ok(SiteScript { host: r.get(0)?, js: r.get(1)?, enabled: r.get(2)? })
+            })
+            .optional()?)
+    }
+
+    /// Saves the host's script; a new one starts switched off, an edited one keeps its switch.
+    /// Blank `js` removes it; more than `MAX_SITE_SCRIPT` bytes is refused.
+    pub fn set_site_script(&self, profile_id: Id, host: &str, js: &str) -> Result<()> {
+        site_script_input(host, js)?;
+        if js.trim().is_empty() {
+            self.conn.execute("DELETE FROM site_scripts WHERE profile_id = ?1 AND host = ?2", params![profile_id, host])?;
+        } else {
+            self.conn.execute(
+                "INSERT INTO site_scripts (profile_id, host, js) VALUES (?1, ?2, ?3)
+                 ON CONFLICT (profile_id, host) DO UPDATE SET js = excluded.js",
+                params![profile_id, host, js],
+            )?;
+        }
+        self.checkpoint().ok();
+        Ok(())
+    }
+
+    /// Saves a script that arrived from elsewhere (an import), switched off, replacing the host's own.
+    pub fn import_site_script(&self, profile_id: Id, host: &str, js: &str) -> Result<()> {
+        site_script_input(host, js)?;
+        if js.trim().is_empty() {
+            return Ok(());
+        }
+        self.conn.execute(
+            "INSERT INTO site_scripts (profile_id, host, js, enabled) VALUES (?1, ?2, ?3, 0)
+             ON CONFLICT (profile_id, host) DO UPDATE SET js = excluded.js, enabled = 0",
+            params![profile_id, host, js],
+        )?;
+        Ok(())
+    }
+
+    pub fn set_site_script_enabled(&self, profile_id: Id, host: &str, enabled: bool) -> Result<()> {
+        self.conn.execute("UPDATE site_scripts SET enabled = ?3 WHERE profile_id = ?1 AND host = ?2", params![profile_id, host, enabled])?;
         Ok(())
     }
 
@@ -3811,6 +3884,28 @@ mod tests {
         assert_eq!(store.zapped_elements(1).unwrap(), [row("b.test", ".x")]);
         store.clear_history(1).unwrap();
         assert!(store.zapped_elements(1).unwrap().is_empty());
+    }
+
+    #[test]
+    fn site_scripts_start_off_are_capped_and_imports_switch_them_off() {
+        let store = Store::open_in_memory().unwrap();
+        let p = store.create_profile("P", "uuid", false).unwrap().id;
+        store.set_site_script(p, "a.test", "console.log(1)").unwrap();
+        assert!(!store.site_script_for(p, "a.test").unwrap().unwrap().enabled);
+        store.set_site_script_enabled(p, "a.test", true).unwrap();
+        store.set_site_script(p, "a.test", "console.log(2)").unwrap();
+        assert_eq!(store.site_scripts(p).unwrap(), vec![SiteScript { host: "a.test".into(), js: "console.log(2)".into(), enabled: true }]);
+        store.import_site_script(p, "a.test", "alert(3)").unwrap();
+        assert_eq!(store.site_script_for(p, "a.test").unwrap().unwrap(), SiteScript { host: "a.test".into(), js: "alert(3)".into(), enabled: false });
+        assert!(store.set_site_script(p, "b.test", &"x".repeat(MAX_SITE_SCRIPT + 1)).is_err());
+        assert!(store.import_site_script(p, "b.test", &"x".repeat(MAX_SITE_SCRIPT + 1)).is_err());
+        for host in ["", "a.test.", "A.test", "[::1]", "a b"] {
+            assert!(store.set_site_script(p, host, "1").is_err() && store.import_site_script(p, host, "1").is_err(), "{host}");
+        }
+        store.set_site_script(p, "my_app.test", "1").unwrap();
+        store.set_site_script(p, "my_app.test", "").unwrap();
+        store.set_site_script(p, "a.test", " \n").unwrap();
+        assert!(store.site_scripts(p).unwrap().is_empty());
     }
 
     #[test]

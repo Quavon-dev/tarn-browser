@@ -75,6 +75,7 @@ pub enum Cmd {
     SetPinnedUrl(TabKey),
     Sleep(Vec<TabKey>),
     SiteSettings,
+    EditSiteScript,
     PasteAndGo,
     Split(TabKey),
     LeaveSplit(TabKey),
@@ -359,6 +360,9 @@ impl Browser {
         ];
         if self.site().is_some() {
             items.extend([Item::Separator, Item::action("Site Settings…", Cmd::SiteSettings)]);
+            if !self.model.private() {
+                items.push(Item::action("Edit Site Script…", Cmd::EditSiteScript));
+            }
         }
         self.show_menu(items, window, cx);
     }
@@ -543,6 +547,7 @@ impl Browser {
             Cmd::SetPinnedUrl(key) => self.set_pinned_url(key, cx),
             Cmd::Sleep(keys) => self.sleep_tabs(keys, cx),
             Cmd::SiteSettings => self.toggle_site_settings(window, cx),
+            Cmd::EditSiteScript => self.edit_site_script(window, cx),
             Cmd::ProfileShield(level) => {
                 if self.current_loaded().is_some_and(|rt| rt.profile.shield_level != level) {
                     self.set_profile_shield(level, window, cx);

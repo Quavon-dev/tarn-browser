@@ -1153,8 +1153,15 @@ fn pane_body(ui: Ui, pane: Pane, head: View) -> Option<View> {
                             }))
                     })
                     .fold(ui.settings_folds, Fold::Sites, icons::GLOBE, settings_layout::sites_summary(sites), move || {
+                        let site_scripts = read(ui, Browser::site_scripts_on).unwrap_or(false);
                         view()
                             .flex_col()
+                            .child(
+                                group().child(described(
+                                    switch(site_scripts, "Site scripts", toggle_off(prefs::SITE_SCRIPTS)),
+                                    prefs::SITE_SCRIPTS_NOTE.to_owned(),
+                                )),
+                            )
                             .child(captioned(SiteSection::Overrides.title(), "Shield levels you set for single sites."))
                             .child(overrides(ui))
                             .child(section_with(SiteSection::Paused.title(), ""))

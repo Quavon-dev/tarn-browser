@@ -36,6 +36,7 @@ pub enum Command {
     Copy(String),
     PageHistory(bool),
     CloseDuplicates,
+    EditSiteScript,
     ZapElement,
     CaptureArea,
     CaptureElement,
@@ -145,6 +146,7 @@ fn command_for(command: palette::Command) -> Option<Command> {
         C::Memory => Command::Memory,
         C::CloseDuplicates => Command::CloseDuplicates,
         C::SiteSettings => Command::SiteSettings,
+        C::EditSiteScript => Command::EditSiteScript,
         C::ZapElement => Command::ZapElement,
         C::ToggleSplitView => Command::Key(Action::ToggleSplitView),
         C::FocusNextPane => Command::Key(Action::FocusNextPane),
@@ -359,6 +361,7 @@ pub fn run(ui: Ui, command: Command) {
         Command::CopyMarkdownLink => copy_page(ui, true),
         Command::CopyTitle => copy_page(ui, false),
         Command::SiteSettings => show(ui, Panel::Shield),
+        Command::EditSiteScript => edit_site_script(ui),
         Command::EditSpace => show(ui, Panel::Space),
         Command::ShareSpace => {
             if let Some(key) = read(ui, |b| b.model.current_space().map(|s| (s.private, s.space.id))).flatten() {
@@ -1010,5 +1013,13 @@ mod tests {
             }
         }
         assert_eq!(palette_command(&Command::Copy("1".into())), None);
+    }
+}
+
+/// Site settings with their more settings open, where the site's script is edited.
+pub(super) fn edit_site_script(ui: Ui) {
+    ui.site_more.set(true);
+    if ui.panel.get_untracked() != Panel::Shield {
+        show(ui, Panel::Shield);
     }
 }

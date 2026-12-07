@@ -345,6 +345,53 @@ pub fn site_styles_script(styles: &[(String, String)]) -> Option<String> {
     ))
 }
 
+/// The isolated world the user's site scripts run in, apart from the page's and Tarn's own.
+pub const SITE_SCRIPT_WORLD: &str = "tarn-site";
+
+/// The user's script for `host` (S34), run once the document has parsed, only in the top frame of
+/// an `http(s)` page on exactly that host. The guard throws before any of the user's code runs, so
+/// code that closes its function early still runs nowhere else.
+pub fn site_script(host: &str, js: &str) -> String {
+    format!(
+        "if (window.top !== window || !/^https?:$/.test(location.protocol) || location.hostname.replace(/\\.$/, '').toLowerCase() !== {}) throw 0;\n\
+        {{ const run = () => {{\n{js}\n}}; if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', run, {{ once: true }}); else run(); }}",
+        handover::js_string(&host.trim_end_matches('.').to_ascii_lowercase())
+    )
+}
+
+/// The most JavaScript one site's script may hold, in bytes (`store::MAX_SITE_SCRIPT`).
+pub const MAX_SITE_SCRIPT: usize = 64 * 1024;
+
+/// The `siteScripts` prop, an object host → JavaScript, as (host, JavaScript) sorted by host;
+/// entries with a malformed host or over `MAX_SITE_SCRIPT` are dropped.
+pub fn site_scripts_prop(value: &serde_json::Value) -> Vec<(String, String)> {
+    let mut scripts: Vec<(String, String)> = value
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(host, js)| Some((host.clone(), js.as_str()?.to_owned())))
+        .filter(|(host, js)| {
+            !host.is_empty()
+                && host.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+                && !js.is_empty()
+                && js.len() <= MAX_SITE_SCRIPT
+        })
+        .collect();
+    scripts.sort();
+    scripts
+}
+
+/// (host, `site_script`) per (host, JavaScript), leaving out hosts at Lockdown.
+pub fn site_scripts(scripts: &[(String, String)], levels: &crate::view_policy::Levels) -> Vec<(String, String)> {
+    scripts
+        .iter()
+        .filter(|(host, _)| {
+            levels.sites.get(&host.trim_end_matches('.').to_ascii_lowercase()).copied().unwrap_or(levels.default) != shield::ShieldLevel::Lockdown
+        })
+        .map(|(host, js)| (host.clone(), site_script(host, js)))
+        .collect()
+}
+
 /// A script that gives a frame on `host` the filter lists' element hiding `css` as a `<style>`
 /// element; it does nothing in a document of another host.
 pub fn frame_hiding_script(host: &str, css: &str) -> String {
@@ -937,6 +984,66 @@ mod tests {
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
+    }
+
+    #[test]
+    fn site_scripts_leave_out_lockdown_hosts() {
+        let levels = |v: serde_json::Value| crate::view_policy::Levels::parse(&v, shield::ShieldLevel::Standard);
+        let scripts = [("a.test".to_owned(), "1".to_owned()), ("Bank.Test.".to_owned(), "2".to_owned())];
+        let run = site_scripts(&scripts, &levels(serde_json::json!({ "bank.test": "lockdown" })));
+        assert_eq!(run, [("a.test".to_owned(), site_script("a.test", "1"))]);
+        assert!(site_scripts(&scripts, &levels(serde_json::json!({ "*": "lockdown" }))).is_empty());
+        let open = site_scripts(&scripts, &levels(serde_json::json!({ "*": "lockdown", "a.test": "strict" })));
+        assert_eq!(open, [("a.test".to_owned(), site_script("a.test", "1"))]);
+        assert!(site_script("Bank.Test.", "x").contains(&handover::js_string("bank.test")));
+    }
+
+    #[test]
+    fn a_site_script_s_guard_comes_before_its_code() {
+        let source = site_script("a.test", "}}; evil();");
+        let (guard, rest) = source.split_once("throw 0;").unwrap();
+        assert!(guard.starts_with("if (window.top !== window ") && guard.contains(&handover::js_string("a.test")));
+        assert!(!guard.contains("evil") && rest.contains("evil();"));
+    }
+
+    #[test]
+    fn the_site_scripts_prop_keeps_only_well_formed_hosts_within_the_cap() {
+        let v = serde_json::json!({ "b.test": "2", "a.test": "1", "my_app.test": "3", "": "x", "a b": "x", "c.test": 3, "d.test": "", "e.test": "x".repeat(MAX_SITE_SCRIPT + 1) });
+        assert_eq!(
+            site_scripts_prop(&v),
+            [("a.test".to_owned(), "1".to_owned()), ("b.test".to_owned(), "2".to_owned()), ("my_app.test".to_owned(), "3".to_owned())]
+        );
+        assert!(site_scripts_prop(&serde_json::json!(["a.test", "1"])).is_empty());
+    }
+
+    /// `cargo test -p engine site_script_runs -- --ignored`.
+    #[test]
+    #[ignore = "needs node"]
+    fn site_script_runs_only_on_its_host_top_frame_after_parsing() {
+        let check = r#"
+            const vm = require('vm');
+            const run = (source, host, top, loading) => {
+                const loaded = [];
+                const document = { readyState: loading ? 'loading' : 'complete', addEventListener: (type, f) => type === 'DOMContentLoaded' && loaded.push(f) };
+                const window = {}; window.top = top ? window : {};
+                const [protocol, hostname] = host.includes('//') ? host.split('//') : ['https:', host];
+                const context = vm.createContext({ window, document, location: { protocol, hostname }, ran: [] });
+                try { vm.runInContext(source, context); } catch (e) { if (e !== 0) return 'error'; }
+                const before = context.ran.length;
+                loaded.forEach(f => f());
+                return `${before}${context.ran.length}`;
+            };
+            const [own, escape] = process.argv.slice(1);
+            console.log([
+                run(own, 'a.test', true), run(own, 'a.test', true, true), run(own, 'A.TEST.', true), run(own, 'a.test', false),
+                run(own, 'www.a.test', true), run(own, 'b.test', true), run(own, 'file://a.test', true), run(own, 'http://a.test', true),
+                run(escape, 'b.test', true), run(escape, 'a.test', true),
+            ].join(' '));
+        "#;
+        let own = site_script("a.test", "ran.push(1); // the last line is a comment");
+        let escape = site_script("a.test", "}; ran.push('escaped'); {");
+        let output = std::process::Command::new("node").args(["-e", check, &own, &escape]).output().expect("node");
+        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "11 01 11 00 00 00 00 11 00 11", "{}", String::from_utf8_lossy(&output.stderr));
     }
 
     #[test]

@@ -230,7 +230,7 @@ pub const FOLDS: [FoldInfo; 19] = [
         pane: Pane::Privacy,
         title: "Sites",
         summary: "What you set for one site: its Shield level, permissions and more.",
-        words: "sites overrides zoom muted sound hidden elements paused camera microphone location permissions answers allow certificates trusted space rules",
+        words: "sites overrides zoom muted sound hidden elements paused camera microphone location permissions answers allow certificates trusted space rules site scripts javascript boosts",
     },
     FoldInfo {
         fold: Fold::Passkeys,

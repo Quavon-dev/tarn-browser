@@ -629,6 +629,7 @@ fn page_props(page: NativeView, ui: Ui, item: impl Fn() -> ViewProps + Copy + 's
         .prop("lists", move || json!(item().lists))
         .prop("styles", move || json!(item().styles))
         .prop("themeStyles", move || json!(item().theme_styles))
+        .prop("siteScripts", move || item().site_scripts)
         .prop("zaps", move || json!(item().zaps))
         .prop("sortDownloads", move || json!(item().sort_downloads))
         .prop("safeBrowsing", move || json!(item().safe_browsing))

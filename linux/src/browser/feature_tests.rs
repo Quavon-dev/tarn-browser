@@ -404,6 +404,36 @@ fn site_styles_carry_dark_mode_and_css_and_reload_the_host() {
 }
 
 #[test]
+fn site_scripts_run_only_while_both_switches_are_on_and_never_in_the_private_space() {
+    let (_dir, mut b) = browser();
+    let key = b.model.active.unwrap();
+    let profile = b.model.profile_of(&b.core, key);
+    visit(&mut b, key, "https://script.test/");
+    b.save_site_script("document.title = 'x'").unwrap();
+    assert_eq!(b.site_script().map(|s| s.enabled), Some(false), "a new script starts switched off");
+    b.set_site_script_enabled("script.test", true);
+    assert_eq!(b.site_scripts_in(false, profile), json!({}), "site scripts are off in Settings by default");
+    b.outbox.clear();
+    b.toggle_off_setting(browser_core::settings::SITE_SCRIPTS);
+    assert!(b.site_scripts_on());
+    assert_eq!(asked(&b, "reload").len(), 1, "the host's tab loads again with the script");
+    assert_eq!(b.site_scripts_in(false, profile), json!({ "script.test": "document.title = 'x'" }));
+    assert!(b.save_site_script(&"x".repeat(store::MAX_SITE_SCRIPT + 1)).unwrap_err().contains("KiB"));
+    b.set_site_script_enabled("script.test", false);
+    assert_eq!(b.site_scripts_in(false, profile), json!({}));
+    visit(&mut b, key, "https://other.test/");
+    b.set_site_script_enabled("script.test", true);
+    assert!(b.site_script().is_none(), "the confirmed host's script switches, not the open tab's");
+    assert_eq!(b.site_scripts_in(false, profile), json!({ "script.test": "document.title = 'x'" }));
+    b.set_site_script_enabled("script.test", false);
+    b.private_space();
+    let private = b.model.active.unwrap();
+    visit(&mut b, private, "https://script.test/");
+    assert!(b.site_script().is_none());
+    assert_eq!(b.site_scripts_in(true, b.model.profile_of(&b.core, private)), json!({}));
+}
+
+#[test]
 fn ruled_hosts_open_in_their_space_and_spaces_switch_on_schedule() {
     let (_dir, mut b) = browser();
     let home = b.model.space_ix;

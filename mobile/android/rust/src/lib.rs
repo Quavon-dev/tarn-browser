@@ -444,6 +444,33 @@ pub extern "system" fn Java_dev_tarn_android_Native_tarnPageScript(
     java_string(&mut env, script)
 }
 
+/// The user's site scripts as host, script, host, script…: none in a view at Lockdown, none for a
+/// host at Lockdown.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_tarn_android_Native_siteScripts(
+    mut env: JNIEnv,
+    _: JClass,
+    scripts: JString,
+    view: jint,
+    levels: JString,
+    fallback: jint,
+) -> jobjectArray {
+    let levels = string(&mut env, &levels).and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
+    let levels = engine::view_policy::Levels::parse(&levels, policy::level(fallback));
+    let scripts = string(&mut env, &scripts).and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
+    let flat: Vec<String> = if policy::level(view) == shield::ShieldLevel::Lockdown {
+        Vec::new()
+    } else {
+        engine::page_scripts::site_scripts(&engine::page_scripts::site_scripts_prop(&scripts), &levels).into_iter().flat_map(|(h, s)| [h, s]).collect()
+    };
+    java_strings(&mut env, &flat)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_tarn_android_Native_siteScriptWorld(mut env: JNIEnv, _: JClass) -> jstring {
+    java_string(&mut env, Some(engine::page_scripts::SITE_SCRIPT_WORLD.to_owned()))
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_tarn_android_Native_themeOrigins(mut env: JNIEnv, _: JClass, theme: JString) -> jobjectArray {
     let origins = theme_origins(&theme_sheets(&mut env, &theme));

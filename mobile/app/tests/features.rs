@@ -542,6 +542,31 @@ fn page_world_platforms_run_no_script_a_page_did_not_ask_for() {
 }
 
 #[test]
+fn site_scripts_reach_the_component_only_while_both_switches_are_on_and_never_in_private_spaces() {
+    let (_dir, mut shell) = open();
+    visit(&mut shell, "https://a.test/", "A");
+    assert!(shell.save_site_script("document.title = 'x'"));
+    assert_eq!(shell.site_script().map(|s| s.enabled), Some(false), "a new script starts switched off");
+    shell.set_site_script_enabled("a.test", true);
+    assert_eq!(shell.views()[0].site_scripts, json!({}), "site scripts are off in Settings by default");
+    let first = shell.views()[0].load.clone().unwrap().seq;
+    shell.set_setting_on(browser_core::settings::SITE_SCRIPTS, true);
+    assert_eq!(shell.views()[0].site_scripts, json!({ "a.test": "document.title = 'x'" }));
+    assert!(shell.views()[0].load.clone().unwrap().seq > first, "the host's tab loads again with the script");
+    shell.set_site_script_enabled("a.test", false);
+    assert_eq!(shell.views()[0].site_scripts, json!({}));
+    assert!(!shell.save_site_script(&"a".repeat(64 * 1024 + 1)));
+    visit(&mut shell, "https://b.test/", "B");
+    shell.set_site_script_enabled("a.test", true);
+    assert!(shell.site_script().is_none(), "the confirmed host's script switches, not the open tab's");
+    assert!(shell.store().site_script_for(shell.profile_id().unwrap(), "a.test").unwrap().unwrap().enabled);
+    shell.enter_private();
+    visit(&mut shell, "https://a.test/", "A");
+    assert!(shell.site_script().is_none() && !shell.save_site_script("alert(1)"));
+    assert!(shell.views().iter().all(|v| v.site_scripts == json!({})), "never in a private space");
+}
+
+#[test]
 fn search_shortcuts_are_off_until_switched_on_and_work_in_private_spaces() {
     let (_dir, mut shell) = open();
     let shown = |shell: &TestShell| shell.active_page().map(|p| p.url.clone());

@@ -232,6 +232,15 @@ pub struct Snippet {
     pub body: String,
 }
 
+/// The user's own JavaScript for one exact host of a profile, run only while `enabled` and the
+/// site scripts setting are on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SiteScript {
+    pub host: String,
+    pub js: String,
+    pub enabled: bool,
+}
+
 /// One turn of a saved assistant chat: a question (`you`) or an answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChatTurn {

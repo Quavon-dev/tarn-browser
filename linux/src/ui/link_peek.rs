@@ -193,6 +193,7 @@ fn web_view(ui: Ui, peek: ReadSignal<PeekItem>) -> impl IntoElement {
         .prop("blocking", prop(|v| v.blocking.clone()))
         .prop("styles", prop(|v| v.styles.clone()))
         .prop("themeStyles", prop(|v| v.theme_styles.clone()))
+        .prop("siteScripts", prop(|v| v.site_scripts.clone()))
         .prop("zaps", prop(|v| v.zaps.clone()))
         .prop("burstsOf", prop(|v| JsonValue::from(v.opener.clone())))
         .prop("sortDownloads", prop(|v| JsonValue::from(v.sort_downloads)))

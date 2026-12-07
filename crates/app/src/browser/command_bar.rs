@@ -333,7 +333,7 @@ impl Browser {
             crate::command_action(c).is_some()
                 && match c {
                     Command::ZapElement => zappable,
-                    Command::SiteSettings => site.is_some(),
+                    Command::SiteSettings | Command::EditSiteScript => site.is_some(),
                     Command::ImportBrowserData => browser_core::import::available(),
                     Command::SyncNow => syncing,
                     _ => true,
