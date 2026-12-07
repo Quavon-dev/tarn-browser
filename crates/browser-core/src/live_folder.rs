@@ -68,8 +68,8 @@ impl Source {
     fn links(&self, url: &Url) -> bool {
         match self {
             Source::Feed(_) => true,
-            Source::GitHub { repo, .. } => list_item(url, "github.com", repo, ["pull/", "issues/"]),
-            Source::GitLab { project, .. } => list_item(url, "gitlab.com", &format!("{project}-/"), ["merge_requests/", "issues/"]),
+            Source::GitHub { repo, .. } => list_item(url, "github.com", repo, &["pull/", "issues/"]),
+            Source::GitLab { project, .. } => list_item(url, "gitlab.com", &format!("{project}-/"), &["merge_requests/", "issues/", "work_items/"]),
         }
     }
 
@@ -120,7 +120,7 @@ fn web_url(address: &str) -> Option<Url> {
 }
 
 /// `{prefix}{kind}7` on `host`, such as `/owner/repo/pull/7`, with nothing after the number.
-fn list_item(url: &Url, host: &str, prefix: &str, kinds: [&str; 2]) -> bool {
+fn list_item(url: &Url, host: &str, prefix: &str, kinds: &[&str]) -> bool {
     let path = url.path().to_ascii_lowercase();
     let Some(rest) = path.strip_prefix(prefix) else { return false };
     let number = kinds.iter().find_map(|kind| rest.strip_prefix(kind));
@@ -285,6 +285,8 @@ mod tests {
                    https://gitlab.com/g/s/p/-/merge_requests/7\tFix the parser\n\
                    https://gitlab.com/g/s/p/-/merge_requests/7#note_1\t3\n\
                    https://gitlab.com/g/s/p/-/issues/8?x=1\tA bug\n\
+                   https://gitlab.com/g/s/p/-/work_items/11\tA work item\n\
+                   https://gitlab.com/g/s/other/-/work_items/12\tElsewhere\n\
                    https://gitlab.com/g/s/p/-/issues/9\t#9\n\
                    https://gitlab.com/g/s/p/-/merge_requests/10\t!10\n\
                    https://gitlab.com/g/s/p/-/merge_requests/7/diffs\tDiffs\n\
@@ -293,7 +295,14 @@ mod tests {
                    https://gitlab.com/g/s/p/-/merge_requests\tMerge requests";
         let items = github("https://gitlab.com/G/S/P/-/merge_requests").refresh_from(doc);
         let got: Vec<(&str, &str)> = items.iter().map(|i| (i.url.as_str(), i.title.as_str())).collect();
-        assert_eq!(got, [("https://gitlab.com/g/s/p/-/merge_requests/7", "Fix the parser"), ("https://gitlab.com/g/s/p/-/issues/8", "A bug")]);
+        assert_eq!(
+            got,
+            [
+                ("https://gitlab.com/g/s/p/-/merge_requests/7", "Fix the parser"),
+                ("https://gitlab.com/g/s/p/-/issues/8", "A bug"),
+                ("https://gitlab.com/g/s/p/-/work_items/11", "A work item")
+            ]
+        );
         assert!(same_page(&Url::parse("https://gitlab.com/G/S/P/-/issues").unwrap(), &Url::parse("https://gitlab.com/g/s/p/-/issues/").unwrap()));
     }
 
