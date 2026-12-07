@@ -1,6 +1,6 @@
 # Feature parity: Tarn vs Arc and Dia
 
-Researched on 2026-12-05 against `main` and the redesign and UX work pending that day (space dots, quick links, blank-tab reuse, the history list, the HTTPS page, Liquid Glass text, the Tarn backdrop). Evidence paths are relative to the repository root. Arc and Dia come from public sources only, cited per row (sources at the end).
+Checked against the code on 2026-12-07. Evidence paths are relative to the repository root. Arc and Dia come from public sources only, cited per row (sources at the end).
 
 Tarn status: **in** = all five clients · **desktop** = macOS and Windows only · **partly** = some clients or only part of the feature (the gap is named) · **missing** = not found in code · **not planned** = Tarn deliberately differs (AGENTS.md rule 9, PRIVACY.md: needs Tarn-run servers, accounts, or cloud AI or data retention on by default).
 AI rows marked **(AI, opt-in)** exist in Tarn only behind the AI switch, off by default, with the user's own provider (Claude API key, the Claude Code or Codex CLI on desktop, Ollama on desktop, Apple's on-device model on macOS and iOS: `PRIVACY.md:94`, `crates/ai/src/`).
@@ -11,71 +11,55 @@ Client names below: Mac, Win, Linux, iOS, And. "Mobile Mac layout" is the tablet
 
 ## Decision list
 
-What Tarn lacks against Arc and Dia, numbered so items can be picked. None of these is scheduled
-yet; the choice is made after the current redesign and UX change has merged. 🔒 marks an item
-that could reveal something about the user, so it may only come as an opt-in (AGENTS.md rule 9).
+What Tarn still lacks against Arc and Dia, numbered so items can be picked. 🔒 marks an item that
+could reveal something about the user, so it may only come as an opt-in (AGENTS.md rule 9).
 
 ### Missing
 
 | # | Feature | Note |
 |---|---|---|
-| 1 | Import Arc's unpinned tabs | Built on macOS and Windows, where Arc ran: open tabs of their space |
-| 2 | Import Arc's Air Traffic Control routes | Built on macOS and Windows: rules for a bare host to a space |
-| 3 | Import Arc's Easels, Notes and Boosts | Arc exports only part of this data |
-| 4 | Auto-archive old tabs on iOS and Android | Desktop and Linux have it |
-| 5 | Boosts: the user's own JavaScript per site | Bounded by threat model S34; extensions cover part of it |
-| 6 | Easels: a canvas of clips and notes | Built on every client: notes and clips per profile; live clips not yet |
-| 7 | Live calendar in the sidebar | 🔒 From the operating system's calendar only (threat model S36); macOS code waits for the calendars entitlement |
-| 8 | Google Meet Picture in Picture with chat | |
-| 9 | AI chat about browsing history | 🔒 Sends history to the AI provider |
-| 10 | Tidy tab titles (AI renames pinned tabs) | Renaming by hand exists |
-| 11 | Five-second link previews (AI summary of a link) | 🔒 Arc's comes on hover; Tarn's only on a gesture and sends on Summarise (threat model S39) |
-| 12 | Browse for Me (AI reads several pages into one) | 🔒 Only with the user's own AI and search provider |
-| 13 | Voice question ("Call Arc") | |
-| 14 | Arc's Favorites imported as tiles | Built on macOS and Windows: tiles of each imported space |
+| 1 | Import Arc's Easels, Notes and Boosts | Arc exports only part of this data; the local format of its Notes is not documented |
+| 2 | Browse for Me (AI reads several pages into one) | 🔒 Only with the user's own AI and search provider |
 
 ### Partly
 
 | # | Feature | What is missing |
 |---|---|---|
-| 15 | Favorites (tiles above the tabs) | Tablet Mac layout on iOS and Android |
-| 16 | Auto-archive and Archived Tabs | iOS and Android (same work as 4) |
-| 17 | Rename a tab | Phone layouts |
-| 18 | Tab hover previews | Tablet Mac layout on iOS and Android |
-| 19 | Live Folders | Filled from a feed address only; no GitHub or Linear sign-in |
-| 20 | Rebinding shortcuts | iOS and Android |
-| 21 | Little Arc (small window for links from other apps) | iPhone (documented gap) and iPad |
-| 22 | Peek (preview a link over the page) | iOS and Android |
-| 23 | Picture in Picture that starts by itself | iOS; Linux and Android are engine gaps |
-| 24 | ChatGPT in the command bar | No OpenAI API provider yet (`AGENTS.md` hard rule 8 exception) |
-| 25 | Saved AI chats | Linux, iOS and Android |
-| 26 | Agent that browses for the user | iOS and Android |
-| 27 | Pinch to summarise | macOS, Windows and Linux (iOS and Android have it) |
-| 28 | A shortcut for nearly everything, with a list | iOS and Android (touch) |
-| 29 | Developer Mode (dev info, JSON viewer) | iOS and Android |
-| 30 | Web Inspector docked beside the page | Windows opens a separate window; Linux lacks the commands |
-| 31 | Insert an AI answer into the page | Linux, iOS and Android |
-| 32 | Import Arc history and bookmarks | macOS and Windows only (Arc never ran on Linux) |
-| 33 | Import Arc spaces, pinned tabs and folders | macOS and Windows only |
+| 3 | Peek (preview a link over the page) | iOS and Android |
+| 4 | Five-second link previews (AI summary of a link) | 🔒 iOS and Android, which need the link preview first (3) |
+| 5 | Rebinding shortcuts | iOS and Android, which take shortcuts from a hardware keyboard |
+| 6 | Developer Mode | The JSON viewer and the local-server list on iOS and Android |
+| 7 | ChatGPT in the command bar | An OpenAI API provider with the user's own key (hard rule 8 allows it) |
+| 8 | Voice question ("Call Arc") | Windows (an offline recogniser); Android waits for a maintainer's decision on `RECORD_AUDIO`; Linux is a documented gap |
+| 9 | Pinch to summarise | macOS, Windows and Linux (iOS and Android have it) |
+| 10 | Little Arc (small window for links from other apps) | iPad, which needs Apple's default-browser entitlement and a scene manifest NSH does not let Tarn set; iPhone is a documented gap |
+| 11 | Live Folders | Filled from a feed address only; no GitHub or Linear sign-in |
+| 12 | Web Inspector docked beside the page | Windows opens DevTools in its own window; on Linux Move Inspector to Other Side is not in the command palette (WebKitGTK gap) |
+| 13 | Picture in Picture that starts by itself | Linux and Android are engine gaps |
+| 14 | Google Meet Picture in Picture with chat | Android: no isolated world on demand (engine gap, `docs/mobile-plan.md:352`); Linux has the chat without Picture in Picture video |
+| 15 | Live calendar in the sidebar | 🔒 Windows is a documented gap (its calendar store is for packaged apps only) |
+| 16 | Agent that browses for the user | iOS and Android are a documented gap (hard rule 7) |
+| 17 | Easels | Live clips; clips of Chromium tabs on macOS |
+| 18 | Import from Arc (history, bookmarks, spaces, open tabs, Favorites, Air Traffic Control) | macOS and Windows only: Arc never ran on Linux, and iOS and Android cannot read another app's data |
 
 ### Not done for privacy
 
 | # | Feature | Why |
 |---|---|---|
-| 34 | Share a space as a hosted link | Needs a Tarn-run server (hard rule 8) |
-| 35 | Sync through an account | No accounts or Tarn servers; folder sync exists instead |
-| 36 | Assistant memory of the user's preferences | Keeps more about the user; only as its own opt-in |
-| 37 | Connecting other apps (Google Chat and others) | Contacts new parties with the user's accounts |
-| 38 | Skills gallery (shared AI prompts) | Needs a hosted catalog, a new connection (hard rule 8); skills of the user's own exist |
+| 19 | Share a space as a hosted link | Needs a Tarn-run server (hard rule 8) |
+| 20 | Sync through an account | No accounts or Tarn servers; folder sync exists instead |
+| 21 | Assistant memory of the user's preferences | Keeps more about the user; only as its own opt-in |
+| 22 | Connecting other apps (Google Chat and others) | Contacts new parties with the user's accounts |
+| 23 | Skills gallery (shared AI prompts) | Needs a hosted catalog, a new connection (hard rule 8); skills of the user's own exist |
 
 ## 1. Summary
 
 | Tarn status | Rows |
 |---|---|
-| in (all five clients) | 35 (2 of them only on pending branches: space dots, quick links) |
-| desktop (macOS/Windows only) | 6 |
+| in (all five clients) | 45 |
+| desktop (macOS/Windows only) | 4 |
 | partly | 15 |
-| missing | 10 |
+| missing | 2 |
 | not planned (deliberate privacy difference) | 5 |
 | **Total rows** | **71** |
 
@@ -89,22 +73,22 @@ Counts are the rows of section 2, counted from the table by script; AI rows coun
 |---|---|---|---|---|---|---|
 | Vertical tab sidebar | Yes [S3] | Yes, optional; Arc import switches it on [S21] | in | all | `crates/browser-core/src/sidebar.rs:18`, `mobile/app/src/ui/mac/sidebar.rs` | Phones use the Gestures or Touch layout with a tab deck instead (rule 5 adaptation) |
 | Tabs on top | No (not found) | Yes [S21] | in | all | `crates/app/src/tab_strip.rs`, `tab_strip` in `linux/src`, `mobile/app/src` | |
-| Favorites (icon tiles above the tabs) | Yes, shared across spaces [S4] | Icon-only pinned tabs [S21] | partly | Mac, Win, Linux; not iOS/And | `crates/browser-core/src/tabs.rs` (`tile_columns`), `docs/port-backlog.md:1002` | iOS/Android Mac layout lacks the tile grid (backlog). Whether tiles are shared across spaces as in Arc: not confirmed |
-| Pinned tabs that remember their page ("Back to Pinned") | Yes [S4] | Yes [S21] | in | all | `Set Pinned URL` in `CHANGELOG.md:1402`; `pinned_url` hits in all three shells | |
-| Folders in the sidebar, nested | Yes [S4] | Nested Tab Groups, 8 levels [S22] | in | all | `crates/import/src/arc.rs:17` (nested import), `folder` in `linux/src`, `mobile/app/src` | Folder and group icons backlog `docs/port-backlog.md:966` |
-| Auto-archive unused tabs + Archived Tabs | Yes, 12 h to 30 days [S5][S6] | Not found | partly | Mac, Win, Linux | `crates/browser-core/src/cleanup.rs:110`, `docs/port-backlog.md:982` ("archives tabs unused for longer than Settings › Browsing › Tabs allows") | iOS/Android: no archive found in `mobile/` |
-| Rename a tab | Yes [S9] | Not found | partly | Mac, Win, Linux; mobile Mac layout only | `mobile/app/src/ui/mac/sidebar.rs:800` (`rename_field`) | Phone layouts: not found |
-| Tab hover previews | Not found | Yes [S23] | partly | Mac, Win, Linux | `crates/app/src/hover_card.rs:133`, `docs/port-backlog.md:515` | iOS/Android Mac layout: open backlog |
-| Live Folders (auto-filled folder) | Yes, GitHub PRs [S4] | Live Groups [S10] | partly | all (mobile in Mac layout) | `crates/browser-core/src/live_folder.rs:40`, `mobile/app/src/ui/mac/sidebar.rs:397` | Tarn fills from a feed address, no GitHub/Linear sign-in integration |
-| Space switcher icons at the sidebar's foot | Yes [S3] | n/a | in (pending branch) | all | `pr/space-dots` e2731ffc touches `crates/app`, `linux/src`, `mobile/app`, `nsh-shared` | Not on main yet |
+| Favorites (icon tiles above the tabs) | Yes, shared across spaces [S4] | Icon-only pinned tabs [S21] | in | all | `crates/browser-core/src/tabs.rs` (`tile_columns`), `mobile/app/src/ui/panels.rs:458` (phones), `mobile/app/src/ui/mac/sidebar.rs:1023` (Mac layout) | Phones show the tiles as a grid above the tab cards. Whether tiles are shared across spaces as in Arc: not confirmed |
+| Pinned tabs that remember their page ("Back to Pinned") | Yes [S4] | Yes [S21] | in | all | `Set Pinned URL` in `CHANGELOG.md:564`; `pinned_url` hits in all three shells | |
+| Folders in the sidebar, nested | Yes [S4] | Nested Tab Groups, 8 levels [S22] | in | all | `crates/import/src/arc.rs:152` (nested import, up to `MAX_DEPTH`), `folder` in `linux/src`, `mobile/app/src` | |
+| Auto-archive unused tabs + Archived Tabs | Yes, 12 h to 30 days [S5][S6] | Not found | in | all | `crates/browser-core/src/closed.rs:285` (`archive_unused`), `mobile/app/src/features.rs:92` (`archive_unused_tabs`) | Tabs unused for longer than Settings › Browsing › Tabs allows move to the Archived Tabs bookmarks, also on Clean Up |
+| Rename a tab | Yes [S9] | Not found | in | all | `mobile/app/src/ui/panels.rs:620` (`rename_field`, phones), `mobile/app/src/ui/mac/sidebar.rs:874` | |
+| Tab hover previews | Not found | Yes [S23] | in | all (Mac layout on tablets) | `crates/app/src/hover_card.rs:133`, `mobile/app/src/ui/mac/mod.rs:86` | Phones have no pointer to hover with (rule 5) |
+| Live Folders (auto-filled folder) | Yes, GitHub PRs [S4] | Live Groups [S10] | partly | all (mobile in Mac layout) | `crates/browser-core/src/live_folder.rs:40`, `mobile/app/src/ui/mac/sidebar.rs:365` (`live_source_field`) | Tarn fills from a feed address, no GitHub/Linear sign-in integration |
+| Space switcher icons at the sidebar's foot | Yes [S3] | n/a | in | all | `nsh-shared/src/sidebar.rs:242` (`space_dots`), `crates/app/src/sidebar.rs:612` | |
 
 ### Spaces and profiles
 
 | Feature | Arc | Dia | Tarn status | Tarn clients | Evidence | Notes |
 |---|---|---|---|---|---|---|
-| Spaces with own name, colour, icon, theme | Yes [S3] | No; each Arc space becomes a profile [S10] | in | all | `crates/app/src/spaces.rs`, `crates/browser-core/src/space_card.rs` | Custom hex colour is partly: Mac/Win only (`docs/port-backlog.md:485`) |
+| Spaces with own name, colour, icon, theme | Yes [S3] | No; each Arc space becomes a profile [S10] | in | all | `crates/app/src/spaces.rs`, `crates/browser-core/src/space_card.rs:44` (`custom_color`), `linux/src/ui/library.rs:184`, `mobile/app/src/ui/sheets.rs:550` | Custom hex colours on every client |
 | Profiles (separate cookies and logins) tied to spaces | Yes [S4] | Yes [S10] | in | all | `crates/browser-core/src/profiles.rs:15` | |
-| Air Traffic Control: route hosts to a space | Yes [S7] | Link Rules, partial [S1][S2] | in | all | `crates/browser-core/src/routing.rs:9`, `mobile/app/src/features.rs:444` | Rule editor UI on mobile: not confirmed; private space never receives routed tabs |
+| Air Traffic Control: route hosts to a space | Yes [S7] | Link Rules, partial [S1][S2] | in | all | `crates/browser-core/src/routing.rs:9`, `mobile/app/src/features.rs:540`, `mobile/app/src/ui/panels.rs:1961` (rule list) | "Always open in" in a site's settings adds a rule; private space never receives routed tabs |
 | Share a space as a file | No | No | in | all | `crates/browser-core/src/space_share.rs:68`, `CHANGELOG.md:228` | Tarn's alternative to hosted sharing |
 | Share a space/folder/split via hosted link (non-users can open) | Yes [S8] | Not found | not planned | — | — | Needs a Tarn-run server (PRIVACY.md, hard rule 8) |
 | Incognito / private browsing | Not cited | Incognito tabs [S20] | in | all | private spaces and burner tabs (`private`/`burner` in every shell) | |
@@ -122,67 +106,67 @@ Counts are the rows of section 2, counted from the table by script; AI rows coun
 |---|---|---|---|---|---|---|
 | Command bar with app actions | Yes, ⌘T [S11] | Not found | in | all | `crates/browser-core/src/palette.rs:53` (`Command`), `palette::` in `linux/src`, `mobile/app/src` | Tarn: one field, leading `>` lists actions |
 | Search open tabs / Switch to Tab | Yes [S11] | Tab Search [S21] | in | all | `crates/app/src/find_tabs.rs`, `find_tabs` in `linux/src`, `mobile/app/src` | |
-| Shortcut rebinding | Not found | Not found | partly | Mac, Win, Linux | `crates/browser-core/src/shortcuts.rs:77` | Mobile: "Not on mobile: shortcut rebinding" (`docs/mobile-plan.md:614`) |
+| Shortcut rebinding | Not found | Not found | partly | Mac, Win, Linux | `crates/browser-core/src/shortcuts.rs:324` (`rebindable`) | iOS and Android take shortcuts from a hardware keyboard (`mobile/app/src/ui/mac/settings.rs:176`) but have no rebinding |
 
 ### Little Arc / mini window / peek
 
 | Feature | Arc | Dia | Tarn status | Tarn clients | Evidence | Notes |
 |---|---|---|---|---|---|---|
-| Little Arc: small window for links from other apps | Yes [S9] | Not available [S2] | partly | Mac, Win, Linux, Android | `crates/browser-core/src/prefs.rs:35` (`MINI_WINDOW`), `crates/app/src/link_peek.rs:137`, `mobile/app/src/mini_window.rs`, `docs/port-backlog.md:351` | iOS: iPad pending, iPhone is a documented gap |
-| Peek: preview a link over the page | Yes [S12][S9] | Not available [S2] | partly | Mac, Win, Linux | `crates/app/src/link_peek.rs`, `linux/src/browser/link_peek.rs:36` | iOS/Android: "Not on mobile: ... live peek" (`docs/mobile-plan.md:614`) |
+| Little Arc: small window for links from other apps | Yes [S9] | Not available [S2] | partly | Mac, Win, Linux, Android | `crates/browser-core/src/prefs.rs:35` (`MINI_WINDOW`), `crates/app/src/link_peek.rs:147` (`open_mini_window`), `mobile/app/src/mini_window.rs` | iPhone: a documented gap (`docs/mobile-plan.md:446`); iPad: iOS hands web links only to an app with Apple's default-browser entitlement, and a second scene needs a scene manifest NSH does not let `nsh.json` set (`docs/port-backlog.md:201`) |
+| Peek: preview a link over the page | Yes [S12][S9] | Not available [S2] | partly | Mac, Win, Linux | `crates/app/src/link_peek.rs`, `linux/src/browser/link_peek.rs:43` (`open_link_peek`) | iOS and Android: no link preview yet |
 
 ### Boosts, themes and customisation
 
 | Feature | Arc | Dia | Tarn status | Tarn clients | Evidence | Notes |
 |---|---|---|---|---|---|---|
-| Boosts: per-site CSS | Yes [S13] | Not found | in | all | `crates/app/src/site_settings.rs:54`, `mobile/app/src/features.rs:553` | |
+| Boosts: per-site CSS | Yes [S13] | Not found | in | all | `crates/app/src/site_settings.rs:54`, `mobile/app/src/shell.rs:445` (`site_styles`) | |
 | Boosts: per-site JavaScript | Yes, off by default since CVE-2024-45489 [S14] | Not found | in | all | `browser_core::settings::runnable_site_scripts`, `engine::page_scripts::site_script` | Off by default, isolated world (threat model S34); Arc's Boosts are not imported |
 | Zap element (hide parts of a page) | Yes [S13] | Not found | in | all | `crates/app/src/zaps.rs:24`, `zaps` in `linux/src`, `mobile/app/src` | |
-| Themes, colours, backdrops | Yes [S3] | Not found | in | all | `crates/browser-core/src/theme.rs:184`, `crates/browser-core/src/backdrop.rs:17` | Theme catalog, colour editor; `pr/tarn-backdrop` adds a drawn backdrop |
-| Start page quick links | Not found | Not found | in (pending branch) | all | `pr/quick-links` 9fc153b5 touches app, linux, mobile, nsh-shared | Not on main yet; not an Arc/Dia comparison point |
+| Themes, colours, backdrops | Yes [S3] | Not found | in | all | `crates/browser-core/src/theme.rs:184`, `crates/browser-core/src/backdrop.rs:17` | Theme catalog, colour editor, drawn backdrops |
+| Start page quick links | Not found | Not found | in | all | `crates/browser-core/src/quick_links.rs`, `mobile/app/src/ui/quick_links.rs:48`, `linux/src/ui.rs` | Not an Arc/Dia comparison point |
 
 ### Easels, Notes and Library
 
 | Feature | Arc | Dia | Tarn status | Tarn clients | Evidence | Notes |
 |---|---|---|---|---|---|---|
-| Easels (canvas of clips, notes, live captures) | Yes, ZIP export Oct 2026 [S15] | Not found | in | all | `crates/browser-core/src/easel.rs`, `crates/app/src/easel.rs`, `nsh-shared/src/easels.rs` | Notes and clips of the visible page per profile (S35); no live clips, no clips of Chromium tabs on macOS |
+| Easels (canvas of clips, notes, live captures) | Yes, ZIP export Oct 2026 [S15] | Not found | partly | all | `crates/browser-core/src/easel.rs`, `crates/app/src/easel.rs`, `nsh-shared/src/easels.rs` | Notes and clips of the visible page per profile (S35); no live clips, no clips of Chromium tabs on macOS |
 | Notes | Yes [S15] | Not found | in | all | `crates/browser-core/src/notes.rs:32`, `mobile/app/src/ui/panels.rs:1020` | Per profile; never sync |
 | Library (downloads, media, archive, notes in one place) | Yes [S15] | Not found | in | all | `crates/browser-core/src/library.rs:13`, `library` in `linux/src`, `mobile/app/src` | Tarn: tabs, history, bookmarks, Reading List, downloads, notes |
-| Screenshot capture | Yes (clips to Easels) [S16] | Not found | in | all | `crates/browser-core/src/capture.rs:12`, `capture::` in every shell | Area, element, full page (`CHANGELOG.md:1141`) |
-| Live Calendars in the sidebar | Yes [S17] | Not found | missing | — | `crates/browser-core/src/calendar.rs`, `crates/platform/src/calendar.rs` | Opt-in per profile, from the operating system's calendar only (threat model S36); the macOS code is not offered until a maintainer adds the calendars entitlement; Windows gap |
+| Screenshot capture | Yes (clips to Easels) [S16] | Not found | in | all | `crates/browser-core/src/capture.rs:12`, `capture::` in every shell | Area, element, full page (`CHANGELOG.md:1390`) |
+| Live Calendars in the sidebar | Yes [S17] | Not found | partly | Mac, Linux, iOS, And | `crates/browser-core/src/calendar.rs`, `crates/platform/src/calendar.rs`, `nsh-shared/src/calendar.rs:145`, `linux/src/calendar.rs`, `mobile/ios/src/calendar.rs`, `mobile/android/rust/src/calendar.rs` | Opt-in per profile, from the operating system's calendar only (threat model S36); on a phone on the start page. Windows: a documented gap, its calendar store is for packaged apps only (`docs/windows-plan.md:382`) |
 
 ### Media and Picture in Picture
 
 | Feature | Arc | Dia | Tarn status | Tarn clients | Evidence | Notes |
 |---|---|---|---|---|---|---|
-| Auto Picture in Picture when leaving a playing tab | Yes [S15] | PiP video [S24] | partly | Mac, Win | `crates/browser-core/src/prefs.rs:22`, `crates/app/src/mini_player.rs:136`, `docs/port-backlog.md:655` | Linux and Android: engine gaps (`docs/nsh-plan.md:360`, `docs/mobile-plan.md:402`); iOS: backlog |
+| Auto Picture in Picture when leaving a playing tab | Yes [S15] | PiP video [S24] | partly | Mac, Win, iOS | `crates/browser-core/src/prefs.rs:22`, `crates/app/src/prefs.rs:646`, `mobile/app/src/media.rs:67` | Linux and Android: engine gaps, neither WebKitGTK nor Android System WebView offers Picture in Picture (`docs/nsh-plan.md:421`, `docs/mobile-plan.md:457`) |
 | Media mini player in the sidebar | Yes [S15] | Not found | in | all | `crates/browser-core/src/media.rs:73`, `mobile/app/src/media.rs:33` | |
-| Google Meet PiP with chat | Yes [S15] | Not found | partly | Mac, Win, Linux, iOS | `browser_core::page_ops::meet_chat_allowed`, `engine::page_scripts::meet_chat_script` | Chat under the mini-player, video by Auto Picture in Picture (threat model S37); Android: no isolated world on demand |
+| Google Meet PiP with chat | Yes [S15] | Not found | partly | Mac, Win, Linux, iOS | `browser_core::page_ops::meet_chat_allowed`, `engine::page_scripts::meet_chat_script` | Chat under the mini-player (threat model S37), with the video in Picture in Picture where the engine has it; Linux shows the chat without Picture in Picture video (WebKitGTK gap, `docs/nsh-plan.md:421`); Android: no isolated world on demand (`docs/mobile-plan.md:352`) |
 
 ### Sharing and sync
 
 | Feature | Arc | Dia | Tarn status | Tarn clients | Evidence | Notes |
 |---|---|---|---|---|---|---|
-| End-to-end encrypted sync | Arc Sync, needs Arc account [S9] | Yes, E2E [S26] | in | all | `crates/browser-core/src/sync.rs:29`, `docs/nsh-plan.md:188` | Off by default; passphrase; through a folder the user picks; no Tarn server |
+| End-to-end encrypted sync | Arc Sync, needs Arc account [S9] | Yes, E2E [S26] | in | all | `crates/browser-core/src/sync.rs:29`, `docs/nsh-plan.md:190` | Off by default; passphrase; through a folder the user picks; no Tarn server |
 | Account-based cloud sync | Yes [S9] | Yes [S26] | not planned | — | — | No accounts, no Tarn servers (README "privacy promise") |
 
 ### AI features
 
 | Feature | Arc | Dia | Tarn status | Tarn clients | Evidence | Notes |
 |---|---|---|---|---|---|---|
-| Ask on Page / chat about the current page | Arc Max, removed Aug 2025 [S18][S19] | Yes [S20] | in (AI, opt-in) | all | `crates/browser-core/src/assistant.rs:77` (`Pill::Page`), `nsh-shared/src/assistant.rs` | |
-| ChatGPT in the command bar | Arc Max [S18] | n/a | partly (AI, opt-in) | all | `crates/ai/src/` (claude_api, cli, ollama, local) | No OpenAI API provider yet (the Codex CLI reaches OpenAI); starting a chat from the address field: not confirmed |
+| Ask on Page / chat about the current page | Arc Max, removed Aug 2025 [S18][S19] | Yes [S20] | in (AI, opt-in) | all | `crates/browser-core/src/assistant.rs:83` (`Pill::Page`), `nsh-shared/src/assistant.rs` | |
+| ChatGPT in the command bar | Arc Max [S18] | n/a | partly (AI, opt-in) | all | `crates/ai/src/` (claude_api, cli, ollama, local), `crates/browser-core/src/palette.rs:249` (Ask Assistant) | No OpenAI API provider yet, which hard rule 8 allows; the Codex CLI reaches OpenAI on desktop |
 | Chat across tabs (@-mention tabs) | No | Yes [S20] | in (AI, opt-in) | all | `Pill::Tab` in `crates/app`, `linux/src`, `mobile/app/src` | |
-| Ask about selected text (explain, rewrite, translate) | No | Yes [S20] | in (AI, opt-in) | all | `crates/browser-core/src/assistant.rs:739` (`BUILT_IN`) | |
-| Skills: saved prompts run by `/name` | No | Yes, custom + built-in [S20][S27] | in (AI, opt-in) | all | `crates/browser-core/src/assistant.rs:758` (`slash`), `nsh-shared/src/assistant.rs:593` | Built-ins: Summarize, Explain, Improve Writing, Fix Spelling, Translate |
+| Ask about selected text (explain, rewrite, translate) | No | Yes [S20] | in (AI, opt-in) | all | `crates/browser-core/src/assistant.rs:862` (`BUILT_IN`) | |
+| Skills: saved prompts run by `/name` | No | Yes, custom + built-in [S20][S27] | in (AI, opt-in) | all | `crates/browser-core/src/assistant.rs:884` (`slash`), `nsh-shared/src/assistant.rs:452` | Built-ins: Summarize, Explain, Improve Writing, Fix Spelling, Translate |
 | Skills Gallery (shared skills) | No | Yes [S27] | not planned | — | not found | Needs a hosted catalog, a new connection (hard rule 8); skills of the user's own exist |
-| Chat with browsing history | No | Yes [S20] | missing | — | no history pill in `assistant.rs:77` | Would send history to the provider: needs its own opt-in |
+| Chat with browsing history | No | Yes [S20] | in (AI, opt-in) | all | `crates/browser-core/src/ai_features.rs:22` (`AiFeature::History`), `nsh-shared/src/assistant.rs` | Its own switch on top of AI; at most 50 entries the user left in (threat model S38) |
 | Memory (assistant remembers preferences) | No | Yes, per profile [S20] | not planned | — | — | Keeps more about the user (rule 9); only as a separate opt-in |
-| Saved chats to reopen | No | Not found | partly (AI, opt-in) | Mac, Win | `crates/browser-core/src/assistant.rs:597` (`find_chats`), `CHANGELOG.md:1055` | `find_chats`/`chat_title` not found in `linux/` or `mobile/` |
-| Insert an answer into the page | No | Not found | desktop (AI, opt-in) | Mac, Win | `docs/port-backlog.md:721` | Linux/iOS/Android: open backlog |
-| Tidy Tab Titles (AI renames pinned tabs) | Arc Max [S18] | Not found | missing | — | not found | Local rename exists; no AI |
-| 5-second link previews (hover-summarise a link) | Arc Max [S18] | Not found | missing | — | not found | Arc's comes on hover; Tarn's only on a gesture, sent on Summarise, opt-in (threat model S39) |
-| Agent acts in the browser for the user | No | Limited, via skills [S28] | partly | Mac, Win, Linux | `crates/browser-core/src/agent/mcp.rs:51`, `docs/port-backlog.md:705` | Tarn: an outside agent over local MCP in its own window, off by default (S22/S31); iOS/Android gaps |
+| Saved chats to reopen | No | Not found | in (AI, opt-in) | all | `crates/browser-core/src/assistant.rs:710` (`find_chats`), `nsh-shared/src/assistant.rs:878` (`chats_section`) | |
+| Insert an answer into the page | No | Not found | in (AI, opt-in) | all | `nsh-shared/src/assistant.rs:1349`, `linux/src/ui/assistant.rs:77`, `mobile/app/src/ui/assistant.rs:81` | Typed as Insert Snippet types; never on a Lockdown page |
+| Tidy Tab Titles (AI renames pinned tabs) | Arc Max [S18] | Not found | in (AI, opt-in) | all | `crates/browser-core/src/cleanup/ai.rs:48`, `crates/ai/src/titles.rs:27` | Its own switch on top of AI; sends hosts and titles of the pinned tabs it renames, with Undo (threat model S38) |
+| 5-second link previews (hover-summarise a link) | Arc Max [S18] | Not found | partly (AI, opt-in) | Mac, Win, Linux | `crates/browser-core/src/ai_features.rs:24` (`AiFeature::Summary`), `crates/app/src/link_peek.rs` | Summarise in an open link preview, behind its own switch, sent only on the click (threat model S39); iOS and Android wait for the link preview |
+| Agent acts in the browser for the user | No | Limited, via skills [S28] | partly | Mac, Win, Linux | `crates/browser-core/src/agent/mcp.rs:52` | Tarn: an outside agent over local MCP in its own window, off by default (S22/S31); iOS and Android: a documented gap, hard rule 7 allows the agent socket on desktop only (`docs/mobile-plan.md:408`) |
 | Connect third-party apps (Google Chat, etc.) | No | Yes [S20] | not planned | — | — | Contacts new parties with the user's accounts |
 
 ### Mobile (Arc Search)
@@ -190,12 +174,12 @@ Counts are the rows of section 2, counted from the table by script; AI rows coun
 | Feature | Arc | Dia | Tarn status | Tarn clients | Evidence | Notes |
 |---|---|---|---|---|---|---|
 | Browse for Me (AI reads several pages, builds one) | Arc Search [S29][S30] | No mobile app found [S28] | missing | — | not found | Needs a search provider and an AI provider: opt-in with the user's own provider only |
-| Pinch to Summarize | Arc Search [S31] | — | in (AI, opt-in) | iOS, And | `browser_core::gesture::summarises`, `Chat::offer_page` | A pinch-in on a page zoomed all the way out attaches it with Summarize ready; Send sends it |
-| Call Arc (voice query) | Arc Search [S29] | — | missing | — | not found | |
+| Pinch to Summarize | Arc Search [S31] | — | partly (AI, opt-in) | iOS, And | `crates/browser-core/src/gesture.rs:126` (`PINCH_EVENT`), `Chat::offer_page` | A pinch-in on a page zoomed all the way out attaches it with Summarize ready; Send sends it. macOS, Windows and Linux: no trackpad pinch yet |
+| Call Arc (voice query) | Arc Search [S29] | — | partly (AI, opt-in) | Mac, iOS | `crates/browser-core/src/voice.rs:56`, `crates/engine/src/listen.rs` | Recognised on the device only (threat model S41). Linux: a documented gap, no on-device recogniser (`docs/nsh-plan.md` §6); Windows: no offline recogniser yet (SAPI dictation); Android: needs `RECORD_AUDIO`, which waits for a maintainer's decision (`docs/port-backlog.md:224`) |
 | Ad, tracker, pop-up and cookie-banner blocking on mobile | Arc Search [S32] | — | in | iOS, And (and desktop) | Shield, `mobile/app/src/filters.rs` | |
 | Blocked-count transparency | Arc Search [S33] | — | in | all | Shield card, `crates/browser-core/src/shield_card.rs` | |
-| Reader mode | Arc Search [S32]; desktop beta removed Jun 2024 [S32b] | Not found | in | all | `crates/app/src/reader.rs:52`, `docs/mobile-plan.md:605` | With Read Aloud |
-| Auto-archive old tabs on mobile | Arc Search, 1 day [S6] | — | missing | — | no archive found in `mobile/` | Desktop and Linux have it |
+| Reader mode | Arc Search [S32]; desktop beta removed Jun 2024 [S32b] | Not found | in | all | `crates/app/src/reader.rs:52`, `docs/mobile-plan.md:198` | With Read Aloud |
+| Auto-archive old tabs on mobile | Arc Search, 1 day [S6] | — | in | iOS, And (and desktop) | `mobile/app/src/features.rs:92` | |
 
 ### Privacy and blocking
 
@@ -203,14 +187,14 @@ Counts are the rows of section 2, counted from the table by script; AI rows coun
 |---|---|---|---|---|---|---|
 | Built-in ad blocker on desktop | Not found | Yes, on by default [S26] | in | all | `crates/shield/` | |
 | Per-site protection levels incl. JS-off Lockdown | Not found | Not found | in | all | `crates/shield/`, README "Shield" | |
-| Malware/phishing warning page | Not found | Not found (Chromium Safe Browsing likely, not cited) | in | all | `docs/port-backlog.md:376` | Lists signed and updated daily |
+| Malware/phishing warning page | Not found | Not found (Chromium Safe Browsing likely, not cited) | in | all | `docs/filter-lists.md:34` | Lists signed and updated daily |
 | Works without an account | No, Arc account for sync [S9] | Not confirmed | in | all | README "privacy promise" | |
 
 ### Import and migration from Arc
 
 | Feature | Arc | Dia | Tarn status | Tarn clients | Evidence | Notes |
 |---|---|---|---|---|---|---|
-| Import Arc history and bookmarks | — | Yes [S10] | desktop | Mac, Win | `crates/import/src/lib.rs:42` (`Browser::Arc`) | Arc never ran on Linux; mobile has no import |
+| Import Arc history and bookmarks | — | Yes [S10] | desktop | Mac, Win | `crates/import/src/lib.rs:42` (`Browser::Arc`) | Arc never ran on Linux; iOS and Android cannot read another app's data (`docs/mobile-plan.md:464`) |
 | Import Arc spaces, pinned tabs, folders, Favorites | — | Yes [S10] | desktop | Mac, Win | `crates/import/src/arc.rs`, `browser_core::import::import_sidebar` | Favorites become tiles of each imported space |
 | Import Arc unpinned tabs | — | Yes, 1.57 [S22] | desktop | Mac, Win | `crates/import/src/arc.rs` (`Space::open`) | Open tabs of their space |
 | Import Air Traffic Control routes | — | As Link Rules [S1] | desktop | Mac, Win | `crates/import/src/arc.rs` (`StorableLinkRouting.json`), `browser_core::routing::imported_pattern` | Only rules for a bare host to a space; Tarn routes by host |
@@ -220,24 +204,21 @@ Counts are the rows of section 2, counted from the table by script; AI rows coun
 
 | Feature | Arc | Dia | Tarn status | Tarn clients | Evidence | Notes |
 |---|---|---|---|---|---|---|
-| Shortcut for nearly every action, listed in a sheet | Command bar actions [S11] | Not found | partly | Mac, Win, Linux | `crates/browser-core/src/shortcuts.rs:77`; ⌘/ sheet in README | Mobile has no shortcuts (touch) |
-| Developer Mode (URL-bar dev info, JSON formatter, hotkey) | Yes [S9][S35] | Not found | partly | Mac, Win, Linux | `docs/port-backlog.md:863` (devkit, JSON viewer, responsive sizes, local servers) | iOS/Android: open backlog |
-| Inspector docked beside the page | DevTools (Chromium) | DevTools | partly | Mac (Chromium tabs) | `docs/port-backlog.md:573` | Windows still opens a separate window; Linux lacks the commands |
+| Shortcut for nearly every action, listed in a sheet | Command bar actions [S11] | Not found | in | all | `crates/browser-core/src/shortcuts.rs:220` (`bindings`); ⌘/ sheet in README; `mobile/app/src/ui/mac/settings.rs:176` | iOS and Android with a hardware keyboard |
+| Developer Mode (URL-bar dev info, JSON formatter, hotkey) | Yes [S9][S35] | Not found | partly | Mac, Win, Linux | `crates/devkit/src/` (JSON viewer, responsive sizes, local servers), `mobile/app/src/ui/panels.rs:1869`, `mobile/app/src/features.rs:912` (Measure) | iOS and Android have the Web Inspector switch, the Developer profile and Measure, but no JSON viewer or local-server list |
+| Inspector docked beside the page | DevTools (Chromium) | DevTools | partly | Mac, Linux | `docs/port-backlog.md:270` | Windows opens DevTools in a window of its own; Linux docks it from the inspector's own toolbar, but Move Inspector to Other Side is not in the command palette, a WebKitGTK gap (`docs/nsh-plan.md:469`); iOS and Android inspect from a connected computer |
 
-## 3. Most valuable missing features (top 10)
+## 3. Most valuable of what is left
 
-1. **Arc import completeness: unpinned tabs and Air Traffic Control routes** — built on macOS and Windows (`crates/import/src/arc.rs`, `browser_core::routing::imported_pattern`); Arc's Notes stay out, since their local format is not documented.
-2. **Auto-archive on iOS and Android** — small to medium: `browser_core::cleanup` already decides; wire the setting and an Archived Tabs list into `mobile/app`; no privacy issue.
-3. **Link peek on iOS and Android** — medium: a sheet with a second web view in `mobile/app` plus engine hooks; no privacy issue.
-4. **Auto Picture in Picture on iOS** — small to medium: the `pictureInPicture` command in `mobile/ios` (backlog `:655`); Linux and Android stay engine gaps.
-5. **Easels / a clip board for captures and notes** — built on every client (`browser_core::easel`, `store` `easels`, `nsh-shared::easels`); live clips are not built.
-6. **Chat with browsing history** — medium in `browser-core::assistant` (a History pill); must be its own opt-in on top of AI, since it sends history to the provider (rule 9).
-7. **Saved assistant chats on Linux, iOS and Android** — small: `find_chats`/`chat_title` exist in core, only NSH wiring is missing; local data.
-8. **Hover previews and the tile grid on the mobile Mac layout** — small: backlog `:515` and `:1002`; no privacy issue.
-9. **Tidy Tab Titles / 5-second link previews** — small (titles) to medium (previews); opt-in only: a preview loads on a gesture and is sent to the model only on Summarise (threat model S39).
-10. **Browse for Me** — large: multi-page fetch plus synthesis; only with the user's own AI provider and search engine, off by default, never through a Tarn server.
+1. **Link peek on iOS and Android** — medium: a sheet with a second web view in `mobile/app` over the engine hooks both clients already have; it also brings Summarise in a link preview (threat model S39) to them.
+2. **Browse for Me** — large: multi-page fetch plus synthesis; only with the user's own AI provider and search engine, off by default, never through a Tarn server.
+3. **OpenAI API provider** — medium: a provider in `crates/ai` with the user's own key in the platform secret store, as hard rule 8's exception bounds it.
+4. **Developer Mode on iOS and Android** — small to medium: the JSON viewer and local-server list from `crates/devkit` in `mobile/app`.
+5. **Shortcut rebinding on iOS and Android** — small: the editor the desktop has, over `browser_core::shortcuts`, for hardware keyboards.
+6. **Ask by voice on Windows** — medium: an offline recogniser behind `engine::listen`.
+7. **Pinch to summarise on desktop** — small, if the trackpad reports a pinch past the page's minimum zoom.
 
-Per-site JavaScript Boosts and Live Calendars are left out of the top 10: both open a new surface, bounded by threat model S34 and S36.
+Per-site JavaScript and the calendar are built. Live Folders from GitHub or Linear would contact them with the user's account (hard rule 8), so they are not planned without a maintainer's exception.
 
 ## 4. What Tarn does that Arc and Dia do not (from code)
 
@@ -246,9 +227,9 @@ Per-site JavaScript Boosts and Live Calendars are left out of the top 10: both o
 - No accounts, no telemetry; every connection the browser makes listed in `PRIVACY.md`.
 - Sync through a folder the user picks, encrypted with their passphrase, no vendor server (`crates/browser-core/src/sync.rs:29`).
 - AI with the user's own provider, including fully local Ollama and Apple's on-device model; off by default (`crates/ai/src/`, `crates/engine/src/foundation_models.swift`).
-- Local agent control over MCP in a throwaway window with per-site approval (`crates/browser-core/src/agent/mcp.rs:51`).
+- Local agent control over MCP in a throwaway window with per-site approval (`crates/browser-core/src/agent/mcp.rs:52`).
 - Clean Up: local sorting of loose tabs into groups with Undo, optional AI grouping (`crates/browser-core/src/cleanup.rs:110`, `crates/ai/src/grouping.rs:27`).
-- Bookmarks (Arc has none [S36]), Reading List, snippets, per-site dark mode, translation on Mac (`crates/app/src/translate.rs`), Read Aloud on every client, calculator and units in the command field (`crates/browser-core/src/palette.rs:33`), tab tear-off, Ctrl-Tab switcher, QR codes.
+- Bookmarks (Arc has none [S36]), Reading List, snippets, per-site dark mode, translation on macOS, iOS and Android (`crates/app/src/translate.rs`, `mobile/app/src/translate.rs`), Read Aloud on every client, calculator and units in the command field (`crates/browser-core/src/palette.rs:33`), tab tear-off, Ctrl-Tab switcher, QR codes.
 - Space sharing as a file that needs no server (`crates/browser-core/src/space_share.rs:68`).
 
 ## Sources
