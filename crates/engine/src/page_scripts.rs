@@ -698,6 +698,68 @@ pub fn media_command_script(command: MediaCommand) -> String {
     format!("{MEDIA_PICK}{action}\n            return '';")
 }
 
+/// The one host Tarn's Meet script runs on (S37).
+pub const MEET_HOST: &str = "meet.google.com";
+
+/// The Meet chat lines a read hands back at most, the latest ones (S37).
+pub const MEET_LINES: usize = 50;
+
+/// Where the Meet script finds the chat: the only part of it that may change.
+const MEET_SELECTORS: &str = r#"{
+                line: '[data-message-id]',
+                group: '[data-sender-id], [data-sender-name], .Ss4fHf',
+                sender: '[data-sender-name], .poVWob',
+                input: 'textarea[jsname="YPqjbf"], textarea#bfTqV, textarea[aria-label*="message" i]',
+                send: 'button[jsname="SoqoBf"], button[aria-label*="send a message" i]',
+                toggle: 'button[jsname="A5il2e"], button[aria-label*="chat with everyone" i]'
+            }"#;
+
+/// Reads the latest `MEET_LINES` chat lines as JSON `[[sender, text]]`, after the guard and `s`.
+const MEET_READ: &str = r"const lines = [...document.querySelectorAll(s.line)].slice(-50).map(line => {
+                const group = line.closest(s.group);
+                const who = group ? group.getAttribute('data-sender-name') || (group.querySelector(s.sender) || {}).textContent || '' : '';
+                return [String(who).slice(0, 200), String(line.textContent || '').slice(0, 2000)];
+            });
+            return JSON.stringify(lines);";
+
+/// Returns at once unless the frame is the top frame of exactly `MEET_HOST`.
+fn meet_guard() -> String {
+    format!("if (location.hostname !== '{MEET_HOST}' || window.top !== window) return '';\n            const s = {MEET_SELECTORS};\n            ")
+}
+
+/// Answers the latest `MEET_LINES` chat lines of a Meet call as JSON `[[sender, text]]`; empty on
+/// any other page. It only reads the DOM. An async function body for the engine's isolated world.
+pub fn meet_chat_script() -> String {
+    format!("{}{MEET_READ}", meet_guard())
+}
+
+/// Types `text` into the Meet call's chat and presses its send button, opening the chat panel
+/// first when it is closed, then answers the chat as `meet_chat_script` does. Only for a line the
+/// user typed in Tarn (S37). An async function body for the engine's isolated world.
+pub fn meet_send_script(text: &str) -> String {
+    format!(
+        r"{}const wait = ms => new Promise(done => setTimeout(done, ms));
+            let input = document.querySelector(s.input);
+            const toggle = document.querySelector(s.toggle);
+            if (!input && toggle && toggle.getAttribute('aria-pressed') !== 'true') {{
+                toggle.click();
+                for (let i = 0; i < 20 && !input; i++) {{ await wait(50); input = document.querySelector(s.input); }}
+            }}
+            const send = document.querySelector(s.send);
+            if (input && send) {{
+                input.focus();
+                Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, {});
+                input.dispatchEvent(new Event('input', {{ bubbles: true }}));
+                for (let i = 0; i < 20 && send.disabled; i++) await wait(50);
+                if (!send.disabled) send.click();
+                await wait(300);
+            }}
+            {MEET_READ}",
+        meet_guard(),
+        handover::js_string(text)
+    )
+}
+
 /// The document's scroll offset and size as `[x, y, width, height]` in CSS pixels, for an engine
 /// that needs a full-page snapshot's area spelled out.
 pub const DOCUMENT_SIZE: &str = r"const d = document.documentElement;
@@ -996,6 +1058,21 @@ mod tests {
         let open = site_scripts(&scripts, &levels(serde_json::json!({ "*": "lockdown", "a.test": "strict" })));
         assert_eq!(open, [("a.test".to_owned(), site_script("a.test", "1"))]);
         assert!(site_script("Bank.Test.", "x").contains(&handover::js_string("bank.test")));
+    }
+
+    #[test]
+    fn the_meet_scripts_run_only_on_meet_and_carry_the_line_as_a_string() {
+        for script in [meet_chat_script(), meet_send_script("hi")] {
+            assert!(script.starts_with(&meet_guard()) && script.ends_with(MEET_READ), "{script}");
+            for word in ["fetch", "XMLHttpRequest", "WebSocket", "sendBeacon", "cookie", "Storage", "indexedDB", "caches", "postMessage"] {
+                assert!(!script.contains(word), "{word}");
+            }
+        }
+        assert!(meet_guard().starts_with(&format!("if (location.hostname !== '{MEET_HOST}' || window.top !== window) return '';")));
+        assert!(MEET_READ.contains(&format!(".slice(-{MEET_LINES})")));
+        let send = meet_send_script("'); alert(1); ('");
+        assert!(send.contains(&handover::js_string("'); alert(1); ('")));
+        assert!(!meet_chat_script().contains(".click()"), "reading never presses anything");
     }
 
     #[test]

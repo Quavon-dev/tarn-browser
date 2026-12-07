@@ -755,6 +755,14 @@ impl WebView {
         self.read_isolated(&crate::page_scripts::media_state_script(), done);
     }
 
+    pub fn meet_chat(&self, done: impl Fn(String) + 'static) {
+        self.read_isolated(&crate::page_scripts::meet_chat_script(), done);
+    }
+
+    pub fn meet_send(&self, text: &str, done: impl Fn(String) + 'static) {
+        self.read_isolated(&crate::page_scripts::meet_send_script(text), done);
+    }
+
     /// WebKit treats every client world script as the user's gesture, so `play` is allowed, and a
     /// pause or seek lends the page one too (`docs/threat-model.md` S23).
     pub fn media_command(&self, command: crate::page_scripts::MediaCommand) {

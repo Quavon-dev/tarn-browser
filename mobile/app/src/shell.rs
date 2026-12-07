@@ -221,6 +221,8 @@ pub struct Shell<D: Platform> {
     pub shots: HashMap<u64, crate::capture::Shot>,
     pub stills: browser_core::gesture::Stills<TabKey>,
     pub player: browser_core::media::Player,
+    /// The chat of a Meet call the mini-player shows (S37).
+    pub meet: Option<(TabKey, browser_core::page_ops::MeetChat)>,
     pub(crate) auto_pip: browser_core::media::AutoPip,
     pub translation: crate::translate::Translation,
     /// Insert Snippet waiting for its answer: the tab and the request.
@@ -329,6 +331,7 @@ impl<D: Platform> Shell<D> {
             shots: HashMap::new(),
             stills: Default::default(),
             player: Default::default(),
+            meet: None,
             auto_pip: Default::default(),
             translation: crate::translate::Translation::new(crate::platform::translates()),
             inserting: None,

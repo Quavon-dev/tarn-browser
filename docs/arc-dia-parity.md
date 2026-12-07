@@ -137,7 +137,7 @@ Counts are the rows of section 2, counted from the table by script; AI rows coun
 | Feature | Arc | Dia | Tarn status | Tarn clients | Evidence | Notes |
 |---|---|---|---|---|---|---|
 | Boosts: per-site CSS | Yes [S13] | Not found | in | all | `crates/app/src/site_settings.rs:54`, `mobile/app/src/features.rs:553` | |
-| Boosts: per-site JavaScript | Yes, off by default since CVE-2024-45489 [S14] | Not found | missing | — | not found | Extensions cover part of it; bounded by threat model S34 (isolated world, off by default) |
+| Boosts: per-site JavaScript | Yes, off by default since CVE-2024-45489 [S14] | Not found | in | all | `browser_core::settings::runnable_site_scripts`, `engine::page_scripts::site_script` | Off by default, isolated world (threat model S34); Arc's Boosts are not imported |
 | Zap element (hide parts of a page) | Yes [S13] | Not found | in | all | `crates/app/src/zaps.rs:24`, `zaps` in `linux/src`, `mobile/app/src` | |
 | Themes, colours, backdrops | Yes [S3] | Not found | in | all | `crates/browser-core/src/theme.rs:184`, `crates/browser-core/src/backdrop.rs:17` | Theme catalog, colour editor; `pr/tarn-backdrop` adds a drawn backdrop |
 | Start page quick links | Not found | Not found | in (pending branch) | all | `pr/quick-links` 9fc153b5 touches app, linux, mobile, nsh-shared | Not on main yet; not an Arc/Dia comparison point |
@@ -158,7 +158,7 @@ Counts are the rows of section 2, counted from the table by script; AI rows coun
 |---|---|---|---|---|---|---|
 | Auto Picture in Picture when leaving a playing tab | Yes [S15] | PiP video [S24] | partly | Mac, Win | `crates/browser-core/src/prefs.rs:22`, `crates/app/src/mini_player.rs:136`, `docs/port-backlog.md:655` | Linux and Android: engine gaps (`docs/nsh-plan.md:360`, `docs/mobile-plan.md:402`); iOS: backlog |
 | Media mini player in the sidebar | Yes [S15] | Not found | in | all | `crates/browser-core/src/media.rs:73`, `mobile/app/src/media.rs:33` | |
-| Google Meet PiP with chat | Yes [S15] | Not found | missing | — | not found | |
+| Google Meet PiP with chat | Yes [S15] | Not found | partly | Mac, Win, Linux, iOS | `browser_core::page_ops::meet_chat_allowed`, `engine::page_scripts::meet_chat_script` | Chat under the mini-player, video by Auto Picture in Picture (threat model S37); Android: no isolated world on demand |
 
 ### Sharing and sync
 

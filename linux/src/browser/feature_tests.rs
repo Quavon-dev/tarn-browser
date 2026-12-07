@@ -1796,6 +1796,38 @@ fn the_mini_player_shows_playing_media_of_a_tab_off_screen_and_sends_its_control
 }
 
 #[test]
+fn a_meet_call_off_screen_shows_its_chat_under_the_mini_player_and_sends_typed_lines() {
+    let (_dir, mut b) = browser();
+    let key = b.model.active.unwrap();
+    visit(&mut b, key, "https://meet.google.com/abc-defg-hij");
+    b.outbox.clear();
+    b.on_event(key, "playing", &json!({ "playing": true }));
+    let seq = asked(&b, "readMedia")[0]["seq"].clone();
+    b.on_event(key, "mediaState", &json!({ "seq": seq, "url": "https://meet.google.com/abc-defg-hij", "text": r#"{"playing":true,"title":"Call"}"# }));
+    let seq = asked(&b, "readMeet")[0]["seq"].clone();
+    b.on_event(key, "meetChat", &json!({ "seq": seq, "url": "https://meet.google.com/abc-defg-hij", "text": r#"[["Ana","hi"]]"# }));
+    assert_eq!(b.meet_chat(), None, "the tab on screen shows its own chat");
+    let other = b.new_tab("https://b.test/").unwrap();
+    b.activate(other);
+    assert_eq!(b.meet_chat(), Some((key, vec![("Ana".to_owned(), "hi".to_owned())])));
+    b.outbox.clear();
+    b.send_meet(key, "  hello\u{202e} ");
+    let sent = asked(&b, "sendMeet");
+    assert_eq!(sent[0]["text"], "hello");
+    b.on_event(key, "meetChat", &json!({ "seq": sent[0]["seq"], "url": "https://meet.google.com/abc-defg-hij", "text": r#"[["Ana","hi"],["","hello"]]"# }));
+    assert_eq!(b.meet_chat().map(|c| c.1.len()), Some(2), "the send answers the chat with the line");
+    b.outbox.clear();
+    b.send_meet(key, " ");
+    b.send_meet(other, "hi");
+    assert!(b.outbox.is_empty(), "a blank line, or one for a tab without a Meet call, is not sent");
+
+    let music = b.new_tab("https://music.test/").unwrap();
+    b.outbox.clear();
+    b.on_event(music, "playing", &json!({ "playing": true }));
+    assert!(asked(&b, "readMeet").is_empty(), "only a Meet call is asked for its chat");
+}
+
+#[test]
 fn measure_opens_over_a_still_of_the_page_only_with_the_developer_tools_on() {
     use tarn_nsh_shared::page_overlay::Purpose;
     let (_dir, mut b) = browser();

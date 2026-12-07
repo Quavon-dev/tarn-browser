@@ -217,6 +217,7 @@ pub struct Snapshot {
     /// The mini-player: its tab, title and whether it plays.
     pub media: Option<(TabKey, String, bool)>,
     pub media_polls: bool,
+    pub meet: Option<(TabKey, Vec<(String, String)>)>,
     /// The sidebar holds the address field (`Browser::sidebar_chrome`).
     pub chrome: bool,
     /// Groups and folders as cards.
@@ -664,6 +665,7 @@ pub fn snapshot_with(b: &Browser, web_shown: bool, heavy: &HashSet<TabKey>) -> S
         local_servers: b.local_servers.clone(),
         media: b.mini_player(),
         media_polls: b.player.polls(),
+        meet: b.meet_chat(),
         chrome: b.sidebar_chrome(),
         cards: b.pref(browser_core::prefs::SIDEBAR_CARDS),
         tile_shape: browser_core::prefs::TileShape::new(b.pref(browser_core::prefs::SMALL_TILES), b.pref(browser_core::prefs::WIDE_TILES)),

@@ -172,6 +172,8 @@ pub struct Browser {
     pub typed_in: HashSet<TabKey>,
     pub keeping: HashMap<TabKey, (std::time::Instant, bool)>,
     pub player: browser_core::media::Player,
+    /// The chat of a Meet call the mini-player shows (S37).
+    pub meet: Option<(TabKey, browser_core::page_ops::MeetChat)>,
     /// The tab and committed address Insert Snippet opened on.
     snippet_page: Option<(TabKey, String)>,
     pub find_after_load: Option<TabKey>,
@@ -308,6 +310,7 @@ impl Browser {
             typed_in: HashSet::new(),
             keeping: HashMap::new(),
             player: Default::default(),
+            meet: None,
             snippet_page: None,
             find_after_load: None,
             swipe: Default::default(),
@@ -1296,7 +1299,9 @@ impl Browser {
                 }
             }
             link_peek::PEEK_EVENT => self.open_link_peek(key, &text("url")),
-            "article" | "pageText" | "textFound" | "picked" | "mediaState" | "pageKeep" | "liveItems" | "pageSource" => self.on_script_event(key, name, data),
+            "article" | "pageText" | "textFound" | "picked" | "mediaState" | "meetChat" | "pageKeep" | "liveItems" | "pageSource" => {
+                self.on_script_event(key, name, data)
+            }
             "iconLinks" => self.on_icon_event(key, data, None),
             "shielded" => self.on_shielded(key, data),
             "process" => {

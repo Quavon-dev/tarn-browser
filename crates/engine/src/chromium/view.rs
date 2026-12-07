@@ -2967,6 +2967,14 @@ impl WebView {
         self.read_isolated(&crate::page_scripts::media_state_script(), done);
     }
 
+    pub fn meet_chat(&self, done: impl Fn(String) + 'static) {
+        self.read_isolated(&crate::page_scripts::meet_chat_script(), done);
+    }
+
+    pub fn meet_send(&self, text: &str, done: impl Fn(String) + 'static) {
+        self.read_isolated(&crate::page_scripts::meet_send_script(text), done);
+    }
+
     /// Only `play` runs as the user's gesture, which the page needs to start media; a pause or seek
     /// lends the page none.
     pub fn media_command(&self, command: crate::page_scripts::MediaCommand) {

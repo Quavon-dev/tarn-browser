@@ -23,6 +23,7 @@ pub enum Request {
     Pick(TabKey),
     PickRect(TabKey, (f64, f64)),
     Media(TabKey),
+    Meet(TabKey),
     Keep(TabKey),
     Insert(TabKey),
     IconLinks(TabKey, super::icons::Profile, String, engine::favicon::Ticket),
@@ -172,6 +173,7 @@ impl Browser {
                 self.zap_picked(key, &selector);
             }
             ("mediaState", Some(Request::Media(k))) if k == key => self.media_answered(key, text),
+            ("meetChat", Some(Request::Meet(k))) if k == key => self.meet_answered(key, text),
             ("liveItems", Some(Request::Live(k))) if k == key => self.fill_live_folders(key, data["url"].as_str().unwrap_or_default(), text),
             ("pageKeep", Some(Request::Keep(k))) if k == key => self.keep_answered(key, text),
             ("pageSource", Some(Request::Source(k))) if k == key => self.show_source(key, data["url"].as_str().unwrap_or_default(), text),

@@ -283,6 +283,10 @@ pub const SAVES_PDF: bool = !cfg!(target_os = "android");
 /// Whether a page's video can float in Picture in Picture; Android's WebView cannot (`docs/mobile-plan.md`).
 pub const PICTURE_IN_PICTURE: bool = !cfg!(target_os = "android");
 
+/// Whether Tarn's Meet script can read a call's chat (S37): it must run in an isolated world, and
+/// Android's WebView runs no script there on demand (`docs/mobile-plan.md`).
+pub const MEET_CHAT: bool = !cfg!(target_os = "android");
+
 /// What may show behind the chrome: the wallpaper on Android (`ShellActivity`); nothing behind a
 /// full-screen iOS app (`docs/mobile-plan.md`).
 pub const BACKING: browser_core::theme::Backing =

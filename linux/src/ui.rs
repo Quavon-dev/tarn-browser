@@ -1475,7 +1475,12 @@ fn mini_player(ui: Ui) -> View {
     };
     let polls = computed(move || ui.snap.with(|s| s.media_polls));
     tarn_nsh_shared::mini_player::every(browser_core::media::POLL, move || polls.get(), move || act_quietly(ui, Browser::poll_media));
-    view().px_2().pb_1().child(tarn_nsh_shared::mini_player::mini_player(media, || true, open, move |control| act(ui, |b| b.press_media(control))))
+    let chat = move || ui.snap.with(|s| s.meet.clone());
+    view()
+        .px_2()
+        .pb_1()
+        .child(tarn_nsh_shared::mini_player::mini_player(media, || true, open, move |control| act(ui, |b| b.press_media(control))))
+        .child(tarn_nsh_shared::mini_player::meet_chat(chat, move |key, line| act(ui, |b| b.send_meet(key, &line))))
 }
 
 /// Whether a space is private, and its profile.

@@ -190,6 +190,14 @@ impl Inner {
                 self.picture_in_picture(args, move |text| context.emit("pictureInPicture", json!({ "seq": seq, "url": shown, "text": text })))
             }
             "media" => self.run(browser_core::page_ops::media_command(args).map(page_scripts::media_command_script), |_| {}),
+            "readMeet" => self.run(Some(page_scripts::meet_chat_script()), move |text| {
+                context.emit("meetChat", json!({ "seq": seq, "url": shown, "text": browser_core::page_ops::meet_answer(&text) }))
+            }),
+            "sendMeet" => {
+                let body =
+                    args.get("text").and_then(Value::as_str).and_then(browser_core::page_ops::meet_line).map(|line| page_scripts::meet_send_script(&line));
+                self.run(body, move |text| context.emit("meetChat", json!({ "seq": seq, "url": shown, "text": browser_core::page_ops::meet_answer(&text) })))
+            }
             "mute" => self.run(Some(page_scripts::mute_script(args.get("muted").and_then(Value::as_bool) == Some(true))), |_| {}),
             "snapshotRect" => self.snapshot_rect(args, move |png| context.emit("snapshotRect", json!({ "seq": seq, "png": png }))),
             "screenshot" => self.screenshot(args, move |saved| {

@@ -131,6 +131,11 @@ Every shell's web view offers the same operations and reports the same events. T
   again every `media::POLL` only while the shown media plays; its buttons send
   `media::Control::command` (`args` for NSH components). Its title is `text::bounded_title` of the
   page's media title or the tab's title on every client;
+- `meet_chat` and `meet_send`: a Meet call's chat, read with the media while
+  `page_ops::meet_chat_allowed` holds, and a line the user typed under the mini-player
+  (`page_ops::meet_line`), sent to it (threat model S37). NSH components: `readMeet` and `sendMeet`
+  `{text}`, both answered by `meetChat` with only `meet_answer`; Android asks neither, as its WebView has no
+  isolated world to run them in;
 - isolated-world reads for the shell: `icon_links`, `fetch_icon` (NSH components: `readIconLinks`
   and `fetchIcon` with the requesting `page`, `docs/mobile-plan.md` §2), `json_text`, and
   `page_source` for View Page Source (`page_scripts::page_source_script`: the document the tab

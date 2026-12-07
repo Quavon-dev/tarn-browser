@@ -122,6 +122,13 @@ pub fn command(state: &Rc<State>, name: &str, args: &JsonValue) -> bool {
             s.emit("mediaState", json!({ "seq": seq, "url": url, "text": browser_core::page_ops::media_answer(&text) }))
         }),
         "media" => run(state, browser_core::page_ops::media_command(args).map(page_scripts::media_command_script), |_, _, _| {}),
+        "readMeet" => run(state, Some(page_scripts::meet_chat_script()), move |s, url, text| {
+            s.emit("meetChat", json!({ "seq": seq, "url": url, "text": browser_core::page_ops::meet_answer(&text) }))
+        }),
+        "sendMeet" => {
+            let body = args["text"].as_str().and_then(browser_core::page_ops::meet_line).map(|line| page_scripts::meet_send_script(&line));
+            run(state, body, move |s, url, text| s.emit("meetChat", json!({ "seq": seq, "url": url, "text": browser_core::page_ops::meet_answer(&text) })));
+        }
         "pick" if args["rect"].as_bool() == Some(true) => {
             run(state, Some(page_scripts::pick_rect_script()), move |s, url, rect| s.emit("picked", json!({ "seq": seq, "url": url, "rect": rect })))
         }

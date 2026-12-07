@@ -197,6 +197,14 @@ impl WebView {
         self.view.media_command(command);
     }
 
+    pub fn meet_chat(&self, done: impl Fn(String) + 'static) {
+        self.view.meet_chat(done);
+    }
+
+    pub fn meet_send(&self, text: &str, done: impl Fn(String) + 'static) {
+        self.view.meet_send(text, done);
+    }
+
     pub fn snapshot_rect(&self, area: crate::view_policy::SnapshotArea, done: impl Fn(Option<Vec<u8>>) + 'static) {
         self.view.snapshot_rect(area, done);
     }
