@@ -30,6 +30,12 @@ All notable changes to Tarn are documented in this file. The format is based on
 - Pinch to summarise on macOS and Linux: pinch a page on the trackpad while it is zoomed all the way
   out to open the assistant with the page attached and Summarize ready to send, with AI on; nothing
   is sent until you press Send.
+- iOS and Android get Developer Mode behind the Web Inspector switch, as on desktop: JSON pages open
+  as a collapsible tree with a Raw view, and servers on common dev ports (3000, 5173, 8080 and others)
+  are listed in Settings › Developer and on the start page. Never at Lockdown.
+- On iPad and Android tablets with a hardware keyboard, shortcuts can be changed in Settings › Keyboard
+  Shortcuts, with the same conflict rules as desktop; undo, copy, paste, select all, find and Escape
+  stay with the system.
 - Site scripts on every client: your own JavaScript for a site, run in an isolated world of that
   site's pages only. Off until you turn on Settings › Protection › Sites › Site scripts, each new
   or imported script starts switched off, and none runs in a private space or a burner tab.
