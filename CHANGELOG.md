@@ -12,6 +12,11 @@ All notable changes to Tarn are documented in this file. The format is based on
   the page's profile and Shield. It gets the pop-up limit and the local-network check of Open Link
   in New Tab, also in a burner tab, and the page's own pop-ups stay closed. Open in Tab loads it in
   a new tab, or in the burner tab it came from, and Close or a tap beside the sheet dismisses it.
+- Settings › Downloads has a new "Show system screenshots in the Library" switch, off until you turn
+  it on: the Library's Downloads page then also lists, newest first, the screenshots the system saved
+  (the Desktop or the folder you chose on macOS, Pictures\Screenshots on Windows and Linux), and a
+  row shows the file in its folder. Tarn reads only file names and dates there and never opens or
+  changes a screenshot. It is not offered in private spaces, on iOS or on Android.
 - Settings › Developer has a new "Developer tools on local pages" switch, off until you turn it on:
   Web Inspector is then available on pages from localhost, 127.0.0.1 and ::1 in any profile, never in
   a private space or at Lockdown. macOS, Windows, Linux and iOS have it; Android's WebView can only

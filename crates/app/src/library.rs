@@ -145,6 +145,7 @@ enum Item {
     Page(Page),
     Download(Download),
     Snapshot(Snapshot),
+    Screenshot(browser_core::system_screenshots::Shot),
     ClearDownloads,
     SleepInactive,
     /// An index into the library's detected import sources.
@@ -204,6 +205,8 @@ pub struct LibraryWindow {
     /// The browser's download change count and profile `downloads` was read for.
     downloads_seen: Option<(u64, Option<(bool, Id)>)>,
     snapshots: Vec<Snapshot>,
+    /// The system's own screenshots, read when the Downloads page opens and only while the switch is on.
+    screenshots: Vec<browser_core::system_screenshots::Shot>,
     sources: Vec<Source>,
     renaming: Option<(Named, Entity<TextInput>, [Subscription; 2])>,
     scroll: ScrollHandle,
@@ -282,6 +285,7 @@ impl LibraryWindow {
             missing: HashSet::new(),
             downloads_seen: None,
             snapshots: Vec::new(),
+            screenshots: Vec::new(),
             sources: Vec::new(),
             renaming: None,
             scroll: ScrollHandle::new(),
@@ -318,7 +322,11 @@ impl LibraryWindow {
         let history: Vec<&HistoryEntry> = hits.iter().take(MAX_LIST).map(|&ix| &self.history[ix]).collect();
         let downloads: Vec<Download> =
             self.downloads.iter().map(|d| if self.missing.contains(&d.id) { Download { state: MISSING.into(), ..d.clone() } } else { d.clone() }).collect();
-        entries(b, self.page, query, &history, &downloads, &self.snapshots, &self.sources)
+        let mut listed = entries(b, self.page, query, &history, &downloads, &self.snapshots, &self.sources);
+        if self.page == Page::Downloads && self.shows_screenshots(b) {
+            listed.extend(screenshot_entries(b, &self.screenshots, query));
+        }
+        listed
     }
 
     fn history_hits(&self, query: &str) -> Rc<[usize]> {
@@ -401,6 +409,9 @@ impl LibraryWindow {
         if page == Page::Snapshots {
             self.reload_snapshots(cx);
         }
+        if page == Page::Downloads {
+            self.reload_screenshots(cx);
+        }
         self.page = page;
         self.turn += 1;
         self.backward = false;
@@ -459,6 +470,7 @@ impl LibraryWindow {
             Item::Folder(id) => self.go(Page::Bookmarks(Some(id)), window, cx),
             Item::Page(page) => self.go(page, window, cx),
             Item::Download(d) => engine::reveal_in_finder(std::path::Path::new(&d.path)),
+            Item::Screenshot(shot) => engine::reveal_in_finder(&shot.path),
             Item::Snapshot(saved) => self.restore(saved, true, window, cx),
             Item::Source(ix) => self.start_import(ix, window, cx),
             Item::SleepInactive => {
@@ -481,6 +493,32 @@ impl LibraryWindow {
     fn reload_snapshots(&mut self, cx: &mut Context<Self>) {
         self.snapshots = self.browser.upgrade().map(|b| b.read(cx).snapshots()).unwrap_or_default();
         cx.notify();
+    }
+
+    fn shows_screenshots(&self, b: &Browser) -> bool {
+        b.pref(Pref::SystemScreenshots) && !b.model.private()
+    }
+
+    fn reload_screenshots(&mut self, cx: &mut Context<Self>) {
+        if !self.browser.upgrade().is_some_and(|b| self.shows_screenshots(b.read(cx))) {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            let shots = cx
+                .background_executor()
+                .spawn(async {
+                    browser_core::system_screenshots::folder(engine::screenshot_location())
+                        .map(|d| browser_core::system_screenshots::list(&d))
+                        .unwrap_or_default()
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                this.screenshots = shots;
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn remove_download(&mut self, id: Option<Id>, cx: &mut Context<Self>) {
@@ -772,6 +810,7 @@ fn leading_icon(b: &Browser, item: &Item) -> AnyElement {
         Item::Page(Page::Downloads) => icon(Icon::Download, 16., Theme::muted()).into_any_element(),
         Item::Download(d) => site_icon(b, &d.url, 16.),
         Item::Snapshot(_) | Item::Page(Page::Snapshots) => icon(Icon::Group, 16., Theme::muted()).into_any_element(),
+        Item::Screenshot(_) => icon(Icon::FileImage, 16., Theme::muted()).into_any_element(),
         Item::ClearDownloads => icon(Icon::Trash, 16., Theme::muted()).into_any_element(),
         Item::Page(Page::Import) | Item::Source(_) => icon(Icon::AppWindow, 16., Theme::muted()).into_any_element(),
         Item::Page(Page::Memory) => icon(Icon::Gauge, 16., Theme::muted()).into_any_element(),

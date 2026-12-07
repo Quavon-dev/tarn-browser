@@ -93,6 +93,7 @@ pub mod staleness;
 pub mod suggest;
 pub mod switcher;
 pub mod sync;
+pub mod system_screenshots;
 pub mod tab_menu;
 pub mod tabs;
 pub mod tarn_ext;

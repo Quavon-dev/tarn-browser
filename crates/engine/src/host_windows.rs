@@ -239,6 +239,11 @@ unsafe extern "system" fn inactive_window(hwnd: HWND, message: u32, wparam: WPAR
 
 pub const MIN_ZOOM: f64 = 0.3;
 
+/// Windows saves screenshots in Pictures\Screenshots; there is no setting to read.
+pub fn screenshot_location() -> Option<std::path::PathBuf> {
+    None
+}
+
 pub fn reveal_in_finder(path: &std::path::Path) {
     let path = wide(&path.to_string_lossy());
     // SAFETY: COM is initialised for this thread first; the item list is freed after use.

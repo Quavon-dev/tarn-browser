@@ -437,9 +437,17 @@ pub(super) fn saved_download(ui: Ui, d: store::Download) -> AnyElement {
 }
 
 fn downloads_panel(ui: Ui) -> AnyElement {
-    let (session, saved) = read(ui, |b| {
+    let (session, saved, shots) = read(ui, |b| {
         let saved = b.model.profile().map(|(p, id)| b.core.store(p).downloads(id).unwrap_or_default()).unwrap_or_default();
-        (b.downloads.clone(), saved)
+        let (store, now) = (b.core.store(b.model.private()), browser_core::now());
+        let shots: Vec<_> = (b.pref(browser_core::system_screenshots::SHOW) && !b.model.private())
+            .then(|| browser_core::system_screenshots::folder(None).map(|d| browser_core::system_screenshots::list(&d)))
+            .flatten()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|s| (s.name, s.path, browser_core::library::ago(store, s.modified_ms, now)))
+            .collect();
+        (b.downloads.clone(), saved, shots)
     })
     .unwrap_or_default();
     let mut rows: Vec<AnyElement> = session
@@ -481,7 +489,20 @@ fn downloads_panel(ui: Ui) -> AnyElement {
     let clear = (!empty).then(|| pill("Clear", move || act(ui, |b| b.clear_downloads())));
     let header = heading(ui, view().flex_row().items_center().flex_1().child(title("Downloads")).child(view().flex_1()).children(clear));
     let none = empty.then(|| view().h(px(44.)).px_2().justify_center().child(body("No downloads yet").text_color(Theme::faint())));
-    popover().gap_2().child(header).child(view().flex_col().gap(px(2.)).children(rows).children(none)).into_element()
+    let shots = (!shots.is_empty()).then(|| {
+        let rows: Vec<AnyElement> = shots
+            .into_iter()
+            .map(|(name, path, ago)| {
+                download_row(name, ago, false)
+                    .child(icon_button(icons::FOLDER_OPEN, "Show in Folder", move || {
+                        drop(reveal_path(path.clone()));
+                    }))
+                    .into_element()
+            })
+            .collect();
+        view().flex_col().gap(px(2.)).child(section("System screenshots".to_owned())).children(rows)
+    });
+    popover().gap_2().child(header).child(view().flex_col().gap(px(2.)).children(rows).children(none)).children(shots).into_element()
 }
 
 /// A name field and its button, for the space or folder `target` named `current`.

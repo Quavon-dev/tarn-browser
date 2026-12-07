@@ -293,6 +293,10 @@ v3 platform differences:
   (`browser_core::library::download_missing`). iOS keeps each file's absolute path, and the app's container
   path can change with an app update, so the check would call files that are still there missing; the list
   offers no Reveal or Open that a missing file would break;
+- Gap: "Show system screenshots in the Library" (`browser_core::system_screenshots`) is not offered. The
+  screenshots the system saves on iOS and Android live in the photo library, which Tarn has no permission
+  to read and which a folder listing cannot reach, and Tarn will not ask for one for a list of other apps'
+  files;
 - `burner:` is the shell's mapping of a burner profile's `private:<id>` store (same id, so a platform
   releases both forms when the `Data` drops); `burner:` on iOS is its own `nonPersistentDataStore` per id (v2 shared one per session for every non-UUID
   id; `private:` keeps that); on Linux its own ephemeral `NetworkSession` per id; on Android a throwaway

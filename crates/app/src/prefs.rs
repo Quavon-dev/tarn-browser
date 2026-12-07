@@ -59,10 +59,11 @@ pub enum Pref {
     QuickLinks,
     Haptics,
     LocalDevtools,
+    SystemScreenshots,
 }
 
 impl Pref {
-    pub const ALL: [Pref; 48] = [
+    pub const ALL: [Pref; 49] = [
         Pref::CompactToolbar,
         Pref::SidebarToolbar,
         Pref::SidebarChats,
@@ -111,6 +112,7 @@ impl Pref {
         Pref::QuickLinks,
         Pref::Haptics,
         Pref::LocalDevtools,
+        Pref::SystemScreenshots,
     ];
 
     pub(crate) fn key(self) -> &'static str {
@@ -163,6 +165,7 @@ impl Pref {
             Pref::QuickLinks => browser_core::quick_links::SHOW.key,
             Pref::Haptics => browser_core::prefs::HAPTICS.key,
             Pref::LocalDevtools => browser_core::devtools::LOCAL_PAGES.key,
+            Pref::SystemScreenshots => browser_core::system_screenshots::SHOW.key,
         }
     }
 
@@ -651,6 +654,7 @@ mod tests {
             (Pref::QuickLinks, browser_core::quick_links::SHOW),
             (Pref::Haptics, prefs::HAPTICS),
             (Pref::LocalDevtools, browser_core::devtools::LOCAL_PAGES),
+            (Pref::SystemScreenshots, browser_core::system_screenshots::SHOW),
         ] {
             assert_eq!((pref.key(), pref.default()), (switch.key, switch.default), "{pref:?}");
         }

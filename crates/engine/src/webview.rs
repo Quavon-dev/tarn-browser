@@ -7,14 +7,14 @@ use std::rc::Rc;
 use block2::RcBlock;
 use objc2::rc::{Retained, Weak};
 use objc2::runtime::NSObjectProtocol;
-use objc2::{ClassType, MainThreadMarker, MainThreadOnly, msg_send, sel};
+use objc2::{AllocAnyThread, ClassType, MainThreadMarker, MainThreadOnly, msg_send, sel};
 use objc2_app_kit::{
     NSAlert, NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSBitmapImageFileType, NSBitmapImageRep, NSImage,
     NSPanel, NSPrintInfo, NSView, NSWindowButton, NSWindowOrderingMode, NSWindowStyleMask, NSWorkspace,
 };
 use objc2_foundation::{
     NSArray, NSBundle, NSData, NSDictionary, NSError, NSKeyValueObservingOptions, NSNumber, NSObject, NSObjectNSKeyValueObserverRegistration, NSPoint, NSRect,
-    NSSize, NSString, NSURL, NSURLRequest,
+    NSSize, NSString, NSURL, NSURLRequest, NSUserDefaults,
 };
 use objc2_web_kit::{
     WKBackForwardListItem, WKContentWorld, WKFindConfiguration, WKFindResult, WKNavigation, WKPreferences, WKSnapshotConfiguration, WKUserContentController,
@@ -1352,6 +1352,17 @@ pub fn app_active() -> bool {
 pub fn reveal_in_finder(path: &std::path::Path) {
     let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
     NSWorkspace::sharedWorkspace().activateFileViewerSelectingURLs(&objc2_foundation::NSArray::from_retained_slice(&[url]));
+}
+
+/// The folder the system saves screenshots in when the user moved it from the Desktop (`com.apple.screencapture`).
+pub fn screenshot_location() -> Option<std::path::PathBuf> {
+    let defaults = NSUserDefaults::initWithSuiteName(NSUserDefaults::alloc(), Some(&NSString::from_str("com.apple.screencapture")))?;
+    let location = defaults.stringForKey(&NSString::from_str("location"))?.to_string();
+    let path = match location.strip_prefix("~/") {
+        Some(rest) => std::env::home_dir()?.join(rest),
+        None => std::path::PathBuf::from(location),
+    };
+    path.is_absolute().then_some(path)
 }
 
 /// The system "Reduce motion" accessibility setting.
