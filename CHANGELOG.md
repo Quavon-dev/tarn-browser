@@ -32,9 +32,10 @@ All notable changes to Tarn are documented in this file. The format is based on
   shown before you send) and rename your pinned tabs (Tidy Tab Titles, sending only their hosts and
   titles, undoable), on every client. Each is its own switch in Settings › Extensions & AI, off
   until you turn it on, and history is never added with CLI all access.
-- On macOS and Windows a link preview can be summarised in the assistant: turn on the summary in
-  Settings › Extensions & AI, then click Summarise in the open preview; nothing is sent before that
-  click, and never for a local file, a home-network page or a private, burner or Lockdown page.
+- On macOS, Windows and Linux a link preview can be summarised in the assistant: turn on the
+  summary in Settings › Extensions & AI, then click Summarise in the open preview; nothing is sent
+  before that click, and never for a local file, a home-network page or a private, burner or
+  Lockdown page.
 
 - Linux: a two-finger swipe over the sidebar moves the space list with your fingers and lands on
   the next or previous space; Ctrl-click a Library item to open it and keep the Library open; the

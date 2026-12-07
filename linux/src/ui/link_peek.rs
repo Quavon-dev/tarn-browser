@@ -69,6 +69,13 @@ fn dialog(ui: Ui, peek: ReadSignal<PeekItem>) -> AnyElement {
     .into_element()
 }
 
+const SUMMARISE: &str = "Summarise";
+
+fn summarise(ui: Ui) {
+    act(ui, |b| b.summarise_peek());
+    send_commands(ui);
+}
+
 pub(super) fn close(ui: Ui) {
     act(ui, |b| b.close_link_peek());
 }
@@ -131,6 +138,7 @@ fn header(ui: Ui, peek: ReadSignal<PeekItem>, open: &'static str, press: fn(Ui))
         .pr_2()
         .child(dynamic(move || peek.with(origin)))
         .child(small(move || peek.with(|p| p.title.clone())).text_color(Theme::muted()).flex_1().truncate())
+        .child(dynamic(move || peek.with(|p| p.summary).then(|| tarn_nsh_shared::controls::pill(SUMMARISE, move || summarise(ui)))))
         .child(tarn_nsh_shared::controls::pill(open, move || press(ui)))
         .child(icon_button(icons::CLOSE, "Close (Esc)", move || close(ui)))
 }

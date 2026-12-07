@@ -210,6 +210,8 @@ pub struct Browser {
     pub deck: Option<deck::Deck>,
     pub bar_swipe: deck::BarSwipe,
     pub peek_outbox: Vec<(&'static str, Value)>,
+    /// The page Summarise read in the peek, for the window's chat to summarise.
+    pub peek_summary: Option<(browser_core::assistant::Origin, browser_core::assistant::Pill)>,
     pub(crate) clip: Option<browser_core::easel::PendingClip>,
     pub page_fullscreen: browser_core::fullscreen::PageFullScreen,
     pub window_request: Option<nsh_core::desktop::WindowMode>,
@@ -342,6 +344,7 @@ impl Browser {
             deck: None,
             bar_swipe: Default::default(),
             peek_outbox: Vec::new(),
+            peek_summary: None,
             clip: None,
             page_fullscreen: Default::default(),
             window_request: None,

@@ -1450,6 +1450,55 @@ fn library_rows_reuse_an_open_tab_and_edit_downloads_and_snapshots() {
 }
 
 #[test]
+fn summarise_in_a_peek_reads_its_page_only_on_the_click_and_only_while_it_is_offered() {
+    use browser_core::ai_features::AiFeature;
+    use browser_core::assistant::Pill;
+    let (_dir, mut b) = browser();
+    let key = b.model.active.unwrap();
+    visit(&mut b, key, "https://a.test/");
+    b.on_event(key, "peek", &json!({ "url": "https://b.test/page", "link": true }));
+    b.on_peek_event("committed", &json!({ "url": "https://b.test/page", "title": "B" }));
+    let offered = |b: &Browser| crate::snapshot::snapshot(b, true).link_peek.is_some_and(|p| p.summary);
+    let profile = b.model.profile().unwrap().1;
+    b.core.disk.set_profile_ai(profile, true).unwrap();
+    assert!(!offered(&b), "off until its own switch is on");
+    b.summarise_peek();
+    assert!(b.peek_outbox.is_empty(), "nothing is read while it is off");
+    assert!(AiFeature::Summary.set(&b.core.disk, profile, true));
+    assert!(offered(&b));
+    assert!(b.peek_outbox.is_empty() && b.peek_summary.is_none(), "opening the peek reads nothing");
+
+    b.summarise_peek();
+    let (name, args) = b.peek_outbox.pop().unwrap();
+    let seq = args["seq"].as_u64().unwrap();
+    assert_eq!(name, "readText");
+    b.on_peek_event("pageText", &json!({ "seq": seq, "url": "https://b.test/other", "text": "left" }));
+    assert!(b.peek_summary.is_none(), "text from a page the peek has left is dropped");
+    b.summarise_peek();
+    let seq = b.peek_outbox.pop().unwrap().1["seq"].as_u64().unwrap();
+    b.on_peek_event("pageText", &json!({ "seq": seq + 1, "url": "https://b.test/page", "text": "stray" }));
+    assert!(b.peek_summary.is_none(), "only the read Summarise asked for");
+    b.on_peek_event("pageText", &json!({ "seq": seq, "url": "https://b.test/page", "text": "body" }));
+    let (origin, pill) = b.peek_summary.take().expect("the page reaches the chat");
+    assert_eq!(pill, Pill::Page { url: "https://b.test/page".into(), title: "B".into(), text: "body".into() });
+    assert_eq!(origin.profile, profile);
+
+    b.summarise_peek();
+    let seq = b.peek_outbox.pop().unwrap().1["seq"].as_u64().unwrap();
+    assert!(AiFeature::Summary.set(&b.core.disk, profile, false));
+    b.on_peek_event("pageText", &json!({ "seq": seq, "url": "https://b.test/page", "text": "body" }));
+    assert!(b.peek_summary.is_none() && !offered(&b), "a switch turned off while it read sends nothing");
+    assert!(AiFeature::Summary.set(&b.core.disk, profile, true));
+
+    b.on_peek_event("committed", &json!({ "url": "http://192.168.1.2/", "title": "Router" }));
+    assert!(!offered(&b), "never a home-network page");
+    b.close_link_peek();
+    let url = url::Url::parse("https://b.test/").unwrap();
+    b.open_mini_window(&url, false);
+    assert!(b.mini_window() && b.peek_summary_origin().is_none(), "never in a mini window");
+}
+
+#[test]
 fn a_shift_clicked_link_peeks_in_the_openers_profile_and_moves_into_a_tab() {
     let (_dir, mut b) = browser();
     let key = b.model.active.unwrap();

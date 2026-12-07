@@ -219,7 +219,7 @@ Reference: `crates/app/src/link_peek.rs`, `crates/app/src/assistant.rs`.
 
 - [x] macOS
 - [x] Windows — same code in `crates/app`; built by CI, not run
-- [ ] Linux — the button in the peek, once the Linux peek takes the summary path
+- [x] Linux
 - [ ] iOS — the button in the touch peek
 - [ ] Android — as iOS
 
