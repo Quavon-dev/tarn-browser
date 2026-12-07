@@ -25,11 +25,11 @@ that could reveal something about the user, so it may only come as an opt-in (AG
 | 4 | Auto-archive old tabs on iOS and Android | Desktop and Linux have it |
 | 5 | Boosts: the user's own JavaScript per site | Bounded by threat model S34; extensions cover part of it |
 | 6 | Easels: a canvas of clips and notes | Large; stays on the device |
-| 7 | Live calendar in the sidebar | 🔒 From the operating system's calendar only (S36) |
+| 7 | Live calendar in the sidebar | 🔒 From the operating system's calendar only (threat model S36) |
 | 8 | Google Meet Picture in Picture with chat | |
 | 9 | AI chat about browsing history | 🔒 Sends history to the AI provider |
 | 10 | Tidy tab titles (AI renames pinned tabs) | Renaming by hand exists |
-| 11 | Five-second link previews (AI summary of a link) | 🔒 Arc's comes on hover; Tarn's only on a gesture and sends on Summarise (S39) |
+| 11 | Five-second link previews (AI summary of a link) | 🔒 Arc's comes on hover; Tarn's only on a gesture and sends on Summarise (threat model S39) |
 | 12 | Browse for Me (AI reads several pages into one) | 🔒 Only with the user's own AI and search provider |
 | 13 | Voice question ("Call Arc") | |
 | 14 | Arc's Favorites imported as tiles | They become bookmarks today |
@@ -182,7 +182,7 @@ Counts are the rows of section 2, counted from the table by script; AI rows coun
 | Saved chats to reopen | No | Not found | partly (AI, opt-in) | Mac, Win | `crates/browser-core/src/assistant.rs:597` (`find_chats`), `CHANGELOG.md:1055` | `find_chats`/`chat_title` not found in `linux/` or `mobile/` |
 | Insert an answer into the page | No | Not found | desktop (AI, opt-in) | Mac, Win | `docs/port-backlog.md:721` | Linux/iOS/Android: open backlog |
 | Tidy Tab Titles (AI renames pinned tabs) | Arc Max [S18] | Not found | missing | — | not found | Local rename exists; no AI |
-| 5-second link previews (hover-summarise a link) | Arc Max [S18] | Not found | missing | — | not found | Arc's comes on hover; Tarn's only on a gesture, sent on Summarise, opt-in (S39) |
+| 5-second link previews (hover-summarise a link) | Arc Max [S18] | Not found | missing | — | not found | Arc's comes on hover; Tarn's only on a gesture, sent on Summarise, opt-in (threat model S39) |
 | Agent acts in the browser for the user | No | Limited, via skills [S28] | partly | Mac, Win, Linux | `crates/browser-core/src/agent/mcp.rs:51`, `docs/port-backlog.md:705` | Tarn: an outside agent over local MCP in its own window, off by default (S22/S31); iOS/Android gaps |
 | Connect third-party apps (Google Chat, etc.) | No | Yes [S20] | not planned | — | — | Contacts new parties with the user's accounts |
 
@@ -235,7 +235,7 @@ Counts are the rows of section 2, counted from the table by script; AI rows coun
 6. **Chat with browsing history** — medium in `browser-core::assistant` (a History pill); must be its own opt-in on top of AI, since it sends history to the provider (rule 9).
 7. **Saved assistant chats on Linux, iOS and Android** — small: `find_chats`/`chat_title` exist in core, only NSH wiring is missing; local data.
 8. **Hover previews and the tile grid on the mobile Mac layout** — small: backlog `:515` and `:1002`; no privacy issue.
-9. **Tidy Tab Titles / 5-second link previews** — small (titles) to medium (previews); opt-in only: a preview loads on a gesture and is sent to the model only on Summarise (S39).
+9. **Tidy Tab Titles / 5-second link previews** — small (titles) to medium (previews); opt-in only: a preview loads on a gesture and is sent to the model only on Summarise (threat model S39).
 10. **Browse for Me** — large: multi-page fetch plus synthesis; only with the user's own AI provider and search engine, off by default, never through a Tarn server.
 
 Per-site JavaScript Boosts and Live Calendars are left out of the top 10: both open a new surface, bounded by threat model S34 and S36.

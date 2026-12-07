@@ -405,13 +405,13 @@ Security and privacy
      The Chromium binaries of macOS and Windows releases and nightly builds may also get their
      Widevine Verified Media Path signature in the `release-signing` and `nightly-signing`
      environments: in a dedicated job that runs no build code, on artifacts it first verifies
-     against the build's attestation, on macOS before Developer ID signing and notarisation and on
-     Windows before the installer is built and signed with the update key, each taking the
-     artifacts only from that job; on Windows only while its binaries ship without an Authenticode
-     signature (S4), which would change the signed file; from the signing service Widevine names for
-     it, named with its endpoint in `docs/release.md` before first use, and only if it receives
-     nothing but the binaries' hashes; its credentials reach no build job, pull request or other
-     workflow.
+     against the build's attestation (on Windows, binaries signed with Authenticode against the
+     attestation of the step that signed them), on macOS before Developer ID signing and
+     notarisation and on Windows after any Authenticode signature and before the installer is built
+     and signed with the update key, each step taking the artifacts only from the one before; from
+     the signing service Widevine names for it, named with its endpoint in `docs/release.md` before
+     first use, and only if it receives nothing but the binaries' hashes; its credentials reach no
+     build job, pull request or other workflow.
    - **A release started on GitHub** (`start-release.yml`). Its `sign` job creates the `v*` tag
      with the update app once a maintainer has approved its `release-signing` deployment, in place
      of a maintainer's signed tag.
@@ -600,9 +600,18 @@ Security and privacy
    Google's component update service, that component alone, while every other Chromium component
    stays off; it is off until the user agrees, in Settings or on a question a site raises only after
    the user starts playback there, which names Google and what it receives; the agreement holds for
-   the device, and turning it off deletes the module; it checks for an update of the module at most
-   once a day while a Chromium tab is open, and otherwise under every condition threat model S32
-   lists; its row then names Google's Widevine download and what it receives.
+   the device, a profile whose user refused uses the module only once the user agrees there, it is
+   never used in a private space, a burner tab or on a Lockdown page, and turning it off deletes the
+   module; it checks for an update of the module at most once a day while a Chromium tab is open,
+   and otherwise under every condition threat model S32 lists; its row then names Google's Widevine
+   download and what it receives. Exception, decided by the maintainers: the AI request may also
+   carry the following, each behind its own switch, off by default, on top of AI: with a question
+   the user sends, at most 50 history entries the user left in (threat model S38), a calendar event
+   the user attached (S36) and, for Browse for Me, the text of at most 6 result pages (S40); when
+   the user runs Tidy Tab Titles, the hosts, without a path, and titles of the pinned tabs it
+   renames (S38); when the user clicks Summarise in a link preview, that page (S39). None of it
+   comes from a local file, a home-network page, a private space, a burner tab or a Lockdown page or
+   is sent with CLI all access (S17), and the AI request row then lists each.
 9. **No unsafe shortcuts.** Do not add `unsafe` to a crate that forbids it or remove
    `#![forbid(unsafe_code)]`; every new `unsafe` block states its invariant (threat model S21). Do
    not write your own cryptography; use what `crates/sync` and the platform already use.
