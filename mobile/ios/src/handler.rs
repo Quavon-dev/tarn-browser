@@ -19,8 +19,8 @@ use objc2_foundation::{
     NSURLProtectionSpace,
 };
 use objc2_ui_kit::{
-    UIAction, UIContextMenuConfiguration, UIMenu, UIMenuBuilder, UIMenuElement, UIMenuElementAttributes, UIMenuElementState, UIMenuOptions, UIMenuRoot,
-    UIMenuSystem, UIResponder, UIScrollView, UIView,
+    UIAction, UIContextMenuConfiguration, UIGestureRecognizer, UIGestureRecognizerDelegate, UIGestureRecognizerState, UIMenu, UIMenuBuilder, UIMenuElement,
+    UIMenuElementAttributes, UIMenuElementState, UIMenuOptions, UIMenuRoot, UIMenuSystem, UIPinchGestureRecognizer, UIResponder, UIScrollView, UIView,
 };
 use objc2_web_kit::{
     WKDownload, WKFrameInfo, WKMediaCaptureType, WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationResponse,
@@ -38,6 +38,8 @@ pub struct State {
     inner: Weak<Inner>,
     level: ShieldLevel,
     scrolled: Cell<Option<((f32, bool), Instant)>>,
+    /// The pinch under way began with a zoomable page at its minimum zoom.
+    pinch_armed: Cell<bool>,
 }
 
 #[link(name = "Security", kind = "framework")]
@@ -354,6 +356,14 @@ define_class!(
         }
     }
 
+    unsafe impl UIGestureRecognizerDelegate for Handler {
+        // The summary pinch watches beside WebKit's own gestures and never takes one from the page.
+        #[unsafe(method(gestureRecognizer:shouldRecognizeSimultaneouslyWithGestureRecognizer:))]
+        fn simultaneous(&self, _gesture: &UIGestureRecognizer, _other: &UIGestureRecognizer) -> bool {
+            true
+        }
+    }
+
     unsafe impl WKUIDelegate for Handler {
         #[unsafe(method(webViewDidClose:))]
         fn did_close(&self, _web: &WebView) {
@@ -451,6 +461,24 @@ define_class!(
             self.emit("pullReload", json!(null));
         }
 
+        /// A pinch-in that began with a zoomable page at its minimum zoom; a page that turns zoom
+        /// off, such as a map, keeps its own pinch (`browser_core::gesture::PINCH_EVENT`).
+        #[unsafe(method(pinched:))]
+        fn pinched(&self, pinch: &UIPinchGestureRecognizer) {
+            let zoomed_out = || {
+                let scroll = self.inner().and_then(|inner| inner.web()).map(|web| web.scroll_view());
+                scroll.is_some_and(|s| s.minimumZoomScale() < s.maximumZoomScale() && s.zoomScale() <= s.minimumZoomScale() + 0.01)
+            };
+            match pinch.state() {
+                UIGestureRecognizerState::Began => self.ivars().pinch_armed.set(zoomed_out()),
+                UIGestureRecognizerState::Ended if self.ivars().pinch_armed.replace(false) && zoomed_out() => {
+                    self.emit(browser_core::gesture::PINCH_EVENT, json!({ "scale": pinch.scale() }));
+                }
+                UIGestureRecognizerState::Ended | UIGestureRecognizerState::Cancelled | UIGestureRecognizerState::Failed => self.ivars().pinch_armed.set(false),
+                _ => {}
+            }
+        }
+
         #[unsafe(method(observeValueForKeyPath:ofObject:change:context:))]
         fn observe(&self, path: Option<&NSString>, object: Option<&AnyObject>, _change: Option<&NSDictionary>, _context: *mut c_void) {
             if let Some(scroll) = object.and_then(|o| o.downcast_ref::<UIScrollView>()) {
@@ -509,7 +537,7 @@ fn is_download(response: &WKNavigationResponse) -> bool {
 
 impl Handler {
     pub fn new(mtm: MainThreadMarker, inner: Weak<Inner>, level: ShieldLevel) -> Retained<Self> {
-        let this = Self::alloc(mtm).set_ivars(State { inner, level, scrolled: Cell::new(None) });
+        let this = Self::alloc(mtm).set_ivars(State { inner, level, scrolled: Cell::new(None), pinch_armed: Cell::new(false) });
         // SAFETY: NSObject's designated initializer on a freshly allocated instance.
         unsafe { msg_send![super(this), init] }
     }

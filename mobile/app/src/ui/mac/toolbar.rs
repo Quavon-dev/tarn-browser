@@ -6,6 +6,7 @@ use std::rc::Rc;
 use browser_core::command::Section;
 use browser_core::command::{ENGINES, Input, address, classify_input, search_engine};
 use browser_core::palette::{self, Command, Data, Entry, Item, Row, State, listing};
+use browser_core::prefs::ToolbarDesign;
 use browser_core::shortcuts;
 use browser_core::suggest::step_selection;
 use nsh_base::input;
@@ -24,7 +25,7 @@ use url::Url;
 use super::super::{Screen, Ui, bars};
 use crate::theme::{TEXT_TITLE, TOOLBAR_HEIGHT, Theme, themed};
 
-const OFFERED: [Command; 53] = [
+const OFFERED: [Command; 56] = [
     Command::ReturnToPinned,
     Command::OpenFile,
     Command::ReopenClosedTab,
@@ -56,6 +57,9 @@ const OFFERED: [Command; 53] = [
     Command::RemoveFromSplitView,
     Command::CloseSplit,
     Command::TabsOnTop,
+    Command::AutoHideSidebar,
+    Command::SidebarToolbar,
+    Command::CompactToolbar,
     Command::GlassDesign,
     Command::NextSearchEffect,
     Command::NextBackdrop,
@@ -167,7 +171,7 @@ fn private_mark(ui: Ui) -> impl IntoElement {
     })
 }
 
-fn navigation(ui: Ui) -> View {
+pub(super) fn navigation(ui: Ui) -> View {
     tools()
         .child(sidebar_toggle(ui))
         .child(history_button(ui, glyphs::BACK, "Back", "back", |p| p.back))
@@ -186,10 +190,12 @@ fn shield(ui: Ui) -> impl IntoElement {
     shield_chip(name, raised, count, move || ui.toggle(Screen::Shield)).element_ref(&ui.popovers.shield)
 }
 
-fn address_field(ui: Ui) -> impl IntoElement {
+pub(super) fn address_field(ui: Ui, wide: bool) -> View {
     let open = move || ui.editing.get() || ui.screen.get() == Screen::Shield;
     let excepted = super::super::cert::excepted(ui);
-    let capsule = capsule(open)
+    let capsule = capsule(open);
+    let capsule = if wide { capsule.max_w(nsh_core::geometry::auto()) } else { capsule };
+    let capsule = capsule
         .test_id("capsule")
         .relative()
         .on_layout(move |_: &Bounds<Points>| tarn_nsh_shared::request::remeasure(ui.pointer))
@@ -226,7 +232,7 @@ fn address_field(ui: Ui) -> impl IntoElement {
         .child(capsule)
 }
 
-fn extensions(ui: Ui) -> impl IntoElement {
+pub(super) fn extensions(ui: Ui) -> impl IntoElement {
     dynamic(move || {
         let items = ui.read(|s| s.action_items());
         tools().children(items.into_iter().map(|item| {
@@ -259,7 +265,7 @@ fn toggle_split(ui: Ui) {
     });
 }
 
-fn page_actions(ui: Ui) -> View {
+pub(super) fn page_actions(ui: Ui) -> View {
     let split = move || {
         let name = if in_split(ui) { "Close Split View" } else { "Open Split View" };
         tool_button(glyphs::SPLIT_ADD, name, Placement::Left, move || toggle_split(ui)).disabled(move || ui.read(|s| s.model.active.is_none()))
@@ -267,18 +273,25 @@ fn page_actions(ui: Ui) -> View {
     tools().child(dynamic(split))
 }
 
+/// The bar above the page. Back, Forward and Reload move to the docked sidebar, and Design: Sidebar
+/// takes the rest there too; Compact stretches the address field across the bar.
 pub(super) fn toolbar(ui: Ui) -> impl IntoElement {
-    let side = || view().flex_row().items_center().flex_1().min_w(nsh_core::geometry::auto());
-    view()
-        .flex_row()
-        .items_center()
-        .gap_2()
-        .h(px(TOOLBAR_HEIGHT))
-        .flex_none()
-        .px_2()
-        .child(side().child(themed(move || navigation(ui))))
-        .child(address_field(ui))
-        .child(side().justify_end().gap_2().child(themed(move || extensions(ui))).child(themed(move || page_actions(ui))))
+    let state = computed(move || ui.read_data(|s| (s.sidebar_docked(), s.sidebar_chrome(), ToolbarDesign::of(&s.core.disk))));
+    dynamic(move || {
+        let (docked, chrome, design) = state.get();
+        if chrome {
+            return view().h(px(tarn_nsh_shared::sidebar::MARGIN)).flex_none();
+        }
+        let side = || view().flex_row().items_center().min_w(nsh_core::geometry::auto());
+        let compact = design.slim();
+        let field = address_field(ui, compact);
+        let field = if compact { field.flex_1().w(nsh_core::geometry::auto()) } else { field };
+        let lead = side().children((!docked).then(|| themed(move || navigation(ui))));
+        let lead = if compact { lead } else { lead.flex_1() };
+        let trail = side().justify_end().gap_2().child(themed(move || extensions(ui))).child(themed(move || page_actions(ui)));
+        let trail = if compact { trail } else { trail.flex_1() };
+        view().flex_row().items_center().gap_2().h(px(TOOLBAR_HEIGHT)).flex_none().px_2().child(lead).child(field).child(trail)
+    })
 }
 
 pub(super) fn open_palette(ui: Ui) {
@@ -324,7 +337,7 @@ fn offered(ui: Ui, command: Command) -> bool {
     OFFERED.contains(&command)
         && match command {
             Command::ToggleSplitView | Command::TabsOnTop => ui.wide(),
-            Command::SidebarChats | Command::SidebarBookmarks => !ui.read_data(|s| s.tabs_on_top()),
+            Command::SidebarChats | Command::SidebarBookmarks | Command::AutoHideSidebar | Command::SidebarToolbar => !ui.read_data(|s| s.tabs_on_top()),
             Command::Reader => ui.read(|s| s.offers_reader()),
             Command::SavePdf => crate::platform::SAVES_PDF,
             Command::ZapElement => ui.read(|s| s.zappable()),
@@ -559,6 +572,21 @@ fn run(ui: Ui, command: Command) {
         Command::ReturnToPinned => on_active(ui, |s, k| s.return_to_pinned(k)),
         Command::TabsOnTop => ui.act(|s| {
             s.toggle_tabs_on_top();
+            Vec::new()
+        }),
+        Command::AutoHideSidebar => ui.act(|s| {
+            s.set_auto_hide_sidebar(!s.switch_on(browser_core::prefs::AUTO_HIDE_SIDEBAR));
+            Vec::new()
+        }),
+        Command::SidebarToolbar => ui.act(|s| {
+            s.set_choice(browser_core::prefs::SIDEBAR_TOOLBAR, !s.switch_on(browser_core::prefs::SIDEBAR_TOOLBAR));
+            Vec::new()
+        }),
+        Command::CompactToolbar => ui.act(|s| {
+            let next = if ToolbarDesign::of(&s.core.disk) == ToolbarDesign::Compact { ToolbarDesign::Classic } else { ToolbarDesign::Compact };
+            for (switch, on) in next.switches() {
+                s.set_choice(switch, on);
+            }
             Vec::new()
         }),
         Command::GlassDesign => ui.act(|s| {

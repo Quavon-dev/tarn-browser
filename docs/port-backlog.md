@@ -275,35 +275,6 @@ Reference: `crates/app/src/onboarding.rs` (`installed_icons`), `engine::app_icon
 - [ ] Windows — `engine::app_icon_png` in `crates/engine/src/host_windows.rs` returns `None`; it
   needs the browsers' registered executables (`StartMenuInternet`) and their icons
 
-### Install an extension from a folder (2026-11-29)
-
-What it does: Settings › Extensions & AI installs an unpacked extension folder through the same consent as a
-.zip or .crx file.
-Shared API: `browser_core::extensions::Install::File` with a directory, packed by
-`browser_core::ext_package::zip_folder`.
-Reference: `crates/app/src/settings/extensions.rs` (macOS and Windows).
-
-- [x] Linux
-- [ ] iOS — NSH's file dialogs fail on iOS and Android, so this needs a folder-pick hook in the shared extensions pane and a copy of the folder tree, with the same validation
-- [ ] Android — as iOS
-
-### Toolbar in the sidebar and auto-hide on tablets (2026-11-28)
-
-What it does: Settings › Appearance › Layout › Design puts the address field at the top of the
-sidebar (Sidebar), in a bar above the page (Classic) or in a slimmer bar (Compact); the sidebar
-toggle, Back, Forward and Reload stay at the top of the shown sidebar in all three. Hide sidebar
-automatically slides the hidden sidebar in at the window's edge.
-Shared API: `browser_core::prefs::{SIDEBAR_TOOLBAR, COMPACT_TOOLBAR}`.
-Reference: `crates/app/src/sidebar.rs` (`content`), `crates/app/src/toolbar.rs` (`sidebar_address`,
-`history`), `linux/src/ui/chrome.rs`.
-
-- [x] Windows — same code in `crates/app`
-- [x] Linux
-- [ ] iOS, Android — the tablet Mac layout keeps the address in the toolbar and offers no Design
-  choice: the sidebar header needs room for Split View, Share and the extensions the toolbar holds,
-  and the address field must raise the on-screen keyboard under a field at the top; the Mac layout
-  also has no automatic hiding of the sidebar yet
-
 ### End a stuck page process on Windows and with Chromium on macOS (2026-11-28, 35d20ac2)
 
 What it does: a page process that keeps running a loop after its tab closed or slept is ended after
@@ -410,16 +381,3 @@ Reference: `crates/app/src/lib.rs` (`set_dock_menu`), `crates/app/src/shared.rs`
 - [ ] iOS — NSH 0.5's `SceneDelegate` handles no Home Screen quick action (`windowScene:performActionForShortcutItem:completionHandler:`, `UISceneConnectionOptions.shortcutItem`); needs an NSH change
 - [x] Android — launcher shortcuts
 
-### Group and folder icons (2026-11-17)
-
-What it does: a tab group or folder can show one of 20 symbols or one emoji in place of its letter
-or folder glyph ("Change Icon…" in its menu); Clean Up gives each group it makes its category's icon.
-Shared API: `browser_core::icon::{SYMBOLS, parse, set_group, set_folder}`, `Group::icon`,
-`Folder::icon`; Clean Up through `browser_core::cleanup::apply`.
-macOS reference: `crates/app/src/sidebar.rs` (`chosen_icon`, `icon_picker`, `group_avatar`),
-`crates/app/src/groups.rs` (`begin_icon`, `set_icon`), `crates/app/src/browser/context.rs` (`Cmd::ChangeIcon`).
-
-- [x] Windows — same code in `crates/app`; no Emoji & Symbols button, since GPUI cannot open the Windows emoji panel
-- [x] Linux — `linux/src/ui.rs` `folder_icon`, `linux/src/ui/panels.rs` `icon_choice`, `linux/src/ui/groups.rs` `badge` and the group panel
-- [ ] iOS — the tablet layout has them; the phone and Touch layouts have no folders or tab groups yet
-- [ ] Android — as iOS

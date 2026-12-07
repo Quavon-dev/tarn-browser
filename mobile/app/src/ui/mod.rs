@@ -220,6 +220,12 @@ impl Ui {
         if &*e.name == browser_core::extensions::STORE_EVENT {
             extensions::store_link(self, key, e.data["id"].as_str().unwrap_or_default());
         }
+        if &*e.name == browser_core::gesture::PINCH_EVENT {
+            if self.read(|s| s.pinch_summarises(key, &e.data)) {
+                assistant::summarise(self);
+            }
+            return;
+        }
         if &*e.name == "insertSnippet" {
             if self.read(|s| s.model.active == Some(key)) {
                 sheets::open_insert_snippet(self);

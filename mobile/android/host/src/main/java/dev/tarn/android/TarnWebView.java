@@ -175,6 +175,10 @@ final class TarnWebView implements NshComponent {
     private float downY;
     private boolean holding;
     private boolean dragged;
+    /** The two-finger pinch under way began with a zoomable page at its minimum zoom, with the fingers' first and last spread. */
+    private boolean pinchArmed;
+    private double pinchFrom;
+    private double pinchTo;
     private long userScrolledAt;
     private long releasedAt;
     private float scrolledY = Float.NaN;
@@ -872,6 +876,7 @@ final class TarnWebView implements NshComponent {
         });
         int slop = ViewConfiguration.get(view.getContext()).getScaledTouchSlop();
         view.setOnTouchListener((touched, event) -> {
+            pinched(view, event);
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
                     downX = event.getX();
@@ -902,6 +907,28 @@ final class TarnWebView implements NshComponent {
                 emit("found", "matched", 0);
             }
         });
+    }
+
+    /** Sends {@code browser_core::gesture::PINCH_EVENT} for a two-finger pinch that began at a zoomable page's minimum zoom; the page still gets every touch. */
+    @SuppressWarnings("deprecation")
+    private void pinched(WebView view, MotionEvent event) {
+        int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_POINTER_DOWN) {
+            pinchArmed = event.getPointerCount() == 2 && view.canZoomIn() && !view.canZoomOut();
+            pinchFrom = pinchArmed ? span(event) : 0;
+            pinchTo = pinchFrom;
+        } else if (action == MotionEvent.ACTION_MOVE && pinchArmed && event.getPointerCount() == 2) {
+            pinchTo = span(event);
+        } else if (action == MotionEvent.ACTION_POINTER_UP) {
+            if (pinchArmed && event.getPointerCount() == 2 && pinchFrom > 0 && !view.canZoomOut()) emit("pinched", "scale", pinchTo / pinchFrom);
+            pinchArmed = false;
+        } else if (action == MotionEvent.ACTION_CANCEL) {
+            pinchArmed = false;
+        }
+    }
+
+    private static double span(MotionEvent event) {
+        return Math.hypot(event.getX(0) - event.getX(1), event.getY(0) - event.getY(1));
     }
 
     private void tearDown() {

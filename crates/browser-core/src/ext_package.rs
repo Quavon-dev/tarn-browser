@@ -16,9 +16,9 @@ use zip::write::{SimpleFileOptions, ZipWriter};
 use zip::{CompressionMethod, ZipArchive};
 
 pub const MAX_ARCHIVE_BYTES: u64 = 64 << 20;
-const MAX_ENTRIES: usize = 4_000;
-const MAX_DEPTH: usize = 16;
-const MAX_WRITTEN: u64 = 64 << 20;
+pub const MAX_ENTRIES: usize = 4_000;
+pub const MAX_DEPTH: usize = 16;
+pub const MAX_WRITTEN: u64 = 64 << 20;
 const MAX_MANIFEST: u64 = 1 << 20;
 const MAX_CRX_HEADER: usize = 64 << 10;
 const MAX_COMPONENT: usize = 255;

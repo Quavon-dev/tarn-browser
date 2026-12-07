@@ -54,6 +54,14 @@ pub trait Host: Copy + 'static {
     fn server_grants(self, profile: Id, install_id: &str) -> Option<(Vec<String>, bool)>;
     /// Grants or removes a server for the install's own pages; the error is shown to the user.
     fn set_server(self, profile: Id, install_id: &str, server: &str, grant: bool) -> Result<(), String>;
+    /// Whether the client picks and packs an extension folder itself, where the toolkit's folder
+    /// dialog does not open (iOS, Android).
+    const PACKS_FOLDERS: bool = false;
+    /// Lets the user pick an extension folder and packs it with `ext_package::zip_folder`; `None`
+    /// when no folder was picked. Asked only when `PACKS_FOLDERS`.
+    fn pick_packed_folder(self) -> impl std::future::Future<Output = Result<Option<Vec<u8>>, String>> {
+        std::future::ready(Ok(None))
+    }
 }
 
 /// A command bar row of the Extensions section.
@@ -217,20 +225,31 @@ impl<H: Host> Pane<H> {
     }
 
     fn pick_file(self) {
-        let host = self.host;
         let request = FilePickRequest::new(false, 1).filter(nsh_core::file_dialog::FileFilter::new("Extension", ["zip", "crx"]));
         detached(async move {
             let Some(file) = pick_files(request).await.into_iter().next() else { return };
-            let path = std::env::temp_dir().join(format!("tarn-ext-{}.zip", host.new_id()));
-            if let Err(e) = std::fs::write(&path, file.data.bytes()) {
-                return self.say(true, format!("The file could not be read: {e}"));
-            }
-            self.run(Install::File(path.clone()), None, Some(path), None);
+            self.run_package(file.data.bytes(), "file");
         });
     }
 
+    fn run_package(self, bytes: &[u8], what: &str) {
+        let path = std::env::temp_dir().join(format!("tarn-ext-{}.zip", self.host.new_id()));
+        if let Err(e) = std::fs::write(&path, bytes) {
+            return self.say(true, format!("The {what} could not be read: {e}"));
+        }
+        self.run(Install::File(path.clone()), None, Some(path), None);
+    }
+
     fn pick_folder(self) {
+        let host = self.host;
         detached(async move {
+            if H::PACKS_FOLDERS {
+                return match host.pick_packed_folder().await {
+                    Ok(Some(zip)) => self.run_package(&zip, "folder"),
+                    Ok(None) => {}
+                    Err(e) => self.say(true, format!("The folder could not be read: {e}")),
+                };
+            }
             match pick_paths(nsh_core::file_dialog::OpenDialog::folders()).await {
                 Ok(Some(paths)) => {
                     if let Some(dir) = paths.into_iter().next() {
@@ -348,8 +367,8 @@ fn row() -> View {
     view().flex_row().flex_wrap().items_center().gap_2().px_3().py_2()
 }
 
-fn folders() -> bool {
-    matches!(os(), nsh_core::platform::Os::Linux | nsh_core::platform::Os::MacOs | nsh_core::platform::Os::Windows)
+fn folders<H: Host>() -> bool {
+    H::PACKS_FOLDERS || matches!(os(), nsh_core::platform::Os::Linux | nsh_core::platform::Os::MacOs | nsh_core::platform::Os::Windows)
 }
 
 fn installed<H: Host>(pane: Pane<H>, r: InstalledExtension) -> View {
@@ -619,14 +638,14 @@ fn body<H: Host>(pane: Pane<H>, folds: Signal<Vec<Fold>>) -> View {
                                 .flex_col()
                                 .flex_1()
                                 .min_w(px(200.))
-                                .child(label(if folders() { "A folder or package file" } else { "A package file" }))
-                                .child(small(if folders() {
+                                .child(label(if folders::<H>() { "A folder or package file" } else { "A package file" }))
+                                .child(small(if folders::<H>() {
                                     "An unpacked extension folder, or a .zip or .crx package. Nobody reviewed it."
                                 } else {
                                     "A .zip or .crx extension package. Nobody reviewed it."
                                 })),
                         )
-                        .children(folders().then(|| pill("Choose Folder\u{2026}", move || pane.pick_folder())))
+                        .children(folders::<H>().then(|| pill("Choose Folder\u{2026}", move || pane.pick_folder())))
                         .child(accent_pill("Choose File\u{2026}", move || pane.pick_file())),
                 ),
         )

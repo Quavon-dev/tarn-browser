@@ -736,8 +736,9 @@ fn neutralise(s: String) -> String {
 }
 
 pub mod commands {
+    pub const SUMMARIZE: &str = "Summarize";
     pub const BUILT_IN: [(&str, &str); 5] = [
-        ("Summarize", "Summarize {page} in a few short paragraphs. {question}"),
+        (SUMMARIZE, "Summarize {page} in a few short paragraphs. {question}"),
         ("Explain", "Explain {selection} in plain words. {question}"),
         ("Improve Writing", "Improve the writing of {selection}; keep its meaning and language. {question}"),
         ("Fix Spelling", "Fix the spelling and grammar of {selection} and change nothing else. {question}"),

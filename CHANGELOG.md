@@ -25,9 +25,18 @@ All notable changes to Tarn are documented in this file. The format is based on
   the next or previous space; Ctrl-click a Library item to open it and keep the Library open; the
   page menu puts the site, its Shield level, a Reading List star, Share, Copy Link, Reader and Find
   on top.
+- On iPhone and Android phones, pinching in on a page already at its smallest zoom opens the
+  assistant with the page attached and /Summarize ready; nothing is sent until you press Send.
+- iOS and Android can install an extension from a folder in Settings › Extensions, with the same
+  consent as a .zip file, and tab groups on phones show an icon you pick.
+- On iPad and Android tablets, Settings › Appearance › Design puts the address field in the
+  sidebar, in a bar above the page or in a compact bar, and Hide sidebar automatically keeps the
+  sidebar out of the way until you need it.
 
 ### Changed
 
+- iPad and Android tablets start with the Sidebar design, the address field in the sidebar, as on
+  macOS; Settings › Appearance › Design switches back to Classic.
 - On Linux a tab dragged to another window, or a link peek or mini window opened as a tab, keeps
   its live page and back history instead of loading it again.
 

@@ -23,8 +23,8 @@ use tarn_nsh_shared::motion::{self, SWEEP, popping, spinner, spring_in};
 use tarn_nsh_shared::panes::Pane;
 use tarn_nsh_shared::popover::{self as pop, Anchor};
 use tarn_nsh_shared::sidebar::{
-    BUTTON, CLOSE_GAP, CLOSE_WIDTH, GLYPH, INDENT, INNER_PAD, MARGIN, MENU_WIDTH, ROW_INSET, STATE_GLYPH, TILE_GAP, TILE_SPACING, WIDTH, chosen_icon,
-    glyph_button, group_avatar, group_color, menu_check, menu_heading, menu_item, menu_list, menu_separator, progress_ring, tile_grid,
+    BUTTON, CLOSE_GAP, CLOSE_WIDTH, GLYPH, HEADER_HEIGHT, INDENT, INNER_PAD, MARGIN, MENU_WIDTH, ROW_INSET, STATE_GLYPH, TILE_GAP, TILE_SPACING, WIDTH,
+    chosen_icon, glyph_button, group_avatar, group_color, menu_check, menu_heading, menu_item, menu_list, menu_separator, progress_ring, tile_grid,
 };
 
 use super::super::{AppShell, Screen, Ui, bars, panels};
@@ -258,19 +258,10 @@ fn stored_icon(ui: Ui, target: Target) -> String {
 
 fn set_icon(bar: Bar, target: Target, icon: &str) {
     bar.menu.set(None);
-    act(bar.ui, |s| {
-        let store = s.core.store(s.model.private());
-        let saved = match target {
-            Target::FolderIcon(id) => browser_core::icon::set_folder(store, id, icon),
-            Target::GroupIcon(id) => browser_core::icon::set_group(store, id, icon),
-            _ => return,
-        };
-        match saved {
-            Ok(()) => {
-                s.model.reload_space(&s.core);
-            }
-            Err(_) => s.toast_as(browser_core::toast::Tone::Warning, "Use one emoji or a listed symbol".to_owned()),
-        }
+    act(bar.ui, |s| match target {
+        Target::FolderIcon(id) => s.set_icon(true, id, icon),
+        Target::GroupIcon(id) => s.set_icon(false, id, icon),
+        _ => {}
     });
 }
 
@@ -1773,7 +1764,40 @@ fn background(ui: Ui) -> AnyElement {
     })
 }
 
-pub(super) fn sidebar(ui: Ui) -> impl IntoElement {
+fn header(ui: Ui, docked: bool) -> impl IntoElement {
+    if !docked {
+        return view().h(px(TILE_GAP)).flex_none().into_element();
+    }
+    let state = computed(move || ui.read_data(|s| (s.sidebar_docked(), s.sidebar_chrome())));
+    dynamic(move || {
+        let (shown, chrome) = state.get();
+        if !shown {
+            return view().h(px(TILE_GAP)).flex_none();
+        }
+        let actions = chrome.then(|| themed(move || super::toolbar::page_actions(ui)));
+        let nav = view()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .h(px(HEADER_HEIGHT))
+            .flex_none()
+            .px(px(TILE_GAP))
+            .child(themed(move || super::toolbar::navigation(ui)))
+            .children(actions);
+        view()
+            .flex_col()
+            .flex_none()
+            .gap_1()
+            .pb(px(TILE_GAP))
+            .child(nav)
+            .children(chrome.then(|| view().flex_row().px(px(TILE_GAP)).child(super::toolbar::address_field(ui, true).flex_1().w(auto()))))
+            .children(chrome.then(|| view().flex_row().justify_end().px(px(TILE_GAP)).child(themed(move || super::toolbar::extensions(ui)))))
+    })
+}
+
+/// The sidebar beside the page, or with `busy` floating over it while hidden; `busy` tells while a
+/// menu, a rename or a drag in it must keep it open.
+pub(super) fn sidebar(ui: Ui, busy: Option<Signal<bool>>) -> impl IntoElement {
     let bar = Bar {
         ui,
         look: look(ui),
@@ -1789,6 +1813,15 @@ pub(super) fn sidebar(ui: Ui) -> impl IntoElement {
         seen: signal((0., 0.)),
         dragged: signal(None),
     };
+    if let Some(busy) = busy {
+        effect(move || {
+            let now =
+                bar.menu.with(|m| m.is_some()) || bar.renaming.with(|r| r.is_some()) || bar.dragged.with(|d| d.is_some()) || ui.screen.get() != Screen::Browse;
+            if busy.get_untracked() != now {
+                busy.set(now);
+            }
+        });
+    }
     cleanup(move || {
         ui.on_screen.try_with(|o| {
             o.loose.clear();
@@ -1834,7 +1867,7 @@ pub(super) fn sidebar(ui: Ui) -> impl IntoElement {
         .border_color(Theme::sidebar_edge)
         .shadow(Theme::elevation(6., 24.))
         .child(background(ui))
-        .child(view().h(px(TILE_GAP)).flex_none())
+        .child(header(ui, busy.is_none()))
         .child(
             over_tabs(ui, view())
                 .flex_col()

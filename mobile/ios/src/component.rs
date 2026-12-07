@@ -12,12 +12,12 @@ use engine::view_policy::{self, Levels};
 use nsh_platform_ios::{ComponentContext, Components, NativeComponent};
 use objc2::rc::Retained;
 use objc2::runtime::{Bool, NSObjectProtocol, ProtocolObject};
-use objc2::{MainThreadMarker, msg_send, sel};
+use objc2::{MainThreadMarker, MainThreadOnly, msg_send, sel};
 use objc2_foundation::{
     NSInteger, NSKeyValueObservingOptions, NSObjectNSKeyValueObserverRegistration, NSOperationQueue, NSString, NSURL, NSURLCredential,
     NSURLCredentialPersistence, NSURLRequest,
 };
-use objc2_ui_kit::{UIColor, UIControlEvents, UIRefreshControl, UIUserInterfaceStyle, UIView, UIViewAutoresizing};
+use objc2_ui_kit::{UIColor, UIControlEvents, UIPinchGestureRecognizer, UIRefreshControl, UIUserInterfaceStyle, UIView, UIViewAutoresizing};
 use objc2_web_kit::{
     WKContentRuleList, WKContentWorld, WKNavigationAction, WKNavigationActionPolicy, WKNavigationType, WKPermissionDecision, WKUserContentController,
     WKWebViewConfiguration, WKWebpagePreferences,
@@ -109,6 +109,7 @@ impl Props {
 pub(crate) struct Built {
     pub(crate) web: Retained<WebView>,
     pub(crate) handler: Retained<Handler>,
+    pinch: Retained<UIPinchGestureRecognizer>,
     pub(crate) controller: Retained<WKUserContentController>,
     pub(crate) styles: Option<Vec<(String, String)>>,
     pub(crate) zaps: Option<String>,
@@ -333,6 +334,12 @@ impl Inner {
         let scroll = web.scroll_view();
         scroll.setAlwaysBounceVertical(true);
         scroll.setRefreshControl(Some(&pull));
+        // SAFETY: `Handler` implements `pinched:`; the recognizer holds its target unretained, and
+        // `teardown` takes it off the view before the built view drops the handler.
+        let pinch = unsafe { UIPinchGestureRecognizer::initWithTarget_action(UIPinchGestureRecognizer::alloc(mtm), Some(&handler), Some(sel!(pinched:))) };
+        pinch.setCancelsTouchesInView(false);
+        pinch.setDelegate(Some(ProtocolObject::from_ref(&*handler)));
+        web.addGestureRecognizer(&pinch);
         web.set_navigation_delegate(Some(ProtocolObject::from_ref(&*handler)));
         web.set_ui_delegate(Some(ProtocolObject::from_ref(&*handler)));
         for path in OBSERVED {
@@ -347,6 +354,7 @@ impl Inner {
         *self.built.borrow_mut() = Some(Built {
             web,
             handler,
+            pinch,
             controller,
             styles: None,
             zaps: None,
@@ -396,6 +404,7 @@ impl Inner {
             // SAFETY: the handler was added as this observer when the view was built.
             unsafe { old.web.scroll_view().removeObserver_forKeyPath(&old.handler, &NSString::from_str(SCROLLED)) };
             old.web.scroll_view().setRefreshControl(None);
+            old.web.removeGestureRecognizer(&old.pinch);
             old.web.stop_loading();
             old.web.removeFromSuperview();
         }

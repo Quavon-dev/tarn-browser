@@ -115,6 +115,17 @@ pub fn scroll_due(last: Option<(f32, bool)>, since_ms: u64, (y, end): (f32, bool
     last.is_none_or(|(last, was_end)| y != last && (since_ms >= SCROLL_EVERY_MS || (y <= AT_TOP && last > AT_TOP) || (end && !was_end)))
 }
 
+/// The event a page's web view sends for a two-finger pinch-in that began with a zoomable page at
+/// its minimum zoom, with `scale`, the fingers' last spread over their first. A page that turns
+/// zoom off, such as a map, never sends it, so the page keeps its own pinch.
+pub const PINCH_EVENT: &str = "pinched";
+pub const SUMMARY_PINCH: f64 = 0.6;
+
+/// Whether a pinch that sent `PINCH_EVENT` closed far enough to summarise the page.
+pub fn summarises(scale: f64) -> bool {
+    scale.is_finite() && scale > 0. && scale <= SUMMARY_PINCH
+}
+
 pub fn by_user(dragged: bool, holding: bool, since_release_ms: u64, since_last_ms: u64) -> bool {
     dragged && (holding || (since_release_ms <= FLING_MS && since_last_ms <= FLING_GAP_MS))
 }
@@ -393,6 +404,15 @@ mod tests {
         assert!(!opens_deck((0., -RISE + 1.)), "a short swipe stays");
         assert!(!opens_deck((-80., -RISE)), "mostly sideways switches tabs instead");
         assert!(!opens_deck((0., DROP * 3.)), "down does nothing");
+    }
+
+    #[test]
+    fn only_a_pinch_that_closes_far_enough_summarises() {
+        assert!(summarises(0.4));
+        assert!(summarises(SUMMARY_PINCH));
+        assert!(!summarises(0.8), "a small pinch is not enough");
+        assert!(!summarises(1.4), "a spread is not a pinch-in");
+        assert!(!summarises(0.) && !summarises(f64::NAN) && !summarises(-0.5));
     }
 
     #[test]

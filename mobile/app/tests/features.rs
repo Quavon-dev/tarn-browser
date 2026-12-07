@@ -1203,3 +1203,84 @@ fn the_site_sheet_lists_and_changes_the_sites_permissions_and_lockdown_pages_are
     assert_eq!(shell.event(key, "prompt", &drm(4, "https://player.test"), 4), declined(4), "a frame of a Lockdown page");
     assert!(shell.active_prompt().is_none());
 }
+
+#[test]
+fn a_pinch_at_minimum_zoom_summarises_only_where_the_assistant_may_see_the_page() {
+    use browser_core::assistant::Pill;
+    use browser_core::gesture::PINCH_EVENT;
+    let (_dir, mut shell) = open();
+    visit(&mut shell, "https://news.test/a", "A");
+    let key = active(&shell);
+    let pinch = |scale: f64| json!({ "scale": scale });
+    assert!(!shell.pinch_summarises(key, &pinch(0.4)), "nothing while AI is off");
+    let profile = shell.model.profile().unwrap().1;
+    shell.core.disk.set_profile_ai(profile, true).unwrap();
+    assert!(shell.pinch_summarises(key, &pinch(0.4)));
+    assert!(!shell.pinch_summarises(key, &pinch(0.9)), "a small pinch is not enough");
+    assert!(shell.event(key, PINCH_EVENT, &pinch(0.4), 3).is_empty(), "the shell alone never reads the page for a pinch");
+
+    let read = shell.summarise_page();
+    let args = command(&read, "readText").expect("the page is read").clone();
+    shell.event(key, "pageText", &json!({ "seq": seq(&args), "url": "https://news.test/a", "text": "story" }), 4);
+    let (_, pill, run) = shell.assistant_pages.pop().unwrap();
+    assert!(matches!(pill, Pill::Page { ref text, .. } if text == "story"));
+    assert_eq!(run.as_deref(), Some(browser_core::assistant::commands::SUMMARIZE));
+
+    let other = TabKey { private: key.private, id: key.id + 1 };
+    assert!(!shell.pinch_summarises(other, &pinch(0.4)), "only the page on screen");
+    shell.set_site_level(Some(shield::ShieldLevel::Lockdown));
+    assert!(!shell.pinch_summarises(key, &pinch(0.4)), "never on a Lockdown page");
+    shell.set_site_level(None);
+    shell.enter_private();
+    visit(&mut shell, "https://news.test/a", "A");
+    assert!(!shell.pinch_summarises(active(&shell), &pinch(0.4)), "never in a private space");
+}
+
+#[test]
+fn a_group_takes_a_listed_symbol_or_one_emoji_as_its_icon() {
+    let (_dir, mut shell) = open();
+    let key = active(&shell);
+    shell.run_tab_command(key, browser_core::tab_menu::Command::NewGroup);
+    let (_, heading) = shell.sheet_order().into_iter().find(|(_, h)| h.is_some()).expect("a group heading");
+    let id = heading.unwrap().0;
+    let icon = |shell: &TestShell| shell.model.groups.iter().find(|g| g.id == id).unwrap().icon.clone();
+    shell.set_icon(false, id, "briefcase");
+    assert_eq!(icon(&shell), "briefcase");
+    shell.set_icon(false, id, "not a symbol");
+    assert_eq!(icon(&shell), "briefcase", "anything else is refused");
+    shell.set_icon(false, id, "\u{1F680}");
+    assert_eq!(icon(&shell), "\u{1F680}");
+    shell.set_icon(false, id, "");
+    assert_eq!(icon(&shell), "");
+}
+
+#[test]
+fn auto_hide_hides_the_sidebar_and_turning_it_off_brings_it_back() {
+    use browser_core::prefs::{AUTO_HIDE_SIDEBAR, ToolbarDesign};
+    let (dir, mut shell) = open();
+    assert!(shell.sidebar_docked() && !shell.switch_on(AUTO_HIDE_SIDEBAR));
+    assert!(shell.sidebar_chrome(), "Design: Sidebar is the default");
+    for (switch, on) in ToolbarDesign::Classic.switches() {
+        shell.set_choice(switch, on);
+    }
+    assert!(shell.sidebar_docked() && !shell.sidebar_chrome(), "Classic keeps the address above the page");
+    shell.set_auto_hide_sidebar(true);
+    assert!(shell.switch_on(AUTO_HIDE_SIDEBAR) && !shell.sidebar_open);
+    shell.toggle_sidebar();
+    shell.toggle_tabs_on_top();
+    shell.toggle_tabs_on_top();
+    assert!(!shell.sidebar_open, "back at the side, the sidebar keeps hiding");
+    shell.toggle_tabs_on_top();
+    shell.toggle_sidebar();
+    assert!(shell.sidebar_docked(), "the sidebar button brings it back from tabs on top");
+    shell.toggle_sidebar();
+    shell.toggle_tabs_on_top();
+    shell.set_auto_hide_sidebar(false);
+    shell.toggle_tabs_on_top();
+    assert!(!shell.switch_on(AUTO_HIDE_SIDEBAR) && shell.sidebar_docked(), "turned off with tabs on top, it shows again at the side");
+    shell.set_auto_hide_sidebar(true);
+    shell.toggle_sidebar();
+    drop(shell);
+    let shell = TestShell::open(dir.path());
+    assert!(!shell.sidebar_open, "a shown sidebar starts hidden again while it hides automatically");
+}

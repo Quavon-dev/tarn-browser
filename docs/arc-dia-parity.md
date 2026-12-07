@@ -43,39 +43,38 @@ that could reveal something about the user, so it may only come as an opt-in (AG
 | 17 | Rename a tab | Phone layouts |
 | 18 | Tab hover previews | Tablet Mac layout on iOS and Android |
 | 19 | Live Folders | Filled from a feed address only; no GitHub or Linear sign-in |
-| 20 | Focus mode / auto-hide sidebar | iOS and Android tablets |
-| 21 | Rebinding shortcuts | iOS and Android |
-| 22 | Little Arc (small window for links from other apps) | iPhone (documented gap) and iPad |
-| 23 | Peek (preview a link over the page) | iOS and Android |
-| 24 | Picture in Picture that starts by itself | iOS; Linux and Android are engine gaps |
-| 25 | ChatGPT in the command bar | No OpenAI API provider yet (`AGENTS.md` hard rule 8 exception) |
-| 26 | Saved AI chats | Linux, iOS and Android |
-| 27 | Agent that browses for the user | iOS and Android |
-| 28 | Pinch to summarise | The pinch gesture; the summary exists |
-| 29 | A shortcut for nearly everything, with a list | iOS and Android (touch) |
-| 30 | Developer Mode (dev info, JSON viewer) | iOS and Android |
-| 31 | Web Inspector docked beside the page | Windows opens a separate window; Linux lacks the commands |
-| 32 | Insert an AI answer into the page | Linux, iOS and Android |
-| 33 | Import Arc history and bookmarks | macOS and Windows only (Arc never ran on Linux) |
-| 34 | Import Arc spaces, pinned tabs and folders | macOS and Windows only |
+| 20 | Rebinding shortcuts | iOS and Android |
+| 21 | Little Arc (small window for links from other apps) | iPhone (documented gap) and iPad |
+| 22 | Peek (preview a link over the page) | iOS and Android |
+| 23 | Picture in Picture that starts by itself | iOS; Linux and Android are engine gaps |
+| 24 | ChatGPT in the command bar | No OpenAI API provider yet (`AGENTS.md` hard rule 8 exception) |
+| 25 | Saved AI chats | Linux, iOS and Android |
+| 26 | Agent that browses for the user | iOS and Android |
+| 27 | Pinch to summarise | macOS, Windows and Linux (iOS and Android have it) |
+| 28 | A shortcut for nearly everything, with a list | iOS and Android (touch) |
+| 29 | Developer Mode (dev info, JSON viewer) | iOS and Android |
+| 30 | Web Inspector docked beside the page | Windows opens a separate window; Linux lacks the commands |
+| 31 | Insert an AI answer into the page | Linux, iOS and Android |
+| 32 | Import Arc history and bookmarks | macOS and Windows only (Arc never ran on Linux) |
+| 33 | Import Arc spaces, pinned tabs and folders | macOS and Windows only |
 
 ### Not done for privacy
 
 | # | Feature | Why |
 |---|---|---|
-| 35 | Share a space as a hosted link | Needs a Tarn-run server (hard rule 8) |
-| 36 | Sync through an account | No accounts or Tarn servers; folder sync exists instead |
-| 37 | Assistant memory of the user's preferences | Keeps more about the user; only as its own opt-in |
-| 38 | Connecting other apps (Google Chat and others) | Contacts new parties with the user's accounts |
-| 39 | Skills gallery (shared AI prompts) | Needs a hosted catalog, a new connection (hard rule 8); skills of the user's own exist |
+| 34 | Share a space as a hosted link | Needs a Tarn-run server (hard rule 8) |
+| 35 | Sync through an account | No accounts or Tarn servers; folder sync exists instead |
+| 36 | Assistant memory of the user's preferences | Keeps more about the user; only as its own opt-in |
+| 37 | Connecting other apps (Google Chat and others) | Contacts new parties with the user's accounts |
+| 38 | Skills gallery (shared AI prompts) | Needs a hosted catalog, a new connection (hard rule 8); skills of the user's own exist |
 
 ## 1. Summary
 
 | Tarn status | Rows |
 |---|---|
-| in (all five clients) | 33 (2 of them only on pending branches: space dots, quick links) |
+| in (all five clients) | 35 (2 of them only on pending branches: space dots, quick links) |
 | desktop (macOS/Windows only) | 6 |
-| partly | 17 |
+| partly | 15 |
 | missing | 10 |
 | not planned (deliberate privacy difference) | 5 |
 | **Total rows** | **71** |
@@ -115,7 +114,7 @@ Counts are the rows of section 2, counted from the table by script; AI rows coun
 | Feature | Arc | Dia | Tarn status | Tarn clients | Evidence | Notes |
 |---|---|---|---|---|---|---|
 | Split View | Yes, multi-column [S3] | Yes, up to 3 [S24][S25] | in | all (tablets on mobile) | `crates/browser-core/src/split.rs:6`, `mobile/app/src/ui/split.rs`, `linux/src/browser/split.rs` | Tarn: up to four tabs; phones have no split (rule 5) |
-| Focus mode / auto-hide sidebar | Hide sidebar (not cited) | Focus Mode [S20] | partly | Mac, Win, Linux | `crates/browser-core/src/menus.rs:97` (`AutoHideSidebar`), `docs/port-backlog.md:498` | iOS/Android tablets: open backlog |
+| Focus mode / auto-hide sidebar | Hide sidebar (not cited) | Focus Mode [S20] | in | all (tablets on mobile) | `crates/browser-core/src/menus.rs:97` (`AutoHideSidebar`), `browser_core::prefs::AUTO_HIDE_SIDEBAR` | On iPad and Android tablets the sidebar button shows it where there is no pointer |
 
 ### Command bar and search
 
@@ -191,7 +190,7 @@ Counts are the rows of section 2, counted from the table by script; AI rows coun
 | Feature | Arc | Dia | Tarn status | Tarn clients | Evidence | Notes |
 |---|---|---|---|---|---|---|
 | Browse for Me (AI reads several pages, builds one) | Arc Search [S29][S30] | No mobile app found [S28] | missing | — | not found | Needs a search provider and an AI provider: opt-in with the user's own provider only |
-| Pinch to Summarize | Arc Search [S31] | — | partly (AI, opt-in) | iOS, And | Summarize command in `assistant.rs:739` | No pinch gesture |
+| Pinch to Summarize | Arc Search [S31] | — | in (AI, opt-in) | iOS, And | `browser_core::gesture::summarises`, `Chat::offer_page` | A pinch-in on a page zoomed all the way out attaches it with Summarize ready; Send sends it |
 | Call Arc (voice query) | Arc Search [S29] | — | missing | — | not found | |
 | Ad, tracker, pop-up and cookie-banner blocking on mobile | Arc Search [S32] | — | in | iOS, And (and desktop) | Shield, `mobile/app/src/filters.rs` | |
 | Blocked-count transparency | Arc Search [S33] | — | in | all | Shield card, `crates/browser-core/src/shield_card.rs` | |

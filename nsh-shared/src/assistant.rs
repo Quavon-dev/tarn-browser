@@ -359,6 +359,17 @@ impl Chat {
         }
     }
 
+    /// Attaches a page and puts the command `name` in an empty question field; Send sends it.
+    pub fn offer_page<H: Host>(self, host: H, origin: Origin, pill: Pill, name: &str) {
+        self.attach(host, origin, pill.clone());
+        if self.session.with(|s| s.as_ref().is_some_and(|(_, s)| s.holds(&pill)))
+            && all_commands(host).iter().any(|(n, _)| n == name)
+            && self.question.with_untracked(|q| q.trim().is_empty())
+        {
+            self.question.set(format!("/{name} "));
+        }
+    }
+
     /// Where a send comes from now and whether the profile's AI switch is on; none without a chat.
     fn context<H: Host>(self, host: H) -> Option<(Origin, bool)> {
         self.check();
@@ -1744,6 +1755,49 @@ mod tests {
         chat.ask_selection(Window, locked, Pill::Selection { url: "https://bank.test/".into(), text: "secret".into() }, Some("Explain"));
         let view = chat.view.get_untracked().unwrap();
         assert!(view.notice.is_some() && view.rows.is_empty() && !view.can_cancel, "a refused selection sends nothing, not even the note");
+        SHOWN.set(None);
+    }
+
+    #[test]
+    fn a_page_command_sends_nothing_for_a_page_the_assistant_may_not_see() {
+        let work = STORE.with(|s| s.create_profile("pinch", "pinch", false).and_then(|p| s.set_profile_ai(p.id, true).map(|()| p.id)).unwrap());
+        let runtime = nsh_core::element::Runtime::default();
+        let _entered = runtime.enter();
+        let shown = Origin { profile: work, kind: ProfileKind::Normal, level: ShieldLevel::Standard };
+        SHOWN.set(Some(shown));
+        let chat = Chat::new();
+        assert!(chat.open(Window));
+        let page = |text: &str| Pill::Page { url: "https://news.test/a".into(), title: "A".into(), text: text.into() };
+        chat.attach(Window, shown, Pill::Note(1, "n".into()));
+        chat.offer_page(Window, Origin { level: ShieldLevel::Lockdown, ..shown }, page("locked"), commands::SUMMARIZE);
+        let view = chat.view.get_untracked().unwrap();
+        assert!(view.notice.is_some() && view.rows.is_empty() && !view.can_cancel, "a Lockdown page sends nothing, not even the note");
+        chat.offer_page(Window, Origin { kind: ProfileKind::Private, ..shown }, page("private"), commands::SUMMARIZE);
+        assert!(chat.view.get_untracked().unwrap().rows.is_empty(), "nor does a private space's");
+        assert!(chat.question.get_untracked().is_empty(), "and neither offers the command");
+        SHOWN.set(None);
+    }
+
+    #[test]
+    fn a_page_command_attaches_the_page_and_waits_for_send() {
+        let work = STORE.with(|s| s.create_profile("pinch2", "pinch2", false).and_then(|p| s.set_profile_ai(p.id, true).map(|()| p.id)).unwrap());
+        let runtime = nsh_core::element::Runtime::default();
+        let _entered = runtime.enter();
+        let shown = Origin { profile: work, kind: ProfileKind::Normal, level: ShieldLevel::Standard };
+        let page = || Pill::Page { url: "https://news.test/a".into(), title: "A".into(), text: "body".into() };
+        let chat = Chat::new();
+        SHOWN.set(Some(shown));
+        assert!(chat.open(Window));
+        chat.offer_page(Window, shown, page(), "No such command");
+        assert!(chat.question.get_untracked().is_empty(), "an unknown command only attaches");
+        chat.offer_page(Window, shown, page(), commands::SUMMARIZE);
+        let view = chat.view.get_untracked().unwrap();
+        assert_eq!(view.chips.len(), 1, "the same page is attached once");
+        assert!(view.rows.is_empty() && !view.can_cancel, "nothing is sent before Send");
+        assert_eq!(chat.question.get_untracked(), "/Summarize ");
+        chat.question.set("my draft".into());
+        chat.offer_page(Window, shown, page(), commands::SUMMARIZE);
+        assert_eq!(chat.question.get_untracked(), "my draft", "a draft is kept");
         SHOWN.set(None);
     }
 

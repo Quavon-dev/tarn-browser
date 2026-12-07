@@ -14,6 +14,8 @@ import android.provider.DocumentsContract;
 import android.provider.DocumentsContract.Document;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
@@ -132,6 +134,51 @@ final class Folders {
             if (name.equals(file[1])) return file;
         }
         return null;
+    }
+
+    /** Copies the tree into {@code dest}, hidden entries left out, refusing it past the limits. */
+    static void copy(String tree, String dest, int maxEntries, int maxDepth, long maxBytes) throws IOException {
+        Uri uri = tree(tree);
+        copy(uri, DocumentsContract.getTreeDocumentId(uri), new File(dest), 0, new long[] {maxEntries, maxDepth, maxBytes, 0, 0});
+    }
+
+    /** {@code limits}: most entries, deepest folder, most bytes, then the entries and bytes used. */
+    private static void copy(Uri tree, String id, File into, int depth, long[] limits) throws IOException {
+        if (depth > limits[1]) throw new IOException("The folder is nested too deeply.");
+        if (!into.isDirectory() && !into.mkdirs()) throw new IOException("The folder could not be copied.");
+        List<String[]> rows = new ArrayList<>();
+        try (Cursor c = query(DocumentsContract.buildChildDocumentsUriUsingTree(tree, id))) {
+            if (c == null) throw new IOException("The folder's provider did not answer.");
+            while (c.moveToNext()) rows.add(new String[] {c.getString(0), c.getString(1), c.getString(2), String.valueOf(c.getInt(3))});
+        } catch (RuntimeException e) {
+            throw new IOException(e.getMessage(), e);
+        }
+        ContentResolver resolver = Host.app.getContentResolver();
+        for (String[] row : rows) {
+            String name = row[1];
+            if (name == null || name.startsWith(".")) continue;
+            if (name.isEmpty() || name.contains("/") || name.indexOf('\0') >= 0) throw new IOException("The folder holds an unsafe file name.");
+            if (++limits[3] > limits[0]) throw new IOException("The folder has too many files.");
+            File target = new File(into, name);
+            if (target.exists()) throw new IOException("The folder holds two entries named " + name + ".");
+            if ((Integer.parseInt(row[3]) & Document.FLAG_VIRTUAL_DOCUMENT) != 0) throw new IOException(name + " is not a file, such as a Google Doc.");
+            if (Document.MIME_TYPE_DIR.equals(row[2])) {
+                copy(tree, row[0], target, depth + 1, limits);
+                continue;
+            }
+            try (InputStream in = resolver.openInputStream(DocumentsContract.buildDocumentUriUsingTree(tree, row[0])); OutputStream out = new FileOutputStream(target)) {
+                if (in == null) throw new IOException("The folder's provider did not answer.");
+                byte[] chunk = new byte[64 * 1024];
+                int n;
+                while ((n = in.read(chunk)) > 0) {
+                    limits[4] += n;
+                    if (limits[4] > limits[2]) throw new IOException("The folder is too large.");
+                    out.write(chunk, 0, n);
+                }
+            } catch (RuntimeException e) {
+                throw new IOException(e.getMessage(), e);
+            }
+        }
     }
 
     static String[] list(String tree) throws IOException {

@@ -222,6 +222,10 @@ pub mod folders {
             pub fn name(&self) -> io::Result<String> {
                 Ok(self.0.0.display().to_string())
             }
+
+            pub fn packed(&self) -> io::Result<Vec<u8>> {
+                browser_core::ext_package::zip_folder(&self.0.0).map_err(io::Error::other)
+            }
         }
 
         impl SyncDir for Dir {
