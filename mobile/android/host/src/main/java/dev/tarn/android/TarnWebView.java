@@ -75,6 +75,11 @@ final class TarnWebView implements NshComponent {
 
     private record PageText(String url, String text) {}
 
+    private record Parked(PageView view, String url, String store, String profile, boolean javaScriptOn, int viewLevel) {}
+
+    private static Parked parked;
+    private static final long PARKED_MS = 5_000;
+
     private static final int MIN_ZOOM = 50;
     private static final int MAX_ZOOM = 300;
     private static final long POPUP_WAIT_MS = 5_000;
@@ -114,6 +119,7 @@ final class TarnWebView implements NshComponent {
     private String loadUrl;
     private String loadOpener;
     private boolean loadFile;
+    private boolean loadAdopt;
     private volatile String fileFolder;
     private Object loadSeq;
     private Object appliedSeq;
@@ -276,6 +282,7 @@ final class TarnWebView implements NshComponent {
                     loadSeq = load.get("seq");
                     loadOpener = load.get("opener") instanceof String opener ? opener : null;
                     loadFile = Boolean.TRUE.equals(load.get("file"));
+                    loadAdopt = Boolean.TRUE.equals(load.get("adopt"));
                 }
             }
             default -> {
@@ -771,6 +778,44 @@ final class TarnWebView implements NshComponent {
         }
     }
 
+    void park() {
+        if (web == null || loadUrl == null || web.getProgress() < 100 || viewLevel == Native.LOCKDOWN) return;
+        PageView view = web;
+        String name = profileName;
+        Parked page = new Parked(view, view.getUrl(), builtStore, name, javaScriptOn, viewLevel);
+        view.onPause();
+        view.setWebChromeClient(null);
+        view.setWebViewClient(new Frozen());
+        destroyed = true;
+        profileName = null;
+        web = null;
+        tearDown();
+        pageHolder.removeView(view);
+        pull.setPage(null);
+        dropParked();
+        parked = page;
+        Host.MAIN.postDelayed(() -> {
+            if (parked == page) dropParked();
+        }, PARKED_MS);
+    }
+
+    private static void dropParked() {
+        Parked page = parked;
+        parked = null;
+        if (page == null) return;
+        page.view().destroy();
+        Stores.detach(page.profile());
+    }
+
+    private Parked adoptable(String name) {
+        Parked page = parked;
+        boolean wanted = loadAdopt;
+        loadAdopt = false;
+        if (!wanted || Objects.equals(loadSeq, appliedSeq) || page == null || page.url() == null || !page.url().equals(loadUrl) || !page.url().equals(page.view().getUrl()) || levelFor(page.url()) > page.viewLevel() || !Objects.equals(page.store(), store) || !Objects.equals(page.profile(), name)) return null;
+        parked = null;
+        return page;
+    }
+
     private boolean build() {
         tearDown();
         String name = Stores.profileName(store);
@@ -778,7 +823,8 @@ final class TarnWebView implements NshComponent {
             emit("failed", "url", loadUrl == null ? "" : loadUrl, "message", "This profile's data store is not available here");
             return false;
         }
-        PageView view = new PageView(new ContextThemeWrapper(context.getContext(), theme(dark)), noPersonalizedLearning);
+        Parked adopted = adoptable(name);
+        PageView view = adopted != null ? adopted.view() : new PageView(new ContextThemeWrapper(context.getContext(), theme(dark)), noPersonalizedLearning);
         view.setAssistantMenu(() -> assistantMenu, this::askSelection);
         view.setSnippetMenu(() -> emit("insertSnippet"));
         view.setExtensionMenu(new PageView.ExtensionMenu() {
@@ -796,7 +842,7 @@ final class TarnWebView implements NshComponent {
             }
         });
         builtDark = dark;
-        Stores.attach(view, name);
+        if (adopted == null) Stores.attach(view, name);
         configure(view, name);
         pageHolder.addView(view, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -832,10 +878,18 @@ final class TarnWebView implements NshComponent {
                 emit("extensionMessage", "world", world, "frame", frame, "origin", origin, "json", json);
             }
         });
-        viewLevel = level;
+        viewLevel = adopted == null ? level : Math.max(adopted.viewLevel(), levelFor(adopted.url()));
         applyDebugging();
         appliedSeq = null;
-        Hooks.log("tab " + tab + " web view on store " + (name.isEmpty() ? "process default" : name));
+        if (adopted != null) {
+            javaScriptOn = javaScriptOn && adopted.javaScriptOn() && viewLevel != Native.LOCKDOWN;
+            view.getSettings().setJavaScriptEnabled(javaScriptOn);
+            appliedSeq = loadSeq;
+            top = new Page(adopted.url(), viewLevel, null);
+            emitPage("committed", view, adopted.url());
+            emitPage("finished", view, adopted.url());
+        }
+        Hooks.log("tab " + tab + " web view on store " + (name.isEmpty() ? "process default" : name) + (adopted != null ? ", moved from the mini window" : ""));
         return true;
     }
 
@@ -1659,6 +1713,24 @@ final class TarnWebView implements NshComponent {
         if (path.endsWith(".js") || path.endsWith(".mjs")) return Native.SCRIPT;
         if (path.endsWith(".woff2") || path.endsWith(".woff") || path.endsWith(".ttf")) return Native.FONT;
         return Native.OTHER;
+    }
+
+    private static final class Frozen extends WebViewClient {
+        @Override
+        public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+            return true;
+        }
+
+        @Override
+        public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+            return refused();
+        }
+
+        @Override
+        public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+            if (parked != null && parked.view() == view) dropParked();
+            return true;
+        }
     }
 
     private static WebResourceResponse refused() {

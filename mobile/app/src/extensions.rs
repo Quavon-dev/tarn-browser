@@ -510,7 +510,7 @@ impl<D: Platform> Shell<D> {
                     }
                     self.seq += 1;
                     // Loaded as the extension's link (S10): its redirects never reach the private network.
-                    let load = Load { url: url.to_string(), seq: self.seq, opener: Some(redirect.clone()), file: false };
+                    let load = Load { url: url.to_string(), seq: self.seq, opener: Some(redirect.clone()), file: false, adopt: false };
                     self.ext.auth = Some(AuthSheet { profile, request, redirect, url: url.to_string(), title: String::new(), load });
                 }
                 runtime::Effect::AskServers { profile, request, name, servers, .. } => {
@@ -643,7 +643,7 @@ impl<D: Platform> Shell<D> {
         match name {
             "blocked" if text("reason") == "rebuild" => {
                 self.seq += 1;
-                auth.load = Load { url: text("url"), seq: self.seq, opener: Some(auth.url.clone()), file: false };
+                auth.load = Load { url: text("url"), seq: self.seq, opener: Some(auth.url.clone()), file: false, adopt: false };
             }
             "committed" | "finished" if !text("url").is_empty() => (auth.url, auth.title) = (text("url"), text("title")),
             "title" => auth.title = text("title"),

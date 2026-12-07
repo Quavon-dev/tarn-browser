@@ -80,6 +80,9 @@ pub struct Load {
     pub opener: Option<String>,
     /// A file the user opened (S6): only this load may reach a `file:` URL.
     pub file: bool,
+    /// Open in Tarn of the mini window: the engine may take over the mini window's live page
+    /// instead of loading `url` again.
+    pub adopt: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -574,7 +577,7 @@ impl<D: Platform> Shell<D> {
         self.shielded.remove(&key);
         self.seq += 1;
         let file = self.opened_files.get(&key).is_some_and(|f| f == url);
-        self.loads.insert(key, Load { url: url.to_owned(), seq: self.seq, opener, file });
+        self.loads.insert(key, Load { url: url.to_owned(), seq: self.seq, opener, file, adopt: false });
         let page = self.pages.entry(key).or_insert_with(|| Page { zoom: 1.0, ..Page::default() });
         page.url = url.to_owned();
         page.error = None;
