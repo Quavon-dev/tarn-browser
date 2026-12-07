@@ -74,7 +74,7 @@ impl Action {
     pub(crate) fn label(&self) -> &'static str {
         match self {
             Action::Undo(_) => "Undo",
-            Action::UndoSort(_) => "Undo Sort",
+            Action::UndoSort(undo) => undo.1.label(),
             Action::Reveal(_) => ui::controls::REVEAL,
             Action::RestartToUpdate => "Restart to Update",
             Action::UseReleaseChannel => "Use Release Builds",

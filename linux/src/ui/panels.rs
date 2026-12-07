@@ -804,13 +804,18 @@ fn tab_panel(ui: Ui) -> AnyElement {
 
 fn organize_panel(ui: Ui) -> AnyElement {
     use browser_core::sidebar::{ORGANIZE, Organize, organize};
-    let Some((cleanable, assistant, keymap)) = read(ui, |b| {
-        (browser_core::sidebar::cleanable(&b.model), b.model.assistant_offered(&b.core, None), shortcuts::keymap(&shortcuts::stored(&b.core.disk)))
+    let Some((cleanable, assistant, tidy, keymap)) = read(ui, |b| {
+        (
+            browser_core::sidebar::cleanable(&b.model),
+            b.model.assistant_offered(&b.core, None),
+            browser_core::sidebar::tidy_offered(&b.model, &b.core),
+            shortcuts::keymap(&shortcuts::stored(&b.core.disk)),
+        )
     }) else {
         return view().into_element();
     };
     let group_keys = keymap.iter().find(|(_, a)| *a == Action::NewGroup).map(|(k, _)| shortcuts::display(k));
-    let rows = organize(cleanable, assistant).into_iter().map(move |(name, o)| {
+    let rows = organize(cleanable, assistant, tidy).into_iter().map(move |(name, o)| {
         let keys = if o == Organize::NewGroup { group_keys.clone() } else { None };
         menu_row(name, keys, move || {
             ui.panel.set(Panel::None);
@@ -822,6 +827,7 @@ fn organize_panel(ui: Ui) -> AnyElement {
                     act(ui, Browser::clean_up_tabs);
                 }
                 Organize::GroupWithAssistant => super::assistant::group_tabs(ui),
+                Organize::TidyTitles => super::assistant::tidy_titles(ui),
             }
         })
     });

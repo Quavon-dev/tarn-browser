@@ -17,6 +17,7 @@ use store::{Id, Profile, Store, WebEngine};
 use url::Url;
 
 pub mod agent;
+pub mod ai_features;
 pub mod assistant;
 pub mod backdrop;
 pub mod backdrop_file;

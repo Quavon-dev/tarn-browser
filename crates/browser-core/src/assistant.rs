@@ -18,6 +18,8 @@ const MAX_URL_BYTES: usize = 2048;
 const MAX_NOTICE_BYTES: usize = 300;
 const TAG: &str = "tarn-block";
 const WAIT: &str = "Wait a moment before sending again.";
+const NO_HISTORY: &str = "Nothing in your history matches what you typed.";
+const HISTORY_FIRST: &str = "Type what to look for in your history, then press Add Matching History.";
 /// What an answer reads once it used content from a site now in Lockdown.
 pub const FORGOTTEN: &str = "Removed: this answer used content from a site now in Lockdown.";
 /// Why a new chat was not kept.
@@ -29,7 +31,7 @@ pub const NOT_SAVED: &str = "This chat could not be saved: it was deleted or rea
 pub const ASK: &str = "{question}";
 
 /// What a send carries, as every client says it in Settings and the chat.
-pub const SENT: &str = "Nothing is sent until you press Send or a command. A send carries your question, the earlier turns of this chat and only what you attached: a page (its address without query or fragment, its title and text) or a note. Group with Assistant in Clean Up sends the id, site and title of loose tabs, only when you press it.";
+pub const SENT: &str = "Nothing is sent until you press Send or a command. A send carries your question, the earlier turns of this chat and only what you attached: a page (its address without query or fragment, its title and text), a note or, with Chat with history on, the history entries you added. Group with Assistant in Clean Up sends the id, site and title of loose tabs, and Tidy Tab Titles the site and title of pinned tabs, only when you press it.";
 /// Why the assistant does not open in a private space, a burner tab or on a Lockdown page.
 pub const NOT_HERE: &str = "The assistant is not available in a private space, a burner tab or on a Lockdown page.";
 /// Why a send to the Claude API stopped before anything was sent.
@@ -75,10 +77,26 @@ pub fn read_here(read_from: &str, shown: Option<&str>) -> bool {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Pill {
-    Page { url: String, title: String, text: String },
-    Tab { url: String, title: String, text: String },
-    Selection { url: String, text: String },
+    Page {
+        url: String,
+        title: String,
+        text: String,
+    },
+    Tab {
+        url: String,
+        title: String,
+        text: String,
+    },
+    Selection {
+        url: String,
+        text: String,
+    },
     Note(Id, String),
+    /// History entries matching `query`, each (title, address, date), from `ai_features::history_pill`.
+    History {
+        query: String,
+        entries: Vec<(String, String, String)>,
+    },
 }
 
 impl Pill {
@@ -88,13 +106,22 @@ impl Pill {
             Pill::Tab { .. } => Kind::Tab,
             Pill::Selection { .. } => Kind::Selection,
             Pill::Note(..) => Kind::Note,
+            Pill::History { .. } => Kind::History,
         }
     }
 
     fn source(&self) -> Option<&str> {
         match self {
             Pill::Page { url, .. } | Pill::Tab { url, .. } | Pill::Selection { url, .. } => Some(url),
-            Pill::Note(..) => None,
+            Pill::Note(..) | Pill::History { .. } => None,
+        }
+    }
+
+    /// Every address the pill carries content of: its page's, or each history entry's.
+    fn sources(&self) -> Vec<&str> {
+        match self {
+            Pill::History { entries, .. } => entries.iter().map(|(_, url, _)| url.as_str()).collect(),
+            _ => self.source().into_iter().collect(),
         }
     }
 }
@@ -105,6 +132,7 @@ pub enum Kind {
     Tab,
     Selection,
     Note,
+    History,
     Question,
     Answer,
 }
@@ -116,6 +144,7 @@ impl Kind {
             Kind::Tab => "Tab",
             Kind::Selection => "Selection",
             Kind::Note => "Note",
+            Kind::History => "History",
             Kind::Question => "Question",
             Kind::Answer => "Answer",
         }
@@ -230,7 +259,7 @@ pub struct Session {
     /// The saved chat this session continues; none until its first answer is saved.
     chat: Option<Id>,
     pills: Vec<Attached>,
-    added: [usize; 4],
+    added: [usize; 5],
     history: Vec<Turn>,
     streaming: Option<u64>,
     next_id: u64,
@@ -247,7 +276,7 @@ impl Session {
             profile: origin.profile,
             chat: None,
             pills: Vec::new(),
-            added: [0; 4],
+            added: [0; 5],
             history: Vec::new(),
             streaming: None,
             next_id: 1,
@@ -329,7 +358,7 @@ impl Session {
         let mut sources = self.removed.clone();
         let asked = self.history.len();
         for a in self.pills.iter().filter(|a| a.since < asked) {
-            if let Some(url) = a.pill.source().map(strip_url) {
+            for url in a.pill.sources().into_iter().map(strip_url) {
                 match sources.iter_mut().find(|(u, _)| *u == url) {
                     Some((_, since)) => *since = (*since).min(a.since),
                     None => sources.push((url, a.since)),
@@ -418,6 +447,40 @@ impl Session {
         self.pills.iter().any(|a| a.pill == *pill)
     }
 
+    /// Attaches the history `ai_features::history_pill` found for the question field, or says
+    /// that none matched.
+    pub fn add_history(&mut self, origin: Origin, query: &str, found: Option<Pill>) -> Vec<Effect> {
+        match found {
+            Some(pill @ Pill::History { .. }) => {
+                let mut since = None;
+                while let Some(ix) = self.pills.iter().position(|a| matches!(a.pill, Pill::History { .. })) {
+                    since = Some(since.map_or(self.pills[ix].since, |s: usize| s.min(self.pills[ix].since)));
+                    self.apply(Event::RemovePill(ix));
+                }
+                let effects = self.apply(Event::AddPill(origin, pill));
+                if let (Some(since), Some(added)) = (since, self.pills.iter_mut().find(|a| matches!(a.pill, Pill::History { .. }))) {
+                    added.since = added.since.min(since);
+                }
+                effects
+            }
+            _ => {
+                self.notice = Some(if query.trim().is_empty() { HISTORY_FIRST } else { NO_HISTORY }.to_owned());
+                vec![Effect::Render]
+            }
+        }
+    }
+
+    /// Takes out attached history, for a send made while its switch is off (`ai_features`).
+    /// The answers given while it was attached are never sent again either.
+    pub fn drop_history(&mut self) {
+        let sent = self.pills.iter().filter(|a| matches!(a.pill, Pill::History { .. }) && a.since < self.history.len()).map(|a| a.since).min();
+        self.pills.retain(|a| !matches!(a.pill, Pill::History { .. }));
+        if let Some(since) = sent {
+            self.forget_since(since);
+        }
+        self.refreshed(vec![Effect::Render]);
+    }
+
     pub fn apply(&mut self, event: Event) -> Vec<Effect> {
         let effects = self.step(event);
         self.refreshed(effects)
@@ -468,7 +531,18 @@ impl Session {
             return vec![Effect::Render];
         }
         let locked = |u: &str| url::Url::parse(u).map_or(true, |u| level_of(&u) == ShieldLevel::Lockdown);
-        let attached = self.pills.iter().filter(|a| a.pill.source().is_some_and(locked)).map(|a| a.since);
+        let mut history_locked = None;
+        for attached in &mut self.pills {
+            if let Pill::History { entries, .. } = &mut attached.pill {
+                let before = entries.len();
+                entries.retain(|(_, url, _)| !locked(url));
+                if entries.len() < before {
+                    history_locked = Some(history_locked.map_or(attached.since, |s: usize| s.min(attached.since)));
+                }
+            }
+        }
+        self.pills.retain(|a| !matches!(&a.pill, Pill::History { entries, .. } if entries.is_empty()));
+        let attached = self.pills.iter().filter(|a| a.pill.source().is_some_and(locked)).map(|a| a.since).chain(history_locked);
         if let Some(since) = attached.chain(self.removed.iter().filter(|(u, _)| locked(u)).map(|(_, s)| *s)).min() {
             self.pills.retain(|a| !a.pill.source().is_some_and(locked));
             self.removed.retain(|(u, _)| !locked(u));
@@ -509,7 +583,8 @@ impl Session {
             Event::RemovePill(ix) => {
                 if ix < self.pills.len() {
                     let gone = self.pills.remove(ix);
-                    if let Some(url) = gone.pill.source().filter(|_| gone.since < self.history.len()).map(strip_url) {
+                    let sent = gone.since < self.history.len();
+                    for url in gone.pill.sources().into_iter().filter(|_| sent).map(strip_url) {
                         match self.removed.iter_mut().find(|(u, _)| *u == url) {
                             Some((_, since)) => *since = (*since).min(gone.since),
                             None => self.removed.push((url, gone.since)),
@@ -624,6 +699,7 @@ pub fn compose(session: &Session, template: &str, question: &str) -> Composed {
         let text = match &attached.pill {
             Pill::Page { url, title, text } | Pill::Tab { url, title, text } => page_text(url, title, text),
             Pill::Selection { text, .. } | Pill::Note(_, text) => text.clone(),
+            Pill::History { query, entries } => history_text(query, entries),
         };
         let text = neutralise(clean(&text, MAX_PILL_BYTES.min(budget)));
         if text.is_empty() {
@@ -654,6 +730,14 @@ pub fn compose(session: &Session, template: &str, question: &str) -> Composed {
     let expanded = expand(template, &[("{question}", &question), ("{page}", &page), ("{selection}", &selection)]);
     let nonce = uuid::Uuid::new_v4().simple().to_string();
     Composed { nonce, blocks, question: neutralise(clean(expanded.trim(), MAX_QUESTION_BYTES)) }
+}
+
+fn history_text(query: &str, entries: &[(String, String, String)]) -> String {
+    let lines = entries.iter().map(|(title, url, date)| format!("- {date} {} {}", clean(title, 512).replace('\n', " "), strip_url(url)));
+    std::iter::once(format!("Entries of the user's history that match \"{}\":", clean(query, 512).replace('\n', " ")))
+        .chain(lines)
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn page_text(url: &str, title: &str, text: &str) -> String {
@@ -936,7 +1020,7 @@ pub mod settings {
     /// Shown beside the provider while all-access mode is on.
     pub const ALL_ACCESS: &str = "All access";
     pub const ALL_ACCESS_TITLE: &str = "Give the CLI all access";
-    pub const ALL_ACCESS_DETAIL: &str = "This CLI runs with its own tools and asks nothing, in your home folder, for the questions you send; never for Group with Assistant. Tarn stops it after 2 minutes, though a program it starts on its own may keep running. Off by default.";
+    pub const ALL_ACCESS_DETAIL: &str = "This CLI runs with its own tools and asks nothing, in your home folder, for the questions you send; never for Group with Assistant or Tidy Tab Titles. Tarn stops it after 2 minutes, though a program it starts on its own may keep running. Off by default.";
     pub const ALL_ACCESS_SECOND: (&str, &str) =
         ("Turn on all access?", "Asked a second time on purpose. Until you turn it off, every question can make the CLI change your computer.");
 
@@ -1104,6 +1188,7 @@ pub fn view(session: &Session) -> ChatView {
         .iter()
         .map(|a| match &a.pill {
             Pill::Page { url, title, .. } | Pill::Tab { url, title, .. } => format!("{}: {}", a.label, title_or_host(title, url)),
+            Pill::History { entries, .. } => format!("{}: {} {}", a.label, entries.len(), if entries.len() == 1 { "entry" } else { "entries" }),
             _ => a.label.clone(),
         })
         .collect();
@@ -1306,6 +1391,69 @@ mod tests {
         let (_, next) = started(&send(&mut s, "more", 2 * MIN_SEND_INTERVAL_MS));
         assert_eq!(labels(&next), ["Question 1", "Answer 1"]);
         assert!(!next.blocks.iter().any(|b| b.text.contains("secret")));
+    }
+
+    #[test]
+    fn answers_given_while_a_history_entry_now_in_lockdown_was_attached_are_never_sent_again() {
+        let bank = || Pill::History { query: "bank".into(), entries: vec![("Bank statement".into(), "https://bank.test/s".into(), "d".into())] };
+        let bank_locked = |u: &url::Url| if u.host_str() == Some("bank.test") { ShieldLevel::Lockdown } else { ShieldLevel::Standard };
+        for removed in [false, true] {
+            let mut s = session();
+            s.apply(Event::AddPill(ME, bank()));
+            let (id, _) = started(&send(&mut s, "what was it?", 0));
+            s.apply(Event::Chunk { id, text: "the Bank statement".into() });
+            s.apply(Event::Done { id });
+            if removed {
+                s.apply(Event::RemovePill(0));
+            } else {
+                let mut replaced = s.clone();
+                replaced.add_history(
+                    ME,
+                    "mail",
+                    Some(Pill::History { query: "mail".into(), entries: vec![("Mail".into(), "https://mail.test/".into(), "d".into())] }),
+                );
+                replaced.drop_history();
+                let (_, after) = started(&replaced.send("more", ASK, MIN_SEND_INTERVAL_MS, ME, true, |_| ShieldLevel::Standard));
+                assert!(!after.blocks.iter().any(|b| b.text.contains("Bank")), "a replaced search still forgets what the first gave");
+                let mut dropped = s.clone();
+                dropped.drop_history();
+                let (_, after) = started(&dropped.send("more", ASK, MIN_SEND_INTERVAL_MS, ME, true, |_| ShieldLevel::Standard));
+                assert!(!after.blocks.iter().any(|b| b.text.contains("Bank")), "switching history off forgets what it gave");
+            }
+            assert_eq!(s.send("more", ASK, MIN_SEND_INTERVAL_MS, ME, true, bank_locked), [Effect::Render], "removed: {removed}");
+            let (_, next) = started(&s.send("more", ASK, MIN_SEND_INTERVAL_MS, ME, true, bank_locked));
+            assert!(!next.blocks.iter().any(|b| b.text.contains("Bank")), "removed: {removed}");
+        }
+    }
+
+    #[test]
+    fn history_is_sent_without_query_or_fragment_and_loses_entries_now_at_lockdown() {
+        let entries = vec![
+            ("Reef".to_owned(), "https://reef.test/a?q=secret#x".to_owned(), "2026-12-01".to_owned()),
+            ("Bank".to_owned(), "https://bank.test/".to_owned(), "2026-12-02".to_owned()),
+        ];
+        let mut s = Session::new(ME, true).unwrap();
+        s.apply(Event::AddPill(ME, Pill::History { query: "reef".into(), entries }));
+        assert_eq!(view(&s).chips, ["History 1: 2 entries"]);
+        let level = |u: &url::Url| if u.host_str() == Some("bank.test") { ShieldLevel::Lockdown } else { ShieldLevel::Standard };
+        let effects = s.send("what did I read?", ASK, 0, ME, true, level);
+        assert!(!effects.iter().any(|e| matches!(e, Effect::Start { .. })), "an entry now at Lockdown stops the send, as a page does");
+        assert_eq!(view(&s).chips, ["History 1: 1 entry"]);
+        let effects = s.send("what did I read?", ASK, 0, ME, true, level);
+        let Some(Effect::Start { request, .. }) = effects.first() else { panic!("sent") };
+        let text = &request.blocks[0].text;
+        assert!(text.contains("https://reef.test/a") && !text.contains("secret") && !text.contains("bank.test"), "{text}");
+        assert_eq!(request.blocks[0].kind, Kind::History);
+        let mut s = Session::new(ME, true).unwrap();
+        s.apply(Event::AddPill(ME, Pill::History { query: "q".into(), entries: vec![("A".into(), "https://a.test/".into(), "d".into())] }));
+        s.add_history(ME, "a", Some(Pill::History { query: "a".into(), entries: vec![("B".into(), "https://b.test/".into(), "d".into())] }));
+        assert_eq!(view(&s).chips, ["History 2: 1 entry"], "a second search replaces the first, so a question carries at most 50 entries");
+        s.drop_history();
+        assert!(view(&s).chips.is_empty());
+        s.add_history(ME, " ", None);
+        assert_eq!(view(&s).notice.as_deref(), Some(HISTORY_FIRST));
+        s.add_history(ME, "reef", None);
+        assert_eq!(view(&s).notice.as_deref(), Some(NO_HISTORY));
     }
 
     #[test]
@@ -1566,6 +1714,14 @@ mod tests {
         let mut locked = Session::restore(me, true, &saved, open).unwrap();
         assert!(!locked.send("More?", ASK, 0, me, true, |_| ShieldLevel::Lockdown).iter().any(|e| matches!(e, Effect::Start { .. })));
         assert!(view(&locked).rows.iter().all(|r| r.interrupted), "what a site now in Lockdown gave is never sent again");
+        let mut h = Session::new(me, true).unwrap();
+        h.apply(Event::AddPill(me, Pill::History { query: "b".into(), entries: vec![("B".into(), "https://b.test/x?q=1".into(), "d".into())] }));
+        answered(&mut h, "Which?", "B it was.", 0);
+        let id = h.save_with(store, |_| ShieldLevel::Standard).unwrap();
+        let kept = store.chat(me.profile, id).unwrap().unwrap();
+        assert_eq!(kept.sources, [("https://b.test/x".to_owned(), 0)], "history sent is a source like a page");
+        let shut = Session::restore(me, true, &kept, |_| ShieldLevel::Lockdown).unwrap();
+        assert_eq!(view(&shut).rows[1].text, FORGOTTEN);
     }
 
     #[test]

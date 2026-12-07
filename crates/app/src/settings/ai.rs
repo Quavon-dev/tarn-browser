@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: The Tarn contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use browser_core::ai_features::AiFeature;
 use browser_core::assistant::commands::BUILT_IN;
 use browser_core::assistant::settings::{self as ai_settings, CLAUDE_MODELS, Provider};
 use gpui::{
@@ -413,6 +414,32 @@ impl SettingsWindow {
         if !on {
             return page.into_any_element();
         }
+        let features = AiFeature::ALL.into_iter().zip(s.ai_features).enumerate().map(|(ix, (feature, on))| {
+            let row = switch_row(
+                ("ai-feature", ix),
+                ix == 0,
+                div()
+                    .flex_1()
+                    .flex_basis(px(0.))
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(leading_icon(Icon::Sparkles))
+                    .child(text_block(feature.label(), feature.detail())),
+                on,
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.with_browser(cx, |b, _, cx| {
+                    feature.set(&b.core.disk, id, !on);
+                    cx.notify();
+                    crate::shared::others(cx, |_, _, cx| cx.notify());
+                });
+                cx.notify();
+            }));
+            if ix + 1 == AiFeature::ALL.len() { last_row(row) } else { row }
+        });
+        page = page.child(section("Features")).child(group().children(features));
         let providers = wide_row(
             true,
             text_block("Where questions go", "Only after you press Send."),

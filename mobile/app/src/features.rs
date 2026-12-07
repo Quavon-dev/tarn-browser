@@ -129,6 +129,29 @@ impl<D: Platform> Shell<D> {
         self.sort_undo = done.undo.map(|undo| (done.text, undo));
     }
 
+    /// Tidy Tab Titles' request for the current space's unnamed pinned web tabs (S38).
+    pub fn assistant_titles(&self) -> Option<((bool, store::Id), browser_core::cleanup::ai::Request)> {
+        let private = self.model.private();
+        browser_core::sidebar::assistant_titles(&self.model, &self.core, |t| {
+            let key = TabKey { private, id: t.id };
+            let url = self.tab_url(key);
+            let level = self.model.level_for(&self.core, key, &url);
+            (url, level)
+        })
+    }
+
+    /// Gives the pinned tabs the titles the user accepted, with Undo in the notice.
+    pub fn retitle_as_proposed(&mut self, space: (bool, store::Id), renames: &[(store::Id, String)]) {
+        let done = browser_core::sidebar::retitle_as_proposed(&mut self.model, &self.core, space, renames);
+        self.toast_as(done.tone, done.text.clone());
+        self.sort_undo = done.undo.map(|undo| (done.text, undo));
+    }
+
+    /// The label of the notice's Undo: Undo Sort or Undo Rename.
+    pub fn undo_sort_label(&self) -> &'static str {
+        self.sort_undo.as_ref().map_or("Undo Sort", |(_, (_, undo))| undo.label())
+    }
+
     pub fn can_undo_sort(&self) -> bool {
         self.sort_undo.as_ref().is_some_and(|(text, _)| self.notice.as_ref() == Some(text))
     }
@@ -136,8 +159,9 @@ impl<D: Platform> Shell<D> {
     pub fn undo_sort(&mut self) {
         let Some((_, (private, undo))) = self.sort_undo.take() else { return };
         self.notice = None;
+        let failed = undo.failed();
         if !self.run_undo(Step::CleanUp(undo), private) {
-            self.toast_as(browser_core::toast::Tone::Warning, "Could not undo the sort".to_owned());
+            self.toast_as(browser_core::toast::Tone::Warning, failed.to_owned());
         }
     }
 

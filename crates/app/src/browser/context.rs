@@ -224,7 +224,8 @@ impl Browser {
     pub fn organize_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         use browser_core::sidebar::{Organize, cleanable, organize};
         let assistant = self.assistant_origin().is_some_and(|(o, on)| on && browser_core::assistant::allowed(o));
-        let items = organize(cleanable(&self.model), assistant)
+        let tidy = browser_core::sidebar::tidy_offered(&self.model, &self.core);
+        let items = organize(cleanable(&self.model), assistant, tidy)
             .into_iter()
             .map(|(label, o)| {
                 let item = Item::action(label, Cmd::Organize(o));
@@ -484,6 +485,7 @@ impl Browser {
                 browser_core::sidebar::Organize::NewFolder => self.new_folder(None, window, cx),
                 browser_core::sidebar::Organize::CleanUp => self.clean_up_tabs(cx),
                 browser_core::sidebar::Organize::GroupWithAssistant => self.group_tabs_with_assistant(window, cx),
+                browser_core::sidebar::Organize::TidyTitles => self.tidy_titles_with_assistant(window, cx),
             },
             Cmd::CloseDuplicates => {
                 let keys = self.duplicate_tabs();
@@ -800,7 +802,7 @@ impl Browser {
             Ok(dropped) => self.forget_groups(private, &dropped, cx),
             Err(e) => {
                 eprintln!("tarn: Clean Up could not undo the sort: {e}");
-                self.show_toast_as(browser_core::toast::Tone::Warning, "Could not undo the sort", None, cx);
+                self.show_toast_as(browser_core::toast::Tone::Warning, undo.failed(), None, cx);
             }
         }
         self.arm_reflow();

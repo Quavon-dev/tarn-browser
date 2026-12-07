@@ -13,6 +13,7 @@ use std::time::Duration;
 use ai::local::Model;
 use ai::markdown::{Block, Span};
 use ai::{AiError, ApiToken, ClaudeApi, Cli, CliKind, Ollama, Secrets, Transport};
+use browser_core::ai_features::AiFeature;
 use browser_core::assistant::links::{self, LinkAction};
 use browser_core::assistant::settings::{self, Provider};
 use browser_core::assistant::view as chat_view;
@@ -320,6 +321,29 @@ impl Chat {
         }
     }
 
+    fn history_check<H: Host>(self, host: H) {
+        self.session.with(|s| {
+            if let Some((_, s)) = s.as_mut() {
+                host.with_store(|store| browser_core::ai_features::before_send(store, s));
+            }
+        });
+    }
+
+    /// Whether the chat offers History now: the assistant is allowed and its switch is on (S38).
+    pub fn history_offered<H: Host>(self, host: H) -> bool {
+        self.context(host).is_some_and(|(o, on)| on && allowed(o) && host.with_store(|s| AiFeature::History.on(s, o.profile)))
+    }
+
+    /// Attaches the history that matches the question field, searched on the device.
+    pub fn attach_history<H: Host>(self, host: H) {
+        let Some((origin, _)) = self.context(host).filter(|_| self.history_offered(host)) else { return };
+        let query = self.question.get_untracked();
+        let found = host.with_store(|s| browser_core::ai_features::history_pill(s, origin.profile, &query, |u| host.level_in(origin.profile, u)));
+        self.check();
+        let effects = self.session.with(|s| s.as_mut().map(|(_, s)| s.add_history(origin, &query, found))).unwrap_or_default();
+        self.effects(host, effects);
+    }
+
     /// Attaches `pill` from `origin`, the page or note it came from now.
     pub fn attach<H: Host>(self, host: H, origin: Origin, pill: Pill) {
         self.apply(host, Event::AddPill(origin, pill));
@@ -370,6 +394,7 @@ impl Chat {
     /// `from_input`: the question came from the field, which empties once it is sent.
     fn send_with<H: Host>(self, host: H, question: &str, template: &str, from_input: bool) {
         let Some((origin, on)) = self.context(host) else { return };
+        self.history_check(host);
         let effects = self.session.with(|s| s.as_mut().map(|(_, s)| s.send(question, template, now(), origin, on, |u| host.level_of(u)))).unwrap_or_default();
         if from_input && effects.iter().any(|e| matches!(e, Effect::Start { .. })) {
             self.question.set(String::new());
@@ -381,6 +406,7 @@ impl Chat {
     /// Asks the last question again in place of its answer.
     pub fn retry<H: Host>(self, host: H) {
         let Some((origin, on)) = self.context(host) else { return };
+        self.history_check(host);
         let (effects, on_device) =
             self.session.with(|s| s.as_mut().map(|(_, s)| (s.retry(now(), origin, on, |u| host.level_of(u)), s.last_was_command()))).unwrap_or_default();
         self.effects_for(host, effects, on_device);
@@ -919,6 +945,16 @@ pub fn settings_pane<H: Host>(host: H, chat: Chat, folds: Signal<Vec<Fold>>, mor
                         .child(dynamic(move || error.get().map(|e| hint(e).text_color(Theme::accent_text))))
                         .child(section_with("What is sent", ""))
                         .child(group().p_3().child(hint(SENT)))
+                        .child(section_with("Features", "Each sends more than your question; off until you turn it on."))
+                        .child(group().children(AiFeature::ALL.map(|feature| {
+                            let on = host.with_store(|s| s.ai_feature(profile, feature.key()));
+                            let flip = move || {
+                                host.with_store(|s| feature.set(s, profile, !on));
+                                host.changed();
+                                bump();
+                            };
+                            described(switch_row(feature.label(), move || on, flip), feature.detail())
+                        })))
                 })
                 .child(section_with("More", ""))
                 .child({
@@ -1331,6 +1367,7 @@ fn chat_body<H: Host, C: Fn() + Copy + 'static>(host: H, chat: Chat, close: Opti
         let will_send = (!chat_view.will_send.is_empty())
             .then(|| view().px_2().child(hint(will_send_line(&chat_view.will_send, chat_view.will_send_bytes)).text_color(Theme::faint)));
         let submit = move |_: &str| chat.submit(host);
+        let history = untracked(|| chat.history_offered(host));
         let slash = dynamic(move || {
             let typed = chat.question.get();
             if !typed.trim_start().starts_with('/') || !can_send {
@@ -1398,6 +1435,7 @@ fn chat_body<H: Host, C: Fn() + Copy + 'static>(host: H, chat: Chat, close: Opti
                     .child(row_action(icons::FILE_TEXT, "Attach Page", move || host.read_page()))
                     .child(row_action(icons::APP_WINDOW, "Attach Tab", move || tabs_open.update(|o| *o = !*o)).selected(move || tabs_open.get()))
                     .child(row_action(icons::PENCIL, "Attach Note", move || notes_open.update(|o| *o = !*o)).selected(move || notes_open.get()))
+                    .children(history.then(|| row_action(icons::HISTORY, browser_core::ai_features::ADD_HISTORY, move || chat.attach_history(host))))
                     .child(view().flex_1())
                     .child(model_chip)
                     .child(send),
@@ -1449,13 +1487,63 @@ pub fn group_tabs<H: Host>(
     apply: impl FnOnce(HashSet<Id>, Vec<(String, Vec<Id>)>) + 'static,
     failed: impl FnOnce(String) + 'static,
 ) {
+    let at = use_context::<crate::confirm::Confirmations>();
+    propose(host, request, proposal, move |sent, groups| confirm_groups(at, sent, groups, here, apply), failed);
+}
+
+/// Tidy Tab Titles: sends `request`, checks the titles against the tabs it named, lists each
+/// rename (`preview`, `sidebar::retitle_preview`) and hands them to `apply` once the user agrees;
+/// `here` as for `group_tabs`.
+pub fn tidy_titles<H: Host>(
+    host: H,
+    request: cleanup::ai::Request,
+    here: impl Fn() -> bool + Copy + 'static,
+    preview: impl FnOnce(&[(Id, String)]) -> Vec<(String, String)> + 'static,
+    apply: impl FnOnce(Vec<(Id, String)>) + 'static,
+    failed: impl FnOnce(String) + 'static,
+) {
+    let at = use_context::<crate::confirm::Confirmations>();
+    let parse = |output: &str, sent: &HashSet<Id>| ai::titles::parse(output, sent).map_err(|e| format!("The assistant's answer was not usable titles: {e}"));
+    propose(
+        host,
+        request,
+        parse,
+        move |_, renames| {
+            if !here() {
+                return;
+            }
+            let list = preview(&renames).into_iter().map(|(old, new)| format!("{old} → {new}")).collect::<Vec<_>>().join("\n");
+            let options = nsh_base::alert_dialog()
+                .title("Rename the pinned tabs?")
+                .description(format!("{list}\nYou can undo this."))
+                .cancel("cancel", "Cancel")
+                .action("rename", "Rename")
+                .close_on_escape(true);
+            crate::confirm::ask_in(at, options, false, move |answer| {
+                if answer.as_deref() == Some("rename") && here() {
+                    apply(renames);
+                }
+            });
+        },
+        failed,
+    );
+}
+
+/// Sends `request` with the tools-off provider and checks the answer with `parse` against the
+/// tabs it was sent.
+fn propose<H: Host, T: 'static>(
+    host: H,
+    request: cleanup::ai::Request,
+    parse: impl FnOnce(&str, &HashSet<Id>) -> Result<T, String> + 'static,
+    done: impl FnOnce(HashSet<Id>, T) + 'static,
+    failed: impl FnOnce(String) + 'static,
+) {
     let req = ai::Request { system: request.system.to_owned(), page: None, question: request.prompt.clone() };
     let output = std::rc::Rc::new(std::cell::RefCell::new(String::new()));
     let kept = output.clone();
     let cancel = Arc::new(AtomicBool::new(false));
     let stop = cancel.clone();
     let sent = request.sent;
-    let at = use_context::<crate::confirm::Confirmations>();
     run(
         host,
         false,
@@ -1469,12 +1557,9 @@ pub fn group_tabs<H: Host>(
                 stop.store(true, Ordering::Relaxed);
             }
         },
-        move |end| {
-            let proposal = end.and_then(|()| proposal(&output.borrow(), &sent));
-            match proposal {
-                Ok(groups) => confirm_groups(at, sent, groups, here, apply),
-                Err(why) => failed(why),
-            }
+        move |end| match end.and_then(|()| parse(&output.borrow(), &sent)) {
+            Ok(proposal) => done(sent, proposal),
+            Err(why) => failed(why),
         },
     );
 }

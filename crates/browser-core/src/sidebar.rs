@@ -158,9 +158,11 @@ pub enum Organize {
     NewFolder,
     CleanUp,
     GroupWithAssistant,
+    TidyTitles,
 }
 
-pub fn organize(cleanable: bool, assistant: bool) -> Vec<(&'static str, Organize)> {
+/// `tidy` is `tidy_offered`.
+pub fn organize(cleanable: bool, assistant: bool, tidy: bool) -> Vec<(&'static str, Organize)> {
     let mut items = vec![("New Tab Group", Organize::NewGroup), ("New Folder", Organize::NewFolder)];
     if cleanable {
         items.push(("Clean Up", Organize::CleanUp));
@@ -168,7 +170,18 @@ pub fn organize(cleanable: bool, assistant: bool) -> Vec<(&'static str, Organize
             items.push(("Group with Assistant", Organize::GroupWithAssistant));
         }
     }
+    if tidy {
+        items.push((crate::ai_features::AiFeature::TidyTitles.label(), Organize::TidyTitles));
+    }
     items
+}
+
+/// Whether Tidy Tab Titles is offered: the assistant is, the profile switched it on and the
+/// space has a pinned tab the user has not named.
+pub fn tidy_offered<D: WebsiteData>(model: &Model, core: &Core<D>) -> bool {
+    model.tabs.iter().any(|t| t.kind == TabKind::Pinned && t.custom_title.is_empty())
+        && model.assistant_offered(core, None)
+        && model.profile().is_some_and(|(_, profile)| crate::ai_features::AiFeature::TidyTitles.on(&core.disk, profile))
 }
 
 fn takes(model: &Model, kind: TabKind) -> bool {
@@ -383,6 +396,49 @@ pub fn assistant_grouping<D: WebsiteData>(
 /// current one and the assistant is still allowed there with its profile's AI on.
 pub fn grouping_here<D: WebsiteData>(model: &Model, core: &Core<D>, space: (bool, Id)) -> bool {
     model.current_space().map(|s| (s.private, s.space.id)) == Some(space) && model.assistant_offered(core, None)
+}
+
+/// Tidy Tab Titles' request for the current space's pinned tabs, only where `tidy_offered`; the
+/// space comes back for `retitle_as_proposed`.
+pub fn assistant_titles<D: WebsiteData>(
+    model: &Model,
+    core: &Core<D>,
+    page: impl Fn(&Tab) -> (String, ShieldLevel),
+) -> Option<((bool, Id), crate::cleanup::ai::Request)> {
+    let (private, space_id) = model.current_space().map(|s| (s.private, s.space.id)).filter(|_| tidy_offered(model, core))?;
+    let origin = model.assistant_origin(core, None)?;
+    let tabs = core.store(private).tabs(space_id).ok()?;
+    Some(((private, space_id), crate::cleanup::ai::titles_request(origin, &tabs, page)?))
+}
+
+/// Gives the pinned tabs of `space` the titles the assistant proposed and the user accepted, as
+/// one step Undo takes back.
+pub fn retitle_as_proposed<D: WebsiteData>(model: &mut Model, core: &Core<D>, space: (bool, Id), renames: &[(Id, String)]) -> CleanUp {
+    if !tidy_offered(model, core) {
+        return CleanUp { text: "Nothing to rename".to_owned(), tone: Tone::Info, undo: None };
+    }
+    let Ok((renamed, undo)) = crate::cleanup::retitle(core.store(space.0), space.1, renames) else {
+        return CleanUp { text: "Could not rename the tabs".to_owned(), tone: Tone::Warning, undo: None };
+    };
+    model.reload_space(core);
+    if renamed == 0 {
+        return CleanUp { text: "The titles are already short".to_owned(), tone: Tone::Info, undo: None };
+    }
+    model.undo.push(crate::undo::Step::CleanUp(undo.clone()), space.0);
+    let text = if renamed == 1 { "Renamed 1 tab".to_owned() } else { format!("Renamed {renamed} tabs") };
+    CleanUp { text, tone: Tone::Info, undo: Some((space.0, undo)) }
+}
+
+/// The titles a proposal gives, as the confirmation lists them: old title, new title.
+pub fn retitle_preview(tabs: &[Tab], renames: &[(Id, String)]) -> Vec<(String, String)> {
+    renames
+        .iter()
+        .filter_map(|(id, title)| {
+            let tab = tabs.iter().find(|t| t.id == *id && t.kind == TabKind::Pinned && t.custom_title.is_empty())?;
+            (!crate::tabs::custom_title(title, &tab.title).is_empty())
+                .then(|| (crate::command::display_title(&tab.custom_title, &tab.title, &tab.url), title.clone()))
+        })
+        .collect()
 }
 
 /// Files the tabs of `space` the assistant grouped, of those it was `sent`, as an undoable Clean Up.
@@ -725,8 +781,9 @@ mod tests {
     #[test]
     fn organize_offers_clean_up_only_with_tabs_to_sort_and_the_assistant_only_when_allowed() {
         use super::{Organize, organize};
-        let names = |c, a| organize(c, a).into_iter().map(|(_, o)| o).collect::<Vec<_>>();
+        let names = |c, a| organize(c, a, false).into_iter().map(|(_, o)| o).collect::<Vec<_>>();
         assert_eq!(names(false, true), [Organize::NewGroup, Organize::NewFolder]);
+        assert_eq!(organize(false, false, true).last().map(|(_, o)| *o), Some(Organize::TidyTitles));
         assert_eq!(names(true, false), [Organize::NewGroup, Organize::NewFolder, Organize::CleanUp]);
         assert_eq!(names(true, true), [Organize::NewGroup, Organize::NewFolder, Organize::CleanUp, Organize::GroupWithAssistant]);
     }
@@ -990,6 +1047,37 @@ mod tests {
         assert!(!grouped.contains(&later));
         assert!(undo_sort(&mut model, &core, &done.undo.unwrap()));
         assert!(model.groups.is_empty());
+    }
+
+    #[test]
+    fn tidy_titles_is_offered_only_with_its_switch_and_undo_gives_the_titles_back() {
+        let (_dir, core, mut model) = opened();
+        let s = model.spaces[0].space.id;
+        let mail = core.disk.create_tab(s, TabKind::Pinned, None, "https://mail.test/inbox", "Inbox (3) - Mail").unwrap().id;
+        model.reload_space(&core);
+        let profile = model.profile().unwrap().1;
+        core.open_profile(false, profile, || std::rc::Rc::new(|_| {}));
+        let page = |t: &Tab| (t.url.clone(), ShieldLevel::Standard);
+        core.disk.set_profile_ai(profile, true).unwrap();
+        assert!(!tidy_offered(&model, &core) && assistant_titles(&model, &core, page).is_none(), "off until switched on");
+        assert!(crate::ai_features::AiFeature::TidyTitles.set(&core.disk, profile, true));
+        assert!(tidy_offered(&model, &core));
+        let (space, request) = assistant_titles(&model, &core, page).unwrap();
+        assert_eq!(request.sent, HashSet::from([mail]));
+        let renames = [(mail, "Mail".to_owned())];
+        assert_eq!(retitle_preview(&model.tabs, &renames), [("Inbox (3) - Mail".to_owned(), "Mail".to_owned())]);
+        assert!(retitle_preview(&model.tabs, &[(mail, "Inbox (3) - Mail".to_owned())]).is_empty(), "no rename to the page's own title is listed");
+        assert!(crate::ai_features::AiFeature::TidyTitles.set(&core.disk, profile, false));
+        assert!(retitle_as_proposed(&mut model, &core, space, &renames).undo.is_none(), "switched off since the request");
+        assert!(crate::ai_features::AiFeature::TidyTitles.set(&core.disk, profile, true));
+        let done = retitle_as_proposed(&mut model, &core, space, &renames);
+        assert_eq!(done.text, "Renamed 1 tab");
+        assert!(!tidy_offered(&model, &core), "no unnamed pinned tab is left");
+        assert!(model.next_undo_is_sort(&core));
+        assert!(undo_sort(&mut model, &core, &done.undo.unwrap()));
+        assert!(model.tabs.iter().all(|t| t.custom_title.is_empty()));
+        core.disk.set_profile_ai(profile, false).unwrap();
+        assert!(!tidy_offered(&model, &core), "AI off turns it off");
     }
 
     #[test]

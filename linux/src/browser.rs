@@ -124,7 +124,7 @@ impl ToastAction {
     pub fn label(&self) -> &'static str {
         match self {
             ToastAction::Undo(_) | ToastAction::RestoreDownloads(_) => "Undo",
-            ToastAction::UndoSort(_) => "Undo Sort",
+            ToastAction::UndoSort(undo) => undo.1.label(),
             ToastAction::Reveal(_) => "Show in Folder",
             ToastAction::Notification(_) => "Open",
         }

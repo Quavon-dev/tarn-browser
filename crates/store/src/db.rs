@@ -401,12 +401,17 @@ const MIGRATIONS: &[&str] = &[
          enabled INTEGER NOT NULL DEFAULT 0,
          PRIMARY KEY (profile_id, host)
      );",
+    "CREATE TABLE ai_features (
+         profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+         feature TEXT NOT NULL,
+         PRIMARY KEY (profile_id, feature)
+     );",
 ];
 /// Tables that belong to no profile: never exported, reset or synced with one.
 #[cfg(test)]
 const PROFILE_NEUTRAL: [&str; 6] = ["settings", "themes", "effects", "backdrops", "windows", "sqlite_sequence"];
 /// Every table holding profile data, with the filter that selects one profile's rows.
-const PROFILE_TABLES: [(&str, &str); 37] = [
+const PROFILE_TABLES: [(&str, &str); 38] = [
     ("profiles", "id = ?1"),
     ("sync_tombstones", "profile_id = ?1"),
     ("spaces", "profile_id = ?1"),
@@ -432,6 +437,7 @@ const PROFILE_TABLES: [(&str, &str); 37] = [
     ("site_css", "profile_id = ?1"),
     ("site_dark", "profile_id = ?1"),
     ("site_scripts", "profile_id = ?1"),
+    ("ai_features", "profile_id = ?1"),
     ("snapshots", "profile_id = ?1"),
     ("space_rules", "space_id IN (SELECT id FROM spaces WHERE profile_id = ?1)"),
     ("zapped_elements", "profile_id = ?1"),
@@ -2181,6 +2187,27 @@ impl Store {
         Ok(())
     }
 
+    /// Whether the user switched on one of the assistant's features (`feature`, a short name) in
+    /// this profile; each is off until they do.
+    pub fn ai_feature(&self, profile_id: Id, feature: &str) -> bool {
+        self.conn
+            .query_row("SELECT 1 FROM ai_features WHERE profile_id = ?1 AND feature = ?2", params![profile_id, feature], |_| Ok(()))
+            .optional()
+            .ok()
+            .flatten()
+            .is_some()
+    }
+
+    pub fn set_ai_feature(&self, profile_id: Id, feature: &str, on: bool) -> Result<()> {
+        if on {
+            self.conn.execute("INSERT OR IGNORE INTO ai_features (profile_id, feature) VALUES (?1, ?2)", params![profile_id, feature])?;
+        } else {
+            self.conn.execute("DELETE FROM ai_features WHERE profile_id = ?1 AND feature = ?2", params![profile_id, feature])?;
+        }
+        self.settings_changed();
+        Ok(())
+    }
+
     /// Hosts this profile shows in forced dark mode.
     /// One site's style sheet, empty when it has none.
     pub fn site_css_for(&self, profile_id: Id, host: &str) -> Result<String> {
@@ -3906,6 +3933,21 @@ mod tests {
         store.set_site_script(p, "my_app.test", "").unwrap();
         store.set_site_script(p, "a.test", " \n").unwrap();
         assert!(store.site_scripts(p).unwrap().is_empty());
+    }
+
+    #[test]
+    fn ai_features_start_off_per_profile_and_go_with_a_reset() {
+        let store = Store::open_in_memory().unwrap();
+        let (a, b) = (store.create_profile("A", "a", false).unwrap().id, store.create_profile("B", "b", false).unwrap().id);
+        assert!(!store.ai_feature(a, "history"));
+        store.set_ai_feature(a, "history", true).unwrap();
+        store.set_ai_feature(a, "history", true).unwrap();
+        assert!(store.ai_feature(a, "history") && !store.ai_feature(b, "history") && !store.ai_feature(a, "tidy_titles"));
+        store.reset_profile(a, "Space").unwrap();
+        assert!(!store.ai_feature(a, "history"), "Delete everything switches them off again");
+        store.set_ai_feature(b, "history", true).unwrap();
+        store.set_ai_feature(b, "history", false).unwrap();
+        assert!(!store.ai_feature(b, "history"));
     }
 
     #[test]

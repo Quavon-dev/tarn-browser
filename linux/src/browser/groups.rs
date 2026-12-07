@@ -172,13 +172,31 @@ impl Browser {
         self.show_toast_as(done.tone, done.text, done.undo.map(|undo| super::ToastAction::UndoSort(Box::new(undo))));
     }
 
+    /// Tidy Tab Titles' request for the current space's unnamed pinned web tabs (S38).
+    pub fn assistant_titles(&self) -> Option<((bool, Id), cleanup::ai::Request)> {
+        let private = self.model.private();
+        browser_core::sidebar::assistant_titles(&self.model, &self.core, |t| {
+            let key = TabKey { private, id: t.id };
+            let url = self.current_url(key).unwrap_or_else(|| t.url.clone());
+            let level = self.level_for(key, &url);
+            (url, level)
+        })
+    }
+
+    /// Gives the pinned tabs the titles the user accepted, with Undo in the toast.
+    pub fn apply_assistant_titles(&mut self, space: (bool, Id), renames: &[(Id, String)]) {
+        let done = browser_core::sidebar::retitle_as_proposed(&mut self.model, &self.core, space, renames);
+        self.regrouped();
+        self.show_toast_as(done.tone, done.text, done.undo.map(|undo| super::ToastAction::UndoSort(Box::new(undo))));
+    }
+
     /// Puts back what Clean Up sorted, in whichever space it sorted.
     pub fn undo_sort(&mut self, (private, undo): (bool, cleanup::Undo)) {
         match cleanup::undo(self.core.store(private), &undo) {
             Ok(dropped) => self.forget_groups(private, &dropped),
             Err(e) => {
                 eprintln!("tarn: Clean Up could not undo the sort: {e}");
-                self.show_toast_as(browser_core::toast::Tone::Warning, "Could not undo the sort", None);
+                self.show_toast_as(browser_core::toast::Tone::Warning, undo.failed(), None);
             }
         }
         self.model.reload_space(&self.core);

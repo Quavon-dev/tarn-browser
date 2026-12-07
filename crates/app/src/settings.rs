@@ -210,6 +210,7 @@ struct Snapshot {
     private: bool,
     burner: bool,
     ai_provider: browser_core::assistant::settings::Provider,
+    ai_features: [bool; 2],
     ollama_model: String,
     claude_model: usize,
     cli_path: Option<String>,
@@ -446,6 +447,11 @@ impl SettingsWindow {
             private: b.model.current_space().is_some_and(|s| s.private),
             burner: b.model.burner_shown(),
             ai_provider: browser_core::assistant::settings::provider(&b.core.disk),
+            ai_features: b
+                .model
+                .profile()
+                .map(|(_, id)| browser_core::ai_features::AiFeature::ALL.map(|f| b.core.disk.ai_feature(id, f.key())))
+                .unwrap_or_default(),
             ollama_model: if self.shows(SettingsPane::Ai) { browser_core::assistant::settings::ollama_model(&b.core.disk) } else { String::new() },
             claude_model: if self.shows(SettingsPane::Ai) { browser_core::assistant::settings::claude_model(&b.core.disk) } else { 0 },
             cli_path: if self.shows(SettingsPane::Ai) {

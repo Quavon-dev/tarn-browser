@@ -658,8 +658,11 @@ carry with their sizes, the notice and the send and cancel states. `browser_core
 `Command::Ask` and `Command::AskPage` (which also needs a page), offered only when the client sets
 `State::assistant` from `assistant::allowed` and the AI switch (`tabs::Model::assistant_offered`,
 with `assistant_origin` giving the active page's `Origin`). `sidebar::assistant_grouping` and
-`group_as_proposed` are Clean Up's Group with Assistant for a window's current space. Linux, iOS
-and Android share Settings › Extensions & AI, the chat and the grouping run in `tarn_nsh_shared::assistant`
+`group_as_proposed` are Clean Up's Group with Assistant for a window's current space, and
+`assistant_titles`, `retitle_as_proposed` and `tidy_offered` its Tidy Tab Titles for pinned tabs.
+`browser_core::ai_features` holds the switches for what a send may carry beyond the question
+(`AiFeature`), the history pill and `before_send`, which every shell calls before a send or retry.
+Linux, iOS and Android share Settings › Extensions & AI, the chat, the grouping and the renaming run in `tarn_nsh_shared::assistant`
 (`Host` for the shell's store, origin and page text; `Platform` for its secret store, transport
 and whether Ollama works there): providers stream on a background thread and the chat takes what
 arrived once a frame.

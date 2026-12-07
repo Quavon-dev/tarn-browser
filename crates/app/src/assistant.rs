@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use ai::local::Model;
 use ai::markdown::{Block, Span};
+use browser_core::ai_features::AiFeature;
 use browser_core::assistant::links::{self, LinkAction};
 use browser_core::assistant::settings::{self as ai_settings, CLAUDE_MODELS, Provider as Choice};
 use browser_core::assistant::{self as core, ChatView, Effect, Event, Origin, Pill, ProfileKind, Role, Session, commands};
@@ -349,6 +350,24 @@ impl Browser {
         }
     }
 
+    /// Whether the chat offers History: the assistant is allowed here and its switch is on (S38).
+    fn history_offered(&self) -> bool {
+        self.assistant_allowed() && self.assistant.session.as_ref().is_some_and(|s| AiFeature::History.on(&self.core.disk, s.profile()))
+    }
+
+    /// Adds the profile's history that matches the question field, searched on this computer.
+    fn add_history(&mut self, cx: &mut Context<Self>) {
+        let Some((origin, true)) = self.page_origin().filter(|_| self.history_offered()) else { return };
+        let query = self.assistant.input.read(cx).text().to_owned();
+        let shell = &self.core;
+        let level_of = |url: &Url| shell.level(false, origin.profile, Some(url)).unwrap_or(ShieldLevel::Lockdown);
+        let found = browser_core::ai_features::history_pill(&shell.disk, origin.profile, &query, level_of);
+        if let Some(session) = self.assistant.session.as_mut() {
+            let effects = session.add_history(origin, &query, found);
+            self.run_effects(effects, None, cx);
+        }
+    }
+
     pub(crate) fn add_pill(&mut self, origin: Origin, pill: Pill, cx: &mut Context<Self>) {
         if let Some(session) = self.assistant.session.as_mut() {
             let effects = session.apply(Event::AddPill(origin, pill));
@@ -503,6 +522,7 @@ impl Browser {
         self.assistant.connect = None;
         let Some(session) = self.assistant.session.as_mut() else { return };
         let (shell, profile) = (&self.core, session.profile());
+        browser_core::ai_features::before_send(&shell.disk, session);
         let level_of = |url: &Url| shell.level(false, profile, Some(url)).unwrap_or(ShieldLevel::Lockdown);
         let effects = session.send(&question, template, browser_core::now(), origin, on, level_of);
         if from_input && effects.iter().any(|e| matches!(e, Effect::Start { .. })) {
@@ -520,6 +540,7 @@ impl Browser {
         self.assistant.connect = None;
         let Some(session) = self.assistant.session.as_mut() else { return };
         let (shell, profile) = (&self.core, session.profile());
+        browser_core::ai_features::before_send(&shell.disk, session);
         let level_of = |url: &Url| shell.level(false, profile, Some(url)).unwrap_or(ShieldLevel::Lockdown);
         let effects = session.retry(browser_core::now(), origin, on, level_of);
         let on_device = session.last_was_command();
@@ -794,8 +815,24 @@ impl Browser {
         let Some(request) = browser_core::cleanup::ai::request(origin, &tabs, page) else {
             return self.show_toast_as(browser_core::toast::Tone::Info, "The assistant needs two or more loose web tabs to group", None, cx);
         };
-        let answer = provider(&self.core.disk, false);
         self.show_toast_as(browser_core::toast::Tone::Info, "Asking the assistant to group the tabs…", None, cx);
+        let rx = self.ask_for_proposal(request, ai::grouping::parse);
+        cx.spawn_in(window, async move |this, cx| {
+            if let Ok(result) = rx.await {
+                this.update_in(cx, |b, window, cx| b.confirm_grouping(private, space_id, result, window, cx)).ok();
+            }
+        })
+        .detach();
+    }
+
+    /// Sends `request` with the tools-off provider and checks the answer with `parse` against the
+    /// tabs it was sent; one such request runs at a time.
+    fn ask_for_proposal<T: Send + 'static>(
+        &mut self,
+        request: browser_core::cleanup::ai::Request,
+        parse: fn(&str, &HashSet<store::Id>) -> Result<T, String>,
+    ) -> futures::channel::oneshot::Receiver<Result<(HashSet<store::Id>, T), String>> {
+        let answer = provider(&self.core.disk, false);
         let (tx, rx) = futures::channel::oneshot::channel();
         let cancel = Arc::new(AtomicBool::new(false));
         self.assistant.grouping = Some(Cancel(cancel.clone()));
@@ -809,13 +846,62 @@ impl Browser {
                 }
             })
             .map_err(|e| e.to_string())
-            .and_then(|()| ai::grouping::parse(&output, &request.sent));
-            tx.send(result.map(|groups| (request.sent, groups))).ok();
+            .and_then(|()| parse(&output, &request.sent));
+            tx.send(result.map(|proposal| (request.sent, proposal))).ok();
         });
+        rx
+    }
+
+    /// Tidy Tab Titles: sends the host and title of the space's unnamed pinned web tabs
+    /// (`cleanup::ai::titles_request`) and renames them only after the person agrees (S38).
+    pub(crate) fn tidy_titles_with_assistant(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let page = |t: &store::Tab| {
+            let key = crate::browser::TabKey { private: self.model.current_space().is_some_and(|s| s.private), id: t.id };
+            let url = self.tab_url(key).unwrap_or_else(|| t.url.clone());
+            let level = self.level_for_tab(key, &url);
+            (url, level)
+        };
+        let Some((space, request)) = browser_core::sidebar::assistant_titles(&self.model, &self.core, page) else {
+            return self.show_toast_as(browser_core::toast::Tone::Info, "No pinned web tab to rename", None, cx);
+        };
+        self.show_toast_as(browser_core::toast::Tone::Info, "Asking the assistant for shorter titles…", None, cx);
+        let rx = self.ask_for_proposal(request, ai::titles::parse);
         cx.spawn_in(window, async move |this, cx| {
-            if let Ok(result) = rx.await {
-                this.update_in(cx, |b, window, cx| b.confirm_grouping(private, space_id, result, window, cx)).ok();
+            let Ok(result) = rx.await else { return };
+            this.update_in(cx, |b, window, cx| b.confirm_titles(space, result.map(|(_, renames)| renames), window, cx)).ok();
+        })
+        .detach();
+    }
+
+    fn confirm_titles(&mut self, space: (bool, store::Id), result: Result<Vec<(store::Id, String)>, String>, window: &mut Window, cx: &mut Context<Self>) {
+        let renames = match result {
+            Ok(renames) => renames,
+            Err(e) => return self.show_toast_as(browser_core::toast::Tone::Warning, format!("The assistant could not rename the tabs ({e})"), None, cx),
+        };
+        if !browser_core::sidebar::grouping_here(&self.model, &self.core, space) {
+            return;
+        }
+        let detail = browser_core::sidebar::retitle_preview(&self.model.tabs, &renames)
+            .into_iter()
+            .map(|(old, new)| format!("{old} → {new}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let answer = window.prompt(PromptLevel::Info, "Rename the pinned tabs?", Some(&detail), &["Rename", "Cancel"], cx);
+        cx.spawn_in(window, async move |this, cx| {
+            if answer.await != Ok(0) {
+                return;
             }
+            this.update(cx, |b, cx| {
+                if !browser_core::sidebar::grouping_here(&b.model, &b.core, space) {
+                    return;
+                }
+                let done = browser_core::sidebar::retitle_as_proposed(&mut b.model, &b.core, space, &renames);
+                b.reload_space();
+                Self::sync_other_windows(cx);
+                b.show_toast_as(done.tone, done.text, done.undo.map(|undo| crate::toast::Action::UndoSort(Box::new(undo))), cx);
+                cx.notify();
+            })
+            .ok();
         })
         .detach();
     }
@@ -1415,6 +1501,13 @@ fn chat(view: &ChatView, b: &Browser, window: &mut Window, cx: &mut Context<Brow
                             cx.notify();
                         })),
                 )
+                .when(b.history_offered(), |d| {
+                    d.child(
+                        tab_stop(icon_button("assistant-add-history", Icon::History, true))
+                            .tooltip(tooltip(browser_core::ai_features::ADD_HISTORY, None))
+                            .on_click(cx.listener(|b, _, _, cx| b.add_history(cx))),
+                    )
+                })
                 .child(div().flex_1())
                 .child(model_chip(b, cx))
                 .child(send),

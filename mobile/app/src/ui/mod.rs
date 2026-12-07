@@ -883,8 +883,8 @@ fn notice(ui: Ui) -> impl IntoElement {
                                     .map(|name| tarn_nsh_shared::controls::toast_action(name, move || ui.act_on_screen(|s| s.take_translation_action())))
                             }))
                             .child(dynamic(move || {
-                                ui.read(|s| s.can_undo_sort()).then(|| {
-                                    tarn_nsh_shared::controls::toast_action("Undo Sort", move || {
+                                ui.read(|s| s.can_undo_sort().then(|| s.undo_sort_label())).map(|label| {
+                                    tarn_nsh_shared::controls::toast_action(label, move || {
                                         tarn_nsh_shared::motion::resort();
                                         ui.act(|s| {
                                             s.undo_sort();

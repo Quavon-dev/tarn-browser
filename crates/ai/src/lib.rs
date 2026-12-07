@@ -13,6 +13,7 @@ pub mod ollama;
 pub mod page_context;
 pub mod provider;
 pub mod secrets;
+pub mod titles;
 pub mod transport;
 
 pub use claude_api::{ApiToken, ClaudeApi};

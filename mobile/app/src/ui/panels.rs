@@ -433,6 +433,10 @@ fn tabs(ui: Ui) -> impl IntoElement {
                         .then(|| pill("Group with Assistant", move || super::assistant::group_tabs(ui)))
                 }))
                 .child(dynamic(move || {
+                    ui.read(|s| browser_core::sidebar::tidy_offered(&s.model, &s.core))
+                        .then(|| pill(browser_core::ai_features::AiFeature::TidyTitles.label(), move || super::assistant::tidy_titles(ui)))
+                }))
+                .child(dynamic(move || {
                     (ui.wide() && ui.read(|s| s.shown_split().is_some())).then(|| {
                         view()
                             .flex_row()

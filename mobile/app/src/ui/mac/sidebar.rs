@@ -428,8 +428,9 @@ fn group_items(bar: Bar, id: Id) -> Vec<AnyElement> {
 }
 
 fn organize_items(bar: Bar) -> Vec<AnyElement> {
-    let (cleanable, assistant) = bar.ui.read(|s| (bar::cleanable(&s.model), s.model.assistant_offered(&s.core, None)));
-    bar::organize(cleanable, assistant)
+    let (cleanable, assistant, tidy) =
+        bar.ui.read(|s| (bar::cleanable(&s.model), s.model.assistant_offered(&s.core, None), bar::tidy_offered(&s.model, &s.core)));
+    bar::organize(cleanable, assistant, tidy)
         .into_iter()
         .map(|(label, o)| {
             item(bar, label, true, move |ui| match o {
@@ -445,6 +446,7 @@ fn organize_items(bar: Bar) -> Vec<AnyElement> {
                     act(ui, |s| s.clean_up());
                 }
                 bar::Organize::GroupWithAssistant => super::super::assistant::group_tabs(ui),
+                bar::Organize::TidyTitles => super::super::assistant::tidy_titles(ui),
             })
         })
         .collect()
