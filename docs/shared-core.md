@@ -151,6 +151,10 @@ Every shell's web view offers the same operations and reports the same events. T
   `WebSettings.LOAD_NO_CACHE`, back to `LOAD_DEFAULT` when the page finishes, fails or stops) have
   `reloadFromOrigin` and `readJson`, which Android runs in the page world as its other reads; they
   do not have `clearCache` yet;
+- page zoom for Responsive Size: macOS, Windows and Linux set the view's `zoom`; on iOS and Android
+  `zoom` scales text only, so they take a `pageScale` prop below 1 instead (iOS: WebKit's
+  `pageZoom`; Android: the page laid out at its view's size divided by the scale and drawn scaled
+  down), and 1 for the page's own size;
 - `download`: an extension's `downloads.download` (S18) saved through the view's profile and its
   download checks as a link the user saved there, under the name it asked for, kept in Downloads;
   it answers with the download's id once it saves, or why it did not, and its `Download*` events

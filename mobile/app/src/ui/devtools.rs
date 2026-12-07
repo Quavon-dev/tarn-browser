@@ -3,7 +3,9 @@
 
 //! The developer tools beyond Web Inspector and Measure: the JSON viewer and the local servers, with the developer tools on or in the Developer profile.
 
+use browser_core::tabs::TabKey;
 use devkit::json_view::Tree;
+use devkit::responsive::Fit;
 use nsh_core::prelude::*;
 use serde_json::Value;
 use tarn_nsh_shared::controls::pill;
@@ -103,4 +105,22 @@ pub(super) fn servers_section(ui: Ui) -> View {
     view().gap_2().px_1().child(dynamic(move || Some(server_pills(ui)))).child(caption(
         "With Web Inspector on, Tarn also shows JSON pages as a tree, and lists servers on common dev ports (3000, 5173, 8080 and others) here and on the start page.",
     ))
+}
+
+/// Where the tab `key` sits in the page area at the chosen responsive size.
+pub(super) fn fit(ui: Ui, key: TabKey) -> Option<Fit> {
+    let preset = ui.read(|s| s.responsive_preset().filter(|_| s.model.active == Some(key))).filter(|_| ui.page_drop.get().is_none())?;
+    let area = ui.area.get();
+    Some(devkit::responsive::fit(&preset, area.size.width.0, area.size.height.0))
+}
+
+pub(super) fn responsive_label(ui: Ui) -> Option<String> {
+    ui.read(|s| s.responsive_preset()).map(|p| format!("{} {}\u{d7}{}", p.name, p.width, p.height))
+}
+
+pub(super) fn cycle_responsive(ui: Ui) {
+    ui.act_on_screen(|s| {
+        s.cycle_responsive();
+        Vec::new()
+    });
 }

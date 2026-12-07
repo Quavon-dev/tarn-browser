@@ -221,6 +221,7 @@ pub struct Shell<D: Platform> {
     pub json_pages: HashMap<TabKey, (String, Rc<devkit::json_view::Tree>)>,
     /// The common dev ports a server listens on, once probed.
     pub local_servers: Option<Vec<u16>>,
+    pub responsive: Option<usize>,
     pub find_tabs: crate::scripts::FindTabs,
     pub picking: Option<(TabKey, u64)>,
     /// Capture Element waiting for its pick: the tab, the request and the visible page in CSS pixels.
@@ -335,6 +336,7 @@ impl<D: Platform> Shell<D> {
             source: None,
             json_pages: HashMap::new(),
             local_servers: None,
+            responsive: None,
             find_tabs: crate::scripts::FindTabs::default(),
             picking: None,
             capturing: None,

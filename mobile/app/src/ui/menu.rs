@@ -85,6 +85,13 @@ fn main(ui: Ui) -> View {
                                 ui.act(|s| s.pick());
                             })
                         }))
+                        .child(when(
+                            move || ui.read(|s| s.offers_responsive()),
+                            move || {
+                                command_row("Responsive Size", glyphs::SMARTPHONE, move || super::devtools::cycle_responsive(ui))
+                                    .child(dynamic(move || super::devtools::responsive_label(ui).map(|text| small(text).text_color(Theme::text))))
+                            },
+                        ))
                         .child(when(move || shareable.get(), move || command_row("Show QR Code", glyphs::QR_CODE, move || ui.show(Screen::Qr))))
                         .child(when(capture, move || command_row("Insert Snippet\u{2026}", glyphs::FILE_TEXT, move || sheets::open_insert_snippet(ui)))),
                 )

@@ -273,7 +273,13 @@ pub(super) fn page_actions(ui: Ui) -> View {
         let name = if in_split(ui) { "Close Split View" } else { "Open Split View" };
         tool_button(glyphs::SPLIT_ADD, name, Placement::Left, move || toggle_split(ui)).disabled(move || ui.read(|s| s.model.active.is_none()))
     };
-    tools().child(dynamic(split))
+    let responsive = move || {
+        ui.read(|s| s.offers_responsive()).then(|| {
+            let name = super::super::devtools::responsive_label(ui).map_or_else(|| "Responsive Size".to_owned(), |size| format!("Responsive Size: {size}"));
+            tool_button(glyphs::SMARTPHONE, &name, Placement::Left, move || super::super::devtools::cycle_responsive(ui))
+        })
+    };
+    tools().child(dynamic(responsive)).child(dynamic(split))
 }
 
 /// The bar above the page. Back, Forward and Reload move to the docked sidebar, and Design: Sidebar

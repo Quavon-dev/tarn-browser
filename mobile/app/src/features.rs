@@ -942,6 +942,9 @@ impl<D: Platform> Shell<D> {
         if key == browser_core::settings::SITE_SCRIPTS {
             browser_core::settings::enabled_site_script_hosts(&self.core.disk).iter().for_each(|host| self.reload_host(host));
         }
+        if key == devkit::SETTING && !on && !self.offers_responsive() {
+            self.responsive = None;
+        }
         Vec::new()
     }
 

@@ -80,6 +80,8 @@ pub(crate) struct Props {
     accent: Option<[f64; 4]>,
     pub(crate) split_links: bool,
     inspectable: bool,
+    /// The page zoom Responsive Size draws the page at; `None` is the page's own size.
+    page_scale: Option<f64>,
     /// The YouTube ad script (`shield::youtube::script`), or `None` while Block YouTube ads is off.
     youtube: Option<String>,
     /// The certificates the user confirmed in this profile (threat model S7).
@@ -361,6 +363,7 @@ impl Inner {
             scroll.addObserver_forKeyPath_options_context(&handler, &NSString::from_str(SCROLLED), NSKeyValueObservingOptions::empty(), std::ptr::null_mut())
         };
         web.set_inspectable(self.props.borrow().inspectable && level != ShieldLevel::Lockdown);
+        web.set_page_zoom(self.props.borrow().page_scale.unwrap_or(1.0));
         self.root.addSubview(&web);
         *self.built.borrow_mut() = Some(Built {
             web,
@@ -835,6 +838,13 @@ impl NativeComponent for TarnWebView {
                     props.inspectable = value.and_then(Value::as_bool).unwrap_or(false);
                     if let Some(built) = self.0.built.borrow().as_ref() {
                         built.web.set_inspectable(props.inspectable && built.level != ShieldLevel::Lockdown);
+                    }
+                    return;
+                }
+                "pageScale" => {
+                    props.page_scale = value.and_then(Value::as_f64).filter(|s| s.is_finite() && *s > 0.0 && *s < 1.0);
+                    if let Some(built) = self.0.built.borrow().as_ref() {
+                        built.web.set_page_zoom(props.page_scale.unwrap_or(1.0));
                     }
                     return;
                 }

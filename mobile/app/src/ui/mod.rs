@@ -595,6 +595,7 @@ fn web_view(ui: Ui, item: ReadSignal<ViewProps>) -> impl IntoElement {
     VIEWS.with(|v| v.borrow_mut().insert(key, handle));
     let page = page_props(native("tarn.webview"), ui, move || item.get())
         .element_ref(&handle)
+        .prop("pageScale", move || json!(devtools::fit(ui, key).map_or(1.0, |f| f.scale)))
         .prop("active", move || {
             let shown = ui.pane(key).is_some();
             json!(ui.read(|s| (shown || s.model.active == Some(key)) && s.active_prompt().is_none() && s.external.is_none()))
@@ -621,7 +622,10 @@ fn web_view(ui: Ui, item: ReadSignal<ViewProps>) -> impl IntoElement {
             // The drop zone is drawn below the page's native view, so the page steps into the half the drop leaves it.
             None => match ui.page_drop.get().filter(|_| ui.read(|s| s.model.active == Some(key))) {
                 Some(before) => s.absolute().left(relative(if before { 0.5 } else { 0. })).top(px(0.)).w(relative(0.5)).h(relative(1.)),
-                None => s.flex_1(),
+                None => match devtools::fit(ui, key) {
+                    Some(f) => s.absolute().left(px(f.x)).top(px(f.y)).w(px(f.width)).h(px(f.height)),
+                    None => s.flex_1(),
+                },
             },
         })
         .style_when(

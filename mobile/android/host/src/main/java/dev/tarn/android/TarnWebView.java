@@ -132,6 +132,7 @@ final class TarnWebView implements NshComponent {
     private volatile String refusedFrame;
     private String findText = "";
     private int textZoom = 100;
+    private float pageScale = 1f;
     private Map<String, String> styles = Map.of();
     private String themeStyles = "[]";
     private String siteScripts = "{}";
@@ -206,6 +207,9 @@ final class TarnWebView implements NshComponent {
         pageHolder = new FrameLayout(context.getContext());
         pull.addView(pageHolder, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         container.addView(pull, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        container.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            if (r - l != or - ol || b - t != ob - ot) v.post(this::applyPageScale);
+        });
         LIVE.add(this);
     }
 
@@ -265,6 +269,12 @@ final class TarnWebView implements NshComponent {
             }
             case "authRedirect" -> {
                 authRedirect = value instanceof String s ? s : null;
+                return;
+            }
+            case "pageScale" -> {
+                float scale = value instanceof Number n ? n.floatValue() : 1f;
+                pageScale = scale > 0f && scale < 1f ? scale : 1f;
+                applyPageScale();
                 return;
             }
             case "assistantMenu" -> {
@@ -1487,6 +1497,25 @@ final class TarnWebView implements NshComponent {
             findText = text;
             web.findAllAsync(text);
         }
+    }
+
+    /** Lays the page out at the container's size divided by {@code pageScale} and draws it scaled down to fit, as page zoom does on desktop. */
+    private void applyPageScale() {
+        int width = container.getWidth(), height = container.getHeight();
+        ViewGroup.LayoutParams params = pull.getLayoutParams();
+        boolean scaled = pageScale < 1f && width > 0 && height > 0;
+        int w = scaled ? Math.round(width / pageScale) : ViewGroup.LayoutParams.MATCH_PARENT;
+        int h = scaled ? Math.round(height / pageScale) : ViewGroup.LayoutParams.MATCH_PARENT;
+        if (params.width != w || params.height != h) {
+            params.width = w;
+            params.height = h;
+            pull.setLayoutParams(params);
+        }
+        float shown = scaled ? pageScale : 1f;
+        pull.setPivotX(0f);
+        pull.setPivotY(0f);
+        pull.setScaleX(shown);
+        pull.setScaleY(shown);
     }
 
     private void zoom(Object factor) {

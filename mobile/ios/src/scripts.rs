@@ -294,7 +294,7 @@ impl Inner {
     }
 
     fn device_scale(&self) -> f64 {
-        self.web().map_or(1., |web| web.scroll_view().zoomScale() * web.contentScaleFactor())
+        self.web().map_or(1., |web| web.scroll_view().zoomScale() * web.page_zoom() * web.contentScaleFactor())
     }
 
     /// WKWebView on iOS draws only the visible page, so a full page (or none named) is that.
@@ -305,7 +305,7 @@ impl Inner {
         unsafe {
             let config = WKSnapshotConfiguration::new(self.mtm);
             if let Some(SnapshotArea::Rect { x, y, width, height }) = area {
-                let scale = web.scroll_view().zoomScale();
+                let scale = web.scroll_view().zoomScale() * web.page_zoom();
                 config.setRect(CGRect::new(CGPoint::new(x * scale, y * scale), CGSize::new(width * scale, height * scale)));
             }
             config.setAfterScreenUpdates(false);

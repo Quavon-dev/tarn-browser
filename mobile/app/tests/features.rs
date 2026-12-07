@@ -199,6 +199,31 @@ fn the_json_viewer_shows_the_page_it_read_until_the_page_changes() {
 }
 
 #[test]
+fn responsive_sizes_follow_the_developer_tools_and_leave_split_view_alone() {
+    let (_dir, mut shell) = open();
+    visit(&mut shell, "https://a.test/", "A");
+    shell.cycle_responsive();
+    assert!(!shell.offers_responsive() && shell.responsive_preset().is_none(), "off without the developer tools");
+    shell.set_setting_on("developer_tools", true);
+    assert!(shell.offers_responsive());
+    assert_eq!(shell.responsive_preset(), Some(devkit::responsive::PRESETS[0]));
+    shell.cycle_responsive();
+    assert_eq!(shell.responsive_preset(), Some(devkit::responsive::PRESETS[1]));
+    let key = active(&shell);
+    shell.split_with(key);
+    assert!(!shell.offers_responsive() && shell.responsive_preset().is_none(), "never in split view");
+    shell.splits.close(key);
+    (2..devkit::responsive::PRESETS.len()).for_each(|_| shell.cycle_responsive());
+    assert!(shell.responsive_preset().is_some());
+    shell.cycle_responsive();
+    assert!(shell.responsive_preset().is_none(), "the cycle ends at the page's own size");
+    shell.cycle_responsive();
+    shell.set_setting_on("developer_tools", false);
+    shell.set_setting_on("developer_tools", true);
+    assert!(shell.responsive_preset().is_none(), "turning the developer tools off ends the size");
+}
+
+#[test]
 fn a_local_server_opens_in_a_new_tab() {
     let (_dir, mut shell) = open();
     visit(&mut shell, "https://a.test/", "A");

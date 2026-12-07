@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 use browser_core::tabs::TabKey;
 use devkit::json_view::{MAX_BYTES, Tree};
+use devkit::responsive::{PRESETS, Preset};
 use serde_json::{Value, json};
 use shield::ShieldLevel;
 
@@ -62,6 +63,19 @@ impl<D: Platform> Shell<D> {
 
     pub(crate) fn forget_devtools(&mut self, key: TabKey) {
         self.json_pages.remove(&key);
+    }
+
+    pub fn cycle_responsive(&mut self) {
+        self.responsive = devkit::responsive::next(self.responsive);
+    }
+
+    /// The size the active tab is drawn at, while the developer tools are on for it and it is not in a split.
+    pub fn responsive_preset(&self) -> Option<Preset> {
+        self.responsive.filter(|_| self.offers_responsive()).and_then(|i| PRESETS.get(i)).copied()
+    }
+
+    pub fn offers_responsive(&self) -> bool {
+        self.model.active.is_some_and(|key| self.dev_tab(key) && !self.splits.contains(key))
     }
 
     pub fn open_local_server(&mut self, port: u16) {

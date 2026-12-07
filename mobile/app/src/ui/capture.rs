@@ -9,8 +9,11 @@ use tarn_nsh_shared::page_overlay::{self, Outcome, Overlay, Purpose};
 use super::{PANE_GAP, PANE_HEADER, Screen, Ui};
 use crate::shell::Effect;
 
-/// Where `key`'s page sits in the page area, in points: all of it, or its split pane under the header.
+/// Where `key`'s page sits in the page area, in points: all of it, its split pane under the header, or its responsive size.
 fn page_rect(ui: Ui, key: TabKey) -> (f32, f32, f32, f32) {
+    if let Some(f) = super::devtools::fit(ui, key) {
+        return (f.x, f.y, f.width, f.height);
+    }
     let size = ui.area.get().size;
     let (width, height) = (size.width.0, size.height.0);
     match ui.pane(key) {
@@ -32,6 +35,7 @@ pub(super) fn active_page(ui: Ui) -> Option<(TabKey, (f64, f64))> {
     let key = untracked(|| ui.read(|s| s.model.active))?;
     let (_, _, w, h) = untracked(|| page_rect(ui, key));
     let zoom = untracked(|| ui.read(|s| s.pages.get(&key).map(|p| p.zoom))).filter(|z| *z > 0.).unwrap_or(1.);
+    let zoom = zoom * untracked(|| super::devtools::fit(ui, key)).map_or(1., |f| f64::from(f.scale));
     (w > 0. && h > 0.).then(|| (key, (f64::from(w) / zoom, f64::from(h) / zoom)))
 }
 
