@@ -213,7 +213,7 @@ Linux, iOS and Android.
 
 | Platform | Download | Requires | Engine |
 |---|---|---|---|
-| **macOS** | [DMG](https://github.com/Quavon-dev/tarn-browser/releases/latest) or `brew install --cask quavon-dev/tarn/tarn` | macOS 14+, Apple silicon or Intel | WebKit (Chromium optional) |
+| **macOS** | [DMG](https://github.com/Quavon-dev/tarn-browser/releases/latest) or `brew install --cask quavon-dev/tarn/tarn` | macOS 14+, Apple silicon | WebKit (Chromium optional) |
 | **Windows** | [Setup or portable zip](https://github.com/Quavon-dev/tarn-browser/releases) (unsigned preview) | Windows 10 or 11, x64 | Chromium |
 | **Linux** | `.deb`, `.rpm`, Arch package, AUR, apt and dnf repositories ([releases](https://github.com/Quavon-dev/tarn-browser/releases)) | Debian 13, Ubuntu 26.04, Fedora 43 or Arch | WebKitGTK 6.0 |
 | **iPhone, iPad** | [TestFlight](https://testflight.apple.com/join/UgTccKWV) (in testing) | iOS 17+ | WKWebView |
