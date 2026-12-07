@@ -548,18 +548,27 @@ impl WebView {
         }
     }
 
+    /// A Lockdown view stays off, and turning it off closes an inspector that is open.
     pub fn set_inspectable(&self, on: bool) {
+        let on = on && self._delegate.level() != ShieldLevel::Lockdown;
+        if !on {
+            self.toggle_inspector_if(true);
+        }
         // SAFETY: main-thread call on a live web view.
         unsafe { self.view.setInspectable(on) };
     }
 
-    /// Opens Web Inspector, docked by WebKit itself, or closes it; only where it is on.
+    /// Opens Web Inspector, docked by WebKit itself, or closes it; opening only where it is on.
     pub fn toggle_inspector(&self) {
+        self.toggle_inspector_if(false);
+    }
+
+    fn toggle_inspector_if(&self, only_close: bool) {
         // SAFETY: main-thread calls on a live web view. `_inspector` is WebKit's `_WKInspector`
         // SPI (macOS 10.14.4 and later), checked before it is sent; `isVisible` returns a BOOL and
         // `show` and `close` take no argument.
         unsafe {
-            if !self.view.isInspectable() || !self.view.respondsToSelector(sel!(_inspector)) {
+            if !self.view.respondsToSelector(sel!(_inspector)) {
                 return;
             }
             let inspector: *mut objc2::runtime::AnyObject = msg_send![&*self.view, _inspector];
@@ -567,7 +576,7 @@ impl WebView {
             let visible: bool = msg_send![inspector, isVisible];
             if visible {
                 let _: () = msg_send![inspector, close];
-            } else {
+            } else if !only_close && self.view.isInspectable() {
                 let _: () = msg_send![inspector, show];
             }
         }

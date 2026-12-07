@@ -1109,7 +1109,11 @@ fn save_pdf(state: &Rc<State>, web: &WebView, args: &JsonValue) {
 
 fn toggle_inspector(state: &Rc<State>) {
     let Some(inspector) = state.web().and_then(|w| w.inspector()) else { return };
-    if inspector.web_view().is_some() { inspector.close() } else { inspector.show() }
+    if inspector.web_view().is_some() {
+        inspector.close()
+    } else if inspectable(state, state.level.get()) {
+        inspector.show()
+    }
 }
 
 fn find(state: &Rc<State>, args: &JsonValue) {
@@ -1602,8 +1606,14 @@ impl NativeComponent for TarnWebView {
             "level" => state.level.set(value.as_str().and_then(ShieldLevel::parse).unwrap_or(ShieldLevel::Lockdown)),
             "inspectable" => {
                 state.inspectable.set(value.as_bool() == Some(true));
-                if let Some(settings) = state.web().and_then(|web| WebViewExt::settings(&web)) {
-                    settings.set_enable_developer_extras(inspectable(state, state.level.get()));
+                if let Some(web) = state.web() {
+                    let on = inspectable(state, state.level.get());
+                    if let Some(settings) = WebViewExt::settings(&web) {
+                        settings.set_enable_developer_extras(on);
+                    }
+                    if let Some(inspector) = web.inspector().filter(|i| !on && i.web_view().is_some()) {
+                        inspector.close();
+                    }
                 }
             }
             "levels" => {

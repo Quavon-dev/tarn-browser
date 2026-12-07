@@ -2448,6 +2448,15 @@ impl WebView {
 
     pub(crate) fn set_inspectable(&self, on: bool) {
         self.0.tab.inspectable.set(on && !self.lockdown_view());
+        if !self.0.tab.inspectable.get() {
+            self.close_inspector();
+        }
+    }
+
+    fn close_inspector(&self) {
+        if let Some(host) = self.browser_host().filter(|h| h.has_dev_tools() == 1) {
+            host.close_dev_tools();
+        }
     }
 
     /// A view of the data store `key`, whose Chromium profile lives in `cache` or, without one,
@@ -3232,10 +3241,10 @@ impl WebView {
 
     /// Opens DevTools, docked beside the page on macOS, or closes it.
     pub fn toggle_inspector(&self) {
-        let Some(host) = self.browser_host().filter(|_| self.0.tab.inspectable.get()) else { return };
+        let Some(host) = self.browser_host() else { return };
         if host.has_dev_tools() == 1 {
             host.close_dev_tools();
-        } else {
+        } else if self.0.tab.inspectable.get() {
             let info = WindowInfo { runtime_style: RuntimeStyle::CHROME, ..Default::default() };
             host.show_dev_tools(Some(&info), None, None, None);
         }
