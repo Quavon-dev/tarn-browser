@@ -274,3 +274,31 @@ pub fn translate(texts: &[String], source: &str, target: &str) -> Result<Vec<Str
         Err(engine::translation::TranslateError::Failed)
     }
 }
+
+static HEARD: std::sync::Mutex<(u64, Vec<engine::listen::Heard>)> = std::sync::Mutex::new((0, Vec::new()));
+
+/// Starts the on-device recogniser for the voice question; reports wait in `take_heard`. A newer
+/// press drops what an earlier one still reports.
+pub fn listen() {
+    let round = HEARD.lock().map(|mut h| {
+        h.0 += 1;
+        h.1.clear();
+        h.0
+    });
+    let Ok(round) = round else { return };
+    engine::listen::listen(move |heard| {
+        if let Ok(mut h) = HEARD.lock()
+            && h.0 == round
+        {
+            h.1.push(heard);
+        }
+    });
+}
+
+pub fn stop_listening() {
+    engine::listen::stop();
+}
+
+pub fn take_heard() -> Vec<engine::listen::Heard> {
+    HEARD.lock().map(|mut h| std::mem::take(&mut h.1)).unwrap_or_default()
+}

@@ -140,6 +140,7 @@ pub enum Command {
     KeyboardShortcuts,
     Ask,
     AskPage,
+    AskByVoice,
     SetUpTarn,
     OpenInTarn,
     CloseSidePanel,
@@ -157,7 +158,7 @@ pub enum Command {
     OpenSnippets,
 }
 
-pub const COMMANDS: [(&str, &str, Command); 104] = [
+pub const COMMANDS: [(&str, &str, Command); 105] = [
     ("Settings", "preferences options", Command::Settings),
     ("Open File\u{2026}", "local disk html pdf image text document view", Command::OpenFile),
     ("New Tab Group", "group", Command::NewGroup),
@@ -247,6 +248,7 @@ pub const COMMANDS: [(&str, &str, Command); 104] = [
     ("Keyboard Shortcuts", "help keys cheat sheet", Command::KeyboardShortcuts),
     ("Ask Assistant", "ai chat question help", Command::Ask),
     ("Ask About This Page", "ai chat summarize explain page", Command::AskPage),
+    (crate::voice::ASK, "ai chat question microphone speak talk dictate", Command::AskByVoice),
     ("Set Up Tarn Again\u{2026}", "onboarding welcome first run setup tour", Command::SetUpTarn),
     ("Open Mini Window in Tarn", "link other app small float move tab", Command::OpenInTarn),
     ("Close Side Panel", "extension panel hide dock", Command::CloseSidePanel),
@@ -286,6 +288,8 @@ pub struct State {
     pub private: bool,
     /// `assistant::allowed` for the active page and the profile's AI switch both say yes.
     pub assistant: bool,
+    /// The device has an on-device speech recogniser (`engine::listen::AVAILABLE`).
+    pub voice: bool,
     pub muted: Option<bool>,
     pub reader: Option<bool>,
     pub custom_title: bool,
@@ -340,6 +344,7 @@ impl State {
             OpenLiveSource | StopLiveFolder => self.live_folder == Some(true),
             Ask => self.assistant,
             AskPage => tab && !self.no_page && self.assistant,
+            AskByVoice => self.assistant && self.voice,
             ToggleMute => tab && self.muted.is_some(),
             ResetTitle => tab && self.custom_title,
             RenameTab => tab && self.renamable,

@@ -66,6 +66,18 @@ impl assistant::Host for Host {
         untracked(|| self.0.read(|s| s.model.active.is_some()))
     }
 
+    fn listens(self) -> bool {
+        crate::platform::LISTENS
+    }
+
+    fn listen(self) {
+        crate::platform::listen();
+    }
+
+    fn stop_listening(self) {
+        crate::platform::stop_listening();
+    }
+
     fn insert(self, text: String) {
         self.0.act_on_screen(|s| match s.snippet_target() {
             Some(_) => s.insert_snippet(&text),
@@ -75,6 +87,26 @@ impl assistant::Host for Host {
             }
         });
     }
+}
+
+/// Hands the recogniser's reports to the chat and stops a press at 30 s or once its page or space
+/// may no longer use the assistant; idle while nothing listens.
+pub(super) fn watch_voice(ui: Ui) {
+    if !crate::platform::LISTENS {
+        return;
+    }
+    drop(set_interval(std::time::Duration::from_millis(200), move || {
+        if !ui.chat.voice_active() {
+            return;
+        }
+        if ui.screen.get_untracked() != Screen::Assistant {
+            ui.chat.voice_release(Host(ui));
+        }
+        for heard in crate::platform::take_heard() {
+            ui.chat.voice_heard(heard);
+        }
+        ui.chat.voice_tick(Host(ui));
+    }));
 }
 
 /// Shows the chat (a sheet on a phone, a column beside the page in the Mac layout), attaching the

@@ -552,6 +552,15 @@ WebAuthn, checked by a display test), and Linux keeps no saved passwords or auto
 `browser::feature_tests` and that display test; the switches and the bar in the user's windows are not run
 against an agent.
 
+### Voice question on Linux
+
+Gap (threat model S41): Linux has no on-device speech recogniser to call. Neither the desktops nor
+WebKitGTK offer one through a system API or portal, and Speech Dispatcher, which `linux/src/speech.rs`
+uses for Read Aloud, only speaks. Bringing one would mean shipping a recognition engine and its model
+with Tarn, a new dependency of several hundred megabytes. So the assistant shows no microphone button
+on Linux (`tarn_nsh_shared::assistant::Host::listens` stays false) and Ask by Voice is not in the
+command bar.
+
 ## 7. Testing
 
 - **Shared tests:**
