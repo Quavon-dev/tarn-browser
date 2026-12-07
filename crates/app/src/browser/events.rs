@@ -1119,7 +1119,11 @@ impl Browser {
     }
 
     pub fn devtools_on(&self) -> bool {
-        self.developer || self.current_is_dev() || self.model.active.is_some_and(|key| self.inspectable(key))
+        self.developer || self.current_is_dev()
+    }
+
+    pub fn inspector_on(&self) -> bool {
+        self.devtools_on() || self.model.active.is_some_and(|key| self.inspectable(key))
     }
 
     fn inspectable(&self, key: TabKey) -> bool {
@@ -1146,7 +1150,7 @@ impl Browser {
         self.views.keys().for_each(|key| self.sync_inspectable(*key));
     }
 
-    /// Web Inspector availability is fixed when a view is created, so every live view is rebuilt.
+    /// Every live view is rebuilt so the change reaches it, open inspectors included.
     pub fn set_developer(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.core.disk.set_setting(DEVELOPER_SETTING, if on { "on" } else { "off" }).is_err() {
             return;

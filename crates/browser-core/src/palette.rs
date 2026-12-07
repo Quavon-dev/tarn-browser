@@ -285,6 +285,8 @@ pub struct State {
     pub loading: bool,
     pub toast: Option<String>,
     pub developer: bool,
+    /// Web Inspector may attach to the page shown: with the developer tools on, or on a local page.
+    pub inspector: bool,
     /// A mini window shows a link from another app.
     pub mini_window: bool,
     /// The window shows an extension's side panel beside the sidebar.
@@ -340,7 +342,8 @@ impl State {
             Reader | SaveForLater | CopyLink | CopyCleanLink | CopyMarkdownLink | CopyTitle | ShowQrCode | Share | SavePdf | ZapElement | BookmarkTab
             | TakeScreenshot | DuplicateTab | PictureInPicture => tab,
             CaptureArea | CaptureElement | CaptureFullPage | InsertSnippet | ViewSource => tab && !self.no_page,
-            Measure | ToggleInspector | MoveInspector => tab && !self.no_page && self.developer,
+            Measure => tab && !self.no_page && self.developer,
+            ToggleInspector | MoveInspector => tab && !self.no_page && self.inspector,
             _ => true,
         }
     }
@@ -576,8 +579,9 @@ mod tests {
         assert_eq!(names("capture area", State::default())[0], "Capture Area");
         assert!(!names("measure", State::default()).contains(&"Measure".to_owned()), "only with the developer tools on");
         assert_eq!(names("measure", State { developer: true, ..State::default() })[0], "Measure");
-        assert!(names("inspector", State::default()).is_empty(), "the inspector only with the developer tools on");
-        assert_eq!(names("show inspector", State { developer: true, ..State::default() })[0], "Show or Hide Inspector");
+        assert!(names("inspector", State::default()).is_empty(), "the inspector only where it may attach");
+        assert!(names("inspector", State { developer: true, ..State::default() }).is_empty(), "the developer tools do not decide it here");
+        assert_eq!(names("show inspector", State { inspector: true, ..State::default() })[0], "Show or Hide Inspector");
         assert!(
             !names("capture", State { no_page: true, ..State::default() }).iter().any(|n| n.starts_with("Capture")),
             "a tab without a page has nothing to capture"

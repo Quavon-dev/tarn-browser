@@ -2064,11 +2064,11 @@ fn local_pages_get_the_inspector_only_with_their_switch() {
     let (_dir, mut b) = browser();
     let key = b.model.active.unwrap();
     visit(&mut b, key, "http://localhost:3000/");
-    assert!(!b.devtools_on() && crate::snapshot::views(&b, true).iter().all(|v| !v.inspectable));
+    assert!(!b.inspector_on() && crate::snapshot::views(&b, true).iter().all(|v| !v.inspectable));
     b.set_pref(browser_core::devtools::LOCAL_PAGES, true);
-    assert!(b.devtools_on() && crate::snapshot::views(&b, true).iter().all(|v| v.inspectable));
+    assert!(b.inspector_on() && !b.devtools_on() && crate::snapshot::views(&b, true).iter().all(|v| v.inspectable));
     visit(&mut b, key, "http://localhost.evil.test/");
-    assert!(!b.devtools_on() && crate::snapshot::views(&b, true).iter().all(|v| !v.inspectable));
+    assert!(!b.inspector_on() && crate::snapshot::views(&b, true).iter().all(|v| !v.inspectable));
 }
 
 #[test]

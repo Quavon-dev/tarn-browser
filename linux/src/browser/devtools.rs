@@ -37,13 +37,17 @@ impl Browser {
     }
 
     pub fn toggle_inspector(&mut self) {
-        if self.devtools_on() {
+        if self.inspector_on() {
             self.command("toggleInspector", serde_json::Value::Null);
         }
     }
 
     pub fn devtools_on(&self) -> bool {
-        self.developer() || self.current_is_dev() || self.model.active.is_some_and(|key| self.inspectable(key))
+        self.developer() || self.current_is_dev()
+    }
+
+    pub fn inspector_on(&self) -> bool {
+        self.devtools_on() || self.model.active.is_some_and(|key| self.inspectable(key))
     }
 
     pub fn inspectable(&self, key: TabKey) -> bool {
