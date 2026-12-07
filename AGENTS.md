@@ -592,19 +592,14 @@ Security and privacy
    API; it is off until chosen, carries only what the AI request row lists, is sent only when the
    user presses Send, Retry, a command or Group with Assistant, keeps the key only in the platform
    secret store (threat model S3), asks OpenAI to store no response and turns off its tools and web
-   search (S2), and its row then names OpenAI's API. Exception, decided by the maintainers: Tarn may
-   offer a skills gallery from a signed catalog in this project's `Quavon-dev/tarn-skills`
-   repository on GitHub, fetched only when the user opens the gallery, installs a skill or checks
-   for updates, never in the background, behind the same switch as the theme and extension catalogs
-   and its default, and verified as threat model S38 describes before anything in it is shown; its
-   row then names it. Exception, decided by the maintainers: on macOS and Windows, Tarn may install
-   Google's Widevine content decryption module for Chromium tabs from Google's component update
-   service, that component alone, while every other Chromium component stays off; it is off until
-   the user agrees, in Settings or on a question a site raises only after the user starts playback
-   there, which names Google and what it receives; the agreement holds for the device, and turning
-   it off deletes the module; it checks for an update of the module at most once a day while a
-   Chromium tab is open, and otherwise under every condition threat model S32 lists; its row then
-   names Google's Widevine download and what it receives.
+   search (S2), and its row then names OpenAI's API. Exception, decided by the maintainers: on macOS
+   and Windows, Tarn may install Google's Widevine content decryption module for Chromium tabs from
+   Google's component update service, that component alone, while every other Chromium component
+   stays off; it is off until the user agrees, in Settings or on a question a site raises only after
+   the user starts playback there, which names Google and what it receives; the agreement holds for
+   the device, and turning it off deletes the module; it checks for an update of the module at most
+   once a day while a Chromium tab is open, and otherwise under every condition threat model S32
+   lists; its row then names Google's Widevine download and what it receives.
 9. **No unsafe shortcuts.** Do not add `unsafe` to a crate that forbids it or remove
    `#![forbid(unsafe_code)]`; every new `unsafe` block states its invariant (threat model S21). Do
    not write your own cryptography; use what `crates/sync` and the platform already use.

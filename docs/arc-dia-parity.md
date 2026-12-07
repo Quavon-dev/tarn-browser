@@ -27,7 +27,7 @@ that could reveal something about the user, so it may only come as an opt-in (AG
 | 6 | Easels: a canvas of clips and notes | Large; stays on the device |
 | 7 | Live calendar in the sidebar | 🔒 From the operating system's calendar only (S36) |
 | 8 | Google Meet Picture in Picture with chat | |
-| 9 | Skills gallery (shared AI prompts) | 🔒 A signed catalog, `AGENTS.md` hard rule 8 exception and S38 |
+| 9 | Skills gallery (shared AI prompts) | Dropped: Dia only, and a hosted catalog needs its own repository; skills of the user's own exist |
 | 10 | AI chat about browsing history | 🔒 Sends history to the AI provider |
 | 11 | Tidy tab titles (AI renames pinned tabs) | Renaming by hand exists |
 | 12 | Five-second link previews (AI summary on hover) | 🔒 Loads pages the user has not clicked |
@@ -176,7 +176,7 @@ Counts are the rows of section 2, counted from the table by script; AI rows coun
 | Chat across tabs (@-mention tabs) | No | Yes [S20] | in (AI, opt-in) | all | `Pill::Tab` in `crates/app`, `linux/src`, `mobile/app/src` | |
 | Ask about selected text (explain, rewrite, translate) | No | Yes [S20] | in (AI, opt-in) | all | `crates/browser-core/src/assistant.rs:739` (`BUILT_IN`) | |
 | Skills: saved prompts run by `/name` | No | Yes, custom + built-in [S20][S27] | in (AI, opt-in) | all | `crates/browser-core/src/assistant.rs:758` (`slash`), `nsh-shared/src/assistant.rs:593` | Built-ins: Summarize, Explain, Improve Writing, Fix Spelling, Translate |
-| Skills Gallery (shared skills) | No | Yes [S27] | missing | — | not found | A signed catalog on GitHub (`AGENTS.md` hard rule 8 exception, threat model S38) |
+| Skills Gallery (shared skills) | No | Yes [S27] | missing | — | not found | Dropped: Dia only, and a hosted catalog needs its own repository; skills of the user's own exist |
 | Chat with browsing history | No | Yes [S20] | missing | — | no history pill in `assistant.rs:77` | Would send history to the provider: needs its own opt-in |
 | Memory (assistant remembers preferences) | No | Yes, per profile [S20] | not planned | — | — | Keeps more about the user (rule 9); only as a separate opt-in |
 | Saved chats to reopen | No | Not found | partly (AI, opt-in) | Mac, Win | `crates/browser-core/src/assistant.rs:597` (`find_chats`), `CHANGELOG.md:1055` | `find_chats`/`chat_title` not found in `linux/` or `mobile/` |
