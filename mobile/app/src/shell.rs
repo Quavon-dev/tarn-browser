@@ -200,6 +200,7 @@ pub struct Shell<D: Platform> {
     /// Android tablet.
     pub mini_windows: bool,
     pub mini: Option<crate::mini_window::MiniWindow>,
+    pub peek: Option<crate::link_peek::LinkPeek>,
     pub sort_undo: Option<(String, (bool, browser_core::cleanup::Undo))>,
     /// Pages, tabs and selections read for the assistant, with the command a selection runs, for
     /// the chat to attach.
@@ -313,6 +314,7 @@ impl<D: Platform> Shell<D> {
             incoming: Vec::new(),
             mini_windows: false,
             mini: None,
+            peek: None,
             sort_undo: None,
             assistant_pages: Vec::new(),
             transfers: Vec::new(),
@@ -1248,6 +1250,9 @@ impl<D: Platform> Shell<D> {
         self.forget_icons((private, id));
         if !private && self.mini.as_ref().is_some_and(|m| m.profile == id) {
             self.mini = None;
+        }
+        if self.peek.as_ref().is_some_and(|p| p.profile == (private, id)) {
+            self.peek = None;
         }
         let before = self.store_id(private, id);
         if let Some(rt) = self.core.profiles.borrow_mut().remove(&(private, id)) {

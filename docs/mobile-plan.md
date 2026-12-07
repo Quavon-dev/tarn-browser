@@ -659,7 +659,9 @@ v3, with host tests in `app/tests/features.rs` and `site_ui.rs`:
   per counter in faint tracks and the sites protected most (no tilt yet, `docs/port-backlog.md`); Cookie banners filter switch (`block_annoyances`), "Search the text of visited
   pages" (`history_text`, History gets a search field), "Sort downloads into folders" (`sort_downloads`), "Search shortcuts" (`search_shortcuts`);
 - Downloads sheet: running transfers with progress, Pause/Resume/Cancel, Keep/Delete for flagged ones.
-Not on mobile: shortcut rebinding, memory panel, live peek; the startup trace is not built yet
+Peek in a link's long-press menu opens the link in a sheet over the page with a view of the opener's
+profile, judged as its pop-up tab would be (`mobile/app/src/link_peek.rs`); its dialogs are declined,
+as in the mini window. Not on mobile: shortcut rebinding, memory panel; the startup trace is not built yet
 (`docs/port-backlog.md`). Page translation (`mobile/app/src/translate.rs`) offers itself in the notice
 on iOS as on the Mac, with the `translationStep` command running `engine::translation::Step` in the
 client world; it translates with Apple's Translation framework from iOS 26 in builds with the

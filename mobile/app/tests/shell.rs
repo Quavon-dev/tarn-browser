@@ -1906,3 +1906,67 @@ fn switching_to_a_space_without_tabs_says_it_opened_an_empty_one() {
     assert!(shell.choose_space(work, 2));
     assert_eq!(shell.tab_count(), 1);
 }
+
+#[test]
+fn a_peeked_link_shows_in_the_openers_profile_and_open_in_tab_loads_it_as_a_link_of_its_page() {
+    let (_dir, mut shell) = open();
+    shell.navigate("https://public.test/");
+    let opener = active(&shell);
+    shell.event(opener, "popup", &json!({ "url": "https://docs.test/a", "link": true, "peek": true }), 1);
+    assert!(shell.peek.is_none() && shell.notice.is_some(), "a page that has not committed peeks nothing");
+    finish(&mut shell, "https://public.test/", "Public");
+    shell.event(opener, "popup", &json!({ "url": "https://docs.test/a", "link": true, "peek": true }), 3);
+    assert_eq!(shell.tab_count(), 1, "a peek opens no tab");
+    let load = shell.peek_view().and_then(|v| v.load).expect("the peek loads the link");
+    assert_eq!((load.url.as_str(), load.opener.as_deref()), ("https://docs.test/a", Some("https://public.test/")), "judged from the opener (S10)");
+    assert_eq!(shell.peek_view().map(|v| v.profile), shell.profile_props().map(|p| p.profile), "the opener's profile");
+
+    shell.peek_event("committed", &json!({ "url": "https://docs.test/b", "title": "Docs" }));
+    assert_eq!(shell.peek_heading(), Some(("docs.test".to_owned(), "Docs".to_owned())));
+    assert_eq!(shell.peek_event("prompt", &json!({ "id": 7, "kind": "alert" })), vec![("answer", json!({ "id": 7, "accept": false }))]);
+    assert_eq!(shell.peek_event("pullReload", &Value::Null), vec![("reload", Value::Null)]);
+    shell.peek_event("popup", &json!({ "url": "https://ads.test/", "link": false, "page": true }));
+    assert_eq!((shell.tab_count(), shell.peek.is_some()), (1, true), "a window the peeked page opens on its own does not open");
+    shell.peek_event("popup", &json!({ "url": "https://docs.test/c", "link": true, "peek": true }));
+    let load = shell.peek_view().and_then(|v| v.load).unwrap();
+    assert_eq!((load.url.as_str(), load.opener.as_deref()), ("https://docs.test/c", Some("https://docs.test/b")), "a peek from the peek loads in it");
+
+    shell.peek_event("committed", &json!({ "url": "https://docs.test/c", "title": "C" }));
+    shell.peek_to_tab();
+    assert!(shell.peek.is_none());
+    assert_eq!(shell.tab_count(), 2);
+    let moved = shell.views().into_iter().filter_map(|v| v.load).find(|l| l.url == "https://docs.test/c").expect("Open in Tab loads the page in a tab");
+    assert_eq!(moved.opener.as_deref(), Some("https://docs.test/c"));
+
+    shell.activate(opener);
+    shell.event(opener, "popup", &json!({ "url": "https://evil.test/", "link": true, "peek": true }), 4);
+    shell.peek_event("blocked", &json!({ "url": "https://evil.test/", "reason": "listed", "category": "malware" }));
+    assert!(shell.peek.is_none() && shell.tab_count() == 3, "a warning the sheet cannot show opens in a tab");
+    let warned = shell.views().into_iter().filter_map(|v| v.load).find(|l| l.url == "https://evil.test/").unwrap();
+    assert_eq!(warned.opener.as_deref(), Some("https://public.test/"), "as the opener's link");
+
+    shell.activate(opener);
+    shell.event(opener, "popup", &json!({ "url": "https://docs.test/d", "link": true, "peek": true }), 5);
+    shell.clear_data();
+    assert!(shell.peek.is_none(), "clearing the profile's data closes its peek");
+    shell.event(opener, "popup", &json!({ "url": "https://docs.test/d", "link": true, "peek": true }), 6);
+    assert!(shell.peek_view().is_some());
+    shell.close_tab(opener);
+    assert!(shell.peek_view().is_none(), "the peek goes with its tab");
+}
+
+#[test]
+fn open_in_tab_of_a_peek_in_the_burner_loads_it_in_the_burner_tab() {
+    let (_dir, mut shell) = open();
+    shell.open_burner();
+    assert!(shell.in_burner());
+    shell.navigate("https://public.test/");
+    finish(&mut shell, "https://public.test/", "Public");
+    let burner = active(&shell);
+    shell.event(burner, "popup", &json!({ "url": "https://docs.test/", "link": true, "peek": true }), 3);
+    assert_eq!(shell.peek.as_ref().map(|p| p.profile.0), Some(true), "in the burner's own profile");
+    shell.peek_to_tab();
+    assert_eq!(active(&shell), burner);
+    let load = shell.views().into_iter().filter(|v| v.key == burner).find_map(|v| v.load).unwrap();
+    assert_eq!((load.url.as_str(), load.opener.as_deref()), ("https://docs.test/", Some("https://public.test/")));
+}

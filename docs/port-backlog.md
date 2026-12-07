@@ -139,8 +139,8 @@ Reference: `crates/app/src/tear_off.rs`, `crates/app/src/link_peek.rs` (`link_pe
   `linux/src/ui.rs` (`open_window`), `linux/src/browser/link_peek.rs` and the mini window load the
   page again; GTK 4 can reparent the widget, so this needs a way in NSH or `linux/src/webview` to
   give one component's view to another
-- [ ] iOS — Open in Tarn of the mini window (`mobile/app/src/mini_window.rs`, `mini_to_tab`) loads the page again; the mini window's `TarnWebView` inner could be re-keyed to the new tab's component
-- [ ] Android — as iOS; `MiniActivity` is a separate Activity, so its WebView would move between Activities
+- [ ] iOS — Open in Tarn of the mini window (`mobile/app/src/mini_window.rs`, `mini_to_tab`) and Open in Tab of a link peek (`mobile/app/src/link_peek.rs`, `peek_to_tab`) load the page again, so a peeked page's dialog is declined instead of moving to a tab with it; the `TarnWebView` inner could be re-keyed to the new tab's component
+- [ ] Android — as iOS; `MiniActivity` is a separate Activity, so its WebView would move between Activities; a peek's view stays in the same Activity
 
 ### Drag bookmarks in the sidebar (2026-12-05)
 

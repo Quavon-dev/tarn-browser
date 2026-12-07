@@ -8,6 +8,7 @@ pub mod events;
 pub mod extensions;
 pub mod features;
 pub mod filters;
+pub mod link_peek;
 pub mod media;
 pub mod mini_window;
 pub mod platform;
