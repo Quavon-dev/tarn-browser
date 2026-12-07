@@ -691,6 +691,25 @@ mod tests {
     }
 
     #[test]
+    fn a_firefox_xpi_installs_like_a_zip_and_an_mv2_one_is_refused_alike() {
+        use crate::ext_package::is_package_file;
+        assert!(["a.zip", "a.CRX", "a.xpi", "a.XPI"].iter().all(|n| is_package_file(Path::new(n))) && !is_package_file(Path::new("a.rar")));
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::open_in_memory().unwrap();
+        let profile = store.create_profile("P", "2fda0aba-1c3e-4e0b-9c51-4f7f1b2d3e4a", false).unwrap().id;
+        let fetch_xpi = |manifest: &str| {
+            let file = root.path().join("helper.xpi");
+            std::fs::write(&file, zip(manifest)).unwrap();
+            let slot = slot(&store, profile, &root.path().join("Extensions"), None, || "0123456789abcdef0123456789abcdef".to_owned()).unwrap();
+            fetch(&NoNet, Install::File(file), &slot, &BTreeSet::new(), "seed", &[])
+        };
+        let Fetched::Offer(offer) = fetch_xpi(TARN).unwrap() else { panic!("no offer") };
+        assert_eq!(offer.name, "Helper");
+        let err = fetch_xpi(r#"{"manifest_version":2,"name":"Old","version":"1","browser_specific_settings":{"gecko":{"id":"old@x.test"}}}"#);
+        assert!(err.unwrap_err().contains("Manifest V3"));
+    }
+
+    #[test]
     fn a_tree_changed_before_consent_is_not_installed() {
         let root = tempfile::tempdir().unwrap();
         let store = Store::open(root.path()).unwrap();

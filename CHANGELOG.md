@@ -35,6 +35,8 @@ All notable changes to Tarn are documented in this file. The format is based on
   file add the spaces together, or update the ones an earlier import of the file made, after one
   confirmation. Private spaces are never included, and a Tarn that predates this change reports
   the file as made by a newer Tarn.
+- Settings › Extensions & AI installs a Firefox `.xpi` package like a `.zip` on every client; a
+  Manifest V2 one is refused with the same message as any other.
 - Extensions that ask for the `declarativeNetRequest` permission can add network rules while they
   run (`chrome.declarativeNetRequest`: dynamic and session rules, and turning their rulesets on or
   off) on every client. The rules follow the same limits and the same per-site grants as an

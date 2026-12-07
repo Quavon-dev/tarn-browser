@@ -313,7 +313,7 @@ Reference: `crates/app/src/onboarding.rs` (`installed_icons`), `engine::app_icon
 ### Install an extension from a folder (2026-11-29)
 
 What it does: Settings › Extensions & AI installs an unpacked extension folder through the same consent as a
-.zip or .crx file.
+.zip, .crx or .xpi file.
 Shared API: `browser_core::extensions::Install::File` with a directory, packed by
 `browser_core::ext_package::zip_folder`.
 Reference: `crates/app/src/settings/extensions.rs` (macOS and Windows).

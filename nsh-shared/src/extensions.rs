@@ -218,7 +218,7 @@ impl<H: Host> Pane<H> {
 
     fn pick_file(self) {
         let host = self.host;
-        let request = FilePickRequest::new(false, 1).filter(nsh_core::file_dialog::FileFilter::new("Extension", ["zip", "crx"]));
+        let request = FilePickRequest::new(false, 1).filter(nsh_core::file_dialog::FileFilter::new("Extension", browser_core::ext_package::PACKAGE_EXTENSIONS));
         detached(async move {
             let Some(file) = pick_files(request).await.into_iter().next() else { return };
             let path = std::env::temp_dir().join(format!("tarn-ext-{}.zip", host.new_id()));
@@ -621,9 +621,9 @@ fn body<H: Host>(pane: Pane<H>, folds: Signal<Vec<Fold>>) -> View {
                                 .min_w(px(200.))
                                 .child(label(if folders() { "A folder or package file" } else { "A package file" }))
                                 .child(small(if folders() {
-                                    "An unpacked extension folder, or a .zip or .crx package. Nobody reviewed it."
+                                    "An unpacked extension folder, or a .zip, .crx or .xpi package. Nobody reviewed it."
                                 } else {
-                                    "A .zip or .crx extension package. Nobody reviewed it."
+                                    "A .zip, .crx or .xpi extension package. Nobody reviewed it."
                                 })),
                         )
                         .children(folders().then(|| pill("Choose Folder\u{2026}", move || pane.pick_folder())))
