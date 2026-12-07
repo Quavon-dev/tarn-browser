@@ -110,7 +110,7 @@ pub(super) fn watch_voice(ui: Ui) {
         return;
     }
     drop(set_interval(std::time::Duration::from_millis(200), move || {
-        if !ui.chat.voice_active() {
+        if !ui.chat.voice_shown() {
             return;
         }
         if ui.screen.get_untracked() != Screen::Assistant {

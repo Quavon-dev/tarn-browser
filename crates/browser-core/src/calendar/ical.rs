@@ -3,16 +3,28 @@
 
 //! Today's events from the iCalendar objects a calendar store returns for a day (Evolution Data
 //! Server on Linux), bounded in size and count. The store chose the objects that occur in the day;
-//! a repeating event occurs at its own wall-clock time on the local date.
+//! a repeating event's occurrences come from its rule, dates and excluded dates.
 
 use std::borrow::Cow;
+use std::cell::Cell;
 
 use super::{DAY, Event};
+
+mod rule;
 
 /// The longest object and the most objects read; the rest are left out.
 pub const MAX_OBJECT: usize = 64 * 1024;
 pub const MAX_OBJECTS: usize = 500;
 const MAX_TEXT: usize = 2_000;
+/// The longest zone name read; a time in a longer one is left out.
+const MAX_ZONE: usize = 128;
+/// The most days an occurrence that runs into today is looked for before it.
+const LONGEST: i64 = 31;
+const MAX_RULES: usize = 4;
+/// The most added and the most excluded dates read of one event.
+const MAX_DATES: usize = 200;
+/// How many dates a wall-clock time in another zone can lie from the local date.
+const ZONE_DAYS: i64 = 2;
 
 /// A wall-clock time, in the iCalendar zone `zone` or the local one when `None`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -58,19 +70,29 @@ struct Raw {
     start: Option<Stamp>,
     end: Option<Stamp>,
     duration: Option<i64>,
-    repeats: bool,
+    rules: Vec<Option<rule::Rule>>,
+    dates: Vec<Stamp>,
+    excluded: Vec<Stamp>,
     instance: bool,
     recurrence: Option<Stamp>,
     cancelled: bool,
 }
 
+impl Raw {
+    fn repeats(&self) -> bool {
+        !self.instance && (!self.rules.is_empty() || !self.dates.is_empty())
+    }
+}
+
 /// The events of `objects` that overlap the local day `[from, to)`. `seconds` turns a wall-clock
 /// time into seconds since the epoch with the shell's time zone database, `offset` gives the local
-/// clock's offset east of UTC. A repeating event, which the calendar store picked because it
-/// occurs today, is placed at its own time of day on the date around today that overlaps it,
-/// rather than by expanding its rule.
+/// clock's offset east of UTC. A repeating event occurs on the dates its rules and dates give, in
+/// its own zone, less its excluded dates and the occurrences moved by an object of its series. A
+/// rule with parts Tarn does not follow trusts the store's choice: the event is placed at its own
+/// time of day once, on the date around today that overlaps it.
 pub fn events(objects: &[String], (from, to): (i64, i64), seconds: impl Fn(&WallClock) -> Option<i64>, offset: impl Fn(i64) -> i64) -> Vec<Event> {
-    let raws: Vec<Raw> = objects.iter().take(MAX_OBJECTS).filter(|o| o.len() <= MAX_OBJECT).flat_map(|o| parse(o)).collect();
+    let raws: Vec<Raw> = objects.iter().take(MAX_OBJECTS).filter(|o| o.len() <= MAX_OBJECT).flat_map(|o| parse(o)).take(MAX_OBJECTS).collect();
+    let budget = Cell::new(rule::SCAN_BUDGET);
     let today = (from + offset(from)).div_euclid(DAY);
     let at = |s: &Stamp, date: Date| -> Option<i64> {
         let time = s.time.unwrap_or(Time { hour: 0, minute: 0, second: 0, utc: false });
@@ -80,40 +102,96 @@ pub fn events(objects: &[String], (from, to): (i64, i64), seconds: impl Fn(&Wall
         let zone = if s.time.is_none() { None } else { s.zone.as_deref() };
         seconds(&WallClock { zone, year: date.year, month: date.month, day: date.day, hour: time.hour, minute: time.minute, second: time.second })
     };
+    let moment = |s: &Stamp, start: &Stamp| if s.time.is_none() { at(start, s.date) } else { at(s, s.date) };
     let overlaps = |begins: i64, ends: i64| if ends > begins { ends > from && begins < to } else { begins >= from && begins < to };
-    let moved: Vec<(&str, i64)> = raws.iter().filter_map(|r| Some((r.uid.as_str(), r.recurrence.as_ref().and_then(|s| at(s, s.date))?))).collect();
+    let moved: Vec<(&str, &Stamp)> = raws.iter().filter_map(|r| Some((r.uid.as_str(), r.recurrence.as_ref()?))).filter(|(uid, _)| !uid.is_empty()).collect();
+    let occurrences = |r: &Raw, start: &Stamp, first: i64, length: i64| -> (Vec<i64>, bool) {
+        let span = (today - (length / DAY).min(LONGEST) - ZONE_DAYS, today + ZONE_DAYS);
+        let mut found: Vec<i64> = Vec::new();
+        let mut followed = true;
+        for rule in &r.rules {
+            match rule.as_ref().and_then(|rule| Some((rule, rule.dates(start.date, span, &budget)?))) {
+                Some((rule, dates)) => found.extend(
+                    dates.into_iter().filter_map(|d| at(start, d)).filter(|b| rule.until.as_ref().is_none_or(|u| moment(u, start).is_some_and(|u| *b <= u))),
+                ),
+                None => {
+                    followed = false;
+                    found.extend((-ZONE_DAYS..=ZONE_DAYS).filter_map(|k| at(start, civil(today + k))).filter(|b| *b >= first));
+                }
+            }
+        }
+        found.extend(r.dates.iter().filter_map(|d| moment(d, start)));
+        let gone: Vec<i64> = r.excluded.iter().chain(moved.iter().filter(|(uid, _)| *uid == r.uid).map(|(_, s)| *s)).filter_map(|e| moment(e, start)).collect();
+        found.retain(|b| !gone.contains(b));
+        found.sort_unstable();
+        found.dedup();
+        (found, followed)
+    };
     raws.iter()
         .filter(|r| !r.cancelled)
-        .filter_map(|r| {
-            let start = r.start.as_ref()?;
-            let first = at(start, start.date)?;
+        .flat_map(|r| {
+            let Some(start) = r.start.as_ref() else { return Vec::new() };
+            let Some(first) = at(start, start.date) else { return Vec::new() };
             let length = match (&r.end, r.duration) {
-                (Some(end), _) => at(end, end.date)?.saturating_sub(first),
-                (None, Some(d)) => d,
-                (None, None) if start.time.is_none() => DAY,
-                (None, None) => 0,
-            }
-            .max(0);
-            let begins = if r.repeats && !r.instance {
-                let kept = |b: &i64| !moved.iter().any(|(uid, at)| !uid.is_empty() && *uid == r.uid && at == b);
-                let found: Vec<i64> =
-                    (-1..=1).filter_map(|k| at(start, civil(today + k))).filter(|b| overlaps(*b, b.saturating_add(length)) && kept(b)).collect();
-                found.iter().find(|b| (from..to).contains(*b)).or(found.first()).copied()?
-            } else {
-                first
+                (Some(end), _) => at(end, end.date).map(|e| e.saturating_sub(first)),
+                (None, Some(d)) => Some(d),
+                (None, None) if start.time.is_none() => Some(DAY),
+                (None, None) => Some(0),
             };
-            let ends = begins.saturating_add(length);
-            overlaps(begins, ends).then(|| Event {
-                title: r.summary.clone(),
-                start: begins,
-                end: ends.max(begins.saturating_add(1)),
-                all_day: start.time.is_none(),
-                location: r.location.clone(),
-                url: r.url.clone(),
-                notes: r.description.clone(),
-            })
+            let Some(length) = length.map(|l| l.max(0)) else { return Vec::new() };
+            let (begins, followed) = if r.repeats() { occurrences(r, start, first, length) } else { (vec![first], true) };
+            let shown: Vec<i64> = begins.into_iter().filter(|b| overlaps(*b, b.saturating_add(length))).collect();
+            let shown = if !followed { shown.iter().find(|b| (from..to).contains(*b)).or(shown.first()).copied().into_iter().collect() } else { shown };
+            shown
+                .into_iter()
+                .map(|begins| Event {
+                    title: r.summary.clone(),
+                    start: begins,
+                    end: begins.saturating_add(length).max(begins.saturating_add(1)),
+                    all_day: start.time.is_none(),
+                    location: r.location.clone(),
+                    url: r.url.clone(),
+                    notes: r.description.clone(),
+                })
+                .collect()
         })
         .collect()
+}
+
+/// `objects` with each repeating event replaced by its whole series, which `series` gives by the
+/// event's UID: the store picks the objects that occur in a day, which leaves out an occurrence
+/// moved to another day, so the event would still show at its old time.
+pub fn with_series(objects: Vec<String>, series: impl Fn(&str) -> Option<String>) -> Vec<String> {
+    let mut fetched: Vec<(String, String)> = Vec::new();
+    for raw in objects.iter().take(MAX_OBJECTS).filter(|o| o.len() <= MAX_OBJECT).flat_map(|o| parse(o)) {
+        if raw.repeats()
+            && !raw.uid.is_empty()
+            && fetched.len() < MAX_OBJECTS
+            && !fetched.iter().any(|(uid, _)| *uid == raw.uid)
+            && let Some(text) = series(&raw.uid).filter(|t| t.len() <= MAX_OBJECT && parse(t).iter().any(|r| r.repeats() && r.uid == raw.uid))
+        {
+            fetched.push((raw.uid, text));
+        }
+    }
+    let mut placed: Vec<&str> = Vec::new();
+    let mut read = Vec::new();
+    for (ix, object) in objects.iter().enumerate() {
+        if ix >= MAX_OBJECTS || object.len() > MAX_OBJECT {
+            read.push(object.clone());
+            continue;
+        }
+        let series: Vec<&(String, String)> = parse(object).iter().filter_map(|r| fetched.iter().find(|(uid, _)| *uid == r.uid)).collect();
+        if series.is_empty() {
+            read.push(object.clone());
+        }
+        for (uid, text) in series {
+            if !placed.contains(&uid.as_str()) {
+                placed.push(uid);
+                read.push(text.clone());
+            }
+        }
+    }
+    read
 }
 
 fn parse(object: &str) -> Vec<Raw> {
@@ -148,7 +226,15 @@ fn read(raw: &mut Raw, key: &str, params: &str, value: &str) {
         "DTSTART" => raw.start = stamp(params, value),
         "DTEND" => raw.end = stamp(params, value),
         "DURATION" => raw.duration = duration(value),
-        "RRULE" | "RDATE" => raw.repeats = true,
+        "RRULE" if raw.rules.len() < MAX_RULES => raw.rules.push(rule::parse(value)),
+        "RDATE" => {
+            let room = MAX_DATES.saturating_sub(raw.dates.len());
+            raw.dates.extend(value.split(',').take(room).filter_map(|v| stamp(params, v.split('/').next()?)));
+        }
+        "EXDATE" => {
+            let room = MAX_DATES.saturating_sub(raw.excluded.len());
+            raw.excluded.extend(value.split(',').take(room).filter_map(|v| stamp(params, v)));
+        }
         "RECURRENCE-ID" => {
             raw.instance = true;
             raw.recurrence = stamp(params, value);
@@ -232,7 +318,11 @@ fn stamp(params: &str, value: &str) -> Option<Stamp> {
         }
     };
     let all_day = time.is_none() || param(params, "VALUE").is_some_and(|v| v.eq_ignore_ascii_case("DATE"));
-    Some(Stamp { date, time: if all_day { None } else { time }, zone: param(params, "TZID").map(str::to_owned) })
+    let zone = match param(params, "TZID") {
+        Some(zone) if zone.len() > MAX_ZONE => return None,
+        zone => zone.map(str::to_owned),
+    };
+    Some(Stamp { date, time: if all_day { None } else { time }, zone })
 }
 
 /// `[+-]P[nW][nD][T[nH][nM][nS]]` in seconds.
@@ -297,7 +387,7 @@ mod tests {
     fn utc(w: &WallClock) -> Option<i64> {
         let shift = match w.zone {
             Some("Europe/Berlin") | None => 3600,
-            Some("UTC") => 0,
+            Some(zone) if zone.rsplit('/').next() == Some("UTC") => 0,
             Some(_) => return None,
         };
         Some(days(Date { year: w.year, month: w.month, day: w.day }) * DAY + i64::from(w.hour * 3600 + w.minute * 60 + w.second) - shift)
@@ -380,6 +470,56 @@ mod tests {
     }
 
     #[test]
+    fn an_occurrence_moved_to_another_day_leaves_today_once_the_whole_series_is_read() {
+        let (first, tomorrow) = (date(D - 30), date(D + 1));
+        let master = format!("BEGIN:VEVENT\nUID:r\nSUMMARY:Daily\nDTSTART:{first}T070000Z\nDURATION:PT15M\nRRULE:FREQ=DAILY\nEND:VEVENT");
+        let series = format!(
+            "BEGIN:VCALENDAR\n{master}\nBEGIN:VEVENT\nUID:r\nRECURRENCE-ID:{}T070000Z\nSUMMARY:Daily, tomorrow\nDTSTART:{tomorrow}T070000Z\nDURATION:PT15M\nEND:VEVENT\nEND:VCALENDAR",
+            date(D)
+        );
+        let other = format!("BEGIN:VEVENT\nUID:o\nSUMMARY:Other\nDTSTART:{}T100000Z\nEND:VEVENT", date(D));
+        let read = with_series(vec![master.clone(), other.clone()], |uid| (uid == "r").then(|| series.clone()));
+        assert_eq!(read, [series.clone(), other], "the series takes the place of what the store picked of it");
+        assert_eq!(today(&read.iter().map(String::as_str).collect::<Vec<_>>()), [("Other".into(), 11 * 3600, 11 * 3600 + 1, false)]);
+        let kept = with_series(vec![master.clone()], |_| None);
+        assert_eq!(kept, std::slice::from_ref(&master), "a series the store cannot give keeps what it picked");
+        let wrong = with_series(vec![master.clone()], |_| Some("BEGIN:VEVENT\nUID:other\nRRULE:FREQ=DAILY\nEND:VEVENT".into()));
+        assert_eq!(wrong, std::slice::from_ref(&master), "an answer without the series is not used");
+        let by_date = today(&[
+            &master,
+            &format!("BEGIN:VEVENT\nUID:r\nRECURRENCE-ID;VALUE=DATE:{}\nSUMMARY:Daily, tomorrow\nDTSTART:{tomorrow}T070000Z\nEND:VEVENT", date(D)),
+        ]);
+        assert_eq!(by_date, [], "a moved occurrence named by its date alone");
+    }
+
+    #[test]
+    fn rules_and_excluded_dates_decide_which_days_a_series_occurs() {
+        let (first, day) = (date(D - 28), date(D));
+        let excluded = today(&[&format!(
+            "BEGIN:VEVENT\nUID:x\nSUMMARY:Daily\nDTSTART;TZID=Europe/Berlin:{first}T090000\nDURATION:PT1H\nRRULE:FREQ=DAILY\nEXDATE;TZID=Europe/Berlin:{}T090000,{day}T090000\nEND:VEVENT",
+            date(D - 1)
+        )]);
+        assert_eq!(excluded, [], "today's occurrence is excluded");
+        let night =
+            today(&[&format!("BEGIN:VEVENT\nUID:n\nSUMMARY:Sunday night\nDTSTART:{}T223000Z\nDURATION:PT2H\nRRULE:FREQ=WEEKLY\nEND:VEVENT", date(D - 8))]);
+        assert_eq!(night, [("Sunday night".into(), -1800, 5400, false)], "a weekly event past midnight runs into Monday, and does not start again tonight");
+        let monthly =
+            |rule: &str| today(&[&format!("BEGIN:VEVENT\nUID:m\nSUMMARY:Monthly\nDTSTART:{}T090000Z\nDURATION:PT1H\nRRULE:{rule}\nEND:VEVENT", date(D - 63))]);
+        assert_eq!(monthly("FREQ=MONTHLY;BYDAY=2MO"), [("Monthly".into(), 10 * 3600, 11 * 3600, false)]);
+        assert_eq!(monthly("FREQ=MONTHLY;BYDAY=1MO"), []);
+        assert_eq!(monthly("FREQ=MONTHLY;BYDAY=2MO;UNTIL=20251201T000000Z"), [], "a rule that ended");
+        let long_ago = today(&[&format!(
+            "BEGIN:VEVENT\nUID:y\nSUMMARY:Yearly\nDTSTART:{}T090000Z\nDURATION:PT1H\nRRULE:FREQ=YEARLY;COUNT=100\nEND:VEVENT",
+            date(D - 9_131)
+        )]);
+        assert_eq!(long_ago, [("Yearly".into(), 10 * 3600, 11 * 3600, false)], "a count begun too long ago to count trusts the store");
+        assert_eq!(monthly("FREQ=MONTHLY;BYSETPOS=1;BYDAY=MO"), [("Monthly".into(), 10 * 3600, 11 * 3600, false)], "a rule it cannot follow trusts the store");
+        let added =
+            today(&[&format!("BEGIN:VEVENT\nUID:a\nSUMMARY:Extra\nDTSTART:{first}T090000Z\nDURATION:PT1H\nRDATE;VALUE=PERIOD:{day}T130000Z/PT1H\nEND:VEVENT")]);
+        assert_eq!(added, [("Extra".into(), 14 * 3600, 15 * 3600, false)], "an added date");
+    }
+
+    #[test]
     fn folded_lines_escapes_and_quoted_parameters_are_read() {
         let day = date(D);
         let rows =
@@ -396,6 +536,7 @@ mod tests {
             "BEGIN:VEVENT\nSUMMARY:No start\nEND:VEVENT",
             &format!("BEGIN:VEVENT\nSUMMARY:Bad\nDTSTART:{day}T250000Z\nEND:VEVENT"),
             &format!("BEGIN:VEVENT\nSUMMARY:Zone\nDTSTART;TZID=Mars/Olympus:{day}T100000\nEND:VEVENT"),
+            &format!("BEGIN:VEVENT\nSUMMARY:Long zone\nDTSTART;TZID={}UTC:{day}T100000\nEND:VEVENT", "a/".repeat(MAX_ZONE)),
             &format!("BEGIN:VEVENT\nSUMMARY:Huge\nDTSTART:{day}T100000Z\nDURATION:P99999999999999999999D\nEND:VEVENT"),
             "END:VEVENT\nBEGIN:VEVENT",
             "",

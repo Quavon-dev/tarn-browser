@@ -149,6 +149,22 @@ mod tests {
     }
 
     #[test]
+    fn the_calendar_shows_once_turned_on_and_never_in_a_burner_tab_or_a_private_space() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut b = Browser::open(dir.path());
+        let profile = b.current_profile().unwrap();
+        assert_eq!(b.calendar_profile(), None, "off until the user turns it on");
+        b.core.disk.set_calendar(profile, true).unwrap();
+        assert_eq!(b.calendar_profile(), Some(profile), "the switch shows it without reopening the window");
+        b.open_burner();
+        assert_eq!(b.calendar_profile(), None);
+        b.leave_burner();
+        assert_eq!(b.calendar_profile(), Some(profile));
+        b.private_space();
+        assert_eq!(b.calendar_profile(), None);
+    }
+
+    #[test]
     fn a_tab_that_retitles_itself_in_the_background_is_marked_until_shown() {
         let dir = tempfile::tempdir().unwrap();
         let mut b = Browser::open(dir.path());

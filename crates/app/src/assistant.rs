@@ -303,6 +303,13 @@ impl Browser {
         cx.notify();
     }
 
+    /// The window closes: the recogniser stops now and nothing it heard is kept.
+    pub(crate) fn abandon_voice(&mut self) {
+        if self.assistant.voice.abandon() == browser_core::voice::Act::Stop {
+            engine::listen::stop();
+        }
+    }
+
     fn voice_release(&mut self, cx: &mut Context<Self>) {
         if self.assistant.voice.release() == browser_core::voice::Act::Stop {
             engine::listen::stop();

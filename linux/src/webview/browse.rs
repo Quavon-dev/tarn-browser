@@ -11,6 +11,7 @@ use nsh_platform_linux::gtk4 as gtk;
 use shield::ShieldLevel;
 use url::Url;
 use webkit6::glib;
+use webkit6::prelude::WebViewExt;
 
 use super::policy::Levels;
 use super::{State, scripts, session};
@@ -23,10 +24,13 @@ pub struct Rules {
     pub blocking: JsonValue,
 }
 
+/// What a hidden view saw: a page shown at its address, then the page's title and the text a
+/// script read from it. The title is taken with the text: WebKitGTK may tell a page's title only
+/// after it reports the load finished.
 #[derive(Debug, PartialEq)]
 pub enum Seen {
-    Shown(Url, String),
-    Read(String),
+    Shown(Url),
+    Read(String, String),
     Skipped,
 }
 
@@ -103,7 +107,8 @@ pub fn read(run: u64, script: String, reply: oneshot::Sender<Seen>) {
     let Some((state, seq)) = found.flatten() else { return };
     scripts::run(&state, Some(script), move |s, _, text| {
         if let Some(reply) = with_state(s, |b| if b.seq == seq && matches!(b.phase, Phase::Reading) { b.end() } else { None }).flatten() {
-            reply.send(Seen::Read(text)).ok();
+            let title = s.web().and_then(|web| web.title()).map(|t| super::policy::title(&t)).unwrap_or_default();
+            reply.send(Seen::Read(title, text)).ok();
         }
     });
 }
@@ -116,11 +121,8 @@ pub fn close(run: u64) {
 
 fn view(opener: &Url, rules: Rules) -> (StoreKey, Rc<State>) {
     let key = StoreKey::Burner(uuid::Uuid::new_v4().simple().to_string());
-    let state = Rc::new(State {
-        container: Some(gtk::Box::new(gtk::Orientation::Vertical, 0)),
-        sink: Cell::new(Some(heard as fn(&State, &str, &JsonValue))),
-        ..State::default()
-    });
+    let state =
+        Rc::new(State { container: Some(gtk::Box::new(gtk::Orientation::Vertical, 0)), sink: Cell::new(Some(heard as super::Sink)), ..State::default() });
     *state.profile.borrow_mut() = key.prop();
     *state.opener.borrow_mut() = Some(opener.clone());
     *state.levels.borrow_mut() = Levels::parse(&rules.levels, rules.level);
@@ -145,7 +147,7 @@ fn heard(state: &State, name: &str, data: &JsonValue) {
                 return None;
             }
             ("finished", Some(true)) => match data["url"].as_str().and_then(|u| Url::parse(u).ok()) {
-                Some(url) => Seen::Shown(url, data["title"].as_str().unwrap_or_default().to_owned()),
+                Some(url) => Seen::Shown(url),
                 None => Seen::Skipped,
             },
             ("stopped", Some(true)) | ("failed" | "certificate_error", Some(_)) | ("crashed", _) => Seen::Skipped,
@@ -243,11 +245,11 @@ mod display_tests {
         let key = RUNS.with_borrow(|runs| runs[0].key.clone());
         let settings = webkit6::NetworkProxySettings::new(Some(&proxy), &[]);
         session::acquire(&key).unwrap().set_proxy_settings(webkit6::NetworkProxyMode::Custom, Some(&settings));
-        let Some(Seen::Shown(shown, title)) = answer(rx, 30) else { panic!("the search page showed") };
-        assert_eq!((shown.as_str(), title.as_str()), (search.as_str(), "Tides"));
+        let Some(Seen::Shown(shown)) = answer(rx, 30) else { panic!("the search page showed") };
+        assert_eq!(shown.as_str(), search.as_str());
         let (tx, rx) = oneshot::channel();
         read(7, engine::page_scripts::result_links_script(&shown).unwrap(), tx);
-        assert_eq!(answer(rx, 20), Some(Seen::Read("https://result.test/a".into())), "the result links are read in the isolated world");
+        assert_eq!(answer(rx, 20), Some(Seen::Read("Tides".into(), "https://result.test/a".into())), "the result links are read in the isolated world");
 
         let start = std::time::Instant::now();
         let (tx, rx) = oneshot::channel();
@@ -256,14 +258,19 @@ mod display_tests {
         assert!(start.elapsed() < Duration::from_millis(browser_core::browse::PAGE_TIMEOUT_MS), "at once, not by the timeout");
         assert!(requests.lock().unwrap().iter().all(|l| !l.contains("192.168.7.7")), "and is never requested: {:?}", requests.lock().unwrap());
 
+        let start = std::time::Instant::now();
         let (tx, rx) = oneshot::channel();
         load(7, Url::parse("http://a.test/file").unwrap(), rules(), tx);
         assert_eq!(answer(rx, 20), Some(Seen::Skipped), "a download is no page");
+        assert!(start.elapsed() < Duration::from_millis(browser_core::browse::PAGE_TIMEOUT_MS), "at once, not by the timeout");
         assert!(route.borrow_mut().try_recv().is_err(), "and is never saved or listed");
 
         let (tx, rx) = oneshot::channel();
         load(7, Url::parse("http://a.test/prompt").unwrap(), rules(), tx);
-        let Some(Seen::Shown(_, title)) = answer(rx, 20) else { panic!("the page showed") };
+        let Some(Seen::Shown(shown)) = answer(rx, 20) else { panic!("the page showed") };
+        let (tx, rx) = oneshot::channel();
+        read(7, engine::page_scripts::result_links_script(&shown).unwrap(), tx);
+        let Some(Seen::Read(title, _)) = answer(rx, 20) else { panic!("the page was read") };
         assert_eq!(title, "false", "its prompt was declined unseen");
 
         let seen = requests.lock().unwrap().len();

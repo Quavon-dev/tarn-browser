@@ -92,6 +92,9 @@ struct Build {
     inspectable: bool,
 }
 
+/// Where a hidden view's events go instead of a context.
+type Sink = fn(&State, &str, &JsonValue);
+
 #[derive(Default)]
 struct State {
     context: RefCell<Option<ComponentContext>>,
@@ -158,7 +161,7 @@ struct State {
     /// The redirect an extension's sign-in window stops at; `None` outside one.
     auth_redirect: RefCell<Option<String>>,
     opener: RefCell<Option<Url>>,
-    sink: Cell<Option<fn(&State, &str, &JsonValue)>>,
+    sink: Cell<Option<Sink>>,
     #[cfg(test)]
     events: RefCell<Vec<(String, JsonValue)>>,
 }
@@ -596,7 +599,11 @@ fn decide_response(state: &State, decision: &webkit6::PolicyDecision) -> bool {
             decision.download();
             true
         }
-        (true, _) => {
+        (true, main) => {
+            if main && state.opener.borrow().is_some() {
+                let url = response.request().and_then(|r| r.uri()).unwrap_or_default();
+                state.emit("blocked", json!({ "url": url.as_str(), "reason": "download" }));
+            }
             decision.ignore();
             true
         }
@@ -998,7 +1005,7 @@ fn script_dialog(state: &Rc<State>, dialog: &ScriptDialog) -> bool {
         ScriptDialogType::Prompt => "text",
         _ => return false,
     };
-    if !may_prompt(state) {
+    if state.opener.borrow().is_some() || !may_prompt(state) {
         if kind == "confirm" {
             dialog.confirm_set_confirmed(false);
         }

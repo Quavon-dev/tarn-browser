@@ -800,6 +800,7 @@ impl Browser {
             true
         });
         let release = cx.on_release(|b, cx| {
+            b.abandon_voice();
             if let Some((ghost, _)) = b.ghost.popup.take() {
                 ghost.update(cx, |_, window, _| window.remove_window()).ok();
             }
@@ -998,6 +999,7 @@ impl Browser {
     }
 
     pub(crate) fn closing(&mut self, cx: &mut App) {
+        self.abandon_voice();
         for view in self.views.values().cloned().chain(self.link_peek.view.clone()) {
             crate::memory::end_stray_process(view, cx);
         }

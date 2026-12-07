@@ -117,8 +117,8 @@ async fn browse_page(host: Host, run: u64, url: Url, rules: Rules) {
     if run_on_main_thread(move || browse::load(run, url, rules, tx)).await.is_err() {
         return chat.browse_skipped(host, run);
     }
-    let (shown, title) = match rx.await {
-        Ok(Seen::Shown(shown, title)) => (shown, title),
+    let shown = match rx.await {
+        Ok(Seen::Shown(shown)) => shown,
         Ok(_) => return chat.browse_skipped(host, run),
         Err(_) => return,
     };
@@ -128,7 +128,7 @@ async fn browse_page(host: Host, run: u64, url: Url, rules: Rules) {
         return chat.browse_skipped(host, run);
     }
     match rx.await {
-        Ok(Seen::Read(text)) => chat.browse_answered(host, run, &shown, &title, &text),
+        Ok(Seen::Read(title, text)) => chat.browse_answered(host, run, &shown, &title, &text),
         Ok(_) => chat.browse_skipped(host, run),
         Err(_) => {}
     }

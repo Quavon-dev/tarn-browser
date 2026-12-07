@@ -26,6 +26,8 @@ use browser_core::voice::{self, Act, Heard, MAX_LISTEN, Voice};
 
 /// How long a voice notice shows above the question field, as long as a toast.
 const NOTICE_TIME: Duration = Duration::from_secs(4);
+/// An `onPress` this soon after a finger lifted from the microphone button ends that touch.
+const TOUCH_PRESS: Duration = Duration::from_secs(1);
 use nsh_core::prelude::*;
 use shield::ShieldLevel;
 use store::{Id, Store};
@@ -296,6 +298,9 @@ pub struct Chat {
     tail: Signal<String>,
     question: Signal<String>,
     voice: Stored<Voice>,
+    /// When a finger last went down on or lifted from the microphone button.
+    voice_touched: Stored<Option<Instant>>,
+    voice_notice_at: Stored<Option<Instant>>,
     /// What the voice indicator shows: seconds left while listening, or the last press's notice.
     voice_shown: Signal<Option<Result<u64, &'static str>>>,
     /// Browse for Me's run now, with its number.
@@ -317,6 +322,8 @@ impl Chat {
             tail: signal(String::new()),
             question: signal(String::new()),
             voice: stored(Voice::default()),
+            voice_touched: stored(None),
+            voice_notice_at: stored(None),
             voice_shown: signal(None),
             browse: stored(None),
         }
@@ -505,25 +512,42 @@ impl Chat {
     /// The hold-to-talk press (S41): listens on this device until the release or 30 s, where the
     /// assistant may run and the profile's AI is on.
     pub fn voice_press<H: Host>(self, host: H) {
+        self.voice_touched.replace(Some(Instant::now()));
+        self.voice_act(host, Voice::press);
+    }
+
+    /// The press ended; the `onPress` that follows it belongs to the same touch.
+    pub fn voice_lift<H: Host>(self, host: H) {
+        self.voice_touched.replace(Some(Instant::now()));
+        self.voice_release(host);
+    }
+
+    /// An activation without a touch, from VoiceOver, TalkBack or a key: starts listening, and
+    /// the next one stops it. The `onPress` that ends a touch comes right after its release.
+    pub fn voice_activate<H: Host>(self, host: H) {
+        let touch = self.voice_touched.replace(None).is_some_and(|at| at.elapsed() < TOUCH_PRESS);
+        if !touch {
+            self.voice_act(host, Voice::toggle);
+        }
+    }
+
+    fn voice_act<H: Host>(self, host: H, act: fn(&mut Voice, Option<Origin>, &str, Instant) -> Act) {
         let origin = host.origin().filter(|o| ai_on(host, o.profile));
         let draft = self.question.get_untracked();
-        match self.voice.with(|v| v.press(origin, &draft, Instant::now())) {
+        match self.voice.with(|v| act(v, origin, &draft, Instant::now())) {
             Act::Start => {
                 self.voice_shown.set(Some(Ok(MAX_LISTEN.as_secs())));
                 host.listen();
             }
-            _ if !self.voice_active() => self.voice_notice(NOT_HERE),
-            _ => {}
+            Act::Stop => host.stop_listening(),
+            Act::None if !self.voice_active() => self.voice_notice(NOT_HERE),
+            Act::None => {}
         }
     }
 
     fn voice_notice(self, notice: &'static str) {
         self.voice_shown.set(Some(Err(notice)));
-        drop(set_timeout(NOTICE_TIME, move || {
-            if self.voice_shown.get_untracked() == Some(Err(notice)) {
-                self.voice_shown.set(None);
-            }
-        }));
+        self.voice_notice_at.replace(Some(Instant::now()));
     }
 
     pub fn voice_release<H: Host>(self, host: H) {
@@ -536,6 +560,11 @@ impl Chat {
         self.voice.with(|v| v.active())
     }
 
+    /// Whether `voice_tick` has work: a press under way, or the indicator or a notice showing.
+    pub fn voice_shown(self) -> bool {
+        self.voice_active() || self.voice_shown.get_untracked().is_some()
+    }
+
     /// Stops a press at 30 s or once its page or space may no longer use the assistant.
     pub fn voice_tick<H: Host>(self, host: H) {
         let origin = host.origin().filter(|o| ai_on(host, o.profile));
@@ -546,6 +575,9 @@ impl Chat {
         let left = self.voice.with(|v| v.active().then(|| v.left(now)));
         if left.is_some() || matches!(self.voice_shown.get_untracked(), Some(Ok(_))) {
             self.voice_shown.set(left.map(Ok));
+        } else if self.voice_notice_at.with(|at| at.is_some_and(|at| now.saturating_duration_since(at) >= NOTICE_TIME)) {
+            self.voice_notice_at.replace(None);
+            self.voice_shown.set(None);
         }
     }
 
@@ -1738,12 +1770,13 @@ fn chat_body<H: Host, C: Fn() + Copy + 'static>(host: H, chat: Chat, close: Opti
     .into_element()
 }
 
-/// Hold to talk: the press starts listening, its end stops it.
+/// Hold to talk: the press starts listening, its end stops it. An activation without a touch
+/// (VoiceOver, a key) starts listening and the next one stops it.
 fn voice_button<H: Host>(host: H, chat: Chat) -> impl IntoElement {
     let on = move || matches!(chat.voice_shown.get(), Some(Ok(_)));
-    row_action(icons::MIC, voice::HOLD, || {})
+    row_action(icons::MIC, voice::HOLD, move || chat.voice_activate(host))
         .on_press_down(move || chat.voice_press(host))
-        .on_press_up(move || chat.voice_release(host))
+        .on_press_up(move || chat.voice_lift(host))
         .style_with(move |s| if on() { s.bg(Theme::danger()).text_color(Theme::accent_label()) } else { s })
 }
 
@@ -2081,6 +2114,7 @@ mod tests {
     thread_local! {
         static STORE: Store = Store::open_in_memory().unwrap();
         static SHOWN: std::cell::Cell<Option<Origin>> = const { std::cell::Cell::new(None) };
+        static LISTENS: std::cell::Cell<(u32, u32)> = const { std::cell::Cell::new((0, 0)) };
         static STEPS: std::cell::RefCell<Vec<BrowseStep>> = const { std::cell::RefCell::new(Vec::new()) };
     }
 
@@ -2120,12 +2154,53 @@ mod tests {
         fn read_tab(self, _: TabKey) {}
         fn open(self, _: Url) {}
         fn changed(self) {}
+        fn listen(self) {
+            LISTENS.set((LISTENS.get().0 + 1, LISTENS.get().1));
+        }
+        fn stop_listening(self) {
+            LISTENS.set((LISTENS.get().0, LISTENS.get().1 + 1));
+        }
         fn search(self) -> (&'static Engine, ShieldLevel) {
             (&browser_core::command::ENGINES[0], ShieldLevel::Standard)
         }
         fn browse(self, step: BrowseStep) {
             STEPS.with_borrow_mut(|s| s.push(step));
         }
+    }
+
+    #[test]
+    fn a_tap_does_not_undo_itself_and_an_assistive_activation_toggles() {
+        let work = STORE.with(|s| s.create_profile("voice", "voice", false).and_then(|p| s.set_profile_ai(p.id, true).map(|()| p.id)).unwrap());
+        let runtime = nsh_core::element::Runtime::default();
+        let _entered = runtime.enter();
+        let shown = Origin { profile: work, kind: ProfileKind::Normal, level: ShieldLevel::Standard };
+        SHOWN.set(Some(shown));
+        LISTENS.set((0, 0));
+        let chat = Chat::new();
+
+        chat.voice_press(Window);
+        chat.voice_heard(Heard::Denied);
+        chat.voice_lift(Window);
+        chat.voice_activate(Window);
+        assert_eq!(LISTENS.get(), (1, 0), "the onPress that ends a touch starts nothing, even once the press has ended");
+
+        chat.voice_activate(Window);
+        assert_eq!(LISTENS.get(), (2, 0));
+        assert_eq!(chat.voice_shown.get_untracked(), Some(Ok(MAX_LISTEN.as_secs())), "the same indicator shows");
+        chat.voice_heard(Heard::Text("hello".into()));
+        chat.voice_activate(Window);
+        assert_eq!(LISTENS.get(), (2, 1), "the next activation stops it");
+        chat.voice_heard(Heard::Ended);
+        assert_eq!(chat.question.get_untracked(), "hello");
+
+        SHOWN.set(Some(Origin { kind: ProfileKind::Private, ..shown }));
+        chat.voice_activate(Window);
+        assert_eq!(LISTENS.get(), (2, 1), "never in a private space");
+        assert_eq!(chat.voice_shown.get_untracked(), Some(Err(NOT_HERE)));
+        chat.voice_notice_at.replace(Instant::now().checked_sub(NOTICE_TIME));
+        chat.voice_tick(Window);
+        assert_eq!(chat.voice_shown.get_untracked(), None, "a notice goes after a while");
+        SHOWN.set(None);
     }
 
     #[test]

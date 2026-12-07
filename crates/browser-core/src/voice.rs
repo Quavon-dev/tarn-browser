@@ -94,6 +94,19 @@ impl Voice {
         }
     }
 
+    /// An activation that is not held, from an assistive technology or a key: the first starts
+    /// listening, the next stops it, with the same limits as a held press.
+    pub fn toggle(&mut self, origin: Option<Origin>, draft: &str, now: Instant) -> Act {
+        if self.listening() { self.release() } else { self.press(origin, draft, now) }
+    }
+
+    /// The window or chat that pressed went away: listening stops now and nothing heard is kept.
+    pub fn abandon(&mut self) -> Act {
+        let act = if self.listening() { Act::Stop } else { Act::None };
+        self.listening = None;
+        act
+    }
+
     /// Stops a press that ran for `MAX_LISTEN`, or whose page or space the assistant may no longer
     /// see: another profile, a private space, a burner tab or a Lockdown page. A stopped press
     /// keeps nothing it heard.
@@ -192,6 +205,37 @@ mod tests {
         let mut voice = Voice::default();
         voice.press(Some(ME), "", now);
         assert_eq!(voice.check(Some(ME), now + MAX_LISTEN + LAST_REPORT), Act::Stop, "no tick ran between 30 and 35 s");
+        assert!(!voice.active());
+    }
+
+    #[test]
+    fn an_activation_that_is_not_held_toggles_within_the_same_limits() {
+        let now = Instant::now();
+        let mut voice = Voice::default();
+        assert_eq!(voice.toggle(Some(Origin { kind: ProfileKind::Private, ..ME }), "", now), Act::None);
+        assert_eq!(voice.toggle(Some(ME), "", now), Act::Start);
+        assert!(voice.listening());
+        assert_eq!(voice.toggle(Some(ME), "", now), Act::Stop);
+        assert!(!voice.listening() && voice.active());
+        assert_eq!(voice.toggle(Some(ME), "", now), Act::None, "waits for the last report");
+        voice.heard(Heard::Ended);
+        assert_eq!(voice.toggle(Some(ME), "", now), Act::Start);
+        assert_eq!(voice.check(Some(ME), now + MAX_LISTEN), Act::Stop);
+    }
+
+    #[test]
+    fn a_window_that_goes_away_stops_listening_and_keeps_nothing() {
+        let now = Instant::now();
+        let mut voice = Voice::default();
+        assert_eq!(voice.abandon(), Act::None);
+        voice.press(Some(ME), "typed", now);
+        voice.heard(Heard::Text("half".into()));
+        assert_eq!(voice.abandon(), Act::Stop);
+        assert!(!voice.active());
+        assert_eq!(voice.heard(Heard::Text("more".into())), None);
+        voice.press(Some(ME), "", now);
+        voice.release();
+        assert_eq!(voice.abandon(), Act::None, "already stopped");
         assert!(!voice.active());
     }
 
