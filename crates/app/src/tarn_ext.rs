@@ -93,6 +93,8 @@ pub(crate) struct Tarn {
     bound: Vec<(String, String, String)>,
     /// The popup closed last and when: the mouse-down that closes it must not reopen it on the same click.
     closed_popup: Option<(Id, String, Instant)>,
+    /// Profiles whose rule change waits for its debounce, with the replies held until it is applied.
+    rules_due: HashMap<Id, Effects>,
 }
 
 impl Tarn {
@@ -954,12 +956,27 @@ fn run(core: &Rc<AppCore>, effects: Effects, cx: &mut App) {
             Effect::ReloadTab { tab, .. } => in_tab_window(cx, tab, |b, key, window, cx| b.reload_as_link(key, window, cx)),
             Effect::ActionChanged(_) => cx.refresh_windows(),
             Effect::ScriptsChanged(profile) => sync_views(core, profile, cx),
-            Effect::RulesChanged(profile) => cx
-                .spawn(async move |cx: &mut AsyncApp| {
-                    cx.background_executor().timer(RULES_DEBOUNCE).await;
-                    cx.update(|cx| apply_rules(&crate::shared::core(cx), profile)).ok();
-                })
-                .detach(),
+            Effect::RulesChanged { profile, then } => {
+                let first = {
+                    let mut tarn = core.tarn.borrow_mut();
+                    let first = !tarn.rules_due.contains_key(&profile);
+                    tarn.rules_due.entry(profile).or_default().extend(then);
+                    first
+                };
+                if first {
+                    cx.spawn(async move |cx: &mut AsyncApp| {
+                        cx.background_executor().timer(RULES_DEBOUNCE).await;
+                        cx.update(|cx| {
+                            let core = crate::shared::core(cx);
+                            apply_rules(&core, profile);
+                            let replies = core.tarn.borrow_mut().rules_due.remove(&profile).unwrap_or_default();
+                            run(&core, replies, cx);
+                        })
+                        .ok();
+                    })
+                    .detach();
+                }
+            }
             Effect::Notify { profile, install_id, id, source, title, message } => {
                 let action = crate::toast::Action::Notification(Box::new((profile, install_id, id)));
                 notify(profile, &format!("{source}: {title} \u{2014} {message}"), action, cx)

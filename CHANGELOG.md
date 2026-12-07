@@ -47,7 +47,8 @@ All notable changes to Tarn are documented in this file. The format is based on
   run (`chrome.declarativeNetRequest`: dynamic and session rules, and turning their rulesets on or
   off) on every client. The rules follow the same limits and the same per-site grants as an
   extension's packaged rules, and the permission now shows in the install prompt even when the
-  extension ships no rules of its own.
+  extension ships no rules of its own. An extension you installed before keeps that permission, and
+  `offscreen`, off until you update or reinstall it and confirm the prompt.
 
 ## [0.2.0] - 2026-12-07
 

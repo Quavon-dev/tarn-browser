@@ -258,10 +258,22 @@
         chrome.windows = Object.fromEntries(['getCurrent', 'getAll', 'get', 'getLastFocused', 'create', 'remove'].map(op => [op, api('windows.' + op)]));
         Object.assign(chrome.windows, { WINDOW_ID_NONE: -1, WINDOW_ID_CURRENT: -2, onCreated: event(new Set()), onRemoved: event(new Set()), onFocusChanged: event(new Set()), onBoundsChanged: event(new Set()) });
         if (config.dnr) {
-            const ops = ['getEnabledRulesets', 'updateEnabledRulesets', 'getDynamicRules', 'updateDynamicRules', 'getSessionRules', 'updateSessionRules', 'isRegexSupported', 'getAvailableStaticRuleCount'];
+            const ops = ['getEnabledRulesets', 'updateEnabledRulesets', 'getDynamicRules', 'updateDynamicRules', 'getSessionRules', 'updateSessionRules', 'isRegexSupported', 'getAvailableStaticRuleCount', 'getMatchedRules'];
             chrome.declarativeNetRequest = Object.fromEntries(ops.map(op => [op, api('declarativeNetRequest.' + op)]));
+            const [rules, regexes, rulesets] = config.dnrLimits;
+            Object.assign(chrome.declarativeNetRequest, {
+                setExtensionActionOptions: resolved(undefined),
+                onRuleMatchedDebug: event(new Set()),
+                MAX_NUMBER_OF_DYNAMIC_RULES: rules,
+                MAX_NUMBER_OF_SESSION_RULES: rules,
+                GUARANTEED_MINIMUM_STATIC_RULES: rules,
+                MAX_NUMBER_OF_REGEX_RULES: regexes,
+                MAX_NUMBER_OF_ENABLED_STATIC_RULESETS: rulesets,
+                DYNAMIC_RULESET_ID: '_dynamic',
+                SESSION_RULESET_ID: '_session',
+            });
         }
-        if (config.fontSettings)chrome.fontSettings = { getFontList: resolved([]) };
+        if (config.fontSettings) chrome.fontSettings = { getFontList: resolved([]) };
         if (config.alarms) {
             chrome.alarms = Object.fromEntries(['create', 'get', 'getAll', 'clear', 'clearAll'].map(op => [op, api('alarms.' + op)]));
             chrome.alarms.onAlarm = event(alarmEvents.get('alarms.onAlarm'));

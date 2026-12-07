@@ -188,7 +188,8 @@ pub enum Out {
     /// The install's registered content scripts changed (`Router::registered`).
     ScriptsChanged(String),
     /// The install's network rules changed (`Router::dnr_rules`).
-    RulesChanged(String),
+    /// The reply of the call that changed them is held until the shell has applied them.
+    RulesChanged(String, Option<Box<Out>>),
     /// Shows a notification from the extension named `source`, replacing one of the same `id`.
     Notify {
         install_id: String,

@@ -60,12 +60,12 @@ impl Router {
             "getAll" => Ok((populate(self.own_windows(install_id, from), arg), Vec::new())),
             "getCurrent" => {
                 let (_, window) = self.own_window(install_id, from, &json!(WINDOW_ID_CURRENT))?;
-                Ok((populate(vec![window], arg).get(0).cloned().unwrap_or_default(), Vec::new()))
+                Ok((populate(vec![window], arg)[0].clone(), Vec::new()))
             }
             "getLastFocused" => {
                 let windows = self.own_windows(install_id, from);
                 let window = windows.iter().find(|w| w["focused"] == true).or(windows.first()).cloned().ok_or("No last-focused window")?;
-                Ok((window, Vec::new()))
+                Ok((populate(vec![window], arg)[0].clone(), Vec::new()))
             }
             "get" => Ok((self.own_window(install_id, from, arg)?.1, Vec::new())),
             "remove" => {

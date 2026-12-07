@@ -54,6 +54,16 @@ pub fn switches(row: &InstalledExtension) -> Vec<(&'static str, bool)> {
     APIS.iter().filter(|(api, _)| asked.contains(api)).map(|(api, _)| (*api, api_on(&row.api_switches, api))).collect()
 }
 
+/// The APIs whose permission an earlier consent prompt did not always list.
+const LATE: &[&str] = &["declarativeNetRequest", "offscreen"];
+
+/// The switches `row` runs with: a `LATE` API its confirmed permissions lack stays off, since the
+/// user never agreed to it, until an update or a new install confirms it.
+pub fn confirmed_switches(row: &InstalledExtension) -> String {
+    let confirmed: Vec<&str> = row.permissions.lines().map(switch_of).collect();
+    LATE.iter().filter(|api| !confirmed.contains(api)).fold(row.api_switches.clone(), |switches, api| set_api(&switches, api, false))
+}
+
 /// How the install prompt names an API: with the state its switch starts in.
 pub fn starting(api: &str) -> String {
     match APIS.iter().find(|(name, _)| *name == switch_of(api)) {

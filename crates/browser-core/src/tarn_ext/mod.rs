@@ -22,7 +22,7 @@ use shield::ShieldLevel;
 use shield::dnr::{Rules, Scope};
 use store::InstalledExtension;
 
-pub use grants::{APIS, Access, SWITCH_NOTE, Session, api_on, set_api, starting, switches};
+pub use grants::{APIS, Access, SWITCH_NOTE, Session, api_on, confirmed_switches, set_api, starting, switches};
 pub use manifest::{Manifest, is_tarn};
 pub use resources::{Resolver, origin_id};
 
@@ -227,6 +227,7 @@ impl Package {
             "alarms": self.manifest.alarms,
             "scripting": self.manifest.scripting,
             "dnr": self.manifest.dnr.is_some(),
+            "dnrLimits": [shield::dnr::MAX_RULES, shield::dnr::MAX_REGEX_RULES, shield::dnr::MAX_FILES],
             "contextMenus": self.manifest.context_menus,
             "apis": self.manifest.apis,
             "fontSettings": self.manifest.font_settings,

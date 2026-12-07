@@ -22,15 +22,20 @@ pub(super) struct Dnr {
     dynamic: Vec<Value>,
     session: Vec<Value>,
     all: Rules,
+    /// The package tree the stored `enabled` list belongs to.
+    tree: String,
 }
 
 impl Dnr {
     pub(super) fn new(rulesets: Vec<(String, String, bool)>, fixed: Rules) -> Self {
         let enabled = rulesets.iter().filter(|r| r.2).map(|r| r.0.clone()).collect();
-        Dnr { rulesets, enabled, all: fixed.clone(), fixed, dynamic: Vec::new(), session: Vec::new() }
+        Dnr { rulesets, enabled, all: fixed.clone(), fixed, dynamic: Vec::new(), session: Vec::new(), tree: String::new() }
     }
 
     fn combined(fixed: &Rules, dynamic: &[Value], session: &[Value]) -> Result<Rules, String> {
+        if bytes(dynamic) > MAX_FILE_BYTES || bytes(session) > MAX_FILE_BYTES || bytes(dynamic) + bytes(session) > MAX_FILE_BYTES {
+            return Err("the rules are larger than 4 MiB".to_owned());
+        }
         let run_time: Vec<Value> = dynamic.iter().chain(session).cloned().collect();
         fixed.merge(&shield::dnr::compile_rules(&run_time)?)
     }
@@ -47,6 +52,10 @@ impl Dnr {
         let fixed = shield::dnr::compile(&files.iter().map(Vec::as_slice).collect::<Vec<_>>())?;
         Ok((wanted.into_iter().map(|r| r.0.clone()).collect(), fixed))
     }
+}
+
+fn bytes(rules: &[Value]) -> usize {
+    serde_json::to_string(rules).map_or(usize::MAX, |s| s.len())
 }
 
 fn rule_id(rule: &Value) -> Option<i64> {
@@ -73,21 +82,23 @@ impl Router {
         self.dnr.insert(install_id.to_owned(), Dnr::new(rulesets.to_vec(), fixed.clone()));
     }
 
-    /// The rules the install's stored `declarativeNetRequest` state holds, put back at load.
-    /// Anything that no longer passes the checks is left out.
-    pub fn load_dnr(&mut self, install_id: &str, store: &Store) {
+    /// The state the install's `declarativeNetRequest` calls stored, put back at load. The enabled
+    /// rulesets come back only for the package tree they were chosen for; a new version starts from
+    /// its manifest. Stored dynamic rules are always kept, though they stay out of the list while
+    /// they do not fit with the static rules, until a call makes room.
+    pub fn load_dnr(&mut self, install_id: &str, store: &Store, tree: &str) {
         let (Some(dir), Some(d)) = (self.installs.get(install_id).map(|i| i.dir.clone()), self.dnr.get_mut(install_id)) else { return };
         let Ok(items) = store.extension_storage(self.profile, &Store::rules_key(install_id)) else { return };
         let items: BTreeMap<String, Value> = items.into_iter().filter_map(|(k, v)| Some((k, serde_json::from_str(&v).ok()?))).collect();
-        let ids: Option<Vec<String>> = items.get("enabled").and_then(Value::as_array).map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect());
+        d.tree = tree.to_owned();
+        let stored = items.get("enabled").filter(|e| e["tree"] == tree).and_then(|e| e["ids"].as_array());
+        let ids: Option<Vec<String>> = stored.map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect());
         if let Some(ids) = ids
             && let Ok((enabled, fixed)) = d.enabled_rules(&dir, &ids)
         {
             (d.enabled, d.fixed) = (enabled, fixed);
         }
-        if let Some(Value::Array(dynamic)) = items.get("dynamic")
-            && Dnr::combined(&d.fixed, dynamic, &[]).is_ok()
-        {
+        if let Some(Value::Array(dynamic)) = items.get("dynamic") {
             d.dynamic.clone_from(dynamic);
         }
         d.all = Dnr::combined(&d.fixed, &d.dynamic, &d.session).unwrap_or_else(|_| d.fixed.clone());
@@ -100,7 +111,15 @@ impl Router {
 
     pub(super) fn dnr_call(&mut self, sender: &Sender, id: Option<u64>, call: &str, arg: &Value, env: &Env) -> Vec<Out> {
         let done = self.dnr_op(&sender.install_id, call, arg, env).map_err(|e| format!("{call}: {e}"));
-        self.finish(sender, id, done)
+        let mut out = self.finish(sender, id, done);
+        let reply = out.iter().rposition(|o| matches!(o, Out::Post { .. }));
+        if let (Some(at), Some(reply)) = (out.iter().position(|o| matches!(o, Out::RulesChanged(..))), reply) {
+            let held = out.remove(reply);
+            if let Out::RulesChanged(_, slot) = &mut out[at] {
+                *slot = Some(Box::new(held));
+            }
+        }
+        out
     }
 
     fn dnr_op(&mut self, install_id: &str, call: &str, arg: &Value, env: &Env) -> Result<(Value, Vec<Out>), String> {
@@ -116,7 +135,7 @@ impl Router {
         };
         let session = match call.strip_prefix("declarativeNetRequest.").unwrap_or_default() {
             "getEnabledRulesets" => return Ok((json!(d.enabled), Vec::new())),
-            "getAvailableStaticRuleCount" => return Ok((MAX_RULES.saturating_sub(d.all.len()).into(), Vec::new())),
+            "getAvailableStaticRuleCount" => return Ok((MAX_RULES.saturating_sub(d.fixed.len()).into(), Vec::new())),
             "isRegexSupported" => {
                 only(arg, &["regex", "isCaseSensitive", "requireCapturing"])?;
                 let supported = arg.get("regex").and_then(Value::as_str).ok_or("\"regex\" must be text")?;
@@ -143,16 +162,18 @@ impl Router {
                 ids.extend(enable);
                 let (enabled, fixed) = d.enabled_rules(&dir, &ids)?;
                 let all = Dnr::combined(&fixed, &d.dynamic, &d.session)?;
-                keep("enabled", &json!(enabled))?;
+                keep("enabled", &json!({"tree": d.tree, "ids": enabled}))?;
                 (d.enabled, d.fixed, d.all) = (enabled, fixed, all);
-                return Ok((Value::Null, vec![Out::RulesChanged(install_id.to_owned())]));
+                return Ok((Value::Null, vec![Out::RulesChanged(install_id.to_owned(), None)]));
             }
             "updateDynamicRules" | "updateSessionRules" => call.ends_with("SessionRules"),
+            "getMatchedRules" => return Err(format!("it {}", super::extras::UNSUPPORTED)),
             _ => return Err("it is not available here".to_owned()),
         };
         only(arg, &["addRules", "removeRuleIds"])?;
         let remove = id_list(arg, "removeRuleIds", Value::as_i64)?;
         let add = id_list(arg, "addRules", |v| v.is_object().then(|| v.clone()))?;
+        let removing_only = add.is_empty();
         let mut next: Vec<Value> =
             if session { &d.session } else { &d.dynamic }.iter().filter(|r| !rule_id(r).is_some_and(|id| remove.contains(&id))).cloned().collect();
         for rule in add {
@@ -161,7 +182,12 @@ impl Router {
             }
             next.push(rule);
         }
-        let all = if session { Dnr::combined(&d.fixed, &d.dynamic, &next) } else { Dnr::combined(&d.fixed, &next, &d.session) }?;
+        let all = if session { Dnr::combined(&d.fixed, &d.dynamic, &next) } else { Dnr::combined(&d.fixed, &next, &d.session) };
+        let all = match all {
+            Ok(all) => all,
+            Err(_) if removing_only => d.fixed.clone(),
+            Err(e) => return Err(e),
+        };
         if session {
             d.session = next;
         } else {
@@ -169,6 +195,20 @@ impl Router {
             d.dynamic = next;
         }
         d.all = all;
-        Ok((Value::Null, vec![Out::RulesChanged(install_id.to_owned())]))
+        Ok((Value::Null, vec![Out::RulesChanged(install_id.to_owned(), None)]))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn session_and_combined_rules_are_bounded_in_bytes_before_they_are_checked() {
+        let pad = |n: usize| vec![json!({"pad": "x".repeat(150_000)}); n];
+        let none = Rules::default();
+        assert!(Dnr::combined(&none, &[], &pad(30)).unwrap_err().contains("4 MiB"), "a session set over 4 MiB");
+        assert!(Dnr::combined(&none, &pad(15), &pad(15)).unwrap_err().contains("4 MiB"), "dynamic and session together");
+        assert!(!Dnr::combined(&none, &pad(1), &pad(1)).unwrap_err().contains("4 MiB"), "under it, the rules themselves are checked");
     }
 }

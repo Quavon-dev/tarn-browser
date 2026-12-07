@@ -52,7 +52,7 @@ pub fn fixture_with(source: &str, prepare: impl FnOnce(&Path)) -> Fixture {
         version: "1.0".to_owned(),
         sha256: tree_sha256(&path).unwrap(),
         archive_sha256: String::new(),
-        permissions: String::new(),
+        permissions: "declarativeNetRequest".to_owned(),
         enabled: true,
         all_sites: false,
         owner_id: 0,

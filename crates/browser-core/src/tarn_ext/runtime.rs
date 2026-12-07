@@ -142,8 +142,12 @@ pub enum Effect<P> {
     ActionChanged(Id),
     /// An install's content scripts changed: the shell gives the profile's views `Runtime::scripts` again.
     ScriptsChanged(Id),
-    /// An install's network rules changed: the shell applies `Runtime::update_rules` again.
-    RulesChanged(Id),
+    /// An install's network rules changed: the shell applies `Runtime::update_rules` again, then
+    /// carries out `then`, the reply of the call that changed them.
+    RulesChanged {
+        profile: Id,
+        then: Vec<Effect<P>>,
+    },
     /// Shows a notification of the extension named `source`, replacing one with the same `id`;
     /// a click or dismissal goes to `Runtime::notification_event`.
     Notify {
@@ -404,11 +408,11 @@ impl<P, I: Clone> Runtime<P, I> {
         if replacing {
             self.session.forget(profile, Some(&id));
         }
-        package.switch_off(&row.api_switches);
+        package.switch_off(&super::confirmed_switches(&row));
         let p = self.profile(profile);
         p.router.add(&package);
         if let Some(store) = call.store {
-            p.router.load_dnr(&id, store);
+            p.router.load_dnr(&id, store, &row.sha256);
         }
         package.rules = p.router.dnr_rules(&id).unwrap_or(package.rules);
         package.serve(&p.resolver);
@@ -591,13 +595,14 @@ impl<P, I: Clone> Runtime<P, I> {
                     l.package = Rc::new(package);
                     Some(Effect::ScriptsChanged(profile))
                 }
-                Out::RulesChanged(install_id) => {
+                Out::RulesChanged(install_id, reply) => {
                     let p = self.profiles.get_mut(&profile)?;
                     let l = p.loaded.get_mut(&install_id)?;
                     let mut package = (*l.package).clone();
                     package.rules = p.router.dnr_rules(&install_id)?;
                     l.package = Rc::new(package);
-                    Some(Effect::RulesChanged(profile))
+                    let then = self.effects(profile, reply.map(|r| *r).into_iter().collect());
+                    Some(Effect::RulesChanged { profile, then })
                 }
                 Out::Notify { install_id, id, source, title, message } => Some(Effect::Notify { profile, install_id, id, source, title, message }),
                 Out::Unnotify { install_id, id } => Some(Effect::Unnotify { profile, install_id, id }),
@@ -1244,7 +1249,7 @@ mod tests {
         let package = super::super::load(dir.path(), None, "bb", "SEED", &[]).unwrap();
         let mut rt = Rt::default();
         rt.insert(
-            InstalledExtension { all_sites: true, source: "official:x".into(), ..row("bb", dir.path()) },
+            InstalledExtension { permissions: "declarativeNetRequest".into(), all_sites: true, source: "official:x".into(), ..row("bb", dir.path()) },
             package,
             Vec::new(),
             None,
@@ -1258,7 +1263,8 @@ mod tests {
         let sender = Sender { install_id: "bb".into(), from: From::Page(PageKind::Background), origin: None };
         let add = r#"{"id":1,"call":"declarativeNetRequest.updateSessionRules","args":[{"addRules":[{"id":1,"action":{"type":"block"},"condition":{"urlFilter":"||ads.test^"}}]}]}"#;
         let effects = rt.handle(1, &sender, add, &Call { tabs: &[], store: None, policy: &open, now });
-        assert!(effects.iter().any(|e| matches!(e, Effect::RulesChanged(1))));
+        assert!(effects.iter().all(|e| !matches!(e, Effect::Post { .. })), "the reply waits");
+        assert!(effects.iter().any(|e| matches!(e, Effect::RulesChanged { profile: 1, then } if matches!(then.as_slice(), [Effect::Post { .. }]))));
         assert!(rt.update_rules(1, &open, now).is_some());
         assert!(rt.rules(1).unwrap()["bb"].contains("block"));
         let locked = Policy { level: ShieldLevel::Lockdown, ..open };

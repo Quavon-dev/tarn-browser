@@ -559,7 +559,10 @@ impl<D: Platform> Shell<D> {
                         ext::set_scripts(&store_id, self.ext.rt.scripts(profile));
                     }
                 }
-                runtime::Effect::RulesChanged(profile) => self.push_rules(profile, now),
+                runtime::Effect::RulesChanged { profile, then } => {
+                    self.push_rules(profile, now);
+                    effects.extend(self.carry(then, now));
+                }
                 runtime::Effect::RunScript { profile, install_id, tab, run, request } => {
                     let Some(world) = World::for_install(&install_id) else { continue };
                     let key = TabKey { private: false, id: tab as Id };

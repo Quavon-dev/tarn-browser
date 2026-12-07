@@ -1657,12 +1657,17 @@ fn declarative_net_request_adds_dynamic_and_session_rules_under_the_static_caps(
     let profile = store.create_profile("P", "SEED", false).unwrap().id;
     let mut router = Router::new(profile);
     router.add(&package);
+    router.load_dnr(ID, &store, "tree");
     let tabs: [TabInfo; 0] = [];
     let env = Env { locked: &|_| false, tabs: &tabs, access: &granted, store: Some(&store), now: Instant::now() };
     let call = |router: &mut Router, call: &str, args: Value| {
         let message = json!({"id": 3, "call": format!("declarativeNetRequest.{call}"), "args": args}).to_string();
         let out = router.handle(&Sender { install_id: ID.into(), from: BACKGROUND, origin: None }, &message, &env);
-        (posts(&out).into_iter().find(|(_, v)| v["id"] == 3).unwrap().1, out.contains(&Out::RulesChanged(ID.into())))
+        let changed = out.iter().any(|o| matches!(o, Out::RulesChanged(..)));
+        let held = out.iter().filter_map(|o| if let Out::RulesChanged(_, Some(reply)) = o { Some((**reply).clone()) } else { None });
+        let all: Vec<Out> = out.iter().cloned().chain(held).collect();
+        assert!(!changed || posts(&out).iter().all(|(_, v)| v["id"] != 3), "the reply waits for the rules to be applied");
+        (posts(&all).into_iter().find(|(_, v)| v["id"] == 3).unwrap().1, changed)
     };
     let scope = Scope::Every { except: Vec::new() };
     let filters = |router: &Router| -> Vec<String> {
@@ -1703,18 +1708,71 @@ fn declarative_net_request_adds_dynamic_and_session_rules_under_the_static_caps(
     assert_eq!(call(&mut router, "getEnabledRulesets", json!([])).0["result"], json!(["more"]));
     assert!(call(&mut router, "updateEnabledRulesets", json!([{"enableRulesetIds": ["nope"]}])).0["error"].is_string());
     let count = call(&mut router, "getAvailableStaticRuleCount", json!([])).0["result"].as_u64().unwrap();
-    assert_eq!(count, shield::dnr::MAX_RULES as u64 - 3);
+    assert_eq!(count, shield::dnr::MAX_RULES as u64 - 1, "only the enabled static rules count");
     assert_eq!(call(&mut router, "isRegexSupported", json!([{"regex": "a|b"}])).0["result"], json!({"isSupported": false, "reason": "syntaxError"}));
     assert_eq!(call(&mut router, "isRegexSupported", json!([{"regex": "^https://a"}])).0["result"], json!({"isSupported": true}));
 
     let mut restarted = Router::new(profile);
     restarted.add(&package);
-    restarted.load_dnr(ID, &store);
+    restarted.load_dnr(ID, &store, "tree");
     let after = filters(&restarted);
     assert!(after.iter().any(|f| f.contains("dyn2")) && after.iter().any(|f| f.contains("more")), "dynamic rules and enabled rulesets come back: {after:?}");
     assert!(!after.iter().any(|f| f.contains("sess")), "session rules do not");
+    let mut updated = Router::new(profile);
+    updated.add(&package);
+    updated.load_dnr(ID, &store, "other tree");
+    let after = filters(&updated);
+    assert!(
+        after.iter().any(|f| f.contains("ads")) && !after.iter().any(|f| f.contains("more")),
+        "a new version starts from its manifest's rulesets: {after:?}"
+    );
+    assert!(after.iter().any(|f| f.contains("dyn2")), "its dynamic rules stay");
     store.delete_extension(profile, ID).unwrap();
     assert!(store.extension_storage(profile, &Store::rules_key(ID)).unwrap().is_empty());
+}
+
+#[test]
+fn stored_dynamic_rules_that_no_longer_fit_are_kept_until_a_call_makes_room() {
+    let (_dir, package) = package(json!({}));
+    let store = Store::open_in_memory().unwrap();
+    let profile = store.create_profile("P", "SEED", false).unwrap().id;
+    let stale = json!([{"id": 4, "action": {"type": "redirect", "redirect": {"url": "https://x.test/"}}}]);
+    store.change_extension_storage(profile, &Store::rules_key(ID), &[("dynamic".to_owned(), Some(stale.to_string()))]).unwrap();
+    let mut router = Router::new(profile);
+    router.add(&package);
+    router.load_dnr(ID, &store, "t");
+    let tabs: [TabInfo; 0] = [];
+    let env = Env { locked: &|_| false, tabs: &tabs, access: &granted, store: Some(&store), now: Instant::now() };
+    let call = |router: &mut Router, call: &str, args: Value| {
+        let message = json!({"id": 3, "call": format!("declarativeNetRequest.{call}"), "args": args}).to_string();
+        let out = router.handle(&Sender { install_id: ID.into(), from: BACKGROUND, origin: None }, &message, &env);
+        let held = out.iter().filter_map(|o| if let Out::RulesChanged(_, Some(reply)) = o { Some((**reply).clone()) } else { None });
+        let all: Vec<Out> = out.iter().cloned().chain(held).collect();
+        posts(&all).into_iter().find(|(_, v)| v["id"] == 3).unwrap().1
+    };
+    assert_eq!(call(&mut router, "getDynamicRules", json!([]))["result"], stale, "kept, though out of the list");
+    assert!(router.dnr_rules(ID).unwrap().content_rules(&Scope::Every { except: Vec::new() }).is_some_and(|l| !l.contains("redirect")));
+    let add = json!([{"addRules": [{"id": 5, "action": {"type": "block"}, "condition": {"urlFilter": "||x.test^"}}]}]);
+    assert!(call(&mut router, "updateDynamicRules", add.clone())["error"].is_string(), "no addition until there is room");
+    assert_eq!(call(&mut router, "getDynamicRules", json!([]))["result"], stale);
+    assert!(call(&mut router, "updateDynamicRules", json!([{"removeRuleIds": [4]}]))["error"].is_null());
+    assert!(call(&mut router, "updateDynamicRules", add)["error"].is_null());
+}
+
+#[test]
+fn an_install_whose_confirmed_permissions_lack_offscreen_or_network_rules_runs_without_them() {
+    let old = InstalledExtension { permissions: "storage\n*://*.shop.test/*".into(), ..row("file", false) };
+    let off = confirmed_switches(&old);
+    assert!(!api_on(&off, "offscreen") && !api_on(&off, "declarativeNetRequest") && api_on(&off, "storage"));
+    let confirmed = InstalledExtension { permissions: "declarativeNetRequestWithHostAccess\noffscreen".into(), ..old.clone() };
+    let on = confirmed_switches(&confirmed);
+    assert!(api_on(&on, "offscreen") && api_on(&on, "declarativeNetRequest"));
+    let (_dir, mut package) = package(json!({"permissions": ["declarativeNetRequest", "offscreen"]}));
+    package.switch_off(&off);
+    assert!(
+        package.manifest.dnr.is_none() && package.off.contains(&"offscreen") && package.rules.content_rules(&Scope::Every { except: Vec::new() }).is_none()
+    );
+    assert!(switches(&old).iter().all(|(api, _)| *api != "offscreen"), "settings offer no switch for what was never confirmed");
 }
 
 #[test]
@@ -1731,6 +1789,7 @@ fn windows_are_the_installs_own_open_pages_and_nothing_of_the_users() {
     let id = all[0]["id"].clone();
     assert!(all.as_array().unwrap().len() == 1 && all[0]["tabs"] == json!([]) && all[0]["focused"] == false && all[0]["type"] == "popup", "{all}");
     assert_eq!(w.call("windows.get", json!([id]), now)["result"]["id"], id);
+    assert_eq!(w.call("windows.getLastFocused", json!([{"populate": true}]), now)["result"]["tabs"], json!([]));
     assert!(w.call("windows.get", json!([1]), now)["error"].as_str().unwrap().contains("No window with id"), "a window of the user's is not listed");
     let popup = From::Page(PageKind::Popup);
     let current = posts(&w.send(popup, json!({"id": 9, "call": "windows.getCurrent", "args": []}), now));
@@ -1830,7 +1889,7 @@ fn declarative_net_request_needs_the_permission_and_its_switch() {
     w.ready(now);
     assert!(w.call("declarativeNetRequest.getDynamicRules", json!([]), now)["error"].is_string());
     let (_dir, mut with) = package(json!({}));
-    assert!(with.bootstrap(true).contains("\"dnr\":true"));
+    assert!(with.bootstrap(true).contains("\"dnr\":true") && with.bootstrap(true).contains("\"dnrLimits\":[30000,1000,5]"));
     with.switch_off(&set_api("", "declarativeNetRequest", false));
     assert!(with.bootstrap(true).contains("\"dnr\":false"));
     assert!(with.manifest.dnr.is_none() && with.manifest.rulesets.is_empty());
