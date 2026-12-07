@@ -4,7 +4,7 @@
 //! The shell's one-shot reads of and commands to a page: its selection, its media and snapshot
 //! areas. Every answer comes from the page, so it is bounded and cleaned here before use.
 
-use engine::page_scripts::{MEDIA_SEEK_MAX, MediaCommand};
+use engine::page_scripts::{MEDIA_SEEK_MAX, MEET_HOST, MEET_LINES, MediaCommand};
 use engine::view_policy::SnapshotArea;
 use serde_json::Value;
 
@@ -81,6 +81,48 @@ pub fn media_command(args: &Value) -> Option<MediaCommand> {
     }
 }
 
+/// The most characters of a Meet chat line Tarn shows or sends (S37).
+pub const MEET_LINE_MAX: usize = 500;
+
+/// A Meet call's chat as `meet_chat_script` reads it: the latest `MEET_LINES` lines as
+/// (sender, text), cleaned (S14).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct MeetChat {
+    pub lines: Vec<(String, String)>,
+}
+
+impl MeetChat {
+    /// `None` for an empty or malformed answer; lines without text are dropped.
+    pub fn parse(raw: &str) -> Option<Self> {
+        let value: Value = serde_json::from_str(raw).ok()?;
+        let lines = value.as_array()?;
+        let lines = lines[lines.len().saturating_sub(MEET_LINES)..]
+            .iter()
+            .filter_map(|line| Some((text::bounded_title(line[0].as_str().unwrap_or_default()), meet_line(line[1].as_str()?)?)))
+            .collect();
+        Some(MeetChat { lines })
+    }
+}
+
+/// What a component hands on from `meet_chat_script`'s answer: `MeetChat::parse` written back as
+/// JSON, empty for none or a malformed answer.
+pub fn meet_answer(raw: &str) -> String {
+    MeetChat::parse(raw).map(|chat| serde_json::json!(chat.lines).to_string()).unwrap_or_default()
+}
+
+/// A chat line read from Meet or typed by the user: cleaned like a title (S14) and cut to
+/// `MEET_LINE_MAX` characters; `None` when blank.
+pub fn meet_line(raw: &str) -> Option<String> {
+    let line: String = text::clean_title(raw).chars().take(MEET_LINE_MAX).collect();
+    (!line.is_empty()).then_some(line)
+}
+
+/// Whether Tarn's Meet script may run on `url`: a page of exactly `MEET_HOST` over HTTPS, outside
+/// private spaces, where burner tabs live too, and never at Lockdown (S37).
+pub fn meet_chat_allowed(url: &str, private: bool, level: shield::ShieldLevel) -> bool {
+    !private && level != shield::ShieldLevel::Lockdown && url::Url::parse(url).is_ok_and(|u| u.scheme() == "https" && u.host_str() == Some(MEET_HOST))
+}
+
 /// A shell's snapshot request: `{fullPage: true}` or `{x, y, width, height}` in CSS pixels of the
 /// visible page, for an engine drawing `scale` device pixels per CSS pixel.
 pub fn snapshot_area(args: &Value, scale: f64) -> Option<SnapshotArea> {
@@ -119,6 +161,28 @@ mod tests {
         assert_eq!(MediaState::parse(&format!(r#"{{"playing":true,"title":"{}"}}"#, "x".repeat(5000))).unwrap().title.chars().count(), text::MAX_TITLE_CHARS);
         assert_eq!(MediaState::parse(""), None, "no audible media, or Lockdown");
         assert_eq!(MediaState::parse(r#"{"playing":"yes"}"#), None);
+    }
+
+    #[test]
+    fn meet_chat_is_cleaned_bounded_and_only_on_meet() {
+        let raw = serde_json::json!([["Ana\u{202e}", " hi \n there "], ["Bo", " "], ["", "x".repeat(5000)]]).to_string();
+        let chat = MeetChat::parse(&raw).unwrap();
+        assert_eq!(chat.lines[0], ("Ana".to_owned(), "hi there".to_owned()));
+        assert_eq!(chat.lines.len(), 2, "a blank line is dropped");
+        assert_eq!(chat.lines[1].1.chars().count(), MEET_LINE_MAX);
+        let many: Vec<_> = (0..80).map(|i| serde_json::json!(["A", i.to_string()])).collect();
+        let chat = MeetChat::parse(&serde_json::json!(many).to_string()).unwrap();
+        assert_eq!((chat.lines.len(), chat.lines[0].1.as_str()), (MEET_LINES, "30"), "the latest lines");
+        assert_eq!(MeetChat::parse(""), None);
+        assert_eq!(meet_answer(&raw), serde_json::json!([["Ana", "hi there"], ["", "x".repeat(MEET_LINE_MAX)]]).to_string());
+        assert_eq!(meet_line(" \u{200b}\n"), None);
+        let level = shield::ShieldLevel::Standard;
+        assert!(meet_chat_allowed("https://meet.google.com/abc-defg-hij", false, level));
+        assert!(!meet_chat_allowed("https://meet.google.com/abc", true, level), "never in a private space");
+        assert!(!meet_chat_allowed("https://meet.google.com/abc", false, shield::ShieldLevel::Lockdown));
+        for url in ["http://meet.google.com/abc", "https://evil.meet.google.com/", "https://meet.google.com.evil.test/", "https://google.com/"] {
+            assert!(!meet_chat_allowed(url, false, level), "{url}");
+        }
     }
 
     #[test]

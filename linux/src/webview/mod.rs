@@ -134,6 +134,8 @@ struct State {
     gestures: Cell<bool>,
     content: RefCell<Option<UserContentManager>>,
     style_script: RefCell<Option<webkit6::UserScript>>,
+    site_scripts: RefCell<Vec<(String, String)>>,
+    site_script_scripts: RefCell<Vec<webkit6::UserScript>>,
     page_scripts: RefCell<Vec<webkit6::UserScript>>,
     ext: ext::Ext,
     styles: RefCell<Vec<(String, String)>>,
@@ -244,6 +246,7 @@ impl State {
         self.decline_all();
         ext::detach(self);
         self.style_script.replace(None);
+        self.site_script_scripts.take();
         self.page_scripts.take();
         self.content.replace(None);
         if let Some(old) = self.view.replace(None) {
@@ -413,6 +416,7 @@ fn build(state: &Rc<State>, wanted: &Build, filters: &[UserContentFilter]) {
     filters.iter().for_each(|f| content.add_filter(f));
     scripts::apply_styles(state, &content);
     scripts::apply_page_scripts(state, &content);
+    scripts::apply_site_scripts(state, &content);
     *state.content.borrow_mut() = Some(content.clone());
     *state.zap_filter.borrow_mut() = None;
     apply_zaps(state);
@@ -1708,6 +1712,7 @@ impl NativeComponent for TarnWebView {
                 if let Some(content) = state.content.borrow().as_ref() {
                     scripts::apply_styles(state, content);
                     scripts::apply_page_scripts(state, content);
+                    scripts::apply_site_scripts(state, content);
                 }
                 apply_zaps(state);
             }
@@ -1732,6 +1737,13 @@ impl NativeComponent for TarnWebView {
                 }
                 if let Some(content) = state.content.borrow().as_ref() {
                     scripts::apply_styles(state, content);
+                }
+                return;
+            }
+            "siteScripts" => {
+                *state.site_scripts.borrow_mut() = engine::page_scripts::site_scripts_prop(value);
+                if let Some(content) = state.content.borrow().as_ref() {
+                    scripts::apply_site_scripts(state, content);
                 }
                 return;
             }

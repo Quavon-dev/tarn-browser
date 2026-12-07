@@ -222,6 +222,21 @@ Reference: `crates/app/src/link_peek.rs` (`open_mini_window`, `link_peek_to_tab`
   (`nsh.json` may not set `UIApplicationSceneManifest`)
 - [x] Android
 
+### Summarise in a link preview (2026-12-07)
+
+What it does: a Summarise button in an open link preview sends that page to the assistant in a new
+chat, behind its own switch on top of AI, off by default, only on the click and never for a local
+file, a home-network page, a private, burner or Lockdown page or with CLI all access (threat model
+S39).
+Shared API: `browser_core::ai_features::{AiFeature::Summary, summary_offered}`.
+Reference: `crates/app/src/link_peek.rs`, `crates/app/src/assistant.rs`.
+
+- [x] macOS
+- [x] Windows — same code in `crates/app`; built by CI, not run
+- [ ] Linux — the button in the peek, once the Linux peek takes the summary path
+- [ ] iOS — the button in the touch peek
+- [ ] Android — as iOS
+
 ### Sidebar calendar (2026-12-07)
 
 What it does: today's events from the system calendar in the sidebar, off until turned on per

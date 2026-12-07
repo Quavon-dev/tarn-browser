@@ -345,6 +345,53 @@ pub fn site_styles_script(styles: &[(String, String)]) -> Option<String> {
     ))
 }
 
+/// The isolated world the user's site scripts run in, apart from the page's and Tarn's own.
+pub const SITE_SCRIPT_WORLD: &str = "tarn-site";
+
+/// The user's script for `host` (S34), run once the document has parsed, only in the top frame of
+/// an `http(s)` page on exactly that host. The guard throws before any of the user's code runs, so
+/// code that closes its function early still runs nowhere else.
+pub fn site_script(host: &str, js: &str) -> String {
+    format!(
+        "if (window.top !== window || !/^https?:$/.test(location.protocol) || location.hostname.replace(/\\.$/, '').toLowerCase() !== {}) throw 0;\n\
+        {{ const run = () => {{\n{js}\n}}; if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', run, {{ once: true }}); else run(); }}",
+        handover::js_string(&host.trim_end_matches('.').to_ascii_lowercase())
+    )
+}
+
+/// The most JavaScript one site's script may hold, in bytes (`store::MAX_SITE_SCRIPT`).
+pub const MAX_SITE_SCRIPT: usize = 64 * 1024;
+
+/// The `siteScripts` prop, an object host → JavaScript, as (host, JavaScript) sorted by host;
+/// entries with a malformed host or over `MAX_SITE_SCRIPT` are dropped.
+pub fn site_scripts_prop(value: &serde_json::Value) -> Vec<(String, String)> {
+    let mut scripts: Vec<(String, String)> = value
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(host, js)| Some((host.clone(), js.as_str()?.to_owned())))
+        .filter(|(host, js)| {
+            !host.is_empty()
+                && host.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+                && !js.is_empty()
+                && js.len() <= MAX_SITE_SCRIPT
+        })
+        .collect();
+    scripts.sort();
+    scripts
+}
+
+/// (host, `site_script`) per (host, JavaScript), leaving out hosts at Lockdown.
+pub fn site_scripts(scripts: &[(String, String)], levels: &crate::view_policy::Levels) -> Vec<(String, String)> {
+    scripts
+        .iter()
+        .filter(|(host, _)| {
+            levels.sites.get(&host.trim_end_matches('.').to_ascii_lowercase()).copied().unwrap_or(levels.default) != shield::ShieldLevel::Lockdown
+        })
+        .map(|(host, js)| (host.clone(), site_script(host, js)))
+        .collect()
+}
+
 /// A script that gives a frame on `host` the filter lists' element hiding `css` as a `<style>`
 /// element; it does nothing in a document of another host.
 pub fn frame_hiding_script(host: &str, css: &str) -> String {
@@ -651,6 +698,68 @@ pub fn media_command_script(command: MediaCommand) -> String {
     format!("{MEDIA_PICK}{action}\n            return '';")
 }
 
+/// The one host Tarn's Meet script runs on (S37).
+pub const MEET_HOST: &str = "meet.google.com";
+
+/// The Meet chat lines a read hands back at most, the latest ones (S37).
+pub const MEET_LINES: usize = 50;
+
+/// Where the Meet script finds the chat: the only part of it that may change.
+const MEET_SELECTORS: &str = r#"{
+                line: '[data-message-id]',
+                group: '[data-sender-id], [data-sender-name], .Ss4fHf',
+                sender: '[data-sender-name], .poVWob',
+                input: 'textarea[jsname="YPqjbf"], textarea#bfTqV, textarea[aria-label*="message" i]',
+                send: 'button[jsname="SoqoBf"], button[aria-label*="send a message" i]',
+                toggle: 'button[jsname="A5il2e"], button[aria-label*="chat with everyone" i]'
+            }"#;
+
+/// Reads the latest `MEET_LINES` chat lines as JSON `[[sender, text]]`, after the guard and `s`.
+const MEET_READ: &str = r"const lines = [...document.querySelectorAll(s.line)].slice(-50).map(line => {
+                const group = line.closest(s.group);
+                const who = group ? group.getAttribute('data-sender-name') || (group.querySelector(s.sender) || {}).textContent || '' : '';
+                return [String(who).slice(0, 200), String(line.textContent || '').slice(0, 2000)];
+            });
+            return JSON.stringify(lines);";
+
+/// Returns at once unless the frame is the top frame of exactly `MEET_HOST`.
+fn meet_guard() -> String {
+    format!("if (location.hostname !== '{MEET_HOST}' || window.top !== window) return '';\n            const s = {MEET_SELECTORS};\n            ")
+}
+
+/// Answers the latest `MEET_LINES` chat lines of a Meet call as JSON `[[sender, text]]`; empty on
+/// any other page. It only reads the DOM. An async function body for the engine's isolated world.
+pub fn meet_chat_script() -> String {
+    format!("{}{MEET_READ}", meet_guard())
+}
+
+/// Types `text` into the Meet call's chat and presses its send button, opening the chat panel
+/// first when it is closed, then answers the chat as `meet_chat_script` does. Only for a line the
+/// user typed in Tarn (S37). An async function body for the engine's isolated world.
+pub fn meet_send_script(text: &str) -> String {
+    format!(
+        r"{}const wait = ms => new Promise(done => setTimeout(done, ms));
+            let input = document.querySelector(s.input);
+            const toggle = document.querySelector(s.toggle);
+            if (!input && toggle && toggle.getAttribute('aria-pressed') !== 'true') {{
+                toggle.click();
+                for (let i = 0; i < 20 && !input; i++) {{ await wait(50); input = document.querySelector(s.input); }}
+            }}
+            const send = document.querySelector(s.send);
+            if (input && send) {{
+                input.focus();
+                Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, {});
+                input.dispatchEvent(new Event('input', {{ bubbles: true }}));
+                for (let i = 0; i < 20 && send.disabled; i++) await wait(50);
+                if (!send.disabled) send.click();
+                await wait(300);
+            }}
+            {MEET_READ}",
+        meet_guard(),
+        handover::js_string(text)
+    )
+}
+
 /// The document's scroll offset and size as `[x, y, width, height]` in CSS pixels, for an engine
 /// that needs a full-page snapshot's area spelled out.
 pub const DOCUMENT_SIZE: &str = r"const d = document.documentElement;
@@ -937,6 +1046,81 @@ mod tests {
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
+    }
+
+    #[test]
+    fn site_scripts_leave_out_lockdown_hosts() {
+        let levels = |v: serde_json::Value| crate::view_policy::Levels::parse(&v, shield::ShieldLevel::Standard);
+        let scripts = [("a.test".to_owned(), "1".to_owned()), ("Bank.Test.".to_owned(), "2".to_owned())];
+        let run = site_scripts(&scripts, &levels(serde_json::json!({ "bank.test": "lockdown" })));
+        assert_eq!(run, [("a.test".to_owned(), site_script("a.test", "1"))]);
+        assert!(site_scripts(&scripts, &levels(serde_json::json!({ "*": "lockdown" }))).is_empty());
+        let open = site_scripts(&scripts, &levels(serde_json::json!({ "*": "lockdown", "a.test": "strict" })));
+        assert_eq!(open, [("a.test".to_owned(), site_script("a.test", "1"))]);
+        assert!(site_script("Bank.Test.", "x").contains(&handover::js_string("bank.test")));
+    }
+
+    #[test]
+    fn the_meet_scripts_run_only_on_meet_and_carry_the_line_as_a_string() {
+        for script in [meet_chat_script(), meet_send_script("hi")] {
+            assert!(script.starts_with(&meet_guard()) && script.ends_with(MEET_READ), "{script}");
+            for word in ["fetch", "XMLHttpRequest", "WebSocket", "sendBeacon", "cookie", "Storage", "indexedDB", "caches", "postMessage"] {
+                assert!(!script.contains(word), "{word}");
+            }
+        }
+        assert!(meet_guard().starts_with(&format!("if (location.hostname !== '{MEET_HOST}' || window.top !== window) return '';")));
+        assert!(MEET_READ.contains(&format!(".slice(-{MEET_LINES})")));
+        let send = meet_send_script("'); alert(1); ('");
+        assert!(send.contains(&handover::js_string("'); alert(1); ('")));
+        assert!(!meet_chat_script().contains(".click()"), "reading never presses anything");
+    }
+
+    #[test]
+    fn a_site_script_s_guard_comes_before_its_code() {
+        let source = site_script("a.test", "}}; evil();");
+        let (guard, rest) = source.split_once("throw 0;").unwrap();
+        assert!(guard.starts_with("if (window.top !== window ") && guard.contains(&handover::js_string("a.test")));
+        assert!(!guard.contains("evil") && rest.contains("evil();"));
+    }
+
+    #[test]
+    fn the_site_scripts_prop_keeps_only_well_formed_hosts_within_the_cap() {
+        let v = serde_json::json!({ "b.test": "2", "a.test": "1", "my_app.test": "3", "": "x", "a b": "x", "c.test": 3, "d.test": "", "e.test": "x".repeat(MAX_SITE_SCRIPT + 1) });
+        assert_eq!(
+            site_scripts_prop(&v),
+            [("a.test".to_owned(), "1".to_owned()), ("b.test".to_owned(), "2".to_owned()), ("my_app.test".to_owned(), "3".to_owned())]
+        );
+        assert!(site_scripts_prop(&serde_json::json!(["a.test", "1"])).is_empty());
+    }
+
+    /// `cargo test -p engine site_script_runs -- --ignored`.
+    #[test]
+    #[ignore = "needs node"]
+    fn site_script_runs_only_on_its_host_top_frame_after_parsing() {
+        let check = r#"
+            const vm = require('vm');
+            const run = (source, host, top, loading) => {
+                const loaded = [];
+                const document = { readyState: loading ? 'loading' : 'complete', addEventListener: (type, f) => type === 'DOMContentLoaded' && loaded.push(f) };
+                const window = {}; window.top = top ? window : {};
+                const [protocol, hostname] = host.includes('//') ? host.split('//') : ['https:', host];
+                const context = vm.createContext({ window, document, location: { protocol, hostname }, ran: [] });
+                try { vm.runInContext(source, context); } catch (e) { if (e !== 0) return 'error'; }
+                const before = context.ran.length;
+                loaded.forEach(f => f());
+                return `${before}${context.ran.length}`;
+            };
+            const [own, escape] = process.argv.slice(1);
+            console.log([
+                run(own, 'a.test', true), run(own, 'a.test', true, true), run(own, 'A.TEST.', true), run(own, 'a.test', false),
+                run(own, 'www.a.test', true), run(own, 'b.test', true), run(own, 'file://a.test', true), run(own, 'http://a.test', true),
+                run(escape, 'b.test', true), run(escape, 'a.test', true),
+            ].join(' '));
+        "#;
+        let own = site_script("a.test", "ran.push(1); // the last line is a comment");
+        let escape = site_script("a.test", "}; ran.push('escaped'); {");
+        let output = std::process::Command::new("node").args(["-e", check, &own, &escape]).output().expect("node");
+        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "11 01 11 00 00 00 00 11 00 11", "{}", String::from_utf8_lossy(&output.stderr));
     }
 
     #[test]

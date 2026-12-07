@@ -404,6 +404,36 @@ fn site_styles_carry_dark_mode_and_css_and_reload_the_host() {
 }
 
 #[test]
+fn site_scripts_run_only_while_both_switches_are_on_and_never_in_the_private_space() {
+    let (_dir, mut b) = browser();
+    let key = b.model.active.unwrap();
+    let profile = b.model.profile_of(&b.core, key);
+    visit(&mut b, key, "https://script.test/");
+    b.save_site_script("document.title = 'x'").unwrap();
+    assert_eq!(b.site_script().map(|s| s.enabled), Some(false), "a new script starts switched off");
+    b.set_site_script_enabled("script.test", true);
+    assert_eq!(b.site_scripts_in(false, profile), json!({}), "site scripts are off in Settings by default");
+    b.outbox.clear();
+    b.toggle_off_setting(browser_core::settings::SITE_SCRIPTS);
+    assert!(b.site_scripts_on());
+    assert_eq!(asked(&b, "reload").len(), 1, "the host's tab loads again with the script");
+    assert_eq!(b.site_scripts_in(false, profile), json!({ "script.test": "document.title = 'x'" }));
+    assert!(b.save_site_script(&"x".repeat(store::MAX_SITE_SCRIPT + 1)).unwrap_err().contains("KiB"));
+    b.set_site_script_enabled("script.test", false);
+    assert_eq!(b.site_scripts_in(false, profile), json!({}));
+    visit(&mut b, key, "https://other.test/");
+    b.set_site_script_enabled("script.test", true);
+    assert!(b.site_script().is_none(), "the confirmed host's script switches, not the open tab's");
+    assert_eq!(b.site_scripts_in(false, profile), json!({ "script.test": "document.title = 'x'" }));
+    b.set_site_script_enabled("script.test", false);
+    b.private_space();
+    let private = b.model.active.unwrap();
+    visit(&mut b, private, "https://script.test/");
+    assert!(b.site_script().is_none());
+    assert_eq!(b.site_scripts_in(true, b.model.profile_of(&b.core, private)), json!({}));
+}
+
+#[test]
 fn ruled_hosts_open_in_their_space_and_spaces_switch_on_schedule() {
     let (_dir, mut b) = browser();
     let home = b.model.space_ix;
@@ -1769,6 +1799,38 @@ fn the_mini_player_shows_playing_media_of_a_tab_off_screen_and_sends_its_control
     b.close_tab(key);
     b.settle_media(None);
     assert_eq!(b.player.tab(), None, "a closed tab leaves the mini-player");
+}
+
+#[test]
+fn a_meet_call_off_screen_shows_its_chat_under_the_mini_player_and_sends_typed_lines() {
+    let (_dir, mut b) = browser();
+    let key = b.model.active.unwrap();
+    visit(&mut b, key, "https://meet.google.com/abc-defg-hij");
+    b.outbox.clear();
+    b.on_event(key, "playing", &json!({ "playing": true }));
+    let seq = asked(&b, "readMedia")[0]["seq"].clone();
+    b.on_event(key, "mediaState", &json!({ "seq": seq, "url": "https://meet.google.com/abc-defg-hij", "text": r#"{"playing":true,"title":"Call"}"# }));
+    let seq = asked(&b, "readMeet")[0]["seq"].clone();
+    b.on_event(key, "meetChat", &json!({ "seq": seq, "url": "https://meet.google.com/abc-defg-hij", "text": r#"[["Ana","hi"]]"# }));
+    assert_eq!(b.meet_chat(), None, "the tab on screen shows its own chat");
+    let other = b.new_tab("https://b.test/").unwrap();
+    b.activate(other);
+    assert_eq!(b.meet_chat(), Some((key, vec![("Ana".to_owned(), "hi".to_owned())])));
+    b.outbox.clear();
+    b.send_meet(key, "  hello\u{202e} ");
+    let sent = asked(&b, "sendMeet");
+    assert_eq!(sent[0]["text"], "hello");
+    b.on_event(key, "meetChat", &json!({ "seq": sent[0]["seq"], "url": "https://meet.google.com/abc-defg-hij", "text": r#"[["Ana","hi"],["","hello"]]"# }));
+    assert_eq!(b.meet_chat().map(|c| c.1.len()), Some(2), "the send answers the chat with the line");
+    b.outbox.clear();
+    b.send_meet(key, " ");
+    b.send_meet(other, "hi");
+    assert!(b.outbox.is_empty(), "a blank line, or one for a tab without a Meet call, is not sent");
+
+    let music = b.new_tab("https://music.test/").unwrap();
+    b.outbox.clear();
+    b.on_event(music, "playing", &json!({ "playing": true }));
+    assert!(asked(&b, "readMeet").is_empty(), "only a Meet call is asked for its chat");
 }
 
 #[test]

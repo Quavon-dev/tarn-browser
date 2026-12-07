@@ -169,6 +169,10 @@ final class Native {
 
     static native String tarnPageScript(String source, int view, String levels, int fallback);
 
+    static native String[] siteScripts(String scripts, int view, String levels, int fallback);
+
+    static native String siteScriptWorld();
+
     static native String downloadFolder(String name);
 
     static native long burstWindowMs();

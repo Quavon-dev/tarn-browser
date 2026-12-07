@@ -88,6 +88,7 @@ pub struct ViewItem {
     pub blocking: Value,
     pub styles: Value,
     pub theme_styles: Value,
+    pub site_scripts: Value,
     pub zaps: Value,
     pub sort_downloads: bool,
     pub youtube: bool,
@@ -226,6 +227,7 @@ pub struct Snapshot {
     /// The mini-player: its tab, title and whether it plays.
     pub media: Option<(TabKey, String, bool)>,
     pub media_polls: bool,
+    pub meet: Option<(TabKey, Vec<(String, String)>)>,
     /// The sidebar holds the address field (`Browser::sidebar_chrome`).
     pub chrome: bool,
     /// Groups and folders as cards.
@@ -468,8 +470,11 @@ pub fn views(b: &Browser, shown: bool) -> Vec<ViewItem> {
     keys.into_iter()
         .map(|key| {
             let page = b.pages.get(&key);
-            let (styles, theme_styles, zaps) =
-                site.entry((key.private, b.model.profile_of(&b.core, key))).or_insert_with(|| (b.styles(key), b.theme_styles(key), b.zaps(key))).clone();
+            let profile = b.model.profile_of(&b.core, key);
+            let (styles, theme_styles, site_scripts, zaps) = site
+                .entry((key.private, profile))
+                .or_insert_with(|| (b.styles(key), b.theme_styles(key), b.site_scripts_in(key.private, profile), b.zaps(key)))
+                .clone();
             ViewItem {
                 key,
                 born: b.model.lifecycle.born(key).unwrap_or_default(),
@@ -481,6 +486,7 @@ pub fn views(b: &Browser, shown: bool) -> Vec<ViewItem> {
                 blocking: b.blocking(key),
                 styles,
                 theme_styles,
+                site_scripts,
                 zaps,
                 sort_downloads,
                 youtube,
@@ -546,6 +552,7 @@ fn peek_item(b: &Browser) -> Option<PeekItem> {
         blocking: b.blocking_in(private, profile),
         styles: b.styles_in(private, profile),
         theme_styles: b.theme_styles_in(private, profile),
+        site_scripts: b.site_scripts_in(private, profile),
         zaps: b.zaps_in(private, profile),
         sort_downloads: !b.setting_off(crate::browser::pages::SORT_DOWNLOADS),
         youtube: b.setting_on(shield::groups::YOUTUBE_SETTING),
@@ -681,6 +688,7 @@ pub fn snapshot_with(b: &Browser, web_shown: bool, heavy: &HashSet<TabKey>) -> S
         local_servers: b.local_servers.clone(),
         media: b.mini_player(),
         media_polls: b.player.polls(),
+        meet: b.meet_chat(),
         chrome: b.sidebar_chrome(),
         cards: b.pref(browser_core::prefs::SIDEBAR_CARDS),
         tile_shape: browser_core::prefs::TileShape::new(b.pref(browser_core::prefs::SMALL_TILES), b.pref(browser_core::prefs::WIDE_TILES)),

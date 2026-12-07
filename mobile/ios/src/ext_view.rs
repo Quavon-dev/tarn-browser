@@ -144,6 +144,9 @@ pub(crate) fn install_scripts(built: &Built, mtm: MainThreadMarker) {
         if let Some(site) = &built.site_script {
             built.controller.addUserScript(site);
         }
+        for script in &built.user_script_list {
+            built.controller.addUserScript(script);
+        }
         for world in &built.ext.worlds {
             let content = content_world(&world.world, mtm);
             let none = Decisions::default();

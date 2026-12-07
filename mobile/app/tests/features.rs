@@ -323,6 +323,40 @@ fn the_mini_player_follows_the_tab_left_playing_and_sends_its_controls() {
 }
 
 #[test]
+fn a_meet_call_left_shows_its_chat_under_the_mini_player_and_sends_typed_lines() {
+    let (_dir, mut shell) = open();
+    visit(&mut shell, "https://meet.google.com/abc-defg-hij", "Meet");
+    let key = active(&shell);
+    shell.new_tab(None);
+    visit(&mut shell, "https://b.test/", "B");
+    let asked = shell.settle_media(Some(key));
+    let media = command(&asked, "readMedia").unwrap().clone();
+    let meet = command(&asked, "readMeet").expect("a Meet call is asked for its chat").clone();
+    shell.event(
+        key,
+        "mediaState",
+        &json!({ "seq": seq(&media), "url": "https://meet.google.com/abc-defg-hij", "text": r#"{"playing":true,"title":"Call"}"# }),
+        3,
+    );
+    shell.event(key, "meetChat", &json!({ "seq": seq(&meet), "url": "https://meet.google.com/abc-defg-hij", "text": r#"[["Ana","hi"]]"# }), 3);
+    assert_eq!(shell.meet_chat(), Some((key, vec![("Ana".to_owned(), "hi".to_owned())])));
+    let sent = command(&shell.send_meet(key, " hello\u{202e} "), "sendMeet").unwrap().clone();
+    assert_eq!(sent["text"], "hello");
+    shell.event(key, "meetChat", &json!({ "seq": seq(&sent), "url": "https://meet.google.com/abc-defg-hij", "text": r#"[["Ana","hi"],["","hello"]]"# }), 3);
+    assert_eq!(shell.meet_chat().map(|c| c.1.len()), Some(2), "the send answers the chat with the line");
+    let b = active(&shell);
+    assert!(shell.send_meet(key, " ").is_empty() && shell.send_meet(b, "hi").is_empty(), "a blank line, or one for a tab without a Meet call, is not sent");
+    shell.activate(key);
+    assert_eq!(shell.meet_chat(), None, "the tab on screen shows its own chat");
+
+    shell.new_tab(None);
+    visit(&mut shell, "https://music.test/", "Music");
+    let music = active(&shell);
+    shell.new_tab(None);
+    assert!(command(&shell.settle_media(Some(music)), "readMeet").is_none(), "only a Meet call is asked for its chat");
+}
+
+#[test]
 fn a_playing_video_floats_while_its_tab_is_away_and_comes_back_with_it() {
     let (_dir, mut shell) = open();
     visit(&mut shell, "https://video.test/", "Video");
@@ -539,6 +573,31 @@ fn page_world_platforms_run_no_script_a_page_did_not_ask_for() {
     assert!(shell.event(key, "finished", &page, 2).is_empty(), "no probe after a load");
     assert!(shell.offers_reader(), "the reader is offered without a probe");
     assert_eq!(command(&shell.open_reader(), "readArticle").unwrap()["probe"], json!(false));
+}
+
+#[test]
+fn site_scripts_reach_the_component_only_while_both_switches_are_on_and_never_in_private_spaces() {
+    let (_dir, mut shell) = open();
+    visit(&mut shell, "https://a.test/", "A");
+    assert!(shell.save_site_script("document.title = 'x'"));
+    assert_eq!(shell.site_script().map(|s| s.enabled), Some(false), "a new script starts switched off");
+    shell.set_site_script_enabled("a.test", true);
+    assert_eq!(shell.views()[0].site_scripts, json!({}), "site scripts are off in Settings by default");
+    let first = shell.views()[0].load.clone().unwrap().seq;
+    shell.set_setting_on(browser_core::settings::SITE_SCRIPTS, true);
+    assert_eq!(shell.views()[0].site_scripts, json!({ "a.test": "document.title = 'x'" }));
+    assert!(shell.views()[0].load.clone().unwrap().seq > first, "the host's tab loads again with the script");
+    shell.set_site_script_enabled("a.test", false);
+    assert_eq!(shell.views()[0].site_scripts, json!({}));
+    assert!(!shell.save_site_script(&"a".repeat(64 * 1024 + 1)));
+    visit(&mut shell, "https://b.test/", "B");
+    shell.set_site_script_enabled("a.test", true);
+    assert!(shell.site_script().is_none(), "the confirmed host's script switches, not the open tab's");
+    assert!(shell.store().site_script_for(shell.profile_id().unwrap(), "a.test").unwrap().unwrap().enabled);
+    shell.enter_private();
+    visit(&mut shell, "https://a.test/", "A");
+    assert!(shell.site_script().is_none() && !shell.save_site_script("alert(1)"));
+    assert!(shell.views().iter().all(|v| v.site_scripts == json!({})), "never in a private space");
 }
 
 #[test]

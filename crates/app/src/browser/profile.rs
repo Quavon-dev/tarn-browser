@@ -211,7 +211,7 @@ impl Browser {
     }
 
     /// Makes the views of `profiles` again so their pages load with the profile's new style
-    /// script; with `chromium_only`, only Chromium views, which keep the script they were created
+    /// script or site scripts; with `chromium_only`, only Chromium views, which keep the script they were created
     /// with, while WebKit views take it on their next load. Windows never asks: its Chromium
     /// views are restyled in place.
     pub(crate) fn restart_views_of(&mut self, profiles: &[(bool, Id)], chromium_only: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -415,6 +415,7 @@ impl Browser {
             Some(rt) => {
                 rt.overrides.borrow_mut().clear();
                 rt.data.set_site_styles(&crate::themes::page_sheets(&core, private, profile_id));
+                rt.data.set_site_scripts(&[]);
                 if !private {
                     crate::zaps::forget(&own_store);
                     rt.data.set_rule_lists("zaps", None, false);

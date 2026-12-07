@@ -642,6 +642,7 @@ fn page_props(page: NativeView, ui: Ui, item: impl Fn() -> ViewProps + Copy + 's
         .prop("lists", move || json!(item().lists))
         .prop("styles", move || json!(item().styles))
         .prop("themeStyles", move || json!(item().theme_styles))
+        .prop("siteScripts", move || item().site_scripts)
         .prop("zaps", move || json!(item().zaps))
         .prop("sortDownloads", move || json!(item().sort_downloads))
         .prop("safeBrowsing", move || json!(item().safe_browsing))
@@ -895,8 +896,8 @@ fn notice(ui: Ui) -> impl IntoElement {
                                     .map(|name| tarn_nsh_shared::controls::toast_action(name, move || ui.act_on_screen(|s| s.take_translation_action())))
                             }))
                             .child(dynamic(move || {
-                                ui.read(|s| s.can_undo_sort()).then(|| {
-                                    tarn_nsh_shared::controls::toast_action("Undo Sort", move || {
+                                ui.read(|s| s.can_undo_sort().then(|| s.undo_sort_label())).map(|label| {
+                                    tarn_nsh_shared::controls::toast_action(label, move || {
                                         tarn_nsh_shared::motion::resort();
                                         ui.act(|s| {
                                             s.undo_sort();

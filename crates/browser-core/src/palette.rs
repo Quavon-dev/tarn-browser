@@ -102,6 +102,7 @@ pub enum Command {
     Memory,
     CloseDuplicates,
     SiteSettings,
+    EditSiteScript,
     ZapElement,
     ToggleSplitView,
     FocusNextPane,
@@ -156,7 +157,7 @@ pub enum Command {
     OpenSnippets,
 }
 
-pub const COMMANDS: [(&str, &str, Command); 103] = [
+pub const COMMANDS: [(&str, &str, Command); 104] = [
     ("Settings", "preferences options", Command::Settings),
     ("Open File\u{2026}", "local disk html pdf image text document view", Command::OpenFile),
     ("New Tab Group", "group", Command::NewGroup),
@@ -208,6 +209,7 @@ pub const COMMANDS: [(&str, &str, Command); 103] = [
     ("Show Memory Use", "memory ram cpu energy process task manager usage sleep", Command::Memory),
     ("Close Duplicate Tabs", "same page dedupe clean up", Command::CloseDuplicates),
     ("Site Settings", "shield permissions zoom mute clear data", Command::SiteSettings),
+    ("Edit Site Script", "boost javascript js user script custom code", Command::EditSiteScript),
     ("Zap Element", "hide remove element block", Command::ZapElement),
     ("Open in Split View", "open or close side by side tabs grid four", Command::ToggleSplitView),
     ("Focus Next Pane", "split view switch", Command::FocusNextPane),
@@ -350,6 +352,7 @@ impl State {
             ForwardHistory => tab && self.forward,
             ToastAction => self.toast.is_some(),
             SiteSettings | ReloadFromOrigin => tab && !self.no_page,
+            EditSiteScript => tab && !self.no_page && !self.private,
             ReloadInChromium | ReloadInWebKit => tab,
             Reader | SaveForLater | CopyLink | CopyCleanLink | CopyMarkdownLink | CopyTitle | ShowQrCode | Share | SavePdf | ZapElement | BookmarkTab
             | TakeScreenshot | DuplicateTab | PictureInPicture => tab,

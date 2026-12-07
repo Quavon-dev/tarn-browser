@@ -28,6 +28,7 @@ pub enum Script {
     IconLinks,
     Icon,
     Media,
+    Meet,
     Keep,
     Assistant,
     /// The page read for the assistant's Summarize, which a pinch asked for.
@@ -380,6 +381,7 @@ impl<D: Platform> Shell<D> {
             "iconData" => self.icon_event(key, name, data, favicon::normalize(&text(data, "text"))),
             "textFound" => self.text_found(key, data),
             "mediaState" => self.media_answered(key, data),
+            "meetChat" => self.meet_answered(key, data),
             "pictureInPicture" => return self.pip_answered(key, data),
             "translationStep" => return self.translation_answered(key, data),
             "pageKeep" => self.keep_answered(key, data),

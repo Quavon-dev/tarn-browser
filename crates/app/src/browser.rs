@@ -155,6 +155,8 @@ pub(crate) enum Msg {
     /// The selection a tab's menu asked the assistant about: the tab, who asked, the page it was
     /// read from, the raw text and the command.
     AssistantSelection(TabKey, browser_core::assistant::Origin, String, String, Option<String>),
+    /// A link peek's page text for Summarise, with the peek's generation it was read in.
+    PeekSummary(u64, browser_core::assistant::Origin, browser_core::assistant::Pill),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -569,6 +571,7 @@ impl Browser {
                     Msg::Article(key, url, probe, text) => b.on_article(key, url, probe, text, window, cx),
                     Msg::Peek(generation, event) => b.on_peek_event(generation, event, window, cx),
                     Msg::AssistantPill(key, origin, pill) => b.add_read_pill(key, origin, pill, cx),
+                    Msg::PeekSummary(generation, origin, pill) => b.peek_summary(generation, origin, pill, window, cx),
                     Msg::AssistantSelection(key, origin, url, raw, command) => {
                         if browser_core::assistant::read_here(&url, b.tab_url(key).as_deref()) {
                             b.selection_for_assistant(origin, &url, &raw, command, window, cx);

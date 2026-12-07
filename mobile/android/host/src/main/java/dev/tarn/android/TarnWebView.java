@@ -39,6 +39,7 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 
+import androidx.webkit.JavaScriptExecutionWorld;
 import androidx.webkit.ScriptHandler;
 import androidx.webkit.WebSettingsCompat;
 import androidx.webkit.WebViewCompat;
@@ -126,6 +127,7 @@ final class TarnWebView implements NshComponent {
     private int textZoom = 100;
     private Map<String, String> styles = Map.of();
     private String themeStyles = "[]";
+    private String siteScripts = "{}";
     private Map<String, List<String>> zaps = Map.of();
     private boolean sortDownloads;
     private boolean safeBrowsing = true;
@@ -222,6 +224,7 @@ final class TarnWebView implements NshComponent {
             case "active" -> active = !Boolean.FALSE.equals(value);
             case "styles" -> styles = parseStyles(value);
             case "themeStyles" -> themeStyles = value instanceof List<?> list ? new JSONArray(list).toString() : "[]";
+            case "siteScripts" -> siteScripts = value instanceof Map<?, ?> map ? new JSONObject(map).toString() : "{}";
             case "zaps" -> zaps = parseZaps(value);
             case "sortDownloads" -> sortDownloads = Boolean.TRUE.equals(value);
             case "safeBrowsing" -> safeBrowsing = !Boolean.FALSE.equals(value);
@@ -405,11 +408,12 @@ final class TarnWebView implements NshComponent {
     }
 
     private void applyContent() {
-        String key = styles + "|" + zaps + "|" + themeStyles + "|" + youtube + "|" + viewLevel + "|" + level + "|" + levelsJson;
+        String key = styles + "|" + zaps + "|" + themeStyles + "|" + siteScripts + "|" + youtube + "|" + viewLevel + "|" + level + "|" + levelsJson;
         if (web == null || key.equals(appliedContent)) return;
         for (ScriptHandler handler : contentScripts) handler.remove();
         contentScripts.clear();
         appliedContent = key;
+        addSiteScripts();
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return;
         String netflix = Native.tarnPageScript(Native.alwaysVisibleScript(), viewLevel, levelsJson, level);
         if (netflix != null) contentScripts.add(WebViewCompat.addDocumentStartJavaScript(web, netflix, Set.of("https://netflix.com", "https://*.netflix.com")));
@@ -434,6 +438,26 @@ final class TarnWebView implements NshComponent {
             } catch (IllegalArgumentException e) {
                 Hooks.log("no style sheet for host " + host);
             }
+        }
+    }
+
+    /**
+     * The user's site scripts, each in the frames of its own host only and in a world of their own,
+     * never the page's: a WebView without named worlds runs none.
+     */
+    private void addSiteScripts() {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.JS_INJECTION_IN_FRAME_AND_WORLD)) return;
+        String[] scripts = Native.siteScripts(siteScripts, viewLevel, levelsJson, level);
+        if (scripts == null || scripts.length == 0) return;
+        try {
+            JavaScriptExecutionWorld world = WebViewCompat.getExecutionWorld(web, Native.siteScriptWorld());
+            for (int i = 0; i + 1 < scripts.length; i += 2) {
+                String host = scripts[i];
+                contentScripts.add(WebViewCompat.addJavaScriptOnEvent(web, scripts[i + 1], WebViewCompat.INJECTION_EVENT_DOCUMENT_START,
+                        Set.of("https://" + host, "http://" + host), world));
+            }
+        } catch (IllegalArgumentException | UnsupportedOperationException e) {
+            Hooks.log("site scripts not added");
         }
     }
 

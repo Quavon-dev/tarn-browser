@@ -131,6 +131,11 @@ Every shell's web view offers the same operations and reports the same events. T
   again every `media::POLL` only while the shown media plays; its buttons send
   `media::Control::command` (`args` for NSH components). Its title is `text::bounded_title` of the
   page's media title or the tab's title on every client;
+- `meet_chat` and `meet_send`: a Meet call's chat, read with the media while
+  `page_ops::meet_chat_allowed` holds, and a line the user typed under the mini-player
+  (`page_ops::meet_line`), sent to it (threat model S37). NSH components: `readMeet` and `sendMeet`
+  `{text}`, both answered by `meetChat` with only `meet_answer`; Android asks neither, as its WebView has no
+  isolated world to run them in;
 - isolated-world reads for the shell: `icon_links`, `fetch_icon` (NSH components: `readIconLinks`
   and `fetchIcon` with the requesting `page`, `docs/mobile-plan.md` §2), `json_text`, and
   `page_source` for View Page Source (`page_scripts::page_source_script`: the document the tab
@@ -664,8 +669,11 @@ carry with their sizes, the notice and the send and cancel states. `browser_core
 `Command::Ask` and `Command::AskPage` (which also needs a page), offered only when the client sets
 `State::assistant` from `assistant::allowed` and the AI switch (`tabs::Model::assistant_offered`,
 with `assistant_origin` giving the active page's `Origin`). `sidebar::assistant_grouping` and
-`group_as_proposed` are Clean Up's Group with Assistant for a window's current space. Linux, iOS
-and Android share Settings › Extensions & AI, the chat and the grouping run in `tarn_nsh_shared::assistant`
+`group_as_proposed` are Clean Up's Group with Assistant for a window's current space, and
+`assistant_titles`, `retitle_as_proposed` and `tidy_offered` its Tidy Tab Titles for pinned tabs.
+`browser_core::ai_features` holds the switches for what a send may carry beyond the question
+(`AiFeature`), the history pill and `before_send`, which every shell calls before a send or retry.
+Linux, iOS and Android share Settings › Extensions & AI, the chat, the grouping and the renaming run in `tarn_nsh_shared::assistant`
 (`Host` for the shell's store, origin and page text; `Platform` for its secret store, transport
 and whether Ollama works there): providers stream on a background thread and the chat takes what
 arrived once a frame.

@@ -1,0 +1,197 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The assistant's features that send more than a question and what the user attached: each its
+//! own switch per profile on top of AI, off by default (`AGENTS.md` rule 9, threat model S38).
+
+use std::collections::HashSet;
+
+use shield::ShieldLevel;
+use store::{Id, Store};
+
+use crate::assistant::{Origin, Pill, settings};
+
+/// The chat's button that adds matching history, on every client.
+pub const ADD_HISTORY: &str = "Add Matching History";
+
+/// The most history entries one question carries (S38).
+pub const MAX_HISTORY_ENTRIES: usize = 50;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AiFeature {
+    History,
+    TidyTitles,
+    Summary,
+}
+
+impl AiFeature {
+    pub const ALL: [AiFeature; 3] = [AiFeature::History, AiFeature::TidyTitles, AiFeature::Summary];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            AiFeature::History => "history",
+            AiFeature::TidyTitles => "tidy_titles",
+            AiFeature::Summary => "link_summary",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            AiFeature::History => "Chat with history",
+            AiFeature::TidyTitles => "Tidy Tab Titles",
+            AiFeature::Summary => "Summarise link previews",
+        }
+    }
+
+    /// What leaves the device and to whom, as Settings says it beside the switch.
+    pub fn detail(self) -> &'static str {
+        match self {
+            AiFeature::History => {
+                "Adds your history to a question when you press Add Matching History in the chat: at most 50 entries of this profile that match, each a title, an address without query or fragment and a date, sent with the question to the assistant's provider. You can remove them before sending. Never from a private space, a local file, a home-network or Lockdown page, and not while a CLI runs with all access."
+            }
+            AiFeature::TidyTitles => {
+                "Shortens the titles of pinned tabs when you choose Tidy Tab Titles: the site, without a path, and title of each pinned web tab go to the assistant's provider. You see the new titles before they apply and can undo them."
+            }
+            AiFeature::Summary => {
+                "Adds Summarise to a link preview: when you click it, the previewed page's address without query or fragment, its title and text go to the assistant's provider, and the summary shows in the chat. Never for a local file, a home-network page or a private, burner or Lockdown page, and not while a CLI runs with all access."
+            }
+        }
+    }
+
+    /// Whether `profile` may use it now: AI on, the feature switched on, and for history no CLI
+    /// with all access, which would run with what the question carries (S17).
+    pub fn on(self, store: &Store, profile: Id) -> bool {
+        let all_access = || {
+            let provider = settings::provider(store);
+            settings::all_access(store, provider)
+        };
+        store.profile(profile).is_ok_and(|p| p.ai_enabled) && store.ai_feature(profile, self.key()) && (self == AiFeature::TidyTitles || !all_access())
+    }
+
+    /// Whether the feature needs a link preview, which only macOS and Windows offer it from so far.
+    pub fn needs_link_preview(self) -> bool {
+        self == AiFeature::Summary
+    }
+
+    pub fn set(self, store: &Store, profile: Id, on: bool) -> bool {
+        store.set_ai_feature(profile, self.key(), on).is_ok()
+    }
+}
+
+/// Whether a link preview offers Summarise for the page at `url` it shows: its switch is on and
+/// the assistant may read that page, a web page that is no local file or home-network address
+/// (S39). `origin` is the preview's profile and kind with the page's own level.
+pub fn summary_offered(store: &Store, origin: Origin, url: &url::Url) -> bool {
+    matches!(url.scheme(), "http" | "https")
+        && !shield::rules::local_target(url)
+        && crate::assistant::allowed(origin)
+        && AiFeature::Summary.on(store, origin.profile)
+}
+
+/// Takes attached history, and what Summarise gave, out of `session` while their switch is off or
+/// a CLI has all access, before a send or a retry.
+pub fn before_send(store: &Store, session: &mut crate::assistant::Session) {
+    if !AiFeature::History.on(store, session.profile()) {
+        session.drop_history();
+    }
+    if !AiFeature::Summary.on(store, session.profile()) {
+        session.drop_summary();
+    }
+}
+
+/// The profile's history entries that match `query`, searched on the device by title, address and
+/// kept page text, as a pill the user sees and may remove before sending: at most
+/// `MAX_HISTORY_ENTRIES`, web pages only, none of a local file, a home-network address or a host
+/// at Lockdown (`level_of`). `None` when nothing matches.
+pub fn history_pill(store: &Store, profile: Id, query: &str, level_of: impl Fn(&url::Url) -> ShieldLevel) -> Option<Pill> {
+    let query: String = query.trim().chars().take(200).collect();
+    if query.is_empty() {
+        return None;
+    }
+    let recent = crate::library::unique_history(store.history(profile, 5_000).unwrap_or_default());
+    let by_title = crate::library::history_hits(&recent, &query).into_iter().map(|ix| recent[ix].clone());
+    let by_text = store.search_history_text(profile, &query, 200).unwrap_or_default();
+    let sendable = |raw: &str| {
+        url::Url::parse(raw).is_ok_and(|u| matches!(u.scheme(), "http" | "https") && !shield::rules::local_target(&u) && level_of(&u) != ShieldLevel::Lockdown)
+    };
+    let mut seen = HashSet::new();
+    let entries: Vec<(String, String, String)> = by_title
+        .chain(by_text)
+        .filter(|e| seen.insert(e.url.clone()) && sendable(&e.url))
+        .take(MAX_HISTORY_ENTRIES)
+        .map(|e| (crate::text::bounded_title(&e.title), e.url, crate::shield_card::date(e.visited_at)))
+        .collect();
+    (!entries.is_empty()).then_some(Pill::History { query, entries })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn history_is_searched_on_the_device_and_leaves_out_what_must_not_be_sent() {
+        let store = Store::open_in_memory().unwrap();
+        let p = store.create_profile("P", "uuid", false).unwrap().id;
+        for (url, title) in [
+            ("https://reef.test/a?q=secret#x", "Reef guide"),
+            ("http://192.168.1.4/reef", "Router reef"),
+            ("file:///home/me/reef.txt", "reef notes"),
+            ("https://bank.test/reef", "Bank reef"),
+            ("https://other.test/", "Nothing"),
+        ] {
+            store.add_history(p, url, title, 86_400_000, false).unwrap();
+        }
+        for i in 0..80 {
+            store.add_history(p, &format!("https://many.test/reef/{i}"), "reef", 1, false).unwrap();
+        }
+        let level = |u: &url::Url| if u.host_str() == Some("bank.test") { ShieldLevel::Lockdown } else { ShieldLevel::Standard };
+        let Some(Pill::History { query, entries }) = history_pill(&store, p, "  reef ", level) else { panic!("matches") };
+        assert_eq!(query, "reef");
+        assert_eq!(entries.len(), MAX_HISTORY_ENTRIES);
+        assert_eq!(entries[0], ("Reef guide".to_owned(), "https://reef.test/a?q=secret#x".to_owned(), "1970-01-02".to_owned()));
+        assert!(entries.iter().all(|(_, url, _)| !url.contains("192.168") && !url.starts_with("file:") && !url.contains("bank.test")));
+        assert_eq!(history_pill(&store, p, "nowhere", level), None);
+        assert_eq!(history_pill(&store, p, " ", level), None);
+    }
+
+    #[test]
+    fn each_feature_is_off_until_switched_on_needs_ai_and_history_stays_off_with_all_access() {
+        let store = Store::open_in_memory().unwrap();
+        let p = store.create_profile("P", "uuid", false).unwrap().id;
+        for feature in AiFeature::ALL {
+            assert!(!feature.on(&store, p), "{feature:?} is off by default");
+            assert!(feature.set(&store, p, true));
+            assert!(!feature.on(&store, p), "{feature:?} needs the profile's AI");
+        }
+        store.set_profile_ai(p, true).unwrap();
+        assert!(AiFeature::ALL.iter().all(|f| f.on(&store, p)));
+        settings::set_provider(&store, settings::Provider::ClaudeCli);
+        settings::set_all_access(&store, Some(settings::Provider::ClaudeCli));
+        assert!(!AiFeature::History.on(&store, p), "never with CLI all access (S17)");
+        assert!(!AiFeature::Summary.on(&store, p), "never with CLI all access (S17)");
+        assert!(AiFeature::TidyTitles.on(&store, p), "Tidy Tab Titles runs with the CLI's tools off, as grouping does");
+        AiFeature::TidyTitles.set(&store, p, false);
+        assert!(!AiFeature::TidyTitles.on(&store, p));
+    }
+
+    #[test]
+    fn summarise_is_offered_only_for_a_web_page_the_assistant_may_read_with_its_switch_on() {
+        use crate::assistant::ProfileKind;
+        let store = Store::open_in_memory().unwrap();
+        let p = store.create_profile("P", "uuid", false).unwrap().id;
+        store.set_profile_ai(p, true).unwrap();
+        let me = Origin { profile: p, kind: ProfileKind::Normal, level: ShieldLevel::Standard };
+        let page = url::Url::parse("https://news.test/a").unwrap();
+        assert!(!summary_offered(&store, me, &page), "off by default");
+        AiFeature::Summary.set(&store, p, true);
+        assert!(summary_offered(&store, me, &page));
+        for raw in ["file:///Users/me/taxes.pdf", "http://192.168.1.1/", "http://localhost:3000/", "about:blank"] {
+            assert!(!summary_offered(&store, me, &url::Url::parse(raw).unwrap()), "{raw}");
+        }
+        for origin in [Origin { kind: ProfileKind::Private, ..me }, Origin { kind: ProfileKind::Burner, ..me }, Origin { level: ShieldLevel::Lockdown, ..me }] {
+            assert!(!summary_offered(&store, origin, &page), "{origin:?}");
+        }
+        store.set_profile_ai(p, false).unwrap();
+        assert!(!summary_offered(&store, me, &page), "AI off");
+    }
+}

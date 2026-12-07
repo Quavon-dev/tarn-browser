@@ -437,6 +437,10 @@ fn tabs(ui: Ui) -> impl IntoElement {
                         .then(|| pill("Group with Assistant", move || super::assistant::group_tabs(ui)))
                 }))
                 .child(dynamic(move || {
+                    ui.read(|s| browser_core::sidebar::tidy_offered(&s.model, &s.core))
+                        .then(|| pill(browser_core::ai_features::AiFeature::TidyTitles.label(), move || super::assistant::tidy_titles(ui)))
+                }))
+                .child(dynamic(move || {
                     (ui.wide() && ui.read(|s| s.shown_split().is_some())).then(|| {
                         view()
                             .flex_row()
@@ -1778,6 +1782,19 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
                         move || {
                             view()
                                 .gap_2()
+                                .child(framed(group().child(described(
+                                    switch_row(
+                                        "Site scripts",
+                                        move || ui.read_data(|s| s.site_scripts_on()),
+                                        move || {
+                                            ui.act(|s| {
+                                                let on = s.site_scripts_on();
+                                                s.set_setting_on(browser_core::settings::SITE_SCRIPTS, !on)
+                                            })
+                                        },
+                                    ),
+                                    browser_core::settings::SITE_SCRIPTS_NOTE,
+                                ))))
                                 .child(section_with(layout::SiteSection::Overrides.title(), "Shield levels you set for single sites."))
                                 .child(overrides(ui))
                                 .child(section_with("Site answers", "A site you forget asks again next time; Lockdown sites never ask."))

@@ -62,6 +62,8 @@ pub enum Pending {
 pub(crate) struct Props {
     pub(crate) styles: Vec<(String, String)>,
     pub(crate) theme_styles: Vec<(String, String)>,
+    /// The user's site scripts that may run, as (host, JavaScript).
+    pub(crate) site_scripts: Vec<(String, String)>,
     pub(crate) zaps: Vec<(String, String)>,
     pub(crate) sort_downloads: bool,
     pub(crate) lists: Vec<String>,
@@ -115,6 +117,9 @@ pub(crate) struct Built {
     pub(crate) zaps: Option<String>,
     pub(crate) zap_list: Option<Retained<WKContentRuleList>>,
     pub(crate) site_script: Option<Retained<objc2_web_kit::WKUserScript>>,
+    /// The user's site scripts (`page_scripts::site_scripts`) as installed, and their user scripts.
+    pub(crate) user_scripts: Option<Vec<(String, String)>>,
+    pub(crate) user_script_list: Vec<Retained<objc2_web_kit::WKUserScript>>,
     lists: Vec<Retained<WKContentRuleList>>,
     pub(crate) ext: crate::ext_view::ExtView,
     pub(crate) youtube: Option<String>,
@@ -360,6 +365,8 @@ impl Inner {
             zaps: None,
             zap_list: None,
             site_script: None,
+            user_scripts: None,
+            user_script_list: Vec::new(),
             lists: Vec::new(),
             ext: crate::ext_view::ExtView::default(),
             youtube,
@@ -836,6 +843,7 @@ impl NativeComponent for TarnWebView {
                 "lists" => props.lists = crate::filter_lists::groups(value),
                 "styles" => props.styles = crate::scripts::host_map(value).into_iter().filter_map(|(h, v)| Some((h, v.as_str()?.to_owned()))).collect(),
                 "themeStyles" => props.theme_styles = value.map(engine::page_scripts::theme_sheets).unwrap_or_default(),
+                "siteScripts" => props.site_scripts = value.map(engine::page_scripts::site_scripts_prop).unwrap_or_default(),
                 "zaps" => {
                     props.zaps = crate::scripts::host_map(value)
                         .into_iter()

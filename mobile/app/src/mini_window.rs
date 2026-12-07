@@ -61,6 +61,7 @@ impl<D: Platform> Shell<D> {
             lists: props.lists,
             styles: props.styles,
             theme_styles: props.theme_styles,
+            site_scripts: props.site_scripts,
             zaps: props.zaps,
             sort_downloads: props.sort_downloads,
             safe_browsing: props.safe_browsing,

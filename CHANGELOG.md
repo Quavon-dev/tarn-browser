@@ -23,6 +23,18 @@ All notable changes to Tarn are documented in this file. The format is based on
 - A calendar in the sidebar on macOS: turn it on per profile in Settings and Tarn shows today's
   events from your Mac's calendars, after macOS asks once. Nothing leaves the Mac, events stay in
   memory and never show in a private space; a meeting link opens in a new tab.
+- Site scripts on every client: your own JavaScript for a site, run in an isolated world of that
+  site's pages only. Off until you turn on Settings › Protection › Sites › Site scripts, each new
+  or imported script starts switched off, and none runs in a private space or a burner tab.
+- A Google Meet call in the mini-player shows its chat underneath, where you can type a line, on
+  macOS, Windows, Linux and iOS; never in a private space, a burner tab or at Lockdown.
+- The assistant can take matching entries from your history (Add Matching History, at most 50, each
+  shown before you send) and rename your pinned tabs (Tidy Tab Titles, sending only their hosts and
+  titles, undoable), on every client. Each is its own switch in Settings › Extensions & AI, off
+  until you turn it on, and history is never added with CLI all access.
+- On macOS and Windows a link preview can be summarised in the assistant: turn on the summary in
+  Settings › Extensions & AI, then click Summarise in the open preview; nothing is sent before that
+  click, and never for a local file, a home-network page or a private, burner or Lockdown page.
 
 - Linux: a two-finger swipe over the sidebar moves the space list with your fingers and lands on
   the next or previous space; Ctrl-click a Library item to open it and keep the Library open; the

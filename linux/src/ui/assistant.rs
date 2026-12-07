@@ -113,6 +113,23 @@ pub fn panel(ui: Ui) -> View {
         .child(assistant::card(Host(ui), ui.chat, move || ui.assistant.set(false)))
 }
 
+/// Tidy Tab Titles: sends the unnamed pinned tabs' ids, sites and titles and renames them as the
+/// checked answer says, after a confirmation that lists each rename.
+pub fn tidy_titles(ui: Ui) {
+    let Some((space, request)) = read(ui, Browser::assistant_titles).flatten() else {
+        return act(ui, |b| b.show_toast("No pinned web tab to rename", None));
+    };
+    act(ui, |b| b.show_toast("Asking the assistant for shorter titles…", None));
+    assistant::tidy_titles(
+        Host(ui),
+        request,
+        move || read(ui, |b| browser_core::sidebar::grouping_here(&b.model, &b.core, space)) == Some(true),
+        move |renames| read(ui, |b| browser_core::sidebar::retitle_preview(&b.model.tabs, renames)).unwrap_or_default(),
+        move |renames| act(ui, |b| b.apply_assistant_titles(space, &renames)),
+        move |why| act(ui, |b| b.show_toast_as(browser_core::toast::Tone::Warning, why, None)),
+    );
+}
+
 /// Clean Up's Group with Assistant: sends the loose tabs' ids, sites and titles and files them as
 /// the checked answer says, after a confirmation.
 pub fn group_tabs(ui: Ui) {

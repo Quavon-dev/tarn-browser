@@ -218,6 +218,8 @@ pub struct Ui {
     /// The host `css` was read for; the field follows the page to another host.
     css_host: Signal<String>,
     css_error: Signal<Option<String>>,
+    script: Signal<Option<String>>,
+    script_error: Signal<Option<String>>,
     qr: Signal<Option<(Vec<Vec<bool>>, String)>>,
     /// The back or forward list a long press on Back or Forward asked a tab for, shown once.
     page_history: Signal<Option<(TabKey, bool, browser_core::page_history::List)>>,
@@ -534,6 +536,8 @@ pub fn show(ui: Ui, panel: Panel) {
     }
     ui.css.set(None);
     ui.css_error.set(None);
+    ui.script.set(None);
+    ui.script_error.set(None);
     ui.shortcut_edit.set(None);
     ui.confirm.set(None);
     ui.rename.set(String::new());
@@ -720,6 +724,7 @@ fn web_views(ui: Ui) -> View {
                     .prop("blocking", move || item.with(|v| v.blocking.clone()))
                     .prop("styles", move || item.with(|v| v.styles.clone()))
                     .prop("themeStyles", move || item.with(|v| v.theme_styles.clone()))
+                    .prop("siteScripts", move || item.with(|v| v.site_scripts.clone()))
                     .prop("zaps", move || item.with(|v| v.zaps.clone()))
                     .prop("burstsOf", move || JsonValue::from(item.with(|v| v.opener.clone())))
                     .prop("sortDownloads", move || JsonValue::from(item.with(|v| v.sort_downloads)))
@@ -1480,7 +1485,12 @@ fn mini_player(ui: Ui) -> View {
     };
     let polls = computed(move || ui.snap.with(|s| s.media_polls));
     tarn_nsh_shared::mini_player::every(browser_core::media::POLL, move || polls.get(), move || act_quietly(ui, Browser::poll_media));
-    view().px_2().pb_1().child(tarn_nsh_shared::mini_player::mini_player(media, || true, open, move |control| act(ui, |b| b.press_media(control))))
+    let chat = move || ui.snap.with(|s| s.meet.clone());
+    view()
+        .px_2()
+        .pb_1()
+        .child(tarn_nsh_shared::mini_player::mini_player(media, || true, open, move |control| act(ui, |b| b.press_media(control))))
+        .child(tarn_nsh_shared::mini_player::meet_chat(chat, move |key, line| act(ui, |b| b.send_meet(key, &line))))
 }
 
 /// Whether a space is private, and its profile.
@@ -2753,14 +2763,14 @@ pub fn bar() -> View {
     view().flex_row().items_center().gap_2().min_h(px(42.)).pl(px(16.)).pr_2().py_1().mb_2().rounded(px(Theme::radius_control(42.))).surface()
 }
 
-pub(super) fn text_field_multiline(ui: Ui, placeholder: &str) -> nsh_base::Input {
+pub(super) fn text_field_multiline(value: Signal<Option<String>>, name: &str, placeholder: &str) -> nsh_base::Input {
     input()
-        .value(move || ui.css.get().unwrap_or_default())
-        .on_change(move |v: &str| ui.css.set(Some(v.to_owned())))
+        .value(move || value.get().unwrap_or_default())
+        .on_change(move |v: &str| value.set(Some(v.to_owned())))
         .multiline(true)
         .placeholder(placeholder.to_owned())
         .placeholder_color(Theme::faint)
-        .label("Site CSS")
+        .label(name.to_owned())
         .h(px(96.))
         .px(px(10.))
         .py(px(6.))
@@ -3672,6 +3682,8 @@ fn ui_for(window: u64, mut browser: Browser) -> Ui {
         site_more: signal(false),
         css_host: signal(String::new()),
         css_error: signal(None),
+        script: signal(None),
+        script_error: signal(None),
         qr: signal(None),
         page_history: signal(None),
         keys_rev: signal(0),

@@ -93,6 +93,7 @@ impl Browser {
                 crate::tarn_ext::opened(&self.core, profile_id);
             }
             self.apply_site_styles(private, profile_id);
+            crate::site_settings::apply_site_scripts(&self.core, private, profile_id);
             if !private {
                 self.apply_cert_exceptions(profile_id);
             }

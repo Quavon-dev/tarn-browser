@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use nsh_core::prelude::*;
-use tarn_nsh_shared::mini_player::{every, mini_player};
+use tarn_nsh_shared::mini_player::{every, meet_chat, mini_player};
 
 use super::{Screen, Ui};
 
@@ -25,7 +25,9 @@ pub fn bar(ui: Ui, in_sidebar: bool) -> impl IntoElement {
             });
         }
     };
-    let player = mini_player(media, here, open, move |control| ui.act_on_screen(|s| s.press_media(control)));
+    let player = view()
+        .child(mini_player(media, here, open, move |control| ui.act_on_screen(|s| s.press_media(control))))
+        .child(meet_chat(move || here().then(|| ui.read(|s| s.meet_chat())).flatten(), move |key, line| ui.act_on_screen(|s| s.send_meet(key, &line))));
     if in_sidebar {
         view().px_2().pb_2().child(player)
     } else {

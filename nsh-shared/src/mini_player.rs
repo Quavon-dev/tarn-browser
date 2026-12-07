@@ -6,10 +6,12 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use browser_core::media::Control;
+use browser_core::tabs::TabKey;
+use nsh_base::input;
 use nsh_core::platform::Lifecycle;
 use nsh_core::prelude::*;
 
-use crate::controls::{icon_button, icon_size, label, pressable};
+use crate::controls::{icon_button, icon_size, label, pressable, target_size};
 use crate::icons;
 use crate::motion::{GROW, layout, popping_up, reduced};
 use crate::theme::Theme;
@@ -90,6 +92,60 @@ pub fn mini_player(
                 .transition_opacity()
                 .pointer_events(move || if closing.get() { PointerEvents::None } else { PointerEvents::Auto })
                 .child(card)
+        },
+    )
+    .into_element()
+}
+
+/// The chat lines shown under a Meet call.
+const CHAT_SHOWN: usize = 3;
+
+/// The chat of the Meet call the mini-player shows (S37): its tab and latest lines as (sender,
+/// text), and a field whose line `send` gets, with that tab, when the user submits it; another
+/// call starts with an empty field. Nothing while `chat` is `None`.
+pub fn meet_chat(chat: impl Fn() -> Option<(TabKey, Vec<(String, String)>)> + Copy + 'static, send: impl Fn(TabKey, String) + Copy + 'static) -> AnyElement {
+    let draft = signal(String::new());
+    let call = computed(move || chat().map(|c| c.0));
+    effect(move || {
+        call.get();
+        untracked(|| draft.set(String::new()));
+    });
+    let submit = move || {
+        if let Some(key) = call.get_untracked() {
+            send(key, draft.get_untracked());
+            draft.set(String::new());
+        }
+    };
+    when(
+        move || call.get().is_some(),
+        move || {
+            let shown = dynamic(move || {
+                let lines = chat()?.1;
+                let rows: Vec<AnyElement> = lines
+                    .iter()
+                    .skip(lines.len().saturating_sub(CHAT_SHOWN))
+                    .map(|(who, said)| {
+                        let line = if who.is_empty() { said.clone() } else { format!("{who}: {said}") };
+                        label(line).number_of_lines(1_u32).text_color(Theme::muted).into_element()
+                    })
+                    .collect();
+                Some(view().gap_1().children(rows))
+            });
+            let field = input()
+                .value(move || draft.get())
+                .on_change(move |v: &str| draft.set(v.to_owned()))
+                .on_submit(move |_: &str| submit())
+                .placeholder("Message the call")
+                .placeholder_color(Theme::faint)
+                .label("Message the call")
+                .h(px(target_size()))
+                .px(px(8.))
+                .rounded(px(Theme::radius_row()))
+                .bg(Theme::raised())
+                .border_1()
+                .border_color(Theme::hairline())
+                .text_color(Theme::text());
+            view().gap_1().px_2().pt_1().child(shown).child(field)
         },
     )
     .into_element()

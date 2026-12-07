@@ -2363,6 +2363,9 @@ struct Inner {
     handover: RefCell<Option<String>>,
     /// The profile's site style sheets when the view was created (`DataStore::set_site_styles`).
     site_styles: Option<String>,
+    /// The profile's site scripts when the view was created (`DataStore::set_site_scripts`).
+    #[cfg(target_os = "macos")]
+    site_scripts: RefCell<Vec<String>>,
     gated: Cell<bool>,
     /// The profile's hold while its extensions' network rules load (`DataStore::hold_loads`).
     extension_rules: crate::load_gate::LoadGate,
@@ -2380,6 +2383,7 @@ impl WebView {
         }
         super::cookies::attach(data);
         let inner = Self::inner(host, String::new(), String::new(), data.site_styles(), data.extension_rules_gate(), sink);
+        *inner.site_scripts.borrow_mut() = data.site_scripts();
         inner.tab.inspectable.set(inspectable);
         let _ = inner.tab.downloads.set(data.downloads());
         let weak = Rc::downgrade(&inner);
@@ -2582,6 +2586,8 @@ impl WebView {
             first_link: Cell::new(false),
             handover: RefCell::new(None),
             site_styles,
+            #[cfg(target_os = "macos")]
+            site_scripts: RefCell::default(),
             gated: Cell::new(false),
             extension_rules,
             dead: Cell::new(false),
@@ -2707,7 +2713,11 @@ impl WebView {
             let page_world = !self.0.tab.lockdown_view.get();
             #[cfg(target_os = "macos")]
             let page_world = false;
-            if self.0.site_styles.is_some() || handover.is_some() || page_world || tarn {
+            #[cfg(target_os = "macos")]
+            let site_scripts = self.0.site_scripts.borrow().clone();
+            #[cfg(windows)]
+            let site_scripts = if page_world { crate::data_store_windows::site_scripts_of(&self.0.tab.profile) } else { Vec::new() };
+            if self.0.site_styles.is_some() || handover.is_some() || page_world || tarn || !site_scripts.is_empty() {
                 // The page agent runs new-document scripts only once the Page domain is enabled.
                 steps.push(("Page.enable", "{}".into(), None));
             }
@@ -2717,6 +2727,11 @@ impl WebView {
                     handover_step = Some(steps.len());
                 }
                 steps.push((ADD_SCRIPT, format!("{{\"source\":{},\"worldName\":\"tarn\"}}", js_string(&source)), None));
+            }
+            // The user's own scripts (S34), in a world of their own; never in a Lockdown view.
+            for source in site_scripts {
+                let world = crate::page_scripts::SITE_SCRIPT_WORLD;
+                steps.push((ADD_SCRIPT, format!("{{\"source\":{},\"worldName\":\"{world}\"}}", js_string(&source)), None));
             }
             // Page-world scripts, as WebKit's: they must change what the page itself sees. Both are
             // compiled in and hold no bridge to the shell (S24).
@@ -2950,6 +2965,14 @@ impl WebView {
 
     pub fn media_state(&self, done: impl Fn(String) + 'static) {
         self.read_isolated(&crate::page_scripts::media_state_script(), done);
+    }
+
+    pub fn meet_chat(&self, done: impl Fn(String) + 'static) {
+        self.read_isolated(&crate::page_scripts::meet_chat_script(), done);
+    }
+
+    pub fn meet_send(&self, text: &str, done: impl Fn(String) + 'static) {
+        self.read_isolated(&crate::page_scripts::meet_send_script(text), done);
     }
 
     /// Only `play` runs as the user's gesture, which the page needs to start media; a pause or seek

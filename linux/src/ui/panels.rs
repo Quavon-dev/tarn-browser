@@ -232,8 +232,8 @@ fn clear_site(ui: Ui, host: &str) -> AnyElement {
 }
 
 fn site_extras(ui: Ui, host: &str) -> View {
-    let Some((css, (spaces, routed), zaps, zappable, private)) =
-        read(ui, |b| (b.site_css(), b.route_choices(host), b.zapped(Some(host)), b.zappable(), b.model.private()))
+    let Some((css, (spaces, routed), zaps, zappable, private, (script, scripts_on))) =
+        read(ui, |b| (b.site_css(), b.route_choices(host), b.zapped(Some(host)), b.zappable(), b.model.private(), (b.site_script(), b.site_scripts_on())))
     else {
         return view();
     };
@@ -241,11 +241,13 @@ fn site_extras(ui: Ui, host: &str) -> View {
         ui.css.set(Some(css));
         ui.css_host.set(host.to_owned());
         ui.css_error.set(None);
+        ui.script.set(Some(script.as_ref().map(|s| s.js.clone()).unwrap_or_default()));
+        ui.script_error.set(None);
     }
     let mut routes = vec![(None, "Any Space".to_owned())];
     routes.extend(spaces.into_iter().map(|(id, name)| (Some(id), name)));
     let route_host = host.to_owned();
-    let editor = super::text_field_multiline(ui, "body { font-size: 18px }");
+    let editor = super::text_field_multiline(ui.css, "Site CSS", "body { font-size: 18px }");
     let save = move || {
         let css = ui.css.get_untracked().unwrap_or_default();
         let mut result = Ok(());
@@ -270,6 +272,9 @@ fn site_extras(ui: Ui, host: &str) -> View {
         .child(editor)
         .child(view().flex_row().justify_end().child(pill("Save", save)));
     if !private {
+        out = out.child(site_script(ui, host, script, scripts_on));
+    }
+    if !private {
         out = out.child(view().flex_row().items_center().gap_2().child(label("Always open in").flex_1()).child(segmented(
             "site-route",
             routes,
@@ -284,6 +289,38 @@ fn site_extras(ui: Ui, host: &str) -> View {
         })));
     }
     out.children(hidden)
+}
+
+/// The site's own script (S34): its editor, and a switch that asks before turning it on.
+fn site_script(ui: Ui, host: &str, script: Option<store::SiteScript>, scripts_on: bool) -> View {
+    let save = move || {
+        let js = ui.script.get_untracked().unwrap_or_default();
+        let mut result = Ok(());
+        act(ui, |b| result = b.save_site_script(&js));
+        ui.script_error.set(result.err());
+    };
+    let error = ui.script_error.get_untracked();
+    let note = browser_core::settings::site_script_note(scripts_on, script.as_ref(), host);
+    let mut out = view().flex_col().gap_2().child(small(error.clone().unwrap_or_else(|| "Site script".to_owned())).text_color(if error.is_some() {
+        Theme::warning()
+    } else {
+        Theme::muted()
+    }));
+    if let Some(on) = script.map(|s| s.enabled) {
+        let host = host.to_owned();
+        out = out.child(crate::controls::switch(on, "Run this site's script", move || {
+            if on {
+                return act(ui, |b| b.set_site_script_enabled(&host, false));
+            }
+            let warning = browser_core::settings::site_script_warning(&host);
+            let confirmed = host.clone();
+            tarn_nsh_shared::controls::secure_confirm(format!("Turn on the script for {host}?"), warning, "Turn On", move || {
+                act(ui, |b| b.set_site_script_enabled(&confirmed, true));
+            });
+        }));
+    }
+    out.child(super::text_field_multiline(ui.script, "Site script", "document.title = 'Hello'"))
+        .child(view().flex_row().items_center().gap_2().child(small(note).flex_1().text_color(Theme::muted())).child(pill("Save", save)))
 }
 
 /// A page's row; with a `detail` line, the host follows it there, so the title keeps the row's width.
@@ -738,13 +775,18 @@ fn tab_panel(ui: Ui) -> AnyElement {
 
 fn organize_panel(ui: Ui) -> AnyElement {
     use browser_core::sidebar::{ORGANIZE, Organize, organize};
-    let Some((cleanable, assistant, keymap)) = read(ui, |b| {
-        (browser_core::sidebar::cleanable(&b.model), b.model.assistant_offered(&b.core, None), shortcuts::keymap(&shortcuts::stored(&b.core.disk)))
+    let Some((cleanable, assistant, tidy, keymap)) = read(ui, |b| {
+        (
+            browser_core::sidebar::cleanable(&b.model),
+            b.model.assistant_offered(&b.core, None),
+            browser_core::sidebar::tidy_offered(&b.model, &b.core),
+            shortcuts::keymap(&shortcuts::stored(&b.core.disk)),
+        )
     }) else {
         return view().into_element();
     };
     let group_keys = keymap.iter().find(|(_, a)| *a == Action::NewGroup).map(|(k, _)| shortcuts::display(k));
-    let rows = organize(cleanable, assistant).into_iter().map(move |(name, o)| {
+    let rows = organize(cleanable, assistant, tidy).into_iter().map(move |(name, o)| {
         let keys = if o == Organize::NewGroup { group_keys.clone() } else { None };
         menu_row(name, keys, move || {
             ui.panel.set(Panel::None);
@@ -756,6 +798,7 @@ fn organize_panel(ui: Ui) -> AnyElement {
                     act(ui, Browser::clean_up_tabs);
                 }
                 Organize::GroupWithAssistant => super::assistant::group_tabs(ui),
+                Organize::TidyTitles => super::assistant::tidy_titles(ui),
             }
         })
     });
@@ -885,6 +928,7 @@ fn choice_row(name: &str, checked: bool, keys: Option<String>, press: impl Fn() 
 
 fn address_panel(ui: Ui) -> AnyElement {
     let site = ui.snap.with(|s| !s.host.is_empty());
+    let private = read(ui, |b| b.model.private()).unwrap_or(true);
     let paste =
         menu_row("Paste and Go", None, move || super::paste_and_go(ui)).disabled(move || !ui.pasteable.get()).disabled_style(|s| s.text_color(Theme::faint()));
     popover()
@@ -894,7 +938,11 @@ fn address_panel(ui: Ui) -> AnyElement {
                 .child(super::tools::copy_row(ui, "Copy Clean Link", Command::CopyCleanLink))
                 .child(paste),
         )
-        .children(site.then(|| group().child(menu_row("Site Settings…", None, move || show(ui, Panel::Shield)))))
+        .children(site.then(|| {
+            group()
+                .child(menu_row("Site Settings…", None, move || show(ui, Panel::Shield)))
+                .children((!private).then(|| menu_row("Edit Site Script…", None, move || super::tools::edit_site_script(ui))))
+        }))
         .into_element()
 }
 
