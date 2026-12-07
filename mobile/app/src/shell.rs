@@ -1036,14 +1036,16 @@ impl<D: Platform> Shell<D> {
     /// Adds or updates the spaces of a shared file (`Core::import_spaces`) and shows the first; the
     /// tabs an update removed are let go.
     pub fn import_spaces(&mut self, profile: Id, shared: &[browser_core::space_share::Shared], update: bool) {
-        let ids = match self.core.import_spaces(profile, shared, update) {
-            Ok(ids) => ids,
-            Err(e) => return self.toast_as(browser_core::toast::Tone::Warning, e.into()),
-        };
-        let Some(&id) = ids.first() else { return };
+        let result = self.core.import_spaces(profile, shared, update);
         for key in self.tabs_gone() {
             self.forget(key);
         }
+        self.model.reload_spaces(&self.core);
+        let ids = match result {
+            Ok(ids) => ids,
+            Err((_, notice)) => return self.toast_as(browser_core::toast::Tone::Warning, notice),
+        };
+        let Some(&id) = ids.first() else { return };
         self.show_space(false, id);
     }
 

@@ -42,12 +42,13 @@ impl Browser {
 
     /// Adds or updates the spaces of a shared file (`Core::import_spaces`) and shows the first.
     pub fn import_spaces(&mut self, profile: Id, shared: &[browser_core::space_share::Shared], update: bool) {
-        let ids = match self.core.import_spaces(profile, shared, update) {
+        let result = self.core.import_spaces(profile, shared, update);
+        self.sync_shared();
+        let ids = match result {
             Ok(ids) => ids,
-            Err(e) => return self.show_toast_as(browser_core::toast::Tone::Warning, e, None),
+            Err((_, notice)) => return self.show_toast_as(browser_core::toast::Tone::Warning, notice, None),
         };
         let Some(&id) = ids.first() else { return };
-        self.sync_shared();
         if let Some(ix) = self.model.spaces.iter().position(|s| !s.private && s.space.id == id) {
             self.switch_space_by_user(ix);
         }

@@ -27,6 +27,8 @@ const VERSION: u32 = 1;
 /// A file holding several spaces, which a Tarn that only knows `VERSION` refuses as a newer file.
 const MANY: u32 = 2;
 const MAX_SPACES: usize = 100;
+/// Local spaces an update dialog names before it counts the rest.
+const MAX_NAMED: usize = 5;
 const MAX_FILE: usize = 1024 * 1024;
 /// Folders and pinned tabs together.
 const MAX_ITEMS: usize = 2_000;
@@ -144,10 +146,17 @@ pub fn plan(store: &Store, profile_id: Id, profile: &str, shared: &[Shared]) -> 
             let profile = crate::text::bounded_title(profile);
             let detail = match updating {
                 0 => format!("{what}. They are added as new spaces to the profile “{profile}”. Their pages load only when you open them."),
-                n => format!(
-                    "{what}. Updating changes the {} you imported before: each gets this file's name, icon and colour, the pinned tabs and folders it lists, and loses the ones it no longer lists; the others are added to “{profile}”. Or add them all as new spaces.",
-                    plural(n, "space")
-                ),
+                n => {
+                    let mut names: Vec<String> = existing.iter().flatten().take(MAX_NAMED).map(|l| format!("“{}”", crate::text::bounded_title(l))).collect();
+                    if n > MAX_NAMED {
+                        names.push(format!("and {} more", n - MAX_NAMED));
+                    }
+                    format!(
+                        "{what}. Updating changes your {}: {}. Each gets this file's name, icon and colour, the pinned tabs and folders it lists, and loses the ones it no longer lists; the others are added to “{profile}”. Or add them all as new spaces.",
+                        plural(n, "space"),
+                        names.join(", ")
+                    )
+                }
             };
             (format!("Import {}?", plural(shared.len(), "space")), detail)
         }
@@ -413,9 +422,19 @@ pub fn target(model: &crate::tabs::Model, store: &Store) -> Option<(Id, String)>
 impl<D: WebsiteData> Core<D> {
     /// Imports each of `shared`, one file's spaces, as `import_space` does: with `update`, a space
     /// an earlier import of that file made is updated and the others are added. Returns the
-    /// spaces in the file's order; one that fails stops the rest, and the earlier ones stay.
-    pub fn import_spaces(&self, profile_id: Id, shared: &[Shared], update: bool) -> Result<Vec<Id>, &'static str> {
-        shared.iter().map(|s| self.import_space(profile_id, s, update.then(|| existing(&self.disk, profile_id, s).map(|e| e.0)).flatten())).collect()
+    /// spaces in the file's order. A space that fails stops the rest and the earlier ones stay:
+    /// the error holds how many were done, which the shell must show, and the notice to say.
+    pub fn import_spaces(&self, profile_id: Id, shared: &[Shared], update: bool) -> Result<Vec<Id>, (usize, String)> {
+        let mut done = Vec::new();
+        for s in shared {
+            let id = update.then(|| existing(&self.disk, profile_id, s).map(|e| e.0)).flatten();
+            match self.import_space(profile_id, s, id) {
+                Ok(id) => done.push(id),
+                Err(e) if done.is_empty() => return Err((0, e.to_owned())),
+                Err(e) => return Err((done.len(), format!("{e} {} of {} were done.", done.len(), plural(shared.len(), "space")))),
+            }
+        }
+        Ok(done)
     }
 
     /// Adds `shared` as a new space of the lasting profile `profile_id`, or with `update` makes
@@ -627,9 +646,12 @@ mod tests {
         let target = core.disk.create_profile("Target", "target", false).unwrap().id;
         let plan = plan(&core.disk, target, "Target", &shared);
         assert!(!plan.updates && plan.title.starts_with(&format!("Import {} spaces?", shared.len())));
+        assert!(!plan.detail.contains("Updating"));
         let made = core.import_spaces(target, &shared, false).unwrap();
         assert_eq!(made.len(), shared.len());
-        assert!(self::plan(&core.disk, target, "Target", &shared).updates);
+        let update = self::plan(&core.disk, target, "Target", &shared);
+        assert!(update.updates);
+        assert!(update.detail.contains("“Work”") && update.detail.contains("“Play”"), "the dialog names the spaces it changes: {}", update.detail);
         let before = core.disk.spaces(target).unwrap().len();
         assert_eq!(core.import_spaces(target, &shared, true).unwrap(), made, "an update keeps the spaces the first import made");
         assert_eq!(core.disk.spaces(target).unwrap().len(), before);
@@ -640,6 +662,21 @@ mod tests {
         assert_eq!(single[0].id, shared.iter().find(|s| s.name == "Work").unwrap().id, "both files name a space alike");
         assert!(export_all(&core.disk, &[], profile).is_err());
         assert_eq!(file_name_all("Work/Home"), "Work-Home spaces.tarnspace");
+    }
+
+    #[test]
+    fn an_update_names_at_most_five_of_the_spaces_it_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = TestCore::open(dir.path(), false);
+        let profile = core.disk.profiles().unwrap()[0].id;
+        for n in 0..7 {
+            core.disk.create_space(profile, &format!("Space {n}"), "").unwrap();
+        }
+        let spaces: Vec<SpaceRef> = core.disk.spaces(profile).unwrap().into_iter().map(|space| SpaceRef { private: false, space }).collect();
+        let shared = read(export_all(&core.disk, &spaces, profile).unwrap().as_bytes()).unwrap();
+        let plan = plan(&core.disk, profile, "Mine", &shared);
+        assert_eq!(plan.detail.matches('“').count(), MAX_NAMED + 1, "five names and the profile: {}", plan.detail);
+        assert!(plan.detail.contains(&format!("and {} more", shared.len() - MAX_NAMED)));
     }
 
     #[test]

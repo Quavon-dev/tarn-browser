@@ -105,12 +105,16 @@ impl Browser {
     }
 
     fn add_shared_spaces(&mut self, profile: Id, shared: &[Shared], update: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let ids = match self.core.import_spaces(profile, shared, update) {
+        let result = self.core.import_spaces(profile, shared, update);
+        self.reload_spaces();
+        let ids = match result {
             Ok(ids) => ids,
-            Err(e) => return self.show_toast(e, None, cx),
+            Err((_, notice)) => {
+                Self::sync_other_windows(cx);
+                return self.show_toast(notice, None, cx);
+            }
         };
         let Some(&id) = ids.first() else { return };
-        self.reload_spaces();
         if let Some(ix) = self.model.spaces.iter().position(|s| !s.private && s.space.id == id).filter(|ix| *ix != self.model.space_ix) {
             self.switch_space(ix, window, cx);
         }
