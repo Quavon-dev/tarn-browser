@@ -370,12 +370,12 @@ icons and brand mark are `crates/ui`'s own files. Deviations:
   place of snapshots, or step down the tab list when the Keyboard Shortcuts sheet's Ctrl+Tab choice says so.
   NSH 0.5 reports no key release, so the shell asks GDK whether Ctrl is still held and switches
   once it is not (`linux/src/ui/switcher.rs`); Return or a click switches, Esc cancels.
-- A two-finger horizontal swipe over the sidebar switches to the previous or next space, never
-  towards one that does not exist (`linux/src/browser/swipe.rs`, through NSH `on_wheel` point
-  deltas; mouse wheel lines are ignored). A gesture ends after 200 ms without scrolling and the
-  list does not yet follow the fingers and spring back as with macOS `gestures::follow`, because
-  NSH 0.5 does not pass GDK's scroll-stop event to `on_wheel` (`docs/port-backlog.md`). The direction follows the content, so it matches
-  the fingers with natural scrolling on. Settings › Browsing › Tabs › Touchpad gestures turns it off
+- A two-finger horizontal swipe over the sidebar moves the space list with the fingers and, when
+  they lift, lands on the previous or next space or springs back, never towards one that does not
+  exist (`browser_core::sidebar::WheelPan` over the `Pan` macOS uses; `linux/src/browser/swipe.rs`, through NSH
+  `on_wheel` point deltas; mouse wheel lines are ignored). NSH 0.5 does not pass GDK's scroll-stop
+  event to `on_wheel`, so a gesture ends after 200 ms without scrolling. The direction follows the
+  content, so it matches the fingers with natural scrolling on. Settings › Browsing › Tabs › Touchpad gestures turns it off
   (`browser_core::prefs::GESTURES`, on by default as on macOS).
 - Settings › Browsing › Tabs also has "New tab opens" and "After closing a tab" from `browser_core::prefs`,
   with the macOS defaults.

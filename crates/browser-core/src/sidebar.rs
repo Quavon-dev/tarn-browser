@@ -421,7 +421,8 @@ pub enum Step {
 }
 
 const SWIPE_THRESHOLD: f32 = 60.;
-const SWIPE_GAP: Duration = Duration::from_millis(200);
+/// A pause in wheel events that ends one gesture and lets the next start.
+pub const SWIPE_GAP: Duration = Duration::from_millis(200);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
@@ -479,6 +480,103 @@ impl Swipe {
         self.armed = false;
         Some(if (self.dx > 0.) != self.natural { Step::Next } else { Step::Previous })
     }
+}
+
+/// Past this share of the sidebar's width, or flung faster than `FLING` points a step, a released
+/// drag switches space; `ENGAGE` points of mostly horizontal travel start the drag.
+const COMMIT: f32 = 0.35;
+const FLING: f32 = 12.;
+const ENGAGE: f32 = 10.;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Drag {
+    /// Where the fingers have moved the list, positive to the right.
+    Follow(f32),
+    Release(Option<Step>),
+}
+
+/// Tracks a two-finger swipe that the sidebar's list follows until the fingers lift.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Pan {
+    dx: f32,
+    dy: f32,
+    speed: f32,
+    armed: bool,
+    engaged: bool,
+    inverted: bool,
+}
+
+impl Pan {
+    pub fn new(natural: bool) -> Self {
+        Pan { inverted: !natural, ..Pan::default() }
+    }
+
+    pub fn feed(&mut self, phase: Phase, dx: f32, dy: f32, width: f32) -> Option<Drag> {
+        match phase {
+            Phase::Started => {
+                *self = Pan { armed: true, ..Pan::new(!self.inverted) };
+                None
+            }
+            Phase::Ended => {
+                let release = self.engaged.then(|| Drag::Release(release(self.dx, self.speed, width)));
+                *self = Pan::new(!self.inverted);
+                release
+            }
+            Phase::Moved if self.armed => {
+                let x = if self.inverted { -dx } else { dx };
+                self.dx += x;
+                self.dy += dy;
+                self.speed = x;
+                if !self.engaged {
+                    self.engaged = self.dx.abs() >= ENGAGE && self.dx.abs() >= 2. * self.dy.abs();
+                    self.armed = self.engaged || self.dy.abs() < ENGAGE;
+                }
+                self.engaged.then_some(Drag::Follow(self.dx))
+            }
+            Phase::Moved => None,
+        }
+    }
+}
+
+/// A `Pan` fed by wheel events that carry no touch phases (NSH 0.5 on Linux): the first event
+/// after a pause of `SWIPE_GAP` starts a gesture, and such a pause ends it (`paused`).
+#[derive(Clone, Copy, Debug)]
+pub struct WheelPan {
+    pan: Pan,
+    last: Option<Instant>,
+}
+
+impl WheelPan {
+    pub fn new(natural: bool) -> Self {
+        WheelPan { pan: Pan::new(natural), last: None }
+    }
+
+    pub fn feed(&mut self, dx: f32, dy: f32, at: Instant, width: f32) -> Option<Drag> {
+        if self.last.is_none_or(|last| at.saturating_duration_since(last) > SWIPE_GAP) {
+            self.pan.feed(Phase::Started, 0., 0., width);
+        }
+        self.last = Some(at);
+        self.pan.feed(Phase::Moved, dx, dy, width)
+    }
+
+    /// Ends the gesture once the wheel has been still for `SWIPE_GAP`; `None` before then.
+    pub fn paused(&mut self, at: Instant, width: f32) -> Option<Drag> {
+        if self.last.is_none_or(|last| at.saturating_duration_since(last) < SWIPE_GAP) {
+            return None;
+        }
+        self.last = None;
+        self.pan.feed(Phase::Ended, 0., 0., width)
+    }
+}
+
+fn release(dx: f32, speed: f32, width: f32) -> Option<Step> {
+    let commit = dx.abs() > COMMIT * width || (speed * dx > 0. && speed.abs() > FLING);
+    commit.then_some(if dx < 0. { Step::Next } else { Step::Previous })
+}
+
+/// Where the list sits for a pull of `offset`: it never leaves its place towards a missing space.
+pub fn follow(offset: f32, width: f32, neighbour: bool) -> f32 {
+    if neighbour { offset.clamp(-width, width) } else { 0. }
 }
 
 /// Where the list of the space switched to starts its spring, `width` away on the side it comes
@@ -741,6 +839,71 @@ mod tests {
     }
 
     use super::*;
+
+    fn pan(pan: &mut Pan, phase: Phase, x: f32, y: f32) -> Option<Drag> {
+        pan.feed(phase, x, y, 200.)
+    }
+
+    #[test]
+    fn the_list_follows_a_horizontal_drag_and_commits_past_the_threshold() {
+        let mut p = Pan::default();
+        assert_eq!(pan(&mut p, Phase::Moved, -30., 0.), None, "momentum without a started gesture");
+        pan(&mut p, Phase::Started, 0., 0.);
+        assert_eq!(pan(&mut p, Phase::Moved, -6., 0.), None);
+        assert_eq!(pan(&mut p, Phase::Moved, -6., 1.), Some(Drag::Follow(-12.)));
+        assert_eq!(pan(&mut p, Phase::Moved, -60., 0.), Some(Drag::Follow(-72.)));
+        assert_eq!(pan(&mut p, Phase::Moved, -2., 0.), Some(Drag::Follow(-74.)));
+        assert_eq!(pan(&mut p, Phase::Ended, 0., 0.), Some(Drag::Release(Some(Step::Next))));
+        assert_eq!(pan(&mut p, Phase::Moved, -30., 0.), None);
+
+        pan(&mut p, Phase::Started, 0., 0.);
+        pan(&mut p, Phase::Moved, 40., 0.);
+        pan(&mut p, Phase::Moved, -2., 0.);
+        assert_eq!(pan(&mut p, Phase::Ended, 0., 0.), Some(Drag::Release(None)), "short and slow springs back");
+    }
+
+    #[test]
+    fn a_fling_commits_and_natural_scrolling_off_flips_the_drag() {
+        let mut p = Pan::new(false);
+        pan(&mut p, Phase::Started, 0., 0.);
+        assert_eq!(pan(&mut p, Phase::Moved, -20., 0.), Some(Drag::Follow(20.)));
+        assert_eq!(pan(&mut p, Phase::Ended, 0., 0.), Some(Drag::Release(Some(Step::Previous))));
+        assert_eq!(release(-20., 15., 200.), None, "flung back towards the rest point");
+        assert_eq!(release(-71., 0., 200.), Some(Step::Next));
+    }
+
+    #[test]
+    fn vertical_scrolls_never_engage_the_drag() {
+        let mut p = Pan::default();
+        pan(&mut p, Phase::Started, 0., 0.);
+        assert_eq!(pan(&mut p, Phase::Moved, 4., 12.), None);
+        assert_eq!(pan(&mut p, Phase::Moved, -150., 0.), None);
+        assert_eq!(pan(&mut p, Phase::Ended, 0., 0.), None);
+        pan(&mut p, Phase::Started, 0., 0.);
+        assert_eq!(pan(&mut p, Phase::Moved, 12., 7.), None);
+    }
+
+    #[test]
+    fn wheel_pauses_start_and_end_a_drag() {
+        let t = Instant::now();
+        let ms = |n| t + Duration::from_millis(n);
+        let mut w = WheelPan::new(true);
+        assert_eq!(w.feed(-40., 0., ms(0), 200.), Some(Drag::Follow(-40.)));
+        assert_eq!(w.feed(-40., 0., ms(10), 200.), Some(Drag::Follow(-80.)));
+        assert_eq!(w.paused(ms(100), 200.), None, "still scrolling");
+        assert_eq!(w.paused(ms(210), 200.), Some(Drag::Release(Some(Step::Next))));
+        assert_eq!(w.paused(ms(500), 200.), None, "ended once");
+        assert_eq!(w.feed(-20., 0., ms(600), 200.), Some(Drag::Follow(-20.)), "a new gesture starts from rest");
+        assert_eq!(w.feed(-20., 0., ms(1000), 200.), Some(Drag::Follow(-20.)), "a pause starts another");
+        assert_eq!(WheelPan::new(false).feed(40., 0., ms(0), 200.), Some(Drag::Follow(-40.)), "deltas that follow the content");
+    }
+
+    #[test]
+    fn the_list_moves_only_towards_a_space_that_exists() {
+        assert_eq!(follow(80., 200., false), 0.);
+        assert_eq!(follow(-80., 200., true), -80.);
+        assert_eq!(follow(-500., 200., true), -200.);
+    }
     use crate::TestCore;
 
     #[test]

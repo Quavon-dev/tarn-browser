@@ -290,9 +290,8 @@ pub(super) fn link_row(ui: Ui, link: Link, detail: Option<String>) -> nsh_base::
     let host = url::Url::parse(&link.url).ok().and_then(|u| u.host_str().map(str::to_owned)).unwrap_or_default();
     let (open, new) = (link.url.clone(), link.url.clone());
     let press = move || {
-        ui.panel.set(Panel::None);
         let url = open.clone();
-        act(ui, move |b| b.open_url(&url));
+        super::library::open_item(ui, move |b| b.open_url(&url));
     };
     let row = match detail {
         None => library_row(ui, link.url.clone(), &host, link.name, press),
@@ -356,11 +355,7 @@ fn history_panel(ui: Ui) -> AnyElement {
         .into_iter()
         .map(|(serial, name, url)| {
             let host = url::Url::parse(&url).ok().and_then(|u| u.host_str().map(str::to_owned)).unwrap_or_default();
-            library_row(ui, name.clone(), &host, name, move || {
-                ui.panel.set(Panel::None);
-                act(ui, |b| b.reopen_closed(serial));
-            })
-            .into_element()
+            library_row(ui, name.clone(), &host, name, move || super::library::open_item(ui, move |b| b.reopen_closed(serial))).into_element()
         })
         .collect();
     let closed = (!closed.is_empty())
@@ -706,9 +701,9 @@ fn tab_rows(ui: Ui, key: browser_core::tabs::TabKey, items: Vec<tab_menu::Item>,
 
 fn tab_panel(ui: Ui) -> AnyElement {
     let menu = ui.tab_menu.get_untracked();
-    let (folders, spaces, burner, article) = ui.snap.with(|s| (s.folders.clone(), s.spaces.clone(), s.burner, s.article));
+    let (folders, spaces, burner) = ui.snap.with(|s| (s.folders.clone(), s.spaces.clone(), s.burner));
     let labels: Vec<(usize, String)> = spaces.iter().map(|s| (s.ix, s.label.clone())).collect();
-    let Some((key, active, name, kind, duplicates, keymap, state)) = read(ui, |b| {
+    let Some((key, active, name, kind, keymap, state)) = read(ui, |b| {
         let key = menu.filter(|k| b.model.tab(*k).is_some()).or(b.model.active)?;
         let tab = b.model.tab(key)?;
         Some((
@@ -716,7 +711,6 @@ fn tab_panel(ui: Ui) -> AnyElement {
             b.model.active == Some(key),
             crate::snapshot::tab_label(tab, b, key),
             tab.kind,
-            !b.duplicate_tabs().is_empty(),
             shortcuts::keymap(&shortcuts::stored(&b.core.disk)),
             tab_state(b, key, &labels)?,
         ))
@@ -727,40 +721,20 @@ fn tab_panel(ui: Ui) -> AnyElement {
     let keys = move |action: Action| keymap.iter().find(|(_, a)| *a == action).map(|(k, _)| shortcuts::display(k));
     let folder_buttons: Vec<AnyElement> =
         folders.into_iter().map(|(id, name)| pill(name, move || act(ui, |b| b.move_to_folder(key, id))).into_element()).collect();
-    let tool = |name: &'static str, command: Command, action: Option<Action>| {
-        menu_row(name, action.and_then(&keys), move || super::tools::run_from_menu(ui, command.clone())).into_element()
-    };
     let rename =
         (kind != TabKind::Tile).then(|| rename_row(ui, format!("tab {}-{}", key.private, key.id), &name, move |name| act(ui, |b| b.rename_tab(key, &name))));
-    let page_rows = active.then(|| {
-        let mut rows = vec![tool("Show QR Code", Command::ShowQrCode, None), tool("Save for Later", Command::SaveForLater, None)];
-        if article {
-            let shown = ui.snap.with_untracked(|s| s.reader.is_some());
-            rows.push(tool(if shown { "Hide Reader" } else { "Show Reader" }, Command::Reader, Some(Action::ToggleReader)));
-        }
-        rows.push(tool("Zap Element", Command::ZapElement, None));
-        rows.push(tool("Take Screenshot", Command::Key(Action::TakeScreenshot), Some(Action::TakeScreenshot)));
-        rows.push(tool("Capture Area", Command::CaptureArea, None));
-        rows.push(tool("Capture Element", Command::CaptureElement, None));
-        rows.push(tool("Capture Full Page", Command::CaptureFullPage, None));
-        rows.push(tool("Insert Snippet\u{2026}", Command::InsertSnippet, None));
-        if duplicates {
-            rows.push(tool("Close Duplicate Tabs", Command::CloseDuplicates, None));
-        }
-        rows.push(tool("New Burner Tab", Command::BurnerTab, Some(Action::BurnerTab)));
-        group().children(rows)
-    });
+    let top = if active { super::page_menu::top(ui, &name) } else { heading(ui, title(name).truncate()) };
     popover()
-        .child(heading(ui, title(name).truncate()))
+        .child(top)
         .children(rename)
+        .children(active.then(|| super::page_menu::deeper(ui)))
         .children(burner.then(|| note("Burner tab: nothing is kept after it closes")))
         .children(tab_rows(
             ui,
             key,
-            tab_menu::items(&state, |c| offered(c) && (state.active || !matches!(c, tab_menu::Command::CopyLink | tab_menu::Command::CopyCleanLink))),
+            tab_menu::items(&state, |c| offered(c) && !matches!(c, tab_menu::Command::CopyLink | tab_menu::Command::CopyCleanLink)),
             &keys,
         ))
-        .children(page_rows)
         .children(pills("Move into a folder", folder_buttons))
         .into_element()
 }
@@ -1023,11 +997,14 @@ pub fn panel_view(ui: Ui) -> AnyElement {
     tarn_nsh_shared::motion::presence_with(move || open.get(), |_| false, move |current, _| panel_card(ui, current, move || open.get().is_none()))
 }
 
-/// How deep in the Library a panel is, for which way its page turns; None outside the Library.
-fn library_depth(panel: Panel) -> Option<u8> {
+/// Which stack a panel sits in, the Library or the page menu, and how deep, for which way its page
+/// turns; None outside them.
+fn library_depth(panel: Panel) -> Option<(bool, u8)> {
     match panel {
-        Panel::Library => Some(0),
-        Panel::Bookmarks(Some(_)) => Some(2),
+        Panel::Tab => Some((true, 0)),
+        Panel::PageCapture | Panel::PageMore => Some((true, 1)),
+        Panel::Library => Some((false, 0)),
+        Panel::Bookmarks(Some(_)) => Some((false, 2)),
         Panel::History
         | Panel::Bookmarks(None)
         | Panel::ReadingList
@@ -1036,7 +1013,7 @@ fn library_depth(panel: Panel) -> Option<u8> {
         | Panel::Memory
         | Panel::Notes
         | Panel::SnippetList
-        | Panel::Import => Some(1),
+        | Panel::Import => Some((false, 1)),
         _ => None,
     }
 }
@@ -1047,7 +1024,11 @@ fn panel_card(ui: Ui, current: ReadSignal<Panel>, leaving: impl Fn() -> bool + C
         ui.rev.get();
         let panel = current.get();
         let before = shown.replace(panel);
-        let turn = (before != panel).then(|| library_depth(before).zip(library_depth(panel))).flatten().map(|(was, now)| now < was);
+        let turn = (before != panel)
+            .then(|| library_depth(before).zip(library_depth(panel)))
+            .flatten()
+            .filter(|(was, now)| was.0 == now.0)
+            .map(|(was, now)| now.1 < was.1);
         if panel != Panel::Settings && ui.card_shown.get_untracked() {
             ui.card_shown.set(false);
         }
@@ -1071,6 +1052,8 @@ fn panel_card(ui: Ui, current: ReadSignal<Panel>, leaving: impl Fn() -> bool + C
             Panel::History => history_panel(ui),
             Panel::Downloads => downloads_panel(ui),
             Panel::Tab => tab_panel(ui),
+            Panel::PageCapture => super::page_menu::capture_panel(ui),
+            Panel::PageMore => super::page_menu::more_panel(ui),
             Panel::Folder(id) => folder_panel(ui, id),
             Panel::Bookmarks(folder) => super::library::bookmarks_panel(ui, folder),
             Panel::Group(id) => super::groups::group_panel(ui, id),
