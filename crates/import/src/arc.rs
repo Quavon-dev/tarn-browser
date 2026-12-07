@@ -6,15 +6,20 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use crate::{Bookmark, Error, MAX_DEPTH, Result, Sidebar, Space, read_json, title, web_url};
+use crate::{Bookmark, Error, MAX_DEPTH, Parsed, Result, Route, Sidebar, Space, read_json, title, web_url};
 
 const MAX_FILE: u64 = 64 * 1024 * 1024;
 const MAX_ITEMS: usize = 50_000;
 const MAX_SPACES: usize = 100;
+const MAX_ROUTING_FILE: u64 = 4 * 1024 * 1024;
+const MAX_ROUTES: usize = 1000;
+const MAX_ROUTE_TEXT: usize = 512;
 
-/// Reads Arc's `StorableSidebar.json`: the pinned tabs and folders of each space that belongs
-/// to the profile folder `profile`, and that profile's Favorites. Unpinned tabs are left out.
-pub(crate) fn sidebar(path: &Path, profile: &str) -> Result<Sidebar> {
+/// Reads Arc's `StorableSidebar.json`: the pinned tabs and folders and the open tabs of each
+/// space that belongs to the profile folder `profile`, and that profile's Favorites; and from
+/// `StorableLinkRouting.json` at `routing`, the Air Traffic Control rules that send links to
+/// those spaces.
+pub(crate) fn sidebar(path: &Path, routing: &Path, profile: &str) -> Result<Sidebar> {
     let json = read_json(path, MAX_FILE, "sidebar", "sidebar file too large")?;
     let container = json
         .pointer("/sidebar/containers")
@@ -36,25 +41,81 @@ pub(crate) fn sidebar(path: &Path, profile: &str) -> Result<Sidebar> {
         }
     }
     let mut n = 0;
+    let mut ids = Vec::new();
     for space in list("spaces") {
         if !owned_by(space.get("profile"), profile) {
             continue;
         }
         n += 1;
-        let Some(pinned) = container_id(space.get("newContainerIDs").or_else(|| space.get("containerIDs")), |m| is_key(m, "pinned")) else { continue };
+        let containers = space.get("newContainerIDs").or_else(|| space.get("containerIDs"));
+        let (pinned, unpinned) = (container_id(containers, |m| is_key(m, "pinned")), container_id(containers, |m| is_key(m, "unpinned")));
+        if pinned.is_none() && unpinned.is_none() {
+            continue;
+        }
         if out.spaces.items.len() == MAX_SPACES {
             out.spaces.skipped += 1;
             continue;
         }
-        let pinned = tree.children(pinned, 0, &mut out.spaces.skipped);
+        let pinned = pinned.map_or_else(Vec::new, |id| tree.children(id, 0, &mut out.spaces.skipped));
+        let open = unpinned.map_or_else(Vec::new, |id| pages(tree.children(id, 0, &mut out.spaces.skipped)));
         let name = space.get("title").and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty()).map_or_else(|| format!("Space {n}"), str::to_owned);
         let icon = space.pointer("/customInfo/iconType/emoji_v2").and_then(Value::as_str).unwrap_or_default();
-        out.spaces.items.push(Space { title: title(name), icon: icon.chars().take(16).collect(), pinned });
+        ids.push(space.get("id").and_then(Value::as_str).unwrap_or_default());
+        out.spaces.items.push(Space { title: title(name), icon: icon.chars().take(16).collect(), pinned, open });
     }
     if let Some(id) = container_id(container.get("topAppsContainerIDs"), |m| owned_by(Some(m), profile)) {
-        out.favorites = tree.children(id, 0, &mut out.spaces.skipped);
+        out.favorites = pages(tree.children(id, 0, &mut out.spaces.skipped));
     }
+    out.routes = routes(routing, &ids);
     Ok(out)
+}
+
+/// The pages of `nodes` in order, out of their folders.
+fn pages(nodes: Vec<Bookmark>) -> Vec<Bookmark> {
+    nodes
+        .into_iter()
+        .flat_map(|n| match n {
+            Bookmark::Url { .. } => vec![n],
+            Bookmark::Folder { children, .. } => pages(children),
+        })
+        .collect()
+}
+
+/// The rules of Arc's `StorableLinkRouting.json` that send links whose address contains or
+/// matches a text to one of `spaces` (Arc's space ids, in `Sidebar::spaces` order). A rule with
+/// another destination (Little Arc, the most recent space, another profile) or more than one
+/// condition is skipped; a missing file has none, an unreadable one counts as one skipped.
+fn routes(path: &Path, spaces: &[&str]) -> Parsed<Route> {
+    let mut out = Parsed::default();
+    let json = match read_json(path, MAX_ROUTING_FILE, "routes", "routes file too large") {
+        Ok(json) => json,
+        Err(Error::NotFound) => return out,
+        Err(_) => {
+            out.skipped = 1;
+            return out;
+        }
+    };
+    for rule in json.get("rules").and_then(Value::as_array).into_iter().flatten() {
+        match route(rule, spaces).filter(|_| out.items.len() < MAX_ROUTES) {
+            Some(r) => out.items.push(r),
+            None => out.skipped += 1,
+        }
+    }
+    out
+}
+
+fn route(rule: &Value, spaces: &[&str]) -> Option<Route> {
+    let [component] = rule.get("sourceComponents")?.as_array()?.as_slice() else { return None };
+    let matching = component.pointer("/componentType/urlMatch")?;
+    let contains = match matching.get("_0")? {
+        m if is_key(m, "contains") => true,
+        m if is_key(m, "matches") => false,
+        _ => return None,
+    };
+    let text = matching.get("_1")?.as_str()?.trim();
+    let id = rule.pointer("/destination/space/_0/space/_0")?.as_str()?;
+    let space = spaces.iter().position(|s| !s.is_empty() && *s == id)?;
+    (!text.is_empty() && text.len() <= MAX_ROUTE_TEXT).then(|| Route { text: text.to_owned(), contains, space })
 }
 
 /// Arc stores a list of containers as markers each followed by its id; the id after the first
@@ -144,10 +205,29 @@ mod tests {
     }
 
     fn read(json: &str, profile: &str) -> Result<Sidebar> {
+        read_with(json, None, profile)
+    }
+
+    fn read_with(json: &str, routing: Option<&str>, profile: &str) -> Result<Sidebar> {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("StorableSidebar.json");
+        let (path, routes) = (dir.path().join("StorableSidebar.json"), dir.path().join("StorableLinkRouting.json"));
         std::fs::write(&path, json).unwrap();
-        sidebar(&path, profile)
+        if let Some(routing) = routing {
+            std::fs::write(&routes, routing).unwrap();
+        }
+        sidebar(&path, &routes, profile)
+    }
+
+    fn rule(destination: &str, components: &str) -> String {
+        format!(r#"{{"id":"r","destination":{destination},"sourceComponents":[{components}]}}"#)
+    }
+
+    fn to_space(id: &str) -> String {
+        format!(r#"{{"space":{{"_0":{{"space":{{"_0":"{id}"}}}}}}}}"#)
+    }
+
+    fn url_match(kind: &str, text: &str) -> String {
+        format!(r#"{{"id":"c","componentType":{{"urlMatch":{{"_0":{{"{kind}":{{}}}},"_1":"{text}"}}}}}}"#)
     }
 
     const SIDEBAR: &str = r#"{"sidebar":{"containers":[{"global":{}},{
@@ -190,6 +270,67 @@ mod tests {
         );
         assert_eq!(s.favorites, [url("F", "https://f.test/")]);
         assert_eq!(s.spaces.skipped, 2, "the javascript: tab and the folder that holds itself");
+    }
+
+    #[test]
+    fn unpinned_tabs_open_in_their_space_without_folders() {
+        let json = SIDEBAR.replace(
+            r#"{"id":"u1x","parentID":"u1","#,
+            r#"{"id":"uf","parentID":"u1","title":"Loose","childrenIds":["u2x"],"data":{"list":{}}},
+               {"id":"u2x","parentID":"uf","title":"In","data":{"tab":{"savedURL":"https://in.test/"}}},
+               {"id":"u1x","parentID":"u1","#,
+        );
+        let s = read(&json, "Default").unwrap();
+        assert_eq!(s.spaces.items[0].open, [url("In", "https://in.test/"), url("Unpinned", "https://u.test/")]);
+        assert!(s.spaces.items[0].pinned.iter().all(|p| p != &url("Unpinned", "https://u.test/")), "open tabs stay out of the pinned ones");
+        assert!(s.spaces.items[1].open.is_empty());
+        let only_open = SIDEBAR.replace(r#""newContainerIDs":[{"unpinned":{}},"u1",{"pinned":{}},"p1"]"#, r#""newContainerIDs":[{"unpinned":{}},"u1"]"#);
+        let s2 = read(&only_open, "Default").unwrap();
+        assert_eq!((s2.spaces.items[0].title.as_str(), s2.spaces.items[0].pinned.len()), ("Work", 0), "a space without pinned tabs keeps its open ones");
+        assert_eq!(s2.spaces.items[0].open, [url("Unpinned", "https://u.test/")]);
+        assert!(s.routes.items.is_empty() && s.routes.skipped == 0, "no routing file, no routes");
+    }
+
+    #[test]
+    fn routes_to_this_profiles_spaces_are_read() {
+        let rules = [
+            rule(&to_space("s1"), &url_match("contains", " meet.google.com ")),
+            rule(&to_space("s2"), &url_match("matches", "linear.app")),
+            rule(r#"{"space":{"_0":{"mostRecent":{}}}}"#, &url_match("contains", "a.test")),
+            rule(r#"{"littleArc":{}}"#, &url_match("contains", "a.test")),
+            rule(&to_space("s3"), &url_match("contains", "other.test")),
+            rule(&to_space("nope"), &url_match("contains", "a.test")),
+            rule(&to_space("s1"), &format!("{},{}", url_match("contains", "a.test"), url_match("contains", "b.test"))),
+            rule(&to_space("s1"), &url_match("regexMatches", "a.test")),
+            rule(&to_space("s1"), &url_match("contains", " ")),
+            rule(&to_space("s1"), &url_match("contains", &"a".repeat(MAX_ROUTE_TEXT + 1))),
+            rule(&to_space("s1"), r#"{"id":"c","componentType":{"sourceApp":{}}}"#),
+            r#""not a rule""#.to_owned(),
+        ];
+        let routing = format!(r#"{{"version":1,"defaultDestination":{{"space":{{"_0":{{"mostRecent":{{}}}}}}}},"rules":[{}]}}"#, rules.join(","));
+        let s = read_with(SIDEBAR, Some(&routing), "Default").unwrap();
+        assert_eq!(
+            s.routes.items,
+            [Route { text: "meet.google.com".into(), contains: true, space: 0 }, Route { text: "linear.app".into(), contains: false, space: 1 }]
+        );
+        assert_eq!(s.routes.skipped, 10);
+        let other = read_with(SIDEBAR, Some(&routing), "Profile 2").unwrap();
+        assert_eq!(other.routes.items, [Route { text: "other.test".into(), contains: true, space: 0 }], "a space's index in its own profile");
+    }
+
+    #[test]
+    fn routes_past_the_cap_or_in_a_bad_file_are_skipped() {
+        let rules = vec![rule(&to_space("s1"), &url_match("contains", "a.test")); MAX_ROUTES + 2];
+        let s = read_with(SIDEBAR, Some(&format!(r#"{{"rules":[{}]}}"#, rules.join(","))), "Default").unwrap();
+        assert_eq!((s.routes.items.len(), s.routes.skipped), (MAX_ROUTES, 2));
+        for bad in ["not json", r#"{"rules":{}}"#] {
+            let s = read_with(SIDEBAR, Some(bad), "Default").unwrap();
+            assert!(s.routes.items.is_empty(), "{bad}");
+            assert!(s.spaces.items.len() == 2, "a bad routing file leaves the spaces");
+        }
+        assert_eq!(read_with(SIDEBAR, Some("not json"), "Default").unwrap().routes.skipped, 1);
+        let huge = format!(r#"{{"rules":[],"pad":"{}"}}"#, " ".repeat(MAX_ROUTING_FILE as usize));
+        assert_eq!(read_with(SIDEBAR, Some(&huge), "Default").unwrap().routes.skipped, 1);
     }
 
     #[test]

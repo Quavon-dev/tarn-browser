@@ -2192,7 +2192,7 @@ fn arc_spaces_import_with_their_pinned_tabs_and_folders() {
     let report = Rc::new(std::cell::RefCell::new(None));
     let slot = report.clone();
     b.core.import(profile, source.browser, read, move |r| *slot.borrow_mut() = Some(r)).unwrap();
-    assert_eq!(imports::summary("Arc", report.take().as_ref()), "Pinned tabs and Favorites: 1 imported.");
+    assert_eq!(imports::summary("Arc", report.take().as_ref()), "Tabs, Favorites and routes: 1 imported.");
     b.sync_shared();
     let space = b.model.spaces.iter().find(|s| !s.private && s.space.name == "Research").expect("the imported space is shown");
     let folder = b.core.disk.folders(space.space.id).unwrap().into_iter().find(|f| f.name == "Papers").unwrap();

@@ -19,8 +19,8 @@ that could reveal something about the user, so it may only come as an opt-in (AG
 
 | # | Feature | Note |
 |---|---|---|
-| 1 | Import Arc's unpinned tabs | Small; `crates/import/src/arc.rs` leaves them out on purpose |
-| 2 | Import Arc's Air Traffic Control routes | Tarn has the host routing to import into |
+| 1 | Import Arc's unpinned tabs | Built on macOS and Windows, where Arc ran: open tabs of their space |
+| 2 | Import Arc's Air Traffic Control routes | Built on macOS and Windows: rules for a bare host to a space |
 | 3 | Import Arc's Easels, Notes and Boosts | Arc exports only part of this data |
 | 4 | Auto-archive old tabs on iOS and Android | Desktop and Linux have it |
 | 5 | Boosts: the user's own JavaScript per site | Bounded by threat model S34; extensions cover part of it |
@@ -33,7 +33,7 @@ that could reveal something about the user, so it may only come as an opt-in (AG
 | 12 | Five-second link previews (AI summary on hover) | 🔒 Loads pages the user has not clicked |
 | 13 | Browse for Me (AI reads several pages into one) | 🔒 Only with the user's own AI and search provider |
 | 14 | Voice question ("Call Arc") | |
-| 15 | Arc's Favorites imported as tiles | They become bookmarks today |
+| 15 | Arc's Favorites imported as tiles | Built on macOS and Windows: tiles of each imported space |
 
 ### Partly
 
@@ -74,9 +74,9 @@ that could reveal something about the user, so it may only come as an opt-in (AG
 | Tarn status | Rows |
 |---|---|
 | in (all five clients) | 33 (2 of them only on pending branches: space dots, quick links) |
-| desktop (macOS/Windows only) | 3 |
+| desktop (macOS/Windows only) | 5 |
 | partly | 17 |
-| missing | 14 |
+| missing | 12 |
 | not planned (deliberate privacy difference) | 4 |
 | **Total rows** | **71** |
 
@@ -212,10 +212,10 @@ Counts are the rows of section 2, counted from the table by script; AI rows coun
 | Feature | Arc | Dia | Tarn status | Tarn clients | Evidence | Notes |
 |---|---|---|---|---|---|---|
 | Import Arc history and bookmarks | — | Yes [S10] | desktop | Mac, Win | `crates/import/src/lib.rs:42` (`Browser::Arc`) | Arc never ran on Linux; mobile has no import |
-| Import Arc spaces, pinned tabs, folders, Favorites | — | Yes [S10] | desktop | Mac, Win | `crates/import/src/arc.rs:17`, `CHANGELOG.md:332` | Favorites become bookmarks, not tiles |
-| Import Arc unpinned tabs | — | Yes, 1.57 [S22] | missing | — | `crates/import/src/arc.rs:17` doc: "Unpinned tabs are left out" | |
-| Import Air Traffic Control routes | — | As Link Rules [S1] | missing | — | not found in `arc.rs` | Tarn has the routing to import into |
-| Import Easels, Notes, Boosts | — | Not found | missing | — | not found | Arc exports some data [S34] |
+| Import Arc spaces, pinned tabs, folders, Favorites | — | Yes [S10] | desktop | Mac, Win | `crates/import/src/arc.rs`, `browser_core::import::import_sidebar` | Favorites become tiles of each imported space |
+| Import Arc unpinned tabs | — | Yes, 1.57 [S22] | desktop | Mac, Win | `crates/import/src/arc.rs` (`Space::open`) | Open tabs of their space |
+| Import Air Traffic Control routes | — | As Link Rules [S1] | desktop | Mac, Win | `crates/import/src/arc.rs` (`StorableLinkRouting.json`), `browser_core::routing::imported_pattern` | Only rules for a bare host to a space; Tarn routes by host |
+| Import Easels, Notes, Boosts | — | Not found | missing | — | not found | Arc exports some data [S34]; Notes live on Arc's servers and in a local folder whose format is not documented |
 
 ### Keyboard shortcuts and developer mode
 
@@ -227,7 +227,7 @@ Counts are the rows of section 2, counted from the table by script; AI rows coun
 
 ## 3. Most valuable missing features (top 10)
 
-1. **Arc import completeness: unpinned tabs and Air Traffic Control routes** — small effort in `crates/import/src/arc.rs` (same `StorableSidebar.json`) plus mapping routes onto `routing.rs`; no privacy issue; matters most before Arc's 22 Dec shutdown.
+1. **Arc import completeness: unpinned tabs and Air Traffic Control routes** — built on macOS and Windows (`crates/import/src/arc.rs`, `browser_core::routing::imported_pattern`); Arc's Notes stay out, since their local format is not documented.
 2. **Auto-archive on iOS and Android** — small to medium: `browser_core::cleanup` already decides; wire the setting and an Archived Tabs list into `mobile/app`; no privacy issue.
 3. **Link peek on iOS and Android** — medium: a sheet with a second web view in `mobile/app` plus engine hooks; no privacy issue.
 4. **Auto Picture in Picture on iOS** — small to medium: the `pictureInPicture` command in `mobile/ios` (backlog `:655`); Linux and Android stay engine gaps.

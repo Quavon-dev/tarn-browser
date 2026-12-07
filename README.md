@@ -46,7 +46,7 @@ Linux, iOS and Android.
 
 > [!NOTE]
 > **Pre-1.0:** features, settings and stored data can change between releases.
-> **Coming from Arc?** Tarn imports its spaces, pinned tabs and folders: [move from Arc](https://tarnbrowser.com/guides/move-from-arc).
+> **Coming from Arc?** Tarn imports its spaces with their pinned and open tabs and folders, Favorites as tiles and Air Traffic Control rules: [move from Arc](https://tarnbrowser.com/guides/move-from-arc).
 
 
 ## Screenshots
