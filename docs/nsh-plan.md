@@ -239,6 +239,15 @@ tests use a test-signed bundle and no network).
   container of its distribution and installed and started in another (Debian 13, Ubuntu 26.04
   and Fedora 43 on arm64, Arch on emulated x86_64; `linux/evidence/README.md`). Not built:
   amd64 `.deb`/`.rpm`. The `PKGBUILD` checksum is `SKIP` until the `v0.1.0` tag exists.
+- **Portable download:** `tarn-<version>-linux-<arch>.tar.gz` (`build-all.sh portable`, built in
+  Debian 13 so its glibc floor is the oldest of the supported distributions) holds `tarn`,
+  `tarn-cli-bridge`, the `tarn-portable` marker and the licences. Unpacked into a folder the user
+  owns and others cannot write, it keeps all its data in `Data` there (`browser_core::portable_dir`).
+  It does not bundle WebKitGTK 6.0: it runs on the distribution's, as the packages do. A bundled
+  engine would get its security fixes only with Tarn's releases instead of the distribution's
+  updates, and WebKitGTK starts its web and network processes from paths fixed when it was built,
+  so a copy inside the folder would need its own patched build. A system without WebKitGTK 6.0
+  installs it from its package manager (`libwebkitgtk-6.0-4`, `webkitgtk6.0`, `webkitgtk-6.0`).
 - **CI:** job `linux` in `.github/workflows/ci.yml` runs in a `fedora:43` container
   (pinned by digest) on `ubuntu-24.04`: `cargo clippy --all-targets` and `cargo test` in `linux/`, then
   the WebKitGTK display tests under Xvfb (`linux/scripts/display-tests.sh`, which `test-display.sh` now
@@ -395,8 +404,11 @@ icons and brand mark are `crates/ui`'s own files. Deviations:
   "Screenshot saved" with Show in Folder, through the component's `screenshot` command
   (`webkit_web_view_get_snapshot`, `docs/shared-core.md` §1).
 - A PDF opened as the page shows in WebKitGTK's PDF.js viewer where the distribution's WebKitGTK
-  is built with it, and downloads otherwise (`decide_response`); checked on Fedora 43 (WebKitGTK
-  2.54), not yet on the Debian, Ubuntu and Arch packages. The viewer's save button hands WebKit the
+  is built with it, and downloads otherwise (`decide_response`). The packages of Fedora 43 (WebKitGTK
+  2.54), Debian 13 (2.54.3), Ubuntu 26.04 (2.52.6) and Arch (2.54.4, emulated x86_64) all show it in
+  the viewer and save it under its name (display test
+  `a_pdf_shown_in_the_page_saves_from_the_viewer_under_its_name_with_no_new_request`, checked
+  2026-12-07). The viewer's save button hands WebKit the
   document it already holds as a `blob:` download, so it saves into Downloads with no new request,
   under the per-tab download limit. As on macOS only a PDF shown as the page itself is saved, not one
   the viewer shows in a frame (S11).

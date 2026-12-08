@@ -831,6 +831,66 @@ fn a_download_outlives_its_view_and_burned_store_and_cancels_by_id_in_a_view() {
     assert!(session::DOWNLOADS.with_borrow(HashMap::is_empty), "finished and cancelled downloads leave the map");
 }
 
+const PDF: &str = "%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n\
+    3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n";
+
+/// A proxy that answers every request with `PDF`, so a test can use a web host; counts the requests.
+fn pdf_server() -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let seen = count.clone();
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let mut request = [0; 2048];
+            let _ = stream.read(&mut request);
+            seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let head = format!("HTTP/1.1 200 OK\r\nContent-Type: application/pdf\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", PDF.len());
+            let _ = stream.write_all(head.as_bytes()).and_then(|()| stream.write_all(PDF.as_bytes()));
+        }
+    });
+    (format!("http://127.0.0.1:{port}"), count)
+}
+
+#[test]
+#[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
+fn a_pdf_shown_in_the_page_saves_from_the_viewer_under_its_name_with_no_new_request() {
+    on_display_thread(a_pdf_shown_in_the_page_saves_from_the_viewer_under_its_name_with_no_new_request_in_a_view);
+}
+
+fn a_pdf_shown_in_the_page_saves_from_the_viewer_under_its_name_with_no_new_request_in_a_view() {
+    let route = RefCell::new(session::route());
+    let reports: RefCell<Vec<JsonValue>> = RefCell::default();
+    let finished = || {
+        while let Ok((_, report)) = route.borrow_mut().try_recv() {
+            reports.borrow_mut().push(report);
+        }
+        reports.borrow().iter().find(|r| r["state"] == "finished").cloned()
+    };
+    let profile = "private:display-shown-pdf";
+    let (proxy, requests) = pdf_server();
+    let settings = webkit6::NetworkProxySettings::new(Some(&proxy), &[]);
+    session::acquire(&StoreKey::parse(profile).unwrap()).unwrap().set_proxy_settings(webkit6::NetworkProxyMode::Custom, Some(&settings));
+    let state = view(ShieldLevel::Standard, profile);
+    *state.tab.borrow_mut() = "tab-shown-pdf".to_owned();
+    VIEWS.with_borrow_mut(|views| views.push(Rc::downgrade(&state)));
+    let web = state.web().unwrap();
+    let save = "if (location.protocol === 'webkit-pdfjs-viewer:') { const tick = setInterval(() => { \
+        if (window.PDFViewerApplication && PDFViewerApplication.pdfDocument) { clearInterval(tick); PDFViewerApplication.downloadOrSave(); } }, 100); }";
+    let user_content = web.user_content_manager().unwrap();
+    user_content.add_script(&webkit6::UserScript::new(save, webkit6::UserContentInjectedFrames::AllFrames, webkit6::UserScriptInjectionTime::End, &[], &[]));
+    web.load_uri("http://docs.test/files/Quarterly%20report.pdf");
+    assert!(spin_until(|| event(&state, "finished").is_some() || finished().is_some(), 30), "the PDF showed or downloaded: {:?}", reports.borrow());
+    let viewer = page_eval(&web, "String(document.querySelector('iframe[src^=\"webkit-pdfjs-viewer:\"]') !== null)") == "true";
+    eprintln!("{}", if viewer { "shown in WebKitGTK's PDF viewer and saved from it" } else { "this WebKitGTK has no PDF viewer: the PDF downloaded" });
+    assert!(spin_until(|| finished().is_some(), 30), "the PDF was saved: {:?}", reports.borrow());
+    let done = finished().unwrap();
+    assert_eq!(done["name"], "Quarterly report.pdf", "{done}");
+    assert_eq!(std::fs::read(done["path"].as_str().unwrap()).unwrap(), PDF.as_bytes());
+    assert_eq!(requests.load(std::sync::atomic::Ordering::SeqCst), 1, "saved with no new request");
+}
+
 /// A proxy every request of the session goes through, so a test can use web hosts: `/start`
 /// redirects to a private-network address, anything else is a file named `big.zip`. Returns the
 /// proxy's address and the request lines it saw.
