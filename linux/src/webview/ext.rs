@@ -786,6 +786,9 @@ pub fn set_servers(page: u64, level: ShieldLevel, lists: Vec<String>, rules: Opt
         }
         *view.servers.borrow_mut() = given;
         set_cors(&view.web, &[]);
+        if let Some(builtin) = filters::ready_filters(level, &lists) {
+            view.replace_filters(&builtin);
+        }
         if rules.is_some() {
             attach_rules(page, &view, level, lists.clone(), None, None);
         }

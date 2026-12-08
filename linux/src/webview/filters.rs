@@ -247,18 +247,26 @@ pub fn with_filters(level: ShieldLevel, groups: Vec<String>, then: impl FnOnce(R
     when_groups_ready(Box::new(move || {
         let finish = move |builtin: Result<UserContentFilter, String>| {
             let Some(then) = then.borrow_mut().take() else { return };
-            then(builtin.map(|b| {
-                let mut all = vec![b];
-                GROUPS.with_borrow(|g| {
-                    if let Groups::Ready(compiled) = g {
-                        all.extend(groups.iter().filter_map(|n| compiled.get(n)).flatten().cloned());
-                    }
-                });
-                all
-            }));
+            then(builtin.map(|b| with_groups(b, &groups)));
         };
         glib::MainContext::default().spawn_local(async move { finish(builtin(level).await) });
     }));
+}
+
+/// `with_filters`' answer at once, when the built-in list of `level` and every group are compiled.
+pub fn ready_filters(level: ShieldLevel, groups: &[String]) -> Option<Vec<UserContentFilter>> {
+    let builtin = BUILTIN.with_borrow(|b| b.get(&level).cloned())?;
+    GROUPS.with_borrow(|g| matches!(g, Groups::Ready(_))).then(|| with_groups(builtin, groups))
+}
+
+fn with_groups(builtin: UserContentFilter, groups: &[String]) -> Vec<UserContentFilter> {
+    let mut all = vec![builtin];
+    GROUPS.with_borrow(|g| {
+        if let Groups::Ready(compiled) = g {
+            all.extend(groups.iter().filter_map(|n| compiled.get(n)).flatten().cloned());
+        }
+    });
+    all
 }
 
 pub fn prepare_builtin() {
