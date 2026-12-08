@@ -37,9 +37,10 @@ fn package(extra: Value) -> (tempfile::TempDir, Package) {
         m.extend(e.clone());
         m.retain(|_, v| !v.is_null());
     }
-    let files: [(&str, &str); 9] = [
+    let files: [(&str, &str); 10] = [
         ("ui/other.html", "<p>other</p>"),
         ("options.html", "<p>options</p>"),
+        ("options{1}.html", "<p>options</p>"),
         ("popup.html", "<p>popup</p>"),
         ("c.js", "window.c = 1;"),
         ("f.js", "window.f = 1;"),
@@ -1819,6 +1820,21 @@ fn windows_are_the_installs_own_open_pages_and_nothing_of_the_users() {
     assert!(w.call("windows.remove", json!([id]), now)["error"].is_string());
     assert!(w.call("windows.update", json!([id, {}]), now)["error"].is_string());
     assert!(posts(&w.send(CONTENT, json!({"id": 1, "call": "windows.getAll", "args": []}), now))[0].1["error"].is_string(), "a content script has no windows");
+}
+
+#[test]
+fn an_options_page_whose_name_is_percent_encoded_opens_as_a_window() {
+    let mut w = world(json!({"options_ui": {"page": "options{1}.html"}}));
+    let now = Instant::now();
+    w.ready(now);
+    for url in ["options{1}.html", "options%7B1%7D.html", "/options%7b1%7d.html"] {
+        let out = w.send(BACKGROUND, json!({"id": 9, "call": "windows.create", "args": [{"url": url}]}), now);
+        assert!(out.contains(&Out::OpenOptions(ID.into())), "{url}");
+    }
+    for url in ["options%7B1%7D.html%3Fx", "options%7B1%7D%2Ehtml/..", "%2e%2e/options%7B1%7D.html", "options%ZZ.html"] {
+        let out = w.send(BACKGROUND, json!({"id": 9, "call": "windows.create", "args": [{"url": url}]}), now);
+        assert!(!out.contains(&Out::OpenOptions(ID.into())), "{url}");
+    }
 }
 
 #[test]

@@ -28,6 +28,12 @@ pub fn base_url(origin_id: &str) -> String {
     format!("{SCHEME}://{origin_id}/")
 }
 
+/// The package file `url` names, its path percent-decoded; `None` for a path that is not safe.
+pub fn file_of(url: &Url) -> Option<String> {
+    let decoded = percent_decode(url.path().trim_start_matches('/'))?;
+    package_path(&decoded).filter(|p| p.len() == decoded.len())
+}
+
 pub fn mime(path: &str) -> &'static str {
     match path.rsplit_once('.').map(|(_, ext)| ext.to_ascii_lowercase()).as_deref() {
         Some("html" | "htm") => "text/html",
@@ -83,11 +89,7 @@ impl Resolver {
         }
         let served = url.host_str().and_then(|h| self.0.read().ok()?.get(h).cloned());
         let Some(served) = served else { return missing(404) };
-        let raw = url.path().trim_start_matches('/');
-        let decoded = percent_decode(raw);
-        let Some(path) = decoded.as_deref().and_then(package_path).filter(|p| p.len() == decoded.as_deref().map_or(0, str::len)) else {
-            return missing(403);
-        };
+        let Some(path) = file_of(url) else { return missing(403) };
         if path == BACKGROUND_PAGE {
             let Some((script, module)) = &served.background else { return missing(404) };
             let kind = if *module { " type=\"module\"" } else { "" };
