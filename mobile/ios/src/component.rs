@@ -3,6 +3,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::ptr::NonNull;
 use std::rc::Rc;
 use std::time::Instant;
 
@@ -14,7 +15,7 @@ use objc2::rc::Retained;
 use objc2::runtime::{Bool, NSObjectProtocol, ProtocolObject};
 use objc2::{MainThreadMarker, MainThreadOnly, msg_send, sel};
 use objc2_foundation::{
-    NSInteger, NSKeyValueObservingOptions, NSObjectNSKeyValueObserverRegistration, NSOperationQueue, NSString, NSURL, NSURLCredential,
+    NSInteger, NSKeyValueObservingOptions, NSObjectNSKeyValueObserverRegistration, NSOperationQueue, NSString, NSTimer, NSURL, NSURLCredential,
     NSURLCredentialPersistence, NSURLRequest,
 };
 use objc2_ui_kit::{UIColor, UIControlEvents, UIPinchGestureRecognizer, UIRefreshControl, UIUserInterfaceStyle, UIView, UIViewAutoresizing};
@@ -75,6 +76,7 @@ pub(crate) struct Props {
     load: Option<(String, u64)>,
     opener: Option<String>,
     file: bool,
+    adopt: bool,
     active: bool,
     dark: bool,
     accent: Option<[f64; 4]>,
@@ -139,7 +141,7 @@ pub(crate) struct Built {
 
 pub struct Inner {
     pub(crate) mtm: MainThreadMarker,
-    pub context: ComponentContext,
+    context: RefCell<ComponentContext>,
     pub(crate) root: Retained<UIView>,
     pub(crate) props: RefCell<Props>,
     pub(crate) built: RefCell<Option<Built>>,
@@ -178,7 +180,12 @@ impl Inner {
         if matches!(name, "finished" | "failed" | "stopped" | "certificate_error" | "crashed") {
             self.end_pull();
         }
-        self.context.emit(name, data);
+        self.context().emit(name, data);
+    }
+
+    /// The element the page reports to; a page moved from the mini window reports to its new tab's.
+    pub fn context(&self) -> ComponentContext {
+        self.context.borrow().clone()
     }
 
     pub(crate) fn end_pull(&self) {
@@ -567,7 +574,7 @@ impl Inner {
         if let Some(web) = self.web()
             && self.find.clear(&web)
         {
-            self.context.emit("found", json!({}));
+            self.context().emit("found", json!({}));
         }
         self.ext_committed();
         self.end_popup();
@@ -702,7 +709,7 @@ impl Inner {
             }
             "find" => {
                 let text = args.get("text").and_then(Value::as_str).unwrap_or_default();
-                self.find.find(&web, &self.context, text, args.get("backwards").and_then(Value::as_bool).unwrap_or(false));
+                self.find.find(&web, &self.context(), text, args.get("backwards").and_then(Value::as_bool).unwrap_or(false));
             }
             "clearFind" => {
                 self.find.clear(&web);
@@ -817,6 +824,7 @@ impl NativeComponent for TarnWebView {
                     props.load = value.and_then(|v| Some((v.get("url")?.as_str()?.to_owned(), v.get("seq")?.as_u64()?)));
                     props.opener = value.and_then(|v| v.get("opener")?.as_str().map(str::to_owned));
                     props.file = value.and_then(|v| v.get("file")?.as_bool()).unwrap_or(false);
+                    props.adopt = value.and_then(|v| v.get("adopt")?.as_bool()).unwrap_or(false);
                 }
                 "tab" => props.tab = text(),
                 "active" => props.active = value.and_then(Value::as_bool).unwrap_or(false),
@@ -892,6 +900,12 @@ impl NativeComponent for TarnWebView {
                 _ => return,
             }
         }
+        if name == "load"
+            && let Some(parked) = adopt(&self.0)
+        {
+            self.0.close();
+            self.0 = parked;
+        }
         self.0.schedule();
     }
 
@@ -902,8 +916,70 @@ impl NativeComponent for TarnWebView {
 
 impl Drop for TarnWebView {
     fn drop(&mut self) {
-        self.0.close();
+        if !PARKED.with_borrow(|p| p.as_ref().is_some_and(|p| Rc::ptr_eq(p, &self.0))) {
+            self.0.close();
+        }
     }
+}
+
+/// How long a page moving from the mini window waits for its new tab.
+const PARKED_SECONDS: f64 = 5.;
+
+thread_local! {
+    static PARKED: RefCell<Option<Rc<Inner>>> = const { RefCell::new(None) };
+}
+
+/// Keeps the mini window's loaded page for Open in Tarn, whose new tab takes it over (`adopt`);
+/// a page still loading or at Lockdown is not kept, and one nobody takes is closed.
+pub(crate) fn park(inner: &Rc<Inner>) {
+    let keep = inner.built.borrow().as_ref().is_some_and(|b| b.level != ShieldLevel::Lockdown && !b.web.is_loading() && b.web.current_url().is_some());
+    PARKED.with_borrow_mut(|p| p.take()).inspect(|old| old.close());
+    if !keep {
+        return;
+    }
+    inner.root.removeFromSuperview();
+    PARKED.with_borrow_mut(|p| *p = Some(Rc::clone(inner)));
+    let weak = Rc::downgrade(inner);
+    let block = RcBlock::new(move |_: NonNull<NSTimer>| {
+        let stale = PARKED.with_borrow_mut(|p| p.take_if(|p| weak.upgrade().is_some_and(|w| Rc::ptr_eq(p, &w))));
+        if let Some(stale) = stale {
+            stale.close();
+        }
+    });
+    // SAFETY: main thread; the run loop keeps the one-shot timer and its block until it fires.
+    unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(PARKED_SECONDS, false, &block) };
+}
+
+/// The parked page, re-keyed to `fresh`'s element, when `fresh` loads the same address with
+/// `adopt` in the same profile and no stricter level; it then reports to `fresh`'s element.
+fn adopt(fresh: &Rc<Inner>) -> Option<Rc<Inner>> {
+    let props = fresh.props.borrow().clone();
+    let (url, seq) = props.load.clone().filter(|_| props.adopt)?;
+    let url = Url::parse(&url).ok()?;
+    let parked = PARKED.with_borrow_mut(|p| {
+        p.take_if(|p| {
+            p.built.borrow().as_ref().is_some_and(|b| {
+                b.profile == props.profile
+                    && b.level >= props.site(&url)
+                    && b.safe_browsing_off == props.safe_browsing_off
+                    && b.youtube == props.youtube
+                    && b.web.current_url().as_ref() == Some(&url)
+            })
+        })
+    })?;
+    *parked.context.borrow_mut() = fresh.context();
+    *parked.props.borrow_mut() = props;
+    parked.loaded_seq.set(seq);
+    let root = &parked.root;
+    root.setTranslatesAutoresizingMaskIntoConstraints(true);
+    root.setFrame(fresh.root.bounds());
+    root.setAutoresizingMask(UIViewAutoresizing::FlexibleWidth | UIViewAutoresizing::FlexibleHeight);
+    fresh.root.addSubview(root);
+    if let Some(web) = parked.web() {
+        parked.emit("committed", web.page());
+        parked.emit("finished", web.page());
+    }
+    Some(parked)
 }
 
 pub fn register(components: &Components) {
@@ -922,7 +998,7 @@ pub(crate) fn inner(context: ComponentContext) -> Rc<Inner> {
     let mtm = MainThreadMarker::new().expect("components are made on the main thread");
     let inner = Rc::new_cyclic(|weak| Inner {
         mtm,
-        context,
+        context: RefCell::new(context),
         root: crate::page_root::PageRoot::view(mtm, weak.clone()),
         props: RefCell::new(Props::default()),
         built: RefCell::new(None),

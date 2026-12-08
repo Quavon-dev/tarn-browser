@@ -100,7 +100,7 @@ impl Inner {
     /// In the shell's world, so the page cannot lift the password and card field guard.
     pub(crate) fn ask_selection(&self, command: Option<String>) {
         let shown = self.web().and_then(|w| w.current_url()).map(|u| u.to_string()).unwrap_or_default();
-        let context = self.context.clone();
+        let context = self.context();
         self.run(Some(page_scripts::SELECTED_TEXT.to_owned()), move |text| {
             context.emit("assistantSelection", json!({ "url": shown, "text": browser_core::page_ops::selection_answer(&text), "command": command }))
         });
@@ -109,7 +109,7 @@ impl Inner {
     /// An extension entry of a page menu was chosen: the shell hears it with the selection's text,
     /// read in the shell's world while the page still shows the origin the menu opened on.
     pub(crate) fn extension_menu(&self, install: String, id: String, ctx: engine::tarn_ext::MenuContext) {
-        let context = self.context.clone();
+        let context = self.context();
         let tell = move |ctx: &engine::tarn_ext::MenuContext| context.emit("extensionMenu", json!({ "install": install, "id": id, "ctx": ctx.to_json() }));
         if self.locked() {
             return;
@@ -129,7 +129,7 @@ impl Inner {
         let seq = args.get("seq").cloned().unwrap_or(Value::Null);
         let url = self.web().and_then(|w| w.current_url());
         let shown = url.as_ref().map(|u| u.to_string()).unwrap_or_default();
-        let context = self.context.clone();
+        let context = self.context();
         match name {
             "readArticle" => {
                 let probe = args.get("probe").and_then(Value::as_bool).unwrap_or(false);

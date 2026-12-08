@@ -47,6 +47,8 @@ impl WebView {
         pub fn reload_from_origin(&self) -> Option<Retained<WKNavigation>>;
         #[unsafe(method(stopLoading))]
         pub fn stop_loading(&self);
+        #[unsafe(method(isLoading))]
+        pub fn is_loading(&self) -> bool;
         #[unsafe(method(canGoBack))]
         pub fn can_go_back(&self) -> bool;
         #[unsafe(method(canGoForward))]

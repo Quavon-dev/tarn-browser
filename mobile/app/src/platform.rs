@@ -438,9 +438,11 @@ pub fn take_links() -> Vec<String> {
 }
 
 /// Whether the device shows a link from another app in a window of its own: an iPad, or an
-/// Android tablet.
-pub fn mini_windows() -> bool {
-    #[cfg(any(target_os = "ios", target_os = "android"))]
+/// Android tablet. UIKit answers only on the main thread.
+pub async fn mini_windows() -> bool {
+    #[cfg(target_os = "ios")]
+    return run_on_main_thread(system::mini_windows).await.unwrap_or(false);
+    #[cfg(target_os = "android")]
     return system::mini_windows();
     #[cfg(not(any(target_os = "ios", target_os = "android")))]
     false

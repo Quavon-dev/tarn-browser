@@ -449,8 +449,8 @@ decisions come from `browser_core::tarn_ext`.
   window (`mobile/ios/src/mini_window.rs`). The page is a web view the shell drives as
   `tarn.miniwebview`, so it has a tab's profile, Shield level and S10 link check; the window shows
   its title and site, Open in Tarn and close. Open in Tarn moves the page into a new tab of its
-  space: on Android the live page with its back history (`Load::adopt`; its extension and
-  translation worlds join on its next navigation), on an iPad its address loaded again. The window has no room for a warning, error or
+  space: the live page with its back history (`Load::adopt`; on Android its extension and
+  translation worlds join on its next navigation). The window has no room for a warning, error or
   certificate page, a notice or a new window, so a blocked address, a page that needs one of them
   or a `target=_blank` link opens in a tab instead; a download goes to Downloads. On Android the
   window closes once it is out of sight, so no page runs where the user cannot reach it. A private space never shows one: its pages stay in

@@ -41,6 +41,8 @@ struct Mini {
     inner: Weak<Inner>,
     heading: (String, String, bool),
     shown: Option<Shown>,
+    /// Open in Tarn was asked for, so the page moves into a tab when the shell drops the window.
+    opening: bool,
 }
 
 thread_local! {
@@ -184,12 +186,19 @@ fn button(mtm: MainThreadMarker, action: &'static str) -> Retained<UIButton> {
     let handler = RcBlock::new(move |_: NonNull<UIAction>| {
         let inner = MINI.with(|m| m.borrow().as_ref().map(|m| m.inner.clone()));
         if let Some(inner) = inner.and_then(|i| i.upgrade()) {
-            inner.emit(EVENT, json!({ "action": action }));
+            emit_action(&inner, action);
         }
     });
     // SAFETY: UIAction copies the handler block, which only runs on the main thread.
     let action = unsafe { UIAction::actionWithHandler(RcBlock::as_ptr(&handler), mtm) };
     UIButton::buttonWithType_primaryAction(UIButtonType::System, Some(&action), mtm)
+}
+
+fn emit_action(inner: &Rc<Inner>, action: &str) {
+    if action == "open" {
+        MINI.with(|m| m.borrow_mut().as_mut().filter(|m| m.inner.ptr_eq(&Rc::downgrade(inner))).map(|m| m.opening = true));
+    }
+    inner.emit(EVENT, json!({ "action": action }));
 }
 
 fn show(mini: &Mini) {
@@ -207,7 +216,7 @@ fn show(mini: &Mini) {
 fn open(mtm: MainThreadMarker, inner: &Rc<Inner>) {
     close(None);
     MINI.with(|m| {
-        *m.borrow_mut() = Some(Mini { page: inner.root.clone(), inner: Rc::downgrade(inner), heading: Default::default(), shown: None });
+        *m.borrow_mut() = Some(Mini { page: inner.root.clone(), inner: Rc::downgrade(inner), heading: Default::default(), shown: None, opening: false });
     });
     let request = UISceneSessionActivationRequest::request();
     let activity = NSUserActivity::initWithActivityType(NSUserActivity::alloc(), &NSString::from_str(ACTIVITY));
@@ -218,21 +227,22 @@ fn open(mtm: MainThreadMarker, inner: &Rc<Inner>) {
     let weak = Rc::downgrade(inner);
     let refused = RcBlock::new(move |_: NonNull<NSError>| {
         if let Some(inner) = weak.upgrade() {
-            inner.emit(EVENT, json!({ "action": "open" }));
+            emit_action(&inner, "open");
         }
     });
     UIApplication::sharedApplication(mtm).activateSceneSessionForRequest_errorHandler(&request, Some(&refused));
 }
 
-/// Closes the mini window of `of`, or any.
-fn close(of: Option<&Weak<Inner>>) {
-    let Some(mini) = MINI.with(|m| m.borrow_mut().take_if(|m| of.is_none_or(|of| of.ptr_eq(&m.inner)))) else { return };
+/// Closes the mini window of `of`, or any; whether Open in Tarn was asked for.
+fn close(of: Option<&Weak<Inner>>) -> bool {
+    let Some(mini) = MINI.with(|m| m.borrow_mut().take_if(|m| of.is_none_or(|of| of.ptr_eq(&m.inner)))) else { return false };
     mini.page.removeFromSuperview();
     if let Some(shown) = mini.shown {
         shown.window.setHidden(true);
         let mtm = shown.window.mtm();
         UIApplication::sharedApplication(mtm).requestSceneSessionDestruction_options_errorHandler(&shown.session, None, None);
     }
+    mini.opening
 }
 
 /// The shell's element for the mini window's page; its own view in Tarn's window is empty.
@@ -280,6 +290,8 @@ impl NativeComponent for MiniWebView {
 
 impl Drop for MiniWebView {
     fn drop(&mut self) {
-        close(Some(&Rc::downgrade(&self.page.0)));
+        if close(Some(&Rc::downgrade(&self.page.0))) {
+            crate::component::park(&self.page.0);
+        }
     }
 }

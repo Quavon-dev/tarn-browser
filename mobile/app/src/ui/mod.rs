@@ -534,10 +534,17 @@ fn open_shell() {
         if s.borrow().is_none() {
             let dir = shell_dir();
             std::fs::create_dir_all(&dir).ok();
-            let mut shell = AppShell::open(&dir);
-            shell.mini_windows = !Data::private_process() && crate::platform::mini_windows();
+            let shell = AppShell::open(&dir);
             if !Data::private_process() {
                 crate::platform::set_app_icon(shell.switch_on(browser_core::prefs::ORIGINAL_LOGO));
+                spawn(async {
+                    let on = crate::platform::mini_windows().await;
+                    SHELL.with(|s| {
+                        if let Some(shell) = s.borrow_mut().as_mut() {
+                            shell.mini_windows = on;
+                        }
+                    });
+                });
             }
             *s.borrow_mut() = Some(shell);
         }
