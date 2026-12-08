@@ -1525,21 +1525,31 @@ final class TarnWebView implements NshComponent {
         web.getSettings().setTextZoom(textZoom);
     }
 
-    /** Runs the shell's scripts in the install's world in the top frame; the answer is {@code extensionScriptDone}, once. */
+    /**
+     * Runs the shell's scripts in the install's world, in the top frame and the subframes {@code frames} names;
+     * the answer is {@code extensionScriptDone} with {@code results}, once.
+     */
     private void runExtension(Map<?, ?> map) {
         String world = Prompts.text(map, "world");
         Object request = map.get("request");
         List<String> scripts = new ArrayList<>();
         if (map.get("scripts") instanceof List<?> list) for (Object item : list) if (item instanceof String script) scripts.add(script);
-        Consumer<String> done = result -> emit("extensionScriptDone", "world", world, "request", request, "result", result);
+        List<String> subframes = new ArrayList<>();
+        if (map.get("subframes") instanceof List<?> list) for (Object item : list) if (item instanceof String script) subframes.add(script);
+        Set<Long> only = null;
+        if (map.get("frames") instanceof List<?> ids) {
+            only = new HashSet<>();
+            for (Object id : ids) if (id instanceof Number number) only.add(number.longValue());
+        }
+        Consumer<List<List<Object>>> done = results -> emit("extensionScriptDone", "world", world, "request", request, "results", results);
         Page page = top;
         boolean runs = web != null && extensions != null && page != null && javaScriptOn
                 && Math.max(levelFor(page.url()), viewLevel) != Native.LOCKDOWN && level != Native.LOCKDOWN;
         if (!runs) {
-            done.accept(null);
+            done.accept(new ArrayList<>());
             return;
         }
-        extensions.run(world, scripts, done);
+        extensions.run(world, scripts, subframes, only, done);
     }
 
     /**

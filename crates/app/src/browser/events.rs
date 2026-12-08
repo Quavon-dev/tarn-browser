@@ -355,9 +355,9 @@ impl Browser {
                 }
                 return;
             }
-            Event::ExtensionScriptDone { world, request, result } => {
+            Event::ExtensionScriptDone { world, request, results } => {
                 if let Some(profile) = self.profile_of(key).filter(|_| !key.private) {
-                    self.core.tarn.borrow().send(crate::tarn_ext::Msg::ScriptDone { profile, world, request, result });
+                    self.core.tarn.borrow().send(crate::tarn_ext::Msg::ScriptDone { profile, world, request, results });
                 }
                 return;
             }

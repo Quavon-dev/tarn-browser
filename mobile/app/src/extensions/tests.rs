@@ -591,13 +591,23 @@ fn execute_script_runs_in_the_tabs_view_and_answers_the_extension() {
     let scripts: Vec<&str> = args["scripts"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
     let last = scripts.last().unwrap();
     assert!(last.contains("chrome.storage.local.set") && last.contains("if (location.origin !== \"https://shop.test\") throw"), "{last}");
+    assert_eq!(args["frames"], json!([]), "a run of the top frame reaches no subframe");
     let request = args["request"].clone();
-    let done = s.shell.event(s.tab, RUN_DONE, &json!({"world": world().name(), "request": request, "result": ""}), 3);
+    let done = s.shell.event(s.tab, RUN_DONE, &json!({"world": world().name(), "request": request, "results": [[0, ""], [4, null]]}), 3);
     let replies = background_events(&done);
-    assert!(replies.iter().any(|r| r["id"] == 7 && r["result"][0]["frameId"] == 0), "{replies:?}");
+    assert!(replies.iter().any(|r| r["id"] == 7 && r["result"] == json!([{"frameId": 0, "result": null}])), "{replies:?}");
+    let effects = background_call(&mut s, 9, "scripting.executeScript", json!([{"target": {"tabId": tab, "frameIds": [4]}, "files": ["c.js"]}]), now);
+    let args = command(&effects, RUN).unwrap().1;
+    assert_eq!((args["scripts"].clone(), args["frames"].clone()), (json!([]), json!([4])), "only the subframe named");
+    let sub = args["subframes"][0].as_str().unwrap();
+    assert!(sub.contains("hasOwnProperty.call(globalThis, '__tarnExtReceive')) throw") && !sub.contains("location.origin"), "{sub}");
+    let done = s.shell.event(s.tab, RUN_DONE, &json!({"world": world().name(), "request": args["request"], "results": [[4, ""]]}), 3);
+    assert!(background_events(&done).iter().any(|r| r["id"] == 9 && r["result"] == json!([{"frameId": 4, "result": null}])));
+    let effects = background_call(&mut s, 10, "scripting.executeScript", json!([{"target": {"tabId": tab, "allFrames": true}, "files": ["c.js"]}]), now);
+    assert_eq!(command(&effects, RUN).unwrap().1["frames"], "all");
     let effects = background_call(&mut s, 8, "scripting.insertCSS", json!([{"target": {"tabId": tab}, "css": "p{}"}]), now);
     let request = command(&effects, RUN).unwrap().1["request"].clone();
-    let failed = s.shell.event(s.tab, RUN_DONE, &json!({"world": world().name(), "request": request, "result": null}), 3);
+    let failed = s.shell.event(s.tab, RUN_DONE, &json!({"world": world().name(), "request": request, "results": [[0, null]]}), 3);
     assert!(background_events(&failed).iter().any(|r| r["id"] == 8 && r.get("error").is_some()), "a run that did not happen fails the call");
 }
 

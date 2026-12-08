@@ -512,7 +512,8 @@ pub fn post(tab: Option<String>, world: World, frame: Option<FrameId>, json: Str
 
 /// Runs `run` (`engine::tarn_ext::run_scripts`) in `world` of the top frame of the view of `tab`,
 /// answered once with `Event::ScriptDone`: the last script's text, empty for another value, and
-/// `None` when one threw, the page changed, or no view of the tab with a page runs the world.
+/// `None` when one threw, the page changed, no view of the tab with a page runs the world, or
+/// `run` names only subframes, which WebKitGTK cannot address (`docs/nsh-plan.md`).
 pub fn run(profile: store::Id, tab: String, world: World, run: ScriptRun, request: u64) {
     on_gtk(move || {
         let answer = {
@@ -523,7 +524,8 @@ pub fn run(profile: store::Id, tab: String, world: World, run: ScriptRun, reques
         };
         let view = live_views().into_iter().find(|s| *s.tab.borrow() == tab && s.ext.worlds.borrow().contains_key(&world));
         let web = view.and_then(|s| s.web()).filter(|w| w.uri().is_some_and(|u| !u.is_empty()));
-        let scripts = engine::tarn_ext::run_scripts(&run, &transport(&world));
+        let top = run.frames.reaches(FrameId::MAIN);
+        let scripts = if top { engine::tarn_ext::run_scripts(&run, &transport(&world)) } else { Vec::new() };
         let (Some(web), Some(last)) = (web, scripts.len().checked_sub(1)) else { return answer(None) };
         let mut answer = Some(answer);
         for (ix, script) in scripts.iter().enumerate() {

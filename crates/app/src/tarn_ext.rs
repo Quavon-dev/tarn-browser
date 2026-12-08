@@ -52,7 +52,7 @@ gpui::actions!(tarn, [CloseSidePanel]);
 /// What reaches the shell from the engine and the UI, handled outside any window's update.
 pub(crate) enum Msg {
     Tab { profile: Id, tab: u64, world: World, frame: FrameId, origin: Option<Url>, json: String },
-    ScriptDone { profile: Id, world: World, request: u64, result: Option<String> },
+    ScriptDone { profile: Id, world: World, request: u64, results: Vec<(FrameId, Option<String>)> },
     Page { profile: Id, install: String, kind: PageKind, event: Event },
     PageClosed { profile: Id, install: String, kind: PageKind },
     Answered(Answer),
@@ -488,8 +488,8 @@ pub(crate) fn on_msg(msg: Msg, cx: &mut App) {
         Msg::Tab { profile, tab, world, frame, origin, json } => {
             handle(&core, profile, Sender { install_id: world.install_id().to_owned(), from: From::Tab { tab, frame }, origin }, &json, cx)
         }
-        Msg::ScriptDone { profile, world, request, result } => {
-            let effects = core.tarn.borrow_mut().rt.script_done(profile, &world, request, result, Instant::now());
+        Msg::ScriptDone { profile, world, request, results } => {
+            let effects = core.tarn.borrow_mut().rt.script_done(profile, &world, request, results, Instant::now());
             run(&core, effects, cx);
         }
         Msg::Page { profile, install, kind, event: Event::Closed } | Msg::PageClosed { profile, install, kind } => {
@@ -1090,7 +1090,7 @@ fn run_script(core: &Rc<AppCore>, profile: Id, install: &str, tab: u64, script: 
         }
     });
     if !sent {
-        let effects = core.tarn.borrow_mut().rt.script_done(profile, &world, request, None, Instant::now());
+        let effects = core.tarn.borrow_mut().rt.script_done(profile, &world, request, Vec::new(), Instant::now());
         run(core, effects, cx);
     }
 }

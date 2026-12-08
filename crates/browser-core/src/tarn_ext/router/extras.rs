@@ -7,7 +7,7 @@
 use std::path::Path;
 use std::time::Instant;
 
-use engine::tarn_ext::{MAX_MENU_SELECTION, MAX_MESSAGE_BYTES, MenuContext, MenuEntry, MenuGroup, MenuKind, PageKind, RunAt, ScriptRun};
+use engine::tarn_ext::{FrameId, MAX_MENU_SELECTION, MAX_MESSAGE_BYTES, MenuContext, MenuEntry, MenuGroup, MenuKind, PageKind, RunAt, RunFrames, ScriptRun};
 use serde_json::{Map, Value, json};
 use url::Url;
 
@@ -31,7 +31,8 @@ const TARGET_KEYS: &[&str] = &["tabId", "frameIds", "allFrames", "documentIds"];
 /// How much of the package's scripts `executeScript` reads once to find a `func` in.
 const MAX_SEARCHED: u64 = 16 << 20;
 const NO_ACCESS: &str = "Cannot access contents of the page. Extension manifest must request permission to access the respective host.";
-const TOP_FRAME_ONLY: &str = "Tarn runs an extension's scripts only in a tab's top frame (frame 0).";
+const FRAME_IDS: &str = "\"frameIds\" must list at most 64 frame ids.";
+const MAX_FRAME_IDS: usize = 64;
 const NOT_RUN: &str = "The script could not run in the tab's page.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -443,7 +444,7 @@ impl Router {
     }
 
     /// `scripting.*`: registered content scripts change for the next documents; `executeScript`,
-    /// `insertCSS` and `removeCSS` run now in a tab's top frame.
+    /// `insertCSS` and `removeCSS` run now in a tab's frames.
     pub(super) fn scripting_call(&mut self, sender: &Sender, id: Option<u64>, call: &str, arg: &Value, env: &Env) -> Vec<Out> {
         let install_id = sender.install_id.as_str();
         let done = match call {
@@ -572,9 +573,10 @@ impl Router {
         vec![Out::RunScript { install_id, tab, run, request }]
     }
 
-    /// What `executeScript`, `insertCSS` or `removeCSS` runs: only in the top frame of a tab whose
-    /// host the install holds a grant for, files from the package, and a `func` only when its
-    /// source is part of one of the package's scripts (extension pages cannot make code from text).
+    /// What `executeScript`, `insertCSS` or `removeCSS` runs: only in a tab whose host the install
+    /// holds a grant for, in its top frame or the subframes the engine lets the install's world into
+    /// (`RunFrames`), files from the package, and a `func` only when its source is part of one of the
+    /// package's scripts (extension pages cannot make code from text).
     fn injection(&self, install_id: &str, call: &str, arg: &Value, env: &Env) -> Result<(TabId, RunKind, ScriptRun), String> {
         let installed = self.installs.get(install_id).ok_or("The extension is not running.")?;
         let css_call = call != "scripting.executeScript";
@@ -584,11 +586,19 @@ impl Router {
         if target.contains_key("documentIds") {
             return Err(format!("{call}: \"documentIds\" {UNSUPPORTED}"));
         }
-        flag(target, "allFrames")?;
         flag(map, "injectImmediately")?;
-        if target.get("frameIds").is_some_and(|f| !f.as_array().is_some_and(|ids| !ids.is_empty() && ids.iter().all(|i| i.as_u64() == Some(0)))) {
-            return Err(TOP_FRAME_ONLY.to_owned());
-        }
+        let frames = match (target.get("frameIds"), flag(target, "allFrames")?.unwrap_or(false)) {
+            (None, false) => RunFrames::Top,
+            (None, true) => RunFrames::All,
+            (Some(_), true) => return Err(format!("{call}: \"allFrames\" and \"frameIds\" cannot both be set.")),
+            (Some(ids), false) => {
+                let ids = ids.as_array().filter(|a| (1..=MAX_FRAME_IDS).contains(&a.len())).ok_or(FRAME_IDS)?;
+                let mut ids = ids.iter().map(|i| i.as_u64().map(FrameId)).collect::<Option<Vec<_>>>().ok_or(FRAME_IDS)?;
+                ids.sort_by_key(|f| f.0);
+                ids.dedup();
+                RunFrames::Only(ids)
+            }
+        };
         let info = env.listed().find(|t| t.id == tab).ok_or_else(|| format!("No tab with id: {tab}."))?;
         let url = info.url.as_ref().filter(|u| self.granted(install_id, u, env)).ok_or(NO_ACCESS)?;
         let mut budget = MAX_REGISTERED_BYTES;
@@ -641,24 +651,30 @@ impl Router {
             }
         };
         let bootstrap = (!css_call).then(|| installed.bootstrap.clone());
-        Ok((tab, kind, ScriptRun { origin: url.origin().ascii_serialization(), bootstrap, sources }))
+        Ok((tab, kind, ScriptRun { origin: url.origin().ascii_serialization(), bootstrap, sources, frames }))
     }
 
-    /// The engine's answer to `Out::RunScript` `request`: the waiting call ends.
-    pub fn script_done(&mut self, install_id: &str, request: u64, result: Option<String>) -> Vec<Out> {
+    /// The engine's answer to `Out::RunScript` `request`, from each frame it reached: the waiting
+    /// call ends, with the frames where the run completed, the top frame first.
+    pub fn script_done(&mut self, install_id: &str, request: u64, results: Vec<(FrameId, Option<String>)>) -> Vec<Out> {
         if !self.runs.get(&request).is_some_and(|r| r.install_id == install_id) {
             return Vec::new();
         }
         let Some(run) = self.runs.remove(&request).filter(|r| !r.replied) else { return Vec::new() };
-        let value = match (run.kind, result) {
-            (_, None) => Err(NOT_RUN.to_owned()),
-            (_, Some(text)) if text.len() > MAX_MESSAGE_BYTES => Err("The script's result is larger than 1 MiB.".to_owned()),
-            (RunKind::Css, Some(_)) => Ok(Value::Null),
-            (RunKind::Files, Some(_)) => Ok(json!([{"frameId": 0, "result": null}])),
-            (RunKind::Func, Some(text)) => {
-                let result = serde_json::from_str::<Value>(&text).ok().and_then(|v| v.get(0).cloned()).unwrap_or(Value::Null);
-                Ok(json!([{"frameId": 0, "result": result}]))
-            }
+        let mut ran: Vec<(FrameId, String)> = results.into_iter().filter_map(|(frame, result)| Some((frame, result?))).collect();
+        ran.sort_by_key(|(frame, _)| *frame != FrameId::MAIN);
+        let value = match run.kind {
+            _ if ran.is_empty() => Err(NOT_RUN.to_owned()),
+            _ if ran.iter().map(|(_, text)| text.len()).sum::<usize>() > MAX_MESSAGE_BYTES => Err("The script's result is larger than 1 MiB.".to_owned()),
+            RunKind::Css => Ok(Value::Null),
+            RunKind::Files => Ok(ran.iter().map(|(frame, _)| json!({"frameId": frame.0, "result": null})).collect()),
+            RunKind::Func => Ok(ran
+                .iter()
+                .map(|(frame, text)| {
+                    let result = serde_json::from_str::<Value>(text).ok().and_then(|v| v.get(0).cloned()).unwrap_or(Value::Null);
+                    json!({"frameId": frame.0, "result": result})
+                })
+                .collect()),
         };
         let to = Sender { install_id: install_id.to_owned(), from: run.reply_to, origin: None };
         run.id.map(|id| vec![self.reply(&to, id, value)]).unwrap_or_default()
@@ -669,7 +685,7 @@ impl Router {
         let gone: Vec<(u64, String)> = self.runs.iter().filter(|(_, r)| r.tab == tab).map(|(k, r)| (*k, r.install_id.clone())).collect();
         let mut out = Vec::new();
         for (request, install_id) in gone {
-            out.extend(self.script_done(&install_id, request, None));
+            out.extend(self.script_done(&install_id, request, Vec::new()));
         }
         out
     }
@@ -688,7 +704,7 @@ impl Router {
                 kind: run.kind,
                 deadline: run.deadline,
             };
-            out.extend(self.script_done(&install_id, request, None));
+            out.extend(self.script_done(&install_id, request, Vec::new()));
             self.runs.insert(request, kept);
         }
         out

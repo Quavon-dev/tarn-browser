@@ -437,7 +437,7 @@ pub fn on_event(event: Event) {
             carry_out(with(|rt| rt.call(profile, |rt, call| rt.handle(profile, &sender, &json, call))));
         }
         Event::ScriptDone { profile, world, request, result } => {
-            carry_out(with(|rt| rt.rt.script_done(profile, &world, request, result, Instant::now())));
+            carry_out(with(|rt| rt.rt.script_done(profile, &world, request, vec![(FrameId::MAIN, result)], Instant::now())));
         }
         Event::PageFailed { page } => {
             let Some((profile, install_id, kind)) = page_of(page) else { return };

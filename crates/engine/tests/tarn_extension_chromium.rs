@@ -23,7 +23,7 @@ mod window {
     use std::rc::Rc;
     use std::sync::{Arc, Mutex};
 
-    use engine::tarn_ext::{ExtensionView, FrameId, RunAt, Script, ScriptRun, World, WorldScripts, bootstrap};
+    use engine::tarn_ext::{ExtensionView, FrameId, RunAt, RunFrames, Script, ScriptRun, World, WorldScripts, bootstrap};
     use engine::{DataStore, Event, Host, WebView};
     use objc2::rc::Retained;
     use objc2::{ClassType, MainThreadMarker, MainThreadOnly, define_class, msg_send};
@@ -90,7 +90,7 @@ mod window {
         let messages: Rc<RefCell<Vec<Heard>>> = Rc::default();
         let views: Rc<RefCell<Vec<Rc<WebView>>>> = Rc::default();
         let webkit_asked: Rc<RefCell<Vec<Url>>> = Rc::default();
-        type Ran = (World, u64, Option<String>);
+        type Ran = (World, u64, Vec<(FrameId, Option<String>)>);
         let done: Rc<RefCell<Vec<Ran>>> = Rc::default();
         let sink = {
             let (messages, views, webkit_asked, done) = (messages.clone(), views.clone(), webkit_asked.clone(), done.clone());
@@ -98,8 +98,8 @@ mod window {
                 if let Event::WebEngineRequired(url) = &e {
                     webkit_asked.borrow_mut().push(url.clone());
                 }
-                if let Event::ExtensionScriptDone { world, request, result } = e {
-                    return done.borrow_mut().push((world, request, result));
+                if let Event::ExtensionScriptDone { world, request, results } = e {
+                    return done.borrow_mut().push((world, request, results));
                 }
                 let Event::ExtensionMessage { world, frame, origin, json } = e else { return };
                 let message: Value = serde_json::from_str(&json).unwrap();
@@ -140,7 +140,7 @@ mod window {
         assert_eq!(other.title(), "PAGE|main:objectundefinedundefinedundefinedundefined", "a host the gate keeps out runs nothing");
 
         let next = std::cell::Cell::new(0);
-        let run_in = |view: &WebView, run: ScriptRun| -> Option<String> {
+        let run_all = |view: &WebView, run: ScriptRun| -> Vec<(FrameId, Option<String>)> {
             next.set(next.get() + 1);
             let request = next.get();
             view.run_extension_script(&world, &run, request);
@@ -150,10 +150,18 @@ mod window {
             assert!(got.len() == 1 && got[0].0 == world, "every run is answered once, for its world: {got:?}");
             got[0].2.clone()
         };
+        let run_in = |view: &WebView, run: ScriptRun| -> Option<String> {
+            run_all(view, run).into_iter().find(|(frame, _)| *frame == FrameId::MAIN).and_then(|(_, result)| result)
+        };
         let origin_of = |host: &str| Url::parse(&here(host, "/")).unwrap().origin().ascii_serialization();
         let sources = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        let isolated = |host: &str, list: &[&str]| ScriptRun { origin: origin_of(host), bootstrap: Some(bootstrap(&config)), sources: sources(list) };
-        let quiet = |list: &[&str]| ScriptRun { origin: origin_of("localhost"), bootstrap: None, sources: sources(list) };
+        let isolated = |host: &str, list: &[&str]| ScriptRun {
+            origin: origin_of(host),
+            bootstrap: Some(bootstrap(&config)),
+            sources: sources(list),
+            frames: RunFrames::Top,
+        };
+        let quiet = |list: &[&str]| ScriptRun { origin: origin_of("localhost"), bootstrap: None, sources: sources(list), frames: RunFrames::Top };
         messages.borrow_mut().clear();
         let ran = run_in(
             &other,
@@ -262,6 +270,26 @@ mod window {
         messages.borrow_mut().clear();
         frames.reload();
         frames_seen("reload");
+
+        let at = |frames: RunFrames| ScriptRun {
+            origin: origin_of("127.0.0.1"),
+            bootstrap: None,
+            sources: sources(&["location.host + location.pathname + location.search"]),
+            frames,
+        };
+        let mut every = run_all(&frames, at(RunFrames::All));
+        every.sort_by_key(|(frame, _)| frame.0);
+        let (local, other) = (format!("127.0.0.1:{port}"), format!("localhost:{port}"));
+        let mut texts: Vec<Option<String>> = every.iter().map(|(_, text)| text.clone()).collect();
+        texts[1..].sort();
+        assert_eq!(every[0].0, FrameId::MAIN, "{every:?}");
+        assert_eq!(
+            texts,
+            vec![Some(format!("{local}/frames")), Some(format!("{local}/sub?ok")), Some(format!("{other}/sub?ok"))],
+            "every frame the gate let the world into, and never the one it kept out: {every:?}"
+        );
+        let cross = every.iter().find(|(_, text)| text.as_deref() == Some(format!("{other}/sub?ok").as_str())).map(|(frame, _)| *frame).unwrap();
+        assert_eq!(run_all(&frames, at(RunFrames::Only(vec![cross]))), vec![(cross, Some(format!("{other}/sub?ok")))], "only the frame named");
 
         messages.borrow_mut().clear();
         frames.load(&Url::parse(&here("127.0.0.1", "/page")).unwrap());

@@ -534,6 +534,10 @@ pub mod ext {
     pub fn run_scripts(run: &engine::tarn_ext::ScriptRun) -> Vec<String> {
         engine::tarn_ext::run_scripts(run, "")
     }
+
+    pub fn subframe_scripts(sources: &[String]) -> Vec<String> {
+        engine::tarn_ext::subframe_scripts(sources, None)
+    }
 }
 
 pub mod lists {

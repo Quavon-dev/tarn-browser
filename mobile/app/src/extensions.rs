@@ -28,7 +28,8 @@ pub const POST: &str = "extensionPost";
 pub const SERVERS: &str = "servers";
 pub const MESSAGE: &str = "extensionMessage";
 pub const FRAME: &str = "extensionFrame";
-/// `run_extension_script` in a tab's view, answered with `RUN_DONE`.
+/// `run_extension_script` in a tab's view, answered with `RUN_DONE` and `results`, `[frame, text]`
+/// for each frame it reached.
 pub const RUN: &str = "extensionRun";
 pub const RUN_DONE: &str = "extensionScriptDone";
 /// `downloads.download` through a tab's view and its download checks; its `download` events carry the request.
@@ -571,9 +572,9 @@ impl<D: Platform> Shell<D> {
                     let key = TabKey { private: false, id: tab as Id };
                     let live = self.extension_profile() == Some(profile) && self.model.lifecycle.live().any(|k| k == key) && ext::worlds_supported();
                     if live {
-                        effects.push(Effect::Command(key, RUN, json!({ "world": world.name(), "request": request, "scripts": ext::run_scripts(&run) })));
+                        effects.push(Effect::Command(key, RUN, run_command(&world, request, &run)));
                     } else {
-                        let done = self.ext.rt.script_done(profile, &world, request, None, now);
+                        let done = self.ext.rt.script_done(profile, &world, request, Vec::new(), now);
                         effects.extend(self.carry(done, now));
                     }
                 }
@@ -607,8 +608,11 @@ impl<D: Platform> Shell<D> {
         let (Some(profile), Some(world), Some(request)) = (self.model.profile_of(&self.core, key), world, data.get("request").and_then(Value::as_u64)) else {
             return Vec::new();
         };
-        let result = data.get("result").and_then(Value::as_str).map(str::to_owned);
-        let outs = self.ext.rt.script_done(profile, &world, request, result, now);
+        let results = data.get("results").and_then(Value::as_array).into_iter().flatten().filter_map(|r| {
+            let frame = r.get(0).and_then(Value::as_u64).map(engine::tarn_ext::FrameId)?;
+            Some((frame, r.get(1).and_then(Value::as_str).map(str::to_owned)))
+        });
+        let outs = self.ext.rt.script_done(profile, &world, request, results.collect(), now);
         self.carry(outs, now)
     }
 
@@ -889,3 +893,16 @@ impl<D: Platform> Shell<D> {
 
 #[cfg(all(test, not(any(target_os = "ios", target_os = "android"))))]
 mod tests;
+
+/// What `RUN` gives a view: the top frame's `scripts` where the run reaches it, and the `subframes`
+/// scripts for the subframes `frames` names (`"all"`, or their ids) where the install's world runs.
+fn run_command(world: &World, request: u64, run: &engine::tarn_ext::ScriptRun) -> Value {
+    use engine::tarn_ext::{FrameId, RunFrames};
+    let top = if run.frames.reaches(FrameId::MAIN) { ext::run_scripts(run) } else { Vec::new() };
+    let frames = match &run.frames {
+        RunFrames::Top => json!([]),
+        RunFrames::All => json!("all"),
+        RunFrames::Only(ids) => json!(ids.iter().filter(|f| **f != FrameId::MAIN).map(|f| f.0).collect::<Vec<_>>()),
+    };
+    json!({ "world": world.name(), "request": request, "scripts": top, "subframes": ext::subframe_scripts(&run.sources), "frames": frames })
+}

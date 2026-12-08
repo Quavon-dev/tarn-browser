@@ -18,7 +18,8 @@ use super::{ADD_SCRIPT, Tab, call, call_in, emit, string_at, value_at};
 use crate::Event;
 use crate::handover::js_string;
 use crate::tarn_ext::{
-    Decisions, FrameId, FrameNav, Gate, HELLO, Injection, PageSpec, RunAt, SCHEME, ScriptRun, World, WorldScripts, content_injections, injections, run_scripts,
+    Decisions, FrameId, FrameNav, Gate, HELLO, Injection, PageSpec, RunAt, SCHEME, ScriptRun, World, WorldScripts, content_injections, gather, injections,
+    run_scripts, subframe_scripts,
 };
 
 /// The browsers of extension page views, by CEF's browser id, with the origin each may load.
@@ -531,30 +532,53 @@ pub(super) fn post(tab: &Rc<Tab>, world: &World, frame: Option<FrameId>, json: &
     }
 }
 
-/// Runs `run` in the install's world of the tab's top frame, which `Page.createIsolatedWorld`
-/// makes there (with the binding) when no content script did.
+/// Runs `run` in the frames it names: in the install's world of the tab's top frame, which
+/// `Page.createIsolatedWorld` makes there (with the binding) when no content script did, and in
+/// the world's contexts in subframes, where its scripts run only behind the shim the gate set up.
 pub(super) fn run(tab: &Rc<Tab>, world: &World, run: &ScriptRun, request: u64) {
-    let answer: Rc<dyn Fn(Option<String>)> = {
+    let host = host_of(tab);
+    let (frame, subframes) = {
+        let tarn = tab.tarn.borrow();
+        let frame = tarn.main_frame.clone().filter(|_| tarn.worlds.contains_key(world) && run.frames.reaches(FrameId::MAIN));
+        let subframes: Vec<(Target, i32, FrameId)> = match tarn.worlds.get(world).filter(|_| run.frames.reaches_subframes()) {
+            Some(state) => state
+                .contexts
+                .iter()
+                .filter_map(|((target, context), known)| {
+                    let main = target.is_none() && tarn.main_frame.as_ref() == Some(&known.frame);
+                    let id = frame_of(main, known.serial);
+                    (!main && run.frames.reaches(id)).then(|| (target.clone(), *context, id))
+                })
+                .collect(),
+            None => Vec::new(),
+        };
+        (frame.filter(|_| host.is_some()), if host.is_some() { subframes } else { Vec::new() })
+    };
+    let answer = {
         let (weak, world) = (Rc::downgrade(tab), world.clone());
-        Rc::new(move |result| {
+        gather(usize::from(frame.is_some()) + subframes.len(), move |results| {
             if let Some(tab) = weak.upgrade() {
-                emit(&tab, Event::ExtensionScriptDone { world: world.clone(), request, result });
+                emit(&tab, Event::ExtensionScriptDone { world, request, results });
             }
         })
     };
-    let frame = {
-        let tarn = tab.tarn.borrow();
-        tarn.main_frame.clone().filter(|_| tarn.worlds.contains_key(world))
+    let of = |id: FrameId| -> Rc<dyn Fn(Option<String>)> {
+        let answer = answer.clone();
+        Rc::new(move |result| answer(id, result))
     };
-    let (Some(host), Some(frame)) = (host_of(tab), frame) else { return answer(None) };
-    let scripts = run_scripts(run, &setup(world));
+    let Some(host) = host else { return };
+    for (target, context, id) in subframes {
+        evaluate_all(tab, &host, target.as_deref(), context, subframe_scripts(&run.sources, None), of(id));
+    }
+    let Some(frame) = frame else { return };
+    let (scripts, answer) = (run_scripts(run, &setup(world)), of(FrameId::MAIN));
     let params = format!("{{\"frameId\":{},\"worldName\":{},\"grantUniveralAccess\":false}}", js_string(&frame), js_string(world.name()));
     let weak = Rc::downgrade(tab);
     call(tab, &host, "Page.createIsolatedWorld", &params, move |made| {
         let context = int_at(made, &["executionContextId"]);
         match (weak.upgrade(), context) {
             (Some(tab), Some(context)) => match host_of(&tab) {
-                Some(host) => evaluate_all(&tab, &host, context, scripts, answer),
+                Some(host) => evaluate_all(&tab, &host, None, context, scripts, answer),
                 None => answer(None),
             },
             _ => answer(None),
@@ -562,14 +586,14 @@ pub(super) fn run(tab: &Rc<Tab>, world: &World, run: &ScriptRun, request: u64) {
     });
 }
 
-/// Evaluates `scripts` in order in `context`; `answer` gets the last one's string value, empty
-/// for another value, `None` when it threw.
-fn evaluate_all(tab: &Tab, host: &BrowserHost, context: i32, scripts: Vec<String>, answer: Rc<dyn Fn(Option<String>)>) {
+/// Evaluates `scripts` in order in `context` of `target`; `answer` gets the last one's string
+/// value, empty for another value, `None` when it threw.
+fn evaluate_all(tab: &Tab, host: &BrowserHost, target: Option<&str>, context: i32, scripts: Vec<String>, answer: Rc<dyn Fn(Option<String>)>) {
     let last = scripts.len().saturating_sub(1);
     for (ix, source) in scripts.iter().enumerate() {
         let params = format!("{{\"expression\":{},\"returnByValue\":true,\"silent\":true,\"contextId\":{context}}}", js_string(source));
         let answer = (ix == last).then(|| answer.clone());
-        call(tab, host, "Runtime.evaluate", &params, move |result| {
+        call_in(tab, host, target, "Runtime.evaluate", &params, move |result| {
             if let Some(answer) = answer {
                 let threw = value_at(result.clone(), &["exceptionDetails"]).is_some();
                 answer(result.clone().filter(|_| !threw).map(|_| string_at(result, &["result", "value"]).unwrap_or_default()));

@@ -29,7 +29,7 @@ use crate::delegates::{Delegate, to_url};
 use crate::handover::js_string;
 use crate::tarn_ext::{
     Decisions, FrameId, FrameNav, Gate, HELLO, Injection, MAX_DECISIONS, PageSpec, RECEIVE, Resources, RunAt, SCHEME, ScriptRun, World, WorldScripts,
-    content_injections, frame_key, gate_injection, opens_as_tab, page_loads, run_scripts,
+    content_injections, frame_key, gate_injection, gather, opens_as_tab, page_loads, run_scripts, subframe_scripts,
 };
 use crate::webview::Host;
 use crate::{DataStore, Event};
@@ -251,6 +251,15 @@ impl<T: Clone> Frames<T> {
         Some(FrameId(self.serial | 1 << 63))
     }
 
+    /// The subframe documents where `world` runs, with the id the router knows each by.
+    fn reached(&self, world: &World) -> Vec<(FrameId, T, String)> {
+        self.docs
+            .iter()
+            .filter(|(_, (w, _, _, _))| w == world)
+            .map(|(serial, (_, _, info, doc))| (FrameId(serial | 1 << 63), info.clone(), doc.clone()))
+            .collect()
+    }
+
     fn reach(&self, world: &World, id: Option<FrameId>) -> Vec<(T, String)> {
         self.docs
             .iter()
@@ -348,36 +357,42 @@ pub(crate) fn post(view: &WKWebView, world: &World, frame: Option<FrameId>, json
     }
 }
 
-/// Runs `run` in the view's main frame; the answer goes out through the view's delegate. A view
-/// whose profile runs no extensions (Lockdown) runs nothing and answers `None`.
+/// Runs `run` in the frames it names: the main frame, and the subframe documents where the world
+/// runs; the answers go out through the view's delegate. A view whose profile runs no extensions
+/// (Lockdown) runs nothing and answers with no frame.
 pub(crate) fn run(view: &WKWebView, world: &World, run: &ScriptRun, request: u64) {
-    let Some(delegate) = state(view).and_then(|s| s.delegate.load()) else { return };
+    let Some(state) = state(view) else { return };
+    let Some(delegate) = state.delegate.load() else { return };
+    let runs = worlds_of(view).is_some_and(|w| w.worlds.borrow().contains_key(world));
+    let main = (runs && run.frames.reaches(FrameId::MAIN)).then(|| (None, FrameId::MAIN, run_scripts(run, SETUP)));
+    let subframes = if runs && run.frames.reaches_subframes() { state.frames.borrow().reached(world) } else { Vec::new() };
+    let subframes =
+        subframes.into_iter().filter(|(id, _, _)| run.frames.reaches(*id)).map(|(id, info, doc)| (Some(info), id, subframe_scripts(&run.sources, Some(&doc))));
+    let targets: Vec<_> = main.into_iter().chain(subframes).filter(|(_, _, scripts)| !scripts.is_empty()).collect();
     let answer = {
         let (delegate, world) = (ObjcWeak::new(&*delegate), world.clone());
-        move |result: Option<String>| {
+        gather(targets.len(), move |results| {
             if let Some(delegate) = delegate.load() {
-                delegate.emit(Event::ExtensionScriptDone { world: world.clone(), request, result });
+                delegate.emit(Event::ExtensionScriptDone { world, request, results });
             }
-        }
+        })
     };
-    let scripts = run_scripts(run, SETUP);
-    if !worlds_of(view).is_some_and(|w| w.worlds.borrow().contains_key(world)) || scripts.is_empty() {
-        return answer(None);
-    }
     let content = content_world(view.mtm(), world);
-    let last = scripts.len().saturating_sub(1);
-    for (ix, script) in scripts.iter().enumerate() {
-        let script = NSString::from_str(script);
-        let done = (ix == last).then(|| {
-            let answer = answer.clone();
-            RcBlock::new(move |result: *mut AnyObject, error: *mut NSError| {
-                // SAFETY: WebKit passes a retained result or null, read only as an NSString after a class check.
-                let text = unsafe { result.as_ref() }.and_then(|r| r.downcast_ref::<NSString>()).map(|s| s.to_string());
-                answer(error.is_null().then(|| text.unwrap_or_default()));
-            })
-        });
-        // SAFETY: main-thread call on a live web view; WebKit copies the block and calls it once.
-        unsafe { view.evaluateJavaScript_inFrame_inContentWorld_completionHandler(&script, None, &content, done.as_deref()) };
+    for (frame, id, scripts) in targets {
+        let last = scripts.len().saturating_sub(1);
+        for (ix, script) in scripts.iter().enumerate() {
+            let script = NSString::from_str(script);
+            let done = (ix == last).then(|| {
+                let answer = answer.clone();
+                RcBlock::new(move |result: *mut AnyObject, error: *mut NSError| {
+                    // SAFETY: WebKit passes a retained result or null, read only as an NSString after a class check.
+                    let text = unsafe { result.as_ref() }.and_then(|r| r.downcast_ref::<NSString>()).map(|s| s.to_string());
+                    answer(id, error.is_null().then(|| text.unwrap_or_default()));
+                })
+            });
+            // SAFETY: main-thread call on a live web view; WebKit copies the block and calls it once.
+            unsafe { view.evaluateJavaScript_inFrame_inContentWorld_completionHandler(&script, frame.as_deref(), &content, done.as_deref()) };
+        }
     }
 }
 

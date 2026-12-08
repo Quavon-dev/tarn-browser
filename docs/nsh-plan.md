@@ -156,7 +156,9 @@ Gaps, with their reason:
   in the top frame: content scripts with `all_frames` run (JS and CSS) in a subframe only when
   the gate grants that frame's own host, but their `chrome.runtime` and `chrome.storage` calls
   reject with "The message could not be sent." and `tabs.sendMessage` reaches only the main
-  frame (`linux/src/webview/ext_display_tests.rs`, cross-site frame test). The world's message
+  frame (`linux/src/webview/ext_display_tests.rs`, cross-site frame test). For the same reason
+  `scripting.executeScript`, `insertCSS` and `removeCSS` run only in the top frame: a call that
+  names only subframes runs nothing and fails, and `allFrames` reaches the top frame alone. The world's message
   handler itself is registered for the whole view, so the main frame's transport makes a random
   token per document, posts it first and prefixes every message with it; the shell takes the
   first token after each main-frame commit and drops any message without it, so a subframe's

@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use engine::tarn_ext::{FrameNav, PageKind, World, WorldScripts};
+use engine::tarn_ext::{FrameId, FrameNav, PageKind, World, WorldScripts};
 use shield::ShieldLevel;
 use store::{Id, InstalledExtension, Store};
 use url::Url;
@@ -677,8 +677,8 @@ impl<P, I: Clone> Runtime<P, I> {
     }
 
     /// The engine's answer to `Effect::RunScript` `request` of the install of `world`.
-    pub fn script_done(&mut self, profile: Id, world: &World, request: u64, result: Option<String>, now: Instant) -> Vec<Effect<P>> {
-        self.route_last(profile, Some(now), |router, _| router.script_done(world.install_id(), request, result))
+    pub fn script_done(&mut self, profile: Id, world: &World, request: u64, results: Vec<(FrameId, Option<String>)>, now: Instant) -> Vec<Effect<P>> {
+        self.route_last(profile, Some(now), |router, _| router.script_done(world.install_id(), request, results))
     }
 
     /// The user chose the install's action with `tab` in front. The shell opens its popup, if it
