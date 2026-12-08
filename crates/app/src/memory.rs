@@ -96,7 +96,7 @@ fn chromium_renderer(executable: &Path) -> bool {
     engine::chromium::renderer_helper(executable)
 }
 
-#[cfg(not(all(target_os = "macos", feature = "chromium")))]
+#[cfg(all(any(target_os = "macos", test), not(all(target_os = "macos", feature = "chromium"))))]
 fn chromium_renderer(_executable: &Path) -> bool {
     false
 }
