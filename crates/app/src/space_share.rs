@@ -109,7 +109,7 @@ impl Browser {
         self.reload_spaces();
         let ids = match result {
             Ok(ids) => ids,
-            Err((_, notice)) => {
+            Err(notice) => {
                 Self::sync_other_windows(cx);
                 return self.show_toast(notice, None, cx);
             }

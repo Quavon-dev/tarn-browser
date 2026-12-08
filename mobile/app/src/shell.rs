@@ -1065,7 +1065,7 @@ impl<D: Platform> Shell<D> {
         self.model.reload_spaces(&self.core);
         let ids = match result {
             Ok(ids) => ids,
-            Err((_, notice)) => return self.toast_as(browser_core::toast::Tone::Warning, notice),
+            Err(notice) => return self.toast_as(browser_core::toast::Tone::Warning, notice),
         };
         let Some(&id) = ids.first() else { return };
         self.show_space(false, id);
