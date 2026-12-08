@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use browser_core::capture::{ELEMENT_HINT, NO_PICKER, area_args, element_area};
+use browser_core::easel::PendingClip;
 use browser_core::now;
 use browser_core::tabs::TabKey;
 use browser_core::toast::Tone;
@@ -46,6 +47,34 @@ impl Browser {
             Purpose::Area => Overlay::area(key, seq, page),
             Purpose::Measure => Overlay::measure(key, seq, page),
         })
+    }
+
+    /// Asks the active tab for a still of its visible page, `page` CSS pixels, to clip to the
+    /// latest easel of the tab's profile; never in a private space, a burner tab or at Lockdown.
+    pub fn clip_to_easel(&mut self, page: (f64, f64)) {
+        let Some(key) = self.model.active else { return };
+        let url = self.pages.get(&key).map(|p| p.url.clone());
+        let level = url.as_deref().map_or(ShieldLevel::Lockdown, |u| self.level_for(key, u));
+        let seq = self.next_seq();
+        match PendingClip::ask(key, seq, self.model.profile_of(&self.core, key), url.as_deref(), level) {
+            Ok(clip) => {
+                self.clip = Some(clip);
+                self.outbox.push((key, "snapshotRect", json!({ "seq": seq, "x": 0, "y": 0, "width": page.0, "height": page.1 })));
+            }
+            Err(message) => self.show_toast(message, None),
+        }
+    }
+
+    /// Takes `key`'s `snapshotRect` answer when it is the clip's; false when it answers something else.
+    pub fn clip_shown(&mut self, key: TabKey, data: &Value) -> bool {
+        let Some(clip) = self.clip.take_if(|c| c.answers(key, data["seq"].as_u64())) else { return false };
+        let url = self.pages.get(&key).map(|p| p.url.clone());
+        let level = url.as_deref().map_or(ShieldLevel::Lockdown, |u| self.level_for(key, u));
+        match clip.finish(&self.core.disk, self.model.profile_of(&self.core, key), url.as_deref(), level, data["png"].as_str()) {
+            Ok(title) => self.show_toast_as(Tone::Success, format!("Clipped to {title}"), None),
+            Err(message) => self.show_toast(message, None),
+        }
+        true
     }
 
     /// Capture Element on the active tab, whose visible page is `page` CSS pixels.

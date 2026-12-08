@@ -34,7 +34,7 @@ use crate::prefs::Pref;
 use crate::toolbar::host_tail;
 use crate::{ZoomIn, ZoomOut, ZoomReset};
 
-actions!(tarn, [SiteSettings]);
+actions!(tarn, [SiteSettings, EditSiteScript]);
 
 const WIDTH: f32 = 340.;
 const HEADER: f32 = 60.;
@@ -44,6 +44,9 @@ const SECTION_GAP: f32 = 12.;
 const FOOTER: f32 = 40.;
 const PAD: f32 = 8.;
 const GAP: f32 = 4.;
+const SCRIPT_FIELD: f32 = 96.;
+const SCRIPT_NOTE: f32 = 36.;
+const SCRIPT: f32 = ROW + SCRIPT_FIELD + SCRIPT_NOTE;
 /// Hands the profile's style sheets to its data store, which never applies them under Lockdown:
 /// the theme's first, then each host's forced dark mode and the user's own CSS, which may adjust
 /// both.
@@ -55,6 +58,12 @@ pub(crate) fn apply_site_styles(core: &crate::shared::AppCore, private: bool, pr
     core.profiles.borrow().get(&(private, profile_id)).is_some_and(|rt| rt.data.set_site_styles(&styles))
 }
 
+/// Hands the profile's site scripts that may run to its data store (S34). True when they changed.
+pub(crate) fn apply_site_scripts(core: &crate::shared::AppCore, private: bool, profile_id: store::Id) -> bool {
+    let scripts = browser_core::settings::runnable_site_scripts(&core.disk, core.store(private), profile_id, private);
+    core.profiles.borrow().get(&(private, profile_id)).is_some_and(|rt| rt.data.set_site_scripts(&scripts))
+}
+
 #[derive(Default)]
 pub struct SitePopover {
     pub(crate) window: Option<WindowHandle<SiteSettingsWindow>>,
@@ -63,11 +72,13 @@ pub struct SitePopover {
     closed: Option<Instant>,
     more: bool,
     draft: Option<(String, String)>,
+    /// The card opens with the site script field focused.
+    script_focus: bool,
 }
 
 fn card_height(permissions: usize, more: Option<(bool, usize)>) -> f32 {
     let list = ROW * (4 + permissions) as f32 + 2.;
-    let more = more.map_or(0., |(routable, zaps)| GAP + ROW * (1 + usize::from(routable) + zaps) as f32);
+    let more = more.map_or(0., |(routable, zaps)| GAP + ROW * (1 + usize::from(routable) + zaps) as f32 + if routable { SCRIPT } else { 0. });
     HEADER + SHIELD + list + more + FOOTER + PAD
 }
 
@@ -124,6 +135,7 @@ impl Browser {
             return;
         }
         self.core.apply_extensions(private, profile_id);
+        apply_site_scripts(&self.core, private, profile_id);
         if !private {
             crate::tarn_ext::apply_rules(&self.core, profile_id);
         }
@@ -158,6 +170,66 @@ impl Browser {
             self.restart_profile_views(private, profile_id, Some(host), false, window, cx);
         }
         Ok(())
+    }
+
+    /// The site's script in the current profile; none in a private space, where scripts never run.
+    pub fn site_script(&self, host: &str) -> Option<store::SiteScript> {
+        let (false, profile_id) = self.model.profile()? else { return None };
+        self.store(false).site_script_for(profile_id, host.trim_end_matches('.')).ok().flatten()
+    }
+
+    /// Saves the site's script in the current profile; an edit of a script switched on reaches the
+    /// host's open pages, which are rebuilt.
+    pub fn set_site_script(&mut self, host: &str, js: &str, window: &mut Window, cx: &mut Context<Self>) -> Result<(), store::Error> {
+        let host = host.trim_end_matches('.');
+        let Some((false, profile_id)) = self.model.profile() else { return Ok(()) };
+        self.store(false).set_site_script(profile_id, host, js)?;
+        if apply_site_scripts(&self.core, false, profile_id) {
+            self.site_scripts_changed(profile_id, &[host.to_owned()], js.trim().is_empty(), window, cx);
+        }
+        cx.notify();
+        Ok(())
+    }
+
+    pub fn set_site_script_enabled(&mut self, host: &str, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let host = host.trim_end_matches('.');
+        let Some((false, profile_id)) = self.model.profile() else { return };
+        if self.store(false).set_site_script_enabled(profile_id, host, on).is_ok() && apply_site_scripts(&self.core, false, profile_id) {
+            self.site_scripts_changed(profile_id, &[host.to_owned()], !on, window, cx);
+        }
+        cx.notify();
+    }
+
+    /// After a profile's scripts changed, its pages on `hosts` load again in every window. When a script stopped
+    /// running, every Chromium view of the profile, which keeps the scripts it was made with, is
+    /// made again in every window too.
+    pub(crate) fn site_scripts_changed(&mut self, profile_id: Id, hosts: &[String], stopped: bool, window: &mut Window, cx: &mut Context<Self>) {
+        for host in hosts {
+            self.restart_profile_views(false, profile_id, Some(host), false, window, cx);
+            crate::shared::others(cx, |b, window, cx| b.restart_profile_views(false, profile_id, Some(host), false, window, cx));
+        }
+        if stopped {
+            self.restart_views_of(&[(false, profile_id)], true, window, cx);
+            crate::shared::others(cx, |b, window, cx| b.restart_views_of(&[(false, profile_id)], true, window, cx));
+        }
+    }
+
+    /// Opens the site's settings with its script field ready to type in.
+    pub fn edit_site_script(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.model.private() || self.site().is_none() {
+            return;
+        }
+        let again = self.site_popover.window.take().is_some_and(|handle| {
+            handle
+                .update(cx, |popover, window, _| {
+                    popover.closing = true;
+                    window.remove_window();
+                })
+                .is_ok()
+        });
+        self.site_popover.more = true;
+        self.site_popover.script_focus = true;
+        self.show_site_settings(again, window, cx);
     }
 
     pub fn site_dark(&self, host: &str) -> bool {
@@ -288,6 +360,10 @@ pub struct SiteSettingsWindow {
     css_host: Option<String>,
     /// Why the last save failed.
     css_error: Option<String>,
+    script: Entity<TextInput>,
+    script_error: Option<String>,
+    /// The host whose script the first click of its switch would turn on.
+    script_armed: Option<String>,
     /// A native menu is open; it takes activation from the card without closing it.
     holding: bool,
     again: bool,
@@ -301,7 +377,7 @@ impl SiteSettingsWindow {
         let focus = cx.focus_handle();
         window.focus(&focus);
         let mut subscriptions = vec![cx.observe_window_activation(window, |this, window, cx| {
-            if !window.is_window_active() && !this.holding && !this.css.read(cx).menu_open() {
+            if !window.is_window_active() && !this.holding && !this.css.read(cx).menu_open() && !this.script.read(cx).menu_open() {
                 this.close(false, window, cx);
             }
         })];
@@ -322,6 +398,21 @@ impl SiteSettingsWindow {
             input.set_text(current, cx);
             input
         });
+        let js = browser.upgrade().zip(host.as_ref()).and_then(|(b, host)| b.read(cx).site_script(host)).map(|s| s.js).unwrap_or_default();
+        let script = cx.new(|cx| {
+            let mut input = TextInput::new("document.title = 'Hello'", cx).multi_line().tab_stop();
+            input.set_text(js, cx);
+            input
+        });
+        if browser.upgrade().is_some_and(|b| b.update(cx, |b, _| std::mem::take(&mut b.site_popover.script_focus))) {
+            window.focus(&script.focus_handle(cx));
+        }
+        subscriptions.push(cx.subscribe_in(&script, window, |this, _, event, window, cx| match event {
+            TextInputEvent::Cancel => this.close(true, window, cx),
+            TextInputEvent::Changed => this.script_error = None,
+            TextInputEvent::MenuClosed if !window.is_window_active() && !this.holding => this.close(false, window, cx),
+            _ => {}
+        }));
         subscriptions.push(cx.subscribe_in(&css, window, |this, _, event, window, cx| match event {
             TextInputEvent::Submit => this.save_css(cx),
             TextInputEvent::Cancel => this.close(true, window, cx),
@@ -338,6 +429,9 @@ impl SiteSettingsWindow {
             css,
             css_host: host,
             css_error: None,
+            script,
+            script_error: None,
+            script_armed: None,
             holding: false,
             again,
             route_anchor: Default::default(),
@@ -357,8 +451,85 @@ impl SiteSettingsWindow {
         }
         let current = browser.read(cx).site_css(&host);
         self.css.update(cx, |input, cx| input.set_text(current, cx));
+        let js = browser.read(cx).site_script(&host).map(|s| s.js).unwrap_or_default();
+        self.script.update(cx, |input, cx| input.set_text(js, cx));
         self.css_host = Some(host);
         self.css_error = None;
+        self.script_error = None;
+        self.script_armed = None;
+    }
+
+    fn save_script(&mut self, cx: &mut Context<Self>) {
+        let Some(host) = self.css_host.clone() else { return };
+        let js = self.script.read(cx).text().to_owned();
+        self.script_error = (js.len() > store::MAX_SITE_SCRIPT).then(|| format!("Script over {} KiB", store::MAX_SITE_SCRIPT / 1024));
+        if self.script_error.is_none() {
+            self.on_main(cx, move |b, w, cx| {
+                if let Err(e) = b.set_site_script(&host, &js, w, cx) {
+                    b.warning = Some(format!("Could not save the site's script ({e})."));
+                }
+            });
+        }
+        cx.notify();
+    }
+
+    /// Turning a script on takes a second click, after the card says what the script can do.
+    fn toggle_script(&mut self, host: String, on: bool, cx: &mut Context<Self>) {
+        if !on && !crate::settings::confirm_twice(&mut self.script_armed, host.clone()) {
+            return cx.notify();
+        }
+        self.script_armed = None;
+        self.on_main(cx, move |b, w, cx| b.set_site_script_enabled(&host, !on, w, cx));
+        cx.notify();
+    }
+
+    fn script_rows(&self, host: &str, script: Option<store::SiteScript>, setting: bool, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
+        let armed = self.script_armed.as_deref() == Some(host);
+        let label = self.script_error.clone().unwrap_or_else(|| "Site script".into());
+        let mut head = Self::row(label).text_color(if self.script_error.is_some() { Theme::warning() } else { Theme::text() });
+        if let Some(on) = script.as_ref().map(|s| s.enabled) {
+            let host = host.to_owned();
+            head = head.child(
+                tab_stop(
+                    div()
+                        .id("site-script-on")
+                        .flex_none()
+                        .rounded_full()
+                        .cursor_pointer()
+                        .child(sliding_switch(setting_id("site-script-switch", host.clone()), on)),
+                )
+                .tooltip(tooltip(if on { "Turn off this site's script" } else { "Turn on this site's script" }, None))
+                .on_click(cx.listener(move |this, _, _, cx| this.toggle_script(host.clone(), on, cx))),
+            );
+        }
+        head = head.child(tab_stop(button("save-script", "Save", false)).on_click(cx.listener(|this, _, _, cx| this.save_script(cx))));
+        let note = match &script {
+            Some(_) if armed => format!("{} Click again to turn it on.", browser_core::settings::site_script_warning(host)),
+            _ => browser_core::settings::site_script_note(setting, script.as_ref(), host),
+        };
+        let focused = self.script.focus_handle(cx).is_focused(window);
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .child(head)
+            .child(
+                div()
+                    .h(px(SCRIPT_FIELD))
+                    .flex_none()
+                    .px_3()
+                    .child(field(focused).id("site-script-field").size_full().py_0p5().overflow_y_scroll().child(self.script.clone())),
+            )
+            .child(
+                div()
+                    .h(px(SCRIPT_NOTE))
+                    .flex_none()
+                    .px_3()
+                    .pt_1()
+                    .text_size(px(TEXT_SMALL))
+                    .text_color(if armed { Theme::warning() } else { Theme::muted() })
+                    .child(note),
+            )
     }
 
     fn save_css(&mut self, cx: &mut Context<Self>) {
@@ -702,6 +873,7 @@ impl SiteSettingsWindow {
         let favicon = crate::sidebar::site_icon(b, url.as_str(), 28.);
         let profile = format!("{}/{:?}", key.private, b.profile_of(key));
         let excepted = b.cert_excepted(key, &url);
+        let script = (more && !b.model.private()).then(|| (b.site_script(&host), browser_core::settings::site_scripts(&b.core.disk)));
         let header = self.header(favicon, &url, &shown, (paused, pause_host), (profile.clone(), excepted, stopped), cx);
         let permission_rows: Vec<_> = permissions.iter().enumerate().map(|(ix, row)| self.permission(key, ix, row, cx)).collect();
         let armed = self.armed.as_deref() == Some(host.as_str());
@@ -715,7 +887,9 @@ impl SiteSettingsWindow {
             })
             .collect();
         let dark_host = host.clone();
-        let typing = self.css.focus_handle(cx).is_focused(window);
+        let typing = self.css.focus_handle(cx).is_focused(window) || self.script.focus_handle(cx).is_focused(window);
+        let script_rows = script.map(|(script, setting)| self.script_rows(&host, script, setting, window, cx));
+
         let list = ui::glass::on_fill(|| {
             group()
                 .flex_none()
@@ -756,6 +930,7 @@ impl SiteSettingsWindow {
             .when(more, |d| {
                 d.child(div().h(px(GAP)).flex_none())
                     .child(self.css_row(window, cx))
+                    .children(script_rows)
                     .children(zap_rows)
                     .when_some(route, |d, (spaces, current)| d.child(self.route(host.trim_end_matches('.'), spaces, current, cx)))
             });
@@ -792,7 +967,7 @@ mod tests {
     fn the_card_grows_with_its_permissions_and_more_settings() {
         assert_eq!(card_height(3, None) - card_height(1, None), 2. * ROW);
         assert_eq!(card_height(0, Some((false, 0))) - card_height(0, None), GAP + ROW);
-        assert_eq!(card_height(0, Some((true, 0))) - card_height(0, Some((false, 0))), ROW);
+        assert_eq!(card_height(0, Some((true, 0))) - card_height(0, Some((false, 0))), ROW + SCRIPT, "the route row and the site script");
         assert_eq!(card_height(0, Some((false, 2))) - card_height(0, Some((false, 0))), 2. * ROW);
     }
 }

@@ -129,6 +129,29 @@ impl<D: Platform> Shell<D> {
         self.sort_undo = done.undo.map(|undo| (done.text, undo));
     }
 
+    /// Tidy Tab Titles' request for the current space's unnamed pinned web tabs (S38).
+    pub fn assistant_titles(&self) -> Option<((bool, store::Id), browser_core::cleanup::ai::Request)> {
+        let private = self.model.private();
+        browser_core::sidebar::assistant_titles(&self.model, &self.core, |t| {
+            let key = TabKey { private, id: t.id };
+            let url = self.tab_url(key);
+            let level = self.model.level_for(&self.core, key, &url);
+            (url, level)
+        })
+    }
+
+    /// Gives the pinned tabs the titles the user accepted, with Undo in the notice.
+    pub fn retitle_as_proposed(&mut self, space: (bool, store::Id), renames: &[(store::Id, String)]) {
+        let done = browser_core::sidebar::retitle_as_proposed(&mut self.model, &self.core, space, renames);
+        self.toast_as(done.tone, done.text.clone());
+        self.sort_undo = done.undo.map(|undo| (done.text, undo));
+    }
+
+    /// The label of the notice's Undo: Undo Sort or Undo Rename.
+    pub fn undo_sort_label(&self) -> &'static str {
+        self.sort_undo.as_ref().map_or("Undo Sort", |(_, (_, undo))| undo.label())
+    }
+
     pub fn can_undo_sort(&self) -> bool {
         self.sort_undo.as_ref().is_some_and(|(text, _)| self.notice.as_ref() == Some(text))
     }
@@ -136,8 +159,9 @@ impl<D: Platform> Shell<D> {
     pub fn undo_sort(&mut self) {
         let Some((_, (private, undo))) = self.sort_undo.take() else { return };
         self.notice = None;
+        let failed = undo.failed();
         if !self.run_undo(Step::CleanUp(undo), private) {
-            self.toast_as(browser_core::toast::Tone::Warning, "Could not undo the sort".to_owned());
+            self.toast_as(browser_core::toast::Tone::Warning, failed.to_owned());
         }
     }
 
@@ -797,6 +821,36 @@ impl<D: Platform> Shell<D> {
         true
     }
 
+    pub fn site_scripts_on(&self) -> bool {
+        browser_core::settings::site_scripts(&self.core.disk)
+    }
+
+    /// The site's script; none in a private space, where scripts never run.
+    pub fn site_script(&self) -> Option<store::SiteScript> {
+        let (Some(id), Some(host)) = (self.profile_id().filter(|_| !self.model.private()), self.active_host()) else { return None };
+        self.store().site_script_for(id, &host).ok().flatten()
+    }
+
+    pub fn save_site_script(&mut self, js: &str) -> bool {
+        let (Some(id), Some(host)) = (self.profile_id().filter(|_| !self.model.private()), self.active_host()) else { return false };
+        let was_on = self.site_script().is_some_and(|s| s.enabled);
+        if js.len() > store::MAX_SITE_SCRIPT || self.store().set_site_script(id, &host, js).is_err() {
+            self.toast_as(browser_core::toast::Tone::Warning, "Tarn could not save this script.".into());
+            return false;
+        }
+        if was_on {
+            self.reload_host(&host);
+        }
+        true
+    }
+
+    pub fn set_site_script_enabled(&mut self, host: &str, on: bool) {
+        let Some(id) = self.profile_id().filter(|_| !self.model.private()) else { return };
+        if self.store().set_site_script_enabled(id, host, on).is_ok() {
+            self.reload_host(host);
+        }
+    }
+
     pub fn site_zaps(&self) -> usize {
         match (self.profile_id(), self.active_host()) {
             (Some(id), Some(host)) => self.store().zapped_elements(id).unwrap_or_default().into_iter().filter(|(h, _)| *h == host).count(),
@@ -886,6 +940,12 @@ impl<D: Platform> Shell<D> {
         if key == crate::scripts::HISTORY_TEXT && !on {
             self.core.disk.clear_history_text().ok();
         }
+        if key == browser_core::settings::SITE_SCRIPTS {
+            browser_core::settings::enabled_site_script_hosts(&self.core.disk).iter().for_each(|host| self.reload_host(host));
+        }
+        if key == devkit::SETTING && !on && !self.offers_responsive() {
+            self.responsive = None;
+        }
         Vec::new()
     }
 
@@ -935,19 +995,51 @@ impl<D: Platform> Shell<D> {
         browser_core::sidebar::chat_profile(&self.model, &self.core)
     }
 
-    /// Tabs on top hide the sidebar of the Mac layout; back at the side it shows as it was.
+    /// Tabs on top hide the sidebar of the Mac layout; back at the side it shows as it was, or
+    /// stays hidden while it hides automatically.
     pub fn toggle_tabs_on_top(&mut self) {
         self.tab_placement = self.tab_placement.toggled(&self.core.disk);
         browser_core::prompts::restart(&mut self.transfers_moved, std::time::Instant::now() + tarn_nsh_shared::motion::SLIDE);
+        if !self.tabs_on_top() && self.sidebar_open && self.switch_on(browser_core::prefs::AUTO_HIDE_SIDEBAR) {
+            self.toggle_sidebar();
+        }
     }
 
     pub fn toggle_sidebar(&mut self) {
         if self.tabs_on_top() {
-            return self.toggle_tabs_on_top();
+            self.toggle_tabs_on_top();
+            if !self.sidebar_open {
+                self.toggle_sidebar();
+            }
+            return;
         }
         self.sidebar_open = !self.sidebar_open;
         // The downloads pop-over hangs from the sidebar, so the slide moves its Keep button.
         browser_core::prompts::restart(&mut self.transfers_moved, std::time::Instant::now() + tarn_nsh_shared::motion::SLIDE);
+        if let Err(e) = browser_core::layout::save_sidebar(&self.core.disk, self.sidebar_open) {
+            self.toast_as(browser_core::toast::Tone::Warning, format!("The sidebar setting could not be saved: {e}"));
+        }
+    }
+
+    pub fn sidebar_docked(&self) -> bool {
+        self.sidebar_open && !self.tabs_on_top()
+    }
+
+    /// Whether the docked sidebar holds the address field (Design: Sidebar).
+    pub fn sidebar_chrome(&self) -> bool {
+        self.sidebar_docked() && self.switch_on(browser_core::prefs::SIDEBAR_TOOLBAR)
+    }
+
+    /// Turns Hide Sidebar Automatically on or off: on hides the sidebar, off shows it again.
+    pub fn set_auto_hide_sidebar(&mut self, on: bool) {
+        self.set_switch(browser_core::prefs::AUTO_HIDE_SIDEBAR, on);
+        if self.switch_on(browser_core::prefs::AUTO_HIDE_SIDEBAR) != on || self.sidebar_open != on {
+            return;
+        }
+        if !self.tabs_on_top() {
+            return self.toggle_sidebar();
+        }
+        self.sidebar_open = !on;
         if let Err(e) = browser_core::layout::save_sidebar(&self.core.disk, self.sidebar_open) {
             self.toast_as(browser_core::toast::Tone::Warning, format!("The sidebar setting could not be saved: {e}"));
         }

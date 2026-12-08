@@ -165,6 +165,11 @@ impl WebView {
         self.view.insert_text(text, done);
     }
 
+    /// Refuses every download of this view, and of pop-ups it opens, before anything is written.
+    pub fn refuse_downloads(&self) {
+        self.view.refuse_downloads();
+    }
+
     pub fn set_agent_gate(&self, gate: Option<crate::agent_scripts::Gate>) {
         self.view.set_agent_gate(gate);
     }
@@ -199,6 +204,14 @@ impl WebView {
 
     pub fn media_command(&self, command: crate::page_scripts::MediaCommand) {
         self.view.media_command(command);
+    }
+
+    pub fn meet_chat(&self, done: impl Fn(String) + 'static) {
+        self.view.meet_chat(done);
+    }
+
+    pub fn meet_send(&self, text: &str, done: impl Fn(String) + 'static) {
+        self.view.meet_send(text, done);
     }
 
     pub fn snapshot_rect(&self, area: crate::view_policy::SnapshotArea, done: impl Fn(Option<Vec<u8>>) + 'static) {
@@ -318,6 +331,10 @@ impl WebView {
 
     pub fn zoom(&self) -> f64 {
         self.view.zoom()
+    }
+
+    pub fn page_scale(&self, done: impl Fn(f64) + 'static) {
+        self.view.page_scale(done);
     }
 
     pub fn page_colour(&self) -> Option<u32> {

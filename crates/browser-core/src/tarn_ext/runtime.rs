@@ -8,9 +8,9 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use engine::tarn_ext::{FrameNav, PageKind, World, WorldScripts};
+use engine::tarn_ext::{FrameId, FrameNav, PageKind, World, WorldScripts};
 use shield::ShieldLevel;
 use store::{Id, InstalledExtension, Store};
 use url::Url;
@@ -142,12 +142,10 @@ pub enum Effect<P> {
     ActionChanged(Id),
     /// An install's content scripts changed: the shell gives the profile's views `Runtime::scripts` again.
     ScriptsChanged(Id),
-    /// An install's network rules changed: the shell applies `Runtime::update_rules` again, then
-    /// carries out `then`, the reply of the call that changed them.
-    RulesChanged {
-        profile: Id,
-        then: Vec<Effect<P>>,
-    },
+    /// An install's network rules changed: after `RULES_DELAY` the shell applies
+    /// `Runtime::update_rules` again, then carries out `Runtime::rules_applied`. Changes until then
+    /// join this one.
+    RulesChanged(Id),
     /// Shows a notification of the extension named `source`, replacing one with the same `id`;
     /// a click or dismissal goes to `Runtime::notification_event`.
     Notify {
@@ -246,11 +244,15 @@ pub struct Runtime<P, I = ()> {
     profiles: HashMap<Id, Profile<P, I>>,
     expiry: Option<Instant>,
     expected: HashMap<(Id, String), Reason>,
+    rules_due: HashMap<Id, Vec<Effect<P>>>,
 }
+
+/// How long a burst of rule changes gathers before the shell applies them once.
+pub const RULES_DELAY: Duration = Duration::from_millis(300);
 
 impl<P, I> Default for Runtime<P, I> {
     fn default() -> Self {
-        Runtime { session: Session::default(), profiles: HashMap::new(), expiry: None, expected: HashMap::new() }
+        Runtime { session: Session::default(), profiles: HashMap::new(), expiry: None, expected: HashMap::new(), rules_due: HashMap::new() }
     }
 }
 
@@ -602,7 +604,9 @@ impl<P, I: Clone> Runtime<P, I> {
                     package.rules = p.router.dnr_rules(&install_id)?;
                     l.package = Rc::new(package);
                     let then = self.effects(profile, reply.map(|r| *r).into_iter().collect());
-                    Some(Effect::RulesChanged { profile, then })
+                    let first = !self.rules_due.contains_key(&profile);
+                    self.rules_due.entry(profile).or_default().extend(then);
+                    first.then_some(Effect::RulesChanged(profile))
                 }
                 Out::Notify { install_id, id, source, title, message } => Some(Effect::Notify { profile, install_id, id, source, title, message }),
                 Out::Unnotify { install_id, id } => Some(Effect::Unnotify { profile, install_id, id }),
@@ -673,8 +677,8 @@ impl<P, I: Clone> Runtime<P, I> {
     }
 
     /// The engine's answer to `Effect::RunScript` `request` of the install of `world`.
-    pub fn script_done(&mut self, profile: Id, world: &World, request: u64, result: Option<String>, now: Instant) -> Vec<Effect<P>> {
-        self.route_last(profile, Some(now), |router, _| router.script_done(world.install_id(), request, result))
+    pub fn script_done(&mut self, profile: Id, world: &World, request: u64, results: Vec<(FrameId, Option<String>)>, now: Instant) -> Vec<Effect<P>> {
+        self.route_last(profile, Some(now), |router, _| router.script_done(world.install_id(), request, results))
     }
 
     /// The user chose the install's action with `tab` in front. The shell opens its popup, if it
@@ -765,9 +769,12 @@ impl<P, I: Clone> Runtime<P, I> {
         self.route_last(profile, Some(now), |router, env| router.servers_answered(request, allow, store, env.now))
     }
 
-    /// What the install's own pages may reach under `policy`, while it is loaded; a grant the
-    /// store cannot read counts as none.
-    pub fn page_servers(&self, profile: Id, install_id: &str, store: &Store, policy: &Policy) -> Option<super::servers::Servers> {
+    /// What the install's own page of `kind` may reach under `policy`, while it is loaded; a grant
+    /// the store cannot read counts as none, and an offscreen document reaches none.
+    pub fn page_servers(&self, profile: Id, install_id: &str, kind: PageKind, store: &Store, policy: &Policy) -> Option<super::servers::Servers> {
+        if !super::servers::reaches_servers(kind) {
+            return None;
+        }
         let loaded = self.profiles.get(&profile)?.loaded.get(install_id)?;
         let stored = store.extension_page_origins(profile, install_id).unwrap_or_default();
         Some(super::servers::servers(&loaded.package.manifest, &stored, policy))
@@ -925,6 +932,11 @@ impl<P, I: Clone> Runtime<P, I> {
             self.expiry = self.session.next_expiry(now);
         }
         (effects, expired)
+    }
+
+    /// The replies held since `Effect::RulesChanged`, once the shell has applied the rules.
+    pub fn rules_applied(&mut self, profile: Id) -> Vec<Effect<P>> {
+        self.rules_due.remove(&profile).unwrap_or_default()
     }
 
     pub fn action(&self, profile: Id, install_id: &str, tab: Option<u64>) -> Option<ActionState> {
@@ -1089,10 +1101,11 @@ mod tests {
         let effects = rt.set_server(profile, "vv", "https://vault.test:8443", true, &store).unwrap();
         assert!(matches!(effects.as_slice(), [Effect::ServersChanged { install_id, .. }] if install_id == "vv"));
         assert_eq!(rt.server_grants(profile, "vv", &store), Some((vec!["https://vault.test:8443".to_owned()], false)));
-        let servers = rt.page_servers(profile, "vv", &store, &policy()).unwrap();
+        let servers = rt.page_servers(profile, "vv", PageKind::Popup, &store, &policy()).unwrap();
         assert_eq!(servers.cors_patterns(), ["https://vault.test/*"]);
+        assert!(rt.page_servers(profile, "vv", PageKind::Offscreen, &store, &policy()).is_none(), "an offscreen document reaches no server");
         let locked = Policy { level: ShieldLevel::Lockdown, ..policy() };
-        assert!(rt.page_servers(profile, "vv", &store, &locked).unwrap().granted.is_empty());
+        assert!(rt.page_servers(profile, "vv", PageKind::Background, &store, &locked).unwrap().granted.is_empty());
         rt.set_server(profile, "vv", "https://Vault.test:443/", true, &store).unwrap();
         assert_eq!(store.extension_page_origins(profile, "vv").unwrap(), ["https://vault.test", "https://vault.test:8443"], "stored in one form");
         rt.set_server(profile, "vv", "https://vault.test/", false, &store).unwrap();
@@ -1104,8 +1117,8 @@ mod tests {
         assert!(!store.extension_page_origins(profile, "vv").unwrap().contains(&"*".to_owned()));
         assert!(rt.set_server(profile, "vv", "*", false, &store).unwrap().is_empty(), "nothing changed, nothing to tell");
         rt.set_server(profile, "vv", "https://vault.test:8443", false, &store).unwrap();
-        assert!(rt.page_servers(profile, "vv", &store, &policy()).unwrap().granted.is_empty());
-        assert!(rt.page_servers(profile, "gone", &store, &policy()).is_none());
+        assert!(rt.page_servers(profile, "vv", PageKind::Background, &store, &policy()).unwrap().granted.is_empty());
+        assert!(rt.page_servers(profile, "gone", PageKind::Background, &store, &policy()).is_none());
     }
 
     #[test]
@@ -1264,8 +1277,15 @@ mod tests {
         let add = r#"{"id":1,"call":"declarativeNetRequest.updateSessionRules","args":[{"addRules":[{"id":1,"action":{"type":"block"},"condition":{"urlFilter":"||ads.test^"}}]}]}"#;
         let effects = rt.handle(1, &sender, add, &Call { tabs: &[], store: None, policy: &open, now });
         assert!(effects.iter().all(|e| !matches!(e, Effect::Post { .. })), "the reply waits");
-        assert!(effects.iter().any(|e| matches!(e, Effect::RulesChanged { profile: 1, then } if matches!(then.as_slice(), [Effect::Post { .. }]))));
+        assert!(matches!(effects.as_slice(), [Effect::RulesChanged(1)]));
+        let again = add.replace(r#""id":1,"call""#, r#""id":2,"call""#).replace("[{\"id\":1,", "[{\"id\":2,");
+        assert!(
+            rt.handle(1, &sender, &again, &Call { tabs: &[], store: None, policy: &open, now }).is_empty(),
+            "a change before the rules are applied joins the first"
+        );
         assert!(rt.update_rules(1, &open, now).is_some());
+        assert!(matches!(rt.rules_applied(1).as_slice(), [Effect::Post { .. }, Effect::Post { .. }]), "both replies follow the rules");
+        assert!(rt.rules_applied(1).is_empty());
         assert!(rt.rules(1).unwrap()["bb"].contains("block"));
         let locked = Policy { level: ShieldLevel::Lockdown, ..open };
         assert!(rt.handle(1, &sender, add, &Call { tabs: &[], store: None, policy: &locked, now }).is_empty());

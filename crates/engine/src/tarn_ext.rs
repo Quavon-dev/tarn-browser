@@ -7,6 +7,7 @@
 //! and `post_extension_message`, which calls `__tarnExtReceive(string)` in that world. The
 //! sender's identity is where the message arrived, never its body.
 
+use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -32,6 +33,9 @@ const THEME_LINK: &str = "theme:";
 /// Starts the messages an engine's own setup code sends; the shim only sends JSON objects.
 pub const HELLO: char = '\u{1}';
 pub const DOCUMENT: &str = "__tarnExtDoc";
+/// Marks the id an engine gives a subframe, below 2^53 so an extension's script holds it exactly
+/// and can name the frame again.
+pub const SUBFRAME: u64 = 1 << 52;
 pub const DOCUMENT_LEN: usize = 32;
 const SHIM: &str = include_str!("tarn_ext_shim.js");
 const RUN: &str = "__tarnExtRun";
@@ -255,20 +259,50 @@ pub trait ExtensionView {
     fn remove_extension_scripts(&self, world: &World);
     /// `None`: every frame of the view where the world runs.
     fn post_extension_message(&self, world: &World, frame: Option<FrameId>, json: &str);
-    /// Runs `run` now in the view's top frame (`run_scripts`). A view with a gate answers every
-    /// call once with `Event::ExtensionScriptDone` for `request`, also when it has no page.
+    /// Runs `run` now in the frames it names: the top frame with `run_scripts`, a subframe where
+    /// the install's world runs with `subframe_scripts`. A view with a gate answers every call once
+    /// with `Event::ExtensionScriptDone` for `request`, also when it has no page.
     fn run_extension_script(&self, world: &World, run: &ScriptRun, request: u64);
 }
 
-/// What `scripting.executeScript` runs in a tab's top frame: `sources` in order, in the install's
-/// world, each only while the frame shows `origin`; `bootstrap` runs first where the world has no
-/// shim yet. Never the page's own world, where a script's function declarations would take effect
-/// before its check.
+/// What `scripting.executeScript` runs in a tab: `sources` in order, in the install's world. In the
+/// top frame each runs only while it shows `origin`, and `bootstrap` runs first where the world
+/// has no shim yet. Never the page's own world, where a script's function declarations would take
+/// effect before its check.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ScriptRun {
     pub origin: String,
     pub bootstrap: Option<String>,
     pub sources: Vec<String>,
+    pub frames: RunFrames,
+}
+
+/// The frames of a tab a run reaches: its top frame, every frame, or the frames named. A subframe
+/// is reached only where the install's world already runs, which the gate allows only for a frame
+/// whose own host the install holds a grant for and that is not at Lockdown (S42).
+#[derive(Clone, Debug, PartialEq)]
+pub enum RunFrames {
+    Top,
+    All,
+    Only(Vec<FrameId>),
+}
+
+impl RunFrames {
+    pub fn reaches(&self, frame: FrameId) -> bool {
+        match self {
+            RunFrames::Top => frame == FrameId::MAIN,
+            RunFrames::All => true,
+            RunFrames::Only(ids) => ids.contains(&frame),
+        }
+    }
+
+    pub fn reaches_subframes(&self) -> bool {
+        match self {
+            RunFrames::Top => false,
+            RunFrames::All => true,
+            RunFrames::Only(ids) => ids.iter().any(|f| *f != FrameId::MAIN),
+        }
+    }
 }
 
 /// The scripts an engine evaluates for `run`, in order, with its `setup` (as for
@@ -283,6 +317,36 @@ pub fn run_scripts(run: &ScriptRun, setup: &str) -> Vec<String> {
         )
     });
     boot.into_iter().chain(run.sources.iter().map(|s| prefixed(&guard, s))).collect()
+}
+
+/// The scripts an engine evaluates for a run's `sources` in a subframe, in order: each runs only while the
+/// install's world has its shim there, and with `doc` only while the frame shows the document that
+/// drew it (`DOCUMENT`). No bootstrap, so a subframe the gate kept the world out of runs nothing.
+pub fn subframe_scripts(sources: &[String], doc: Option<&str>) -> Vec<String> {
+    let document = doc.map(|d| format!("globalThis.{DOCUMENT} !== {} || ", js_string(d))).unwrap_or_default();
+    let guard = format!("if ({document}!Object.prototype.hasOwnProperty.call(globalThis, '{RECEIVE}')) throw 'Tarn: the page changed.';");
+    sources.iter().map(|s| prefixed(&guard, s)).collect()
+}
+
+/// Answers a run reaching `frames` frames once every one of them has: the returned function takes
+/// each frame's answer, and `done` gets them all, at once when `frames` is 0.
+pub fn gather(frames: usize, done: impl FnOnce(Vec<(FrameId, Option<String>)>) + 'static) -> Rc<dyn Fn(FrameId, Option<String>)> {
+    if frames == 0 {
+        done(Vec::new());
+        return Rc::new(|_, _| {});
+    }
+    let state = Rc::new(RefCell::new((frames, Vec::new(), Some(done))));
+    Rc::new(move |frame: FrameId, result: Option<String>| {
+        let finished = {
+            let mut state = state.borrow_mut();
+            state.1.push((frame, result));
+            state.0 = state.0.saturating_sub(1);
+            if state.0 == 0 { state.2.take().map(|done| (done, std::mem::take(&mut state.1))) } else { None }
+        };
+        if let Some((done, results)) = finished {
+            done(results);
+        }
+    })
 }
 
 /// Whether an extension page view of `origin` may load `url` into a frame: its own origin, or a
@@ -730,7 +794,12 @@ mod tests {
 
     #[test]
     fn a_script_run_holds_to_its_origin_and_boots_only_the_isolated_world() {
-        let run = ScriptRun { origin: "https://a.test".into(), bootstrap: Some("BOOT;".into()), sources: vec!["'use strict';\nf();".into(), "g()".into()] };
+        let run = ScriptRun {
+            origin: "https://a.test".into(),
+            bootstrap: Some("BOOT;".into()),
+            sources: vec!["'use strict';\nf();".into(), "g()".into()],
+            frames: RunFrames::Top,
+        };
         let out = run_scripts(&run, "SETUP;");
         assert_eq!(out.len(), 3);
         assert!(out[0].contains(r#"location.origin !== "https://a.test" || Object.prototype.hasOwnProperty.call(globalThis, '__tarnExtReceive')) return;"#));
@@ -740,6 +809,40 @@ mod tests {
         assert_eq!(run_scripts(&ScriptRun { bootstrap: None, ..run.clone() }, "SETUP;").len(), 2);
         let odd = run_scripts(&ScriptRun { origin: "\"x</script>".into(), ..run }, "");
         assert!(odd.iter().all(|s| !s.contains("\"x</script>\"")), "the origin stays a string");
+    }
+
+    #[test]
+    fn a_run_answers_once_every_frame_has() {
+        type Answers = Vec<(FrameId, Option<String>)>;
+        let got: Rc<RefCell<Vec<Answers>>> = Rc::default();
+        let into = |got: &Rc<RefCell<Vec<_>>>| {
+            let got = got.clone();
+            move |r| got.borrow_mut().push(r)
+        };
+        gather(0, into(&got));
+        assert_eq!(got.borrow_mut().pop(), Some(Vec::new()), "a run that reached no frame answers at once");
+        let answer = gather(2, into(&got));
+        answer(FrameId(3), None);
+        assert!(got.borrow().is_empty());
+        answer(FrameId::MAIN, Some("a".into()));
+        answer(FrameId(4), Some("late".into()));
+        assert_eq!(*got.borrow(), vec![vec![(FrameId(3), None), (FrameId::MAIN, Some("a".into()))]], "once");
+    }
+
+    #[test]
+    fn a_subframe_run_needs_the_world_and_its_document_and_never_boots() {
+        let run =
+            ScriptRun { origin: "https://a.test".into(), bootstrap: Some("BOOT;".into()), sources: vec!["'use strict';\nf();".into()], frames: RunFrames::All };
+        let shim = "if (!Object.prototype.hasOwnProperty.call(globalThis, '__tarnExtReceive')) throw 'Tarn: the page changed.';";
+        assert_eq!(subframe_scripts(&run.sources, None), vec![format!("'use strict';{shim}\nf();")]);
+        let doc = subframe_scripts(&run.sources, Some("d\"1"));
+        let guard = "if (globalThis.__tarnExtDoc !== \"d\\\"1\" || !Object.prototype.hasOwnProperty.call(globalThis, '__tarnExtReceive')) throw";
+        assert_eq!(doc, vec![format!("'use strict';{guard} 'Tarn: the page changed.';\nf();")]);
+        assert!(!doc[0].contains("BOOT;") && !doc[0].contains("location.origin"));
+        assert!(RunFrames::Top.reaches(FrameId::MAIN) && !RunFrames::Top.reaches(FrameId(7)) && !RunFrames::Top.reaches_subframes());
+        let only = RunFrames::Only(vec![FrameId(7)]);
+        assert!(only.reaches(FrameId(7)) && !only.reaches(FrameId::MAIN) && only.reaches_subframes());
+        assert!(!RunFrames::Only(vec![FrameId::MAIN]).reaches_subframes() && RunFrames::All.reaches(FrameId(9)));
     }
 
     #[test]

@@ -24,8 +24,14 @@ use crate::icons;
 use crate::memory;
 use crate::theme::Theme;
 use crate::webview;
+use crate::webview::browse::{self, Rules, Seen};
 use browser_core::closed::ARCHIVE_FOLDER;
+use futures_channel::oneshot;
+use nsh_core::JsonValue;
 use std::rc::Rc;
+use tarn_nsh_shared::easels::RefreshStep;
+
+const HIDDEN_VIEW: (f32, f32) = (1280., 800.);
 
 #[derive(Clone, PartialEq)]
 pub(super) enum Focused {
@@ -44,6 +50,17 @@ pub(super) fn focus_row(ui: Ui, row: nsh_base::ButtonElement, what: Focused) -> 
         }
     });
     row.element_ref(&r)
+}
+
+/// Opens a Library row's item; with Ctrl held, by click or Ctrl+Enter, the Library stays open, as
+/// on macOS (`open_and_stay`).
+pub(super) fn open_item(ui: Ui, open: impl FnOnce(&mut Browser) + 'static) {
+    drop(spawn(async move {
+        if !super::peek::held(webkit6::gdk::ModifierType::CONTROL_MASK).await {
+            ui.panel.set(Panel::None);
+        }
+        act(ui, open);
+    }));
 }
 
 /// F2 renames the focused bookmark row; Delete deletes it (asking first) or removes the focused
@@ -438,6 +455,7 @@ fn library_links(ui: Ui, reading_list: bool, private: bool, counts: Counts, quer
         link("gauge", "Memory", Shelf::Memory, Panel::Memory),
         (!private).then(|| link("pencil", "Notes", Shelf::Notes, Panel::Notes)).flatten(),
         (!private).then(|| link("file-text", "Snippets", Shelf::Snippets, Panel::SnippetList)).flatten(),
+        (!private).then(|| link("layout-grid", "Easels", Shelf::Easels, Panel::Easels)).flatten(),
     ];
     let links: Vec<_> = links.into_iter().flatten().collect();
     (!links.is_empty()).then(|| view().flex_col().pt_3().child(section(LIBRARY)).child(crate::controls::group().children(links)))
@@ -456,8 +474,7 @@ fn library_results(ui: Ui, history: &[store::HistoryEntry], home: (Counts, bool,
         .map(|(key, name, url)| {
             let host = url::Url::parse(&url).ok().and_then(|u| u.host_str().map(str::to_owned)).unwrap_or_default();
             grouped::raised_when_focused(super::panels::library_row(ui, Some(SharedString::from(name.clone())), &host, name, move || {
-                ui.panel.set(Panel::None);
-                act(ui, |b| b.activate(key));
+                open_item(ui, move |b| b.activate(key));
             }))
             .into_element()
         })
@@ -543,6 +560,78 @@ impl tarn_nsh_shared::notes::Host for Notes {
 
 pub fn notes_panel(ui: Ui) -> AnyElement {
     popover().child(heading(ui, title("Notes"))).child(tarn_nsh_shared::notes::pane(Notes(ui))).into_element()
+}
+
+impl tarn_nsh_shared::easels::Host for Notes {
+    fn profile(self) -> Option<store::Id> {
+        tarn_nsh_shared::snippets::Host::profile(self)
+    }
+    fn with_store<R>(self, f: impl FnOnce(&store::Store) -> R) -> R {
+        tarn_nsh_shared::snippets::Host::with_store(self, f)
+    }
+    fn open(self, url: &str) {
+        super::show(self.0, Panel::None);
+        act(self.0, |b| b.open_url(url));
+    }
+    fn level_of(self, url: &url::Url) -> shield::ShieldLevel {
+        read(self.0, |b| b.model.profile().and_then(|(private, id)| b.core.level(private, id, Some(url)))).flatten().unwrap_or(shield::ShieldLevel::Lockdown)
+    }
+    fn refresh(self, step: RefreshStep) {
+        match step {
+            RefreshStep::Load { run, url } => {
+                let window = self.0.window;
+                let rules = read(self.0, |b| {
+                    let (private, id) = b.model.profile()?;
+                    Some(Rules { store: Some(b.store_prop_in(private, Some(id))), shown_in: Some(window), ..super::assistant::hidden_rules(b)? })
+                });
+                match rules.flatten() {
+                    Some(rules) => self.0.root.run(|| drop(spawn(refresh_clip(self, run, url, rules)))),
+                    None => self.0.live.skipped(self, run),
+                }
+            }
+            RefreshStep::Close { run } => drop(run_on_main_thread(move || browse::close(browse::LIVE | run))),
+        }
+    }
+}
+
+async fn refresh_clip(notes: Notes, run: u64, url: url::Url, rules: Rules) {
+    let live = notes.0.live;
+    let (tx, rx) = oneshot::channel();
+    if run_on_main_thread(move || browse::load(browse::LIVE | run, url, rules, tx)).await.is_err() {
+        return live.skipped(notes, run);
+    }
+    let shown = match rx.await {
+        Ok(Seen::Shown(shown)) => shown,
+        Ok(_) => return live.skipped(notes, run),
+        Err(_) => return,
+    };
+    let (tx, rx) = oneshot::channel();
+    if run_on_main_thread(move || browse::still(browse::LIVE | run, tx)).await.is_err() {
+        return live.skipped(notes, run);
+    }
+    match rx.await {
+        Ok(Seen::Read(_, png)) => live.taken(notes, run, &shown, Some(png.as_str()).filter(|p| !p.is_empty())),
+        Ok(_) => live.skipped(notes, run),
+        Err(_) => {}
+    }
+}
+
+pub fn easels_panel(ui: Ui) -> AnyElement {
+    cleanup(move || ui.live.stop(Notes(ui)));
+    popover()
+        .child(heading(ui, title("Easels")))
+        .child(tarn_nsh_shared::easels::pane(Notes(ui), ui.live))
+        .child(
+            native(browse::SLOT)
+                .prop("window", JsonValue::from(ui.window))
+                .absolute()
+                .left(px(0.))
+                .top(px(0.))
+                .w(px(HIDDEN_VIEW.0))
+                .h(px(HIDDEN_VIEW.1))
+                .opacity(0.),
+        )
+        .into_element()
 }
 
 pub fn snippets_panel(ui: Ui) -> AnyElement {
@@ -643,9 +732,8 @@ fn folder_panel(ui: Ui, name: &'static str, empty: &'static str, other: (&'stati
             let open = url.clone();
             let name = if b.title.is_empty() { url.clone() } else { b.title.clone() };
             super::panels::library_row(ui, Some(SharedString::from(b.title.clone())), &host, name, move || {
-                ui.panel.set(Panel::None);
                 let url = open.clone();
-                act(ui, move |br| {
+                open_item(ui, move |br| {
                     br.new_tab(&url);
                 });
             })
@@ -718,9 +806,8 @@ fn mark_row(ui: Ui, marks: &[Bookmark], mark: &Bookmark, edit: Option<MarkEdit>,
             let host = url::Url::parse(url).ok().and_then(|u| u.host_str().map(str::to_owned)).unwrap_or_default();
             let open = url.clone();
             super::panels::library_row(ui, Some(SharedString::from(name.clone())), &host, name.clone(), move || {
-                ui.panel.set(Panel::None);
                 let url = open.clone();
-                act(ui, move |b| b.open_bookmark(&url));
+                open_item(ui, move |b| b.open_bookmark(&url));
             })
             .child(super::panels::copy_link(ui, "Copy Link", url.clone()))
         }

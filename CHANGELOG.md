@@ -8,6 +8,114 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Added
 
+- Extensions can run scripts and style sheets in a page's frames (`frameIds`, `allFrames`) where you
+  granted that frame's site; on Linux only in the top frame.
+- Importing from Arc brings its open tabs into their spaces, its Favorites as tiles in every
+  imported space and its Air Traffic Control rules as space rules; a site you already route keeps
+  its rule.
+- macOS and Windows get the Gestures layout: tabs behind a bar under the page, swipe on it to change
+  tabs, swipe up on a Mac trackpad or press its button for a deck of tab cards the keyboard drives.
+  Turn it on in Settings › Layout › Tabs, the View menu or the command palette.
+  Linux gets the same bar and tab deck, in Settings › Appearance › Tabs and the command palette.
+- Easels on every client: canvases of notes and page clips, kept on this device per profile.
+  Clip to Easel takes the visible part of a page, never in a private space, a burner tab or at
+  Lockdown. Open them from the History menu or the command palette on macOS and Windows, the
+  Library or the palette on Linux, where Clip to Easel sits under the page menu's Capture, and the
+  page menu, Capture or the tablet palette on iOS and Android.
+- A calendar of today's events on macOS, Linux (not in the Flatpak), iOS and Android: turn it on per profile and Tarn
+  shows your device's calendars in the sidebar, or on a phone's start page under the quick links,
+  after the system asks where it does. Nothing leaves the device, events stay in memory and never
+  show in a private space; a meeting link opens in a new tab.
+- Ask by Voice on macOS and iOS: hold the assistant's microphone button to speak your question; it
+  is recognised on your device only and put into the question field, and nothing is sent until you
+  press Send. Never in a private space, a burner tab or on a Lockdown page.
+- Pinch to summarise on macOS and Linux: pinch a page on the trackpad while it is zoomed all the way
+  out to open the assistant with the page attached and Summarize ready to send, with AI on; nothing
+  is sent until you press Send.
+- Easels: mark a clip Keep Live and Tarn takes it again from its page whenever you open the easel or
+  choose Refresh Live Clips, in the page's own profile and Shield rules; never on its own, never on
+  your home network or at Lockdown.
+- On an iPad, Open in Tarn moves the page from the mini window into the tab with its history, instead
+  of loading it again.
+- Linux: a portable download, `tarn-<version>-linux-x86_64.tar.gz`, runs from its folder and keeps
+  its data there; it uses the system's WebKitGTK 6.0.
+- iOS and Android get Developer Mode behind the Web Inspector switch, as on desktop: JSON pages open
+  as a collapsible tree with a Raw view, and servers on common dev ports (3000, 5173, 8080 and others)
+  are listed in Settings › Developer and on the start page. Never at Lockdown.
+- On iPad and Android tablets with a hardware keyboard, shortcuts can be changed in Settings › Keyboard
+  Shortcuts, with the same conflict rules as desktop; undo, copy, paste, select all, find and Escape
+  stay with the system.
+- With Developer Mode on, iOS and Android get Responsive Size in the page menu, and on tablets in the
+  toolbar. It shows the page at phone, tablet and laptop widths, scaled to fit, and the last step
+  returns it to its own size.
+- Site scripts on every client: your own JavaScript for a site, run in an isolated world of that
+  site's pages only. Off until you turn on Settings › Protection › Sites › Site scripts, each new
+  or imported script starts switched off, and none runs in a private space or a burner tab.
+- A Google Meet call in the mini-player shows its chat underneath, where you can type a line, on
+  macOS, Windows, Linux and iOS; never in a private space, a burner tab or at Lockdown.
+- The assistant can take matching entries from your history (Add Matching History, at most 50, each
+  shown before you send) and rename your pinned tabs (Tidy Tab Titles, sending only their hosts and
+  titles, undoable), on every client. Each is its own switch in Settings › Extensions & AI, off
+  until you turn it on, and history is never added with CLI all access.
+- The assistant can answer through the OpenAI API with your own key, on every client. It is off
+  until you choose it in Settings › Extensions & AI, the key stays in your system's secret store,
+  and OpenAI is asked to store nothing, with its tools and web search off. Tidy Tab Titles,
+  link-preview Summarise and Browse for Me are not offered with it.
+- Browse for Me on every client, off by default: the assistant searches your search engine, reads
+  up to 6 result pages out of sight, without your cookies, site data or history, and answers with
+  its sources listed. Turn it on in Settings › Extensions & AI; never in a private space, a burner
+  tab or at Lockdown, and never with CLI all access.
+- On every client a link preview can be summarised in the assistant: turn on the
+  summary in Settings › Extensions & AI, then click Summarise in the open preview; nothing is sent
+  before that click, and never for a local file, a home-network page or a private, burner or
+  Lockdown page.
+
+- Linux: a two-finger swipe over the sidebar moves the space list with your fingers and lands on
+  the next or previous space; Ctrl-click a Library item to open it and keep the Library open; the
+  page menu puts the site, its Shield level, a Reading List star, Share, Copy Link, Reader and Find
+  on top.
+- Android: pages in another language offer to translate on the device (Android 12 and later), with
+  installed language packs only; nothing leaves the phone.
+- Android: sites that ask for a client certificate show the system's certificate picker; Cancel
+  sends none.
+- Android: Open in Tarn in the mini window keeps the page and its back history instead of loading
+  it again.
+- On iPhone and Android phones, pinching in on a page already at its smallest zoom opens the
+  assistant with the page attached and /Summarize ready; nothing is sent until you press Send.
+- iOS and Android can install an extension from a folder in Settings › Extensions, with the same
+  consent as a .zip file, and tab groups on phones show an icon you pick.
+- On iPad and Android tablets, Settings › Appearance › Design puts the address field in the
+  sidebar, in a bar above the page or in a compact bar, and Hide sidebar automatically keeps the
+  sidebar out of the way until you need it.
+
+### Changed
+
+- With tabs in the sidebar, a tab opened from a link or pop-up now opens on top of the unpinned
+  tabs, or of its group, like every other new tab, on every client; with tabs on top or the
+  gestures bar it still opens after the tab it came from.
+- iPad and Android tablets start with the Sidebar design, the address field in the sidebar, as on
+  macOS; Settings › Appearance › Design switches back to Classic.
+- On Linux a tab dragged to another window, or a link peek or mini window opened as a tab, keeps
+  its live page and back history instead of loading it again.
+
+### Fixed
+
+- Tarn 0.2.0 no longer crashes at start on Linux.
+- An extension's popup and pages open again after you allow it every server in Settings ›
+  Extensions.
+- On Linux, taking back the servers you allowed an extension holds for its open pages at once,
+  not only once their new rules are in place.
+- Extension rule changes are applied once per burst on every client, stored extension rules that
+  failed to load are no longer overwritten, offscreen documents open from their full address and get
+  no server grants, and options pages with encoded names open.
+- Extensions can send a frame's id back to Tarn on macOS and Windows, so messages to one frame arrive.
+- Web Inspector stays off at Lockdown on every client.
+- Importing a space file is all or nothing: a file that fails part-way adds no spaces.
+- In the Linux tab menu, Copy Link copies the exact address again, next to Copy Clean Link.
+- Linux no longer opens a blank window at start while it prepares the built-in content rules.
+- A page stuck in a loop under Chromium on macOS no longer keeps its process running after Tarn
+  gives up on it.
+- iOS: Clip to Easel and Take Screenshot no longer save a white picture when used from the menu.
 - On iOS and Android, Peek in a link's long-press menu opens the link in a sheet over the page, in
   the page's profile and Shield. It gets the pop-up limit and the local-network check of Open Link
   in New Tab, also in a burner tab, and the page's own pop-ups stay closed. Open in Tab loads it in
@@ -49,14 +157,6 @@ All notable changes to Tarn are documented in this file. The format is based on
   extension's packaged rules, and the permission now shows in the install prompt even when the
   extension ships no rules of its own. An extension you installed before keeps that permission, and
   `offscreen`, off until you update or reinstall it and confirm the prompt.
-
-### Fixed
-
-- Tarn 0.2.0 no longer crashes at start on Linux.
-- An extension's popup and pages open again after you allow it every server in Settings ›
-  Extensions.
-- On Linux, taking back the servers you allowed an extension holds for its open pages at once,
-  not only once their new rules are in place.
 
 ## [0.2.0] - 2026-12-07
 
@@ -475,8 +575,7 @@ All notable changes to Tarn are documented in this file. The format is based on
   Open links from other apps in switches between Mini Window, the default, and New Tab; several
   links at once still open as tabs. It is on by default because it reveals nothing new: the page
   loads in the same space, profile and Shield level, with the same checks, as the tab it would have
-  opened in. On Linux, Open in Tarn loads the page again in the tab, so its back history stays
-  behind. Android can be chosen as the browser for links from other apps now and opens each in a
+  opened in. On Linux, Open in Tarn keeps the live page and its back history. Android can be chosen as the browser for links from other apps now and opens each in a
   new tab, as a link, so Shield checks every step of it. On an Android tablet a single link opens in
   a mini window of its own, in a free-form window where the tablet has them and over Tarn
   otherwise, with Open in Tarn and close, and the same setting in Settings › General; Open in Tarn

@@ -40,6 +40,8 @@ pub struct DataStore {
     page_script: RefCell<Option<String>>,
     /// The user's per-host style sheets as one client-world script (`site_styles_script`).
     site_styles: RefCell<Option<String>>,
+    /// The user's site scripts switched on, one `page_scripts::site_script` each.
+    site_scripts: RefCell<Vec<String>>,
     /// WebKit's fraudulent-website warning (Safe Browsing through Apple) in views created from now on.
     safe_browsing: Cell<bool>,
     id: Option<Retained<NSUUID>>,
@@ -104,7 +106,7 @@ impl DataStore {
             [false, true].map(|filtered| {
                 // SAFETY: plain allocation on the main thread.
                 let controller = unsafe { WKUserContentController::new(mtm) };
-                install_scripts(mtm, &controller, level, filtered, None, None, false);
+                install_scripts(mtm, &controller, level, filtered, None, (None, &[]), false);
                 controller
             })
         });
@@ -118,6 +120,7 @@ impl DataStore {
             rule_lists: RefCell::default(),
             page_script: RefCell::new(None),
             site_styles: RefCell::new(None),
+            site_scripts: RefCell::default(),
             safe_browsing: Cell::new(true),
             id,
             extensions: RefCell::new(None),
@@ -256,10 +259,29 @@ impl DataStore {
         self.site_styles.borrow().clone()
     }
 
+    /// Sets the user's site scripts switched on, as (host, JavaScript), replacing the previous
+    /// ones; open pages get them on their next load, Chromium views when they are created. True
+    /// when they changed.
+    pub fn set_site_scripts(&self, scripts: &[(String, String)]) -> bool {
+        let Some(mtm) = MainThreadMarker::new() else { return false };
+        let scripts: Vec<String> = scripts.iter().map(|(host, js)| crate::page_scripts::site_script(host, js)).collect();
+        if *self.site_scripts.borrow() == scripts {
+            return false;
+        }
+        *self.site_scripts.borrow_mut() = scripts;
+        self.reinstall_scripts(mtm);
+        true
+    }
+
+    #[cfg(feature = "chromium")]
+    pub(crate) fn site_scripts(&self) -> Vec<String> {
+        self.site_scripts.borrow().clone()
+    }
+
     fn reinstall_scripts(&self, mtm: MainThreadMarker) {
-        let (page_script, site_styles) = (self.page_script.borrow(), self.site_styles.borrow());
+        let (page_script, site_styles, site_scripts) = (self.page_script.borrow(), self.site_styles.borrow(), self.site_scripts.borrow());
         for (level, filtered, controller) in self.each_controller() {
-            install_scripts(mtm, controller, level, filtered, page_script.as_deref(), site_styles.as_deref(), self.passkeys.get());
+            install_scripts(mtm, controller, level, filtered, page_script.as_deref(), (site_styles.as_deref(), &site_scripts), self.passkeys.get());
         }
         self.tarn.reinstalled();
     }
@@ -671,7 +693,7 @@ fn install_scripts(
     level: ShieldLevel,
     filtered: bool,
     page_script: Option<&str>,
-    site_styles: Option<&str>,
+    (site_styles, site_scripts): (Option<&str>, &[String]),
     passkeys: bool,
 ) {
     // SAFETY: main thread (the controllers were created there and are not Send).
@@ -697,6 +719,14 @@ fn install_scripts(
     if let Some(source) = site_styles.filter(|_| level != ShieldLevel::Lockdown) {
         // SAFETY: as above; the client world keeps the other hosts' style sheets from the page.
         unsafe { controller.addUserScript(&user_script(mtm, source, &WKContentWorld::defaultClientWorld(mtm), true)) };
+    }
+    if level != ShieldLevel::Lockdown && !site_scripts.is_empty() {
+        // SAFETY: as above; a world of their own keeps the user's scripts from the page and from Tarn's scripts.
+        let world = unsafe { WKContentWorld::worldWithName(&NSString::from_str(crate::page_scripts::SITE_SCRIPT_WORLD), mtm) };
+        for source in site_scripts {
+            // SAFETY: as above.
+            unsafe { controller.addUserScript(&user_script(mtm, source, &world, true)) };
+        }
     }
 }
 

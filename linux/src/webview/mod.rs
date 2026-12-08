@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: The Tarn contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+pub mod browse;
 pub mod ext;
 pub mod filters;
 pub use engine::view_policy as policy;
@@ -37,11 +38,14 @@ const FIND_MAX: u32 = 1000;
 const SHIFT_MASK: u32 = 1;
 const CONTROL_MASK: u32 = 1 << 2;
 const SNAPSHOT_WIDTH: i32 = 752;
+const HANDOFF_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+static HANDOFFS: std::sync::Mutex<Vec<Handoff>> = std::sync::Mutex::new(Vec::new());
 
 thread_local! {
     static VIEWS: RefCell<Vec<Weak<State>>> = RefCell::default();
     static LAST_INPUT: Cell<Instant> = Cell::new(Instant::now());
     static WATCHED: RefCell<Vec<gtk::glib::WeakRef<gtk::Window>>> = RefCell::default();
+    static PARKED: RefCell<Vec<(u64, Rc<State>)>> = RefCell::default();
 }
 
 pub fn input_idle() -> std::time::Duration {
@@ -87,10 +91,14 @@ struct Build {
     lists: Vec<String>,
 }
 
+/// Where a hidden view's events go instead of a context.
+type Sink = fn(&State, &str, &JsonValue);
+
 #[derive(Default)]
 struct State {
-    context: Option<ComponentContext>,
+    context: RefCell<Option<ComponentContext>>,
     container: Option<gtk::Box>,
+    adopted: Cell<bool>,
     view: RefCell<Option<WebView>>,
     built: RefCell<Option<Build>>,
     tab: RefCell<String>,
@@ -129,6 +137,8 @@ struct State {
     gestures: Cell<bool>,
     content: RefCell<Option<UserContentManager>>,
     style_script: RefCell<Option<webkit6::UserScript>>,
+    site_scripts: RefCell<Vec<(String, String)>>,
+    site_script_scripts: RefCell<Vec<webkit6::UserScript>>,
     page_scripts: RefCell<Vec<webkit6::UserScript>>,
     ext: ext::Ext,
     styles: RefCell<Vec<(String, String)>>,
@@ -149,6 +159,8 @@ struct State {
     no_extensions: Cell<bool>,
     /// The redirect an extension's sign-in window stops at; `None` outside one.
     auth_redirect: RefCell<Option<String>>,
+    opener: RefCell<Option<Url>>,
+    sink: Cell<Option<Sink>>,
     #[cfg(test)]
     events: RefCell<Vec<(String, JsonValue)>>,
 }
@@ -166,7 +178,11 @@ impl State {
         }
         #[cfg(test)]
         self.events.borrow_mut().push((name.to_owned(), data.clone()));
-        if let Some(context) = &self.context {
+        if let Some(sink) = self.sink.get() {
+            sink(self, name, &data);
+        }
+        let context = self.context.borrow().clone();
+        if let Some(context) = context {
             context.emit(name, data);
         }
     }
@@ -238,6 +254,7 @@ impl State {
         self.decline_all();
         ext::detach(self);
         self.style_script.replace(None);
+        self.site_script_scripts.take();
         self.page_scripts.take();
         self.content.replace(None);
         if let Some(old) = self.view.replace(None) {
@@ -411,6 +428,7 @@ fn build(state: &Rc<State>, wanted: &Build, filters: &[UserContentFilter]) {
     filters.iter().for_each(|f| content.add_filter(f));
     scripts::apply_styles(state, &content);
     scripts::apply_page_scripts(state, &content);
+    scripts::apply_site_scripts(state, &content);
     *state.content.borrow_mut() = Some(content.clone());
     *state.zap_filter.borrow_mut() = None;
     apply_zaps(state);
@@ -580,11 +598,15 @@ fn decide_response(state: &State, decision: &webkit6::PolicyDecision) -> bool {
         .is_some_and(|v| v.trim_start().to_ascii_lowercase().starts_with("attachment"));
     match (attachment || !response.is_mime_type_supported(), response.is_main_frame_main_resource()) {
         (false, _) => ext::hold(state, response),
-        (true, true) => {
+        (true, true) if state.opener.borrow().is_none() => {
             decision.download();
             true
         }
-        (true, false) => {
+        (true, main) => {
+            if main && state.opener.borrow().is_some() {
+                let url = response.request().and_then(|r| r.uri()).unwrap_or_default();
+                state.emit("blocked", json!({ "url": url.as_str(), "reason": "download" }));
+            }
             decision.ignore();
             true
         }
@@ -799,6 +821,16 @@ fn auth_stopped(state: &State, url: &Url, main_frame: bool) -> bool {
     stops
 }
 
+fn browse_refused(state: &State, url: &Url, likely_subframe: bool) -> bool {
+    let refused = state.opener.borrow().is_some()
+        && !(likely_subframe && matches!(url.scheme(), "data" | "about"))
+        && !browser_core::browse::Browse::may_load(url, |u| state.levels.borrow().level(u));
+    if refused {
+        state.emit("blocked", json!({ "url": url.as_str(), "reason": "nav_policy" }));
+    }
+    refused
+}
+
 fn allow_navigation(state: &Rc<State>, web: &WebView, action: &webkit6::NavigationAction, url: &Url, javascript: bool, main_frame: bool) {
     let nav_type = action.navigation_type();
     let form = matches!(nav_type, NavigationType::FormSubmitted | NavigationType::FormResubmitted);
@@ -886,7 +918,9 @@ fn decide_navigation(state: &Rc<State>, web: &WebView, decision: &webkit6::Polic
     let site = state.site(&url);
     let store = engine::nav_policy::StoreNav { redirect, shell_load: from_shell, page_link, clicked: nav_type == NavigationType::LinkClicked && gesture };
     let shell_started = from_shell || step || upgraded.as_ref().is_some_and(|(_, _, user)| *user);
-    if auth_stopped(state, &url, main_frame)
+    let likely_subframe = !from_shell && !gesture && nav_type == NavigationType::Other;
+    if browse_refused(state, &url, likely_subframe)
+        || auth_stopped(state, &url, main_frame)
         || gated(state, &uri, site.blocked, main_frame, from_shell)
         || store_install_intercepted(state, &url, store)
         || agent_held(state, &url, !shell_started, main_frame)
@@ -895,16 +929,17 @@ fn decide_navigation(state: &Rc<State>, web: &WebView, decision: &webkit6::Polic
         return true;
     }
     let page = state.page.borrow().clone();
+    let opener = state.opener.borrow().clone();
     let nav = Navigation {
         url: &url,
         site_filtered: site.filtered,
         filtered: !state.unfiltered.get(),
-        from_shell,
+        from_shell: from_shell && opener.is_none(),
         user_link: (link && gesture) || upgraded.as_ref().is_some_and(|(_, link, _)| *link),
         user_step: step || upgraded.as_ref().is_some_and(|(_, _, step)| *step),
-        page: page.as_ref(),
+        page: opener.as_ref().or(page.as_ref()),
         upgraded: upgraded.is_some(),
-        likely_subframe: !from_shell && !gesture && nav_type == NavigationType::Other,
+        likely_subframe,
         file_open,
     };
     let verdict = policy::navigation(&state.levels.borrow(), state.level.get(), &nav);
@@ -973,7 +1008,7 @@ fn script_dialog(state: &Rc<State>, dialog: &ScriptDialog) -> bool {
         ScriptDialogType::Prompt => "text",
         _ => return false,
     };
-    if !may_prompt(state) {
+    if state.opener.borrow().is_some() || !may_prompt(state) {
         if kind == "confirm" {
             dialog.confirm_set_confirmed(false);
         }
@@ -1545,14 +1580,87 @@ mod display_tests;
 #[cfg(test)]
 mod ext_display_tests;
 
-pub struct TarnWebView(Rc<State>);
+/// Lets the view that next shows tab `to` take over the live page of tab `from`, with its history
+/// and state, when a tab moves to another window or a peek becomes a tab. A page nobody takes over
+/// within `HANDOFF_WAIT` is closed. Called from NSH's engine thread; the views live on the GTK thread.
+pub fn hand_off(from: &str, to: &str) {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    handoffs().push(Handoff { id, from: from.to_owned(), to: to.to_owned() });
+    glib::MainContext::default().invoke(move || {
+        glib::timeout_add_local_once(HANDOFF_WAIT, move || {
+            handoffs().retain(|h| h.id != id);
+            let stale: Vec<Rc<State>> = PARKED.with_borrow_mut(|p| p.extract_if(.., |(parked, _)| *parked == id).map(|(_, s)| s).collect());
+            stale.iter().for_each(|s| s.drop_view());
+        });
+    });
+}
+
+struct Handoff {
+    id: u64,
+    from: String,
+    to: String,
+}
+
+fn handoffs() -> std::sync::MutexGuard<'static, Vec<Handoff>> {
+    HANDOFFS.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn take_handoff(to: &str, except: &Rc<State>) -> Option<Rc<State>> {
+    let handoff = {
+        let mut h = handoffs();
+        let ix = h.iter().rposition(|h| h.to == to)?;
+        h.remove(ix)
+    };
+    PARKED.with_borrow_mut(|p| p.iter().position(|(id, _)| *id == handoff.id).map(|ix| p.remove(ix).1)).or_else(|| {
+        VIEWS.with_borrow(|views| {
+            views.iter().filter_map(Weak::upgrade).find(|s| *s.tab.borrow() == handoff.from && !Rc::ptr_eq(s, except) && s.web().is_some())
+        })
+    })
+}
+
+/// Sends `gesture::PINCH_EVENT` for a touchpad pinch that began with the page at its smallest
+/// zoom; the page still gets every event.
+fn pinch(state: &Rc<State>) -> gtk::GestureZoom {
+    let zoom = gtk::GestureZoom::new();
+    zoom.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let armed = Rc::new(Cell::new(false));
+    let scale = Rc::new(Cell::new(1.));
+    let (weak, began, from) = (Rc::downgrade(state), armed.clone(), scale.clone());
+    zoom.connect_begin(move |_, _| {
+        began.set(false);
+        from.set(1.);
+        let Some(state) = weak.upgrade() else { return };
+        let began = began.clone();
+        scripts::run(&state, Some(engine::page_scripts::PAGE_SCALE.to_owned()), move |_, _, answer| {
+            began.set(browser_core::gesture::unzoomed(engine::page_scripts::page_scale(&answer)));
+        });
+    });
+    let changed = scale.clone();
+    zoom.connect_scale_changed(move |_, s| changed.set(s));
+    let weak = Rc::downgrade(state);
+    zoom.connect_end(move |_, _| {
+        if armed.replace(false)
+            && let Some(state) = weak.upgrade()
+        {
+            state.emit(browser_core::gesture::PINCH_EVENT, json!({ "scale": scale.get() }));
+        }
+    });
+    zoom
+}
+
+/// A web view as the shell places it: `outer` holds the container of the state it shows, which
+/// another view can take over (`hand_off`); `None` outside the shell.
+pub struct TarnWebView(Rc<State>, Option<gtk::Box>);
 
 impl TarnWebView {
     pub fn new(context: ComponentContext) -> Self {
         let container = gtk::Box::new(gtk::Orientation::Vertical, 0);
         container.set_hexpand(true);
         container.set_vexpand(true);
-        let state = Rc::new(State { context: Some(context), container: Some(container), ..State::default() });
+        let outer = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        outer.append(&container);
+        let state = Rc::new(State { context: RefCell::new(Some(context)), container: Some(container), ..State::default() });
         // A split's pane takes the focus when its page is clicked; the page gets the click too.
         let pressed = gtk::GestureClick::new();
         pressed.set_propagation_phase(gtk::PropagationPhase::Capture);
@@ -1563,31 +1671,89 @@ impl TarnWebView {
             }
         });
         state.container().add_controller(pressed);
+        state.container().add_controller(pinch(&state));
         VIEWS.with_borrow_mut(|views| {
             views.retain(|v| v.strong_count() > 0);
             views.push(Rc::downgrade(&state));
         });
-        TarnWebView(state)
+        TarnWebView(state, Some(outer))
+    }
+
+    fn owns(&self) -> bool {
+        self.1.as_ref().is_none_or(|outer| self.0.container().parent().as_ref() == Some(outer.upcast_ref()))
+    }
+
+    fn adopt(&mut self, source: Rc<State>) {
+        let Some(outer) = &self.1 else { return };
+        outer.remove(self.0.container());
+        if let Some(parent) = source.container().parent().and_downcast::<gtk::Box>() {
+            parent.remove(source.container());
+        }
+        outer.append(source.container());
+        *source.context.borrow_mut() = self.0.context.take();
+        *source.tab.borrow_mut() = self.0.tab.borrow().clone();
+        source.decline_all();
+        if let Some(web) = source.web() {
+            web.set_is_muted(source.muted.get());
+        }
+        match self.0.load.take() {
+            Some((url, seq)) => {
+                source.loaded_seq.set(Some(seq));
+                *source.load.borrow_mut() = Some((url, seq));
+            }
+            None => source.adopted.set(true),
+        }
+        self.0 = source;
+        let weak = Rc::downgrade(&self.0);
+        glib::idle_add_local_once(move || {
+            let Some((state, web)) = weak.upgrade().and_then(|s| s.web().map(|w| (s, w))) else { return };
+            state.emit("committed", state.page_state(&web));
+            if !web.is_loading() {
+                state.emit("finished", state.page_state(&web));
+            }
+            if let Some(pid) = state.process.get() {
+                state.emit("process", json!({ "pid": pid }));
+            }
+            media_changed(&Rc::downgrade(&state), &web);
+        });
     }
 }
 
 impl Drop for TarnWebView {
     fn drop(&mut self) {
+        if !self.owns() {
+            return;
+        }
+        let pending = handoffs().iter().rev().find(|h| h.from == *self.0.tab.borrow()).map(|h| h.id);
+        if let Some((id, web)) = pending.zip(self.0.web()) {
+            web.set_is_muted(true);
+            return PARKED.with_borrow_mut(|p| p.push((id, self.0.clone())));
+        }
         self.0.drop_view();
     }
 }
 
 impl NativeComponent for TarnWebView {
     fn widget(&self) -> gtk::Widget {
-        self.0.container().clone().upcast()
+        self.1.clone().map_or_else(|| self.0.container().clone().upcast(), |outer| outer.upcast())
     }
 
     fn set_prop(&mut self, name: &str, value: Option<&JsonValue>) {
+        if !self.owns() {
+            return;
+        }
+        if name == "tab" {
+            *self.0.tab.borrow_mut() = value.and_then(JsonValue::as_str).unwrap_or_default().to_owned();
+            let tab = self.0.tab.borrow().clone();
+            if let Some(source) = take_handoff(&tab, &self.0) {
+                self.adopt(source);
+            }
+            return;
+        }
         let state = &self.0;
         let null = JsonValue::Null;
         let value = value.unwrap_or(&null);
         match name {
-            "tab" => return *state.tab.borrow_mut() = value.as_str().unwrap_or_default().to_owned(),
             "extensions" => {
                 state.no_extensions.set(value.as_bool() == Some(false));
                 return ext::attach(state);
@@ -1621,6 +1787,7 @@ impl NativeComponent for TarnWebView {
                 if let Some(content) = state.content.borrow().as_ref() {
                     scripts::apply_styles(state, content);
                     scripts::apply_page_scripts(state, content);
+                    scripts::apply_site_scripts(state, content);
                 }
                 apply_zaps(state);
             }
@@ -1645,6 +1812,13 @@ impl NativeComponent for TarnWebView {
                 }
                 if let Some(content) = state.content.borrow().as_ref() {
                     scripts::apply_styles(state, content);
+                }
+                return;
+            }
+            "siteScripts" => {
+                *state.site_scripts.borrow_mut() = engine::page_scripts::site_scripts_prop(value);
+                if let Some(content) = state.content.borrow().as_ref() {
+                    scripts::apply_site_scripts(state, content);
                 }
                 return;
             }
@@ -1682,6 +1856,9 @@ impl NativeComponent for TarnWebView {
             }
             "load" => {
                 *state.load.borrow_mut() = value["url"].as_str().zip(value["seq"].as_u64()).map(|(u, s)| (u.to_owned(), s));
+                if state.adopted.take() {
+                    state.loaded_seq.set(state.load.borrow().as_ref().map(|(_, seq)| *seq));
+                }
                 state.load_link.set(value["link"].as_bool() == Some(true));
                 state.load_file.set(value["file"].as_bool() == Some(true));
             }
@@ -1696,6 +1873,9 @@ impl NativeComponent for TarnWebView {
     }
 
     fn command(&mut self, name: &str, args: &JsonValue) {
+        if !self.owns() {
+            return;
+        }
         let state = &self.0;
         match name {
             "answer" => return answer(state, args),

@@ -211,6 +211,11 @@ impl WebView {
         both!(self, v => v.insert_text(text, done))
     }
 
+    /// Refuses every download of this view, and of pop-ups it opens, before anything is written.
+    pub fn refuse_downloads(&self) {
+        both!(self, v => v.refuse_downloads())
+    }
+
     /// Holds page-started main-frame navigations the gate refuses (`Event::AgentHeld`), for the
     /// tabs of an agent's window (S31) and an extension's sign-in window (S18).
     pub fn set_agent_gate(&self, gate: Option<crate::agent_scripts::Gate>) {
@@ -257,6 +262,17 @@ impl WebView {
 
     pub fn media_command(&self, command: crate::page_scripts::MediaCommand) {
         both!(self, v => v.media_command(command))
+    }
+
+    /// The Meet call's chat as `page_scripts::meet_chat_script` answers it, for
+    /// `browser_core::page_ops::MeetChat::parse`; empty on any other page and under Lockdown.
+    pub fn meet_chat(&self, done: impl Fn(String) + 'static) {
+        both!(self, v => v.meet_chat(done))
+    }
+
+    /// Sends `text`, a line the user typed, to the Meet call's chat (`page_scripts::meet_send_script`).
+    pub fn meet_send(&self, text: &str, done: impl Fn(String) + 'static) {
+        both!(self, v => v.meet_send(text, done))
     }
 
     /// A PNG of `area`; a full page is cut to `view_policy::SNAPSHOT_MAX_SIDE`.
@@ -383,6 +399,11 @@ impl WebView {
 
     pub fn stop(&self) {
         both!(self, v => v.stop())
+    }
+
+    /// The page's pinch zoom, 1 while it is not zoomed in.
+    pub fn page_scale(&self, done: impl Fn(f64) + 'static) {
+        both!(self, v => v.page_scale(done))
     }
 
     pub fn zoom(&self) -> f64 {

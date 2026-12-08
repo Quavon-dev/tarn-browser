@@ -40,8 +40,6 @@ pub(crate) const TICK: Duration = Duration::from_secs(5);
 /// How often an idle runtime is looked at again: the first tick after the first extension loads may
 /// come this late, within the 30 s Chrome allows an alarm.
 const IDLE_TICK: Duration = Duration::from_secs(30);
-/// A burst of rule updates compiles one WebKit content rule list, not one per call.
-const RULES_DEBOUNCE: Duration = Duration::from_millis(300);
 const OPTIONS_INSET: f64 = 16.;
 const OPTIONS_TOP: f64 = 48.;
 const OPTIONS_NEEDS_WINDOW: &str = "Open a window of this profile to see the extension's options.";
@@ -54,7 +52,7 @@ gpui::actions!(tarn, [CloseSidePanel]);
 /// What reaches the shell from the engine and the UI, handled outside any window's update.
 pub(crate) enum Msg {
     Tab { profile: Id, tab: u64, world: World, frame: FrameId, origin: Option<Url>, json: String },
-    ScriptDone { profile: Id, world: World, request: u64, result: Option<String> },
+    ScriptDone { profile: Id, world: World, request: u64, results: Vec<(FrameId, Option<String>)> },
     Page { profile: Id, install: String, kind: PageKind, event: Event },
     PageClosed { profile: Id, install: String, kind: PageKind },
     Answered(Answer),
@@ -93,8 +91,6 @@ pub(crate) struct Tarn {
     bound: Vec<(String, String, String)>,
     /// The popup closed last and when: the mouse-down that closes it must not reopen it on the same click.
     closed_popup: Option<(Id, String, Instant)>,
-    /// Profiles whose rule change waits for its debounce, with the replies held until it is applied.
-    rules_due: HashMap<Id, Effects>,
 }
 
 impl Tarn {
@@ -492,8 +488,8 @@ pub(crate) fn on_msg(msg: Msg, cx: &mut App) {
         Msg::Tab { profile, tab, world, frame, origin, json } => {
             handle(&core, profile, Sender { install_id: world.install_id().to_owned(), from: From::Tab { tab, frame }, origin }, &json, cx)
         }
-        Msg::ScriptDone { profile, world, request, result } => {
-            let effects = core.tarn.borrow_mut().rt.script_done(profile, &world, request, result, Instant::now());
+        Msg::ScriptDone { profile, world, request, results } => {
+            let effects = core.tarn.borrow_mut().rt.script_done(profile, &world, request, results, Instant::now());
             run(&core, effects, cx);
         }
         Msg::Page { profile, install, kind, event: Event::Closed } | Msg::PageClosed { profile, install, kind } => {
@@ -826,8 +822,8 @@ fn dock(core: &AppCore, profile: Id, install: &str, host: &Host, frame: Option<(
 }
 
 /// The rules and CORS patterns of the install's own pages, from the servers the user granted them.
-fn page_servers(core: &AppCore, profile: Id, install: &str) -> (Option<String>, Vec<String>) {
-    let servers = core.tarn.borrow().rt.page_servers(profile, install, &core.disk, &policy(core, profile));
+fn page_servers(core: &AppCore, profile: Id, install: &str, kind: PageKind) -> (Option<String>, Vec<String>) {
+    let servers = core.tarn.borrow().rt.page_servers(profile, install, kind, &core.disk, &policy(core, profile));
     servers.map_or_else(Default::default, |s| (s.rules(), s.cors_patterns()))
 }
 
@@ -835,15 +831,19 @@ fn page_servers(core: &AppCore, profile: Id, install: &str) -> (Option<String>, 
 #[cfg(target_os = "macos")]
 fn refresh_servers(core: &Rc<AppCore>, profile: Id, install: Option<&str>) {
     let level = policy(core, profile).level;
-    let mut installs: Vec<String> =
-        core.tarn.borrow().rt.pages().filter(|(p, i, ..)| *p == profile && install.is_none_or(|x| x == *i)).map(|(_, i, ..)| i.to_owned()).collect();
-    installs.sort();
-    installs.dedup();
+    let pages: Vec<(String, PageKind)> = core
+        .tarn
+        .borrow()
+        .rt
+        .pages()
+        .filter(|(p, i, kind, _)| *p == profile && install.is_none_or(|x| x == *i) && core_ext::servers::reaches_servers(*kind))
+        .map(|(_, i, kind, _)| (i.to_owned(), kind))
+        .collect();
     let profiles = core.profiles.borrow();
     let Some(rt) = profiles.get(&(false, profile)) else { return };
-    for install in installs {
-        let (rules, cors) = page_servers(core, profile, &install);
-        for (_, _, _, page) in core.tarn.borrow().rt.pages().filter(|(p, i, ..)| *p == profile && *i == install) {
+    for (install, kind) in pages {
+        let (rules, cors) = page_servers(core, profile, &install, kind);
+        for (_, _, _, page) in core.tarn.borrow().rt.pages().filter(|(p, i, k, _)| *p == profile && *i == install && *k == kind) {
             page.set_servers(&rt.data, level, rules.clone(), &cors);
         }
     }
@@ -892,7 +892,7 @@ fn ask_servers(core: &Rc<AppCore>, profile: Id, request: u64, _: (&str, &[String
 /// One of the install's own pages, with the profile's built-in rules or those of its servers.
 fn open_page(core: &Rc<AppCore>, profile: Id, install: &str, kind: PageKind, host: &Host) -> Option<ExtensionPage> {
     let level = policy(core, profile).level;
-    let (rules, cors) = page_servers(core, profile, install);
+    let (rules, cors) = page_servers(core, profile, install, kind);
     let (spec, sender) = {
         let tarn = core.tarn.borrow();
         let l = tarn.rt.loaded(profile, install)?;
@@ -956,27 +956,18 @@ fn run(core: &Rc<AppCore>, effects: Effects, cx: &mut App) {
             Effect::ReloadTab { tab, .. } => in_tab_window(cx, tab, |b, key, window, cx| b.reload_as_link(key, window, cx)),
             Effect::ActionChanged(_) => cx.refresh_windows(),
             Effect::ScriptsChanged(profile) => sync_views(core, profile, cx),
-            Effect::RulesChanged { profile, then } => {
-                let first = {
-                    let mut tarn = core.tarn.borrow_mut();
-                    let first = !tarn.rules_due.contains_key(&profile);
-                    tarn.rules_due.entry(profile).or_default().extend(then);
-                    first
-                };
-                if first {
-                    cx.spawn(async move |cx: &mut AsyncApp| {
-                        cx.background_executor().timer(RULES_DEBOUNCE).await;
-                        cx.update(|cx| {
-                            let core = crate::shared::core(cx);
-                            apply_rules(&core, profile);
-                            let replies = core.tarn.borrow_mut().rules_due.remove(&profile).unwrap_or_default();
-                            run(&core, replies, cx);
-                        })
-                        .ok();
+            Effect::RulesChanged(profile) => cx
+                .spawn(async move |cx: &mut AsyncApp| {
+                    cx.background_executor().timer(runtime::RULES_DELAY).await;
+                    cx.update(|cx| {
+                        let core = crate::shared::core(cx);
+                        apply_rules(&core, profile);
+                        let replies = core.tarn.borrow_mut().rt.rules_applied(profile);
+                        run(&core, replies, cx);
                     })
-                    .detach();
-                }
-            }
+                    .ok();
+                })
+                .detach(),
             Effect::Notify { profile, install_id, id, source, title, message } => {
                 let action = crate::toast::Action::Notification(Box::new((profile, install_id, id)));
                 notify(profile, &format!("{source}: {title} \u{2014} {message}"), action, cx)
@@ -1099,7 +1090,7 @@ fn run_script(core: &Rc<AppCore>, profile: Id, install: &str, tab: u64, script: 
         }
     });
     if !sent {
-        let effects = core.tarn.borrow_mut().rt.script_done(profile, &world, request, None, Instant::now());
+        let effects = core.tarn.borrow_mut().rt.script_done(profile, &world, request, Vec::new(), Instant::now());
         run(core, effects, cx);
     }
 }

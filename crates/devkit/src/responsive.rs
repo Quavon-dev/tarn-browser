@@ -16,6 +16,15 @@ pub const PRESETS: [Preset; 5] = [
     Preset { name: "Desktop", width: 1920.0, height: 1080.0 },
 ];
 
+/// The preset after `current` in `PRESETS`, then none, then the first again.
+pub fn next(current: Option<usize>) -> Option<usize> {
+    match current {
+        None => Some(0),
+        Some(i) if i + 1 < PRESETS.len() => Some(i + 1),
+        Some(_) => None,
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Fit {
     pub x: f32,
@@ -35,6 +44,18 @@ pub fn fit(preset: &Preset, available_width: f32, available_height: f32) -> Fit 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn next_cycles_through_every_preset_and_off() {
+        let mut seen = vec![None];
+        let mut at = next(None);
+        while let Some(i) = at {
+            seen.push(Some(i));
+            at = next(at);
+        }
+        assert_eq!(seen, [None, Some(0), Some(1), Some(2), Some(3), Some(4)]);
+        assert_eq!(next(Some(99)), None);
+    }
 
     #[test]
     fn centres_without_upscaling() {

@@ -75,6 +75,18 @@ pub fn across(on_page: bool, (dx, vx): (f32, f32), width: f32, (back, forward): 
     }
 }
 
+/// Whether a trackpad swipe over the desktop gestures bar opens the tab deck: mostly upwards and
+/// far enough, from how far its scroll travelled (`dy` negative upwards, as content scrolls). The
+/// bar's sideways swipes switch tabs as the toolbar's do.
+pub fn opens_deck((dx, dy): (f32, f32)) -> bool {
+    axis(dx, dy) == Some(Axis::Upright) && released(Axis::Upright, (dx, dy), (0., 0.), 0., false) == Some(Swipe::Overview)
+}
+
+/// How many cards `card` wide, `gap` apart, fit on a row `width` wide; at least one.
+pub fn deck_columns(width: f32, card: f32, gap: f32) -> usize {
+    (((width + gap) / (card + gap)).floor() as usize).max(1)
+}
+
 pub fn neighbour<T: Copy + PartialEq>(order: &[T], active: Option<T>, swipe: Swipe) -> Option<T> {
     let at = order.iter().position(|k| Some(*k) == active)?;
     match swipe {
@@ -106,6 +118,23 @@ pub const FLING_MS: u64 = 2500;
 
 pub fn scroll_due(last: Option<(f32, bool)>, since_ms: u64, (y, end): (f32, bool)) -> bool {
     last.is_none_or(|(last, was_end)| y != last && (since_ms >= SCROLL_EVERY_MS || (y <= AT_TOP && last > AT_TOP) || (end && !was_end)))
+}
+
+/// The event a page's web view sends for a two-finger pinch-in that began with a zoomable page at
+/// its minimum zoom, with `scale`, the fingers' last spread over their first. A page that turns
+/// zoom off, such as a map, never sends it, so the page keeps its own pinch.
+pub const PINCH_EVENT: &str = "pinched";
+pub const SUMMARY_PINCH: f64 = 0.6;
+
+/// Whether a pinch that sent `PINCH_EVENT` closed far enough to summarise the page.
+pub fn summarises(scale: f64) -> bool {
+    scale.is_finite() && scale > 0. && scale <= SUMMARY_PINCH
+}
+
+/// Whether a desktop page whose pinch zoom is `page_scale` sits at its smallest zoom, so a pinch
+/// that starts there may summarise it.
+pub fn unzoomed(page_scale: f64) -> bool {
+    page_scale.is_finite() && page_scale <= 1.01
 }
 
 pub fn by_user(dragged: bool, holding: bool, since_release_ms: u64, since_last_ms: u64) -> bool {
@@ -208,6 +237,32 @@ const STILLS_ASKED: usize = 4;
 const STILL_SCALE: f32 = 2.;
 const PROJECTION: f32 = 0.12;
 const PNG: &str = "data:image/png;base64,";
+
+/// What a key does in the desktop tab deck: move the selection, open or close the selected card.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeckKey {
+    Select(usize),
+    Open(usize),
+    Close(usize),
+}
+
+/// The deck's answer to `key` with card `selected` of `count`, laid out in rows of `columns`; a held
+/// key never closes a card.
+pub fn deck_key(key: &str, held: bool, selected: usize, count: usize, columns: usize) -> Option<DeckKey> {
+    let last = count.checked_sub(1)?;
+    let (at, columns) = (selected.min(last), columns.max(1));
+    Some(match key {
+        "left" => DeckKey::Select(at.saturating_sub(1)),
+        "right" => DeckKey::Select((at + 1).min(last)),
+        "up" => DeckKey::Select(at.checked_sub(columns).unwrap_or(at)),
+        "down" => DeckKey::Select(if at + columns <= last { at + columns } else { at }),
+        "home" => DeckKey::Select(0),
+        "end" => DeckKey::Select(last),
+        "enter" | "space" => DeckKey::Open(at),
+        "backspace" | "delete" if !held => DeckKey::Close(at),
+        _ => return None,
+    })
+}
 
 pub fn closes(dy: f32, vy: f32, height: f32) -> bool {
     dy < 0. && (-dy >= height * CLOSE_SHARE || vy <= -FLING)
@@ -335,6 +390,57 @@ impl<K: Copy + PartialEq> StillWait<K> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deck_keys_move_by_card_and_by_row_and_act_on_the_selection() {
+        assert_eq!(deck_key("right", false, 0, 5, 3), Some(DeckKey::Select(1)));
+        assert_eq!(deck_key("right", false, 4, 5, 3), Some(DeckKey::Select(4)), "the last card stays");
+        assert_eq!(deck_key("left", false, 0, 5, 3), Some(DeckKey::Select(0)));
+        assert_eq!(deck_key("down", false, 1, 5, 3), Some(DeckKey::Select(4)));
+        assert_eq!(deck_key("down", false, 2, 5, 3), Some(DeckKey::Select(2)), "no card below");
+        assert_eq!(deck_key("up", false, 4, 5, 3), Some(DeckKey::Select(1)));
+        assert_eq!(deck_key("up", false, 1, 5, 3), Some(DeckKey::Select(1)));
+        assert_eq!((deck_key("home", false, 3, 5, 3), deck_key("end", false, 0, 5, 3)), (Some(DeckKey::Select(0)), Some(DeckKey::Select(4))));
+        assert_eq!(deck_key("enter", false, 9, 5, 0), Some(DeckKey::Open(4)), "a stale selection clamps");
+        assert_eq!(deck_key("backspace", false, 2, 5, 3), Some(DeckKey::Close(2)));
+        assert_eq!(deck_key("delete", true, 2, 5, 3), None, "a held key closes nothing");
+        assert_eq!(deck_key("down", true, 1, 5, 3), Some(DeckKey::Select(4)), "a held arrow still moves");
+        assert_eq!(deck_key("a", false, 2, 5, 3), None);
+        assert_eq!(deck_key("enter", false, 0, 0, 3), None, "an empty deck takes no key");
+    }
+
+    #[test]
+    fn the_deck_fits_as_many_cards_as_the_row_holds() {
+        assert_eq!(deck_columns(0., 200., 10.), 1);
+        assert_eq!(deck_columns(f32::NAN, 200., 10.), 1);
+        assert_eq!(deck_columns(200., 200., 10.), 1);
+        assert_eq!(deck_columns(620., 200., 10.), 3);
+        assert_eq!(deck_columns(619., 200., 10.), 2);
+    }
+
+    #[test]
+    fn a_trackpad_swipe_up_opens_the_deck() {
+        assert!(opens_deck((2., -RISE)));
+        assert!(!opens_deck((0., -RISE + 1.)), "a short swipe stays");
+        assert!(!opens_deck((-80., -RISE)), "mostly sideways switches tabs instead");
+        assert!(!opens_deck((0., DROP * 3.)), "down does nothing");
+    }
+
+    #[test]
+    fn only_a_pinch_that_closes_far_enough_summarises() {
+        assert!(summarises(0.4));
+        assert!(summarises(SUMMARY_PINCH));
+        assert!(!summarises(0.8), "a small pinch is not enough");
+        assert!(!summarises(1.4), "a spread is not a pinch-in");
+        assert!(!summarises(0.) && !summarises(f64::NAN) && !summarises(-0.5));
+    }
+
+    #[test]
+    fn only_a_page_at_its_smallest_zoom_is_unzoomed() {
+        assert!(unzoomed(1.) && unzoomed(1.005));
+        assert!(!unzoomed(1.5), "a zoomed-in page pinches back first");
+        assert!(!unzoomed(f64::NAN));
+    }
 
     #[test]
     fn a_short_move_stays_a_tap_and_a_longer_one_locks_to_its_main_axis() {

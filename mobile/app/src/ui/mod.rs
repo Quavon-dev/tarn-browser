@@ -5,12 +5,15 @@ mod appearance;
 mod assistant;
 mod bars;
 mod bookmarks;
+mod calendar;
 mod capture;
 mod cert;
 mod controls;
+mod devtools;
 mod extensions;
 mod filters;
 mod gesture;
+mod hidden;
 mod link_peek;
 mod mac;
 mod media;
@@ -93,6 +96,7 @@ pub enum Screen {
     PageHistory,
     Notes,
     SnippetList,
+    Easels,
     Shortcuts,
 }
 
@@ -151,6 +155,7 @@ pub struct Ui {
     pub collapsed: Signal<bool>,
     pub stills: Signal<u64>,
     pub swiping: Signal<Option<gesture::Swiping>>,
+    pub calendar: tarn_nsh_shared::calendar::Calendar,
     pub page_slide: gesture::PageSlide,
     /// The back and forward lists a long press asked the active tab for, shown once, and how many
     /// sides are still to answer.
@@ -167,6 +172,9 @@ pub struct Ui {
     pub confirmations: tarn_nsh_shared::confirm::Confirmations,
     pub switcher: Signal<Option<browser_core::switcher::Switcher>>,
     pub chat: tarn_nsh_shared::assistant::Chat,
+    pub browse: Signal<Option<hidden::Run>>,
+    pub live_view: Signal<Option<hidden::Run>>,
+    pub live: tarn_nsh_shared::easels::LiveClips,
     /// The Settings pane open now; its tab is the one Settings shows.
     pub settings_pane: Signal<tarn_nsh_shared::panes::Pane>,
     pub settings_folds: Signal<Vec<tarn_nsh_shared::panes::Fold>>,
@@ -221,6 +229,12 @@ impl Ui {
         if &*e.name == browser_core::extensions::STORE_EVENT {
             extensions::store_link(self, key, e.data["id"].as_str().unwrap_or_default());
         }
+        if &*e.name == browser_core::gesture::PINCH_EVENT {
+            if self.read(|s| s.pinch_summarises(key, &e.data)) {
+                assistant::summarise(self);
+            }
+            return;
+        }
         if &*e.name == "insertSnippet" {
             if self.read(|s| s.model.active == Some(key)) {
                 sheets::open_insert_snippet(self);
@@ -234,10 +248,19 @@ impl Ui {
             return page_history::answered(self, key, &e.data);
         }
         if &*e.name == "snapshotRect" {
+            if self.read(|s| s.clip.as_ref().is_some_and(|c| c.answers(key, e.data["seq"].as_u64()))) {
+                return self.act(|s| {
+                    s.clip_shown(key, &e.data);
+                    Vec::new()
+                });
+            }
             if gesture::answered(self, key, &e.data) {
                 return;
             }
             return capture::shown(self, key, &e.data);
+        }
+        if &*e.name == "jsonText" {
+            return devtools::json_text(self, key, e.data.clone());
         }
         if &*e.name == "iconData" {
             let (name, data) = (e.name.to_string(), e.data.clone());
@@ -277,6 +300,9 @@ impl Ui {
         self.chat.sync(assistant::Host(self));
         if !pages.is_empty() {
             assistant::attach(self, pages);
+        }
+        if let Some((origin, pill)) = SHELL.with(|s| s.borrow_mut().as_mut().and_then(|s| s.peek_summary.take())) {
+            assistant::summarise_peek(self, origin, pill);
         }
         self.rev.update(|r| *r += 1);
         if changed {
@@ -512,10 +538,17 @@ fn open_shell() {
         if s.borrow().is_none() {
             let dir = shell_dir();
             std::fs::create_dir_all(&dir).ok();
-            let mut shell = AppShell::open(&dir);
-            shell.mini_windows = !Data::private_process() && crate::platform::mini_windows();
+            let shell = AppShell::open(&dir);
             if !Data::private_process() {
                 crate::platform::set_app_icon(shell.switch_on(browser_core::prefs::ORIGINAL_LOGO));
+                spawn(async {
+                    let on = crate::platform::mini_windows().await;
+                    SHELL.with(|s| {
+                        if let Some(shell) = s.borrow_mut().as_mut() {
+                            shell.mini_windows = on;
+                        }
+                    });
+                });
             }
             *s.borrow_mut() = Some(shell);
         }
@@ -554,6 +587,9 @@ fn dispatch(ui: Ui, effects: Vec<Effect>) {
             }),
             Effect::PagePost(install_id, kind, json) => extensions::post(install_id, kind, json),
             Effect::PageServers(install_id, servers) => extensions::servers(&install_id, servers),
+            Effect::RulesDue(profile) => {
+                drop(set_timeout(browser_core::tarn_ext::runtime::RULES_DELAY, move || ui.act(|s| s.rules_due(profile, Instant::now()))));
+            }
             Effect::Open(url) => {
                 spawn(async move {
                     let _ = open_url(url).await;
@@ -575,6 +611,7 @@ fn web_view(ui: Ui, item: ReadSignal<ViewProps>) -> impl IntoElement {
     VIEWS.with(|v| v.borrow_mut().insert(key, handle));
     let page = page_props(native("tarn.webview"), ui, move || item.get())
         .element_ref(&handle)
+        .prop("pageScale", move || json!(devtools::fit(ui, key).map_or(1.0, |f| f.scale)))
         .prop("active", move || {
             let shown = ui.pane(key).is_some();
             json!(ui.read(|s| (shown || s.model.active == Some(key)) && s.active_prompt().is_none() && s.external.is_none()))
@@ -601,7 +638,10 @@ fn web_view(ui: Ui, item: ReadSignal<ViewProps>) -> impl IntoElement {
             // The drop zone is drawn below the page's native view, so the page steps into the half the drop leaves it.
             None => match ui.page_drop.get().filter(|_| ui.read(|s| s.model.active == Some(key))) {
                 Some(before) => s.absolute().left(relative(if before { 0.5 } else { 0. })).top(px(0.)).w(relative(0.5)).h(relative(1.)),
-                None => s.flex_1(),
+                None => match devtools::fit(ui, key) {
+                    Some(f) => s.absolute().left(px(f.x)).top(px(f.y)).w(px(f.width)).h(px(f.height)),
+                    None => s.flex_1(),
+                },
             },
         })
         .style_when(
@@ -630,6 +670,7 @@ fn page_props(page: NativeView, ui: Ui, item: impl Fn() -> ViewProps + Copy + 's
         .prop("lists", move || json!(item().lists))
         .prop("styles", move || json!(item().styles))
         .prop("themeStyles", move || json!(item().theme_styles))
+        .prop("siteScripts", move || item().site_scripts)
         .prop("zaps", move || json!(item().zaps))
         .prop("sortDownloads", move || json!(item().sort_downloads))
         .prop("safeBrowsing", move || json!(item().safe_browsing))
@@ -645,7 +686,7 @@ fn page_props(page: NativeView, ui: Ui, item: impl Fn() -> ViewProps + Copy + 's
         .prop("splitLinks", move || json!(ui.wide()))
         .prop("assistantMenu", move || json!(item().assistant))
         .prop("extensionMenu", move || item().extension_menu)
-        .prop("load", move || item().load.map_or(Value::Null, |l| json!({ "url": l.url, "seq": l.seq, "opener": l.opener, "file": l.file })))
+        .prop("load", move || item().load.map_or(Value::Null, |l| json!({ "url": l.url, "seq": l.seq, "opener": l.opener, "file": l.file, "adopt": l.adopt })))
 }
 
 /// The page of a link from another app, which the platform shows in a window of its own with its
@@ -883,8 +924,8 @@ fn notice(ui: Ui) -> impl IntoElement {
                                     .map(|name| tarn_nsh_shared::controls::toast_action(name, move || ui.act_on_screen(|s| s.take_translation_action())))
                             }))
                             .child(dynamic(move || {
-                                ui.read(|s| s.can_undo_sort()).then(|| {
-                                    tarn_nsh_shared::controls::toast_action("Undo Sort", move || {
+                                ui.read(|s| s.can_undo_sort().then(|| s.undo_sort_label())).map(|label| {
+                                    tarn_nsh_shared::controls::toast_action(label, move || {
                                         tarn_nsh_shared::motion::resort();
                                         ui.act(|s| {
                                             s.undo_sort();
@@ -991,7 +1032,9 @@ fn start(ui: Ui) -> impl IntoElement {
                         .child(themed(move || bars::private_badge(ui)))
                         .child(themed(move || search_card(ui)))
                         .child(themed(move || view().w_full().px(px(SEARCH_SIDE)).children(start_pins(ui))))
-                        .child(themed(move || quick_links::row(ui, |v| v.w_full().px(px(SEARCH_SIDE))))),
+                        .child(themed(move || quick_links::row(ui, |v| v.w_full().px(px(SEARCH_SIDE)))))
+                        .child(themed(move || view().w_full().px(px(SEARCH_SIDE)).child(calendar::start(ui))))
+                        .child(themed(move || view().w_full().px(px(SEARCH_SIDE)).child(devtools::server_strip(ui)))),
                 )
         },
     )
@@ -1119,6 +1162,7 @@ pub fn App() -> impl IntoElement {
         collapsed: signal(false),
         stills: signal(0),
         swiping: signal(None),
+        calendar: tarn_nsh_shared::calendar::Calendar::new(),
         page_slide: Default::default(),
         page_history: signal(None),
         asked_history: signal(0),
@@ -1132,6 +1176,9 @@ pub fn App() -> impl IntoElement {
         confirmations: tarn_nsh_shared::confirm::confirmations(),
         switcher: signal(None),
         chat: tarn_nsh_shared::assistant::Chat::new(),
+        browse: signal(None),
+        live_view: signal(None),
+        live: tarn_nsh_shared::easels::LiveClips::new(),
         settings_pane: signal(tarn_nsh_shared::panes::Pane::Profile),
         settings_folds: signal(Vec::new()),
         opener: signal(Screen::Browse),
@@ -1320,6 +1367,7 @@ pub fn App() -> impl IntoElement {
     });
     media::poll(ui);
     extensions::start(ui);
+    assistant::watch_voice(ui);
     filters::start(ui);
     space_share::opened(ui);
     let confirmations = tarn_nsh_shared::confirm::layer(ui.confirmations);
@@ -1372,6 +1420,7 @@ pub fn App() -> impl IntoElement {
                 .child(start(ui))
                 .child(gesture_start(ui))
                 .child(gesture::following(ui))
+                .child(devtools::json_page(ui))
                 .child(cert::page(ui))
                 .child(cert::https_page(ui))
                 .child(cert::warning_page(ui))
@@ -1393,6 +1442,7 @@ pub fn App() -> impl IntoElement {
         .child(extensions::sign_in(ui))
         .child(extensions::servers_prompt(ui))
         .child(extensions::backgrounds(ui))
+        .child(hidden::views(ui))
         .child(mini_window(ui))
         .child(link_peek::sheet(ui))
         .child(confirmations)

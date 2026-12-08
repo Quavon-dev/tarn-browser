@@ -18,7 +18,7 @@ mod window {
     use std::sync::{Arc, Mutex};
 
     use engine::nav_policy::Site;
-    use engine::tarn_ext::{ExtensionView, FrameId, PageSpec, Resource, RunAt, Script, ScriptRun, World, WorldScripts, bootstrap};
+    use engine::tarn_ext::{ExtensionView, FrameId, PageSpec, Resource, RunAt, RunFrames, Script, ScriptRun, World, WorldScripts, bootstrap};
     use engine::{DataStore, Event, ExtensionPage, FilterLists, Host, WebView};
     use objc2::MainThreadMarker;
     use serde_json::{Value, json};
@@ -70,13 +70,13 @@ mod window {
         type Heard = (World, FrameId, Option<Url>, Value);
         let messages: Rc<RefCell<Vec<Heard>>> = Rc::default();
         let views: Rc<RefCell<Vec<Rc<WebView>>>> = Rc::default();
-        type Ran = (World, u64, Option<String>);
+        type Ran = (World, u64, Vec<(FrameId, Option<String>)>);
         let done: Rc<RefCell<Vec<Ran>>> = Rc::default();
         let sink = {
             let (messages, views, done) = (messages.clone(), views.clone(), done.clone());
             Rc::new(move |e: Event| {
-                if let Event::ExtensionScriptDone { world, request, result } = e {
-                    return done.borrow_mut().push((world, request, result));
+                if let Event::ExtensionScriptDone { world, request, results } = e {
+                    return done.borrow_mut().push((world, request, results));
                 }
                 let Event::ExtensionMessage { world, frame, origin, json } = e else { return };
                 let message: Value = serde_json::from_str(&json).unwrap();
@@ -135,7 +135,7 @@ mod window {
         assert_eq!(requested(&format!("localhost:{port} /blocked.js")), 1, "and not the other's");
 
         let next = std::cell::Cell::new(0);
-        let run_in = |view: &WebView, run: ScriptRun| -> Option<String> {
+        let run_all = |view: &WebView, run: ScriptRun| -> Vec<(FrameId, Option<String>)> {
             next.set(next.get() + 1);
             let request = next.get();
             view.run_extension_script(&world, &run, request);
@@ -145,11 +145,15 @@ mod window {
             assert!(got.len() == 1 && got[0].0 == world, "every run is answered once, for its world: {got:?}");
             got[0].2.clone()
         };
+        let run_in = |view: &WebView, run: ScriptRun| -> Option<String> {
+            run_all(view, run).into_iter().find(|(frame, _)| *frame == FrameId::MAIN).and_then(|(_, result)| result)
+        };
         let here = |host: &str| format!("http://{host}:{port}");
         let isolated = |origin: String, sources: &[&str]| ScriptRun {
             origin,
             bootstrap: Some(bootstrap(&config(false))),
             sources: sources.iter().map(|s| s.to_string()).collect(),
+            frames: RunFrames::Top,
         };
         messages.borrow_mut().clear();
         let ran = run_in(
@@ -166,7 +170,12 @@ mod window {
             "the booted world sends as the tab's main frame: {:?}",
             messages.borrow()
         );
-        let plain = |sources: &[&str]| ScriptRun { origin: here("localhost"), bootstrap: None, sources: sources.iter().map(|s| s.to_string()).collect() };
+        let plain = |sources: &[&str]| ScriptRun {
+            origin: here("localhost"),
+            bootstrap: None,
+            sources: sources.iter().map(|s| s.to_string()).collect(),
+            frames: RunFrames::Top,
+        };
         assert_eq!(run_in(&other, plain(&["document.documentElement.dataset.ext"])).as_deref(), Some("yes"), "the world shares the page's document");
         assert_eq!(run_in(&other, plain(&["({ a: 1 })"])).as_deref(), Some(""), "a value other than a string answers empty");
         assert_eq!(run_in(&other, isolated(here("127.0.0.1"), &["'ran'"])), None, "nothing runs once the frame shows another origin");
@@ -223,7 +232,11 @@ mod window {
         assert_eq!(requested(&format!("127.0.0.1:{port} /page?locked")), 0, "a Lockdown view never loads a private-network page");
         assert!(!locked.title().starts_with("EXT:") && messages.borrow().is_empty(), "nothing runs in a Lockdown view: {}", locked.title());
         let origin_of_locked = here("127.0.0.1");
-        assert_eq!(run_in(&locked, ScriptRun { origin: origin_of_locked, bootstrap: None, sources: vec!["'ran'".into()] }), None, "nor does a run");
+        assert_eq!(
+            run_in(&locked, ScriptRun { origin: origin_of_locked, bootstrap: None, sources: vec!["'ran'".into()], frames: RunFrames::Top }),
+            None,
+            "nor does a run"
+        );
 
         let frames_seen = |label: &str| {
             let here = |host: &str, path: &str| format!("http://{host}:{port}{path}");
@@ -266,6 +279,28 @@ mod window {
         messages.borrow_mut().clear();
         frames.reload_from_origin();
         frames_seen("reload");
+
+        let at = |frames: RunFrames| ScriptRun {
+            origin: here("127.0.0.1"),
+            bootstrap: None,
+            sources: vec!["location.host + location.pathname + location.search".into()],
+            frames,
+        };
+        let mut every = run_all(&frames, at(RunFrames::All));
+        every.sort_by_key(|(frame, _)| frame.0);
+        let (local, other) = (format!("127.0.0.1:{port}"), format!("localhost:{port}"));
+        let mut texts: Vec<Option<String>> = every.iter().map(|(_, text)| text.clone()).collect();
+        texts[1..].sort();
+        assert_eq!(every[0].0, FrameId::MAIN, "{every:?}");
+        assert_eq!(
+            texts,
+            vec![Some(format!("{local}/frames")), Some(format!("{local}/sub?ok")), Some(format!("{other}/sub?ok"))],
+            "every frame the gate let the world into, and never the one it kept out: {every:?}"
+        );
+        let frame_of = |want: &str| every.iter().find(|(_, text)| text.as_deref() == Some(want)).map(|(frame, _)| *frame).unwrap();
+        let (same, cross) = (frame_of(&format!("{local}/sub?ok")), frame_of(&format!("{other}/sub?ok")));
+        assert_eq!(run_all(&frames, at(RunFrames::Only(vec![cross]))), vec![(cross, Some(format!("{other}/sub?ok")))], "only the frame named");
+        assert!(run_all(&frames, at(RunFrames::Only(vec![FrameId(same.0 + 1000)]))).is_empty(), "a frame that is not there runs nothing");
 
         let probes = [World::for_install("0a1b2e").unwrap(), World::for_install("0a1b2f").unwrap()];
         let idle = Script { run_at: RunAt::DocumentEnd, all_frames: false, js: vec![], css: vec![] };

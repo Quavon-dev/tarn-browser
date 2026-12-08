@@ -11,6 +11,8 @@ pub const SEARCH_SHORTCUTS: &str = "search_shortcuts";
 pub const SEARCH_SHORTCUTS_NOTE: &str = "Type !g, !yt, !w, !gh, !a and others before or after your words to search that site instead of your search engine.";
 pub const PASSKEYS: &str = "passkeys";
 pub const PASSKEYS_NOTE: &str = "Sites can ask for a passkey or a security key to sign you in. Off hides passkey sign-in from sites; open pages follow once they reload, Chromium tabs once Tarn restarts.";
+pub const SITE_SCRIPTS: &str = "site_scripts";
+pub const SITE_SCRIPTS_NOTE: &str = "JavaScript you write for one site runs on its pages once you turn that script on in the site's settings. Never in a private space, a burner tab or at Lockdown.";
 pub const LIVE_TABS_KEY: &str = "live_tabs";
 pub const SLEEP_AFTER_KEY: &str = "sleep_after";
 
@@ -53,6 +55,51 @@ pub fn search_shortcuts(store: &Store) -> bool {
 /// Passkey and security-key sign-in (WebAuthn); on unless turned off.
 pub fn passkeys(store: &Store) -> bool {
     store.setting(PASSKEYS).ok().flatten().as_deref() != Some("off")
+}
+
+/// Site scripts (S34); off unless turned on.
+pub fn site_scripts(store: &Store) -> bool {
+    store.setting(SITE_SCRIPTS).ok().flatten().as_deref() == Some("on")
+}
+
+/// What turning on `host`'s script asks the user to accept.
+pub fn site_script_warning(host: &str) -> String {
+    format!("This script can read and change everything on {host}'s pages, including what you type into them.")
+}
+
+/// The line under a site's script editor: whether it runs, and what turning it on allows.
+pub fn site_script_note(setting: bool, script: Option<&store::SiteScript>, host: &str) -> String {
+    match script {
+        _ if !setting => "Site scripts are off. Turn them on in Settings › Protection › Sites.".to_owned(),
+        Some(s) if s.enabled => "Runs on this site's pages, apart from the page's own scripts.".to_owned(),
+        Some(_) => format!("Off. {}", site_script_warning(host)),
+        None => "JavaScript for this site only, run once each page has loaded.".to_owned(),
+    }
+}
+
+/// The scripts a profile's pages may run, as (host, JavaScript): none while the setting is off,
+/// in a private space, or for a script switched off.
+pub fn runnable_site_scripts(disk: &Store, store: &Store, profile_id: store::Id, private: bool) -> Vec<(String, String)> {
+    if private || !site_scripts(disk) {
+        return Vec::new();
+    }
+    let lockdown = |host: &str| matches!(store.site_override(profile_id, host), Ok(Some(shield::ShieldLevel::Lockdown)));
+    store.site_scripts(profile_id).unwrap_or_default().into_iter().filter(|s| s.enabled && !lockdown(&s.host)).map(|s| (s.host, s.js)).collect()
+}
+
+/// Hosts with a script switched on in any of the store's profiles: the pages the site scripts
+/// setting changes.
+pub fn enabled_site_script_hosts(store: &Store) -> Vec<String> {
+    let profiles = store.profiles().unwrap_or_default();
+    let mut hosts: Vec<String> = profiles.iter().flat_map(|p| store.site_scripts(p.id).unwrap_or_default()).filter(|s| s.enabled).map(|s| s.host).collect();
+    hosts.sort();
+    hosts.dedup();
+    hosts
+}
+
+/// `runnable_site_scripts` as the `siteScripts` prop of the NSH web view component.
+pub fn site_scripts_prop(disk: &Store, store: &Store, profile_id: store::Id, private: bool) -> serde_json::Value {
+    serde_json::Value::Object(runnable_site_scripts(disk, store, profile_id, private).into_iter().map(|(host, js)| (host, js.into())).collect())
 }
 
 pub fn sleep_after_options() -> Vec<&'static str> {
@@ -162,6 +209,25 @@ mod tests {
         store.set_setting(SLEEP_AFTER_KEY, "1 week").unwrap();
         assert_eq!((live_tabs(&store), sleep_after(&store)), (10, Some(Duration::from_secs(1_800))));
         assert_eq!(live_tabs_or(&store, 1), 6);
+    }
+
+    #[test]
+    fn site_scripts_run_only_when_on_switched_on_and_outside_private_spaces() {
+        let store = Store::open_in_memory().unwrap();
+        let p = store.create_profile("P", "uuid", false).unwrap().id;
+        store.set_site_script(p, "a.test", "1").unwrap();
+        store.set_site_script(p, "b.test", "2").unwrap();
+        store.set_site_script_enabled(p, "b.test", true).unwrap();
+        assert!(!site_scripts(&store), "site scripts are off by default");
+        assert!(runnable_site_scripts(&store, &store, p, false).is_empty());
+        store.set_setting(SITE_SCRIPTS, "on").unwrap();
+        assert_eq!(runnable_site_scripts(&store, &store, p, false), vec![("b.test".to_owned(), "2".to_owned())]);
+        assert!(runnable_site_scripts(&store, &store, p, true).is_empty(), "never in a private space");
+        assert_eq!(engine::page_scripts::site_scripts_prop(&site_scripts_prop(&store, &store, p, false)), [("b.test".to_owned(), "2".to_owned())]);
+        assert_eq!(store::MAX_SITE_SCRIPT, engine::page_scripts::MAX_SITE_SCRIPT);
+        assert_eq!(enabled_site_script_hosts(&store), ["b.test"]);
+        store.set_site_override(p, "b.test", Some(shield::ShieldLevel::Lockdown)).unwrap();
+        assert!(runnable_site_scripts(&store, &store, p, false).is_empty(), "never at Lockdown");
     }
 
     #[test]

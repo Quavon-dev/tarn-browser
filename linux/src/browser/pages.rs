@@ -23,6 +23,7 @@ pub enum Request {
     Pick(TabKey),
     PickRect(TabKey, (f64, f64)),
     Media(TabKey),
+    Meet(TabKey),
     Keep(TabKey),
     Insert(TabKey),
     IconLinks(TabKey, super::icons::Profile, String, engine::favicon::Ticket),
@@ -31,7 +32,7 @@ pub enum Request {
     Json(TabKey),
     Source(TabKey),
     Live(TabKey),
-    Assistant(TabKey),
+    Assistant(TabKey, bool),
     AssistantTab(TabKey),
 }
 
@@ -67,6 +68,9 @@ impl Browser {
         let on = !self.setting_off(key);
         if self.core.disk.set_setting(key, if on { "off" } else { "on" }).is_err() {
             return self.show_toast_as(browser_core::toast::Tone::Warning, browser_core::prefs::not_saved(key), None);
+        }
+        if key == browser_core::settings::SITE_SCRIPTS {
+            browser_core::settings::enabled_site_script_hosts(&self.core.disk).iter().for_each(|host| self.reload_host(host));
         }
         if key == HISTORY_TEXT && on {
             self.core.disk.clear_history_text().ok();
@@ -158,7 +162,7 @@ impl Browser {
             }
             ("article", Some(Request::Read(k))) if k == key => self.open_article(key, text),
             ("pageText", Some(Request::Text(k, visit))) if k == key => self.keep_text(key, visit, text),
-            ("pageText", Some(Request::Assistant(k))) if k == key => self.page_for_assistant(key, text),
+            ("pageText", Some(Request::Assistant(k, summary))) if k == key => self.page_for_assistant(key, text, summary),
             ("pageText", Some(Request::AssistantTab(k))) if k == key => self.tab_for_assistant(key, text),
             ("textFound", Some(Request::Find(k, query))) if k == key && query == self.find_query => {
                 let snippets: Vec<String> = data["snippets"].as_array().into_iter().flatten().filter_map(|s| s.as_str()).map(str::to_owned).collect();
@@ -169,6 +173,7 @@ impl Browser {
                 self.zap_picked(key, &selector);
             }
             ("mediaState", Some(Request::Media(k))) if k == key => self.media_answered(key, text),
+            ("meetChat", Some(Request::Meet(k))) if k == key => self.meet_answered(key, text),
             ("liveItems", Some(Request::Live(k))) if k == key => self.fill_live_folders(key, data["url"].as_str().unwrap_or_default(), text),
             ("pageKeep", Some(Request::Keep(k))) if k == key => self.keep_answered(key, text),
             ("pageSource", Some(Request::Source(k))) if k == key => self.show_source(key, data["url"].as_str().unwrap_or_default(), text),
@@ -218,18 +223,37 @@ impl Browser {
 
     /// Reads the active page's text for the assistant; it arrives in `assistant_pages`.
     pub fn read_page_for_assistant(&mut self) {
+        self.read_page_as(false);
+    }
+
+    /// Reads the active page for the assistant's Summarize; the page arrives with that command.
+    pub fn summarise_page(&mut self) {
+        self.read_page_as(true);
+    }
+
+    /// Whether a pinch on `key`'s page (`gesture::PINCH_EVENT`) asks for its summary: it closed far
+    /// enough on the page on screen, where the assistant is on and may see it.
+    pub fn pinch_summarises(&self, key: TabKey, data: &Value) -> bool {
+        let scale = data["scale"].as_f64().unwrap_or(f64::NAN);
+        self.model.active == Some(key)
+            && browser_core::gesture::summarises(scale)
+            && self.unlocked(key).is_some_and(|url| self.model.assistant_offered(&self.core, Some(url.as_str())))
+    }
+
+    fn read_page_as(&mut self, summary: bool) {
         let here = self.assistant_origin().is_some_and(browser_core::assistant::allowed);
         let Some(key) = self.model.active.filter(|k| here && self.unlocked(*k).is_some()) else {
             return self.show_toast("This page cannot be shared with the assistant", None);
         };
-        self.ask(key, Request::Assistant(key), "readText", json!({ "maxChars": store::MAX_HISTORY_TEXT }));
+        self.ask(key, Request::Assistant(key, summary), "readText", json!({ "maxChars": store::MAX_HISTORY_TEXT }));
     }
 
-    fn page_for_assistant(&mut self, key: TabKey, text: &str) {
+    fn page_for_assistant(&mut self, key: TabKey, text: &str, summary: bool) {
         let Some(page) = self.pages.get(&key).filter(|_| self.model.active == Some(key)) else { return };
         let (url, title) = (page.url.clone(), page.title.clone());
         if let Some(origin) = self.model.assistant_origin(&self.core, Some(&url)) {
-            self.assistant_pages.push((origin, browser_core::assistant::Pill::Page { url, title, text: text.to_owned() }, None));
+            let command = summary.then(|| browser_core::assistant::commands::SUMMARIZE.to_owned());
+            self.assistant_pages.push((origin, browser_core::assistant::Pill::Page { url, title, text: text.to_owned() }, command));
         }
     }
 

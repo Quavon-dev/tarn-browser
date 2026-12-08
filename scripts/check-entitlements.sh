@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Checks every signed binary of the bundle against its own entitlement list: no App Sandbox,
 # allow-jit only in the GPU and renderer helpers, camera and microphone only in the app and the
-# plain helper. Entries are "<key> <value>", one line per array element.
+# plain helper, calendars only in the app. Entries are "<key> <value>", one line per array element.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -13,6 +13,8 @@ frameworks="$app/Contents/Frameworks"
 jit="com.apple.security.cs.allow-jit true"
 media="com.apple.security.device.audio-input true
 com.apple.security.device.camera true"
+app_only="$media
+com.apple.security.personal-information.calendars true"
 
 plist="$(mktemp)"
 trap 'rm -f "$plist"' EXIT
@@ -54,7 +56,7 @@ fi
 
 framework="$frameworks/Chromium Embedded Framework.framework"
 [[ -d "$framework" ]] || { echo "the bundle has no CEF framework" >&2; exit 1; }
-check "$app" "$media"
+check "$app" "$app_only"
 check "$app/Contents/MacOS/tarn-cli-bridge" ""
 check "$framework" ""
 for lib in "$framework/Libraries/"*.dylib; do check "$lib" ""; done

@@ -11,8 +11,9 @@ use std::time::{Duration, Instant};
 
 use ai::local::Model;
 use ai::markdown::{Block, Span};
+use browser_core::ai_features::AiFeature;
 use browser_core::assistant::links::{self, LinkAction};
-use browser_core::assistant::settings::{self as ai_settings, CLAUDE_MODELS, Provider as Choice};
+use browser_core::assistant::settings::{self as ai_settings, Provider as Choice};
 use browser_core::assistant::{self as core, ChatView, Effect, Event, Origin, Pill, ProfileKind, Role, Session, commands};
 use browser_core::tabs::TabKey;
 use gpui::ScrollHandle;
@@ -35,7 +36,9 @@ use url::Url;
 use crate::browser::{Browser, Msg};
 use crate::settings::SettingsPane;
 
-actions!(tarn, [ToggleAssistant, Ask, AskPage]);
+mod browse;
+
+actions!(tarn, [ToggleAssistant, Ask, AskPage, AskByVoice]);
 
 pub(crate) const WIDTH: f32 = 340.;
 /// Streamed text reaches the chat at most this often, about once a frame.
@@ -105,6 +108,13 @@ pub(crate) struct Assistant {
     title: RefCell<Option<(store::Id, String)>>,
     /// The provider, Claude model and all-access mode, read again only when a setting changed.
     choice: Cell<Option<(u64, Choice, usize, bool)>>,
+    /// The voice question's press, its round (reports from an earlier round are dropped) and
+    /// the hold-to-talk button's focus.
+    voice: browser_core::voice::Voice,
+    voice_round: u64,
+    mic: gpui::FocusHandle,
+    /// Browse for Me's run, while it loads pages (S40).
+    browse: Option<browse::Run>,
     _inputs: [Subscription; 3],
 }
 
@@ -191,6 +201,10 @@ impl Assistant {
             rows_seen: Cell::new(0),
             title: RefCell::default(),
             choice: Cell::default(),
+            voice: browser_core::voice::Voice::default(),
+            voice_round: 0,
+            mic: cx.focus_handle(),
+            browse: None,
             _inputs: [submit, search, renamed],
         }
     }
@@ -200,6 +214,10 @@ pub(crate) fn listen(root: gpui::Div, cx: &mut Context<Browser>) -> gpui::Div {
     root.on_action(cx.listener(|b, _: &ToggleAssistant, w, cx| b.toggle_assistant(!b.assistant.open, w, cx)))
         .on_action(cx.listener(|b, _: &Ask, w, cx| b.toggle_assistant(true, w, cx)))
         .on_action(cx.listener(|b, _: &AskPage, w, cx| b.ask_page(w, cx)))
+        .on_action(cx.listener(|b, _: &AskByVoice, w, cx| {
+            b.toggle_assistant(true, w, cx);
+            b.assistant.mic.focus(w);
+        }))
 }
 
 impl Browser {
@@ -246,6 +264,89 @@ impl Browser {
         Some((origin, on))
     }
 
+    fn voice_origin(&self) -> Option<Origin> {
+        self.page_origin().filter(|(_, on)| *on).map(|(o, _)| o)
+    }
+
+    /// The hold-to-talk press (S41): listens on this device until the release or 30 s.
+    fn voice_press(&mut self, cx: &mut Context<Self>) {
+        use browser_core::voice::Act;
+        let draft = self.assistant.input.read(cx).text().to_owned();
+        if self.assistant.voice.press(self.voice_origin(), &draft, Instant::now()) != Act::Start {
+            if !self.assistant.voice.active() {
+                self.show_toast_as(browser_core::toast::Tone::Warning, core::NOT_HERE, None, cx);
+            }
+            return;
+        }
+        self.assistant.voice_round += 1;
+        let round = self.assistant.voice_round;
+        let (tx, mut rx) = futures::channel::mpsc::unbounded();
+        engine::listen::listen(move |heard| drop(tx.unbounded_send(heard)));
+        cx.spawn(async move |this, cx| {
+            use futures::StreamExt;
+            while let Some(heard) = rx.next().await {
+                if this.update(cx, |b, cx| b.voice_heard(round, heard, cx)).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(250)).await;
+                if !this.update(cx, |b, cx| b.voice_tick(round, cx)).unwrap_or(false) {
+                    break;
+                }
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// The window closes: the recogniser stops now and nothing it heard is kept.
+    pub(crate) fn abandon_voice(&mut self) {
+        if self.assistant.voice.abandon() == browser_core::voice::Act::Stop {
+            engine::listen::stop();
+        }
+    }
+
+    fn voice_release(&mut self, cx: &mut Context<Self>) {
+        if self.assistant.voice.release() == browser_core::voice::Act::Stop {
+            engine::listen::stop();
+            cx.notify();
+        }
+    }
+
+    /// Stops a press at 30 s or once its page or space may no longer use the assistant; whether
+    /// the indicator still shows.
+    fn voice_tick(&mut self, round: u64, cx: &mut Context<Self>) -> bool {
+        if round != self.assistant.voice_round {
+            return false;
+        }
+        if self.assistant.voice.check(self.voice_origin(), Instant::now()) == browser_core::voice::Act::Stop {
+            engine::listen::stop();
+        }
+        cx.notify();
+        self.assistant.voice.active()
+    }
+
+    fn voice_heard(&mut self, round: u64, heard: browser_core::voice::Heard, cx: &mut Context<Self>) {
+        if round != self.assistant.voice_round {
+            return;
+        }
+        let notice = browser_core::voice::notice(&heard);
+        if let Some(text) = self.assistant.voice.heard(heard) {
+            self.assistant.input.update(cx, |i, cx| {
+                i.set_text(text, cx);
+                i.append_selected("", cx);
+            });
+        }
+        if let Some(notice) = notice {
+            self.show_toast_as(browser_core::toast::Tone::Warning, notice, None, cx);
+        }
+        cx.notify();
+    }
+
     pub(crate) fn assistant_allowed(&self) -> bool {
         self.page_origin().is_some_and(|(o, on)| on && core::allowed(o))
     }
@@ -260,6 +361,7 @@ impl Browser {
 
     fn end_run(&mut self) {
         self.assistant.run = None;
+        self.assistant.browse = None;
         self.assistant.connect = None;
     }
 
@@ -294,6 +396,7 @@ impl Browser {
             window.focus(&self.assistant.input.focus_handle(cx));
         } else {
             self.refocus = true;
+            self.voice_release(cx);
         }
         cx.notify();
     }
@@ -314,6 +417,43 @@ impl Browser {
     /// Opens the chat with the active page as a pill. A page the assistant may not see is never
     /// read; the session says why it was not added.
     pub(crate) fn ask_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.attach_page(None, window, cx);
+    }
+
+    /// A trackpad pinch on a page: `None` as it starts, then the fingers' last spread over their first.
+    pub(crate) fn page_pinched(&mut self, scale: Option<f64>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(scale) = scale else {
+            self.pinch_from = None;
+            let Some(key) = self.model.active else { return };
+            if let Some(view) = self.views.get(&key).filter(|_| self.assistant_offered_on(key)) {
+                let events = self.events.clone();
+                view.page_scale(move |s| {
+                    if browser_core::gesture::unzoomed(s) {
+                        events.unbounded_send(Msg::PinchUnzoomed(key)).ok();
+                    }
+                });
+            }
+            return;
+        };
+        let from = self.pinch_from.take().filter(|key| self.model.active == Some(*key) && self.assistant_offered_on(*key));
+        if from.is_some() && browser_core::gesture::summarises(scale) {
+            self.attach_page(Some(commands::SUMMARIZE), window, cx);
+        }
+    }
+
+    pub(crate) fn pinch_unzoomed(&mut self, key: TabKey) {
+        if self.model.active == Some(key) {
+            self.pinch_from = Some(key);
+        }
+    }
+
+    fn assistant_offered_on(&self, key: TabKey) -> bool {
+        self.tab_url(key)
+            .is_some_and(|url| Url::parse(&url).is_ok_and(|u| matches!(u.scheme(), "http" | "https")) && self.model.assistant_offered(&self.core, Some(&url)))
+    }
+
+    /// `ask_page`, with `command` put in an empty question field once the chat holds the page.
+    fn attach_page(&mut self, command: Option<&'static str>, window: &mut Window, cx: &mut Context<Self>) {
         self.toggle_assistant(true, window, cx);
         let Some(key) = self.model.active else { return };
         let (Some(profile), Some(url)) = (self.profile_of(key), self.tab_url(key).and_then(|u| Url::parse(&u).ok())) else { return };
@@ -333,7 +473,7 @@ impl Browser {
                 let page = url.to_string();
                 view.page_text(&url, core::MAX_PILL_BYTES, move |read, text| {
                     if core::read_here(&read, Some(&page)) {
-                        events.unbounded_send(Msg::AssistantPill(key, origin, Pill::Page { url: page.clone(), title: title.clone(), text })).ok();
+                        events.unbounded_send(Msg::AssistantPill(key, origin, Pill::Page { url: page.clone(), title: title.clone(), text }, command)).ok();
                     }
                 });
             }
@@ -342,10 +482,36 @@ impl Browser {
     }
 
     /// Adds a pill `key`'s page answered, while the tab still shows the page it was read from.
-    pub(crate) fn add_read_pill(&mut self, key: TabKey, origin: Origin, pill: Pill, cx: &mut Context<Self>) {
+    pub(crate) fn add_read_pill(&mut self, key: TabKey, origin: Origin, pill: Pill, command: Option<&'static str>, cx: &mut Context<Self>) {
         let (Pill::Page { url, .. } | Pill::Tab { url, .. }) = &pill else { return };
-        if core::read_here(url, self.tab_url(key).as_deref()) {
-            self.add_pill(origin, pill, cx);
+        if !core::read_here(url, self.tab_url(key).as_deref()) {
+            return;
+        }
+        self.add_pill(origin, pill.clone(), cx);
+        let held = self.assistant.session.as_ref().is_some_and(|s| s.holds(&pill));
+        if let Some(name) = command.filter(|_| held && self.assistant.input.read(cx).text().trim().is_empty()) {
+            self.assistant.input.update(cx, |i, cx| {
+                i.set_text(format!("/{name} "), cx);
+                i.append_selected("", cx);
+            });
+        }
+    }
+
+    /// Whether the chat offers History: the assistant is allowed here and its switch is on (S38).
+    fn history_offered(&self) -> bool {
+        self.assistant_allowed() && self.assistant.session.as_ref().is_some_and(|s| AiFeature::History.on(&self.core.disk, s.profile()))
+    }
+
+    /// Adds the profile's history that matches the question field, searched on this computer.
+    fn add_history(&mut self, cx: &mut Context<Self>) {
+        let Some((origin, true)) = self.page_origin().filter(|_| self.history_offered()) else { return };
+        let query = self.assistant.input.read(cx).text().to_owned();
+        let shell = &self.core;
+        let level_of = |url: &Url| shell.level(false, origin.profile, Some(url)).unwrap_or(ShieldLevel::Lockdown);
+        let found = browser_core::ai_features::history_pill(&shell.disk, origin.profile, &query, level_of);
+        if let Some(session) = self.assistant.session.as_mut() {
+            let effects = session.add_history(origin, &query, found);
+            self.run_effects(effects, None, cx);
         }
     }
 
@@ -408,6 +574,30 @@ impl Browser {
         }
     }
 
+    /// Summarise from a link peek (S39): a chat holding only the peeked page, sent at the level the
+    /// peek judged it by. A chat already asked in stays saved and the question typed stays; one with
+    /// only attachments is left alone.
+    pub(crate) fn summarise_in_chat(&mut self, origin: Origin, pill: Pill, window: &mut Window, cx: &mut Context<Self>) {
+        if self.assistant.session.as_ref().is_some_and(|s| core::view(s).can_cancel) {
+            return self.show_toast_as(browser_core::toast::Tone::Info, core::SUMMARY_BUSY, None, cx);
+        }
+        if self.assistant.session.as_ref().is_some_and(|s| core::view(s).rows.is_empty() && !core::view(s).chips.is_empty()) {
+            self.toggle_assistant(true, window, cx);
+            return self.show_toast_as(browser_core::toast::Tone::Info, core::SUMMARY_ATTACHED, None, cx);
+        }
+        self.toggle_assistant(true, window, cx);
+        if self.assistant.session.as_ref().is_none_or(|s| !core::view(s).rows.is_empty()) {
+            let typed = self.assistant.input.read(cx).text().to_owned();
+            self.new_chat(window, cx);
+            self.assistant.input.update(cx, |i, cx| i.set_text(typed, cx));
+        }
+        if !self.assistant.session.as_mut().is_some_and(|s| s.summarise(origin, pill)) {
+            return self.show_toast_as(browser_core::toast::Tone::Warning, core::NOT_HERE, None, cx);
+        }
+        let on = self.assistant_origin().is_some_and(|(_, on)| on);
+        self.send_as(Some((origin, on)), String::new(), commands::SUMMARY_PROMPT, false, cx);
+    }
+
     /// Opens the chat with `note` as a pill, for the Notes page's Ask.
     pub(crate) fn ask_note(&mut self, note: &store::Note, window: &mut Window, cx: &mut Context<Self>) {
         window.activate_window();
@@ -435,7 +625,7 @@ impl Browser {
         let page = url.to_string();
         view.page_text(&url, core::MAX_PILL_BYTES, move |read, text| {
             if core::read_here(&read, Some(&page)) {
-                events.unbounded_send(Msg::AssistantPill(key, origin, Pill::Tab { url: page.clone(), title: title.clone(), text })).ok();
+                events.unbounded_send(Msg::AssistantPill(key, origin, Pill::Tab { url: page.clone(), title: title.clone(), text }, None)).ok();
             }
         });
         cx.notify();
@@ -494,15 +684,21 @@ impl Browser {
 
     /// `from_input`: the question came from the field, which empties once it is sent.
     fn send(&mut self, question: String, template: &str, from_input: bool, cx: &mut Context<Self>) {
+        self.send_as(None, question, template, from_input, cx);
+    }
+
+    /// `send` from `origin` in place of the active page's.
+    fn send_as(&mut self, origin: Option<(Origin, bool)>, question: String, template: &str, from_input: bool, cx: &mut Context<Self>) {
         self.sync_session();
         if self.assistant.session.as_ref().is_none_or(|s| !core::view(s).can_send) {
             return;
         }
-        let Some((origin, on)) = self.page_origin() else { return };
+        let Some((origin, on)) = origin.or_else(|| self.page_origin()) else { return };
         let answer = provider(&self.core.disk, true);
         self.assistant.connect = None;
         let Some(session) = self.assistant.session.as_mut() else { return };
         let (shell, profile) = (&self.core, session.profile());
+        browser_core::ai_features::before_send(&shell.disk, session);
         let level_of = |url: &Url| shell.level(false, profile, Some(url)).unwrap_or(ShieldLevel::Lockdown);
         let effects = session.send(&question, template, browser_core::now(), origin, on, level_of);
         if from_input && effects.iter().any(|e| matches!(e, Effect::Start { .. })) {
@@ -520,6 +716,7 @@ impl Browser {
         self.assistant.connect = None;
         let Some(session) = self.assistant.session.as_mut() else { return };
         let (shell, profile) = (&self.core, session.profile());
+        browser_core::ai_features::before_send(&shell.disk, session);
         let level_of = |url: &Url| shell.level(false, profile, Some(url)).unwrap_or(ShieldLevel::Lockdown);
         let effects = session.retry(browser_core::now(), origin, on, level_of);
         let on_device = session.last_was_command();
@@ -541,6 +738,7 @@ impl Browser {
 
     fn cancel_answer(&mut self, cx: &mut Context<Self>) {
         let Some(session) = self.assistant.session.as_mut().filter(|s| core::view(s).can_cancel) else { return };
+        self.assistant.browse = None;
         let effects = session.apply(Event::Cancel);
         self.run_effects(effects, None, cx);
         self.save_chat();
@@ -641,14 +839,14 @@ impl Browser {
     fn choose_model(&mut self, provider: Choice, model: Option<usize>, cx: &mut Context<Self>) {
         ai_settings::set_provider(&self.core.disk, provider);
         if let Some(ix) = model {
-            ai_settings::set_claude_model(&self.core.disk, ix);
+            ai_settings::set_model(&self.core.disk, provider, ix);
         }
         self.assistant.connect = None;
         crate::shared::others(cx, |_, _, cx| cx.notify());
         cx.notify();
     }
 
-    /// The chosen provider, Claude model and whether a CLI runs with all access.
+    /// The chosen provider, its model and whether a CLI runs with all access.
     fn chosen_model(&self) -> (Choice, usize, bool) {
         let changes = self.core.disk.settings_changes();
         if let Some((seen, provider, model, all)) = self.assistant.choice.get()
@@ -658,7 +856,7 @@ impl Browser {
         }
         let disk = &self.core.disk;
         let provider = ai_settings::provider(disk);
-        let (model, all) = (ai_settings::claude_model(disk), ai_settings::all_access(disk, provider));
+        let (model, all) = (ai_settings::model(disk, provider), ai_settings::all_access(disk, provider));
         self.assistant.choice.set(Some((changes, provider, model, all)));
         (provider, model, all)
     }
@@ -794,8 +992,24 @@ impl Browser {
         let Some(request) = browser_core::cleanup::ai::request(origin, &tabs, page) else {
             return self.show_toast_as(browser_core::toast::Tone::Info, "The assistant needs two or more loose web tabs to group", None, cx);
         };
-        let answer = provider(&self.core.disk, false);
         self.show_toast_as(browser_core::toast::Tone::Info, "Asking the assistant to group the tabs…", None, cx);
+        let rx = self.ask_for_proposal(request, ai::grouping::parse);
+        cx.spawn_in(window, async move |this, cx| {
+            if let Ok(result) = rx.await {
+                this.update_in(cx, |b, window, cx| b.confirm_grouping(private, space_id, result, window, cx)).ok();
+            }
+        })
+        .detach();
+    }
+
+    /// Sends `request` with the tools-off provider and checks the answer with `parse` against the
+    /// tabs it was sent; one such request runs at a time.
+    fn ask_for_proposal<T: Send + 'static>(
+        &mut self,
+        request: browser_core::cleanup::ai::Request,
+        parse: fn(&str, &HashSet<store::Id>) -> Result<T, String>,
+    ) -> futures::channel::oneshot::Receiver<Result<(HashSet<store::Id>, T), String>> {
+        let answer = provider(&self.core.disk, false);
         let (tx, rx) = futures::channel::oneshot::channel();
         let cancel = Arc::new(AtomicBool::new(false));
         self.assistant.grouping = Some(Cancel(cancel.clone()));
@@ -809,13 +1023,62 @@ impl Browser {
                 }
             })
             .map_err(|e| e.to_string())
-            .and_then(|()| ai::grouping::parse(&output, &request.sent));
-            tx.send(result.map(|groups| (request.sent, groups))).ok();
+            .and_then(|()| parse(&output, &request.sent));
+            tx.send(result.map(|proposal| (request.sent, proposal))).ok();
         });
+        rx
+    }
+
+    /// Tidy Tab Titles: sends the host and title of the space's unnamed pinned web tabs
+    /// (`cleanup::ai::titles_request`) and renames them only after the person agrees (S38).
+    pub(crate) fn tidy_titles_with_assistant(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let page = |t: &store::Tab| {
+            let key = crate::browser::TabKey { private: self.model.current_space().is_some_and(|s| s.private), id: t.id };
+            let url = self.tab_url(key).unwrap_or_else(|| t.url.clone());
+            let level = self.level_for_tab(key, &url);
+            (url, level)
+        };
+        let Some((space, request)) = browser_core::sidebar::assistant_titles(&self.model, &self.core, page) else {
+            return self.show_toast_as(browser_core::toast::Tone::Info, "No pinned web tab to rename", None, cx);
+        };
+        self.show_toast_as(browser_core::toast::Tone::Info, "Asking the assistant for shorter titles…", None, cx);
+        let rx = self.ask_for_proposal(request, ai::titles::parse);
         cx.spawn_in(window, async move |this, cx| {
-            if let Ok(result) = rx.await {
-                this.update_in(cx, |b, window, cx| b.confirm_grouping(private, space_id, result, window, cx)).ok();
+            let Ok(result) = rx.await else { return };
+            this.update_in(cx, |b, window, cx| b.confirm_titles(space, result.map(|(_, renames)| renames), window, cx)).ok();
+        })
+        .detach();
+    }
+
+    fn confirm_titles(&mut self, space: (bool, store::Id), result: Result<Vec<(store::Id, String)>, String>, window: &mut Window, cx: &mut Context<Self>) {
+        let renames = match result {
+            Ok(renames) => renames,
+            Err(e) => return self.show_toast_as(browser_core::toast::Tone::Warning, format!("The assistant could not rename the tabs ({e})"), None, cx),
+        };
+        if !browser_core::sidebar::grouping_here(&self.model, &self.core, space) {
+            return;
+        }
+        let detail = browser_core::sidebar::retitle_preview(&self.model.tabs, &renames)
+            .into_iter()
+            .map(|(old, new)| format!("{old} → {new}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let answer = window.prompt(PromptLevel::Info, "Rename the pinned tabs?", Some(&detail), &["Rename", "Cancel"], cx);
+        cx.spawn_in(window, async move |this, cx| {
+            if answer.await != Ok(0) {
+                return;
             }
+            this.update(cx, |b, cx| {
+                if !browser_core::sidebar::grouping_here(&b.model, &b.core, space) {
+                    return;
+                }
+                let done = browser_core::sidebar::retitle_as_proposed(&mut b.model, &b.core, space, &renames);
+                b.reload_space();
+                Self::sync_other_windows(cx);
+                b.show_toast_as(done.tone, done.text, done.undo.map(|undo| crate::toast::Action::UndoSort(Box::new(undo))), cx);
+                cx.notify();
+            })
+            .ok();
         })
         .detach();
     }
@@ -870,29 +1133,33 @@ impl Browser {
 
 fn setup_notice(message: &str) -> Option<&'static str> {
     match message {
-        m if m == core::NOT_CONNECTED => Some("Connect the Claude API, or choose Ollama on this computer, in Settings › Extensions & AI to send."),
+        m if m == core::NOT_CONNECTED => Some("Connect your API key, or choose Ollama on this computer, in Settings › Extensions & AI to send."),
         m if m == ai_settings::NO_CLI => Some("Enter the full path of your CLI in Settings › Extensions & AI to send."),
-        m if m == ai::cli::NO_HELPER => Some("This build of Tarn cannot run a CLI. Choose the Claude API or Ollama in Settings › Extensions & AI to send."),
+        m if m == ai::cli::NO_HELPER => Some("This build of Tarn cannot run a CLI. Choose an API or Ollama in Settings › Extensions & AI to send."),
         _ => None,
     }
 }
 
-/// The provider chosen in Settings › Extensions & AI. The Claude API's token is read from the platform's secret
+/// The provider chosen in Settings › Extensions & AI. An API's key is read from the platform's secret
 /// store only, on the answer's thread at the moment of a send; without one the answer fails with
 /// `NOT_CONNECTED` before anything is sent. Ollama answers only through
-/// `ai::local::answer`, so a local choice never reaches the cloud; with the Claude API or the user's
+/// `ai::local::answer`, so a local choice never reaches the cloud; with an API or the user's
 /// Claude Code or Codex CLI (run by `tarn-cli-bridge` with tools off, S17, or on in all-access
 /// mode), a command stays on this Mac where its on-device model can answer.
 /// `asked`: a question the user sent, the only work an all-access CLI may do.
 pub(crate) fn provider(store: &store::Store, asked: bool) -> Answer {
     let transport: Arc<dyn ai::Transport> = Arc::new(ai::UreqTransport);
     match ai_settings::provider(store) {
-        Choice::ClaudeApi => {
-            let model = ai_settings::claude_model_id(store);
+        api @ (Choice::ClaudeApi | Choice::OpenAiApi) => {
+            let (model, account) = (ai_settings::model_id(store, api), api.key_account().unwrap_or_default());
             Box::new(move |req, on_device, cancel, named, on_text| {
-                let token = ai::secrets::load_token(&ai::secrets::Keyring)?.ok_or_else(|| ai::AiError::Unavailable(core::NOT_CONNECTED.into()))?;
-                let api = ai::ClaudeApi::new(token, Some(model), transport);
-                ai::local::answer(Model::Cloud(&api, Choice::ClaudeApi.name()), on_device_model(), on_device, req, cancel, named, on_text)
+                let token = ai::secrets::load_token(&ai::secrets::Keyring, account)?.ok_or_else(|| ai::AiError::Unavailable(core::NOT_CONNECTED.into()))?;
+                let cloud: Box<dyn ai::Provider> = match api {
+                    Choice::OpenAiApi => Box::new(ai::OpenAiApi::new(token, model, transport)),
+                    Choice::ClaudeApi => Box::new(ai::ClaudeApi::new(token, model, transport)),
+                    Choice::ClaudeCli | Choice::CodexCli | Choice::Ollama => return Err(ai::AiError::Unavailable(core::NOT_CONNECTED.into())),
+                };
+                ai::local::answer(Model::Cloud(cloud.as_ref(), api.name()), on_device_model(), on_device, req, cancel, named, on_text)
             })
         }
         cli @ (Choice::ClaudeCli | Choice::CodexCli) => {
@@ -1019,8 +1286,8 @@ pub(crate) fn render(b: &mut Browser, window: &mut Window, cx: &mut Context<Brow
 fn model_chip(b: &Browser, cx: &mut Context<Browser>) -> ui::motion::Hover<gpui::Stateful<gpui::Div>> {
     let (provider, model, all_access) = b.chosen_model();
     let name = match provider {
-        Choice::ClaudeApi => CLAUDE_MODELS[model].1.to_owned(),
-        Choice::ClaudeCli => format!("Claude Code: {}", CLAUDE_MODELS[model].1),
+        Choice::ClaudeApi | Choice::OpenAiApi => ai_settings::models(provider)[model].1.to_owned(),
+        Choice::ClaudeCli => format!("Claude Code: {}", ai_settings::models(provider)[model].1),
         Choice::CodexCli => "Codex".to_owned(),
         Choice::Ollama => "Ollama".to_owned(),
     };
@@ -1111,8 +1378,8 @@ fn model_picker(provider: Choice, model: usize, cx: &mut Context<Browser>) -> An
                 .on_click(cx.listener(move |b, _, _, cx| b.choose_model(choice, None, cx)))
         }),
     );
-    let models = matches!(provider, Choice::ClaudeApi | Choice::ClaudeCli).then(|| {
-        segmented("assistant-model").children(CLAUDE_MODELS.iter().enumerate().map(|(ix, (_, name))| {
+    let models = (!ai_settings::models(provider).is_empty()).then(|| {
+        segmented("assistant-model").children(ai_settings::models(provider).iter().enumerate().map(|(ix, (_, name))| {
             tab_stop(segment(("assistant-claude-model", ix), *name, ix == model))
                 .on_click(cx.listener(move |b, _, _, cx| b.choose_model(provider, Some(ix), cx)))
         }))
@@ -1415,10 +1682,38 @@ fn chat(view: &ChatView, b: &Browser, window: &mut Window, cx: &mut Context<Brow
                             cx.notify();
                         })),
                 )
+                .when(b.history_offered(), |d| {
+                    d.child(
+                        tab_stop(icon_button("assistant-add-history", Icon::History, true))
+                            .tooltip(tooltip(browser_core::ai_features::ADD_HISTORY, None))
+                            .on_click(cx.listener(|b, _, _, cx| b.add_history(cx))),
+                    )
+                })
+                .when(engine::listen::AVAILABLE, |d| d.child(voice_button(b, cx)))
+                .when(view.can_send && b.browse_offered(), |d| {
+                    d.child(
+                        tab_stop(icon_button("assistant-browse", Icon::Globe, true))
+                            .tooltip(tooltip(browser_core::browse::BUTTON, None))
+                            .on_click(cx.listener(|b, _, _, cx| b.browse_for_me(cx))),
+                    )
+                })
                 .child(div().flex_1())
                 .child(model_chip(b, cx))
                 .child(send),
         );
+    let listening = b.assistant.voice.active().then(|| {
+        div()
+            .id("assistant-listening")
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_2()
+            .text_size(px(TEXT_SMALL))
+            .text_color(Theme::muted())
+            .child(div().size(px(8.)).flex_none().rounded_full().bg(Theme::danger()))
+            .child(div().flex_1().child(browser_core::voice::LISTENING))
+            .child(format!("{} s", b.assistant.voice.left(Instant::now())))
+    });
     let picker_card = b.assistant.models.then(|| {
         let (provider, model, _) = b.chosen_model();
         model_picker(provider, model, cx)
@@ -1464,11 +1759,38 @@ fn chat(view: &ChatView, b: &Browser, window: &mut Window, cx: &mut Context<Brow
                 .children(picker)
                 .children(picker_card)
                 .when(!chips.is_empty(), |d| d.child(div().flex().flex_wrap().gap_1().children(chips)))
+                .children(listening)
                 .child(composer)
                 .child(div().px_2().text_center().text_size(px(ui::theme::TEXT_TINY)).text_color(Theme::faint()).child(will_send))
                 .children(menu),
         )
         .into_any_element()
+}
+
+/// Hold to talk with the pointer, or with Space or Return while focused; the release stops.
+fn voice_button(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
+    let on = b.assistant.voice.listening();
+    let holds = |e: &gpui::Keystroke| matches!(e.key.as_str(), "space" | "enter") && !e.modifiers.modified();
+    tab_stop(icon_button("assistant-voice", Icon::Mic, true))
+        .track_focus(&b.assistant.mic)
+        .when(on, |d| d.bg(Theme::danger()))
+        .tooltip(tooltip(browser_core::voice::HOLD, None))
+        .on_mouse_down(gpui::MouseButton::Left, cx.listener(|b, _, _, cx| b.voice_press(cx)))
+        .on_mouse_up(gpui::MouseButton::Left, cx.listener(|b, _, _, cx| b.voice_release(cx)))
+        .on_mouse_up_out(gpui::MouseButton::Left, cx.listener(|b, _, _, cx| b.voice_release(cx)))
+        .on_key_down(cx.listener(move |b, e: &gpui::KeyDownEvent, _, cx| {
+            if holds(&e.keystroke) {
+                cx.stop_propagation();
+                if !e.is_held {
+                    b.voice_press(cx);
+                }
+            }
+        }))
+        .on_key_up(cx.listener(move |b, e: &gpui::KeyUpEvent, _, cx| {
+            if holds(&e.keystroke) {
+                b.voice_release(cx);
+            }
+        }))
 }
 
 fn question(text: String) -> gpui::Div {

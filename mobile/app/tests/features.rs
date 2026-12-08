@@ -157,6 +157,83 @@ fn web_inspector_follows_the_developer_switch_and_the_developer_profile() {
 }
 
 #[test]
+fn json_pages_are_read_only_with_the_developer_tools_and_never_at_lockdown() {
+    let (_dir, mut shell) = open();
+    assert!(command(&visit(&mut shell, "https://api.test/a.json", "A"), "readJson").is_none(), "off by default");
+    shell.set_setting_on("developer_tools", true);
+    let args = command(&visit(&mut shell, "https://api.test/a.json", "A"), "readJson").unwrap().clone();
+    assert_eq!(args["maxBytes"], json!(devkit::json_view::MAX_BYTES));
+    shell.set_site_level(Some(shield::ShieldLevel::Lockdown));
+    assert!(command(&visit(&mut shell, "https://api.test/b.json", "B"), "readJson").is_none(), "never at Lockdown");
+    shell.set_site_level(None);
+    shell.set_setting_on("developer_tools", false);
+    shell.open_dev_profile();
+    assert!(command(&visit(&mut shell, "https://api.test/a.json", "A"), "readJson").is_some(), "always in the Developer profile");
+}
+
+#[test]
+fn the_json_viewer_shows_the_page_it_read_until_the_page_changes() {
+    let (_dir, mut shell) = open();
+    shell.set_setting_on("developer_tools", true);
+    let args = command(&visit(&mut shell, "https://api.test/a.json", "A"), "readJson").unwrap().clone();
+    let key = active(&shell);
+    let answer = json!({ "seq": seq(&args), "url": "https://api.test/a.json", "text": r#"{"a":[1,2]}"# });
+    assert!(!shell.json_answer(key, &json!({ "seq": seq(&args) + 1, "url": "https://api.test/a.json" })), "another request's answer");
+    assert!(shell.json_answer(key, &answer));
+    assert!(!shell.json_answer(key, &answer), "answered once");
+    shell.show_json(key, &json!({ "url": "https://api.test/other.json" }), devkit::json_view::Tree::parse("{}").unwrap());
+    assert!(shell.active_json().is_none(), "a tree read from another page is dropped");
+    shell.show_json(key, &answer, devkit::json_view::Tree::parse(r#"{"a":[1,2]}"#).unwrap());
+    let rows = shell.active_json().unwrap().rows.len();
+    shell.toggle_json_node(&[0]);
+    assert_ne!(shell.active_json().unwrap().rows.len(), rows, "a node opens or closes");
+    shell.set_json_raw(true);
+    assert!(shell.active_json().unwrap().raw);
+    shell.source = Some((TabKey { private: false, id: i64::MAX }, String::new()));
+    assert!(shell.active_json().is_some(), "another tab's source leaves the viewer");
+    shell.source = Some((key, String::new()));
+    assert!(shell.active_json().is_none(), "this tab's source covers it");
+    shell.source = None;
+    shell.event(key, "committed", &json!({ "url": "https://api.test/b.json", "title": "", "canGoBack": true, "canGoForward": false }), 4);
+    assert!(shell.active_json().is_none(), "leaving the page closes the viewer");
+}
+
+#[test]
+fn responsive_sizes_follow_the_developer_tools_and_leave_split_view_alone() {
+    let (_dir, mut shell) = open();
+    visit(&mut shell, "https://a.test/", "A");
+    shell.cycle_responsive();
+    assert!(!shell.offers_responsive() && shell.responsive_preset().is_none(), "off without the developer tools");
+    shell.set_setting_on("developer_tools", true);
+    assert!(shell.offers_responsive());
+    assert_eq!(shell.responsive_preset(), Some(devkit::responsive::PRESETS[0]));
+    shell.cycle_responsive();
+    assert_eq!(shell.responsive_preset(), Some(devkit::responsive::PRESETS[1]));
+    let key = active(&shell);
+    shell.split_with(key);
+    assert!(!shell.offers_responsive() && shell.responsive_preset().is_none(), "never in split view");
+    shell.splits.close(key);
+    (2..devkit::responsive::PRESETS.len()).for_each(|_| shell.cycle_responsive());
+    assert!(shell.responsive_preset().is_some());
+    shell.cycle_responsive();
+    assert!(shell.responsive_preset().is_none(), "the cycle ends at the page's own size");
+    shell.cycle_responsive();
+    shell.set_setting_on("developer_tools", false);
+    shell.set_setting_on("developer_tools", true);
+    assert!(shell.responsive_preset().is_none(), "turning the developer tools off ends the size");
+}
+
+#[test]
+fn a_local_server_opens_in_a_new_tab() {
+    let (_dir, mut shell) = open();
+    visit(&mut shell, "https://a.test/", "A");
+    let before = active(&shell);
+    shell.open_local_server(5173);
+    assert_ne!(active(&shell), before);
+    assert_eq!(shell.model.tab(active(&shell)).unwrap().url, "http://localhost:5173/");
+}
+
+#[test]
 fn web_inspector_on_local_pages_needs_its_switch_and_a_loopback_page() {
     let (_dir, mut shell) = open();
     visit(&mut shell, "http://localhost:3000/", "Local");
@@ -331,6 +408,40 @@ fn the_mini_player_follows_the_tab_left_playing_and_sends_its_controls() {
     shell.close_or_unload(key);
     shell.settle_media(None);
     assert_eq!(shell.player.tab(), None);
+}
+
+#[test]
+fn a_meet_call_left_shows_its_chat_under_the_mini_player_and_sends_typed_lines() {
+    let (_dir, mut shell) = open();
+    visit(&mut shell, "https://meet.google.com/abc-defg-hij", "Meet");
+    let key = active(&shell);
+    shell.new_tab(None);
+    visit(&mut shell, "https://b.test/", "B");
+    let asked = shell.settle_media(Some(key));
+    let media = command(&asked, "readMedia").unwrap().clone();
+    let meet = command(&asked, "readMeet").expect("a Meet call is asked for its chat").clone();
+    shell.event(
+        key,
+        "mediaState",
+        &json!({ "seq": seq(&media), "url": "https://meet.google.com/abc-defg-hij", "text": r#"{"playing":true,"title":"Call"}"# }),
+        3,
+    );
+    shell.event(key, "meetChat", &json!({ "seq": seq(&meet), "url": "https://meet.google.com/abc-defg-hij", "text": r#"[["Ana","hi"]]"# }), 3);
+    assert_eq!(shell.meet_chat(), Some((key, vec![("Ana".to_owned(), "hi".to_owned())])));
+    let sent = command(&shell.send_meet(key, " hello\u{202e} "), "sendMeet").unwrap().clone();
+    assert_eq!(sent["text"], "hello");
+    shell.event(key, "meetChat", &json!({ "seq": seq(&sent), "url": "https://meet.google.com/abc-defg-hij", "text": r#"[["Ana","hi"],["","hello"]]"# }), 3);
+    assert_eq!(shell.meet_chat().map(|c| c.1.len()), Some(2), "the send answers the chat with the line");
+    let b = active(&shell);
+    assert!(shell.send_meet(key, " ").is_empty() && shell.send_meet(b, "hi").is_empty(), "a blank line, or one for a tab without a Meet call, is not sent");
+    shell.activate(key);
+    assert_eq!(shell.meet_chat(), None, "the tab on screen shows its own chat");
+
+    shell.new_tab(None);
+    visit(&mut shell, "https://music.test/", "Music");
+    let music = active(&shell);
+    shell.new_tab(None);
+    assert!(command(&shell.settle_media(Some(music)), "readMeet").is_none(), "only a Meet call is asked for its chat");
 }
 
 #[test]
@@ -550,6 +661,31 @@ fn page_world_platforms_run_no_script_a_page_did_not_ask_for() {
     assert!(shell.event(key, "finished", &page, 2).is_empty(), "no probe after a load");
     assert!(shell.offers_reader(), "the reader is offered without a probe");
     assert_eq!(command(&shell.open_reader(), "readArticle").unwrap()["probe"], json!(false));
+}
+
+#[test]
+fn site_scripts_reach_the_component_only_while_both_switches_are_on_and_never_in_private_spaces() {
+    let (_dir, mut shell) = open();
+    visit(&mut shell, "https://a.test/", "A");
+    assert!(shell.save_site_script("document.title = 'x'"));
+    assert_eq!(shell.site_script().map(|s| s.enabled), Some(false), "a new script starts switched off");
+    shell.set_site_script_enabled("a.test", true);
+    assert_eq!(shell.views()[0].site_scripts, json!({}), "site scripts are off in Settings by default");
+    let first = shell.views()[0].load.clone().unwrap().seq;
+    shell.set_setting_on(browser_core::settings::SITE_SCRIPTS, true);
+    assert_eq!(shell.views()[0].site_scripts, json!({ "a.test": "document.title = 'x'" }));
+    assert!(shell.views()[0].load.clone().unwrap().seq > first, "the host's tab loads again with the script");
+    shell.set_site_script_enabled("a.test", false);
+    assert_eq!(shell.views()[0].site_scripts, json!({}));
+    assert!(!shell.save_site_script(&"a".repeat(64 * 1024 + 1)));
+    visit(&mut shell, "https://b.test/", "B");
+    shell.set_site_script_enabled("a.test", true);
+    assert!(shell.site_script().is_none(), "the confirmed host's script switches, not the open tab's");
+    assert!(shell.store().site_script_for(shell.profile_id().unwrap(), "a.test").unwrap().unwrap().enabled);
+    shell.enter_private();
+    visit(&mut shell, "https://a.test/", "A");
+    assert!(shell.site_script().is_none() && !shell.save_site_script("alert(1)"));
+    assert!(shell.views().iter().all(|v| v.site_scripts == json!({})), "never in a private space");
 }
 
 #[test]
@@ -1213,4 +1349,85 @@ fn the_site_sheet_lists_and_changes_the_sites_permissions_and_lockdown_pages_are
     assert_eq!(shell.event(key, "prompt", &drm(3, "https://tv.test"), 3), declined(3));
     assert_eq!(shell.event(key, "prompt", &drm(4, "https://player.test"), 4), declined(4), "a frame of a Lockdown page");
     assert!(shell.active_prompt().is_none());
+}
+
+#[test]
+fn a_pinch_at_minimum_zoom_summarises_only_where_the_assistant_may_see_the_page() {
+    use browser_core::assistant::Pill;
+    use browser_core::gesture::PINCH_EVENT;
+    let (_dir, mut shell) = open();
+    visit(&mut shell, "https://news.test/a", "A");
+    let key = active(&shell);
+    let pinch = |scale: f64| json!({ "scale": scale });
+    assert!(!shell.pinch_summarises(key, &pinch(0.4)), "nothing while AI is off");
+    let profile = shell.model.profile().unwrap().1;
+    shell.core.disk.set_profile_ai(profile, true).unwrap();
+    assert!(shell.pinch_summarises(key, &pinch(0.4)));
+    assert!(!shell.pinch_summarises(key, &pinch(0.9)), "a small pinch is not enough");
+    assert!(shell.event(key, PINCH_EVENT, &pinch(0.4), 3).is_empty(), "the shell alone never reads the page for a pinch");
+
+    let read = shell.summarise_page();
+    let args = command(&read, "readText").expect("the page is read").clone();
+    shell.event(key, "pageText", &json!({ "seq": seq(&args), "url": "https://news.test/a", "text": "story" }), 4);
+    let (_, pill, run) = shell.assistant_pages.pop().unwrap();
+    assert!(matches!(pill, Pill::Page { ref text, .. } if text == "story"));
+    assert_eq!(run.as_deref(), Some(browser_core::assistant::commands::SUMMARIZE));
+
+    let other = TabKey { private: key.private, id: key.id + 1 };
+    assert!(!shell.pinch_summarises(other, &pinch(0.4)), "only the page on screen");
+    shell.set_site_level(Some(shield::ShieldLevel::Lockdown));
+    assert!(!shell.pinch_summarises(key, &pinch(0.4)), "never on a Lockdown page");
+    shell.set_site_level(None);
+    shell.enter_private();
+    visit(&mut shell, "https://news.test/a", "A");
+    assert!(!shell.pinch_summarises(active(&shell), &pinch(0.4)), "never in a private space");
+}
+
+#[test]
+fn a_group_takes_a_listed_symbol_or_one_emoji_as_its_icon() {
+    let (_dir, mut shell) = open();
+    let key = active(&shell);
+    shell.run_tab_command(key, browser_core::tab_menu::Command::NewGroup);
+    let (_, heading) = shell.sheet_order().into_iter().find(|(_, h)| h.is_some()).expect("a group heading");
+    let id = heading.unwrap().0;
+    let icon = |shell: &TestShell| shell.model.groups.iter().find(|g| g.id == id).unwrap().icon.clone();
+    shell.set_icon(false, id, "briefcase");
+    assert_eq!(icon(&shell), "briefcase");
+    shell.set_icon(false, id, "not a symbol");
+    assert_eq!(icon(&shell), "briefcase", "anything else is refused");
+    shell.set_icon(false, id, "\u{1F680}");
+    assert_eq!(icon(&shell), "\u{1F680}");
+    shell.set_icon(false, id, "");
+    assert_eq!(icon(&shell), "");
+}
+
+#[test]
+fn auto_hide_hides_the_sidebar_and_turning_it_off_brings_it_back() {
+    use browser_core::prefs::{AUTO_HIDE_SIDEBAR, ToolbarDesign};
+    let (dir, mut shell) = open();
+    assert!(shell.sidebar_docked() && !shell.switch_on(AUTO_HIDE_SIDEBAR));
+    assert!(shell.sidebar_chrome(), "Design: Sidebar is the default");
+    for (switch, on) in ToolbarDesign::Classic.switches() {
+        shell.set_choice(switch, on);
+    }
+    assert!(shell.sidebar_docked() && !shell.sidebar_chrome(), "Classic keeps the address above the page");
+    shell.set_auto_hide_sidebar(true);
+    assert!(shell.switch_on(AUTO_HIDE_SIDEBAR) && !shell.sidebar_open);
+    shell.toggle_sidebar();
+    shell.toggle_tabs_on_top();
+    shell.toggle_tabs_on_top();
+    assert!(!shell.sidebar_open, "back at the side, the sidebar keeps hiding");
+    shell.toggle_tabs_on_top();
+    shell.toggle_sidebar();
+    assert!(shell.sidebar_docked(), "the sidebar button brings it back from tabs on top");
+    shell.toggle_sidebar();
+    shell.toggle_tabs_on_top();
+    shell.set_auto_hide_sidebar(false);
+    shell.toggle_tabs_on_top();
+    assert!(!shell.switch_on(AUTO_HIDE_SIDEBAR) && shell.sidebar_docked(), "turned off with tabs on top, it shows again at the side");
+    shell.set_auto_hide_sidebar(true);
+    shell.toggle_sidebar();
+    drop(shell);
+    let shell = TestShell::open(dir.path());
+    assert!(!shell.sidebar_open, "a shown sidebar starts hidden again while it hides automatically");
 }

@@ -53,6 +53,12 @@ pub fn run_scripts(run: &engine::tarn_ext::ScriptRun) -> Vec<String> {
     engine::tarn_ext::run_scripts(run, crate::ext_scripts::SETUP)
 }
 
+/// A run's sources for subframes; each frame's view guards them with its document's token
+/// (`ext_view::Inner::ext_run`).
+pub fn subframe_scripts(sources: &[String]) -> Vec<String> {
+    sources.to_vec()
+}
+
 /// Registered on the shell's thread, where `frame_event` asks it.
 pub fn set_gate(gate: Gate) {
     GATE.with(|g| *g.borrow_mut() = Some(gate));

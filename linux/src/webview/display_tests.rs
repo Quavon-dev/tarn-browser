@@ -81,6 +81,73 @@ fn ask(state: &Rc<State>, name: &str, args: JsonValue, answer: &str) -> JsonValu
 
 #[test]
 #[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
+fn the_built_in_rules_are_prepared_on_the_gtk_thread_when_asked_from_another() {
+    on_display_thread(|| {
+        std::thread::spawn(filters::prepare_builtin).join().expect("asking from NSH's engine thread does not panic");
+        assert!(spin_until(|| ShieldLevel::ALL.iter().all(|l| filters::prepared(*l)), 60), "every level's built-in rules are compiled");
+    });
+}
+
+#[test]
+#[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
+fn a_handed_off_page_moves_live_into_the_view_that_shows_its_new_tab() {
+    on_display_thread(a_handed_off_page_moves_live_into_the_view_that_shows_its_new_tab_in_a_view);
+}
+
+fn shell_view(state: Rc<State>) -> (TarnWebView, gtk::Box) {
+    let outer = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    outer.append(state.container());
+    (TarnWebView(state, Some(outer.clone())), outer)
+}
+
+fn a_handed_off_page_moves_live_into_the_view_that_shows_its_new_tab_in_a_view() {
+    let state = view(ShieldLevel::Standard, "burner:0123456789abcdef0123456789abcdef");
+    *state.tab.borrow_mut() = "false-1-peek".to_owned();
+    VIEWS.with_borrow_mut(|views| views.push(Rc::downgrade(&state)));
+    let web = open(&state);
+    page_eval(&web, "window.kept = 42; 'ok'");
+    let (peek, _) = shell_view(state.clone());
+    std::thread::spawn(|| hand_off("false-1-peek", "false-7")).join().expect("the shell hands off from NSH's engine thread");
+    drop(peek);
+    assert!(PARKED.with_borrow(|p| p.iter().any(|(_, s)| Rc::ptr_eq(s, &state))), "the page waits for the view of its new tab");
+    assert!(web.is_muted(), "unheard while it waits");
+
+    let (mut tab, outer) = shell_view(Rc::new(State { container: Some(gtk::Box::new(gtk::Orientation::Vertical, 0)), ..State::default() }));
+    tab.set_prop("tab", Some(&json!("false-7")));
+    assert!(Rc::ptr_eq(&tab.0, &state), "the new tab's view took the page over");
+    assert!(!web.is_muted(), "heard again in its new view");
+    assert_eq!(state.container().parent().as_ref(), Some(outer.upcast_ref::<gtk::Widget>()));
+    assert_eq!(*state.tab.borrow(), "false-7");
+    state.events.borrow_mut().clear();
+    tab.set_prop("load", Some(&json!({ "url": "http://page.test/", "seq": 3 })));
+    assert!(spin_until(|| event(&state, "finished").is_some(), 10), "the new view hears where the page is");
+    assert_eq!(event(&state, "playing"), Some(json!({ "playing": false })), "and whether it plays or captures");
+    assert!(!spin_until(|| event(&state, "started").is_some(), 2), "the page does not load again");
+    assert_eq!(page_eval(&web, "String(window.kept)"), "42", "its script state lives on");
+
+    hand_off("false-7", "false-9");
+    let (mut other, _) = shell_view(Rc::new(State { container: Some(gtk::Box::new(gtk::Orientation::Vertical, 0)), ..State::default() }));
+    other.set_prop("tab", Some(&json!("false-9")));
+    assert!(Rc::ptr_eq(&other.0, &state), "a view still shown hands its page over too");
+
+    hand_off("false-9", "false-11");
+    let (mut last, _) = shell_view(Rc::new(State { container: Some(gtk::Box::new(gtk::Orientation::Vertical, 0)), ..State::default() }));
+    last.set_prop("load", Some(&json!({ "url": "http://page.test/", "seq": 8 })));
+    state.events.borrow_mut().clear();
+    last.set_prop("tab", Some(&json!("false-11")));
+    assert!(Rc::ptr_eq(&last.0, &state));
+    assert!(!spin_until(|| event(&state, "started").is_some(), 2), "a load asked before the tab was named does not load it again either");
+
+    tab.command("stop", &json!({}));
+    drop(tab);
+    drop(other);
+    assert!(state.web().is_some(), "the views it left neither stop nor close the page");
+    drop(last);
+    assert!(state.web().is_none(), "the view that holds the page closes it");
+}
+
+#[test]
+#[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
 fn contract_v3_scripts_run_in_the_tarn_world_and_styles_and_zaps_apply() {
     on_display_thread(contract_v3_scripts_run_in_the_tarn_world_and_styles_and_zaps_apply_in_a_view);
 }
@@ -777,6 +844,66 @@ fn a_download_outlives_its_view_and_burned_store_and_cancels_by_id_in_a_view() {
     assert!(session::DOWNLOADS.with_borrow(HashMap::is_empty), "finished and cancelled downloads leave the map");
 }
 
+const PDF: &str = "%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n\
+    3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n";
+
+/// A proxy that answers every request with `PDF`, so a test can use a web host; counts the requests.
+fn pdf_server() -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let seen = count.clone();
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let mut request = [0; 2048];
+            let _ = stream.read(&mut request);
+            seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let head = format!("HTTP/1.1 200 OK\r\nContent-Type: application/pdf\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", PDF.len());
+            let _ = stream.write_all(head.as_bytes()).and_then(|()| stream.write_all(PDF.as_bytes()));
+        }
+    });
+    (format!("http://127.0.0.1:{port}"), count)
+}
+
+#[test]
+#[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
+fn a_pdf_shown_in_the_page_saves_from_the_viewer_under_its_name_with_no_new_request() {
+    on_display_thread(a_pdf_shown_in_the_page_saves_from_the_viewer_under_its_name_with_no_new_request_in_a_view);
+}
+
+fn a_pdf_shown_in_the_page_saves_from_the_viewer_under_its_name_with_no_new_request_in_a_view() {
+    let route = RefCell::new(session::route());
+    let reports: RefCell<Vec<JsonValue>> = RefCell::default();
+    let finished = || {
+        while let Ok((_, report)) = route.borrow_mut().try_recv() {
+            reports.borrow_mut().push(report);
+        }
+        reports.borrow().iter().find(|r| r["state"] == "finished").cloned()
+    };
+    let profile = "private:display-shown-pdf";
+    let (proxy, requests) = pdf_server();
+    let settings = webkit6::NetworkProxySettings::new(Some(&proxy), &[]);
+    session::acquire(&StoreKey::parse(profile).unwrap()).unwrap().set_proxy_settings(webkit6::NetworkProxyMode::Custom, Some(&settings));
+    let state = view(ShieldLevel::Standard, profile);
+    *state.tab.borrow_mut() = "tab-shown-pdf".to_owned();
+    VIEWS.with_borrow_mut(|views| views.push(Rc::downgrade(&state)));
+    let web = state.web().unwrap();
+    let save = "if (location.protocol === 'webkit-pdfjs-viewer:') { const tick = setInterval(() => { \
+        if (window.PDFViewerApplication && PDFViewerApplication.pdfDocument) { clearInterval(tick); PDFViewerApplication.downloadOrSave(); } }, 100); }";
+    let user_content = web.user_content_manager().unwrap();
+    user_content.add_script(&webkit6::UserScript::new(save, webkit6::UserContentInjectedFrames::AllFrames, webkit6::UserScriptInjectionTime::End, &[], &[]));
+    web.load_uri("http://docs.test/files/Quarterly%20report.pdf");
+    assert!(spin_until(|| event(&state, "finished").is_some() || finished().is_some(), 30), "the PDF showed or downloaded: {:?}", reports.borrow());
+    let viewer = page_eval(&web, "String(document.querySelector('iframe[src^=\"webkit-pdfjs-viewer:\"]') !== null)") == "true";
+    eprintln!("{}", if viewer { "shown in WebKitGTK's PDF viewer and saved from it" } else { "this WebKitGTK has no PDF viewer: the PDF downloaded" });
+    assert!(spin_until(|| finished().is_some(), 30), "the PDF was saved: {:?}", reports.borrow());
+    let done = finished().unwrap();
+    assert_eq!(done["name"], "Quarterly report.pdf", "{done}");
+    assert_eq!(std::fs::read(done["path"].as_str().unwrap()).unwrap(), PDF.as_bytes());
+    assert_eq!(requests.load(std::sync::atomic::Ordering::SeqCst), 1, "saved with no new request");
+}
+
 /// A proxy every request of the session goes through, so a test can use web hosts: `/start`
 /// redirects to a private-network address, anything else is a file named `big.zip`. Returns the
 /// proxy's address and the request lines it saw.
@@ -1222,7 +1349,7 @@ fn a_popup_shares_its_openers_prompt_and_popup_limits() {
 fn a_popup_shares_its_openers_prompt_and_popup_limits_in_a_view() {
     let opener = Rc::new(State::default());
     *opener.tab.borrow_mut() = "false-1".to_owned();
-    let mut popup = TarnWebView(Rc::new(State::default()));
+    let mut popup = TarnWebView(Rc::new(State::default()), None);
     VIEWS.with_borrow_mut(|views| views.extend([Rc::downgrade(&opener), Rc::downgrade(&popup.0)]));
     popup.set_prop("tab", Some(&json!("false-2")));
     popup.set_prop("burstsOf", Some(&json!("false-1")));
@@ -1230,7 +1357,7 @@ fn a_popup_shares_its_openers_prompt_and_popup_limits_in_a_view() {
     assert!(!popup.0.admit_popup(), "the opener used the popups");
     assert!((0..policy::PROMPT_BURST).all(|_| popup.0.admit_prompt()));
     assert!(!opener.admit_prompt(), "the popup used the prompts");
-    let alone = TarnWebView(Rc::new(State::default()));
+    let alone = TarnWebView(Rc::new(State::default()), None);
     assert!(alone.0.admit_popup());
 }
 
@@ -1538,7 +1665,7 @@ fn the_users_own_reload_of_a_posted_page_asks_to_send_it_again_in_a_view() {
     page_eval(&web, "document.forms[0].submit(); 'ok'");
     assert!(spin_until(|| event(&state, "finished").is_some_and(|p| p["url"] == format!("{base}sent")), 30), "the form was sent: {:?}", state.events.borrow());
     state.events.borrow_mut().clear();
-    let mut shell = std::mem::ManuallyDrop::new(TarnWebView(state.clone()));
+    let mut shell = std::mem::ManuallyDrop::new(TarnWebView(state.clone(), None));
     shell.command("reload", &json!({}));
     assert!(spin_until(|| event(&state, "prompt").is_some(), 20), "the user's reload asks first: {:?}", state.events.borrow());
     assert_eq!(event(&state, "prompt").unwrap()["kind"], "resend form");

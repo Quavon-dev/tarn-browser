@@ -112,7 +112,7 @@ pub(super) fn close(ui: Ui) {
 }
 
 pub(super) fn edge(ui: Ui) -> AnyElement {
-    let shown = computed(move || !ui.sidebar.get() && !ui.snap.with(|s| s.tabs_top) && !ui.floating.with(|f| f.hover.open));
+    let shown = computed(move || !ui.sidebar.get() && !ui.snap.with(|s| s.tabs_top || s.gestures.is_some()) && !ui.floating.with(|f| f.hover.open));
     when(
         move || shown.get(),
         move || {

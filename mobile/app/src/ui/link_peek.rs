@@ -9,8 +9,8 @@ use tarn_nsh_shared::icons as glyphs;
 use super::{Secure, TOUCH_TARGET, Theme, Ui, caption, label, page_props, pulled};
 use crate::theme::{ICON, TEXT_TITLE};
 
-/// A peeked link in a sheet over the page: its site and title, Open in Tab and Close, and the page
-/// in a view of the opener's profile.
+/// A peeked link in a sheet over the page: its site and title, Summarise where it is offered (S39),
+/// Open in Tab and Close, and the page in a view of the opener's profile.
 pub(super) fn sheet(ui: Ui) -> impl IntoElement {
     let props = computed(move || ui.read(|s| s.peek_view()));
     when(move || props.with(Option::is_some), move || peek(ui, props))
@@ -25,6 +25,17 @@ fn peek(ui: Ui, props: Memo<Option<crate::shell::ViewProps>>) -> impl IntoElemen
         }
     });
     let heading = computed(move || ui.read(|s| s.peek_heading()).unwrap_or_default());
+    let summary = computed(move || ui.read(|s| s.peek_summary_offered()));
+    let summarise = move || {
+        let mut read = None;
+        ui.act(|s| {
+            read = s.summarise_peek();
+            Vec::new()
+        });
+        if let Some((name, args)) = read {
+            handle.command(name, args);
+        }
+    };
     let close = move || {
         ui.act_on_screen(|s| {
             s.close_link_peek();
@@ -85,6 +96,18 @@ fn peek(ui: Ui, props: Memo<Option<crate::shell::ViewProps>>) -> impl IntoElemen
                                 .child(label(move || heading.get().0).font_weight(FontWeight::SEMIBOLD).number_of_lines(1).text_color(Secure::text))
                                 .child(caption(move || browser_core::text::bounded_title(&heading.get().1)).number_of_lines(1)),
                         )
+                        .child(when(
+                            move || summary.get(),
+                            move || {
+                                button()
+                                    .accessibility_label("Summarise")
+                                    .h(px(TOUCH_TARGET))
+                                    .px_3()
+                                    .justify_center()
+                                    .on_press(summarise)
+                                    .child(text("Summarise").text_size(px(TEXT_TITLE)).text_color(Theme::accent_text))
+                            },
+                        ))
                         .child(
                             button()
                                 .accessibility_label("Open in Tab")

@@ -85,6 +85,13 @@ fn main(ui: Ui) -> View {
                                 ui.act(|s| s.pick());
                             })
                         }))
+                        .child(when(
+                            move || ui.read(|s| s.offers_responsive()),
+                            move || {
+                                command_row("Responsive Size", glyphs::SMARTPHONE, move || super::devtools::cycle_responsive(ui))
+                                    .child(dynamic(move || super::devtools::responsive_label(ui).map(|text| small(text).text_color(Theme::text))))
+                            },
+                        ))
                         .child(when(move || shareable.get(), move || command_row("Show QR Code", glyphs::QR_CODE, move || ui.show(Screen::Qr))))
                         .child(when(capture, move || command_row("Insert Snippet\u{2026}", glyphs::FILE_TEXT, move || sheets::open_insert_snippet(ui)))),
                 )
@@ -105,6 +112,7 @@ fn main(ui: Ui) -> View {
                 })))
                 .child(when(move || !ui.read(|s| s.model.private()), move || command_row("Notes", glyphs::PENCIL, move || ui.show(Screen::Notes))))
                 .child(when(move || !ui.read(|s| s.model.private()), move || command_row("Snippets", glyphs::FILE_TEXT, move || ui.show(Screen::SnippetList))))
+                .child(when(move || !ui.read(|s| s.model.private()), move || command_row("Easels", glyphs::LAYOUT_GRID, move || ui.show(Screen::Easels))))
                 .child(submenu_row(ui, "More", glyphs::ELLIPSIS, MenuPage::More)),
         ))
 }
@@ -350,6 +358,7 @@ fn capture(ui: Ui) -> View {
                 ui.act(|s| s.take_screenshot());
             }),
         ))
+        .child(when(move || !ui.read(|s| s.model.private()), move || row("Clip", "Clip to Easel", Box::new(move || super::capture::clip_to_easel(ui)))))
         .child(row("Area", "Capture Area", Box::new(move || super::capture::capture_area(ui))))
         .child(row("Element", "Capture Element", Box::new(move || super::capture::capture_element(ui))))
         .child(row(

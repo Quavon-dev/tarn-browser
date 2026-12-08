@@ -31,8 +31,14 @@ thread_local! {
     /// Each profile's style sheets and hidden elements, by Shield key: profiles that share a store
     /// keep their own.
     static STYLES: std::cell::RefCell<std::collections::HashMap<String, ProfileStyles>> = Default::default();
+    /// Each profile's site scripts switched on, one `page_scripts::site_script` each, by Shield key.
+    static SITE_SCRIPTS: std::cell::RefCell<std::collections::HashMap<String, Vec<String>>> = Default::default();
     /// Each profile's page-world script of filtered views (the YouTube script), by Shield key.
     static PAGE_SCRIPTS: std::cell::RefCell<std::collections::HashMap<String, String>> = Default::default();
+}
+
+pub(crate) fn site_scripts_of(profile: &str) -> Vec<String> {
+    SITE_SCRIPTS.with_borrow(|s| s.get(profile).cloned().unwrap_or_default())
 }
 
 pub(crate) fn page_script_of(profile: &str) -> Option<String> {
@@ -97,6 +103,7 @@ impl Drop for ShieldKey {
         crate::chromium::set_cert_exceptions_for(&self.0, None);
         STYLES.with_borrow_mut(|s| s.remove(&self.0));
         PAGE_SCRIPTS.with_borrow_mut(|s| s.remove(&self.0));
+        SITE_SCRIPTS.with_borrow_mut(|s| s.remove(&self.0));
     }
 }
 
@@ -197,6 +204,13 @@ impl DataStore {
             crate::chromium::view::restyle(&self.shield.0);
         }
         false
+    }
+
+    /// Sets the user's site scripts switched on, as (host, JavaScript), replacing the previous ones;
+    /// views created from now on get them. True when they changed.
+    pub fn set_site_scripts(&self, scripts: &[(String, String)]) -> bool {
+        let scripts: Vec<String> = scripts.iter().map(|(host, js)| crate::page_scripts::site_script(host, js)).collect();
+        SITE_SCRIPTS.with_borrow_mut(|s| s.insert(self.shield.0.clone(), scripts.clone()) != Some(scripts))
     }
 
     /// Hides elements by exact host and selector (Zap Element), replacing the previous ones; open
@@ -555,6 +569,14 @@ mod tests {
 
 #[cfg(test)]
 mod style_tests {
+    #[test]
+    fn a_profile_s_site_scripts_stay_its_own() {
+        let script = crate::page_scripts::site_script("a.test", "run()");
+        super::SITE_SCRIPTS.with_borrow_mut(|s| s.insert("s:scripts".into(), vec![script.clone()]));
+        assert_eq!(super::site_scripts_of("s:scripts"), [script]);
+        assert!(super::site_scripts_of("s:other").is_empty());
+    }
+
     #[test]
     fn a_profile_s_sheets_and_hidden_elements_make_one_replaceable_script() {
         let row = |h: &str, s: &str| (h.to_owned(), s.to_owned());

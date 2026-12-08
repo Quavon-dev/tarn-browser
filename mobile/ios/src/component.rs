@@ -3,6 +3,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::ptr::NonNull;
 use std::rc::Rc;
 use std::time::Instant;
 
@@ -12,12 +13,12 @@ use engine::view_policy::{self, Levels};
 use nsh_platform_ios::{ComponentContext, Components, NativeComponent};
 use objc2::rc::Retained;
 use objc2::runtime::{Bool, NSObjectProtocol, ProtocolObject};
-use objc2::{MainThreadMarker, msg_send, sel};
+use objc2::{MainThreadMarker, MainThreadOnly, msg_send, sel};
 use objc2_foundation::{
-    NSInteger, NSKeyValueObservingOptions, NSObjectNSKeyValueObserverRegistration, NSOperationQueue, NSString, NSURL, NSURLCredential,
+    NSInteger, NSKeyValueObservingOptions, NSObjectNSKeyValueObserverRegistration, NSOperationQueue, NSString, NSTimer, NSURL, NSURLCredential,
     NSURLCredentialPersistence, NSURLRequest,
 };
-use objc2_ui_kit::{UIColor, UIControlEvents, UIRefreshControl, UIUserInterfaceStyle, UIView, UIViewAutoresizing};
+use objc2_ui_kit::{UIColor, UIControlEvents, UIPinchGestureRecognizer, UIRefreshControl, UIUserInterfaceStyle, UIView, UIViewAutoresizing};
 use objc2_web_kit::{
     WKContentRuleList, WKContentWorld, WKNavigationAction, WKNavigationActionPolicy, WKNavigationType, WKPermissionDecision, WKUserContentController,
     WKWebViewConfiguration, WKWebpagePreferences,
@@ -62,6 +63,8 @@ pub enum Pending {
 pub(crate) struct Props {
     pub(crate) styles: Vec<(String, String)>,
     pub(crate) theme_styles: Vec<(String, String)>,
+    /// The user's site scripts that may run, as (host, JavaScript).
+    pub(crate) site_scripts: Vec<(String, String)>,
     pub(crate) zaps: Vec<(String, String)>,
     pub(crate) sort_downloads: bool,
     pub(crate) lists: Vec<String>,
@@ -73,11 +76,14 @@ pub(crate) struct Props {
     load: Option<(String, u64)>,
     opener: Option<String>,
     file: bool,
+    adopt: bool,
     active: bool,
     dark: bool,
     accent: Option<[f64; 4]>,
     pub(crate) split_links: bool,
     inspectable: bool,
+    /// The page zoom Responsive Size draws the page at; `None` is the page's own size.
+    page_scale: Option<f64>,
     /// The YouTube ad script (`shield::youtube::script`), or `None` while Block YouTube ads is off.
     youtube: Option<String>,
     /// The certificates the user confirmed in this profile (threat model S7).
@@ -90,11 +96,17 @@ pub(crate) struct Props {
     pub(crate) extension_menu: browser_core::tarn_ext::router::PageMenu,
     /// The redirect an extension's sign-in sheet stops at; `None` outside one.
     pub(crate) auth_redirect: Option<String>,
+    /// Browse for Me's hidden view (S40): no download, and no main-frame navigation `Browse::may_load` refuses.
+    pub(crate) browse: bool,
 }
 
 impl Props {
     pub(crate) fn site(&self, url: &Url) -> ShieldLevel {
         self.levels().level(url)
+    }
+
+    pub(crate) fn browse_refuses(&self, url: &Url) -> bool {
+        self.browse && !browser_core::browse::Browse::may_load(url, |u| self.site(u))
     }
 
     pub(crate) fn levels(&self) -> Levels {
@@ -109,11 +121,15 @@ impl Props {
 pub(crate) struct Built {
     pub(crate) web: Retained<WebView>,
     pub(crate) handler: Retained<Handler>,
+    pinch: Retained<UIPinchGestureRecognizer>,
     pub(crate) controller: Retained<WKUserContentController>,
     pub(crate) styles: Option<Vec<(String, String)>>,
     pub(crate) zaps: Option<String>,
     pub(crate) zap_list: Option<Retained<WKContentRuleList>>,
     pub(crate) site_script: Option<Retained<objc2_web_kit::WKUserScript>>,
+    /// The user's site scripts (`page_scripts::site_scripts`) as installed, and their user scripts.
+    pub(crate) user_scripts: Option<Vec<(String, String)>>,
+    pub(crate) user_script_list: Vec<Retained<objc2_web_kit::WKUserScript>>,
     lists: Vec<Retained<WKContentRuleList>>,
     pub(crate) ext: crate::ext_view::ExtView,
     pub(crate) youtube: Option<String>,
@@ -125,7 +141,7 @@ pub(crate) struct Built {
 
 pub struct Inner {
     pub(crate) mtm: MainThreadMarker,
-    pub context: ComponentContext,
+    context: RefCell<ComponentContext>,
     pub(crate) root: Retained<UIView>,
     pub(crate) props: RefCell<Props>,
     pub(crate) built: RefCell<Option<Built>>,
@@ -164,7 +180,12 @@ impl Inner {
         if matches!(name, "finished" | "failed" | "stopped" | "certificate_error" | "crashed") {
             self.end_pull();
         }
-        self.context.emit(name, data);
+        self.context().emit(name, data);
+    }
+
+    /// The element the page reports to; a page moved from the mini window reports to its new tab's.
+    pub fn context(&self) -> ComponentContext {
+        self.context.borrow().clone()
     }
 
     pub(crate) fn end_pull(&self) {
@@ -333,6 +354,12 @@ impl Inner {
         let scroll = web.scroll_view();
         scroll.setAlwaysBounceVertical(true);
         scroll.setRefreshControl(Some(&pull));
+        // SAFETY: `Handler` implements `pinched:`; the recognizer holds its target unretained, and
+        // `teardown` takes it off the view before the built view drops the handler.
+        let pinch = unsafe { UIPinchGestureRecognizer::initWithTarget_action(UIPinchGestureRecognizer::alloc(mtm), Some(&handler), Some(sel!(pinched:))) };
+        pinch.setCancelsTouchesInView(false);
+        pinch.setDelegate(Some(ProtocolObject::from_ref(&*handler)));
+        web.addGestureRecognizer(&pinch);
         web.set_navigation_delegate(Some(ProtocolObject::from_ref(&*handler)));
         web.set_ui_delegate(Some(ProtocolObject::from_ref(&*handler)));
         for path in OBSERVED {
@@ -343,15 +370,19 @@ impl Inner {
             scroll.addObserver_forKeyPath_options_context(&handler, &NSString::from_str(SCROLLED), NSKeyValueObservingOptions::empty(), std::ptr::null_mut())
         };
         web.set_inspectable(self.props.borrow().inspectable && level != ShieldLevel::Lockdown);
+        web.set_page_zoom(self.props.borrow().page_scale.unwrap_or(1.0));
         self.root.addSubview(&web);
         *self.built.borrow_mut() = Some(Built {
             web,
             handler,
+            pinch,
             controller,
             styles: None,
             zaps: None,
             zap_list: None,
             site_script: None,
+            user_scripts: None,
+            user_script_list: Vec::new(),
             lists: Vec::new(),
             ext: crate::ext_view::ExtView::default(),
             youtube,
@@ -396,6 +427,7 @@ impl Inner {
             // SAFETY: the handler was added as this observer when the view was built.
             unsafe { old.web.scroll_view().removeObserver_forKeyPath(&old.handler, &NSString::from_str(SCROLLED)) };
             old.web.scroll_view().setRefreshControl(None);
+            old.web.removeGestureRecognizer(&old.pinch);
             old.web.stop_loading();
             old.web.removeFromSuperview();
         }
@@ -464,6 +496,10 @@ impl Inner {
             self.emit("blocked", json!({ "url": raw, "reason": "nav_policy" }));
             return WKNavigationActionPolicy::Cancel;
         };
+        if self.props.borrow().browse && (download || self.props.borrow().browse_refuses(&url)) {
+            self.emit("blocked", json!({ "url": url.as_str(), "reason": "nav_policy" }));
+            return WKNavigationActionPolicy::Cancel;
+        }
         let shell_file = shell_file && self.shell_load.borrow().as_ref() == Some(&url);
         let step = stepped && matches!(kind, WKNavigationType::BackForward | WKNavigationType::Reload) && self.opened_files.borrow().contains(&url);
         let source = if nav_policy::file_open(&url, shell_file || step) { Source::FileOpen } else { Source::Link };
@@ -538,7 +574,7 @@ impl Inner {
         if let Some(web) = self.web()
             && self.find.clear(&web)
         {
-            self.context.emit("found", json!({}));
+            self.context().emit("found", json!({}));
         }
         self.ext_committed();
         self.end_popup();
@@ -673,7 +709,7 @@ impl Inner {
             }
             "find" => {
                 let text = args.get("text").and_then(Value::as_str).unwrap_or_default();
-                self.find.find(&web, &self.context, text, args.get("backwards").and_then(Value::as_bool).unwrap_or(false));
+                self.find.find(&web, &self.context(), text, args.get("backwards").and_then(Value::as_bool).unwrap_or(false));
             }
             "clearFind" => {
                 self.find.clear(&web);
@@ -788,6 +824,7 @@ impl NativeComponent for TarnWebView {
                     props.load = value.and_then(|v| Some((v.get("url")?.as_str()?.to_owned(), v.get("seq")?.as_u64()?)));
                     props.opener = value.and_then(|v| v.get("opener")?.as_str().map(str::to_owned));
                     props.file = value.and_then(|v| v.get("file")?.as_bool()).unwrap_or(false);
+                    props.adopt = value.and_then(|v| v.get("adopt")?.as_bool()).unwrap_or(false);
                 }
                 "tab" => props.tab = text(),
                 "active" => props.active = value.and_then(Value::as_bool).unwrap_or(false),
@@ -812,12 +849,23 @@ impl NativeComponent for TarnWebView {
                     }
                     return;
                 }
+                "pageScale" => {
+                    props.page_scale = value.and_then(Value::as_f64).filter(|s| s.is_finite() && *s > 0.0 && *s < 1.0);
+                    if let Some(built) = self.0.built.borrow().as_ref() {
+                        built.web.set_page_zoom(props.page_scale.unwrap_or(1.0));
+                    }
+                    return;
+                }
                 "assistantMenu" => {
                     props.assistant_menu = value.and_then(engine::view_policy::menu_commands);
                     return;
                 }
                 "extensionMenu" => {
                     props.extension_menu = value.map(browser_core::tarn_ext::router::PageMenu::from_json).unwrap_or_default();
+                    return;
+                }
+                "browse" => {
+                    props.browse = value.and_then(Value::as_bool).unwrap_or(false);
                     return;
                 }
                 "authRedirect" => {
@@ -827,6 +875,7 @@ impl NativeComponent for TarnWebView {
                 "lists" => props.lists = crate::filter_lists::groups(value),
                 "styles" => props.styles = crate::scripts::host_map(value).into_iter().filter_map(|(h, v)| Some((h, v.as_str()?.to_owned()))).collect(),
                 "themeStyles" => props.theme_styles = value.map(engine::page_scripts::theme_sheets).unwrap_or_default(),
+                "siteScripts" => props.site_scripts = value.map(engine::page_scripts::site_scripts_prop).unwrap_or_default(),
                 "zaps" => {
                     props.zaps = crate::scripts::host_map(value)
                         .into_iter()
@@ -851,6 +900,12 @@ impl NativeComponent for TarnWebView {
                 _ => return,
             }
         }
+        if name == "load"
+            && let Some(parked) = adopt(&self.0)
+        {
+            self.0.close();
+            self.0 = parked;
+        }
         self.0.schedule();
     }
 
@@ -861,8 +916,70 @@ impl NativeComponent for TarnWebView {
 
 impl Drop for TarnWebView {
     fn drop(&mut self) {
-        self.0.close();
+        if !PARKED.with_borrow(|p| p.as_ref().is_some_and(|p| Rc::ptr_eq(p, &self.0))) {
+            self.0.close();
+        }
     }
+}
+
+/// How long a page moving from the mini window waits for its new tab.
+const PARKED_SECONDS: f64 = 5.;
+
+thread_local! {
+    static PARKED: RefCell<Option<Rc<Inner>>> = const { RefCell::new(None) };
+}
+
+/// Keeps the mini window's loaded page for Open in Tarn, whose new tab takes it over (`adopt`);
+/// a page still loading or at Lockdown is not kept, and one nobody takes is closed.
+pub(crate) fn park(inner: &Rc<Inner>) {
+    let keep = inner.built.borrow().as_ref().is_some_and(|b| b.level != ShieldLevel::Lockdown && !b.web.is_loading() && b.web.current_url().is_some());
+    PARKED.with_borrow_mut(|p| p.take()).inspect(|old| old.close());
+    if !keep {
+        return;
+    }
+    inner.root.removeFromSuperview();
+    PARKED.with_borrow_mut(|p| *p = Some(Rc::clone(inner)));
+    let weak = Rc::downgrade(inner);
+    let block = RcBlock::new(move |_: NonNull<NSTimer>| {
+        let stale = PARKED.with_borrow_mut(|p| p.take_if(|p| weak.upgrade().is_some_and(|w| Rc::ptr_eq(p, &w))));
+        if let Some(stale) = stale {
+            stale.close();
+        }
+    });
+    // SAFETY: main thread; the run loop keeps the one-shot timer and its block until it fires.
+    unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(PARKED_SECONDS, false, &block) };
+}
+
+/// The parked page, re-keyed to `fresh`'s element, when `fresh` loads the same address with
+/// `adopt` in the same profile and no stricter level; it then reports to `fresh`'s element.
+fn adopt(fresh: &Rc<Inner>) -> Option<Rc<Inner>> {
+    let props = fresh.props.borrow().clone();
+    let (url, seq) = props.load.clone().filter(|_| props.adopt)?;
+    let url = Url::parse(&url).ok()?;
+    let parked = PARKED.with_borrow_mut(|p| {
+        p.take_if(|p| {
+            p.built.borrow().as_ref().is_some_and(|b| {
+                b.profile == props.profile
+                    && b.level >= props.site(&url)
+                    && b.safe_browsing_off == props.safe_browsing_off
+                    && b.youtube == props.youtube
+                    && b.web.current_url().as_ref() == Some(&url)
+            })
+        })
+    })?;
+    *parked.context.borrow_mut() = fresh.context();
+    *parked.props.borrow_mut() = props;
+    parked.loaded_seq.set(seq);
+    let root = &parked.root;
+    root.setTranslatesAutoresizingMaskIntoConstraints(true);
+    root.setFrame(fresh.root.bounds());
+    root.setAutoresizingMask(UIViewAutoresizing::FlexibleWidth | UIViewAutoresizing::FlexibleHeight);
+    fresh.root.addSubview(root);
+    if let Some(web) = parked.web() {
+        parked.emit("committed", web.page());
+        parked.emit("finished", web.page());
+    }
+    Some(parked)
 }
 
 pub fn register(components: &Components) {
@@ -881,7 +998,7 @@ pub(crate) fn inner(context: ComponentContext) -> Rc<Inner> {
     let mtm = MainThreadMarker::new().expect("components are made on the main thread");
     let inner = Rc::new_cyclic(|weak| Inner {
         mtm,
-        context,
+        context: RefCell::new(context),
         root: crate::page_root::PageRoot::view(mtm, weak.clone()),
         props: RefCell::new(Props::default()),
         built: RefCell::new(None),

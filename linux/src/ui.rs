@@ -8,6 +8,7 @@ mod assistant;
 mod blocking;
 mod capture;
 mod chrome;
+mod deck;
 mod devtools;
 mod extensions;
 mod groups;
@@ -16,6 +17,7 @@ mod library;
 mod link_peek;
 mod onboarding;
 mod page_history;
+mod page_menu;
 mod panels;
 mod peek;
 mod profiles;
@@ -31,6 +33,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use tarn_nsh_shared::motion::Smooth;
 
+use browser_core::layout::TabPlacement;
 use browser_core::settings::Pressure;
 use browser_core::tabs::TabKey;
 use futures_util::StreamExt;
@@ -126,6 +129,8 @@ pub enum Panel {
     History,
     Downloads,
     Tab,
+    PageCapture,
+    PageMore,
     Space,
     NewSpace,
     Memory,
@@ -155,12 +160,15 @@ pub enum Panel {
     QuickLinkMenu(usize),
     Notes,
     SnippetList,
+    Easels,
 }
 
 #[derive(Clone, Copy)]
 pub struct Ui {
     window: u64,
     chat: tarn_nsh_shared::assistant::Chat,
+    calendar: tarn_nsh_shared::calendar::Calendar,
+    live: tarn_nsh_shared::easels::LiveClips,
     assistant: Signal<bool>,
     snap: Signal<Snapshot>,
     /// The tabs and tiles changes added to the space on screen, which come in moving once.
@@ -173,6 +181,7 @@ pub struct Ui {
     over_tabs: Stored<bool>,
     rested: Signal<Option<TabKey>>,
     slide: motion::Slide,
+    swipe_offset: AnimatedValue,
     panes: motion::PaneMotion<TabKey>,
     icons: Signal<crate::browser::icons::SiteIcons>,
     panel: Signal<Panel>,
@@ -211,6 +220,8 @@ pub struct Ui {
     /// The host `css` was read for; the field follows the page to another host.
     css_host: Signal<String>,
     css_error: Signal<Option<String>>,
+    script: Signal<Option<String>>,
+    script_error: Signal<Option<String>>,
     qr: Signal<Option<(Vec<Vec<bool>>, String)>>,
     /// The back or forward list a long press on Back or Forward asked a tab for, shown once.
     page_history: Signal<Option<(TabKey, bool, browser_core::page_history::List)>>,
@@ -344,7 +355,7 @@ fn act_dyn(ui: Ui, f: &mut dyn FnMut(&mut Browser), rebuild: bool) {
         let to_screen = browser_core::split::on_screen(b.shown_split(), b.model.active);
         let panes_move = browser_core::split::follows(&on_screen, &to_screen).then_some((on_screen, to_screen));
         b.model.seen();
-        b.model.loose_first = !b.tabs_on_top();
+        b.model.loose_first = b.tab_placement == TabPlacement::Side;
         b.settle_media(before);
         b.keep_page_fullscreen(overlay, address, find);
         let moved = b.model.active.filter(|k| b.elsewhere.contains(k));
@@ -377,7 +388,7 @@ fn act_dyn(ui: Ui, f: &mut dyn FnMut(&mut Browser), rebuild: bool) {
             forgotten,
             b.window_request.take(),
         );
-        let pages = std::mem::take(&mut b.assistant_pages);
+        let pages = (std::mem::take(&mut b.assistant_pages), b.peek_summary.take());
         let rebacked = b.themes.window != backing;
         for (_, other) in windows.iter_mut().filter(|(w, _)| **w != ui.window) {
             groups.iter().for_each(|(private, id)| other.model.closed_tabs.forget_group(*private, *id));
@@ -412,8 +423,12 @@ fn act_dyn(ui: Ui, f: &mut dyn FnMut(&mut Browser), rebuild: bool) {
     note_leaving(ui, gone);
     ui.snap.set(snap);
     ui.chat.sync(assistant::Host(ui));
+    let (pages, summary) = pages;
     if !pages.is_empty() {
         assistant::attach(ui, pages);
+    }
+    if let Some((origin, pill)) = summary {
+        assistant::summarise(ui, origin, pill);
     }
     if let Some(icons) = icons {
         ui.icons.set(icons);
@@ -522,8 +537,13 @@ pub fn read<R>(ui: Ui, f: impl FnOnce(&Browser) -> R) -> Option<R> {
 
 pub fn show(ui: Ui, panel: Panel) {
     let next = if ui.panel.get_untracked() == panel { Panel::None } else { panel };
+    if next != Panel::None {
+        deck::close(ui);
+    }
     ui.css.set(None);
     ui.css_error.set(None);
+    ui.script.set(None);
+    ui.script_error.set(None);
     ui.shortcut_edit.set(None);
     ui.confirm.set(None);
     ui.rename.set(String::new());
@@ -702,7 +722,7 @@ fn web_views(ui: Ui) -> View {
                 });
                 let rect = move || item.with(|v| split::view_rect(ui, key, v.active, v.pane));
                 native(webview::NAME)
-                    .prop("tab", JsonValue::from(format!("{}-{}", key.private, key.id)))
+                    .prop("tab", JsonValue::from(crate::snapshot::view_tab(key)))
                     .prop("extensions", JsonValue::from(item.with_untracked(|v| v.extensions)))
                     .prop("profile", move || JsonValue::from(item.with(|v| v.profile.clone())))
                     .prop("level", move || JsonValue::from(item.with(|v| v.level.clone())))
@@ -713,6 +733,7 @@ fn web_views(ui: Ui) -> View {
                     .prop("blocking", move || item.with(|v| v.blocking.clone()))
                     .prop("styles", move || item.with(|v| v.styles.clone()))
                     .prop("themeStyles", move || item.with(|v| v.theme_styles.clone()))
+                    .prop("siteScripts", move || item.with(|v| v.site_scripts.clone()))
                     .prop("zaps", move || item.with(|v| v.zaps.clone()))
                     .prop("burstsOf", move || JsonValue::from(item.with(|v| v.opener.clone())))
                     .prop("sortDownloads", move || JsonValue::from(item.with(|v| v.sort_downloads)))
@@ -725,7 +746,8 @@ fn web_views(ui: Ui) -> View {
                     .prop("load", move || {
                         item.with(|v| v.load.as_ref().map_or(JsonValue::Null, |(u, s)| json!({ "url": u, "seq": s, "link": v.link, "file": v.file })))
                     })
-                    .prop("active", move || JsonValue::from(item.with(|v| v.active)))
+                    // Hidden under the deck, as on macOS, so the page lets go of the keyboard.
+                    .prop("active", move || JsonValue::from(item.with(|v| v.active) && ui.snap.with(|s| s.deck.is_none())))
                     .on_native_event(move |event: &NativeEvent| {
                         if &*event.name == browser_core::extensions::STORE_EVENT {
                             extensions::store_link(ui, key, event.data["id"].as_str().unwrap_or_default());
@@ -757,6 +779,12 @@ fn web_views(ui: Ui) -> View {
                         }
                         if &*event.name == "jsonText" {
                             return devtools::json_text(ui, key, event.data.clone());
+                        }
+                        if &*event.name == browser_core::gesture::PINCH_EVENT {
+                            if read(ui, |b| b.pinch_summarises(key, &event.data)) == Some(true) {
+                                assistant::summarise_page(ui);
+                            }
+                            return;
                         }
                         if &*event.name == "insertSnippet" {
                             if read(ui, |b| b.model.active == Some(key)) == Some(true) {
@@ -1396,6 +1424,7 @@ fn sidebar(ui: Ui, card: bool) -> View {
         .gap(px(2.))
         .px_1()
         .pb_2()
+        .child(chrome::calendar(ui))
         .child(chrome::chats(ui))
         .child(chrome::bookmarks(ui))
         .child(sidebar_rows(ui, true, seen))
@@ -1414,38 +1443,37 @@ fn sidebar(ui: Ui, card: bool) -> View {
         .on_context_menu(move |_: &ContextMenuEvent| show(ui, Panel::Sidebar))
         .child(header)
         .child(
-            over_tabs(ui, view())
-                .flex_col()
-                .flex_1()
-                .min_h(px(0.))
-                .on_wheel(move |e: &WheelEvent| {
-                    if let WheelDelta::Points(p) = e.delta {
-                        let step = BROWSERS.with_borrow_mut(|w| w.get_mut(&ui.window)?.swiped(p.x.0, p.y.0, std::time::Instant::now()));
-                        if let Some(step) = step {
-                            space_switch();
-                            act(ui, |b| b.swipe_to(step));
+            view().flex_col().flex_1().min_h(px(0.)).overflow_hidden().child(
+                over_tabs(ui, view())
+                    .flex_col()
+                    .flex_1()
+                    .min_h(px(0.))
+                    .on_wheel(move |e: &WheelEvent| {
+                        if let WheelDelta::Points(p) = e.delta {
+                            sidebar_swipe(ui, p.x.0, p.y.0);
                         }
-                    }
-                })
-                // The tiles stay put above the list, which scrolls beneath them.
-                .child(view().flex_none().px_1().child(when(move || ui.snap.with(|s| !s.tiles.is_empty()), move || tiles(ui).pb(px(2.)))))
-                .child(
-                    scroll()
-                        .flex_1()
-                        .min_h(px(0.))
-                        .on_layout(move |b: &Bounds<Points>| {
-                            if seen.get_untracked().1 != b.size.height.0 {
-                                seen.update(|s| s.1 = b.size.height.0);
-                            }
-                        })
-                        .on_scroll(move |e: &ScrollEvent| {
-                            let (built, height) = seen.get_untracked();
-                            if browser_core::sidebar::moved_far(built, e.offset.y.0, height) {
-                                seen.update(|s| s.0 = e.offset.y.0);
-                            }
-                        })
-                        .child(list),
-                ),
+                    })
+                    .bind_translate_x(&ui.swipe_offset)
+                    // The tiles stay put above the list, which scrolls beneath them.
+                    .child(view().flex_none().px_1().child(when(move || ui.snap.with(|s| !s.tiles.is_empty()), move || tiles(ui).pb(px(2.)))))
+                    .child(
+                        scroll()
+                            .flex_1()
+                            .min_h(px(0.))
+                            .on_layout(move |b: &Bounds<Points>| {
+                                if seen.get_untracked().1 != b.size.height.0 {
+                                    seen.update(|s| s.1 = b.size.height.0);
+                                }
+                            })
+                            .on_scroll(move |e: &ScrollEvent| {
+                                let (built, height) = seen.get_untracked();
+                                if browser_core::sidebar::moved_far(built, e.offset.y.0, height) {
+                                    seen.update(|s| s.0 = e.offset.y.0);
+                                }
+                            })
+                            .child(list),
+                    ),
+            ),
         )
         .child(mini_player(ui))
         .child(chrome::pills(ui))
@@ -1473,7 +1501,12 @@ fn mini_player(ui: Ui) -> View {
     };
     let polls = computed(move || ui.snap.with(|s| s.media_polls));
     tarn_nsh_shared::mini_player::every(browser_core::media::POLL, move || polls.get(), move || act_quietly(ui, Browser::poll_media));
-    view().px_2().pb_1().child(tarn_nsh_shared::mini_player::mini_player(media, || true, open, move |control| act(ui, |b| b.press_media(control))))
+    let chat = move || ui.snap.with(|s| s.meet.clone());
+    view()
+        .px_2()
+        .pb_1()
+        .child(tarn_nsh_shared::mini_player::mini_player(media, || true, open, move |control| act(ui, |b| b.press_media(control))))
+        .child(tarn_nsh_shared::mini_player::meet_chat(chat, move |key, line| act(ui, |b| b.send_meet(key, &line))))
 }
 
 /// Whether a space is private, and its profile.
@@ -1751,6 +1784,7 @@ fn shield_chip(ui: Ui) -> nsh_base::ButtonElement {
 }
 
 fn open_palette(ui: Ui) {
+    deck::close(ui);
     ui.new_tab_card.set(false);
     if ui.editing.get_untracked() {
         return ui.address_ref.focus();
@@ -2020,6 +2054,24 @@ fn compact_address(ui: Ui) -> View {
         .child(share_chip(ui, hovered))
 }
 
+/// Turns the sidebar calendar on or off in the window's profile, for every window, or says why not.
+pub(super) fn set_calendar(ui: Ui, on: bool) {
+    let source = &crate::calendar::SOURCE_EDS;
+    let Some((private, profile)) = read(ui, |b| b.model.profile().map(|(private, id)| (private || b.model.burner_shown(), id))).flatten() else { return };
+    match ui.calendar.set(source, &core().disk, profile, private, on) {
+        Ok(ask) => {
+            if ask {
+                ui.calendar.ask(source);
+            }
+            for other in WINDOWS.with_borrow(Vec::clone) {
+                other.calendar.forget();
+                act(other, |_| ());
+            }
+        }
+        Err(why) => act(ui, |b| b.show_toast(why, None)),
+    }
+}
+
 /// Sets an app-wide switch and redraws every window with it.
 pub(super) fn set_pref(switch: browser_core::prefs::Switch, on: bool) {
     let mut saved = false;
@@ -2057,22 +2109,32 @@ pub(super) fn act_everywhere(f: impl FnOnce(&mut Browser)) {
     }
 }
 
-/// Puts every window's tabs in the sidebar or on top, as Settings picks.
-pub(super) fn set_tabs_on_top(top: bool) {
+/// Puts every window's tabs in the sidebar, on top or behind the gestures bar, as Settings picks.
+pub(super) fn set_tab_placement(placement: TabPlacement) {
     for ui in WINDOWS.with_borrow(Vec::clone) {
-        if read(ui, |b| b.tabs_on_top()) == Some(!top) {
-            toggle_tabs_on_top(ui);
+        if read(ui, |b| b.tab_placement) != Some(placement) {
+            place_tabs(ui, placement);
         }
     }
 }
 
-/// Tabs on top hide this window's sidebar; back at the side it shows unless it hides automatically.
-fn toggle_tabs_on_top(ui: Ui) {
-    act(ui, Browser::toggle_tabs_on_top);
+/// Tabs on top or the gestures bar hide this window's sidebar; back at the side it shows unless it
+/// hides automatically.
+fn place_tabs(ui: Ui, placement: TabPlacement) {
+    act(ui, |b| b.place_tabs(placement));
+    placed(ui);
+}
+
+fn toggle_placement(ui: Ui, placement: TabPlacement) {
+    act(ui, |b| b.toggle_placement(placement));
+    placed(ui);
+}
+
+fn placed(ui: Ui) {
     ui.floated.replace(false);
-    let (top, auto_hide) = read(ui, |b| (b.tabs_on_top(), b.auto_hide_sidebar())).unwrap_or_default();
-    ui.slide.set(!top && !auto_hide);
-    ui.sidebar.set(!top && !auto_hide);
+    let (side, auto_hide) = read(ui, |b| (b.tab_placement == TabPlacement::Side, b.auto_hide_sidebar())).unwrap_or_default();
+    ui.slide.set(side && !auto_hide);
+    ui.sidebar.set(side && !auto_hide);
     act(ui, |b| b.sidebar_moved(slide_time()));
     peek::close(ui);
     peek::hide(ui);
@@ -2138,8 +2200,8 @@ fn strip_tab(ui: Ui, item: ReadSignal<snapshot::Row>, track: motion::Track) -> A
 }
 
 fn toggle_sidebar(ui: Ui) {
-    if read(ui, Browser::tabs_on_top) == Some(true) {
-        return toggle_tabs_on_top(ui);
+    if read(ui, |b| b.tab_placement != TabPlacement::Side) == Some(true) {
+        return place_tabs(ui, TabPlacement::Side);
     }
     ui.floated.replace(false);
     ui.sidebar.update(|o| *o = !*o);
@@ -2577,7 +2639,7 @@ fn chip_content(name: &'static str) -> View {
 
 fn start_card(ui: Ui) -> AnyElement {
     when(
-        move || ui.snap.with(|s| s.blank) && ui.panel.get() == Panel::None && !ui.editing.get(),
+        move || ui.snap.with(|s| s.blank && s.deck.is_none()) && ui.panel.get() == Panel::None && !ui.editing.get(),
         move || {
             let opening = motion::Opening::default();
             opening.open();
@@ -2735,14 +2797,14 @@ pub fn bar() -> View {
     view().flex_row().items_center().gap_2().min_h(px(42.)).pl(px(16.)).pr_2().py_1().mb_2().rounded(px(Theme::radius_control(42.))).surface()
 }
 
-pub(super) fn text_field_multiline(ui: Ui, placeholder: &str) -> nsh_base::Input {
+pub(super) fn text_field_multiline(value: Signal<Option<String>>, name: &str, placeholder: &str) -> nsh_base::Input {
     input()
-        .value(move || ui.css.get().unwrap_or_default())
-        .on_change(move |v: &str| ui.css.set(Some(v.to_owned())))
+        .value(move || value.get().unwrap_or_default())
+        .on_change(move |v: &str| value.set(Some(v.to_owned())))
         .multiline(true)
         .placeholder(placeholder.to_owned())
         .placeholder_color(Theme::faint)
-        .label("Site CSS")
+        .label(name.to_owned())
         .h(px(96.))
         .px(px(10.))
         .py(px(6.))
@@ -3048,9 +3110,16 @@ fn hang_bar(ui: Ui) -> AnyElement {
 
 fn content(ui: Ui) -> View {
     let covered = move || {
-        ui.snap
-            .with(|s| s.blank || s.reader.is_some() || s.blocked.is_some() || s.cert.is_some() || s.https.is_some() || s.json.is_some() || s.switcher.is_some())
-            || ui.panel.get() != Panel::None
+        ui.snap.with(|s| {
+            s.blank
+                || s.reader.is_some()
+                || s.blocked.is_some()
+                || s.cert.is_some()
+                || s.https.is_some()
+                || s.json.is_some()
+                || s.switcher.is_some()
+                || s.deck.is_some()
+        }) || ui.panel.get() != Panel::None
             || ui.editing.get()
     };
     let bare = move || covered() || ui.snap.with(|s| s.split.is_some() || s.fullscreen);
@@ -3072,6 +3141,7 @@ fn content(ui: Ui) -> View {
         .child(themed(move || blocking::cert_page(ui)))
         .child(themed(move || blocking::https_page(ui)))
         .child(switcher::layer(ui))
+        .child(deck::layer(ui))
         .child(
             web_views(ui)
                 .flex_grow(move || if covered() { 0.0_f32 } else { 1.0 })
@@ -3150,7 +3220,7 @@ fn run_action(ui: Ui, action: Action) {
         Action::ShowHistory => show(ui, Panel::History),
         Action::ToggleDownloads => show(ui, Panel::Downloads),
         Action::ToggleSidebar => toggle_sidebar(ui),
-        Action::ToggleTabsOnTop => toggle_tabs_on_top(ui),
+        Action::ToggleTabsOnTop => toggle_placement(ui, TabPlacement::Top),
         Action::NewSpace => show(ui, Panel::NewSpace),
         Action::PrivateSpace => act(ui, |b| b.private_space()),
         Action::Settings => show(ui, Panel::Settings),
@@ -3265,6 +3335,21 @@ fn escape(ui: Ui) {
 }
 
 /// F6 and Shift+F6: moves the keyboard between the page, the address field and the sidebar.
+/// The active tab's page; in split view the pane that has the focus.
+fn active_page(ui: Ui) -> Option<ElementRef> {
+    let focused = read(ui, |b| b.model.active).flatten();
+    let page = ui.snap.with_untracked(|s| {
+        let shown = || s.views.iter().filter(|v| v.active);
+        shown().find(|v| Some(v.key) == focused).or_else(|| shown().next()).map(|v| v.key)
+    });
+    page.and_then(|key| REFS.with_borrow(|refs| refs.get(&(ui.window, key)).map(|(_, r)| *r)))
+}
+
+/// Gives the keyboard to the active tab's page.
+fn focus_page(ui: Ui) {
+    active_page(ui).into_iter().for_each(|r| r.command("focus", JsonValue::Null));
+}
+
 fn cycle_focus(ui: Ui, back: bool) {
     use browser_core::focus::{Region, next_region};
     let editing = ui.editing.get_untracked();
@@ -3275,8 +3360,7 @@ fn cycle_focus(ui: Ui, back: bool) {
     } else {
         Region::Page
     };
-    let page = ui.snap.with_untracked(|s| s.views.iter().find(|v| v.active).map(|v| v.key));
-    let page = page.and_then(|key| REFS.with_borrow(|refs| refs.get(&(ui.window, key)).map(|(_, r)| *r)));
+    let page = active_page(ui);
     let sidebar = ui.sidebar.get_untracked() && !ui.snap.with_untracked(|s| s.fullscreen);
     let to = next_region(from, back, page.is_some(), sidebar);
     if to != Region::Address && editing {
@@ -3284,7 +3368,7 @@ fn cycle_focus(ui: Ui, back: bool) {
     }
     match to {
         Region::Address => open_palette(ui),
-        Region::Page => page.into_iter().for_each(|r| r.command("focus", JsonValue::Null)),
+        Region::Page => focus_page(ui),
         Region::Sidebar => {
             let target = ui.snap.with_untracked(|s| {
                 let order = keyboard_order(s);
@@ -3417,6 +3501,32 @@ fn keep_placement(ui: Ui, here: WindowRef) {
     });
 }
 
+fn sidebar_swipe(ui: Ui, dx: f32, dy: f32) {
+    swipe_paused(ui);
+    let Some(shown) = BROWSERS.with_borrow_mut(|w| w.get_mut(&ui.window)?.swiped(dx, dy, std::time::Instant::now(), SIDEBAR_WIDTH)) else { return };
+    if !motion::reduced() {
+        ui.swipe_offset.set(shown);
+    }
+    peek::later(ui, crate::browser::swipe::SWIPE_GAP, move || swipe_paused(ui));
+}
+
+fn swipe_paused(ui: Ui) {
+    let landed = BROWSERS.with_borrow_mut(|w| w.get_mut(&ui.window)?.swipe_paused(std::time::Instant::now(), SIDEBAR_WIDTH, motion::reduced()));
+    let Some(landed) = landed else { return };
+    let from = match landed {
+        Ok((to, start)) => {
+            space_switch();
+            act(ui, |b| b.switch_space_by_user(to));
+            start
+        }
+        Err(shown) => shown,
+    };
+    ui.swipe_offset.set(from);
+    if from != 0. {
+        drop(ui.swipe_offset.spring(0., Spring::new(motion::ms(motion::SLIDE_TO)).damping_ratio(motion::SPRING_DAMPING)));
+    }
+}
+
 fn new_window(ui: Ui) {
     let (width, height) = read(ui, |b| (b.window().width, b.window().height)).unwrap_or_default();
     open_browser_window(Browser::window_row(&core(), SavedWindow { width, height, ..SavedWindow::default() }), None);
@@ -3424,7 +3534,13 @@ fn new_window(ui: Ui) {
 
 pub(crate) fn tear_off(ui: Ui, key: TabKey) {
     let mut torn = None;
-    act(ui, |b| torn = b.tear_off(key));
+    act(ui, |b| {
+        torn = b.tear_off(key);
+        if torn.is_some() {
+            let tab = crate::snapshot::view_tab(key);
+            webview::hand_off(&tab, &tab);
+        }
+    });
     if let Some((row, torn)) = torn {
         open_browser_window(row, Some(torn));
     }
@@ -3551,13 +3667,15 @@ fn new_ui(row: SavedWindow, torn: Option<browser_core::tabs::Torn>) -> Ui {
 }
 
 fn ui_for(window: u64, mut browser: Browser) -> Ui {
-    drop(run_on_main_thread(crate::webview::filters::prepare_builtin));
+    crate::webview::filters::prepare_builtin();
     browser.downloads = BROWSERS.with_borrow(|windows| windows.values().next().map(|b| b.downloads.clone())).unwrap_or_default();
-    let auto_hide = browser.auto_hide_sidebar() || browser.tabs_on_top();
+    let auto_hide = browser.auto_hide_sidebar() || browser.tab_placement != TabPlacement::Side;
     BROWSERS.with_borrow_mut(|windows| windows.insert(window, browser));
     let ui = Ui {
         window,
         chat: tarn_nsh_shared::assistant::Chat::new(),
+        calendar: tarn_nsh_shared::calendar::Calendar::new(),
+        live: tarn_nsh_shared::easels::LiveClips::new(),
         assistant: signal(false),
         open: signal(true),
         snap: signal(Snapshot::default()),
@@ -3567,6 +3685,7 @@ fn ui_for(window: u64, mut browser: Browser) -> Ui {
         over_tabs: stored(false),
         rested: signal(None),
         slide: motion::Slide::new(!auto_hide),
+        swipe_offset: animated_value(0.),
         panes: Default::default(),
         icons: signal(Default::default()),
         panel: signal(Panel::None),
@@ -3599,6 +3718,8 @@ fn ui_for(window: u64, mut browser: Browser) -> Ui {
         site_more: signal(false),
         css_host: signal(String::new()),
         css_error: signal(None),
+        script: signal(None),
+        script_error: signal(None),
         qr: signal(None),
         page_history: signal(None),
         keys_rev: signal(0),
@@ -3878,6 +3999,7 @@ fn browser_window(ui: Ui) -> AnyElement {
                 .child(prompt_bar(ui))
                 .child(themed(move || find_bar(ui)))
                 .child(content(ui))
+                .child(when(move || !full.get(), move || deck::bar(ui)))
                 .child(when(move || !full.get(), move || themed(move || tools::toast_bar(ui)))),
         )
         .child(when(move || ui.assistant.get() && !full.get(), move || themed(move || assistant::panel(ui))))
@@ -4011,29 +4133,6 @@ fn hide_closed_main(windows: &[Ui]) {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn the_engine_thread_reaches_the_web_view_filters_only_through_the_main_thread() {
-        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        let mut files = vec![src.join("ui.rs")];
-        files.extend(std::fs::read_dir(src.join("ui")).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "rs")));
-        for file in files {
-            let code = std::fs::read_to_string(&file).unwrap();
-            let body = code.find("#[cfg(test)]\nmod tests").map_or(code.as_str(), |end| &code[..end]);
-            for line in body.lines().filter(|l| l.contains("filters")) {
-                assert!(
-                    !(line.trim_start().starts_with("use ") && line.contains("webview::filters")),
-                    "{}: call the filters by path, inside run_on_main_thread: {line}",
-                    file.display()
-                );
-                assert!(
-                    !line.contains("filters::") || line.contains("run_on_main_thread("),
-                    "{}: glib's filter store is reached only on the GTK main thread: {line}",
-                    file.display()
-                );
-            }
-        }
-    }
-
     /// Every address field's glass keeps the field's own edge and Secure tint (threat model S29).
     #[test]
     fn address_fields_take_the_secure_glass() {

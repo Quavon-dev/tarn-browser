@@ -2,30 +2,39 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::*;
+use browser_core::layout::TabPlacement;
 
 impl Browser {
     pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
-        if self.tab_placement == browser_core::layout::TabPlacement::Top {
-            return self.toggle_tabs_on_top(cx);
+        if self.tab_placement != TabPlacement::Side {
+            TabPlacement::Side.save(&self.core.disk).ok();
+            return self.set_tab_placement(TabPlacement::Side, cx);
         }
         self.set_sidebar_open(!self.sidebar_open, cx);
     }
 
-    /// Tabs on top hide this window's sidebar without forgetting whether it was open.
     pub fn toggle_tabs_on_top(&mut self, cx: &mut Context<Self>) {
-        self.tab_placement = self.tab_placement.toggled(&self.core.disk);
-        let open = self.tab_placement == browser_core::layout::TabPlacement::Side && crate::prefs::sidebar_open(&self.core.disk);
+        let next = self.tab_placement.toggled(&self.core.disk);
+        self.set_tab_placement(next, cx);
+    }
+
+    pub fn toggle_gestures_bar(&mut self, cx: &mut Context<Self>) {
+        let next = self.tab_placement.toggled_to(TabPlacement::Gestures, &self.core.disk);
+        self.set_tab_placement(next, cx);
+    }
+
+    /// Tabs on top or behind the gestures bar hide this window's sidebar without forgetting
+    /// whether it was open.
+    pub fn set_tab_placement(&mut self, placement: TabPlacement, cx: &mut Context<Self>) {
+        if self.tab_placement == placement {
+            return;
+        }
+        self.tab_placement = placement;
+        let open = placement == TabPlacement::Side && crate::prefs::sidebar_open(&self.core.disk);
         self.slide_sidebar(open);
         self.close_peek(cx);
         self.hide_hover_card(cx);
         cx.notify();
-    }
-
-    /// Puts this window's tabs in the sidebar or on top, as Settings picks for every window.
-    pub fn set_tabs_on_top(&mut self, top: bool, cx: &mut Context<Self>) {
-        if (self.tab_placement == browser_core::layout::TabPlacement::Top) != top {
-            self.toggle_tabs_on_top(cx);
-        }
     }
 
     pub fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -202,7 +211,7 @@ impl Browser {
     }
 
     /// Makes the views of `profiles` again so their pages load with the profile's new style
-    /// script; with `chromium_only`, only Chromium views, which keep the script they were created
+    /// script or site scripts; with `chromium_only`, only Chromium views, which keep the script they were created
     /// with, while WebKit views take it on their next load. Windows never asks: its Chromium
     /// views are restyled in place.
     pub(crate) fn restart_views_of(&mut self, profiles: &[(bool, Id)], chromium_only: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -406,6 +415,7 @@ impl Browser {
             Some(rt) => {
                 rt.overrides.borrow_mut().clear();
                 rt.data.set_site_styles(&crate::themes::page_sheets(&core, private, profile_id));
+                rt.data.set_site_scripts(&[]);
                 if !private {
                     crate::zaps::forget(&own_store);
                     rt.data.set_rule_lists("zaps", None, false);

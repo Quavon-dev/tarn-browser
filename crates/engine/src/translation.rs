@@ -197,9 +197,8 @@ pub fn language_name(code: &str) -> String {
         .map_or_else(|| code.to_owned(), |name| name.to_string())
 }
 
-/// The shim's answer: a JSON array of translations, or an error text.
-#[cfg_attr(not(feature = "translation"), allow(dead_code))]
-fn parse(text: &str) -> Result<Vec<String>, TranslateError> {
+/// A translator's answer: a JSON array of translations, or an error text.
+pub fn parse(text: &str) -> Result<Vec<String>, TranslateError> {
     match serde_json::from_str(text) {
         Ok(texts) => Ok(texts),
         Err(_) if text == "not installed" => Err(TranslateError::NotInstalled),
@@ -232,6 +231,13 @@ mod tests {
         assert!(script.contains("n.data = ") && script.contains("Node.TEXT_NODE") && !script.contains("innerHTML"));
         assert!(script.contains(r#"["<b>x</b>","#), "{script}");
         assert!(script.contains("nodes[64 + i]"));
+    }
+
+    #[test]
+    fn a_translator_answer_is_texts_or_why_not() {
+        assert_eq!(parse(r#"["Hello"]"#), Ok(vec!["Hello".to_owned()]));
+        assert_eq!(parse("not installed"), Err(TranslateError::NotInstalled));
+        assert_eq!(parse("failed"), Err(TranslateError::Failed));
     }
 
     #[test]

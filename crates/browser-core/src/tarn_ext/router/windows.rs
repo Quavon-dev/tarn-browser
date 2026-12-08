@@ -9,7 +9,6 @@ use serde_json::{Value, json};
 use url::Url;
 
 use super::{Env, From, Out, Router, Sender, WINDOW_ID_CURRENT};
-use crate::tarn_ext::manifest::package_path;
 
 const WINDOW_NONE: i64 = -1;
 const BASE: i64 = 1 << 30;
@@ -99,7 +98,7 @@ impl Router {
             .and_then(Value::as_str)
             .and_then(|u| base.join(u).ok())
             .filter(|u| u.scheme() == base.scheme() && u.host() == base.host() && u.query().is_none() && u.fragment().is_none());
-        let path = url.and_then(|u| package_path(u.path()));
+        let path = url.as_ref().and_then(crate::tarn_ext::resources::file_of);
         if path.is_none() || path != options {
             return Err("only the extension's own options page can be opened as a window.".to_owned());
         }

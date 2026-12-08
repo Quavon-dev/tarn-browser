@@ -46,20 +46,6 @@ Reference: `crates/app/src/onboarding.rs` (`arrow_keys`, `setup_tab`), `crates/a
 
 - [ ] Linux — the arrow keys move and pick (`nsh-shared/src/tour.rs`); keeping Tab inside setup needs NSH: nsh-base 0.5 has no inert or focus-scope prop, and `key_focus::is_stop` in `nsh-platform-linux` checks only a view's own `can_target` and visibility
 
-### Page translation (2026-12-05)
-
-What it does: on a page whose declared language is none of the user's, a notice offers to translate
-it on the device, never under Lockdown; nothing about the page leaves the device.
-Shared API: `engine::translation::{offer, language, Step, MAX_NODES, MAX_CHARS, BATCH}`.
-Reference: `crates/app/src/translate.rs`, `crates/engine/src/translation.rs` and
-`translation.swift` (Apple's Translation framework, installed language packs only).
-
-- [x] macOS
-- [x] Windows — a documented gap, `docs/windows-plan.md`
-- [x] Linux — a documented gap, `docs/nsh-plan.md`
-- [x] iOS — builds with the `translation` feature, in the client world, as on macOS
-- [ ] Android — needs the page text read and written back outside the page's world: androidx.webkit 1.18.0's execution worlds (`JS_INJECTION_IN_FRAME_AND_WORLD`, as the extension code uses) look like the route; not yet checked that a script there can rewrite text unseen by the page, then `TranslationManager` for installed language pairs only
-
 ### Saving a PDF shown in the page (2026-12-05)
 
 What it does: a PDF opened as the page shows in the browser's viewer, and the viewer's save button
@@ -69,7 +55,7 @@ Reference: `crates/engine/src/delegates.rs` (`save_shown_pdf`).
 
 - [x] macOS
 - [ ] Windows — not checked against Chromium's PDF viewer
-- [ ] Linux — saves and names the file (`engine::downloads::shown_pdf_name`) on Fedora 43 (WebKitGTK 2.54), recorded in `docs/nsh-plan.md`; the Debian, Ubuntu and Arch packages are not yet checked
+- [x] Linux — saves and names the file on Fedora 43, Debian 13, Ubuntu 26.04 and Arch, recorded in `docs/nsh-plan.md`
 - [x] iOS — a documented gap, `docs/mobile-plan.md`
 - [x] Android — a documented gap, `docs/mobile-plan.md`
 
@@ -109,22 +95,6 @@ Reference: `crates/app/src/browser.rs` (`open_urls`).
 - [x] iOS — no change needed: iOS receives no web links
 - [x] Android — no change needed: `Host.LINKS` holds links until the shell is active
 
-### The space swipe follows the fingers (2026-12-05)
-
-What it does: a two-finger swipe over the sidebar moves the space list with the fingers and springs
-back or on to the next space when they lift, instead of switching once a step is reached.
-Shared API: `browser_core::gesture::{SLOP, SWITCH_SHARE}`.
-Reference: `crates/app/src/gestures.rs` (`follow`).
-
-- [x] macOS
-- [x] Windows
-- [ ] Linux — `linux/src/browser/swipe.rs` ends a gesture after 200 ms without scrolling, because
-  NSH 0.5 drops GDK's scroll-stop event before `on_wheel` (`nsh-platform-linux` `input.rs` passes
-  `WheelInput::Stop` only to its own scroll views); needs that event in `WheelEvent` upstream, then
-  the list offset following the deltas
-- [x] iOS — touch clients swipe with their own gestures layout
-- [x] Android — as iOS
-
 ### Inline completion wherever the caret is (2026-12-05)
 
 What it does: the address field completes to a visited page after any typed character, a paste
@@ -153,8 +123,8 @@ Reference: `crates/app/src/tear_off.rs`, `crates/app/src/link_peek.rs` (`link_pe
   `linux/src/ui.rs` (`open_window`), `linux/src/browser/link_peek.rs` and the mini window load the
   page again; GTK 4 can reparent the widget, so this needs a way in NSH or `linux/src/webview` to
   give one component's view to another
-- [ ] iOS — Open in Tarn of the mini window (`mobile/app/src/mini_window.rs`, `mini_to_tab`) and Open in Tab of a link peek (`mobile/app/src/link_peek.rs`, `peek_to_tab`) load the page again, so a peeked page's dialog is declined instead of moving to a tab with it; the `TarnWebView` inner could be re-keyed to the new tab's component
-- [ ] Android — as iOS; `MiniActivity` is a separate Activity, so its WebView would move between Activities; a peek's view stays in the same Activity
+- [ ] iOS — Open in Tarn of the mini window moves its live page; Open in Tab of a link peek (`mobile/app/src/link_peek.rs`, `peek_to_tab`) loads the page again, so a peeked page's dialog is declined instead of moving to a tab with it; the `TarnWebView` inner could be re-keyed to the new tab's component
+- [ ] Android — Open in Tarn of the mini window adopts its live page and history; Open in Tab of a link peek loads the page again, as on iOS
 
 ### Drag bookmarks in the sidebar (2026-12-05)
 
@@ -169,35 +139,6 @@ Reference: `crates/app/src/sidebar.rs` (`bookmark_drag`, `DraggedBookmark`), `cr
 - [x] Linux — Move Up and Move Down in the Library's Move to Folder editor
 - [ ] iOS — pointer drag and Move Up and Move Down are done; a touch long-press drag needs NSH: nsh 0.5 `PanActivation` has no long-press start
 - [ ] Android — as iOS
-
-### Bookmarks in the sidebar and a Library that stays open (2026-12-03)
-
-What it does: the sidebar lists the profile's bookmarks under a folded Bookmarks header, folders
-open in place and a page opens in a tab; Ctrl-click or Ctrl-Enter in the Library opens an item and
-keeps the Library open.
-Shared API: `browser_core::bookmarks::{sidebar_rows, SidebarRow}`, `browser_core::prefs::SIDEBAR_BOOKMARKS`,
-`palette::Command::SidebarBookmarks`, `store::Store::bookmarks_signature`.
-Reference: `crates/app/src/sidebar.rs` (`bookmarks`), `crates/app/src/library.rs` (`open_and_stay`),
-`linux/src/ui/chrome.rs` (`bookmarks`), `linux/src/browser/sidebar.rs` (`sidebar_bookmarks`).
-
-- [x] macOS
-- [x] Windows
-- [ ] Linux — the sidebar bookmarks exist; keeping the Library open on Ctrl-click needs NSH: nsh-base 0.5 `Button` drops the modifier keys of a press
-- [x] iOS
-- [x] Android — same code in `mobile/app`
-
-### Page menu with the page on top (2026-12-04)
-
-What it does: the page menu starts with the site, its Shield level and a star that saves it, then
-Share, Copy Link, Reader and Find as big buttons and the tab actions as one row; Capture and the
-less used items sit one step deeper, under Capture and More. On wide windows it is a card under or
-above the menu button.
-Shared API: none beyond what the old menu called; the structure is in `mobile/app/src/ui/menu.rs`.
-Reference: `mobile/app/src/ui/menu.rs`, `mobile/app/tests/page_menu.rs`.
-
-- [ ] Linux — its own page menu in `linux/src/ui/panels.rs` and `linux/src/ui/tools.rs`
-- [x] iOS
-- [x] Android
 
 ### Haptics on desktop trackpads (2026-12-03)
 
@@ -242,26 +183,19 @@ from `mobile/android/rust/src/system.rs`.
   `ios.infoPlist`, so it needs packager support or a step after packaging; then call
   `UIApplication.setAlternateIconName` from `mobile/ios/src/system.rs` and from `set_app_icon`
 
-### Subframe scripts and a worker background for extensions (2026-12-03)
+### A worker background for extensions (2026-12-03)
 
-What it does: extensions that need them install and work: `scripting.executeScript`, `insertCSS` and
-`removeCSS` in subframes (`frameIds`, `allFrames`), and a background that runs as a worker rather than
-a hidden page. Content scripts in subframes (`all_frames`), `permissions`, `chrome.windows` for an
-extension's own pages and `chrome.offscreen` are done on every client (`docs/threat-model.md` S18);
-`world: "MAIN"` scripts and uBlock Origin Lite's rules stay as S18 records them.
-Shared API: `browser_core::tarn_ext::router` (`injection` refuses all but frame 0, `TOP_FRAME_ONLY`),
-`engine::tarn_ext::{ScriptRun, ExtensionView::run_extension_script}` for the engine hook.
-Reference: the top-frame run in `linux/src/webview/ext.rs` (`run`), `mobile/android/rust/src/tarn_ext.rs`
-and `mobile/ios/src/tarn_ext.rs`, which every client does in the view's top frame today.
+What it does: an extension whose manifest asks for a background service worker gets one, rather than
+a hidden page. Everything else S18 lists for extensions, subframe scripts included, is done (Linux
+runs scripts in the top frame only, `docs/nsh-plan.md`).
+Shared API: `browser_core::tarn_ext::manifest` (the background), `engine::tarn_ext`.
+Reference: the hidden-page background every client runs today.
 
-Subframe scripts need a hook that addresses one frame and a map from the router's `FrameId` to it on
-each client; every client's hook evaluates in the top frame only.
-
-- [ ] macOS — WebKit and Chromium hooks in `crates/engine`
-- [ ] Windows — Chromium hook in `crates/engine`
-- [ ] Linux — `linux/src/webview/ext.rs` evaluates on the view, with no frame
-- [ ] iOS — `mobile/ios`
-- [ ] Android — `mobile/android`
+- [ ] macOS
+- [ ] Windows
+- [ ] Linux
+- [ ] iOS
+- [ ] Android
 
 The worker background stays open on every client for a reason S18 turns on: Shield and an install's
 rule lists do not see a service worker's requests on Android (`docs/mobile-plan.md`, "WebSocket and
@@ -294,21 +228,22 @@ Reference: `crates/app/src/link_peek.rs` (`open_mini_window`, `link_peek_to_tab`
   (`nsh.json` may not set `UIApplicationSceneManifest`)
 - [x] Android
 
-### Gestures layout (2026-12-01)
+### Ask by voice (2026-12-07)
 
-What it does: a full-screen layout for touch: one bar with the stacked tabs, a New Tab pill and the
-menu; swipes on it change tabs, open a deck of tab cards or tuck the bar away, and a card dragged up
-out of the deck closes its tab, with haptics and Reduce Motion fades.
-Shared API: `browser_core::layout::Layout::Gesture`, `browser_core::gesture` (swipe and deck decisions,
-`Stills` for in-memory previews).
-Reference: `mobile/app/src/ui/gesture/`.
+What it does: holding the assistant's microphone button records a question, recognised on the
+device only and put into the question field; nothing is sent until Send, never in a private space,
+a burner tab or on a Lockdown page (threat model S41).
+Shared API: `browser_core::voice::Voice`, `engine::listen::{listen, stop, Heard}`; NSH clients
+`assistant::Host::{listens, listen, stop_listening}`.
+Reference: `crates/app/src/assistant.rs`, `crates/engine/src/listen.rs`, `mobile/ios/src/system.rs`.
 
+- [x] macOS
+- [ ] Windows — an offline recogniser (SAPI dictation) behind `engine::listen`
+- [x] Linux — a documented gap, `docs/nsh-plan.md` §6
 - [x] iOS
-- [x] Android — same code in `mobile/app`; built, not yet run on an emulator
-- [ ] Linux — a touchscreen layout in `linux/src/ui.rs` behind the same setting, if Linux tablets are
-  to get it; NSH pans and haptics are the same calls
-- [ ] macOS — no touchscreen; decide whether trackpad swipes on a compact bar are wanted
-- [ ] Windows — as macOS, for touchscreen PCs
+- [ ] Android — `createOnDeviceSpeechRecognizer` (API 31+) needs the `RECORD_AUDIO` permission, which
+  Tarn does not hold; it would also let pages the user allows use the microphone, so a maintainer
+  decides first (hard rule 7)
 
 ### Installed browser icons in first-run setup on Windows (2026-11-29)
 
@@ -319,35 +254,6 @@ Reference: `crates/app/src/onboarding.rs` (`installed_icons`), `engine::app_icon
 
 - [ ] Windows — `engine::app_icon_png` in `crates/engine/src/host_windows.rs` returns `None`; it
   needs the browsers' registered executables (`StartMenuInternet`) and their icons
-
-### Install an extension from a folder (2026-11-29)
-
-What it does: Settings › Extensions & AI installs an unpacked extension folder through the same consent as a
-.zip, .crx or .xpi file.
-Shared API: `browser_core::extensions::Install::File` with a directory, packed by
-`browser_core::ext_package::zip_folder`.
-Reference: `crates/app/src/settings/extensions.rs` (macOS and Windows).
-
-- [x] Linux
-- [ ] iOS — NSH's file dialogs fail on iOS and Android, so this needs a folder-pick hook in the shared extensions pane and a copy of the folder tree, with the same validation
-- [ ] Android — as iOS
-
-### Toolbar in the sidebar and auto-hide on tablets (2026-11-28)
-
-What it does: Settings › Appearance › Layout › Design puts the address field at the top of the
-sidebar (Sidebar), in a bar above the page (Classic) or in a slimmer bar (Compact); the sidebar
-toggle, Back, Forward and Reload stay at the top of the shown sidebar in all three. Hide sidebar
-automatically slides the hidden sidebar in at the window's edge.
-Shared API: `browser_core::prefs::{SIDEBAR_TOOLBAR, COMPACT_TOOLBAR}`.
-Reference: `crates/app/src/sidebar.rs` (`content`), `crates/app/src/toolbar.rs` (`sidebar_address`,
-`history`), `linux/src/ui/chrome.rs`.
-
-- [x] Windows — same code in `crates/app`
-- [x] Linux
-- [ ] iOS, Android — the tablet Mac layout keeps the address in the toolbar and offers no Design
-  choice: the sidebar header needs room for Split View, Share and the extensions the toolbar holds,
-  and the address field must raise the on-screen keyboard under a field at the top; the Mac layout
-  also has no automatic hiding of the sidebar yet
 
 ### End a stuck page process on Windows and with Chromium on macOS (2026-11-28, 35d20ac2)
 
@@ -360,8 +266,8 @@ Reference: `crates/app/src/memory.rs` (`end_stray_process`), `crates/platform/sr
 - [ ] Windows — `end_stray_process` is a no-op: not verified whether CEF ends a looping renderer once its
   browser closes. If it does not, apply the macOS rule to the renderer (Chromium's `--type=renderer` process of
   `tarn.exe`) and add `started`, `executable` and `kill` for Windows to `platform::memory`
-- [ ] macOS with Chromium — the same question for the Chromium renderer helper; `should_end` ends only
-  `com.apple.WebKit.WebContent`
+- [x] macOS with Chromium — CEF ends a looping renderer within about two seconds of its tab closing,
+  also with another Chromium tab open; Tarn's check also ends `tarn Helper (Renderer)` as a fallback
 - [x] Linux — a documented gap, `docs/nsh-plan.md`
 - [x] iOS — a documented gap, `docs/mobile-plan.md`
 - [x] Android — a documented gap, `docs/mobile-plan.md`
@@ -411,17 +317,6 @@ Reference: `crates/app/src/agent.rs`, `crates/app/src/settings/ai.rs`.
 - [x] iOS — a documented gap, `docs/mobile-plan.md`
 - [x] Android — a documented gap, `docs/mobile-plan.md`
 
-### Portable download (2026-11-24)
-
-What it does: a download that runs without installing and keeps all its data in a `Data` folder
-beside the executable, with a command-line install for the regular build.
-Shared API: `browser_core::portable_dir` (a `tarn-portable` file beside the executable), used by
-`browser_core::data_dir`; Windows only so far.
-Reference: `.github/workflows/release.yml` (`windows` job, portable zip; `assets` job,
-`install.ps1`), `crates/platform/src/updater/windows.rs` (portable updater), `packaging/homebrew/`.
-
-- [ ] Linux — `portable_dir` is on for Linux and refuses a folder the user does not own or others can write; `single_instance` is keyed on the data folder; still missing: the release archive in `linux/packaging/build-all.sh` and how WebKitGTK 6 is bundled
-
 ### Client certificate picker (2026-11-23)
 
 What it does: when the page's own site asks for a TLS client certificate, a tab-modal prompt lists
@@ -438,10 +333,8 @@ Reference: `crates/engine/src/delegates.rs` (`auth_challenge`, `keychain_identit
 - [x] Windows — same code in `crates/app` and the Chromium engine
 - [ ] Linux — WebKitGTK's `AuthenticationRequest` gives no list of accepted issuers (webkit6 0.6.1), and keeping key files per profile would store private keys in Tarn's data folder; a file picked for each request stores nothing but needs a maintainers' decision
 - [ ] iOS — an iOS app can use only certificates in its own keychain, so this needs a way to import one into Tarn first
-- [ ] Android — `onReceivedClientCertRequest` with `KeyChain.choosePrivateKeyAlias`, only for the
-  page's own site; `ClientCertRequest.proceed` makes WebView keep the choice for that host and port
-  across the app, so per-profile and private-space behaviour needs `WebView.clearClientCertPreferences`,
-  checked on a device
+- [x] Android — the system `KeyChain` picker, a pick kept per saved profile, host and port until
+  Tarn quits, asked each time in private and burner tabs
 
 ### New Private Window and New Burner Window from the Dock (2026-11-19)
 
@@ -455,16 +348,3 @@ Reference: `crates/app/src/lib.rs` (`set_dock_menu`), `crates/app/src/shared.rs`
 - [ ] iOS — NSH 0.5's `SceneDelegate` handles no Home Screen quick action (`windowScene:performActionForShortcutItem:completionHandler:`, `UISceneConnectionOptions.shortcutItem`); needs an NSH change
 - [x] Android — launcher shortcuts
 
-### Group and folder icons (2026-11-17)
-
-What it does: a tab group or folder can show one of 20 symbols or one emoji in place of its letter
-or folder glyph ("Change Icon…" in its menu); Clean Up gives each group it makes its category's icon.
-Shared API: `browser_core::icon::{SYMBOLS, parse, set_group, set_folder}`, `Group::icon`,
-`Folder::icon`; Clean Up through `browser_core::cleanup::apply`.
-macOS reference: `crates/app/src/sidebar.rs` (`chosen_icon`, `icon_picker`, `group_avatar`),
-`crates/app/src/groups.rs` (`begin_icon`, `set_icon`), `crates/app/src/browser/context.rs` (`Cmd::ChangeIcon`).
-
-- [x] Windows — same code in `crates/app`; no Emoji & Symbols button, since GPUI cannot open the Windows emoji panel
-- [x] Linux — `linux/src/ui.rs` `folder_icon`, `linux/src/ui/panels.rs` `icon_choice`, `linux/src/ui/groups.rs` `badge` and the group panel
-- [ ] iOS — the tablet layout has them; the phone and Touch layouts have no folders or tab groups yet
-- [ ] Android — as iOS

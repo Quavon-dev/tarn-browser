@@ -59,6 +59,8 @@ struct Tab {
     /// Files this view showed through `load_file`; only they get Open File's credit (S6).
     opened_files: RefCell<std::collections::HashSet<Url>>,
     agent_gate: RefCell<Option<crate::agent_scripts::Gate>>,
+    /// Every download is refused before anything is written (`WebView::refuse_downloads`).
+    no_downloads: Cell<bool>,
     /// The main-frame navigation under way started in the shell, so its redirects may reach a
     /// private address (S10).
     shell_chain: Cell<bool>,
@@ -1444,12 +1446,12 @@ wrap_download_handler! {
 
     impl DownloadHandler {
         fn can_download(&self, _browser: Option<&mut Browser>, _url: Option<&CefString>, _request_method: Option<&CefString>) -> i32 {
-            1
+            i32::from(tab(self.id).is_none_or(|t| !t.no_downloads.get()))
         }
 
         // Returning 1 without running the callback cancels; 0 would hand the download to Chrome.
         fn on_before_download(&self, browser: Option<&mut Browser>, download_item: Option<&mut DownloadItem>, suggested_name: Option<&CefString>, callback: Option<&mut BeforeDownloadCallback>) -> i32 {
-            if let (Some(tab), Some(item), Some(callback)) = (tab(self.id), download_item, callback) {
+            if let (Some(tab), Some(item), Some(callback)) = (tab(self.id).filter(|t| !t.no_downloads.get()), download_item, callback) {
                 let page = browser.and_then(|b| b.main_frame()).and_then(|f| Url::parse(&CefString::from(&f.url()).to_string()).ok());
                 let sink = tab.downloads.get().cloned().unwrap_or_else(|| tab.sink.borrow().clone());
                 tab.downloads_asked.borrow_mut().insert(item.id());
@@ -2363,6 +2365,9 @@ struct Inner {
     handover: RefCell<Option<String>>,
     /// The profile's site style sheets when the view was created (`DataStore::set_site_styles`).
     site_styles: Option<String>,
+    /// The profile's site scripts when the view was created (`DataStore::set_site_scripts`).
+    #[cfg(target_os = "macos")]
+    site_scripts: RefCell<Vec<String>>,
     gated: Cell<bool>,
     /// The profile's hold while its extensions' network rules load (`DataStore::hold_loads`).
     extension_rules: crate::load_gate::LoadGate,
@@ -2380,6 +2385,7 @@ impl WebView {
         }
         super::cookies::attach(data);
         let inner = Self::inner(host, String::new(), String::new(), data.site_styles(), data.extension_rules_gate(), sink);
+        *inner.site_scripts.borrow_mut() = data.site_scripts();
         inner.tab.inspectable.set(inspectable);
         let _ = inner.tab.downloads.set(data.downloads());
         let weak = Rc::downgrade(&inner);
@@ -2414,6 +2420,7 @@ impl WebView {
         tab.filtered.set(opener.filtered.get());
         tab.inspectable.set(opener.inspectable.get());
         *tab.agent_gate.borrow_mut() = opener.agent_gate.borrow().clone();
+        tab.no_downloads.set(opener.no_downloads.get());
         if let Some(downloads) = opener.downloads.get() {
             let _ = tab.downloads.set(downloads.clone());
         }
@@ -2512,6 +2519,7 @@ impl WebView {
             shell_load: RefCell::new(None),
             opened_files: RefCell::default(),
             agent_gate: RefCell::default(),
+            no_downloads: Cell::new(false),
             shell_chain: Cell::new(false),
             last_find: RefCell::new(String::new()),
             select_first: Cell::new(None),
@@ -2590,6 +2598,8 @@ impl WebView {
             first_link: Cell::new(false),
             handover: RefCell::new(None),
             site_styles,
+            #[cfg(target_os = "macos")]
+            site_scripts: RefCell::default(),
             gated: Cell::new(false),
             extension_rules,
             dead: Cell::new(false),
@@ -2715,7 +2725,11 @@ impl WebView {
             let page_world = !self.0.tab.lockdown_view.get();
             #[cfg(target_os = "macos")]
             let page_world = false;
-            if self.0.site_styles.is_some() || handover.is_some() || page_world || tarn {
+            #[cfg(target_os = "macos")]
+            let site_scripts = self.0.site_scripts.borrow().clone();
+            #[cfg(windows)]
+            let site_scripts = if page_world { crate::data_store_windows::site_scripts_of(&self.0.tab.profile) } else { Vec::new() };
+            if self.0.site_styles.is_some() || handover.is_some() || page_world || tarn || !site_scripts.is_empty() {
                 // The page agent runs new-document scripts only once the Page domain is enabled.
                 steps.push(("Page.enable", "{}".into(), None));
             }
@@ -2725,6 +2739,11 @@ impl WebView {
                     handover_step = Some(steps.len());
                 }
                 steps.push((ADD_SCRIPT, format!("{{\"source\":{},\"worldName\":\"tarn\"}}", js_string(&source)), None));
+            }
+            // The user's own scripts (S34), in a world of their own; never in a Lockdown view.
+            for source in site_scripts {
+                let world = crate::page_scripts::SITE_SCRIPT_WORLD;
+                steps.push((ADD_SCRIPT, format!("{{\"source\":{},\"worldName\":\"{world}\"}}", js_string(&source)), None));
             }
             // Page-world scripts, as WebKit's: they must change what the page itself sees. Both are
             // compiled in and hold no bridge to the shell (S24).
@@ -2864,6 +2883,10 @@ impl WebView {
         *self.0.tab.agent_gate.borrow_mut() = gate;
     }
 
+    pub fn refuse_downloads(&self) {
+        self.0.tab.no_downloads.set(true);
+    }
+
     pub fn agent(&self, source: &str, done: impl Fn(String) + 'static) {
         self.read_isolated(source, done);
     }
@@ -2958,6 +2981,14 @@ impl WebView {
 
     pub fn media_state(&self, done: impl Fn(String) + 'static) {
         self.read_isolated(&crate::page_scripts::media_state_script(), done);
+    }
+
+    pub fn meet_chat(&self, done: impl Fn(String) + 'static) {
+        self.read_isolated(&crate::page_scripts::meet_chat_script(), done);
+    }
+
+    pub fn meet_send(&self, text: &str, done: impl Fn(String) + 'static) {
+        self.read_isolated(&crate::page_scripts::meet_send_script(text), done);
     }
 
     /// Only `play` runs as the user's gesture, which the page needs to start media; a pause or seek
@@ -3675,6 +3706,11 @@ impl WebView {
 
     pub fn zoom(&self) -> f64 {
         self.browser_host().map_or(1.0, |h| 1.2f64.powf(h.zoom_level()))
+    }
+
+    /// The page's pinch zoom; 1 under Lockdown, where no script of Tarn's runs.
+    pub fn page_scale(&self, done: impl Fn(f64) + 'static) {
+        self.read_isolated(crate::page_scripts::PAGE_SCALE, move |answer| done(crate::page_scripts::page_scale(&answer)));
     }
 
     pub fn page_colour(&self) -> Option<u32> {

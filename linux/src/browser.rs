@@ -4,6 +4,7 @@
 pub mod blocking;
 pub mod bookmarks;
 mod capture;
+pub mod deck;
 mod devtools;
 pub mod extensions;
 mod fullscreen;
@@ -124,7 +125,7 @@ impl ToastAction {
     pub fn label(&self) -> &'static str {
         match self {
             ToastAction::Undo(_) | ToastAction::RestoreDownloads(_) => "Undo",
-            ToastAction::UndoSort(_) => "Undo Sort",
+            ToastAction::UndoSort(undo) => undo.1.label(),
             ToastAction::Reveal(_) => "Show in Folder",
             ToastAction::Notification(_) => "Open",
         }
@@ -172,6 +173,8 @@ pub struct Browser {
     pub typed_in: HashSet<TabKey>,
     pub keeping: HashMap<TabKey, (std::time::Instant, bool)>,
     pub player: browser_core::media::Player,
+    /// The chat of a Meet call the mini-player shows (S37).
+    pub meet: Option<(TabKey, browser_core::page_ops::MeetChat)>,
     /// The tab and committed address Insert Snippet opened on.
     snippet_page: Option<(TabKey, String)>,
     pub find_after_load: Option<TabKey>,
@@ -204,7 +207,14 @@ pub struct Browser {
     pub guard_since: std::time::Instant,
     pub link_peek: Option<link_peek::LinkPeek>,
     pub switcher: Option<browser_core::switcher::Switcher>,
+    pub deck: Option<deck::Deck>,
+    pub bar_swipe: deck::BarSwipe,
     pub peek_outbox: Vec<(&'static str, Value)>,
+    /// Whether the sidebar calendar is on in a profile, by the settings revision it was read at.
+    pub calendar_shown: std::cell::Cell<Option<(Id, u64, bool)>>,
+    /// The page Summarise read in the peek, for the window's chat to summarise.
+    pub peek_summary: Option<(browser_core::assistant::Origin, browser_core::assistant::Pill)>,
+    pub(crate) clip: Option<browser_core::easel::PendingClip>,
     pub page_fullscreen: browser_core::fullscreen::PageFullScreen,
     pub window_request: Option<nsh_core::desktop::WindowMode>,
     window_mode: nsh_core::desktop::WindowMode,
@@ -309,6 +319,7 @@ impl Browser {
             typed_in: HashSet::new(),
             keeping: HashMap::new(),
             player: Default::default(),
+            meet: None,
             snippet_page: None,
             find_after_load: None,
             swipe: Default::default(),
@@ -333,7 +344,12 @@ impl Browser {
             guard_since: std::time::Instant::now(),
             link_peek: None,
             switcher: None,
+            deck: None,
+            bar_swipe: Default::default(),
             peek_outbox: Vec::new(),
+            calendar_shown: std::cell::Cell::new(None),
+            peek_summary: None,
+            clip: None,
             page_fullscreen: Default::default(),
             window_request: None,
             window_mode: Default::default(),
@@ -542,6 +558,7 @@ impl Browser {
     pub fn open_tab(&mut self, url: &str, opened: Opened) -> Option<TabKey> {
         let key = self.model.open_tab(&self.core, url, None, opened, self.tab_placement)?;
         self.model.reload_space(&self.core);
+        self.deck = None;
         self.activate(key);
         Some(key)
     }
@@ -1102,10 +1119,6 @@ impl Browser {
         self.tab_placement == browser_core::layout::TabPlacement::Top
     }
 
-    pub fn toggle_tabs_on_top(&mut self) {
-        self.tab_placement = self.tab_placement.toggled(&self.core.disk);
-    }
-
     pub fn auto_hide_sidebar(&self) -> bool {
         !self.setting_off(AUTO_HIDE_SIDEBAR)
     }
@@ -1298,7 +1311,9 @@ impl Browser {
                 }
             }
             link_peek::PEEK_EVENT => self.open_link_peek(key, &text("url")),
-            "article" | "pageText" | "textFound" | "picked" | "mediaState" | "pageKeep" | "liveItems" | "pageSource" => self.on_script_event(key, name, data),
+            "article" | "pageText" | "textFound" | "picked" | "mediaState" | "meetChat" | "pageKeep" | "liveItems" | "pageSource" => {
+                self.on_script_event(key, name, data)
+            }
             "iconLinks" => self.on_icon_event(key, data, None),
             "shielded" => self.on_shielded(key, data),
             "process" => {

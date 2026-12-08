@@ -5,7 +5,6 @@
 //! dynamic rules (kept in the store) and session rules (kept in memory) it adds. Every rule goes
 //! through `shield::dnr`, and the static, dynamic and session rules count against one set of caps.
 
-use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde_json::{Value, json};
@@ -24,12 +23,25 @@ pub(super) struct Dnr {
     all: Rules,
     /// The package tree the stored `enabled` list belongs to.
     tree: String,
+    /// The stored enabled rulesets, or dynamic rules, could not be read back, so no call may write over them.
+    enabled_unread: bool,
+    dynamic_unread: bool,
 }
 
 impl Dnr {
     pub(super) fn new(rulesets: Vec<(String, String, bool)>, fixed: Rules) -> Self {
         let enabled = rulesets.iter().filter(|r| r.2).map(|r| r.0.clone()).collect();
-        Dnr { rulesets, enabled, all: fixed.clone(), fixed, dynamic: Vec::new(), session: Vec::new(), tree: String::new() }
+        Dnr {
+            rulesets,
+            enabled,
+            all: fixed.clone(),
+            fixed,
+            dynamic: Vec::new(),
+            session: Vec::new(),
+            tree: String::new(),
+            enabled_unread: false,
+            dynamic_unread: false,
+        }
     }
 
     fn combined(fixed: &Rules, dynamic: &[Value], session: &[Value]) -> Result<Rules, String> {
@@ -53,6 +65,8 @@ impl Dnr {
         Ok((wanted.into_iter().map(|r| r.0.clone()).collect(), fixed))
     }
 }
+
+const UNREAD: &str = "the rules this extension stored could not be read, so they are left as they are";
 
 fn bytes(rules: &[Value]) -> usize {
     serde_json::to_string(rules).map_or(usize::MAX, |s| s.len())
@@ -88,18 +102,27 @@ impl Router {
     /// they do not fit with the static rules, until a call makes room.
     pub fn load_dnr(&mut self, install_id: &str, store: &Store, tree: &str) {
         let (Some(dir), Some(d)) = (self.installs.get(install_id).map(|i| i.dir.clone()), self.dnr.get_mut(install_id)) else { return };
-        let Ok(items) = store.extension_storage(self.profile, &Store::rules_key(install_id)) else { return };
-        let items: BTreeMap<String, Value> = items.into_iter().filter_map(|(k, v)| Some((k, serde_json::from_str(&v).ok()?))).collect();
         d.tree = tree.to_owned();
-        let stored = items.get("enabled").filter(|e| e["tree"] == tree).and_then(|e| e["ids"].as_array());
-        let ids: Option<Vec<String>> = stored.map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect());
-        if let Some(ids) = ids
-            && let Ok((enabled, fixed)) = d.enabled_rules(&dir, &ids)
-        {
-            (d.enabled, d.fixed) = (enabled, fixed);
+        let Ok(items) = store.extension_storage(self.profile, &Store::rules_key(install_id)) else {
+            (d.enabled_unread, d.dynamic_unread) = (true, true);
+            return;
+        };
+        let parsed = |key: &str| items.iter().find(|(k, _)| k == key).map(|(_, v)| serde_json::from_str::<Value>(v).ok());
+        match parsed("enabled") {
+            Some(Some(e)) if e["tree"] == tree => {
+                let ids: Option<Vec<String>> = e["ids"].as_array().and_then(|a| a.iter().map(|v| v.as_str().map(str::to_owned)).collect());
+                match ids.map(|ids| d.enabled_rules(&dir, &ids)) {
+                    Some(Ok((enabled, fixed))) => (d.enabled, d.fixed) = (enabled, fixed),
+                    _ => d.enabled_unread = true,
+                }
+            }
+            Some(None) => d.enabled_unread = true,
+            _ => {}
         }
-        if let Some(Value::Array(dynamic)) = items.get("dynamic") {
-            d.dynamic.clone_from(dynamic);
+        match parsed("dynamic") {
+            Some(Some(Value::Array(dynamic))) => d.dynamic = dynamic,
+            Some(_) => d.dynamic_unread = true,
+            None => {}
         }
         d.all = Dnr::combined(&d.fixed, &d.dynamic, &d.session).unwrap_or_else(|_| d.fixed.clone());
     }
@@ -149,6 +172,8 @@ impl Router {
                 let kept = if call.ends_with("SessionRules") { &d.session } else { &d.dynamic };
                 return Ok((kept.iter().filter(|r| wanted.is_empty() || rule_id(r).is_some_and(|id| wanted.contains(&id))).cloned().collect(), Vec::new()));
             }
+            "updateEnabledRulesets" if d.enabled_unread => return Err(UNREAD.to_owned()),
+            "updateDynamicRules" if d.dynamic_unread => return Err(UNREAD.to_owned()),
             "updateEnabledRulesets" => {
                 only(arg, &["enableRulesetIds", "disableRulesetIds"])?;
                 let (enable, disable) = (

@@ -7,6 +7,7 @@ import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.util.Log;
 import android.webkit.ValueCallback;
@@ -102,6 +103,15 @@ abstract class ShellActivity extends Activity {
     }
 
     @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
+        if (requestCode == Calendars.ASK) {
+            Calendars.answered(results.length == 0 ? null : results[0] == PackageManager.PERMISSION_GRANTED);
+            return;
+        }
+        super.onRequestPermissionsResult(requestCode, permissions, results);
+    }
+
+    @Override
     protected void onDestroy() {
         if (chosen != null) chosen.onReceiveValue(null);
         chosen = null;
@@ -109,6 +119,7 @@ abstract class ShellActivity extends Activity {
             Host.activity = null;
             Host.ownerPromptGone();
             Folders.answered(null);
+            Calendars.answered(null);
         }
         destroyShell();
         super.onDestroy();

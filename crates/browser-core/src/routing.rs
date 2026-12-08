@@ -21,9 +21,58 @@ pub fn route(rules: &[SpaceRule], url: &Url, from_private: bool) -> Option<Id> {
         .map(|(_, space_id)| space_id)
 }
 
+/// The rule pattern for another browser's rule that sends addresses containing (`contains`) or
+/// matching `text` to a space: `*.host` or `host` when `text` is a bare host, with or without
+/// `http://` or `https://` and a final `/`, with at least one dot and no empty label; `None` for any other text, which a host rule cannot hold.
+pub fn imported_pattern(text: &str, contains: bool) -> Option<String> {
+    let lower = text.trim().to_ascii_lowercase();
+    let bare = lower.strip_prefix("https://").or_else(|| lower.strip_prefix("http://")).unwrap_or(&lower);
+    let bare = bare.strip_suffix('/').unwrap_or(bare);
+    let url = Url::parse(&format!("https://{bare}/")).ok()?;
+    match url.host()? {
+        url::Host::Domain(host)
+            if host == bare
+                && host.len() <= 253
+                && host.contains('.')
+                && host.split('.').all(|l| !l.is_empty() && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')) =>
+        {
+            Some(if contains { format!("*.{host}") } else { host.to_owned() })
+        }
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_bare_host_becomes_a_pattern() {
+        assert_eq!(imported_pattern("Meet.Google.com", true).as_deref(), Some("*.meet.google.com"));
+        assert_eq!(imported_pattern("https://linear.app/", false).as_deref(), Some("linear.app"));
+        assert_eq!(imported_pattern(" http://a.test ", false).as_deref(), Some("a.test"));
+        for text in [
+            "",
+            "a.test/path",
+            "a.test:8080",
+            "a.test:443",
+            "user@a.test",
+            "a.test?q",
+            "a.test#x",
+            "10.0.0.1",
+            "[::1]",
+            "a test",
+            "bücher.de",
+            "file:///etc",
+            "*.a.test",
+            "notion",
+            "a_b.test",
+            "a.test.",
+            "a..test",
+        ] {
+            assert_eq!(imported_pattern(text, true), None, "{text}");
+        }
+    }
 
     fn rules(list: &[(&str, Id)]) -> Vec<SpaceRule> {
         (0..).zip(list).map(|(id, (p, s))| SpaceRule { id, host_pattern: (*p).to_owned(), space_id: *s }).collect()

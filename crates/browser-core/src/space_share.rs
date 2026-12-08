@@ -420,21 +420,22 @@ pub fn target(model: &crate::tabs::Model, store: &Store) -> Option<(Id, String)>
 }
 
 impl<D: WebsiteData> Core<D> {
-    /// Imports each of `shared`, one file's spaces, as `import_space` does: with `update`, a space
-    /// an earlier import of that file made is updated and the others are added. Returns the
-    /// spaces in the file's order. A space that fails stops the rest and the earlier ones stay:
-    /// the error holds how many were done, which the shell must show, and the notice to say.
-    pub fn import_spaces(&self, profile_id: Id, shared: &[Shared], update: bool) -> Result<Vec<Id>, (usize, String)> {
-        let mut done = Vec::new();
-        for s in shared {
-            let id = update.then(|| existing(&self.disk, profile_id, s).map(|e| e.0)).flatten();
-            match self.import_space(profile_id, s, id) {
-                Ok(id) => done.push(id),
-                Err(e) if done.is_empty() => return Err((0, e.to_owned())),
-                Err(e) => return Err((done.len(), format!("{e} {} of {} were done.", done.len(), plural(shared.len(), "space")))),
-            }
-        }
-        Ok(done)
+    /// Imports each of `shared`, one file's spaces, as `import_space` does, in one transaction: with
+    /// `update`, a space an earlier import of that file made is updated and the others are added.
+    /// Returns the spaces in the file's order; when one fails, none is imported.
+    pub fn import_spaces(&self, profile_id: Id, shared: &[Shared], update: bool) -> Result<Vec<Id>, String> {
+        self.import_target(false, profile_id).map_err(|_| KEEPS_DATA.to_owned())?;
+        self.disk
+            .batch(|s| {
+                shared
+                    .iter()
+                    .map(|one| {
+                        let id = update.then(|| existing(s, profile_id, one).map(|e| e.0)).flatten();
+                        import_into(s, profile_id, one, id)
+                    })
+                    .collect()
+            })
+            .map_err(|_| IMPORT_FAILED.to_owned())
     }
 
     /// Adds `shared` as a new space of the lasting profile `profile_id`, or with `update` makes
@@ -442,66 +443,65 @@ impl<D: WebsiteData> Core<D> {
     /// tabs and folders, which keeps the ones the file still lists and deletes the rest. Loose
     /// tabs stay. Returns the space.
     pub fn import_space(&self, profile_id: Id, shared: &Shared, update: Option<Id>) -> Result<Id, &'static str> {
-        const FAILED: &str = "Tarn could not import the space.";
-        self.import_target(false, profile_id).map_err(|_| "Spaces are imported only into a profile that keeps its data.")?;
-        let disk = &self.disk;
-        let spaces = disk.spaces(profile_id).map_err(|_| FAILED)?;
-        let taken = |except: Option<Id>| spaces.iter().filter(move |s| Some(s.id) != except).map(|s| s.name.as_str());
-        let numbered = |n: usize| {
-            let suffix = format!(" {n}");
-            let base: String = shared.name.chars().take(MAX_NAME - suffix.len()).collect();
-            base.trim_end().to_owned() + &suffix
-        };
-        let name_for = |except| {
-            let names = std::iter::once(shared.name.clone()).chain((2..100).map(numbered));
-            names.filter_map(|n| valid_name(&n, taken(except))).next().unwrap_or_else(|| shared.name.clone())
-        };
-        disk.batch(|s| {
-            let id = match update {
-                Some(id) => {
-                    if existing(s, profile_id, shared).map(|e| e.0) != Some(id) {
-                        return Err(store::Error::Invalid("space"));
-                    }
-                    s.update_space(id, &name_for(Some(id)), &shared.color, &shared.icon)?;
-                    id
-                }
-                None => {
-                    let name = name_for(None);
-                    let id = s.create_space(profile_id, &name, &shared.icon)?.id;
-                    s.update_space(id, &name, &shared.color, &shared.icon)?;
-                    s.set_space_share_id(id, &shared.id)?;
-                    id
-                }
-            };
-            let mut pinned = Pinned::of(s, id)?;
-            pinned.add(s, None, &shared.items, &mut Outcome::default())?;
-            if update.is_some() {
-                // A pinned page no file can hold (a local file, an address with a password) was
-                // never shared, so an update keeps it, and the folders that still hold something.
-                // A live folder fills on this device from its source, so it stays with what it holds.
-                let live: Vec<Id> = s.folders(id)?.into_iter().filter(|f| !f.live_source.is_empty()).map(|f| f.id).collect();
-                let gone = |t: &store::Tab| {
-                    t.kind == TabKind::Pinned
-                        && !pinned.kept_tabs.contains(&t.id)
-                        && page(pinned_url(t)).is_some()
-                        && !t.folder_id.is_some_and(|f| live.contains(&f))
-                };
-                for tab in s.tabs(id)?.into_iter().filter(gone) {
-                    s.delete_tab(tab.id)?;
-                }
-                loop {
-                    let (folders, tabs) = (s.folders(id)?, s.tabs(id)?);
-                    let holds = |f: &store::Folder| tabs.iter().any(|t| t.folder_id == Some(f.id)) || folders.iter().any(|c| c.parent_id == Some(f.id));
-                    match folders.iter().find(|f| !pinned.kept_folders.contains(&f.id) && !live.contains(&f.id) && !holds(f)) {
-                        Some(f) => s.delete_folder(f.id)?,
-                        None => break,
-                    }
-                }
-            }
-            Ok(id)
-        })
-        .map_err(|_| FAILED)
+        self.import_target(false, profile_id).map_err(|_| KEEPS_DATA)?;
+        self.disk.batch(|s| import_into(s, profile_id, shared, update)).map_err(|_| IMPORT_FAILED)
     }
+}
+
+const IMPORT_FAILED: &str = "Tarn could not import the space.";
+const KEEPS_DATA: &str = "Spaces are imported only into a profile that keeps its data.";
+
+fn import_into(s: &Store, profile_id: Id, shared: &Shared, update: Option<Id>) -> Result<Id, store::Error> {
+    let spaces = s.spaces(profile_id)?;
+    let taken = |except: Option<Id>| spaces.iter().filter(move |s| Some(s.id) != except).map(|s| s.name.as_str());
+    let numbered = |n: usize| {
+        let suffix = format!(" {n}");
+        let base: String = shared.name.chars().take(MAX_NAME - suffix.len()).collect();
+        base.trim_end().to_owned() + &suffix
+    };
+    let name_for = |except| {
+        let names = std::iter::once(shared.name.clone()).chain((2..100).map(numbered));
+        names.filter_map(|n| valid_name(&n, taken(except))).next().unwrap_or_else(|| shared.name.clone())
+    };
+    let id = match update {
+        Some(id) => {
+            if existing(s, profile_id, shared).map(|e| e.0) != Some(id) {
+                return Err(store::Error::Invalid("space"));
+            }
+            s.update_space(id, &name_for(Some(id)), &shared.color, &shared.icon)?;
+            id
+        }
+        None => {
+            let name = name_for(None);
+            let id = s.create_space(profile_id, &name, &shared.icon)?.id;
+            s.update_space(id, &name, &shared.color, &shared.icon)?;
+            s.set_space_share_id(id, &shared.id)?;
+            id
+        }
+    };
+    let mut pinned = Pinned::of(s, id)?;
+    pinned.add(s, None, &shared.items, &mut Outcome::default())?;
+    if update.is_some() {
+        // A pinned page no file can hold (a local file, an address with a password) was
+        // never shared, so an update keeps it, and the folders that still hold something.
+        // A live folder fills on this device from its source, so it stays with what it holds.
+        let live: Vec<Id> = s.folders(id)?.into_iter().filter(|f| !f.live_source.is_empty()).map(|f| f.id).collect();
+        let gone = |t: &store::Tab| {
+            t.kind == TabKind::Pinned && !pinned.kept_tabs.contains(&t.id) && page(pinned_url(t)).is_some() && !t.folder_id.is_some_and(|f| live.contains(&f))
+        };
+        for tab in s.tabs(id)?.into_iter().filter(gone) {
+            s.delete_tab(tab.id)?;
+        }
+        loop {
+            let (folders, tabs) = (s.folders(id)?, s.tabs(id)?);
+            let holds = |f: &store::Folder| tabs.iter().any(|t| t.folder_id == Some(f.id)) || folders.iter().any(|c| c.parent_id == Some(f.id));
+            match folders.iter().find(|f| !pinned.kept_folders.contains(&f.id) && !live.contains(&f.id) && !holds(f)) {
+                Some(f) => s.delete_folder(f.id)?,
+                None => break,
+            }
+        }
+    }
+    Ok(id)
 }
 
 #[cfg(test)]

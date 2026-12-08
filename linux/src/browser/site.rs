@@ -19,6 +19,42 @@ impl Browser {
         Value::Object(styles.into_iter().map(|(h, css)| (h, Value::from(css))).collect())
     }
 
+    pub fn site_scripts_in(&self, private: bool, profile: Option<store::Id>) -> Value {
+        let Some(profile) = profile else { return json!({}) };
+        browser_core::settings::site_scripts_prop(&self.core.disk, self.core.store(private), profile, private)
+    }
+
+    pub fn site_scripts_on(&self) -> bool {
+        browser_core::settings::site_scripts(&self.core.disk)
+    }
+
+    /// The site's script; none in a private space, where scripts never run.
+    pub fn site_script(&self) -> Option<store::SiteScript> {
+        let (key, profile, host) = self.site_profile().filter(|(key, ..)| !key.private)?;
+        self.core.store(key.private).site_script_for(profile, &host).ok().flatten()
+    }
+
+    pub fn save_site_script(&mut self, js: &str) -> Result<(), String> {
+        let Some((key, profile, host)) = self.site_profile().filter(|(key, ..)| !key.private) else { return Ok(()) };
+        if js.len() > store::MAX_SITE_SCRIPT {
+            return Err(format!("Script over {} KiB", store::MAX_SITE_SCRIPT / 1024));
+        }
+        let store = self.core.store(key.private);
+        let was_on = store.site_script_for(profile, &host).ok().flatten().is_some_and(|s| s.enabled);
+        store.set_site_script(profile, &host, js).map_err(|e| format!("Could not save the site's script ({e})."))?;
+        if was_on {
+            self.reload_host(&host);
+        }
+        Ok(())
+    }
+
+    pub fn set_site_script_enabled(&mut self, host: &str, on: bool) {
+        let Some((key, profile, _)) = self.site_profile().filter(|(key, ..)| !key.private) else { return };
+        if self.core.store(key.private).set_site_script_enabled(profile, host, on).is_ok() {
+            self.reload_host(host);
+        }
+    }
+
     pub fn zaps(&self, key: TabKey) -> Value {
         self.zaps_in(key.private, self.model.profile_of(&self.core, key))
     }
@@ -65,7 +101,7 @@ impl Browser {
         Ok(())
     }
 
-    fn reload_host(&mut self, host: &str) {
+    pub(crate) fn reload_host(&mut self, host: &str) {
         let keys: Vec<TabKey> = self
             .model
             .lifecycle

@@ -80,6 +80,9 @@ pub struct Load {
     pub opener: Option<String>,
     /// A file the user opened (S6): only this load may reach a `file:` URL.
     pub file: bool,
+    /// Open in Tarn of the mini window: the engine may take over the mini window's live page
+    /// instead of loading `url` again.
+    pub adopt: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -94,6 +97,8 @@ pub struct ViewProps {
     pub lists: Vec<String>,
     pub styles: BTreeMap<String, String>,
     pub theme_styles: Vec<(String, String)>,
+    /// The user's site scripts that may run, host → JavaScript (`settings::site_scripts_prop`).
+    pub site_scripts: serde_json::Value,
     pub zaps: BTreeMap<String, Vec<String>>,
     pub sort_downloads: bool,
     pub safe_browsing: bool,
@@ -118,6 +123,7 @@ pub struct ProfileProps {
     pub lists: Vec<String>,
     pub styles: BTreeMap<String, String>,
     pub theme_styles: Vec<(String, String)>,
+    pub site_scripts: serde_json::Value,
     pub zaps: BTreeMap<String, Vec<String>>,
     pub sort_downloads: bool,
     pub safe_browsing: bool,
@@ -149,6 +155,8 @@ pub enum Effect {
     Open(String),
     PagePost(String, engine::tarn_ext::PageKind, String),
     PageServers(String, Value),
+    /// After `runtime::RULES_DELAY`, the UI calls `Shell::rules_due` for this profile.
+    RulesDue(Id),
     /// One batch of a page's text for the device's translator.
     Translate {
         key: TabKey,
@@ -201,6 +209,8 @@ pub struct Shell<D: Platform> {
     pub mini_windows: bool,
     pub mini: Option<crate::mini_window::MiniWindow>,
     pub peek: Option<crate::link_peek::LinkPeek>,
+    /// The page Summarise in the peek read, for the chat to summarise.
+    pub peek_summary: Option<(browser_core::assistant::Origin, browser_core::assistant::Pill)>,
     pub sort_undo: Option<(String, (bool, browser_core::cleanup::Undo))>,
     /// Pages, tabs and selections read for the assistant, with the command a selection runs, for
     /// the chat to attach.
@@ -212,13 +222,21 @@ pub struct Shell<D: Platform> {
     pub reader: Option<crate::scripts::Reader>,
     /// View Page Source: the tab and the markup it held.
     pub source: Option<(TabKey, String)>,
+    /// The JSON documents read in tabs with the developer tools on, with the address each was read from.
+    pub json_pages: HashMap<TabKey, (String, Rc<devkit::json_view::Tree>)>,
+    /// The common dev ports a server listens on, once probed.
+    pub local_servers: Option<Vec<u16>>,
+    pub responsive: Option<usize>,
     pub find_tabs: crate::scripts::FindTabs,
     pub picking: Option<(TabKey, u64)>,
     /// Capture Element waiting for its pick: the tab, the request and the visible page in CSS pixels.
     pub capturing: Option<(TabKey, u64, (f64, f64))>,
     pub shots: HashMap<u64, crate::capture::Shot>,
+    pub(crate) clip: Option<browser_core::easel::PendingClip>,
     pub stills: browser_core::gesture::Stills<TabKey>,
     pub player: browser_core::media::Player,
+    /// The chat of a Meet call the mini-player shows (S37).
+    pub meet: Option<(TabKey, browser_core::page_ops::MeetChat)>,
     pub(crate) auto_pip: browser_core::media::AutoPip,
     pub translation: crate::translate::Translation,
     /// Insert Snippet waiting for its answer: the tab and the request.
@@ -287,7 +305,7 @@ impl<D: Platform> Shell<D> {
         };
         let themes = crate::themes::Themes::open(&core.disk, dir);
         let layout = browser_core::layout::Layout::load(&core.disk);
-        let sidebar_open = browser_core::layout::sidebar_open(&core.disk);
+        let sidebar_open = browser_core::layout::sidebar_open(&core.disk) && !browser_core::prefs::AUTO_HIDE_SIDEBAR.on(&core.disk);
         let tab_placement = browser_core::layout::TabPlacement::load(&core.disk);
         let opened = dir.join("Opened");
         browser_core::open_file::clear(&opened);
@@ -315,6 +333,7 @@ impl<D: Platform> Shell<D> {
             mini_windows: false,
             mini: None,
             peek: None,
+            peek_summary: None,
             sort_undo: None,
             assistant_pages: Vec::new(),
             transfers: Vec::new(),
@@ -322,12 +341,17 @@ impl<D: Platform> Shell<D> {
             warning_shown: std::time::Instant::now(),
             reader: None,
             source: None,
+            json_pages: HashMap::new(),
+            local_servers: None,
+            responsive: None,
             find_tabs: crate::scripts::FindTabs::default(),
             picking: None,
             capturing: None,
             shots: HashMap::new(),
+            clip: None,
             stills: Default::default(),
             player: Default::default(),
+            meet: None,
             auto_pip: Default::default(),
             translation: crate::translate::Translation::new(crate::platform::translates()),
             inserting: None,
@@ -449,6 +473,7 @@ impl<D: Platform> Shell<D> {
             lists: shield::groups::switched_on(|k| self.core.disk.setting(k).ok().flatten()),
             styles,
             theme_styles: self.theme_styles(private, profile_id),
+            site_scripts: browser_core::settings::site_scripts_prop(&self.core.disk, store, profile_id, private),
             zaps,
             sort_downloads: self.setting_on(crate::scripts::SORT_DOWNLOADS),
             safe_browsing: browser_core::onboarding::privacy::BLOCK_DANGEROUS.on(&self.core.disk),
@@ -486,6 +511,7 @@ impl<D: Platform> Shell<D> {
                 lists: props.lists.clone(),
                 styles: props.styles.clone(),
                 theme_styles: props.theme_styles.clone(),
+                site_scripts: props.site_scripts.clone(),
                 zaps: props.zaps.clone(),
                 sort_downloads: props.sort_downloads,
                 safe_browsing: props.safe_browsing,
@@ -583,7 +609,7 @@ impl<D: Platform> Shell<D> {
         self.shielded.remove(&key);
         self.seq += 1;
         let file = self.opened_files.get(&key).is_some_and(|f| f == url);
-        self.loads.insert(key, Load { url: url.to_owned(), seq: self.seq, opener, file });
+        self.loads.insert(key, Load { url: url.to_owned(), seq: self.seq, opener, file, adopt: false });
         let page = self.pages.entry(key).or_insert_with(|| Page { zoom: 1.0, ..Page::default() });
         page.url = url.to_owned();
         page.error = None;
@@ -838,6 +864,7 @@ impl<D: Platform> Shell<D> {
         if self.source.as_ref().is_some_and(|(k, _)| *k == key) {
             self.source = None;
         }
+        self.forget_devtools(key);
         self.visits.remove(&key);
         self.crashed.remove(&key);
         self.translation.forget(key);
@@ -1043,7 +1070,7 @@ impl<D: Platform> Shell<D> {
         self.model.reload_spaces(&self.core);
         let ids = match result {
             Ok(ids) => ids,
-            Err((_, notice)) => return self.toast_as(browser_core::toast::Tone::Warning, notice),
+            Err(notice) => return self.toast_as(browser_core::toast::Tone::Warning, notice),
         };
         let Some(&id) = ids.first() else { return };
         self.show_space(false, id);

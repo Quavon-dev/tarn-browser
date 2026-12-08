@@ -144,6 +144,9 @@ pub(crate) fn install_scripts(built: &Built, mtm: MainThreadMarker) {
         if let Some(site) = &built.site_script {
             built.controller.addUserScript(site);
         }
+        for script in &built.user_script_list {
+            built.controller.addUserScript(script);
+        }
         for world in &built.ext.worlds {
             let content = content_world(&world.world, mtm);
             let none = Decisions::default();
@@ -377,37 +380,63 @@ impl Inner {
     }
 
     /// Evaluates the shell's `scripts` for `scripting.executeScript`, `insertCSS` or `removeCSS`
-    /// in the install's content world and the top frame, each behind its origin check; the last
-    /// one's string value is the answer, `null` when nothing ran or a script threw.
+    /// in the install's content world: `scripts` in the top frame, each behind its origin check,
+    /// and `subframes` in the subframes `frames` names where the world runs, each behind that
+    /// document's token. The answer is `[frame, text]` for each frame, the last script's string
+    /// value, `null` when a script threw.
     pub(crate) fn ext_run(self: &Rc<Self>, args: &Value) {
         let world = args.get("world").and_then(Value::as_str).and_then(World::parse);
-        let scripts: Vec<String> = args.get("scripts").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect();
+        let list =
+            |key: &str| -> Vec<String> { args.get(key).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect() };
+        let (scripts, subframes) = (list("scripts"), list("subframes"));
+        let only: Option<Vec<u64>> = args.get("frames").and_then(Value::as_array).map(|ids| ids.iter().filter_map(Value::as_u64).collect());
+        let reached = |id: u64| only.as_ref().is_none_or(|ids| ids.contains(&id));
+        let built = world.as_ref().and_then(|world| {
+            let built = self.built.borrow();
+            let built =
+                built.as_ref().filter(|b| self.extensions_allowed(b) && b.ext.worlds.iter().any(|w| w.world == *world) && b.web.current_url().is_some())?;
+            let frames: Vec<(u64, Retained<WKFrameInfo>, String)> = built
+                .ext
+                .frames
+                .iter()
+                .filter(|((w, _), (id, _, _))| w == world && reached(*id) && !subframes.is_empty())
+                .map(|((_, token), (id, info, _))| (*id, info.clone(), token.clone()))
+                .collect();
+            Some((built.web.clone(), frames))
+        });
+        let (web, frames) = match built {
+            Some((web, frames)) => (Some(web), frames),
+            None => (None, Vec::new()),
+        };
+        let mut targets: Vec<(u64, Option<Retained<WKFrameInfo>>, Vec<String>)> = Vec::new();
+        if web.is_some() && !scripts.is_empty() {
+            targets.push((0, None, scripts));
+        }
+        targets.extend(frames.into_iter().map(|(id, info, token)| (id, Some(info), engine::tarn_ext::subframe_scripts(&subframes, Some(&token)))));
         let answer = {
             let (inner, request, name) = (Rc::downgrade(self), args.get("request").cloned(), world.as_ref().map(|w| w.name().to_owned()));
-            move |result: Option<String>| {
+            engine::tarn_ext::gather(targets.len(), move |results| {
+                let results: Vec<Value> = results.into_iter().map(|(frame, text)| json!([frame.0, text])).collect();
                 if let Some(inner) = inner.upgrade() {
-                    inner.emit(crate::ext_scripts::RUN_DONE, json!({ "world": name, "request": request, "result": result }));
+                    inner.emit(crate::ext_scripts::RUN_DONE, json!({ "world": name, "request": request, "results": results }));
                 }
-            }
+            })
         };
-        let web = world.as_ref().and_then(|world| {
-            let built = self.built.borrow();
-            built.as_ref().filter(|b| self.extensions_allowed(b) && b.ext.worlds.iter().any(|w| w.world == *world)).map(|b| b.web.clone())
-        });
-        let (Some(world), Some(web), Some(last)) = (world, web.filter(|w| w.current_url().is_some()), scripts.len().checked_sub(1)) else {
-            return answer(None);
-        };
+        let (Some(world), Some(web)) = (world, web) else { return };
         let content = content_world(&world, self.mtm);
-        let mut answer = Some(answer);
-        for (ix, script) in scripts.iter().enumerate() {
-            let done = answer.take_if(|_| ix == last).map(|answer| {
-                RcBlock::new(move |result: *mut AnyObject, error: *mut NSError| {
-                    // SAFETY: WebKit passes the result or null for the duration of the call, read only as an NSString after a class check.
-                    let text = unsafe { result.as_ref() }.and_then(|r| r.downcast_ref::<NSString>()).map(|s| s.to_string());
-                    answer(error.is_null().then(|| text.unwrap_or_default()));
-                })
-            });
-            web.evaluate(&NSString::from_str(script), None, &content, done.as_deref());
+        for (id, frame, scripts) in targets {
+            let last = scripts.len().saturating_sub(1);
+            for (ix, script) in scripts.iter().enumerate() {
+                let done = (ix == last).then(|| {
+                    let answer = answer.clone();
+                    RcBlock::new(move |result: *mut AnyObject, error: *mut NSError| {
+                        // SAFETY: WebKit passes the result or null for the duration of the call, read only as an NSString after a class check.
+                        let text = unsafe { result.as_ref() }.and_then(|r| r.downcast_ref::<NSString>()).map(|s| s.to_string());
+                        answer(engine::tarn_ext::FrameId(id), error.is_null().then(|| text.unwrap_or_default()));
+                    })
+                });
+                web.evaluate(&NSString::from_str(script), frame.as_deref(), &content, done.as_deref());
+            }
         }
     }
 

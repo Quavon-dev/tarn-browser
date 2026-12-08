@@ -13,8 +13,9 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use shield::ShieldLevel;
 
 use crate::models::{
-    AiCommand, Bookmark, Chat, ChatTitle, ChatTurn, Counter, Download, Folder, Group, HistoryEntry, Id, InstalledBackdrop, InstalledEffect, InstalledExtension,
-    InstalledTheme, Layout, Note, Profile, SavedWindow, Schedule, ShieldDay, ShieldStats, Slot, Snapshot, Snippet, Space, SpaceRule, Tab, TabKind, WebEngine,
+    AiCommand, Bookmark, Chat, ChatTitle, ChatTurn, Counter, Download, Easel, EaselItem, EaselItemKind, Folder, Group, HistoryEntry, Id, InstalledBackdrop,
+    InstalledEffect, InstalledExtension, InstalledTheme, Layout, Note, Profile, SavedWindow, Schedule, ShieldDay, ShieldStats, SiteScript, Slot, Snapshot,
+    Snippet, Space, SpaceRule, Tab, TabKind, WebEngine,
 };
 
 const MIGRATIONS: &[&str] = &[
@@ -393,12 +394,45 @@ const MIGRATIONS: &[&str] = &[
          profile_id INTEGER PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
          links TEXT NOT NULL
      );",
+    "CREATE TABLE easels (
+         id INTEGER PRIMARY KEY,
+         profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+         title TEXT NOT NULL,
+         updated INTEGER NOT NULL
+     );
+     CREATE TABLE easel_items (
+         id INTEGER PRIMARY KEY AUTOINCREMENT,
+         easel_id INTEGER NOT NULL REFERENCES easels(id) ON DELETE CASCADE,
+         kind TEXT NOT NULL,
+         x REAL NOT NULL,
+         y REAL NOT NULL,
+         w REAL NOT NULL,
+         h REAL NOT NULL,
+         text TEXT NOT NULL,
+         url TEXT NOT NULL,
+         image BLOB
+     );",
+    "CREATE TABLE calendar_profiles (
+         profile_id INTEGER PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE
+     );",
+    "CREATE TABLE site_scripts (
+         profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+         host TEXT NOT NULL,
+         js TEXT NOT NULL,
+         enabled INTEGER NOT NULL DEFAULT 0,
+         PRIMARY KEY (profile_id, host)
+     );",
+    "CREATE TABLE ai_features (
+         profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+         feature TEXT NOT NULL,
+         PRIMARY KEY (profile_id, feature)
+     );",
 ];
 /// Tables that belong to no profile: never exported, reset or synced with one.
 #[cfg(test)]
 const PROFILE_NEUTRAL: [&str; 6] = ["settings", "themes", "effects", "backdrops", "windows", "sqlite_sequence"];
 /// Every table holding profile data, with the filter that selects one profile's rows.
-const PROFILE_TABLES: [(&str, &str); 36] = [
+const PROFILE_TABLES: [(&str, &str); 41] = [
     ("profiles", "id = ?1"),
     ("sync_tombstones", "profile_id = ?1"),
     ("spaces", "profile_id = ?1"),
@@ -423,6 +457,8 @@ const PROFILE_TABLES: [(&str, &str); 36] = [
     ("shield_sites", "profile_id = ?1"),
     ("site_css", "profile_id = ?1"),
     ("site_dark", "profile_id = ?1"),
+    ("site_scripts", "profile_id = ?1"),
+    ("ai_features", "profile_id = ?1"),
     ("snapshots", "profile_id = ?1"),
     ("space_rules", "space_id IN (SELECT id FROM spaces WHERE profile_id = ?1)"),
     ("zapped_elements", "profile_id = ?1"),
@@ -435,6 +471,9 @@ const PROFILE_TABLES: [(&str, &str); 36] = [
     ("cert_exceptions", "profile_id = ?1"),
     ("live_items", "folder_id IN (SELECT id FROM folders WHERE space_id IN (SELECT id FROM spaces WHERE profile_id = ?1))"),
     ("quick_links", "profile_id = ?1"),
+    ("easels", "profile_id = ?1"),
+    ("easel_items", "easel_id IN (SELECT id FROM easels WHERE profile_id = ?1)"),
+    ("calendar_profiles", "profile_id = ?1"),
 ];
 /// Sites kept per profile for the privacy report's list.
 const MAX_SHIELD_SITES: i64 = 200;
@@ -466,6 +505,19 @@ pub const MAX_QUICK_LINKS: usize = 8;
 pub const MAX_NOTE_TITLE: usize = 200;
 pub const MAX_NOTE: usize = 64 * 1024;
 pub const MAX_NOTES: usize = 1000;
+/// The most easels a profile keeps, the most items one easel holds, the longest easel title in
+/// characters, the most bytes of a note or caption, of a clip's PNG and of its page address, and
+/// the canvas an item stays inside, in points.
+pub const MAX_EASELS: usize = 100;
+pub const MAX_EASEL_ITEMS: usize = 500;
+pub const MAX_EASEL_TITLE: usize = 200;
+pub const MAX_EASEL_TEXT: usize = 16 * 1024;
+pub const MAX_CLIP: usize = 4 * 1024 * 1024;
+pub const MAX_CLIP_URL: usize = 2048;
+/// The most clips of one easel that are live.
+pub const MAX_LIVE_CLIPS: usize = 6;
+pub const EASEL_CANVAS: (f32, f32) = (4000., 3000.);
+pub const MIN_EASEL_ITEM: f32 = 40.;
 /// The most chats a profile keeps and the most bytes one chat's turns and sources take.
 pub const MAX_CHATS: usize = 200;
 pub const MAX_CHAT: usize = 1024 * 1024;
@@ -474,6 +526,18 @@ pub const MISSING_CHAT: &str = "missing chat";
 
 /// The most CSS one site may keep, in bytes.
 pub const MAX_SITE_CSS: usize = 64 * 1024;
+/// The most JavaScript one site's script may hold, in bytes.
+pub const MAX_SITE_SCRIPT: usize = 64 * 1024;
+
+fn site_script_input(host: &str, js: &str) -> Result<()> {
+    if js.len() > MAX_SITE_SCRIPT {
+        return Err(Error::Invalid("site script over 64 KiB"));
+    }
+    if host.is_empty() || host.ends_with('.') || !host.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'-' | b'_')) {
+        return Err(Error::Invalid("site scripts need a host name"));
+    }
+    Ok(())
+}
 /// The largest theme file kept, in bytes (`browser_core::theme::MAX_THEME_BYTES`).
 pub const MAX_THEME_CSS: usize = 256 * 1024;
 const THEME_COLUMNS: &str = "id, source, repo_id, owner_id, tag, name, version, scheme, css, sha256, page_css, installed_at";
@@ -625,6 +689,27 @@ impl Store {
 
     pub fn set_profile_shield_level(&self, id: Id, level: ShieldLevel) -> Result<()> {
         self.conn.execute("UPDATE profiles SET shield_level = ?2 WHERE id = ?1", params![id, level.as_str()])?;
+        self.settings_changed();
+        Ok(())
+    }
+
+    /// Whether the sidebar calendar is on in the profile; off until `set_calendar` turns it on.
+    pub fn calendar_on(&self, profile_id: Id) -> Result<bool> {
+        Ok(self.conn.query_row("SELECT EXISTS (SELECT 1 FROM calendar_profiles WHERE profile_id = ?1)", [profile_id], |r| r.get(0))?)
+    }
+
+    /// Turns the sidebar calendar on or off in the profile; refused for a private profile.
+    pub fn set_calendar(&self, profile_id: Id, on: bool) -> Result<()> {
+        if !on {
+            self.conn.execute("DELETE FROM calendar_profiles WHERE profile_id = ?1", [profile_id])?;
+        } else {
+            let added = self
+                .conn
+                .execute("INSERT OR IGNORE INTO calendar_profiles (profile_id) SELECT id FROM profiles WHERE id = ?1 AND NOT is_private", [profile_id])?;
+            if added == 0 && !self.calendar_on(profile_id)? {
+                return Err(Error::Invalid("calendar"));
+            }
+        }
         self.settings_changed();
         Ok(())
     }
@@ -1624,6 +1709,183 @@ impl Store {
         Ok(Note { id, profile_id, title, body, updated })
     }
 
+    pub fn easels(&self, profile_id: Id) -> Result<Vec<Easel>> {
+        let mut stmt = self.conn.prepare("SELECT id, profile_id, title, updated FROM easels WHERE profile_id = ?1 ORDER BY updated DESC, id DESC")?;
+        let rows = stmt.query_map([profile_id], |r| Ok(Easel { id: r.get(0)?, profile_id: r.get(1)?, title: r.get(2)?, updated: r.get(3)? }))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Adds an easel (`id` none) or renames the profile's easel `id`, its title `visible` on one
+    /// line. Refused for a private profile, an empty title or one past `MAX_EASEL_TITLE`
+    /// characters, and for a new easel past `MAX_EASELS`.
+    pub fn save_easel(&self, profile_id: Id, id: Option<Id>, title: &str) -> Result<Easel> {
+        let title = visible(title).split_whitespace().collect::<Vec<_>>().join(" ");
+        if title.is_empty() || title.chars().count() > MAX_EASEL_TITLE {
+            return Err(Error::Invalid("easel"));
+        }
+        let updated = now_ms();
+        let id = match id {
+            None => self.conn.query_row(
+                "INSERT INTO easels (profile_id, title, updated)
+                 SELECT id, ?2, ?3 FROM profiles
+                 WHERE id = ?1 AND NOT is_private AND (SELECT COUNT(*) FROM easels WHERE profile_id = ?1) < ?4
+                 RETURNING id",
+                params![profile_id, title, updated, MAX_EASELS as i64],
+                |r| r.get(0),
+            ),
+            Some(id) => self.conn.query_row(
+                "UPDATE easels SET title = ?3, updated = ?4
+                 WHERE id = ?2 AND profile_id = ?1 AND profile_id IN (SELECT id FROM profiles WHERE NOT is_private)
+                 RETURNING id",
+                params![profile_id, id, title, updated],
+                |r| r.get(0),
+            ),
+        };
+        let id = match id {
+            Err(rusqlite::Error::QueryReturnedNoRows) => return Err(Error::Invalid("easel")),
+            other => other?,
+        };
+        Ok(Easel { id, profile_id, title, updated })
+    }
+
+    pub fn delete_easel(&self, profile_id: Id, id: Id) -> Result<()> {
+        self.conn.execute("DELETE FROM easels WHERE profile_id = ?1 AND id = ?2", params![profile_id, id])?;
+        self.checkpoint().ok();
+        Ok(())
+    }
+
+    /// The items of the profile's easel `easel_id`, without their pictures (`easel_image`).
+    pub fn easel_items(&self, profile_id: Id, easel_id: Id) -> Result<Vec<EaselItem>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT i.id, i.easel_id, i.kind, i.x, i.y, i.w, i.h, i.text, i.url FROM easel_items i JOIN easels e ON e.id = i.easel_id
+             WHERE e.profile_id = ?1 AND i.easel_id = ?2 ORDER BY i.id",
+        )?;
+        let rows = stmt.query_map(params![profile_id, easel_id], |r| {
+            let (kind, live) = match r.get::<_, String>(2)?.as_str() {
+                "note" => (EaselItemKind::Note, false),
+                "clip" => (EaselItemKind::Clip, false),
+                "live" => (EaselItemKind::Clip, true),
+                _ => return Err(invalid(2)),
+            };
+            Ok(EaselItem {
+                id: r.get(0)?,
+                easel_id: r.get(1)?,
+                kind,
+                live,
+                frame: (r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?),
+                text: r.get(7)?,
+                url: r.get(8)?,
+                image: None,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The picture of the profile's clip `id`.
+    pub fn easel_image(&self, profile_id: Id, id: Id) -> Result<Option<Vec<u8>>> {
+        let image = self
+            .conn
+            .query_row(
+                "SELECT image FROM easel_items WHERE id = ?2 AND easel_id IN (SELECT id FROM easels WHERE profile_id = ?1)",
+                params![profile_id, id],
+                |r| r.get::<_, Option<Vec<u8>>>(0),
+            )
+            .optional()?;
+        Ok(image.flatten())
+    }
+
+    /// Adds `item` to the profile's easel `easel_id`, its text `visible`. A note needs text; a clip
+    /// needs a PNG of at most `MAX_CLIP` bytes and the http(s) address it came from, and starts
+    /// not live (`set_easel_live`). Refused for a private profile, a frame outside `EASEL_CANVAS`
+    /// and past `MAX_EASEL_ITEMS`.
+    pub fn add_easel_item(&self, profile_id: Id, easel_id: Id, item: &EaselItem) -> Result<Id> {
+        let text = visible(&item.text);
+        let fits = !item.live
+            && match item.kind {
+                EaselItemKind::Note => !text.trim().is_empty() && item.image.is_none() && item.url.is_empty(),
+                EaselItemKind::Clip => clip_png(item.image.as_deref()) && clip_url(&item.url),
+            };
+        if !fits || text.len() > MAX_EASEL_TEXT || !easel_frame(item.frame) {
+            return Err(Error::Invalid("easel item"));
+        }
+        let kind = if item.kind == EaselItemKind::Note { "note" } else { "clip" };
+        let (x, y, w, h) = item.frame;
+        let id = self.conn.query_row(
+            "INSERT INTO easel_items (easel_id, kind, x, y, w, h, text, url, image)
+             SELECT e.id, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10 FROM easels e JOIN profiles p ON p.id = e.profile_id
+             WHERE e.id = ?2 AND e.profile_id = ?1 AND NOT p.is_private AND (SELECT COUNT(*) FROM easel_items WHERE easel_id = ?2) < ?11
+             RETURNING id",
+            params![profile_id, easel_id, kind, x, y, w, h, text, item.url, item.image, MAX_EASEL_ITEMS as i64],
+            |r| r.get(0),
+        );
+        let id = match id {
+            Err(rusqlite::Error::QueryReturnedNoRows) => return Err(Error::Invalid("easel item")),
+            other => other?,
+        };
+        self.touch_easel(easel_id);
+        Ok(id)
+    }
+
+    /// Makes the profile's clip `id` live, or a plain clip again; refused once its easel has
+    /// `MAX_LIVE_CLIPS` live clips.
+    pub fn set_easel_live(&self, profile_id: Id, id: Id, live: bool) -> Result<()> {
+        let changed = self.conn.execute(
+            "UPDATE easel_items SET kind = CASE WHEN ?3 THEN 'live' ELSE 'clip' END
+             WHERE id = ?2 AND kind IN ('clip', 'live') AND easel_id IN (SELECT id FROM easels WHERE profile_id = ?1)
+               AND (NOT ?3 OR kind = 'live' OR (SELECT COUNT(*) FROM easel_items l WHERE l.easel_id = easel_items.easel_id AND l.kind = 'live') < ?4)",
+            params![profile_id, id, live, MAX_LIVE_CLIPS as i64],
+        )?;
+        if changed == 0 {
+            return Err(Error::Invalid("easel item"));
+        }
+        Ok(())
+    }
+
+    /// Replaces the picture of the profile's live clip `id` with `png`, a PNG of at most `MAX_CLIP`
+    /// bytes.
+    pub fn refresh_easel_clip(&self, profile_id: Id, id: Id, png: &[u8]) -> Result<()> {
+        if !clip_png(Some(png)) {
+            return Err(Error::Invalid("easel item"));
+        }
+        let changed = self.conn.execute(
+            "UPDATE easel_items SET image = ?3 WHERE id = ?2 AND kind = 'live' AND easel_id IN (SELECT id FROM easels WHERE profile_id = ?1)",
+            params![profile_id, id, png],
+        )?;
+        if changed == 0 {
+            return Err(Error::Invalid("easel item"));
+        }
+        Ok(())
+    }
+
+    /// Moves or resizes the profile's easel item `id` to `frame`, inside `EASEL_CANVAS`.
+    pub fn move_easel_item(&self, profile_id: Id, id: Id, frame: (f32, f32, f32, f32)) -> Result<()> {
+        if !easel_frame(frame) {
+            return Err(Error::Invalid("easel item"));
+        }
+        let (x, y, w, h) = frame;
+        let easel: Option<Id> = self
+            .conn
+            .query_row(
+                "UPDATE easel_items SET x = ?3, y = ?4, w = ?5, h = ?6
+                 WHERE id = ?2 AND easel_id IN (SELECT id FROM easels WHERE profile_id = ?1)
+                 RETURNING easel_id",
+                params![profile_id, id, x, y, w, h],
+                |r| r.get(0),
+            )
+            .optional()?;
+        easel.map(|e| self.touch_easel(e)).ok_or(Error::Invalid("easel item"))
+    }
+
+    pub fn delete_easel_item(&self, profile_id: Id, id: Id) -> Result<()> {
+        self.conn.execute("DELETE FROM easel_items WHERE id = ?2 AND easel_id IN (SELECT id FROM easels WHERE profile_id = ?1)", params![profile_id, id])?;
+        self.checkpoint().ok();
+        Ok(())
+    }
+
+    fn touch_easel(&self, id: Id) {
+        self.conn.execute("UPDATE easels SET updated = ?2 WHERE id = ?1", params![id, now_ms()]).ok();
+    }
+
     pub fn delete_note(&self, profile_id: Id, id: Id) -> Result<()> {
         self.conn.execute("DELETE FROM notes WHERE profile_id = ?1 AND id = ?2", params![profile_id, id])?;
         self.checkpoint().ok();
@@ -2105,6 +2367,79 @@ impl Store {
             )?;
         }
         self.checkpoint().ok();
+        Ok(())
+    }
+
+    /// The profile's site scripts, switched on or off, by host.
+    pub fn site_scripts(&self, profile_id: Id) -> Result<Vec<SiteScript>> {
+        let mut stmt = self.conn.prepare("SELECT host, js, enabled FROM site_scripts WHERE profile_id = ?1 ORDER BY host")?;
+        let rows = stmt.query_map([profile_id], |r| Ok(SiteScript { host: r.get(0)?, js: r.get(1)?, enabled: r.get(2)? }))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn site_script_for(&self, profile_id: Id, host: &str) -> Result<Option<SiteScript>> {
+        Ok(self
+            .conn
+            .query_row("SELECT host, js, enabled FROM site_scripts WHERE profile_id = ?1 AND host = ?2", params![profile_id, host], |r| {
+                Ok(SiteScript { host: r.get(0)?, js: r.get(1)?, enabled: r.get(2)? })
+            })
+            .optional()?)
+    }
+
+    /// Saves the host's script; a new one starts switched off, an edited one keeps its switch.
+    /// Blank `js` removes it; more than `MAX_SITE_SCRIPT` bytes is refused.
+    pub fn set_site_script(&self, profile_id: Id, host: &str, js: &str) -> Result<()> {
+        site_script_input(host, js)?;
+        if js.trim().is_empty() {
+            self.conn.execute("DELETE FROM site_scripts WHERE profile_id = ?1 AND host = ?2", params![profile_id, host])?;
+        } else {
+            self.conn.execute(
+                "INSERT INTO site_scripts (profile_id, host, js) VALUES (?1, ?2, ?3)
+                 ON CONFLICT (profile_id, host) DO UPDATE SET js = excluded.js",
+                params![profile_id, host, js],
+            )?;
+        }
+        self.checkpoint().ok();
+        Ok(())
+    }
+
+    /// Saves a script that arrived from elsewhere (an import), switched off, replacing the host's own.
+    pub fn import_site_script(&self, profile_id: Id, host: &str, js: &str) -> Result<()> {
+        site_script_input(host, js)?;
+        if js.trim().is_empty() {
+            return Ok(());
+        }
+        self.conn.execute(
+            "INSERT INTO site_scripts (profile_id, host, js, enabled) VALUES (?1, ?2, ?3, 0)
+             ON CONFLICT (profile_id, host) DO UPDATE SET js = excluded.js, enabled = 0",
+            params![profile_id, host, js],
+        )?;
+        Ok(())
+    }
+
+    pub fn set_site_script_enabled(&self, profile_id: Id, host: &str, enabled: bool) -> Result<()> {
+        self.conn.execute("UPDATE site_scripts SET enabled = ?3 WHERE profile_id = ?1 AND host = ?2", params![profile_id, host, enabled])?;
+        Ok(())
+    }
+
+    /// Whether the user switched on one of the assistant's features (`feature`, a short name) in
+    /// this profile; each is off until they do.
+    pub fn ai_feature(&self, profile_id: Id, feature: &str) -> bool {
+        self.conn
+            .query_row("SELECT 1 FROM ai_features WHERE profile_id = ?1 AND feature = ?2", params![profile_id, feature], |_| Ok(()))
+            .optional()
+            .ok()
+            .flatten()
+            .is_some()
+    }
+
+    pub fn set_ai_feature(&self, profile_id: Id, feature: &str, on: bool) -> Result<()> {
+        if on {
+            self.conn.execute("INSERT OR IGNORE INTO ai_features (profile_id, feature) VALUES (?1, ?2)", params![profile_id, feature])?;
+        } else {
+            self.conn.execute("DELETE FROM ai_features WHERE profile_id = ?1 AND feature = ?2", params![profile_id, feature])?;
+        }
+        self.settings_changed();
         Ok(())
     }
 
@@ -2835,6 +3170,26 @@ fn chat_sources(json: &str) -> Option<Vec<(String, usize)>> {
 /// breaks and tabs.
 fn visible(text: &str) -> String {
     text.chars().filter(|c| !(c.is_control() && *c != '\n' && *c != '\t') && !crate::is_invisible(*c)).collect()
+}
+
+/// Whether `frame` (x, y, width, height) is finite, at least `MIN_EASEL_ITEM` wide and high and
+/// inside `EASEL_CANVAS`.
+fn easel_frame((x, y, w, h): (f32, f32, f32, f32)) -> bool {
+    [x, y, w, h].iter().all(|v| v.is_finite())
+        && x >= 0.
+        && y >= 0.
+        && w >= MIN_EASEL_ITEM
+        && h >= MIN_EASEL_ITEM
+        && x + w <= EASEL_CANVAS.0
+        && y + h <= EASEL_CANVAS.1
+}
+
+fn clip_png(png: Option<&[u8]>) -> bool {
+    png.is_some_and(|png| png.len() <= MAX_CLIP && png.starts_with(b"\x89PNG\r\n\x1a\n"))
+}
+
+fn clip_url(url: &str) -> bool {
+    url.len() <= MAX_CLIP_URL && (url.starts_with("https://") || url.starts_with("http://")) && !url.chars().any(|c| c.is_whitespace() || c.is_control())
 }
 
 fn invalid(column: usize) -> rusqlite::Error {
@@ -3653,6 +4008,115 @@ mod tests {
         assert_eq!(store.conn.query_row("SELECT COUNT(*) FROM notes", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
     }
 
+    fn easel_note(text: &str, frame: (f32, f32, f32, f32)) -> EaselItem {
+        EaselItem { id: 0, easel_id: 0, kind: EaselItemKind::Note, live: false, frame, text: text.into(), url: String::new(), image: None }
+    }
+
+    #[test]
+    fn live_clips_stay_within_their_easel_cap_and_refresh_only_their_own_picture() {
+        let store = Store::open_in_memory().unwrap();
+        let (p, q) = (store.create_profile("P", "u1", false).unwrap().id, store.create_profile("Q", "u2", false).unwrap().id);
+        let easel = store.save_easel(p, None, "t").unwrap().id;
+        let png = b"\x89PNG\r\n\x1a\nrest".to_vec();
+        let clip = EaselItem { kind: EaselItemKind::Clip, url: "https://a.test/p".into(), image: Some(png.clone()), ..easel_note("", (0., 0., 100., 100.)) };
+        assert!(store.add_easel_item(p, easel, &EaselItem { live: true, ..clip.clone() }).is_err(), "a clip starts not live");
+        let note = store.add_easel_item(p, easel, &easel_note("n", (0., 0., 100., 100.))).unwrap();
+        assert!(store.set_easel_live(p, note, true).is_err(), "a note is never live");
+        let clips: Vec<Id> = (0..=MAX_LIVE_CLIPS).map(|_| store.add_easel_item(p, easel, &clip).unwrap()).collect();
+        assert!(store.refresh_easel_clip(p, clips[0], &png).is_err(), "only a live clip is refreshed");
+        for id in &clips[..MAX_LIVE_CLIPS] {
+            store.set_easel_live(p, *id, true).unwrap();
+        }
+        store.set_easel_live(p, clips[0], true).unwrap();
+        assert!(store.set_easel_live(p, clips[MAX_LIVE_CLIPS], true).is_err(), "at most MAX_LIVE_CLIPS per easel");
+        assert!(store.set_easel_live(q, clips[1], false).is_err(), "not another profile's clip");
+        store.set_easel_live(p, clips[1], false).unwrap();
+        store.set_easel_live(p, clips[MAX_LIVE_CLIPS], true).unwrap();
+        let live: Vec<bool> = store.easel_items(p, easel).unwrap().iter().map(|i| i.live).collect();
+        assert_eq!(live.iter().filter(|l| **l).count(), MAX_LIVE_CLIPS);
+        let fresh = b"\x89PNG\r\n\x1a\nnew".to_vec();
+        store.refresh_easel_clip(p, clips[0], &fresh).unwrap();
+        assert_eq!(store.easel_image(p, clips[0]).unwrap(), Some(fresh));
+        assert!(store.refresh_easel_clip(q, clips[0], &png).is_err(), "not another profile's clip");
+        assert!(store.refresh_easel_clip(p, clips[0], b"GIF89a").is_err());
+        assert!(store.refresh_easel_clip(p, clips[0], &[png.as_slice(), &vec![0; MAX_CLIP]].concat()).is_err());
+    }
+
+    #[test]
+    fn easels_are_clean_checked_per_profile_and_go_with_the_profile_and_its_reset() {
+        let mut store = store_before("CREATE TABLE easels");
+        store.conn.execute_batch("INSERT INTO profiles (id, name, data_store_uuid, created_at) VALUES (1, 'P', 'u1', 5), (2, 'Q', 'u2', 6);").unwrap();
+        store.migrate().unwrap();
+        let easel = store.save_easel(1, None, " Reef\n\u{202e}ideas ").unwrap();
+        assert_eq!(easel.title, "Reef ideas");
+        assert!(store.save_easel(2, Some(easel.id), "x").is_err(), "another profile cannot rename it");
+        for title in ["", " \u{200b}", &"t".repeat(MAX_EASEL_TITLE + 1)] {
+            assert!(store.save_easel(1, None, title).is_err(), "{title:?}");
+        }
+        let at = (10., 20., 200., 120.);
+        let note = store.add_easel_item(1, easel.id, &easel_note("Day 1\u{200b}", at)).unwrap();
+        assert_eq!(store.easel_items(1, easel.id).unwrap()[0].text, "Day 1");
+        let png = b"\x89PNG\r\n\x1a\nrest".to_vec();
+        let clip = EaselItem { kind: EaselItemKind::Clip, url: "https://a.test/p".into(), image: Some(png.clone()), ..easel_note("", at) };
+        let clip_id = store.add_easel_item(1, easel.id, &clip).unwrap();
+        assert_eq!(store.easel_image(1, clip_id).unwrap(), Some(png.clone()));
+        assert_eq!(store.easel_image(2, clip_id).unwrap(), None, "not another profile's picture");
+        assert_eq!(store.easel_items(1, easel.id).unwrap()[1].image, None, "pictures load one by one");
+        let refused = [
+            easel_note(" ", at),
+            easel_note("x", (-1., 0., 100., 100.)),
+            easel_note("x", (0., 0., 10., 100.)),
+            easel_note("x", (EASEL_CANVAS.0 - 50., 0., 100., 100.)),
+            easel_note("x", (f32::NAN, 0., 100., 100.)),
+            easel_note(&"x".repeat(MAX_EASEL_TEXT + 1), at),
+            EaselItem { image: Some(b"GIF89a".to_vec()), ..clip.clone() },
+            EaselItem { image: Some([png.as_slice(), &vec![0; MAX_CLIP]].concat()), ..clip.clone() },
+            EaselItem { url: "javascript:alert(1)".into(), ..clip.clone() },
+            EaselItem { url: "https://a.test/\n".into(), ..clip.clone() },
+            EaselItem { image: None, ..clip.clone() },
+        ];
+        for item in &refused {
+            assert!(store.add_easel_item(1, easel.id, item).is_err(), "{:?}", (&item.frame, &item.url));
+        }
+        assert!(store.add_easel_item(2, easel.id, &easel_note("x", at)).is_err(), "not into another profile's easel");
+        assert!(store.easel_items(2, easel.id).unwrap().is_empty());
+        store.move_easel_item(1, note, (30., 40., 220., 130.)).unwrap();
+        assert!(store.move_easel_item(2, note, (0., 0., 100., 100.)).is_err());
+        assert!(store.move_easel_item(1, note, (0., 1., 100., EASEL_CANVAS.1)).is_err());
+        assert_eq!(store.easel_items(1, easel.id).unwrap()[0].frame, (30., 40., 220., 130.));
+        store.delete_easel_item(2, note).unwrap();
+        assert_eq!(store.easel_items(1, easel.id).unwrap().len(), 2, "another profile's id deletes nothing");
+        assert!(store.export_profile(1).unwrap().contains("\"easel_items\""));
+        store.reset_profile(1, "S").unwrap();
+        assert!(store.easels(1).unwrap().is_empty());
+        let other = store.save_easel(2, None, "Q").unwrap();
+        store.add_easel_item(2, other.id, &easel_note("x", at)).unwrap();
+        store.delete_profile(2).unwrap();
+        assert_eq!(store.conn.query_row("SELECT COUNT(*) FROM easel_items", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+    }
+
+    #[test]
+    fn easels_are_never_written_for_a_private_profile_and_stop_at_their_caps() {
+        let store = Store::open_in_memory().unwrap();
+        let private = store.create_profile("Private", "u-p", true).unwrap().id;
+        assert!(store.save_easel(private, None, "t").is_err());
+        let saved = store.create_profile("P", "u1", false).unwrap().id;
+        let easel = store.save_easel(saved, None, "t").unwrap().id;
+        let at = (0., 0., 100., 100.);
+        for _ in 0..MAX_EASEL_ITEMS {
+            store.add_easel_item(saved, easel, &easel_note("x", at)).unwrap();
+        }
+        assert!(store.add_easel_item(saved, easel, &easel_note("x", at)).is_err());
+        for i in 1..MAX_EASELS {
+            store.save_easel(saved, None, &i.to_string()).unwrap();
+        }
+        assert!(store.save_easel(saved, None, "one more").is_err());
+        store.conn.execute("UPDATE profiles SET is_private = 1 WHERE id = ?1", [saved]).unwrap();
+        store.delete_easel_item(saved, 1).unwrap();
+        assert!(store.add_easel_item(saved, easel, &easel_note("x", at)).is_err(), "no item added once private");
+        assert!(store.save_easel(saved, Some(easel), "renamed").is_err(), "nor renamed once private");
+    }
+
     #[test]
     fn notes_are_never_written_for_a_private_profile_and_stop_at_the_cap() {
         let store = Store::open_in_memory().unwrap();
@@ -3817,6 +4281,43 @@ mod tests {
         assert_eq!(store.zapped_elements(1).unwrap(), [row("b.test", ".x")]);
         store.clear_history(1).unwrap();
         assert!(store.zapped_elements(1).unwrap().is_empty());
+    }
+
+    #[test]
+    fn site_scripts_start_off_are_capped_and_imports_switch_them_off() {
+        let store = Store::open_in_memory().unwrap();
+        let p = store.create_profile("P", "uuid", false).unwrap().id;
+        store.set_site_script(p, "a.test", "console.log(1)").unwrap();
+        assert!(!store.site_script_for(p, "a.test").unwrap().unwrap().enabled);
+        store.set_site_script_enabled(p, "a.test", true).unwrap();
+        store.set_site_script(p, "a.test", "console.log(2)").unwrap();
+        assert_eq!(store.site_scripts(p).unwrap(), vec![SiteScript { host: "a.test".into(), js: "console.log(2)".into(), enabled: true }]);
+        store.import_site_script(p, "a.test", "alert(3)").unwrap();
+        assert_eq!(store.site_script_for(p, "a.test").unwrap().unwrap(), SiteScript { host: "a.test".into(), js: "alert(3)".into(), enabled: false });
+        assert!(store.set_site_script(p, "b.test", &"x".repeat(MAX_SITE_SCRIPT + 1)).is_err());
+        assert!(store.import_site_script(p, "b.test", &"x".repeat(MAX_SITE_SCRIPT + 1)).is_err());
+        for host in ["", "a.test.", "A.test", "[::1]", "a b"] {
+            assert!(store.set_site_script(p, host, "1").is_err() && store.import_site_script(p, host, "1").is_err(), "{host}");
+        }
+        store.set_site_script(p, "my_app.test", "1").unwrap();
+        store.set_site_script(p, "my_app.test", "").unwrap();
+        store.set_site_script(p, "a.test", " \n").unwrap();
+        assert!(store.site_scripts(p).unwrap().is_empty());
+    }
+
+    #[test]
+    fn ai_features_start_off_per_profile_and_go_with_a_reset() {
+        let store = Store::open_in_memory().unwrap();
+        let (a, b) = (store.create_profile("A", "a", false).unwrap().id, store.create_profile("B", "b", false).unwrap().id);
+        assert!(!store.ai_feature(a, "history"));
+        store.set_ai_feature(a, "history", true).unwrap();
+        store.set_ai_feature(a, "history", true).unwrap();
+        assert!(store.ai_feature(a, "history") && !store.ai_feature(b, "history") && !store.ai_feature(a, "tidy_titles"));
+        store.reset_profile(a, "Space").unwrap();
+        assert!(!store.ai_feature(a, "history"), "Delete everything switches them off again");
+        store.set_ai_feature(b, "history", true).unwrap();
+        store.set_ai_feature(b, "history", false).unwrap();
+        assert!(!store.ai_feature(b, "history"));
     }
 
     #[test]

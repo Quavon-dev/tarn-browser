@@ -1,12 +1,14 @@
 // SPDX-FileCopyrightText: The Tarn contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use browser_core::shortcuts::{self, Action, Keyboard};
+use browser_core::shortcuts::{self, Action, Keystrokes};
 use browser_core::switcher::{COMMIT_DELAY, SHOW_DELAY, Switcher};
 use browser_core::tabs::TabKey;
 use nsh_core::keymap::When;
 use nsh_core::prelude::*;
 use serde_json::Value;
+use std::rc::Rc;
+use tarn_nsh_shared::keys::HardwareKeys;
 
 use super::super::{Screen, Ui, bars};
 
@@ -110,38 +112,20 @@ fn strip(ui: Ui, open: Switcher) -> View {
     )
 }
 
-pub(super) fn keyboard() -> Keyboard {
-    if apple_keys() { Keyboard::Apple } else { Keyboard::Other }
+/// The hardware keyboard's keys, with Tarn's rebound shortcuts.
+pub fn keys() -> HardwareKeys {
+    HardwareKeys { os: os(), apple: apple_keys(), offered }
 }
 
-/// The keymap of a hardware keyboard on a tablet: the defaults, which the touch clients never rebind.
-pub struct TouchKeys(pub Keyboard);
-
-impl TouchKeys {
-    pub fn current() -> TouchKeys {
-        TouchKeys(keyboard())
-    }
+/// The keys `action` is bound to now, as the keyboard labels them.
+pub(super) fn shown_keys(ui: Ui) -> impl Fn(Action) -> Option<String> {
+    let k = keys();
+    let map = Rc::new(ui.read_data(|s| shortcuts::keymap(&k, &shortcuts::stored(&s.core.disk))));
+    move |action| map.iter().find(|(_, a)| *a == action).map(|(keys, _)| k.display(keys))
 }
 
-impl shortcuts::Keystrokes for TouchKeys {
-    fn keyboard(&self) -> Keyboard {
-        self.0
-    }
-    fn offered(&self, action: Action) -> bool {
-        offered(action)
-    }
-    fn written(&self, keys: &str) -> String {
-        keys.to_owned()
-    }
-    fn parse(&self, _: &str) -> Result<String, &'static str> {
-        Err("Shortcuts are not changed on this device.")
-    }
-    fn fixed(&self, _: &str) -> bool {
-        true
-    }
-    fn display(&self, keys: &str) -> String {
-        shortcuts::shown(keys, self.0)
-    }
+pub(super) fn keys_for(ui: Ui, action: Action) -> Option<String> {
+    shown_keys(ui)(action)
 }
 
 pub(super) fn offered(action: Action) -> bool {
@@ -283,9 +267,14 @@ fn run(ui: Ui, action: Action) {
 }
 
 pub(super) fn bindings(ui: Ui) -> impl IntoElement {
-    for (keys, action) in shortcuts::bindings(keyboard(), offered) {
+    let fixed = (1..=shortcuts::SELECTABLE_TABS).map(Action::SelectTab).chain((1..=shortcuts::SWITCHABLE_SPACES).map(Action::SwitchSpace));
+    for (keys, action) in fixed.filter_map(|a| Some((shortcuts::default_keys(a, keys().keyboard())?, a))) {
         on_key_with(&keys, ALWAYS, move |_| run(ui, action));
     }
+    let map = computed(move || {
+        let k = keys();
+        ui.read_data(|s| shortcuts::keymap(&k, &shortcuts::stored(&s.core.disk)))
+    });
     on_key_with("mod+z", KeyOptions { when: When::NotEditing, ..KeyOptions::default() }, move |_| {
         if ui.read(|s| s.model.next_undo_is_sort(&s.core)) {
             tarn_nsh_shared::motion::resort();
@@ -295,5 +284,10 @@ pub(super) fn bindings(ui: Ui) -> impl IntoElement {
             Vec::new()
         })
     });
-    view()
+    dynamic(move || {
+        for (keys, action) in map.get() {
+            on_key_with(&keys, ALWAYS, move |_| run(ui, action));
+        }
+        Some(view())
+    })
 }

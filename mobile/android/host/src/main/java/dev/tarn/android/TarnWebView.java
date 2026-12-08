@@ -19,6 +19,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
+import android.webkit.ClientCertRequest;
 import android.webkit.CookieManager;
 import android.webkit.GeolocationPermissions;
 import android.webkit.HttpAuthHandler;
@@ -39,6 +40,7 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 
+import androidx.webkit.JavaScriptExecutionWorld;
 import androidx.webkit.ScriptHandler;
 import androidx.webkit.WebSettingsCompat;
 import androidx.webkit.WebViewCompat;
@@ -73,6 +75,11 @@ final class TarnWebView implements NshComponent {
     private record Page(String url, int level, String from) {}
 
     private record PageText(String url, String text) {}
+
+    private record Parked(PageView view, String url, String store, String profile, boolean javaScriptOn, int viewLevel) {}
+
+    private static Parked parked;
+    private static final long PARKED_MS = 5_000;
 
     private static final int MIN_ZOOM = 50;
     private static final int MAX_ZOOM = 300;
@@ -113,6 +120,7 @@ final class TarnWebView implements NshComponent {
     private String loadUrl;
     private String loadOpener;
     private boolean loadFile;
+    private boolean loadAdopt;
     private volatile String fileFolder;
     private Object loadSeq;
     private Object appliedSeq;
@@ -124,8 +132,10 @@ final class TarnWebView implements NshComponent {
     private volatile String refusedFrame;
     private String findText = "";
     private int textZoom = 100;
+    private float pageScale = 1f;
     private Map<String, String> styles = Map.of();
     private String themeStyles = "[]";
+    private String siteScripts = "{}";
     private Map<String, List<String>> zaps = Map.of();
     private boolean sortDownloads;
     private boolean safeBrowsing = true;
@@ -145,11 +155,13 @@ final class TarnWebView implements NshComponent {
     private PageText findCache;
     private long findUsed;
     private Extensions extensions;
+    private Translation.World translation;
     private volatile String ruleStore;
     private volatile String certExceptions = "[]";
     private volatile String siteExceptions = "[]";
     /** The redirect an extension's sign-in sheet stops at; null outside one. */
     private volatile String authRedirect;
+    private volatile boolean browse;
     // WebView remembers a proceeded certificate per profile; it forgets on the first apply and
     // whenever the exceptions or the levels change, so a removed exception or Lockdown asks again.
     private boolean sslStale = true;
@@ -175,6 +187,10 @@ final class TarnWebView implements NshComponent {
     private float downY;
     private boolean holding;
     private boolean dragged;
+    /** The two-finger pinch under way began with a zoomable page at its minimum zoom, with the fingers' first and last spread. */
+    private boolean pinchArmed;
+    private double pinchFrom;
+    private double pinchTo;
     private long userScrolledAt;
     private long releasedAt;
     private float scrolledY = Float.NaN;
@@ -191,6 +207,9 @@ final class TarnWebView implements NshComponent {
         pageHolder = new FrameLayout(context.getContext());
         pull.addView(pageHolder, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         container.addView(pull, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        container.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            if (r - l != or - ol || b - t != ob - ot) v.post(this::applyPageScale);
+        });
         LIVE.add(this);
     }
 
@@ -218,6 +237,7 @@ final class TarnWebView implements NshComponent {
             case "active" -> active = !Boolean.FALSE.equals(value);
             case "styles" -> styles = parseStyles(value);
             case "themeStyles" -> themeStyles = value instanceof List<?> list ? new JSONArray(list).toString() : "[]";
+            case "siteScripts" -> siteScripts = value instanceof Map<?, ?> map ? new JSONObject(map).toString() : "{}";
             case "zaps" -> zaps = parseZaps(value);
             case "sortDownloads" -> sortDownloads = Boolean.TRUE.equals(value);
             case "safeBrowsing" -> safeBrowsing = !Boolean.FALSE.equals(value);
@@ -243,8 +263,18 @@ final class TarnWebView implements NshComponent {
                 splitLinks = Boolean.TRUE.equals(value);
                 return;
             }
+            case "browse" -> {
+                browse = Boolean.TRUE.equals(value);
+                return;
+            }
             case "authRedirect" -> {
                 authRedirect = value instanceof String s ? s : null;
+                return;
+            }
+            case "pageScale" -> {
+                float scale = value instanceof Number n ? n.floatValue() : 1f;
+                pageScale = scale > 0f && scale < 1f ? scale : 1f;
+                applyPageScale();
                 return;
             }
             case "assistantMenu" -> {
@@ -270,6 +300,7 @@ final class TarnWebView implements NshComponent {
                     loadSeq = load.get("seq");
                     loadOpener = load.get("opener") instanceof String opener ? opener : null;
                     loadFile = Boolean.TRUE.equals(load.get("file"));
+                    loadAdopt = Boolean.TRUE.equals(load.get("adopt"));
                 }
             }
             default -> {
@@ -401,11 +432,12 @@ final class TarnWebView implements NshComponent {
     }
 
     private void applyContent() {
-        String key = styles + "|" + zaps + "|" + themeStyles + "|" + youtube + "|" + viewLevel + "|" + level + "|" + levelsJson;
+        String key = styles + "|" + zaps + "|" + themeStyles + "|" + siteScripts + "|" + youtube + "|" + viewLevel + "|" + level + "|" + levelsJson;
         if (web == null || key.equals(appliedContent)) return;
         for (ScriptHandler handler : contentScripts) handler.remove();
         contentScripts.clear();
         appliedContent = key;
+        addSiteScripts();
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return;
         String netflix = Native.tarnPageScript(Native.alwaysVisibleScript(), viewLevel, levelsJson, level);
         if (netflix != null) contentScripts.add(WebViewCompat.addDocumentStartJavaScript(web, netflix, Set.of("https://netflix.com", "https://*.netflix.com")));
@@ -430,6 +462,26 @@ final class TarnWebView implements NshComponent {
             } catch (IllegalArgumentException e) {
                 Hooks.log("no style sheet for host " + host);
             }
+        }
+    }
+
+    /**
+     * The user's site scripts, each in the frames of its own host only and in a world of their own,
+     * never the page's: a WebView without named worlds runs none.
+     */
+    private void addSiteScripts() {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.JS_INJECTION_IN_FRAME_AND_WORLD)) return;
+        String[] scripts = Native.siteScripts(siteScripts, viewLevel, levelsJson, level);
+        if (scripts == null || scripts.length == 0) return;
+        try {
+            JavaScriptExecutionWorld world = WebViewCompat.getExecutionWorld(web, Native.siteScriptWorld());
+            for (int i = 0; i + 1 < scripts.length; i += 2) {
+                String host = scripts[i];
+                contentScripts.add(WebViewCompat.addJavaScriptOnEvent(web, scripts[i + 1], WebViewCompat.INJECTION_EVENT_DOCUMENT_START,
+                        Set.of("https://" + host, "http://" + host), world));
+            }
+        } catch (IllegalArgumentException | UnsupportedOperationException e) {
+            Hooks.log("site scripts not added");
         }
     }
 
@@ -502,7 +554,9 @@ final class TarnWebView implements NshComponent {
                 int max = args.get("maxChars") instanceof Number n ? n.intValue() : 0;
                 runSync(page == null ? null : Native.pageTextScript(url, max), text -> emit("pageText", "seq", seq, "url", url, "text", text));
             }
+            case "readResultLinks" -> runAsync(page == null ? null : Native.resultLinksScript(url), SCRIPT_WAIT_MS, text -> emit("resultLinks", "seq", seq, "url", url, "text", text));
             case "readSource" -> runSync(page == null ? null : Native.pageSourceScript(url), text -> emit("pageSource", "seq", seq, "url", url, "text", text));
+            case "readJson" -> runSync(page == null ? null : Native.jsonTextScript(url), text -> emit("jsonText", "seq", seq, "url", url, "text", text));
             case "readIconLinks" -> runAsync(page == null ? null : Native.iconLinksScript(url), SCRIPT_WAIT_MS, text -> emit("iconLinks", "seq", seq, "url", url, "text", text));
             case "fetchIcon" -> {
                 List<String> urls = new ArrayList<>();
@@ -530,6 +584,11 @@ final class TarnWebView implements NshComponent {
                     if (body != null && top == page) findCache = new PageText(url, text);
                     search.accept(text);
                 });
+            }
+            case "translationStep" -> {
+                String body = page == null || locked() || translation == null ? null : Native.translationStep(new JSONObject(args).toString());
+                if (translation == null) emit("translationStep", "seq", seq, "url", url, "text", "");
+                else translation.run(body, SCRIPT_WAIT_MS, text -> emit("translationStep", "seq", seq, "url", url, "text", text));
             }
             case "insertText" -> {
                 String text = Prompts.text(args, "text");
@@ -708,6 +767,12 @@ final class TarnWebView implements NshComponent {
         return lower.endsWith(".") ? lower.substring(0, lower.length() - 1) : lower;
     }
 
+    private boolean browseRefuses(String url) {
+        if (!browse || Native.browseMayLoad(url, levelFor(url))) return false;
+        block(url, "nav_policy");
+        return true;
+    }
+
     private int levelFor(String url) {
         String host = url == null ? null : Uri.parse(url).getHost();
         Integer site = host == null ? null : levels.get(normalHost(host));
@@ -719,7 +784,7 @@ final class TarnWebView implements NshComponent {
     private void apply() {
         applyPosted = false;
         if (destroyed) return;
-        if (!UNSENT.isEmpty()) {
+        if (!browse && !UNSENT.isEmpty()) {
             List<Map<String, Object>> held = new ArrayList<>(UNSENT);
             UNSENT.clear();
             for (Map<String, Object> data : held) emitMap("download", data);
@@ -760,6 +825,44 @@ final class TarnWebView implements NshComponent {
         }
     }
 
+    void park() {
+        if (web == null || loadUrl == null || web.getProgress() < 100 || viewLevel == Native.LOCKDOWN) return;
+        PageView view = web;
+        String name = profileName;
+        Parked page = new Parked(view, view.getUrl(), builtStore, name, javaScriptOn, viewLevel);
+        view.onPause();
+        view.setWebChromeClient(null);
+        view.setWebViewClient(new Frozen());
+        destroyed = true;
+        profileName = null;
+        web = null;
+        tearDown();
+        pageHolder.removeView(view);
+        pull.setPage(null);
+        dropParked();
+        parked = page;
+        Host.MAIN.postDelayed(() -> {
+            if (parked == page) dropParked();
+        }, PARKED_MS);
+    }
+
+    private static void dropParked() {
+        Parked page = parked;
+        parked = null;
+        if (page == null) return;
+        page.view().destroy();
+        Stores.detach(page.profile());
+    }
+
+    private Parked adoptable(String name) {
+        Parked page = parked;
+        boolean wanted = loadAdopt;
+        loadAdopt = false;
+        if (!wanted || Objects.equals(loadSeq, appliedSeq) || page == null || page.url() == null || !page.url().equals(loadUrl) || !page.url().equals(page.view().getUrl()) || levelFor(page.url()) > page.viewLevel() || !Objects.equals(page.store(), store) || !Objects.equals(page.profile(), name)) return null;
+        parked = null;
+        return page;
+    }
+
     private boolean build() {
         tearDown();
         String name = Stores.profileName(store);
@@ -767,7 +870,8 @@ final class TarnWebView implements NshComponent {
             emit("failed", "url", loadUrl == null ? "" : loadUrl, "message", "This profile's data store is not available here");
             return false;
         }
-        PageView view = new PageView(new ContextThemeWrapper(context.getContext(), theme(dark)), noPersonalizedLearning);
+        Parked adopted = adoptable(name);
+        PageView view = adopted != null ? adopted.view() : new PageView(new ContextThemeWrapper(context.getContext(), theme(dark)), noPersonalizedLearning);
         view.setAssistantMenu(() -> assistantMenu, this::askSelection);
         view.setSnippetMenu(() -> emit("insertSnippet"));
         view.setExtensionMenu(new PageView.ExtensionMenu() {
@@ -785,7 +889,7 @@ final class TarnWebView implements NshComponent {
             }
         });
         builtDark = dark;
-        Stores.attach(view, name);
+        if (adopted == null) Stores.attach(view, name);
         configure(view, name);
         pageHolder.addView(view, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -794,6 +898,7 @@ final class TarnWebView implements NshComponent {
         profileName = name;
         builtStore = store;
         ruleStore = store;
+        translation = new Translation.World(view);
         extensions = new Extensions(view, new Extensions.Owner() {
             @Override
             public String tab() {
@@ -820,10 +925,18 @@ final class TarnWebView implements NshComponent {
                 emit("extensionMessage", "world", world, "frame", frame, "origin", origin, "json", json);
             }
         });
-        viewLevel = level;
+        viewLevel = adopted == null ? level : Math.max(adopted.viewLevel(), levelFor(adopted.url()));
         applyDebugging();
         appliedSeq = null;
-        Hooks.log("tab " + tab + " web view on store " + (name.isEmpty() ? "process default" : name));
+        if (adopted != null) {
+            javaScriptOn = javaScriptOn && adopted.javaScriptOn() && viewLevel != Native.LOCKDOWN;
+            view.getSettings().setJavaScriptEnabled(javaScriptOn);
+            appliedSeq = loadSeq;
+            top = new Page(adopted.url(), viewLevel, null);
+            emitPage("committed", view, adopted.url());
+            emitPage("finished", view, adopted.url());
+        }
+        Hooks.log("tab " + tab + " web view on store " + (name.isEmpty() ? "process default" : name) + (adopted != null ? ", moved from the mini window" : ""));
         return true;
     }
 
@@ -872,6 +985,7 @@ final class TarnWebView implements NshComponent {
         });
         int slop = ViewConfiguration.get(view.getContext()).getScaledTouchSlop();
         view.setOnTouchListener((touched, event) -> {
+            pinched(view, event);
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
                     downX = event.getX();
@@ -904,6 +1018,28 @@ final class TarnWebView implements NshComponent {
         });
     }
 
+    /** Sends {@code browser_core::gesture::PINCH_EVENT} for a two-finger pinch that began at a zoomable page's minimum zoom; the page still gets every touch. */
+    @SuppressWarnings("deprecation")
+    private void pinched(WebView view, MotionEvent event) {
+        int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_POINTER_DOWN) {
+            pinchArmed = event.getPointerCount() == 2 && view.canZoomIn() && !view.canZoomOut();
+            pinchFrom = pinchArmed ? span(event) : 0;
+            pinchTo = pinchFrom;
+        } else if (action == MotionEvent.ACTION_MOVE && pinchArmed && event.getPointerCount() == 2) {
+            pinchTo = span(event);
+        } else if (action == MotionEvent.ACTION_POINTER_UP) {
+            if (pinchArmed && event.getPointerCount() == 2 && pinchFrom > 0 && !view.canZoomOut()) emit("pinched", "scale", pinchTo / pinchFrom);
+            pinchArmed = false;
+        } else if (action == MotionEvent.ACTION_CANCEL) {
+            pinchArmed = false;
+        }
+    }
+
+    private static double span(MotionEvent event) {
+        return Math.hypot(event.getX(0) - event.getX(1), event.getY(0) - event.getY(1));
+    }
+
     private void tearDown() {
         prompts.declineAll();
         jsDialogOpen = false;
@@ -914,6 +1050,8 @@ final class TarnWebView implements NshComponent {
         findCache = null;
         if (extensions != null) extensions.clear();
         extensions = null;
+        if (translation != null) translation.clear();
+        translation = null;
         ruleStore = null;
         if (web == null) return;
         PageView old = web;
@@ -1362,27 +1500,56 @@ final class TarnWebView implements NshComponent {
         }
     }
 
+    /** Lays the page out at the container's size divided by {@code pageScale} and draws it scaled down to fit, as page zoom does on desktop. */
+    private void applyPageScale() {
+        int width = container.getWidth(), height = container.getHeight();
+        ViewGroup.LayoutParams params = pull.getLayoutParams();
+        boolean scaled = pageScale < 1f && width > 0 && height > 0;
+        int w = scaled ? Math.round(width / pageScale) : ViewGroup.LayoutParams.MATCH_PARENT;
+        int h = scaled ? Math.round(height / pageScale) : ViewGroup.LayoutParams.MATCH_PARENT;
+        if (params.width != w || params.height != h) {
+            params.width = w;
+            params.height = h;
+            pull.setLayoutParams(params);
+        }
+        float shown = scaled ? pageScale : 1f;
+        pull.setPivotX(0f);
+        pull.setPivotY(0f);
+        pull.setScaleX(shown);
+        pull.setScaleY(shown);
+    }
+
     private void zoom(Object factor) {
         if (!(factor instanceof Number number)) return;
         textZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Math.round(number.floatValue() * 100)));
         web.getSettings().setTextZoom(textZoom);
     }
 
-    /** Runs the shell's scripts in the install's world in the top frame; the answer is {@code extensionScriptDone}, once. */
+    /**
+     * Runs the shell's scripts in the install's world, in the top frame and the subframes {@code frames} names;
+     * the answer is {@code extensionScriptDone} with {@code results}, once.
+     */
     private void runExtension(Map<?, ?> map) {
         String world = Prompts.text(map, "world");
         Object request = map.get("request");
         List<String> scripts = new ArrayList<>();
         if (map.get("scripts") instanceof List<?> list) for (Object item : list) if (item instanceof String script) scripts.add(script);
-        Consumer<String> done = result -> emit("extensionScriptDone", "world", world, "request", request, "result", result);
+        List<String> subframes = new ArrayList<>();
+        if (map.get("subframes") instanceof List<?> list) for (Object item : list) if (item instanceof String script) subframes.add(script);
+        Set<Long> only = null;
+        if (map.get("frames") instanceof List<?> ids) {
+            only = new HashSet<>();
+            for (Object id : ids) if (id instanceof Number number) only.add(number.longValue());
+        }
+        Consumer<List<List<Object>>> done = results -> emit("extensionScriptDone", "world", world, "request", request, "results", results);
         Page page = top;
         boolean runs = web != null && extensions != null && page != null && javaScriptOn
                 && Math.max(levelFor(page.url()), viewLevel) != Native.LOCKDOWN && level != Native.LOCKDOWN;
         if (!runs) {
-            done.accept(null);
+            done.accept(new ArrayList<>());
             return;
         }
-        extensions.run(world, scripts, done);
+        extensions.run(world, scripts, subframes, only, done);
     }
 
     /**
@@ -1428,7 +1595,7 @@ final class TarnWebView implements NshComponent {
     private void download(String url, String userAgent, String disposition, String mime, long length) {
         Page next = pending;
         if (next != null && url.equals(next.url())) endNavigation();
-        if (authRedirect != null) return;
+        if (authRedirect != null || browse) return;
         Page page = top;
         String cookies = null;
         CookieManager manager = profileName == null ? null : Stores.cookies(profileName);
@@ -1465,7 +1632,7 @@ final class TarnWebView implements NshComponent {
     }
 
     private static void deliver(TarnWebView from, Map<String, Object> data) {
-        TarnWebView target = from.destroyed ? LIVE.stream().findFirst().orElse(null) : from;
+        TarnWebView target = from.destroyed ? LIVE.stream().filter(v -> !v.browse).findFirst().orElse(null) : from;
         if (target == null) {
             UNSENT.add(data);
         } else {
@@ -1625,6 +1792,24 @@ final class TarnWebView implements NshComponent {
         return Native.OTHER;
     }
 
+    private static final class Frozen extends WebViewClient {
+        @Override
+        public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+            return true;
+        }
+
+        @Override
+        public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+            return refused();
+        }
+
+        @Override
+        public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+            if (parked != null && parked.view() == view) dropParked();
+            return true;
+        }
+    }
+
     private static WebResourceResponse refused() {
         return new WebResourceResponse("text/plain", "utf-8", 403, "Blocked",
                 Collections.emptyMap(), new ByteArrayInputStream(new byte[0]));
@@ -1635,6 +1820,7 @@ final class TarnWebView implements NshComponent {
         public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
             String target = request.getUrl().toString();
             if (authStopped(target, request.isForMainFrame())) return true;
+            if (request.isForMainFrame() && browseRefuses(target)) return true;
             if (!request.isForMainFrame()) return isWeb(target) && Native.listed(target, false, siteExceptions) != null;
             if (!request.isRedirect() && request.hasGesture() && storeLink(target)) return true;
             return !pageNavigation(target, request.isRedirect());
@@ -1643,6 +1829,7 @@ final class TarnWebView implements NshComponent {
         @Override
         public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
             String target = request.getUrl().toString();
+            if (request.isForMainFrame() && browseRefuses(target)) return refused();
             if (isFile(target)) return inFileFolder(target) ? null : refused();
             if (!isWeb(target)) return null;
             int kind = kind(request);
@@ -1868,6 +2055,24 @@ final class TarnWebView implements NshComponent {
                     handler.cancel();
                 }
             }, data);
+        }
+
+        @Override
+        public void onReceivedClientCertRequest(WebView view, ClientCertRequest request) {
+            Page page = pending != null ? pending : top;
+            Page shown = top;
+            String host = request.getHost();
+            String challenge = "https://" + (host.contains(":") && !host.startsWith("[") ? "[" + host + "]" : host) + ":" + request.getPort() + "/";
+            String origin = origin(challenge);
+            boolean known = ClientCertificates.answered(builtStore, request);
+            int failures = known ? 0 : authAttempts.getOrDefault(origin, 0);
+            if (view != web || page == null || !known && !active || shown != null && !sameSchemeAndPort(page.url(), shown.url())
+                    || !Native.mayAskCredentials(challenge, page.url(), failures)) {
+                request.ignore();
+                return;
+            }
+            if (!known) authAttempts.put(origin, failures + 1);
+            ClientCertificates.choose(view, builtStore, request);
         }
 
         @Override

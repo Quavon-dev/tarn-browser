@@ -177,3 +177,10 @@ path = "fuzz_targets/ext_package.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "calendar_ical"
+path = "fuzz_targets/calendar_ical.rs"
+test = false
+doc = false
+bench = false

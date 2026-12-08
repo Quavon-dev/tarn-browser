@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: The Tarn contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#[cfg(any(target_os = "macos", windows))]
+pub mod calendar;
 #[cfg(windows)]
 pub mod credentials;
 #[cfg(any(target_os = "macos", windows))]

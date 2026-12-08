@@ -11,6 +11,8 @@ impl Browser {
         self.new_tab_group = None;
         self.overlay_exit = None;
         self.shortcuts_open = false;
+        self.deck = None;
+        self.easels = None;
         (self.shortcut_recording, self.shortcut_error) = (None, None);
         let text = match mode {
             CommandMode::Current => {
@@ -83,7 +85,7 @@ impl Browser {
 
     pub fn close_command(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let field = self.command_mode.is_some();
-        let covered = field || self.shortcuts_open;
+        let covered = field || self.shortcuts_open || self.deck.is_some() || self.easels.is_some();
         self.launcher_from = None;
         self.actions_page = None;
         self.rejected = 0;
@@ -94,6 +96,8 @@ impl Browser {
         self.profile_editor = None;
         self.quick_link_card = None;
         self.shortcuts_open = false;
+        self.deck = None;
+        self.easels = None;
         (self.shortcut_recording, self.shortcut_error) = (None, None);
         self.tab_switcher = None;
         self.reader = self.reader.take().filter(|r| field || crate::reader::keeps_reader(covered, r.speaking()));
@@ -120,7 +124,11 @@ impl Browser {
 
     /// An overlay other than the reader.
     pub(crate) fn card_open(&self) -> bool {
-        (self.command_mode.is_some() && !self.inline_editing()) || self.profile_editor.as_ref().is_some_and(|e| !e.floating) || self.shortcuts_open
+        (self.command_mode.is_some() && !self.inline_editing())
+            || self.profile_editor.as_ref().is_some_and(|e| !e.floating)
+            || self.shortcuts_open
+            || self.deck.is_some()
+            || self.easels.is_some()
     }
 
     pub(crate) fn reader_shown(&self) -> bool {
@@ -333,7 +341,7 @@ impl Browser {
             crate::command_action(c).is_some()
                 && match c {
                     Command::ZapElement => zappable,
-                    Command::SiteSettings => site.is_some(),
+                    Command::SiteSettings | Command::EditSiteScript => site.is_some(),
                     Command::ImportBrowserData => browser_core::import::available(),
                     Command::SyncNow => syncing,
                     _ => true,
@@ -421,12 +429,14 @@ impl Browser {
             developer: self.devtools_on(),
             inspector: self.inspector_on(),
             assistant: self.assistant_allowed(),
+            voice: engine::listen::AVAILABLE,
             mini_window: self.link_peek.mini_window(),
             side_panel: self.side_panel.is_some(),
             live_folder: browser_core::live_folder::active_folder(&self.model).map(|(_, live)| live),
             back: !idle(&crate::Back),
             forward: !idle(&crate::Forward),
             quick_links: self.pref(crate::prefs::Pref::QuickLinks),
+            calendar: platform::calendar::access() != platform::calendar::Access::Unavailable,
             ..Default::default()
         }
     }

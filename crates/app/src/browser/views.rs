@@ -93,6 +93,7 @@ impl Browser {
                 crate::tarn_ext::opened(&self.core, profile_id);
             }
             self.apply_site_styles(private, profile_id);
+            crate::site_settings::apply_site_scripts(&self.core, private, profile_id);
             if !private {
                 self.apply_cert_exceptions(profile_id);
             }
@@ -171,17 +172,30 @@ impl Browser {
 
     /// A web view of the profile's data store with the Shield rules for `url`.
     pub(crate) fn web_view(&mut self, host: &Host, private: bool, profile_id: Id, url: &str, sink: Rc<dyn Fn(Event)>) -> Option<WebView> {
+        self.make_view(host, private, profile_id, url, None, sink)
+    }
+
+    /// As `web_view`; `hidden` makes a view without extensions or the inspector, in the store it
+    /// names or else the profile's own.
+    pub(super) fn make_view(
+        &mut self,
+        host: &Host,
+        private: bool,
+        profile_id: Id,
+        url: &str,
+        hidden: Option<Option<&DataStore>>,
+        sink: Rc<dyn Fn(Event)>,
+    ) -> Option<WebView> {
         let (developer, local) = (self.developer, self.pref(crate::prefs::Pref::LocalDevtools));
         let sets = self.core.sets.clone();
-        let extensions = self.model.agent_profile.is_none();
+        let extensions = self.model.agent_profile.is_none() && hidden.is_none();
         let rt = self.runtime(private, profile_id)?;
         let site_for = browser_core::site::site_for(rt.profile.clone(), rt.overrides.clone(), rt.rules.clone(), sets);
         let site = Url::parse(url).map_or(nav_policy::Site::new(rt.profile.shield_level), |u| site_for(&u));
         let page = Url::parse(url).ok();
-        let inspectable =
-            site.level != ShieldLevel::Lockdown && browser_core::devtools::inspectable(developer, rt.profile.is_dev, local, private, site.level, page.as_ref());
+        let inspectable = hidden.is_none() && browser_core::devtools::inspectable(developer, rt.profile.is_dev, local, private, site.level, page.as_ref());
         let features = engine::Features { filtered: site.filtered, extensions };
-        Some(WebView::new(host, &rt.data, site.level, features, inspectable, site_for, sink))
+        Some(WebView::new(host, hidden.flatten().unwrap_or(&rt.data), site.level, features, inspectable, site_for, sink))
     }
 
     #[cfg_attr(not(feature = "chromium"), allow(unused_variables))]
@@ -687,7 +701,7 @@ impl Browser {
         self.commit_rename(cx);
         self.hide_hover_card(cx);
         self.tab_switcher = None;
-        if self.command_mode.is_some() {
+        if self.command_mode.is_some() || self.easels.is_some() {
             self.close_command(window, cx);
         }
         if let Some(view) = self.active_view() {

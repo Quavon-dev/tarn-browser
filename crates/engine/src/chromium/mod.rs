@@ -43,6 +43,8 @@ pub(crate) use filter::{set_cert_exceptions_for, set_extension_rules_for};
 pub use pump_windows::open_next_window_inactive;
 #[cfg(windows)]
 pub(crate) use pump_windows::{Watch, unwatch, watch};
+#[cfg(target_os = "macos")]
+pub use runtime::renderer_helper;
 #[cfg(windows)]
 pub use runtime::{prepare_browser_process, set_sandbox_info, subprocess};
 pub use runtime::{set_google_time_check, set_passkeys_at_start, shutdown};

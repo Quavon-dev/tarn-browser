@@ -864,6 +864,7 @@ fn execute_script_runs_in_the_installs_world_of_the_top_frame_and_answers_in_a_v
             origin: origin.to_owned(),
             bootstrap: None,
             sources: vec!["document.documentElement.dataset.ran = typeof chrome; 'answer'".into()],
+            frames: engine::tarn_ext::RunFrames::Top,
         };
         ext::run(f.profile, tab, world.clone(), run, request);
         let got = RefCell::new(None);

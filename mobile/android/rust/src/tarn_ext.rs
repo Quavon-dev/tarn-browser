@@ -109,6 +109,11 @@ pub fn run_scripts(run: &engine::tarn_ext::ScriptRun) -> Vec<String> {
     engine::tarn_ext::run_scripts(run, &setup(&format!("globalThis.{TAKE} && globalThis.{TAKE}()"), ""))
 }
 
+/// A run's sources for the subframes the gate approved, each only where the world's shim is.
+pub fn subframe_scripts(sources: &[String]) -> Vec<String> {
+    engine::tarn_ext::subframe_scripts(sources, None)
+}
+
 pub fn worlds_supported() -> bool {
     WORLDS_SUPPORTED.load(Ordering::Relaxed)
 }
@@ -428,7 +433,12 @@ mod tests {
 
     #[test]
     fn an_execute_script_run_takes_the_port_once_and_checks_the_origin_first() {
-        let run = engine::tarn_ext::ScriptRun { origin: "https://a.test".into(), bootstrap: Some("BOOT();".into()), sources: vec!["A();".into()] };
+        let run = engine::tarn_ext::ScriptRun {
+            origin: "https://a.test".into(),
+            bootstrap: Some("BOOT();".into()),
+            sources: vec!["A();".into()],
+            frames: engine::tarn_ext::RunFrames::Top,
+        };
         let scripts = run_scripts(&run);
         assert_eq!(scripts.len(), 2);
         assert!(scripts[0].contains(&format!("globalThis.{TAKE} && globalThis.{TAKE}()")) && scripts[0].contains("BOOT();"));

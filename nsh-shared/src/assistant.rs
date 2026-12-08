@@ -8,17 +8,27 @@
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ai::local::Model;
 use ai::markdown::{Block, Span};
-use ai::{AiError, ApiToken, ClaudeApi, Cli, CliKind, Ollama, Secrets, Transport};
+use ai::{AiError, ApiToken, ClaudeApi, Cli, CliKind, Ollama, OpenAiApi, Secrets, Transport};
+use browser_core::ai_features::AiFeature;
 use browser_core::assistant::links::{self, LinkAction};
 use browser_core::assistant::settings::{self, Provider};
 use browser_core::assistant::view as chat_view;
 use browser_core::assistant::{ASK, ChatView, Effect, Event, Origin, Pill, ProfileKind, Role, Session, allowed, commands, on_device_task};
+use browser_core::browse::{self, Browse};
 use browser_core::cleanup;
+use browser_core::command::Engine;
 use browser_core::tabs::{TabChoice, TabKey};
+use browser_core::voice::{self, Act, Heard, MAX_LISTEN, Voice};
+
+const MODEL_CHIP_MAX: f32 = 140.;
+/// How long a voice notice shows above the question field, as long as a toast.
+const NOTICE_TIME: Duration = Duration::from_secs(4);
+/// An `onPress` this soon after a finger lifted from the microphone button ends that touch.
+const TOUCH_PRESS: Duration = Duration::from_secs(1);
 use nsh_core::prelude::*;
 use shield::ShieldLevel;
 use store::{Id, Store};
@@ -34,8 +44,6 @@ use crate::theme::{Paint, TEXT, TEXT_SMALL, TEXT_TITLE, Theme, faded, glow};
 
 pub const ABOUT: &str = "Answers questions in a chat beside the page. Never in a private space, a burner tab or on a Lockdown page.";
 pub use browser_core::assistant::{NOT_CONNECTED, NOT_HERE, SENT};
-pub const CLAUDE: &str =
-    "Claude API sends each request over HTTPS to Anthropic (api.anthropic.com) with your API key; Anthropic's terms apply to what it receives.";
 pub const OLLAMA: &str = "Ollama answers on this computer: requests go to 127.0.0.1 and never leave the device. Models that run in Ollama's cloud are refused.";
 pub const OFF: &str = "Turn on the assistant for this profile in Settings › Extensions & AI.";
 const FRAME: Duration = Duration::from_millis(33);
@@ -48,9 +56,11 @@ pub struct Platform {
     pub keyring: &'static str,
     /// Why Ollama cannot answer on this client; none where it can.
     pub ollama_gap: Option<&'static str>,
-    /// The system's on-device model and its name, which answers commands in place of the Claude
-    /// API where it can; none where the client has none.
+    /// The system's on-device model and its name, which answers commands in place of a cloud
+    /// provider where it can; none where the client has none.
     pub on_device: Option<(&'static dyn ai::LocalModel, &'static str)>,
+    /// Whether the client has a link preview with Summarise, whose switch Settings then shows.
+    pub link_preview: bool,
 }
 
 pub trait Host: Copy + 'static {
@@ -80,6 +90,32 @@ pub trait Host: Copy + 'static {
     }
     /// Types `text` into the active page's focused field; a Lockdown page refuses it with a notice.
     fn insert(self, _text: String) {}
+    /// Whether the device recognises speech on the device itself, for the voice question (S41).
+    fn listens(self) -> bool {
+        false
+    }
+    /// Starts the device's recogniser; the shell hands its reports to `Chat::voice_heard`.
+    fn listen(self) {}
+    /// Stops the recogniser; the last text and the final report follow.
+    fn stop_listening(self) {}
+    /// The current profile's chosen search engine and its own Shield level, which Browse for Me's
+    /// hidden view gets.
+    fn search(self) -> (&'static Engine, ShieldLevel);
+    /// Drives Browse for Me's hidden view (S40).
+    fn browse(self, step: BrowseStep);
+}
+
+/// What the shell does with Browse for Me's hidden view of run `run`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BrowseStep {
+    /// Load `url` in the run's view, made on its first load with a temporary data store at the
+    /// level `Host::search` gives and with nothing kept in history; every address and redirect hop
+    /// passes `Browse::may_load` as well as the checks of a tab. Once a page has loaded, run
+    /// `Chat::browse_script` there and hand its answer to `Chat::browse_answered`; after
+    /// `browse::PAGE_TIMEOUT_MS` without that, or when the load fails, call `Chat::browse_skipped`.
+    Load { run: u64, url: Url },
+    /// Close the run's view and drop its data store.
+    Close { run: u64 },
 }
 
 fn ai_on<H: Host>(host: H, profile: Id) -> bool {
@@ -108,7 +144,7 @@ pub fn offered<H: Host>(host: H) -> bool {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Backend {
-    Claude(String),
+    Api(Provider, Option<String>),
     /// The CLI, its path, the Claude model and whether it runs with all access.
     Cli(Provider, Option<String>, Option<String>, bool),
     Ollama(String),
@@ -117,7 +153,7 @@ enum Backend {
 /// `asked`: a question the user sent, the only work an all-access CLI may do.
 fn backend<H: Host>(host: H, asked: bool) -> Result<Backend, String> {
     match host.with_store(settings::provider) {
-        Provider::ClaudeApi => Ok(Backend::Claude(host.with_store(settings::claude_model_id))),
+        api @ (Provider::ClaudeApi | Provider::OpenAiApi) => Ok(Backend::Api(api, host.with_store(|s| settings::model_id(s, api)))),
         cli @ (Provider::ClaudeCli | Provider::CodexCli) => {
             let (path, model, all_access) = host.with_store(|s| settings::cli_run(s, cli, asked));
             Ok(Backend::Cli(cli, path, model, all_access))
@@ -143,10 +179,15 @@ fn answer(
     let named = &mut |m: &str| (out.borrow_mut())(Msg::Model(m.to_owned()));
     let on_text = &mut |t: &str| (out.borrow_mut())(Msg::Text(t.to_owned()));
     match backend {
-        Backend::Claude(model) => {
-            let token = ai::secrets::load_token(platform.secrets)?.ok_or_else(|| AiError::Unavailable(NOT_CONNECTED.into()))?;
-            let api = ClaudeApi::new(token, Some(model.clone()), transport);
-            ai::local::answer(Model::Cloud(&api, Provider::ClaudeApi.name()), platform.on_device, on_device, req, cancel, named, on_text)
+        Backend::Api(api, model) => {
+            let account = api.key_account().ok_or_else(|| AiError::Unavailable(NOT_CONNECTED.into()))?;
+            let token = ai::secrets::load_token(platform.secrets, account)?.ok_or_else(|| AiError::Unavailable(NOT_CONNECTED.into()))?;
+            let cloud: Box<dyn ai::Provider> = match api {
+                Provider::OpenAiApi => Box::new(OpenAiApi::new(token, model.clone(), transport)),
+                Provider::ClaudeApi => Box::new(ClaudeApi::new(token, model.clone(), transport)),
+                Provider::ClaudeCli | Provider::CodexCli | Provider::Ollama => return Err(AiError::Unavailable(NOT_CONNECTED.into())),
+            };
+            ai::local::answer(Model::Cloud(cloud.as_ref(), api.name()), platform.on_device, on_device, req, cancel, named, on_text)
         }
         Backend::Cli(cli, path, model, all_access) => {
             let kind = if *cli == Provider::CodexCli { CliKind::Codex } else { CliKind::Claude };
@@ -257,6 +298,14 @@ pub struct Chat {
     view: Signal<Option<ChatView>>,
     tail: Signal<String>,
     question: Signal<String>,
+    voice: Stored<Voice>,
+    /// When a finger last went down on or lifted from the microphone button.
+    voice_touched: Stored<Option<Instant>>,
+    voice_notice_at: Stored<Option<Instant>>,
+    /// What the voice indicator shows: seconds left while listening, or the last press's notice.
+    voice_shown: Signal<Option<Result<u64, &'static str>>>,
+    /// Browse for Me's run now, with its number.
+    browse: Stored<Option<(u64, Browse)>>,
 }
 
 impl Default for Chat {
@@ -267,7 +316,18 @@ impl Default for Chat {
 
 impl Chat {
     pub fn new() -> Self {
-        Self { session: stored(None), running: stored(None), view: signal(None), tail: signal(String::new()), question: signal(String::new()) }
+        Self {
+            session: stored(None),
+            running: stored(None),
+            view: signal(None),
+            tail: signal(String::new()),
+            question: signal(String::new()),
+            voice: stored(Voice::default()),
+            voice_touched: stored(None),
+            voice_notice_at: stored(None),
+            voice_shown: signal(None),
+            browse: stored(None),
+        }
     }
 
     /// Binds the chat to the current profile, keeping its conversation when the profile is the
@@ -284,11 +344,13 @@ impl Chat {
         true
     }
 
-    /// Drops the conversation and stops its request.
+    /// Drops the conversation and stops its request. A Browse for Me run ends too; its view
+    /// closes on its next call here.
     pub fn close(self) {
         if let Some((_, _, cancel)) = self.running.replace(None) {
             cancel.store(true, Ordering::Relaxed);
         }
+        self.browse.replace(None);
         self.session.replace(None);
         self.view.set(None);
         self.tail.set(String::new());
@@ -320,6 +382,123 @@ impl Chat {
         }
     }
 
+    fn history_check<H: Host>(self, host: H) {
+        self.session.with(|s| {
+            if let Some((_, s)) = s.as_mut() {
+                host.with_store(|store| browser_core::ai_features::before_send(store, s));
+            }
+        });
+    }
+
+    /// Whether the chat offers History now: the assistant is allowed and its switch is on (S38).
+    pub fn history_offered<H: Host>(self, host: H) -> bool {
+        self.context(host).is_some_and(|(o, on)| on && allowed(o) && host.with_store(|s| AiFeature::History.on(s, o.profile)))
+    }
+
+    /// Attaches the history that matches the question field, searched on the device.
+    pub fn attach_history<H: Host>(self, host: H) {
+        let Some((origin, _)) = self.context(host).filter(|_| self.history_offered(host)) else { return };
+        let query = self.question.get_untracked();
+        let found = host.with_store(|s| browser_core::ai_features::history_pill(s, origin.profile, &query, |u| host.level_in(origin.profile, u)));
+        self.check();
+        let effects = self.session.with(|s| s.as_mut().map(|(_, s)| s.add_history(origin, &query, found))).unwrap_or_default();
+        self.effects(host, effects);
+    }
+
+    /// Whether the chat offers Browse for Me now: the assistant is allowed and its switch is on (S40).
+    pub fn browse_offered<H: Host>(self, host: H) -> bool {
+        self.context(host).is_some_and(|(o, on)| on && allowed(o) && host.with_store(|s| AiFeature::Browse.on(s, o.profile)))
+    }
+
+    /// Starts Browse for Me for the question field: the shell loads the search in a hidden view.
+    pub fn browse_for_me<H: Host>(self, host: H) {
+        let Some((origin, _)) = self.context(host) else { return };
+        if self.session.with(|s| s.as_ref().is_some_and(|(_, s)| !chat_view(s).can_send)) {
+            return;
+        }
+        let (engine, level) = host.search();
+        let question = self.question.get_untracked();
+        match host.with_store(|store| Browse::start(store, origin, level, engine, &question)) {
+            Ok((run, url)) => {
+                let ticket = RUNS.get() + 1;
+                RUNS.set(ticket);
+                let status = run.status();
+                self.browse.replace(Some((ticket, run)));
+                self.question.set(String::new());
+                let effects = self.session.with(|s| s.as_mut().map(|(_, s)| s.browsing(Some(status)))).unwrap_or_default();
+                self.effects(host, effects);
+                host.browse(BrowseStep::Load { run: ticket, url });
+            }
+            Err(why) => {
+                let effects = self.session.with(|s| s.as_mut().map(|(_, s)| s.notify(why))).unwrap_or_default();
+                self.effects(host, effects);
+            }
+        }
+    }
+
+    /// The script to run in run `run`'s view, which shows `shown`; `None` when the run ended or the
+    /// view shows a page it may not keep, and then the view closes.
+    pub fn browse_script<H: Host>(self, host: H, run: u64, shown: &Url) -> Option<String> {
+        let script = self.browse.with(|b| b.as_ref().filter(|(r, _)| *r == run).map(|(_, b)| b.script(shown, |u| host.level_in(b.origin().profile, u))));
+        match script {
+            Some(Some(script)) => Some(script),
+            Some(None) => {
+                self.browse_skipped(host, run);
+                None
+            }
+            None => {
+                host.browse(BrowseStep::Close { run });
+                None
+            }
+        }
+    }
+
+    /// Takes what `browse_script` answered in run `run`'s view showing `shown`, titled `title`.
+    pub fn browse_answered<H: Host>(self, host: H, run: u64, shown: &Url, title: &str, answer: &str) {
+        let next = self.browse.with(|b| {
+            b.as_mut().filter(|(r, _)| *r == run).map(|(_, b)| {
+                let profile = b.origin().profile;
+                b.answered(shown, title, answer, |u| host.level_in(profile, u))
+            })
+        });
+        self.browse_next(host, run, next);
+    }
+
+    /// Skips the page run `run`'s view loads: it failed or took too long.
+    pub fn browse_skipped<H: Host>(self, host: H, run: u64) {
+        let next = self.browse.with(|b| b.as_mut().filter(|(r, _)| *r == run).map(|(_, b)| b.skipped()));
+        self.browse_next(host, run, next);
+    }
+
+    fn browse_next<H: Host>(self, host: H, run: u64, next: Option<Option<Url>>) {
+        match next {
+            Some(Some(url)) => {
+                let status = self.browse.with(|b| b.as_ref().map(|(_, b)| b.status())).unwrap_or_default();
+                let effects = self.session.with(|s| s.as_mut().map(|(_, s)| s.browsing(Some(status)))).unwrap_or_default();
+                self.effects(host, effects);
+                host.browse(BrowseStep::Load { run, url });
+            }
+            Some(None) => {
+                host.browse(BrowseStep::Close { run });
+                let Some((_, done)) = self.browse.replace(None) else { return };
+                let Some((origin, on)) = self.context(host) else {
+                    let effects = self.session.with(|s| s.as_mut().map(|(_, s)| s.browsing(None))).unwrap_or_default();
+                    return self.effects(host, effects);
+                };
+                self.history_check(host);
+                let question = done.question().to_owned();
+                let effects = match host.with_store(|store| done.finish(store)) {
+                    Ok(pages) => self.session.with(|s| s.as_mut().map(|(_, s)| s.browse_send(pages, &question, now(), origin, on, |u| host.level_of(u)))),
+                    Err(why) => self.session.with(|s| s.as_mut().map(|(_, s)| [s.browsing(None), s.notify(why)].concat())),
+                }
+                .unwrap_or_default();
+                self.effects(host, effects);
+                self.save(host);
+            }
+            None => host.browse(BrowseStep::Close { run }),
+        }
+    }
+
     /// Attaches `pill` from `origin`, the page or note it came from now.
     pub fn attach<H: Host>(self, host: H, origin: Origin, pill: Pill) {
         self.apply(host, Event::AddPill(origin, pill));
@@ -329,6 +508,91 @@ impl Chat {
         self.check();
         let effects = self.session.with(|s| s.as_mut().map(|(_, s)| s.apply(event))).unwrap_or_default();
         self.effects(host, effects);
+    }
+
+    /// The hold-to-talk press (S41): listens on this device until the release or 30 s, where the
+    /// assistant may run and the profile's AI is on.
+    pub fn voice_press<H: Host>(self, host: H) {
+        self.voice_touched.replace(Some(Instant::now()));
+        self.voice_act(host, Voice::press);
+    }
+
+    /// The press ended; the `onPress` that follows it belongs to the same touch.
+    pub fn voice_lift<H: Host>(self, host: H) {
+        self.voice_touched.replace(Some(Instant::now()));
+        self.voice_release(host);
+    }
+
+    /// An activation without a touch, from VoiceOver, TalkBack or a key: starts listening, and
+    /// the next one stops it. The `onPress` that ends a touch comes right after its release.
+    pub fn voice_activate<H: Host>(self, host: H) {
+        let touch = self.voice_touched.replace(None).is_some_and(|at| at.elapsed() < TOUCH_PRESS);
+        if !touch {
+            self.voice_act(host, Voice::toggle);
+        }
+    }
+
+    fn voice_act<H: Host>(self, host: H, act: fn(&mut Voice, Option<Origin>, &str, Instant) -> Act) {
+        let origin = host.origin().filter(|o| ai_on(host, o.profile));
+        let draft = self.question.get_untracked();
+        match self.voice.with(|v| act(v, origin, &draft, Instant::now())) {
+            Act::Start => {
+                self.voice_shown.set(Some(Ok(MAX_LISTEN.as_secs())));
+                host.listen();
+            }
+            Act::Stop => host.stop_listening(),
+            Act::None if !self.voice_active() => self.voice_notice(NOT_HERE),
+            Act::None => {}
+        }
+    }
+
+    fn voice_notice(self, notice: &'static str) {
+        self.voice_shown.set(Some(Err(notice)));
+        self.voice_notice_at.replace(Some(Instant::now()));
+    }
+
+    pub fn voice_release<H: Host>(self, host: H) {
+        if self.voice.with(|v| v.release()) == Act::Stop {
+            host.stop_listening();
+        }
+    }
+
+    pub fn voice_active(self) -> bool {
+        self.voice.with(|v| v.active())
+    }
+
+    /// Whether `voice_tick` has work: a press under way, or the indicator or a notice showing.
+    pub fn voice_shown(self) -> bool {
+        self.voice_active() || self.voice_shown.get_untracked().is_some()
+    }
+
+    /// Stops a press at 30 s or once its page or space may no longer use the assistant.
+    pub fn voice_tick<H: Host>(self, host: H) {
+        let origin = host.origin().filter(|o| ai_on(host, o.profile));
+        let now = Instant::now();
+        if self.voice.with(|v| v.check(origin, now)) == Act::Stop {
+            host.stop_listening();
+        }
+        let left = self.voice.with(|v| v.active().then(|| v.left(now)));
+        if left.is_some() || matches!(self.voice_shown.get_untracked(), Some(Ok(_))) {
+            self.voice_shown.set(left.map(Ok));
+        } else if self.voice_notice_at.with(|at| at.is_some_and(|at| now.saturating_duration_since(at) >= NOTICE_TIME)) {
+            self.voice_notice_at.replace(None);
+            self.voice_shown.set(None);
+        }
+    }
+
+    /// A report from the recogniser: its text goes into the question field as typed text would.
+    pub fn voice_heard(self, heard: Heard) {
+        let notice = voice::notice(&heard);
+        if let Some(text) = self.voice.with(|v| v.heard(heard)) {
+            self.question.set(text);
+        }
+        if let Some(notice) = notice {
+            self.voice_notice(notice);
+        } else if !self.voice_active() {
+            self.voice_shown.set(None);
+        }
     }
 
     /// Sends the question field through `template`.
@@ -359,6 +623,56 @@ impl Chat {
         }
     }
 
+    /// Attaches a page and puts the command `name` in an empty question field; Send sends it.
+    pub fn offer_page<H: Host>(self, host: H, origin: Origin, pill: Pill, name: &str) {
+        self.attach(host, origin, pill.clone());
+        if self.session.with(|s| s.as_ref().is_some_and(|(_, s)| s.holds(&pill)))
+            && all_commands(host).iter().any(|(n, _)| n == name)
+            && self.question.with_untracked(|q| q.trim().is_empty())
+        {
+            self.question.set(format!("/{name} "));
+        }
+    }
+
+    /// Summarise in a link preview (S39): a chat that holds only the previewed page, from `origin`
+    /// at the preview's level, sends Summarize on it and is never saved. A chat with turns gives
+    /// way to a new one that keeps the typed question; the error is the notice to show.
+    pub fn summarise<H: Host>(self, host: H, origin: Origin, pill: Pill) -> Result<(), &'static str> {
+        let Pill::Page { url, .. } = &pill else { return Err(browser_core::assistant::NOT_HERE) };
+        let window = host.origin().is_some_and(|o| allowed(o) && o.profile == origin.profile);
+        let offered = window && Url::parse(url).is_ok_and(|u| host.with_store(|s| browser_core::ai_features::summary_offered(s, origin, &u)));
+        if !offered || !self.open(host) {
+            return Err(browser_core::assistant::NOT_HERE);
+        }
+        let shown = self.view.get_untracked();
+        if shown.as_ref().is_some_and(|v| v.can_cancel) {
+            return Err(browser_core::assistant::SUMMARY_BUSY);
+        }
+        if shown.as_ref().is_some_and(|v| v.rows.is_empty() && !v.chips.is_empty()) {
+            return Err(browser_core::assistant::SUMMARY_ATTACHED);
+        }
+        if shown.is_some_and(|v| !v.rows.is_empty()) {
+            let typed = self.question.get_untracked();
+            self.finish(host);
+            self.close();
+            if !self.open(host) {
+                return Err(browser_core::assistant::NOT_HERE);
+            }
+            self.question.set(typed);
+        }
+        if !self.session.with(|s| s.as_mut().is_some_and(|(_, s)| s.summarise(origin, pill))) {
+            self.render();
+            return Err(browser_core::assistant::NOT_HERE);
+        }
+        let on = ai_on(host, origin.profile);
+        self.history_check(host);
+        let effects =
+            self.session.with(|s| s.as_mut().map(|(_, s)| s.send("", commands::SUMMARY_PROMPT, now(), origin, on, |u| host.level_of(u)))).unwrap_or_default();
+        self.effects_for(host, effects, true);
+        self.save(host);
+        Ok(())
+    }
+
     /// Where a send comes from now and whether the profile's AI switch is on; none without a chat.
     fn context<H: Host>(self, host: H) -> Option<(Origin, bool)> {
         self.check();
@@ -370,6 +684,7 @@ impl Chat {
     /// `from_input`: the question came from the field, which empties once it is sent.
     fn send_with<H: Host>(self, host: H, question: &str, template: &str, from_input: bool) {
         let Some((origin, on)) = self.context(host) else { return };
+        self.history_check(host);
         let effects = self.session.with(|s| s.as_mut().map(|(_, s)| s.send(question, template, now(), origin, on, |u| host.level_of(u)))).unwrap_or_default();
         if from_input && effects.iter().any(|e| matches!(e, Effect::Start { .. })) {
             self.question.set(String::new());
@@ -381,10 +696,21 @@ impl Chat {
     /// Asks the last question again in place of its answer.
     pub fn retry<H: Host>(self, host: H) {
         let Some((origin, on)) = self.context(host) else { return };
+        self.history_check(host);
         let (effects, on_device) =
             self.session.with(|s| s.as_mut().map(|(_, s)| (s.retry(now(), origin, on, |u| host.level_of(u)), s.last_was_command()))).unwrap_or_default();
         self.effects_for(host, effects, on_device);
         self.save(host);
+    }
+
+    /// Types the last answer into the page the window shows, while the chat belongs there and the
+    /// profile's AI switch is on, as on macOS.
+    pub fn insert_last<H: Host>(self, host: H) {
+        let Some((origin, on)) = self.context(host) else { return };
+        let text = self.session.with(|s| s.as_ref().and_then(|(_, s)| s.last_answer().map(str::to_owned)));
+        if let Some(text) = text.filter(|_| on && allowed(origin) && self.here(host)) {
+            host.insert(text);
+        }
     }
 
     /// Takes the last question and its answer out of the chat and puts the question in the field.
@@ -450,8 +776,16 @@ impl Chat {
 
     /// Stops an answer that is streaming and keeps the chat as it stands.
     pub fn finish<H: Host>(self, host: H) {
-        self.apply(host, Event::Cancel);
+        self.stop(host);
         self.save(host);
+    }
+
+    /// Stops an answer that is streaming, or Browse for Me while it loads pages.
+    pub fn stop<H: Host>(self, host: H) {
+        if let Some((run, _)) = self.browse.replace(None) {
+            host.browse(BrowseStep::Close { run });
+        }
+        self.apply(host, Event::Cancel);
     }
 
     fn render(self) {
@@ -531,17 +865,17 @@ fn providers<H: Host>(host: H, changed: impl Fn() + Copy + 'static) -> View {
     )
 }
 
-/// The Claude model choice, which `changed` follows.
-fn claude_models<H: Host>(host: H, changed: impl Fn() + Copy + 'static) -> View {
-    let chosen = host.with_store(settings::claude_model);
+/// The model choice of `provider`, which `changed` follows.
+fn models<H: Host>(host: H, provider: Provider, changed: impl Fn() + Copy + 'static) -> View {
+    let chosen = host.with_store(|s| settings::model(s, provider));
     segmented(
-        "ai-claude-model",
-        settings::CLAUDE_MODELS
+        "ai-model",
+        settings::models(provider)
             .iter()
             .enumerate()
             .map(|(ix, (_, name))| {
                 let pick = move || {
-                    host.with_store(|s| settings::set_claude_model(s, ix));
+                    host.with_store(|s| settings::set_model(s, provider, ix));
                     changed();
                 };
                 ((*name).to_owned(), Box::new(move || ix == chosen) as Box<dyn Fn() -> bool>, Box::new(pick) as Box<dyn Fn()>)
@@ -550,12 +884,12 @@ fn claude_models<H: Host>(host: H, changed: impl Fn() + Copy + 'static) -> View 
     )
 }
 
-/// What answers now: the Claude model's name, the CLI or Ollama's model, and all access when on.
+/// What answers now: the API's model, the CLI or Ollama's model, and all access when on.
 fn answers_with<H: Host>(host: H) -> String {
     let provider = host.with_store(settings::provider);
     let name = match provider {
-        Provider::ClaudeApi => settings::CLAUDE_MODELS[host.with_store(settings::claude_model)].1.to_owned(),
-        Provider::ClaudeCli => format!("Claude Code: {}", settings::CLAUDE_MODELS[host.with_store(settings::claude_model)].1),
+        Provider::ClaudeApi | Provider::OpenAiApi => settings::models(provider)[host.with_store(|s| settings::model(s, provider))].1.to_owned(),
+        Provider::ClaudeCli => format!("Claude Code: {}", settings::models(provider)[host.with_store(|s| settings::model(s, provider))].1),
         Provider::CodexCli => "Codex".to_owned(),
         Provider::Ollama => format!("Ollama: {}", host.with_store(settings::ollama_model)),
     };
@@ -772,24 +1106,28 @@ pub fn settings_pane<H: Host>(host: H, chat: Chat, folds: Signal<Vec<Fold>>, mor
     let token = signal(String::new());
     let model = signal(host.with_store(settings::ollama_model));
     let cli = signal(String::new());
-    let connected: Signal<Option<Result<bool, String>>> = signal(None);
+    let connected: Signal<Vec<(&'static str, Result<bool, String>)>> = signal(Vec::new());
     let error: Signal<Option<String>> = signal(None);
     let secrets = host.platform().secrets;
-    let check = move || {
+    let check = move |account: &'static str| {
         Owner::detached().run(|| {
             drop(spawn(async move {
-                let found = blocking(move || ai::secrets::load_token(secrets).map(|t| t.is_some()).map_err(|e| e.to_string())).await;
-                connected.set(Some(found.unwrap_or_else(|e| Err(e.to_string()))));
+                let found = blocking(move || ai::secrets::load_token(secrets, account).map(|t| t.is_some()).map_err(|e| e.to_string())).await;
+                let found = found.unwrap_or_else(|e| Err(e.to_string()));
+                connected.update(|c| {
+                    c.retain(|(checked, _)| *checked != account);
+                    c.push((account, found));
+                });
             }))
         })
     };
-    check();
-    let keep = move |work: Box<dyn FnOnce() -> Result<(), AiError> + Send>| {
+    Provider::ALL.iter().filter_map(|p| p.key_account()).for_each(check);
+    let keep = move |account: &'static str, work: Box<dyn FnOnce() -> Result<(), AiError> + Send>| {
         error.set(None);
         Owner::detached().run(|| {
             drop(spawn(async move {
                 match blocking(work).await {
-                    Ok(Ok(())) => check(),
+                    Ok(Ok(())) => check(account),
                     Ok(Err(e)) => error.set(Some(e.to_string())),
                     Err(e) => error.set(Some(e.to_string())),
                 }
@@ -811,9 +1149,10 @@ pub fn settings_pane<H: Host>(host: H, chat: Chat, folds: Signal<Vec<Fold>>, mor
             rev.update(|r| *r += 1);
         };
         let bump = move || rev.update(|r| *r += 1);
-        let claude = move || {
+        let api = move |kind: Provider| {
+            let account = kind.key_account().unwrap_or_default();
             let status = dynamic(move || {
-                let (glyph, color, line) = match connected.get() {
+                let (glyph, color, line) = match connected.get().into_iter().find(|(checked, _)| *checked == account).map(|(_, found)| found) {
                     None => (icons::KEY_ROUND, Theme::muted(), "Checking…".to_owned()),
                     Some(Ok(true)) => (icons::CIRCLE_CHECK, Theme::success(), format!("Connected · key kept in {}", platform.keyring)),
                     Some(Ok(false)) => (icons::KEY_ROUND, Theme::muted(), format!("Not connected · a key you enter is kept in {} only", platform.keyring)),
@@ -832,10 +1171,10 @@ pub fn settings_pane<H: Host>(host: H, chat: Chat, folds: Signal<Vec<Fold>>, mor
                 let value = token.get_untracked().trim().to_owned();
                 token.set(String::new());
                 if !value.is_empty() {
-                    keep(Box::new(move || ai::secrets::store_token(secrets, &ApiToken::new(value))));
+                    keep(account, Box::new(move || ai::secrets::store_token(secrets, account, &ApiToken::new(value))));
                 }
             };
-            let disconnect = move || keep(Box::new(move || ai::secrets::delete_token(secrets)));
+            let disconnect = move || keep(account, Box::new(move || ai::secrets::delete_token(secrets, account)));
             view()
                 .gap_2()
                 .child(
@@ -845,10 +1184,10 @@ pub fn settings_pane<H: Host>(host: H, chat: Chat, folds: Signal<Vec<Fold>>, mor
                         .child(status)
                         .child(signal_field("API key", token).masked(true).auto_correct(false).on_submit(move |_: &str| connect()))
                         .child(view().flex_row().flex_wrap().justify_end().gap_2().child(pill("Disconnect", disconnect)).child(accent_pill("Connect", connect)))
-                        .child(hint(CLAUDE)),
+                        .child(hint(kind.api_about().unwrap_or_default())),
                 )
                 .child(section_with("Model", ""))
-                .child(claude_models(host, bump))
+                .child(models(host, kind, bump))
         };
         let ollama = move || {
             let save = move || {
@@ -898,7 +1237,7 @@ pub fn settings_pane<H: Host>(host: H, chat: Chat, folds: Signal<Vec<Fold>>, mor
                         settings::ALL_ACCESS_DETAIL,
                     )))
                 })
-                .when(kind == Provider::ClaudeCli, |v| v.child(section_with("Model", "")).child(claude_models(host, bump)))
+                .when(kind == Provider::ClaudeCli, |v| v.child(section_with("Model", "")).child(models(host, kind, bump)))
         };
         Some(
             view()
@@ -908,17 +1247,31 @@ pub fn settings_pane<H: Host>(host: H, chat: Chat, folds: Signal<Vec<Fold>>, mor
                     v.child(section_with("Provider", "Who answers your questions."))
                         .child(providers(host, move || {
                             cli.set(String::new());
+                            token.set(String::new());
                             bump();
                         }))
                         .when_some(platform.ollama_gap, |v, why| v.child(hint(format!("{}: unavailable. {why}", Provider::Ollama.name()))))
                         .child(match chosen {
                             Provider::Ollama if platform.ollama_gap.is_none() => ollama().into_element(),
                             cli @ (Provider::ClaudeCli | Provider::CodexCli) => local_cli(cli).into_element(),
-                            _ => claude().into_element(),
+                            kind if kind.is_api() => api(kind).into_element(),
+                            _ => api(Provider::ClaudeApi).into_element(),
                         })
                         .child(dynamic(move || error.get().map(|e| hint(e).text_color(Theme::accent_text))))
                         .child(section_with("What is sent", ""))
                         .child(group().p_3().child(hint(SENT)))
+                        .child(section_with("Features", "Each sends more than your question; off until you turn it on."))
+                        .child(group().children(AiFeature::ALL.into_iter().filter(|f| host.platform().link_preview || !f.needs_link_preview()).map(
+                            |feature| {
+                                let on = host.with_store(|s| s.ai_feature(profile, feature.key()));
+                                let flip = move || {
+                                    host.with_store(|s| feature.set(s, profile, !on));
+                                    host.changed();
+                                    bump();
+                                };
+                                described(switch_row(feature.label(), move || on, flip), feature.detail())
+                            },
+                        )))
                 })
                 .child(section_with("More", ""))
                 .child({
@@ -1155,16 +1508,16 @@ fn chat_list<H: Host>(host: H, chat: Chat, open: Signal<bool>) -> AnyElement {
     .into_element()
 }
 
-/// The provider and, for Claude, the model, as Settings › Extensions & AI offers them.
+/// The provider and its model, as Settings › Extensions & AI offers them.
 fn model_picker<H: Host>(host: H, rev: Signal<u64>) -> View {
     rev.get();
     let bump = move || rev.update(|r| *r += 1);
-    let claude = matches!(host.with_store(settings::provider), Provider::ClaudeApi | Provider::ClaudeCli);
-    view().gap_1().child(providers(host, bump)).when(claude, |v| v.child(claude_models(host, bump)))
+    let provider = host.with_store(settings::provider);
+    view().gap_1().child(providers(host, bump)).when(!settings::models(provider).is_empty(), |v| v.child(models(host, provider, bump)))
 }
 
 fn bubble_actions<H: Host>(host: H, chat: Chat, copy: Option<String>, last: bool) -> View {
-    let insert = copy.clone().filter(|_| last && host.inserts());
+    let insert = last && copy.is_some() && host.inserts();
     view()
         .flex_row()
         .gap_1()
@@ -1173,7 +1526,7 @@ fn bubble_actions<H: Host>(host: H, chat: Chat, copy: Option<String>, last: bool
             v.child(row_action(icons::RELOAD, "Retry", move || chat.retry(host)))
                 .child(row_action(icons::PENCIL, "Edit Question", move || chat.edit_last(host)))
         })
-        .children(insert.map(|text| row_action(icons::FILE_DOWN, "Insert into Page", move || host.insert(text.clone())).into_element()))
+        .when(insert, |v| v.child(row_action(icons::FILE_DOWN, "Insert into Page", move || chat.insert_last(host))))
 }
 
 /// The chat's heading: its saved title, else its first question's first line, else "New Chat".
@@ -1240,9 +1593,8 @@ fn chat_body<H: Host, C: Fn() + Copy + 'static>(host: H, chat: Chat, close: Opti
                     .flex_row()
                     .items_center()
                     .gap_1()
-                    .self_start()
-                    .min_w(px(0.))
-                    .flex_shrink(1.)
+                    .flex_none()
+                    .max_w(px(MODEL_CHIP_MAX))
                     .h(px(26.))
                     .px_2()
                     .rounded(px(Theme::radius_control(26.)))
@@ -1331,6 +1683,7 @@ fn chat_body<H: Host, C: Fn() + Copy + 'static>(host: H, chat: Chat, close: Opti
         let will_send = (!chat_view.will_send.is_empty())
             .then(|| view().px_2().child(hint(will_send_line(&chat_view.will_send, chat_view.will_send_bytes)).text_color(Theme::faint)));
         let submit = move |_: &str| chat.submit(host);
+        let history = untracked(|| chat.history_offered(host));
         let slash = dynamic(move || {
             let typed = chat.question.get();
             if !typed.trim_start().starts_with('/') || !can_send {
@@ -1349,9 +1702,10 @@ fn chat_body<H: Host, C: Fn() + Copy + 'static>(host: H, chat: Chat, close: Opti
         let ready = move || can_cancel || can_send && !chat.question.with(|q| q.trim().is_empty());
         let fill = move || if ready() { Theme::accent() } else { Theme::control() };
         let (glyph, name) = if can_cancel { (icons::SQUARE, "Stop") } else { (icons::ARROW_UP, "Send") };
+        let browse = untracked(|| chat.browse_offered(host)) && can_send;
         let send = pressable(name, move || {
             if can_cancel {
-                chat.apply(host, Event::Cancel)
+                chat.stop(host)
             } else if ready() {
                 chat.submit(host)
             }
@@ -1393,14 +1747,24 @@ fn chat_body<H: Host, C: Fn() + Copy + 'static>(host: H, chat: Chat, close: Opti
             .child(
                 view()
                     .flex_row()
-                    .items_center()
+                    .items_end()
                     .gap_1()
-                    .child(row_action(icons::FILE_TEXT, "Attach Page", move || host.read_page()))
-                    .child(row_action(icons::APP_WINDOW, "Attach Tab", move || tabs_open.update(|o| *o = !*o)).selected(move || tabs_open.get()))
-                    .child(row_action(icons::PENCIL, "Attach Note", move || notes_open.update(|o| *o = !*o)).selected(move || notes_open.get()))
-                    .child(view().flex_1())
-                    .child(model_chip)
-                    .child(send),
+                    .child(
+                        view()
+                            .flex_row()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_1()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .child(row_action(icons::FILE_TEXT, "Attach Page", move || host.read_page()))
+                            .child(row_action(icons::APP_WINDOW, "Attach Tab", move || tabs_open.update(|o| *o = !*o)).selected(move || tabs_open.get()))
+                            .child(row_action(icons::PENCIL, "Attach Note", move || notes_open.update(|o| *o = !*o)).selected(move || notes_open.get()))
+                            .children(history.then(|| row_action(icons::HISTORY, browser_core::ai_features::ADD_HISTORY, move || chat.attach_history(host))))
+                            .children(host.listens().then(|| voice_button(host, chat)))
+                            .children(browse.then(|| row_action(icons::GLOBE, browse::BUTTON, move || chat.browse_for_me(host)))),
+                    )
+                    .child(view().flex_row().items_center().gap_1().h(px(44.)).child(model_chip).child(send)),
             );
         Some(
             view()
@@ -1415,11 +1779,37 @@ fn chat_body<H: Host, C: Fn() + Copy + 'static>(host: H, chat: Chat, close: Opti
                 .child(dynamic(move || notes_open.get().then(|| notes(host, chat, notes_open))))
                 .child(slash)
                 .child(dynamic(move || model_open.get().then(|| model_picker(host, model_rev))))
+                .child(dynamic(move || chat.voice_shown.get().map(voice_line)))
                 .child(composer)
                 .children(will_send),
         )
     })
     .into_element()
+}
+
+/// Hold to talk: the press starts listening, its end stops it. An activation without a touch
+/// (VoiceOver, a key) starts listening and the next one stops it.
+fn voice_button<H: Host>(host: H, chat: Chat) -> impl IntoElement {
+    let on = move || matches!(chat.voice_shown.get(), Some(Ok(_)));
+    row_action(icons::MIC, voice::HOLD, move || chat.voice_activate(host))
+        .on_press_down(move || chat.voice_press(host))
+        .on_press_up(move || chat.voice_lift(host))
+        .style_with(move |s| if on() { s.bg(Theme::danger()).text_color(Theme::accent_label()) } else { s })
+}
+
+/// The recording indicator with the seconds left, or why the last press did not listen.
+fn voice_line(shown: Result<u64, &'static str>) -> View {
+    match shown {
+        Ok(left) => view()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .px_2()
+            .child(view().w(px(8.)).h(px(8.)).flex_none().rounded(px(4.)).bg(Theme::danger()))
+            .child(hint(voice::LISTENING).flex_1())
+            .child(hint(format!("{left} s"))),
+        Err(notice) => view().px_2().child(hint(notice).text_color(Theme::accent_text)),
+    }
 }
 
 fn notes<H: Host>(host: H, chat: Chat, open: Signal<bool>) -> View {
@@ -1449,13 +1839,63 @@ pub fn group_tabs<H: Host>(
     apply: impl FnOnce(HashSet<Id>, Vec<(String, Vec<Id>)>) + 'static,
     failed: impl FnOnce(String) + 'static,
 ) {
+    let at = use_context::<crate::confirm::Confirmations>();
+    propose(host, request, proposal, move |sent, groups| confirm_groups(at, sent, groups, here, apply), failed);
+}
+
+/// Tidy Tab Titles: sends `request`, checks the titles against the tabs it named, lists each
+/// rename (`preview`, `sidebar::retitle_preview`) and hands them to `apply` once the user agrees;
+/// `here` as for `group_tabs`.
+pub fn tidy_titles<H: Host>(
+    host: H,
+    request: cleanup::ai::Request,
+    here: impl Fn() -> bool + Copy + 'static,
+    preview: impl FnOnce(&[(Id, String)]) -> Vec<(String, String)> + 'static,
+    apply: impl FnOnce(Vec<(Id, String)>) + 'static,
+    failed: impl FnOnce(String) + 'static,
+) {
+    let at = use_context::<crate::confirm::Confirmations>();
+    let parse = |output: &str, sent: &HashSet<Id>| ai::titles::parse(output, sent).map_err(|e| format!("The assistant's answer was not usable titles: {e}"));
+    propose(
+        host,
+        request,
+        parse,
+        move |_, renames| {
+            if !here() {
+                return;
+            }
+            let list = preview(&renames).into_iter().map(|(old, new)| format!("{old} → {new}")).collect::<Vec<_>>().join("\n");
+            let options = nsh_base::alert_dialog()
+                .title("Rename the pinned tabs?")
+                .description(format!("{list}\nYou can undo this."))
+                .cancel("cancel", "Cancel")
+                .action("rename", "Rename")
+                .close_on_escape(true);
+            crate::confirm::ask_in(at, options, false, move |answer| {
+                if answer.as_deref() == Some("rename") && here() {
+                    apply(renames);
+                }
+            });
+        },
+        failed,
+    );
+}
+
+/// Sends `request` with the tools-off provider and checks the answer with `parse` against the
+/// tabs it was sent.
+fn propose<H: Host, T: 'static>(
+    host: H,
+    request: cleanup::ai::Request,
+    parse: impl FnOnce(&str, &HashSet<Id>) -> Result<T, String> + 'static,
+    done: impl FnOnce(HashSet<Id>, T) + 'static,
+    failed: impl FnOnce(String) + 'static,
+) {
     let req = ai::Request { system: request.system.to_owned(), page: None, question: request.prompt.clone() };
     let output = std::rc::Rc::new(std::cell::RefCell::new(String::new()));
     let kept = output.clone();
     let cancel = Arc::new(AtomicBool::new(false));
     let stop = cancel.clone();
     let sent = request.sent;
-    let at = use_context::<crate::confirm::Confirmations>();
     run(
         host,
         false,
@@ -1469,12 +1909,9 @@ pub fn group_tabs<H: Host>(
                 stop.store(true, Ordering::Relaxed);
             }
         },
-        move |end| {
-            let proposal = end.and_then(|()| proposal(&output.borrow(), &sent));
-            match proposal {
-                Ok(groups) => confirm_groups(at, sent, groups, here, apply),
-                Err(why) => failed(why),
-            }
+        move |end| match end.and_then(|()| parse(&output.borrow(), &sent)) {
+            Ok(proposal) => done(sent, proposal),
+            Err(why) => failed(why),
         },
     );
 }
@@ -1519,18 +1956,26 @@ mod tests {
     use super::*;
 
     #[derive(Default)]
-    struct FakeSecrets(Mutex<Option<String>>);
+    struct FakeSecrets(Mutex<Vec<(String, String)>>);
+
+    impl FakeSecrets {
+        fn claude() -> &'static Self {
+            let account = Provider::ClaudeApi.key_account().unwrap();
+            Box::leak(Box::new(Self(Mutex::new(vec![(account.into(), "test-key".into())]))))
+        }
+    }
 
     impl Secrets for FakeSecrets {
-        fn get(&self, _: &str, _: &str) -> Result<Option<String>, AiError> {
-            Ok(self.0.lock().unwrap().clone())
+        fn get(&self, _: &str, account: &str) -> Result<Option<String>, AiError> {
+            Ok(self.0.lock().unwrap().iter().find(|(a, _)| a == account).map(|(_, s)| s.clone()))
         }
-        fn set(&self, _: &str, _: &str, secret: &str) -> Result<(), AiError> {
-            *self.0.lock().unwrap() = Some(secret.to_owned());
+        fn set(&self, service: &str, account: &str, secret: &str) -> Result<(), AiError> {
+            self.delete(service, account)?;
+            self.0.lock().unwrap().push((account.to_owned(), secret.to_owned()));
             Ok(())
         }
-        fn delete(&self, _: &str, _: &str) -> Result<(), AiError> {
-            *self.0.lock().unwrap() = None;
+        fn delete(&self, _: &str, account: &str) -> Result<(), AiError> {
+            self.0.lock().unwrap().retain(|(a, _)| a != account);
             Ok(())
         }
     }
@@ -1540,10 +1985,19 @@ mod tests {
 
     impl Transport for FakeTransport {
         fn post<'a>(&self, url: &str, headers: &[(&str, &str)], body: &[u8], _: u64, _: &'a AtomicBool) -> Result<Response<'a>, AiError> {
-            let key = headers.iter().find(|(n, _)| *n == "x-api-key").map(|(_, v)| (*v).to_owned()).unwrap_or_default();
+            let key = headers
+                .iter()
+                .find_map(|(n, v)| match *n {
+                    "x-api-key" => Some(*v),
+                    "authorization" => v.strip_prefix("Bearer "),
+                    _ => None,
+                })
+                .unwrap_or_default();
             self.0.lock().unwrap().push((url.to_owned(), format!("{key} {}", String::from_utf8_lossy(body))));
             let reply: &'static [u8] = if url.ends_with("/v1/messages") {
                 b"data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"Hi\"}}\n\ndata: {\"type\":\"message_stop\"}\n\n"
+            } else if url.ends_with("/v1/responses") {
+                b"data: {\"type\":\"response.output_text.delta\",\"delta\":\"Hi\"}\n\ndata: {\"type\":\"response.completed\"}\n\n"
             } else if url.ends_with("/api/show") {
                 b"{}"
             } else {
@@ -1554,7 +2008,7 @@ mod tests {
     }
 
     fn platform(secrets: &'static FakeSecrets, on_device: Option<(&'static dyn ai::LocalModel, &'static str)>) -> Platform {
-        Platform { secrets, transport: || unreachable!(), keyring: "test", ollama_gap: None, on_device }
+        Platform { secrets, transport: || unreachable!(), keyring: "test", ollama_gap: None, on_device, link_preview: false }
     }
 
     fn ask(backend: &Backend, secrets: &'static FakeSecrets) -> (Result<String, AiError>, Vec<(String, String)>) {
@@ -1589,12 +2043,12 @@ mod tests {
 
     #[test]
     fn commands_answer_on_the_device_and_name_it_while_questions_go_where_chosen() {
-        let secrets: &'static FakeSecrets = Box::leak(Box::new(FakeSecrets(Mutex::new(Some("test-key".into())))));
+        let secrets = FakeSecrets::claude();
         let with_device = platform(secrets, Some((&Device, "On-device")));
-        let (out, name, asked) = ask_on(&Backend::Claude(settings::CLAUDE_MODELS[0].0.into()), &with_device, true);
+        let (out, name, asked) = ask_on(&Backend::Api(Provider::ClaudeApi, Some(settings::CLAUDE_MODELS[0].0.into())), &with_device, true);
         assert_eq!((out.unwrap().as_str(), name.as_str()), ("device", "On-device"));
         assert!(asked.is_empty(), "a command the device answers sends nothing");
-        let (out, name, asked) = ask_on(&Backend::Claude(settings::CLAUDE_MODELS[0].0.into()), &with_device, false);
+        let (out, name, asked) = ask_on(&Backend::Api(Provider::ClaudeApi, Some(settings::CLAUDE_MODELS[0].0.into())), &with_device, false);
         assert_eq!((out.unwrap().as_str(), name.as_str(), asked.len()), ("Hi", "Claude API", 1));
         let (_, name, asked) = ask_on(&Backend::Ollama("llama3.2".into()), &with_device, true);
         assert_eq!(name, "Ollama on this computer (llama3.2)", "a local choice keeps its own model");
@@ -1612,11 +2066,11 @@ mod tests {
     #[test]
     fn claude_needs_a_stored_key_and_sends_it_only_to_anthropic() {
         let secrets: &'static FakeSecrets = Box::leak(Box::default());
-        let claude = Backend::Claude("claude-haiku-5-5".into());
+        let claude = Backend::Api(Provider::ClaudeApi, Some("claude-haiku-5-5".into()));
         let (result, asked) = ask(&claude, secrets);
         assert!(matches!(result, Err(AiError::Unavailable(ref m)) if m == NOT_CONNECTED));
         assert!(asked.is_empty(), "nothing is sent without a key");
-        ai::secrets::store_token(secrets, &ApiToken::new("test-key".into())).unwrap();
+        ai::secrets::store_token(secrets, Provider::ClaudeApi.key_account().unwrap(), &ApiToken::new("test-key".into())).unwrap();
         let (result, asked) = ask(&claude, secrets);
         assert_eq!(result.unwrap(), "Hi");
         assert_eq!(asked.len(), 1);
@@ -1626,8 +2080,24 @@ mod tests {
     }
 
     #[test]
+    fn openai_needs_its_own_key_and_sends_it_only_to_openai_storing_nothing() {
+        let secrets = FakeSecrets::claude();
+        let openai = Backend::Api(Provider::OpenAiApi, Some("gpt-6-luna".into()));
+        let (result, asked) = ask(&openai, secrets);
+        assert!(matches!(result, Err(AiError::Unavailable(ref m)) if m == NOT_CONNECTED));
+        assert!(asked.is_empty(), "the Claude key never goes to OpenAI");
+        ai::secrets::store_token(secrets, Provider::OpenAiApi.key_account().unwrap(), &ApiToken::new("openai-key".into())).unwrap();
+        let (result, asked) = ask(&openai, secrets);
+        assert_eq!(result.unwrap(), "Hi");
+        assert_eq!(asked.len(), 1);
+        assert_eq!(asked[0].0, "https://api.openai.com/v1/responses");
+        assert!(asked[0].1.starts_with("openai-key ") && asked[0].1.contains("\"store\":false") && asked[0].1.contains("\"gpt-6-luna\""));
+        assert!(!asked[0].1.contains("\"tools\""));
+    }
+
+    #[test]
     fn ollama_answers_on_loopback_without_the_key() {
-        let secrets: &'static FakeSecrets = Box::leak(Box::new(FakeSecrets(Mutex::new(Some("test-key".into())))));
+        let secrets = FakeSecrets::claude();
         let (result, asked) = ask(&Backend::Ollama("llama3.2".into()), secrets);
         assert_eq!(result.unwrap(), "local");
         assert!(asked.iter().all(|(url, body)| url.starts_with("http://127.0.0.1:11434/") && !body.contains("test-key")));
@@ -1661,14 +2131,27 @@ mod tests {
     thread_local! {
         static STORE: Store = Store::open_in_memory().unwrap();
         static SHOWN: std::cell::Cell<Option<Origin>> = const { std::cell::Cell::new(None) };
+        static LISTENS: std::cell::Cell<(u32, u32)> = const { std::cell::Cell::new((0, 0)) };
+        static STEPS: std::cell::RefCell<Vec<BrowseStep>> = const { std::cell::RefCell::new(Vec::new()) };
+        static INSERTED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
     }
 
     #[derive(Clone, Copy)]
     struct Window;
 
+    static NO_KEYS: FakeSecrets = FakeSecrets(Mutex::new(Vec::new()));
+    static NO_NETWORK: Platform = Platform {
+        secrets: &NO_KEYS,
+        transport: || unreachable!(),
+        keyring: "test",
+        ollama_gap: Some("no network in tests"),
+        on_device: None,
+        link_preview: false,
+    };
+
     impl Host for Window {
         fn platform(self) -> &'static Platform {
-            unreachable!()
+            &NO_NETWORK
         }
         fn with_store<R>(self, f: impl FnOnce(&Store) -> R) -> R {
             STORE.with(f)
@@ -1689,6 +2172,88 @@ mod tests {
         fn read_tab(self, _: TabKey) {}
         fn open(self, _: Url) {}
         fn changed(self) {}
+        fn listen(self) {
+            LISTENS.set((LISTENS.get().0 + 1, LISTENS.get().1));
+        }
+        fn stop_listening(self) {
+            LISTENS.set((LISTENS.get().0, LISTENS.get().1 + 1));
+        }
+        fn search(self) -> (&'static Engine, ShieldLevel) {
+            (&browser_core::command::ENGINES[0], ShieldLevel::Standard)
+        }
+        fn browse(self, step: BrowseStep) {
+            STEPS.with_borrow_mut(|s| s.push(step));
+        }
+        fn insert(self, text: String) {
+            INSERTED.with_borrow_mut(|i| i.push(text));
+        }
+    }
+
+    #[test]
+    fn a_tap_does_not_undo_itself_and_an_assistive_activation_toggles() {
+        let work = STORE.with(|s| s.create_profile("voice", "voice", false).and_then(|p| s.set_profile_ai(p.id, true).map(|()| p.id)).unwrap());
+        let runtime = nsh_core::element::Runtime::default();
+        let _entered = runtime.enter();
+        let shown = Origin { profile: work, kind: ProfileKind::Normal, level: ShieldLevel::Standard };
+        SHOWN.set(Some(shown));
+        LISTENS.set((0, 0));
+        let chat = Chat::new();
+
+        chat.voice_press(Window);
+        chat.voice_heard(Heard::Denied);
+        chat.voice_lift(Window);
+        chat.voice_activate(Window);
+        assert_eq!(LISTENS.get(), (1, 0), "the onPress that ends a touch starts nothing, even once the press has ended");
+
+        chat.voice_activate(Window);
+        assert_eq!(LISTENS.get(), (2, 0));
+        assert_eq!(chat.voice_shown.get_untracked(), Some(Ok(MAX_LISTEN.as_secs())), "the same indicator shows");
+        chat.voice_heard(Heard::Text("hello".into()));
+        chat.voice_activate(Window);
+        assert_eq!(LISTENS.get(), (2, 1), "the next activation stops it");
+        chat.voice_heard(Heard::Ended);
+        assert_eq!(chat.question.get_untracked(), "hello");
+
+        SHOWN.set(Some(Origin { kind: ProfileKind::Private, ..shown }));
+        chat.voice_activate(Window);
+        assert_eq!(LISTENS.get(), (2, 1), "never in a private space");
+        assert_eq!(chat.voice_shown.get_untracked(), Some(Err(NOT_HERE)));
+        chat.voice_notice_at.replace(Instant::now().checked_sub(NOTICE_TIME));
+        chat.voice_tick(Window);
+        assert_eq!(chat.voice_shown.get_untracked(), None, "a notice goes after a while");
+        SHOWN.set(None);
+    }
+
+    #[test]
+    fn browse_for_me_drives_one_hidden_view_and_closes_it_when_the_run_ends() {
+        let runtime = nsh_core::element::Runtime::default();
+        let _entered = runtime.enter();
+        let profile = STORE.with(|s| s.create_profile("b", "b", false).and_then(|p| s.set_profile_ai(p.id, true).map(|()| p.id)).unwrap());
+        SHOWN.set(Some(Origin { profile, kind: ProfileKind::Normal, level: ShieldLevel::Standard }));
+        let steps = || -> Vec<BrowseStep> { STEPS.with_borrow_mut(std::mem::take) };
+        let chat = Chat::new();
+        assert!(chat.open(Window));
+        assert!(!chat.browse_offered(Window), "off by default");
+        assert!(STORE.with(|s| AiFeature::Browse.set(s, profile, true)));
+        assert!(chat.browse_offered(Window));
+        chat.question.set("tides".into());
+        chat.browse_for_me(Window);
+        let [BrowseStep::Load { run, url }] = <[BrowseStep; 1]>::try_from(steps()).unwrap() else { panic!("one load") };
+        assert_eq!(url.as_str(), "https://duckduckgo.com/?q=tides");
+        assert!(chat.question.get_untracked().is_empty());
+        assert!(chat.view.get_untracked().is_some_and(|v| v.can_cancel && !v.can_send));
+        assert!(chat.browse_script(Window, run + 1, &url).is_none());
+        assert_eq!(steps(), [BrowseStep::Close { run: run + 1 }], "a stale view closes");
+        assert!(chat.browse_script(Window, run, &url).is_some());
+        chat.browse_answered(Window, run, &url, "DuckDuckGo", "");
+        assert_eq!(steps(), [BrowseStep::Close { run }]);
+        assert_eq!(chat.view.get_untracked().and_then(|v| v.notice).as_deref(), Some(browse::NO_RESULTS));
+        chat.question.set("again".into());
+        chat.browse_for_me(Window);
+        let [BrowseStep::Load { run, .. }] = <[BrowseStep; 1]>::try_from(steps()).unwrap() else { panic!("one load") };
+        chat.stop(Window);
+        assert_eq!(steps(), [BrowseStep::Close { run }]);
+        assert!(chat.view.get_untracked().is_some_and(|v| v.can_send));
     }
 
     #[test]
@@ -1748,6 +2313,104 @@ mod tests {
     }
 
     #[test]
+    fn a_page_command_sends_nothing_for_a_page_the_assistant_may_not_see() {
+        let work = STORE.with(|s| s.create_profile("pinch", "pinch", false).and_then(|p| s.set_profile_ai(p.id, true).map(|()| p.id)).unwrap());
+        let runtime = nsh_core::element::Runtime::default();
+        let _entered = runtime.enter();
+        let shown = Origin { profile: work, kind: ProfileKind::Normal, level: ShieldLevel::Standard };
+        SHOWN.set(Some(shown));
+        let chat = Chat::new();
+        assert!(chat.open(Window));
+        let page = |text: &str| Pill::Page { url: "https://news.test/a".into(), title: "A".into(), text: text.into() };
+        chat.attach(Window, shown, Pill::Note(1, "n".into()));
+        chat.offer_page(Window, Origin { level: ShieldLevel::Lockdown, ..shown }, page("locked"), commands::SUMMARIZE);
+        let view = chat.view.get_untracked().unwrap();
+        assert!(view.notice.is_some() && view.rows.is_empty() && !view.can_cancel, "a Lockdown page sends nothing, not even the note");
+        chat.offer_page(Window, Origin { kind: ProfileKind::Private, ..shown }, page("private"), commands::SUMMARIZE);
+        assert!(chat.view.get_untracked().unwrap().rows.is_empty(), "nor does a private space's");
+        assert!(chat.question.get_untracked().is_empty(), "and neither offers the command");
+        SHOWN.set(None);
+    }
+
+    #[test]
+    fn a_page_command_attaches_the_page_and_waits_for_send() {
+        let work = STORE.with(|s| s.create_profile("pinch2", "pinch2", false).and_then(|p| s.set_profile_ai(p.id, true).map(|()| p.id)).unwrap());
+        let runtime = nsh_core::element::Runtime::default();
+        let _entered = runtime.enter();
+        let shown = Origin { profile: work, kind: ProfileKind::Normal, level: ShieldLevel::Standard };
+        let page = || Pill::Page { url: "https://news.test/a".into(), title: "A".into(), text: "body".into() };
+        let chat = Chat::new();
+        SHOWN.set(Some(shown));
+        assert!(chat.open(Window));
+        chat.offer_page(Window, shown, page(), "No such command");
+        assert!(chat.question.get_untracked().is_empty(), "an unknown command only attaches");
+        chat.offer_page(Window, shown, page(), commands::SUMMARIZE);
+        let view = chat.view.get_untracked().unwrap();
+        assert_eq!(view.chips.len(), 1, "the same page is attached once");
+        assert!(view.rows.is_empty() && !view.can_cancel, "nothing is sent before Send");
+        assert_eq!(chat.question.get_untracked(), "/Summarize ");
+        chat.question.set("my draft".into());
+        chat.offer_page(Window, shown, page(), commands::SUMMARIZE);
+        assert_eq!(chat.question.get_untracked(), "my draft", "a draft is kept");
+        SHOWN.set(None);
+    }
+
+    #[test]
+    fn summarise_starts_nothing_where_it_is_not_offered_or_the_chat_holds_unsent_pills() {
+        let work = STORE.with(|s| s.create_profile("peek", "peek", false).and_then(|p| s.set_profile_ai(p.id, true).map(|()| p.id)).unwrap());
+        let runtime = nsh_core::element::Runtime::default();
+        let _entered = runtime.enter();
+        let shown = Origin { profile: work, kind: ProfileKind::Normal, level: ShieldLevel::Standard };
+        let page = |url: &str| Pill::Page { url: url.into(), title: "A".into(), text: "body".into() };
+        let chat = Chat::new();
+        SHOWN.set(Some(shown));
+        let not_here = Err(browser_core::assistant::NOT_HERE);
+        assert_eq!(chat.summarise(Window, shown, page("https://news.test/a")), not_here, "off until its switch is on");
+        assert!(STORE.with(|s| AiFeature::Summary.set(s, work, true)));
+        assert_eq!(chat.summarise(Window, shown, page("http://192.168.1.2/")), not_here, "never a home-network page");
+        assert_eq!(chat.summarise(Window, Origin { level: ShieldLevel::Lockdown, ..shown }, page("https://news.test/a")), not_here, "nor a Lockdown one");
+        SHOWN.set(Some(Origin { kind: ProfileKind::Private, ..shown }));
+        assert_eq!(chat.summarise(Window, shown, page("https://news.test/a")), not_here, "nor where the window's chat may not start");
+        SHOWN.set(Some(shown));
+        assert!(chat.view.get_untracked().is_none_or(|v| v.chips.is_empty() && v.rows.is_empty()), "a refusal attaches nothing");
+        assert!(chat.open(Window));
+        chat.attach(Window, shown, page("https://news.test/b"));
+        assert_eq!(chat.summarise(Window, shown, page("https://news.test/a")), Err(browser_core::assistant::SUMMARY_ATTACHED));
+        assert_eq!(chat.view.get_untracked().unwrap().chips.len(), 1, "what the user attached stays as it was");
+        SHOWN.set(None);
+    }
+
+    #[test]
+    fn summarise_sends_the_page_alone_in_a_new_chat_that_keeps_the_typed_question_and_is_never_saved() {
+        let work = STORE.with(|s| {
+            let p = s.create_profile("peek2", "peek2", false).unwrap().id;
+            s.set_profile_ai(p, true).unwrap();
+            assert!(AiFeature::Summary.set(s, p, true) && settings::set_provider(s, Provider::Ollama));
+            p
+        });
+        let runtime = nsh_core::element::Runtime::default();
+        let _entered = runtime.enter();
+        let shown = Origin { profile: work, kind: ProfileKind::Normal, level: ShieldLevel::Standard };
+        let page = |url: &str| Pill::Page { url: url.into(), title: "A".into(), text: "body".into() };
+        let chat = Chat::new();
+        SHOWN.set(Some(shown));
+        assert!(chat.open(Window));
+        chat.question.set("first".into());
+        chat.send(Window, ASK);
+        let asked = chat.saved();
+        assert!(asked.is_some() && chat.view.get_untracked().is_some_and(|v| !v.rows.is_empty()), "a chat with a turn");
+        chat.question.set("my draft".into());
+        assert_eq!(chat.summarise(Window, shown, page("https://news.test/a")), Ok(()));
+        let view = chat.view.get_untracked().unwrap();
+        assert_eq!(view.chips, ["Page 1: A"], "the chat holds only the page");
+        assert!(view.rows.len() == 1 && view.rows[0].text.starts_with("Summarize Page 1"), "and sent Summarize on it: {view:?}");
+        assert_eq!(chat.saved(), None, "which is never saved");
+        assert_eq!(chat.question.get_untracked(), "my draft", "the typed question stays");
+        assert!(STORE.with(|s| s.chat(work, asked.unwrap()).unwrap().is_some()), "the chat in use stays saved");
+        SHOWN.set(None);
+    }
+
+    #[test]
     fn command_drafts_save_checked_and_unique() {
         let store = Store::open_in_memory().unwrap();
         let profile = store.create_profile("cmd", "cmd", false).unwrap().id;
@@ -1791,6 +2454,51 @@ mod tests {
         assert_eq!(chat.question.get_untracked(), "Hi?");
         assert!(chat.view.get_untracked().unwrap().rows.is_empty());
         assert!(!chat.restore(Window, saved), "a chat whose only question was taken back is deleted");
+        SHOWN.set(None);
+    }
+
+    #[test]
+    fn insert_into_page_types_the_last_answer_only_where_the_chat_belongs() {
+        let (work, home) = STORE.with(|s| {
+            let on = |name| s.create_profile(name, name, false).and_then(|p| s.set_profile_ai(p.id, true).map(|()| p.id)).unwrap();
+            (on("ins"), on("ins-home"))
+        });
+        let runtime = nsh_core::element::Runtime::default();
+        let _entered = runtime.enter();
+        let shown = Origin { profile: work, kind: ProfileKind::Normal, level: ShieldLevel::Standard };
+        SHOWN.set(Some(shown));
+        let chat = Chat::new();
+        assert!(chat.open(Window));
+        let effects = chat.session.with(|s| s.as_mut().unwrap().1.send("Hi?", ASK, 0, shown, true, |_| ShieldLevel::Standard));
+        let Some(Effect::Start { id, .. }) = effects.into_iter().find(|e| matches!(e, Effect::Start { .. })) else { panic!("no request") };
+        chat.apply(Window, Event::Chunk { id, text: "Hello".into() });
+        chat.insert_last(Window);
+        assert!(INSERTED.with_borrow(Vec::is_empty), "nothing while the answer streams");
+        chat.apply(Window, Event::Done { id });
+        chat.insert_last(Window);
+        assert_eq!(INSERTED.take(), ["Hello"]);
+
+        STORE.with(|s| s.set_profile_ai(work, false).unwrap());
+        chat.insert_last(Window);
+        assert!(INSERTED.with_borrow(Vec::is_empty), "never while the profile's AI switch is off");
+        STORE.with(|s| s.set_profile_ai(work, true).unwrap());
+        chat.insert_last(Window);
+        assert_eq!(INSERTED.take(), ["Hello"]);
+
+        SHOWN.set(Some(Origin { level: ShieldLevel::Lockdown, ..shown }));
+        chat.insert_last(Window);
+        assert!(INSERTED.with_borrow(Vec::is_empty), "never into a Lockdown page");
+
+        SHOWN.set(Some(shown));
+        let chat = Chat::new();
+        assert!(chat.open(Window));
+        let effects = chat.session.with(|s| s.as_mut().unwrap().1.send("Hi?", ASK, 0, shown, true, |_| ShieldLevel::Standard));
+        let Some(Effect::Start { id, .. }) = effects.into_iter().find(|e| matches!(e, Effect::Start { .. })) else { panic!("no request") };
+        chat.apply(Window, Event::Chunk { id, text: "Hello".into() });
+        chat.apply(Window, Event::Done { id });
+        SHOWN.set(Some(Origin { profile: home, ..shown }));
+        chat.insert_last(Window);
+        assert!(INSERTED.with_borrow(Vec::is_empty), "never into another profile's page");
         SHOWN.set(None);
     }
 

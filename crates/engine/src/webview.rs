@@ -712,6 +712,11 @@ impl WebView {
         self.read_isolated(&crate::page_scripts::insert_text_script(text), done);
     }
 
+    /// Refuses every download of this view, and of pop-ups it opens, before anything is written.
+    pub fn refuse_downloads(&self) {
+        objc2::DefinedClass::ivars(&*self._delegate).no_downloads.set(true);
+    }
+
     pub fn set_agent_gate(&self, gate: Option<crate::agent_scripts::Gate>) {
         *objc2::DefinedClass::ivars(&*self._delegate).agent_gate.borrow_mut() = gate;
     }
@@ -767,6 +772,14 @@ impl WebView {
 
     pub fn media_state(&self, done: impl Fn(String) + 'static) {
         self.read_isolated(&crate::page_scripts::media_state_script(), done);
+    }
+
+    pub fn meet_chat(&self, done: impl Fn(String) + 'static) {
+        self.read_isolated(&crate::page_scripts::meet_chat_script(), done);
+    }
+
+    pub fn meet_send(&self, text: &str, done: impl Fn(String) + 'static) {
+        self.read_isolated(&crate::page_scripts::meet_send_script(text), done);
     }
 
     /// WebKit treats every client world script as the user's gesture, so `play` is allowed, and a
@@ -1092,6 +1105,11 @@ impl WebView {
     pub fn zoom(&self) -> f64 {
         // SAFETY: main-thread read of a live web view.
         unsafe { self.view.pageZoom() }
+    }
+
+    pub fn page_scale(&self, done: impl Fn(f64) + 'static) {
+        // SAFETY: main-thread read of a live web view.
+        done(unsafe { self.view.magnification() });
     }
 
     pub fn page_colour(&self) -> Option<u32> {

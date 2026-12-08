@@ -37,9 +37,10 @@ fn package(extra: Value) -> (tempfile::TempDir, Package) {
         m.extend(e.clone());
         m.retain(|_, v| !v.is_null());
     }
-    let files: [(&str, &str); 9] = [
+    let files: [(&str, &str); 10] = [
         ("ui/other.html", "<p>other</p>"),
         ("options.html", "<p>options</p>"),
+        ("options{1}.html", "<p>options</p>"),
         ("popup.html", "<p>popup</p>"),
         ("c.js", "window.c = 1;"),
         ("f.js", "window.f = 1;"),
@@ -1760,6 +1761,37 @@ fn stored_dynamic_rules_that_no_longer_fit_are_kept_until_a_call_makes_room() {
 }
 
 #[test]
+fn stored_rules_that_cannot_be_read_back_are_never_overwritten() {
+    let (_dir, package) = package(json!({
+        "declarative_net_request": {"rule_resources": [
+            {"id": "r", "enabled": true, "path": "rules.json"}, {"id": "gone", "enabled": false, "path": "gone.json"}
+        ]}
+    }));
+    let store = Store::open_in_memory().unwrap();
+    let profile = store.create_profile("P", "SEED", false).unwrap().id;
+    let enabled = json!({"tree": "t", "ids": ["r", "gone"]}).to_string();
+    let stored = vec![("dynamic".to_owned(), "{not json".to_owned()), ("enabled".to_owned(), enabled)];
+    let writes: Vec<(String, Option<String>)> = stored.iter().map(|(k, v)| (k.clone(), Some(v.clone()))).collect();
+    store.change_extension_storage(profile, &Store::rules_key(ID), &writes).unwrap();
+    let mut router = Router::new(profile);
+    router.add(&package);
+    router.load_dnr(ID, &store, "t");
+    let tabs: [TabInfo; 0] = [];
+    let env = Env { locked: &|_| false, tabs: &tabs, access: &granted, store: Some(&store), now: Instant::now() };
+    let mut call = |call: &str, args: Value| {
+        let message = json!({"id": 3, "call": format!("declarativeNetRequest.{call}"), "args": args}).to_string();
+        let out = router.handle(&Sender { install_id: ID.into(), from: BACKGROUND, origin: None }, &message, &env);
+        posts(&out).into_iter().find(|(_, v)| v["id"] == 3).unwrap().1
+    };
+    assert!(call("updateEnabledRulesets", json!([{"disableRulesetIds": ["r"]}]))["error"].is_string());
+    let add = json!([{"addRules": [{"id": 5, "action": {"type": "block"}, "condition": {"urlFilter": "||x.test^"}}]}]);
+    assert!(call("updateDynamicRules", add)["error"].is_string());
+    let mut after = store.extension_storage(profile, &Store::rules_key(ID)).unwrap();
+    after.sort();
+    assert_eq!(after, stored, "both stored items are left as they were");
+}
+
+#[test]
 fn an_install_whose_confirmed_permissions_lack_offscreen_or_network_rules_runs_without_them() {
     let old = InstalledExtension { permissions: "storage\n*://*.shop.test/*".into(), ..row("file", false) };
     let off = confirmed_switches(&old);
@@ -1822,6 +1854,21 @@ fn windows_are_the_installs_own_open_pages_and_nothing_of_the_users() {
 }
 
 #[test]
+fn an_options_page_whose_name_is_percent_encoded_opens_as_a_window() {
+    let mut w = world(json!({"options_ui": {"page": "options{1}.html"}}));
+    let now = Instant::now();
+    w.ready(now);
+    for url in ["options{1}.html", "options%7B1%7D.html", "/options%7b1%7d.html"] {
+        let out = w.send(BACKGROUND, json!({"id": 9, "call": "windows.create", "args": [{"url": url}]}), now);
+        assert!(out.contains(&Out::OpenOptions(ID.into())), "{url}");
+    }
+    for url in ["options%7B1%7D.html%3Fx", "options%7B1%7D%2Ehtml/..", "%2e%2e/options%7B1%7D.html", "options%ZZ.html"] {
+        let out = w.send(BACKGROUND, json!({"id": 9, "call": "windows.create", "args": [{"url": url}]}), now);
+        assert!(!out.contains(&Out::OpenOptions(ID.into())), "{url}");
+    }
+}
+
+#[test]
 fn an_offscreen_document_is_one_hidden_package_page_that_only_messages() {
     let mut w = world(json!({"permissions": ["storage", "declarativeNetRequest", "offscreen"]}));
     let now = Instant::now();
@@ -1861,6 +1908,20 @@ fn an_offscreen_document_is_one_hidden_package_page_that_only_messages() {
     let out = w.send(BACKGROUND, json!({"id": 6, "call": "offscreen.closeDocument", "args": []}), now);
     assert!(out.contains(&Out::ClosePage(ID.into(), PageKind::Offscreen)));
     assert_eq!(w.router.offscreen_path(ID), None);
+}
+
+#[test]
+fn an_offscreen_document_takes_the_absolute_address_get_url_gives() {
+    let mut w = world(json!({"permissions": ["declarativeNetRequest", "offscreen"]}));
+    let now = Instant::now();
+    w.ready(now);
+    let doc = |url: String| json!([{"url": url, "reasons": ["TESTING"], "justification": "x"}]);
+    for bad in ["tarn-extension://another/ui/other.html".to_owned(), format!("tarn-extension://{}/missing.html", w.package.origin_id)] {
+        assert!(w.call("offscreen.createDocument", doc(bad.clone()), now)["error"].is_string(), "{bad}");
+    }
+    let own = format!("tarn-extension://{}/ui/other.html?x=1#y", w.package.origin_id);
+    assert_eq!(w.send(BACKGROUND, json!({"id": 9, "call": "offscreen.createDocument", "args": doc(own)}), now), [Out::StartOffscreen(ID.into())]);
+    assert_eq!(w.router.offscreen_path(ID), Some("ui/other.html?x=1#y"));
 }
 
 #[test]
@@ -2048,11 +2109,6 @@ fn registered_content_scripts_run_where_granted_from_the_next_document() {
     let (listed, _) = call(&mut router, "scripting.getRegisteredContentScripts", json!([{}]));
     assert_eq!(listed["result"][0]["id"], "news");
     assert_eq!(listed["result"][0]["runAt"], "document_start");
-    assert!(
-        call(&mut router, "scripting.executeScript", json!([{"target": {"tabId": 1, "frameIds": [3]}, "files": ["f.js"]}])).0["error"]
-            .as_str()
-            .is_some_and(|e| e.contains("top frame"))
-    );
     package.set_registered(router.registered(ID));
     assert_eq!(package.scripts.scripts.len(), 3);
     assert_eq!(package.scripts.scripts[2].js, ["window.f = 1;"]);
@@ -2499,7 +2555,7 @@ impl World {
 }
 
 #[test]
-fn execute_script_runs_only_in_granted_top_frames_and_answers_once() {
+fn execute_script_runs_only_in_granted_tabs_and_answers_once() {
     let mut w = world(json!({"permissions": ["declarativeNetRequest", "scripting"]}));
     std::fs::write(w._dir.path().join("bg.js"), "chrome.scripting.executeScript({target, func: () => document.title}); const retrieval = 1;").unwrap();
     let now = Instant::now();
@@ -2511,26 +2567,38 @@ fn execute_script_runs_only_in_granted_top_frames_and_answers_once() {
     assert_eq!((tab, script.origin.as_str()), (1, "https://www.shop.test"));
     assert_eq!(script.bootstrap.as_deref(), Some(w.package.scripts.bootstrap.as_str()), "the isolated world gets the shim");
     assert_eq!(script.sources, ["window.f = 1;\n;void 0;"]);
-    let done = posts(&w.router.script_done(ID, request, Some(String::new())));
-    assert_eq!((done[0].0, done[0].1["result"].clone()), (Target::Page(PageKind::Background), json!([{"frameId": 0, "result": null}])));
-    assert!(w.router.script_done(ID, request, Some(String::new())).is_empty(), "answered once");
+    assert_eq!(script.frames, engine::tarn_ext::RunFrames::All);
+    let done = posts(&w.router.script_done(ID, request, vec![(FrameId(7), Some(String::new())), (FrameId(9), None), (FrameId::MAIN, Some(String::new()))]));
+    assert_eq!(
+        (done[0].0, done[0].1["result"].clone()),
+        (Target::Page(PageKind::Background), json!([{"frameId": 0, "result": null}, {"frameId": 7, "result": null}])),
+        "the frames that ran, the top frame first"
+    );
+    assert!(w.router.script_done(ID, request, vec![(FrameId::MAIN, Some(String::new()))]).is_empty(), "answered once");
 
     let func = json!({"target": {"tabId": 1, "frameIds": [0]}, "world": "ISOLATED", "func": "() => document.title", "args": []});
     let (_, script, request) = w.inject("scripting.executeScript", func, now).1.unwrap();
-    assert!(script.bootstrap.is_some());
+    assert!(script.bootstrap.is_some() && script.frames == engine::tarn_ext::RunFrames::Only(vec![FrameId::MAIN]));
     assert!(script.sources[0].starts_with("(r => { if (r.length > 1048576) throw"), "{:?}", script.sources);
     assert!(
         script.sources[0].ends_with("((() => document.title)())]))") && script.sources[0].contains("typeof v.then === 'function') throw"),
         "a promise is refused, not answered as {{}}"
     );
-    assert!(w.router.script_done("other", request, Some("[1]".into())).is_empty(), "only the install's own answer counts");
-    assert_eq!(posts(&w.router.script_done(ID, request, Some(r#"["Cart"]"#.into())))[0].1["result"][0]["result"], "Cart");
+    assert!(w.router.script_done("other", request, vec![(FrameId::MAIN, Some("[1]".into()))]).is_empty(), "only the install's own answer counts");
+    assert_eq!(posts(&w.router.script_done(ID, request, vec![(FrameId::MAIN, Some(r#"["Cart"]"#.into()))]))[0].1["result"][0]["result"], "Cart");
+    let only = json!({"target": {"tabId": 1, "frameIds": [5, 0, 5]}, "files": ["f.js"]});
+    let (_, script, request) = w.inject("scripting.executeScript", only, now).1.unwrap();
+    assert_eq!(script.frames, engine::tarn_ext::RunFrames::Only(vec![FrameId::MAIN, FrameId(5)]));
+    let done = posts(&w.router.script_done(ID, request, vec![(FrameId(5), Some(r#"["Frame"]"#.into()))]));
+    assert_eq!(done[0].1["result"], json!([{"frameId": 5, "result": null}]), "a run that reached only a subframe still answers");
 
     for (args, why) in [
         (json!({"target": {"tabId": 2}, "files": ["f.js"]}), "Cannot access"),
         (json!({"target": {"tabId": 7}, "files": ["f.js"]}), "No tab"),
-        (json!({"target": {"tabId": 1, "frameIds": [0, 5]}, "files": ["f.js"]}), "top frame"),
-        (json!({"target": {"tabId": 1, "frameIds": []}, "files": ["f.js"]}), "top frame"),
+        (json!({"target": {"tabId": 1, "frameIds": []}, "files": ["f.js"]}), "frameIds"),
+        (json!({"target": {"tabId": 1, "frameIds": [-1]}, "files": ["f.js"]}), "frameIds"),
+        (json!({"target": {"tabId": 1, "frameIds": (0..65).collect::<Vec<u64>>()}, "files": ["f.js"]}), "frameIds"),
+        (json!({"target": {"tabId": 1, "frameIds": [1], "allFrames": true}, "files": ["f.js"]}), "both"),
         (json!({"target": {"tabId": 1}, "func": "() => document.title\u{0}"}), "own scripts"),
         (json!({"target": {"tabId": 1, "documentIds": ["d"]}, "files": ["f.js"]}), "documentIds"),
         (json!({"target": {"tabId": 1}, "files": ["../f.js"]}), "unsafe"),
@@ -2551,13 +2619,13 @@ fn execute_script_runs_only_in_granted_top_frames_and_answers_once() {
 
     let (_, script, request) = w.inject("scripting.insertCSS", json!({"target": {"tabId": 1}, "css": "p{color:red}", "origin": "USER"}), now).1.unwrap();
     assert!(script.bootstrap.is_none() && script.sources[0].contains("createElement('style')"));
-    assert_eq!(posts(&w.router.script_done(ID, request, Some(String::new())))[0].1["result"], Value::Null);
+    assert_eq!(posts(&w.router.script_done(ID, request, vec![(FrameId::MAIN, Some(String::new()))]))[0].1["result"], Value::Null);
     let (_, script, request) = w.inject("scripting.removeCSS", json!({"target": {"tabId": 1}, "files": ["c.css"]}), now).1.unwrap();
     assert!(script.sources[0].contains("pop().remove()") && script.sources[0].contains("body{}"));
-    assert_eq!(posts(&w.router.script_done(ID, request, None))[0].1["error"], "The script could not run in the tab's page.");
+    assert_eq!(posts(&w.router.script_done(ID, request, Vec::new()))[0].1["error"], "The script could not run in the tab's page.");
     let (_, _, request) = w.inject("scripting.insertCSS", json!({"target": {"tabId": 1}, "css": "p{}"}), now).1.unwrap();
     assert_eq!(
-        posts(&w.router.script_done(ID, request, Some("x".repeat(engine::tarn_ext::MAX_MESSAGE_BYTES + 1))))[0].1["error"],
+        posts(&w.router.script_done(ID, request, vec![(FrameId::MAIN, Some("x".repeat(engine::tarn_ext::MAX_MESSAGE_BYTES + 1)))]))[0].1["error"],
         "The script's result is larger than 1 MiB."
     );
 
@@ -2572,7 +2640,7 @@ fn execute_script_runs_only_in_granted_top_frames_and_answers_once() {
     }
     let end = at(MAX_DELIVERIES as u64);
     assert!(w.inject("scripting.insertCSS", json!({"target": {"tabId": 1}, "css": "p{}"}), end).1.is_none(), "an ended run keeps its slot until its answer");
-    assert!(w.router.script_done(ID, late, None).is_empty(), "its late answer reaches no one");
+    assert!(w.router.script_done(ID, late, Vec::new()).is_empty(), "its late answer reaches no one");
     assert!(w.inject("scripting.insertCSS", json!({"target": {"tabId": 1}, "css": "p{}"}), end).1.is_some(), "and frees the slot");
     let closed = posts(&w.router.tab_closed(1));
     assert_eq!(

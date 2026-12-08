@@ -25,7 +25,7 @@ pub struct Kinds {
     pub cookies: bool,
     pub history: bool,
     pub bookmarks: bool,
-    /// Spaces with their pinned tabs and folders, from a browser that has them.
+    /// Spaces with their pinned and open tabs and folders, Favorites and link rules, from a browser that has them.
     pub sidebar: bool,
 }
 
@@ -110,7 +110,7 @@ pub struct Report {
     pub cookies: Option<Result<Outcome, Error>>,
     pub history: Option<Result<Outcome, Error>>,
     pub bookmarks: Option<Result<Outcome, Error>>,
-    /// Pinned tabs, counted with the Favorites that join the bookmarks.
+    /// Pinned and open tabs, Favorites and routes.
     pub spaces: Option<Result<Outcome, Error>>,
 }
 
@@ -168,7 +168,11 @@ pub fn confirm(source: &Source, profile: &str, device: &str) -> Confirm {
         message: format!("Import from {name} ({}) into “{}”?", bounded_title(&source.label), bounded_title(profile)),
         detail: format!(
             "Cookies keep you signed in to sites; history and bookmarks join the library{}. Everything is copied on {device} and sent nowhere.{key}",
-            if source.browser == Browser::Arc { ", and spaces come with their pinned tabs and folders" } else { "" }
+            if source.browser == Browser::Arc {
+                ", spaces come with their pinned tabs, folders and open tabs, Favorites become tiles, and Air Traffic Control rules send links to their spaces"
+            } else {
+                ""
+            }
         ),
         cookies,
     }
@@ -192,7 +196,7 @@ fn summary_line(kind: &str, browser: &str, result: &Option<Result<Outcome, Error
 
 pub fn summary(browser: &str, report: Option<&Report>) -> String {
     let Some(r) = report else { return "The import did not finish. History, bookmarks and spaces may have been added; cookies may be incomplete.".into() };
-    [("Cookies", &r.cookies), ("History", &r.history), ("Bookmarks", &r.bookmarks), ("Pinned tabs and Favorites", &r.spaces)]
+    [("Cookies", &r.cookies), ("History", &r.history), ("Bookmarks", &r.bookmarks), ("Tabs, Favorites and routes", &r.spaces)]
         .into_iter()
         .filter_map(|(kind, result)| summary_line(kind, browser, result))
         .collect::<Vec<_>>()
@@ -257,16 +261,32 @@ fn add(s: &Store, profile_id: Id, existing: &mut Vec<store::Bookmark>, parent: I
     Ok(())
 }
 
-/// Adds each space's pinned tabs and folders, and the Favorites as a bookmark folder. A space,
-/// or a folder at the same place, of the same name is reused and a page its folder already pins
-/// is skipped, so a second import adds nothing twice. Addresses pass the gate synced tabs pass.
+/// Most Favorites an import adds to a space's tiles; the rest are skipped.
+pub const MAX_FAVORITE_TILES: usize = 48;
+
+/// Adds each space's pinned tabs and folders and its open tabs, the Favorites as tiles of every
+/// space it brought (or of the profile's first visible space), each counted once, and the rules that send links to those
+/// spaces. A space, or a folder at the same place, of the same name is reused, and a page its
+/// folder already pins, an open tab or tile it already has, or a rule for a host that already has
+/// one is skipped, so a second import adds nothing twice. Addresses pass the gate synced tabs pass.
 pub fn import_sidebar(store: &Store, profile_id: Id, browser: &str, sidebar: &Sidebar) -> Result<Outcome, Error> {
-    let mut out = Outcome { skipped: sidebar.spaces.skipped, ..Outcome::default() };
+    let mut out = Outcome { skipped: sidebar.spaces.skipped + sidebar.routes.skipped, ..Outcome::default() };
     store
         .batch(|s| {
+            let mut rules = s.space_rules()?;
+            let mut planned = Vec::new();
+            for route in sidebar.routes.items.iter().filter(|r| r.space < sidebar.spaces.items.len()) {
+                if let Some(pattern) = crate::routing::imported_pattern(&route.text, route.contains).filter(|p| !already_routed(&rules, p)) {
+                    rules.push(store::SpaceRule { id: 0, host_pattern: pattern.clone(), space_id: 0 });
+                    planned.push((route.space, pattern));
+                }
+            }
+            out.skipped += sidebar.routes.items.len() - planned.len();
+            let routed: HashSet<usize> = planned.iter().map(|(space, _)| *space).collect();
             let mut spaces = s.spaces(profile_id)?;
-            for space in &sidebar.spaces.items {
-                if space.pinned.is_empty() {
+            let mut ids = HashMap::new();
+            for (ix, space) in sidebar.spaces.items.iter().enumerate() {
+                if space.pinned.is_empty() && space.open.is_empty() && !routed.contains(&ix) {
                     continue;
                 }
                 let name = valid_name(&space.title, []).unwrap_or_else(|| browser.to_owned());
@@ -280,18 +300,67 @@ pub fn import_sidebar(store: &Store, profile_id: Id, browser: &str, sidebar: &Si
                         id
                     }
                 };
+                ids.insert(ix, id);
                 Pinned::of(s, id)?.add(s, None, &space.pinned, &mut out)?;
+                count(&add_pages(s, id, TabKind::Ephemeral, &space.open)?, &mut out);
+            }
+            if !sidebar.favorites.is_empty() {
+                let mut targets: Vec<Id> = ids.values().copied().collect();
+                targets.sort_unstable();
+                targets.dedup();
+                if targets.is_empty() {
+                    targets.extend(spaces.iter().find(|x| !x.hidden).map(|x| x.id));
+                }
+                let (tiles, past) = sidebar.favorites.split_at(sidebar.favorites.len().min(MAX_FAVORITE_TILES));
+                out.skipped += past.len();
+                let mut added = vec![false; tiles.len()];
+                for space in targets {
+                    for (any, new) in added.iter_mut().zip(add_pages(s, space, TabKind::Tile, tiles)?) {
+                        *any |= new;
+                    }
+                }
+                count(&added, &mut out);
+            }
+            for (ix, pattern) in planned {
+                match ids.get(&ix).map(|&space| s.set_space_rule(&pattern, space)) {
+                    Some(Ok(())) => out.imported += 1,
+                    Some(Err(store::Error::Invalid(_))) | None => out.skipped += 1,
+                    Some(Err(e)) => return Err(e),
+                }
             }
             Ok(())
         })
         .map_err(store_error)?;
-    if !sidebar.favorites.is_empty() {
-        let favorites = Parsed { items: vec![Bookmark::Folder { title: "Favorites".into(), children: sidebar.favorites.clone() }], skipped: 0 };
-        let added = import_bookmarks(store, profile_id, browser, &favorites)?;
-        out.imported += added.imported;
-        out.skipped += added.skipped;
-    }
     Ok(out)
+}
+
+/// Whether `rules` already send the host of `pattern`, or for `*.host` any of its subdomains, to a space.
+fn already_routed(rules: &[store::SpaceRule], pattern: &str) -> bool {
+    let host = pattern.strip_prefix("*.").unwrap_or(pattern);
+    let inside = |r: &store::SpaceRule| r.host_pattern.trim_start_matches("*.").strip_suffix(host).is_some_and(|sub| sub.ends_with('.'));
+    Url::parse(&format!("https://{host}/")).is_ok_and(|u| crate::routing::route(rules, &u, false).is_some()) || (pattern != host && rules.iter().any(inside))
+}
+
+/// Adds `pages` as `kind` tabs of `space`, leaving out any it already has as that kind; whether
+/// each page was added.
+fn add_pages(s: &Store, space: Id, kind: TabKind, pages: &[Bookmark]) -> Result<Vec<bool>, store::Error> {
+    let mut have: HashSet<String> = s.tabs(space)?.into_iter().filter(|t| t.kind == kind).map(|t| t.pinned_url.unwrap_or(t.url)).collect();
+    pages
+        .iter()
+        .map(|page| {
+            let Bookmark::Url { title, url } = page else { return Ok(false) };
+            match Url::parse(url).ok().filter(|u| nav_policy::decide(u, nav_policy::Source::Sync) == Decision::Allow) {
+                Some(u) if have.insert(u.as_str().to_owned()) => s.create_tab(space, kind, None, u.as_str(), &clean_title(title)).map(|_| true),
+                _ => Ok(false),
+            }
+        })
+        .collect()
+}
+
+fn count(added: &[bool], out: &mut Outcome) {
+    let n = added.iter().filter(|a| **a).count();
+    out.imported += n;
+    out.skipped += added.len() - n;
 }
 
 fn folder_key(name: &str) -> String {
@@ -473,7 +542,7 @@ mod tests {
         assert_eq!(
             summary("Arc", Some(&report)),
             format!(
-                "Cookies: {denied}, so none were imported.\nHistory: 1,234 imported.\nBookmarks: 5 imported, 3 skipped.\nPinned tabs and Favorites: 7 imported."
+                "Cookies: {denied}, so none were imported.\nHistory: 1,234 imported.\nBookmarks: 5 imported, 3 skipped.\nTabs, Favorites and routes: 7 imported."
             )
         );
         let disk = Report { history: Some(Err(Error::DiskAccess)), ..Report::default() };
@@ -555,7 +624,7 @@ mod tests {
 
     fn sidebar() -> Sidebar {
         let folder = |t: &str, children| Bookmark::Folder { title: t.into(), children };
-        let space = |title: &str, icon: &str, pinned| Space { title: title.into(), icon: icon.into(), pinned };
+        let space = |title: &str, icon: &str, pinned| Space { title: title.into(), icon: icon.into(), pinned, open: vec![] };
         Sidebar {
             spaces: Parsed {
                 items: vec![
@@ -574,6 +643,7 @@ mod tests {
                 skipped: 1,
             },
             favorites: vec![url("Fav\u{202e}", "https://f.test/")],
+            routes: Parsed::default(),
         }
     }
 
@@ -588,14 +658,19 @@ mod tests {
         assert_eq!(
             import_sidebar(&core.disk, p, "Arc", &sidebar()).unwrap(),
             Outcome { imported: 6, skipped: 3, failed: 0 },
-            "the second D in one space is pinned once"
+            "the second D in one space is pinned once, and a Favorite counts once in all its spaces"
         );
         let spaces = core.disk.spaces(p).unwrap();
         assert_eq!(spaces.len(), before + 1, "“home” joins the existing Home; an empty space adds nothing");
         let work = spaces.iter().find(|s| s.name == "Work").expect("the name loses its bidi control");
         assert_eq!(work.icon, "💼");
-        let tabs = core.disk.tabs(work.id).unwrap();
+        let (tiles, tabs): (Vec<_>, Vec<_>) = core.disk.tabs(work.id).unwrap().into_iter().partition(|t| t.kind == TabKind::Tile);
         assert!(tabs.iter().all(|t| t.kind == TabKind::Pinned && t.pinned_url.as_deref() == Some(t.url.as_str())));
+        assert_eq!(
+            tiles.iter().map(|t| (t.url.as_str(), t.title.as_str())).collect::<Vec<_>>(),
+            [("https://f.test/", "Fav")],
+            "Favorites become tiles without their bidi control"
+        );
         let folders = core.disk.folders(work.id).unwrap();
         let (f, g) = (folders.iter().find(|x| x.name == "F").unwrap(), folders.iter().find(|x| x.name == "G").unwrap());
         assert_eq!(g.parent_id, Some(f.id));
@@ -605,10 +680,8 @@ mod tests {
         assert!(second != f.id && folders.iter().any(|x| x.id == second && x.name == "F" && x.parent_id.is_none()), "same-named folders keep their own");
         let home_tabs = core.disk.tabs(home.id).unwrap();
         assert!(home_tabs.iter().any(|t| t.url == "https://d.test/") && !home_tabs.iter().any(|t| t.url.starts_with("file:")));
-        assert!(
-            core.disk.bookmarks(p).unwrap().iter().any(|b| b.url.as_deref() == Some("https://f.test/") && b.title == "Fav"),
-            "Favorites join the bookmarks without their bidi control"
-        );
+        assert!(home_tabs.iter().any(|t| t.kind == TabKind::Tile && t.url == "https://f.test/"), "every space it brought gets the Favorites");
+        assert!(core.disk.bookmarks(p).unwrap().is_empty(), "Favorites no longer join the bookmarks");
 
         let a = tabs.iter().find(|t| t.url == "https://a.test/").unwrap().id;
         core.disk.update_tab_page(a, "https://a.test/elsewhere", "Elsewhere").unwrap();
@@ -620,7 +693,97 @@ mod tests {
         );
         assert_eq!(core.disk.spaces(p).unwrap().len(), before + 1);
         assert_eq!(core.disk.folders(work.id).unwrap().len(), 3);
-        assert_eq!(core.disk.tabs(work.id).unwrap().len(), 4);
+        assert_eq!(core.disk.tabs(work.id).unwrap().len(), 5);
+    }
+
+    #[test]
+    fn open_tabs_and_routes_arrive_once_and_routes_keep_the_users_rules() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = crate::TestCore::open(dir.path(), false);
+        let p = core.disk.profiles().unwrap()[0].id;
+        let first = core.disk.spaces(p).unwrap()[0].id;
+        core.disk.set_space_rule("*.kept.test", first).unwrap();
+        core.disk.set_space_rule("*.wide.test", first).unwrap();
+        core.disk.set_space_rule("deep.narrow.test", first).unwrap();
+        let space = |title: &str, open| Space { title: title.into(), icon: String::new(), pinned: vec![], open };
+        let route = |text: &str, contains, space| import::Route { text: text.into(), contains, space };
+        let sidebar = Sidebar {
+            spaces: Parsed {
+                items: vec![
+                    space("Work", vec![url("O", "https://o.test/"), url("O again", "https://o.test/"), url("J", "javascript:alert(1)")]),
+                    space("Routed", vec![]),
+                    space("Unused", vec![]),
+                    space("Unroutable", vec![]),
+                    space("First", vec![]),
+                    space("Second", vec![]),
+                ],
+                skipped: 0,
+            },
+            favorites: vec![],
+            routes: Parsed {
+                items: vec![
+                    route("meet.google.com", true, 0),
+                    route("linear.app", false, 1),
+                    route("a.test/path", true, 0),
+                    route("kept.test", true, 1),
+                    route("lost.test", true, 7),
+                    route("*.bad*.test", false, 0),
+                    route("wide.test", false, 0),
+                    route("meet.wide.test", true, 0),
+                    route("narrow.test", true, 0),
+                    route("narrow.test", false, 0),
+                    route("a.test/path", true, 3),
+                    route("wide.test", false, 3),
+                    route("twice.test", true, 4),
+                    route("sub.twice.test", false, 5),
+                ],
+                skipped: 2,
+            },
+        };
+        assert_eq!(import_sidebar(&core.disk, p, "Arc", &sidebar).unwrap(), Outcome { imported: 5, skipped: 14, failed: 0 });
+        let spaces = core.disk.spaces(p).unwrap();
+        let id = |name: &str| spaces.iter().find(|s| s.name == name).map(|s| s.id);
+        let (work, routed) = (id("Work").unwrap(), id("Routed").expect("a space a route names comes over"));
+        assert_eq!(id("Unused"), None, "a space with nothing in it and no route adds nothing");
+        assert_eq!(id("Unroutable"), None, "nor one whose routes Tarn cannot hold or already has");
+        assert_eq!((id("First").is_some(), id("Second")), (true, None), "nor one whose route an earlier one in the file covers");
+        let open = core.disk.tabs(work).unwrap();
+        assert_eq!(open.iter().map(|t| (t.kind, t.url.as_str(), t.title.as_str())).collect::<Vec<_>>(), [(TabKind::Ephemeral, "https://o.test/", "O")]);
+        let rules: Vec<(String, Id)> = core.disk.space_rules().unwrap().into_iter().map(|r| (r.host_pattern, r.space_id)).collect();
+        assert_eq!(
+            rules,
+            [
+                ("*.kept.test".into(), first),
+                ("*.meet.google.com".into(), work),
+                ("*.twice.test".into(), id("First").unwrap()),
+                ("*.wide.test".into(), first),
+                ("deep.narrow.test".into(), first),
+                ("linear.app".into(), routed),
+                ("narrow.test".into(), work)
+            ],
+            "a host or subdomain the user already routes keeps its rule"
+        );
+        assert_eq!(import_sidebar(&core.disk, p, "Arc", &sidebar).unwrap(), Outcome { imported: 0, skipped: 19, failed: 0 });
+        assert_eq!(core.disk.tabs(work).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn favorites_past_the_cap_are_skipped_and_without_spaces_go_to_the_first_visible() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = crate::TestCore::open(dir.path(), false);
+        let p = core.disk.profiles().unwrap()[0].id;
+        let hidden = core.disk.spaces(p).unwrap()[0].id;
+        let first = core.disk.create_space(p, "Shown", "").unwrap().id;
+        core.disk.set_space_hidden(hidden, true).unwrap();
+        let favorites: Vec<_> = (0..=MAX_FAVORITE_TILES).map(|i| url("F", &format!("https://f{i}.test/"))).collect();
+        let sidebar = Sidebar { favorites, ..Sidebar::default() };
+        assert_eq!(import_sidebar(&core.disk, p, "Arc", &sidebar).unwrap(), Outcome { imported: MAX_FAVORITE_TILES, skipped: 1, failed: 0 });
+        let tiles: Vec<_> = core.disk.tabs(first).unwrap().into_iter().filter(|t| t.kind == TabKind::Tile).map(|t| t.url).collect();
+        assert_eq!(tiles.len(), MAX_FAVORITE_TILES, "the first space the user sees gets them");
+        assert_eq!((tiles[0].as_str(), tiles[MAX_FAVORITE_TILES - 1].as_str()), ("https://f0.test/", "https://f47.test/"), "in the source's order");
+        core.disk.set_space_hidden(first, true).unwrap();
+        let fresh = Sidebar { favorites: vec![url("New", "https://new.test/")], ..Sidebar::default() };
+        assert_eq!(import_sidebar(&core.disk, p, "Arc", &fresh).unwrap(), Outcome { imported: 0, skipped: 1, failed: 0 }, "no visible space, no tiles");
     }
 
     #[test]

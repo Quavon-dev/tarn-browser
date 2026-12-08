@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: The Tarn contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use browser_core::shortcuts;
+use browser_core::shortcuts::{self, Keystrokes};
 use nsh_base::button;
 use nsh_core::keymap::When;
 use nsh_core::prelude::*;
@@ -173,26 +173,86 @@ fn header(ui: Ui, pane: Signal<Pane>) -> impl IntoElement {
         .child(when(move || ui.screen.get() == Screen::Settings && panes::tab_of(pane.get()) == 0, move || kept_chip(ui)))
 }
 
-pub(in crate::ui) fn shortcuts() -> View {
-    let note =
-        if cfg!(target_os = "android") { "Shortcuts work with a hardware keyboard; Ctrl stands for ⌘." } else { "Shortcuts work with a hardware keyboard." };
-    view().gap_2().child(text(note).pt_3().px_1().text_size(px(TEXT_SMALL)).text_color(Theme::muted)).children(
-        shortcuts::table(super::input::keyboard(), super::input::offered).into_iter().map(|(name, rows)| {
-            view().child(section(name)).child(group().children(rows.into_iter().enumerate().map(|(ix, (does, keys))| {
-                view()
-                    .flex_row()
-                    .items_center()
-                    .gap_3()
-                    .min_h(px(40.))
-                    .px_3()
-                    .relative()
-                    .when(ix > 0, |v| v.child(tarn_nsh_shared::grouped::rule_above()))
-                    .child(label(does).flex_1().number_of_lines(1))
-                    .child(text(keys).text_size(px(TEXT)).text_color(Theme::muted))
-                    .into_element()
-            })))
-        }),
-    )
+fn changed(ui: Ui, editing: Signal<Option<shortcuts::Action>>, error: Signal<Option<String>>, result: Result<(), String>) {
+    error.set(result.err());
+    editing.set(None);
+    ui.act(|_| Vec::new());
+}
+
+fn shortcut_row(
+    ui: Ui,
+    does: &'static str,
+    shown: String,
+    action: Option<shortcuts::Action>,
+    edit: (Signal<Option<shortcuts::Action>>, Signal<String>, Signal<Option<String>>),
+) -> View {
+    let (editing, typed, error) = edit;
+    let control: AnyElement = match action {
+        Some(action) if editing.get_untracked() == Some(action) => super::super::controls::text_field(super::input::keys().example(), "Shortcut")
+            .auto_focus(true)
+            .w(px(180.))
+            .value(move || typed.get())
+            .on_change(move |v: &str| typed.set(v.to_owned()))
+            .on_submit(move |v: &str| {
+                let raw = v.to_owned();
+                changed(ui, editing, error, ui.read(|s| shortcuts::save(&super::input::keys(), &s.core.disk, action, &raw)));
+            })
+            .into_element(),
+        Some(action) => tarn_nsh_shared::controls::pill(shown, move || {
+            typed.set(String::new());
+            error.set(None);
+            editing.set(Some(action));
+        })
+        .accessibility_label(format!("Change {does}"))
+        .into_element(),
+        None => text(shown).text_size(px(TEXT)).text_color(Theme::muted).into_element(),
+    };
+    let custom = action.filter(|a| ui.read_data(|s| shortcuts::stored(&s.core.disk).contains_key(&a.setting_key())));
+    let reset = custom.map(|action| {
+        tarn_nsh_shared::controls::row_action(glyphs::UNDO_2, format!("Reset {does}"), move || {
+            changed(ui, editing, error, ui.read(|s| shortcuts::reset(&super::input::keys(), &s.core.disk, Some(action))));
+        })
+    });
+    view().flex_row().items_center().gap_3().min_h(px(44.)).px_3().relative().child(label(does).flex_1().number_of_lines(1)).children(reset).child(control)
+}
+
+/// Settings' Keyboard Shortcuts: a press on a shortcut takes new keys typed as text, Return saves.
+pub(in crate::ui) fn shortcuts(ui: Ui) -> View {
+    let edit = (signal(None), signal(String::new()), signal(None::<String>));
+    let (editing, _, error) = edit;
+    let keys = super::input::keys();
+    let note = format!(
+        "Shortcuts work with a hardware keyboard{}. Press a shortcut and type new keys with {}, such as {}; Return saves.",
+        if cfg!(target_os = "android") { "; Ctrl stands for ⌘" } else { "" },
+        if keys.apple { "cmd" } else { "ctrl" },
+        keys.example(),
+    );
+    let sections = move || {
+        let _ = editing.get();
+        let k = super::input::keys();
+        let map = ui.read_data(|s| shortcuts::keymap(&k, &shortcuts::stored(&s.core.disk)));
+        let rebindable: Vec<(&'static str, shortcuts::Action)> = shortcuts::rebindable(&k).collect();
+        let any_custom = ui.read_data(|s| !shortcuts::stored(&s.core.disk).is_empty());
+        let groups = shortcuts::table(k.keyboard(), super::input::offered).into_iter().map(move |(name, rows)| {
+            let rows = rows.into_iter().enumerate().map(|(ix, (does, fixed))| {
+                let action = rebindable.iter().find(|(l, _)| *l == does).map(|(_, a)| *a);
+                let shown = action.and_then(|a| map.iter().find(|(_, b)| *b == a)).map_or(fixed, |(keys, _)| k.display(keys));
+                shortcut_row(ui, does, shown, action, edit).when(ix > 0, |v| v.child(tarn_nsh_shared::grouped::rule_above())).into_element()
+            });
+            view().child(section(name)).child(group().children(rows)).into_element()
+        });
+        let reset_all = any_custom.then(|| {
+            view().flex_row().justify_end().child(tarn_nsh_shared::controls::pill("Reset All", move || {
+                changed(ui, editing, error, ui.read(|s| shortcuts::reset(&super::input::keys(), &s.core.disk, None)));
+            }))
+        });
+        Some(view().gap_2().children(groups.collect::<Vec<_>>()).children(reset_all))
+    };
+    view()
+        .gap_2()
+        .child(text(note).pt_3().px_1().text_size(px(TEXT_SMALL)).text_color(Theme::muted))
+        .child(dynamic(move || error.get().map(|e| text(e).px_1().text_size(px(TEXT_SMALL)).text_color(Theme::warning))))
+        .child(dynamic(sections))
 }
 
 /// Settings › your profile › Profiles: a press switches to the profile, the pencil edits it.

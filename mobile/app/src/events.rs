@@ -156,7 +156,7 @@ impl<D: Platform> Shell<D> {
             "prompt" => return self.prompt(key, data),
             crate::extensions::MESSAGE => return self.extension_message(key, data, std::time::Instant::now()),
             crate::extensions::MENU => return self.extension_menu_clicked(key, data, std::time::Instant::now()),
-            "article" | "pageText" | "pageSource" | "iconLinks" | "iconData" | "textFound" | "picked" | "shielded" | "mediaState" | "pageKeep"
+            "article" | "pageText" | "pageSource" | "iconLinks" | "iconData" | "textFound" | "picked" | "shielded" | "mediaState" | "meetChat" | "pageKeep"
             | "liveItems" | "pictureInPicture" | "translationStep" => {
                 return self.script_event(key, name, data);
             }
@@ -209,6 +209,9 @@ impl<D: Platform> Shell<D> {
             }
             if self.source.as_ref().is_some_and(|(k, _)| *k == key) {
                 self.source = None;
+            }
+            if !same_document {
+                self.json_pages.remove(&key);
             }
             if self.picking.is_some_and(|(k, _)| k == key) {
                 self.picking = None;

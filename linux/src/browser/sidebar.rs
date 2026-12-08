@@ -11,7 +11,23 @@ use super::Browser;
 impl Browser {
     /// Whether the sidebar holds the address field; its top row keeps the navigation in every design.
     pub fn sidebar_chrome(&self) -> bool {
-        self.pref(prefs::SIDEBAR_TOOLBAR) && !self.tabs_on_top()
+        self.pref(prefs::SIDEBAR_TOOLBAR) && self.tab_placement == browser_core::layout::TabPlacement::Side
+    }
+
+    /// The profile whose sidebar shows today's events: the calendar is on there, and never in a
+    /// private space or a burner tab (S36).
+    pub fn calendar_profile(&self) -> Option<Id> {
+        let (private, profile) = self.model.profile().filter(|(private, _)| !private && !self.model.burner_shown())?;
+        let rev = self.core.disk.settings_changes();
+        let on = match self.calendar_shown.get() {
+            Some((p, r, on)) if p == profile && r == rev => on,
+            _ => {
+                let on = browser_core::calendar::shown(&self.core.disk, profile, private);
+                self.calendar_shown.set(Some((profile, rev, on)));
+                on
+            }
+        };
+        on.then_some(profile)
     }
 
     /// The profile's latest chats, while its AI is on, it is not private and the sidebar shows them.
@@ -66,7 +82,7 @@ mod tests {
         b.set_pref(prefs::SIDEBAR_TOOLBAR, false);
         assert!(!b.sidebar_chrome() && b.pref(prefs::SIDEBAR_CARDS), "the sidebar keeps its cards with the toolbar above the page");
         b.set_pref(prefs::SIDEBAR_TOOLBAR, true);
-        b.toggle_tabs_on_top();
+        b.place_tabs(browser_core::layout::TabPlacement::Top);
         assert!(!b.sidebar_chrome(), "tabs on top keep the toolbar above the page");
     }
 
@@ -130,6 +146,22 @@ mod tests {
         assert_eq!(b.sidebar_chats().unwrap()[0].title, "Trip");
         b.set_pref(prefs::SIDEBAR_CHATS, false);
         assert_eq!(b.sidebar_chats(), None);
+    }
+
+    #[test]
+    fn the_calendar_shows_once_turned_on_and_never_in_a_burner_tab_or_a_private_space() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut b = Browser::open(dir.path());
+        let profile = b.current_profile().unwrap();
+        assert_eq!(b.calendar_profile(), None, "off until the user turns it on");
+        b.core.disk.set_calendar(profile, true).unwrap();
+        assert_eq!(b.calendar_profile(), Some(profile), "the switch shows it without reopening the window");
+        b.open_burner();
+        assert_eq!(b.calendar_profile(), None);
+        b.leave_burner();
+        assert_eq!(b.calendar_profile(), Some(profile));
+        b.private_space();
+        assert_eq!(b.calendar_profile(), None);
     }
 
     #[test]

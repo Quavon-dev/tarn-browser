@@ -291,6 +291,39 @@ fn a_selection_and_a_loaded_tab_reach_the_assistant_and_a_sleeping_tab_is_never_
 }
 
 #[test]
+fn a_pinch_at_the_smallest_zoom_offers_a_summary_only_where_the_assistant_may_see_the_page() {
+    use browser_core::assistant::Pill;
+    let (_dir, mut b) = browser();
+    let key = b.model.active.unwrap();
+    visit(&mut b, key, "https://news.test/a");
+    let pinch = |scale: f64| json!({ "scale": scale });
+    assert!(!b.pinch_summarises(key, &pinch(0.4)), "nothing while AI is off");
+    let profile = b.model.profile().unwrap().1;
+    b.core.disk.set_profile_ai(profile, true).unwrap();
+    assert!(b.pinch_summarises(key, &pinch(0.4)));
+    assert!(!b.pinch_summarises(key, &pinch(0.9)), "a small pinch is not enough");
+
+    b.outbox.clear();
+    b.summarise_page();
+    let seq = asked(&b, "readText")[0]["seq"].as_u64().unwrap();
+    b.on_event(key, "pageText", &json!({ "seq": seq, "url": "https://news.test/a", "text": "story" }));
+    let (_, pill, command) = b.assistant_pages.pop().unwrap();
+    assert!(matches!(pill, Pill::Page { ref text, .. } if text == "story"));
+    assert_eq!(command.as_deref(), Some(browser_core::assistant::commands::SUMMARIZE));
+
+    let other = b.new_tab("https://b.test/").unwrap();
+    b.activate(key);
+    assert!(!b.pinch_summarises(other, &pinch(0.4)), "only the page on screen");
+    b.set_site_level(Some(ShieldLevel::Lockdown));
+    assert!(!b.pinch_summarises(key, &pinch(0.4)), "never on a Lockdown page");
+    b.set_site_level(None);
+    b.private_space();
+    let private = b.model.active.unwrap();
+    visit(&mut b, private, "https://news.test/a");
+    assert!(!b.pinch_summarises(private, &pinch(0.4)), "never in a private space");
+}
+
+#[test]
 fn page_text_is_kept_only_when_switched_on_and_never_in_private() {
     let (_dir, mut b) = browser();
     let key = b.model.active.unwrap();
@@ -401,6 +434,36 @@ fn site_styles_carry_dark_mode_and_css_and_reload_the_host() {
     assert!(css.starts_with(engine::page_scripts::DARK_CSS) && css.ends_with("p { margin: 0 }"));
     assert!(b.save_site_css(&"x".repeat(store::MAX_SITE_CSS + 1)).unwrap_err().contains("KiB"));
     assert_eq!(b.site_css(), "p { margin: 0 }");
+}
+
+#[test]
+fn site_scripts_run_only_while_both_switches_are_on_and_never_in_the_private_space() {
+    let (_dir, mut b) = browser();
+    let key = b.model.active.unwrap();
+    let profile = b.model.profile_of(&b.core, key);
+    visit(&mut b, key, "https://script.test/");
+    b.save_site_script("document.title = 'x'").unwrap();
+    assert_eq!(b.site_script().map(|s| s.enabled), Some(false), "a new script starts switched off");
+    b.set_site_script_enabled("script.test", true);
+    assert_eq!(b.site_scripts_in(false, profile), json!({}), "site scripts are off in Settings by default");
+    b.outbox.clear();
+    b.toggle_off_setting(browser_core::settings::SITE_SCRIPTS);
+    assert!(b.site_scripts_on());
+    assert_eq!(asked(&b, "reload").len(), 1, "the host's tab loads again with the script");
+    assert_eq!(b.site_scripts_in(false, profile), json!({ "script.test": "document.title = 'x'" }));
+    assert!(b.save_site_script(&"x".repeat(store::MAX_SITE_SCRIPT + 1)).unwrap_err().contains("KiB"));
+    b.set_site_script_enabled("script.test", false);
+    assert_eq!(b.site_scripts_in(false, profile), json!({}));
+    visit(&mut b, key, "https://other.test/");
+    b.set_site_script_enabled("script.test", true);
+    assert!(b.site_script().is_none(), "the confirmed host's script switches, not the open tab's");
+    assert_eq!(b.site_scripts_in(false, profile), json!({ "script.test": "document.title = 'x'" }));
+    b.set_site_script_enabled("script.test", false);
+    b.private_space();
+    let private = b.model.active.unwrap();
+    visit(&mut b, private, "https://script.test/");
+    assert!(b.site_script().is_none());
+    assert_eq!(b.site_scripts_in(true, b.model.profile_of(&b.core, private)), json!({}));
 }
 
 #[test]
@@ -1420,6 +1483,55 @@ fn library_rows_reuse_an_open_tab_and_edit_downloads_and_snapshots() {
 }
 
 #[test]
+fn summarise_in_a_peek_reads_its_page_only_on_the_click_and_only_while_it_is_offered() {
+    use browser_core::ai_features::AiFeature;
+    use browser_core::assistant::Pill;
+    let (_dir, mut b) = browser();
+    let key = b.model.active.unwrap();
+    visit(&mut b, key, "https://a.test/");
+    b.on_event(key, "peek", &json!({ "url": "https://b.test/page", "link": true }));
+    b.on_peek_event("committed", &json!({ "url": "https://b.test/page", "title": "B" }));
+    let offered = |b: &Browser| crate::snapshot::snapshot(b, true).link_peek.is_some_and(|p| p.summary);
+    let profile = b.model.profile().unwrap().1;
+    b.core.disk.set_profile_ai(profile, true).unwrap();
+    assert!(!offered(&b), "off until its own switch is on");
+    b.summarise_peek();
+    assert!(b.peek_outbox.is_empty(), "nothing is read while it is off");
+    assert!(AiFeature::Summary.set(&b.core.disk, profile, true));
+    assert!(offered(&b));
+    assert!(b.peek_outbox.is_empty() && b.peek_summary.is_none(), "opening the peek reads nothing");
+
+    b.summarise_peek();
+    let (name, args) = b.peek_outbox.pop().unwrap();
+    let seq = args["seq"].as_u64().unwrap();
+    assert_eq!(name, "readText");
+    b.on_peek_event("pageText", &json!({ "seq": seq, "url": "https://b.test/other", "text": "left" }));
+    assert!(b.peek_summary.is_none(), "text from a page the peek has left is dropped");
+    b.summarise_peek();
+    let seq = b.peek_outbox.pop().unwrap().1["seq"].as_u64().unwrap();
+    b.on_peek_event("pageText", &json!({ "seq": seq + 1, "url": "https://b.test/page", "text": "stray" }));
+    assert!(b.peek_summary.is_none(), "only the read Summarise asked for");
+    b.on_peek_event("pageText", &json!({ "seq": seq, "url": "https://b.test/page", "text": "body" }));
+    let (origin, pill) = b.peek_summary.take().expect("the page reaches the chat");
+    assert_eq!(pill, Pill::Page { url: "https://b.test/page".into(), title: "B".into(), text: "body".into() });
+    assert_eq!(origin.profile, profile);
+
+    b.summarise_peek();
+    let seq = b.peek_outbox.pop().unwrap().1["seq"].as_u64().unwrap();
+    assert!(AiFeature::Summary.set(&b.core.disk, profile, false));
+    b.on_peek_event("pageText", &json!({ "seq": seq, "url": "https://b.test/page", "text": "body" }));
+    assert!(b.peek_summary.is_none() && !offered(&b), "a switch turned off while it read sends nothing");
+    assert!(AiFeature::Summary.set(&b.core.disk, profile, true));
+
+    b.on_peek_event("committed", &json!({ "url": "http://192.168.1.2/", "title": "Router" }));
+    assert!(!offered(&b), "never a home-network page");
+    b.close_link_peek();
+    let url = url::Url::parse("https://b.test/").unwrap();
+    b.open_mini_window(&url, false);
+    assert!(b.mini_window() && b.peek_summary_origin().is_none(), "never in a mini window");
+}
+
+#[test]
 fn a_shift_clicked_link_peeks_in_the_openers_profile_and_moves_into_a_tab() {
     let (_dir, mut b) = browser();
     let key = b.model.active.unwrap();
@@ -1450,10 +1562,13 @@ fn a_shift_clicked_link_peeks_in_the_openers_profile_and_moves_into_a_tab() {
     b.answer_peek_prompt(true, "yes", false);
     assert_eq!(b.peek_outbox, vec![("answer", json!({ "id": 4, "accept": true, "text": "yes" }))]);
     assert!(b.link_peek.as_ref().is_some_and(|p| p.prompt.is_none()));
-    b.link_peek_to_tab();
+    let shown = crate::snapshot::snapshot(&b, true).link_peek.map(|p| p.tab);
+    assert_eq!(crate::snapshot::peek_tab(&b), shown, "the page moves from the view the peek shows");
+    let moved = b.link_peek_to_tab();
     assert!(b.link_peek.is_none());
     assert_eq!(b.model.tabs.len(), 2);
     let tab = b.model.active.unwrap();
+    assert_eq!(moved, Some(tab), "into the new tab's view");
     assert_ne!(tab, key);
     assert_eq!(b.pages[&tab].load.as_ref().map(|(u, _)| u.as_str()), Some("https://b.test/next"));
     assert!(b.pages[&tab].link, "the page's link, not the user's address");
@@ -1575,10 +1690,13 @@ fn a_single_link_from_another_app_opens_in_a_mini_window_that_moves_into_its_rou
     assert_eq!(std::mem::take(&mut b.peek_outbox), vec![("answer", json!({ "id": 9, "accept": false }))], "a mini window declines its dialogs");
 
     b.on_peek_event("committed", &json!({ "url": "https://docs.test/b", "title": "B" }));
-    b.link_peek_to_tab();
+    let shown = crate::snapshot::snapshot(&b, true).mini_window.map(|p| p.tab);
+    assert_eq!(crate::snapshot::peek_tab(&b), shown, "the page moves from the mini window's view");
+    let moved = b.link_peek_to_tab();
     assert!(!b.mini_window());
     assert_eq!(b.model.space_ix, work, "Open in Tarn moves the page into the space it would open in");
     let tab = b.model.active.unwrap();
+    assert_eq!(moved, Some(tab));
     assert_eq!(b.pages[&tab].load.as_ref().map(|(u, _)| u.as_str()), Some("https://docs.test/b"));
     assert!(b.pages[&tab].link);
 
@@ -1766,6 +1884,38 @@ fn the_mini_player_shows_playing_media_of_a_tab_off_screen_and_sends_its_control
 }
 
 #[test]
+fn a_meet_call_off_screen_shows_its_chat_under_the_mini_player_and_sends_typed_lines() {
+    let (_dir, mut b) = browser();
+    let key = b.model.active.unwrap();
+    visit(&mut b, key, "https://meet.google.com/abc-defg-hij");
+    b.outbox.clear();
+    b.on_event(key, "playing", &json!({ "playing": true }));
+    let seq = asked(&b, "readMedia")[0]["seq"].clone();
+    b.on_event(key, "mediaState", &json!({ "seq": seq, "url": "https://meet.google.com/abc-defg-hij", "text": r#"{"playing":true,"title":"Call"}"# }));
+    let seq = asked(&b, "readMeet")[0]["seq"].clone();
+    b.on_event(key, "meetChat", &json!({ "seq": seq, "url": "https://meet.google.com/abc-defg-hij", "text": r#"[["Ana","hi"]]"# }));
+    assert_eq!(b.meet_chat(), None, "the tab on screen shows its own chat");
+    let other = b.new_tab("https://b.test/").unwrap();
+    b.activate(other);
+    assert_eq!(b.meet_chat(), Some((key, vec![("Ana".to_owned(), "hi".to_owned())])));
+    b.outbox.clear();
+    b.send_meet(key, "  hello\u{202e} ");
+    let sent = asked(&b, "sendMeet");
+    assert_eq!(sent[0]["text"], "hello");
+    b.on_event(key, "meetChat", &json!({ "seq": sent[0]["seq"], "url": "https://meet.google.com/abc-defg-hij", "text": r#"[["Ana","hi"],["","hello"]]"# }));
+    assert_eq!(b.meet_chat().map(|c| c.1.len()), Some(2), "the send answers the chat with the line");
+    b.outbox.clear();
+    b.send_meet(key, " ");
+    b.send_meet(other, "hi");
+    assert!(b.outbox.is_empty(), "a blank line, or one for a tab without a Meet call, is not sent");
+
+    let music = b.new_tab("https://music.test/").unwrap();
+    b.outbox.clear();
+    b.on_event(music, "playing", &json!({ "playing": true }));
+    assert!(asked(&b, "readMeet").is_empty(), "only a Meet call is asked for its chat");
+}
+
+#[test]
 fn measure_opens_over_a_still_of_the_page_only_with_the_developer_tools_on() {
     use tarn_nsh_shared::page_overlay::Purpose;
     let (_dir, mut b) = browser();
@@ -1785,6 +1935,35 @@ fn measure_opens_over_a_still_of_the_page_only_with_the_developer_tools_on() {
     assert_eq!((overlay.purpose, overlay.key, overlay.page), (Purpose::Measure, key, (800., 600.)));
     let still = asked(&b, "snapshotRect")[0].clone();
     assert_eq!((still["seq"].as_u64(), still["width"].as_f64(), still["height"].as_f64()), (Some(overlay.seq), Some(800.), Some(600.)));
+}
+
+#[test]
+fn clip_to_easel_keeps_the_visible_page_in_the_profiles_latest_easel_but_never_a_burner_tab() {
+    let (_dir, mut b) = browser();
+    let key = b.model.active.unwrap();
+    let profile = b.model.profile().unwrap().1;
+    visit(&mut b, key, "https://site.test/");
+    b.outbox.clear();
+    b.clip_to_easel((800., 600.));
+    let still = asked(&b, "snapshotRect")[0].clone();
+    assert_eq!((still["width"].as_f64(), still["height"].as_f64()), (Some(800.), Some(600.)));
+    let seq = still["seq"].as_u64().unwrap();
+    let png = format!(
+        "data:image/png;base64,{}",
+        engine::agent_scripts::base64(&engine::favicon::png_from_premultiplied(800, 600, vec![255; 800 * 600 * 4]).unwrap())
+    );
+    assert!(!b.clip_shown(key, &json!({ "seq": seq + 1, "png": png })), "another still is not the clip");
+    assert!(b.clip_shown(key, &json!({ "seq": seq, "png": png })));
+    let easel = b.core.disk.easels(profile).unwrap()[0].id;
+    assert_eq!(b.core.disk.easel_items(profile, easel).unwrap().len(), 1);
+    assert!(!b.clip_shown(key, &json!({ "seq": seq, "png": png })), "a clip is kept once");
+
+    b.open_burner();
+    let burner = b.model.active.unwrap();
+    visit(&mut b, burner, "https://site.test/");
+    b.outbox.clear();
+    b.clip_to_easel((800., 600.));
+    assert!(asked(&b, "snapshotRect").is_empty(), "a burner tab is never clipped");
 }
 
 #[test]
@@ -2204,7 +2383,7 @@ fn arc_spaces_import_with_their_pinned_tabs_and_folders() {
     let report = Rc::new(std::cell::RefCell::new(None));
     let slot = report.clone();
     b.core.import(profile, source.browser, read, move |r| *slot.borrow_mut() = Some(r)).unwrap();
-    assert_eq!(imports::summary("Arc", report.take().as_ref()), "Pinned tabs and Favorites: 1 imported.");
+    assert_eq!(imports::summary("Arc", report.take().as_ref()), "Tabs, Favorites and routes: 1 imported.");
     b.sync_shared();
     let space = b.model.spaces.iter().find(|s| !s.private && s.space.name == "Research").expect("the imported space is shown");
     let folder = b.core.disk.folders(space.space.id).unwrap().into_iter().find(|f| f.name == "Papers").unwrap();

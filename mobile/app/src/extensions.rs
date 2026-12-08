@@ -28,7 +28,8 @@ pub const POST: &str = "extensionPost";
 pub const SERVERS: &str = "servers";
 pub const MESSAGE: &str = "extensionMessage";
 pub const FRAME: &str = "extensionFrame";
-/// `run_extension_script` in a tab's view, answered with `RUN_DONE`.
+/// `run_extension_script` in a tab's view, answered with `RUN_DONE` and `results`, `[frame, text]`
+/// for each frame it reached.
 pub const RUN: &str = "extensionRun";
 pub const RUN_DONE: &str = "extensionScriptDone";
 /// `downloads.download` through a tab's view and its download checks; its `download` events carry the request.
@@ -350,7 +351,7 @@ impl<D: Platform> Shell<D> {
     }
 
     fn page_servers(&self, profile: Id, install_id: &str, policy: &Policy) -> PageServers {
-        let servers = self.ext.rt.page_servers(profile, install_id, &self.core.disk, policy);
+        let servers = self.ext.rt.page_servers(profile, install_id, PageKind::Background, &self.core.disk, policy);
         servers.map_or_else(PageServers::default, |s| PageServers { rules: s.rules(), cors: s.cors_patterns() })
     }
 
@@ -365,9 +366,15 @@ impl<D: Platform> Shell<D> {
         }
     }
 
-    /// The page's `servers` prop: its rules (`null` for the built-in list) and CORS patterns.
-    pub fn page_servers_prop(&self, profile: Id, install_id: &str) -> Value {
-        let servers = self.ext.servers.get(&(profile, install_id.to_owned())).cloned().unwrap_or_default();
+    /// The `servers` prop of the install's page of `kind`: its rules (`null` for the built-in list) and CORS patterns.
+    pub fn page_servers_prop(&self, profile: Id, install_id: &str, kind: PageKind) -> Value {
+        let servers = self
+            .ext
+            .servers
+            .get(&(profile, install_id.to_owned()))
+            .filter(|_| browser_core::tarn_ext::servers::reaches_servers(kind))
+            .cloned()
+            .unwrap_or_default();
         json!({ "rules": servers.rules, "cors": servers.cors })
     }
 
@@ -515,7 +522,7 @@ impl<D: Platform> Shell<D> {
                     }
                     self.seq += 1;
                     // Loaded as the extension's link (S10): its redirects never reach the private network.
-                    let load = Load { url: url.to_string(), seq: self.seq, opener: Some(redirect.clone()), file: false };
+                    let load = Load { url: url.to_string(), seq: self.seq, opener: Some(redirect.clone()), file: false, adopt: false };
                     self.ext.auth = Some(AuthSheet { profile, request, redirect, url: url.to_string(), title: String::new(), load });
                 }
                 runtime::Effect::AskServers { profile, request, name, servers, .. } => {
@@ -530,7 +537,7 @@ impl<D: Platform> Shell<D> {
                 runtime::Effect::EndAskServers { profile, request } => self.ext.servers_asks.retain(|a| (a.profile, a.request) != (profile, request)),
                 runtime::Effect::ServersChanged { profile, install_id } => {
                     self.refresh_servers(profile, Some(&install_id));
-                    let servers = self.page_servers_prop(profile, &install_id);
+                    let servers = self.page_servers_prop(profile, &install_id, PageKind::Background);
                     effects.push(Effect::PageServers(install_id, servers));
                 }
                 runtime::Effect::EndAuthFlow { profile, request } => {
@@ -559,18 +566,15 @@ impl<D: Platform> Shell<D> {
                         ext::set_scripts(&store_id, self.ext.rt.scripts(profile));
                     }
                 }
-                runtime::Effect::RulesChanged { profile, then } => {
-                    self.push_rules(profile, now);
-                    effects.extend(self.carry(then, now));
-                }
+                runtime::Effect::RulesChanged(profile) => effects.push(Effect::RulesDue(profile)),
                 runtime::Effect::RunScript { profile, install_id, tab, run, request } => {
                     let Some(world) = World::for_install(&install_id) else { continue };
                     let key = TabKey { private: false, id: tab as Id };
                     let live = self.extension_profile() == Some(profile) && self.model.lifecycle.live().any(|k| k == key) && ext::worlds_supported();
                     if live {
-                        effects.push(Effect::Command(key, RUN, json!({ "world": world.name(), "request": request, "scripts": ext::run_scripts(&run) })));
+                        effects.push(Effect::Command(key, RUN, run_command(&world, request, &run)));
                     } else {
-                        let done = self.ext.rt.script_done(profile, &world, request, None, now);
+                        let done = self.ext.rt.script_done(profile, &world, request, Vec::new(), now);
                         effects.extend(self.carry(done, now));
                     }
                 }
@@ -604,8 +608,11 @@ impl<D: Platform> Shell<D> {
         let (Some(profile), Some(world), Some(request)) = (self.model.profile_of(&self.core, key), world, data.get("request").and_then(Value::as_u64)) else {
             return Vec::new();
         };
-        let result = data.get("result").and_then(Value::as_str).map(str::to_owned);
-        let outs = self.ext.rt.script_done(profile, &world, request, result, now);
+        let results = data.get("results").and_then(Value::as_array).into_iter().flatten().filter_map(|r| {
+            let frame = r.get(0).and_then(Value::as_u64).map(engine::tarn_ext::FrameId)?;
+            Some((frame, r.get(1).and_then(Value::as_str).map(str::to_owned)))
+        });
+        let outs = self.ext.rt.script_done(profile, &world, request, results.collect(), now);
         self.carry(outs, now)
     }
 
@@ -652,7 +659,7 @@ impl<D: Platform> Shell<D> {
         match name {
             "blocked" if text("reason") == "rebuild" => {
                 self.seq += 1;
-                auth.load = Load { url: text("url"), seq: self.seq, opener: Some(auth.url.clone()), file: false };
+                auth.load = Load { url: text("url"), seq: self.seq, opener: Some(auth.url.clone()), file: false, adopt: false };
             }
             "committed" | "finished" if !text("url").is_empty() => (auth.url, auth.title) = (text("url"), text("title")),
             "title" => auth.title = text("title"),
@@ -785,6 +792,13 @@ impl<D: Platform> Shell<D> {
         self.ext.rt.has_installs()
     }
 
+    /// Applies the network rules changed since `Effect::RulesDue`, then answers the calls that changed them.
+    pub fn rules_due(&mut self, profile: Id, now: Instant) -> Vec<Effect> {
+        self.push_rules(profile, now);
+        let replies = self.ext.rt.rules_applied(profile);
+        self.carry(replies, now)
+    }
+
     /// Stops idle background pages and renews the network rules when a Once answer ends.
     pub fn extensions_tick(&mut self, now: Instant) -> Vec<Effect> {
         let (outs, expired) = self.ext.rt.tick(now);
@@ -879,3 +893,16 @@ impl<D: Platform> Shell<D> {
 
 #[cfg(all(test, not(any(target_os = "ios", target_os = "android"))))]
 mod tests;
+
+/// What `RUN` gives a view: the top frame's `scripts` where the run reaches it, and the `subframes`
+/// scripts for the subframes `frames` names (`"all"`, or their ids) where the install's world runs.
+fn run_command(world: &World, request: u64, run: &engine::tarn_ext::ScriptRun) -> Value {
+    use engine::tarn_ext::{FrameId, RunFrames};
+    let top = if run.frames.reaches(FrameId::MAIN) { ext::run_scripts(run) } else { Vec::new() };
+    let frames = match &run.frames {
+        RunFrames::Top => json!([]),
+        RunFrames::All => json!("all"),
+        RunFrames::Only(ids) => json!(ids.iter().filter(|f| **f != FrameId::MAIN).map(|f| f.0).collect::<Vec<_>>()),
+    };
+    json!({ "world": world.name(), "request": request, "scripts": top, "subframes": ext::subframe_scripts(&run.sources), "frames": frames })
+}

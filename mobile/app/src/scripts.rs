@@ -28,11 +28,15 @@ pub enum Script {
     IconLinks,
     Icon,
     Media,
+    Meet,
     Keep,
     Assistant,
+    /// The page read for the assistant's Summarize, which a pinch asked for.
+    Summary,
     AssistantTab,
     Live,
     Source,
+    Json,
     Pip,
     TranslateLanguage,
     TranslateRead,
@@ -183,6 +187,7 @@ impl<D: Platform> Shell<D> {
         effects.extend(self.request_icon(key));
         effects.extend(self.mute_on_load(key));
         effects.extend(self.offer_translation(key));
+        effects.extend(self.read_json(key));
         effects
     }
 
@@ -347,8 +352,11 @@ impl<D: Platform> Shell<D> {
                     }
                 }
             }
-            "pageText" if data.get("seq").and_then(Value::as_u64).and_then(|s| self.scripts.get(&s)).is_some_and(|(_, s)| *s == Script::Assistant) => {
-                self.page_for_assistant(key, data);
+            "pageText"
+                if let Some(script @ (Script::Assistant | Script::Summary)) =
+                    data.get("seq").and_then(Value::as_u64).and_then(|s| self.scripts.get(&s)).map(|(_, s)| *s) =>
+            {
+                self.page_for_assistant(key, data, script);
             }
             "pageText" if data.get("seq").and_then(Value::as_u64).and_then(|s| self.scripts.get(&s)).is_some_and(|(_, s)| *s == Script::AssistantTab) => {
                 self.tab_for_assistant(key, data);
@@ -375,6 +383,7 @@ impl<D: Platform> Shell<D> {
             "iconData" => self.icon_event(key, name, data, favicon::normalize(&text(data, "text"))),
             "textFound" => self.text_found(key, data),
             "mediaState" => self.media_answered(key, data),
+            "meetChat" => self.meet_answered(key, data),
             "pictureInPicture" => return self.pip_answered(key, data),
             "translationStep" => return self.translation_answered(key, data),
             "pageKeep" => self.keep_answered(key, data),
@@ -395,19 +404,37 @@ impl<D: Platform> Shell<D> {
 
     /// Reads the active web page's text for the assistant; it arrives in `assistant_pages`.
     pub fn read_page_for_assistant(&mut self) -> Vec<Effect> {
+        self.read_page_as(Script::Assistant)
+    }
+
+    /// Whether a pinch on `key`'s page (`gesture::PINCH_EVENT`) asks for its summary: it closed far
+    /// enough on the page on screen, where the assistant is on and may see it. Elsewhere it does nothing.
+    pub fn pinch_summarises(&self, key: TabKey, data: &Value) -> bool {
+        let scale = data.get("scale").and_then(Value::as_f64).unwrap_or(f64::NAN);
+        let url = self.active_url();
+        self.model.active == Some(key) && browser_core::gesture::summarises(scale) && web(&url) && self.model.assistant_offered(&self.core, Some(&url))
+    }
+
+    /// Reads the active page for the assistant's Summarize; the page arrives with that command.
+    pub fn summarise_page(&mut self) -> Vec<Effect> {
+        self.read_page_as(Script::Summary)
+    }
+
+    fn read_page_as(&mut self, script: Script) -> Vec<Effect> {
         let here = self.assistant_origin().is_some_and(browser_core::assistant::allowed);
         let Some(key) = self.model.active.filter(|_| here && web(&self.active_url())) else {
             self.notice = Some("This page cannot be shared with the assistant.".into());
             return Vec::new();
         };
-        self.ask(key, Script::Assistant, "readText", json!({ "maxChars": store::MAX_HISTORY_TEXT }))
+        self.ask(key, script, "readText", json!({ "maxChars": store::MAX_HISTORY_TEXT }))
     }
 
-    fn page_for_assistant(&mut self, key: TabKey, data: &Value) {
-        let Some(url) = self.answer_for(key, data, Script::Assistant).filter(|_| self.model.active == Some(key)) else { return };
+    fn page_for_assistant(&mut self, key: TabKey, data: &Value, script: Script) {
+        let summary = script == Script::Summary;
+        let Some(url) = self.answer_for(key, data, script).filter(|_| self.model.active == Some(key)) else { return };
         if let Some(origin) = self.model.assistant_origin(&self.core, Some(&url)) {
             let pill = browser_core::assistant::Pill::Page { title: self.page_title(key), text: text(data, "text"), url };
-            self.assistant_pages.push((origin, pill, None));
+            self.assistant_pages.push((origin, pill, summary.then(|| browser_core::assistant::commands::SUMMARIZE.to_owned())));
         }
     }
 

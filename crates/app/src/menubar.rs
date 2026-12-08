@@ -72,7 +72,7 @@ pub struct SwitchToSpace {
 }
 
 /// Actions on the active tab's page, which do nothing while no tab is open.
-const NEED_A_TAB: [&dyn Action; 27] = [
+const NEED_A_TAB: [&dyn Action; 28] = [
     &crate::BookmarkTab,
     &crate::Print,
     &crate::Reload,
@@ -84,6 +84,7 @@ const NEED_A_TAB: [&dyn Action; 27] = [
     &crate::capture::CopyMarkdownLink,
     &crate::capture::CopyTitle,
     &crate::capture::TakeScreenshot,
+    &crate::easel::ClipToEasel,
     &crate::capture::CaptureArea,
     &crate::capture::CaptureElement,
     &crate::capture::CaptureFullPage,
@@ -236,6 +237,7 @@ impl Browser {
             || is(&crate::CloseAllTabs) && self.model.ephemeral_keys().is_empty()
             || is(&ToggleMute) && self.model.active.and_then(|k| self.tab_url(k)).and_then(|u| crate::browser::tab_host(&u)).is_none()
             || is(&crate::CloseTab) && no_tab && !self.overlay_open()
+            || is(&crate::easel::RefreshLiveClips) && !self.easels.as_ref().is_some_and(|e| e.has_live())
             || no_tab && NEED_A_TAB.iter().any(|a| is(*a))
     }
 
@@ -340,6 +342,8 @@ impl Browser {
             history.action(browser_core::page_history::FORWARD_COMMAND, crate::page_history::ShowForwardHistory),
             MenuItem::separator(),
             history.action("Notes", crate::library::OpenNotes),
+            history.action("Easels", crate::easel::OpenEasels),
+            history.action(browser_core::easel::REFRESH, crate::easel::RefreshLiveClips),
             history.action("Snippets", crate::library::OpenSnippets),
         ]);
 
@@ -400,6 +404,9 @@ impl Browser {
         tab_items.extend([MenuItem::separator(), tabs.action(state_label(&ToggleMute, muted).unwrap_or_default(), ToggleMute)]);
         if self.site().is_some() {
             tab_items.push(tabs.action("Site Settings…", crate::site_settings::SiteSettings));
+            if !self.model.private() {
+                tab_items.push(tabs.action("Edit Site Script…", crate::site_settings::EditSiteScript));
+            }
         }
         tab_items.extend([tabs.action("Sleep Other Tabs", crate::tabs::SleepOtherTabs), MenuItem::separator()]);
         tab_items.push(tabs.submenu("Spaces", None, |tabs| {
@@ -449,6 +456,7 @@ impl Browser {
         let mut view_items = vec![
             view.action(if self.sidebar_open { "Hide Sidebar" } else { "Show Sidebar" }, crate::ToggleSidebar),
             view.item("Tabs on Top", Box::new(crate::ToggleTabsOnTop), None, self.tab_placement == browser_core::layout::TabPlacement::Top),
+            view.item("Gestures Bar", Box::new(crate::ToggleGesturesBar), None, self.tab_placement == browser_core::layout::TabPlacement::Gestures),
             view.item("Toolbar in Sidebar", Box::new(crate::ToggleSidebarToolbar), None, self.pref(crate::prefs::Pref::SidebarToolbar)),
             view.item("Chats in Sidebar", Box::new(crate::ToggleSidebarChats), None, self.pref(crate::prefs::Pref::SidebarChats)),
             view.item("Bookmarks in Sidebar", Box::new(crate::ToggleSidebarBookmarks), None, self.pref(crate::prefs::Pref::SidebarBookmarks)),

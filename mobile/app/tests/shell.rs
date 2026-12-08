@@ -1685,6 +1685,7 @@ fn a_single_link_from_another_app_opens_in_a_mini_window_on_a_tablet_and_open_in
     assert_eq!(shell.tab_count(), 6);
     let moved = shell.views().into_iter().filter_map(|v| v.load).find(|l| l.url == "https://docs.test/b").expect("Open in Tarn loads the page in a tab");
     assert_eq!(moved.opener.as_deref(), Some("about:blank"));
+    assert!(moved.adopt, "the engine may move the live page instead of loading it again");
 
     shell.open_app_links(vec!["https://e.test/".into()], now + std::time::Duration::from_secs(11));
     assert!(shell.mini.is_some());
@@ -1740,6 +1741,7 @@ fn a_listed_site_in_the_mini_window_moves_to_a_tab_that_shows_the_warning() {
     assert!(shell.mini.is_none());
     let load = shell.views().into_iter().filter_map(|v| v.load).find(|l| l.url == "https://bad.test/").expect("a tab loads the listed address");
     assert_eq!(load.opener.as_deref(), Some("about:blank"));
+    assert!(!load.adopt, "a page the mini window cannot show loads afresh in the tab");
 
     shell.open_app_links(vec!["https://docs.test/".into()], std::time::Instant::now());
     shell.mini_event("crashed", &json!({}));
@@ -1769,7 +1771,7 @@ fn an_extension_sign_in_sheet_stops_at_its_redirect_and_loads_a_new_level_afresh
     let profile = shell.model.profile().unwrap().1;
     let now = std::time::Instant::now();
     let redirect = "https://abc.chromiumapp.org/".to_owned();
-    let load = Load { url: "https://login.test/".into(), seq: 0, opener: Some(redirect.clone()), file: false };
+    let load = Load { url: "https://login.test/".into(), seq: 0, opener: Some(redirect.clone()), file: false, adopt: false };
     let sheet = AuthSheet { profile, request: 7, redirect, url: "https://login.test/".into(), title: String::new(), load };
     shell.ext.auth = Some(sheet.clone());
     shell.auth_event("committed", &json!({ "url": "https://login.test/form", "title": "Sign in" }), now);

@@ -36,6 +36,7 @@ pub enum Command {
     Copy(String),
     PageHistory(bool),
     CloseDuplicates,
+    EditSiteScript,
     ZapElement,
     CaptureArea,
     CaptureElement,
@@ -47,6 +48,8 @@ pub enum Command {
     SaveForLater,
     BurnerTab,
     FindInTabs,
+    GesturesBar,
+    TabDeck,
     CopyLink,
     CopyCleanLink,
     CopyMarkdownLink,
@@ -102,8 +105,12 @@ pub enum Command {
     Share,
     AddQuickLink,
     ToggleQuickLinks,
+    SidebarCalendar,
     Notes,
     SnippetList,
+    Easels,
+    RefreshLiveClips,
+    ClipToEasel,
     ViewSource,
 }
 
@@ -127,6 +134,12 @@ fn command_for(command: palette::Command) -> Option<Command> {
         C::ToastAction => Command::ToastAction,
         C::ToggleSidebar => Command::Key(Action::ToggleSidebar),
         C::TabsOnTop => Command::Key(Action::ToggleTabsOnTop),
+        C::GesturesBar => Command::GesturesBar,
+        C::TabDeck => Command::TabDeck,
+        C::SidebarCalendar => Command::SidebarCalendar,
+        C::OpenEasels => Command::Easels,
+        C::RefreshLiveClips => Command::RefreshLiveClips,
+        C::ClipToEasel => Command::ClipToEasel,
         C::CloseAllTabs => Command::Key(Action::CloseAllTabs),
         C::SaveSnapshot => Command::SaveSnapshot,
         C::Snapshots => Command::Snapshots,
@@ -147,6 +160,7 @@ fn command_for(command: palette::Command) -> Option<Command> {
         C::Memory => Command::Memory,
         C::CloseDuplicates => Command::CloseDuplicates,
         C::SiteSettings => Command::SiteSettings,
+        C::EditSiteScript => Command::EditSiteScript,
         C::ZapElement => Command::ZapElement,
         C::ToggleSplitView => Command::Key(Action::ToggleSplitView),
         C::FocusNextPane => Command::Key(Action::FocusNextPane),
@@ -192,7 +206,7 @@ fn command_for(command: palette::Command) -> Option<Command> {
         C::CompactToolbar => Command::CompactToolbar,
         C::ShowLibrary => Command::Key(Action::ToggleLibrary),
         C::Share => Command::Share,
-        C::ReloadInChromium | C::ReloadInWebKit | C::PictureInPicture | C::MoveInspector => return None,
+        C::ReloadInChromium | C::ReloadInWebKit | C::PictureInPicture | C::MoveInspector | C::AskByVoice => return None,
         C::ViewSource => Command::ViewSource,
         C::AddQuickLink => Command::AddQuickLink,
         C::ToggleQuickLinks => Command::ToggleQuickLinks,
@@ -327,6 +341,7 @@ fn state(ui: Ui) -> Option<(palette::State, Vec<(String, SpaceCommand)>)> {
         back: ui.snap.with_untracked(|s| s.can_back),
         forward: ui.snap.with_untracked(|s| s.can_forward),
         quick_links: ui.snap.with_untracked(|s| s.quick_links.is_some()),
+        calendar: (crate::calendar::SOURCE_EDS.access)() != browser_core::calendar::Access::Unavailable,
         ..palette::State::default()
     };
     Some((state, spaces))
@@ -364,6 +379,7 @@ pub fn run(ui: Ui, command: Command) {
         Command::CopyMarkdownLink => copy_page(ui, true),
         Command::CopyTitle => copy_page(ui, false),
         Command::SiteSettings => show(ui, Panel::Shield),
+        Command::EditSiteScript => edit_site_script(ui),
         Command::EditSpace => show(ui, Panel::Space),
         Command::ShareSpace => {
             if let Some(key) = read(ui, |b| b.model.current_space().map(|s| (s.private, s.space.id))).flatten() {
@@ -382,6 +398,8 @@ pub fn run(ui: Ui, command: Command) {
         Command::ReadingList => show(ui, Panel::ReadingList),
         Command::Notes => show(ui, Panel::Notes),
         Command::SnippetList => show(ui, Panel::SnippetList),
+        Command::Easels | Command::RefreshLiveClips => show(ui, Panel::Easels),
+        Command::ClipToEasel => super::capture::clip_to_easel(ui),
         Command::Archived => show(ui, Panel::Archived),
         Command::ImportBrowserData => super::import::open(ui),
         Command::SetUpTarn => super::onboarding::reopen(ui),
@@ -436,6 +454,8 @@ pub fn run(ui: Ui, command: Command) {
         Command::CloseSplit => act(ui, |b| b.model.active.into_iter().for_each(|k| b.close_split(k))),
         Command::Space(c) => act(ui, |b| b.run_space_command(c)),
         Command::Extension(row) => super::extensions::run_row(ui, row),
+        Command::GesturesBar => super::toggle_placement(ui, browser_core::layout::TabPlacement::Gestures),
+        Command::TabDeck => act(ui, Browser::toggle_deck),
         Command::DuplicateTab => act(ui, |b| b.model.active.into_iter().for_each(|k| b.duplicate_tab(k))),
         Command::ToggleMute => act(ui, |b| b.model.active.into_iter().for_each(|k| b.toggle_site_muted(k))),
         Command::RenameTab => {
@@ -461,6 +481,7 @@ pub fn run(ui: Ui, command: Command) {
         Command::Share => show(ui, Panel::Share),
         Command::AddQuickLink => super::quick_links::open_card(ui, None),
         Command::ToggleQuickLinks => super::set_pref(browser_core::quick_links::SHOW, ui.snap.with_untracked(|s| s.quick_links.is_none())),
+        Command::SidebarCalendar => super::set_calendar(ui, ui.snap.with_untracked(|s| s.calendar.is_none())),
     }
 }
 
@@ -1002,6 +1023,14 @@ pub fn note(content: impl Into<String>) -> Text {
 
 pub fn line(name: impl Into<String>) -> View {
     view().flex_row().items_center().gap_2().min_h(px(32.)).child(body(name.into()).flex_1().truncate())
+}
+
+/// Site settings with their more settings open, where the site's script is edited.
+pub(super) fn edit_site_script(ui: Ui) {
+    ui.site_more.set(true);
+    if ui.panel.get_untracked() != Panel::Shield {
+        show(ui, Panel::Shield);
+    }
 }
 
 #[cfg(test)]

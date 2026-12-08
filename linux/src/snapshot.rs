@@ -88,6 +88,7 @@ pub struct ViewItem {
     pub blocking: Value,
     pub styles: Value,
     pub theme_styles: Value,
+    pub site_scripts: Value,
     pub zaps: Value,
     pub sort_downloads: bool,
     pub youtube: bool,
@@ -112,6 +113,11 @@ pub struct ViewItem {
 
 pub type SwitcherCard = (TabKey, String, String);
 
+fn card(b: &Browser, key: TabKey) -> SwitcherCard {
+    let (host, title) = b.model.tab(key).map(|t| (crate::ui::host_of(&t.url), browser_core::text::bounded_title(&tab_label(t, b, key)))).unwrap_or_default();
+    (key, host, title)
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct PeekItem {
     pub view: ViewItem,
@@ -122,6 +128,8 @@ pub struct PeekItem {
     /// The redirect an extension's sign-in window stops at; `Null` for a peek or mini window.
     pub auth_redirect: Value,
     pub prompt: Option<browser_core::prompts::Prompt>,
+    /// Whether the header offers Summarise for the page shown now.
+    pub summary: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -206,6 +214,11 @@ pub struct Snapshot {
     pub mini_window: Option<PeekItem>,
     /// The recent-tab switcher's cards (tab, host and title) and the selected one.
     pub switcher: Option<(Vec<SwitcherCard>, usize)>,
+    /// The gestures bar while this window shows it: how many tabs the deck holds and the active
+    /// tab's card.
+    pub gestures: Option<(usize, Option<SwitcherCard>)>,
+    /// The open tab deck's cards and the selected one.
+    pub deck: Option<(Vec<SwitcherCard>, usize)>,
     pub fullscreen: bool,
     pub devtools: bool,
     pub responsive: Option<devkit::responsive::Preset>,
@@ -216,6 +229,7 @@ pub struct Snapshot {
     /// The mini-player: its tab, title and whether it plays.
     pub media: Option<(TabKey, String, bool)>,
     pub media_polls: bool,
+    pub meet: Option<(TabKey, Vec<(String, String)>)>,
     /// The sidebar holds the address field (`Browser::sidebar_chrome`).
     pub chrome: bool,
     /// Groups and folders as cards.
@@ -226,6 +240,8 @@ pub struct Snapshot {
     /// Sleeping tabs greyed out with a moon.
     pub dim: bool,
     pub chats: Option<Vec<browser_core::sidebar::ChatRow>>,
+    /// The profile whose sidebar shows today's events.
+    pub calendar: Option<store::Id>,
     pub bookmarks: Option<Vec<browser_core::bookmarks::SidebarRow>>,
     pub bookmarks_open: bool,
     /// The footer's profile: its id while it can be edited, name and colour.
@@ -457,8 +473,11 @@ pub fn views(b: &Browser, shown: bool) -> Vec<ViewItem> {
     keys.into_iter()
         .map(|key| {
             let page = b.pages.get(&key);
-            let (styles, theme_styles, zaps) =
-                site.entry((key.private, b.model.profile_of(&b.core, key))).or_insert_with(|| (b.styles(key), b.theme_styles(key), b.zaps(key))).clone();
+            let profile = b.model.profile_of(&b.core, key);
+            let (styles, theme_styles, site_scripts, zaps) = site
+                .entry((key.private, profile))
+                .or_insert_with(|| (b.styles(key), b.theme_styles(key), b.site_scripts_in(key.private, profile), b.zaps(key)))
+                .clone();
             ViewItem {
                 key,
                 born: b.model.lifecycle.born(key).unwrap_or_default(),
@@ -470,6 +489,7 @@ pub fn views(b: &Browser, shown: bool) -> Vec<ViewItem> {
                 blocking: b.blocking(key),
                 styles,
                 theme_styles,
+                site_scripts,
                 zaps,
                 sort_downloads,
                 youtube,
@@ -483,7 +503,7 @@ pub fn views(b: &Browser, shown: bool) -> Vec<ViewItem> {
                 extension_menu: b.extension_menu(key),
                 agent_sites: b.agent_gate(key).map_or(Value::Null, Value::from),
                 extensions: b.model.agent_profile.is_none(),
-                opener: page.and_then(|p| p.opener).map(|k| format!("{}-{}", k.private, k.id)).unwrap_or_default(),
+                opener: page.and_then(|p| p.opener).map(view_tab).unwrap_or_default(),
                 active: shown && (b.model.active == Some(key) || panes.contains(&key)),
                 pane: panes.iter().position(|k| *k == key).filter(|_| shown),
             }
@@ -497,8 +517,22 @@ const PEEK_TAB: &str = "-peek";
 const MINI_TAB: &str = "-mini-";
 
 pub fn mini_owner(tab: &str) -> Option<(bool, store::Id)> {
-    let (private, profile) = tab.split_once(MINI_TAB)?;
+    let (private, rest) = tab.split_once(MINI_TAB)?;
+    let profile = rest.split_once('-').map_or(rest, |(profile, _)| profile);
     Some((private.parse().ok()?, profile.parse().ok()?))
+}
+
+pub fn view_tab(key: TabKey) -> String {
+    format!("{}-{}", key.private, key.id)
+}
+
+/// The tab name of the link peek's or mini window's view.
+pub fn peek_tab(b: &Browser) -> Option<String> {
+    let peek = b.link_peek.as_ref()?;
+    Some(match peek.opener {
+        Some(opener) => format!("{}{PEEK_TAB}", view_tab(opener)),
+        None => format!("{}{MINI_TAB}{}-{}", peek.profile.0, peek.profile.1, b.window().id),
+    })
 }
 
 pub fn tab_key(tab: &str) -> Option<TabKey> {
@@ -521,6 +555,7 @@ fn peek_item(b: &Browser) -> Option<PeekItem> {
         blocking: b.blocking_in(private, profile),
         styles: b.styles_in(private, profile),
         theme_styles: b.theme_styles_in(private, profile),
+        site_scripts: b.site_scripts_in(private, profile),
         zaps: b.zaps_in(private, profile),
         sort_downloads: !b.setting_off(crate::browser::pages::SORT_DOWNLOADS),
         youtube: b.setting_on(shield::groups::YOUTUBE_SETTING),
@@ -534,13 +569,22 @@ fn peek_item(b: &Browser) -> Option<PeekItem> {
         extension_menu: Value::Null,
         agent_sites: b.agent_sites.clone().filter(|_| b.model.agent_profile.is_some()).map_or(Value::Null, Value::from),
         extensions: b.model.agent_profile.is_none(),
-        opener: peek.opener.map(|k| format!("{}-{}", k.private, k.id)).unwrap_or_default(),
+        opener: peek.opener.map(view_tab).unwrap_or_default(),
         active: true,
         pane: None,
     };
-    let tab = if peek.opener.is_some() { format!("{}{PEEK_TAB}", view.opener) } else { format!("{private}{MINI_TAB}{}", peek.profile.1) };
+    let tab = peek_tab(b)?;
     let auth_redirect = peek.auth.as_ref().map_or(Value::Null, |(_, redirect)| Value::from(redirect.clone()));
-    Some(PeekItem { view, tab, title: browser_core::text::bounded_title(&peek.title), host, insecure, auth_redirect, prompt: peek.prompt.clone() })
+    Some(PeekItem {
+        view,
+        tab,
+        title: browser_core::text::bounded_title(&peek.title),
+        host,
+        insecure,
+        auth_redirect,
+        prompt: peek.prompt.clone(),
+        summary: b.peek_summary_origin().is_some(),
+    })
 }
 
 #[cfg(test)]
@@ -641,13 +685,12 @@ pub fn snapshot_with(b: &Browser, web_shown: bool, heavy: &HashSet<TabKey>) -> S
         quick_links: b.pref(browser_core::quick_links::SHOW).then(|| (b.core.quick_links(b.model.profile()), b.core.quick_links_editable(b.model.profile()))),
         link_peek,
         mini_window,
-        switcher: b.switcher.as_ref().filter(|open| open.shown).map(|open| {
-            let card = |key: &TabKey| {
-                let (host, title) =
-                    b.model.tab(*key).map(|t| (crate::ui::host_of(&t.url), browser_core::text::bounded_title(&tab_label(t, b, *key)))).unwrap_or_default();
-                (*key, host, title)
-            };
-            (open.order.iter().map(card).collect(), open.index)
+        switcher: b.switcher.as_ref().filter(|open| open.shown).map(|open| (open.order.iter().map(|k| card(b, *k)).collect(), open.index)),
+        gestures: b.gestures_bar().then(|| (b.deck_order().len(), b.model.active.map(|k| card(b, k)))),
+        deck: b.deck.map(|d| {
+            let cards: Vec<SwitcherCard> = b.deck_order().into_iter().map(|k| card(b, k)).collect();
+            let selected = d.selected.min(cards.len().saturating_sub(1));
+            (cards, selected)
         }),
         fullscreen: b.page_fullscreen.is_on(),
         devtools: b.devtools_on(),
@@ -657,12 +700,14 @@ pub fn snapshot_with(b: &Browser, web_shown: bool, heavy: &HashSet<TabKey>) -> S
         local_servers: b.local_servers.clone(),
         media: b.mini_player(),
         media_polls: b.player.polls(),
+        meet: b.meet_chat(),
         chrome: b.sidebar_chrome(),
         cards: b.pref(browser_core::prefs::SIDEBAR_CARDS),
         tile_shape: browser_core::prefs::TileShape::new(b.pref(browser_core::prefs::SMALL_TILES), b.pref(browser_core::prefs::WIDE_TILES)),
         empty: browser_core::sidebar::space_empty(&b.model),
         dim: b.pref(browser_core::prefs::DIM_SLEEPING),
         chats: b.sidebar_chats(),
+        calendar: b.calendar_profile(),
         bookmarks: b.sidebar_bookmarks(),
         bookmarks_open: b.bookmarks_open,
         avatar: b.model.current_space().and_then(|s| {

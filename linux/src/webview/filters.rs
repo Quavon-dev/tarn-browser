@@ -202,6 +202,11 @@ pub fn commit() {
 }
 
 #[cfg(test)]
+pub(super) fn prepared(level: ShieldLevel) -> bool {
+    BUILTIN.with_borrow(|b| b.contains_key(&level))
+}
+
+#[cfg(test)]
 pub(super) fn stored(identifier: &str) -> bool {
     let store = STORE.with(Clone::clone);
     glib::MainContext::default().block_on(store.load_future(identifier)).is_ok()
@@ -269,10 +274,13 @@ fn with_groups(builtin: UserContentFilter, groups: &[String]) -> Vec<UserContent
     all
 }
 
+/// Called from NSH's engine thread; the rules are compiled on the GTK thread, which owns the context.
 pub fn prepare_builtin() {
-    for level in ShieldLevel::ALL {
-        glib::MainContext::default().spawn_local(async move { drop(builtin(level).await) });
-    }
+    glib::MainContext::default().invoke(|| {
+        for level in ShieldLevel::ALL {
+            glib::MainContext::default().spawn_local(async move { drop(builtin(level).await) });
+        }
+    });
 }
 
 async fn builtin(level: ShieldLevel) -> Result<UserContentFilter, String> {
