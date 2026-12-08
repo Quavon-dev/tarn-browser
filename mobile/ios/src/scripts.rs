@@ -308,7 +308,7 @@ impl Inner {
                 let scale = web.scroll_view().zoomScale() * web.page_zoom();
                 config.setRect(CGRect::new(CGPoint::new(x * scale, y * scale), CGSize::new(width * scale, height * scale)));
             }
-            config.setAfterScreenUpdates(false);
+            config.setAfterScreenUpdates(true);
             let handler = RcBlock::new(move |image: *mut UIImage, _: *mut NSError| done(image.as_ref().and_then(|image| image.png_representation())));
             web.take_snapshot(Some(&config), &handler);
         }
