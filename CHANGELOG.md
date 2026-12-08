@@ -53,6 +53,8 @@ All notable changes to Tarn are documented in this file. The format is based on
 ### Fixed
 
 - Tarn 0.2.0 no longer crashes at start on Linux.
+- An extension's popup and pages open again after you allow it every server in Settings ›
+  Extensions.
 
 ## [0.2.0] - 2026-12-07
 

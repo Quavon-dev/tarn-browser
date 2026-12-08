@@ -518,6 +518,19 @@ fn a_page_says_what_sleep_would_lose_and_scrolls_back_but_not_under_lockdown_in_
 
 #[test]
 #[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
+fn an_extension_page_allowed_every_server_gets_rules_webkit_compiles() {
+    on_display_thread(|| {
+        let compiled: Rc<RefCell<Option<Option<UserContentFilter>>>> = Rc::default();
+        let slot = compiled.clone();
+        let rules = shield::rules::extension_page_rules(&ShieldLevel::Standard.policy(), true, &[], &[]);
+        filters::compile_one("every-server.test".into(), rules, move |f| *slot.borrow_mut() = Some(f));
+        assert!(spin_until(|| compiled.borrow().is_some(), 20), "the compile answered");
+        assert!(compiled.borrow().as_ref().unwrap().is_some(), "WebKitGTK compiles an extension page's rules with every server allowed");
+    });
+}
+
+#[test]
+#[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
 fn only_the_users_own_navigation_to_a_store_link_asks_to_install() {
     on_display_thread(only_the_users_own_navigation_to_a_store_link_asks_to_install_in_a_view);
 }
