@@ -28,7 +28,7 @@ use url::Url;
 use crate::delegates::{Delegate, to_url};
 use crate::handover::js_string;
 use crate::tarn_ext::{
-    Decisions, FrameId, FrameNav, Gate, HELLO, Injection, MAX_DECISIONS, PageSpec, RECEIVE, Resources, RunAt, SCHEME, ScriptRun, World, WorldScripts,
+    Decisions, FrameId, FrameNav, Gate, HELLO, Injection, MAX_DECISIONS, PageSpec, RECEIVE, Resources, RunAt, SCHEME, SUBFRAME, ScriptRun, World, WorldScripts,
     content_injections, frame_key, gate_injection, gather, opens_as_tab, page_loads, run_scripts, subframe_scripts,
 };
 use crate::webview::Host;
@@ -237,7 +237,7 @@ impl<T: Clone> Frames<T> {
     fn document(&mut self, world: &World, frame: FrameId, info: T, doc: &str, hello: bool) -> Option<FrameId> {
         let current = self.docs.iter().find(|(_, (w, f, _, _))| w == world && *f == frame).map(|(serial, (_, _, _, known))| (*serial, known == doc));
         match current {
-            Some((serial, same)) if !hello => return same.then_some(FrameId(serial | 1 << 63)),
+            Some((serial, same)) if !hello => return same.then_some(FrameId(serial | SUBFRAME)),
             Some((serial, _)) => {
                 self.docs.remove(&serial);
             }
@@ -248,7 +248,7 @@ impl<T: Clone> Frames<T> {
         }
         self.serial += 1;
         self.docs.insert(self.serial, (world.clone(), frame, info, doc.to_owned()));
-        Some(FrameId(self.serial | 1 << 63))
+        Some(FrameId(self.serial | SUBFRAME))
     }
 
     /// The subframe documents where `world` runs, with the id the router knows each by.
@@ -256,14 +256,14 @@ impl<T: Clone> Frames<T> {
         self.docs
             .iter()
             .filter(|(_, (w, _, _, _))| w == world)
-            .map(|(serial, (_, _, info, doc))| (FrameId(serial | 1 << 63), info.clone(), doc.clone()))
+            .map(|(serial, (_, _, info, doc))| (FrameId(serial | SUBFRAME), info.clone(), doc.clone()))
             .collect()
     }
 
     fn reach(&self, world: &World, id: Option<FrameId>) -> Vec<(T, String)> {
         self.docs
             .iter()
-            .filter(|(serial, (w, _, _, _))| w == world && id.is_none_or(|id| id.0 & !(1 << 63) == **serial))
+            .filter(|(serial, (w, _, _, _))| w == world && id.is_none_or(|id| id.0 & !SUBFRAME == **serial))
             .map(|(_, (_, _, info, doc))| (info.clone(), doc.clone()))
             .collect()
     }
@@ -873,6 +873,7 @@ mod tests {
         let (world, other) = (World::for_install("ab12").unwrap(), World::for_install("cd34").unwrap());
         let mut frames = Frames::default();
         let first = frames.document(&world, FrameId(7), 1, "a", true).unwrap();
+        assert!(first != FrameId::MAIN && first.0 < 1 << 53, "a page script holds the id exactly");
         assert_eq!(frames.document(&world, FrameId(7), 1, "a", false), Some(first));
         assert_eq!(frames.reach(&world, Some(first)), [(1, "a".to_owned())]);
         assert!(frames.reach(&other, Some(first)).is_empty(), "an id answers only in its world");

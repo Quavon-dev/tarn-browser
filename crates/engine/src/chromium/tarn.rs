@@ -18,8 +18,8 @@ use super::{ADD_SCRIPT, Tab, call, call_in, emit, string_at, value_at};
 use crate::Event;
 use crate::handover::js_string;
 use crate::tarn_ext::{
-    Decisions, FrameId, FrameNav, Gate, HELLO, Injection, PageSpec, RunAt, SCHEME, ScriptRun, World, WorldScripts, content_injections, gather, injections,
-    run_scripts, subframe_scripts,
+    Decisions, FrameId, FrameNav, Gate, HELLO, Injection, PageSpec, RunAt, SCHEME, SUBFRAME, ScriptRun, World, WorldScripts, content_injections, gather,
+    injections, run_scripts, subframe_scripts,
 };
 
 /// The browsers of extension page views, by CEF's browser id, with the origin each may load.
@@ -363,7 +363,7 @@ pub(super) fn page_allows(tab: &Tab, url: &Url, main_frame: bool) -> Option<bool
 }
 
 fn frame_of(main: bool, serial: u64) -> FrameId {
-    if main { FrameId::MAIN } else { FrameId(serial | 1 << 62) }
+    if main { FrameId::MAIN } else { FrameId(serial | SUBFRAME) }
 }
 
 fn int_at(params: Option<Value>, path: &[&str]) -> Option<i32> {
@@ -700,6 +700,13 @@ wrap_resource_handler! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_subframe_id_is_one_a_page_script_holds_exactly() {
+        let id = frame_of(false, u64::from(u32::MAX));
+        assert!(id != FrameId::MAIN && id != frame_of(false, 1) && id.0 < 1 << 53);
+        assert_eq!(frame_of(true, 9), FrameId::MAIN);
+    }
 
     #[test]
     fn a_registration_waits_for_every_reply_before_the_next() {

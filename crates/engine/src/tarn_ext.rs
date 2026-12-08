@@ -33,6 +33,9 @@ const THEME_LINK: &str = "theme:";
 /// Starts the messages an engine's own setup code sends; the shim only sends JSON objects.
 pub const HELLO: char = '\u{1}';
 pub const DOCUMENT: &str = "__tarnExtDoc";
+/// Marks the id an engine gives a subframe, below 2^53 so an extension's script holds it exactly
+/// and can name the frame again.
+pub const SUBFRAME: u64 = 1 << 52;
 pub const DOCUMENT_LEN: usize = 32;
 const SHIM: &str = include_str!("tarn_ext_shim.js");
 const RUN: &str = "__tarnExtRun";
