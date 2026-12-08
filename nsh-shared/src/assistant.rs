@@ -703,6 +703,16 @@ impl Chat {
         self.save(host);
     }
 
+    /// Types the last answer into the page the window shows, while the chat belongs there and the
+    /// profile's AI switch is on, as on macOS.
+    pub fn insert_last<H: Host>(self, host: H) {
+        let Some((origin, on)) = self.context(host) else { return };
+        let text = self.session.with(|s| s.as_ref().and_then(|(_, s)| s.last_answer().map(str::to_owned)));
+        if let Some(text) = text.filter(|_| on && allowed(origin) && self.here(host)) {
+            host.insert(text);
+        }
+    }
+
     /// Takes the last question and its answer out of the chat and puts the question in the field.
     pub fn edit_last<H: Host>(self, host: H) {
         self.check();
@@ -1507,7 +1517,7 @@ fn model_picker<H: Host>(host: H, rev: Signal<u64>) -> View {
 }
 
 fn bubble_actions<H: Host>(host: H, chat: Chat, copy: Option<String>, last: bool) -> View {
-    let insert = copy.clone().filter(|_| last && host.inserts());
+    let insert = last && copy.is_some() && host.inserts();
     view()
         .flex_row()
         .gap_1()
@@ -1516,7 +1526,7 @@ fn bubble_actions<H: Host>(host: H, chat: Chat, copy: Option<String>, last: bool
             v.child(row_action(icons::RELOAD, "Retry", move || chat.retry(host)))
                 .child(row_action(icons::PENCIL, "Edit Question", move || chat.edit_last(host)))
         })
-        .children(insert.map(|text| row_action(icons::FILE_DOWN, "Insert into Page", move || host.insert(text.clone())).into_element()))
+        .when(insert, |v| v.child(row_action(icons::FILE_DOWN, "Insert into Page", move || chat.insert_last(host))))
 }
 
 /// The chat's heading: its saved title, else its first question's first line, else "New Chat".
@@ -2123,6 +2133,7 @@ mod tests {
         static SHOWN: std::cell::Cell<Option<Origin>> = const { std::cell::Cell::new(None) };
         static LISTENS: std::cell::Cell<(u32, u32)> = const { std::cell::Cell::new((0, 0)) };
         static STEPS: std::cell::RefCell<Vec<BrowseStep>> = const { std::cell::RefCell::new(Vec::new()) };
+        static INSERTED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
     }
 
     #[derive(Clone, Copy)]
@@ -2172,6 +2183,9 @@ mod tests {
         }
         fn browse(self, step: BrowseStep) {
             STEPS.with_borrow_mut(|s| s.push(step));
+        }
+        fn insert(self, text: String) {
+            INSERTED.with_borrow_mut(|i| i.push(text));
         }
     }
 
@@ -2440,6 +2454,51 @@ mod tests {
         assert_eq!(chat.question.get_untracked(), "Hi?");
         assert!(chat.view.get_untracked().unwrap().rows.is_empty());
         assert!(!chat.restore(Window, saved), "a chat whose only question was taken back is deleted");
+        SHOWN.set(None);
+    }
+
+    #[test]
+    fn insert_into_page_types_the_last_answer_only_where_the_chat_belongs() {
+        let (work, home) = STORE.with(|s| {
+            let on = |name| s.create_profile(name, name, false).and_then(|p| s.set_profile_ai(p.id, true).map(|()| p.id)).unwrap();
+            (on("ins"), on("ins-home"))
+        });
+        let runtime = nsh_core::element::Runtime::default();
+        let _entered = runtime.enter();
+        let shown = Origin { profile: work, kind: ProfileKind::Normal, level: ShieldLevel::Standard };
+        SHOWN.set(Some(shown));
+        let chat = Chat::new();
+        assert!(chat.open(Window));
+        let effects = chat.session.with(|s| s.as_mut().unwrap().1.send("Hi?", ASK, 0, shown, true, |_| ShieldLevel::Standard));
+        let Some(Effect::Start { id, .. }) = effects.into_iter().find(|e| matches!(e, Effect::Start { .. })) else { panic!("no request") };
+        chat.apply(Window, Event::Chunk { id, text: "Hello".into() });
+        chat.insert_last(Window);
+        assert!(INSERTED.with_borrow(Vec::is_empty), "nothing while the answer streams");
+        chat.apply(Window, Event::Done { id });
+        chat.insert_last(Window);
+        assert_eq!(INSERTED.take(), ["Hello"]);
+
+        STORE.with(|s| s.set_profile_ai(work, false).unwrap());
+        chat.insert_last(Window);
+        assert!(INSERTED.with_borrow(Vec::is_empty), "never while the profile's AI switch is off");
+        STORE.with(|s| s.set_profile_ai(work, true).unwrap());
+        chat.insert_last(Window);
+        assert_eq!(INSERTED.take(), ["Hello"]);
+
+        SHOWN.set(Some(Origin { level: ShieldLevel::Lockdown, ..shown }));
+        chat.insert_last(Window);
+        assert!(INSERTED.with_borrow(Vec::is_empty), "never into a Lockdown page");
+
+        SHOWN.set(Some(shown));
+        let chat = Chat::new();
+        assert!(chat.open(Window));
+        let effects = chat.session.with(|s| s.as_mut().unwrap().1.send("Hi?", ASK, 0, shown, true, |_| ShieldLevel::Standard));
+        let Some(Effect::Start { id, .. }) = effects.into_iter().find(|e| matches!(e, Effect::Start { .. })) else { panic!("no request") };
+        chat.apply(Window, Event::Chunk { id, text: "Hello".into() });
+        chat.apply(Window, Event::Done { id });
+        SHOWN.set(Some(Origin { profile: home, ..shown }));
+        chat.insert_last(Window);
+        assert!(INSERTED.with_borrow(Vec::is_empty), "never into another profile's page");
         SHOWN.set(None);
     }
 

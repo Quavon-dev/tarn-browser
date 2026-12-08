@@ -83,7 +83,7 @@ impl assistant::Host for Host {
         self.0.act_on_screen(|s| match s.snippet_target() {
             Some(_) => s.insert_snippet(&text),
             None => {
-                s.notice = s.notice.take().map(|_| "Answers cannot be typed into a Lockdown page".to_owned());
+                s.notice = s.notice.take().map(|_| browser_core::snippets::NO_ANSWER_INSERT.to_owned());
                 Vec::new()
             }
         });
