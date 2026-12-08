@@ -50,6 +50,10 @@ All notable changes to Tarn are documented in this file. The format is based on
   extension ships no rules of its own. An extension you installed before keeps that permission, and
   `offscreen`, off until you update or reinstall it and confirm the prompt.
 
+### Fixed
+
+- Tarn 0.2.0 no longer crashes at start on Linux.
+
 ## [0.2.0] - 2026-12-07
 
 ### Changed

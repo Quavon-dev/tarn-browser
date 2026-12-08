@@ -3551,7 +3551,7 @@ fn new_ui(row: SavedWindow, torn: Option<browser_core::tabs::Torn>) -> Ui {
 }
 
 fn ui_for(window: u64, mut browser: Browser) -> Ui {
-    crate::webview::filters::prepare_builtin();
+    drop(run_on_main_thread(crate::webview::filters::prepare_builtin));
     browser.downloads = BROWSERS.with_borrow(|windows| windows.values().next().map(|b| b.downloads.clone())).unwrap_or_default();
     let auto_hide = browser.auto_hide_sidebar() || browser.tabs_on_top();
     BROWSERS.with_borrow_mut(|windows| windows.insert(window, browser));
@@ -4011,6 +4011,15 @@ fn hide_closed_main(windows: &[Ui]) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_engine_thread_reaches_the_web_view_filters_only_through_the_main_thread() {
+        let code = include_str!("ui.rs");
+        let body = &code[..code.find("#[cfg(test)]\nmod tests").unwrap()];
+        for line in body.lines().filter(|l| l.contains("filters::") && !l.trim_start().starts_with("use ")) {
+            assert!(line.contains("run_on_main_thread("), "glib's filter store is reached only on the GTK main thread: {line}");
+        }
+    }
+
     /// Every address field's glass keeps the field's own edge and Secure tint (threat model S29).
     #[test]
     fn address_fields_take_the_secure_glass() {
