@@ -248,8 +248,8 @@ Reference: `crates/app/src/memory.rs` (`end_stray_process`), `crates/platform/sr
 - [ ] Windows — `end_stray_process` is a no-op: not verified whether CEF ends a looping renderer once its
   browser closes. If it does not, apply the macOS rule to the renderer (Chromium's `--type=renderer` process of
   `tarn.exe`) and add `started`, `executable` and `kill` for Windows to `platform::memory`
-- [ ] macOS with Chromium — the same question for the Chromium renderer helper; `should_end` ends only
-  `com.apple.WebKit.WebContent`
+- [x] macOS with Chromium — CEF ends a looping renderer within about two seconds of its tab closing,
+  also with another Chromium tab open; Tarn's check also ends `tarn Helper (Renderer)` as a fallback
 - [x] Linux — a documented gap, `docs/nsh-plan.md`
 - [x] iOS — a documented gap, `docs/mobile-plan.md`
 - [x] Android — a documented gap, `docs/mobile-plan.md`
