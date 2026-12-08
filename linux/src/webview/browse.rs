@@ -66,14 +66,14 @@ impl Browsing {
 
 thread_local! {
     static RUNS: RefCell<Vec<Browsing>> = const { RefCell::new(Vec::new()) };
-    static SLOTS: RefCell<HashMap<u64, gtk::glib::WeakRef<gtk::Box>>> = RefCell::default();
+    static SLOTS: RefCell<HashMap<u64, gtk::glib::WeakRef<gtk::Overlay>>> = RefCell::default();
 }
 
-pub struct Slot(gtk::Box);
+pub struct Slot(gtk::Overlay);
 
 impl Default for Slot {
     fn default() -> Self {
-        let slot = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        let slot = gtk::Overlay::new();
         slot.set_can_target(false);
         slot.set_can_focus(false);
         Slot(slot)
@@ -168,8 +168,8 @@ pub fn still(run: u64, reply: oneshot::Sender<Seen>) {
 pub fn close(run: u64) {
     let Some(ended) = RUNS.with_borrow_mut(|runs| runs.iter().position(|b| b.run == run).map(|at| runs.remove(at))) else { return };
     ended.state.drop_view();
-    if let Some(slot) = ended.state.container().parent().and_downcast::<gtk::Box>() {
-        slot.remove(ended.state.container());
+    if let Some(slot) = ended.state.container().parent().and_downcast::<gtk::Overlay>() {
+        slot.remove_overlay(ended.state.container());
     }
     if matches!(ended.key, StoreKey::Burner(_)) {
         session::release(&ended.key);
@@ -187,7 +187,7 @@ fn view(opener: &Url, rules: Rules) -> (StoreKey, Rc<State>) {
     super::set_blocking(&state, &rules.blocking);
     if let Some(slot) = rules.shown_in.and_then(|w| SLOTS.with_borrow(|s| s.get(&w).and_then(gtk::glib::WeakRef::upgrade))) {
         state.container().set_can_target(false);
-        slot.append(state.container());
+        slot.add_overlay(state.container());
     }
     (key, state)
 }
@@ -373,6 +373,7 @@ mod display_tests {
         let window = gtk::Window::new();
         window.set_default_size(800, 600);
         window.set_child(Some(&slot.widget()));
+        slot.widget().set_opacity(0.);
         window.present();
         let live = Rules { store: Some(key.prop()), shown_in: Some(3), ..rules() };
         let run = LIVE | 1;
