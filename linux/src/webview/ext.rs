@@ -788,6 +788,9 @@ pub fn set_servers(page: u64, level: ShieldLevel, lists: Vec<String>, rules: Opt
         }
         *view.servers.borrow_mut() = given;
         set_cors(&view.web, &[]);
+        if let Some(builtin) = filters::ready_filters(level, &lists) {
+            view.replace_filters(&builtin);
+        }
         if rules.is_some() {
             attach_rules(page, &view, level, lists.clone(), None, None);
         }
@@ -884,5 +887,51 @@ mod tests {
         assert_eq!(allowed[&(world.clone(), 0)], ok);
         assert!(allow(&mut allowed, (world.clone(), 0), &ok, false));
         assert!(allowed.is_empty(), "no empty allow-list is left, which would match every page");
+    }
+
+    #[test]
+    #[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
+    fn taking_back_an_extension_pages_servers_leaves_only_the_built_in_rules_on_the_next_turn() {
+        crate::webview::display_tests::on_display_thread(|| {
+            let level = ShieldLevel::Standard;
+            let context = glib::MainContext::default();
+            let turn_until = |done: &dyn Fn() -> bool| {
+                let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+                while !done() && std::time::Instant::now() < end {
+                    context.iteration(false);
+                }
+                done()
+            };
+            let builtin: Rc<RefCell<Option<Vec<String>>>> = Rc::default();
+            let found = builtin.clone();
+            filters::with_filters(level, Vec::new(), move |f| {
+                *found.borrow_mut() = f.ok().map(|f| f.iter().filter_map(|f| f.identifier()).map(|i| i.to_string()).collect());
+            });
+            let origin = "abcdefghijklmnopabcdefghijklmnop".to_owned();
+            let url = Url::parse(&format!("{SCHEME}://{origin}/page.html")).unwrap();
+            let resources: Resources =
+                std::sync::Arc::new(|_: &Url| engine::tarn_ext::Resource { status: 200, mime: "text/html", csp: None, body: b"page".to_vec() });
+            let every = shield::rules::extension_page_rules(&level.policy(), true, &[], &[]);
+            let key = StoreKey::parse("private:ext-page-servers").unwrap();
+            open_page(
+                1,
+                PageSpec {
+                    key,
+                    level,
+                    lists: Vec::new(),
+                    origin,
+                    url,
+                    bootstrap: String::new(),
+                    resources,
+                    rules: Some(every),
+                    cors: vec!["<all_urls>".into()],
+                },
+            );
+            let own_rules = || live_page(1).is_some_and(|p| p.filters.borrow().iter().any(|f| f.starts_with("tarn-page-")));
+            assert!(turn_until(&|| builtin.borrow().is_some() && own_rules()), "the page's own rules are attached");
+            set_servers(1, level, Vec::new(), None, Vec::new());
+            assert!(turn_until(&|| live_page(1).is_some_and(|p| p.servers.borrow().0.is_none())), "set_servers ran");
+            assert_eq!(live_page(1).unwrap().filters.borrow().clone(), builtin.take().unwrap(), "only the built-in rules, on the turn set_servers ran");
+        });
     }
 }

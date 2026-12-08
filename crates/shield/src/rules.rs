@@ -158,6 +158,10 @@ pub fn extension_page_rules(policy: &Policy, every: bool, servers: &[Url], block
     if policy.https_only {
         rules.extend(https_upgrade_rules());
     }
+    if rules.is_empty() {
+        // WebKit refuses to compile an empty list ("Empty extension."); this rule matches no address.
+        rules.push(block("^tarn-no-rule:".into()));
+    }
     Value::Array(rules).to_string()
 }
 
@@ -389,6 +393,16 @@ mod tests {
             "every site lifts only the private-network block"
         );
         assert_eq!(builtin_rules(&ShieldLevel::Standard.policy()), extension_page_rules(&ShieldLevel::Standard.policy(), false, &[], &[]));
+    }
+
+    #[test]
+    fn every_server_at_standard_still_gives_webkit_a_rule_to_compile() {
+        let rules: Vec<Value> = serde_json::from_str(&extension_page_rules(&ShieldLevel::Standard.policy(), true, &[], &[])).unwrap();
+        assert!(!rules.is_empty(), "WebKit refuses to compile an empty list");
+        for url in ["http://127.0.0.1/", "http://192.168.1.1/", "https://example.com/"] {
+            let filter = |r: &Value| regex::Regex::new(r["trigger"]["url-filter"].as_str().unwrap()).unwrap().is_match(url);
+            assert!(!rules.iter().any(filter), "{url} stays reachable");
+        }
     }
 
     #[test]
