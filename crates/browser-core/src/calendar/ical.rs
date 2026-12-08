@@ -304,7 +304,7 @@ fn stamp(params: &str, value: &str) -> Option<Stamp> {
     let (date, time) = value.split_once(['T', 't']).map_or((value, None), |(d, t)| (d, Some(t)));
     let number = |s: &str| s.bytes().all(|b| b.is_ascii_digit()).then(|| s.parse::<u32>().ok()).flatten();
     let date = (date.len() == 8).then_some(date)?;
-    let date = Date { year: i64::from(number(&date[..4])?), month: number(&date[4..6])?, day: number(&date[6..8])? };
+    let date = Date { year: i64::from(number(date.get(..4)?)?), month: number(date.get(4..6)?)?, day: number(date.get(6..8)?)? };
     if !(1..=12).contains(&date.month) || !(1..=31).contains(&date.day) {
         return None;
     }
@@ -313,7 +313,7 @@ fn stamp(params: &str, value: &str) -> Option<Stamp> {
         Some(t) => {
             let (t, utc) = t.strip_suffix(['Z', 'z']).map_or((t, false), |t| (t, true));
             let t = (t.len() == 6).then_some(t)?;
-            let time = Time { hour: number(&t[..2])?, minute: number(&t[2..4])?, second: number(&t[4..6])?, utc };
+            let time = Time { hour: number(t.get(..2)?)?, minute: number(t.get(2..4)?)?, second: number(t.get(4..6)?)?, utc };
             Some((time.hour < 24 && time.minute < 60 && time.second <= 60).then_some(time)?)
         }
     };
@@ -383,6 +383,13 @@ mod tests {
     use super::*;
 
     const D: i64 = 20_430;
+
+    #[test]
+    fn a_stamp_with_wide_characters_where_digits_belong_is_refused() {
+        assert_eq!(stamp("", "20261208T\u{fffd}\u{fffd}"), None);
+        assert_eq!(stamp("", "\u{1f600}\u{1f600}"), None);
+        assert_eq!(stamp("", "2026\u{fffd}a"), None);
+    }
 
     fn utc(w: &WallClock) -> Option<i64> {
         let shift = match w.zone {
