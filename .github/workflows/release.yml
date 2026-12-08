@@ -1137,7 +1137,12 @@ jobs:
               cef="$(sed -n 's/^cef_version=//p' source/packaging/cef.lock)"
               [[ -n "$chromium" && -n "$cef" ]] || { echo "packaging/cef.lock names no Chromium version" >&2; exit 1; }
               printf '### Security\n\n- Chromium %s (CEF %s) with its security fixes, on macOS and Windows.\n' "$chromium" "$cef" > notes.md
-              awk 'index($0, "## [Unreleased]") == 1 { found = 1; next } /^## \[/ { found = 0 } found && !/^\[[^]]+\]: /' source/CHANGELOG.md > unreleased.md
+              published="$(gh api --paginate --slurp "repos/$GH_REPO/releases?per_page=100" | jq -r '[.[][] | select(.draft == false and .prerelease == false)
+                | .tag_name | select(test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))] | sort_by(ltrimstr("v") | split(".") | map(tonumber)) | last // ""')"
+              awk -v published="${published#v}" '
+                function newer(v,  a, b, i) { split(v, a, "."); split(published, b, "."); for (i = 1; i <= 3; i++) if (a[i] + 0 != b[i] + 0) return a[i] + 0 > b[i] + 0; return 0 }
+                /^## \[/ { v = substr($0, 5); sub(/\].*/, "", v); if (v == "Unreleased") { found = 1; next } found = published != "" && newer(v); next }
+                found && !/^\[[^]]+\]: /' source/CHANGELOG.md > unreleased.md
               if grep -q '[^[:space:]]' unreleased.md; then
                 printf '\nAlso in this build, from main since the last release:\n' >> notes.md
                 cat unreleased.md >> notes.md
