@@ -18,6 +18,10 @@ const MAX_URL_BYTES: usize = 2048;
 const MAX_NOTICE_BYTES: usize = 300;
 const TAG: &str = "tarn-block";
 const WAIT: &str = "Wait a moment before sending again.";
+const BROWSED_DROPPED: &str = "What Browse for Me read was removed from this chat: Browse for Me is off or a CLI has all access.";
+const SUMMARY_DROPPED: &str = "The previewed page and its summary were removed from this chat: Summarise is off or a CLI has all access.";
+const NO_HISTORY: &str = "Nothing in your history matches what you typed.";
+const HISTORY_FIRST: &str = "Type what to look for in your history, then press Add Matching History.";
 /// What an answer reads once it used content from a site now in Lockdown.
 pub const FORGOTTEN: &str = "Removed: this answer used content from a site now in Lockdown.";
 /// Why a new chat was not kept.
@@ -29,11 +33,14 @@ pub const NOT_SAVED: &str = "This chat could not be saved: it was deleted or rea
 pub const ASK: &str = "{question}";
 
 /// What a send carries, as every client says it in Settings and the chat.
-pub const SENT: &str = "Nothing is sent until you press Send or a command. A send carries your question, the earlier turns of this chat and only what you attached: a page (its address without query or fragment, its title and text) or a note. Group with Assistant in Clean Up sends the id, site and title of loose tabs, only when you press it.";
+pub const SENT: &str = "Nothing is sent until you press Send or a command. A send carries your question, the earlier turns of this chat and only what you attached: a page (its address without query or fragment, its title and text), a note or, with Chat with history on, the history entries you added. Group with Assistant in Clean Up sends the id, site and title of loose tabs, Tidy Tab Titles the site and title of pinned tabs, Browse for Me the pages it read for your question and, on macOS, Windows and Linux, Summarise in a link preview that page, only when you press it.";
 /// Why the assistant does not open in a private space, a burner tab or on a Lockdown page.
 pub const NOT_HERE: &str = "The assistant is not available in a private space, a burner tab or on a Lockdown page.";
-/// Why a send to the Claude API stopped before anything was sent.
-pub const NOT_CONNECTED: &str = "Connect a Claude API key in Settings › Extensions & AI first.";
+/// Why Summarise in a link preview waits: an answer streams, or the chat holds pills not yet sent.
+pub const SUMMARY_BUSY: &str = "Wait for the answer to finish, then Summarise again.";
+pub const SUMMARY_ATTACHED: &str = "Send or remove what is attached, then Summarise again.";
+/// Why a send to the Claude or OpenAI API stopped before anything was sent.
+pub const NOT_CONNECTED: &str = "Connect your API key in Settings › Extensions & AI first.";
 
 /// A send through a command rather than a typed question; a local model answers it when one is available.
 pub fn on_device_task(template: &str) -> bool {
@@ -75,10 +82,26 @@ pub fn read_here(read_from: &str, shown: Option<&str>) -> bool {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Pill {
-    Page { url: String, title: String, text: String },
-    Tab { url: String, title: String, text: String },
-    Selection { url: String, text: String },
+    Page {
+        url: String,
+        title: String,
+        text: String,
+    },
+    Tab {
+        url: String,
+        title: String,
+        text: String,
+    },
+    Selection {
+        url: String,
+        text: String,
+    },
     Note(Id, String),
+    /// History entries matching `query`, each (title, address, date), from `ai_features::history_pill`.
+    History {
+        query: String,
+        entries: Vec<(String, String, String)>,
+    },
 }
 
 impl Pill {
@@ -88,13 +111,22 @@ impl Pill {
             Pill::Tab { .. } => Kind::Tab,
             Pill::Selection { .. } => Kind::Selection,
             Pill::Note(..) => Kind::Note,
+            Pill::History { .. } => Kind::History,
         }
     }
 
     fn source(&self) -> Option<&str> {
         match self {
             Pill::Page { url, .. } | Pill::Tab { url, .. } | Pill::Selection { url, .. } => Some(url),
-            Pill::Note(..) => None,
+            Pill::Note(..) | Pill::History { .. } => None,
+        }
+    }
+
+    /// Every address the pill carries content of: its page's, or each history entry's.
+    fn sources(&self) -> Vec<&str> {
+        match self {
+            Pill::History { entries, .. } => entries.iter().map(|(_, url, _)| url.as_str()).collect(),
+            _ => self.source().into_iter().collect(),
         }
     }
 }
@@ -105,6 +137,7 @@ pub enum Kind {
     Tab,
     Selection,
     Note,
+    History,
     Question,
     Answer,
 }
@@ -116,6 +149,7 @@ impl Kind {
             Kind::Tab => "Tab",
             Kind::Selection => "Selection",
             Kind::Note => "Note",
+            Kind::History => "History",
             Kind::Question => "Question",
             Kind::Answer => "Answer",
         }
@@ -225,12 +259,19 @@ struct Attached {
 }
 
 #[derive(Clone, Debug)]
+struct Browsed {
+    /// Where the first question it answered sits in `history`.
+    since: usize,
+    pages: Vec<String>,
+}
+
+#[derive(Clone, Debug)]
 pub struct Session {
     profile: Id,
     /// The saved chat this session continues; none until its first answer is saved.
     chat: Option<Id>,
     pills: Vec<Attached>,
-    added: [usize; 4],
+    added: [usize; 5],
     history: Vec<Turn>,
     streaming: Option<u64>,
     next_id: u64,
@@ -238,6 +279,14 @@ pub struct Session {
     notice: Option<String>,
     will_send: Vec<(String, usize)>,
     removed: Vec<(String, usize)>,
+    /// The page Summarise in a link preview started this chat with, while the chat holds it.
+    summary: Option<String>,
+    /// A chat Summarise started, which is never saved.
+    unsaved: bool,
+    /// What Browse for Me gave this chat, while the chat holds it.
+    browsed: Option<Browsed>,
+    /// While Browse for Me loads pages for the next send.
+    browsing: bool,
 }
 
 impl Session {
@@ -247,7 +296,7 @@ impl Session {
             profile: origin.profile,
             chat: None,
             pills: Vec::new(),
-            added: [0; 4],
+            added: [0; 5],
             history: Vec::new(),
             streaming: None,
             next_id: 1,
@@ -255,6 +304,10 @@ impl Session {
             notice: None,
             will_send: Vec::new(),
             removed: Vec::new(),
+            summary: None,
+            unsaved: false,
+            browsed: None,
+            browsing: false,
         })
     }
 
@@ -308,7 +361,7 @@ impl Session {
     /// written. The title is the first question's first line. Notes are never sources: they stay
     /// in the profile. A chat whose every turn was taken back is deleted.
     pub fn save_with(&mut self, store: &store::Store, level_of: impl Fn(&url::Url) -> ShieldLevel) -> Option<Id> {
-        if self.streaming.is_some() {
+        if self.streaming.is_some() || self.unsaved {
             return None;
         }
         self.forget_locked(&level_of);
@@ -329,7 +382,7 @@ impl Session {
         let mut sources = self.removed.clone();
         let asked = self.history.len();
         for a in self.pills.iter().filter(|a| a.since < asked) {
-            if let Some(url) = a.pill.source().map(strip_url) {
+            for url in a.pill.sources().into_iter().map(strip_url) {
                 match sources.iter_mut().find(|(u, _)| *u == url) {
                     Some((_, since)) => *since = (*since).min(a.since),
                     None => sources.push((url, a.since)),
@@ -418,6 +471,139 @@ impl Session {
         self.pills.iter().any(|a| a.pill == *pill)
     }
 
+    /// Attaches the history `ai_features::history_pill` found for the question field, or says
+    /// that none matched.
+    pub fn add_history(&mut self, origin: Origin, query: &str, found: Option<Pill>) -> Vec<Effect> {
+        match found {
+            Some(pill @ Pill::History { .. }) => {
+                let mut since = None;
+                while let Some(ix) = self.pills.iter().position(|a| matches!(a.pill, Pill::History { .. })) {
+                    since = Some(since.map_or(self.pills[ix].since, |s: usize| s.min(self.pills[ix].since)));
+                    self.apply(Event::RemovePill(ix));
+                }
+                let effects = self.apply(Event::AddPill(origin, pill));
+                if let (Some(since), Some(added)) = (since, self.pills.iter_mut().find(|a| matches!(a.pill, Pill::History { .. }))) {
+                    added.since = added.since.min(since);
+                }
+                effects
+            }
+            _ => {
+                self.notice = Some(if query.trim().is_empty() { HISTORY_FIRST } else { NO_HISTORY }.to_owned());
+                vec![Effect::Render]
+            }
+        }
+    }
+
+    /// Starts Summarise's chat with `pill`, the previewed page; only an empty chat takes it. Such a
+    /// chat is never saved and goes whole with `drop_summary`.
+    pub fn summarise(&mut self, origin: Origin, pill: Pill) -> bool {
+        let Pill::Page { url, .. } = &pill else { return false };
+        if !self.history.is_empty() || !self.pills.is_empty() {
+            return false;
+        }
+        let url = url.clone();
+        self.apply(Event::AddPill(origin, pill.clone()));
+        let held = self.holds(&pill);
+        if held {
+            (self.summary, self.unsaved) = (Some(url), true);
+        }
+        held
+    }
+
+    /// Ends what Summarise gave this chat, for a send made while its switch is off or a CLI has all
+    /// access (`ai_features::before_send`): its page and every answer go, with a notice; what the
+    /// user attached since stays.
+    pub fn drop_summary(&mut self) {
+        if let Some(url) = self.summary.take() {
+            self.pills.retain(|a| !matches!(&a.pill, Pill::Page { url: u, .. } if *u == url));
+            self.forget_since(0);
+            self.notice = Some(SUMMARY_DROPPED.to_owned());
+            self.refreshed(vec![Effect::Render]);
+        }
+    }
+
+    /// Takes out attached history, for a send made while its switch is off (`ai_features`).
+    /// The answers given while it was attached are never sent again either.
+    pub fn drop_history(&mut self) {
+        let sent = self.pills.iter().filter(|a| matches!(a.pill, Pill::History { .. }) && a.since < self.history.len()).map(|a| a.since).min();
+        self.pills.retain(|a| !matches!(a.pill, Pill::History { .. }));
+        if let Some(since) = sent {
+            self.forget_since(since);
+        }
+        self.refreshed(vec![Effect::Render]);
+    }
+
+    /// Shows `text` as the chat's notice, such as why Browse for Me did not start.
+    pub fn notify(&mut self, text: &str) -> Vec<Effect> {
+        self.notice = Some(text.to_owned());
+        vec![Effect::Render]
+    }
+
+    /// Shows what Browse for Me does while its pages load, and holds sends until `browse_send`;
+    /// `None` when the run ended without a send.
+    pub fn browsing(&mut self, status: Option<String>) -> Vec<Effect> {
+        self.browsing = status.is_some();
+        self.notice = status;
+        vec![Effect::Render]
+    }
+
+    /// Sends `question` with the pages Browse for Me read, which stay attached in place of any it
+    /// read before, so a retry or a follow-up has them too; each answer while they are attached
+    /// lists their origins once done (S40). Such a chat is never saved, as one Summarise started,
+    /// so what the pages gave cannot outlive `drop_browsed`.
+    pub fn browse_send(
+        &mut self,
+        pages: Vec<Pill>,
+        question: &str,
+        at_ms: i64,
+        origin: Origin,
+        ai_enabled: bool,
+        level_of: impl Fn(&url::Url) -> ShieldLevel,
+    ) -> Vec<Effect> {
+        self.browsing = false;
+        if crate::browse::sources_line(&pages).is_none() {
+            self.notice = Some(crate::browse::NO_RESULTS.to_owned());
+            return vec![Effect::Render];
+        }
+        if self.streaming.is_some() {
+            return Vec::new();
+        }
+        if self.too_soon(at_ms) {
+            self.notice = Some(WAIT.to_owned());
+            return vec![Effect::Render];
+        }
+        let earlier = self.browsed.as_ref().map(|b| b.pages.clone()).unwrap_or_default();
+        while let Some(ix) = self.pills.iter().position(|a| a.pill.source().is_some_and(|u| earlier.iter().any(|e| e == u))) {
+            self.step(Event::RemovePill(ix));
+        }
+        let urls: Vec<String> = pages.iter().filter_map(|p| p.source().map(str::to_owned)).collect();
+        for page in pages.into_iter().filter(|p| matches!(p, Pill::Page { .. })) {
+            self.step(Event::AddPill(origin, page));
+        }
+        let asked = self.history.len();
+        let effects = self.send_step(question, ASK, at_ms, origin, ai_enabled, level_of);
+        if effects.iter().any(|e| matches!(e, Effect::Start { .. })) {
+            let since = self.browsed.as_ref().map_or(asked, |b| b.since.min(asked));
+            self.browsed = Some(Browsed { since, pages: urls });
+            self.unsaved = true;
+        } else {
+            self.pills.retain(|a| !a.pill.source().is_some_and(|u| urls.iter().any(|p| p == u)));
+        }
+        self.refreshed(effects)
+    }
+
+    /// Ends what Browse for Me gave this chat, for a send made while its switch is off or a CLI
+    /// has all access (`ai_features::before_send`): its pages and every answer since it ran go,
+    /// with a notice; what the user attached stays.
+    pub fn drop_browsed(&mut self) {
+        if let Some(browsed) = self.browsed.take() {
+            self.pills.retain(|a| !a.pill.source().is_some_and(|u| browsed.pages.iter().any(|p| p == u)));
+            self.forget_since(browsed.since);
+            self.notice = Some(BROWSED_DROPPED.to_owned());
+            self.refreshed(vec![Effect::Render]);
+        }
+    }
+
     pub fn apply(&mut self, event: Event) -> Vec<Effect> {
         let effects = self.step(event);
         self.refreshed(effects)
@@ -456,7 +642,7 @@ impl Session {
         ai_enabled: bool,
         level_of: impl Fn(&url::Url) -> ShieldLevel,
     ) -> Vec<Effect> {
-        if self.streaming.is_some() {
+        if self.streaming.is_some() || self.browsing {
             return Vec::new();
         }
         if !ai_enabled || origin.profile != self.profile || !allowed(origin) {
@@ -468,7 +654,18 @@ impl Session {
             return vec![Effect::Render];
         }
         let locked = |u: &str| url::Url::parse(u).map_or(true, |u| level_of(&u) == ShieldLevel::Lockdown);
-        let attached = self.pills.iter().filter(|a| a.pill.source().is_some_and(locked)).map(|a| a.since);
+        let mut history_locked = None;
+        for attached in &mut self.pills {
+            if let Pill::History { entries, .. } = &mut attached.pill {
+                let before = entries.len();
+                entries.retain(|(_, url, _)| !locked(url));
+                if entries.len() < before {
+                    history_locked = Some(history_locked.map_or(attached.since, |s: usize| s.min(attached.since)));
+                }
+            }
+        }
+        self.pills.retain(|a| !matches!(&a.pill, Pill::History { entries, .. } if entries.is_empty()));
+        let attached = self.pills.iter().filter(|a| a.pill.source().is_some_and(locked)).map(|a| a.since).chain(history_locked);
         if let Some(since) = attached.chain(self.removed.iter().filter(|(u, _)| locked(u)).map(|(_, s)| *s)).min() {
             self.pills.retain(|a| !a.pill.source().is_some_and(locked));
             self.removed.retain(|(u, _)| !locked(u));
@@ -509,7 +706,8 @@ impl Session {
             Event::RemovePill(ix) => {
                 if ix < self.pills.len() {
                     let gone = self.pills.remove(ix);
-                    if let Some(url) = gone.pill.source().filter(|_| gone.since < self.history.len()).map(strip_url) {
+                    let sent = gone.since < self.history.len();
+                    for url in gone.pill.sources().into_iter().filter(|_| sent).map(strip_url) {
                         match self.removed.iter_mut().find(|(u, _)| *u == url) {
                             Some((_, since)) => *since = (*since).min(gone.since),
                             None => self.removed.push((url, gone.since)),
@@ -539,8 +737,19 @@ impl Session {
                     return Vec::new();
                 }
                 self.streaming = None;
-                if self.history.last().is_some_and(|t| t.text.is_empty()) {
-                    self.interrupt();
+                let sources = self.browsed.as_ref().and_then(|b| {
+                    let read: Vec<Pill> =
+                        self.pills.iter().filter(|a| a.pill.source().is_some_and(|u| b.pages.iter().any(|p| p == u))).map(|a| a.pill.clone()).collect();
+                    crate::browse::sources_line(&read)
+                });
+                match self.history.last_mut() {
+                    Some(answer) if !answer.text.is_empty() => {
+                        if let Some(line) = sources {
+                            answer.text = format!("{}\n\n{line}", answer.text.trim_end());
+                        }
+                    }
+                    Some(_) => self.interrupt(),
+                    None => {}
                 }
             }
             Event::Failed { id, message } => {
@@ -558,6 +767,10 @@ impl Session {
                 answer.by = Some(clean(&model, 128).replace('\n', " "));
             }
             Event::Cancel => {
+                if std::mem::take(&mut self.browsing) {
+                    self.notice = Some("Stopped.".to_owned());
+                    return vec![Effect::Render];
+                }
                 let Some(id) = self.streaming.take() else {
                     return Vec::new();
                 };
@@ -624,6 +837,7 @@ pub fn compose(session: &Session, template: &str, question: &str) -> Composed {
         let text = match &attached.pill {
             Pill::Page { url, title, text } | Pill::Tab { url, title, text } => page_text(url, title, text),
             Pill::Selection { text, .. } | Pill::Note(_, text) => text.clone(),
+            Pill::History { query, entries } => history_text(query, entries),
         };
         let text = neutralise(clean(&text, MAX_PILL_BYTES.min(budget)));
         if text.is_empty() {
@@ -654,6 +868,14 @@ pub fn compose(session: &Session, template: &str, question: &str) -> Composed {
     let expanded = expand(template, &[("{question}", &question), ("{page}", &page), ("{selection}", &selection)]);
     let nonce = uuid::Uuid::new_v4().simple().to_string();
     Composed { nonce, blocks, question: neutralise(clean(expanded.trim(), MAX_QUESTION_BYTES)) }
+}
+
+fn history_text(query: &str, entries: &[(String, String, String)]) -> String {
+    let lines = entries.iter().map(|(title, url, date)| format!("- {date} {} {}", clean(title, 512).replace('\n', " "), strip_url(url)));
+    std::iter::once(format!("Entries of the user's history that match \"{}\":", clean(query, 512).replace('\n', " ")))
+        .chain(lines)
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn page_text(url: &str, title: &str, text: &str) -> String {
@@ -736,13 +958,17 @@ fn neutralise(s: String) -> String {
 }
 
 pub mod commands {
+    pub const SUMMARIZE: &str = "Summarize";
     pub const BUILT_IN: [(&str, &str); 5] = [
-        ("Summarize", "Summarize {page} in a few short paragraphs. {question}"),
+        (SUMMARIZE, "Summarize {page} in a few short paragraphs. {question}"),
         ("Explain", "Explain {selection} in plain words. {question}"),
         ("Improve Writing", "Improve the writing of {selection}; keep its meaning and language. {question}"),
         ("Fix Spelling", "Fix the spelling and grammar of {selection} and change nothing else. {question}"),
         ("Translate", "Translate {selection} into the language named here, or English if none is: {question}"),
     ];
+
+    /// The command Summarise in a link preview runs.
+    pub const SUMMARY_PROMPT: &str = BUILT_IN[0].1;
 
     pub fn all(custom: &[store::AiCommand]) -> Vec<(String, String)> {
         BUILT_IN.iter().map(|(n, t)| ((*n).to_owned(), (*t).to_owned())).chain(custom.iter().map(|c| (c.name.clone(), c.template.clone()))).collect()
@@ -826,7 +1052,7 @@ pub mod settings {
     pub const PROVIDER_KEY: &str = "ai_provider";
     pub const OLLAMA_MODEL_KEY: &str = "ai_ollama_model";
     pub const DEFAULT_OLLAMA_MODEL: &str = "llama3.2";
-    /// The system's on-device model, which answers commands in place of the Claude API where it can.
+    /// The system's on-device model, which answers commands in place of a cloud provider where it can.
     pub const ON_DEVICE: &str = "Apple's on-device model";
     const MAX_MODEL_CHARS: usize = 128;
 
@@ -834,6 +1060,7 @@ pub mod settings {
     pub enum Provider {
         #[default]
         ClaudeApi,
+        OpenAiApi,
         ClaudeCli,
         CodexCli,
         Ollama,
@@ -843,7 +1070,7 @@ pub mod settings {
     pub const CLI_OFFERED: bool = cfg!(any(target_os = "macos", target_os = "linux", windows));
 
     impl Provider {
-        pub const ALL: [Provider; 4] = [Provider::ClaudeApi, Provider::ClaudeCli, Provider::CodexCli, Provider::Ollama];
+        pub const ALL: [Provider; 5] = [Provider::ClaudeApi, Provider::OpenAiApi, Provider::ClaudeCli, Provider::CodexCli, Provider::Ollama];
 
         pub fn offered() -> impl Iterator<Item = Provider> {
             Self::ALL.into_iter().filter(|p| !p.is_cli() || CLI_OFFERED)
@@ -853,9 +1080,35 @@ pub mod settings {
             matches!(self, Provider::ClaudeCli | Provider::CodexCli)
         }
 
+        /// Answers with the user's own API key, kept in the platform's secret store only (S3).
+        pub fn is_api(self) -> bool {
+            self.key_account().is_some()
+        }
+
+        pub fn key_account(self) -> Option<&'static str> {
+            match self {
+                Provider::ClaudeApi => Some("anthropic-api-token"),
+                Provider::OpenAiApi => Some("openai-api-key"),
+                _ => None,
+            }
+        }
+
+        pub fn api_about(self) -> Option<&'static str> {
+            match self {
+                Provider::ClaudeApi => {
+                    Some("Questions go over HTTPS to Anthropic (api.anthropic.com) with your API key; Anthropic's terms apply to what it receives.")
+                }
+                Provider::OpenAiApi => Some(
+                    "Questions go over HTTPS to OpenAI (api.openai.com) with your API key, asking OpenAI to store no response, with its tools and web search off; OpenAI's terms apply to what it receives.",
+                ),
+                _ => None,
+            }
+        }
+
         pub fn key(self) -> &'static str {
             match self {
                 Provider::ClaudeApi => "claude-api",
+                Provider::OpenAiApi => "openai-api",
                 Provider::ClaudeCli => "claude-cli",
                 Provider::CodexCli => "codex-cli",
                 Provider::Ollama => "ollama",
@@ -865,6 +1118,7 @@ pub mod settings {
         pub fn name(self) -> &'static str {
             match self {
                 Provider::ClaudeApi => "Claude API",
+                Provider::OpenAiApi => "OpenAI API",
                 Provider::ClaudeCli => "Claude Code CLI",
                 Provider::CodexCli => "Codex CLI",
                 Provider::Ollama => "Ollama on this computer",
@@ -889,7 +1143,7 @@ pub mod settings {
         match cli {
             Provider::ClaudeCli => Some("ai_claude_cli_path"),
             Provider::CodexCli => Some("ai_codex_cli_path"),
-            Provider::ClaudeApi | Provider::Ollama => None,
+            Provider::ClaudeApi | Provider::OpenAiApi | Provider::Ollama => None,
         }
     }
 
@@ -936,7 +1190,7 @@ pub mod settings {
     /// Shown beside the provider while all-access mode is on.
     pub const ALL_ACCESS: &str = "All access";
     pub const ALL_ACCESS_TITLE: &str = "Give the CLI all access";
-    pub const ALL_ACCESS_DETAIL: &str = "This CLI runs with its own tools and asks nothing, in your home folder, for the questions you send; never for Group with Assistant. Tarn stops it after 2 minutes, though a program it starts on its own may keep running. Off by default.";
+    pub const ALL_ACCESS_DETAIL: &str = "This CLI runs with its own tools and asks nothing, in your home folder, for the questions you send; never for Group with Assistant or Tidy Tab Titles. Tarn stops it after 2 minutes, though a program it starts on its own may keep running. Off by default.";
     pub const ALL_ACCESS_SECOND: (&str, &str) =
         ("Turn on all access?", "Asked a second time on purpose. Until you turn it off, every question can make the CLI change your computer.");
 
@@ -965,25 +1219,43 @@ pub mod settings {
     /// How to run `cli`: its path, the Claude model it gets, and all access only for a question the
     /// user sent (`asked`), never for work such as tab grouping that carries other pages' titles.
     pub fn cli_run(store: &Store, cli: Provider, asked: bool) -> (Option<String>, Option<String>, bool) {
-        (cli_path(store, cli), (cli == Provider::ClaudeCli).then(|| claude_model_id(store)), asked && all_access(store, cli))
+        (cli_path(store, cli), (cli == Provider::ClaudeCli).then(|| model_id(store, cli)).flatten(), asked && all_access(store, cli))
     }
 
     pub const CLAUDE_MODEL_KEY: &str = "ai_claude_model";
     /// The Claude models Settings and the chat offer, by id and name; the first is the default.
     pub const CLAUDE_MODELS: [(&str, &str); 3] = [("claude-opus-5-5", "Opus 5.5"), ("claude-sonnet-5-5", "Sonnet 5.5"), ("claude-haiku-5-5", "Haiku 5.5")];
+    pub const OPENAI_MODEL_KEY: &str = "ai_openai_model";
+    /// OpenAI's models as its model list names them; the first is the default.
+    pub const OPENAI_MODELS: [(&str, &str); 3] = [("gpt-6.2-astra", "GPT-6.2 Astra"), ("gpt-6.2-sol", "GPT-6.2 Sol"), ("gpt-6-luna", "GPT-6 Luna")];
 
-    /// The chosen Claude model's index in `CLAUDE_MODELS`.
-    pub fn claude_model(store: &Store) -> usize {
-        let stored = store.setting(CLAUDE_MODEL_KEY).ok().flatten();
-        CLAUDE_MODELS.iter().position(|(id, _)| Some(*id) == stored.as_deref()).unwrap_or(0)
+    fn model_setting(provider: Provider) -> Option<(&'static str, &'static [(&'static str, &'static str)])> {
+        match provider {
+            Provider::ClaudeApi | Provider::ClaudeCli => Some((CLAUDE_MODEL_KEY, &CLAUDE_MODELS)),
+            Provider::OpenAiApi => Some((OPENAI_MODEL_KEY, &OPENAI_MODELS)),
+            Provider::CodexCli | Provider::Ollama => None,
+        }
     }
 
-    pub fn claude_model_id(store: &Store) -> String {
-        CLAUDE_MODELS[claude_model(store)].0.to_owned()
+    /// The models Settings and the chat offer for `provider`, by id and name; empty where the model is
+    /// not chosen from a list.
+    pub fn models(provider: Provider) -> &'static [(&'static str, &'static str)] {
+        model_setting(provider).map_or(&[], |(_, models)| models)
     }
 
-    pub fn set_claude_model(store: &Store, ix: usize) -> bool {
-        CLAUDE_MODELS.get(ix).is_some_and(|(id, _)| store.set_setting(CLAUDE_MODEL_KEY, id).is_ok())
+    /// The chosen model's index in `models(provider)`.
+    pub fn model(store: &Store, provider: Provider) -> usize {
+        let Some((key, models)) = model_setting(provider) else { return 0 };
+        let stored = store.setting(key).ok().flatten();
+        models.iter().position(|(id, _)| Some(*id) == stored.as_deref()).unwrap_or(0)
+    }
+
+    pub fn model_id(store: &Store, provider: Provider) -> Option<String> {
+        models(provider).get(model(store, provider)).map(|(id, _)| (*id).to_owned())
+    }
+
+    pub fn set_model(store: &Store, provider: Provider, ix: usize) -> bool {
+        model_setting(provider).is_some_and(|(key, models)| models.get(ix).is_some_and(|(id, _)| store.set_setting(key, id).is_ok()))
     }
 
     pub fn valid_model(name: &str) -> bool {
@@ -1104,6 +1376,7 @@ pub fn view(session: &Session) -> ChatView {
         .iter()
         .map(|a| match &a.pill {
             Pill::Page { url, title, .. } | Pill::Tab { url, title, .. } => format!("{}: {}", a.label, title_or_host(title, url)),
+            Pill::History { entries, .. } => format!("{}: {} {}", a.label, entries.len(), if entries.len() == 1 { "entry" } else { "entries" }),
             _ => a.label.clone(),
         })
         .collect();
@@ -1113,8 +1386,8 @@ pub fn view(session: &Session) -> ChatView {
         will_send_bytes: session.will_send.iter().map(|(_, n)| n).sum(),
         will_send: session.will_send.clone(),
         notice: session.notice.clone(),
-        can_send: !streaming,
-        can_cancel: streaming,
+        can_send: !streaming && !session.browsing,
+        can_cancel: streaming || session.browsing,
     }
 }
 
@@ -1306,6 +1579,140 @@ mod tests {
         let (_, next) = started(&send(&mut s, "more", 2 * MIN_SEND_INTERVAL_MS));
         assert_eq!(labels(&next), ["Question 1", "Answer 1"]);
         assert!(!next.blocks.iter().any(|b| b.text.contains("secret")));
+    }
+
+    #[test]
+    fn a_summary_chat_holds_only_its_page_is_never_saved_and_goes_whole_once_summarise_may_not_send() {
+        let mut busy = session();
+        busy.apply(Event::AddPill(ME, page("other")));
+        assert!(!busy.summarise(ME, page("secret")), "only an empty chat takes a summary");
+        let mut s = session();
+        assert!(s.summarise(ME, page("secret")));
+        let (id, first) = started(&s.send("", commands::SUMMARY_PROMPT, 0, ME, true, |_| ShieldLevel::Standard));
+        assert!(first.blocks.iter().any(|b| b.text.contains("secret")));
+        s.apply(Event::Chunk { id, text: "the secret is".into() });
+        s.apply(Event::Done { id });
+        let (retried, again) = started(&s.retry(MIN_SEND_INTERVAL_MS, ME, true, |_| ShieldLevel::Standard));
+        assert!(again.blocks.iter().any(|b| b.text.contains("secret")), "Retry still has its page");
+        s.apply(Event::Done { id: retried });
+        let dir = tempfile::tempdir().unwrap();
+        let core = crate::TestCore::open(dir.path(), false);
+        assert!(s.save_with(&core.disk, |_| ShieldLevel::Standard).is_none(), "never saved");
+        s.apply(Event::AddPill(ME, Pill::Note(7, "kept".into())));
+        s.drop_summary();
+        assert_eq!(view(&s).notice.as_deref(), Some(SUMMARY_DROPPED));
+        let (_, after) = started(&s.send("more", ASK, 2 * MIN_SEND_INTERVAL_MS, ME, true, |_| ShieldLevel::Standard));
+        assert!(!after.blocks.iter().any(|b| b.text.contains("secret")), "neither the page nor its answers");
+        assert!(after.blocks.iter().any(|b| b.text.contains("kept")), "what the user attached since stays");
+        assert!(s.save_with(&core.disk, |_| ShieldLevel::Standard).is_none(), "still never saved");
+    }
+
+    #[test]
+    fn browse_for_me_sends_its_pages_lists_their_origins_and_goes_whole_once_switched_off() {
+        let mut s = session();
+        assert_eq!(s.browsing(Some("Searching DuckDuckGo…".into())), [Effect::Render]);
+        assert!(view(&s).can_cancel && !view(&s).can_send);
+        assert!(send(&mut s, "held", 0).is_empty(), "no other send while pages load");
+        assert_eq!(s.browse_send(Vec::new(), "tides?", 0, ME, true, |_| ShieldLevel::Standard), [Effect::Render]);
+        assert_eq!(view(&s).notice.as_deref(), Some(crate::browse::NO_RESULTS));
+        let read = |host: &str, text: &str| Pill::Page { url: format!("https://{host}/a?q=1"), title: host.into(), text: text.into() };
+        s.browsing(Some("Reading".into()));
+        let pages = vec![read("one.test", "high tide at six"), read("two.test", "low tide at noon")];
+        let (id, sent) = started(&s.browse_send(pages, "tides?", 0, ME, true, |_| ShieldLevel::Standard));
+        assert!(sent.blocks.iter().any(|b| b.text.contains("high tide")) && sent.blocks.iter().any(|b| b.text.contains("low tide")));
+        assert_eq!(sent.question, "tides?");
+        s.apply(Event::Chunk { id, text: "Six and noon.".into() });
+        s.apply(Event::Done { id });
+        assert_eq!(view(&s).rows[1].text, "Six and noon.\n\nSources:\nhttps://one.test\nhttps://two.test");
+        let (retried, again) = started(&s.retry(MIN_SEND_INTERVAL_MS, ME, true, |_| ShieldLevel::Standard));
+        assert!(again.blocks.iter().any(|b| b.text.contains("high tide")), "a retry still has the pages");
+        s.apply(Event::Chunk { id: retried, text: "Again.".into() });
+        s.apply(Event::Done { id: retried });
+        assert!(view(&s).rows[1].text.ends_with("https://two.test"), "and lists them again");
+        let (follow, _) = started(&send(&mut s, "and tomorrow?", 2 * MIN_SEND_INTERVAL_MS));
+        s.apply(Event::Chunk { id: follow, text: "Seven.".into() });
+        s.apply(Event::Done { id: follow });
+        assert!(view(&s).rows[3].text.ends_with("https://one.test\nhttps://two.test"), "a follow-up built on them lists them too");
+        let dir = tempfile::tempdir().unwrap();
+        let core = crate::TestCore::open(dir.path(), false);
+        assert!(s.save_with(&core.disk, |_| ShieldLevel::Standard).is_none(), "never saved");
+        let too_soon = s.browse_send(vec![read("three.test", "other")], "again?", 2 * MIN_SEND_INTERVAL_MS, ME, true, |_| ShieldLevel::Standard);
+        assert_eq!(too_soon, [Effect::Render]);
+        assert_eq!(view(&s).chips.len(), 2, "a send that did not start keeps the pages read before");
+        s.apply(Event::AddPill(ME, Pill::Note(7, "kept".into())));
+        s.drop_browsed();
+        assert_eq!(view(&s).notice.as_deref(), Some(BROWSED_DROPPED));
+        let (_, after) = started(&send(&mut s, "more", 4 * MIN_SEND_INTERVAL_MS));
+        assert!(!after.blocks.iter().any(|b| b.text.contains("tide") || b.text.contains("Six")), "neither the pages nor their answers");
+        assert!(after.blocks.iter().any(|b| b.text.contains("kept")));
+        let mut stopped = session();
+        stopped.browsing(Some("Reading".into()));
+        stopped.apply(Event::Cancel);
+        assert_eq!(view(&stopped).notice.as_deref(), Some("Stopped."));
+        assert!(view(&stopped).can_send);
+    }
+
+    #[test]
+    fn answers_given_while_a_history_entry_now_in_lockdown_was_attached_are_never_sent_again() {
+        let bank = || Pill::History { query: "bank".into(), entries: vec![("Bank statement".into(), "https://bank.test/s".into(), "d".into())] };
+        let bank_locked = |u: &url::Url| if u.host_str() == Some("bank.test") { ShieldLevel::Lockdown } else { ShieldLevel::Standard };
+        for removed in [false, true] {
+            let mut s = session();
+            s.apply(Event::AddPill(ME, bank()));
+            let (id, _) = started(&send(&mut s, "what was it?", 0));
+            s.apply(Event::Chunk { id, text: "the Bank statement".into() });
+            s.apply(Event::Done { id });
+            if removed {
+                s.apply(Event::RemovePill(0));
+            } else {
+                let mut replaced = s.clone();
+                replaced.add_history(
+                    ME,
+                    "mail",
+                    Some(Pill::History { query: "mail".into(), entries: vec![("Mail".into(), "https://mail.test/".into(), "d".into())] }),
+                );
+                replaced.drop_history();
+                let (_, after) = started(&replaced.send("more", ASK, MIN_SEND_INTERVAL_MS, ME, true, |_| ShieldLevel::Standard));
+                assert!(!after.blocks.iter().any(|b| b.text.contains("Bank")), "a replaced search still forgets what the first gave");
+                let mut dropped = s.clone();
+                dropped.drop_history();
+                let (_, after) = started(&dropped.send("more", ASK, MIN_SEND_INTERVAL_MS, ME, true, |_| ShieldLevel::Standard));
+                assert!(!after.blocks.iter().any(|b| b.text.contains("Bank")), "switching history off forgets what it gave");
+            }
+            assert_eq!(s.send("more", ASK, MIN_SEND_INTERVAL_MS, ME, true, bank_locked), [Effect::Render], "removed: {removed}");
+            let (_, next) = started(&s.send("more", ASK, MIN_SEND_INTERVAL_MS, ME, true, bank_locked));
+            assert!(!next.blocks.iter().any(|b| b.text.contains("Bank")), "removed: {removed}");
+        }
+    }
+
+    #[test]
+    fn history_is_sent_without_query_or_fragment_and_loses_entries_now_at_lockdown() {
+        let entries = vec![
+            ("Reef".to_owned(), "https://reef.test/a?q=secret#x".to_owned(), "2026-12-01".to_owned()),
+            ("Bank".to_owned(), "https://bank.test/".to_owned(), "2026-12-02".to_owned()),
+        ];
+        let mut s = Session::new(ME, true).unwrap();
+        s.apply(Event::AddPill(ME, Pill::History { query: "reef".into(), entries }));
+        assert_eq!(view(&s).chips, ["History 1: 2 entries"]);
+        let level = |u: &url::Url| if u.host_str() == Some("bank.test") { ShieldLevel::Lockdown } else { ShieldLevel::Standard };
+        let effects = s.send("what did I read?", ASK, 0, ME, true, level);
+        assert!(!effects.iter().any(|e| matches!(e, Effect::Start { .. })), "an entry now at Lockdown stops the send, as a page does");
+        assert_eq!(view(&s).chips, ["History 1: 1 entry"]);
+        let effects = s.send("what did I read?", ASK, 0, ME, true, level);
+        let Some(Effect::Start { request, .. }) = effects.first() else { panic!("sent") };
+        let text = &request.blocks[0].text;
+        assert!(text.contains("https://reef.test/a") && !text.contains("secret") && !text.contains("bank.test"), "{text}");
+        assert_eq!(request.blocks[0].kind, Kind::History);
+        let mut s = Session::new(ME, true).unwrap();
+        s.apply(Event::AddPill(ME, Pill::History { query: "q".into(), entries: vec![("A".into(), "https://a.test/".into(), "d".into())] }));
+        s.add_history(ME, "a", Some(Pill::History { query: "a".into(), entries: vec![("B".into(), "https://b.test/".into(), "d".into())] }));
+        assert_eq!(view(&s).chips, ["History 2: 1 entry"], "a second search replaces the first, so a question carries at most 50 entries");
+        s.drop_history();
+        assert!(view(&s).chips.is_empty());
+        s.add_history(ME, " ", None);
+        assert_eq!(view(&s).notice.as_deref(), Some(HISTORY_FIRST));
+        s.add_history(ME, "reef", None);
+        assert_eq!(view(&s).notice.as_deref(), Some(NO_HISTORY));
     }
 
     #[test]
@@ -1566,6 +1973,14 @@ mod tests {
         let mut locked = Session::restore(me, true, &saved, open).unwrap();
         assert!(!locked.send("More?", ASK, 0, me, true, |_| ShieldLevel::Lockdown).iter().any(|e| matches!(e, Effect::Start { .. })));
         assert!(view(&locked).rows.iter().all(|r| r.interrupted), "what a site now in Lockdown gave is never sent again");
+        let mut h = Session::new(me, true).unwrap();
+        h.apply(Event::AddPill(me, Pill::History { query: "b".into(), entries: vec![("B".into(), "https://b.test/x?q=1".into(), "d".into())] }));
+        answered(&mut h, "Which?", "B it was.", 0);
+        let id = h.save_with(store, |_| ShieldLevel::Standard).unwrap();
+        let kept = store.chat(me.profile, id).unwrap().unwrap();
+        assert_eq!(kept.sources, [("https://b.test/x".to_owned(), 0)], "history sent is a source like a page");
+        let shut = Session::restore(me, true, &kept, |_| ShieldLevel::Lockdown).unwrap();
+        assert_eq!(view(&shut).rows[1].text, FORGOTTEN);
     }
 
     #[test]
@@ -1720,17 +2135,25 @@ mod tests {
     }
 
     #[test]
-    fn the_claude_model_falls_back_to_the_first() {
+    fn each_api_keeps_its_own_model_and_falls_back_to_the_first() {
         use settings::*;
         let dir = tempfile::tempdir().unwrap();
         let core = crate::TestCore::open(dir.path(), false);
         let store = &core.disk;
-        assert_eq!(claude_model_id(store), CLAUDE_MODELS[0].0);
-        assert!(set_claude_model(store, 2));
-        assert_eq!((claude_model(store), claude_model_id(store)), (2, CLAUDE_MODELS[2].0.to_owned()));
-        assert!(!set_claude_model(store, 3));
-        store.set_setting(CLAUDE_MODEL_KEY, "gpt").unwrap();
-        assert_eq!(claude_model(store), 0);
+        assert_eq!(model_id(store, Provider::ClaudeApi).as_deref(), Some(CLAUDE_MODELS[0].0));
+        assert_eq!(model_id(store, Provider::OpenAiApi).as_deref(), Some(OPENAI_MODELS[0].0));
+        assert!(set_model(store, Provider::ClaudeApi, 2));
+        assert_eq!((model(store, Provider::ClaudeCli), model_id(store, Provider::ClaudeCli)), (2, Some(CLAUDE_MODELS[2].0.to_owned())), "the CLI shares it");
+        assert!(set_model(store, Provider::OpenAiApi, 1));
+        assert_eq!(model_id(store, Provider::OpenAiApi).as_deref(), Some(OPENAI_MODELS[1].0));
+        assert_eq!(model(store, Provider::ClaudeApi), 2, "each API its own");
+        assert!(!set_model(store, Provider::ClaudeApi, 3));
+        assert!(!set_model(store, Provider::Ollama, 0));
+        assert!(models(Provider::CodexCli).is_empty() && model_id(store, Provider::Ollama).is_none());
+        store.set_setting(CLAUDE_MODEL_KEY, "gpt-6.2-sol").unwrap();
+        assert_eq!(model(store, Provider::ClaudeApi), 0);
+        store.set_setting(OPENAI_MODEL_KEY, "claude-opus-5-5").unwrap();
+        assert_eq!(model(store, Provider::OpenAiApi), 0);
     }
 
     #[test]
@@ -1740,6 +2163,13 @@ mod tests {
         let core = crate::TestCore::open(dir.path(), false);
         let store = &core.disk;
         assert_eq!(provider(store), Provider::ClaudeApi);
+        assert!(set_provider(store, Provider::OpenAiApi));
+        assert_eq!(provider(store), Provider::OpenAiApi);
+        assert!(Provider::offered().any(|p| p == Provider::OpenAiApi), "on every client");
+        assert!(Provider::OpenAiApi.is_api() && !Provider::OpenAiApi.is_cli());
+        assert_eq!(Provider::ClaudeApi.key_account(), Some("anthropic-api-token"), "a key stored before stays found");
+        assert_ne!(Provider::OpenAiApi.key_account(), Provider::ClaudeApi.key_account());
+        assert!(Provider::ALL.iter().filter(|p| p.is_api()).count() == 2);
         assert!(set_provider(store, Provider::Ollama));
         assert_eq!(provider(store), Provider::Ollama);
         store.set_setting(PROVIDER_KEY, "elsewhere").unwrap();
@@ -1790,7 +2220,10 @@ mod tests {
         assert!(all_access(store, Provider::ClaudeCli));
         assert!(!all_access(store, Provider::CodexCli), "approved for one CLI only");
         assert!(!all_access(store, Provider::ClaudeApi));
-        assert_eq!(cli_run(store, Provider::ClaudeCli, true), (Some(at("/bin/claude")), Some(claude_model_id(store)), true));
+        assert!(set_all_access(store, Some(Provider::OpenAiApi)));
+        assert!(!all_access(store, Provider::OpenAiApi), "never for the OpenAI API (S17)");
+        assert!(set_all_access(store, Some(Provider::ClaudeCli)));
+        assert_eq!(cli_run(store, Provider::ClaudeCli, true), (Some(at("/bin/claude")), model_id(store, Provider::ClaudeCli), true));
         assert!(!cli_run(store, Provider::ClaudeCli, false).2, "never for work the user did not ask");
         assert_eq!(cli_run(store, Provider::CodexCli, true), (None, None, false));
         assert!(set_cli_path(store, Provider::ClaudeCli, &at("/bin/claude")));

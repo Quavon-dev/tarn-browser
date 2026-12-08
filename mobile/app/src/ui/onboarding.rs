@@ -19,11 +19,12 @@ use tarn_nsh_shared::grouped::{self, Mark};
 use tarn_nsh_shared::tour::{self, Hooks, Shown};
 use tarn_nsh_shared::tour_art::turning_card;
 
-use super::mac::TouchKeys;
+use super::mac::keys;
 use super::{Screen, Ui, caption, icons, pill, small};
 use crate::data::Platform;
 use crate::shell::Shell;
 use crate::theme::{Paint, TEXT_HEADING, TOUCH_TARGET, Theme};
+use tarn_nsh_shared::keys::HardwareKeys;
 
 const HEADING: f32 = 28.;
 const UP_NEXT: f32 = 0.75;
@@ -99,7 +100,7 @@ pub fn open(ui: Ui) {
     let Some(flow) = ui.read_data(|s| {
         let (profile, space) = s.setup_target()?;
         setup::begin(&s.core.disk).ok();
-        let t = Target { store: &s.core.disk, keys: &TouchKeys::current(), profile, space, now: browser_core::now() };
+        let t = Target { store: &s.core.disk, keys: &keys(), profile, space, now: browser_core::now() };
         Some(Flow::new(&t, client(ui), Vec::new(), false))
     }) else {
         return;
@@ -170,13 +171,13 @@ fn set_intro(ui: Ui, start: Option<Instant>) {
 }
 
 /// Runs a setup action against the shell's store, then follows what it wrote.
-fn act(ui: Ui, f: impl FnOnce(&mut State, &Target<TouchKeys>) -> Follow) {
+fn act(ui: Ui, f: impl FnOnce(&mut State, &Target<HardwareKeys>) -> Follow) {
     let Some(mut state) = ui.setup.get_untracked() else { return };
     let mut follow = Follow::default();
     let mut malware = None;
     ui.act(|shell| {
         if let Some((profile, space)) = shell.setup_target().filter(|t| *t == (state.flow.profile, state.flow.space)) {
-            follow = f(&mut state, &Target { store: &shell.core.disk, keys: &TouchKeys::current(), profile, space, now: browser_core::now() });
+            follow = f(&mut state, &Target { store: &shell.core.disk, keys: &keys(), profile, space, now: browser_core::now() });
             shell.follow_setup(state.flow.choices.tabs, &state.flow.choices.apps, &follow);
             malware = follow.privacy.contains(&privacy::BLOCK_DANGEROUS).then(|| shell.sets_change());
         }
@@ -1190,9 +1191,9 @@ mod tests {
         let mut shell = Shell::<Memory>::open(dir.path());
         assert!(setup::needed(&shell.core.disk), "a fresh install starts in setup");
         let (profile, space) = shell.setup_target().unwrap();
-        let keys = TouchKeys(browser_core::shortcuts::Keyboard::Apple);
+        let keys = HardwareKeys { os: nsh_core::platform::Os::Ios, apple: true, offered: |_| true };
         let mut flow = Flow::new(&Target { store: &shell.core.disk, keys: &keys, profile, space, now: 1 }, Client::Tablet, Vec::new(), false);
-        let mut step = |shell: &mut Shell<Memory>, act: &mut dyn FnMut(&mut Flow, &Target<TouchKeys>) -> Follow| {
+        let mut step = |shell: &mut Shell<Memory>, act: &mut dyn FnMut(&mut Flow, &Target<HardwareKeys>) -> Follow| {
             let follow = act(&mut flow, &Target { store: &shell.core.disk, keys: &keys, profile, space, now: 1 });
             shell.follow_setup(flow.choices.tabs, &flow.choices.apps, &follow);
             follow

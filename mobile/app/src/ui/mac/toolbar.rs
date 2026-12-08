@@ -6,6 +6,7 @@ use std::rc::Rc;
 use browser_core::command::Section;
 use browser_core::command::{ENGINES, Input, address, classify_input, search_engine};
 use browser_core::palette::{self, Command, Data, Entry, Item, Row, State, listing};
+use browser_core::prefs::ToolbarDesign;
 use browser_core::shortcuts;
 use browser_core::suggest::step_selection;
 use nsh_base::input;
@@ -24,7 +25,7 @@ use url::Url;
 use super::super::{Screen, Ui, bars};
 use crate::theme::{TEXT_TITLE, TOOLBAR_HEIGHT, Theme, themed};
 
-const OFFERED: [Command; 55] = [
+const OFFERED: [Command; 62] = [
     Command::ReturnToPinned,
     Command::OpenFile,
     Command::ReopenClosedTab,
@@ -56,11 +57,15 @@ const OFFERED: [Command; 55] = [
     Command::RemoveFromSplitView,
     Command::CloseSplit,
     Command::TabsOnTop,
+    Command::AutoHideSidebar,
+    Command::SidebarToolbar,
+    Command::CompactToolbar,
     Command::GlassDesign,
     Command::NextSearchEffect,
     Command::NextBackdrop,
     Command::SidebarChats,
     Command::SidebarBookmarks,
+    Command::SidebarCalendar,
     Command::FavoritesEverywhere,
     Command::Ask,
     Command::AskPage,
@@ -79,6 +84,9 @@ const OFFERED: [Command; 55] = [
     Command::ToggleQuickLinks,
     Command::OpenNotes,
     Command::OpenSnippets,
+    Command::OpenEasels,
+    Command::RefreshLiveClips,
+    Command::ClipToEasel,
     Command::KeyboardShortcuts,
 ];
 
@@ -169,7 +177,7 @@ fn private_mark(ui: Ui) -> impl IntoElement {
     })
 }
 
-fn navigation(ui: Ui) -> View {
+pub(super) fn navigation(ui: Ui) -> View {
     tools()
         .child(sidebar_toggle(ui))
         .child(history_button(ui, glyphs::BACK, "Back", "back", |p| p.back))
@@ -188,10 +196,12 @@ fn shield(ui: Ui) -> impl IntoElement {
     shield_chip(name, raised, count, move || ui.toggle(Screen::Shield)).element_ref(&ui.popovers.shield)
 }
 
-fn address_field(ui: Ui) -> impl IntoElement {
+pub(super) fn address_field(ui: Ui, wide: bool) -> View {
     let open = move || ui.editing.get() || ui.screen.get() == Screen::Shield;
     let excepted = super::super::cert::excepted(ui);
-    let capsule = capsule(open)
+    let capsule = capsule(open);
+    let capsule = if wide { capsule.max_w(nsh_core::geometry::auto()) } else { capsule };
+    let capsule = capsule
         .test_id("capsule")
         .relative()
         .on_layout(move |_: &Bounds<Points>| tarn_nsh_shared::request::remeasure(ui.pointer))
@@ -228,7 +238,7 @@ fn address_field(ui: Ui) -> impl IntoElement {
         .child(capsule)
 }
 
-fn extensions(ui: Ui) -> impl IntoElement {
+pub(super) fn extensions(ui: Ui) -> impl IntoElement {
     dynamic(move || {
         let items = ui.read(|s| s.action_items());
         tools().children(items.into_iter().map(|item| {
@@ -261,26 +271,39 @@ fn toggle_split(ui: Ui) {
     });
 }
 
-fn page_actions(ui: Ui) -> View {
+pub(super) fn page_actions(ui: Ui) -> View {
     let split = move || {
         let name = if in_split(ui) { "Close Split View" } else { "Open Split View" };
         tool_button(glyphs::SPLIT_ADD, name, Placement::Left, move || toggle_split(ui)).disabled(move || ui.read(|s| s.model.active.is_none()))
     };
-    tools().child(dynamic(split))
+    let responsive = move || {
+        ui.read(|s| s.offers_responsive()).then(|| {
+            let name = super::super::devtools::responsive_label(ui).map_or_else(|| "Responsive Size".to_owned(), |size| format!("Responsive Size: {size}"));
+            tool_button(glyphs::SMARTPHONE, &name, Placement::Left, move || super::super::devtools::cycle_responsive(ui))
+        })
+    };
+    tools().child(dynamic(responsive)).child(dynamic(split))
 }
 
+/// The bar above the page. Back, Forward and Reload move to the docked sidebar, and Design: Sidebar
+/// takes the rest there too; Compact stretches the address field across the bar.
 pub(super) fn toolbar(ui: Ui) -> impl IntoElement {
-    let side = || view().flex_row().items_center().flex_1().min_w(nsh_core::geometry::auto());
-    view()
-        .flex_row()
-        .items_center()
-        .gap_2()
-        .h(px(TOOLBAR_HEIGHT))
-        .flex_none()
-        .px_2()
-        .child(side().child(themed(move || navigation(ui))))
-        .child(address_field(ui))
-        .child(side().justify_end().gap_2().child(themed(move || extensions(ui))).child(themed(move || page_actions(ui))))
+    let state = computed(move || ui.read_data(|s| (s.sidebar_docked(), s.sidebar_chrome(), ToolbarDesign::of(&s.core.disk))));
+    dynamic(move || {
+        let (docked, chrome, design) = state.get();
+        if chrome {
+            return view().h(px(tarn_nsh_shared::sidebar::MARGIN)).flex_none();
+        }
+        let side = || view().flex_row().items_center().min_w(nsh_core::geometry::auto());
+        let compact = design.slim();
+        let field = address_field(ui, compact);
+        let field = if compact { field.flex_1().w(nsh_core::geometry::auto()) } else { field };
+        let lead = side().children((!docked).then(|| themed(move || navigation(ui))));
+        let lead = if compact { lead } else { lead.flex_1() };
+        let trail = side().justify_end().gap_2().child(themed(move || extensions(ui))).child(themed(move || page_actions(ui)));
+        let trail = if compact { trail } else { trail.flex_1() };
+        view().flex_row().items_center().gap_2().h(px(TOOLBAR_HEIGHT)).flex_none().px_2().child(lead).child(field).child(trail)
+    })
 }
 
 pub(super) fn open_palette(ui: Ui) {
@@ -317,6 +340,7 @@ fn state(ui: Ui) -> State {
         forward: s.active_page().is_some_and(|p| p.forward),
         no_page: s.active_url().is_empty(),
         quick_links: s.switch_on(browser_core::quick_links::SHOW),
+        calendar: (crate::platform::CALENDAR.access)() != browser_core::calendar::Access::Unavailable,
         developer: s.measures(),
         ..State::default()
     })
@@ -326,13 +350,18 @@ fn offered(ui: Ui, command: Command) -> bool {
     OFFERED.contains(&command)
         && match command {
             Command::ToggleSplitView | Command::TabsOnTop => ui.wide(),
-            Command::SidebarChats | Command::SidebarBookmarks => !ui.read_data(|s| s.tabs_on_top()),
+            Command::SidebarChats | Command::SidebarBookmarks | Command::SidebarCalendar | Command::AutoHideSidebar | Command::SidebarToolbar => {
+                !ui.read_data(|s| s.tabs_on_top())
+            }
             Command::Reader => ui.read(|s| s.offers_reader()),
             Command::SavePdf => crate::platform::SAVES_PDF,
             Command::ZapElement => ui.read(|s| s.zappable()),
-            Command::TakeScreenshot | Command::CaptureArea | Command::CaptureElement | Command::CaptureFullPage | Command::InsertSnippet => {
-                ui.read(|s| s.offers_capture())
-            }
+            Command::TakeScreenshot
+            | Command::ClipToEasel
+            | Command::CaptureArea
+            | Command::CaptureElement
+            | Command::CaptureFullPage
+            | Command::InsertSnippet => ui.read(|s| s.offers_capture()),
             Command::SyncNow => {
                 !<crate::data::Data as crate::data::Platform>::private_process() && ui.read_data(|s| browser_core::sync::config(&s.core.disk).is_some())
             }
@@ -564,6 +593,21 @@ fn run(ui: Ui, command: Command) {
             s.toggle_tabs_on_top();
             Vec::new()
         }),
+        Command::AutoHideSidebar => ui.act(|s| {
+            s.set_auto_hide_sidebar(!s.switch_on(browser_core::prefs::AUTO_HIDE_SIDEBAR));
+            Vec::new()
+        }),
+        Command::SidebarToolbar => ui.act(|s| {
+            s.set_choice(browser_core::prefs::SIDEBAR_TOOLBAR, !s.switch_on(browser_core::prefs::SIDEBAR_TOOLBAR));
+            Vec::new()
+        }),
+        Command::CompactToolbar => ui.act(|s| {
+            let next = if ToolbarDesign::of(&s.core.disk) == ToolbarDesign::Compact { ToolbarDesign::Classic } else { ToolbarDesign::Compact };
+            for (switch, on) in next.switches() {
+                s.set_choice(switch, on);
+            }
+            Vec::new()
+        }),
         Command::GlassDesign => ui.act(|s| {
             s.toggle_glass_design();
             Vec::new()
@@ -590,6 +634,7 @@ fn run(ui: Ui, command: Command) {
             s.set_switch(browser_core::prefs::SIDEBAR_BOOKMARKS, !s.switch_on(browser_core::prefs::SIDEBAR_BOOKMARKS));
             Vec::new()
         }),
+        Command::SidebarCalendar => super::super::calendar::set(ui, !super::super::calendar::on(ui)),
         Command::FavoritesEverywhere => ui.act(|s| {
             s.set_switch(browser_core::prefs::FAVORITES_EVERYWHERE, !s.switch_on(browser_core::prefs::FAVORITES_EVERYWHERE));
             Vec::new()
@@ -603,6 +648,8 @@ fn run(ui: Ui, command: Command) {
         Command::AskPage => super::super::assistant::open(ui, true),
         Command::OpenNotes => ui.show(Screen::Notes),
         Command::OpenSnippets => ui.show(Screen::SnippetList),
+        Command::OpenEasels | Command::RefreshLiveClips => ui.show(Screen::Easels),
+        Command::ClipToEasel => super::super::capture::clip_to_easel(ui),
         Command::KeyboardShortcuts => ui.show(Screen::Shortcuts),
         _ => {}
     }
@@ -616,7 +663,7 @@ fn pick(ui: Ui, pick: Pick) {
         Pick::Run(command) => {
             run(ui, command);
             let action = shortcuts::for_command(command).filter(|a| super::input::offered(*a));
-            if let Some((action, keys)) = action.and_then(|a| Some((a, shortcuts::keys_for(a, super::input::keyboard())?))) {
+            if let Some((action, keys)) = action.and_then(|a| Some((a, super::input::keys_for(ui, a)?))) {
                 let typing = ui.editing.get_untracked();
                 ui.act(|s| {
                     s.offer_hint(shortcuts::label(action), &keys, typing);
@@ -751,6 +798,7 @@ fn command_rows(ui: Ui, opening: Opening) -> impl IntoElement {
     dynamic(move || {
         let found = listed.get();
         let shown = found.iter().any(|(_, p)| !matches!(p, Pick::Copy(_)));
+        let keys_for = super::input::shown_keys(ui);
         let items = found.into_iter().enumerate().map(move |(ix, (name, pick_row))| {
             let answer = matches!(pick_row, Pick::Copy(_));
             let (glyph, command) = match &pick_row {
@@ -768,7 +816,7 @@ fn command_rows(ui: Ui, opening: Opening) -> impl IntoElement {
                     command
                         .and_then(shortcuts::for_command)
                         .filter(|a| super::input::offered(*a))
-                        .and_then(|a| shortcuts::keys_for(a, super::input::keyboard()))
+                        .and_then(&keys_for)
                         .map(|k| row_keys(&k, move || picked(ui, ix + 1))),
                 )
         });
@@ -804,7 +852,7 @@ fn suggestion_rows(ui: Ui, opening: Opening) -> impl IntoElement {
 /// The actions page of the row `item` named `name`; Run shows the command's keys.
 fn action_rows(ui: Ui, item: Item, name: String) -> impl IntoElement {
     let keys = match item {
-        Item::Command(c) => shortcuts::for_command(c).filter(|a| super::input::offered(*a)).and_then(|a| shortcuts::keys_for(a, super::input::keyboard())),
+        Item::Command(c) => shortcuts::for_command(c).filter(|a| super::input::offered(*a)).and_then(|a| super::input::keys_for(ui, a)),
         _ => None,
     };
     let rows_ = item_actions(ui, &item).into_iter().enumerate().map(move |(ix, (label, action))| {
@@ -822,6 +870,7 @@ fn action_rows(ui: Ui, item: Item, name: String) -> impl IntoElement {
 /// The empty bar's sections; Enter opens nothing until a row is picked.
 fn section_rows(ui: Ui, sectioned: &Sectioned, opening: Opening) -> impl IntoElement {
     let mut list = view().flex_col().gap(px(tarn_nsh_shared::toolbar::TOOL_GAP));
+    let keys_for = super::input::shown_keys(ui);
     for (ix, (section, entry)) in sectioned.iter().enumerate() {
         if ix == 0 || sectioned[ix - 1].0 != *section {
             list = list.child(row_section(&browser_core::type_scale::sentence_case(section.title())));
@@ -836,7 +885,7 @@ fn section_rows(ui: Ui, sectioned: &Sectioned, opening: Opening) -> impl IntoEle
                 .children(
                     shortcuts::for_command(*c)
                         .filter(|a| super::input::offered(*a))
-                        .and_then(|a| shortcuts::keys_for(a, super::input::keyboard()))
+                        .and_then(&keys_for)
                         .map(|k| row_keys(&k, move || ui.picked.get() == Some(ix))),
                 ),
             Item::Tab(_) | Item::Bookmark(_) | Item::History(_) => {

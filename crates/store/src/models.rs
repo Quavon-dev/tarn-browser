@@ -232,6 +232,15 @@ pub struct Snippet {
     pub body: String,
 }
 
+/// The user's own JavaScript for one exact host of a profile, run only while `enabled` and the
+/// site scripts setting are on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SiteScript {
+    pub host: String,
+    pub js: String,
+    pub enabled: bool,
+}
+
 /// One turn of a saved assistant chat: a question (`you`) or an answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChatTurn {
@@ -270,6 +279,36 @@ pub struct Note {
     pub title: String,
     pub body: String,
     pub updated: i64,
+}
+
+/// A canvas of notes and clips the user keeps in a profile; `updated` is in milliseconds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Easel {
+    pub id: Id,
+    pub profile_id: Id,
+    pub title: String,
+    pub updated: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EaselItemKind {
+    Note,
+    Clip,
+}
+
+/// A note or a clip on an easel: `frame` is x, y, width and height in points; a clip has the PNG
+/// the user took, the address of its page and an optional caption in `text`. A `live` clip's
+/// picture is taken again from its page when the user opens the easel or refreshes it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EaselItem {
+    pub id: Id,
+    pub easel_id: Id,
+    pub kind: EaselItemKind,
+    pub live: bool,
+    pub frame: (f32, f32, f32, f32),
+    pub text: String,
+    pub url: String,
+    pub image: Option<Vec<u8>>,
 }
 
 /// A named copy of a space's tabs and groups; its data is read only to restore it.

@@ -160,8 +160,8 @@ Same store schema and setting keys as macOS (`block_annoyances`, `history_text`,
   link in a card over the page, in a web view with the opener's profile, data store and Shield
   rules (S9); Esc, the backdrop or Close closes it, switching tabs too; its dialogs are declined;
   Open in Tab opens the peeked address in a new tab of the current space when that space has the
-  opener's profile (the tab loads the page again: NSH cannot move a web view between components,
-  so the peek's back history stays behind);
+  opener's profile, moving the live page with its back history into the tab unless the tab's
+  Shield settings differ from the peek's, when it loads the page again;
 - memory panel and heavy-tab marks: WebKitGTK gives no process id, so the component reports
   `process {pid}` (a Linux addition) when exactly one new `WebKitWebProcess` below the app appears
   between a load's start and its commit; tabs it cannot tell apart are "Not measured";

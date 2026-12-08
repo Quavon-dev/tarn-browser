@@ -6,6 +6,7 @@
 
 use std::io;
 
+use browser_core::ext_package;
 use browser_core::sync::{MAX_FILE_LEN, SyncDir};
 use jni::JNIEnv;
 use jni::objects::{JByteArray, JObject, JObjectArray, JString, JValueOwned};
@@ -59,6 +60,26 @@ impl Dir {
         throwing("folderName", "(Ljava/lang/String;)Ljava/lang/String;", |env| Ok(vec![text(env, &self.0)?]), optional_string)
             .map(Option::unwrap_or_default)
             .map_err(io::Error::other)
+    }
+
+    /// The folder packed as a zip by `ext_package::zip_folder`, from a copy made within its limits.
+    pub fn packed(&self) -> io::Result<Vec<u8>> {
+        let copy = std::env::temp_dir().join(format!("tarn-folder-{}", uuid::Uuid::new_v4().simple()));
+        let to = copy.to_string_lossy().into_owned();
+        let entries = i32::try_from(ext_package::MAX_ENTRIES).unwrap_or(i32::MAX);
+        let depth = i32::try_from(ext_package::MAX_DEPTH).unwrap_or(i32::MAX);
+        let bytes = i64::try_from(ext_package::MAX_WRITTEN).unwrap_or(i64::MAX);
+        let limits = [JValueOwned::Int(entries), JValueOwned::Int(depth), JValueOwned::Long(bytes)];
+        let packed = throwing(
+            "folderCopy",
+            "(Ljava/lang/String;Ljava/lang/String;IIJ)V",
+            |env| Ok([text(env, &self.0)?, text(env, &to)?].into_iter().chain(limits).collect()),
+            |_, _| Ok(()),
+        )
+        .map_err(io::Error::other)
+        .and_then(|()| ext_package::zip_folder(&copy).map_err(io::Error::other));
+        std::fs::remove_dir_all(&copy).ok();
+        packed
     }
 }
 

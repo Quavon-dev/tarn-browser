@@ -107,7 +107,13 @@ final class Native {
 
     static native String pageTextScript(String page, int maxChars);
 
+    static native String resultLinksScript(String page);
+
+    static native boolean browseMayLoad(String url, int site);
+
     static native String pageSourceScript(String page);
+
+    static native String jsonTextScript(String page);
 
     static native String iconLinksScript(String page);
 
@@ -118,6 +124,8 @@ final class Native {
     static native String pickRect();
 
     static native String insertTextScript(String text);
+
+    static native String translationStep(String args);
 
     static native boolean inserted(String answer);
 
@@ -168,6 +176,10 @@ final class Native {
     static native String alwaysVisibleScript();
 
     static native String tarnPageScript(String source, int view, String levels, int fallback);
+
+    static native String[] siteScripts(String scripts, int view, String levels, int fallback);
+
+    static native String siteScriptWorld();
 
     static native String downloadFolder(String name);
 

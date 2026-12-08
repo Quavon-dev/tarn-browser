@@ -289,6 +289,65 @@ pub fn reading_list(ui: Ui) -> impl IntoElement {
     )
 }
 
+/// The site's own script (S34): its editor, and a switch that asks before turning it on.
+fn site_script(ui: Ui) -> View {
+    let js = signal(untracked(|| ui.read(|s| s.site_script().map(|s| s.js).unwrap_or_default())));
+    let shown = std::cell::RefCell::new(untracked(|| ui.read(|s| (s.model.profile(), s.active_host()))));
+    effect(move || {
+        let site = ui.read(|s| (s.model.profile(), s.active_host()));
+        if site.1.is_some() && *shown.borrow() != site {
+            shown.replace(site);
+            js.set(untracked(|| ui.read(|s| s.site_script().map(|s| s.js).unwrap_or_default())));
+        }
+    });
+    let note =
+        move || ui.read(|s| browser_core::settings::site_script_note(s.site_scripts_on(), s.site_script().as_ref(), &s.active_host().unwrap_or_default()));
+    let toggle = move || {
+        let Some((on, host)) = ui.read(|s| s.site_script().map(|script| (script.enabled, s.active_host().unwrap_or_default()))) else { return };
+        if on {
+            return ui.act(|s| {
+                s.set_site_script_enabled(&host, false);
+                Vec::new()
+            });
+        }
+        let warning = browser_core::settings::site_script_warning(&host);
+        tarn_nsh_shared::controls::secure_confirm(format!("Turn on the script for {host}?"), warning, "Turn On", move || {
+            ui.act(|s| {
+                s.set_site_script_enabled(&host, true);
+                Vec::new()
+            })
+        });
+    };
+    view()
+        .gap_2()
+        .child(section("Site script"))
+        .child(dynamic(move || {
+            ui.read(|s| s.site_script().is_some())
+                .then(|| framed(view().child(switch_row("Run this site's script", move || ui.read(|s| s.site_script().is_some_and(|s| s.enabled)), toggle))))
+        }))
+        .child(
+            text_field("Site script", "Site script")
+                .value(move || js.get())
+                .on_change(move |v: &str| js.set(v.to_owned()))
+                .auto_capitalize(AutoCapitalize::None)
+                .auto_correct(false)
+                .multiline(true)
+                .h(px(120.))
+                .py_2()
+                .test_id("Site script"),
+        )
+        .child(caption(note))
+        .child(view().flex_row().gap_2().child(pill("Save Script", move || {
+            let value = js.get_untracked();
+            ui.act(|s| {
+                if s.save_site_script(&value) {
+                    s.toast_as(browser_core::toast::Tone::Success, "Site script saved".into());
+                }
+                Vec::new()
+            })
+        })))
+}
+
 pub fn site(ui: Ui) -> impl IntoElement {
     let css = signal(untracked(|| ui.read(|s| s.site_css())));
     let css_site = std::cell::RefCell::new(untracked(|| ui.read(|s| (s.model.profile(), s.active_host()))));
@@ -336,6 +395,7 @@ pub fn site(ui: Ui) -> impl IntoElement {
                     Vec::new()
                 })
             })))
+            .child(dynamic(move || (!ui.read(|s| s.model.private())).then(|| site_script(ui))))
             .child(section("Hidden elements"))
             .child(caption(move || match ui.read(|s| s.site_zaps()) {
                 0 => "No hidden elements on this site.".to_owned(),

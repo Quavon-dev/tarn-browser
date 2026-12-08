@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 
+use browser_core::layout::TabPlacement;
 use nsh_core::prelude::*;
 use store::{Id, Store};
 use tarn_nsh_shared::appearance::{Host, Layout, appearance};
@@ -105,6 +106,28 @@ fn toggle(switch: Switch, name: &str, about: &str, more: Option<&str>) -> View {
         .child(view().px_3().child(about_note(about.to_owned(), more)))
 }
 
+/// The sidebar calendar's switch for the window's profile, where the session has a calendar
+/// store, outside a private space and a burner tab.
+fn calendar_row(ui: Ui) -> View {
+    let available = (crate::calendar::SOURCE_EDS.access)() != browser_core::calendar::Access::Unavailable;
+    let profile = read(ui, |b| b.model.profile().filter(|(private, _)| !private && !b.model.burner_shown()).map(|(_, id)| id)).flatten().filter(|_| available);
+    let Some(profile) = profile else { return view() };
+    let saved = move || super::core().disk.calendar_on(profile).unwrap_or(false);
+    let on = signal(saved());
+    view()
+        .flex_col()
+        .pb_2()
+        .child(tarn_nsh_shared::controls::switch_row(
+            browser_core::calendar::LABEL,
+            move || on.get(),
+            move || {
+                super::set_calendar(ui, !on.get_untracked());
+                on.set(saved());
+            },
+        ))
+        .child(view().px_3().child(about_note(browser_core::calendar::NOTE.to_owned(), None)))
+}
+
 fn about_note(about: String, more: Option<&str>) -> AnyElement {
     match more {
         Some(more) => note_more(about, more.to_owned()).into_element(),
@@ -117,7 +140,7 @@ fn layout(ui: Ui) -> Layout {
         COMPACT_TOOLBAR, DIM_SLEEPING, FAVORITES_EVERYWHERE, HOVER_CARDS, PAGE_PREVIEWS, PULL_REQUEST_GROUP, SIDEBAR_BOOKMARKS, SIDEBAR_CARDS, SIDEBAR_CHATS,
         SIDEBAR_TOOLBAR, SMALL_TILES, TileShape, UNREAD_DOTS, WIDE_TILES,
     };
-    let (auto_hide, top) = read(ui, |b| (b.auto_hide_sidebar(), b.tabs_on_top())).unwrap_or_default();
+    let (auto_hide, placement) = read(ui, |b| (b.auto_hide_sidebar(), b.tab_placement)).unwrap_or_default();
     let on = move |s: Switch| read(ui, |b| b.pref(s)).unwrap_or(s.default);
     let toolbar = if on(SIDEBAR_TOOLBAR) { 0 } else { 1 + on(COMPACT_TOOLBAR) as usize };
     let previews = if !on(HOVER_CARDS) {
@@ -145,9 +168,15 @@ fn layout(ui: Ui) -> Layout {
             ),
             choice(
                 "Tabs",
-                "In the sidebar, or in a strip across the top with the sidebar hidden.",
+                "In the sidebar, in a strip across the top, or behind a gestures bar under the page, the last two with the sidebar hidden.",
                 None,
-                segmented("tabs-on-top", [(false, "Sidebar".to_owned()), (true, "Top".to_owned())].to_vec(), top, super::set_tabs_on_top),
+                segmented(
+                    "tabs-on-top",
+                    [(TabPlacement::Side, "Sidebar".to_owned()), (TabPlacement::Top, "Top".to_owned()), (TabPlacement::Gestures, "Gestures".to_owned())]
+                        .to_vec(),
+                    placement,
+                    super::set_tab_placement,
+                ),
             ),
             frame_row(ui),
             toggle(browser_core::quick_links::SHOW, browser_core::quick_links::SHOW_LABEL, browser_core::quick_links::SHOW_NOTE, None),
@@ -170,6 +199,7 @@ fn layout(ui: Ui) -> Layout {
             toggle(SIDEBAR_CHATS, "Chats", "Your latest assistant chats under the pinned sites, while the profile's AI is on.", None),
             toggle(SIDEBAR_BOOKMARKS, "Bookmarks", "The profile's bookmarks and folders, folded until you open them.", None),
             toggle(FAVORITES_EVERYWHERE, "Favorites in every space", FAVORITES_NOTE, None),
+            calendar_row(ui),
             toggle(UNREAD_DOTS, "Mark changed tabs", UNREAD_NOTE.0, Some(UNREAD_NOTE.1)),
             toggle(PULL_REQUEST_GROUP, "Group pull requests", "Pull and merge request tabs you open from now on gather under the pinned tabs.", None),
             toggle(DIM_SLEEPING, "Dim sleeping tabs", "Grey out the icons of tabs that sleep to save memory, with a moon beside them.", None),

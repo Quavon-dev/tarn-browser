@@ -4,12 +4,19 @@
 //! The servers the user granted an install's own pages (popup, options, background), which they
 //! may read across origins and reach on the user's network (`AGENTS.md`, "Extension servers").
 
+use engine::tarn_ext::PageKind;
 use shield::ShieldLevel;
 use url::{Host, Url};
 
 use super::manifest::Manifest;
 use super::patterns::Pattern;
 use super::runtime::Policy;
+
+/// Whether a page of this kind gets the install's server grants: an offscreen document never does,
+/// as `AGENTS.md` names only the install's popup, options and background pages.
+pub fn reaches_servers(kind: PageKind) -> bool {
+    kind != PageKind::Offscreen
+}
 
 /// The stored grant for every site, offered only to an install whose `host_permissions` has `<all_urls>`.
 pub const EVERY: &str = "*";

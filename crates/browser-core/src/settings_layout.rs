@@ -65,7 +65,7 @@ pub const PANES: [PaneInfo; 10] = [
         pane: Pane::Ai,
         name: "AI",
         summary: "The assistant and where questions go.",
-        words: "assistant claude api key ollama codex model provider connect disconnect ask",
+        words: "assistant claude openai gpt api key ollama codex model provider connect disconnect ask",
     },
     PaneInfo { pane: Pane::General, name: "General", summary: "Updates and this version.", words: "updates nightly setup first-run version" },
     PaneInfo {
@@ -230,7 +230,7 @@ pub const FOLDS: [FoldInfo; 19] = [
         pane: Pane::Privacy,
         title: "Sites",
         summary: "What you set for one site: its Shield level, permissions and more.",
-        words: "sites overrides zoom muted sound hidden elements paused camera microphone location permissions answers allow certificates trusted space rules",
+        words: "sites overrides zoom muted sound hidden elements paused camera microphone location permissions answers allow certificates trusted space rules site scripts javascript boosts",
     },
     FoldInfo {
         fold: Fold::Passkeys,
@@ -521,7 +521,7 @@ pub fn connections(c: &Connections) -> Vec<ConnectionRow> {
         row(
             Connection::Ai,
             "AI requests",
-            "Anthropic (with your API key or through your Claude Code CLI), OpenAI through your Codex CLI, or Ollama on this computer, only when you press Send, Retry, a command or Group with Assistant in a profile whose assistant is on in Settings › Extensions & AI; never from a private space, a burner tab or a Lockdown page.",
+            "Anthropic (with your API key or through your Claude Code CLI), OpenAI (with your API key, Tidy Tab Titles and Summarise excepted, or through your Codex CLI), or Ollama on this computer, only when you press Send, Retry, a command, Group with Assistant, Tidy Tab Titles or Summarise (in a link preview on macOS, Windows and Linux) in a profile whose assistant is on in Settings › Extensions & AI; never from a private space, a burner tab or a Lockdown page.",
         ),
     ]
     .into_iter()

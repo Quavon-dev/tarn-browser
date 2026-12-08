@@ -63,10 +63,14 @@
 	<true/>
 	<key>LSMinimumSystemVersion</key>
 	<string>14.0</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>If you turn on the calendar in the sidebar, Tarn shows today's events from your calendars there. They stay on this Mac.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>A website you allow can use the camera, for example for a video call.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>A website you allow can use the microphone, for example for a call.</string>
+	<string>A website you allow can use the microphone, for example for a call. While you hold the assistant's microphone button, Tarn listens to put your question into words.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>While you hold the assistant's microphone button, your speech is turned into text on this Mac. Neither the audio nor the text is sent anywhere until you press Send.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSPrincipalClass</key>

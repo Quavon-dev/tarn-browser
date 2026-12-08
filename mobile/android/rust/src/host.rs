@@ -115,6 +115,10 @@ pub(crate) fn call_string_int(method: &str, value: &str) -> Option<i32> {
     call(method, "(Ljava/lang/String;)I", |env| Some(vec![string(env, value)?]))
 }
 
+pub(crate) fn call_text(method: &str, values: &[&str]) -> Option<String> {
+    secret(method, &format!("({})Ljava/lang/String;", "Ljava/lang/String;".repeat(values.len())), values).ok().flatten()
+}
+
 pub(crate) fn call_int(method: &str) -> Option<i32> {
     call(method, "()I", |_| Some(Vec::new()))
 }
@@ -237,8 +241,8 @@ impl Drop for Stream {
     }
 }
 
-/// Calls one of the host's `secret*` methods; a Java exception (Keystore or storage failure) is an
-/// error, never an empty answer.
+/// Calls a host method that takes and answers strings, such as the `secret*` ones; a Java exception
+/// (Keystore or storage failure) is an error, never an empty answer.
 pub(crate) fn secret(method: &str, signature: &str, values: &[&str]) -> Result<Option<String>, String> {
     let unavailable = || "The secret store is not available.".to_owned();
     let bridge = BRIDGE.get().ok_or_else(unavailable)?;

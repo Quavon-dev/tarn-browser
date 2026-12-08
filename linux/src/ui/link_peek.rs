@@ -69,13 +69,25 @@ fn dialog(ui: Ui, peek: ReadSignal<PeekItem>) -> AnyElement {
     .into_element()
 }
 
+const SUMMARISE: &str = "Summarise";
+
+fn summarise(ui: Ui) {
+    act(ui, |b| b.summarise_peek());
+    send_commands(ui);
+}
+
 pub(super) fn close(ui: Ui) {
     act(ui, |b| b.close_link_peek());
 }
 
 pub(super) fn to_tab(ui: Ui) {
     let mini = super::read(ui, |b| b.mini_window()) == Some(true);
-    act(ui, |b| b.link_peek_to_tab());
+    act(ui, |b| {
+        let from = crate::snapshot::peek_tab(b);
+        if let Some((from, key)) = from.zip(b.link_peek_to_tab()) {
+            crate::webview::hand_off(&from, &crate::snapshot::view_tab(key));
+        }
+    });
     if let Some(here) = WINDOW_REFS.with_borrow(|refs| refs.get(&ui.window).cloned()).filter(|_| mini) {
         here.show();
         here.focus();
@@ -126,6 +138,7 @@ fn header(ui: Ui, peek: ReadSignal<PeekItem>, open: &'static str, press: fn(Ui))
         .pr_2()
         .child(dynamic(move || peek.with(origin)))
         .child(small(move || peek.with(|p| p.title.clone())).text_color(Theme::muted()).flex_1().truncate())
+        .child(dynamic(move || peek.with(|p| p.summary).then(|| tarn_nsh_shared::controls::pill(SUMMARISE, move || summarise(ui)))))
         .child(tarn_nsh_shared::controls::pill(open, move || press(ui)))
         .child(icon_button(icons::CLOSE, "Close (Esc)", move || close(ui)))
 }
@@ -193,6 +206,7 @@ fn web_view(ui: Ui, peek: ReadSignal<PeekItem>) -> impl IntoElement {
         .prop("blocking", prop(|v| v.blocking.clone()))
         .prop("styles", prop(|v| v.styles.clone()))
         .prop("themeStyles", prop(|v| v.theme_styles.clone()))
+        .prop("siteScripts", prop(|v| v.site_scripts.clone()))
         .prop("zaps", prop(|v| v.zaps.clone()))
         .prop("burstsOf", prop(|v| JsonValue::from(v.opener.clone())))
         .prop("sortDownloads", prop(|v| JsonValue::from(v.sort_downloads)))

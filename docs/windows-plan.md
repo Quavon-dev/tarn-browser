@@ -130,7 +130,7 @@ WebView2 plan and are kept for the security mapping; where they disagree, this s
   Chromium's PDF viewer is the only extension frame allowed.
 - **Import:** profiles of Chrome, Edge, Brave and Firefox under `%LOCALAPPDATA%`/`%APPDATA%`, and
   Arc's in its app package's folder (`Packages\TheBrowserCompany.Arc_*`);
-  history and bookmarks from all, Arc's spaces with their pinned tabs and folders, cookies from Firefox. Firefox's cookies go into the profile's
+  history and bookmarks from all, Arc's spaces with their pinned and open tabs, folders, Favorites (as tiles) and Air Traffic Control rules, cookies from Firefox. Firefox's cookies go into the profile's
   Chromium jar (`CookieManager::set_cookie`) under the macOS import's rules, shared as
   `engine::cookies::admit_imported`: nothing that overlaps a cookie the jar holds, the bridge's
   per-site caps, script-readable cookies capped at the bridge's lifetime and others at 400 days.
@@ -208,7 +208,9 @@ WebView2 plan and are kept for the security mapping; where they disagree, this s
   lines without touch phases, so the sidebar's and toolbar's swipes take a burst of them as one
   gesture, started after a pause of 180 ms and ended at the next. Only fractions of a line count,
   which a touchpad sends and a notched wheel does not; a free-spinning or fine-step mouse wheel
-  can still swipe.
+  can still swipe. The gestures bar switches tabs the same way, but its swipe up to the tab deck
+  needs the end of the gesture's vertical travel, which these lines do not mark, so on Windows the
+  deck opens from the bar's button, its active tab or the command palette.
 - **Updater** (`platform::updater`, release builds only): at launch and then daily (wall-clock,
   an hour after a failed check) while automatic checks are on, and on Check for Updates…, Tarn
   fetches `windows-update.json` and its `.sig` from the latest GitHub release next to the feed in
@@ -376,6 +378,16 @@ If item 1 fails, the fallback is a sidebar in its own WebView2 with the stricter
   are set after the first measurement.
 
 ## 8. Open risks
+
+- **No pinch to summarise:** Chromium takes a precision touchpad's pinch through DirectManipulation
+  inside its own child window, so no message for it reaches the shell's window hooks; the macOS
+  client sees the pinch through an AppKit event monitor (`engine::Host::on_page_pinch`), which has
+  no Windows counterpart.
+
+- **No sidebar calendar:** Windows offers its calendar store (`AppointmentManager.RequestStoreAsync`)
+  only to packaged apps that declare the `appointments` capability, and Tarn ships unpackaged, so
+  `platform::calendar` reports no store there: neither Settings nor the command palette offers
+  the calendar (threat model S36).
 
 - **Liquid Glass is drawn:** Windows has no counterpart of macOS 26's glass material
   (`NSGlassEffectView`), so Tarn draws Liquid Glass itself (`browser_core::theme::drawn_glass`): a

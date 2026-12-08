@@ -47,6 +47,8 @@ impl WebView {
         pub fn reload_from_origin(&self) -> Option<Retained<WKNavigation>>;
         #[unsafe(method(stopLoading))]
         pub fn stop_loading(&self);
+        #[unsafe(method(isLoading))]
+        pub fn is_loading(&self) -> bool;
         #[unsafe(method(canGoBack))]
         pub fn can_go_back(&self) -> bool;
         #[unsafe(method(canGoForward))]
@@ -84,6 +86,10 @@ impl WebView {
         pub fn scroll_view(&self) -> Retained<UIScrollView>;
         #[unsafe(method(setInspectable:))]
         pub fn set_inspectable(&self, inspectable: bool);
+        #[unsafe(method(pageZoom))]
+        pub fn page_zoom(&self) -> f64;
+        #[unsafe(method(setPageZoom:))]
+        pub fn set_page_zoom(&self, zoom: f64);
         #[unsafe(method(requestMediaPlaybackStateWithCompletionHandler:))]
         pub fn request_playback_state(&self, done: &DynBlock<dyn Fn(isize)>);
         #[unsafe(method(pauseAllMediaPlaybackWithCompletionHandler:))]

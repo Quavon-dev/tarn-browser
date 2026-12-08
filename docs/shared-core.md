@@ -131,6 +131,11 @@ Every shell's web view offers the same operations and reports the same events. T
   again every `media::POLL` only while the shown media plays; its buttons send
   `media::Control::command` (`args` for NSH components). Its title is `text::bounded_title` of the
   page's media title or the tab's title on every client;
+- `meet_chat` and `meet_send`: a Meet call's chat, read with the media while
+  `page_ops::meet_chat_allowed` holds, and a line the user typed under the mini-player
+  (`page_ops::meet_line`), sent to it (threat model S37). NSH components: `readMeet` and `sendMeet`
+  `{text}`, both answered by `meetChat` with only `meet_answer`; Android asks neither, as its WebView has no
+  isolated world to run them in;
 - isolated-world reads for the shell: `icon_links`, `fetch_icon` (NSH components: `readIconLinks`
   and `fetchIcon` with the requesting `page`, `docs/mobile-plan.md` §2), `json_text`, and
   `page_source` for View Page Source (`page_scripts::page_source_script`: the document the tab
@@ -144,7 +149,12 @@ Every shell's web view offers the same operations and reports the same events. T
   store). Linux's component implements `reloadFromOrigin`, `clearCache` and `readJson` (answered
   by `jsonText`); iOS (WebKit's `reloadFromOrigin`) and Android (one reload with
   `WebSettings.LOAD_NO_CACHE`, back to `LOAD_DEFAULT` when the page finishes, fails or stops) have
-  `reloadFromOrigin`; they do not have the others yet;
+  `reloadFromOrigin` and `readJson`, which Android runs in the page world as its other reads; they
+  do not have `clearCache` yet;
+- page zoom for Responsive Size: macOS, Windows and Linux set the view's `zoom`; on iOS and Android
+  `zoom` scales text only, so they take a `pageScale` prop below 1 instead (iOS: WebKit's
+  `pageZoom`; Android: the page laid out at its view's size divided by the scale and drawn scaled
+  down), and 1 for the page's own size;
 - `download`: an extension's `downloads.download` (S18) saved through the view's profile and its
   download checks as a link the user saved there, under the name it asked for, kept in Downloads;
   it answers with the download's id once it saves, or why it did not, and its `Download*` events
@@ -397,10 +407,11 @@ Later, moves, recent and search) `browser_core::bookmarks`.
 The engine choice already follows this: engine resolution is in `store` (`WebEngine::resolve`),
 and `engine::cookies` and `shield::matcher` are in shared crates.
 
-The AI providers (`ai::ClaudeApi`, `ai::Ollama`) send through `ai::Transport`: a POST with headers
-and a JSON body whose streamed answer fails past a byte cap or once the cancel flag is set, with no
-redirects. Before anything is sent, `ai::transport::allowed` admits only `https://api.anthropic.com`
-and plain HTTP to `127.0.0.1` (Ollama). macOS, Windows, Linux and iOS use `ai::UreqTransport`
+The AI providers (`ai::ClaudeApi`, `ai::OpenAiApi`, `ai::Ollama`) send through `ai::Transport`: a
+POST with headers and a JSON body whose streamed answer fails past a byte cap or once the cancel
+flag is set, with no redirects. Before anything is sent, `ai::transport::allowed` admits only
+`https://api.anthropic.com`, `https://api.openai.com` and plain HTTP to `127.0.0.1` (Ollama).
+`ai::OpenAiApi` uses the Responses API with `store: false` and names no tools. macOS, Windows, Linux and iOS use `ai::UreqTransport`
 (rustls with the platform's certificate verifier). Android uses
 `tarn_mobile_android::HostTransport`, which streams through the Java host's `Fetch.post`: that
 keeps the host's TLS key policy (`StrongKeys`) and proxy hooks, where rustls's platform verifier
@@ -429,8 +440,9 @@ this machine: a `-cloud` or `:cloud` name or a reported remote host is refused (
 Linux). Windows and Android have no
 on-device model (`docs/windows-plan.md` §8, `docs/mobile-plan.md`).
 
-The Claude API token lives behind `ai::Secrets` (`get`, `set`, `delete` by service and account;
-`ai::secrets::{store_token, load_token, delete_token}`), never in a file or the database.
+Each API's key lives behind `ai::Secrets` (`get`, `set`, `delete` by service and account;
+`ai::secrets::{store_token, load_token, delete_token}`, under the account
+`assistant::settings::Provider::key_account` names), never in a file or the database.
 `ai::secrets::Keyring` is the Keychain on macOS and iOS, the Credential Manager on Windows and the
 Secret Service over D-Bus on Linux (`oo7`, as `import` already uses). Android uses
 `tarn_mobile_android::Keystore`: the host's `Secrets.java` seals each value with AES-GCM under a key
@@ -473,10 +485,12 @@ space's tabs, folders and groups, the open folders, the active tab, the tab life
 reopen stack, with the sidebar's tab order, number-key slots, cycling, the tab a close selects,
 the tab to show when none is active, new tabs, pin, folder, group and move-to-space commands,
 which space a window reopens on and the private space. Where a new tab goes is one rule,
-`Model::insert_index` (`Model::open_tab` with `Opened::Typed` or `Opened::Link(opener)`): a typed or new
-tab on top of the unpinned tabs with tabs at the side, and at their end with tabs on top
-(`TabPlacement::shown`, so a phone always puts it on top), a tab a link or pop-up opened after its opener and the tabs opened
-from it before, in opening order, in the opener's group; the openers are kept in memory only.
+`Model::insert_index` (`Model::open_tab` with `Opened::Typed` or `Opened::Link(opener)`): with tabs at
+the side every new tab goes on top of the unpinned tabs (`TabPlacement::shown`, so a phone always puts
+it there); with tabs on top or the gestures bar a tab a link or pop-up in a loose unpinned tab opened
+goes after its opener and the tabs opened from it before, in opening order, and any other new tab
+(typed, or a link from a pinned tab, a tile or a folder) at their end. A link's tab
+joins the opener's group; the openers are kept in memory only.
 `browser_core::undo::Stack` (`Model::undo`) is the window's Undo: `Model::push_closed` puts a close on
 the reopen stack and the undo stack, `sidebar::drop_tab` and `sidebar::clean_up` add the move or Clean
 Up they made, and `Model::pop_undo` gives the newest step still undoable; each client runs a `Step`
@@ -545,16 +559,25 @@ rebuild the tab's view, Linux's component takes `reloadFresh`, which ends the vi
 (`webkit_web_view_terminate_web_process`) and reloads, and iOS and Android give the tab a new view
 (gaps in `docs/mobile-plan.md` and `docs/windows-plan.md`).
 
-**Tabs on top:** `browser_core::layout::TabPlacement` (`Side` or `Top`) is each window's own,
-toggled by `shortcuts::Action::ToggleTabsOnTop` (`mod+alt+shift+t`) and the command bar's
-`palette::Command::TabsOnTop`; `TabPlacement::toggled` stores the pick for new windows and `shown`
-keeps phones and the touch layout at the side. `browser_core::sidebar::strip` lists the strip:
+**Tabs on top:** `browser_core::layout::TabPlacement` (`Side`, `Top` or `Gestures`) is each
+window's own: `shortcuts::Action::ToggleTabsOnTop` (`mod+alt+shift+t`) and the command bar's
+`palette::Command::TabsOnTop` toggle the strip, `palette::Command::GesturesBar` the gestures bar,
+and Settings picks any of the three; `TabPlacement::toggled` stores the pick for new windows and
+`shown` keeps phones and the touch layout at the side, and every layout but the desktop's away from
+`Gestures`, as touch has its own Gestures layout. `browser_core::sidebar::strip` lists the strip:
 tiles and pinned tabs (as icons), then the other tabs in the sidebar's order, including every tab of
 a collapsed folder or group, so none is out of reach while the sidebar hides. With tabs on top the
 sidebar hides without forgetting its own setting and no floating sidebar appears at the edge;
 ToggleSidebar brings the side back. macOS and Windows (`crates/app/src/tab_strip.rs`), Linux
 (`tab_strip` in `linux/src/ui.rs`, rows in `Snapshot::strip`) and the iPad Mac layout
 (`strip` in `mobile/app/src/ui/mac/sidebar.rs`) draw it under the toolbar.
+
+**Gestures bar (desktop):** with `TabPlacement::Gestures`, macOS and Windows
+(`crates/app/src/tab_deck.rs`) hide the sidebar and put a bar under the page. Sideways swipes on it
+switch tabs as over the address; a swipe up that `gesture::opens_deck` accepts, or the bar's
+button, opens a deck of cards over the page for the tabs `sidebar::strip` lists, driven from the
+keyboard by `gesture::deck_key`. With tabs on top or behind the gestures bar, a swipe between
+tabs steps through that same list. Linux has no gestures bar yet (`docs/port-backlog.md`, Gestures layout).
 
 **Space switching:** `browser_core::sidebar::slide_start` says where the next space's list starts
 its spring, from where a running slide or drag stands, or `None` under Reduce Motion (macOS and
@@ -641,7 +664,8 @@ system prompt (`Composed::system`); `Composed::user_message` is the user turn a 
 `{page}` names the selection. `tabs::Model::assistant_tabs` is the chat's tab picker: the current
 space's other web tabs the assistant may read, each `awake` only while its view is live; a
 sleeping tab is listed but never woken to be read.
-`settings` keeps the provider (Claude API or Ollama on this computer) and the Ollama model name. `commands::all` lists the built-ins and the profile's own
+`settings` keeps the provider (Claude or OpenAI API, a CLI, or Ollama on this computer), each API's
+model (`models`, `model_id`) and the Ollama model name. `commands::all` lists the built-ins and the profile's own
 (`store` table `ai_commands`, names at most `store::MAX_AI_NAME` bytes without control or invisible
 characters, removed with the profile and by Delete everything). `links::classify` refuses every
 scheme but `http`, `https` and `mailto`, any sign-in parts and local and home-network hosts
@@ -653,8 +677,11 @@ carry with their sizes, the notice and the send and cancel states. `browser_core
 `Command::Ask` and `Command::AskPage` (which also needs a page), offered only when the client sets
 `State::assistant` from `assistant::allowed` and the AI switch (`tabs::Model::assistant_offered`,
 with `assistant_origin` giving the active page's `Origin`). `sidebar::assistant_grouping` and
-`group_as_proposed` are Clean Up's Group with Assistant for a window's current space. Linux, iOS
-and Android share Settings › Extensions & AI, the chat and the grouping run in `tarn_nsh_shared::assistant`
+`group_as_proposed` are Clean Up's Group with Assistant for a window's current space, and
+`assistant_titles`, `retitle_as_proposed` and `tidy_offered` its Tidy Tab Titles for pinned tabs.
+`browser_core::ai_features` holds the switches for what a send may carry beyond the question
+(`AiFeature`), the history pill and `before_send`, which every shell calls before a send or retry.
+Linux, iOS and Android share Settings › Extensions & AI, the chat, the grouping and the renaming run in `tarn_nsh_shared::assistant`
 (`Host` for the shell's store, origin and page text; `Platform` for its secret store, transport
 and whether Ollama works there): providers stream on a background thread and the chat takes what
 arrived once a frame.

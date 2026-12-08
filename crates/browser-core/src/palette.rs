@@ -70,6 +70,8 @@ pub enum Command {
     ToastAction,
     ToggleSidebar,
     TabsOnTop,
+    GesturesBar,
+    TabDeck,
     AutoHideSidebar,
     CompactToolbar,
     SidebarToolbar,
@@ -102,6 +104,7 @@ pub enum Command {
     Memory,
     CloseDuplicates,
     SiteSettings,
+    EditSiteScript,
     ZapElement,
     ToggleSplitView,
     FocusNextPane,
@@ -139,6 +142,7 @@ pub enum Command {
     KeyboardShortcuts,
     Ask,
     AskPage,
+    AskByVoice,
     SetUpTarn,
     OpenInTarn,
     CloseSidePanel,
@@ -150,10 +154,14 @@ pub enum Command {
     AddQuickLink,
     ToggleQuickLinks,
     OpenNotes,
+    OpenEasels,
+    ClipToEasel,
+    RefreshLiveClips,
+    SidebarCalendar,
     OpenSnippets,
 }
 
-pub const COMMANDS: [(&str, &str, Command); 100] = [
+pub const COMMANDS: [(&str, &str, Command); 108] = [
     ("Settings", "preferences options", Command::Settings),
     ("Open File\u{2026}", "local disk html pdf image text document view", Command::OpenFile),
     ("New Tab Group", "group", Command::NewGroup),
@@ -173,6 +181,8 @@ pub const COMMANDS: [(&str, &str, Command); 100] = [
     ("Notification Action", "toast undo reveal restart", Command::ToastAction),
     ("Toggle Sidebar", "show hide", Command::ToggleSidebar),
     ("Tabs on Top", "layout strip horizontal sidebar", Command::TabsOnTop),
+    ("Gestures Bar", "layout bottom swipe trackpad tabs", Command::GesturesBar),
+    ("Show Tab Deck", "overview all tabs cards grid", Command::TabDeck),
     ("Auto-Hide Sidebar", "floating", Command::AutoHideSidebar),
     ("Compact Toolbar", "toggle address", Command::CompactToolbar),
     ("Toolbar in Sidebar", "address navigation back forward layout", Command::SidebarToolbar),
@@ -205,6 +215,7 @@ pub const COMMANDS: [(&str, &str, Command); 100] = [
     ("Show Memory Use", "memory ram cpu energy process task manager usage sleep", Command::Memory),
     ("Close Duplicate Tabs", "same page dedupe clean up", Command::CloseDuplicates),
     ("Site Settings", "shield permissions zoom mute clear data", Command::SiteSettings),
+    ("Edit Site Script", "boost javascript js user script custom code", Command::EditSiteScript),
     ("Zap Element", "hide remove element block", Command::ZapElement),
     ("Open in Split View", "open or close side by side tabs grid four", Command::ToggleSplitView),
     ("Focus Next Pane", "split view switch", Command::FocusNextPane),
@@ -242,6 +253,7 @@ pub const COMMANDS: [(&str, &str, Command); 100] = [
     ("Keyboard Shortcuts", "help keys cheat sheet", Command::KeyboardShortcuts),
     ("Ask Assistant", "ai chat question help", Command::Ask),
     ("Ask About This Page", "ai chat summarize explain page", Command::AskPage),
+    (crate::voice::ASK, "ai chat question microphone speak talk dictate", Command::AskByVoice),
     ("Set Up Tarn Again\u{2026}", "onboarding welcome first run setup tour", Command::SetUpTarn),
     ("Open Mini Window in Tarn", "link other app small float move tab", Command::OpenInTarn),
     ("Close Side Panel", "extension panel hide dock", Command::CloseSidePanel),
@@ -253,6 +265,10 @@ pub const COMMANDS: [(&str, &str, Command); 100] = [
     ("Add Quick Link\u{2026}", "start page new tab site tile favorite", Command::AddQuickLink),
     ("Show or Hide Quick Links", "start page new tab sites tiles favorites", Command::ToggleQuickLinks),
     ("Open Notes", "library write ideas markdown export", Command::OpenNotes),
+    ("Open Easels", "canvas board clips notes collage", Command::OpenEasels),
+    ("Clip to Easel", "capture page screenshot canvas board save", Command::ClipToEasel),
+    (crate::easel::REFRESH, "easel live clips reload update pictures", Command::RefreshLiveClips),
+    ("Calendar in Sidebar", "events today meetings agenda schedule", Command::SidebarCalendar),
     ("Open Snippets", "library text expansion templates signature edit", Command::OpenSnippets),
 ];
 
@@ -278,6 +294,8 @@ pub struct State {
     pub private: bool,
     /// `assistant::allowed` for the active page and the profile's AI switch both say yes.
     pub assistant: bool,
+    /// The device has an on-device speech recogniser (`engine::listen::AVAILABLE`).
+    pub voice: bool,
     pub muted: Option<bool>,
     pub reader: Option<bool>,
     pub custom_title: bool,
@@ -301,6 +319,8 @@ pub struct State {
     pub back: bool,
     pub forward: bool,
     pub quick_links: bool,
+    /// The system has a calendar store the sidebar calendar can read.
+    pub calendar: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -323,13 +343,17 @@ impl State {
             TogglePin => tab && !self.pin_blocked,
             ToggleSplitView => tab && !self.split,
             CloseSplit | FocusNextPane | FocusPreviousPane | SwapPanes | RotateSplitLayout | RemoveFromSplitView => self.split,
-            SaveSnapshot | Snapshots | SetUpTarn | ShareSpace | ShareAllSpaces | ImportSpace | AddQuickLink | OpenNotes | OpenSnippets => !self.private,
+            SaveSnapshot | Snapshots | SetUpTarn | ShareSpace | ShareAllSpaces | ImportSpace | AddQuickLink | OpenNotes | OpenEasels | RefreshLiveClips
+            | OpenSnippets => !self.private,
+            SidebarCalendar => self.calendar && !self.private,
+            ClipToEasel => tab && !self.no_page && !self.private,
             OpenInTarn => self.mini_window,
             CloseSidePanel => self.side_panel,
             MakeLiveFolder => self.live_folder == Some(false),
             OpenLiveSource | StopLiveFolder => self.live_folder == Some(true),
             Ask => self.assistant,
             AskPage => tab && !self.no_page && self.assistant,
+            AskByVoice => self.assistant && self.voice,
             ToggleMute => tab && self.muted.is_some(),
             ResetTitle => tab && self.custom_title,
             RenameTab => tab && self.renamable,
@@ -342,6 +366,7 @@ impl State {
             ForwardHistory => tab && self.forward,
             ToastAction => self.toast.is_some(),
             SiteSettings | ReloadFromOrigin => tab && !self.no_page,
+            EditSiteScript => tab && !self.no_page && !self.private,
             ReloadInChromium | ReloadInWebKit => tab,
             Reader | SaveForLater | CopyLink | CopyCleanLink | CopyMarkdownLink | CopyTitle | ShowQrCode | Share | SavePdf | ZapElement | BookmarkTab
             | TakeScreenshot | DuplicateTab | PictureInPicture => tab,

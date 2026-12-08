@@ -54,13 +54,15 @@ impl Layout {
 
 pub const TABS_SETTING: &str = "layout.tabs";
 
-/// Where a window lists its tabs: in the sidebar, or in a strip across the top with the sidebar
-/// hidden. Each window keeps its own; the last one picked is where new windows start.
+/// Where a window lists its tabs: in the sidebar, in a strip across the top, or behind a gestures
+/// bar at the bottom (desktop), the last two with the sidebar hidden. Each window keeps its own;
+/// the last one picked is where new windows start.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum TabPlacement {
     #[default]
     Side,
     Top,
+    Gestures,
 }
 
 impl TabPlacement {
@@ -68,12 +70,14 @@ impl TabPlacement {
         match self {
             TabPlacement::Side => "side",
             TabPlacement::Top => "top",
+            TabPlacement::Gestures => "gestures",
         }
     }
 
     pub fn load(store: &Store) -> TabPlacement {
         match store.setting(TABS_SETTING).ok().flatten().as_deref() {
             Some("top") => TabPlacement::Top,
+            Some("gestures") => TabPlacement::Gestures,
             _ => TabPlacement::Side,
         }
     }
@@ -84,15 +88,22 @@ impl TabPlacement {
 
     /// The other placement, kept for the windows opened from now on.
     pub fn toggled(self, store: &Store) -> TabPlacement {
-        let next = if self == TabPlacement::Top { TabPlacement::Side } else { TabPlacement::Top };
+        self.toggled_to(TabPlacement::Top, store)
+    }
+
+    /// `to`, or back to the sidebar when the window shows `to` already, kept for the windows
+    /// opened from now on.
+    pub fn toggled_to(self, to: TabPlacement, store: &Store) -> TabPlacement {
+        let next = if self == to { TabPlacement::Side } else { to };
         next.save(store).ok();
         next
     }
 
     /// What a window shows: phones and the touch layout keep their bottom bar, so only a layout
-    /// with a sidebar (desktop, a tablet's Mac layout) puts tabs on top.
+    /// with a sidebar (desktop, a tablet's Mac layout) puts tabs on top; the gestures bar is the
+    /// desktop's, as touch has its own Gestures layout.
     pub fn shown(self, sidebar_layout: bool) -> TabPlacement {
-        if sidebar_layout { self } else { TabPlacement::Side }
+        if sidebar_layout && self != TabPlacement::Gestures { self } else { TabPlacement::Side }
     }
 }
 
@@ -187,6 +198,20 @@ pub fn side_panel_width(width: f32, window: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_gestures_bar_is_kept_and_shown_on_desktop_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("t.db")).unwrap();
+        assert_eq!(TabPlacement::load(&store), TabPlacement::Side);
+        TabPlacement::Gestures.save(&store).unwrap();
+        assert_eq!(TabPlacement::load(&store), TabPlacement::Gestures);
+        assert_eq!(TabPlacement::Gestures.shown(true), TabPlacement::Side, "a tablet's Mac layout has no gestures bar");
+        assert_eq!(TabPlacement::Gestures.toggled(&store), TabPlacement::Top, "Tabs on Top leaves the bar for the strip");
+        assert_eq!(TabPlacement::Top.toggled_to(TabPlacement::Gestures, &store), TabPlacement::Gestures);
+        assert_eq!(TabPlacement::Gestures.toggled_to(TabPlacement::Gestures, &store), TabPlacement::Side, "the bar goes back to the sidebar");
+        assert_eq!(TabPlacement::load(&store), TabPlacement::Side);
+    }
 
     #[test]
     fn a_narrow_window_folds_the_sidebar_away() {

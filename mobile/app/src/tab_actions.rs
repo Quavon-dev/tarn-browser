@@ -110,6 +110,18 @@ impl<D: Platform> Shell<D> {
         self.model.open_tab_order().into_iter().map(|k| (k, heading(k))).collect()
     }
 
+    /// Gives a group (`folder` false) or folder one listed symbol or one emoji, or none for "".
+    pub fn set_icon(&mut self, folder: bool, id: Id, icon: &str) {
+        let store = self.core.store(self.model.private());
+        let saved = if folder { browser_core::icon::set_folder(store, id, icon) } else { browser_core::icon::set_group(store, id, icon) };
+        match saved {
+            Ok(()) => {
+                self.model.reload_space(&self.core);
+            }
+            Err(_) => self.toast_as(browser_core::toast::Tone::Warning, "Use one emoji or a listed symbol".to_owned()),
+        }
+    }
+
     pub fn rename_tab(&mut self, key: TabKey, typed: &str) {
         let page = self.page_shown_title(key);
         bar::rename_tab(&mut self.model, &self.core, key, typed, &page);

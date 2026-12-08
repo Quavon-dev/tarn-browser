@@ -4,6 +4,7 @@
 //! Ad, tracker, cookie-banner, malware, adult-content and pop-up blocking: the switches, the per-site
 //! choices and the verdict the navigation gate asks for on every navigation.
 
+use std::rc::Rc;
 use std::time::Instant;
 
 use browser_core::cert_error::{CertDetails, CertError, CertPage, Problem, Step};
@@ -111,7 +112,17 @@ impl AppCore {
         for rt in self.profiles.borrow().values() {
             self.apply_blocking_to(&rt.data);
         }
+        for (_, data) in self.browse_stores() {
+            self.apply_blocking_to(&data);
+        }
         self.sync_shield();
+    }
+
+    /// The Browse for Me stores still in use, with their profile.
+    fn browse_stores(&self) -> Vec<(Id, Rc<DataStore>)> {
+        let mut stores = self.browse_stores.borrow_mut();
+        stores.retain(|(_, data)| data.strong_count() > 0);
+        stores.iter().filter_map(|(profile, data)| Some((*profile, data.upgrade()?))).collect()
     }
 
     /// Hands Chromium's request filter a fresh copy of its profile's choices; call after any of
@@ -133,10 +144,22 @@ impl AppCore {
         // Every profile and the private space have a Chromium profile of their own on Windows.
         #[cfg(windows)]
         for rt in self.profiles.borrow().values() {
-            let matcher = self.matcher.borrow().only(self.pref(Pref::BlockAds), self.pref(Pref::BlockTrackers), self.pref(Pref::BlockAnnoyances));
-            rt.data.set_shield(browser_core::site::shield(&rt.profile, &rt.overrides, &rt.rules, &self.sets.borrow(), matcher));
+            self.shield_store(&rt.data, rt);
             rt.data.clear_cert_decisions();
         }
+        #[cfg(windows)]
+        for (profile, data) in self.browse_stores() {
+            if let Some(rt) = self.profiles.borrow().get(&(false, profile)) {
+                self.shield_store(&data, rt);
+            }
+        }
+    }
+
+    /// Hands `data`'s Chromium request filter the Shield choices of `rt`'s profile.
+    #[cfg(windows)]
+    pub(crate) fn shield_store(&self, data: &DataStore, rt: &crate::browser::ProfileRuntime) {
+        let matcher = self.matcher.borrow().only(self.pref(Pref::BlockAds), self.pref(Pref::BlockTrackers), self.pref(Pref::BlockAnnoyances));
+        data.set_shield(browser_core::site::shield(&rt.profile, &rt.overrides, &rt.rules, &self.sets.borrow(), matcher));
     }
 
     /// Installs the sets that arrived for categories still switched on and drops those switched

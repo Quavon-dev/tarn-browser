@@ -10,7 +10,9 @@ use engine::tarn_ext::PageKind;
 use serde_json::Value;
 
 use super::{Env, From, Out, REPLY_TIMEOUT, Router, Sender};
-use crate::tarn_ext::manifest::package_path;
+use url::Url;
+
+use crate::tarn_ext::resources;
 
 const REASONS: &[&str] = &[
     "TESTING",
@@ -86,9 +88,14 @@ impl Router {
         }
         let url = map.get("url").and_then(Value::as_str).ok_or("offscreen.createDocument: \"url\" must name a file of the package.")?;
         let installed = self.installs.get(install_id).ok_or("The extension is not running.")?;
-        let (file, tail) = url.split_at(url.find(['?', '#']).unwrap_or(url.len()));
-        let file = package_path(file).filter(|f| tail.len() <= MAX_TAIL && crate::tarn_ext::resources::is_file_inside(&installed.dir, f));
-        let path = file.map(|f| format!("{f}{tail}")).ok_or("offscreen.createDocument: \"url\" must name a file of the package.")?;
+        let base = Url::parse(&resources::base_url(&installed.origin_id)).map_err(|e| e.to_string())?;
+        let url = base.join(url).ok().filter(|u| u.scheme() == base.scheme() && u.host() == base.host());
+        let path = url.and_then(|u| {
+            let tail = format!("{}{}", u.query().map(|q| format!("?{q}")).unwrap_or_default(), u.fragment().map(|f| format!("#{f}")).unwrap_or_default());
+            let file = resources::file_of(&u).filter(|f| tail.len() <= MAX_TAIL && resources::is_file_inside(&installed.dir, f))?;
+            Some(format!("{file}{tail}"))
+        });
+        let path = path.ok_or("offscreen.createDocument: \"url\" must name a file of the package.")?;
         if self.offscreen.contains_key(install_id) {
             return Err("Only a single offscreen document may be created.".to_owned());
         }

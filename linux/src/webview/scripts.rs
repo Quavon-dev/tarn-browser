@@ -22,7 +22,7 @@ pub fn locked(state: &State) -> bool {
     state.level.get() == ShieldLevel::Lockdown || page.as_ref().is_some_and(|p| state.levels.borrow().level(p) == ShieldLevel::Lockdown)
 }
 
-fn run(state: &Rc<State>, body: Option<String>, answer: impl FnOnce(&State, String, String) + 'static) {
+pub(super) fn run(state: &Rc<State>, body: Option<String>, answer: impl FnOnce(&State, String, String) + 'static) {
     let url = state.page.borrow().as_ref().map(Url::to_string).unwrap_or_default();
     let (Some(web), Some(body)) = (state.web().filter(|_| !locked(state)), body) else {
         return answer(state, url, String::new());
@@ -80,6 +80,10 @@ pub fn command(state: &Rc<State>, name: &str, args: &JsonValue) -> bool {
             let body = page.as_ref().filter(|_| max > 0).and_then(|p| page_scripts::page_text_script(p, max));
             run(state, body, move |s, url, text| s.emit("pageText", json!({ "seq": seq, "url": url, "text": text })));
         }
+        "readResultLinks" => {
+            let body = page.as_ref().and_then(page_scripts::result_links_script);
+            run(state, body, move |s, url, text| s.emit("resultLinks", json!({ "seq": seq, "url": url, "text": text })));
+        }
         "findText" => {
             let query = args["query"].as_str().unwrap_or_default();
             let body = (!query.is_empty()).then(|| page_scripts::find_text_script(query));
@@ -122,6 +126,13 @@ pub fn command(state: &Rc<State>, name: &str, args: &JsonValue) -> bool {
             s.emit("mediaState", json!({ "seq": seq, "url": url, "text": browser_core::page_ops::media_answer(&text) }))
         }),
         "media" => run(state, browser_core::page_ops::media_command(args).map(page_scripts::media_command_script), |_, _, _| {}),
+        "readMeet" => run(state, Some(page_scripts::meet_chat_script()), move |s, url, text| {
+            s.emit("meetChat", json!({ "seq": seq, "url": url, "text": browser_core::page_ops::meet_answer(&text) }))
+        }),
+        "sendMeet" => {
+            let body = args["text"].as_str().and_then(browser_core::page_ops::meet_line).map(|line| page_scripts::meet_send_script(&line));
+            run(state, body, move |s, url, text| s.emit("meetChat", json!({ "seq": seq, "url": url, "text": browser_core::page_ops::meet_answer(&text) })));
+        }
         "pick" if args["rect"].as_bool() == Some(true) => {
             run(state, Some(page_scripts::pick_rect_script()), move |s, url, rect| s.emit("picked", json!({ "seq": seq, "url": url, "rect": rect })))
         }
@@ -207,6 +218,25 @@ pub fn apply_styles(state: &State, content: &UserContentManager) {
         content.add_script(&script);
         *state.style_script.borrow_mut() = Some(script);
     }
+}
+
+/// The user's site scripts (S34), each in the top frame of its own host only, in a world of their
+/// own; none in a Lockdown view or for a host at Lockdown. A change applies from the next load.
+pub fn apply_site_scripts(state: &State, content: &UserContentManager) {
+    state.site_script_scripts.take().iter().for_each(|old| content.remove_script(old));
+    if state.level.get() == ShieldLevel::Lockdown {
+        return;
+    }
+    let scripts: Vec<UserScript> = page_scripts::site_scripts(&state.site_scripts.borrow(), &state.levels.borrow())
+        .iter()
+        .map(|(host, source)| {
+            let allow = [format!("http://{host}/*"), format!("https://{host}/*")];
+            let allow: Vec<&str> = allow.iter().map(String::as_str).collect();
+            UserScript::for_world(source, UserContentInjectedFrames::TopFrame, UserScriptInjectionTime::Start, page_scripts::SITE_SCRIPT_WORLD, &allow, &[])
+        })
+        .collect();
+    scripts.iter().for_each(|s| content.add_script(s));
+    *state.site_script_scripts.borrow_mut() = scripts;
 }
 
 pub fn apply_page_scripts(state: &State, content: &UserContentManager) {

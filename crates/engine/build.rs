@@ -5,14 +5,20 @@ use std::env;
 use std::path::PathBuf;
 use std::process::Command;
 
-/// Compiles the Swift shims the enabled features need into static libraries: `translation` and
-/// `foundation-models`, each for macOS and iOS. The Swift runtime ships with both systems; each
-/// framework is weak-linked, since it exists only from macOS 15 (Translation) or 26 / iOS 26.
+/// Compiles the Swift shims into static libraries for macOS and iOS: the voice question's
+/// recogniser always, `translation` and `foundation-models` when those features are on. The Swift
+/// runtime ships with both systems; those two frameworks are weak-linked, since they exist only
+/// from macOS 15 (Translation) or 26 / iOS 26.
 fn main() {
+    println!("cargo:rerun-if-changed=src/listen.swift");
     println!("cargo:rerun-if-changed=src/translation.swift");
     println!("cargo:rerun-if-changed=src/foundation_models.swift");
     println!("cargo:rerun-if-env-changed=MACOSX_DEPLOYMENT_TARGET");
     println!("cargo:rerun-if-env-changed=IPHONEOS_DEPLOYMENT_TARGET");
+    if !matches!(env::var("CARGO_CFG_TARGET_OS").as_deref(), Ok("macos" | "ios")) {
+        return;
+    }
+    swift("listen", "TarnListen", "Speech");
     if env::var_os("CARGO_FEATURE_TRANSLATION").is_some() {
         swift("translation", "TarnTranslation", "Translation");
     }

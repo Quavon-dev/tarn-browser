@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use browser_core::media::Control;
-use browser_core::page_ops::MediaState;
+use browser_core::page_ops::{MediaState, MeetChat};
 use browser_core::tabs::TabKey;
 use serde_json::json;
 
@@ -12,6 +12,35 @@ impl Browser {
     pub(super) fn ask_media(&mut self, key: TabKey) {
         self.requests.retain(|_, r| *r != Request::Media(key));
         self.ask(key, Request::Media(key), "readMedia", json!({}));
+        self.requests.retain(|_, r| *r != Request::Meet(key));
+        if self.meet_allowed(key) {
+            self.ask(key, Request::Meet(key), "readMeet", json!({}));
+        } else if self.meet.as_ref().is_some_and(|(k, _)| *k == key) {
+            self.meet = None;
+        }
+    }
+
+    /// The tab shows a Meet call Tarn's Meet script may read (S37).
+    fn meet_allowed(&self, key: TabKey) -> bool {
+        let url = self.tab_url(key).unwrap_or_default();
+        browser_core::page_ops::meet_chat_allowed(&url, key.private, self.level_for(key, &url))
+    }
+
+    pub(super) fn meet_answered(&mut self, key: TabKey, text: &str) {
+        self.meet = MeetChat::parse(text).map(|chat| (key, chat));
+    }
+
+    /// The Meet chat under the mini-player, with the tab it shows.
+    pub fn meet_chat(&self) -> Option<(TabKey, Vec<(String, String)>)> {
+        let shown = self.mini_player()?.0;
+        self.meet.as_ref().filter(|(k, _)| *k == shown).map(|(key, chat)| (*key, chat.lines.clone()))
+    }
+
+    /// Sends a line the user typed under the mini-player to `key`'s Meet call, which answers its chat.
+    pub fn send_meet(&mut self, key: TabKey, text: &str) {
+        let Some(line) = browser_core::page_ops::meet_line(text).filter(|_| self.meet_allowed(key)) else { return };
+        self.requests.retain(|_, r| *r != Request::Meet(key));
+        self.ask(key, Request::Meet(key), "sendMeet", json!({ "text": line }));
     }
 
     pub(super) fn media_answered(&mut self, key: TabKey, text: &str) {
@@ -37,6 +66,7 @@ impl Browser {
         }
         if let Some(key) = self.player.tab().filter(|k| !self.model.lifecycle.live().any(|l| l == *k)) {
             self.player.forget(key);
+            self.meet.take_if(|(k, _)| *k == key);
         }
     }
 

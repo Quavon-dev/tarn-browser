@@ -16,6 +16,12 @@ fn active_page(ui: Ui) -> Option<(TabKey, (f64, f64))> {
     (w > 0. && h > 0.).then(|| (key, (f64::from(w) / zoom, f64::from(h) / zoom)))
 }
 
+pub(super) fn clip_to_easel(ui: Ui) {
+    if let Some((_, page)) = active_page(ui) {
+        act(ui, |b| b.clip_to_easel(page));
+    }
+}
+
 pub(super) fn capture_element(ui: Ui) {
     if let Some((_, page)) = active_page(ui) {
         act(ui, |b| b.capture_element(page));
@@ -36,6 +42,11 @@ pub(super) fn open(ui: Ui, purpose: Purpose) {
 }
 
 pub(super) fn shown(ui: Ui, key: TabKey, data: &JsonValue) {
+    if read(ui, |b| b.clip.as_ref().is_some_and(|c| c.answers(key, data["seq"].as_u64()))) == Some(true) {
+        return act(ui, |b| {
+            b.clip_shown(key, data);
+        });
+    }
     let mut failed = false;
     ui.page_overlay.update(|o| failed = o.as_mut().and_then(|o| o.shown(key, data["seq"].as_u64(), data["png"].as_str())) == Some(false));
     if failed {

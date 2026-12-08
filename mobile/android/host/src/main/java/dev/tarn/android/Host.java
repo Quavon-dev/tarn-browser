@@ -95,6 +95,46 @@ final class Host {
         LINKS.addLast(url);
     }
 
+    static int translates() {
+        return Translation.available() ? 1 : 0;
+    }
+
+    static String preferredLanguages() {
+        return Translation.preferredLanguages();
+    }
+
+    static String languageName(String code) {
+        return Translation.languageName(code);
+    }
+
+    static String startTranslation(String texts, String source, String target) {
+        return Translation.start(texts, source, target);
+    }
+
+    static String translation(String request) {
+        return Translation.answer(request);
+    }
+
+    static int calendarAccess() {
+        return Calendars.access();
+    }
+
+    static int askCalendar() {
+        return Calendars.ask();
+    }
+
+    static int calendarAnswer() {
+        return Calendars.answer();
+    }
+
+    static int calendarOffset(String seconds) {
+        return Calendars.utcOffset(seconds);
+    }
+
+    static String calendarEvents(String from, String to) {
+        return Calendars.events(from, to);
+    }
+
     /** 1 on a tablet, where a link from another app may open in a mini window ({@link MiniActivity}). */
     static int miniWindows() {
         return app != null && app.getResources().getConfiguration().smallestScreenWidthDp >= 600 ? 1 : 0;
@@ -522,6 +562,10 @@ final class Host {
 
     static byte[] folderRead(String tree, String name, int max) throws IOException {
         return Folders.read(tree, name, max);
+    }
+
+    static void folderCopy(String tree, String dest, int maxEntries, int maxDepth, long maxBytes) throws IOException {
+        Folders.copy(tree, dest, maxEntries, maxDepth, maxBytes);
     }
 
     static void folderWrite(String tree, String name, byte[] bytes) throws IOException {

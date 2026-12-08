@@ -28,7 +28,8 @@ feeds ("Signing in CI") and publishes a GitHub release with:
   `packaging/windows/install.ps1` (text substitution only): it names this release's installer and
   portable zip with their SHA-256 and refuses a download that differs.
 - `tarn_<version>_<distribution>_amd64.deb` (Debian, Ubuntu), the Fedora `.rpm` and the Arch
-  `.pkg.tar.zst`, each built in a clean container by `linux/packaging/build-all.sh`.
+  `.pkg.tar.zst`, and the portable `tarn-<version>-linux-x86_64.tar.gz`, each built in a clean container
+  by `linux/packaging/build-all.sh`.
 - `Tarn-<tag>-ios-unsigned.zip` (`nsh package --target ios`, built with Xcode 26.3 and the iOS 26 SDK; the bundle
   carries `PrivacyInfo.xcprivacy` from `mobile/ios` and the toolchain's `DT*` Info.plist keys),
   `Tarn-<tag>-android-unsigned.aab` (`bundleRelease`, for Google Play): unsigned build outputs.

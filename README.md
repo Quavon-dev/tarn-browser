@@ -46,7 +46,7 @@ Linux, iOS and Android.
 
 > [!NOTE]
 > **Pre-1.0:** features, settings and stored data can change between releases.
-> **Coming from Arc?** Tarn imports its spaces, pinned tabs and folders: [move from Arc](https://tarnbrowser.com/guides/move-from-arc).
+> **Coming from Arc?** Tarn imports its spaces with their pinned and open tabs and folders, Favorites as tiles and Air Traffic Control rules: [move from Arc](https://tarnbrowser.com/guides/move-from-arc).
 
 
 ## Screenshots
@@ -161,7 +161,8 @@ Linux, iOS and Android.
   shortcuts.
 - **A shortcut for nearly everything,** most of them rebindable in the Keyboard Shortcuts sheet;
   <kbd>⌘</kbd><kbd>/</kbd> or Keyboard Shortcuts in the command bar opens it.
-- **Tabs that stay out of the way:** vertical tabs or tabs on top, pinned tabs that remember their
+- **Tabs that stay out of the way:** vertical tabs, tabs on top or a gestures bar with a deck of
+  tab cards, pinned tabs that remember their
   page, tiles, folders, tab groups, Split View with up to four tabs, link peek and a mini window for
   links from other apps. Unused tabs sleep, and the heaviest background tabs sleep once they use
   over 1 GB.
@@ -197,8 +198,8 @@ Linux, iOS and Android.
 
 ### Assistant and library
 
-- **AI only when you ask:** an assistant that reads the page with you, through the Claude API, your
-  own Claude Code or Codex CLI on desktop, the system's on-device model where it can answer or, on
+- **AI only when you ask:** an assistant that reads the page with you, through the Claude or OpenAI
+  API with your own key, your own Claude Code or Codex CLI on desktop, the system's on-device model where it can answer or, on
   desktop, Ollama on your own computer. On desktop, agents can browse in a window of their own over
   MCP (`tarn --mcp`) or shell commands (`tarn help`). Both are off until you turn them on in
   Settings › Extensions & AI, and Tarn asks before each agent and site.
@@ -206,6 +207,9 @@ Linux, iOS and Android.
   profile. On desktop, import history and bookmarks from Firefox, Chrome and other Chromium
   browsers, and cookies from Firefox everywhere and from Chromium browsers on macOS and Linux.
   History, notes, cookies, passwords and site data never sync.
+- **Easels**: canvases of notes and clips of the pages you visit, per profile and on this device
+  only. Clip to Easel takes the visible page; never in a private space, a burner tab
+  or on a Lockdown page.
 - **Extensions** from the official [catalog](https://extensions.tarnbrowser.com), installed only
   after Tarn has checked the signed catalog and you have confirmed.
 
@@ -216,7 +220,7 @@ Linux, iOS and Android.
 |---|---|---|---|
 | **macOS** | [DMG](https://github.com/Quavon-dev/tarn-browser/releases/latest) or `brew install --cask quavon-dev/tarn/tarn` | macOS 14+, Apple silicon | WebKit (Chromium optional) |
 | **Windows** | [Setup or portable zip](https://github.com/Quavon-dev/tarn-browser/releases) (unsigned preview) | Windows 10 or 11, x64 | Chromium |
-| **Linux** | `.deb`, `.rpm`, Arch package, AUR, apt and dnf repositories ([releases](https://github.com/Quavon-dev/tarn-browser/releases)) | Debian 13, Ubuntu 26.04, Fedora 43 or Arch | WebKitGTK 6.0 |
+| **Linux** | `.deb`, `.rpm`, Arch package, portable `.tar.gz`, AUR, apt and dnf repositories ([releases](https://github.com/Quavon-dev/tarn-browser/releases)) | Debian 13, Ubuntu 26.04, Fedora 43 or Arch | WebKitGTK 6.0 |
 | **iPhone, iPad** | [TestFlight](https://testflight.apple.com/join/UgTccKWV) (in testing) | iOS 17+ | WKWebView |
 | **Android** | [Google Play testing](https://play.google.com/apps/testing/de.quavon.tarn) (in testing) | Android 9+ | System WebView |
 

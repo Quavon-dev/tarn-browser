@@ -1,0 +1,1 @@
+{"version":1,"rules":[{"id":"r","destination":{"space":{"_0":{"space":{"_0":"s"}}}},"sourceComponents":[{"id":"c","componentType":{"urlMatch":{"_0":{"contains":{}},"_1":"meet.example.com"}}}]}]}

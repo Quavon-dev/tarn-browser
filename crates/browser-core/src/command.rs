@@ -300,6 +300,7 @@ pub const GLYPHS: &[(&str, &str)] = &[
     ("Close Window", "close"),
     ("Enter or Exit Full Screen", "app-window"),
     ("Ask", "sparkles"),
+    (crate::voice::ASK, "mic"),
     ("Import Browser Data", "folder-open"),
     ("Import Space", "folder-open"),
     ("Archived Tabs", "archive"),

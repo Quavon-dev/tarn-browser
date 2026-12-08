@@ -158,29 +158,47 @@ final class Extensions {
     }
 
     /**
-     * Runs {@code scripts} in order in the top frame's document of {@code world}; {@code done} gets the last
-     * one's string value, or null when nothing ran or a script threw.
+     * Runs {@code scripts} in order in the top frame's document of {@code world}, and {@code subframes} in each
+     * subframe the gate approved that {@code only} names (every one for null); {@code done} gets
+     * {@code [frame, text]} for each, the last script's string value there, or null when a script threw.
      */
-    void run(String world, List<String> scripts, java.util.function.Consumer<String> done) {
+    void run(String world, List<String> scripts, List<String> subframes, Set<Long> only, java.util.function.Consumer<List<List<Object>>> done) {
         Frames known = frames.get(world);
-        JavaScriptReplyProxy proxy = known == null || !worlds.containsKey(world) || !owner.runs() ? null : known.proxies.get(0L);
-        if (proxy == null || scripts.isEmpty()) {
-            done.accept(null);
+        boolean runs = known != null && worlds.containsKey(world) && owner.runs();
+        Map<Long, List<String>> targets = new LinkedHashMap<>();
+        if (runs && !scripts.isEmpty() && known.proxies.get(0L) != null) targets.put(0L, scripts);
+        if (runs && !subframes.isEmpty()) {
+            for (Long id : known.approved) {
+                if (id != 0 && (only == null || only.contains(id)) && known.proxies.get(id) != null) targets.put(id, subframes);
+            }
+        }
+        List<List<Object>> results = new ArrayList<>();
+        if (targets.isEmpty()) {
+            done.accept(results);
             return;
         }
-        for (int i = 0; i < scripts.size(); i++) {
-            boolean last = i == scripts.size() - 1;
-            proxy.executeJavaScript(scripts.get(i), !last ? IGNORED : new WebViewOutcomeReceiver<>() {
-                @Override
-                public void onResult(String result) {
-                    done.accept(text(result));
-                }
+        int[] left = {targets.size()};
+        for (Map.Entry<Long, List<String>> target : targets.entrySet()) {
+            JavaScriptReplyProxy proxy = known.proxies.get(target.getKey());
+            java.util.function.Consumer<String> answer = result -> {
+                results.add(java.util.Arrays.asList(target.getKey(), result));
+                if (--left[0] == 0) done.accept(results);
+            };
+            List<String> list = target.getValue();
+            for (int i = 0; i < list.size(); i++) {
+                boolean last = i == list.size() - 1;
+                proxy.executeJavaScript(list.get(i), !last ? IGNORED : new WebViewOutcomeReceiver<>() {
+                    @Override
+                    public void onResult(String result) {
+                        answer.accept(text(result));
+                    }
 
-                @Override
-                public void onError(JavaScriptExecutionException error) {
-                    done.accept(null);
-                }
-            });
+                    @Override
+                    public void onError(JavaScriptExecutionException error) {
+                        answer.accept(null);
+                    }
+                });
+            }
         }
     }
 

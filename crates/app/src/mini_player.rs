@@ -8,16 +8,20 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use browser_core::media::{Control, POLL};
-use browser_core::page_ops::MediaState;
+use browser_core::page_ops::{MediaState, MeetChat};
 use engine::page_scripts::PipMode;
 use futures::StreamExt;
 use futures::channel::mpsc;
 use gpui::prelude::FluentBuilder;
-use gpui::{AnyElement, Context, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Task, Window, div, px};
-use ui::controls::{icon_button, surface, tab_stop, tooltip};
+use gpui::{
+    AnyElement, AppContext, Context, Entity, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Subscription,
+    Task, Window, div, px,
+};
+use ui::controls::{field, icon_button, surface, tab_stop, tooltip};
 use ui::icon::{ICON, Icon, icon};
 use ui::motion::{GROW, pop_in, transition};
 use ui::text::OneLine;
+use ui::text_input::{TextInput, TextInputEvent};
 use ui::theme::{TEXT_SMALL, Theme};
 
 use crate::browser::{Browser, TabKey};
@@ -58,7 +62,15 @@ pub struct MiniPlayer {
     /// A tab whose video came back from Picture in Picture by its button, to show on the next frame.
     returned: Option<TabKey>,
     ending: RefCell<Ending>,
+    /// The chat of a Meet call whose tab the card shows (S37), and the field to answer it.
+    chat: Option<(TabKey, MeetChat)>,
+    chat_input: Option<(TabKey, Entity<TextInput>, Subscription)>,
+    /// The latest read or send asked of the chat; an older answer is dropped.
+    chat_asked: u64,
 }
+
+/// The chat lines the card shows under a Meet call.
+const CHAT_SHOWN: usize = 3;
 
 impl Browser {
     /// Asks `key`'s page for its media once and shows the answer.
@@ -66,6 +78,7 @@ impl Browser {
         let Some(view) = self.views.get(&key) else { return };
         let (weak, (tx, mut rx)) = (Rc::downgrade(view), mpsc::unbounded());
         view.media_state(move |raw| drop(tx.unbounded_send(raw)));
+        self.ask_meet(key, cx);
         cx.spawn(async move |this, cx| {
             let Some(raw) = rx.next().await else { return };
             this.update(cx, |b, cx| {
@@ -84,6 +97,68 @@ impl Browser {
             .ok();
         })
         .detach();
+    }
+
+    /// The view of `key` when it shows a Meet call Tarn's Meet script may read (S37).
+    fn meet_view(&self, key: TabKey) -> Option<&Rc<engine::WebView>> {
+        let view = self.views.get(&key)?;
+        let url = view.url()?.to_string();
+        browser_core::page_ops::meet_chat_allowed(&url, key.private, self.level_for_tab(key, &url)).then_some(view)
+    }
+
+    /// Asks `key`'s Meet call for its chat, with its media; any other page has none.
+    fn ask_meet(&mut self, key: TabKey, cx: &mut Context<Self>) {
+        let Some(view) = self.meet_view(key) else {
+            if self.mini_player.chat.take_if(|(k, _)| *k == key).is_some() {
+                cx.notify();
+            }
+            return;
+        };
+        let (weak, (tx, rx)) = (Rc::downgrade(view), mpsc::unbounded());
+        view.meet_chat(move |raw| drop(tx.unbounded_send(raw)));
+        self.await_meet(key, weak, rx, cx);
+    }
+
+    /// Shows the chat a read or a send of `key`'s view answers, while the view is still the tab's.
+    fn await_meet(&mut self, key: TabKey, weak: std::rc::Weak<engine::WebView>, mut rx: mpsc::UnboundedReceiver<String>, cx: &mut Context<Self>) {
+        self.mini_player.chat_asked += 1;
+        let asked = self.mini_player.chat_asked;
+        cx.spawn(async move |this, cx| {
+            let Some(raw) = rx.next().await else { return };
+            this.update(cx, |b, cx| {
+                if b.same_view(key, &weak) && b.mini_player.chat_asked == asked {
+                    b.meet_answered(key, &raw, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Keeps `key`'s chat, with a field of its own: a line typed for one call never goes to another.
+    fn meet_answered(&mut self, key: TabKey, raw: &str, cx: &mut Context<Self>) {
+        self.mini_player.chat = MeetChat::parse(raw).map(|chat| (key, chat));
+        if self.mini_player.chat.is_some() && self.mini_player.chat_input.as_ref().is_none_or(|(k, ..)| *k != key) {
+            let input = cx.new(|cx| TextInput::new("Message the call", cx).tab_stop());
+            let sub = cx.subscribe(&input, move |b, _, event: &TextInputEvent, cx| {
+                if matches!(event, TextInputEvent::Submit) {
+                    b.send_meet(key, cx);
+                }
+            });
+            self.mini_player.chat_input = Some((key, input, sub));
+        }
+        cx.notify();
+    }
+
+    /// Sends the line the user typed under the card to `key`'s Meet call.
+    fn send_meet(&mut self, key: TabKey, cx: &mut Context<Self>) {
+        let Some(input) = self.mini_player.chat_input.as_ref().filter(|(k, ..)| *k == key).map(|(_, input, _)| input.clone()) else { return };
+        let Some(line) = browser_core::page_ops::meet_line(input.read(cx).text()) else { return };
+        let Some(view) = self.meet_view(key) else { return };
+        let (weak, (tx, rx)) = (Rc::downgrade(view), mpsc::unbounded());
+        view.meet_send(&line, move |raw| drop(tx.unbounded_send(raw)));
+        input.update(cx, |input, cx| input.set_text("", cx));
+        self.await_meet(key, weak, rx, cx);
     }
 
     /// One timer while the shown media plays; none otherwise.
@@ -107,6 +182,8 @@ impl Browser {
     /// Picture comes back out, since the tab closes or shows in another window.
     pub(crate) fn forget_media(&mut self, key: TabKey) {
         self.mini_player.player.forget(key);
+        self.mini_player.chat.take_if(|(k, _)| *k == key);
+        self.mini_player.chat_input.take_if(|(k, ..)| *k == key);
         if self.mini_player.auto_pip.take(key) {
             self.exit_pip(key);
         }
@@ -244,7 +321,17 @@ pub(crate) fn render(b: &Browser, cx: &mut Context<Browser>) -> Option<AnyElemen
         .child(div().flex_1().min_w_0().text_size(px(TEXT_SMALL)).one_line(title.clone()))
         .tooltip(tooltip(title, None))
         .when(live, |d| d.on_click(cx.listener(move |b, _, window, cx| b.open_media_tab(key, window, cx))));
-    let card = surface(Theme::radius_panel()).mx_2().mb_1p5().pl_2().pr_0p5().py_0p5().flex().items_center().gap_1().child(open).children(buttons);
+    let row = div().flex().items_center().gap_1().child(open).children(buttons);
+    let chat = b.mini_player.chat.as_ref().filter(|(k, _)| live && *k == key).zip(b.mini_player.chat_input.as_ref().filter(|(k, ..)| *k == key)).map(
+        |((_, chat), (_, input, _))| {
+            let lines = chat.lines.iter().skip(chat.lines.len().saturating_sub(CHAT_SHOWN)).map(|(who, said)| {
+                let line = if who.is_empty() { said.clone() } else { format!("{who}: {said}") };
+                div().text_size(px(TEXT_SMALL)).text_color(Theme::muted()).one_line(SharedString::from(line))
+            });
+            div().pr_1p5().pb_1().flex().flex_col().gap_0p5().children(lines).child(field(false).px_1p5().py_0p5().child(input.clone()))
+        },
+    );
+    let card = surface(Theme::radius_panel()).mx_2().mb_1p5().pl_2().pr_0p5().py_0p5().flex().flex_col().child(row).children(chat);
     let card = pop_in(card, ("mini-player", key.id as u64), reduce);
     let card = transition("mini-player-height", live as u8 as f32, GROW, div().child(card), |d, t| {
         if t < 1. { d.overflow_hidden().max_h(px(HEIGHT * t)).opacity(t) } else { d }

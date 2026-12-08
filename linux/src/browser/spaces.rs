@@ -46,7 +46,7 @@ impl Browser {
         self.sync_shared();
         let ids = match result {
             Ok(ids) => ids,
-            Err((_, notice)) => return self.show_toast_as(browser_core::toast::Tone::Warning, notice, None),
+            Err(notice) => return self.show_toast_as(browser_core::toast::Tone::Warning, notice, None),
         };
         let Some(&id) = ids.first() else { return };
         if let Some(ix) = self.model.spaces.iter().position(|s| !s.private && s.space.id == id) {

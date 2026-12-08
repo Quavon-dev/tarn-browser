@@ -4,6 +4,7 @@
 //! Android pieces of the Tarn mobile app: the JNI calls `tarn.webview` makes for navigation and
 //! Shield decisions, the bridge back to the Java host, and `Data`, the `WebsiteData` for Android.
 
+pub mod calendar;
 mod data;
 pub mod folders;
 mod host;
@@ -237,10 +238,29 @@ pub extern "system" fn Java_dev_tarn_android_Native_pageTextScript(mut env: JNIE
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_tarn_android_Native_resultLinksScript(mut env: JNIEnv, _: JClass, page: JString) -> jstring {
+    let script = string(&mut env, &page).and_then(|p| url::Url::parse(&p).ok()).and_then(|u| engine::page_scripts::result_links_script(&u));
+    java_string(&mut env, script)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_tarn_android_Native_browseMayLoad(mut env: JNIEnv, _: JClass, url: JString, site: jint) -> jboolean {
+    let url = string(&mut env, &url).and_then(|u| url::Url::parse(&u).ok());
+    url.is_some_and(|u| browser_core::browse::Browse::may_load(&u, |_| policy::level(site))).into()
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_tarn_android_Native_pageSourceScript(mut env: JNIEnv, _: JClass, page: JString) -> jstring {
     let script = string(&mut env, &page)
         .and_then(|p| url::Url::parse(&p).ok())
         .and_then(|u| engine::page_scripts::page_source_script(&u, engine::page_scripts::SOURCE_MAX_CHARS));
+    java_string(&mut env, script)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_tarn_android_Native_jsonTextScript(mut env: JNIEnv, _: JClass, page: JString) -> jstring {
+    let script =
+        string(&mut env, &page).and_then(|p| url::Url::parse(&p).ok()).and_then(|u| engine::page_scripts::json_text_script(&u, devkit::json_view::MAX_BYTES));
     java_string(&mut env, script)
 }
 
@@ -269,6 +289,12 @@ pub extern "system" fn Java_dev_tarn_android_Native_picker(mut env: JNIEnv, _: J
 pub extern "system" fn Java_dev_tarn_android_Native_insertTextScript(mut env: JNIEnv, _: JClass, text: JString) -> jstring {
     let script = string(&mut env, &text).filter(|t| t.len() <= browser_core::snippets::MAX_SNIPPET).map(|t| engine::page_scripts::insert_text_script(&t));
     java_string(&mut env, script)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_tarn_android_Native_translationStep(mut env: JNIEnv, _: JClass, args: JString) -> jstring {
+    let step = string(&mut env, &args).and_then(|a| serde_json::from_str(&a).ok()).and_then(|a| engine::translation::Step::from_args(&a));
+    java_string(&mut env, step.map(|s| s.script()))
 }
 
 #[unsafe(no_mangle)]
@@ -442,6 +468,33 @@ pub extern "system" fn Java_dev_tarn_android_Native_tarnPageScript(
     let levels = engine::view_policy::Levels::parse(&levels, policy::level(fallback));
     let script = string(&mut env, &source).and_then(|source| engine::page_scripts::tarn_page_script(source, policy::level(view), &levels));
     java_string(&mut env, script)
+}
+
+/// The user's site scripts as host, script, host, script…: none in a view at Lockdown, none for a
+/// host at Lockdown.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_tarn_android_Native_siteScripts(
+    mut env: JNIEnv,
+    _: JClass,
+    scripts: JString,
+    view: jint,
+    levels: JString,
+    fallback: jint,
+) -> jobjectArray {
+    let levels = string(&mut env, &levels).and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
+    let levels = engine::view_policy::Levels::parse(&levels, policy::level(fallback));
+    let scripts = string(&mut env, &scripts).and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
+    let flat: Vec<String> = if policy::level(view) == shield::ShieldLevel::Lockdown {
+        Vec::new()
+    } else {
+        engine::page_scripts::site_scripts(&engine::page_scripts::site_scripts_prop(&scripts), &levels).into_iter().flat_map(|(h, s)| [h, s]).collect()
+    };
+    java_strings(&mut env, &flat)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_tarn_android_Native_siteScriptWorld(mut env: JNIEnv, _: JClass) -> jstring {
+    java_string(&mut env, Some(engine::page_scripts::SITE_SCRIPT_WORLD.to_owned()))
 }
 
 #[unsafe(no_mangle)]

@@ -160,9 +160,9 @@ mod tests {
     fn token_never_in_debug_output() {
         let token = || ApiToken::new(SECRET.into());
         let secrets = crate::secrets::tests::Memory::default();
-        crate::secrets::store_token(&secrets, &token()).unwrap();
+        crate::secrets::store_token(&secrets, "anthropic-api-token", &token()).unwrap();
         let outputs = [
-            format!("{:?}", crate::secrets::load_token(&secrets)),
+            format!("{:?}", crate::secrets::load_token(&secrets, "anthropic-api-token")),
             format!("{:?}", crate::error::AiError::Secrets("x".into())),
             format!("{:?}", token()),
             format!("{:#?}", ClaudeApi::new(token(), Some("m".into()), Arc::new(UreqTransport))),

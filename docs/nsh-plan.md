@@ -156,7 +156,9 @@ Gaps, with their reason:
   in the top frame: content scripts with `all_frames` run (JS and CSS) in a subframe only when
   the gate grants that frame's own host, but their `chrome.runtime` and `chrome.storage` calls
   reject with "The message could not be sent." and `tabs.sendMessage` reaches only the main
-  frame (`linux/src/webview/ext_display_tests.rs`, cross-site frame test). The world's message
+  frame (`linux/src/webview/ext_display_tests.rs`, cross-site frame test). For the same reason
+  `scripting.executeScript`, `insertCSS` and `removeCSS` run only in the top frame: a call that
+  names only subframes runs nothing and fails, and `allFrames` reaches the top frame alone. The world's message
   handler itself is registered for the whole view, so the main frame's transport makes a random
   token per document, posts it first and prefixes every message with it; the shell takes the
   first token after each main-frame commit and drops any message without it, so a subframe's
@@ -239,6 +241,15 @@ tests use a test-signed bundle and no network).
   container of its distribution and installed and started in another (Debian 13, Ubuntu 26.04
   and Fedora 43 on arm64, Arch on emulated x86_64; `linux/evidence/README.md`). Not built:
   amd64 `.deb`/`.rpm`. The `PKGBUILD` checksum is `SKIP` until the `v0.1.0` tag exists.
+- **Portable download:** `tarn-<version>-linux-<arch>.tar.gz` (`build-all.sh portable`, built in
+  Debian 13 so its glibc floor is the oldest of the supported distributions) holds `tarn`,
+  `tarn-cli-bridge`, the `tarn-portable` marker and the licences. Unpacked into a folder the user
+  owns and others cannot write, it keeps all its data in `Data` there (`browser_core::portable_dir`).
+  It does not bundle WebKitGTK 6.0: it runs on the distribution's, as the packages do. A bundled
+  engine would get its security fixes only with Tarn's releases instead of the distribution's
+  updates, and WebKitGTK starts its web and network processes from paths fixed when it was built,
+  so a copy inside the folder would need its own patched build. A system without WebKitGTK 6.0
+  installs it from its package manager (`libwebkitgtk-6.0-4`, `webkitgtk6.0`, `webkitgtk-6.0`).
 - **CI:** job `linux` in `.github/workflows/ci.yml` runs in a `fedora:43` container
   (pinned by digest) on `ubuntu-24.04`: `cargo clippy --all-targets` and `cargo test` in `linux/`, then
   the WebKitGTK display tests under Xvfb (`linux/scripts/display-tests.sh`, which `test-display.sh` now
@@ -370,12 +381,12 @@ icons and brand mark are `crates/ui`'s own files. Deviations:
   place of snapshots, or step down the tab list when the Keyboard Shortcuts sheet's Ctrl+Tab choice says so.
   NSH 0.5 reports no key release, so the shell asks GDK whether Ctrl is still held and switches
   once it is not (`linux/src/ui/switcher.rs`); Return or a click switches, Esc cancels.
-- A two-finger horizontal swipe over the sidebar switches to the previous or next space, never
-  towards one that does not exist (`linux/src/browser/swipe.rs`, through NSH `on_wheel` point
-  deltas; mouse wheel lines are ignored). A gesture ends after 200 ms without scrolling and the
-  list does not yet follow the fingers and spring back as with macOS `gestures::follow`, because
-  NSH 0.5 does not pass GDK's scroll-stop event to `on_wheel` (`docs/port-backlog.md`). The direction follows the content, so it matches
-  the fingers with natural scrolling on. Settings › Browsing › Tabs › Touchpad gestures turns it off
+- A two-finger horizontal swipe over the sidebar moves the space list with the fingers and, when
+  they lift, lands on the previous or next space or springs back, never towards one that does not
+  exist (`browser_core::sidebar::WheelPan` over the `Pan` macOS uses; `linux/src/browser/swipe.rs`, through NSH
+  `on_wheel` point deltas; mouse wheel lines are ignored). NSH 0.5 does not pass GDK's scroll-stop
+  event to `on_wheel`, so a gesture ends after 200 ms without scrolling. The direction follows the
+  content, so it matches the fingers with natural scrolling on. Settings › Browsing › Tabs › Touchpad gestures turns it off
   (`browser_core::prefs::GESTURES`, on by default as on macOS).
 - Settings › Browsing › Tabs also has "New tab opens" and "After closing a tab" from `browser_core::prefs`,
   with the macOS defaults.
@@ -395,8 +406,11 @@ icons and brand mark are `crates/ui`'s own files. Deviations:
   "Screenshot saved" with Show in Folder, through the component's `screenshot` command
   (`webkit_web_view_get_snapshot`, `docs/shared-core.md` §1).
 - A PDF opened as the page shows in WebKitGTK's PDF.js viewer where the distribution's WebKitGTK
-  is built with it, and downloads otherwise (`decide_response`); checked on Fedora 43 (WebKitGTK
-  2.54), not yet on the Debian, Ubuntu and Arch packages. The viewer's save button hands WebKit the
+  is built with it, and downloads otherwise (`decide_response`). The packages of Fedora 43 (WebKitGTK
+  2.54), Debian 13 (2.54.3), Ubuntu 26.04 (2.52.6) and Arch (2.54.4, emulated x86_64) all show it in
+  the viewer and save it under its name (display test
+  `a_pdf_shown_in_the_page_saves_from_the_viewer_under_its_name_with_no_new_request`, checked
+  2026-12-07). The viewer's save button hands WebKit the
   document it already holds as a `blob:` download, so it saves into Downloads with no new request,
   under the per-tab download limit. As on macOS only a PDF shown as the page itself is saved, not one
   the viewer shows in a frame (S11).
@@ -459,18 +473,16 @@ Extensions & AI, Advanced), each with its panes under More and one search over a
 the Mac's cross-fade;
 the History, Downloads, Reading List and Archived Tabs panels replace the page, so they do not grow in, though moving
 between Library pages slides them in from the side as on macOS; memory per tab only where the web
-process can be told apart; Open in Tab of a link peek, and Open in Tarn of the mini window for a link
-from another app, load the page again in the new tab, since an NSH native component cannot yet hand its
-WebKit view to another, so the page's back history stays behind; the Ctrl+Tab switcher shows no page
+process can be told apart; the Ctrl+Tab switcher shows no page
 snapshots and the startup and frame trace is not wired yet. Those not built yet are in
 `docs/port-backlog.md`. Gap: no page translation. Linux desktops have no on-device translation
 service and WebKitGTK has none, and fetching a translation model would be a new connection
 (`AGENTS.md` hard rule 8), so Linux offers no Translate notice. Gap: no web process started ahead for a new tab. WebKitGTK 6
 (2.54) has no API to prewarm a web process; WebKit's prewarming of the macOS client is not exposed by
 `WebKitWebContext` or `WebKitNetworkSession`, so a new tab waits for its process to start. Gap: no
-Move Inspector to Other Side. WebKitGTK's `WebKitWebInspector` docks the inspector in the view or
-opens it in a window of its own (`attach`, `detach`) and offers no side to dock on; Show or Hide
-Inspector is offered. Gap: no
+Move Inspector to Other Side in the command palette. The inspector's own toolbar docks it to the left,
+right or bottom of the page or opens it in a window of its own, but WebKitGTK's `WebKitWebInspector`
+can only attach or detach it and has no call that picks the side; Show or Hide Inspector is offered. Gap: no
 Passkeys and security keys switch. WebKitGTK 2.54 exposes no WebAuthn to pages
 (`PublicKeyCredential` and `navigator.credentials` are undefined) and lists no feature that turns
 it on, so pages cannot sign in with passkeys and the switch would have nothing to turn on.
@@ -553,6 +565,24 @@ Ctrl-click tabs or link peeks, so no new tab leaves the gate. Passkeys need no s
 WebAuthn, checked by a display test), and Linux keeps no saved passwords or autofill. Checked by
 `browser::feature_tests` and that display test; the switches and the bar in the user's windows are not run
 against an agent.
+
+### Voice question on Linux
+
+Gap (threat model S41): Linux has no on-device speech recogniser to call. Neither the desktops nor
+WebKitGTK offer one through a system API or portal, and Speech Dispatcher, which `linux/src/speech.rs`
+uses for Read Aloud, only speaks. Bringing one would mean shipping a recognition engine and its model
+with Tarn, a new dependency of several hundred megabytes. So the assistant shows no microphone button
+on Linux (`tarn_nsh_shared::assistant::Host::listens` stays false) and Ask by Voice is not in the
+command bar.
+
+### Sidebar calendar in the Flatpak
+
+Gap (threat model S36): the Flatpak build has no calendar. Evolution Data Server's calendars need its
+`Sources5` registry, which also lists mail and address-book accounts, and its backend helpers, whose bus
+names (`Subprocess.Backend.*`) cover address books too; a Flatpak `--talk-name` cannot narrow either to
+calendars, and it would be granted at install with the calendar switch off. So the manifest grants
+none, the bus proxy hides EDS, `linux/src/calendar.rs` reports no store and Settings shows no switch.
+The deb, rpm, Arch and portable builds read the calendar.
 
 ## 7. Testing
 

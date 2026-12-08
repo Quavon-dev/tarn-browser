@@ -72,6 +72,7 @@ pub static ASSISTANT: tarn_nsh_shared::assistant::Platform = tarn_nsh_shared::as
     keyring: "the Keychain on this device",
     ollama_gap: Some("Ollama does not run on iOS."),
     on_device: ON_DEVICE,
+    link_preview: true,
 };
 
 #[cfg(target_os = "android")]
@@ -81,6 +82,7 @@ pub static ASSISTANT: tarn_nsh_shared::assistant::Platform = tarn_nsh_shared::as
     keyring: "the Android Keystore",
     ollama_gap: Some("Android sends assistant requests over HTTPS only, and Ollama answers over plain HTTP."),
     on_device: None,
+    link_preview: true,
 };
 
 /// A build for neither phone keeps no key and sends nothing.
@@ -91,6 +93,7 @@ pub static ASSISTANT: tarn_nsh_shared::assistant::Platform = tarn_nsh_shared::as
     keyring: "this build's secret store",
     ollama_gap: Some("This build has no network transport."),
     on_device: None,
+    link_preview: false,
 };
 
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
@@ -125,6 +128,34 @@ impl ai::Transport for Unavailable {
         Err(ai::AiError::Network("This build has no network transport.".into()))
     }
 }
+
+#[cfg(target_os = "ios")]
+pub static CALENDAR: tarn_nsh_shared::calendar::Source = tarn_nsh_shared::calendar::Source {
+    access: tarn_mobile_ios::calendar::access,
+    request: tarn_mobile_ios::calendar::request,
+    events: tarn_mobile_ios::calendar::events,
+    utc_offset: tarn_mobile_ios::calendar::utc_offset,
+    denied: "Tarn may not read your calendar. Allow it in Settings › Privacy & Security › Calendars.",
+};
+
+#[cfg(target_os = "android")]
+pub static CALENDAR: tarn_nsh_shared::calendar::Source = tarn_nsh_shared::calendar::Source {
+    access: tarn_mobile_android::calendar::access,
+    request: tarn_mobile_android::calendar::request,
+    events: tarn_mobile_android::calendar::events,
+    utc_offset: tarn_mobile_android::calendar::utc_offset,
+    denied: "Tarn may not read your calendar. Allow it in Settings › Apps › Tarn › Permissions.",
+};
+
+/// A build for neither phone has no calendar to read.
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+pub static CALENDAR: tarn_nsh_shared::calendar::Source = tarn_nsh_shared::calendar::Source {
+    access: || browser_core::calendar::Access::Unavailable,
+    request: |done| done(false),
+    events: |_, _| Vec::new(),
+    utc_offset: |_| 0,
+    denied: "",
+};
 
 pub struct Transport;
 
@@ -222,6 +253,10 @@ pub mod folders {
             pub fn name(&self) -> io::Result<String> {
                 Ok(self.0.0.display().to_string())
             }
+
+            pub fn packed(&self) -> io::Result<Vec<u8>> {
+                browser_core::ext_package::zip_folder(&self.0.0).map_err(io::Error::other)
+            }
         }
 
         impl SyncDir for Dir {
@@ -283,6 +318,10 @@ pub const SAVES_PDF: bool = !cfg!(target_os = "android");
 /// Whether a page's video can float in Picture in Picture; Android's WebView cannot (`docs/mobile-plan.md`).
 pub const PICTURE_IN_PICTURE: bool = !cfg!(target_os = "android");
 
+/// Whether Tarn's Meet script can read a call's chat (S37): it must run in an isolated world, and
+/// Android's WebView runs no script there on demand (`docs/mobile-plan.md`).
+pub const MEET_CHAT: bool = !cfg!(target_os = "android");
+
 /// What may show behind the chrome: the wallpaper on Android (`ShellActivity`); nothing behind a
 /// full-screen iOS app (`docs/mobile-plan.md`).
 pub const BACKING: browser_core::theme::Backing =
@@ -304,40 +343,88 @@ pub fn warm_up(store: String) {
     let _ = store;
 }
 
-/// Whether pages translate on this device: iOS 26 in builds with the `translation` feature.
+/// Whether pages translate on this device: iOS 26 in builds with the `translation` feature, or
+/// Android 12 and later with the system's translator.
 pub fn translates() -> bool {
-    #[cfg(target_os = "ios")]
+    #[cfg(any(target_os = "ios", target_os = "android"))]
     return system::translates();
-    #[cfg(not(target_os = "ios"))]
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
     false
 }
 
 /// The user's preferred languages, first the one pages are translated into.
 pub fn preferred_languages() -> Vec<String> {
-    #[cfg(target_os = "ios")]
+    #[cfg(any(target_os = "ios", target_os = "android"))]
     return system::preferred_languages();
-    #[cfg(not(target_os = "ios"))]
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
     vec!["en".to_owned()]
 }
 
 /// `code`'s name in the user's language, such as "German" for `de`.
 pub fn language_name(code: &str) -> String {
-    #[cfg(target_os = "ios")]
+    #[cfg(any(target_os = "ios", target_os = "android"))]
     return system::language_name(code);
-    #[cfg(not(target_os = "ios"))]
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
     code.to_owned()
 }
 
 /// Translates `texts` with the language packs already on the device; nothing is downloaded.
 pub async fn translate(texts: Vec<String>, source: String, target: String) -> Result<Vec<String>, engine::translation::TranslateError> {
+    use engine::translation::TranslateError;
     #[cfg(target_os = "ios")]
-    return blocking(move || system::translate(&texts, &source, &target)).await.unwrap_or(Err(engine::translation::TranslateError::Failed));
-    #[cfg(not(target_os = "ios"))]
+    return blocking(move || system::translate(&texts, &source, &target)).await.unwrap_or(Err(TranslateError::Failed));
+    #[cfg(target_os = "android")]
+    {
+        let (Ok(json), Some(source), Some(target)) =
+            (serde_json::to_string(&texts), engine::translation::language(&source), engine::translation::language(&target))
+        else {
+            return Err(TranslateError::Failed);
+        };
+        let Some(request) = run_on_main_thread(move || system::start_translation(&json, &source, &target)).await.ok().flatten() else {
+            return Err(TranslateError::Failed);
+        };
+        let deadline = std::time::Instant::now() + TRANSLATION_WAIT;
+        while std::time::Instant::now() < deadline {
+            let asked = request.clone();
+            match run_on_main_thread(move || system::translation(&asked)).await {
+                Ok(Some(answer)) => return engine::translation::parse(&answer),
+                Ok(None) => timer(SPEECH_POLL).await,
+                Err(_) => break,
+            }
+        }
+        Err(TranslateError::Failed)
+    }
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
     {
         let _ = (texts, source, target);
-        Err(engine::translation::TranslateError::Failed)
+        Err(TranslateError::Failed)
     }
 }
+
+/// Whether the device recognises speech on the device for the voice question (S41): iOS only.
+pub const LISTENS: bool = cfg!(target_os = "ios");
+
+pub fn listen() {
+    #[cfg(target_os = "ios")]
+    system::listen();
+}
+
+pub fn stop_listening() {
+    #[cfg(target_os = "ios")]
+    system::stop_listening();
+}
+
+/// What the recogniser reported since the last call.
+pub fn take_heard() -> Vec<engine::listen::Heard> {
+    #[cfg(target_os = "ios")]
+    return system::take_heard();
+    #[cfg(not(target_os = "ios"))]
+    Vec::new()
+}
+
+/// Longer than the host's own limit on one batch, so its answer arrives first.
+#[cfg(target_os = "android")]
+const TRANSLATION_WAIT: Duration = Duration::from_secs(35);
 
 /// Whether other apps hand Tarn web links: only on Android.
 pub const RECEIVES_LINKS: bool = cfg!(target_os = "android");
@@ -351,9 +438,11 @@ pub fn take_links() -> Vec<String> {
 }
 
 /// Whether the device shows a link from another app in a window of its own: an iPad, or an
-/// Android tablet.
-pub fn mini_windows() -> bool {
-    #[cfg(any(target_os = "ios", target_os = "android"))]
+/// Android tablet. UIKit answers only on the main thread.
+pub async fn mini_windows() -> bool {
+    #[cfg(target_os = "ios")]
+    return run_on_main_thread(system::mini_windows).await.unwrap_or(false);
+    #[cfg(target_os = "android")]
     return system::mini_windows();
     #[cfg(not(any(target_os = "ios", target_os = "android")))]
     false
@@ -444,6 +533,10 @@ pub mod ext {
 
     pub fn run_scripts(run: &engine::tarn_ext::ScriptRun) -> Vec<String> {
         engine::tarn_ext::run_scripts(run, "")
+    }
+
+    pub fn subframe_scripts(sources: &[String]) -> Vec<String> {
+        engine::tarn_ext::subframe_scripts(sources, None)
     }
 }
 

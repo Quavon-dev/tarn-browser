@@ -277,12 +277,39 @@ pub struct Undo {
     /// one deleted since is left alone.
     created: Vec<(Id, String)>,
     opened: Vec<(Id, String)>,
+    /// Each pinned tab Tidy Tab Titles renamed, with its custom title before and after.
+    titles: Vec<(Id, String, String)>,
 }
 
 impl Undo {
     pub fn space_id(&self) -> Id {
         self.space_id
     }
+
+    pub fn label(&self) -> &'static str {
+        if self.titles.is_empty() { "Undo Sort" } else { "Undo Rename" }
+    }
+
+    /// What a toast says when taking it back failed.
+    pub fn failed(&self) -> &'static str {
+        if self.titles.is_empty() { "Could not undo the sort" } else { "Could not undo the rename" }
+    }
+}
+
+/// Gives each pinned tab of `space_id` among `renames` the user has not named its new title, as one step Undo takes back;
+/// how many were renamed.
+pub fn retitle(store: &Store, space_id: Id, renames: &[(Id, String)]) -> Result<(usize, Undo), store::Error> {
+    let tabs = store.tabs(space_id)?;
+    let mut titles = Vec::new();
+    for (id, title) in renames {
+        let Some(tab) = tabs.iter().find(|t| t.id == *id && t.kind == TabKind::Pinned && t.custom_title.is_empty()) else { continue };
+        let new = crate::tabs::custom_title(title, &tab.title);
+        if new != tab.custom_title {
+            store.set_tab_custom_title(tab.id, &new)?;
+            titles.push((tab.id, tab.custom_title.clone(), new));
+        }
+    }
+    Ok((titles.len(), Undo { space_id, tabs: Vec::new(), groups: Vec::new(), created: Vec::new(), opened: Vec::new(), titles }))
 }
 
 /// Applies the sort to `space_id` at once, or not at all.
@@ -306,14 +333,23 @@ pub fn apply(store: &Store, space_id: Id, sort: &Sort) -> Result<Undo, store::Er
     };
     let tabs = sort.before.iter().filter_map(|&(id, group, position)| Some((id, group, position, *after.get(&id)?))).collect();
     let created = created.into_iter().zip(sort.layout.new_groups.iter().map(|(name, ..)| name.clone())).collect();
-    Ok(Undo { space_id, tabs, groups: sort.groups_before.clone(), created, opened: sort.opened.clone() })
+    Ok(Undo { space_id, tabs, groups: sort.groups_before.clone(), created, opened: sort.opened.clone(), titles: Vec::new() })
 }
 
 /// Puts back the tabs that still sit in the group the sort put them in, the order of the groups and
 /// the groups it opened, and removes each group the sort made once it is empty; the ids of the
 /// groups removed. Tabs moved to another group or closed since stay as they are, and a tab opened
-/// since stays behind the tab it followed.
+/// since stays behind the tab it followed. A rename gives back the titles still as it left them.
 pub fn undo(store: &Store, undo: &Undo) -> Result<Vec<Id>, store::Error> {
+    if !undo.titles.is_empty() {
+        let tabs = store.tabs(undo.space_id)?;
+        for (id, before, after) in &undo.titles {
+            if tabs.iter().any(|t| t.id == *id && t.custom_title == *after) {
+                store.set_tab_custom_title(*id, before)?;
+            }
+        }
+        return Ok(Vec::new());
+    }
     let mut zone: Vec<Tab> = store.tabs(undo.space_id)?.into_iter().filter(|t| t.kind == TabKind::Ephemeral && t.folder_id.is_none()).collect();
     zone.sort_by_key(|t| t.position);
     let record: HashMap<Id, (Option<Id>, i64, Option<Id>)> = undo.tabs.iter().map(|&(id, group, position, after)| (id, (group, position, after))).collect();

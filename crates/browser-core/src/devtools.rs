@@ -22,12 +22,11 @@ fn loopback(page: &Url) -> bool {
 }
 
 /// Whether Web Inspector may attach to a tab showing `top`: with the developer tools on or in a Developer
-/// profile, or with `local_pages` on while the top page is on this computer, never in a private
-/// space or at Lockdown.
+/// profile, or with `local_pages` on while the top page is on this computer outside a private space;
+/// never at Lockdown.
 pub fn inspectable(developer: bool, dev_profile: bool, local_pages: bool, private: bool, level: ShieldLevel, top: Option<&Url>) -> bool {
-    developer
-        || dev_profile
-        || (local_pages && !private && level != ShieldLevel::Lockdown && top.is_some_and(|u| matches!(u.scheme(), "http" | "https") && loopback(u)))
+    level != ShieldLevel::Lockdown
+        && (developer || dev_profile || (local_pages && !private && top.is_some_and(|u| matches!(u.scheme(), "http" | "https") && loopback(u))))
 }
 
 #[cfg(test)]
@@ -78,5 +77,6 @@ mod tests {
         assert!(inspectable(true, false, false, false, ShieldLevel::Strict, None));
         assert!(inspectable(false, true, false, true, ShieldLevel::Standard, None));
         assert!(!inspectable(false, false, false, false, ShieldLevel::Standard, None));
+        assert!(!inspectable(true, true, true, false, ShieldLevel::Lockdown, None), "never at Lockdown, whatever turned it on");
     }
 }

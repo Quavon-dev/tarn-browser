@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 mod browser;
+mod calendar;
 mod controls;
 mod data;
 mod desktop;
@@ -56,6 +57,7 @@ fn main() -> impl std::process::Termination {
     }
     let components = Components::default();
     components.register(webview::NAME, Rc::new(|context: ComponentContext| -> Box<dyn NativeComponent> { Box::new(webview::TarnWebView::new(context)) }));
+    components.register(webview::browse::SLOT, Rc::new(|_: ComponentContext| -> Box<dyn NativeComponent> { Box::<webview::browse::Slot>::default() }));
     components.register(
         extensions::popup::NAME,
         Rc::new(|context: ComponentContext| -> Box<dyn NativeComponent> { Box::new(extensions::popup::Popup::new(context)) }),

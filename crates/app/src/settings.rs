@@ -40,6 +40,12 @@ use crate::{CloseOverlay, CloseTab};
 pub use browser_core::settings_layout::Pane as SettingsPane;
 use browser_core::settings_layout::{self as layout, Fold, TABS, tab_of, visible};
 
+#[cfg(target_os = "macos")]
+const SCREENSHOT_FOLDER: &str = "Tarn reads the folder macOS saves screenshots in, only the names and dates of files named like a screenshot, and never opens or changes them. macOS may ask to allow access to that folder.";
+#[cfg(windows)]
+const SCREENSHOT_FOLDER: &str =
+    "Tarn reads the folder Windows saves screenshots in, only the names and dates of files named like a screenshot, and never opens or changes them.";
+
 fn pane_icon(pane: SettingsPane) -> Icon {
     match pane {
         SettingsPane::Profile => Icon::Shield,
@@ -76,6 +82,9 @@ fn fold_head(title: &'static str, glyph: Icon, summary: String, open: bool, firs
 const TAB_ICONS: [Icon; 6] = [Icon::Person, Icon::Globe, Icon::Palette, Icon::Shield, Icon::Braces, Icon::Gear];
 
 pub(crate) use browser_core::profiles::{LOCKDOWN_WIPE, lockdown_question};
+
+const PLACEMENTS: [browser_core::layout::TabPlacement; 3] =
+    [browser_core::layout::TabPlacement::Side, browser_core::layout::TabPlacement::Top, browser_core::layout::TabPlacement::Gestures];
 
 type Pick = fn(&mut Browser, usize, &mut Context<Browser>);
 
@@ -210,8 +219,9 @@ struct Snapshot {
     private: bool,
     burner: bool,
     ai_provider: browser_core::assistant::settings::Provider,
+    ai_features: [bool; browser_core::ai_features::AiFeature::ALL.len()],
     ollama_model: String,
-    claude_model: usize,
+    model: usize,
     cli_path: Option<String>,
     all_access: bool,
     ai_commands: Vec<store::AiCommand>,
@@ -446,8 +456,18 @@ impl SettingsWindow {
             private: b.model.current_space().is_some_and(|s| s.private),
             burner: b.model.burner_shown(),
             ai_provider: browser_core::assistant::settings::provider(&b.core.disk),
+            ai_features: b
+                .model
+                .profile()
+                .map(|(_, id)| browser_core::ai_features::AiFeature::ALL.map(|f| b.core.disk.ai_feature(id, f.key())))
+                .unwrap_or_default(),
             ollama_model: if self.shows(SettingsPane::Ai) { browser_core::assistant::settings::ollama_model(&b.core.disk) } else { String::new() },
-            claude_model: if self.shows(SettingsPane::Ai) { browser_core::assistant::settings::claude_model(&b.core.disk) } else { 0 },
+            model: if self.shows(SettingsPane::Ai) {
+                let disk = &b.core.disk;
+                browser_core::assistant::settings::model(disk, browser_core::assistant::settings::provider(disk))
+            } else {
+                0
+            },
             cli_path: if self.shows(SettingsPane::Ai) {
                 let disk = &b.core.disk;
                 browser_core::assistant::settings::cli_path(disk, browser_core::assistant::settings::provider(disk))
@@ -546,6 +566,18 @@ impl SettingsWindow {
             crate::haptics::play(browser_core::haptics::Event::Toggle, cx);
             this.with_browser(cx, |b, _, cx| b.set_pref(pref, !on, cx))
         }))
+    }
+
+    /// The sidebar calendar's switch for the window's saved profile, where the system has a
+    /// calendar Tarn can read.
+    fn calendar_row(&self, cx: &mut Context<Self>) -> Option<ui::motion::Hover<Stateful<Div>>> {
+        let profile = saved_profile(&self.browser, cx).filter(|_| platform::calendar::access() != platform::calendar::Access::Unavailable)?;
+        let on = crate::shared::core(cx).disk.calendar_on(profile).unwrap_or(false);
+        let (title, note) = (browser_core::calendar::LABEL, browser_core::calendar::NOTE);
+        Some(switch_row(title, false, self.described(title, note, cx), on).on_click(cx.listener(move |this, _, _, cx| {
+            crate::haptics::play(browser_core::haptics::Event::Toggle, cx);
+            this.with_browser(cx, |b, _, cx| b.set_sidebar_calendar(!on, cx))
+        })))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1264,7 +1296,7 @@ impl SettingsWindow {
                 .on_click(cx.listener(move |this, _, _, cx| this.with_browser(cx, |b, _, cx| b.set_choice(Choice::Accent, ix, cx))))
         }));
         let toolbar = if s.prefs.get(Pref::SidebarToolbar) { 0 } else { 1 + s.prefs.get(Pref::CompactToolbar) as usize };
-        let top = self.browser.upgrade().is_some_and(|b| b.read(cx).tab_placement == browser_core::layout::TabPlacement::Top) as usize;
+        let tabs = self.browser.upgrade().and_then(|b| PLACEMENTS.iter().position(|p| *p == b.read(cx).tab_placement)).unwrap_or(0);
         let motion = "Pop-ups, cards, tabs and the sidebar appear without animation, and the search bar effect and the backdrop hold still.";
         let reduce_motion = if s.reduce && !s.prefs.get(Pref::ReduceMotion) {
             let system = if cfg!(windows) {
@@ -1310,16 +1342,19 @@ impl SettingsWindow {
                         false,
                         "Tabs",
                         (
-                            "In the sidebar, or in a strip across the top.",
-                            format!("With tabs on top the sidebar is hidden ({}).", crate::shortcuts::shown(&crate::ToggleTabsOnTop, cx)),
+                            "In the sidebar, in a strip across the top, or behind a gestures bar at the bottom.",
+                            format!(
+                                "With tabs on top or the gestures bar the sidebar is hidden; Toggle Sidebar ({}) brings it back. Swipe sideways on the bar to switch tabs, up to see them all.",
+                                crate::shortcuts::shown(&crate::ToggleSidebar, cx)
+                            ),
                         ),
-                        &["Sidebar", "Top"],
-                        top,
+                        &["Sidebar", "Top", "Gestures"],
+                        tabs,
                         |b, ix, cx| {
-                            let placement = if ix == 1 { browser_core::layout::TabPlacement::Top } else { browser_core::layout::TabPlacement::Side };
-                            b.core.disk.set_setting(browser_core::layout::TABS_SETTING, placement.key()).ok();
-                            b.set_tabs_on_top(ix == 1, cx);
-                            crate::shared::others(cx, |b, _, cx| b.set_tabs_on_top(ix == 1, cx));
+                            let placement = PLACEMENTS[ix];
+                            placement.save(&b.core.disk).ok();
+                            b.set_tab_placement(placement, cx);
+                            crate::shared::others(cx, move |b, _, cx| b.set_tab_placement(placement, cx));
                         },
                         cx,
                     ))
@@ -1330,7 +1365,8 @@ impl SettingsWindow {
                         browser_core::quick_links::SHOW_NOTE,
                         s.prefs.get(Pref::QuickLinks),
                         cx,
-                    )),
+                    ))
+                    .children(self.calendar_row(cx)),
             )
             .child(section("More"))
             .children(self.folded(Fold::Themes).then(|| self.appearance_message()).flatten())
@@ -1704,10 +1740,7 @@ impl SettingsWindow {
                                     false,
                                     Pref::SystemScreenshots,
                                     "Show system screenshots in the Library",
-                                    (
-                                        "Lists the screenshots the system saved, newest first, on the Downloads page.",
-                                        "Tarn reads the folder macOS or Windows saves screenshots in, only the names and dates of files named like a screenshot, and never opens or changes them. macOS may ask to allow access to that folder.",
-                                    ),
+                                    ("Lists the screenshots the system saved, newest first, on the Downloads page.", SCREENSHOT_FOLDER),
                                     s.prefs.get(Pref::SystemScreenshots),
                                     cx,
                                 )))

@@ -20,21 +20,26 @@ fn dir() -> &'static PathBuf {
 
 fuzz_target!(|data: &[u8]| {
     let Some((&which, rest)) = data.split_first() else { return };
-    let (browser, file) = match which % 6 {
+    let (browser, file) = match which % 7 {
         0 => (Browser::Chrome, "Bookmarks"),
         1 => (Browser::Chrome, "History"),
         2 => (Browser::Firefox, "places.sqlite"),
         3 => (Browser::Firefox, "places.sqlite"),
         4 => (Browser::Firefox, "cookies.sqlite"),
-        _ => (Browser::Arc, "StorableSidebar.json"),
+        5 => (Browser::Arc, "StorableSidebar.json"),
+        _ => (Browser::Arc, "StorableLinkRouting.json"),
     };
     let dir = dir();
     let path = dir.join(file);
     std::fs::write(&path, rest).expect("the source file is written");
+    let sidebar = dir.join("StorableSidebar.json");
+    if which % 7 == 6 {
+        std::fs::write(&sidebar, ROUTED_SIDEBAR).expect("the sidebar is written");
+    }
     // Arc keeps its sidebar two folders above the profile.
     let profile = dir.join("User Data/Default");
     let source = Source { browser, label: String::new(), dir: if browser == Browser::Arc { profile } else { dir.clone() } };
-    match which % 6 {
+    match which % 7 {
         0 | 3 => {
             let _ = source.bookmarks();
         }
@@ -49,4 +54,7 @@ fuzz_target!(|data: &[u8]| {
         }
     }
     let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_file(&sidebar);
 });
+
+const ROUTED_SIDEBAR: &str = r#"{"sidebar":{"containers":[{"spaces":[{"id":"s","newContainerIDs":[{"pinned":{}},"p"]}],"items":[]}]}}"#;

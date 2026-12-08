@@ -30,6 +30,7 @@ use engine::favicon;
 mod command_bar;
 pub(crate) mod context;
 mod events;
+pub(crate) mod hidden;
 mod profile;
 mod views;
 
@@ -39,7 +40,7 @@ const MAX_SUGGESTIONS: usize = 8;
 type FaviconMemo = HashMap<String, Option<Arc<Image>>>;
 /// Visits found by their page text, listed after the title and address matches.
 const MAX_TEXT_MATCHES: usize = 3;
-const IGNORED_LOAD_ERRORS: [isize; 2] = [-999, 102];
+pub(crate) const IGNORED_LOAD_ERRORS: [isize; 2] = [-999, 102];
 const MAX_QUEUED_PROMPTS: usize = 8;
 const SAME_DOCUMENT_VISIT_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
 const MAX_SAME_DOCUMENT_URL: usize = 2048;
@@ -150,11 +151,25 @@ pub(crate) enum Msg {
     Handover(TabKey, std::rc::Weak<WebView>, Option<engine::handover::Storage>),
     /// A page's article (`probe`: whether it has one), for the reader.
     Article(TabKey, Url, bool, String),
-    /// A page or another tab read for the assistant: the tab, who asked and the pill.
-    AssistantPill(TabKey, browser_core::assistant::Origin, browser_core::assistant::Pill),
+    /// A page or another tab read for the assistant: the tab, who asked, the pill and the command
+    /// to put in an empty question field once the chat holds it.
+    AssistantPill(TabKey, browser_core::assistant::Origin, browser_core::assistant::Pill, Option<&'static str>),
+    /// A pinch started on the tab's page at its smallest zoom.
+    PinchUnzoomed(TabKey),
     /// The selection a tab's menu asked the assistant about: the tab, who asked, the page it was
     /// read from, the raw text and the command.
     AssistantSelection(TabKey, browser_core::assistant::Origin, String, String, Option<String>),
+    /// A link peek's page text for Summarise, with the peek's generation it was read in.
+    PeekSummary(u64, browser_core::assistant::Origin, browser_core::assistant::Pill),
+    /// An event of Browse for Me's hidden view, with the view's generation.
+    Browse(u64, Event),
+    /// What Browse for Me's script answered in the view of that generation, showing that page
+    /// with that title.
+    BrowseRead(u64, Url, String, String),
+    /// An event of a live clip's hidden view, with the view's generation.
+    Live(u64, Event),
+    /// The picture of the page a live clip's view of that generation showed at that address.
+    LiveShot(u64, Url, Option<Vec<u8>>),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -409,6 +424,9 @@ pub struct Browser {
     pub(crate) slide: Option<crate::sidebar::Slide>,
     nav_buttons: Option<engine::menu::EventMonitor>,
     page_clicks: Option<engine::menu::EventMonitor>,
+    page_pinch: Option<engine::menu::EventMonitor>,
+    /// The tab a trackpad pinch started on while its page sat at its smallest zoom.
+    pub(crate) pinch_from: Option<TabKey>,
     pub profile_editor: Option<crate::profiles::ProfileEditor>,
     pub renaming: Option<crate::groups::Rename>,
     pub peek: crate::peek::Peek,
@@ -477,6 +495,12 @@ pub struct Browser {
     pub(crate) abandoned: bool,
     pub(crate) ghost: crate::tear_off::Ghosting,
     pub shortcuts_open: bool,
+    /// The tab deck's selected card while it covers the page.
+    pub(crate) deck: Option<usize>,
+    pub(crate) deck_pull: (f32, f32),
+    pub(crate) deck_columns: usize,
+    pub(crate) easels: Option<crate::easel::Easels>,
+    pub(crate) calendar: std::cell::RefCell<crate::calendar::Cache>,
     pub(crate) setup: Option<crate::onboarding::Setup>,
     pub(crate) tab_switcher: Option<crate::switcher::Open>,
     pub(crate) shortcuts_scroll: gpui::ScrollHandle,
@@ -562,7 +586,13 @@ impl Browser {
                     Msg::Zap(key, page, selector) => b.zap_picked(key, page, selector, cx),
                     Msg::Article(key, url, probe, text) => b.on_article(key, url, probe, text, window, cx),
                     Msg::Peek(generation, event) => b.on_peek_event(generation, event, window, cx),
-                    Msg::AssistantPill(key, origin, pill) => b.add_read_pill(key, origin, pill, cx),
+                    Msg::AssistantPill(key, origin, pill, command) => b.add_read_pill(key, origin, pill, command, cx),
+                    Msg::PinchUnzoomed(key) => b.pinch_unzoomed(key),
+                    Msg::PeekSummary(generation, origin, pill) => b.peek_summary(generation, origin, pill, window, cx),
+                    Msg::Browse(generation, event) => b.on_browse_event(generation, event, cx),
+                    Msg::BrowseRead(generation, url, title, answer) => b.browse_read(generation, &url, &title, &answer, cx),
+                    Msg::Live(generation, event) => b.on_live_event(generation, event, cx),
+                    Msg::LiveShot(generation, url, png) => b.live_shot(generation, &url, png, cx),
                     Msg::AssistantSelection(key, origin, url, raw, command) => {
                         if browser_core::assistant::read_here(&url, b.tab_url(key).as_deref()) {
                             b.selection_for_assistant(origin, &url, &raw, command, window, cx);
@@ -678,6 +708,8 @@ impl Browser {
             slide: None,
             nav_buttons: None,
             page_clicks: None,
+            page_pinch: None,
+            pinch_from: None,
             profile_editor: None,
             renaming: None,
             peek: Default::default(),
@@ -732,6 +764,11 @@ impl Browser {
             abandoned: false,
             ghost: Default::default(),
             shortcuts_open: false,
+            deck: None,
+            deck_pull: (0., 0.),
+            deck_columns: 1,
+            easels: None,
+            calendar: Default::default(),
             setup: None,
             tab_switcher: None,
             shortcuts_scroll: gpui::ScrollHandle::new(),
@@ -779,6 +816,7 @@ impl Browser {
             true
         });
         let release = cx.on_release(|b, cx| {
+            b.abandon_voice();
             if let Some((ghost, _)) = b.ghost.popup.take() {
                 ghost.update(cx, |_, window, _| window.remove_window()).ok();
             }
@@ -977,6 +1015,7 @@ impl Browser {
     }
 
     pub(crate) fn closing(&mut self, cx: &mut App) {
+        self.abandon_voice();
         for view in self.views.values().cloned().chain(self.link_peek.view.clone()) {
             crate::memory::end_stray_process(view, cx);
         }

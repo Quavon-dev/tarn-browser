@@ -9,6 +9,15 @@ pub const DEV_PORTS: [u16; 12] = [3000, 3001, 4000, 4200, 5000, 5173, 5174, 8000
 
 const TIMEOUT: Duration = Duration::from_millis(300);
 
+/// What a list of local servers says above its ports: `None` while the probe has not answered.
+pub fn heading(servers: Option<&[u16]>) -> &'static str {
+    match servers {
+        None => "Looking for local servers…",
+        Some([]) => "No local servers on common dev ports",
+        Some(_) => "Local servers",
+    }
+}
+
 pub fn open_dev_ports() -> Vec<u16> {
     probe(&DEV_PORTS, TIMEOUT)
 }
@@ -42,5 +51,12 @@ mod tests {
             l.local_addr().unwrap().port()
         };
         assert_eq!(probe(&[closed, open], TIMEOUT), vec![open]);
+    }
+
+    #[test]
+    fn heading_follows_the_probe() {
+        assert_eq!(heading(None), "Looking for local servers…");
+        assert_eq!(heading(Some(&[])), "No local servers on common dev ports");
+        assert_eq!(heading(Some(&[3000])), "Local servers");
     }
 }

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use browser_core::media::Control;
-use browser_core::page_ops::MediaState;
+use browser_core::page_ops::{MediaState, MeetChat};
 use browser_core::tabs::TabKey;
 use serde_json::{Value, json};
 
@@ -12,7 +12,39 @@ use crate::shell::{Effect, Shell};
 
 impl<D: Platform> Shell<D> {
     fn ask_media(&mut self, key: TabKey) -> Vec<Effect> {
-        self.ask(key, Script::Media, "readMedia", json!({}))
+        let mut effects = self.ask(key, Script::Media, "readMedia", json!({}));
+        if self.meet_allowed(key) {
+            effects.extend(self.ask(key, Script::Meet, "readMeet", json!({})));
+        } else {
+            self.meet.take_if(|(k, _)| *k == key);
+        }
+        effects
+    }
+
+    /// The tab shows a Meet call Tarn's Meet script may read (S37).
+    fn meet_allowed(&self, key: TabKey) -> bool {
+        let url = self.tab_url(key);
+        crate::platform::MEET_CHAT && browser_core::page_ops::meet_chat_allowed(&url, key.private, self.model.level_for(&self.core, key, &url))
+    }
+
+    pub(crate) fn meet_answered(&mut self, key: TabKey, data: &Value) {
+        if self.answer_for(key, data, Script::Meet).is_some() {
+            self.meet = MeetChat::parse(data.get("text").and_then(Value::as_str).unwrap_or_default()).map(|chat| (key, chat));
+        }
+    }
+
+    /// The Meet chat under the mini-player, with the tab it shows.
+    pub fn meet_chat(&self) -> Option<(TabKey, Vec<(String, String)>)> {
+        let shown = self.mini_player()?.0;
+        self.meet.as_ref().filter(|(k, _)| *k == shown).map(|(key, chat)| (*key, chat.lines.clone()))
+    }
+
+    /// Sends a line the user typed under the mini-player to `key`'s Meet call, which answers its chat.
+    pub fn send_meet(&mut self, key: TabKey, text: &str) -> Vec<Effect> {
+        match browser_core::page_ops::meet_line(text).filter(|_| self.meet_allowed(key)) {
+            Some(line) => self.ask(key, Script::Meet, "sendMeet", json!({ "text": line })),
+            None => Vec::new(),
+        }
     }
 
     pub(crate) fn media_answered(&mut self, key: TabKey, data: &Value) {
@@ -71,6 +103,7 @@ impl<D: Platform> Shell<D> {
     pub fn settle_media(&mut self, before: Option<TabKey>) -> Vec<Effect> {
         if let Some(key) = self.player.tab().filter(|k| !self.model.lifecycle.live().any(|l| l == *k)) {
             self.player.forget(key);
+            self.meet.take_if(|(k, _)| *k == key);
         }
         match before.filter(|k| self.model.active != Some(*k) && self.model.lifecycle.live().any(|l| l == *k)) {
             Some(left) => self.ask_media(left),

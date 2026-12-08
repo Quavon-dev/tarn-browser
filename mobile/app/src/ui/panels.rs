@@ -60,6 +60,7 @@ fn title(screen: Screen) -> &'static str {
         Screen::Downloads => "Downloads",
         Screen::Notes => "Notes",
         Screen::SnippetList => "Snippets",
+        Screen::Easels => "Easels",
         Screen::Shortcuts => "Keyboard Shortcuts",
         Screen::Spaces => "Spaces and Profiles",
         Screen::Extensions => "Extensions",
@@ -96,7 +97,8 @@ fn sheet_body(ui: Ui, screen: Screen) -> Option<AnyElement> {
         Screen::Downloads => downloads(ui).into_element(),
         Screen::Notes => view().child(tarn_nsh_shared::notes::pane(Notes(ui))).into_element(),
         Screen::SnippetList => view().child(tarn_nsh_shared::snippets::pane(Notes(ui))).into_element(),
-        Screen::Shortcuts => super::mac::shortcuts().into_element(),
+        Screen::Easels => view().child(tarn_nsh_shared::easels::pane(Notes(ui), ui.live)).into_element(),
+        Screen::Shortcuts => super::mac::shortcuts(ui).into_element(),
         Screen::Spaces => spaces(ui).into_element(),
         Screen::Reader => sheets::reader(ui).into_element(),
         Screen::Source => sheets::source(ui).into_element(),
@@ -165,6 +167,7 @@ pub(super) fn parent(ui: Ui, screen: Screen) -> Option<Screen> {
         | Screen::Downloads
         | Screen::Notes
         | Screen::SnippetList
+        | Screen::Easels
         | Screen::Spaces
         | Screen::Settings
         | Screen::Qr
@@ -324,6 +327,7 @@ fn tabs(ui: Ui) -> impl IntoElement {
             })
         }
     };
+    let editing = signal(None::<store::Id>);
     // On a phone the cards stand in one column, where the selected card's fill glides between them.
     let track = (!ui.wide()).then(|| tarn_nsh_shared::motion::Track::new(false));
     let list = view().flex_row().flex_wrap().gap_3().child(each(
@@ -331,8 +335,8 @@ fn tabs(ui: Ui) -> impl IntoElement {
         |c: &Card| (c.0.clone(), c.1.iter().map(|p| p.0).collect::<Vec<_>>()),
         move |card, ix| {
             let (heading, panes) = card.get_untracked();
-            if let Some((_, name)) = heading {
-                return view().w_full().pt_1().child(caption(name).text_color(Theme::space_label));
+            if let Some((group, name)) = heading {
+                return group_heading(ui, group, name, editing);
             }
             let keys: Vec<TabKey> = panes.iter().map(|p| p.0).collect();
             let id = keys.first().map_or(0, |k| k.id.cast_unsigned());
@@ -431,6 +435,10 @@ fn tabs(ui: Ui) -> impl IntoElement {
                 .child(dynamic(move || {
                     ui.read(|s| browser_core::sidebar::cleanable(&s.model) && s.model.assistant_offered(&s.core, None))
                         .then(|| pill("Group with Assistant", move || super::assistant::group_tabs(ui)))
+                }))
+                .child(dynamic(move || {
+                    ui.read(|s| browser_core::sidebar::tidy_offered(&s.model, &s.core))
+                        .then(|| pill(browser_core::ai_features::AiFeature::TidyTitles.label(), move || super::assistant::tidy_titles(ui)))
                 }))
                 .child(dynamic(move || {
                     (ui.wide() && ui.read(|s| s.shown_split().is_some())).then(|| {
@@ -540,6 +548,73 @@ fn tab_sheet(ui: Ui, key: TabKey, title: String, items: Vec<browser_core::tab_me
             _ => {}
         }
     });
+}
+
+/// A group's name over its cards, with its icon and a button that shows the icons to choose from.
+fn group_heading(ui: Ui, id: store::Id, name: String, editing: Signal<Option<store::Id>>) -> View {
+    let stored = computed(move || ui.read(|s| s.model.groups.iter().find(|g| g.id == id).map(|g| g.icon.clone()).unwrap_or_default()));
+    let open = move || editing.get() == Some(id);
+    let set = move |icon: &str| {
+        ui.act(|s| {
+            s.set_icon(false, id, icon);
+            Vec::new()
+        })
+    };
+    let symbols = move || {
+        browser_core::icon::SYMBOLS.iter().filter_map(move |name| {
+            let glyph = glyphs::named(name)?;
+            let chosen = move || stored.get() == *name;
+            Some(
+                button()
+                    .accessibility_label(*name)
+                    .selected(chosen)
+                    .on_press(move || set(name))
+                    .w(px(TOUCH_TARGET))
+                    .h(px(TOUCH_TARGET))
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(Theme::radius_row()))
+                    .bg(move || if chosen() { Theme::selected() } else { Theme::clear() })
+                    .text_color(Theme::muted)
+                    .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Theme::pressed)))
+                    .child(glyphs::icon(glyph, 18.))
+                    .into_element(),
+            )
+        })
+    };
+    let picker = move || {
+        let emoji = signal(untracked(|| browser_core::icon::emoji(&stored.get()).to_owned()));
+        view().gap_2().child(view().flex_row().flex_wrap().children(symbols())).child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .child(
+                    text_field("Emoji", "Group emoji")
+                        .flex_1()
+                        .value(move || emoji.get())
+                        .on_change(move |v: &str| emoji.set(v.to_owned()))
+                        .on_submit(move |v: &str| set(v.trim())),
+                )
+                .child(dynamic(move || (!stored.get().is_empty()).then(|| pill("Remove Icon", move || set(""))))),
+        )
+    };
+    view()
+        .w_full()
+        .pt_1()
+        .gap_2()
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .child(dynamic(move || tarn_nsh_shared::sidebar::chosen_icon(&stored.get(), 14.)))
+                .child(caption(name).text_color(Theme::space_label).flex_1())
+                .child(tarn_nsh_shared::controls::icon_button(glyph_icon(glyphs::ELLIPSIS), "Change Group Icon", move || {
+                    editing.set((!open()).then_some(id));
+                })),
+        )
+        .child(dynamic(move || open().then(picker)))
 }
 
 fn rename_field(ui: Ui, key: TabKey) -> AnyElement {
@@ -916,9 +991,36 @@ pub(super) fn layout_rows(ui: Ui) -> Vec<AnyElement> {
         switch_line(ui, browser_core::quick_links::SHOW, browser_core::quick_links::SHOW_LABEL, browser_core::quick_links::SHOW_NOTE),
         super::quick_links::settings_row(ui),
         mac_only(ui, move || choice_row("Tabs", "In the sidebar, or in a strip across the top with the sidebar hidden.", tabs())),
+        mac_only(ui, move || {
+            choice_row("Design", format!("{} {}", browser_core::settings::DESIGN_NOTE.0, browser_core::settings::DESIGN_NOTE.1), toolbar_design(ui))
+        }),
         mac_only(ui, move || choice_row("Frame", "The room between the page and the window.", presets())),
         when(move || ui.mac.get() && margin() > 0, move || choice_row("Thickness", "How wide the frame is.", thickness())).into_element(),
     ]
+}
+
+fn toolbar_design(ui: Ui) -> View {
+    use browser_core::prefs::ToolbarDesign;
+    segmented(
+        "toolbar-design",
+        ToolbarDesign::ALL
+            .into_iter()
+            .map(|design| -> Segment {
+                (
+                    design.name().to_owned(),
+                    Box::new(move || ui.read_data(|s| ToolbarDesign::of(&s.core.disk)) == design),
+                    Box::new(move || {
+                        ui.act(|s| {
+                            for (switch, on) in design.switches() {
+                                s.set_choice(switch, on);
+                            }
+                            Vec::new()
+                        })
+                    }),
+                )
+            })
+            .collect(),
+    )
 }
 
 /// Settings › Appearance › Design, below Corners: the Mac layout's sidebar; the address stays in the toolbar on touch.
@@ -928,6 +1030,7 @@ pub(super) fn sidebar_rows(ui: Ui) -> Vec<AnyElement> {
     };
     use browser_core::settings::{FAVORITES_NOTE, GROUPS_NOTE, PREVIEWS_NOTE, UNREAD_NOTE};
     vec![
+        super::calendar::settings_line(ui),
         switch_line(ui, PULL_REQUEST_GROUP, "Group pull requests", "Pull and merge request tabs you open from now on gather under the pinned tabs."),
         switch_line(ui, FAVORITES_EVERYWHERE, "Favorites in every space", FAVORITES_NOTE),
         mac_only(ui, move || choice_row("Pinned sites", TileShape::NOTE, tile_shape_choice(ui))),
@@ -945,6 +1048,7 @@ pub(super) fn sidebar_rows(ui: Ui) -> Vec<AnyElement> {
             switch_line(ui, DIM_SLEEPING, "Dim sleeping tabs", "Grey out the icons of tabs that sleep to save memory, with a moon beside them.")
         }),
         mac_only(ui, move || choice_row("Tab previews", format!("{} {}", PREVIEWS_NOTE.0, PREVIEWS_NOTE.1), tab_previews(ui))),
+        mac_only(ui, move || auto_hide_line(ui)),
     ]
 }
 
@@ -1078,6 +1182,18 @@ fn switch_line(ui: Ui, switch: browser_core::prefs::Switch, name: &'static str, 
         })
     };
     described(switch_row(name, move || ui.read_data(|s| s.switch_on(switch)), flip), about.into()).into_element()
+}
+
+fn auto_hide_line(ui: Ui) -> AnyElement {
+    use browser_core::prefs::AUTO_HIDE_SIDEBAR;
+    let flip = move || {
+        ui.act(|s| {
+            s.set_auto_hide_sidebar(!s.switch_on(AUTO_HIDE_SIDEBAR));
+            Vec::new()
+        })
+    };
+    let about = "The sidebar hides and slides in over the page while the pointer rests at the left edge; the sidebar button shows it too.";
+    described(switch_row("Hide sidebar automatically", move || ui.read_data(|s| s.switch_on(AUTO_HIDE_SIDEBAR)), flip), about).into_element()
 }
 
 fn pane_heading(name: &'static str) -> impl IntoElement {
@@ -1341,7 +1457,7 @@ pub(super) fn settings(ui: Ui) -> impl IntoElement {
 }
 
 #[derive(Clone, Copy)]
-struct Notes(Ui);
+pub(super) struct Notes(pub(super) Ui);
 
 impl tarn_nsh_shared::snippets::Host for Notes {
     fn profile(self) -> Option<store::Id> {
@@ -1361,6 +1477,29 @@ impl tarn_nsh_shared::snippets::Host for Notes {
             s.toast_as(browser_core::toast::Tone::Warning, text);
             Vec::new()
         });
+    }
+}
+
+impl tarn_nsh_shared::easels::Host for Notes {
+    fn profile(self) -> Option<store::Id> {
+        tarn_nsh_shared::snippets::Host::profile(self)
+    }
+    fn with_store<R>(self, f: impl FnOnce(&store::Store) -> R) -> R {
+        tarn_nsh_shared::snippets::Host::with_store(self, f)
+    }
+    fn open(self, url: &str) {
+        self.0.show(Screen::Browse);
+        let url = url.to_owned();
+        self.0.act(move |s| {
+            s.new_tab(Some(&url));
+            Vec::new()
+        });
+    }
+    fn level_of(self, url: &url::Url) -> shield::ShieldLevel {
+        tarn_nsh_shared::assistant::Host::level_of(super::assistant::Host(self.0), url)
+    }
+    fn refresh(self, step: tarn_nsh_shared::easels::RefreshStep) {
+        super::hidden::refresh(self.0, step);
     }
 }
 
@@ -1653,6 +1792,19 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
                         move || {
                             view()
                                 .gap_2()
+                                .child(framed(group().child(described(
+                                    switch_row(
+                                        "Site scripts",
+                                        move || ui.read_data(|s| s.site_scripts_on()),
+                                        move || {
+                                            ui.act(|s| {
+                                                let on = s.site_scripts_on();
+                                                s.set_setting_on(browser_core::settings::SITE_SCRIPTS, !on)
+                                            })
+                                        },
+                                    ),
+                                    browser_core::settings::SITE_SCRIPTS_NOTE,
+                                ))))
                                 .child(section_with(layout::SiteSection::Overrides.title(), "Shield levels you set for single sites."))
                                 .child(overrides(ui))
                                 .child(section_with("Site answers", "A site you forget asks again next time; Lockdown sites never ask."))
@@ -1767,7 +1919,8 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
                     },
                 ),
                 "A separate profile where Web Inspector is always on.",
-            )))),
+            ))))
+            .child(super::devtools::servers_section(ui)),
     })
 }
 

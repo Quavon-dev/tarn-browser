@@ -181,11 +181,12 @@ pub enum Event {
         origin: Option<url::Url>,
         json: String,
     },
-    /// The answer to `ExtensionView::run_extension_script` for `request`.
+    /// The answer to `ExtensionView::run_extension_script` for `request`: each frame it reached,
+    /// with the last script's text there, empty for another value, `None` when one threw.
     ExtensionScriptDone {
         world: crate::tarn_ext::World,
         request: u64,
-        result: Option<String>,
+        results: Vec<(crate::tarn_ext::FrameId, Option<String>)>,
     },
     /// The user chose entry `id` of install `install_id` that `ExtensionView::set_extension_menu`
     /// listed for the menu opened at `ctx` (`MenuContext::unread`: the shell reads a selection with

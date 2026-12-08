@@ -23,7 +23,7 @@ use tarn_nsh_shared::theme::Secure;
 
 use super::{SHELL, Screen, Ui, glyph_row, label};
 use crate::extensions::{MESSAGE, PAGE_FAILED, POPUP_SIZE, POST, PageView, SERVERS, TICK};
-use crate::platform::ext;
+use crate::platform::{ext, folders};
 use crate::theme::{TEXT_TITLE, TOUCH_TARGET, Theme};
 
 const POPUP_SIZE_DEFAULT: (f32, f32) = (360., 480.);
@@ -42,7 +42,11 @@ pub(super) fn post(install_id: String, kind: PageKind, json: String) {
 }
 
 pub(super) fn servers(install_id: &str, servers: Value) {
-    PAGES.with(|p| p.borrow().iter().filter(|((i, _), _)| i == install_id).for_each(|(_, view)| view.command(SERVERS, servers.clone())));
+    PAGES.with(|p| {
+        let pages = p.borrow();
+        let reached = pages.iter().filter(|((i, kind), _)| i == install_id && browser_core::tarn_ext::servers::reaches_servers(*kind));
+        reached.for_each(|(_, view)| view.command(SERVERS, servers.clone()));
+    });
 }
 
 #[derive(Clone, Copy)]
@@ -129,6 +133,20 @@ impl Host for Exts {
             }
         });
         result
+    }
+    const PACKS_FOLDERS: bool = true;
+    async fn pick_packed_folder(self) -> Result<Option<Vec<u8>>, String> {
+        let Some(grant) = crate::platform::pick_folder().await else { return Ok(None) };
+        let synced = super::sync::picked(&grant) || self.0.read_data(|s| browser_core::sync::config(&s.core.disk)).is_some_and(|c| c.folder == grant);
+        let packed = blocking(move || {
+            let packed = folders::Dir::new(&grant).and_then(|d| d.packed());
+            if !synced {
+                folders::release(&grant);
+            }
+            packed
+        })
+        .await;
+        packed.map_err(|e| e.to_string())?.map(Some).map_err(|e| e.to_string())
     }
     fn open_link(self, url: &str) {
         let url = url.to_owned();
@@ -242,7 +260,7 @@ fn page_view(ui: Ui, page: PageView, hidden: bool) -> impl IntoElement {
         .prop("bootstrap", json!(page.bootstrap))
         .prop("level", json!(page.level))
         .prop("lists", move || json!(ui.read_data(|s| shield::groups::switched_on(|k| s.core.disk.setting(k).ok().flatten()))))
-        .prop(SERVERS, move || ui.read_data(|s| s.page_servers_prop(profile, &servers_of)))
+        .prop(SERVERS, move || ui.read_data(|s| s.page_servers_prop(profile, &servers_of, kind)))
         .prop("url", json!(page.url))
         .on_native_event(move |e: &NativeEvent| match &*e.name {
             MESSAGE => ui.act(|s| s.page_message(profile, &install_id, kind, &e.data, Instant::now())),

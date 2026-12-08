@@ -272,7 +272,7 @@ impl State {
         let url = self.rt.page_url(profile, install_id, kind, &policy)?;
         let l = self.rt.loaded(profile, install_id)?;
         let key = core.profiles.borrow().get(&(false, profile)).map(|rt| rt.data.key.clone());
-        let (rules, cors) = self.page_servers(&core, profile, install_id);
+        let (rules, cors) = self.page_servers(&core, profile, install_id, kind);
         Some(PageSpec {
             key: key.or_else(|| Some(StoreKey::Persistent(self.uuids.get(&profile)?.clone())))?,
             level: policy.level,
@@ -287,8 +287,8 @@ impl State {
     }
 
     /// The rules and CORS patterns of the install's own pages, from the servers the user granted them.
-    fn page_servers(&self, core: &Core<Data>, profile: Id, install_id: &str) -> (Option<String>, Vec<String>) {
-        let servers = self.rt.page_servers(profile, install_id, &core.disk, &policy(core, profile));
+    fn page_servers(&self, core: &Core<Data>, profile: Id, install_id: &str, kind: PageKind) -> (Option<String>, Vec<String>) {
+        let servers = self.rt.page_servers(profile, install_id, kind, &core.disk, &policy(core, profile));
         servers.map_or_else(Default::default, |s| (s.rules(), s.cors_patterns()))
     }
 
@@ -296,14 +296,11 @@ impl State {
     fn refresh_servers(&self, profile: Id, install: Option<&str>) {
         let Some(core) = self.core() else { return };
         let level = policy(&core, profile).level;
-        let mut installs: Vec<&str> = self.rt.pages().filter(|(p, i, ..)| *p == profile && install.is_none_or(|x| x == *i)).map(|(_, i, ..)| i).collect();
-        installs.sort_unstable();
-        installs.dedup();
-        for install in installs {
-            let (rules, cors) = self.page_servers(&core, profile, install);
-            for (_, _, _, page) in self.rt.pages().filter(|(p, i, ..)| *p == profile && *i == install) {
-                view::set_servers(page.0, level, self.lists(), rules.clone(), cors.clone());
-            }
+        for (_, install, kind, page) in
+            self.rt.pages().filter(|(p, i, k, _)| *p == profile && install.is_none_or(|x| x == *i) && browser_core::tarn_ext::servers::reaches_servers(*k))
+        {
+            let (rules, cors) = self.page_servers(&core, profile, install, kind);
+            view::set_servers(page.0, level, self.lists(), rules, cors);
         }
     }
 }
@@ -339,9 +336,13 @@ fn carry_out(effects: Effects) {
             Effect::ReloadTab { profile, tab } => with(|rt| note(rt, Note::ReloadTab { profile, tab })),
             Effect::ActionChanged(_) => with(|rt| note(rt, Note::Changed)),
             Effect::ScriptsChanged(profile) => with(|rt| rt.push(profile)),
-            Effect::RulesChanged { profile, then } => {
-                with(|rt| rt.push_rules(profile));
-                carry_out(then);
+            Effect::RulesChanged(profile) => {
+                webkit6::glib::timeout_add_local_once(runtime::RULES_DELAY, move || {
+                    carry_out(with(|rt| {
+                        rt.push_rules(profile);
+                        rt.rt.rules_applied(profile)
+                    }))
+                });
             }
             Effect::OpenSidePanel { profile, install_id } => with(|rt| note(rt, Note::OpenSidePanel { profile, install: install_id })),
             Effect::Notify { profile, install_id, id, source, title, message } => {
@@ -436,7 +437,7 @@ pub fn on_event(event: Event) {
             carry_out(with(|rt| rt.call(profile, |rt, call| rt.handle(profile, &sender, &json, call))));
         }
         Event::ScriptDone { profile, world, request, result } => {
-            carry_out(with(|rt| rt.rt.script_done(profile, &world, request, result, Instant::now())));
+            carry_out(with(|rt| rt.rt.script_done(profile, &world, request, vec![(FrameId::MAIN, result)], Instant::now())));
         }
         Event::PageFailed { page } => {
             let Some((profile, install_id, kind)) = page_of(page) else { return };

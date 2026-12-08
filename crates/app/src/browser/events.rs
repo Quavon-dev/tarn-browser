@@ -355,9 +355,9 @@ impl Browser {
                 }
                 return;
             }
-            Event::ExtensionScriptDone { world, request, result } => {
+            Event::ExtensionScriptDone { world, request, results } => {
                 if let Some(profile) = self.profile_of(key).filter(|_| !key.private) {
-                    self.core.tarn.borrow().send(crate::tarn_ext::Msg::ScriptDone { profile, world, request, result });
+                    self.core.tarn.borrow().send(crate::tarn_ext::Msg::ScriptDone { profile, world, request, results });
                 }
                 return;
             }
@@ -1129,15 +1129,14 @@ impl Browser {
     fn inspectable(&self, key: TabKey) -> bool {
         let page = self.tab_url(key).and_then(|u| Url::parse(&u).ok());
         let level = self.level_for_tab(key, page.as_ref().map_or("", Url::as_str));
-        level != ShieldLevel::Lockdown
-            && browser_core::devtools::inspectable(
-                self.developer,
-                self.is_dev_tab(key),
-                self.pref(crate::prefs::Pref::LocalDevtools),
-                key.private,
-                level,
-                page.as_ref(),
-            )
+        browser_core::devtools::inspectable(
+            self.developer,
+            self.is_dev_tab(key),
+            self.pref(crate::prefs::Pref::LocalDevtools),
+            key.private,
+            level,
+            page.as_ref(),
+        )
     }
 
     pub(crate) fn sync_inspectable(&self, key: TabKey) {
@@ -1206,12 +1205,7 @@ impl Browser {
     }
 
     pub fn cycle_responsive(&mut self, cx: &mut Context<Self>) {
-        let next = match self.responsive {
-            None => Some(0),
-            Some(i) if i + 1 < devkit::responsive::PRESETS.len() => Some(i + 1),
-            Some(_) => None,
-        };
-        self.set_responsive(next, cx);
+        self.set_responsive(devkit::responsive::next(self.responsive), cx);
     }
 
     pub(super) fn set_responsive(&mut self, preset: Option<usize>, cx: &mut Context<Self>) {

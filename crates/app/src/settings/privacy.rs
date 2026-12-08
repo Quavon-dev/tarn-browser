@@ -360,6 +360,14 @@ impl SettingsWindow {
                 Some(sites_summary),
                 (!self.folded(Fold::Sites)).then(|| {
                     div()
+                        .child(group().mt_2().child(last_row(self.pref_row(
+                            true,
+                            Pref::SiteScripts,
+                            "Site scripts",
+                            browser_core::settings::SITE_SCRIPTS_NOTE,
+                            on(Pref::SiteScripts),
+                            cx,
+                        ))))
                         .child(section(SiteSection::Overrides.title()))
                         .child(sites)
                         .child(section(SiteSection::Paused.title()))

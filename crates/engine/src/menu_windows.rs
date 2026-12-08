@@ -308,6 +308,12 @@ impl Host {
         self.watch(crate::chromium::Watch::PageDown(Box::new(clicked)))
     }
 
+    /// Never calls `pinched`: Chromium takes a precision touchpad's pinch through DirectManipulation
+    /// inside its own window, and no message for it reaches the host (docs/windows-plan.md §8).
+    pub fn on_page_pinch(&self, _pinched: impl Fn(Option<f64>) + 'static) -> Option<EventMonitor> {
+        None
+    }
+
     /// Calls `pressed` for Esc in the host's window, also while a page has keyboard focus, and
     /// keeps the key from the page.
     pub fn on_escape(&self, pressed: impl Fn() + 'static) -> Option<EventMonitor> {

@@ -42,7 +42,7 @@ impl<D: Platform> Shell<D> {
         self.core.open_profile(false, profile, crate::shell::downloads_sink);
         let url = self.core.clean_counted_url(Some((false, profile)), url.clone()).to_string();
         self.seq += 1;
-        let load = Load { url: url.clone(), seq: self.seq, opener: (!typed).then(|| "about:blank".to_owned()), file: false };
+        let load = Load { url: url.clone(), seq: self.seq, opener: (!typed).then(|| "about:blank".to_owned()), file: false, adopt: false };
         self.mini = Some(MiniWindow { profile, space, url, title: String::new(), load });
         true
     }
@@ -61,6 +61,7 @@ impl<D: Platform> Shell<D> {
             lists: props.lists,
             styles: props.styles,
             theme_styles: props.theme_styles,
+            site_scripts: props.site_scripts,
             zaps: props.zaps,
             sort_downloads: props.sort_downloads,
             safe_browsing: props.safe_browsing,
@@ -97,17 +98,17 @@ impl<D: Platform> Shell<D> {
     pub fn mini_event(&mut self, name: &str, data: &Value) -> Vec<(&'static str, Value)> {
         let text = |k: &str| data[k].as_str().unwrap_or_default().to_owned();
         match name {
-            EVENT if text("action") == "open" => self.mini_to_tab(),
+            EVENT if text("action") == "open" => self.mini_to_tab(true),
             EVENT => self.mini = None,
             // The mini window shows no warning, error or certificate page, notice or new view, so a tab
             // that does opens the address as a link.
-            "failed" if self.mini_https_failed(data) => self.mini_to_tab(),
+            "failed" if self.mini_https_failed(data) => self.mini_to_tab(false),
             "blocked" | "popup" | "certificate_error" | "crashed" if data["popup"] != Value::Bool(true) => {
                 if let Some(mini) = self.mini.as_mut().filter(|_| !text("url").is_empty()) {
                     mini.url = text("url");
                     mini.load.opener = Some("about:blank".to_owned());
                 }
-                self.mini_to_tab();
+                self.mini_to_tab(false);
             }
             "download" => {
                 let profile = self.mini.as_ref().map(|m| (false, m.profile));
@@ -130,8 +131,9 @@ impl<D: Platform> Shell<D> {
         Vec::new()
     }
 
-    /// Open in Tarn: the mini window's page moves into a new tab of its space.
-    pub fn mini_to_tab(&mut self) {
+    /// Open in Tarn: the mini window's page moves into a new tab of its space; `live` lets the
+    /// engine take over the page with its history instead of loading it again.
+    pub fn mini_to_tab(&mut self, live: bool) {
         let Some(mini) = self.mini.take() else { return };
         let Some(ix) = self.mini_space(&mini) else { return };
         if ix != self.model.space_ix {
@@ -142,6 +144,9 @@ impl<D: Platform> Shell<D> {
         }
         if let Some(key) = self.new_tab(None) {
             self.load_in(key, &mini.url, mini.load.opener);
+            if let Some(load) = self.loads.get_mut(&key) {
+                load.adopt = live;
+            }
         }
     }
 

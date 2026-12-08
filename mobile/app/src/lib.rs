@@ -4,6 +4,7 @@
 pub mod capture;
 pub mod cert;
 pub mod data;
+pub mod devtools;
 pub mod events;
 pub mod extensions;
 pub mod features;

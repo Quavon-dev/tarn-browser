@@ -20,14 +20,14 @@ pub trait Transport: Send + Sync + fmt::Debug {
     fn post<'a>(&self, url: &str, headers: &[(&str, &str)], body: &[u8], max: u64, cancel: &'a AtomicBool) -> Result<Response<'a>, AiError>;
 }
 
-/// The Anthropic API over HTTPS, or Ollama on literal loopback over HTTP.
+/// The Anthropic or OpenAI API over HTTPS, or Ollama on literal loopback over HTTP.
 pub fn allowed(url: &str) -> bool {
     let Ok(url) = Url::parse(url) else { return false };
     if !url.username().is_empty() || url.password().is_some() {
         return false;
     }
     match (url.scheme(), url.host()) {
-        ("https", Some(Host::Domain("api.anthropic.com"))) => url.port().is_none(),
+        ("https", Some(Host::Domain("api.anthropic.com" | "api.openai.com"))) => url.port().is_none(),
         ("http", Some(Host::Ipv4(ip))) => ip == std::net::Ipv4Addr::LOCALHOST,
         _ => false,
     }
@@ -112,14 +112,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_anthropic_over_https_and_loopback_over_http() {
+    fn only_the_apis_over_https_and_loopback_over_http() {
         assert!(allowed("https://api.anthropic.com/v1/messages"));
+        assert!(allowed("https://api.openai.com/v1/responses"));
         assert!(allowed("http://127.0.0.1:11434/api/chat"));
         for url in [
             "http://api.anthropic.com/v1/messages",
             "https://api.anthropic.com:8443/v1/messages",
             "https://user:pw@api.anthropic.com/v1/messages",
             "https://api.anthropic.com.evil.test/",
+            "http://api.openai.com/v1/responses",
+            "https://api.openai.com:8443/v1/responses",
+            "https://openai.com/v1/responses",
+            "https://x.api.openai.com/v1/responses",
             "https://evil.test/",
             "https://127.0.0.1:11434/api/chat",
             "http://localhost:11434/api/chat",

@@ -56,6 +56,11 @@ fn keep_pick(grant: String) {
     }
 }
 
+/// Whether `grant` is the folder the pane picked and has not synced yet.
+pub(super) fn picked(grant: &str) -> bool {
+    with(|s| s.picked.as_deref() == Some(grant))
+}
+
 /// Turn Off and Choose Folder wait while Start New or Join runs; Start New and Join also wait
 /// for a round still running.
 fn wait(message: Signal<Option<String>>, rounds: bool) -> bool {
