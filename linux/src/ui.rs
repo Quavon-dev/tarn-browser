@@ -4013,10 +4013,24 @@ fn hide_closed_main(windows: &[Ui]) {
 mod tests {
     #[test]
     fn the_engine_thread_reaches_the_web_view_filters_only_through_the_main_thread() {
-        let code = include_str!("ui.rs");
-        let body = &code[..code.find("#[cfg(test)]\nmod tests").unwrap()];
-        for line in body.lines().filter(|l| l.contains("filters::") && !l.trim_start().starts_with("use ")) {
-            assert!(line.contains("run_on_main_thread("), "glib's filter store is reached only on the GTK main thread: {line}");
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = vec![src.join("ui.rs")];
+        files.extend(std::fs::read_dir(src.join("ui")).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "rs")));
+        for file in files {
+            let code = std::fs::read_to_string(&file).unwrap();
+            let body = code.find("#[cfg(test)]\nmod tests").map_or(code.as_str(), |end| &code[..end]);
+            for line in body.lines().filter(|l| l.contains("filters")) {
+                assert!(
+                    !(line.trim_start().starts_with("use ") && line.contains("webview::filters")),
+                    "{}: call the filters by path, inside run_on_main_thread: {line}",
+                    file.display()
+                );
+                assert!(
+                    !line.contains("filters::") || line.contains("run_on_main_thread("),
+                    "{}: glib's filter store is reached only on the GTK main thread: {line}",
+                    file.display()
+                );
+            }
         }
     }
 
