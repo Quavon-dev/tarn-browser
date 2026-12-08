@@ -252,10 +252,10 @@ jobs:
           persist-credentials: false
       - if: ${{ !inputs.nightly }}
         run: scripts/check-version.sh "$TAG"
-      - run: for package in deb-debian deb-ubuntu rpm arch; do TARN_PKG_PLATFORM=linux/amd64 linux/packaging/build-all.sh "$package"; done
+      - run: for package in deb-debian deb-ubuntu rpm arch portable; do TARN_PKG_PLATFORM=linux/amd64 linux/packaging/build-all.sh "$package"; done
       - run: |
           mkdir dist
-          find linux/dist -maxdepth 1 -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.pkg.tar.zst' \) -exec cp {} dist/ \;
+          find linux/dist -maxdepth 1 -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.pkg.tar.zst' -o -name '*.tar.gz' \) -exec cp {} dist/ \;
       - id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -803,7 +803,7 @@ jobs:
           elif [[ "$MACOS_ONLY" != true ]]; then
             take sbom-clients "Tarn-${TAG}-windows-x64.cdx.json" "Tarn-${TAG}-linux.cdx.json" "Tarn-${TAG}-ios.cdx.json" "Tarn-${TAG}-android.cdx.json"
             take linux "tarn_${version}_debian*_amd64.deb" "tarn_${version}_ubuntu*_amd64.deb" \
-              "tarn-${version}-*.x86_64.rpm" "tarn-${version}-*-x86_64.pkg.tar.zst"
+              "tarn-${version}-*.x86_64.rpm" "tarn-${version}-*-x86_64.pkg.tar.zst" "tarn-${version}-linux-x86_64.tar.gz"
             take ios "Tarn-${TAG}-ios-unsigned.zip"
             take android "Tarn-${TAG}-android-unsigned.aab"
             [[ "$ANDROID_APK" != true ]] || take android-apk "Tarn-${TAG}-android.apk"
@@ -836,6 +836,7 @@ jobs:
             dist/*.deb
             dist/*.rpm
             dist/*.pkg.tar.zst
+            dist/*.tar.gz
             dist/*.apk
             dist/*.aab
             dist/*.cdx.json
@@ -941,7 +942,7 @@ jobs:
           title="Nightly $(date -u +%F) (${COMMIT:0:7})"
           [[ -z "$TESTFLIGHT_URL" || "$TESTFLIGHT_URL" =~ ^https://testflight\.apple\.com/join/[A-Za-z0-9]+$ ]] || { echo "TESTFLIGHT_NIGHTLY_URL is not a TestFlight join link" >&2; exit 1; }
           [[ -z "$PLAY_URL" || "$PLAY_URL" =~ ^https://play\.google\.com/(apps/testing/de\.quavon\.tarn|store/apps/details\?id=de\.quavon\.tarn)$ ]] || { echo "PLAY_TESTING_URL is not Tarn's Google Play link" >&2; exit 1; }
-          install="**Install this nightly:** macOS \`Tarn-nightly.dmg\` · Windows \`Tarn-nightly-windows-x64-setup-unsigned.exe\` or the portable zip · Linux the \`.deb\`, \`.rpm\` or \`.pkg.tar.zst\` below"
+          install="**Install this nightly:** macOS \`Tarn-nightly.dmg\` · Windows \`Tarn-nightly-windows-x64-setup-unsigned.exe\` or the portable zip · Linux the \`.deb\`, \`.rpm\`, \`.pkg.tar.zst\` or the portable \`.tar.gz\` below"
           if [[ -n "$ANDROID_SIDELOAD_CERT_SHA256" && -n "$PLAY_URL" ]]; then
             install+=" · Android \`Tarn-nightly-android.apk\` or [Google Play open testing]($PLAY_URL)"
           elif [[ -n "$ANDROID_SIDELOAD_CERT_SHA256" ]]; then

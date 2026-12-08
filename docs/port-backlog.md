@@ -299,17 +299,6 @@ Reference: `crates/app/src/agent.rs`, `crates/app/src/settings/ai.rs`.
 - [x] iOS — a documented gap, `docs/mobile-plan.md`
 - [x] Android — a documented gap, `docs/mobile-plan.md`
 
-### Portable download (2026-11-24)
-
-What it does: a download that runs without installing and keeps all its data in a `Data` folder
-beside the executable, with a command-line install for the regular build.
-Shared API: `browser_core::portable_dir` (a `tarn-portable` file beside the executable), used by
-`browser_core::data_dir`; Windows only so far.
-Reference: `.github/workflows/release.yml` (`windows` job, portable zip; `assets` job,
-`install.ps1`), `crates/platform/src/updater/windows.rs` (portable updater), `packaging/homebrew/`.
-
-- [ ] Linux — `linux/packaging/build-all.sh portable` builds `tarn-<version>-linux-<arch>.tar.gz`, which uses the system's WebKitGTK 6.0 (`docs/nsh-plan.md`); still missing: publishing it, in the `linux` job of `.github/workflows/release.yml` (package loop, the `find` of artefacts and a `take` of the archive)
-
 ### Client certificate picker (2026-11-23)
 
 What it does: when the page's own site asks for a TLS client certificate, a tab-modal prompt lists

@@ -13,9 +13,6 @@ finish-args:
   - --device=dri
   - --socket=pulseaudio
   - --filesystem=xdg-download
-  - --talk-name=org.gnome.evolution.dataserver.Sources5
-  - --talk-name=org.gnome.evolution.dataserver.Calendar8
-  - --talk-name=org.gnome.evolution.dataserver.Subprocess.Backend.*
 build-options:
   append-path: /usr/lib/sdk/rust-stable/bin
 modules:

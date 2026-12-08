@@ -3,7 +3,7 @@
 
 //! Today's events from Evolution Data Server over the session bus, read only, for the sidebar
 //! calendar (threat model S36). The service asks nothing, so Tarn's per-profile switch is the only
-//! consent; the Flatpak build may talk only to its calendar bus names.
+//! consent. The Flatpak build is granted no EDS bus name, so it finds no store (`docs/nsh-plan.md`).
 
 use std::collections::HashMap;
 use std::sync::OnceLock;

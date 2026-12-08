@@ -573,6 +573,15 @@ with Tarn, a new dependency of several hundred megabytes. So the assistant shows
 on Linux (`tarn_nsh_shared::assistant::Host::listens` stays false) and Ask by Voice is not in the
 command bar.
 
+### Sidebar calendar in the Flatpak
+
+Gap (threat model S36): the Flatpak build has no calendar. Evolution Data Server's calendars need its
+`Sources5` registry, which also lists mail and address-book accounts, and its backend helpers, whose bus
+names (`Subprocess.Backend.*`) cover address books too; a Flatpak `--talk-name` cannot narrow either to
+calendars, and it would be granted at install with the calendar switch off. So the manifest grants
+none, the bus proxy hides EDS, `linux/src/calendar.rs` reports no store and Settings shows no switch.
+The deb, rpm, Arch and portable builds read the calendar.
+
 ## 7. Testing
 
 - **Shared tests:**

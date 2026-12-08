@@ -20,7 +20,7 @@ All notable changes to Tarn are documented in this file. The format is based on
   Lockdown. Open them from the History menu or the command palette on macOS and Windows, the
   Library or the palette on Linux, where Clip to Easel sits under the page menu's Capture, and the
   page menu, Capture or the tablet palette on iOS and Android.
-- A calendar of today's events on macOS, Linux, iOS and Android: turn it on per profile and Tarn
+- A calendar of today's events on macOS, Linux (not in the Flatpak), iOS and Android: turn it on per profile and Tarn
   shows your device's calendars in the sidebar, or on a phone's start page under the quick links,
   after the system asks where it does. Nothing leaves the device, events stay in memory and never
   show in a private space; a meeting link opens in a new tab.
@@ -35,6 +35,8 @@ All notable changes to Tarn are documented in this file. The format is based on
   your home network or at Lockdown.
 - On an iPad, Open in Tarn moves the page from the mini window into the tab with its history, instead
   of loading it again.
+- Linux: a portable download, `tarn-<version>-linux-x86_64.tar.gz`, runs from its folder and keeps
+  its data there; it uses the system's WebKitGTK 6.0.
 - iOS and Android get Developer Mode behind the Web Inspector switch, as on desktop: JSON pages open
   as a collapsible tree with a Raw view, and servers on common dev ports (3000, 5173, 8080 and others)
   are listed in Settings › Developer and on the start page. Never at Lockdown.

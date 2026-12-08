@@ -200,12 +200,13 @@ impl Browser {
         cx.notify();
     }
 
-    /// After a profile's scripts changed, its pages on `hosts` load again. When a script stopped
+    /// After a profile's scripts changed, its pages on `hosts` load again in every window. When a script stopped
     /// running, every Chromium view of the profile, which keeps the scripts it was made with, is
     /// made again in every window too.
     pub(crate) fn site_scripts_changed(&mut self, profile_id: Id, hosts: &[String], stopped: bool, window: &mut Window, cx: &mut Context<Self>) {
         for host in hosts {
             self.restart_profile_views(false, profile_id, Some(host), false, window, cx);
+            crate::shared::others(cx, |b, window, cx| b.restart_profile_views(false, profile_id, Some(host), false, window, cx));
         }
         if stopped {
             self.restart_views_of(&[(false, profile_id)], true, window, cx);
