@@ -1880,6 +1880,20 @@ fn an_offscreen_document_is_one_hidden_package_page_that_only_messages() {
 }
 
 #[test]
+fn an_offscreen_document_takes_the_absolute_address_get_url_gives() {
+    let mut w = world(json!({"permissions": ["declarativeNetRequest", "offscreen"]}));
+    let now = Instant::now();
+    w.ready(now);
+    let doc = |url: String| json!([{"url": url, "reasons": ["TESTING"], "justification": "x"}]);
+    for bad in ["tarn-extension://another/ui/other.html".to_owned(), format!("tarn-extension://{}/missing.html", w.package.origin_id)] {
+        assert!(w.call("offscreen.createDocument", doc(bad.clone()), now)["error"].is_string(), "{bad}");
+    }
+    let own = format!("tarn-extension://{}/ui/other.html?x=1#y", w.package.origin_id);
+    assert_eq!(w.send(BACKGROUND, json!({"id": 9, "call": "offscreen.createDocument", "args": doc(own)}), now), [Out::StartOffscreen(ID.into())]);
+    assert_eq!(w.router.offscreen_path(ID), Some("ui/other.html?x=1#y"));
+}
+
+#[test]
 fn an_offscreen_document_that_never_loads_fails_its_call_and_is_dropped() {
     let mut w = world(json!({"permissions": ["declarativeNetRequest", "offscreen"]}));
     let now = Instant::now();
