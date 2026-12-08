@@ -301,6 +301,9 @@ impl Ui {
         if !pages.is_empty() {
             assistant::attach(self, pages);
         }
+        if let Some((origin, pill)) = SHELL.with(|s| s.borrow_mut().as_mut().and_then(|s| s.peek_summary.take())) {
+            assistant::summarise_peek(self, origin, pill);
+        }
         self.rev.update(|r| *r += 1);
         if changed {
             self.changes.update(|r| *r += 1);

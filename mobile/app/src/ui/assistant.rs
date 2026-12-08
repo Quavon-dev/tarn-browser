@@ -150,6 +150,22 @@ pub fn summarise(ui: Ui) {
     }
 }
 
+/// Summarise in a link preview: the chat opens in place of the preview and summarises the page
+/// read for it, or says why it cannot.
+pub fn summarise_peek(ui: Ui, origin: Origin, pill: Pill) {
+    let result = ui.chat.summarise(Host(ui), origin, pill);
+    if result.is_ok() || result == Err(browser_core::assistant::SUMMARY_ATTACHED) {
+        ui.show(Screen::Assistant);
+    }
+    ui.act_on_screen(|s| {
+        match result {
+            Ok(()) => s.close_link_peek(),
+            Err(why) => s.notice = Some(why.to_owned()),
+        }
+        Vec::new()
+    });
+}
+
 /// Attaches what was read for the chat; a selection opens the chat first, a selection's command
 /// sends it, and a page read for a command puts that command in the question field.
 pub fn attach(ui: Ui, pages: Vec<(Origin, Pill, Option<String>)>) {

@@ -209,6 +209,8 @@ pub struct Shell<D: Platform> {
     pub mini_windows: bool,
     pub mini: Option<crate::mini_window::MiniWindow>,
     pub peek: Option<crate::link_peek::LinkPeek>,
+    /// The page Summarise in the peek read, for the chat to summarise.
+    pub peek_summary: Option<(browser_core::assistant::Origin, browser_core::assistant::Pill)>,
     pub sort_undo: Option<(String, (bool, browser_core::cleanup::Undo))>,
     /// Pages, tabs and selections read for the assistant, with the command a selection runs, for
     /// the chat to attach.
@@ -331,6 +333,7 @@ impl<D: Platform> Shell<D> {
             mini_windows: false,
             mini: None,
             peek: None,
+            peek_summary: None,
             sort_undo: None,
             assistant_pages: Vec::new(),
             transfers: Vec::new(),
