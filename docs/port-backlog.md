@@ -41,7 +41,7 @@ Reference: `crates/engine/src/delegates.rs` (`save_shown_pdf`).
 
 - [x] macOS
 - [ ] Windows — not checked against Chromium's PDF viewer
-- [ ] Linux — saves and names the file (`engine::downloads::shown_pdf_name`) on Fedora 43 (WebKitGTK 2.54), recorded in `docs/nsh-plan.md`; the Debian, Ubuntu and Arch packages are not yet checked
+- [x] Linux — saves and names the file on Fedora 43, Debian 13, Ubuntu 26.04 and Arch, recorded in `docs/nsh-plan.md`
 - [x] iOS — a documented gap, `docs/mobile-plan.md`
 - [x] Android — a documented gap, `docs/mobile-plan.md`
 
@@ -308,7 +308,7 @@ Shared API: `browser_core::portable_dir` (a `tarn-portable` file beside the exec
 Reference: `.github/workflows/release.yml` (`windows` job, portable zip; `assets` job,
 `install.ps1`), `crates/platform/src/updater/windows.rs` (portable updater), `packaging/homebrew/`.
 
-- [ ] Linux — `portable_dir` is on for Linux and refuses a folder the user does not own or others can write; `single_instance` is keyed on the data folder; still missing: the release archive in `linux/packaging/build-all.sh` and how WebKitGTK 6 is bundled
+- [ ] Linux — `linux/packaging/build-all.sh portable` builds `tarn-<version>-linux-<arch>.tar.gz`, which uses the system's WebKitGTK 6.0 (`docs/nsh-plan.md`); still missing: publishing it, in the `linux` job of `.github/workflows/release.yml` (package loop, the `find` of artefacts and a `take` of the archive)
 
 ### Client certificate picker (2026-11-23)
 
