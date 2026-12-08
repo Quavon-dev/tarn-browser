@@ -350,7 +350,7 @@ impl<D: Platform> Shell<D> {
     }
 
     fn page_servers(&self, profile: Id, install_id: &str, policy: &Policy) -> PageServers {
-        let servers = self.ext.rt.page_servers(profile, install_id, &self.core.disk, policy);
+        let servers = self.ext.rt.page_servers(profile, install_id, PageKind::Background, &self.core.disk, policy);
         servers.map_or_else(PageServers::default, |s| PageServers { rules: s.rules(), cors: s.cors_patterns() })
     }
 
@@ -365,9 +365,15 @@ impl<D: Platform> Shell<D> {
         }
     }
 
-    /// The page's `servers` prop: its rules (`null` for the built-in list) and CORS patterns.
-    pub fn page_servers_prop(&self, profile: Id, install_id: &str) -> Value {
-        let servers = self.ext.servers.get(&(profile, install_id.to_owned())).cloned().unwrap_or_default();
+    /// The `servers` prop of the install's page of `kind`: its rules (`null` for the built-in list) and CORS patterns.
+    pub fn page_servers_prop(&self, profile: Id, install_id: &str, kind: PageKind) -> Value {
+        let servers = self
+            .ext
+            .servers
+            .get(&(profile, install_id.to_owned()))
+            .filter(|_| browser_core::tarn_ext::servers::reaches_servers(kind))
+            .cloned()
+            .unwrap_or_default();
         json!({ "rules": servers.rules, "cors": servers.cors })
     }
 
@@ -530,7 +536,7 @@ impl<D: Platform> Shell<D> {
                 runtime::Effect::EndAskServers { profile, request } => self.ext.servers_asks.retain(|a| (a.profile, a.request) != (profile, request)),
                 runtime::Effect::ServersChanged { profile, install_id } => {
                     self.refresh_servers(profile, Some(&install_id));
-                    let servers = self.page_servers_prop(profile, &install_id);
+                    let servers = self.page_servers_prop(profile, &install_id, PageKind::Background);
                     effects.push(Effect::PageServers(install_id, servers));
                 }
                 runtime::Effect::EndAuthFlow { profile, request } => {

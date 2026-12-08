@@ -765,9 +765,12 @@ impl<P, I: Clone> Runtime<P, I> {
         self.route_last(profile, Some(now), |router, env| router.servers_answered(request, allow, store, env.now))
     }
 
-    /// What the install's own pages may reach under `policy`, while it is loaded; a grant the
-    /// store cannot read counts as none.
-    pub fn page_servers(&self, profile: Id, install_id: &str, store: &Store, policy: &Policy) -> Option<super::servers::Servers> {
+    /// What the install's own page of `kind` may reach under `policy`, while it is loaded; a grant
+    /// the store cannot read counts as none, and an offscreen document reaches none.
+    pub fn page_servers(&self, profile: Id, install_id: &str, kind: PageKind, store: &Store, policy: &Policy) -> Option<super::servers::Servers> {
+        if !super::servers::reaches_servers(kind) {
+            return None;
+        }
         let loaded = self.profiles.get(&profile)?.loaded.get(install_id)?;
         let stored = store.extension_page_origins(profile, install_id).unwrap_or_default();
         Some(super::servers::servers(&loaded.package.manifest, &stored, policy))
@@ -1089,10 +1092,11 @@ mod tests {
         let effects = rt.set_server(profile, "vv", "https://vault.test:8443", true, &store).unwrap();
         assert!(matches!(effects.as_slice(), [Effect::ServersChanged { install_id, .. }] if install_id == "vv"));
         assert_eq!(rt.server_grants(profile, "vv", &store), Some((vec!["https://vault.test:8443".to_owned()], false)));
-        let servers = rt.page_servers(profile, "vv", &store, &policy()).unwrap();
+        let servers = rt.page_servers(profile, "vv", PageKind::Popup, &store, &policy()).unwrap();
         assert_eq!(servers.cors_patterns(), ["https://vault.test/*"]);
+        assert!(rt.page_servers(profile, "vv", PageKind::Offscreen, &store, &policy()).is_none(), "an offscreen document reaches no server");
         let locked = Policy { level: ShieldLevel::Lockdown, ..policy() };
-        assert!(rt.page_servers(profile, "vv", &store, &locked).unwrap().granted.is_empty());
+        assert!(rt.page_servers(profile, "vv", PageKind::Background, &store, &locked).unwrap().granted.is_empty());
         rt.set_server(profile, "vv", "https://Vault.test:443/", true, &store).unwrap();
         assert_eq!(store.extension_page_origins(profile, "vv").unwrap(), ["https://vault.test", "https://vault.test:8443"], "stored in one form");
         rt.set_server(profile, "vv", "https://vault.test/", false, &store).unwrap();
@@ -1104,8 +1108,8 @@ mod tests {
         assert!(!store.extension_page_origins(profile, "vv").unwrap().contains(&"*".to_owned()));
         assert!(rt.set_server(profile, "vv", "*", false, &store).unwrap().is_empty(), "nothing changed, nothing to tell");
         rt.set_server(profile, "vv", "https://vault.test:8443", false, &store).unwrap();
-        assert!(rt.page_servers(profile, "vv", &store, &policy()).unwrap().granted.is_empty());
-        assert!(rt.page_servers(profile, "gone", &store, &policy()).is_none());
+        assert!(rt.page_servers(profile, "vv", PageKind::Background, &store, &policy()).unwrap().granted.is_empty());
+        assert!(rt.page_servers(profile, "gone", PageKind::Background, &store, &policy()).is_none());
     }
 
     #[test]

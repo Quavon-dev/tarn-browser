@@ -671,7 +671,7 @@ fn a_page_asks_for_a_server_and_its_open_pages_get_it_until_it_is_removed() {
     let mut s = setup_in("file", &[], &["http://192.168.1.10/*"]);
     let now = Instant::now();
     s.shell.click_action(ID, now);
-    assert_eq!(s.shell.page_servers_prop(s.profile, ID), json!({"rules": null, "cors": []}), "the built-in rules until a grant");
+    assert_eq!(s.shell.page_servers_prop(s.profile, ID, PageKind::Background), json!({"rules": null, "cors": []}), "the built-in rules until a grant");
     let ask = json!({"id": 1, "call": "permissions.request", "args": [{"origins": ["http://192.168.1.10:8080/*"]}]});
     let body = json!({"world": world().name(), "json": ask.to_string()});
     let out = s.shell.page_message(s.profile, ID, PageKind::Popup, &body, now);
@@ -683,13 +683,14 @@ fn a_page_asks_for_a_server_and_its_open_pages_get_it_until_it_is_removed() {
     assert!(servers.zip(reply).is_some_and(|(s, r)| s < r), "the pages get the server before the reply: {answered:?}");
     assert!(s.shell.servers_ask().is_none());
     assert!(s.shell.answer_servers(s.profile, asked.request, false, now).is_empty(), "an answer counts once");
-    let prop = s.shell.page_servers_prop(s.profile, ID);
+    let prop = s.shell.page_servers_prop(s.profile, ID, PageKind::Background);
     assert!(prop["rules"].as_str().is_some_and(|r| r.contains("ignore-previous-rules")), "{prop}");
     assert_eq!(prop["cors"], json!(["http://192.168.1.10/*"]));
+    assert_eq!(s.shell.page_servers_prop(s.profile, ID, PageKind::Offscreen), json!({"rules": null, "cors": []}), "an offscreen document reaches no server");
     assert_eq!(s.shell.server_grants(s.profile, ID), Some((vec!["http://192.168.1.10:8080".to_owned()], false)));
     assert!(s.shell.set_extension_server(s.profile, ID, "https://other.test", true).is_err(), "only a server it asks for");
     s.shell.set_extension_server(s.profile, ID, "http://192.168.1.10:8080", false).unwrap();
-    assert_eq!(s.shell.page_servers_prop(s.profile, ID), json!({"rules": null, "cors": []}), "open pages lose it at once");
+    assert_eq!(s.shell.page_servers_prop(s.profile, ID, PageKind::Background), json!({"rules": null, "cors": []}), "open pages lose it at once");
 }
 
 #[test]

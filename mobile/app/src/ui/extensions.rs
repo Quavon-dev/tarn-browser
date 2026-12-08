@@ -42,7 +42,11 @@ pub(super) fn post(install_id: String, kind: PageKind, json: String) {
 }
 
 pub(super) fn servers(install_id: &str, servers: Value) {
-    PAGES.with(|p| p.borrow().iter().filter(|((i, _), _)| i == install_id).for_each(|(_, view)| view.command(SERVERS, servers.clone())));
+    PAGES.with(|p| {
+        let pages = p.borrow();
+        let reached = pages.iter().filter(|((i, kind), _)| i == install_id && browser_core::tarn_ext::servers::reaches_servers(*kind));
+        reached.for_each(|(_, view)| view.command(SERVERS, servers.clone()));
+    });
 }
 
 #[derive(Clone, Copy)]
@@ -256,7 +260,7 @@ fn page_view(ui: Ui, page: PageView, hidden: bool) -> impl IntoElement {
         .prop("bootstrap", json!(page.bootstrap))
         .prop("level", json!(page.level))
         .prop("lists", move || json!(ui.read_data(|s| shield::groups::switched_on(|k| s.core.disk.setting(k).ok().flatten()))))
-        .prop(SERVERS, move || ui.read_data(|s| s.page_servers_prop(profile, &servers_of)))
+        .prop(SERVERS, move || ui.read_data(|s| s.page_servers_prop(profile, &servers_of, kind)))
         .prop("url", json!(page.url))
         .on_native_event(move |e: &NativeEvent| match &*e.name {
             MESSAGE => ui.act(|s| s.page_message(profile, &install_id, kind, &e.data, Instant::now())),

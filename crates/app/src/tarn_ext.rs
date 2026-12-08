@@ -826,8 +826,8 @@ fn dock(core: &AppCore, profile: Id, install: &str, host: &Host, frame: Option<(
 }
 
 /// The rules and CORS patterns of the install's own pages, from the servers the user granted them.
-fn page_servers(core: &AppCore, profile: Id, install: &str) -> (Option<String>, Vec<String>) {
-    let servers = core.tarn.borrow().rt.page_servers(profile, install, &core.disk, &policy(core, profile));
+fn page_servers(core: &AppCore, profile: Id, install: &str, kind: PageKind) -> (Option<String>, Vec<String>) {
+    let servers = core.tarn.borrow().rt.page_servers(profile, install, kind, &core.disk, &policy(core, profile));
     servers.map_or_else(Default::default, |s| (s.rules(), s.cors_patterns()))
 }
 
@@ -835,15 +835,19 @@ fn page_servers(core: &AppCore, profile: Id, install: &str) -> (Option<String>, 
 #[cfg(target_os = "macos")]
 fn refresh_servers(core: &Rc<AppCore>, profile: Id, install: Option<&str>) {
     let level = policy(core, profile).level;
-    let mut installs: Vec<String> =
-        core.tarn.borrow().rt.pages().filter(|(p, i, ..)| *p == profile && install.is_none_or(|x| x == *i)).map(|(_, i, ..)| i.to_owned()).collect();
-    installs.sort();
-    installs.dedup();
+    let pages: Vec<(String, PageKind)> = core
+        .tarn
+        .borrow()
+        .rt
+        .pages()
+        .filter(|(p, i, kind, _)| *p == profile && install.is_none_or(|x| x == *i) && core_ext::servers::reaches_servers(*kind))
+        .map(|(_, i, kind, _)| (i.to_owned(), kind))
+        .collect();
     let profiles = core.profiles.borrow();
     let Some(rt) = profiles.get(&(false, profile)) else { return };
-    for install in installs {
-        let (rules, cors) = page_servers(core, profile, &install);
-        for (_, _, _, page) in core.tarn.borrow().rt.pages().filter(|(p, i, ..)| *p == profile && *i == install) {
+    for (install, kind) in pages {
+        let (rules, cors) = page_servers(core, profile, &install, kind);
+        for (_, _, _, page) in core.tarn.borrow().rt.pages().filter(|(p, i, k, _)| *p == profile && *i == install && *k == kind) {
             page.set_servers(&rt.data, level, rules.clone(), &cors);
         }
     }
@@ -892,7 +896,7 @@ fn ask_servers(core: &Rc<AppCore>, profile: Id, request: u64, _: (&str, &[String
 /// One of the install's own pages, with the profile's built-in rules or those of its servers.
 fn open_page(core: &Rc<AppCore>, profile: Id, install: &str, kind: PageKind, host: &Host) -> Option<ExtensionPage> {
     let level = policy(core, profile).level;
-    let (rules, cors) = page_servers(core, profile, install);
+    let (rules, cors) = page_servers(core, profile, install, kind);
     let (spec, sender) = {
         let tarn = core.tarn.borrow();
         let l = tarn.rt.loaded(profile, install)?;
