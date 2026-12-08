@@ -8,6 +8,8 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Added
 
+- Extensions can run scripts and style sheets in a page's frames (`frameIds`, `allFrames`) where you
+  granted that frame's site; on Linux only in the top frame.
 - Importing from Arc brings its open tabs into their spaces, its Favorites as tiles in every
   imported space and its Air Traffic Control rules as space rules; a site you already route keeps
   its rule.
@@ -63,7 +65,7 @@ All notable changes to Tarn are documented in this file. The format is based on
   up to 6 result pages out of sight, without your cookies, site data or history, and answers with
   its sources listed. Turn it on in Settings › Extensions & AI; never in a private space, a burner
   tab or at Lockdown, and never with CLI all access.
-- On macOS, Windows and Linux a link preview can be summarised in the assistant: turn on the
+- On every client a link preview can be summarised in the assistant: turn on the
   summary in Settings › Extensions & AI, then click Summarise in the open preview; nothing is sent
   before that click, and never for a local file, a home-network page or a private, burner or
   Lockdown page.
@@ -98,6 +100,12 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
+- Extension rule changes are applied once per burst on every client, stored extension rules that
+  failed to load are no longer overwritten, offscreen documents open from their full address and get
+  no server grants, and options pages with encoded names open.
+- Extensions can send a frame's id back to Tarn on macOS and Windows, so messages to one frame arrive.
+- Web Inspector stays off at Lockdown on every client.
+- Importing a space file is all or nothing: a file that fails part-way adds no spaces.
 - In the Linux tab menu, Copy Link copies the exact address again, next to Copy Clean Link.
 - Linux no longer opens a blank window at start while it prepares the built-in content rules.
 - A page stuck in a loop under Chromium on macOS no longer keeps its process running after Tarn

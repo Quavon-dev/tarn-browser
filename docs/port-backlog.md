@@ -183,26 +183,19 @@ from `mobile/android/rust/src/system.rs`.
   `ios.infoPlist`, so it needs packager support or a step after packaging; then call
   `UIApplication.setAlternateIconName` from `mobile/ios/src/system.rs` and from `set_app_icon`
 
-### Subframe scripts and a worker background for extensions (2026-12-03)
+### A worker background for extensions (2026-12-03)
 
-What it does: extensions that need them install and work: `scripting.executeScript`, `insertCSS` and
-`removeCSS` in subframes (`frameIds`, `allFrames`), and a background that runs as a worker rather than
-a hidden page. Content scripts in subframes (`all_frames`), `permissions`, `chrome.windows` for an
-extension's own pages and `chrome.offscreen` are done on every client (`docs/threat-model.md` S18);
-`world: "MAIN"` scripts and uBlock Origin Lite's rules stay as S18 records them.
-Shared API: `browser_core::tarn_ext::router` (`injection` refuses all but frame 0, `TOP_FRAME_ONLY`),
-`engine::tarn_ext::{ScriptRun, ExtensionView::run_extension_script}` for the engine hook.
-Reference: the top-frame run in `linux/src/webview/ext.rs` (`run`), `mobile/android/rust/src/tarn_ext.rs`
-and `mobile/ios/src/tarn_ext.rs`, which every client does in the view's top frame today.
+What it does: an extension whose manifest asks for a background service worker gets one, rather than
+a hidden page. Everything else S18 lists for extensions, subframe scripts included, is done (Linux
+runs scripts in the top frame only, `docs/nsh-plan.md`).
+Shared API: `browser_core::tarn_ext::manifest` (the background), `engine::tarn_ext`.
+Reference: the hidden-page background every client runs today.
 
-Subframe scripts need a hook that addresses one frame and a map from the router's `FrameId` to it on
-each client; every client's hook evaluates in the top frame only.
-
-- [ ] macOS — WebKit and Chromium hooks in `crates/engine`
-- [ ] Windows — Chromium hook in `crates/engine`
-- [ ] Linux — `linux/src/webview/ext.rs` evaluates on the view, with no frame
-- [ ] iOS — `mobile/ios`
-- [ ] Android — `mobile/android`
+- [ ] macOS
+- [ ] Windows
+- [ ] Linux
+- [ ] iOS
+- [ ] Android
 
 The worker background stays open on every client for a reason S18 turns on: Shield and an install's
 rule lists do not see a service worker's requests on Android (`docs/mobile-plan.md`, "WebSocket and
@@ -251,21 +244,6 @@ Reference: `crates/app/src/assistant.rs`, `crates/engine/src/listen.rs`, `mobile
 - [ ] Android — `createOnDeviceSpeechRecognizer` (API 31+) needs the `RECORD_AUDIO` permission, which
   Tarn does not hold; it would also let pages the user allows use the microphone, so a maintainer
   decides first (hard rule 7)
-
-### Summarise in a link preview (2026-12-07)
-
-What it does: a Summarise button in an open link preview sends that page to the assistant in a new
-chat, behind its own switch on top of AI, off by default, only on the click and never for a local
-file, a home-network page, a private, burner or Lockdown page or with CLI all access (threat model
-S39).
-Shared API: `browser_core::ai_features::{AiFeature::Summary, summary_offered}`.
-Reference: `crates/app/src/link_peek.rs`, `crates/app/src/assistant.rs`.
-
-- [x] macOS
-- [x] Windows — same code in `crates/app`; built by CI, not run
-- [x] Linux
-- [ ] iOS — the button in the touch peek
-- [ ] Android — as iOS
 
 ### Installed browser icons in first-run setup on Windows (2026-11-29)
 

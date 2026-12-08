@@ -26,37 +26,36 @@ could reveal something about the user, so it may only come as an opt-in (AGENTS.
 | # | Feature | What is missing |
 |---|---|---|
 | 3 | Peek (preview a link over the page) | On iOS and Android, Open in Tab loads the page again instead of moving it |
-| 4 | Five-second link previews (AI summary of a link) | 🔒 iOS and Android: the link preview has no Summarise yet |
-| 5 | ChatGPT in the command bar | Starting a chat from the address field: not confirmed |
-| 6 | Voice question ("Call Arc") | Windows (an offline recogniser); Android waits for a maintainer's decision on `RECORD_AUDIO`; Linux is a documented gap |
-| 7 | Pinch to summarise | Windows is a documented gap: Chromium takes a precision touchpad's pinch inside its own window |
-| 8 | Little Arc (small window for links from other apps) | iPad, which needs Apple's default-browser entitlement and a scene manifest NSH does not let Tarn set; iPhone is a documented gap |
-| 9 | Live Folders | Filled from a feed address or a GitHub or GitLab list page you open; no sign-in integration |
-| 10 | Web Inspector docked beside the page | Windows opens DevTools in its own window; on Linux Move Inspector to Other Side is not in the command palette (WebKitGTK gap) |
-| 11 | Picture in Picture that starts by itself | Linux and Android are engine gaps |
-| 12 | Google Meet Picture in Picture with chat | Android: no isolated world on demand (engine gap, `docs/mobile-plan.md:352`); Linux has the chat without Picture in Picture video |
-| 13 | Live calendar in the sidebar | 🔒 Windows is a documented gap (its calendar store is for packaged apps only) |
-| 14 | Agent that browses for the user | iOS and Android are a documented gap (hard rule 7) |
-| 15 | Easels | Clips of Chromium tabs on macOS |
-| 16 | Import from Arc (history, bookmarks, spaces, open tabs, Favorites, Air Traffic Control) | macOS and Windows only: Arc never ran on Linux, and iOS and Android cannot read another app's data |
+| 4 | ChatGPT in the command bar | Starting a chat from the address field: not confirmed |
+| 5 | Voice question ("Call Arc") | Windows (an offline recogniser); Android waits for a maintainer's decision on `RECORD_AUDIO`; Linux is a documented gap |
+| 6 | Pinch to summarise | Windows is a documented gap: Chromium takes a precision touchpad's pinch inside its own window |
+| 7 | Little Arc (small window for links from other apps) | iPad, which needs Apple's default-browser entitlement and a scene manifest NSH does not let Tarn set; iPhone is a documented gap |
+| 8 | Live Folders | Filled from a feed address or a GitHub or GitLab list page you open; no sign-in integration |
+| 9 | Web Inspector docked beside the page | Windows opens DevTools in its own window; on Linux Move Inspector to Other Side is not in the command palette (WebKitGTK gap) |
+| 10 | Picture in Picture that starts by itself | Linux and Android are engine gaps |
+| 11 | Google Meet Picture in Picture with chat | Android: no isolated world on demand (engine gap, `docs/mobile-plan.md:352`); Linux has the chat without Picture in Picture video |
+| 12 | Live calendar in the sidebar | 🔒 Windows is a documented gap (its calendar store is for packaged apps only) |
+| 13 | Agent that browses for the user | iOS and Android are a documented gap (hard rule 7) |
+| 14 | Easels | Clips of Chromium tabs on macOS |
+| 15 | Import from Arc (history, bookmarks, spaces, open tabs, Favorites, Air Traffic Control) | macOS and Windows only: Arc never ran on Linux, and iOS and Android cannot read another app's data |
 
 ### Not done for privacy
 
 | # | Feature | Why |
 |---|---|---|
-| 17 | Share a space as a hosted link | Needs a Tarn-run server (hard rule 8) |
-| 18 | Sync through an account | No accounts or Tarn servers; folder sync exists instead |
-| 19 | Assistant memory of the user's preferences | Keeps more about the user; only as its own opt-in |
-| 20 | Connecting other apps (Google Chat and others) | Contacts new parties with the user's accounts |
-| 21 | Skills gallery (shared AI prompts) | Needs a hosted catalog, a new connection (hard rule 8); skills of the user's own exist |
+| 16 | Share a space as a hosted link | Needs a Tarn-run server (hard rule 8) |
+| 17 | Sync through an account | No accounts or Tarn servers; folder sync exists instead |
+| 18 | Assistant memory of the user's preferences | Keeps more about the user; only as its own opt-in |
+| 19 | Connecting other apps (Google Chat and others) | Contacts new parties with the user's accounts |
+| 20 | Skills gallery (shared AI prompts) | Needs a hosted catalog, a new connection (hard rule 8); skills of the user's own exist |
 
 ## 1. Summary
 
 | Tarn status | Rows |
 |---|---|
-| in (all five clients) | 47 |
+| in (all five clients) | 48 |
 | desktop (macOS/Windows only) | 4 |
-| partly | 13 |
+| partly | 12 |
 | missing | 2 |
 | not planned (deliberate privacy difference) | 5 |
 | **Total rows** | **71** |
@@ -163,7 +162,7 @@ Counts are the rows of section 2, counted from the table by script; AI rows coun
 | Saved chats to reopen | No | Not found | in (AI, opt-in) | all | `crates/browser-core/src/assistant.rs:710` (`find_chats`), `nsh-shared/src/assistant.rs:878` (`chats_section`) | |
 | Insert an answer into the page | No | Not found | in (AI, opt-in) | all | `nsh-shared/src/assistant.rs:1349`, `linux/src/ui/assistant.rs:77`, `mobile/app/src/ui/assistant.rs:81` | Typed as Insert Snippet types; never on a Lockdown page |
 | Tidy Tab Titles (AI renames pinned tabs) | Arc Max [S18] | Not found | in (AI, opt-in) | all | `crates/browser-core/src/cleanup/ai.rs:48`, `crates/ai/src/titles.rs:27` | Its own switch on top of AI; sends hosts and titles of the pinned tabs it renames, with Undo (threat model S38) |
-| 5-second link previews (hover-summarise a link) | Arc Max [S18] | Not found | partly (AI, opt-in) | Mac, Win, Linux | `crates/browser-core/src/ai_features.rs:24` (`AiFeature::Summary`), `crates/app/src/link_peek.rs` | Summarise in an open link preview, behind its own switch, sent only on the click (threat model S39); iOS and Android wait for the link preview |
+| 5-second link previews (hover-summarise a link) | Arc Max [S18] | Not found | in (AI, opt-in) | all | `crates/browser-core/src/ai_features.rs:24` (`AiFeature::Summary`), `crates/app/src/link_peek.rs`, `mobile/app/src/link_peek.rs` | Summarise in an open link preview, behind its own switch, sent only on the click (threat model S39) |
 | Agent acts in the browser for the user | No | Limited, via skills [S28] | partly | Mac, Win, Linux | `crates/browser-core/src/agent/mcp.rs:52` | Tarn: an outside agent over local MCP in its own window, off by default (S22/S31); iOS and Android: a documented gap, hard rule 7 allows the agent socket on desktop only (`docs/mobile-plan.md:408`) |
 | Connect third-party apps (Google Chat, etc.) | No | Yes [S20] | not planned | — | — | Contacts new parties with the user's accounts |
 
@@ -208,7 +207,7 @@ Counts are the rows of section 2, counted from the table by script; AI rows coun
 
 ## 3. Most valuable of what is left
 
-1. **Summarise in the link preview on iOS and Android** — small: the link preview is built (`mobile/app/src/link_peek.rs`); Summarise (threat model S39) and moving the live page into a tab are still missing.
+1. **Open in Tab from the link preview on iOS and Android** — small to medium: move the live page into the tab instead of loading it again (`mobile/app/src/link_peek.rs`).
 2. **Browse for Me** — large: multi-page fetch plus synthesis; only with the user's own AI provider and search engine, off by default, never through a Tarn server.
 3. **OpenAI API provider** — medium: a provider in `crates/ai` with the user's own key in the platform secret store, as hard rule 8's exception bounds it.
 4. **Ask by voice on Windows** — medium: an offline recogniser behind `engine::listen`.
