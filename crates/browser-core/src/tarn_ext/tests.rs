@@ -1761,6 +1761,37 @@ fn stored_dynamic_rules_that_no_longer_fit_are_kept_until_a_call_makes_room() {
 }
 
 #[test]
+fn stored_rules_that_cannot_be_read_back_are_never_overwritten() {
+    let (_dir, package) = package(json!({
+        "declarative_net_request": {"rule_resources": [
+            {"id": "r", "enabled": true, "path": "rules.json"}, {"id": "gone", "enabled": false, "path": "gone.json"}
+        ]}
+    }));
+    let store = Store::open_in_memory().unwrap();
+    let profile = store.create_profile("P", "SEED", false).unwrap().id;
+    let enabled = json!({"tree": "t", "ids": ["r", "gone"]}).to_string();
+    let stored = vec![("dynamic".to_owned(), "{not json".to_owned()), ("enabled".to_owned(), enabled)];
+    let writes: Vec<(String, Option<String>)> = stored.iter().map(|(k, v)| (k.clone(), Some(v.clone()))).collect();
+    store.change_extension_storage(profile, &Store::rules_key(ID), &writes).unwrap();
+    let mut router = Router::new(profile);
+    router.add(&package);
+    router.load_dnr(ID, &store, "t");
+    let tabs: [TabInfo; 0] = [];
+    let env = Env { locked: &|_| false, tabs: &tabs, access: &granted, store: Some(&store), now: Instant::now() };
+    let mut call = |call: &str, args: Value| {
+        let message = json!({"id": 3, "call": format!("declarativeNetRequest.{call}"), "args": args}).to_string();
+        let out = router.handle(&Sender { install_id: ID.into(), from: BACKGROUND, origin: None }, &message, &env);
+        posts(&out).into_iter().find(|(_, v)| v["id"] == 3).unwrap().1
+    };
+    assert!(call("updateEnabledRulesets", json!([{"disableRulesetIds": ["r"]}]))["error"].is_string());
+    let add = json!([{"addRules": [{"id": 5, "action": {"type": "block"}, "condition": {"urlFilter": "||x.test^"}}]}]);
+    assert!(call("updateDynamicRules", add)["error"].is_string());
+    let mut after = store.extension_storage(profile, &Store::rules_key(ID)).unwrap();
+    after.sort();
+    assert_eq!(after, stored, "both stored items are left as they were");
+}
+
+#[test]
 fn an_install_whose_confirmed_permissions_lack_offscreen_or_network_rules_runs_without_them() {
     let old = InstalledExtension { permissions: "storage\n*://*.shop.test/*".into(), ..row("file", false) };
     let off = confirmed_switches(&old);
