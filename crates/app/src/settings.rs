@@ -40,6 +40,12 @@ use crate::{CloseOverlay, CloseTab};
 pub use browser_core::settings_layout::Pane as SettingsPane;
 use browser_core::settings_layout::{self as layout, Fold, TABS, tab_of, visible};
 
+#[cfg(target_os = "macos")]
+const SCREENSHOT_FOLDER: &str = "Tarn reads the folder macOS saves screenshots in, only the names and dates of files named like a screenshot, and never opens or changes them. macOS may ask to allow access to that folder.";
+#[cfg(windows)]
+const SCREENSHOT_FOLDER: &str =
+    "Tarn reads the folder Windows saves screenshots in, only the names and dates of files named like a screenshot, and never opens or changes them.";
+
 fn pane_icon(pane: SettingsPane) -> Icon {
     match pane {
         SettingsPane::Profile => Icon::Shield,
@@ -1734,10 +1740,7 @@ impl SettingsWindow {
                                     false,
                                     Pref::SystemScreenshots,
                                     "Show system screenshots in the Library",
-                                    (
-                                        "Lists the screenshots the system saved, newest first, on the Downloads page.",
-                                        "Tarn reads the folder macOS or Windows saves screenshots in, only the names and dates of files named like a screenshot, and never opens or changes them. macOS may ask to allow access to that folder.",
-                                    ),
+                                    ("Lists the screenshots the system saved, newest first, on the Downloads page.", SCREENSHOT_FOLDER),
                                     s.prefs.get(Pref::SystemScreenshots),
                                     cx,
                                 )))
