@@ -18,9 +18,10 @@ fn check(items: &[Bookmark]) {
 }
 
 fuzz_target!(|data: &[u8]| {
-    if let Ok(shared) = read(data) {
-        let (tabs, folders) = shared.counts();
-        assert!(tabs + folders <= 2_000);
-        check(&shared.items);
+    if let Ok(spaces) = read(data) {
+        assert!(!spaces.is_empty() && spaces.len() <= 100);
+        let total: usize = spaces.iter().map(|s| s.counts().0 + s.counts().1).sum();
+        assert!(total <= 2_000);
+        spaces.iter().for_each(|s| check(&s.items));
     }
 });

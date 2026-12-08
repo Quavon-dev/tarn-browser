@@ -191,7 +191,7 @@ its own text and a selector hiding part of itself.
 | prop | `youtube` | bool | Block YouTube ads (`shield::groups::YOUTUBE_SETTING`, `block_youtube_ads`): the view adds the built-in `youtube_rules` and the page-world `shield::youtube::script` (bundle config) at document start, never under Lockdown; `ALWAYS_VISIBLE` runs in every view but Lockdown's either way (S24). Linux so far; iOS and Android still need it (`docs/port-backlog.md`). Default false |
 | prop | `sortDownloads` | bool | Finished files go into the Downloads subfolder `engine::downloads::folder_for(name)` names (`sorted_dir`, never following a link; other types stay at the top), with the same sanitised unique names. Default false |
 | prop | `safeBrowsing` | bool | The engine's own Safe Browsing check (`browser_core::onboarding::privacy::BLOCK_DANGEROUS`, `block_malware`): iOS sets `WKPreferences.fraudulentWebsiteWarningEnabled` and rebuilds the view when it changes, Android `WebSettings.setSafeBrowsingEnabled` on every view. Linux's WebKitGTK has no such check and ignores it. Default true |
-| prop | `inspectable` | bool | Web Inspector may attach (`devkit::SETTING` on, or the Developer profile): iOS sets `WKWebView.isInspectable`, never on a view built at Lockdown; Android's `WebView.setWebContentsDebuggingEnabled` is one switch for the process, so it is on only while some view asks for it and no live view is at Lockdown. Default false |
+| prop | `inspectable` | bool | Web Inspector may attach (`devkit::SETTING` on, the Developer profile, or on iOS a loopback top page while `browser_core::devtools::LOCAL_PAGES` is on, decided per tab in `views_from`; Android leaves that out because its debugging switch covers every page): iOS sets `WKWebView.isInspectable`, never on a view built at Lockdown; Android's `WebView.setWebContentsDebuggingEnabled` is one switch for the process, so it is on only while some view asks for it and no live view is at Lockdown. Default false |
 | prop | `youtube` | string or null | The YouTube ad script (`shield::youtube::script` of the installed bundle's config, `Core::youtube_script`) while Block YouTube ads is on: a document-start script in the page world, never on a view at Lockdown. iOS adds a `WKUserScript` in `WKContentWorld.pageWorld` and rebuilds the view when it changes; Android `addDocumentStartJavaScript` limited to the YouTube origins. Default null |
 | command | `pick` | `{seq}` | Element picker: runs `engine::page_scripts::PICKER` on the top document; hovering (a tap on touch screens) outlines an element, a click picks it, Escape cancels. A second `pick` ends the first with an empty selector. Emits `picked`. With `rect: true` (Capture Element) it runs `engine::page_scripts::pick_rect_script()` instead and answers `picked` `{seq, url, rect}`: the element's rectangle in the visible page as JSON `[x, y, width, height]` in CSS pixels, empty when cancelled or under Lockdown; the shell keeps only `browser_core::capture::element_area(rect, page)` |
 | command | `pickCancel` | none | Ends a running picker; it answers an empty selector |
@@ -312,6 +312,10 @@ v3 platform differences:
   clip's own address on each load, and takes a still with `snapshotRect` `{seq, fullPage: true}` once the
   page has finished. Both views are laid out at the page area's size off the screen, so the still shows
   what a tab would;
+- Gap: "Show system screenshots in the Library" (`browser_core::system_screenshots`) is not offered. The
+  screenshots the system saves on iOS and Android live in the photo library, which Tarn has no permission
+  to read and which a folder listing cannot reach, and Tarn will not ask for one for a list of other apps'
+  files;
 - `burner:` is the shell's mapping of a burner profile's `private:<id>` store (same id, so a platform
   releases both forms when the `Data` drops); `burner:` on iOS is its own `nonPersistentDataStore` per id (v2 shared one per session for every non-UUID
   id; `private:` keeps that); on Linux its own ephemeral `NetworkSession` per id; on Android a throwaway
@@ -683,7 +687,9 @@ v3, with host tests in `app/tests/features.rs` and `site_ui.rs`:
 - pinch to summarise: a pinch-in on a page already at its minimum zoom opens the assistant with the
   page attached and `/Summarize` in the question field, only where AI is on and the assistant may see
   the page; nothing is sent until Send (the `pinched` event above).
-Not on mobile: memory panel, live peek; the startup trace is not built yet
+Peek in a link's long-press menu opens the link in a sheet over the page with a view of the opener's
+profile, judged as its pop-up tab would be (`mobile/app/src/link_peek.rs`); its dialogs are declined,
+as in the mini window. Not on mobile: memory panel; the startup trace is not built yet
 (`docs/port-backlog.md`). Page translation (`mobile/app/src/translate.rs`) offers itself in the notice
 as on the Mac, with the `translationStep` command running `engine::translation::Step` in a world the
 page cannot see; iOS translates with Apple's Translation framework from iOS 26 in builds with the

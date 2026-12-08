@@ -25,7 +25,7 @@ use url::Url;
 use super::super::{Screen, Ui, bars};
 use crate::theme::{TEXT_TITLE, TOOLBAR_HEIGHT, Theme, themed};
 
-const OFFERED: [Command; 60] = [
+const OFFERED: [Command; 62] = [
     Command::ReturnToPinned,
     Command::OpenFile,
     Command::ReopenClosedTab,
@@ -66,6 +66,7 @@ const OFFERED: [Command; 60] = [
     Command::SidebarChats,
     Command::SidebarBookmarks,
     Command::SidebarCalendar,
+    Command::FavoritesEverywhere,
     Command::Ask,
     Command::AskPage,
     Command::ShowHistory,
@@ -77,6 +78,7 @@ const OFFERED: [Command; 60] = [
     Command::SyncNow,
     Command::SetUpTarn,
     Command::ShareSpace,
+    Command::ShareAllSpaces,
     Command::ImportSpace,
     Command::AddQuickLink,
     Command::ToggleQuickLinks,
@@ -575,6 +577,7 @@ fn run(ui: Ui, command: Command) {
         Command::SyncNow => super::super::sync::run(ui),
         Command::SetUpTarn => super::super::onboarding::open(ui),
         Command::ShareSpace => super::super::space_share::share(ui, ui.read(|s| s.model.space_ix)),
+        Command::ShareAllSpaces => super::super::space_share::share_all(ui),
         Command::ImportSpace => super::super::space_share::import(ui),
         Command::ToggleSplitView => toggle_split(ui),
         Command::RotateSplitLayout => on_active(ui, |s, k| {
@@ -632,6 +635,10 @@ fn run(ui: Ui, command: Command) {
             Vec::new()
         }),
         Command::SidebarCalendar => super::super::calendar::set(ui, !super::super::calendar::on(ui)),
+        Command::FavoritesEverywhere => ui.act(|s| {
+            s.set_switch(browser_core::prefs::FAVORITES_EVERYWHERE, !s.switch_on(browser_core::prefs::FAVORITES_EVERYWHERE));
+            Vec::new()
+        }),
         Command::AddQuickLink => ui.show(Screen::QuickLink(None)),
         Command::ToggleQuickLinks => ui.act(|s| {
             s.set_switch(browser_core::quick_links::SHOW, !s.switch_on(browser_core::quick_links::SHOW));

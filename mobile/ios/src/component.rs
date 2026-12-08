@@ -584,7 +584,7 @@ impl Inner {
         self.opener.borrow_mut().take();
     }
 
-    pub fn popup(&self, web: &WebView, url: Option<Url>, link: bool, split: bool, by_page: bool) {
+    pub fn popup(&self, web: &WebView, url: Option<Url>, link: bool, split: bool, by_page: bool, peek: bool) {
         let Some(url) = url else { return };
         if !self.popups.borrow_mut().admit(view_policy::POPUP_BURST, Instant::now()) {
             if let Some(page) = web.current_url() {
@@ -612,7 +612,7 @@ impl Inner {
             self.emit("blocked", json!({ "url": url.as_str(), "reason": "shield", "popup": true }));
             return self.emit("shielded", json!({ "kind": "local_network", "url": url.as_str() }));
         }
-        self.emit("popup", json!({ "url": url.as_str(), "link": link, "split": split, "page": by_page }));
+        self.emit("popup", json!({ "url": url.as_str(), "link": link, "split": split, "page": by_page, "peek": peek }));
     }
 
     pub fn ask(&self, kind: &str, origin: Option<Url>, fields: Value, pending: Pending, dialog: bool) {

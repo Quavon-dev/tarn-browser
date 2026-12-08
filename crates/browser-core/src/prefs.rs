@@ -112,6 +112,8 @@ pub const WIDE_TILES: Switch = Switch { key: "sidebar_wide_tiles", default: fals
 pub const SIDEBAR_CARDS: Switch = Switch { key: "sidebar_cards", default: true };
 /// Sleeping tabs greyed out with a moon.
 pub const DIM_SLEEPING: Switch = Switch { key: "sidebar_dim_sleeping", default: false };
+/// Each space of a profile shows the profile's pinned tiles, not only its own; off keeps a tile in the one space that holds it.
+pub const FAVORITES_EVERYWHERE: Switch = Switch { key: "favorites_in_every_space", default: false };
 /// A dot on a tab that retitled itself in the background.
 pub const UNREAD_DOTS: Switch = Switch { key: "sidebar_unread_dots", default: true };
 pub const PULL_REQUEST_GROUP: Switch = Switch { key: "sidebar_pull_request_group", default: false };

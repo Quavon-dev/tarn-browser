@@ -167,7 +167,8 @@ Linux, iOS and Android.
   links from other apps. Unused tabs sleep, and the heaviest background tabs sleep once they use
   over 1 GB.
 - **Spaces,** each with its own name, colour, icon and theme. Hosts can be routed to a space, and
-  Share Space… saves a space's pinned tabs and folders as a file.
+  Share Space… saves a space's pinned tabs and folders as a file, and Share All Spaces… saves every
+  space of a profile in one.
 
 
 ### Design and themes
@@ -217,7 +218,7 @@ Linux, iOS and Android.
 
 | Platform | Download | Requires | Engine |
 |---|---|---|---|
-| **macOS** | [DMG](https://github.com/Quavon-dev/tarn-browser/releases/latest) or `brew install --cask quavon-dev/tarn/tarn` | macOS 14+, Apple silicon or Intel | WebKit (Chromium optional) |
+| **macOS** | [DMG](https://github.com/Quavon-dev/tarn-browser/releases/latest) or `brew install --cask quavon-dev/tarn/tarn` | macOS 14+, Apple silicon | WebKit (Chromium optional) |
 | **Windows** | [Setup or portable zip](https://github.com/Quavon-dev/tarn-browser/releases) (unsigned preview) | Windows 10 or 11, x64 | Chromium |
 | **Linux** | `.deb`, `.rpm`, Arch package, portable `.tar.gz`, AUR, apt and dnf repositories ([releases](https://github.com/Quavon-dev/tarn-browser/releases)) | Debian 13, Ubuntu 26.04, Fedora 43 or Arch | WebKitGTK 6.0 |
 | **iPhone, iPad** | [TestFlight](https://testflight.apple.com/join/UgTccKWV) (in testing) | iOS 17+ | WKWebView |

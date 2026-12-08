@@ -430,6 +430,11 @@ impl<D: Platform> Shell<D> {
                         self.ext.rt.page_opened(profile, &install_id, PageKind::Background, page, now);
                     }
                 }
+                runtime::Effect::StartOffscreen { profile, install_id } => {
+                    if let Some(page) = self.page(profile, &install_id, PageKind::Offscreen) {
+                        self.ext.rt.page_opened(profile, &install_id, PageKind::Offscreen, page, now);
+                    }
+                }
                 runtime::Effect::OpenTab { profile, url, active } => {
                     if self.extension_profile() == Some(profile)
                         && let Some(key) = self.model.new_tab(&self.core, url.as_str(), None, self.new_tab_placement())
@@ -553,6 +558,10 @@ impl<D: Platform> Shell<D> {
                     if let Some(store_id) = self.persistent_store(profile).filter(|_| ext::worlds_supported()) {
                         ext::set_scripts(&store_id, self.ext.rt.scripts(profile));
                     }
+                }
+                runtime::Effect::RulesChanged { profile, then } => {
+                    self.push_rules(profile, now);
+                    effects.extend(self.carry(then, now));
                 }
                 runtime::Effect::RunScript { profile, install_id, tab, run, request } => {
                     let Some(world) = World::for_install(&install_id) else { continue };
@@ -749,7 +758,7 @@ impl<D: Platform> Shell<D> {
 
     /// The action popup or options page on screen.
     pub fn popup(&self) -> Option<PageView> {
-        self.ext.rt.pages().find(|(_, _, kind, _)| *kind != PageKind::Background).map(|(_, _, _, page)| page.clone())
+        self.ext.rt.pages().find(|(_, _, kind, _)| !matches!(kind, PageKind::Background | PageKind::Offscreen)).map(|(_, _, _, page)| page.clone())
     }
 
     pub fn close_popup(&mut self) -> Vec<Effect> {
@@ -856,8 +865,13 @@ impl<D: Platform> Shell<D> {
     }
 
     pub fn page_views(&self) -> Vec<PageView> {
-        let mut pages: Vec<PageView> =
-            self.ext.rt.pages().filter(|(_, _, kind, _)| *kind == PageKind::Background).map(|(_, _, _, page)| page.clone()).collect();
+        let mut pages: Vec<PageView> = self
+            .ext
+            .rt
+            .pages()
+            .filter(|(_, _, kind, _)| matches!(kind, PageKind::Background | PageKind::Offscreen))
+            .map(|(_, _, _, page)| page.clone())
+            .collect();
         pages.sort_by(|a, b| (a.profile, &a.install_id).cmp(&(b.profile, &b.install_id)));
         pages
     }

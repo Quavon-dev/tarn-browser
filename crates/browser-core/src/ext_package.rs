@@ -217,6 +217,14 @@ const S_IFMT: u32 = 0o170_000;
 const S_IFREG: u32 = 0o100_000;
 const S_IFDIR: u32 = 0o040_000;
 
+/// The file extensions a package file may carry; a Firefox `.xpi` is a `.zip`.
+pub const PACKAGE_EXTENSIONS: [&str; 3] = ["zip", "crx", "xpi"];
+
+/// Whether `path` names a package file by its extension.
+pub fn is_package_file(path: &Path) -> bool {
+    path.extension().is_some_and(|e| PACKAGE_EXTENSIONS.iter().any(|p| e.eq_ignore_ascii_case(p)))
+}
+
 /// Unpacks `bytes` into `dest`, which must not exist yet, and returns what a CRX3 header proved.
 /// With `wrapped`, the archive's single top directory (as in a GitHub source archive) is stripped.
 pub fn unpack(bytes: &[u8], dest: &Path, wrapped: bool) -> Result<Option<Crx>> {

@@ -15,6 +15,7 @@ impl<D: Platform> Shell<D> {
         let t = self.model.tab(key)?;
         Some(tab_menu::Tab {
             kind: t.kind,
+            foreign: self.model.foreign(key),
             active: self.model.active == Some(key),
             has_link: self.web_link_of(key).is_some(),
             engine: None,

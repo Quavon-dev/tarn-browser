@@ -110,6 +110,12 @@ pub enum Effect<P> {
         install_id: String,
     },
     Close(P),
+    /// Starts the install's `PageKind::Offscreen` page, hidden, at `Runtime::page_url`; the shell
+    /// hands it to `Runtime::page_opened` like the background page.
+    StartOffscreen {
+        profile: Id,
+        install_id: String,
+    },
     OpenTab {
         profile: Id,
         url: Url,
@@ -136,6 +142,12 @@ pub enum Effect<P> {
     ActionChanged(Id),
     /// An install's content scripts changed: the shell gives the profile's views `Runtime::scripts` again.
     ScriptsChanged(Id),
+    /// An install's network rules changed: the shell applies `Runtime::update_rules` again, then
+    /// carries out `then`, the reply of the call that changed them.
+    RulesChanged {
+        profile: Id,
+        then: Vec<Effect<P>>,
+    },
     /// Shows a notification of the extension named `source`, replacing one with the same `id`;
     /// a click or dismissal goes to `Runtime::notification_event`.
     Notify {
@@ -336,6 +348,7 @@ impl<P, I: Clone> Runtime<P, I> {
             PageKind::Popup => package.target_url(self.profiles.get(&profile)?.router.popup(install_id)?),
             PageKind::Options => package.options_url(),
             PageKind::SidePanel => package.target_url(self.profiles.get(&profile)?.router.side_panel(install_id)?),
+            PageKind::Offscreen => package.target_url(self.profiles.get(&profile)?.router.offscreen_path(install_id)?),
         }
     }
 
@@ -395,9 +408,13 @@ impl<P, I: Clone> Runtime<P, I> {
         if replacing {
             self.session.forget(profile, Some(&id));
         }
-        package.switch_off(&row.api_switches);
+        package.switch_off(&super::confirmed_switches(&row));
         let p = self.profile(profile);
         p.router.add(&package);
+        if let Some(store) = call.store {
+            p.router.load_dnr(&id, store, &row.sha256);
+        }
+        package.rules = p.router.dnr_rules(&id).unwrap_or(package.rules);
         package.serve(&p.resolver);
         let scripts = Rc::new(package.scripts.clone());
         p.loaded.insert(id.clone(), Loaded { package: Rc::new(package), scripts, row, stored, icon });
@@ -578,9 +595,20 @@ impl<P, I: Clone> Runtime<P, I> {
                     l.package = Rc::new(package);
                     Some(Effect::ScriptsChanged(profile))
                 }
+                Out::RulesChanged(install_id, reply) => {
+                    let p = self.profiles.get_mut(&profile)?;
+                    let l = p.loaded.get_mut(&install_id)?;
+                    let mut package = (*l.package).clone();
+                    package.rules = p.router.dnr_rules(&install_id)?;
+                    l.package = Rc::new(package);
+                    let then = self.effects(profile, reply.map(|r| *r).into_iter().collect());
+                    Some(Effect::RulesChanged { profile, then })
+                }
                 Out::Notify { install_id, id, source, title, message } => Some(Effect::Notify { profile, install_id, id, source, title, message }),
                 Out::Unnotify { install_id, id } => Some(Effect::Unnotify { profile, install_id, id }),
                 Out::OpenSidePanel(install_id) => Some(Effect::OpenSidePanel { profile, install_id }),
+                Out::StartOffscreen(install_id) => Some(Effect::StartOffscreen { profile, install_id }),
+                Out::ClosePage(install_id, kind) => self.profiles.get_mut(&profile)?.pages.remove(&(install_id, kind)).map(Effect::Close),
                 Out::CloseSidePanel(install_id) => self.profiles.get_mut(&profile)?.pages.remove(&(install_id, PageKind::SidePanel)).map(Effect::Close),
                 Out::Cookies { request, op, .. } => Some(Effect::Cookies { profile, request, op }),
                 Out::Download { request, url, filename, .. } => Some(Effect::Download { profile, request, url, filename }),
@@ -1209,6 +1237,38 @@ mod tests {
         assert!(run(&mut rt, &once).is_empty() && run(&mut rt, &kept).is_empty(), "neither answer holds any more");
         assert!(store.extension_hosts(profile, "aa").unwrap().is_empty());
         assert!(rt.loaded(profile, "aa").unwrap().stored.is_empty());
+    }
+
+    #[test]
+    fn rules_an_install_adds_reach_the_profiles_rule_lists() {
+        let dir = tempfile::tempdir().unwrap();
+        let manifest = json!({"manifest_version": 3, "name": "Blocker", "version": "1", "permissions": ["declarativeNetRequest"],
+            "host_permissions": ["*://*/*"], "background": {"service_worker": "bg.js"}});
+        std::fs::write(dir.path().join("manifest.json"), manifest.to_string()).unwrap();
+        std::fs::write(dir.path().join("bg.js"), "").unwrap();
+        let package = super::super::load(dir.path(), None, "bb", "SEED", &[]).unwrap();
+        let mut rt = Rt::default();
+        rt.insert(
+            InstalledExtension { permissions: "declarativeNetRequest".into(), all_sites: true, source: "official:x".into(), ..row("bb", dir.path()) },
+            package,
+            Vec::new(),
+            None,
+            Reason::Load,
+            &call(),
+        );
+        let now = Instant::now();
+        let open = Policy { every_site: true, ..policy() };
+        assert_eq!(rt.update_rules(1, &open, now), Some(BTreeMap::new()));
+        rt.page_opened(1, "bb", PageKind::Background, "bg", now);
+        let sender = Sender { install_id: "bb".into(), from: From::Page(PageKind::Background), origin: None };
+        let add = r#"{"id":1,"call":"declarativeNetRequest.updateSessionRules","args":[{"addRules":[{"id":1,"action":{"type":"block"},"condition":{"urlFilter":"||ads.test^"}}]}]}"#;
+        let effects = rt.handle(1, &sender, add, &Call { tabs: &[], store: None, policy: &open, now });
+        assert!(effects.iter().all(|e| !matches!(e, Effect::Post { .. })), "the reply waits");
+        assert!(effects.iter().any(|e| matches!(e, Effect::RulesChanged { profile: 1, then } if matches!(then.as_slice(), [Effect::Post { .. }]))));
+        assert!(rt.update_rules(1, &open, now).is_some());
+        assert!(rt.rules(1).unwrap()["bb"].contains("block"));
+        let locked = Policy { level: ShieldLevel::Lockdown, ..open };
+        assert!(rt.handle(1, &sender, add, &Call { tabs: &[], store: None, policy: &locked, now }).is_empty());
     }
 
     #[test]

@@ -25,13 +25,13 @@ could reveal something about the user, so it may only come as an opt-in (AGENTS.
 
 | # | Feature | What is missing |
 |---|---|---|
-| 3 | Peek (preview a link over the page) | iOS and Android |
-| 4 | Five-second link previews (AI summary of a link) | 🔒 iOS and Android, which need the link preview first (3) |
+| 3 | Peek (preview a link over the page) | On iOS and Android, Open in Tab loads the page again instead of moving it |
+| 4 | Five-second link previews (AI summary of a link) | 🔒 iOS and Android: the link preview has no Summarise yet |
 | 5 | ChatGPT in the command bar | Starting a chat from the address field: not confirmed |
 | 6 | Voice question ("Call Arc") | Windows (an offline recogniser); Android waits for a maintainer's decision on `RECORD_AUDIO`; Linux is a documented gap |
 | 7 | Pinch to summarise | Windows is a documented gap: Chromium takes a precision touchpad's pinch inside its own window |
 | 8 | Little Arc (small window for links from other apps) | iPad, which needs Apple's default-browser entitlement and a scene manifest NSH does not let Tarn set; iPhone is a documented gap |
-| 9 | Live Folders | Filled from a feed address only; no GitHub or Linear sign-in |
+| 9 | Live Folders | Filled from a feed address or a GitHub or GitLab list page you open; no sign-in integration |
 | 10 | Web Inspector docked beside the page | Windows opens DevTools in its own window; on Linux Move Inspector to Other Side is not in the command palette (WebKitGTK gap) |
 | 11 | Picture in Picture that starts by itself | Linux and Android are engine gaps |
 | 12 | Google Meet Picture in Picture with chat | Android: no isolated world on demand (engine gap, `docs/mobile-plan.md:352`); Linux has the chat without Picture in Picture video |
@@ -77,7 +77,7 @@ Counts are the rows of section 2, counted from the table by script; AI rows coun
 | Auto-archive unused tabs + Archived Tabs | Yes, 12 h to 30 days [S5][S6] | Not found | in | all | `crates/browser-core/src/closed.rs:285` (`archive_unused`), `mobile/app/src/features.rs:92` (`archive_unused_tabs`) | Tabs unused for longer than Settings › Browsing › Tabs allows move to the Archived Tabs bookmarks, also on Clean Up |
 | Rename a tab | Yes [S9] | Not found | in | all | `mobile/app/src/ui/panels.rs:620` (`rename_field`, phones), `mobile/app/src/ui/mac/sidebar.rs:874` | |
 | Tab hover previews | Not found | Yes [S23] | in | all (Mac layout on tablets) | `crates/app/src/hover_card.rs:133`, `mobile/app/src/ui/mac/mod.rs:86` | Phones have no pointer to hover with (rule 5) |
-| Live Folders (auto-filled folder) | Yes, GitHub PRs [S4] | Live Groups [S10] | partly | all (mobile in Mac layout) | `crates/browser-core/src/live_folder.rs:40`, `mobile/app/src/ui/mac/sidebar.rs:365` (`live_source_field`) | Tarn fills from a feed address, no GitHub/Linear sign-in integration |
+| Live Folders (auto-filled folder) | Yes, GitHub PRs [S4] | Live Groups [S10] | partly | all (mobile in Mac layout) | `crates/browser-core/src/live_folder.rs:40`, `mobile/app/src/ui/mac/sidebar.rs:397` | Tarn fills from a feed, or a GitHub or GitLab pull request, merge request or issue list you open, with no sign-in integration |
 | Space switcher icons at the sidebar's foot | Yes [S3] | n/a | in | all | `nsh-shared/src/sidebar.rs:242` (`space_dots`), `crates/app/src/sidebar.rs:612` | |
 
 ### Spaces and profiles
@@ -111,7 +111,7 @@ Counts are the rows of section 2, counted from the table by script; AI rows coun
 | Feature | Arc | Dia | Tarn status | Tarn clients | Evidence | Notes |
 |---|---|---|---|---|---|---|
 | Little Arc: small window for links from other apps | Yes [S9] | Not available [S2] | partly | Mac, Win, Linux, Android | `crates/browser-core/src/prefs.rs:35` (`MINI_WINDOW`), `crates/app/src/link_peek.rs:147` (`open_mini_window`), `mobile/app/src/mini_window.rs` | iPhone: a documented gap (`docs/mobile-plan.md:446`); iPad: iOS hands web links only to an app with Apple's default-browser entitlement, and a second scene needs a scene manifest NSH does not let `nsh.json` set (`docs/port-backlog.md:201`) |
-| Peek: preview a link over the page | Yes [S12][S9] | Not available [S2] | partly | Mac, Win, Linux | `crates/app/src/link_peek.rs`, `linux/src/browser/link_peek.rs:43` (`open_link_peek`) | iOS and Android: no link preview yet |
+| Peek: preview a link over the page | Yes [S12][S9] | Not available [S2] | partly | all | `crates/app/src/link_peek.rs`, `linux/src/browser/link_peek.rs:36`, `mobile/app/src/link_peek.rs` | iOS/Android: from the long-press menu; Open in Tab loads the page again |
 
 ### Boosts, themes and customisation
 
@@ -208,7 +208,7 @@ Counts are the rows of section 2, counted from the table by script; AI rows coun
 
 ## 3. Most valuable of what is left
 
-1. **Link peek on iOS and Android** — medium: a sheet with a second web view in `mobile/app` over the engine hooks both clients already have; it also brings Summarise in a link preview (threat model S39) to them.
+1. **Summarise in the link preview on iOS and Android** — small: the link preview is built (`mobile/app/src/link_peek.rs`); Summarise (threat model S39) and moving the live page into a tab are still missing.
 2. **Browse for Me** — large: multi-page fetch plus synthesis; only with the user's own AI provider and search engine, off by default, never through a Tarn server.
 3. **OpenAI API provider** — medium: a provider in `crates/ai` with the user's own key in the platform secret store, as hard rule 8's exception bounds it.
 4. **Ask by voice on Windows** — medium: an offline recogniser behind `engine::listen`.

@@ -12,8 +12,8 @@ pub trait Host: Copy + 'static {
     /// `browser_core::space_share::target` for the window that asks.
     fn target(self) -> Option<(Id, String)>;
     fn with_store<R>(self, f: impl FnOnce(&Store) -> R) -> R;
-    /// Runs `Core::import_space` and shows the space it returns, or says why it failed.
-    fn import(self, profile: Id, shared: Shared, update: Option<Id>);
+    /// Runs `Core::import_spaces` and shows the first space it returns, or says why it failed.
+    fn import(self, profile: Id, shared: Vec<Shared>, update: bool);
     fn say(self, text: &str);
     /// Where the window shows its confirmations; the import asks there even from a detached task.
     fn confirmations(self) -> crate::confirm::Confirmations;
@@ -39,24 +39,22 @@ pub fn open<H: Host>(host: H, path: &std::path::Path) {
     Owner::detached().run(|| drop(spawn(ask(host, read))));
 }
 
-/// Shows what `read` holds and asks before adding it as a new space, or before updating the
-/// space an earlier import of the same file made.
-pub async fn ask<H: Host>(host: H, read: Result<Shared, &'static str>) {
+/// Shows what `read` holds and asks before adding it as new spaces, or before updating the
+/// spaces an earlier import of the same file made.
+pub async fn ask<H: Host>(host: H, read: Result<Vec<Shared>, &'static str>) {
     let shared = match read {
         Ok(shared) => shared,
         Err(e) => return host.say(e),
     };
     let Some((profile, name)) = host.target() else { return host.say("Switch to a space of the profile to add it to.") };
-    let existing = host.with_store(|s| space_share::existing(s, profile, &shared));
-    let (title, detail) = shared.question(&name, existing.as_ref().map(|e| e.1.as_str()));
-    let existing = existing.map(|e| e.0);
-    let mut dialog = nsh_base::alert_dialog().title(title).description(detail).cancel("cancel", "Cancel").close_on_escape(true);
-    if existing.is_some() {
-        dialog = dialog.action("update", space_share::UPDATE);
+    let plan = host.with_store(|s| space_share::plan(s, profile, &name, &shared));
+    let mut dialog = nsh_base::alert_dialog().title(plan.title).description(plan.detail).cancel("cancel", "Cancel").close_on_escape(true);
+    if plan.updates {
+        dialog = dialog.action("update", plan.update);
     }
-    crate::confirm::ask_in(Some(host.confirmations()), dialog.action("add", space_share::ADD), true, move |answer| match answer.as_deref() {
-        Some("update") => host.import(profile, shared, existing),
-        Some("add") => host.import(profile, shared, None),
+    crate::confirm::ask_in(Some(host.confirmations()), dialog.action("add", plan.add), true, move |answer| match answer.as_deref() {
+        Some("update") => host.import(profile, shared, true),
+        Some("add") => host.import(profile, shared, false),
         _ => {}
     });
 }

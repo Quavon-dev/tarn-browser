@@ -381,13 +381,13 @@ define_class!(
             if let Some(inner) = self.inner() {
                 // SAFETY: WebKit passes a live navigation action on the main thread.
                 let (url, kind) = unsafe { (ns_url(action.request().URL()), action.navigationType()) };
-                inner.popup(web, url, kind == WKNavigationType::LinkActivated, false, true);
+                inner.popup(web, url, kind == WKNavigationType::LinkActivated, false, true, false);
             }
             std::ptr::null_mut()
         }
 
-        // A link's menu adds Open Link in New Tab and, where the layout shows splits, Open Link in
-        // Split View before WebKit's own entries; both take the pop-up path and its checks.
+        // A link's menu adds Open Link in New Tab, Open Link in Split View where the layout shows
+        // splits, and Peek before WebKit's own entries; all take the pop-up path and its checks.
         #[unsafe(method(webView:contextMenuConfigurationForElement:completionHandler:))]
         fn context_menu(&self, web: &WebView, element: &AnyObject, handler: &DynBlock<dyn Fn(*mut UIContextMenuConfiguration)>) {
             // SAFETY: WebKit passes a live WKContextMenuElementInfo on the main thread; `linkURL` returns an NSURL or nil.
@@ -396,12 +396,12 @@ define_class!(
             let (inner, web, mtm) = (self.ivars().inner.clone(), web.retain(), self.mtm());
             let provider = RcBlock::new(move |suggested: NonNull<NSArray<UIMenuElement>>| -> *mut UIMenu {
                 let mut items: Vec<Retained<UIMenuElement>> = Vec::new();
-                for (title, beside) in [("Open Link in New Tab", false), ("Open Link in Split View", true)] {
+                for (title, beside, peek) in [("Open Link in New Tab", false, false), ("Open Link in Split View", true, false), ("Peek", false, true)] {
                     let Some(url) = link.clone().filter(|_| !beside || split) else { continue };
                     let (inner, web) = (inner.clone(), web.clone());
                     let open = RcBlock::new(move |_: NonNull<UIAction>| {
                         if let Some(inner) = inner.upgrade() {
-                            inner.popup(&web, Some(url.clone()), true, beside, false);
+                            inner.popup(&web, Some(url.clone()), true, beside, false, peek);
                         }
                     });
                     // SAFETY: the handler is a valid block, which UIKit copies; no image or identifier.

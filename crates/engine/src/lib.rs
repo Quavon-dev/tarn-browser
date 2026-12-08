@@ -54,6 +54,10 @@ pub mod extensions;
 mod load_gate;
 #[cfg(any(target_os = "macos", windows))]
 pub use load_gate::{hold_for_filter_lists, release_filter_lists, release_filter_matcher};
+#[cfg(any(target_os = "macos", windows))]
+mod native_window;
+#[cfg(any(target_os = "macos", windows))]
+pub use native_window::native_window;
 #[cfg(target_os = "macos")]
 pub mod menu;
 #[cfg(any(target_os = "macos", windows))]
@@ -107,7 +111,8 @@ pub use events::{Event, Protection};
 #[cfg(windows)]
 pub use host_windows::{
     Host, MIN_ZOOM, Popup, alert, app_active, app_icon_png, bundle_identifier, input_idle, is_default_browser, local_app_data, make_default_browser,
-    modifier_held, open_external, option_held, reduce_motion, refresh_browser_registration, restrict_to_user, reveal_in_finder, screen_insets, shift_held,
+    modifier_held, open_external, option_held, reduce_motion, refresh_browser_registration, restrict_to_user, reveal_in_finder, screen_insets,
+    screenshot_location, shift_held,
 };
 pub use nav_policy::{Features, SiteFor};
 #[cfg(any(target_os = "macos", windows))]
@@ -123,5 +128,5 @@ pub use view_windows::WebView;
 #[cfg(target_os = "macos")]
 pub use webview::{
     Host, MIN_ZOOM, Popup, alert, app_active, app_icon_png, bundle_identifier, input_idle, is_default_browser, make_default_browser, modifier_held,
-    open_external, option_held, reduce_motion, reveal_in_finder, screen_insets, shift_held,
+    open_external, option_held, reduce_motion, reveal_in_finder, screen_insets, screenshot_location, shift_held,
 };

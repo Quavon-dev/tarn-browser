@@ -460,6 +460,7 @@ impl Browser {
             view.item("Toolbar in Sidebar", Box::new(crate::ToggleSidebarToolbar), None, self.pref(crate::prefs::Pref::SidebarToolbar)),
             view.item("Chats in Sidebar", Box::new(crate::ToggleSidebarChats), None, self.pref(crate::prefs::Pref::SidebarChats)),
             view.item("Bookmarks in Sidebar", Box::new(crate::ToggleSidebarBookmarks), None, self.pref(crate::prefs::Pref::SidebarBookmarks)),
+            view.item("Favorites in Every Space", Box::new(crate::ToggleFavoritesEverywhere), None, self.pref(crate::prefs::Pref::FavoritesEverywhere)),
             view.item("Quick Links on Start Page", Box::new(crate::quick_links::ToggleQuickLinks), None, self.pref(crate::prefs::Pref::QuickLinks)),
             view.item("Compact Toolbar", Box::new(crate::ToggleCompactToolbar), None, compact),
             view.item("Auto-Hide Sidebar", Box::new(crate::ToggleAutoHideSidebar), None, auto_hide),

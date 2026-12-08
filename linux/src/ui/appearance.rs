@@ -11,7 +11,7 @@ use tarn_nsh_shared::appearance::{Host, Layout, appearance};
 use super::{Ui, read};
 use crate::controls::{self, choices, label, segmented, small};
 use browser_core::prefs::Switch;
-use browser_core::settings::{DESIGN_NOTE, GROUPS_NOTE, PREVIEWS_NOTE, UNREAD_NOTE};
+use browser_core::settings::{DESIGN_NOTE, FAVORITES_NOTE, GROUPS_NOTE, PREVIEWS_NOTE, UNREAD_NOTE};
 use tarn_nsh_shared::controls::note_more;
 
 #[derive(Clone, Copy)]
@@ -137,8 +137,8 @@ fn about_note(about: String, more: Option<&str>) -> AnyElement {
 
 fn layout(ui: Ui) -> Layout {
     use browser_core::prefs::{
-        COMPACT_TOOLBAR, DIM_SLEEPING, HOVER_CARDS, PAGE_PREVIEWS, PULL_REQUEST_GROUP, SIDEBAR_BOOKMARKS, SIDEBAR_CARDS, SIDEBAR_CHATS, SIDEBAR_TOOLBAR,
-        SMALL_TILES, TileShape, UNREAD_DOTS, WIDE_TILES,
+        COMPACT_TOOLBAR, DIM_SLEEPING, FAVORITES_EVERYWHERE, HOVER_CARDS, PAGE_PREVIEWS, PULL_REQUEST_GROUP, SIDEBAR_BOOKMARKS, SIDEBAR_CARDS, SIDEBAR_CHATS,
+        SIDEBAR_TOOLBAR, SMALL_TILES, TileShape, UNREAD_DOTS, WIDE_TILES,
     };
     let (auto_hide, placement) = read(ui, |b| (b.auto_hide_sidebar(), b.tab_placement)).unwrap_or_default();
     let on = move |s: Switch| read(ui, |b| b.pref(s)).unwrap_or(s.default);
@@ -198,6 +198,7 @@ fn layout(ui: Ui) -> Layout {
             ),
             toggle(SIDEBAR_CHATS, "Chats", "Your latest assistant chats under the pinned sites, while the profile's AI is on.", None),
             toggle(SIDEBAR_BOOKMARKS, "Bookmarks", "The profile's bookmarks and folders, folded until you open them.", None),
+            toggle(FAVORITES_EVERYWHERE, "Favorites in every space", FAVORITES_NOTE, None),
             calendar_row(ui),
             toggle(UNREAD_DOTS, "Mark changed tabs", UNREAD_NOTE.0, Some(UNREAD_NOTE.1)),
             toggle(PULL_REQUEST_GROUP, "Group pull requests", "Pull and merge request tabs you open from now on gather under the pinned tabs.", None),

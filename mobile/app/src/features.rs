@@ -447,6 +447,7 @@ impl<D: Platform> Shell<D> {
         if let Some(profile) = profile {
             self.model.closed_tabs.clear_profile(true, profile);
             self.forget_icons((true, profile));
+            self.close_link_peek_of(|p| p == (true, profile));
         }
         for key in self.model.burner_tabs(&self.core) {
             self.forget(key);
@@ -976,7 +977,7 @@ impl<D: Platform> Shell<D> {
         if switch.key == shield::update::SETTING {
             self.filters.updates = self.filter_updates();
         }
-        if switch == browser_core::prefs::PULL_REQUEST_GROUP {
+        if matches!(switch, browser_core::prefs::PULL_REQUEST_GROUP | browser_core::prefs::FAVORITES_EVERYWHERE) {
             self.model.reload_space(&self.core);
         }
         if switch.key == browser_core::extensions::EVERY_SITE_SETTING {

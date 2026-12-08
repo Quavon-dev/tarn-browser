@@ -21,6 +21,20 @@ Reference: <files of the clients that have it, e.g. crates/app/...>.
 
 ## Open
 
+### Dragging a finished download out of the downloads list (2026-12-07)
+
+What it does: a finished download whose file is still there can be dragged from the downloads list
+to Finder, Explorer or another app, which gets a copy; the file stays where it is.
+Shared API: `browser_core::library::draggable` (which rows), `platform::file_drag::drag_file`
+(the drag itself, from the native window `engine::native_window` returns).
+Reference: `crates/app/src/downloads.rs` (`row`), `crates/platform/src/file_drag.rs`.
+
+- [x] macOS
+- [ ] Windows — `platform::file_drag::drag_file` returns `false`; it needs an OLE drag source (`DoDragDrop` with an `IDataObject` of the file's shell item and an `IDropSource`), which `windows-sys` in `crates/platform` does not wrap
+- [ ] Linux — NSH 0.5.0 has file drop events but no drag source and no handle to a view's GTK widget, so a `gtk::DragSource` has nothing to attach to; the downloads list is `linux/src/ui/panels.rs`
+- [ ] iOS — a `UIDragInteraction` on the downloads row in `mobile/ios`, handing the file's `NSItemProvider`; NSH 0.5.0 has no drag source
+- [ ] Android — `View.startDragAndDrop` with a `ClipData` of the file's content URI in `mobile/android/host`; NSH 0.5.0 has no drag source
+
 ### Arrow keys in first-run setup (2026-12-05)
 
 What it does: in first-run setup the arrow keys move between the looks, the tab placements and the
@@ -96,6 +110,22 @@ Reference: `crates/app/src/address.rs`.
 - [ ] iOS — completes only after a character typed at the end, as Linux: NSH's `onChangeText` carries no caret or edit kind, and `onPaste` has side effects on iOS and arrives late on Linux; needs the caret or edit kind with `onChangeText` in NSH
 - [ ] Android — as iOS
 
+### A tab keeps its live page when it moves to another window (2026-12-05)
+
+What it does: showing a tab in another window, Open in Tab of a link peek and Open in Tarn of the
+mini window move the live page with its back history and state, instead of loading it again.
+Shared API: none; the shell moves the native view.
+Reference: `crates/app/src/tear_off.rs`, `crates/app/src/link_peek.rs` (`link_peek_to_tab`).
+
+- [x] macOS
+- [x] Windows
+- [ ] Linux — an NSH native component cannot hand its `WebKitWebView` to another, so
+  `linux/src/ui.rs` (`open_window`), `linux/src/browser/link_peek.rs` and the mini window load the
+  page again; GTK 4 can reparent the widget, so this needs a way in NSH or `linux/src/webview` to
+  give one component's view to another
+- [ ] iOS — Open in Tarn of the mini window moves its live page; Open in Tab of a link peek (`mobile/app/src/link_peek.rs`, `peek_to_tab`) loads the page again, so a peeked page's dialog is declined instead of moving to a tab with it; the `TarnWebView` inner could be re-keyed to the new tab's component
+- [ ] Android — Open in Tarn of the mini window adopts its live page and history; Open in Tab of a link peek loads the page again, as on iOS
+
 ### Drag bookmarks in the sidebar (2026-12-05)
 
 What it does: a sidebar bookmark or folder can be dragged above or below another, into a folder
@@ -153,22 +183,32 @@ from `mobile/android/rust/src/system.rs`.
   `ios.infoPlist`, so it needs packager support or a step after packaging; then call
   `UIApplication.setAlternateIconName` from `mobile/ios/src/system.rs` and from `set_app_icon`
 
-### Chrome extension APIs no client has yet (2026-12-03)
+### Subframe scripts and a worker background for extensions (2026-12-03)
 
-What it does: extensions that need them install and work: content scripts and `executeScript` in
-subframes, `chrome.offscreen`, the `permissions` and `windows` permissions, and a background that
-runs as a worker rather than a page. Each is a new surface and goes through `docs/threat-model.md`
-S18 first, on every client; `world: "MAIN"` scripts and uBlock Origin Lite's rules stay as S18
-records them.
-Shared API: `browser_core::tarn_ext::manifest` (the subset) and `browser_core::tarn_ext::router` (the
-`chrome.*` calls), `engine::tarn_ext` for engine hooks.
-Reference: none yet; the top-frame `run_extension_script` (`docs/shared-core.md` §1) is the pattern.
+What it does: extensions that need them install and work: `scripting.executeScript`, `insertCSS` and
+`removeCSS` in subframes (`frameIds`, `allFrames`), and a background that runs as a worker rather than
+a hidden page. Content scripts in subframes (`all_frames`), `permissions`, `chrome.windows` for an
+extension's own pages and `chrome.offscreen` are done on every client (`docs/threat-model.md` S18);
+`world: "MAIN"` scripts and uBlock Origin Lite's rules stay as S18 records them.
+Shared API: `browser_core::tarn_ext::router` (`injection` refuses all but frame 0, `TOP_FRAME_ONLY`),
+`engine::tarn_ext::{ScriptRun, ExtensionView::run_extension_script}` for the engine hook.
+Reference: the top-frame run in `linux/src/webview/ext.rs` (`run`), `mobile/android/rust/src/tarn_ext.rs`
+and `mobile/ios/src/tarn_ext.rs`, which every client does in the view's top frame today.
+
+Subframe scripts need a hook that addresses one frame and a map from the router's `FrameId` to it on
+each client; every client's hook evaluates in the top frame only.
 
 - [ ] macOS — WebKit and Chromium hooks in `crates/engine`
-- [ ] Windows — Chromium hooks in `crates/engine`
-- [ ] Linux — `linux/src/webview`
+- [ ] Windows — Chromium hook in `crates/engine`
+- [ ] Linux — `linux/src/webview/ext.rs` evaluates on the view, with no frame
 - [ ] iOS — `mobile/ios`
 - [ ] Android — `mobile/android`
+
+The worker background stays open on every client for a reason S18 turns on: Shield and an install's
+rule lists do not see a service worker's requests on Android (`docs/mobile-plan.md`, "WebSocket and
+service-worker requests are not seen") and on Windows they follow the first opener's profile
+(`docs/windows-plan.md`), so a worker would reach the network outside the install's rules. It runs as
+a hidden page of the install until an engine can bring a worker's requests under the same rules.
 
 ### Mini window for links from other apps (2026-12-02)
 

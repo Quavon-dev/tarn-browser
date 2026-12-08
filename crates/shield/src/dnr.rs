@@ -64,6 +64,7 @@ pub struct Rules {
     gated: Vec<Gated>,
     exceptions: Vec<Value>,
     count: usize,
+    regexes: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -93,8 +94,7 @@ pub fn compile(files: &[&[u8]]) -> Result<Rules, String> {
     if files.len() > MAX_FILES {
         return Err(format!("declarative_net_request: at most {MAX_FILES} rule files"));
     }
-    let mut out = Rules::default();
-    let mut regexes = 0;
+    let mut all = Vec::new();
     for file in files {
         if file.len() > MAX_FILE_BYTES {
             return Err("declarative_net_request: a rule file is larger than 4 MiB".to_owned());
@@ -102,21 +102,29 @@ pub fn compile(files: &[&[u8]]) -> Result<Rules, String> {
         let Ok(Value::Array(rules)) = serde_json::from_slice::<Value>(file) else {
             return Err("declarative_net_request: a rule file is not a JSON array".to_owned());
         };
-        out.count += rules.len();
-        if out.count > MAX_RULES {
+        if all.len() + rules.len() > MAX_RULES {
             return Err(format!("declarative_net_request: more than {MAX_RULES} rules"));
         }
-        regexes += rules.iter().filter(|r| r.pointer("/condition/regexFilter").is_some()).count();
-        if regexes > MAX_REGEX_RULES {
-            return Err(format!("declarative_net_request: more than {MAX_REGEX_RULES} rules with a regexFilter"));
-        }
-        for rule in &rules {
-            add_rule(&mut out, rule)?;
-        }
+        all.extend(rules);
     }
-    if out.gated.len() + out.exceptions.len() > MAX_RULES_PER_LIST / 2 {
-        return Err("declarative_net_request: the rules expand to too many entries".to_owned());
+    compile_rules(&all)
+}
+
+/// Checks `rules` as `compile` checks a file's, under the same subset and caps. The rules an
+/// extension adds while it runs go through here, and `Rules::merge` counts them with its static ones.
+pub fn compile_rules(rules: &[Value]) -> Result<Rules, String> {
+    if rules.len() > MAX_RULES {
+        return Err(format!("declarative_net_request: more than {MAX_RULES} rules"));
     }
+    let regexes = rules.iter().filter(|r| r.pointer("/condition/regexFilter").is_some()).count();
+    if regexes > MAX_REGEX_RULES {
+        return Err(format!("declarative_net_request: more than {MAX_REGEX_RULES} rules with a regexFilter"));
+    }
+    let mut out = Rules { count: rules.len(), regexes, ..Rules::default() };
+    for rule in rules {
+        add_rule(&mut out, rule)?;
+    }
+    out.check_expansion()?;
     Ok(out)
 }
 
@@ -341,6 +349,11 @@ fn convert(id: i64, line: &str, key: &str) -> Result<(String, bool), String> {
     }
 }
 
+/// Whether `compile` accepts `source` as a `regexFilter`.
+pub fn regex_supported(source: &str) -> bool {
+    !source.is_empty() && source.len() <= MAX_FILTER && source.bytes().all(|b| b.is_ascii_graphic()) && webkit_regex(source).is_some()
+}
+
 /// WebKit's content blockers know no alternation, counted repetition, character-class escapes or
 /// group modifiers.
 fn webkit_regex(source: &str) -> Option<()> {
@@ -368,6 +381,30 @@ fn covers(domain: &str, host: &str) -> bool {
 }
 
 impl Rules {
+    fn check_expansion(&self) -> Result<(), String> {
+        if self.gated.len() + self.exceptions.len() > MAX_RULES_PER_LIST / 2 {
+            return Err("declarative_net_request: the rules expand to too many entries".to_owned());
+        }
+        Ok(())
+    }
+
+    /// `self` and `other` as one set, held to the caps of one extension's rules.
+    pub fn merge(&self, other: &Rules) -> Result<Rules, String> {
+        let mut out = self.clone();
+        out.count += other.count;
+        out.regexes += other.regexes;
+        out.gated.extend(other.gated.iter().cloned());
+        out.exceptions.extend(other.exceptions.iter().cloned());
+        if out.count > MAX_RULES {
+            return Err(format!("declarative_net_request: more than {MAX_RULES} rules"));
+        }
+        if out.regexes > MAX_REGEX_RULES {
+            return Err(format!("declarative_net_request: more than {MAX_REGEX_RULES} rules with a regexFilter"));
+        }
+        out.check_expansion()?;
+        Ok(out)
+    }
+
     pub fn len(&self) -> usize {
         self.count
     }
@@ -471,6 +508,30 @@ mod tests {
         assert!(rules(&Value::Array(regex(MAX_REGEX_RULES)).to_string()).is_ok());
         assert!(rules(&Value::Array(regex(MAX_REGEX_RULES + 1)).to_string()).unwrap_err().contains("regexFilter"));
         assert!(rules(r#"[{"id":1,"priority":1,"action":{"type":"block"}}]"#).is_ok());
+    }
+
+    #[test]
+    fn run_time_rules_share_the_caps_of_the_static_ones() {
+        let block = |n: usize, extra: Value| (1..=n).map(|i| json!({"id": i, "action": {"type": "block"}, "condition": extra})).collect::<Vec<_>>();
+        let scripts = json!({"urlFilter": "||a.test^", "resourceTypes": ["script"]});
+        let half = compile_rules(&block(12_501, scripts.clone())).unwrap();
+        assert!(half.merge(&compile_rules(&block(10, scripts)).unwrap()).is_ok());
+        assert!(half.merge(&half).unwrap_err().contains("too many entries"));
+        let refused = compile_rules(&[json!({"id": 1, "action": {"type": "redirect"}})]).unwrap_err();
+        assert!(refused.contains("redirect"), "{refused}");
+        assert!(compile_rules(&[json!({"id": 1, "priority": 2, "action": {"type": "block"}})]).is_err());
+        let regex = |n| compile_rules(&block(n, json!({"regexFilter": "^https://a"}))).unwrap();
+        assert!(regex(MAX_REGEX_RULES - 1).merge(&regex(1)).is_ok());
+        assert!(regex(MAX_REGEX_RULES).merge(&regex(1)).unwrap_err().contains("regexFilter"));
+        assert!(compile_rules(&block(MAX_RULES + 1, json!({}))).is_err());
+    }
+
+    #[test]
+    fn regex_support_follows_what_compile_accepts() {
+        assert!(regex_supported("^https://x\\.test/a+$"));
+        for bad in ["", "a|b", "a{2}", "(a", "(?i)a", "\\d+", "a b"] {
+            assert!(!regex_supported(bad), "{bad}");
+        }
     }
 
     #[test]

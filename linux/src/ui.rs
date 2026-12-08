@@ -563,6 +563,9 @@ pub fn show(ui: Ui, panel: Panel) {
             b.settle_downloads();
         }
     });
+    if next == Panel::Downloads {
+        panels::refresh_screenshots(ui);
+    }
 }
 
 fn tab_menu(ui: Ui, key: TabKey) {
@@ -2076,7 +2079,7 @@ pub(super) fn set_pref(switch: browser_core::prefs::Switch, on: bool) {
     if !saved {
         return;
     }
-    if switch == browser_core::prefs::PULL_REQUEST_GROUP {
+    if matches!(switch, browser_core::prefs::PULL_REQUEST_GROUP | browser_core::prefs::FAVORITES_EVERYWHERE) {
         for ui in WINDOWS.with_borrow(Vec::clone) {
             act(ui, |b| drop(b.model.reload_space(&b.core)));
         }

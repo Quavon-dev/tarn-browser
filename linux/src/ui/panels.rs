@@ -469,10 +469,36 @@ pub(super) fn saved_download(ui: Ui, d: store::Download) -> AnyElement {
         .into_element()
 }
 
+pub(super) fn refresh_screenshots(ui: Ui) {
+    ui.root.run(|| {
+        drop(spawn(async move {
+            let shown = read(ui, |b| b.pref(browser_core::system_screenshots::SHOW) && !b.model.private()).unwrap_or(false);
+            let shots = if shown {
+                blocking(|| {
+                    let pictures = webkit6::glib::user_special_dir(webkit6::glib::UserDirectory::Pictures).map(|d| d.join("Screenshots"));
+                    browser_core::system_screenshots::folder(pictures).map(|d| browser_core::system_screenshots::list(&d)).unwrap_or_default()
+                })
+                .await
+                .unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+            act(ui, move |b| b.screenshots = shots);
+        }))
+    });
+}
+
 fn downloads_panel(ui: Ui) -> AnyElement {
-    let (session, saved) = read(ui, |b| {
+    let (session, saved, shots) = read(ui, |b| {
         let saved = b.model.profile().map(|(p, id)| b.core.store(p).downloads(id).unwrap_or_default()).unwrap_or_default();
-        (b.downloads.clone(), saved)
+        let (store, now) = (b.core.store(b.model.private()), browser_core::now());
+        let shown = b.pref(browser_core::system_screenshots::SHOW) && !b.model.private();
+        let shots: Vec<_> = (shown.then_some(&b.screenshots))
+            .into_iter()
+            .flatten()
+            .map(|s| (s.name.clone(), s.path.clone(), browser_core::library::ago(store, s.modified_ms, now)))
+            .collect();
+        (b.downloads.clone(), saved, shots)
     })
     .unwrap_or_default();
     let mut rows: Vec<AnyElement> = session
@@ -514,7 +540,20 @@ fn downloads_panel(ui: Ui) -> AnyElement {
     let clear = (!empty).then(|| pill("Clear", move || act(ui, |b| b.clear_downloads())));
     let header = heading(ui, view().flex_row().items_center().flex_1().child(title("Downloads")).child(view().flex_1()).children(clear));
     let none = empty.then(|| view().h(px(44.)).px_2().justify_center().child(body("No downloads yet").text_color(Theme::faint())));
-    popover().gap_2().child(header).child(view().flex_col().gap(px(2.)).children(rows).children(none)).into_element()
+    let shots = (!shots.is_empty()).then(|| {
+        let rows: Vec<AnyElement> = shots
+            .into_iter()
+            .map(|(name, path, ago)| {
+                download_row(name, ago, false)
+                    .child(icon_button(icons::FOLDER_OPEN, "Show in Folder", move || {
+                        drop(reveal_path(path.clone()));
+                    }))
+                    .into_element()
+            })
+            .collect();
+        view().flex_col().gap(px(2.)).child(section("System screenshots".to_owned())).children(rows)
+    });
+    popover().gap_2().child(header).child(view().flex_col().gap(px(2.)).children(rows).children(none)).children(shots).into_element()
 }
 
 /// A name field and its button, for the space or folder `target` named `current`.
@@ -646,6 +685,7 @@ fn tab_state(b: &Browser, key: browser_core::tabs::TabKey, spaces: &[(usize, Str
     let targets = b.model.move_targets(&b.core, key);
     Some(tab_menu::Tab {
         kind: tab.kind,
+        foreign: b.model.foreign(key),
         active,
         has_link: b.tab_url(key).is_some(),
         engine: None,

@@ -186,13 +186,16 @@ impl Browser {
         hidden: Option<Option<&DataStore>>,
         sink: Rc<dyn Fn(Event)>,
     ) -> Option<WebView> {
-        let developer = self.developer;
+        let (developer, local) = (self.developer, self.pref(crate::prefs::Pref::LocalDevtools));
         let sets = self.core.sets.clone();
         let extensions = self.model.agent_profile.is_none() && hidden.is_none();
         let rt = self.runtime(private, profile_id)?;
         let site_for = browser_core::site::site_for(rt.profile.clone(), rt.overrides.clone(), rt.rules.clone(), sets);
         let site = Url::parse(url).map_or(nav_policy::Site::new(rt.profile.shield_level), |u| site_for(&u));
-        let inspectable = (developer || rt.profile.is_dev) && hidden.is_none() && site.level != ShieldLevel::Lockdown;
+        let page = Url::parse(url).ok();
+        let inspectable = hidden.is_none()
+            && site.level != ShieldLevel::Lockdown
+            && browser_core::devtools::inspectable(developer, rt.profile.is_dev, local, private, site.level, page.as_ref());
         let features = engine::Features { filtered: site.filtered, extensions };
         Some(WebView::new(host, hidden.flatten().unwrap_or(&rt.data), site.level, features, inspectable, site_for, sink))
     }

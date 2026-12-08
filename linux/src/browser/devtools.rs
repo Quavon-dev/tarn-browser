@@ -37,13 +37,30 @@ impl Browser {
     }
 
     pub fn toggle_inspector(&mut self) {
-        if self.devtools_on() {
+        if self.inspector_on() {
             self.command("toggleInspector", serde_json::Value::Null);
         }
     }
 
     pub fn devtools_on(&self) -> bool {
         self.developer() || self.current_is_dev()
+    }
+
+    pub fn inspector_on(&self) -> bool {
+        self.devtools_on() || self.model.active.is_some_and(|key| self.inspectable(key))
+    }
+
+    pub fn inspectable(&self, key: TabKey) -> bool {
+        let page = self.tab_url(key).and_then(|u| url::Url::parse(&u).ok());
+        let level = self.level_for(key, page.as_ref().map_or("", url::Url::as_str));
+        browser_core::devtools::inspectable(
+            self.developer(),
+            self.is_dev_tab(key),
+            self.pref(browser_core::devtools::LOCAL_PAGES),
+            key.private,
+            level,
+            page.as_ref(),
+        )
     }
 
     pub fn dev_profile(&self) -> Option<String> {

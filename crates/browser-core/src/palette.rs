@@ -60,6 +60,7 @@ pub enum Command {
     NewSpace,
     EditSpace,
     ShareSpace,
+    ShareAllSpaces,
     ImportSpace,
     PrivateSpace,
     BurnerTab,
@@ -76,6 +77,7 @@ pub enum Command {
     SidebarToolbar,
     SidebarChats,
     SidebarBookmarks,
+    FavoritesEverywhere,
     GlassDesign,
     NextSearchEffect,
     NextBackdrop,
@@ -159,7 +161,7 @@ pub enum Command {
     OpenSnippets,
 }
 
-pub const COMMANDS: [(&str, &str, Command); 106] = [
+pub const COMMANDS: [(&str, &str, Command); 108] = [
     ("Settings", "preferences options", Command::Settings),
     ("Open File\u{2026}", "local disk html pdf image text document view", Command::OpenFile),
     ("New Tab Group", "group", Command::NewGroup),
@@ -169,6 +171,7 @@ pub const COMMANDS: [(&str, &str, Command); 106] = [
     ("New Space", "workspace profile", Command::NewSpace),
     ("Edit Space", "workspace rename color icon", Command::EditSpace),
     ("Share Space\u{2026}", "workspace export send file tarnspace", Command::ShareSpace),
+    ("Share All Spaces\u{2026}", "workspaces profile export backup send file tarnspace", Command::ShareAllSpaces),
     ("Import Space\u{2026}", "workspace open file tarnspace shared", Command::ImportSpace),
     ("Private Space", "incognito", Command::PrivateSpace),
     ("Burner Tab", "throwaway incognito temporary private", Command::BurnerTab),
@@ -185,6 +188,7 @@ pub const COMMANDS: [(&str, &str, Command); 106] = [
     ("Toolbar in Sidebar", "address navigation back forward layout", Command::SidebarToolbar),
     ("Chats in Sidebar", "assistant ai conversations show hide", Command::SidebarChats),
     ("Bookmarks in Sidebar", "favorites favourites folders show hide panel", Command::SidebarBookmarks),
+    ("Favorites in Every Space", "favourites tiles pinned sites profile spaces share show hide", Command::FavoritesEverywhere),
     ("Glass Design", "liquid classic translucent transparent blur appearance look", Command::GlassDesign),
     ("Next Search Bar Effect", "effect glow flames aurora sparkle animation appearance", Command::NextSearchEffect),
     ("Next Backdrop", "backdrop fog background start page animation appearance", Command::NextBackdrop),
@@ -303,6 +307,8 @@ pub struct State {
     pub loading: bool,
     pub toast: Option<String>,
     pub developer: bool,
+    /// Web Inspector may attach to the page shown: with the developer tools on, or on a local page.
+    pub inspector: bool,
     /// A mini window shows a link from another app.
     pub mini_window: bool,
     /// The window shows an extension's side panel beside the sidebar.
@@ -337,9 +343,8 @@ impl State {
             TogglePin => tab && !self.pin_blocked,
             ToggleSplitView => tab && !self.split,
             CloseSplit | FocusNextPane | FocusPreviousPane | SwapPanes | RotateSplitLayout | RemoveFromSplitView => self.split,
-            SaveSnapshot | Snapshots | SetUpTarn | ShareSpace | ImportSpace | AddQuickLink | OpenNotes | OpenEasels | RefreshLiveClips | OpenSnippets => {
-                !self.private
-            }
+            SaveSnapshot | Snapshots | SetUpTarn | ShareSpace | ShareAllSpaces | ImportSpace | AddQuickLink | OpenNotes | OpenEasels | RefreshLiveClips
+            | OpenSnippets => !self.private,
             SidebarCalendar => self.calendar && !self.private,
             ClipToEasel => tab && !self.no_page && !self.private,
             OpenInTarn => self.mini_window,
@@ -366,7 +371,8 @@ impl State {
             Reader | SaveForLater | CopyLink | CopyCleanLink | CopyMarkdownLink | CopyTitle | ShowQrCode | Share | SavePdf | ZapElement | BookmarkTab
             | TakeScreenshot | DuplicateTab | PictureInPicture => tab,
             CaptureArea | CaptureElement | CaptureFullPage | InsertSnippet | ViewSource => tab && !self.no_page,
-            Measure | ToggleInspector | MoveInspector => tab && !self.no_page && self.developer,
+            Measure => tab && !self.no_page && self.developer,
+            ToggleInspector | MoveInspector => tab && !self.no_page && self.inspector,
             _ => true,
         }
     }
@@ -602,8 +608,9 @@ mod tests {
         assert_eq!(names("capture area", State::default())[0], "Capture Area");
         assert!(!names("measure", State::default()).contains(&"Measure".to_owned()), "only with the developer tools on");
         assert_eq!(names("measure", State { developer: true, ..State::default() })[0], "Measure");
-        assert!(names("inspector", State::default()).is_empty(), "the inspector only with the developer tools on");
-        assert_eq!(names("show inspector", State { developer: true, ..State::default() })[0], "Show or Hide Inspector");
+        assert!(names("inspector", State::default()).is_empty(), "the inspector only where it may attach");
+        assert!(names("inspector", State { developer: true, ..State::default() }).is_empty(), "the developer tools do not decide it here");
+        assert_eq!(names("show inspector", State { inspector: true, ..State::default() })[0], "Show or Hide Inspector");
         assert!(
             !names("capture", State { no_page: true, ..State::default() }).iter().any(|n| n.starts_with("Capture")),
             "a tab without a page has nothing to capture"

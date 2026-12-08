@@ -136,6 +136,11 @@ impl WebView {
         both!(self, v => v.focus())
     }
 
+    /// Turns the inspector on or off for the page now showing; a Lockdown view stays off.
+    pub fn set_inspectable(&self, on: bool) {
+        both!(self, v => v.set_inspectable(on))
+    }
+
     /// Opens the inspector beside the page, or closes it; only where it is on (`inspectable`).
     pub fn toggle_inspector(&self) {
         both!(self, v => v.toggle_inspector())

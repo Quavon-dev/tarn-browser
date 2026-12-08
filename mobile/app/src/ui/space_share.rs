@@ -16,9 +16,9 @@ impl tarn_nsh_shared::space_share::Host for Spaces {
     fn with_store<R>(self, f: impl FnOnce(&Store) -> R) -> R {
         self.0.read(|s| f(&s.core.disk))
     }
-    fn import(self, profile: Id, shared: Shared, update: Option<Id>) {
+    fn import(self, profile: Id, shared: Vec<Shared>, update: bool) {
         self.0.act(|s| {
-            s.import_space(profile, &shared, update);
+            s.import_spaces(profile, &shared, update);
             Vec::new()
         });
         self.0.show(Screen::Browse);
@@ -56,6 +56,22 @@ pub(in crate::ui) fn share(ui: Ui, ix: usize) {
         Some((space_share::export(s.core.store(space.private), space), space_share::file_name(&space.space.name)))
     });
     let Some((json, name)) = file else { return };
+    share_file(ui, json, name);
+}
+
+/// Hands every space of the current profile that can be shared to the share sheet as one `.tarnspace` file.
+pub(in crate::ui) fn share_all(ui: Ui) {
+    let file = ui.read(|s| {
+        let (profile, name) = space_share::target(&s.model, &s.core.disk)?;
+        Some((space_share::export_all(&s.core.disk, &s.model.spaces, profile), space_share::file_name_all(&name)))
+    });
+    match file {
+        Some((json, name)) => share_file(ui, json, name),
+        None => tarn_nsh_shared::space_share::Host::say(Spaces(ui), "Switch to a space of the profile to share its spaces."),
+    }
+}
+
+fn share_file(ui: Ui, json: Result<String, &'static str>, name: String) {
     let json = match json {
         Ok(json) => json,
         Err(e) => return tarn_nsh_shared::space_share::Host::say(Spaces(ui), e),
@@ -67,6 +83,6 @@ pub(in crate::ui) fn share(ui: Ui, ix: usize) {
         {
             return;
         }
-        tarn_nsh_shared::space_share::Host::say(Spaces(ui), "Tarn could not share the space.");
+        tarn_nsh_shared::space_share::Host::say(Spaces(ui), "Tarn could not share the file.");
     });
 }

@@ -9,7 +9,7 @@ use store::Id;
 
 use crate::browser::Browser;
 
-actions!(spaces, [ShareSpace, ImportSpace]);
+actions!(spaces, [ShareSpace, ShareAllSpaces, ImportSpace]);
 
 impl Browser {
     /// Saves the space at `ix` as a `.tarnspace` file where the person picks; nothing leaves this
@@ -23,14 +23,36 @@ impl Browser {
             Ok(json) => json,
             Err(e) => return self.show_toast(e, None, cx),
         };
+        let name = space_share::file_name(&space.space.name);
+        self.save_space_file(json, &name, "Space saved. Whoever opens the file in Tarn can add it, and a newer file updates it.", cx);
+    }
+
+    /// Saves every space of the current profile that can be shared as one `.tarnspace` file.
+    pub fn share_all_spaces(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.in_main(window, cx, |b, window, cx| b.share_all_spaces(window, cx)) {
+            return;
+        }
+        let Some((profile, name)) = space_share::target(&self.model, &self.core.disk) else {
+            return self.show_toast("Switch to a space of the profile to share its spaces.", None, cx);
+        };
+        let json = match space_share::export_all(&self.core.disk, &self.model.spaces, profile) {
+            Ok(json) => json,
+            Err(e) => return self.show_toast(e, None, cx),
+        };
+        self.save_space_file(
+            json,
+            &space_share::file_name_all(&name),
+            "Spaces saved. Whoever opens the file in Tarn can add them, and a newer file updates them.",
+            cx,
+        );
+    }
+
+    fn save_space_file(&mut self, json: String, name: &str, saved: &'static str, cx: &mut Context<Self>) {
         let dir = engine::downloads::default_folder().unwrap_or_default();
-        let path = cx.prompt_for_new_path(&dir, Some(&space_share::file_name(&space.space.name)));
+        let path = cx.prompt_for_new_path(&dir, Some(name));
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(path))) = path.await else { return };
-            let said = match std::fs::write(&path, json) {
-                Ok(()) => "Space saved. Whoever opens the file in Tarn can add it, and a newer file updates it.",
-                Err(_) => "The space could not be saved.",
-            };
+            let said = if std::fs::write(&path, json).is_ok() { saved } else { "The file could not be saved." };
             this.update(cx, |b, cx| b.show_toast(said, None, cx)).ok();
         })
         .detach();
@@ -67,28 +89,32 @@ impl Browser {
         let Some((profile, name)) = space_share::target(&self.model, &self.core.disk) else {
             return self.show_toast("Switch to a space of the profile to add it to.", None, cx);
         };
-        let existing = space_share::existing(&self.core.disk, profile, &shared);
-        let (message, detail) = shared.question(&name, existing.as_ref().map(|e| e.1.as_str()));
-        let existing = existing.map(|e| e.0);
-        let answers: &[&str] = if existing.is_some() { &[space_share::UPDATE, space_share::ADD, "Cancel"] } else { &[space_share::ADD, "Cancel"] };
-        let answer = window.prompt(PromptLevel::Info, &message, Some(&detail), answers, cx);
+        let plan = space_share::plan(&self.core.disk, profile, &name, &shared);
+        let answers: &[&str] = if plan.updates { &[plan.update, plan.add, "Cancel"] } else { &[plan.add, "Cancel"] };
+        let answer = window.prompt(PromptLevel::Info, &plan.title, Some(&plan.detail), answers, cx);
+        let updates = plan.updates;
         cx.spawn_in(window, async move |this, cx| {
-            let update = match (answer.await, existing) {
-                (Ok(0), Some(id)) => Some(id),
-                (Ok(0), None) | (Ok(1), Some(_)) => None,
+            let update = match (answer.await, updates) {
+                (Ok(0), true) => true,
+                (Ok(0), false) | (Ok(1), true) => false,
                 _ => return,
             };
-            this.update_in(cx, |b, window, cx| b.add_shared_space(profile, &shared, update, window, cx)).ok();
+            this.update_in(cx, |b, window, cx| b.add_shared_spaces(profile, &shared, update, window, cx)).ok();
         })
         .detach();
     }
 
-    fn add_shared_space(&mut self, profile: Id, shared: &Shared, update: Option<Id>, window: &mut Window, cx: &mut Context<Self>) {
-        let id = match self.core.import_space(profile, shared, update) {
-            Ok(id) => id,
-            Err(e) => return self.show_toast(e, None, cx),
-        };
+    fn add_shared_spaces(&mut self, profile: Id, shared: &[Shared], update: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let result = self.core.import_spaces(profile, shared, update);
         self.reload_spaces();
+        let ids = match result {
+            Ok(ids) => ids,
+            Err((_, notice)) => {
+                Self::sync_other_windows(cx);
+                return self.show_toast(notice, None, cx);
+            }
+        };
+        let Some(&id) = ids.first() else { return };
         if let Some(ix) = self.model.spaces.iter().position(|s| !s.private && s.space.id == id).filter(|ix| *ix != self.model.space_ix) {
             self.switch_space(ix, window, cx);
         }

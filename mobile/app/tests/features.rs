@@ -234,6 +234,17 @@ fn a_local_server_opens_in_a_new_tab() {
 }
 
 #[test]
+fn web_inspector_on_local_pages_needs_its_switch_and_a_loopback_page() {
+    let (_dir, mut shell) = open();
+    visit(&mut shell, "http://localhost:3000/", "Local");
+    assert!(!shell.views()[0].inspectable, "off by default");
+    shell.set_switch(browser_core::devtools::LOCAL_PAGES, true);
+    assert_eq!(shell.views()[0].inspectable, !cfg!(target_os = "android"));
+    visit(&mut shell, "http://localhost.evil.test/", "Remote");
+    assert!(!shell.views().iter().any(|v| v.inspectable));
+}
+
+#[test]
 fn the_youtube_ad_script_follows_its_switch() {
     let (_dir, mut shell) = open();
     visit(&mut shell, "https://www.youtube.com/", "YouTube");

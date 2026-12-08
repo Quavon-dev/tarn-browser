@@ -103,6 +103,47 @@ All notable changes to Tarn are documented in this file. The format is based on
 - A page stuck in a loop under Chromium on macOS no longer keeps its process running after Tarn
   gives up on it.
 - iOS: Clip to Easel and Take Screenshot no longer save a white picture when used from the menu.
+- On iOS and Android, Peek in a link's long-press menu opens the link in a sheet over the page, in
+  the page's profile and Shield. It gets the pop-up limit and the local-network check of Open Link
+  in New Tab, also in a burner tab, and the page's own pop-ups stay closed. Open in Tab loads it in
+  a new tab, or in the burner tab it came from, and Close or a tap beside the sheet dismisses it.
+- Settings › Downloads has a new "Show system screenshots in the Library" switch, off until you turn
+  it on: the Library's Downloads page then also lists, newest first, the screenshots the system saved
+  (the Desktop or the folder you chose on macOS, Pictures\Screenshots on Windows and Linux), and a
+  row shows the file in its folder. Tarn reads only file names and dates there and never opens or
+  changes a screenshot. It is not offered in private spaces, on iOS or on Android.
+- Settings › Advanced › Developer has a new "Developer tools on local pages" switch, off until you turn it on:
+  Web Inspector is then available on pages from localhost, 127.0.0.1 and ::1 in any profile, never in
+  a private space or at Lockdown. macOS, Windows, Linux and iOS have it; Android's WebView can only
+  be inspected for every page at once, so it keeps to the Developer switch and profile.
+- Settings › Appearance has a Favorites in every space switch, off until you turn it on, also in the
+  command palette on every client: with it on, each space of a profile shows the profile's favorite
+  tiles, once per site. Other profiles and private spaces keep their own.
+- A live folder can follow a merge request or issue list on gitlab.com as it already follows a
+  GitHub list: open the project's list in a tab and the folder fills with that project's merge
+  requests and issues. Tarn still makes no request of its own.
+- On macOS, a finished download can be dragged out of the downloads list into Finder or another
+  app, which gets a copy; the file stays where it is. A file that was moved or deleted, or that
+  Tarn could not mark as downloaded, is not offered. Windows, Linux, iOS and Android follow.
+- Share All Spaces… (the space menu and the command palette, on every client) saves every space of
+  the current profile that can be shared in one `.tarnspace` file. Import Space… and opening such a
+  file add the spaces together, or update the ones an earlier import of the file made, after one
+  confirmation. Private spaces are never included, and a Tarn that predates this change reports
+  the file as made by a newer Tarn.
+- Extensions that ask for the `offscreen` permission can keep one hidden document of their own
+  (`chrome.offscreen`) on every client, for work that needs a page. It can only exchange the
+  extension's own messages, and Settings › Extensions & AI has a switch for it, on by default.
+- Extensions can use `chrome.windows` for their own pages on every client: `getCurrent`, `getAll`,
+  `get`, `getLastFocused`, `create` for their options page and `remove` list and close only the
+  extension's own open popup, options and side panel pages, never your windows or tabs.
+- Settings › Extensions & AI installs a Firefox `.xpi` package like a `.zip` on every client; a
+  Manifest V2 one is refused with the same message as any other.
+- Extensions that ask for the `declarativeNetRequest` permission can add network rules while they
+  run (`chrome.declarativeNetRequest`: dynamic and session rules, and turning their rulesets on or
+  off) on every client. The rules follow the same limits and the same per-site grants as an
+  extension's packaged rules, and the permission now shows in the install prompt even when the
+  extension ships no rules of its own. An extension you installed before keeps that permission, and
+  `offscreen`, off until you update or reinstall it and confirm the prompt.
 
 ## [0.2.0] - 2026-12-07
 

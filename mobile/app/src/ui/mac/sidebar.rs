@@ -463,6 +463,7 @@ fn space_items(bar: Bar) -> Vec<AnyElement> {
             item(bar, "Edit Space…", !private, move |ui| ui.show(Screen::SpaceEdit(ix))),
             item(bar, "New Space…", bar.ui.read(|s| s.can_add_space()), |ui| ui.show(Screen::SpaceNew)),
             item(bar, "Share Space…", !private, move |ui| crate::ui::space_share::share(ui, ix)),
+            item(bar, "Share All Spaces…", !private, crate::ui::space_share::share_all),
             item(bar, "Import Space…", !private && bar.ui.read(|s| s.can_add_space()), crate::ui::space_share::import),
         ])
         .collect()

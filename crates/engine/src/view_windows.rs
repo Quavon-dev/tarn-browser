@@ -110,6 +110,10 @@ impl WebView {
         self.view.focus();
     }
 
+    pub fn set_inspectable(&self, on: bool) {
+        self.view.set_inspectable(on);
+    }
+
     /// DevTools opens in a window of its own on Windows (`on_before_dev_tools_popup`).
     pub fn toggle_inspector(&self) {
         self.view.toggle_inspector();

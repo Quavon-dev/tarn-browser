@@ -5,6 +5,8 @@
 pub mod calendar;
 #[cfg(windows)]
 pub mod credentials;
+#[cfg(any(target_os = "macos", windows))]
+pub mod file_drag;
 #[cfg(target_os = "macos")]
 pub mod haptics;
 #[cfg(any(target_os = "macos", windows))]

@@ -1077,8 +1077,8 @@ final class TarnWebView implements NshComponent {
         return admit(popups, POPUP_BURST, now);
     }
 
-    /** A pop-up or a link the user opened in a new tab, or beside the page with {@code split}, after the pop-up checks. */
-    private void openPopup(String url, boolean link, boolean split, boolean byPage) {
+    /** A pop-up or a link the user opened in a new tab, beside the page with {@code split} or in a peek, after the pop-up checks. */
+    private void openPopup(String url, boolean link, boolean split, boolean byPage, boolean peek) {
         Page from = top;
         if (url == null || destroyed || !passesNavPolicy(url, Native.POPUP, from == null ? null : from.url())) return;
         if (isWeb(url) && Native.intoPrivateNetwork(url, from == null ? null : from.url(), false,
@@ -1088,10 +1088,10 @@ final class TarnWebView implements NshComponent {
             emit("shielded", "kind", "local_network", "url", url);
             return;
         }
-        emit("popup", "url", url, "link", link, "split", split, "page", byPage);
+        emit("popup", "url", url, "link", link, "split", split, "page", byPage, "peek", peek);
     }
 
-    /** A link's long-press menu: Open Link in New Tab and, where the layout shows splits, Open Link in Split View. */
+    /** A link's long-press menu: Open Link in New Tab, Open Link in Split View where the layout shows splits, and Peek. */
     private void linkMenu(ContextMenu menu, WebView view) {
         int type = view.getHitTestResult().getType();
         if (profileName == null || (type != WebView.HitTestResult.SRC_ANCHOR_TYPE && type != WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE)) return;
@@ -1100,8 +1100,9 @@ final class TarnWebView implements NshComponent {
         view.requestFocusNodeHref(reply);
         String url = reply.getData().getString("url");
         if (url == null || url.isEmpty()) return;
-        menu.add("Open Link in New Tab").setOnMenuItemClickListener(item -> openLink(url, false));
-        if (splitLinks) menu.add("Open Link in Split View").setOnMenuItemClickListener(item -> openLink(url, true));
+        menu.add("Open Link in New Tab").setOnMenuItemClickListener(item -> openLink(url, false, false));
+        if (splitLinks) menu.add("Open Link in Split View").setOnMenuItemClickListener(item -> openLink(url, true, false));
+        menu.add("Peek").setOnMenuItemClickListener(item -> openLink(url, false, true));
     }
 
     /** Where a menu opened, as `MenuContext::from_json` reads it; the selection's text is read once an entry is chosen. */
@@ -1175,9 +1176,9 @@ final class TarnWebView implements NshComponent {
         return true;
     }
 
-    private boolean openLink(String url, boolean split) {
+    private boolean openLink(String url, boolean split, boolean peek) {
         if (admitPopup(SystemClock.elapsedRealtime())) {
-            openPopup(url, true, split, false);
+            openPopup(url, true, split, false, peek);
         } else {
             Page page = top;
             if (page != null) emit("shielded", "kind", "popup", "url", page.url());
@@ -2234,7 +2235,7 @@ final class TarnWebView implements NshComponent {
                     catcher.destroy();
                 });
                 if (url != null && listed(url, false, true)) return;
-                openPopup(url, link, false, true);
+                openPopup(url, link, false, true, false);
             });
         }
 

@@ -40,6 +40,8 @@ pub(crate) const TICK: Duration = Duration::from_secs(5);
 /// How often an idle runtime is looked at again: the first tick after the first extension loads may
 /// come this late, within the 30 s Chrome allows an alarm.
 const IDLE_TICK: Duration = Duration::from_secs(30);
+/// A burst of rule updates compiles one WebKit content rule list, not one per call.
+const RULES_DEBOUNCE: Duration = Duration::from_millis(300);
 const OPTIONS_INSET: f64 = 16.;
 const OPTIONS_TOP: f64 = 48.;
 const OPTIONS_NEEDS_WINDOW: &str = "Open a window of this profile to see the extension's options.";
@@ -91,6 +93,8 @@ pub(crate) struct Tarn {
     bound: Vec<(String, String, String)>,
     /// The popup closed last and when: the mouse-down that closes it must not reopen it on the same click.
     closed_popup: Option<(Id, String, Instant)>,
+    /// Profiles whose rule change waits for its debounce, with the replies held until it is applied.
+    rules_due: HashMap<Id, Effects>,
 }
 
 impl Tarn {
@@ -913,21 +917,25 @@ fn open_page(core: &Rc<AppCore>, profile: Id, install: &str, kind: PageKind, hos
     ExtensionPage::new(host, &rt.data, level, spec, sink, closed)
 }
 
+/// Opens the install's background or offscreen page, which no window shows.
+fn start_hidden(core: &Rc<AppCore>, profile: Id, install: &str, kind: PageKind, cx: &mut App) {
+    let Some(host) = any_host(cx) else { return };
+    let url = core.tarn.borrow().rt.page_url(profile, install, kind, &policy(core, profile));
+    let Some(url) = url else { return };
+    if let Some(page) = open_page(core, profile, install, kind, &host) {
+        page.load(&url);
+        let replaced = core.tarn.borrow_mut().rt.page_opened(profile, install, kind, page, Instant::now());
+        drop(replaced);
+    }
+}
+
 /// Carries out the runtime's effects.
 fn run(core: &Rc<AppCore>, effects: Effects, cx: &mut App) {
     for effect in effects {
         match effect {
             Effect::Post { profile, install_id, target, json } => post(core, profile, &install_id, target, &json, cx),
-            Effect::StartBackground { profile, install_id } => {
-                let Some(host) = any_host(cx) else { continue };
-                let url = core.tarn.borrow().rt.page_url(profile, &install_id, PageKind::Background, &policy(core, profile));
-                let Some(url) = url else { continue };
-                if let Some(page) = open_page(core, profile, &install_id, PageKind::Background, &host) {
-                    page.load(&url);
-                    let replaced = core.tarn.borrow_mut().rt.page_opened(profile, &install_id, PageKind::Background, page, Instant::now());
-                    drop(replaced);
-                }
-            }
+            Effect::StartBackground { profile, install_id } => start_hidden(core, profile, &install_id, PageKind::Background, cx),
+            Effect::StartOffscreen { profile, install_id } => start_hidden(core, profile, &install_id, PageKind::Offscreen, cx),
             Effect::Close(page) => drop(page),
             Effect::OpenTab { profile, url, active } => {
                 if let Some(seed) = seed(core, profile) {
@@ -948,6 +956,27 @@ fn run(core: &Rc<AppCore>, effects: Effects, cx: &mut App) {
             Effect::ReloadTab { tab, .. } => in_tab_window(cx, tab, |b, key, window, cx| b.reload_as_link(key, window, cx)),
             Effect::ActionChanged(_) => cx.refresh_windows(),
             Effect::ScriptsChanged(profile) => sync_views(core, profile, cx),
+            Effect::RulesChanged { profile, then } => {
+                let first = {
+                    let mut tarn = core.tarn.borrow_mut();
+                    let first = !tarn.rules_due.contains_key(&profile);
+                    tarn.rules_due.entry(profile).or_default().extend(then);
+                    first
+                };
+                if first {
+                    cx.spawn(async move |cx: &mut AsyncApp| {
+                        cx.background_executor().timer(RULES_DEBOUNCE).await;
+                        cx.update(|cx| {
+                            let core = crate::shared::core(cx);
+                            apply_rules(&core, profile);
+                            let replies = core.tarn.borrow_mut().rules_due.remove(&profile).unwrap_or_default();
+                            run(&core, replies, cx);
+                        })
+                        .ok();
+                    })
+                    .detach();
+                }
+            }
             Effect::Notify { profile, install_id, id, source, title, message } => {
                 let action = crate::toast::Action::Notification(Box::new((profile, install_id, id)));
                 notify(profile, &format!("{source}: {title} \u{2014} {message}"), action, cx)

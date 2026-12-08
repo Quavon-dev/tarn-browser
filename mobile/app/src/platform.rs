@@ -458,7 +458,7 @@ pub fn set_app_icon(original: bool) {
 }
 
 /// Reads a `.tarnspace` file the system opened Tarn with (`next_open_files`).
-pub fn read_space_file(path: &std::path::Path) -> Result<browser_core::space_share::Shared, &'static str> {
+pub fn read_space_file(path: &std::path::Path) -> Result<Vec<browser_core::space_share::Shared>, &'static str> {
     #[cfg(any(target_os = "ios", target_os = "android"))]
     return system::read_opened(path);
     #[cfg(not(any(target_os = "ios", target_os = "android")))]

@@ -2691,14 +2691,19 @@ impl Store {
         format!("{install_id}#sync")
     }
 
+    /// The key the network rules an install added while it ran are kept under in `extension_storage`.
+    pub fn rules_key(install_id: &str) -> String {
+        format!("{install_id}#rules")
+    }
+
     /// Deletes the install and every host decision and stored item kept for it.
     pub fn delete_extension(&self, profile_id: Id, install_id: &str) -> Result<()> {
         let tx = self.conn.unchecked_transaction()?;
         tx.execute("DELETE FROM extension_permissions WHERE profile_id = ?1 AND install_id = ?2", params![profile_id, install_id])?;
         tx.execute("DELETE FROM extension_page_origins WHERE profile_id = ?1 AND install_id = ?2", params![profile_id, install_id])?;
         tx.execute(
-            "DELETE FROM extension_storage WHERE profile_id = ?1 AND (install_id = ?2 OR install_id = ?3)",
-            params![profile_id, install_id, Self::sync_key(install_id)],
+            "DELETE FROM extension_storage WHERE profile_id = ?1 AND (install_id = ?2 OR install_id = ?3 OR install_id = ?4)",
+            params![profile_id, install_id, Self::sync_key(install_id), Self::rules_key(install_id)],
         )?;
         tx.execute("DELETE FROM extensions WHERE profile_id = ?1 AND install_id = ?2", params![profile_id, install_id])?;
         tx.commit()?;
@@ -3642,12 +3647,13 @@ mod tests {
         let e = InstalledExtension { profile_id: p.id, install_id: "i1".into(), source: "file".into(), path: "/x".into(), enabled: true, ..Default::default() };
         store.put_extension(&e).unwrap();
         let item = [("k".to_owned(), Some("1".to_owned()))];
-        for key in ["i1", "i1#sync", "i2#sync"] {
+        for key in ["i1", "i1#sync", "i1#rules", "i2#sync"] {
             store.change_extension_storage(p.id, key, &item).unwrap();
         }
         store.delete_extension(p.id, "i1").unwrap();
         assert!(store.extension_storage(p.id, "i1").unwrap().is_empty());
         assert!(store.extension_storage(p.id, "i1#sync").unwrap().is_empty());
+        assert!(store.extension_storage(p.id, "i1#rules").unwrap().is_empty());
         assert_eq!(store.extension_storage(p.id, "i2#sync").unwrap().len(), 1);
     }
 

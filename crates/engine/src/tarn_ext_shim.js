@@ -255,6 +255,24 @@
                 return execute(d, ...rest);
             };
         }
+        chrome.windows = Object.fromEntries(['getCurrent', 'getAll', 'get', 'getLastFocused', 'create', 'remove'].map(op => [op, api('windows.' + op)]));
+        Object.assign(chrome.windows, { WINDOW_ID_NONE: -1, WINDOW_ID_CURRENT: -2, onCreated: event(new Set()), onRemoved: event(new Set()), onFocusChanged: event(new Set()), onBoundsChanged: event(new Set()) });
+        if (config.dnr) {
+            const ops = ['getEnabledRulesets', 'updateEnabledRulesets', 'getDynamicRules', 'updateDynamicRules', 'getSessionRules', 'updateSessionRules', 'isRegexSupported', 'getAvailableStaticRuleCount', 'getMatchedRules'];
+            chrome.declarativeNetRequest = Object.fromEntries(ops.map(op => [op, api('declarativeNetRequest.' + op)]));
+            const [rules, regexes, rulesets] = config.dnrLimits;
+            Object.assign(chrome.declarativeNetRequest, {
+                setExtensionActionOptions: resolved(undefined),
+                onRuleMatchedDebug: event(new Set()),
+                MAX_NUMBER_OF_DYNAMIC_RULES: rules,
+                MAX_NUMBER_OF_SESSION_RULES: rules,
+                GUARANTEED_MINIMUM_STATIC_RULES: rules,
+                MAX_NUMBER_OF_REGEX_RULES: regexes,
+                MAX_NUMBER_OF_ENABLED_STATIC_RULESETS: rulesets,
+                DYNAMIC_RULESET_ID: '_dynamic',
+                SESSION_RULESET_ID: '_session',
+            });
+        }
         if (config.fontSettings) chrome.fontSettings = { getFontList: resolved([]) };
         if (config.alarms) {
             chrome.alarms = Object.fromEntries(['create', 'get', 'getAll', 'clear', 'clearAll'].map(op => [op, api('alarms.' + op)]));
@@ -272,6 +290,8 @@
         namespace('cookies', ['get', 'getAll', 'set', 'remove', 'getAllCookieStores'], []);
         namespace('downloads', ['download', 'search'], ['onChanged', 'onCreated', 'onErased']);
         namespace('identity', ['launchWebAuthFlow', 'getRedirectURL'], []);
+        namespace('offscreen', ['createDocument', 'closeDocument', 'hasDocument'], []);
+        if (chrome.offscreen) chrome.offscreen.Reason = Object.fromEntries(['TESTING', 'AUDIO_PLAYBACK', 'IFRAME_SCRIPTING', 'DOM_SCRAPING', 'BLOBS', 'DOM_PARSER', 'USER_MEDIA', 'DISPLAY_MEDIA', 'WEB_RTC', 'CLIPBOARD', 'LOCAL_STORAGE', 'WORKERS', 'BATTERY_STATUS', 'MATCH_MEDIA', 'GEOLOCATION'].map(r => [r, r]));
         if (chrome.cookies) chrome.cookies.onChanged = event(new Set());
         if (chrome.identity) chrome.identity.getRedirectURL = path => 'https://' + config.id + '.chromiumapp.org/' + String(path || '').replace(/^\/+/, '');
         chrome.permissions = Object.fromEntries(['request', 'contains', 'getAll', 'remove'].map(op => [op, api('permissions.' + op)]));

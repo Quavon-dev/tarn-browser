@@ -1025,11 +1025,14 @@ fn toolbar_design(ui: Ui) -> View {
 
 /// Settings › Appearance › Design, below Corners: the Mac layout's sidebar; the address stays in the toolbar on touch.
 pub(super) fn sidebar_rows(ui: Ui) -> Vec<AnyElement> {
-    use browser_core::prefs::{DIM_SLEEPING, PULL_REQUEST_GROUP, SIDEBAR_BOOKMARKS, SIDEBAR_CARDS, SIDEBAR_CHATS, TileShape, UNREAD_DOTS};
-    use browser_core::settings::{GROUPS_NOTE, PREVIEWS_NOTE, UNREAD_NOTE};
+    use browser_core::prefs::{
+        DIM_SLEEPING, FAVORITES_EVERYWHERE, PULL_REQUEST_GROUP, SIDEBAR_BOOKMARKS, SIDEBAR_CARDS, SIDEBAR_CHATS, TileShape, UNREAD_DOTS,
+    };
+    use browser_core::settings::{FAVORITES_NOTE, GROUPS_NOTE, PREVIEWS_NOTE, UNREAD_NOTE};
     vec![
         super::calendar::settings_line(ui),
         switch_line(ui, PULL_REQUEST_GROUP, "Group pull requests", "Pull and merge request tabs you open from now on gather under the pinned tabs."),
+        switch_line(ui, FAVORITES_EVERYWHERE, "Favorites in every space", FAVORITES_NOTE),
         mac_only(ui, move || choice_row("Pinned sites", TileShape::NOTE, tile_shape_choice(ui))),
         mac_only(ui, move || {
             choice_row(
@@ -1887,6 +1890,22 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
                     "Lets Safari's Web Inspector on a connected Mac inspect pages. Never on Lockdown pages."
                 },
             ))))
+            .when(!cfg!(target_os = "android"), |body| {
+                body.child(framed(group().child(described(
+                    switch_row(
+                        "Developer tools on local pages",
+                        move || ui.read_data(|s| s.switch_on(browser_core::devtools::LOCAL_PAGES)),
+                        move || {
+                            ui.act(|s| {
+                                let on = s.switch_on(browser_core::devtools::LOCAL_PAGES);
+                                s.set_switch(browser_core::devtools::LOCAL_PAGES, !on);
+                                Vec::new()
+                            })
+                        },
+                    ),
+                    "Lets Safari's Web Inspector inspect pages on localhost, 127.0.0.1 and ::1 in any profile, never in a private space or at Lockdown.",
+                ))))
+            })
             .child(framed(group().child(described(
                 command_row(
                     if ui.read_data(|s| s.has_dev_profile()) { "Open Developer Profile" } else { "Create Developer Profile" },
@@ -2265,11 +2284,12 @@ fn spaces(ui: Ui) -> impl IntoElement {
             },
         ))))
         .child(ui.read(|s| s.can_add_space()).then(|| {
-            framed(group().child(row(icons::PLUS, "New Space", move || ui.show(Screen::SpaceNew))).child(row(
-                icons::FOLDER_OPEN,
-                "Import Space\u{2026}",
-                move || super::space_share::import(ui),
-            )))
+            framed(
+                group()
+                    .child(row(icons::PLUS, "New Space", move || ui.show(Screen::SpaceNew)))
+                    .child(row(icons::FOLDER_OPEN, "Import Space\u{2026}", move || super::space_share::import(ui)))
+                    .child(row(icons::SHARE, "Share All Spaces\u{2026}", move || super::space_share::share_all(ui))),
+            )
         }))
         .child(caption("A profile keeps its own cookies and website data; its spaces share them."))
         .child(dynamic(move || (!ui.read(|s| s.model.private())).then(|| sheets::snapshots(ui))))

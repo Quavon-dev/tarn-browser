@@ -300,7 +300,7 @@ impl DropAt {
 }
 
 pub fn drop_tab<D: WebsiteData>(model: &mut Model, core: &Core<D>, dragged: TabKey, at: DropAt) -> Option<Vec<Tab>> {
-    let before = at.before.and_then(|k| model.tab(k).filter(|_| k.private == dragged.private));
+    let before = at.before.and_then(|k| model.tab(k).filter(|_| k.private == dragged.private && !model.foreign(k)));
     if at.before.is_some() && before.is_none() {
         return None;
     }
@@ -309,13 +309,13 @@ pub fn drop_tab<D: WebsiteData>(model: &mut Model, core: &Core<D>, dragged: TabK
 }
 
 pub fn land_on<D: WebsiteData>(model: &mut Model, core: &Core<D>, dragged: TabKey, target: TabKey) -> Option<Vec<Tab>> {
-    let at = DropAt::before(model, target).filter(|_| target.private == dragged.private)?;
+    let at = DropAt::before(model, target).filter(|_| target.private == dragged.private && !model.foreign(target))?;
     let index = model.tab(target).map(|t| model.zone_index(t))?;
     place(model, core, dragged, at, index)
 }
 
 fn place<D: WebsiteData>(model: &mut Model, core: &Core<D>, dragged: TabKey, at: DropAt, index: usize) -> Option<Vec<Tab>> {
-    if at.before == Some(dragged) || model.tab(dragged).is_none() || !takes(model, at.kind) {
+    if at.before == Some(dragged) || model.tab(dragged).is_none() || model.foreign(dragged) || !takes(model, at.kind) {
         return None;
     }
     let group = (at.kind == TabKind::Ephemeral).then_some(at.group);

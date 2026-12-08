@@ -24,6 +24,11 @@ use crate::{Core, WebsiteData};
 pub const EXTENSION: &str = "tarnspace";
 const FORMAT: &str = "tarn-space";
 const VERSION: u32 = 1;
+/// A file holding several spaces, which a Tarn that only knows `VERSION` refuses as a newer file.
+const MANY: u32 = 2;
+const MAX_SPACES: usize = 100;
+/// Local spaces an update dialog names before it counts the rest.
+const MAX_NAMED: usize = 5;
 const MAX_FILE: usize = 1024 * 1024;
 /// Folders and pinned tabs together.
 const MAX_ITEMS: usize = 2_000;
@@ -44,6 +49,30 @@ struct File {
     icon: String,
     color: String,
     items: Vec<Item>,
+}
+
+#[derive(Deserialize)]
+struct Header {
+    format: String,
+    version: u32,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Entry {
+    id: String,
+    name: String,
+    icon: String,
+    color: String,
+    items: Vec<Item>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Many {
+    format: String,
+    version: u32,
+    spaces: Vec<Entry>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -73,7 +102,6 @@ impl Shared {
     /// this file made, which an update changes.
     pub fn question(&self, profile: &str, existing: Option<&str>) -> (String, String) {
         let (tabs, folders) = count(&self.items);
-        let plural = |n: usize, one: &str| if n == 1 { format!("1 {one}") } else { format!("{n} {one}s") };
         let what = match folders {
             0 => plural(tabs, "pinned tab"),
             _ => format!("{} in {}", plural(tabs, "pinned tab"), plural(folders, "folder")),
@@ -91,6 +119,52 @@ impl Shared {
     }
 }
 
+fn plural(n: usize, one: &str) -> String {
+    if n == 1 { format!("1 {one}") } else { format!("{n} {one}s") }
+}
+
+/// What the confirmation for a space file says, and whether it can update spaces an earlier
+/// import made.
+pub struct Plan {
+    pub title: String,
+    pub detail: String,
+    pub updates: bool,
+    pub add: &'static str,
+    pub update: &'static str,
+}
+
+/// The confirmation for `shared`, one file's spaces, being added to the profile `profile_id`
+/// named `profile`.
+pub fn plan(store: &Store, profile_id: Id, profile: &str, shared: &[Shared]) -> Plan {
+    let existing: Vec<Option<String>> = shared.iter().map(|s| existing(store, profile_id, s).map(|e| e.1)).collect();
+    let updating = existing.iter().flatten().count();
+    let (title, detail) = match (shared, existing.as_slice()) {
+        ([one], [local]) => one.question(profile, local.as_deref()),
+        _ => {
+            let (tabs, folders) = shared.iter().map(Shared::counts).fold((0, 0), |(t, f), (tabs, folders)| (t + tabs, f + folders));
+            let what = format!("{} and {} in {}", plural(tabs, "pinned tab"), plural(folders, "folder"), plural(shared.len(), "space"));
+            let profile = crate::text::bounded_title(profile);
+            let detail = match updating {
+                0 => format!("{what}. They are added as new spaces to the profile “{profile}”. Their pages load only when you open them."),
+                n => {
+                    let mut names: Vec<String> = existing.iter().flatten().take(MAX_NAMED).map(|l| format!("“{}”", crate::text::bounded_title(l))).collect();
+                    if n > MAX_NAMED {
+                        names.push(format!("and {} more", n - MAX_NAMED));
+                    }
+                    format!(
+                        "{what}. Updating changes your {}: {}. Each gets this file's name, icon and colour, the pinned tabs and folders it lists, and loses the ones it no longer lists; the others are added to “{profile}”. Or add them all as new spaces.",
+                        plural(n, "space"),
+                        names.join(", ")
+                    )
+                }
+            };
+            (format!("Import {}?", plural(shared.len(), "space")), detail)
+        }
+    };
+    let (add, update) = if shared.len() == 1 { (ADD, UPDATE) } else { ("Add as New Spaces", "Update Existing Spaces") };
+    Plan { title, detail, updates: updating > 0, add, update }
+}
+
 fn count(items: &[Bookmark]) -> (usize, usize) {
     items.iter().fold((0, 0), |(tabs, folders), item| match item {
         Bookmark::Url { .. } => (tabs + 1, folders),
@@ -105,6 +179,11 @@ fn count(items: &[Bookmark]) -> (usize, usize) {
 pub fn file_name(space: &str) -> String {
     let name = engine::downloads::sanitize_filename(&clean_title(space).replace(['/', '\\'], "-"));
     format!("{}.{EXTENSION}", if name.is_empty() { "Space" } else { &name })
+}
+
+/// The file all of a profile's spaces are saved as.
+pub fn file_name_all(profile: &str) -> String {
+    file_name(&format!("{profile} spaces"))
 }
 
 /// The local `.tarnspace` file another app asked Tarn to open, if `arg` names one: a `file:` URL,
@@ -145,7 +224,7 @@ pub fn single(paths: &[PathBuf]) -> Result<Option<&Path>, &'static str> {
 }
 
 /// Reads a space file, at most `MAX_FILE` bytes of it.
-pub fn read_file(path: &Path) -> Result<Shared, &'static str> {
+pub fn read_file(path: &Path) -> Result<Vec<Shared>, &'static str> {
     let mut bytes = Vec::new();
     if !std::fs::metadata(path).is_ok_and(|m| m.is_file()) {
         return Err("Tarn could not read the file.");
@@ -155,31 +234,52 @@ pub fn read_file(path: &Path) -> Result<Shared, &'static str> {
     read(&bytes)
 }
 
-/// Checks a space file: format and version, sizes, counts and nesting, names and titles without
-/// control, bidi or invisible characters, a known icon and colour, and every address through the
-/// gate synced tabs pass. Anything else refuses the whole file.
-pub fn read(bytes: &[u8]) -> Result<Shared, &'static str> {
+/// Checks a space file that holds one space or several: format and version, sizes, counts and
+/// nesting, names and titles without control, bidi or invisible characters, a known icon and
+/// colour, and every address through the gate synced tabs pass. Anything else refuses the whole
+/// file.
+pub fn read(bytes: &[u8]) -> Result<Vec<Shared>, &'static str> {
     const NOT: &str = "This is not a Tarn space file, or it is damaged.";
     if bytes.len() > MAX_FILE {
         return Err("The space file is too large.");
     }
-    let file: File = serde_json::from_slice(bytes).map_err(|_| NOT)?;
-    if file.format != FORMAT {
-        return Err(NOT);
-    }
-    if file.version != VERSION {
-        return Err("This space file was made by a newer Tarn.");
-    }
-    if file.id.len() != 32 || !file.id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
-        return Err(NOT);
-    }
-    let name = text(&file.name, MAX_NAME).and_then(|n| valid_name(n, [])).ok_or(NOT)?;
-    if !(file.icon.is_empty() || icon::parse(&file.icon).is_some_and(|i| i.as_str() == file.icon)) || !color(&file.color) {
+    let head: Header = serde_json::from_slice(bytes).map_err(|_| NOT)?;
+    if head.format != FORMAT {
         return Err(NOT);
     }
     let mut left = MAX_ITEMS;
-    let items = items(file.items, 1, &mut left)?;
-    Ok(Shared { id: file.id, name, icon: file.icon, color: file.color, items })
+    match head.version {
+        VERSION => {
+            let File { id, name, icon, color, items, .. } = serde_json::from_slice(bytes).map_err(|_| NOT)?;
+            Ok(vec![checked(Entry { id, name, icon, color, items }, &mut left)?])
+        }
+        MANY => {
+            let many: Many = serde_json::from_slice(bytes).map_err(|_| NOT)?;
+            if many.spaces.is_empty() {
+                return Err(NOT);
+            }
+            if many.spaces.len() > MAX_SPACES {
+                return Err("The space file holds too many spaces.");
+            }
+            let shared = many.spaces.into_iter().map(|entry| checked(entry, &mut left)).collect::<Result<Vec<_>, _>>()?;
+            let unique = shared.iter().map(|s| &s.id).collect::<std::collections::HashSet<_>>().len() == shared.len();
+            if unique { Ok(shared) } else { Err(NOT) }
+        }
+        _ => Err("This space file was made by a newer Tarn."),
+    }
+}
+
+fn checked(entry: Entry, left: &mut usize) -> Result<Shared, &'static str> {
+    const NOT: &str = "This is not a Tarn space file, or it is damaged.";
+    if entry.id.len() != 32 || !entry.id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
+        return Err(NOT);
+    }
+    let name = text(&entry.name, MAX_NAME).and_then(|n| valid_name(n, [])).ok_or(NOT)?;
+    if !(entry.icon.is_empty() || icon::parse(&entry.icon).is_some_and(|i| i.as_str() == entry.icon)) || !color(&entry.color) {
+        return Err(NOT);
+    }
+    let items = items(entry.items, 1, left)?;
+    Ok(Shared { id: entry.id, name, icon: entry.icon, color: entry.color, items })
 }
 
 fn items(items: Vec<Item>, depth: usize, left: &mut usize) -> Result<Vec<Bookmark>, &'static str> {
@@ -228,7 +328,32 @@ pub(crate) fn tidy(raw: &str, max: usize) -> String {
 
 /// The file for `space`; a private or temporary space is never shared.
 pub fn export(store: &Store, space: &SpaceRef) -> Result<String, &'static str> {
-    const FAILED: &str = "Tarn could not read this space.";
+    let mut left = MAX_ITEMS;
+    let Entry { id, name, icon, color, items } = entry(store, space, &mut left)?;
+    let file = File { format: FORMAT.into(), version: VERSION, id, name, icon, color, items };
+    serde_json::to_string_pretty(&file).map_err(|_| FAILED)
+}
+
+/// One file for every space of the profile `profile` that can be shared: private and temporary
+/// spaces are left out. A newer Tarn reads it as `read` does.
+pub fn export_all(store: &Store, spaces: &[SpaceRef], profile: Id) -> Result<String, &'static str> {
+    let shareable: Vec<&SpaceRef> =
+        spaces.iter().filter(|s| !s.private && s.space.profile_id == profile && store.temporary_space(s.space.id).is_err()).collect();
+    if shareable.is_empty() {
+        return Err("This profile has no space to share.");
+    }
+    if shareable.len() > MAX_SPACES {
+        return Err("This profile has too many spaces to share in one file.");
+    }
+    let mut left = MAX_ITEMS;
+    let spaces = shareable.into_iter().map(|s| entry(store, s, &mut left)).collect::<Result<Vec<_>, _>>()?;
+    let json = serde_json::to_string_pretty(&Many { format: FORMAT.into(), version: MANY, spaces }).map_err(|_| FAILED)?;
+    if json.len() > MAX_FILE { Err("These spaces are too large to share in one file.") } else { Ok(json) }
+}
+
+const FAILED: &str = "Tarn could not read this space.";
+
+fn entry(store: &Store, space: &SpaceRef, left: &mut usize) -> Result<Entry, &'static str> {
     if space.private || store.temporary_space(space.space.id).is_ok() {
         return Err("A private space cannot be shared.");
     }
@@ -246,13 +371,11 @@ pub fn export(store: &Store, space: &SpaceRef) -> Result<String, &'static str> {
     for t in store.tabs(id).map_err(|_| FAILED)?.into_iter().filter(|t| t.kind == TabKind::Pinned) {
         tabs.entry(t.folder_id).or_default().push(t);
     }
-    let mut left = MAX_ITEMS;
-    let items = tree(&folders, &tabs, None, 1, &mut left)?;
+    let items = tree(&folders, &tabs, None, 1, left)?;
     let name = valid_name(&tidy(&space.space.name, MAX_NAME), []).unwrap_or_else(|| "Space".into());
     let icon = icon::parse(&space.space.icon).map_or("", |i| i.as_str()).to_owned();
     let color = Some(space.space.color.clone()).filter(|c| color(c)).unwrap_or_default();
-    let file = File { format: FORMAT.into(), version: VERSION, id: share_id, name, icon, color, items };
-    serde_json::to_string_pretty(&file).map_err(|_| FAILED)
+    Ok(Entry { id: share_id, name, icon, color, items })
 }
 
 fn tree(
@@ -297,6 +420,23 @@ pub fn target(model: &crate::tabs::Model, store: &Store) -> Option<(Id, String)>
 }
 
 impl<D: WebsiteData> Core<D> {
+    /// Imports each of `shared`, one file's spaces, as `import_space` does: with `update`, a space
+    /// an earlier import of that file made is updated and the others are added. Returns the
+    /// spaces in the file's order. A space that fails stops the rest and the earlier ones stay:
+    /// the error holds how many were done, which the shell must show, and the notice to say.
+    pub fn import_spaces(&self, profile_id: Id, shared: &[Shared], update: bool) -> Result<Vec<Id>, (usize, String)> {
+        let mut done = Vec::new();
+        for s in shared {
+            let id = update.then(|| existing(&self.disk, profile_id, s).map(|e| e.0)).flatten();
+            match self.import_space(profile_id, s, id) {
+                Ok(id) => done.push(id),
+                Err(e) if done.is_empty() => return Err((0, e.to_owned())),
+                Err(e) => return Err((done.len(), format!("{e} {} of {} were done.", done.len(), plural(shared.len(), "space")))),
+            }
+        }
+        Ok(done)
+    }
+
     /// Adds `shared` as a new space of the lasting profile `profile_id`, or with `update` makes
     /// that space, which `existing` found, match it: its name, icon and colour, and its pinned
     /// tabs and folders, which keeps the ones the file still lists and deletes the rest. Loose
@@ -388,7 +528,7 @@ mod tests {
         core.disk.create_tab(from.id, TabKind::Ephemeral, None, "https://loose.example/", "Loose").unwrap();
         let json = shared_of(&core, from.id);
         assert!(!json.contains("loose.example"));
-        let shared = read(json.as_bytes()).unwrap();
+        let shared = read(json.as_bytes()).unwrap().remove(0);
         assert_eq!((shared.name.as_str(), shared.icon.as_str(), shared.color.as_str(), shared.counts()), ("Work", "code", "blue", (2, 1)));
         assert_eq!(existing(&core.disk, profile, &shared), Some((from.id, "Work".to_owned())));
 
@@ -408,7 +548,7 @@ mod tests {
         core.disk.delete_tab(mail).unwrap();
         core.disk.create_tab(from.id, TabKind::Pinned, None, "https://news.example/", "News").unwrap();
         core.disk.update_space(from.id, "Work Team", "#112233", "star").unwrap();
-        let newer = read(shared_of(&core, from.id).as_bytes()).unwrap();
+        let newer = read(shared_of(&core, from.id).as_bytes()).unwrap().remove(0);
         assert_eq!(core.import_space(other, &newer, Some(made)).unwrap(), made);
         let space = core.disk.spaces(other).unwrap().into_iter().find(|s| s.id == made).unwrap();
         assert_eq!((space.name.as_str(), space.color.as_str(), space.icon.as_str()), ("Work Team", "#112233", "star"));
@@ -431,7 +571,7 @@ mod tests {
         let profile = core.disk.profiles().unwrap()[0].id;
         let from = core.disk.create_space(profile, "Team", "").unwrap();
         core.disk.create_tab(from.id, TabKind::Pinned, None, "https://a.example/", "A").unwrap();
-        let shared = read(shared_of(&core, from.id).as_bytes()).unwrap();
+        let shared = read(shared_of(&core, from.id).as_bytes()).unwrap().remove(0);
         let other = core.disk.create_profile("Other", "other", false).unwrap().id;
         let made = core.import_space(other, &shared, None).unwrap();
         let feed = core.disk.create_folder(made, None, "Feed").unwrap();
@@ -456,7 +596,7 @@ mod tests {
         core.disk.create_tab(space, TabKind::Pinned, None, "https://user:pw@intranet.example/", "Intranet").unwrap();
         core.disk.create_tab(space, TabKind::Pinned, None, "https://a.example/", "A").unwrap();
         let before = core.disk.tabs(space).unwrap();
-        let shared = read(shared_of(&core, space).as_bytes()).unwrap();
+        let shared = read(shared_of(&core, space).as_bytes()).unwrap().remove(0);
         assert_eq!(shared.counts(), (1, 1), "only the shareable page and the folder are in the file");
         assert_eq!(core.import_space(profile, &shared, Some(space)).unwrap(), space);
         assert_eq!(core.disk.tabs(space).unwrap(), before);
@@ -468,11 +608,97 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let core = TestCore::open(dir.path(), false);
         let profile = core.disk.profiles().unwrap()[0].id;
-        let shared = read(file(&"n".repeat(MAX_NAME), "[]").as_bytes()).unwrap();
+        let shared = read(file(&"n".repeat(MAX_NAME), "[]").as_bytes()).unwrap().remove(0);
         let first = core.import_space(profile, &shared, None).unwrap();
         let second = core.import_space(profile, &shared, None).unwrap();
         let names: Vec<_> = core.disk.spaces(profile).unwrap().into_iter().filter(|s| s.id == first || s.id == second).map(|s| s.name).collect();
         assert_eq!(names, ["n".repeat(MAX_NAME), format!("{} 2", "n".repeat(MAX_NAME - 2))]);
+    }
+
+    #[test]
+    fn every_space_of_a_profile_round_trips_in_one_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = TestCore::open(dir.path(), false);
+        let profile = core.disk.profiles().unwrap()[0].id;
+        let (work, play) = (core.disk.create_space(profile, "Work", "code").unwrap(), core.disk.create_space(profile, "Play", "").unwrap());
+        let folder = core.disk.create_folder(work.id, None, "Docs").unwrap();
+        core.disk.create_tab(work.id, TabKind::Pinned, Some(folder.id), "https://docs.example/", "Docs").unwrap();
+        core.disk.create_tab(play.id, TabKind::Pinned, None, "https://game.example/", "Game").unwrap();
+        let other = core.disk.create_profile("Other", "other", false).unwrap();
+        let elsewhere = core.disk.create_space(other.id, "Elsewhere", "").unwrap();
+        let spaces: Vec<SpaceRef> =
+            [profile, other.id].into_iter().flat_map(|p| core.disk.spaces(p).unwrap()).map(|space| SpaceRef { private: false, space }).collect();
+        let mut private = spaces[0].clone();
+        private.private = true;
+        let mut all = spaces.clone();
+        all.push(private);
+
+        let json = export_all(&core.disk, &all, profile).unwrap();
+        assert!(!json.contains("Elsewhere") && !json.contains(&elsewhere.name), "only the profile's own, shareable spaces");
+        let shared = read(json.as_bytes()).unwrap();
+        let mut names: Vec<_> = shared.iter().map(|s| s.name.clone()).collect();
+        let mut expected: Vec<_> = core.disk.spaces(profile).unwrap().into_iter().map(|s| s.name).collect();
+        names.sort();
+        expected.sort();
+        assert_eq!(names, expected);
+        assert_eq!(shared.iter().map(|s| s.counts()).fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1)), (2, 1));
+
+        let target = core.disk.create_profile("Target", "target", false).unwrap().id;
+        let plan = plan(&core.disk, target, "Target", &shared);
+        assert!(!plan.updates && plan.title.starts_with(&format!("Import {} spaces?", shared.len())));
+        assert!(!plan.detail.contains("Updating"));
+        let made = core.import_spaces(target, &shared, false).unwrap();
+        assert_eq!(made.len(), shared.len());
+        let update = self::plan(&core.disk, target, "Target", &shared);
+        assert!(update.updates);
+        assert!(update.detail.contains("“Work”") && update.detail.contains("“Play”"), "the dialog names the spaces it changes: {}", update.detail);
+        let before = core.disk.spaces(target).unwrap().len();
+        assert_eq!(core.import_spaces(target, &shared, true).unwrap(), made, "an update keeps the spaces the first import made");
+        assert_eq!(core.disk.spaces(target).unwrap().len(), before);
+        assert_eq!(core.import_spaces(target, &shared, false).unwrap().len(), shared.len(), "adding again makes new ones");
+
+        let single = read(shared_of(&core, work.id).as_bytes()).unwrap();
+        assert_eq!(single.len(), 1, "a file of one space still reads as before");
+        assert_eq!(single[0].id, shared.iter().find(|s| s.name == "Work").unwrap().id, "both files name a space alike");
+        assert!(export_all(&core.disk, &[], profile).is_err());
+        assert_eq!(file_name_all("Work/Home"), "Work-Home spaces.tarnspace");
+    }
+
+    #[test]
+    fn an_update_names_at_most_five_of_the_spaces_it_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = TestCore::open(dir.path(), false);
+        let profile = core.disk.profiles().unwrap()[0].id;
+        for n in 0..7 {
+            core.disk.create_space(profile, &format!("Space {n}"), "").unwrap();
+        }
+        let spaces: Vec<SpaceRef> = core.disk.spaces(profile).unwrap().into_iter().map(|space| SpaceRef { private: false, space }).collect();
+        let shared = read(export_all(&core.disk, &spaces, profile).unwrap().as_bytes()).unwrap();
+        let plan = plan(&core.disk, profile, "Mine", &shared);
+        assert_eq!(plan.detail.matches('“').count(), MAX_NAMED + 1, "five names and the profile: {}", plan.detail);
+        assert!(plan.detail.contains(&format!("and {} more", shared.len() - MAX_NAMED)));
+    }
+
+    #[test]
+    fn a_file_of_several_spaces_is_checked_as_a_whole() {
+        let id = |n: u8| format!("{n:032x}");
+        let space = |n: u8, items: &str| format!(r#"{{"id":"{}","name":"S{n}","icon":"","color":"","items":{items}}}"#, id(n));
+        let many = |spaces: &[String]| format!(r#"{{"format":"tarn-space","version":2,"spaces":[{}]}}"#, spaces.join(","));
+        let tab = r#"{"type":"tab","title":"A","url":"https://a.example/"}"#;
+        assert_eq!(read(many(&[space(1, "[]"), space(2, &format!("[{tab}]"))]).as_bytes()).unwrap().len(), 2);
+        let spaces: Vec<String> = (0..=MAX_SPACES as u8).map(|n| space(n, "[]")).collect();
+        for bad in [
+            many(&[]),
+            many(&[space(1, "[]"), space(1, "[]")]),
+            many(&spaces),
+            many(&[space(1, &format!("[{}]", vec![tab; MAX_ITEMS].join(","))), space(2, &format!("[{tab}]"))]),
+            many(&[space(1, r#"[{"type":"tab","title":"A","url":"javascript:alert(1)"}]"#)]),
+            many(&[space(1, "[]").replace("S1", "Ev\u{202E}il")]),
+            many(&[space(1, "[]")]).replace(r#""spaces""#, r#""extra":1,"spaces""#),
+            many(&[space(1, "[]")]).replace(r#""version":2"#, r#""version":4"#),
+        ] {
+            assert!(read(bad.as_bytes()).is_err(), "{bad:.200}");
+        }
     }
 
     #[test]
@@ -509,6 +735,7 @@ mod tests {
             file("Fine", &format!(r#"[{{"type":"tab","title":"A","url":"https://a.example/{}"}}]"#, "\u{e9}".repeat(MAX_URL / 3))),
             file("Fine", &format!("[{}]", vec![r#"{"type":"tab","title":"A","url":"https://a.example/"}"#; MAX_ITEMS + 1].join(","))),
             file("Fine", &(0..=MAX_DEPTH).fold("[]".to_owned(), |inner, _| format!(r#"[{{"type":"folder","name":"F","items":{inner}}}]"#))),
+            file("Fine", "[]").replace(r#""version":1"#, r#""version":3"#),
             file("Fine", "[]").replace(r#""version":1"#, r#""version":2"#),
             file("Fine", "[]").replace("tarn-space", "other"),
             file("Fine", "[]").replace("0123456789abcdef0123456789abcdef", "../../x"),

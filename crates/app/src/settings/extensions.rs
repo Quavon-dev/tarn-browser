@@ -391,7 +391,7 @@ impl SettingsWindow {
                 downloads,
                 OFF,
             )))
-            .child(row(false).child(leading_icon(Icon::FileArchive)).child(label("A folder, .zip or .crx file")).child({
+            .child(row(false).child(leading_icon(Icon::FileArchive)).child(label("A folder, .zip, .crx or .xpi file")).child({
                 let mixed = cx.can_select_mixed_files_and_dirs();
                 let buttons = div().flex().gap_2().child(choose_package("install-file", "Choose File\u{2026}", false, cx));
                 buttons.when(!mixed, |d| d.child(choose_package("install-folder", "Choose Folder\u{2026}", true, cx)))

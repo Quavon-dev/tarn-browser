@@ -1467,6 +1467,14 @@ impl SettingsWindow {
                                         ))
                                         .child(self.pref_row(
                                             false,
+                                            Pref::FavoritesEverywhere,
+                                            "Favorites in every space",
+                                            browser_core::settings::FAVORITES_NOTE,
+                                            s.prefs.get(Pref::FavoritesEverywhere),
+                                            cx,
+                                        ))
+                                        .child(self.pref_row(
+                                            false,
                                             Pref::UnreadDots,
                                             "Mark changed tabs",
                                             browser_core::settings::UNREAD_NOTE,
@@ -1711,7 +1719,7 @@ impl SettingsWindow {
                         (!self.folded(Fold::Downloads)).then(|| {
                             group()
                                 .mt_2()
-                                .child(last_row(self.pref_row(
+                                .child(self.pref_row(
                                     true,
                                     Pref::SortDownloads,
                                     "Sort downloads into folders",
@@ -1720,6 +1728,17 @@ impl SettingsWindow {
                                         "Audio, Archives and Installers get folders too; other types stay at the top.",
                                     ),
                                     s.prefs.get(Pref::SortDownloads),
+                                    cx,
+                                ))
+                                .child(last_row(self.pref_row(
+                                    false,
+                                    Pref::SystemScreenshots,
+                                    "Show system screenshots in the Library",
+                                    (
+                                        "Lists the screenshots the system saved, newest first, on the Downloads page.",
+                                        "Tarn reads the folder macOS or Windows saves screenshots in, only the names and dates of files named like a screenshot, and never opens or changes them. macOS may ask to allow access to that folder.",
+                                    ),
+                                    s.prefs.get(Pref::SystemScreenshots),
                                     cx,
                                 )))
                                 .into_any_element()

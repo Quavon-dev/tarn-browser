@@ -14,6 +14,7 @@ mod extensions;
 mod filters;
 mod gesture;
 mod hidden;
+mod link_peek;
 mod mac;
 mod media;
 mod menu;
@@ -1437,5 +1438,6 @@ pub fn App() -> impl IntoElement {
         .child(extensions::backgrounds(ui))
         .child(hidden::views(ui))
         .child(mini_window(ui))
+        .child(link_peek::sheet(ui))
         .child(confirmations)
 }

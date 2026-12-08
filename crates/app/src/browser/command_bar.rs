@@ -427,6 +427,7 @@ impl Browser {
             toast: self.toast_command(),
             reader: Some(self.reader_shown()),
             developer: self.devtools_on(),
+            inspector: self.inspector_on(),
             assistant: self.assistant_allowed(),
             voice: engine::listen::AVAILABLE,
             mini_window: self.link_peek.mini_window(),

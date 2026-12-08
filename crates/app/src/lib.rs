@@ -128,6 +128,7 @@ actions!(
         ToggleSidebarToolbar,
         ToggleSidebarChats,
         ToggleSidebarBookmarks,
+        ToggleFavoritesEverywhere,
         ToggleGlassDesign,
         NextSearchEffect,
         NextBackdrop,
@@ -154,6 +155,7 @@ pub(crate) fn command_action(command: browser_core::palette::Command) -> Option<
         C::NewSpace => &NewSpace,
         C::EditSpace => &spaces::EditSpace,
         C::ShareSpace => &space_share::ShareSpace,
+        C::ShareAllSpaces => &space_share::ShareAllSpaces,
         C::ImportSpace => &space_share::ImportSpace,
         C::PrivateSpace => &PrivateSpace,
         C::BurnerTab => &BurnerTab,
@@ -170,6 +172,7 @@ pub(crate) fn command_action(command: browser_core::palette::Command) -> Option<
         C::SidebarToolbar => &ToggleSidebarToolbar,
         C::SidebarChats => &ToggleSidebarChats,
         C::SidebarBookmarks => &ToggleSidebarBookmarks,
+        C::FavoritesEverywhere => &ToggleFavoritesEverywhere,
         C::GlassDesign => &ToggleGlassDesign,
         C::NextSearchEffect => &NextSearchEffect,
         C::NextBackdrop => &NextBackdrop,
@@ -505,6 +508,7 @@ impl Browser {
             .on_action(cx.listener(|b, _: &NewSpace, w, cx| b.new_space(w, cx)))
             .on_action(cx.listener(|b, _: &spaces::EditSpace, w, cx| b.open_space_card(Some(b.model.space_ix), w, cx)))
             .on_action(cx.listener(|b, _: &space_share::ShareSpace, w, cx| b.share_space(b.model.space_ix, w, cx)))
+            .on_action(cx.listener(|b, _: &space_share::ShareAllSpaces, w, cx| b.share_all_spaces(w, cx)))
             .on_action(cx.listener(|b, _: &space_share::ImportSpace, w, cx| b.import_space(w, cx)))
             .on_action(cx.listener(|b, _: &MakeLiveFolder, w, cx| b.on_active_folder(browser_core::palette::Command::MakeLiveFolder, w, cx)))
             .on_action(cx.listener(|b, _: &OpenLiveSource, w, cx| b.on_active_folder(browser_core::palette::Command::OpenLiveSource, w, cx)))
@@ -588,6 +592,9 @@ impl Browser {
             .on_action(
                 cx.listener(|b, _: &ToggleSidebarBookmarks, _, cx| b.set_pref(prefs::Pref::SidebarBookmarks, !b.pref(prefs::Pref::SidebarBookmarks), cx)),
             )
+            .on_action(cx.listener(|b, _: &ToggleFavoritesEverywhere, _, cx| {
+                b.set_pref(prefs::Pref::FavoritesEverywhere, !b.pref(prefs::Pref::FavoritesEverywhere), cx)
+            }))
             .on_action(cx.listener(|b, _: &NextSearchEffect, _, cx| {
                 if let Err(e) = browser_core::theme_library::next_effect(&b.core.disk) {
                     b.show_toast_as(browser_core::toast::Tone::Warning, e, None, cx);
@@ -732,6 +739,7 @@ pub(crate) fn menus(dynamic: menubar::Dynamic) -> (Vec<Menu>, MenuMarks) {
                     MenuItem::action("New Space…", NewSpace),
                     MenuItem::action("Edit Space…", spaces::EditSpace),
                     MenuItem::action("Share Space…", space_share::ShareSpace),
+                    MenuItem::action("Share All Spaces…", space_share::ShareAllSpaces),
                     MenuItem::action("Import Space…", space_share::ImportSpace),
                     MenuItem::action("New Profile…", profiles::NewProfile),
                     MenuItem::action("Edit Profile…", profiles::EditProfile),
