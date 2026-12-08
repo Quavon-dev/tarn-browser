@@ -96,19 +96,6 @@ Reference: `crates/app/src/address.rs`.
 - [ ] iOS — completes only after a character typed at the end, as Linux: NSH's `onChangeText` carries no caret or edit kind, and `onPaste` has side effects on iOS and arrives late on Linux; needs the caret or edit kind with `onChangeText` in NSH
 - [ ] Android — as iOS
 
-### A tab keeps its live page when it moves to another window (2026-12-05)
-
-What it does: showing a tab in another window, Open in Tab of a link peek and Open in Tarn of the
-mini window move the live page with its back history and state, instead of loading it again.
-Shared API: none; the shell moves the native view.
-Reference: `crates/app/src/tear_off.rs`, `crates/app/src/link_peek.rs` (`link_peek_to_tab`).
-
-- [x] macOS
-- [x] Windows
-- [x] Linux
-- [ ] iOS — Open in Tarn of the mini window (`mobile/app/src/mini_window.rs`, `mini_to_tab`) loads the page again; the mini window's `TarnWebView` inner could be re-keyed to the new tab's component
-- [x] Android — Open in Tarn of the mini window adopts its live page and history
-
 ### Drag bookmarks in the sidebar (2026-12-05)
 
 What it does: a sidebar bookmark or folder can be dragged above or below another, into a folder

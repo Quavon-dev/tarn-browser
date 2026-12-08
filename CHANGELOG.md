@@ -33,6 +33,8 @@ All notable changes to Tarn are documented in this file. The format is based on
 - Easels: mark a clip Keep Live and Tarn takes it again from its page whenever you open the easel or
   choose Refresh Live Clips, in the page's own profile and Shield rules; never on its own, never on
   your home network or at Lockdown.
+- On an iPad, Open in Tarn moves the page from the mini window into the tab with its history, instead
+  of loading it again.
 - iOS and Android get Developer Mode behind the Web Inspector switch, as on desktop: JSON pages open
   as a collapsible tree with a Raw view, and servers on common dev ports (3000, 5173, 8080 and others)
   are listed in Settings › Developer and on the start page. Never at Lockdown.
