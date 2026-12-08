@@ -104,7 +104,8 @@ All notable changes to Tarn are documented in this file. The format is based on
 - An extension's popup and pages open again after you allow it every server in Settings ›
   Extensions.
 - On Linux, taking back the servers you allowed an extension holds for its open pages at once,
-  not only once their new rules are in place.
+  unless their Shield level was just changed and its built-in rules are still being prepared; then
+  it holds as soon as they are ready.
 - Extension rule changes are applied once per burst on every client, stored extension rules that
   failed to load are no longer overwritten, offscreen documents open from their full address and get
   no server grants, and options pages with encoded names open.
