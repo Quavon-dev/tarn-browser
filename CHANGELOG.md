@@ -30,6 +30,9 @@ All notable changes to Tarn are documented in this file. The format is based on
 - Pinch to summarise on macOS and Linux: pinch a page on the trackpad while it is zoomed all the way
   out to open the assistant with the page attached and Summarize ready to send, with AI on; nothing
   is sent until you press Send.
+- Easels: mark a clip Keep Live and Tarn takes it again from its page whenever you open the easel or
+  choose Refresh Live Clips, in the page's own profile and Shield rules; never on its own, never on
+  your home network or at Lockdown.
 - iOS and Android get Developer Mode behind the Web Inspector switch, as on desktop: JSON pages open
   as a collapsible tree with a Raw view, and servers on common dev ports (3000, 5173, 8080 and others)
   are listed in Settings › Developer and on the start page. Never at Lockdown.
@@ -95,6 +98,7 @@ All notable changes to Tarn are documented in this file. The format is based on
 - Linux no longer opens a blank window at start while it prepares the built-in content rules.
 - A page stuck in a loop under Chromium on macOS no longer keeps its process running after Tarn
   gives up on it.
+- iOS: Clip to Easel and Take Screenshot no longer save a white picture when used from the menu.
 
 ## [0.2.0] - 2026-12-07
 
