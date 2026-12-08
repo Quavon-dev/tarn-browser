@@ -53,7 +53,7 @@ const MEDIA_KEYS: &[&str] = &["medianexttrack", "mediaplaypause", "mediaprevtrac
 const MAX_LIST: usize = 256;
 /// The permissions of the newer APIs: each has its switch and, switched off, its calls fail
 /// rather than its namespace going missing.
-pub const SWITCHED_APIS: &[&str] = &["webNavigation", "notifications", "sidePanel", "cookies", "downloads", "identity"];
+pub const SWITCHED_APIS: &[&str] = &["webNavigation", "notifications", "sidePanel", "cookies", "downloads", "identity", "offscreen"];
 const CSP_KEYS: &[&str] = &["extension_pages", "sandbox"];
 const RESOURCE_KEYS: &[&str] = &["resources", "matches", "extension_ids", "use_dynamic_url"];
 
@@ -235,6 +235,8 @@ pub struct Manifest {
     /// Site patterns it lists as optional; nothing in Tarn grants them.
     pub optional_hosts: Vec<String>,
     pub rule_files: Vec<String>,
+    /// Every `rule_resources` entry: id, path and whether it starts enabled.
+    pub rulesets: Vec<(String, String, bool)>,
     /// The network-rule permission as the manifest names it, which consent and catalog vetting keep.
     pub dnr: Option<&'static str>,
     pub action: Option<Action>,
@@ -367,7 +369,7 @@ pub fn parse(manifest: &Value) -> Result<Manifest, String> {
             "scripting" => scripting = true,
             "contextMenus" => context_menus = true,
             "fontSettings" => font_settings = true,
-            "offscreen" | "userScripts" => {}
+            "userScripts" => {}
             "declarativeNetRequest" => dnr = Some("declarativeNetRequest"),
             "declarativeNetRequestWithHostAccess" => dnr = dnr.or(Some("declarativeNetRequestWithHostAccess")),
             other => match SWITCHED_APIS.iter().find(|a| **a == other) {
@@ -426,6 +428,7 @@ pub fn parse(manifest: &Value) -> Result<Manifest, String> {
         }
     }
     let mut rule_files = Vec::new();
+    let mut rulesets = Vec::new();
     if let Some(v) = field("declarative_net_request") {
         let dnr_object = object(v, "declarative_net_request", &["rule_resources"])?;
         if dnr.is_none() {
@@ -437,14 +440,21 @@ pub fn parse(manifest: &Value) -> Result<Manifest, String> {
         for resource in resources {
             let resource = object(resource, "declarative_net_request.rule_resources", &["id", "enabled", "path"])?;
             let path = resource.get("path").and_then(Value::as_str).and_then(package_path);
-            let Some(path) = path.filter(|_| resource.get("id").is_some_and(Value::is_string)) else {
+            let id = resource.get("id").and_then(Value::as_str);
+            let (Some(path), Some(id)) = (path, id) else {
                 return refuse("a rule resource needs an \"id\" and a safe \"path\"");
             };
-            match resource.get("enabled") {
-                Some(Value::Bool(true)) => rule_files.push(path),
-                Some(Value::Bool(false)) => {}
+            let enabled = match resource.get("enabled") {
+                Some(Value::Bool(on)) => *on,
                 _ => return refuse("a rule resource's \"enabled\" must be true or false"),
+            };
+            if rulesets.iter().any(|(other, _, _)| other == id) {
+                return refuse("two rule resources have the same \"id\"");
             }
+            if enabled {
+                rule_files.push(path.clone());
+            }
+            rulesets.push((id.to_owned(), path, enabled));
         }
         if rule_files.len() > shield::dnr::MAX_FILES {
             return refuse(format!("at most {} rule files may be enabled", shield::dnr::MAX_FILES));
@@ -552,6 +562,7 @@ pub fn parse(manifest: &Value) -> Result<Manifest, String> {
         side_panel,
         optional_hosts,
         rule_files,
+        rulesets,
         dnr,
         action,
         options,
@@ -589,7 +600,7 @@ impl Manifest {
             (self.tabs, "tabs"),
             (self.active_tab, "activeTab"),
             (self.alarms, "alarms"),
-            (!self.rule_files.is_empty(), self.dnr.unwrap_or("declarativeNetRequest")),
+            (self.dnr.is_some(), self.dnr.unwrap_or_default()),
             (self.scripting, "scripting"),
             (self.context_menus, "contextMenus"),
             (!self.commands.is_empty(), "commands"),
@@ -704,7 +715,7 @@ mod tests {
             json!([{"resources": ["a.png"], "matches": ["<all_urls>"], "use_dynamic_url": true}, {"resources": ["b"], "extension_ids": ["x"]}]);
         m["content_security_policy"] = json!({"extension_pages": "script-src 'self' https://cdn.test; connect-src *", "sandbox": "sandbox"});
         m["storage"] = json!({"managed_schema": "/schema.json"});
-        m["permissions"] = json!(["offscreen", "userScripts", "fontSettings"]);
+        m["permissions"] = json!(["userScripts", "fontSettings"]);
         let parsed = parse(&m).unwrap();
         assert_eq!(parsed.content_scripts.iter().map(|c| c.main_world).collect::<Vec<_>>(), [true, false]);
         assert!(parsed.font_settings);

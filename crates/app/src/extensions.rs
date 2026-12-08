@@ -1249,7 +1249,7 @@ impl Browser {
         cx.notify();
     }
 
-    /// Asks for an extension package and installs it: a folder, .zip or .crx file where the dialog
+    /// Asks for an extension package and installs it: a folder, .zip, .crx or .xpi file where the dialog
     /// mixes them, only folders with `folders_only`.
     pub fn choose_extension_package(&mut self, folders_only: bool, cx: &mut Context<Self>) {
         let directories = folders_only || cx.can_select_mixed_files_and_dirs();
@@ -1258,10 +1258,10 @@ impl Browser {
             let Ok(Ok(Some(paths))) = paths.await else { return };
             let Some(path) = paths.into_iter().next() else { return };
             this.update(cx, |b, cx| {
-                if path.is_dir() || path.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip") || e.eq_ignore_ascii_case("crx")) {
+                if path.is_dir() || browser_core::ext_package::is_package_file(&path) {
                     b.install_extension(Install::File(path), None, cx);
                 } else {
-                    b.core.extensions.borrow_mut().notices.push("Choose a folder, or a .zip or .crx extension file.".to_owned());
+                    b.core.extensions.borrow_mut().notices.push("Choose a folder, or a .zip, .crx or .xpi extension file.".to_owned());
                     cx.notify();
                 }
             })

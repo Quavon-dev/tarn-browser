@@ -200,6 +200,7 @@ pub struct Shell<D: Platform> {
     /// Android tablet.
     pub mini_windows: bool,
     pub mini: Option<crate::mini_window::MiniWindow>,
+    pub peek: Option<crate::link_peek::LinkPeek>,
     pub sort_undo: Option<(String, (bool, browser_core::cleanup::Undo))>,
     /// Pages, tabs and selections read for the assistant, with the command a selection runs, for
     /// the chat to attach.
@@ -313,6 +314,7 @@ impl<D: Platform> Shell<D> {
             incoming: Vec::new(),
             mini_windows: false,
             mini: None,
+            peek: None,
             sort_undo: None,
             assistant_pages: Vec::new(),
             transfers: Vec::new(),
@@ -472,6 +474,7 @@ impl<D: Platform> Shell<D> {
         let Some(props) = props else { return Vec::new() };
         let mut keys: Vec<TabKey> = self.model.lifecycle.live().filter(|k| self.model.tab(*k).is_some()).collect();
         keys.sort_by_key(|k| k.id);
+        let local = browser_core::devtools::LOCAL_PAGES.on(&self.core.disk) && !cfg!(target_os = "android");
         keys.into_iter()
             .map(|key| ViewProps {
                 key,
@@ -486,7 +489,7 @@ impl<D: Platform> Shell<D> {
                 zaps: props.zaps.clone(),
                 sort_downloads: props.sort_downloads,
                 safe_browsing: props.safe_browsing,
-                inspectable: props.inspectable,
+                inspectable: self.inspectable(key, props, local),
                 youtube: props.youtube.clone(),
                 cert_exceptions: props.cert_exceptions.clone(),
                 site_exceptions: props.site_exceptions.clone(),
@@ -495,6 +498,12 @@ impl<D: Platform> Shell<D> {
                 extension_menu: self.extension_menu(key),
             })
             .collect()
+    }
+
+    fn inspectable(&self, key: TabKey, props: &ProfileProps, local: bool) -> bool {
+        let page = Url::parse(&self.tab_url(key)).ok();
+        let level = self.model.profile_of(&self.core, key).and_then(|id| self.core.level(key.private, id, page.as_ref())).unwrap_or(ShieldLevel::Lockdown);
+        browser_core::devtools::inspectable(props.inspectable, false, local, key.private, level, page.as_ref())
     }
 
     fn open_current_profile(&self) {
@@ -1010,6 +1019,7 @@ impl<D: Platform> Shell<D> {
             self.forget(key);
         }
         self.drop_extensions(id);
+        self.close_link_peek_of(|p| p == (false, id));
         self.core.profiles.borrow_mut().remove(&(false, id));
         if !deleted.still_used {
             D::wipe_persistent(&deleted.store);
@@ -1023,16 +1033,19 @@ impl<D: Platform> Shell<D> {
         true
     }
 
-    /// Adds or updates a shared space (`Core::import_space`) and shows it; the tabs an update
-    /// removed are let go.
-    pub fn import_space(&mut self, profile: Id, shared: &browser_core::space_share::Shared, update: Option<Id>) {
-        let id = match self.core.import_space(profile, shared, update) {
-            Ok(id) => id,
-            Err(e) => return self.toast_as(browser_core::toast::Tone::Warning, e.into()),
-        };
+    /// Adds or updates the spaces of a shared file (`Core::import_spaces`) and shows the first; the
+    /// tabs an update removed are let go.
+    pub fn import_spaces(&mut self, profile: Id, shared: &[browser_core::space_share::Shared], update: bool) {
+        let result = self.core.import_spaces(profile, shared, update);
         for key in self.tabs_gone() {
             self.forget(key);
         }
+        self.model.reload_spaces(&self.core);
+        let ids = match result {
+            Ok(ids) => ids,
+            Err((_, notice)) => return self.toast_as(browser_core::toast::Tone::Warning, notice),
+        };
+        let Some(&id) = ids.first() else { return };
         self.show_space(false, id);
     }
 
@@ -1119,8 +1132,9 @@ impl<D: Platform> Shell<D> {
         for key in keys {
             self.forget(key);
         }
-        // Private tab ids start again in the next session, so no private pane may outlive this one.
+        // Private tab ids start again in the next session, so no private pane or peek may outlive this one.
         self.splits.retain(|k| !k.private);
+        self.close_link_peek_of(|(private, _)| private);
         let burner: HashSet<TabKey> = self.model.burner_tabs(&self.core).into_iter().collect();
         self.by_page.retain(|k| !k.private || burner.contains(k));
         self.download_notices.clear();
@@ -1249,6 +1263,7 @@ impl<D: Platform> Shell<D> {
         if !private && self.mini.as_ref().is_some_and(|m| m.profile == id) {
             self.mini = None;
         }
+        self.close_link_peek_of(|p| p == (private, id));
         let before = self.store_id(private, id);
         if let Some(rt) = self.core.profiles.borrow_mut().remove(&(private, id)) {
             D::wipe_persistent(&rt.own_store);
@@ -1354,6 +1369,11 @@ impl<D: Platform> Shell<D> {
             self.notice = Some("Tarn did not open a popup from a page that is still loading.".into());
             return;
         };
+        self.open_popup_tab(opener, from, url, link, split, by_page);
+    }
+
+    /// Opens `url` as `opener`'s pop-up tab, judged from the page `from` (S10).
+    pub(crate) fn open_popup_tab(&mut self, opener: TabKey, from: String, url: &str, link: bool, split: bool, by_page: bool) {
         if self.in_burner() {
             self.notice = Some("A burner tab does not open pop-ups.".into());
             return;

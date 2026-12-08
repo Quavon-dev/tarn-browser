@@ -17,7 +17,7 @@ fn text(data: &Value, field: &str) -> Option<String> {
     data.get(field).and_then(Value::as_str).map(str::to_owned)
 }
 
-fn blocked_message(reason: &str) -> &'static str {
+pub(crate) fn blocked_message(reason: &str) -> &'static str {
     match reason {
         "https_only" => "Shield stopped a page that is not secure (HTTPS-only).",
         "local_network" => engine::nav_policy::LOCAL_NETWORK_BLOCKED,
@@ -142,7 +142,11 @@ impl<D: Platform> Shell<D> {
             "popup" => {
                 if let Some(url) = text(data, "url") {
                     let flag = |name: &str| data.get(name).and_then(Value::as_bool).unwrap_or(false);
-                    self.new_popup_tab(key, &url, flag("link"), flag("split"), flag("page"));
+                    if flag("peek") {
+                        self.open_link_peek(key, &url);
+                    } else {
+                        self.new_popup_tab(key, &url, flag("link"), flag("split"), flag("page"));
+                    }
                 }
             }
             "screenshot" => self.saved_event(key, data, "Screenshot saved to Downloads"),

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: The Tarn contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Live folders: a sidebar folder that fills with the newest items of a feed or a GitHub list
+//! Live folders: a sidebar folder that fills with the newest items of a feed or a GitHub or GitLab list
 //! whenever the user opens that page in a tab. The shell reads the page already loaded there in the
 //! isolated world (`engine::page_scripts::live_items_script`); Tarn makes no request of its own.
 //! The page counts as the source when it is the same address but for an upgrade from http to
@@ -22,8 +22,8 @@ const MAX_URL_BYTES: usize = 2048;
 pub const MAKE_LIVE: &str = "Make Live Folder…";
 pub const OPEN_SOURCE: &str = "Open Source to Refresh";
 pub const STOP: &str = "Stop Updating";
-pub const PROMPT: &str = "Feed or GitHub list address";
-pub const REFUSED: &str = "Enter a feed address or a GitHub pull request or issue list.";
+pub const PROMPT: &str = "Feed, GitHub or GitLab list address";
+pub const REFUSED: &str = "Enter a feed address or a GitHub or GitLab pull request, merge request or issue list.";
 
 /// Where a live folder's items come from.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -32,11 +32,13 @@ pub enum Source {
     Feed(Url),
     /// A repository's pull request or issue list on github.com: the pull requests and issues it links.
     GitHub { list: Url, repo: String },
+    /// A project's merge request or issue list on gitlab.com: the merge requests and issues it links.
+    GitLab { list: Url, project: String },
 }
 
 impl Source {
-    /// The source an address names: a github.com `pulls` or `issues` list of one repository, or
-    /// otherwise a feed; `None` for anything but a plain http(s) address.
+    /// The source an address names: a github.com `pulls` or `issues` list of one repository, a
+    /// gitlab.com `merge_requests` or `issues` list of one project, or otherwise a feed; `None` for anything but a plain http(s) address.
     pub fn parse(typed: &str) -> Option<Source> {
         let typed = typed.trim();
         let typed = if typed.contains("://") { typed.to_owned() } else { format!("https://{typed}") };
@@ -48,13 +50,26 @@ impl Source {
                 let repo = format!("/{owner}/{repo}/").to_ascii_lowercase();
                 Some(Source::GitHub { list: url, repo })
             }
+            [group @ .., project, "-", "merge_requests" | "issues"] if !group.is_empty() && url.host_str() == Some("gitlab.com") && url.scheme() == "https" => {
+                let project = format!("/{}/{project}/", group.join("/")).to_ascii_lowercase();
+                Some(Source::GitLab { list: url, project })
+            }
             _ => Some(Source::Feed(url)),
         }
     }
 
     pub fn url(&self) -> &Url {
         match self {
-            Source::Feed(url) | Source::GitHub { list: url, .. } => url,
+            Source::Feed(url) | Source::GitHub { list: url, .. } | Source::GitLab { list: url, .. } => url,
+        }
+    }
+
+    /// Whether `url`, without query or fragment, is a pull request, merge request or issue of this list's own repository.
+    fn links(&self, url: &Url) -> bool {
+        match self {
+            Source::Feed(_) => true,
+            Source::GitHub { repo, .. } => list_item(url, "github.com", repo, &["pull/", "issues/"]),
+            Source::GitLab { project, .. } => list_item(url, "gitlab.com", &format!("{project}-/"), &["merge_requests/", "issues/", "work_items/"]),
         }
     }
 
@@ -73,10 +88,10 @@ impl Source {
             let (address, title) = line.split_once('\t').unwrap_or((line, ""));
             let Some(mut url) = web_url(address) else { continue };
             let title = crate::text::clean_title(&title.chars().filter(|c| !store::is_invisible(*c)).collect::<String>());
-            if let Source::GitHub { repo, .. } = self {
+            if !matches!(self, Source::Feed(_)) {
                 url.set_query(None);
                 url.set_fragment(None);
-                if !github_item(&url, repo) || title.is_empty() || title.trim_start_matches('#').chars().all(|c| c.is_ascii_digit()) {
+                if !self.links(&url) || title.is_empty() || title.trim_start_matches(['#', '!']).chars().all(|c| c.is_ascii_digit()) {
                     continue;
                 }
             }
@@ -104,12 +119,12 @@ fn web_url(address: &str) -> Option<Url> {
     (web && url.has_host() && url.username().is_empty() && url.password().is_none()).then_some(url)
 }
 
-/// `/owner/repo/pull/7` or `/owner/repo/issues/7` on github.com, with nothing after the number.
-fn github_item(url: &Url, repo: &str) -> bool {
+/// `{prefix}{kind}7` on `host`, such as `/owner/repo/pull/7`, with nothing after the number.
+fn list_item(url: &Url, host: &str, prefix: &str, kinds: &[&str]) -> bool {
     let path = url.path().to_ascii_lowercase();
-    let Some(rest) = path.strip_prefix(repo) else { return false };
-    let number = rest.strip_prefix("pull/").or_else(|| rest.strip_prefix("issues/"));
-    url.scheme() == "https" && url.host_str() == Some("github.com") && number.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    let Some(rest) = path.strip_prefix(prefix) else { return false };
+    let number = kinds.iter().find_map(|kind| rest.strip_prefix(kind));
+    url.scheme() == "https" && url.host_str() == Some(host) && number.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// What the folder menu offers: live folders are never made in a private space.
@@ -152,7 +167,7 @@ fn same_page(source: &Url, page: &Url) -> bool {
     let key = |u: &Url| {
         let host = u.host_str().unwrap_or_default();
         let path = u.path().trim_end_matches('/');
-        let path = if host == "github.com" { path.to_ascii_lowercase() } else { path.to_owned() };
+        let path = if host == "github.com" || host == "gitlab.com" { path.to_ascii_lowercase() } else { path.to_owned() };
         (host.strip_prefix("www.").unwrap_or(host).to_owned(), u.port(), path, u.query().map(str::to_owned))
     };
     (source.scheme() == page.scheme() || page.scheme() == "https") && key(source) == key(page)
@@ -254,6 +269,41 @@ mod tests {
         let items = github("https://github.com/O/R/pulls").refresh_from(doc);
         let got: Vec<(&str, &str)> = items.iter().map(|i| (i.url.as_str(), i.title.as_str())).collect();
         assert_eq!(got, [("https://github.com/o/r/pull/7", "Fix the parser"), ("https://github.com/o/r/issues/8", "A bug")]);
+    }
+
+    #[test]
+    fn gitlab_lists_are_told_apart_and_keep_only_that_projects_merge_requests_and_issues() {
+        assert!(matches!(github("gitlab.com/g/s/p/-/merge_requests"), Source::GitLab { ref project, .. } if project == "/g/s/p/"));
+        assert!(matches!(github("https://gitlab.com/g/p/-/issues?state=opened#top"), Source::GitLab { ref list, .. } if list.fragment().is_none()));
+        for feed in
+            ["https://gitlab.com/p/-/issues", "https://gitlab.com/g/p/-/pipelines", "http://gitlab.com/g/p/-/issues", "https://gitlab.example/g/p/-/issues"]
+        {
+            assert!(matches!(github(feed), Source::Feed(_)), "{feed}");
+        }
+        let doc = "page\n\
+                   https://gitlab.com/g/s/p/-/merge_requests/7\t\n\
+                   https://gitlab.com/g/s/p/-/merge_requests/7\tFix the parser\n\
+                   https://gitlab.com/g/s/p/-/merge_requests/7#note_1\t3\n\
+                   https://gitlab.com/g/s/p/-/issues/8?x=1\tA bug\n\
+                   https://gitlab.com/g/s/p/-/work_items/11\tA work item\n\
+                   https://gitlab.com/g/s/other/-/work_items/12\tElsewhere\n\
+                   https://gitlab.com/g/s/p/-/issues/9\t#9\n\
+                   https://gitlab.com/g/s/p/-/merge_requests/10\t!10\n\
+                   https://gitlab.com/g/s/p/-/merge_requests/7/diffs\tDiffs\n\
+                   https://gitlab.com/g/s/other/-/issues/1\tElsewhere\n\
+                   https://evil.test/g/s/p/-/issues/2\tPhish\n\
+                   https://gitlab.com/g/s/p/-/merge_requests\tMerge requests";
+        let items = github("https://gitlab.com/G/S/P/-/merge_requests").refresh_from(doc);
+        let got: Vec<(&str, &str)> = items.iter().map(|i| (i.url.as_str(), i.title.as_str())).collect();
+        assert_eq!(
+            got,
+            [
+                ("https://gitlab.com/g/s/p/-/merge_requests/7", "Fix the parser"),
+                ("https://gitlab.com/g/s/p/-/issues/8", "A bug"),
+                ("https://gitlab.com/g/s/p/-/work_items/11", "A work item")
+            ]
+        );
+        assert!(same_page(&Url::parse("https://gitlab.com/G/S/P/-/issues").unwrap(), &Url::parse("https://gitlab.com/g/s/p/-/issues/").unwrap()));
     }
 
     #[test]

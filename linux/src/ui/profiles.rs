@@ -234,6 +234,7 @@ pub fn space_menu(ui: Ui, key: SpaceKey) -> AnyElement {
             C::EditSpace => edit_space(ui, key),
             C::NewSpace => show(ui, Panel::NewSpace),
             C::ShareSpace => share_space(ui, key),
+            C::ShareAllSpaces => share_all_spaces(ui),
             C::ImportSpace => import_space(ui),
             C::HideSpace(hidden) => {
                 ui.panel.set(Panel::None);
@@ -260,8 +261,8 @@ impl tarn_nsh_shared::space_share::Host for SharedSpaces {
     fn with_store<R>(self, f: impl FnOnce(&store::Store) -> R) -> R {
         f(&super::core().disk)
     }
-    fn import(self, profile: Id, shared: space_share::Shared, update: Option<Id>) {
-        act(self.0, |b| b.import_space(profile, &shared, update));
+    fn import(self, profile: Id, shared: Vec<space_share::Shared>, update: bool) {
+        act(self.0, |b| b.import_spaces(profile, &shared, update));
         super::sync_others(self.0);
     }
     fn say(self, text: &str) {
@@ -295,6 +296,23 @@ pub fn share_space(ui: Ui, key: SpaceKey) {
     .flatten() else {
         return;
     };
+    save_space_file(ui, json, name, "Space saved. Whoever opens the file in Tarn can add it, and a newer file updates it.");
+}
+
+/// Saves every space of the current profile that can be shared as one `.tarnspace` file.
+pub fn share_all_spaces(ui: Ui) {
+    ui.panel.set(Panel::None);
+    let Some((json, name)) = read(ui, |b| {
+        let (profile, name) = space_share::target(&b.model, &b.core.disk)?;
+        Some((space_share::export_all(&b.core.disk, &b.model.spaces, profile), space_share::file_name_all(&name)))
+    })
+    .flatten() else {
+        return act(ui, |b| b.show_toast("Switch to a space of the profile to share its spaces.", None));
+    };
+    save_space_file(ui, json, name, "Spaces saved. Whoever opens the file in Tarn can add them, and a newer file updates them.");
+}
+
+fn save_space_file(ui: Ui, json: Result<String, &'static str>, name: String, saved: &'static str) {
     let json = match json {
         Ok(json) => json,
         Err(e) => return act(ui, |b| b.show_toast(e, None)),
@@ -305,8 +323,8 @@ pub fn share_space(ui: Ui, key: SpaceKey) {
         drop(spawn(async move {
             let said = match pick_save_path(dialog).await {
                 Ok(None) => return,
-                Ok(Some(path)) if std::fs::write(&path, json).is_ok() => "Space saved. Whoever opens the file in Tarn can add it, and a newer file updates it.",
-                _ => "The space could not be saved.",
+                Ok(Some(path)) if std::fs::write(&path, json).is_ok() => saved,
+                _ => "The file could not be saved.",
             };
             act(ui, |b| b.show_toast(said, None));
         }))

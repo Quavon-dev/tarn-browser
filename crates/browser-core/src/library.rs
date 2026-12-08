@@ -214,6 +214,13 @@ pub fn file_size(bytes: u64) -> String {
     }
 }
 
+/// Whether a download's row can be dragged out as a file: it finished with its quarantine mark
+/// (so the file is as safe to hand on as to open) and `size`, the file's size as last checked,
+/// says the file is still there.
+pub fn draggable(state: &str, size: Option<u64>) -> bool {
+    state == "finished" && size.is_some()
+}
+
 /// What the processes use together, each counted once, once one of them has been measured.
 pub fn memory_used(pids: impl IntoIterator<Item = i32>, footprint: impl Fn(i32) -> Option<u64>) -> Option<u64> {
     pids.into_iter().collect::<HashSet<_>>().into_iter().filter_map(footprint).reduce(|a, b| a + b)
@@ -244,6 +251,15 @@ pub fn footer_hints<'a>(remove_key: &'a str, row: Option<RowKind>, query: &str) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_finished_download_with_its_file_is_dragged_out() {
+        assert!(draggable("finished", Some(0)));
+        assert!(!draggable("finished", None), "moved or deleted");
+        for state in ["finished-unquarantined", "failed", "cancelled", "saving", ""] {
+            assert!(!draggable(state, Some(1)), "{state}");
+        }
+    }
 
     fn tab(id: i64, url: &str, title: &str, last_active: i64) -> Tab {
         Tab {

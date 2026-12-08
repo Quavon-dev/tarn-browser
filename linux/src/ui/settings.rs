@@ -877,8 +877,15 @@ fn pane_body(ui: Ui, pane: Pane, head: View) -> Option<View> {
             prefs::choice(disk, SLEEP_AFTER_KEY, &sleep_options, SLEEP_AFTER_DEFAULT),
         )
     })?;
-    let (start_page, previous, gestures, tear_off) =
-        read(ui, |b| (b.pref(NEW_TAB_START_PAGE), b.pref(CLOSE_SELECTS_PREVIOUS), b.pref(GESTURES), b.pref(TEAR_OFF_TEMPORARY)))?;
+    let (start_page, previous, gestures, tear_off, screenshots) = read(ui, |b| {
+        (
+            b.pref(NEW_TAB_START_PAGE),
+            b.pref(CLOSE_SELECTS_PREVIOUS),
+            b.pref(GESTURES),
+            b.pref(TEAR_OFF_TEMPORARY),
+            b.pref(browser_core::system_screenshots::SHOW),
+        )
+    })?;
     let (sets, paused, muted) = read(ui, |b| (b.set_categories(), b.paused_sites(), b.muted_sites()))?;
     let on = |group: &str| lists.iter().any(|l| l == group);
     let toggle = move |setting: &'static str| move || act(ui, move |b| b.toggle_setting(setting));
@@ -1069,10 +1076,20 @@ fn pane_body(ui: Ui, pane: Pane, head: View) -> Option<View> {
                                 ))
                         })
                         .fold(ui.settings_folds, Fold::Downloads, icons::FILE_DOWN, None, move || {
-                            group().child(described(
-                                switch(sort, "Sort downloads into folders", toggle_off(SORT_DOWNLOADS)),
-                                "Images, Videos, Audio, Documents, Archives and Installers inside Downloads.",
-                            ))
+                            group()
+                                .child(described(
+                                    switch(sort, "Sort downloads into folders", toggle_off(SORT_DOWNLOADS)),
+                                    "Images, Videos, Audio, Documents, Archives and Installers inside Downloads.",
+                                ))
+                                .child(described(
+                                    switch(screenshots, "Show system screenshots in the Library", move || {
+                                        act(ui, move |b| {
+                                            b.set_pref(browser_core::system_screenshots::SHOW, !screenshots);
+                                        });
+                                        super::panels::refresh_screenshots(ui);
+                                    }),
+                                    "Lists the files in Pictures/Screenshots named like a screenshot on the Downloads page, newest first. Tarn reads only their names and dates and never opens or changes them.",
+                                ))
                         }),
                 ))
         }

@@ -114,6 +114,8 @@ pub const PREVIEWS_NOTE: (&str, &str) = (
 );
 pub const UNREAD_NOTE: (&str, &str) =
     ("A dot when a tab's title changes in the background, and on a live folder's new items.", "For example, a new message count.");
+pub const FAVORITES_NOTE: &str =
+    "Every space of a profile shows that profile's favorite tiles, once per site. Other profiles and private spaces keep their own.";
 pub const HISTORY_TEXT_MORE: &str =
     "So history suggestions match what a page said. Never for the private space or Lockdown pages; cleared with history, and when you turn this off.";
 

@@ -86,7 +86,7 @@ pub fn take_link() -> Option<String> {
 
 /// Reads a `.tarnspace` file another app opened Tarn with: `BrowserActivity` copied its content into
 /// the app's cache for this one read, so the copy goes.
-pub fn read_opened(path: &std::path::Path) -> Result<browser_core::space_share::Shared, &'static str> {
+pub fn read_opened(path: &std::path::Path) -> Result<Vec<browser_core::space_share::Shared>, &'static str> {
     let read = browser_core::space_share::read_file(path);
     std::fs::remove_file(path).ok();
     read

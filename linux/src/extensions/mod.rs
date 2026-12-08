@@ -326,6 +326,7 @@ fn carry_out(effects: Effects) {
                 }
             }
             Effect::StartBackground { profile, install_id } => drop(start_page(profile, &install_id, PageKind::Background)),
+            Effect::StartOffscreen { profile, install_id } => drop(start_page(profile, &install_id, PageKind::Offscreen)),
             Effect::Close(page) => {
                 let id = page.0;
                 drop(page);
@@ -338,6 +339,10 @@ fn carry_out(effects: Effects) {
             Effect::ReloadTab { profile, tab } => with(|rt| note(rt, Note::ReloadTab { profile, tab })),
             Effect::ActionChanged(_) => with(|rt| note(rt, Note::Changed)),
             Effect::ScriptsChanged(profile) => with(|rt| rt.push(profile)),
+            Effect::RulesChanged { profile, then } => {
+                with(|rt| rt.push_rules(profile));
+                carry_out(then);
+            }
             Effect::OpenSidePanel { profile, install_id } => with(|rt| note(rt, Note::OpenSidePanel { profile, install: install_id })),
             Effect::Notify { profile, install_id, id, source, title, message } => {
                 with(|rt| note(rt, Note::Notify { profile, install: install_id, id, text: format!("{source}: {title} \u{2014} {message}") }))

@@ -17,8 +17,11 @@ use super::patterns::Pattern;
 use super::{Access, Package};
 
 mod apis;
+mod dnr;
 mod extras;
+mod offscreen;
 mod permissions;
+mod windows;
 pub use apis::{CookieOp, DOWNLOAD_START, MAX_NOTIFY, auth_redirect, auth_stops};
 pub use engine::tarn_ext::{MenuContext, MenuEntry, MenuGroup, MenuKind};
 pub use extras::{MAX_MENU_ITEMS, MAX_REGISTERED_BYTES, PageMenu, Registered};
@@ -54,6 +57,8 @@ const TOO_MANY_PORTS: &str = "Too many ports are open.";
 const TOO_MANY: &str = "Too many messages are waiting for an answer.";
 /// The install's pages other than the background, which open while the user looks at them.
 const VIEWS: [PageKind; 3] = [PageKind::Popup, PageKind::Options, PageKind::SidePanel];
+/// The pages the install's messages and ports may reach besides its background page.
+const MESSAGED: [PageKind; 4] = [PageKind::Popup, PageKind::Options, PageKind::SidePanel, PageKind::Offscreen];
 
 pub type TabId = u64;
 
@@ -182,6 +187,9 @@ pub enum Out {
     ActionChanged(String),
     /// The install's registered content scripts changed (`Router::registered`).
     ScriptsChanged(String),
+    /// The install's network rules changed (`Router::dnr_rules`).
+    /// The reply of the call that changed them is held until the shell has applied them.
+    RulesChanged(String, Option<Box<Out>>),
     /// Shows a notification from the extension named `source`, replacing one of the same `id`.
     Notify {
         install_id: String,
@@ -198,6 +206,10 @@ pub enum Out {
     OpenSidePanel(String),
     /// Closes the install's open side panel.
     CloseSidePanel(String),
+    /// Closes the install's open page of that kind (`chrome.windows.remove`).
+    ClosePage(String, PageKind),
+    /// Starts the install's offscreen document (`Router::offscreen_path`) as `PageKind::Offscreen`.
+    StartOffscreen(String),
     /// Answered with `Router::cookies_read` or `Router::cookie_written`.
     Cookies {
         install_id: String,
@@ -266,6 +278,7 @@ struct Installed {
     background: bool,
     popup: Option<String>,
     options: bool,
+    options_path: Option<String>,
     sites: Vec<Pattern>,
     /// `host_permissions`: the servers its pages may be granted (`tarn_ext::servers`).
     hosts: Vec<Pattern>,
@@ -404,6 +417,8 @@ pub struct Router {
     /// Counts the changes to `menus`, for a shell that keeps a tab's `PageMenu`.
     menu_rev: u64,
     registered: HashMap<String, Vec<Registered>>,
+    dnr: HashMap<String, dnr::Dnr>,
+    offscreen: HashMap<String, offscreen::Doc>,
     notes: HashMap<String, Vec<String>>,
     next_note: u64,
     notified: HashMap<String, VecDeque<Instant>>,
@@ -473,6 +488,9 @@ impl Router {
 
     pub fn add(&mut self, package: &Package) {
         let m = &package.manifest;
+        if m.dnr.is_some() {
+            self.add_dnr(&package.install_id, &m.rulesets, &package.rules);
+        }
         let title = m.action.as_ref().and_then(|a| a.title.clone()).map_or_else(|| package.name.clone(), |t| super::i18n::localize(&t, &package.messages));
         self.installs.insert(
             package.install_id.clone(),
@@ -487,6 +505,7 @@ impl Router {
                 background: m.background.is_some(),
                 popup: m.action.as_ref().and_then(|a| a.popup.clone()),
                 options: m.options.is_some(),
+                options_path: m.options.clone(),
                 sites: m.wanted().into_iter().cloned().collect(),
                 hosts: m.host_permissions.clone(),
                 scripting: m.scripting,
@@ -518,7 +537,7 @@ impl Router {
         if self.pages.remove(&(install_id.to_owned(), PageKind::Background)).is_some() {
             out.push(Out::StopBackground(install_id.to_owned()));
         }
-        for kind in VIEWS {
+        for kind in MESSAGED {
             self.pages.remove(&(install_id.to_owned(), kind));
         }
         out.extend(self.end_ports(|e| matches!(e.from, From::Page(_)), Some(install_id), Some(env)));
@@ -526,6 +545,8 @@ impl Router {
         self.alarms.remove(install_id);
         self.menu_rev += u64::from(self.menus.remove(install_id).is_some());
         self.registered.remove(install_id);
+        self.dnr.remove(install_id);
+        self.offscreen.remove(install_id);
         self.forget_requests(install_id);
         self.runs.retain(|_, r| r.install_id != install_id);
         self.installs.remove(install_id);
@@ -570,6 +591,9 @@ impl Router {
         self.pages.remove(&(install_id.to_owned(), kind));
         let mut out = self.end_ports(|e| e.from == From::Page(kind), Some(install_id), Some(env));
         out.extend(self.unanswered(|w| w == Waiter::Page(kind), Some(install_id), Ok(Value::Null)));
+        if kind == PageKind::Offscreen {
+            out.extend(self.offscreen_gone(install_id));
+        }
         out
     }
 
@@ -667,6 +691,7 @@ impl Router {
             }
         }
         out.extend(self.runs_expired(now));
+        out.extend(self.offscreen_expired(env));
         let expired: Vec<u64> = self.deliveries.iter().filter(|(_, d)| d.deadline <= now).map(|(id, _)| *id).collect();
         for id in expired {
             let Some(d) = self.deliveries.remove(&id) else { continue };
@@ -714,6 +739,11 @@ impl Router {
         let id = message.get("id").and_then(Value::as_u64);
         let page = matches!(sender.from, From::Page(_));
         let arg = |n: usize| args.get(n).cloned().unwrap_or(Value::Null);
+        let runtime_only = matches!(call, "ready" | "reply" | "runtime.sendMessage" | "runtime.getPlatformInfo" | "port.post" | "port.disconnect")
+            || (call == "port.open" && args.get(1).and_then(Value::as_str) == Some("runtime"));
+        if sender.from == From::Page(PageKind::Offscreen) && !runtime_only {
+            return id.map(|id| vec![self.reply(sender, id, Err(format!("{call} is not available in an offscreen document.")))]).unwrap_or_default();
+        }
         let result: Result<Value, String> = match call {
             "ready" if page => {
                 if self.seen.is_none() && !env.tabs.is_empty() {
@@ -784,6 +814,10 @@ impl Router {
                 result
             }
             c if c.starts_with("scripting.") && page && scripting_allowed => return self.scripting_call(sender, id, c, &arg(0), env),
+            c if c.starts_with("declarativeNetRequest.") && page && self.dnr.contains_key(&sender.install_id) => {
+                return self.dnr_call(sender, id, c, &arg(0), env);
+            }
+            c if c.starts_with("windows.") && page => return self.windows_call(sender, id, c, &arg(0), env),
             "commands.getAll" if page => Ok(self.commands_json(&sender.install_id)),
             c if c.starts_with("permissions.") && page => return self.permissions_call(sender, id, c, &arg(0), env),
             c if page && apis::api_of(c).is_some() => return self.api_call(sender, id, c, args, env),
@@ -805,7 +839,7 @@ impl Router {
         let room = |kind: PageKind| self.pages.get(&(install_id.to_owned(), kind)).is_none_or(|p| p.ready || p.queue.len() < MAX_QUEUED);
         let background = self.installs.get(install_id).is_some_and(|i| i.background) && from != From::Page(PageKind::Background) && room(PageKind::Background);
         let open = |kind: PageKind| self.pages.contains_key(&(install_id.to_owned(), kind)) && from != From::Page(kind) && room(kind);
-        let kind = if background { Some(PageKind::Background) } else { VIEWS.into_iter().find(|k| open(*k)) };
+        let kind = if background { Some(PageKind::Background) } else { MESSAGED.into_iter().find(|k| open(*k)) };
         kind.map(From::Page)
     }
 
@@ -983,7 +1017,14 @@ impl Router {
         let From::Page(kind) = sender.from else { return Vec::new() };
         let Some(page) = self.pages.get_mut(&(sender.install_id.clone(), kind)) else { return Vec::new() };
         page.ready = true;
-        std::mem::take(&mut page.queue).into_iter().map(|json| Out::Post { install_id: sender.install_id.clone(), target: Target::Page(kind), json }).collect()
+        let mut out: Vec<Out> = std::mem::take(&mut page.queue)
+            .into_iter()
+            .map(|json| Out::Post { install_id: sender.install_id.clone(), target: Target::Page(kind), json })
+            .collect();
+        if kind == PageKind::Offscreen {
+            out.extend(self.offscreen_ready(&sender.install_id));
+        }
+        out
     }
 
     fn deliver_to_page(&mut self, install_id: &str, kind: PageKind, json: String, now: Instant) -> Vec<Out> {
@@ -1057,7 +1098,7 @@ impl Router {
         if installed.background && sender.from != From::Page(PageKind::Background) {
             kinds.push(PageKind::Background);
         }
-        for kind in VIEWS {
+        for kind in MESSAGED {
             if self.pages.contains_key(&(sender.install_id.clone(), kind)) && sender.from != From::Page(kind) {
                 kinds.push(kind);
             }

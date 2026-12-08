@@ -83,7 +83,7 @@ fn setup_in(source: &str, apis: &[&str], hosts: &[&str]) -> Setup {
         version: "1.0".into(),
         sha256: ext_package::tree_sha256(&path).unwrap(),
         archive_sha256: String::new(),
-        permissions: String::new(),
+        permissions: "declarativeNetRequest".into(),
         enabled: true,
         all_sites: false,
         owner_id: 0,

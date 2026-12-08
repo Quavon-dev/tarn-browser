@@ -42,11 +42,11 @@ that could reveal something about the user, so it may only come as an opt-in (AG
 | 16 | Auto-archive and Archived Tabs | iOS and Android (same work as 4) |
 | 17 | Rename a tab | Phone layouts |
 | 18 | Tab hover previews | Tablet Mac layout on iOS and Android |
-| 19 | Live Folders | Filled from a feed address only; no GitHub or Linear sign-in |
+| 19 | Live Folders | Filled from a feed address or a GitHub or GitLab list page you open; no sign-in integration |
 | 20 | Focus mode / auto-hide sidebar | iOS and Android tablets |
 | 21 | Rebinding shortcuts | iOS and Android |
 | 22 | Little Arc (small window for links from other apps) | iPhone (documented gap) and iPad |
-| 23 | Peek (preview a link over the page) | iOS and Android |
+| 23 | Peek (preview a link over the page) | On iOS and Android, Open in Tab loads the page again instead of moving it |
 | 24 | Picture in Picture that starts by itself | iOS; Linux and Android are engine gaps |
 | 25 | ChatGPT in the command bar | No OpenAI API provider yet (`AGENTS.md` hard rule 8 exception) |
 | 26 | Saved AI chats | Linux, iOS and Android |
@@ -90,13 +90,13 @@ Counts are the rows of section 2, counted from the table by script; AI rows coun
 |---|---|---|---|---|---|---|
 | Vertical tab sidebar | Yes [S3] | Yes, optional; Arc import switches it on [S21] | in | all | `crates/browser-core/src/sidebar.rs:18`, `mobile/app/src/ui/mac/sidebar.rs` | Phones use the Gestures or Touch layout with a tab deck instead (rule 5 adaptation) |
 | Tabs on top | No (not found) | Yes [S21] | in | all | `crates/app/src/tab_strip.rs`, `tab_strip` in `linux/src`, `mobile/app/src` | |
-| Favorites (icon tiles above the tabs) | Yes, shared across spaces [S4] | Icon-only pinned tabs [S21] | partly | Mac, Win, Linux; not iOS/And | `crates/browser-core/src/tabs.rs` (`tile_columns`), `docs/port-backlog.md:1002` | iOS/Android Mac layout lacks the tile grid (backlog). Whether tiles are shared across spaces as in Arc: not confirmed |
+| Favorites (icon tiles above the tabs) | Yes, shared across spaces [S4] | Icon-only pinned tabs [S21] | partly | Mac, Win, Linux; not iOS/And | `crates/browser-core/src/tabs.rs` (`tile_columns`), `docs/port-backlog.md:1002` | iOS/Android Mac layout lacks the tile grid (backlog). Tiles are shared across a profile's spaces when Settings › Appearance › Favorites in every space is on (off by default) |
 | Pinned tabs that remember their page ("Back to Pinned") | Yes [S4] | Yes [S21] | in | all | `Set Pinned URL` in `CHANGELOG.md:1402`; `pinned_url` hits in all three shells | |
 | Folders in the sidebar, nested | Yes [S4] | Nested Tab Groups, 8 levels [S22] | in | all | `crates/import/src/arc.rs:17` (nested import), `folder` in `linux/src`, `mobile/app/src` | Folder and group icons backlog `docs/port-backlog.md:966` |
 | Auto-archive unused tabs + Archived Tabs | Yes, 12 h to 30 days [S5][S6] | Not found | partly | Mac, Win, Linux | `crates/browser-core/src/cleanup.rs:110`, `docs/port-backlog.md:982` ("archives tabs unused for longer than Settings › Browsing › Tabs allows") | iOS/Android: no archive found in `mobile/` |
 | Rename a tab | Yes [S9] | Not found | partly | Mac, Win, Linux; mobile Mac layout only | `mobile/app/src/ui/mac/sidebar.rs:800` (`rename_field`) | Phone layouts: not found |
 | Tab hover previews | Not found | Yes [S23] | partly | Mac, Win, Linux | `crates/app/src/hover_card.rs:133`, `docs/port-backlog.md:515` | iOS/Android Mac layout: open backlog |
-| Live Folders (auto-filled folder) | Yes, GitHub PRs [S4] | Live Groups [S10] | partly | all (mobile in Mac layout) | `crates/browser-core/src/live_folder.rs:40`, `mobile/app/src/ui/mac/sidebar.rs:397` | Tarn fills from a feed address, no GitHub/Linear sign-in integration |
+| Live Folders (auto-filled folder) | Yes, GitHub PRs [S4] | Live Groups [S10] | partly | all (mobile in Mac layout) | `crates/browser-core/src/live_folder.rs:40`, `mobile/app/src/ui/mac/sidebar.rs:397` | Tarn fills from a feed, or a GitHub or GitLab pull request, merge request or issue list you open, with no sign-in integration |
 | Space switcher icons at the sidebar's foot | Yes [S3] | n/a | in (pending branch) | all | `pr/space-dots` e2731ffc touches `crates/app`, `linux/src`, `mobile/app`, `nsh-shared` | Not on main yet |
 
 ### Spaces and profiles
@@ -130,7 +130,7 @@ Counts are the rows of section 2, counted from the table by script; AI rows coun
 | Feature | Arc | Dia | Tarn status | Tarn clients | Evidence | Notes |
 |---|---|---|---|---|---|---|
 | Little Arc: small window for links from other apps | Yes [S9] | Not available [S2] | partly | Mac, Win, Linux, Android | `crates/browser-core/src/prefs.rs:35` (`MINI_WINDOW`), `crates/app/src/link_peek.rs:137`, `mobile/app/src/mini_window.rs`, `docs/port-backlog.md:351` | iOS: iPad pending, iPhone is a documented gap |
-| Peek: preview a link over the page | Yes [S12][S9] | Not available [S2] | partly | Mac, Win, Linux | `crates/app/src/link_peek.rs`, `linux/src/browser/link_peek.rs:36` | iOS/Android: "Not on mobile: ... live peek" (`docs/mobile-plan.md:614`) |
+| Peek: preview a link over the page | Yes [S12][S9] | Not available [S2] | partly | all | `crates/app/src/link_peek.rs`, `linux/src/browser/link_peek.rs:36`, `mobile/app/src/link_peek.rs` | iOS/Android: from the long-press menu; Open in Tab loads the page again |
 
 ### Boosts, themes and customisation
 
@@ -229,7 +229,7 @@ Counts are the rows of section 2, counted from the table by script; AI rows coun
 
 1. **Arc import completeness: unpinned tabs and Air Traffic Control routes** — small effort in `crates/import/src/arc.rs` (same `StorableSidebar.json`) plus mapping routes onto `routing.rs`; no privacy issue; matters most before Arc's 22 Dec shutdown.
 2. **Auto-archive on iOS and Android** — small to medium: `browser_core::cleanup` already decides; wire the setting and an Archived Tabs list into `mobile/app`; no privacy issue.
-3. **Link peek on iOS and Android** — medium: a sheet with a second web view in `mobile/app` plus engine hooks; no privacy issue.
+3. **Link peek on iOS and Android** — built (`mobile/app/src/link_peek.rs`); moving the live page into a tab is still missing.
 4. **Auto Picture in Picture on iOS** — small to medium: the `pictureInPicture` command in `mobile/ios` (backlog `:655`); Linux and Android stay engine gaps.
 5. **Easels / a clip board for captures and notes** — large: new core state in `store` and a canvas on five clients; local only, no privacy issue.
 6. **Chat with browsing history** — medium in `browser-core::assistant` (a History pill); must be its own opt-in on top of AI, since it sends history to the provider (rule 9).

@@ -54,6 +54,7 @@ pub enum Command {
     SiteSettings,
     EditSpace,
     ShareSpace,
+    ShareAllSpaces,
     ImportSpace,
     ShowQrCode,
     SavePdf,
@@ -118,6 +119,7 @@ fn command_for(command: palette::Command) -> Option<Command> {
         C::NewSpace => Command::Key(Action::NewSpace),
         C::EditSpace => Command::EditSpace,
         C::ShareSpace => Command::ShareSpace,
+        C::ShareAllSpaces => Command::ShareAllSpaces,
         C::ImportSpace => Command::ImportSpace,
         C::PrivateSpace => Command::Key(Action::PrivateSpace),
         C::BurnerTab => Command::BurnerTab,
@@ -180,6 +182,7 @@ fn command_for(command: palette::Command) -> Option<Command> {
         C::SidebarToolbar => Command::Pref(browser_core::prefs::SIDEBAR_TOOLBAR),
         C::SidebarChats => Command::Pref(browser_core::prefs::SIDEBAR_CHATS),
         C::SidebarBookmarks => Command::Pref(browser_core::prefs::SIDEBAR_BOOKMARKS),
+        C::FavoritesEverywhere => Command::Pref(browser_core::prefs::FAVORITES_EVERYWHERE),
         C::ReloadFromOrigin => Command::Key(Action::ReloadFromOrigin),
         C::CloseWindow => Command::Key(Action::CloseWindow),
         C::KeyboardShortcuts => Command::Key(Action::ToggleShortcuts),
@@ -281,7 +284,7 @@ fn offered(c: palette::Command) -> bool {
 
 fn state(ui: Ui) -> Option<(palette::State, Vec<(String, SpaceCommand)>)> {
     let toast = ui.snap.with_untracked(|s| s.toast.as_ref().and_then(|t| Some(format!("{} \u{2014} {}", t.action.as_ref()?.label(), t.text))));
-    let (spaces, pinned, split, reopenable, duplicates, private, tab, developer, assistant, mini_window) = read(ui, |b| {
+    let (spaces, pinned, split, reopenable, duplicates, private, tab, developer, inspector, assistant, mini_window) = read(ui, |b| {
         let active = b.model.active;
         (
             b.space_commands(),
@@ -292,6 +295,7 @@ fn state(ui: Ui) -> Option<(palette::State, Vec<(String, SpaceCommand)>)> {
             b.model.private(),
             ActiveTab::of(b),
             b.devtools_on(),
+            b.inspector_on(),
             b.model.assistant_offered(&b.core, b.model.active.and_then(|k| b.pages.get(&k)).map(|p| p.url.as_str())),
             b.mini_window(),
         )
@@ -315,6 +319,7 @@ fn state(ui: Ui) -> Option<(palette::State, Vec<(String, SpaceCommand)>)> {
         loading: tab.loading,
         toast,
         developer,
+        inspector,
         assistant,
         mini_window,
         side_panel: ui.ext_side.with_untracked(Option::is_some),
@@ -365,6 +370,7 @@ pub fn run(ui: Ui, command: Command) {
                 super::profiles::share_space(ui, key);
             }
         }
+        Command::ShareAllSpaces => super::profiles::share_all_spaces(ui),
         Command::ImportSpace => super::profiles::import_space(ui),
         Command::ShowQrCode => show_qr(ui),
         Command::SavePdf => save_pdf(ui),

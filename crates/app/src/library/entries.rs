@@ -15,6 +15,16 @@ pub(super) fn bookmark_row(bm: &Bookmark) -> Entry {
     row(item, title_or_host(&bm.title, bm.url.as_deref().unwrap_or_default()), Some(bm.id))
 }
 
+pub(super) fn screenshot_entries(b: &Browser, shots: &[browser_core::system_screenshots::Shot], query: &str) -> Vec<Entry> {
+    let (store, now) = (b.store(b.model.private()), now());
+    let rows: Vec<Entry> = shots
+        .iter()
+        .filter(|s| library::matches(query, &s.name, ""))
+        .map(|s| Entry::Row(Row { item: Item::Screenshot(s.clone()), title: s.name.clone(), named: None, detail: Some(ago(store, s.modified_ms, now)) }))
+        .collect();
+    if rows.is_empty() { rows } else { [Entry::Gap, Entry::Header("System screenshots", None)].into_iter().chain(rows).collect() }
+}
+
 pub(super) fn entries(
     b: &Browser,
     page: Page,

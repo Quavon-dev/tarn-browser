@@ -7,14 +7,14 @@ use std::rc::Rc;
 use block2::RcBlock;
 use objc2::rc::{Retained, Weak};
 use objc2::runtime::NSObjectProtocol;
-use objc2::{ClassType, MainThreadMarker, MainThreadOnly, msg_send, sel};
+use objc2::{AllocAnyThread, ClassType, MainThreadMarker, MainThreadOnly, msg_send, sel};
 use objc2_app_kit::{
     NSAlert, NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSBitmapImageFileType, NSBitmapImageRep, NSImage,
     NSPanel, NSPrintInfo, NSView, NSWindowButton, NSWindowOrderingMode, NSWindowStyleMask, NSWorkspace,
 };
 use objc2_foundation::{
     NSArray, NSBundle, NSData, NSDictionary, NSError, NSKeyValueObservingOptions, NSNumber, NSObject, NSObjectNSKeyValueObserverRegistration, NSPoint, NSRect,
-    NSSize, NSString, NSURL, NSURLRequest,
+    NSSize, NSString, NSURL, NSURLRequest, NSUserDefaults,
 };
 use objc2_web_kit::{
     WKBackForwardListItem, WKContentWorld, WKFindConfiguration, WKFindResult, WKNavigation, WKPreferences, WKSnapshotConfiguration, WKUserContentController,
@@ -548,13 +548,27 @@ impl WebView {
         }
     }
 
-    /// Opens Web Inspector, docked by WebKit itself, or closes it; only where it is on.
+    /// A Lockdown view stays off, and turning it off closes an inspector that is open.
+    pub fn set_inspectable(&self, on: bool) {
+        let on = on && self._delegate.level() != ShieldLevel::Lockdown;
+        if !on {
+            self.toggle_inspector_if(true);
+        }
+        // SAFETY: main-thread call on a live web view.
+        unsafe { self.view.setInspectable(on) };
+    }
+
+    /// Opens Web Inspector, docked by WebKit itself, or closes it; opening only where it is on.
     pub fn toggle_inspector(&self) {
+        self.toggle_inspector_if(false);
+    }
+
+    fn toggle_inspector_if(&self, only_close: bool) {
         // SAFETY: main-thread calls on a live web view. `_inspector` is WebKit's `_WKInspector`
         // SPI (macOS 10.14.4 and later), checked before it is sent; `isVisible` returns a BOOL and
         // `show` and `close` take no argument.
         unsafe {
-            if !self.view.isInspectable() || !self.view.respondsToSelector(sel!(_inspector)) {
+            if !self.view.respondsToSelector(sel!(_inspector)) {
                 return;
             }
             let inspector: *mut objc2::runtime::AnyObject = msg_send![&*self.view, _inspector];
@@ -562,7 +576,7 @@ impl WebView {
             let visible: bool = msg_send![inspector, isVisible];
             if visible {
                 let _: () = msg_send![inspector, close];
-            } else {
+            } else if !only_close && self.view.isInspectable() {
                 let _: () = msg_send![inspector, show];
             }
         }
@@ -1347,6 +1361,17 @@ pub fn app_active() -> bool {
 pub fn reveal_in_finder(path: &std::path::Path) {
     let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
     NSWorkspace::sharedWorkspace().activateFileViewerSelectingURLs(&objc2_foundation::NSArray::from_retained_slice(&[url]));
+}
+
+/// The folder the system saves screenshots in when the user moved it from the Desktop (`com.apple.screencapture`).
+pub fn screenshot_location() -> Option<std::path::PathBuf> {
+    let defaults = NSUserDefaults::initWithSuiteName(NSUserDefaults::alloc(), Some(&NSString::from_str("com.apple.screencapture")))?;
+    let location = defaults.stringForKey(&NSString::from_str("location"))?.to_string();
+    let path = match location.strip_prefix("~/") {
+        Some(rest) => std::env::home_dir()?.join(rest),
+        None => std::path::PathBuf::from(location),
+    };
+    path.is_absolute().then_some(path)
 }
 
 /// The system "Reduce motion" accessibility setting.

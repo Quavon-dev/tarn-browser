@@ -218,7 +218,11 @@ pub(super) fn server_strip(ui: Ui) -> AnyElement {
 }
 
 pub(super) fn pane(ui: Ui, body: View) -> View {
-    let Some((on, dev_profile, servers)) = read(ui, |b| (b.developer(), b.dev_profile(), b.local_servers.clone())) else { return body };
+    let Some((on, local, dev_profile, servers)) =
+        read(ui, |b| (b.developer(), b.pref(browser_core::devtools::LOCAL_PAGES), b.dev_profile(), b.local_servers.clone()))
+    else {
+        return body;
+    };
     let toggle = move || {
         act(ui, move |b| b.set_developer(!on));
         WINDOWS.with_borrow(Vec::clone).into_iter().filter(|w| w.window != ui.window).for_each(|w| act(w, |_| {}));
@@ -246,6 +250,13 @@ pub(super) fn pane(ui: Ui, body: View) -> View {
     body.child(section("Developer tools"))
         .child(group().child(switch(on, "Web Inspector, JSON viewer, responsive sizes and local servers", toggle)))
         .child(note("Applies to every profile; open pages reload. Right-click a page and choose Inspect Element; the toolbar gains responsive sizes. Never on Lockdown pages."))
+        .child(group().child(switch(local, "Developer tools on local pages", move || {
+            act(ui, move |b| {
+                b.set_pref(browser_core::devtools::LOCAL_PAGES, !local);
+            });
+            WINDOWS.with_borrow(Vec::clone).into_iter().filter(|w| w.window != ui.window).for_each(|w| act(w, |_| {}));
+        })))
+        .child(note("Turns Web Inspector on for pages on localhost, 127.0.0.1 and ::1 in any profile, never in a private space or at Lockdown."))
         .child(section("Developer profile"))
         .child(group().child(profile))
         .child(note("Web Inspector and the developer tools are always on there; caches are cleared after every page load and Reload bypasses the cache."))

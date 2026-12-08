@@ -15,6 +15,7 @@ pub enum Pref {
     SidebarToolbar,
     SidebarChats,
     SidebarBookmarks,
+    FavoritesEverywhere,
     SmallTiles,
     WideTiles,
     SidebarCards,
@@ -58,14 +59,17 @@ pub enum Pref {
     OriginalLogo,
     QuickLinks,
     Haptics,
+    LocalDevtools,
+    SystemScreenshots,
 }
 
 impl Pref {
-    pub const ALL: [Pref; 47] = [
+    pub const ALL: [Pref; 50] = [
         Pref::CompactToolbar,
         Pref::SidebarToolbar,
         Pref::SidebarChats,
         Pref::SidebarBookmarks,
+        Pref::FavoritesEverywhere,
         Pref::SmallTiles,
         Pref::WideTiles,
         Pref::SidebarCards,
@@ -109,6 +113,8 @@ impl Pref {
         Pref::OriginalLogo,
         Pref::QuickLinks,
         Pref::Haptics,
+        Pref::LocalDevtools,
+        Pref::SystemScreenshots,
     ];
 
     pub(crate) fn key(self) -> &'static str {
@@ -117,6 +123,7 @@ impl Pref {
             Pref::SidebarToolbar => browser_core::prefs::SIDEBAR_TOOLBAR.key,
             Pref::SidebarChats => browser_core::prefs::SIDEBAR_CHATS.key,
             Pref::SidebarBookmarks => browser_core::prefs::SIDEBAR_BOOKMARKS.key,
+            Pref::FavoritesEverywhere => browser_core::prefs::FAVORITES_EVERYWHERE.key,
             Pref::SmallTiles => browser_core::prefs::SMALL_TILES.key,
             Pref::WideTiles => browser_core::prefs::WIDE_TILES.key,
             Pref::SidebarCards => browser_core::prefs::SIDEBAR_CARDS.key,
@@ -160,6 +167,8 @@ impl Pref {
             Pref::OriginalLogo => browser_core::prefs::ORIGINAL_LOGO.key,
             Pref::QuickLinks => browser_core::quick_links::SHOW.key,
             Pref::Haptics => browser_core::prefs::HAPTICS.key,
+            Pref::LocalDevtools => browser_core::devtools::LOCAL_PAGES.key,
+            Pref::SystemScreenshots => browser_core::system_screenshots::SHOW.key,
         }
     }
 
@@ -341,6 +350,10 @@ impl Browser {
                 crate::shared::show_logo(on);
                 cx.refresh_windows();
             }
+            if pref == Pref::LocalDevtools {
+                self.sync_all_inspectable();
+                crate::shared::others(cx, |b, _, _| b.sync_all_inspectable());
+            }
             if pref == Pref::AgentControl {
                 crate::agent::set_enabled(on, cx);
             }
@@ -368,7 +381,7 @@ impl Browser {
             if let (Pref::NightlyUpdates, Some(updater)) = (pref, &self.core.updater) {
                 updater.set_nightly(on);
             }
-            if pref == Pref::PullRequestGroup {
+            if matches!(pref, Pref::PullRequestGroup | Pref::FavoritesEverywhere) {
                 self.reload_space();
                 crate::shared::others(cx, |b, _, _| b.reload_space());
             }
@@ -630,6 +643,7 @@ mod tests {
             (Pref::SidebarToolbar, prefs::SIDEBAR_TOOLBAR),
             (Pref::SidebarChats, prefs::SIDEBAR_CHATS),
             (Pref::SidebarBookmarks, prefs::SIDEBAR_BOOKMARKS),
+            (Pref::FavoritesEverywhere, prefs::FAVORITES_EVERYWHERE),
             (Pref::SmallTiles, prefs::SMALL_TILES),
             (Pref::WideTiles, prefs::WIDE_TILES),
             (Pref::SidebarCards, prefs::SIDEBAR_CARDS),
@@ -643,6 +657,8 @@ mod tests {
             (Pref::OriginalLogo, prefs::ORIGINAL_LOGO),
             (Pref::QuickLinks, browser_core::quick_links::SHOW),
             (Pref::Haptics, prefs::HAPTICS),
+            (Pref::LocalDevtools, browser_core::devtools::LOCAL_PAGES),
+            (Pref::SystemScreenshots, browser_core::system_screenshots::SHOW),
         ] {
             assert_eq!((pref.key(), pref.default()), (switch.key, switch.default), "{pref:?}");
         }

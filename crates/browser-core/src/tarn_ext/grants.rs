@@ -28,6 +28,7 @@ pub const APIS: &[(&str, bool)] = &[
     ("cookies", false),
     ("downloads", false),
     ("identity", false),
+    ("offscreen", true),
 ];
 
 /// The switch `api` belongs to: the network-rule permission under either name.
@@ -51,6 +52,16 @@ pub fn api_on(switches: &str, api: &str) -> bool {
 pub fn switches(row: &InstalledExtension) -> Vec<(&'static str, bool)> {
     let asked: Vec<&str> = row.permissions.lines().map(switch_of).collect();
     APIS.iter().filter(|(api, _)| asked.contains(api)).map(|(api, _)| (*api, api_on(&row.api_switches, api))).collect()
+}
+
+/// The APIs whose permission an earlier consent prompt did not always list.
+const LATE: &[&str] = &["declarativeNetRequest", "offscreen"];
+
+/// The switches `row` runs with: a `LATE` API its confirmed permissions lack stays off, since the
+/// user never agreed to it, until an update or a new install confirms it.
+pub fn confirmed_switches(row: &InstalledExtension) -> String {
+    let confirmed: Vec<&str> = row.permissions.lines().map(switch_of).collect();
+    LATE.iter().filter(|api| !confirmed.contains(api)).fold(row.api_switches.clone(), |switches, api| set_api(&switches, api, false))
 }
 
 /// How the install prompt names an API: with the state its switch starts in.

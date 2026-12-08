@@ -58,6 +58,7 @@ pub enum Cmd {
     ChangeIcon(RenameTarget),
     EditSpace(usize),
     ShareSpace(usize),
+    ShareAllSpaces,
     ImportSpace,
     NewGroup(Option<TabKey>),
     SetGroup(TabKey, Option<Id>),
@@ -94,6 +95,7 @@ impl Browser {
         let rest = self.model.other_tabs(key);
         let state = tab_menu::Tab {
             kind: tab.kind,
+            foreign: self.model.foreign(key),
             active,
             has_link: self.tab_url(key).is_some(),
             engine: (cfg!(feature = "chromium") && !key.private).then(|| (self.tab_web_engine(key), self.web_engine_switch(key).is_some())),
@@ -343,6 +345,7 @@ impl Browser {
             C::RenameSpace => Cmd::Rename(RenameTarget::Space(self.model.spaces[space].space.id)),
             C::EditSpace => Cmd::EditSpace(space),
             C::ShareSpace => Cmd::ShareSpace(space),
+            C::ShareAllSpaces => Cmd::ShareAllSpaces,
             C::HideSpace(hidden) => Cmd::HideSpace(space, hidden),
             C::DeleteSpace => Cmd::DeleteSpace(space),
         }
@@ -522,6 +525,7 @@ impl Browser {
             Cmd::ChangeIcon(target) => self.begin_icon(target, window, cx),
             Cmd::EditSpace(ix) => self.open_space_card(Some(ix), window, cx),
             Cmd::ShareSpace(ix) => self.share_space(ix, window, cx),
+            Cmd::ShareAllSpaces => self.share_all_spaces(window, cx),
             Cmd::ImportSpace => self.import_space(window, cx),
             Cmd::NewGroup(tab) => self.new_group(tab, window, cx),
             Cmd::SetGroup(key, group) => self.set_tab_group(key, group, cx),
