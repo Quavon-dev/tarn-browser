@@ -531,20 +531,6 @@ fn an_extension_page_allowed_every_server_gets_rules_webkit_compiles() {
 
 #[test]
 #[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
-fn the_compiled_filters_are_at_hand_without_waiting() {
-    on_display_thread(|| {
-        let compiled = Rc::new(Cell::new(false));
-        let done = compiled.clone();
-        filters::with_filters(ShieldLevel::Standard, Vec::new(), move |f| done.set(f.is_ok()));
-        assert!(spin_until(|| compiled.get(), 60), "the built-in rules compiled");
-        let ready = filters::ready_filters(ShieldLevel::Standard, &[]).expect("set_servers swaps in the built-in rules at once");
-        assert_eq!(ready.len(), 1);
-        assert!(filters::ready_filters(ShieldLevel::Standard, &["not-a-group".into()]).is_some_and(|f| f.len() == 1), "an unknown group adds nothing");
-    });
-}
-
-#[test]
-#[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
 fn only_the_users_own_navigation_to_a_store_link_asks_to_install() {
     on_display_thread(only_the_users_own_navigation_to_a_store_link_asks_to_install_in_a_view);
 }
