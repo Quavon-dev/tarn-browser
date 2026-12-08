@@ -193,9 +193,7 @@ impl Browser {
         let site_for = browser_core::site::site_for(rt.profile.clone(), rt.overrides.clone(), rt.rules.clone(), sets);
         let site = Url::parse(url).map_or(nav_policy::Site::new(rt.profile.shield_level), |u| site_for(&u));
         let page = Url::parse(url).ok();
-        let inspectable = hidden.is_none()
-            && site.level != ShieldLevel::Lockdown
-            && browser_core::devtools::inspectable(developer, rt.profile.is_dev, local, private, site.level, page.as_ref());
+        let inspectable = hidden.is_none() && browser_core::devtools::inspectable(developer, rt.profile.is_dev, local, private, site.level, page.as_ref());
         let features = engine::Features { filtered: site.filtered, extensions };
         Some(WebView::new(host, hidden.flatten().unwrap_or(&rt.data), site.level, features, inspectable, site_for, sink))
     }

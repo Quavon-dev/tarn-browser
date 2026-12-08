@@ -1129,15 +1129,14 @@ impl Browser {
     fn inspectable(&self, key: TabKey) -> bool {
         let page = self.tab_url(key).and_then(|u| Url::parse(&u).ok());
         let level = self.level_for_tab(key, page.as_ref().map_or("", Url::as_str));
-        level != ShieldLevel::Lockdown
-            && browser_core::devtools::inspectable(
-                self.developer,
-                self.is_dev_tab(key),
-                self.pref(crate::prefs::Pref::LocalDevtools),
-                key.private,
-                level,
-                page.as_ref(),
-            )
+        browser_core::devtools::inspectable(
+            self.developer,
+            self.is_dev_tab(key),
+            self.pref(crate::prefs::Pref::LocalDevtools),
+            key.private,
+            level,
+            page.as_ref(),
+        )
     }
 
     pub(crate) fn sync_inspectable(&self, key: TabKey) {
