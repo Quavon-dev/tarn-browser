@@ -434,7 +434,7 @@ fn execute_script_waits_for_the_tabs_view_to_answer() {
     assert_eq!((tab, run.origin.as_str()), (f.tab, "http://127.0.0.1"));
     let world = World::for_install(INSTALL).unwrap();
     carry_out(vec![Effect::RunScript { profile: f.profile, install_id: INSTALL.into(), tab, run, request }]);
-    let done = background_events(with(|rt| rt.rt.script_done(f.profile, &world, request, Some(String::new()), Instant::now())));
+    let done = background_events(with(|rt| rt.rt.script_done(f.profile, &world, request, vec![(FrameId::MAIN, Some(String::new()))], Instant::now())));
     assert_eq!(
         done.first().map(|d| (d["id"].clone(), d["result"][0]["frameId"].clone())),
         Some((json!(5), json!(0))),
