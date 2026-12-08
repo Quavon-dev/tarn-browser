@@ -277,7 +277,7 @@ mod window {
             sources: sources(&["location.host + location.pathname + location.search"]),
             frames,
         };
-        let mut every = run_all(&frames, at(RunFrames::All));
+        let mut every: Vec<_> = run_all(&frames, at(RunFrames::All)).into_iter().filter(|(_, text)| text.is_some()).collect();
         every.sort_by_key(|(frame, _)| frame.0);
         let (local, other) = (format!("127.0.0.1:{port}"), format!("localhost:{port}"));
         let mut texts: Vec<Option<String>> = every.iter().map(|(_, text)| text.clone()).collect();

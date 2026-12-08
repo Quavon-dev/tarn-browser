@@ -79,7 +79,7 @@ impl AiFeature {
         store.profile(profile).is_ok_and(|p| p.ai_enabled) && store.ai_feature(profile, self.key()) && allowed
     }
 
-    /// Whether the feature needs a link preview, which iOS and Android do not offer it from yet.
+    /// Whether the feature needs a link preview, so a client without one does not offer it.
     pub fn needs_link_preview(self) -> bool {
         self == AiFeature::Summary
     }
