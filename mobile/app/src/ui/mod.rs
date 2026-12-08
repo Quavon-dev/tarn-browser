@@ -584,6 +584,9 @@ fn dispatch(ui: Ui, effects: Vec<Effect>) {
             }),
             Effect::PagePost(install_id, kind, json) => extensions::post(install_id, kind, json),
             Effect::PageServers(install_id, servers) => extensions::servers(&install_id, servers),
+            Effect::RulesDue(profile) => {
+                drop(set_timeout(browser_core::tarn_ext::runtime::RULES_DELAY, move || ui.act(|s| s.rules_due(profile, Instant::now()))));
+            }
             Effect::Open(url) => {
                 spawn(async move {
                     let _ = open_url(url).await;

@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use engine::tarn_ext::{FrameNav, PageKind, World, WorldScripts};
 use shield::ShieldLevel;
@@ -142,12 +142,10 @@ pub enum Effect<P> {
     ActionChanged(Id),
     /// An install's content scripts changed: the shell gives the profile's views `Runtime::scripts` again.
     ScriptsChanged(Id),
-    /// An install's network rules changed: the shell applies `Runtime::update_rules` again, then
-    /// carries out `then`, the reply of the call that changed them.
-    RulesChanged {
-        profile: Id,
-        then: Vec<Effect<P>>,
-    },
+    /// An install's network rules changed: after `RULES_DELAY` the shell applies
+    /// `Runtime::update_rules` again, then carries out `Runtime::rules_applied`. Changes until then
+    /// join this one.
+    RulesChanged(Id),
     /// Shows a notification of the extension named `source`, replacing one with the same `id`;
     /// a click or dismissal goes to `Runtime::notification_event`.
     Notify {
@@ -246,11 +244,15 @@ pub struct Runtime<P, I = ()> {
     profiles: HashMap<Id, Profile<P, I>>,
     expiry: Option<Instant>,
     expected: HashMap<(Id, String), Reason>,
+    rules_due: HashMap<Id, Vec<Effect<P>>>,
 }
+
+/// How long a burst of rule changes gathers before the shell applies them once.
+pub const RULES_DELAY: Duration = Duration::from_millis(300);
 
 impl<P, I> Default for Runtime<P, I> {
     fn default() -> Self {
-        Runtime { session: Session::default(), profiles: HashMap::new(), expiry: None, expected: HashMap::new() }
+        Runtime { session: Session::default(), profiles: HashMap::new(), expiry: None, expected: HashMap::new(), rules_due: HashMap::new() }
     }
 }
 
@@ -602,7 +604,9 @@ impl<P, I: Clone> Runtime<P, I> {
                     package.rules = p.router.dnr_rules(&install_id)?;
                     l.package = Rc::new(package);
                     let then = self.effects(profile, reply.map(|r| *r).into_iter().collect());
-                    Some(Effect::RulesChanged { profile, then })
+                    let first = !self.rules_due.contains_key(&profile);
+                    self.rules_due.entry(profile).or_default().extend(then);
+                    first.then_some(Effect::RulesChanged(profile))
                 }
                 Out::Notify { install_id, id, source, title, message } => Some(Effect::Notify { profile, install_id, id, source, title, message }),
                 Out::Unnotify { install_id, id } => Some(Effect::Unnotify { profile, install_id, id }),
@@ -928,6 +932,11 @@ impl<P, I: Clone> Runtime<P, I> {
             self.expiry = self.session.next_expiry(now);
         }
         (effects, expired)
+    }
+
+    /// The replies held since `Effect::RulesChanged`, once the shell has applied the rules.
+    pub fn rules_applied(&mut self, profile: Id) -> Vec<Effect<P>> {
+        self.rules_due.remove(&profile).unwrap_or_default()
     }
 
     pub fn action(&self, profile: Id, install_id: &str, tab: Option<u64>) -> Option<ActionState> {
@@ -1268,8 +1277,15 @@ mod tests {
         let add = r#"{"id":1,"call":"declarativeNetRequest.updateSessionRules","args":[{"addRules":[{"id":1,"action":{"type":"block"},"condition":{"urlFilter":"||ads.test^"}}]}]}"#;
         let effects = rt.handle(1, &sender, add, &Call { tabs: &[], store: None, policy: &open, now });
         assert!(effects.iter().all(|e| !matches!(e, Effect::Post { .. })), "the reply waits");
-        assert!(effects.iter().any(|e| matches!(e, Effect::RulesChanged { profile: 1, then } if matches!(then.as_slice(), [Effect::Post { .. }]))));
+        assert!(matches!(effects.as_slice(), [Effect::RulesChanged(1)]));
+        let again = add.replace(r#""id":1,"call""#, r#""id":2,"call""#).replace("[{\"id\":1,", "[{\"id\":2,");
+        assert!(
+            rt.handle(1, &sender, &again, &Call { tabs: &[], store: None, policy: &open, now }).is_empty(),
+            "a change before the rules are applied joins the first"
+        );
         assert!(rt.update_rules(1, &open, now).is_some());
+        assert!(matches!(rt.rules_applied(1).as_slice(), [Effect::Post { .. }, Effect::Post { .. }]), "both replies follow the rules");
+        assert!(rt.rules_applied(1).is_empty());
         assert!(rt.rules(1).unwrap()["bb"].contains("block"));
         let locked = Policy { level: ShieldLevel::Lockdown, ..open };
         assert!(rt.handle(1, &sender, add, &Call { tabs: &[], store: None, policy: &locked, now }).is_empty());

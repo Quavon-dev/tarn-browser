@@ -565,10 +565,7 @@ impl<D: Platform> Shell<D> {
                         ext::set_scripts(&store_id, self.ext.rt.scripts(profile));
                     }
                 }
-                runtime::Effect::RulesChanged { profile, then } => {
-                    self.push_rules(profile, now);
-                    effects.extend(self.carry(then, now));
-                }
+                runtime::Effect::RulesChanged(profile) => effects.push(Effect::RulesDue(profile)),
                 runtime::Effect::RunScript { profile, install_id, tab, run, request } => {
                     let Some(world) = World::for_install(&install_id) else { continue };
                     let key = TabKey { private: false, id: tab as Id };
@@ -789,6 +786,13 @@ impl<D: Platform> Shell<D> {
 
     pub fn has_extensions(&self) -> bool {
         self.ext.rt.has_installs()
+    }
+
+    /// Applies the network rules changed since `Effect::RulesDue`, then answers the calls that changed them.
+    pub fn rules_due(&mut self, profile: Id, now: Instant) -> Vec<Effect> {
+        self.push_rules(profile, now);
+        let replies = self.ext.rt.rules_applied(profile);
+        self.carry(replies, now)
     }
 
     /// Stops idle background pages and renews the network rules when a Once answer ends.

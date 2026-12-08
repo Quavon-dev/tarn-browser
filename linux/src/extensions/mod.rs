@@ -336,9 +336,13 @@ fn carry_out(effects: Effects) {
             Effect::ReloadTab { profile, tab } => with(|rt| note(rt, Note::ReloadTab { profile, tab })),
             Effect::ActionChanged(_) => with(|rt| note(rt, Note::Changed)),
             Effect::ScriptsChanged(profile) => with(|rt| rt.push(profile)),
-            Effect::RulesChanged { profile, then } => {
-                with(|rt| rt.push_rules(profile));
-                carry_out(then);
+            Effect::RulesChanged(profile) => {
+                webkit6::glib::timeout_add_local_once(runtime::RULES_DELAY, move || {
+                    carry_out(with(|rt| {
+                        rt.push_rules(profile);
+                        rt.rt.rules_applied(profile)
+                    }))
+                });
             }
             Effect::OpenSidePanel { profile, install_id } => with(|rt| note(rt, Note::OpenSidePanel { profile, install: install_id })),
             Effect::Notify { profile, install_id, id, source, title, message } => {

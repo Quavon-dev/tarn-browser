@@ -155,6 +155,8 @@ pub enum Effect {
     Open(String),
     PagePost(String, engine::tarn_ext::PageKind, String),
     PageServers(String, Value),
+    /// After `runtime::RULES_DELAY`, the UI calls `Shell::rules_due` for this profile.
+    RulesDue(Id),
     /// One batch of a page's text for the device's translator.
     Translate {
         key: TabKey,
