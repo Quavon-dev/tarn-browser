@@ -121,6 +121,7 @@ impl Player {
 pub struct AutoPip {
     entered: HashSet<TabKey>,
     screen: Vec<TabKey>,
+    in_pip: HashSet<TabKey>,
 }
 
 impl AutoPip {
@@ -130,6 +131,7 @@ impl AutoPip {
     pub fn screen(&mut self, now: Vec<TabKey>) -> (Vec<TabKey>, Vec<TabKey>) {
         let left = self.screen.iter().copied().filter(|k| !now.contains(k)).collect();
         let back = now.iter().copied().filter(|k| self.entered.remove(k)).collect();
+        self.in_pip.retain(|k| !now.contains(k));
         self.screen = now;
         (left, back)
     }
@@ -146,19 +148,21 @@ impl AutoPip {
 
     /// True once for a tab Tarn moved into Picture in Picture: on its return, or when it goes.
     pub fn take(&mut self, key: TabKey) -> bool {
+        self.in_pip.remove(&key);
         self.entered.remove(&key)
     }
 
-    /// `key`'s media answered `state`: true when a video Tarn moved into Picture in Picture came
-    /// back still playing, as the Picture in Picture window's button to return does, so its tab
-    /// should show. Closing that window pauses the video, which shows nothing.
+    /// `key`'s media answered `state`: true when a video in Picture in Picture, moved there by
+    /// Tarn or by the page, came back still playing, as the Picture in Picture window's button to
+    /// return does, so its tab should show. Closing that window pauses the video, which shows nothing.
     pub fn returned(&mut self, key: TabKey, state: Option<&MediaState>) -> bool {
         match state {
-            Some(state) if !state.pip && self.entered.contains(&key) => {
-                self.entered.remove(&key);
-                state.playing
+            Some(state) if state.pip => {
+                self.in_pip.insert(key);
+                false
             }
-            _ => false,
+            Some(state) => (self.entered.remove(&key) | self.in_pip.remove(&key)) && state.playing,
+            None => false,
         }
     }
 }
@@ -188,6 +192,23 @@ mod tests {
         assert!(!pip.answered(key(3), "pip", false));
         assert!(!pip.returned(key(3), state(false, "Film").as_ref()), "closed: the video paused");
         assert!(!pip.returned(key(2), state(true, "Song").as_ref()), "a tab Tarn did not move");
+    }
+
+    #[test]
+    fn a_video_the_page_moved_into_picture_in_picture_brings_its_tab_back_too() {
+        let mut pip = AutoPip::default();
+        let shown = MediaState { pip: true, ..state(true, "Film").unwrap() };
+        assert!(!pip.returned(key(1), Some(&shown)), "the page's own button moved it");
+        assert!(pip.returned(key(1), state(true, "Film").as_ref()), "back inline, still playing");
+        assert!(!pip.returned(key(1), state(true, "Film").as_ref()), "answered once");
+        assert!(!pip.returned(key(2), Some(&shown)));
+        assert!(!pip.returned(key(2), state(false, "Film").as_ref()), "closed: the video paused");
+        assert!(!pip.returned(key(3), Some(&shown)));
+        assert!(!pip.take(key(3)), "a video Tarn did not move does not come back out");
+        assert!(!pip.returned(key(3), state(true, "Film").as_ref()), "its tab went");
+        assert!(!pip.returned(key(4), Some(&shown)));
+        pip.screen(vec![key(4)]);
+        assert!(!pip.returned(key(4), state(true, "Film").as_ref()), "its tab is on screen already");
     }
 
     #[test]

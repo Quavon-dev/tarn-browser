@@ -100,6 +100,8 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
+- Picture in Picture's Back to Tab button on macOS, Windows, iOS and Android takes you back to the
+  video's tab also when the site's own button put the video there, as on YouTube.
 - Tarn 0.2.0 no longer crashes at start on Linux.
 - An extension's popup and pages open again after you allow it every server in Settings ›
   Extensions.
