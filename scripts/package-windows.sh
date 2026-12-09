@@ -4,7 +4,7 @@
 # Collects Tarn, the CEF runtime it loads from its own folder and the licence texts into DIR (Git
 # Bash on Windows, with the Windows SDK and MSVC tools installed). tarn.exe is CEF's bootstrap
 # launcher, which starts the Chromium sandbox and loads Tarn from tarn.dll (target/release/app_dll.dll);
-# it gets Tarn's icon, manifest and the 8 MiB main-thread stack the development tarn.exe links with.
+# it gets Tarn's icon, name and version, manifest and the 8 MiB main-thread stack the development tarn.exe links with.
 # Unsigned: sign tarn.exe and tarn.dll with the same certificate, or the launcher refuses the DLL.
 set -euo pipefail
 cef="${CEF_PATH:?CEF_PATH must name the unpacked windows64 CEF build}"
@@ -20,8 +20,10 @@ crt="$( { find "/c/Program Files/Microsoft Visual Studio" "/c/Program Files (x86
 [ -n "$crt" ] || { echo "package-windows.sh: vcruntime140.dll not found in the Visual Studio redistributables" >&2; exit 1; }
 rm -rf "$dest"
 mkdir -p "$dest"
+version="${TARN_BUILD_VERSION:-$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' Cargo.toml)}"
+[ -n "$version" ] || { echo "package-windows.sh: no version in TARN_BUILD_VERSION or Cargo.toml" >&2; exit 1; }
 cp "$cef/bootstrap.exe" "$dest/tarn.exe"
-powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w scripts/set-exe-icon.ps1)" -Exe "$(cygpath -w "$dest/tarn.exe")" -Icon "$(cygpath -w packaging/windows/tarn.ico)"
+powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w scripts/set-exe-icon.ps1)" -Exe "$(cygpath -w "$dest/tarn.exe")" -Icon "$(cygpath -w packaging/windows/tarn.ico)" -Version "$version"
 cp target/release/app_dll.dll "$dest/tarn.dll"
 cp target/release/tarn-cli-bridge.exe "$dest/"
 cp "$crt" "$dest/"
