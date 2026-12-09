@@ -20,7 +20,7 @@ crt="$( { find "/c/Program Files/Microsoft Visual Studio" "/c/Program Files (x86
 [ -n "$crt" ] || { echo "package-windows.sh: vcruntime140.dll not found in the Visual Studio redistributables" >&2; exit 1; }
 rm -rf "$dest"
 mkdir -p "$dest"
-version="${TARN_BUILD_VERSION:-$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' Cargo.toml)}"
+version="${TARN_BUILD_VERSION:-$(tr -d '\r' < Cargo.toml | sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p')}"
 [ -n "$version" ] || { echo "package-windows.sh: no version in TARN_BUILD_VERSION or Cargo.toml" >&2; exit 1; }
 cp "$cef/bootstrap.exe" "$dest/tarn.exe"
 powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w scripts/set-exe-icon.ps1)" -Exe "$(cygpath -w "$dest/tarn.exe")" -Icon "$(cygpath -w packaging/windows/tarn.ico)" -Version "$version"
