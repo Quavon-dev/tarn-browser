@@ -12,7 +12,7 @@ cssparser = { version = "=0.38.0", default-features = false }
 engine.workspace = true
 psl = "=2.1.252"
 import.workspace = true
-serde = { version = "=1.0.229", features = ["derive"] }
+serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
 ring = "=0.17.14"
 sha2 = "=0.11.1"
