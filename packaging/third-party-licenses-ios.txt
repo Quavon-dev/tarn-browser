@@ -21162,7 +21162,7 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
   defined by the Mozilla Public License, v. 2.0.
 
 =====
-ecdsa 0.17.0
+ecdsa 0.17.1
 Licence: Apache-2.0 OR MIT
 Source: https://github.com/RustCrypto/signatures
 
