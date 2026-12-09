@@ -12,7 +12,7 @@ shield.workspace = true
 base64 = "=0.22.1"
 ed25519-dalek = "=3.0.0"
 getrandom = "=0.3.4"
-serde = { version = "=1.0.229", features = ["derive"] }
+serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
 
 [dev-dependencies]
