@@ -6,6 +6,8 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-08
+
 ### Added
 
 - Extensions can run scripts and style sheets in a page's frames (`frameIds`, `allFrames`) where you
@@ -2238,7 +2240,8 @@ All notable changes to Tarn are documented in this file. The format is based on
 - One address field for URLs, search, open tabs and app actions, with configurable shortcuts.
 - Split View, link peek, tab groups, pinned tabs that remember their page and sleeping tabs.
 
-[Unreleased]: https://github.com/Quavon-dev/tarn-browser/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/Quavon-dev/tarn-browser/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/Quavon-dev/tarn-browser/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Quavon-dev/tarn-browser/compare/v0.1.9...v0.2.0
 [0.1.9]: https://github.com/Quavon-dev/tarn-browser/compare/v0.1.8...v0.1.9
 [0.1.8]: https://github.com/Quavon-dev/tarn-browser/compare/v0.1.7...v0.1.8
