@@ -806,6 +806,7 @@ impl Browser {
             cx.on_next_frame(window, |_, _, cx| cx.notify());
             if !window.is_window_active() {
                 b.toolbar_peek = false;
+                b.toolbar_pointer_at = None;
             }
             if window.is_window_active() {
                 // Animations in every window stood still while Tarn was in the background.
