@@ -104,7 +104,7 @@ Every pull request that changes what users see or how Tarn protects them adds an
 `## [Unreleased]` in [`CHANGELOG.md`](CHANGELOG.md): `Added`, `Changed`, `Fixed`, `Removed`, and
 `Security` for every security fix, named by what it protects against. The release workflow
 publishes each version's section as its release notes; an automatic Chromium update, which has no
-section, gets a generated Security note followed by the entries under `[Unreleased]`.
+section, gets a generated Security note followed by the entries not yet in a published release.
 
 ## Commits
 

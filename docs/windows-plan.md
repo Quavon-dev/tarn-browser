@@ -467,10 +467,16 @@ If item 1 fails, the fallback is a sidebar in its own WebView2 with the stricter
   alone from Google once the user agrees, bounded by threat model S32. Still needed: Widevine's licence for Tarn
   from Google; the Verified Media Path signature on the Chromium binaries, which Netflix and others
   are reported to require on desktop, not yet checked (`AGENTS.md` hard rule 7, "Signing in CI");
-  CEF's Widevine loader wired to that one-component install; and a check that the pinned CEF
-  build plays the codecs these services send (CEF's standard builds are reported to leave out H.264
-  and AAC; not checked for the pinned build). On macOS such a site can meanwhile be opened in a
-  WebKit tab, whose FairPlay module comes with the system.
+  CEF's Widevine loader wired to that one-component install; and the H.264 and AAC codecs these
+  services send, which the pinned CEF build lacks (next entry). On macOS such a site can meanwhile
+  be opened in a WebKit tab, whose FairPlay module comes with the system.
+- **H.264 and AAC, not planned.** The prebuilt CEF that `scripts/fetch-cef.sh` downloads is built
+  without Chromium's proprietary codecs, so Chromium tabs on Windows and macOS play no H.264 video
+  and no AAC audio; a site that sends only these shows its player's error. Checked with CEF 158 on
+  macOS: `canPlayType` and Media Source report both unsupported, an H.264/AAC MP4 fails with
+  `MEDIA_ERR_SRC_NOT_SUPPORTED`, and VP9 plays. Turning them on needs a CEF that Tarn builds itself,
+  and a decoder Tarn ships carries the H.264 and AAC patent licences; Tarn does neither for now. On
+  macOS such a site plays in a WebKit tab, which decodes through the system.
 - **GPUI Windows maturity:** fewer users than macOS; IME and accessibility (UI Automation) gaps
   may block release.
 - **Code-signing cost and SmartScreen reputation** for an unfunded open-source project.
