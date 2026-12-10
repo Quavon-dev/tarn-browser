@@ -93,6 +93,7 @@ impl Browser {
 
     fn peek_pointer(&mut self, x: f32, y: f32, pressed: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.hover_card_pointer(x, cx);
+        self.toolbar_pointer(x, y, cx);
         if !self.peek_enabled() {
             return;
         }
@@ -106,6 +107,16 @@ impl Browser {
         if self.peek.hover.moved(x, y, pressed || cx.has_active_drag(), reach, CARD_TOP..height, Instant::now()) {
             self.peek.origin = Some((window.bounds(), window.display(cx).map(|d| d.id())));
             self.schedule_peek(cx);
+        }
+    }
+
+    fn toolbar_pointer(&mut self, x: f32, y: f32, cx: &mut Context<Self>) {
+        let left = (self.sidebar_width + SIDEBAR_MARGIN) * self.sidebar_shown();
+        let bar = if self.toolbar_peek { TOOLBAR_HEIGHT } else { self.toolbar_strip() };
+        let peek = self.toolbar_hides() && browser_core::hover::top_bar(self.toolbar_peek, (x, y), left, bar);
+        if peek != self.toolbar_peek {
+            self.toolbar_peek = peek;
+            cx.notify();
         }
     }
 

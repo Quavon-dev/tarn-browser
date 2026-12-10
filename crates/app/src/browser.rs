@@ -389,6 +389,8 @@ pub struct Browser {
     pub(crate) strip_hovered: Option<TabKey>,
     pub(crate) strip_scroll: gpui::ScrollHandle,
     pub(crate) strip_revealed: Option<TabKey>,
+    /// The pointer is at the window's top edge, which shows the bar Hide Toolbar folds away.
+    pub(crate) toolbar_peek: bool,
     pub(crate) strip_width: gpui::Pixels,
     /// Whether the pointer has left the window since it last moved in it.
     pub(crate) pointer_away: bool,
@@ -680,6 +682,7 @@ impl Browser {
             strip_hovered: None,
             strip_scroll: gpui::ScrollHandle::new(),
             strip_revealed: None,
+            toolbar_peek: false,
             strip_width: gpui::px(0.),
             pointer_away: false,
             hang: Default::default(),

@@ -57,6 +57,8 @@ pub const COMPACT_TOOLBAR: Switch = Switch { key: "compact_toolbar", default: fa
 pub const SIDEBAR_TOOLBAR: Switch = Switch { key: "sidebar_toolbar", default: true };
 /// The sidebar stays hidden and slides in over the page at the window's left edge.
 pub const AUTO_HIDE_SIDEBAR: Switch = Switch { key: "auto_hide_sidebar", default: false };
+/// The bar above the page stays hidden and comes back at the window's top edge.
+pub const HIDE_TOOLBAR: Switch = Switch { key: "hide_toolbar", default: false };
 
 /// Where the address field sits (Settings › Appearance › Design), kept in `SIDEBAR_TOOLBAR` and
 /// `COMPACT_TOOLBAR`.
@@ -254,7 +256,7 @@ pub fn accented(tokens: Tokens, store: &Store) -> Tokens {
 
 /// The settings that say only how Tarn looks. Android's private space runs in a process with a
 /// store of its own, which takes these from the main store when it opens (`looks`, `take_looks`).
-pub const LOOKS: [&str; 22] = [
+pub const LOOKS: [&str; 23] = [
     crate::layout::SETTING,
     crate::layout::TABS_SETTING,
     ORIGINAL_LOGO.key,
@@ -264,6 +266,7 @@ pub const LOOKS: [&str; 22] = [
     COMPACT_TOOLBAR.key,
     SIDEBAR_TOOLBAR.key,
     AUTO_HIDE_SIDEBAR.key,
+    HIDE_TOOLBAR.key,
     ACCENT,
     crate::theme::DARK_SETTING,
     crate::theme::LIGHT_SETTING,
@@ -337,6 +340,7 @@ mod tests {
         let store = Store::open_in_memory().unwrap();
         assert_eq!(ToolbarDesign::of(&store), ToolbarDesign::Sidebar);
         assert!(!AUTO_HIDE_SIDEBAR.on(&store));
+        assert!(!HIDE_TOOLBAR.on(&store));
         for design in ToolbarDesign::ALL {
             design.switches().into_iter().for_each(|(switch, on)| assert!(switch.set(&store, on)));
             assert_eq!(ToolbarDesign::of(&store), design);

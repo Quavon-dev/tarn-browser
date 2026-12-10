@@ -73,6 +73,7 @@ pub enum Command {
     GesturesBar,
     TabDeck,
     AutoHideSidebar,
+    HideToolbar,
     CompactToolbar,
     SidebarToolbar,
     SidebarChats,
@@ -161,7 +162,7 @@ pub enum Command {
     OpenSnippets,
 }
 
-pub const COMMANDS: [(&str, &str, Command); 108] = [
+pub const COMMANDS: [(&str, &str, Command); 109] = [
     ("Settings", "preferences options", Command::Settings),
     ("Open File\u{2026}", "local disk html pdf image text document view", Command::OpenFile),
     ("New Tab Group", "group", Command::NewGroup),
@@ -184,6 +185,7 @@ pub const COMMANDS: [(&str, &str, Command); 108] = [
     ("Gestures Bar", "layout bottom swipe trackpad tabs", Command::GesturesBar),
     ("Show Tab Deck", "overview all tabs cards grid", Command::TabDeck),
     ("Auto-Hide Sidebar", "floating", Command::AutoHideSidebar),
+    ("Hide Toolbar", "address bar top classic full page", Command::HideToolbar),
     ("Compact Toolbar", "toggle address", Command::CompactToolbar),
     ("Toolbar in Sidebar", "address navigation back forward layout", Command::SidebarToolbar),
     ("Chats in Sidebar", "assistant ai conversations show hide", Command::SidebarChats),
