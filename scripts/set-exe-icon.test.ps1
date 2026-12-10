@@ -52,6 +52,19 @@ $first.Name = 30001
 $first.Language = 0
 Expect 'the first image is written' $true (Same ([TarnIcon]::Read($exe, 3, $first)) $images[0])
 
+[TarnIcon]::SetVersion($exe, '1.2.3.45')
+$info = [Diagnostics.FileVersionInfo]::GetVersionInfo($exe)
+Expect 'Task Manager names it Tarn' $true ($info.FileDescription -eq 'Tarn' -and $info.ProductName -eq 'Tarn')
+Expect 'the version strings are written' $true ($info.FileVersion -eq '1.2.3.45' -and $info.ProductVersion -eq '1.2.3.45' -and $info.OriginalFilename -eq 'tarn.exe')
+Expect 'the version numbers are written' $true ($info.FileMajorPart -eq 1 -and $info.FileMinorPart -eq 2 -and $info.FileBuildPart -eq 3 -and $info.FilePrivatePart -eq 45)
+Expect 'one version resource stays' $true ([TarnIcon]::Names($exe, 16).Count -eq 1)
+[TarnIcon]::SetVersion($exe, '0.2.0')
+Expect 'a three-part version is written' $true ([Diagnostics.FileVersionInfo]::GetVersionInfo($exe).FileVersion -eq '0.2.0')
+Expect 'icons stay after the version is written' $true ([TarnIcon]::Groups($exe).Count -eq $after.Count)
+Expect 'a version that is no number is refused' $true (Throws { [TarnIcon]::VersionInfo('1.2.x') } '*not 1.2.3*')
+Expect 'a version with a line break is refused' $true (Throws { [TarnIcon]::VersionInfo("1.2.3`n") } '*not 1.2.3*')
+Expect 'a version number above 65535 is refused' $true (Throws { [TarnIcon]::VersionInfo('1.2.65536') } '*too large*')
+
 Expect 'a file that is no icon is refused' $true (Throws { [TarnIcon]::Images([byte[]](1, 2, 3, 4, 5, 6), [ref]$group) } '*not an .ico file*')
 $short = [IO.File]::ReadAllBytes($ico)[0..199]
 Expect 'a cut-off icon is refused' $true (Throws { [TarnIcon]::Images([byte[]]$short, [ref]$group) } '*outside the .ico file*')
