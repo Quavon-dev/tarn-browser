@@ -389,6 +389,11 @@ pub struct Browser {
     pub(crate) strip_hovered: Option<TabKey>,
     pub(crate) strip_scroll: gpui::ScrollHandle,
     pub(crate) strip_revealed: Option<TabKey>,
+    /// The pointer is at the window's top edge, which shows the bar Hide Toolbar folds away.
+    pub(crate) toolbar_peek: bool,
+    /// Whether the bar was folded at the last frame, so a change restarts the guarded controls' wait.
+    pub(crate) toolbar_folded: bool,
+    pub(crate) toolbar_pointer_at: Option<(f32, f32)>,
     pub(crate) strip_width: gpui::Pixels,
     /// Whether the pointer has left the window since it last moved in it.
     pub(crate) pointer_away: bool,
@@ -680,6 +685,9 @@ impl Browser {
             strip_hovered: None,
             strip_scroll: gpui::ScrollHandle::new(),
             strip_revealed: None,
+            toolbar_peek: false,
+            toolbar_folded: false,
+            toolbar_pointer_at: None,
             strip_width: gpui::px(0.),
             pointer_away: false,
             hang: Default::default(),
@@ -796,6 +804,10 @@ impl Browser {
             // A Chromium page's window takes the keyboard as this one gives it up; AppKit names
             // the new key window only after this call.
             cx.on_next_frame(window, |_, _, cx| cx.notify());
+            if !window.is_window_active() {
+                b.toolbar_peek = false;
+                b.toolbar_pointer_at = None;
+            }
             if window.is_window_active() {
                 // Animations in every window stood still while Tarn was in the background.
                 crate::shared::others(cx, |_, _, cx| cx.notify());

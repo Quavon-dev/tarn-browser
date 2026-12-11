@@ -74,6 +74,12 @@ impl Hover {
     }
 }
 
+/// Whether the hidden bar above the page shows after a pointer move to `(x, y)`: it comes back at
+/// the top edge right of `left`, and goes once the pointer is more than `GRACE` below its height.
+pub fn top_bar(shown: bool, (x, y): (f32, f32), left: f32, bar: f32) -> bool {
+    if shown { (0. ..bar + GRACE).contains(&y) } else { x >= left && (0. ..EDGE_WIDTH).contains(&y) }
+}
+
 /// Which row the pointer rests on and since when; the card shows once it has rested `CARD_DELAY`.
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
 pub struct Rest {
@@ -117,6 +123,18 @@ pub fn card_lines(url: &str, sleeping: bool, muted: bool) -> (String, String) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_hidden_top_bar_comes_back_at_the_top_edge_and_goes_below_it() {
+        use super::top_bar;
+        assert!(top_bar(false, (300., 2.), 250., 40.));
+        assert!(!top_bar(false, (200., 2.), 250., 40.), "over the sidebar");
+        assert!(!top_bar(false, (300., 30.), 250., 40.));
+        assert!(top_bar(true, (300., 50.), 250., 40.), "within the grace below the bar");
+        assert!(top_bar(true, (100., 10.), 250., 40.), "over the sidebar once shown");
+        assert!(!top_bar(true, (300., 70.), 250., 40.));
+        assert!(!top_bar(true, (300., -5.), 250., 40.), "left the window upwards");
+    }
+
     use super::*;
 
     const REACH: f32 = 300.;

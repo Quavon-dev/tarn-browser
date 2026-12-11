@@ -136,7 +136,7 @@ actions!(
     ]
 );
 actions!(tarn, [AboutTarn, CheckForUpdates, RestartToUpdate, HideTarn, HideOthers, ShowAll, ToggleFullScreen, NewChromiumWindow, NewWindow]);
-actions!(tarn, [NewGroup, ToggleLibrary, BookmarkTab, BookmarkAllTabs, ToggleAutoHideSidebar, ToggleDownloads]);
+actions!(tarn, [NewGroup, ToggleLibrary, BookmarkTab, BookmarkAllTabs, ToggleAutoHideSidebar, ToggleHideToolbar, ToggleDownloads]);
 actions!(tarn, [Tab1, Tab2, Tab3, Tab4, Tab5, Tab6, Tab7, Tab8, LastTab, NextTab, PreviousTab, RecentTab, RecentTabBack, BurnerTab]);
 actions!(tarn, [CloseWindow, StopLoading, ReloadFromOrigin, NewPrivateWindow, NewBurnerWindow, SetUpTarn]);
 actions!(tarn, [MakeLiveFolder, OpenLiveSource, StopLiveFolder]);
@@ -168,6 +168,7 @@ pub(crate) fn command_action(command: browser_core::palette::Command) -> Option<
         C::GesturesBar => &ToggleGesturesBar,
         C::TabDeck => &ToggleTabDeck,
         C::AutoHideSidebar => &ToggleAutoHideSidebar,
+        C::HideToolbar => &ToggleHideToolbar,
         C::CompactToolbar => &ToggleCompactToolbar,
         C::SidebarToolbar => &ToggleSidebarToolbar,
         C::SidebarChats => &ToggleSidebarChats,
@@ -305,6 +306,7 @@ impl Browser {
         root = self.root_late_actions(root, cx);
         self.model.seen();
         self.model.loose_first = self.tab_placement == browser_core::layout::TabPlacement::Side;
+        self.settle_toolbar();
         let shown = self.sidebar_shown();
         // A list taken away under the pointer sends no hover-out.
         if shown < 1. {
@@ -531,7 +533,8 @@ impl Browser {
             .on_action(cx.listener(|b, _: &BookmarkAllTabs, _, cx| b.bookmark_all_tabs(cx)))
             .on_action(cx.listener(|b, _: &library::SaveSnapshot, w, cx| b.save_snapshot(w, cx)))
             .on_action(cx.listener(|b, _: &library::RestoreSnapshot, w, cx| b.open_library(library::Page::Snapshots, None, w, cx)))
-            .on_action(cx.listener(|b, _: &ToggleAutoHideSidebar, _, cx| b.set_pref(prefs::Pref::AutoHideSidebar, !b.pref(prefs::Pref::AutoHideSidebar), cx)));
+            .on_action(cx.listener(|b, _: &ToggleAutoHideSidebar, _, cx| b.set_pref(prefs::Pref::AutoHideSidebar, !b.pref(prefs::Pref::AutoHideSidebar), cx)))
+            .on_action(cx.listener(|b, _: &ToggleHideToolbar, _, cx| b.set_pref(prefs::Pref::HideToolbar, !b.pref(prefs::Pref::HideToolbar), cx)));
         indexed_actions!(root, cx, select_tab: Tab1 => 1, Tab2 => 2, Tab3 => 3, Tab4 => 4, Tab5 => 5, Tab6 => 6, Tab7 => 7, Tab8 => 8, LastTab => 9);
         indexed_actions!(root, cx, cycle_tab: NextTab => true, PreviousTab => false);
         indexed_actions!(root, cx, recent_tab: RecentTab => true, RecentTabBack => false);

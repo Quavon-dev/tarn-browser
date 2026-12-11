@@ -6,6 +6,12 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- macOS, Windows: Hide Toolbar, in the View menu, the command palette and Settings › Appearance,
+  hides the bar above the page in the classic layout while the sidebar is shown. It comes back
+  while the pointer is at the window's top edge or the address field is open (#246).
+
 ## [0.3.0] - 2026-12-08
 
 ### Added

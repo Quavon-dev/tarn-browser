@@ -268,6 +268,7 @@ impl Browser {
             self.pref(crate::prefs::Pref::SidebarChats),
             self.pref(crate::prefs::Pref::SidebarBookmarks),
             self.pref(crate::prefs::Pref::AutoHideSidebar),
+            self.pref(crate::prefs::Pref::HideToolbar),
             self.pref(crate::prefs::Pref::QuickLinks),
         )
             .hash(&mut hash);
@@ -464,6 +465,7 @@ impl Browser {
             view.item("Quick Links on Start Page", Box::new(crate::quick_links::ToggleQuickLinks), None, self.pref(crate::prefs::Pref::QuickLinks)),
             view.item("Compact Toolbar", Box::new(crate::ToggleCompactToolbar), None, compact),
             view.item("Auto-Hide Sidebar", Box::new(crate::ToggleAutoHideSidebar), None, auto_hide),
+            view.item("Hide Toolbar", Box::new(crate::ToggleHideToolbar), None, self.pref(crate::prefs::Pref::HideToolbar)),
             view.item("Glass Design", Box::new(crate::ToggleGlassDesign), None, self.core.themes.borrow().glass),
             MenuItem::separator(),
             view.action("Reload", crate::Reload),

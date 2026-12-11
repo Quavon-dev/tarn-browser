@@ -20,18 +20,17 @@ use crate::prefs::Pref;
 use crate::sidebar::SIDEBAR_MARGIN;
 
 pub fn render(b: &Browser, cx: &mut Context<Browser>) -> AnyElement {
-    let folded = if b.sidebar_chrome() { b.sidebar_shown() } else { 0. };
+    let folded = if b.sidebar_chrome() {
+        b.sidebar_shown()
+    } else if b.toolbar_hidden() {
+        1.
+    } else {
+        0.
+    };
     let lights = if b.lights_hidden() { 0. } else { TRAFFIC_LIGHT_INSET };
     let room = lights - (b.sidebar_width + SIDEBAR_MARGIN) * b.sidebar_shown();
     let inset = room.max(8.);
-    // The strip the folded toolbar leaves, which it shrinks towards so the page does not jump.
-    let strip = if b.devtools_on() {
-        TOOLBAR_HEIGHT
-    } else if cfg!(windows) {
-        CAPTION
-    } else {
-        SIDEBAR_MARGIN
-    };
+    let strip = b.toolbar_strip();
     let (bar, height) = if folded >= 1. {
         (div().justify_end().gap_2().pr_2().when(b.devtools_on(), |d| d.child(devtools(b, cx))).children(app_menu_button(b, cx)), strip)
     } else if b.pref(Pref::CompactToolbar) || b.pref(Pref::SidebarToolbar) {
@@ -68,6 +67,34 @@ impl Browser {
     /// Whether the sidebar holds the address field (Design: Sidebar).
     pub(crate) fn sidebar_chrome(&self) -> bool {
         self.pref(Pref::SidebarToolbar) && self.tab_placement == browser_core::layout::TabPlacement::Side
+    }
+
+    /// The strip the folded toolbar leaves, which it shrinks towards so the page does not jump.
+    pub(crate) fn toolbar_strip(&self) -> f32 {
+        if self.devtools_on() {
+            TOOLBAR_HEIGHT
+        } else if cfg!(windows) {
+            CAPTION
+        } else {
+            SIDEBAR_MARGIN
+        }
+    }
+
+    /// Whether Hide Toolbar applies: the address field sits above the page and the docked sidebar
+    /// holds the window's buttons and Back, Forward and Reload.
+    pub(crate) fn toolbar_hides(&self) -> bool {
+        self.pref(Pref::HideToolbar) && !self.sidebar_chrome() && self.nav_in_sidebar()
+    }
+
+    /// Whether the bar above the page is folded away now: not while the pointer is at the top edge,
+    /// the address field is open or something the bar opened is showing.
+    pub(crate) fn toolbar_hidden(&self) -> bool {
+        self.toolbar_hides()
+            && !self.toolbar_peek
+            && !self.inline_editing()
+            && self.menu_open == 0
+            && self.site_popover.window.is_none()
+            && !self.share_menu.is_open()
     }
 
     /// Whether the docked sidebar's top row holds the sidebar toggle, Back, Forward and Reload, in

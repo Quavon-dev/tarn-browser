@@ -1392,7 +1392,7 @@ impl SettingsWindow {
                                             s.prefs.get(Pref::CompactDensity),
                                             cx,
                                         ))
-                                        .child(last_row(self.pref_row(
+                                        .child(self.pref_row(
                                             false,
                                             Pref::AutoHideSidebar,
                                             "Hide sidebar automatically",
@@ -1404,6 +1404,17 @@ impl SettingsWindow {
                                                 ),
                                             ),
                                             s.prefs.get(Pref::AutoHideSidebar),
+                                            cx,
+                                        ))
+                                        .child(last_row(self.pref_row(
+                                            false,
+                                            Pref::HideToolbar,
+                                            "Hide toolbar",
+                                            (
+                                                "It comes back at the window's top edge.",
+                                                "While the sidebar is shown and the address field sits above the page, the bar above the page stays hidden until the pointer reaches the window's top edge or you open the address field.",
+                                            ),
+                                            s.prefs.get(Pref::HideToolbar),
                                             cx,
                                         ))),
                                 )

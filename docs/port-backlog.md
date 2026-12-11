@@ -21,6 +21,21 @@ Reference: <files of the clients that have it, e.g. crates/app/...>.
 
 ## Open
 
+### Hide Toolbar (2026-12-10)
+
+What it does: with the address field above the page and the sidebar shown, the bar above the page
+stays hidden and comes back while the pointer is at the window's top edge or the address field is
+open. Off by default.
+Shared API: `browser_core::prefs::HIDE_TOOLBAR`, `browser_core::hover::top_bar`,
+`browser_core::palette::Command::HideToolbar`.
+Reference: `crates/app/src/toolbar.rs` (`toolbar_hides`, `toolbar_hidden`), `crates/app/src/peek.rs` (`toolbar_pointer`).
+
+- [x] macOS
+- [x] Windows
+- [ ] Linux — fold the bar in `linux/src/ui` while the switch is on and offer the palette command in `linux/src/ui/tools.rs`
+- [ ] iOS — the iPad Mac layout's toolbar in `mobile/app/src/ui/mac/toolbar.rs`, with a pointer at the top edge
+- [ ] Android — the same in `mobile/app/src/ui/mac/toolbar.rs`
+
 ### Dragging a finished download out of the downloads list (2026-12-07)
 
 What it does: a finished download whose file is still there can be dragged from the downloads list

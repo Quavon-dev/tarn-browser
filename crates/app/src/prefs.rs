@@ -25,6 +25,7 @@ pub enum Pref {
     HoverCards,
     PagePreviews,
     AutoHideSidebar,
+    HideToolbar,
     Gestures,
     ReduceMotion,
     Suggestions,
@@ -65,7 +66,7 @@ pub enum Pref {
 }
 
 impl Pref {
-    pub const ALL: [Pref; 51] = [
+    pub const ALL: [Pref; 52] = [
         Pref::CompactToolbar,
         Pref::SidebarToolbar,
         Pref::SidebarChats,
@@ -80,6 +81,7 @@ impl Pref {
         Pref::HoverCards,
         Pref::PagePreviews,
         Pref::AutoHideSidebar,
+        Pref::HideToolbar,
         Pref::Gestures,
         Pref::ReduceMotion,
         Pref::Suggestions,
@@ -135,6 +137,7 @@ impl Pref {
             Pref::HoverCards => browser_core::prefs::HOVER_CARDS.key,
             Pref::PagePreviews => browser_core::prefs::PAGE_PREVIEWS.key,
             Pref::AutoHideSidebar => "auto_hide_sidebar",
+            Pref::HideToolbar => browser_core::prefs::HIDE_TOOLBAR.key,
             Pref::Gestures => "gestures",
             Pref::ReduceMotion => "reduce_motion",
             Pref::Suggestions => browser_core::settings::SUGGESTIONS,
@@ -660,6 +663,7 @@ mod tests {
             (Pref::HoverCards, prefs::HOVER_CARDS),
             (Pref::CompactToolbar, prefs::COMPACT_TOOLBAR),
             (Pref::SidebarToolbar, prefs::SIDEBAR_TOOLBAR),
+            (Pref::HideToolbar, prefs::HIDE_TOOLBAR),
             (Pref::SidebarChats, prefs::SIDEBAR_CHATS),
             (Pref::SidebarBookmarks, prefs::SIDEBAR_BOOKMARKS),
             (Pref::FavoritesEverywhere, prefs::FAVORITES_EVERYWHERE),

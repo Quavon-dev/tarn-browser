@@ -93,6 +93,7 @@ impl Browser {
 
     fn peek_pointer(&mut self, x: f32, y: f32, pressed: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.hover_card_pointer(x, cx);
+        self.toolbar_pointer(x, y, cx);
         if !self.peek_enabled() {
             return;
         }
@@ -106,6 +107,32 @@ impl Browser {
         if self.peek.hover.moved(x, y, pressed || cx.has_active_drag(), reach, CARD_TOP..height, Instant::now()) {
             self.peek.origin = Some((window.bounds(), window.display(cx).map(|d| d.id())));
             self.schedule_peek(cx);
+        }
+    }
+
+    fn toolbar_pointer(&mut self, x: f32, y: f32, cx: &mut Context<Self>) {
+        self.toolbar_pointer_at = Some((x, y));
+        let left = (self.sidebar_width + SIDEBAR_MARGIN) * self.sidebar_shown();
+        let shown = !self.toolbar_hidden();
+        let bar = if shown { TOOLBAR_HEIGHT } else { self.toolbar_strip() };
+        let peek = self.toolbar_hides() && browser_core::hover::top_bar(shown, (x, y), left, bar);
+        if peek != self.toolbar_peek {
+            self.toolbar_peek = peek;
+            cx.notify();
+        }
+    }
+
+    /// Keeps the bar while the pointer is on it as whatever held it open goes, and restarts the
+    /// guarded controls' wait when the bar folds or unfolds and moves the page.
+    pub(crate) fn settle_toolbar(&mut self) {
+        let folded = self.toolbar_hidden();
+        if folded && !self.toolbar_folded && self.toolbar_pointer_at.is_some_and(|at| browser_core::hover::top_bar(true, at, 0., TOOLBAR_HEIGHT)) {
+            self.toolbar_peek = true;
+            return;
+        }
+        if folded != self.toolbar_folded {
+            self.toolbar_folded = folded;
+            self.layout_changed();
         }
     }
 
