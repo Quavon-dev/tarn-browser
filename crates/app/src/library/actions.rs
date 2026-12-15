@@ -261,6 +261,9 @@ impl LibraryWindow {
                 self.close(true, window, cx);
             }
             Cmd::Rename(named) => self.begin_rename(named, window, cx),
+            Cmd::ToBar(id) => {
+                self.browser.update(cx, |b, cx| b.bookmark_to_top(id, cx)).ok();
+            }
             Cmd::Move(id, parent) => {
                 self.browser.update(cx, |b, cx| b.move_bookmark(id, parent, cx)).ok();
             }
@@ -330,6 +333,9 @@ impl LibraryWindow {
         let searching = !self.query.read(cx).text().trim().is_empty();
         if let Some(Named::Bookmark(id)) = named {
             let parent = b.bookmarks.iter().find(|bm| bm.id == id).and_then(|bm| bm.parent_id);
+            if parent.is_some() {
+                items.push(MenuItem::action("Move to Bookmarks Bar", Cmd::ToBar(id)));
+            }
             let mut folders = vec![MenuItem::action("Bookmarks", Cmd::Move(id, None)).checked(parent.is_none()).enabled(parent.is_some())];
             folders.extend(
                 bookmarks::move_targets(&b.bookmarks, id)

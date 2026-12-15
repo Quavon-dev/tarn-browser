@@ -213,6 +213,7 @@ pub(crate) fn gpui_action(action: Shortcut) -> Option<&'static dyn Action> {
         S::BookmarkTab => &crate::BookmarkTab,
         S::ToggleLibrary => &crate::ToggleLibrary,
         S::ToggleDownloads => &crate::ToggleDownloads,
+        S::ToggleBookmarkBar => &crate::ToggleBookmarkBar,
         S::ManageBookmarks => &crate::menubar::ManageBookmarks,
         S::ShowHistory => &crate::menubar::ShowHistory,
         S::NewWindow => &crate::NewWindow,

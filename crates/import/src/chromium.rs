@@ -77,7 +77,11 @@ pub(crate) fn bookmarks(path: &Path) -> Result<Parsed<Bookmark>> {
         if let Some(Bookmark::Folder { title, children }) = roots.get(key).and_then(|n| node(n, 0, &mut out.skipped))
             && !children.is_empty()
         {
-            out.items.push(Bookmark::Folder { title, children });
+            if key == "bookmark_bar" {
+                out.items.extend(children);
+            } else {
+                out.items.push(Bookmark::Folder { title, children });
+            }
         }
     }
     Ok(out)
@@ -216,13 +220,7 @@ mod tests {
         let marks = bookmarks(&path).unwrap();
         assert_eq!(marks.skipped, 1);
         let url = |t: &str, u: &str| Bookmark::Url { title: t.into(), url: u.into() };
-        assert_eq!(
-            marks.items,
-            [Bookmark::Folder {
-                title: "Bookmarks Bar".into(),
-                children: vec![url("A", "https://a.test/"), Bookmark::Folder { title: "F".into(), children: vec![url("B", "https://b.test/")] }],
-            }]
-        );
+        assert_eq!(marks.items, [url("A", "https://a.test/"), Bookmark::Folder { title: "F".into(), children: vec![url("B", "https://b.test/")] }]);
     }
 
     #[test]

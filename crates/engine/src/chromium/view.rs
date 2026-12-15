@@ -2351,7 +2351,9 @@ struct Inner {
     #[cfg(windows)]
     radius: Cell<f64>,
     #[cfg(windows)]
-    clip: Cell<Option<(isize, i32, i32, i32)>>,
+    clip: Cell<Option<(isize, i32, i32, i32, i32, i32)>>,
+    #[cfg(windows)]
+    cutouts: RefCell<Vec<[f64; 4]>>,
     visible: Cell<bool>,
     /// The tab's window was shown through CEF once.
     #[cfg(target_os = "macos")]
@@ -2589,6 +2591,8 @@ impl WebView {
             radius: Cell::new(0.),
             #[cfg(windows)]
             clip: Cell::new(None),
+            #[cfg(windows)]
+            cutouts: RefCell::default(),
             visible: Cell::new(false),
             #[cfg(target_os = "macos")]
             shown: Cell::new(false),
@@ -3209,6 +3213,15 @@ impl WebView {
     }
 
     /// A frame that is already in place is not set again: the page would be laid out anew.
+    #[cfg(windows)]
+    pub fn set_menu_cutouts(&self, rects: &[[f64; 4]]) {
+        if self.0.cutouts.borrow().as_slice() != rects {
+            self.0.cutouts.replace(rects.to_vec());
+            self.0.clip.set(None);
+            self.relayout();
+        }
+    }
+
     pub fn set_frame(&self, x: f64, y: f64, width: f64, height: f64) {
         self.0.frame.set(Some((x, y, width, height)));
         self.relayout();
@@ -3238,9 +3251,25 @@ impl WebView {
                     crate::startup::frame_set(current.is_none_or(|(.., w, h)| (w, h) != (width, height)));
                     SetWindowPos(child, std::ptr::null_mut(), x, y, width, height, SWP_NOZORDER | SWP_NOACTIVATE);
                 }
-                let clip = (child as isize, width, height, diameter);
+                let clip = (child as isize, width, height, diameter, x, y);
                 if self.0.clip.replace(Some(clip)) != Some(clip) {
                     let region = if diameter > 0 { CreateRoundRectRgn(0, 0, width + 1, height + 1, diameter, diameter) } else { std::ptr::null_mut() };
+                    // Native CEF children paint over GPUI. Leave just the menu rectangles to the parent.
+                    use windows_sys::Win32::Graphics::Gdi::{CombineRgn, CreateRectRgn, RGN_DIFF};
+                    let mut region = region;
+                    for &[left, top, w, h] in self.0.cutouts.borrow().iter() {
+                        let (l, t, rw, rh) = host.pixels(left, top, w, h);
+                        if region.is_null() {
+                            region = CreateRectRgn(0, 0, width, height);
+                        }
+                        let hole = CreateRectRgn(l - x, t - y, l - x + rw, t - y + rh);
+                        if !hole.is_null() {
+                            if !region.is_null() {
+                                CombineRgn(region, region, hole, RGN_DIFF);
+                            }
+                            DeleteObject(hole);
+                        }
+                    }
                     if SetWindowRgn(child, region, 1) == 0 && !region.is_null() {
                         DeleteObject(region);
                         self.0.clip.set(None);

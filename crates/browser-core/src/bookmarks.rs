@@ -13,6 +13,30 @@ pub const RECENT: usize = 12;
 
 pub use crate::text::title_or_host;
 
+/// Keep the profile's saved order. Nested entries stay inside their folder.
+/// The library button reaches the rest without mounting an entire imported collection.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BarItem {
+    pub id: Id,
+    pub title: String,
+    pub url: Option<String>,
+}
+
+pub fn bar_items(marks: &[Bookmark]) -> Vec<BarItem> {
+    marks
+        .iter()
+        .filter(|m| m.parent_id.is_none())
+        .map(|m| {
+            let title = match &m.url {
+                Some(url) => title_or_host(&m.title, url),
+                None if m.title.trim().is_empty() => NEW_FOLDER.to_owned(),
+                None => crate::text::bounded_title(&m.title),
+            };
+            BarItem { id: m.id, title, url: m.url.clone() }
+        })
+        .collect()
+}
+
 pub fn find<'a>(bookmarks: &'a [Bookmark], url: &str) -> Option<&'a Bookmark> {
     bookmarks.iter().find(|b| b.url.as_deref() == Some(url))
 }
@@ -210,6 +234,38 @@ pub fn reading_list_pages(bookmarks: Vec<Bookmark>) -> Vec<Bookmark> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bar_keeps_root_order_and_leaves_children_inside_folders() {
+        let marks = [mark(4, None, None), mark(2, Some(4), None), mark(3, Some(2), Some("https://nested.test")), mark(1, None, Some("https://example.org/"))];
+        let items = bar_items(&marks);
+        assert_eq!(items.iter().map(|m| m.id).collect::<Vec<_>>(), [4, 1]);
+        assert_eq!(items[0].title, NEW_FOLDER);
+        assert_eq!(items[1].title, "example.org");
+        assert_eq!(items[1].url, marks[3].url);
+        assert!(bar_items(&[]).is_empty());
+    }
+
+    #[test]
+    fn bar_drag_copy_and_edit_preserve_nested_order() {
+        let (db, p) = store();
+        let a = db.add_bookmark(p, None, None, "A", 0).unwrap().id;
+        let b = db.add_bookmark(p, Some(a), None, "B", 0).unwrap().id;
+        let c = db.add_bookmark(p, Some(b), Some("https://a.test"), "C", 0).unwrap().id;
+        assert!(db.copy_bookmark_tree(p, a, Some(b), 0).is_err());
+        assert_eq!(db.bookmarks(p).unwrap().len(), 3);
+        db.copy_bookmark_tree(p, b, None, 0).unwrap();
+        db.edit_bookmark_page(c, "D", "https://d.test").unwrap();
+        assert!(drop_bookmark(&db, &db.bookmarks(p).unwrap(), b, a, Place::Before));
+        let marks = db.bookmarks(p).unwrap();
+        assert_eq!(bar_items(&marks).iter().map(|m| m.title.as_str()).collect::<Vec<_>>(), ["B", "A", "B"]);
+        assert_eq!(marks.iter().find(|m| m.id == c).unwrap().parent_id, Some(b));
+        assert_eq!(marks.iter().find(|m| m.title == "C").unwrap().url.as_deref(), Some("https://a.test"));
+        for _ in 0..30 {
+            db.add_bookmark(p, None, None, "X", 0).unwrap();
+        }
+        assert_eq!(bar_items(&db.bookmarks(p).unwrap()).len(), 33);
+    }
 
     fn mark(id: Id, parent_id: Option<Id>, url: Option<&str>) -> Bookmark {
         Bookmark { id, profile_id: 1, parent_id, url: url.map(String::from), title: String::new(), position: 0, created_at: id }

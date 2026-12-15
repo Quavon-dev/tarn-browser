@@ -242,6 +242,7 @@ pub struct Snapshot {
     pub chats: Option<Vec<browser_core::sidebar::ChatRow>>,
     /// The profile whose sidebar shows today's events.
     pub calendar: Option<store::Id>,
+    pub bookmark_bar: Option<Vec<browser_core::bookmarks::BarItem>>,
     pub bookmarks: Option<Vec<browser_core::bookmarks::SidebarRow>>,
     pub bookmarks_open: bool,
     /// The footer's profile: its id while it can be edited, name and colour.
@@ -596,6 +597,8 @@ pub fn snapshot_with(b: &Browser, web_shown: bool, heavy: &HashSet<TabKey>) -> S
     let key = b.model.active;
     let page = b.active_page().cloned().unwrap_or_default();
     let host = b.site_host().unwrap_or_default();
+    let show_bar = b.pref(browser_core::prefs::BOOKMARK_BAR);
+    let marks = if show_bar || !host.is_empty() { b.bookmarks() } else { Vec::new() };
     let (link_peek, mini_window) = match peek_item(b) {
         Some(peek) if b.mini_window() => (None, Some(peek)),
         peek => (peek.filter(|_| web_shown), None),
@@ -650,7 +653,7 @@ pub fn snapshot_with(b: &Browser, web_shown: bool, heavy: &HashSet<TabKey>) -> S
         level: page.level.as_str().to_owned(),
         overridden,
         site_total: b.model.active_profile(&b.core).zip(url::Url::parse(&page.url).ok()).map_or(0, |((private, p), url)| b.core.site_stopped(private, p, &url)),
-        bookmarked: !host.is_empty() && browser_core::bookmarks::find(&b.bookmarks(), &page.url).is_some(),
+        bookmarked: !host.is_empty() && browser_core::bookmarks::find(&marks, &page.url).is_some(),
         host,
         zoom: if page.zoom > 0.0 { page.zoom } else { 1.0 },
         found: page.found,
@@ -708,6 +711,7 @@ pub fn snapshot_with(b: &Browser, web_shown: bool, heavy: &HashSet<TabKey>) -> S
         dim: b.pref(browser_core::prefs::DIM_SLEEPING),
         chats: b.sidebar_chats(),
         calendar: b.calendar_profile(),
+        bookmark_bar: show_bar.then(|| browser_core::bookmarks::bar_items(&marks)),
         bookmarks: b.sidebar_bookmarks(),
         bookmarks_open: b.bookmarks_open,
         avatar: b.model.current_space().and_then(|s| {

@@ -78,6 +78,9 @@ impl Browser {
         if self.profile_editor.as_ref().is_some_and(|e| e.floating) {
             return self.close_space_card(Some(window), cx);
         }
+        if self.manager.is_some() {
+            return self.close_command(window, cx);
+        }
         if self.inline_editing() {
             return self.close_command(window, cx);
         }
@@ -356,7 +359,9 @@ fn page_body(b: &mut Browser, window: &mut Window, blocked: Option<&crate::block
     if !start || (typing && !b.suggestions.is_empty()) {
         b.quick_links_hovered = false;
     }
-    if let Some(editor) = crate::profiles::render_editor(b, window, cx) {
+    if b.manager.is_some() {
+        crate::manager::render(b, window, cx)
+    } else if let Some(editor) = crate::profiles::render_editor(b, window, cx) {
         leaving(editor)
     } else if let Some(setup) = crate::onboarding::render(b, window, cx) {
         setup

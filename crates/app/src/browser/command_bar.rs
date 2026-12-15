@@ -10,6 +10,7 @@ impl Browser {
         }
         self.new_tab_group = None;
         self.overlay_exit = None;
+        self.manager = None;
         self.shortcuts_open = false;
         self.deck = None;
         self.easels = None;
@@ -85,7 +86,7 @@ impl Browser {
 
     pub fn close_command(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let field = self.command_mode.is_some();
-        let covered = field || self.shortcuts_open || self.deck.is_some() || self.easels.is_some();
+        let covered = field || self.manager.is_some() || self.shortcuts_open || self.deck.is_some() || self.easels.is_some();
         self.launcher_from = None;
         self.actions_page = None;
         self.rejected = 0;
@@ -95,6 +96,7 @@ impl Browser {
         self.history_text_search = None;
         self.profile_editor = None;
         self.quick_link_card = None;
+        self.manager = None;
         self.shortcuts_open = false;
         self.deck = None;
         self.easels = None;
@@ -126,6 +128,7 @@ impl Browser {
     pub(crate) fn card_open(&self) -> bool {
         (self.command_mode.is_some() && !self.inline_editing())
             || self.profile_editor.as_ref().is_some_and(|e| !e.floating)
+            || self.manager.is_some()
             || self.shortcuts_open
             || self.deck.is_some()
             || self.easels.is_some()

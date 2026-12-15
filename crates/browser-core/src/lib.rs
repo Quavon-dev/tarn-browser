@@ -21,6 +21,7 @@ pub mod ai_features;
 pub mod assistant;
 pub mod backdrop;
 pub mod backdrop_file;
+pub mod bookmark_html;
 pub mod bookmarks;
 pub mod browse;
 pub mod calendar;

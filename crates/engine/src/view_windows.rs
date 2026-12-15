@@ -70,6 +70,11 @@ impl WebView {
         self.view.load_link_from(url, opener);
     }
 
+    #[cfg(windows)]
+    pub fn set_menu_cutouts(&self, rects: &[[f64; 4]]) {
+        self.view.set_menu_cutouts(rects);
+    }
+
     pub fn set_frame(&self, x: f64, y: f64, width: f64, height: f64) {
         self.view.set_frame(x, y, width, height);
     }

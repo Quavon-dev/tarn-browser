@@ -158,6 +158,7 @@ enum Cmd {
     OpenInNewTab(String),
     Rename(Named),
     Move(Id, Option<Id>),
+    ToBar(Id),
     Place(Id, Id, bookmarks::Place),
     Delete(Named),
     Restore(Snapshot, bool),
