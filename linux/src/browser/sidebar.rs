@@ -111,7 +111,14 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(2));
         b.core.disk.add_bookmark(profile, None, Some("https://b.test/"), "B", 2).unwrap();
         assert_eq!(b.sidebar_bookmarks().unwrap().len(), 3, "a new bookmark shows without reopening the section");
+        assert!(crate::snapshot::snapshot(&b, true).bookmark_bar.is_none());
+        b.set_pref(prefs::BOOKMARK_BAR, true);
         b.set_pref(prefs::SIDEBAR_BOOKMARKS, false);
+        let bar = crate::snapshot::snapshot(&b, true).bookmark_bar.unwrap();
+        assert_eq!(bar.len(), 2);
+        assert!(bar.iter().any(|item| item.id == folder && item.url.is_none()));
+        b.set_pref(prefs::BOOKMARK_BAR, false);
+        assert!(crate::snapshot::snapshot(&b, true).bookmark_bar.is_none());
         assert_eq!(b.sidebar_bookmarks(), None);
     }
 

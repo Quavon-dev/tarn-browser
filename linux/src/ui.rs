@@ -3216,6 +3216,12 @@ fn run_action(ui: Ui, action: Action) {
         Action::ToggleReader => act(ui, |b| b.toggle_reader()),
         Action::Print => act(ui, Browser::print),
         Action::BookmarkTab => library::bookmark_tab(ui, None),
+        Action::ToggleBookmarkBar => {
+            let switch = browser_core::prefs::BOOKMARK_BAR;
+            if let Some(on) = read(ui, |b| b.pref(switch)) {
+                set_pref(switch, !on);
+            }
+        }
         Action::ManageBookmarks => show(ui, Panel::Bookmarks(None)),
         Action::ShowHistory => show(ui, Panel::History),
         Action::ToggleDownloads => show(ui, Panel::Downloads),
@@ -3991,6 +3997,7 @@ fn browser_window(ui: Ui) -> AnyElement {
                 .child(when(move || !full.get() && !folded(), move || toolbar(ui)))
                 .child(when(move || !full.get() && folded(), move || chrome::folded_toolbar(ui)))
                 .child(when(move || !full.get() && ui.snap.with(|s| s.tabs_top), move || themed(move || tab_strip(ui))))
+                .child(when(move || !full.get(), move || chrome::bookmark_bar(ui)))
                 .child(themed(move || extensions::popup_panel(ui)))
                 .child(agent::bar(ui))
                 .child(notice_bar(ui))

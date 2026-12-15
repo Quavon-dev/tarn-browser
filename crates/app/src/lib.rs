@@ -7,6 +7,7 @@ mod address;
 mod agent;
 mod assistant;
 mod auth_window;
+mod bar;
 mod blocking;
 mod browser;
 mod calendar;
@@ -17,6 +18,7 @@ mod devtools;
 mod dialog;
 mod downloads;
 mod easel;
+mod manager;
 use browser_core::ext_package;
 use browser_core::layout::TabPlacement;
 mod ext_sources;
@@ -128,6 +130,7 @@ actions!(
         ToggleSidebarToolbar,
         ToggleSidebarChats,
         ToggleSidebarBookmarks,
+        ToggleBookmarkBar,
         ToggleFavoritesEverywhere,
         ToggleGlassDesign,
         NextSearchEffect,
@@ -173,6 +176,7 @@ pub(crate) fn command_action(command: browser_core::palette::Command) -> Option<
         C::SidebarToolbar => &ToggleSidebarToolbar,
         C::SidebarChats => &ToggleSidebarChats,
         C::SidebarBookmarks => &ToggleSidebarBookmarks,
+        C::BookmarkBar => &ToggleBookmarkBar,
         C::FavoritesEverywhere => &ToggleFavoritesEverywhere,
         C::GlassDesign => &ToggleGlassDesign,
         C::NextSearchEffect => &NextSearchEffect,
@@ -360,11 +364,13 @@ impl Browser {
                             d
                         }
                     })
+                    .when(self.pref(prefs::Pref::BookmarkBar), |d| d.child(sidebar::bookmark_bar(self, cx)))
                     .child(timed("content", || content::render(self, window, cx)))
                     .when(self.tab_placement == TabPlacement::Gestures, |d| d.child(tab_deck::render_bar(self, cx))),
             )
             .children(assistant::render(self, window, cx))
             .child(watch)
+            .children(bar::render(self, window, cx))
             .children(onboarding::tour_overlay(self, window, cx))
             .children(onboarding::intro_overlay(self, window, cx))
             .into_any_element()
@@ -397,7 +403,9 @@ impl Browser {
                 if b.page_fullscreen.is_on() { b.leave_page_fullscreen(w) } else { w.toggle_fullscreen() }
             }))
             .on_action(cx.listener(|b, _: &CloseOverlay, w, cx| {
-                if b.close_capture_overlay(cx) {
+                if b.bar.visible() {
+                    b.close_bar(cx);
+                } else if b.close_capture_overlay(cx) {
                 } else if b.overlay_open() {
                     b.dismiss_overlay(w, cx);
                 } else if b.active_prompt().is_some() {
@@ -552,6 +560,11 @@ impl Browser {
         {
             use engine::chromium::EditCommand as E;
             root = root
+                .capture_any_mouse_down(cx.listener(|b, e: &gpui::MouseDownEvent, _, cx| {
+                    if b.bar.outside(e.position) {
+                        b.close_bar(cx);
+                    }
+                }))
                 .capture_any_mouse_down(|_, _, _| engine::dismiss_extension_popup())
                 .on_action(cx.listener(|b, _: &text_input::Redo, w, _| b.edit_page(E::Redo, w)))
                 .on_action(cx.listener(|b, _: &text_input::Cut, w, _| b.edit_page(E::Cut, w)))
@@ -595,6 +608,7 @@ impl Browser {
             .on_action(
                 cx.listener(|b, _: &ToggleSidebarBookmarks, _, cx| b.set_pref(prefs::Pref::SidebarBookmarks, !b.pref(prefs::Pref::SidebarBookmarks), cx)),
             )
+            .on_action(cx.listener(|b, _: &ToggleBookmarkBar, _, cx| b.set_pref(prefs::Pref::BookmarkBar, !b.pref(prefs::Pref::BookmarkBar), cx)))
             .on_action(cx.listener(|b, _: &ToggleFavoritesEverywhere, _, cx| {
                 b.set_pref(prefs::Pref::FavoritesEverywhere, !b.pref(prefs::Pref::FavoritesEverywhere), cx)
             }))

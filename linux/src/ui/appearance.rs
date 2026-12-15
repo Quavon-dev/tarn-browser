@@ -179,6 +179,7 @@ fn layout(ui: Ui) -> Layout {
                 ),
             ),
             frame_row(ui),
+            toggle(browser_core::prefs::BOOKMARK_BAR, "Always show bookmarks bar", "Show this profile's bookmarks and folders above the page.", None),
             toggle(browser_core::quick_links::SHOW, browser_core::quick_links::SHOW_LABEL, browser_core::quick_links::SHOW_NOTE, None),
         ],
         sidebar: vec![

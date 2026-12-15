@@ -1360,6 +1360,14 @@ impl SettingsWindow {
                     ))
                     .child(self.pref_row(
                         false,
+                        Pref::BookmarkBar,
+                        "Always show bookmarks bar",
+                        "Show this profile's bookmarks and folders above the page.",
+                        s.prefs.get(Pref::BookmarkBar),
+                        cx,
+                    ))
+                    .child(self.pref_row(
+                        false,
                         Pref::QuickLinks,
                         browser_core::quick_links::SHOW_LABEL,
                         browser_core::quick_links::SHOW_NOTE,

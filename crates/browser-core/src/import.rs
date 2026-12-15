@@ -229,7 +229,7 @@ pub fn import_bookmarks(store: &Store, profile_id: Id, browser: &str, parsed: &P
         .batch(|s| {
             let mut existing = s.bookmarks(profile_id)?;
             let root = folder(s, profile_id, &mut existing, None, &title)?;
-            add(s, profile_id, &mut existing, root, &parsed.items, &mut out)
+            add(s, profile_id, &mut existing, Some(root), &parsed.items, &mut out)
         })
         .map_err(store_error)?;
     Ok(out)
@@ -244,17 +244,23 @@ fn folder(s: &Store, profile_id: Id, existing: &mut Vec<store::Bookmark>, parent
     }
 }
 
-fn add(s: &Store, profile_id: Id, existing: &mut Vec<store::Bookmark>, parent: Id, nodes: &[Bookmark], out: &mut Outcome) -> Result<(), store::Error> {
+pub fn import_bar(store: &Store, profile: Id, parsed: &Parsed<Bookmark>) -> Result<Outcome, Error> {
+    let mut out = Outcome { skipped: parsed.skipped, ..Default::default() };
+    store.batch(|db| add(db, profile, &mut db.bookmarks(profile)?, None, &parsed.items, &mut out)).map_err(store_error)?;
+    Ok(out)
+}
+
+fn add(s: &Store, profile_id: Id, existing: &mut Vec<store::Bookmark>, parent: Option<Id>, nodes: &[Bookmark], out: &mut Outcome) -> Result<(), store::Error> {
     for node in nodes {
         match node {
-            Bookmark::Url { url, .. } if existing.iter().any(|b| b.parent_id == Some(parent) && b.url.as_deref() == Some(url)) => out.skipped += 1,
+            Bookmark::Url { url, .. } if existing.iter().any(|b| b.parent_id == parent && b.url.as_deref() == Some(url)) => out.skipped += 1,
             Bookmark::Url { title, url } => {
-                s.add_bookmark(profile_id, Some(parent), Some(url), &clean_title(title), now())?;
+                s.add_bookmark(profile_id, parent, Some(url), &clean_title(title), now())?;
                 out.imported += 1;
             }
             Bookmark::Folder { title, children } => {
-                let id = folder(s, profile_id, existing, Some(parent), title)?;
-                add(s, profile_id, existing, id, children, out)?;
+                let id = folder(s, profile_id, existing, parent, title)?;
+                add(s, profile_id, existing, Some(id), children, out)?;
             }
         }
     }
@@ -495,7 +501,7 @@ impl<D: WebsiteData> Core<D> {
         }
         let mut report = Report {
             history: read.history_added.or_else(|| read.history.map(|r| r.and_then(|p| import_history(&self.disk, profile_id, &p)))),
-            bookmarks: read.bookmarks.map(|r| r.and_then(|p| import_bookmarks(&self.disk, profile_id, browser.name(), &p))),
+            bookmarks: read.bookmarks.map(|r| r.and_then(|p| import_bar(&self.disk, profile_id, &p))),
             spaces: read.sidebar.map(|r| r.and_then(|p| import_sidebar(&self.disk, profile_id, browser.name(), &p))),
             cookies: None,
         };

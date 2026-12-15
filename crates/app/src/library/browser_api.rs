@@ -16,7 +16,7 @@ impl Browser {
         bookmarks::find(&self.bookmarks, url).is_some()
     }
 
-    fn bookmark_target(&self, key: Option<TabKey>) -> Option<(String, String)> {
+    pub(crate) fn bookmark_target(&self, key: Option<TabKey>) -> Option<(String, String)> {
         let tab = key.or(self.model.active).and_then(|k| self.model.tab(k))?;
         let url = self.tab_url(self.model.key(tab)).unwrap_or_else(|| tab.url.clone());
         (!url.is_empty()).then(|| (browser_core::text::stored_title_or_host(&tab.title, &url), url))

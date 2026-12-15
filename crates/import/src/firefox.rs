@@ -88,7 +88,11 @@ pub(crate) fn bookmarks(path: &Path) -> Result<Parsed<Bookmark>> {
         let Some(&id) = roots.get(name) else { continue };
         let items = folder(&children, id, 0, &mut seen, &mut out.skipped).unwrap_or_default();
         if !items.is_empty() {
-            out.items.push(Bookmark::Folder { title: name.into(), children: items });
+            if name == "Bookmarks Toolbar" {
+                out.items.extend(items);
+            } else {
+                out.items.push(Bookmark::Folder { title: name.into(), children: items });
+            }
         }
     }
     Ok(out)
@@ -173,13 +177,7 @@ mod tests {
         let marks = bookmarks(&path).unwrap();
         assert_eq!(marks.skipped, 1, "the place: query is skipped, the separator ignored");
         let url = |t: &str, u: &str| Bookmark::Url { title: t.into(), url: u.into() };
-        assert_eq!(
-            marks.items,
-            [Bookmark::Folder {
-                title: "Bookmarks Toolbar".into(),
-                children: vec![Bookmark::Folder { title: "F".into(), children: vec![url("A", "https://a.test/")] }, url("B", "https://b.test/")],
-            }]
-        );
+        assert_eq!(marks.items, [Bookmark::Folder { title: "F".into(), children: vec![url("A", "https://a.test/")] }, url("B", "https://b.test/")]);
     }
 
     #[test]

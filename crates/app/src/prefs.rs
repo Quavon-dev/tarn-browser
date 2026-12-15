@@ -15,6 +15,7 @@ pub enum Pref {
     SidebarToolbar,
     SidebarChats,
     SidebarBookmarks,
+    BookmarkBar,
     FavoritesEverywhere,
     SmallTiles,
     WideTiles,
@@ -66,11 +67,12 @@ pub enum Pref {
 }
 
 impl Pref {
-    pub const ALL: [Pref; 52] = [
+    pub const ALL: [Pref; 53] = [
         Pref::CompactToolbar,
         Pref::SidebarToolbar,
         Pref::SidebarChats,
         Pref::SidebarBookmarks,
+        Pref::BookmarkBar,
         Pref::FavoritesEverywhere,
         Pref::SmallTiles,
         Pref::WideTiles,
@@ -127,6 +129,7 @@ impl Pref {
             Pref::SidebarToolbar => browser_core::prefs::SIDEBAR_TOOLBAR.key,
             Pref::SidebarChats => browser_core::prefs::SIDEBAR_CHATS.key,
             Pref::SidebarBookmarks => browser_core::prefs::SIDEBAR_BOOKMARKS.key,
+            Pref::BookmarkBar => browser_core::prefs::BOOKMARK_BAR.key,
             Pref::FavoritesEverywhere => browser_core::prefs::FAVORITES_EVERYWHERE.key,
             Pref::SmallTiles => browser_core::prefs::SMALL_TILES.key,
             Pref::WideTiles => browser_core::prefs::WIDE_TILES.key,
@@ -666,6 +669,7 @@ mod tests {
             (Pref::HideToolbar, prefs::HIDE_TOOLBAR),
             (Pref::SidebarChats, prefs::SIDEBAR_CHATS),
             (Pref::SidebarBookmarks, prefs::SIDEBAR_BOOKMARKS),
+            (Pref::BookmarkBar, prefs::BOOKMARK_BAR),
             (Pref::FavoritesEverywhere, prefs::FAVORITES_EVERYWHERE),
             (Pref::SmallTiles, prefs::SMALL_TILES),
             (Pref::WideTiles, prefs::WIDE_TILES),
