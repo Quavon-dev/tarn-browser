@@ -2104,11 +2104,12 @@ wrap_keyboard_handler! {
         }
 
         // After the page has had the key: Chromium opens DevTools with its own keys past `inspectable`.
-        // Ctrl+Shift+C and J are Tarn's Copy Link and Show Downloads, which the shell already had.
+        // Ctrl+Shift+C, I and J are Tarn's Copy Link, Show or Hide Inspector and Show Downloads, which
+        // the shell already had; Chromium acting on I too would close what the shell just opened.
         #[cfg(windows)]
         fn on_key_event(&self, _browser: Option<&mut Browser>, event: Option<&KeyEvent>, _os_event: Option<&mut sys::MSG>) -> i32 {
             let Some(event) = event.filter(|e| e.type_ == KeyEventType::RAWKEYDOWN && devtools_key(e.modifiers, e.windows_key_code)) else { return 0 };
-            i32::from(matches!(event.windows_key_code, 0x43 | 0x4a) || !tab(self.id).is_some_and(|t| t.inspectable.get()))
+            i32::from(matches!(event.windows_key_code, 0x43 | 0x49 | 0x4a) || !tab(self.id).is_some_and(|t| t.inspectable.get()))
         }
 
         // The page sees a key press only when the shell has no shortcut for it.
@@ -2177,44 +2178,40 @@ fn history_key(modifiers: u32, key: i32) -> bool {
 fn forwarded(modifiers: u32, key: i32) -> bool {
     use sys::cef_event_flags_t as F;
     let has = |flag: F| u64::from(modifiers) & flag.0 as u64 != 0;
-    // F6 moves the keyboard out of the page.
-    if key == 0x75 {
-        return true;
-    }
-    // Shift, Ctrl, Alt, Caps Lock, the Windows and menu keys (Command and right Command on macOS),
-    // Num Lock, Scroll Lock and their left and right codes.
-    const MODIFIER_KEYS: [i32; 15] = [0x10, 0x11, 0x12, 0x14, 0x5b, 0x5c, 0x5d, 0x90, 0x91, 0xa0, 0xa1, 0xa2, 0xa3, 0xa4, 0xa5];
-    if MODIFIER_KEYS.contains(&key) {
-        return false;
-    }
-    // Ctrl+Page Up and Page Down are next and previous tab; the plain Page keys stay with the page.
-    if (key == 0x21 || key == 0x22)
-        && has(F::EVENTFLAG_CONTROL_DOWN)
-        && !has(F::EVENTFLAG_ALT_DOWN)
-        && !has(F::EVENTFLAG_COMMAND_DOWN)
-        && !has(F::EVENTFLAG_SHIFT_DOWN)
-    {
-        return true;
-    }
-    // Backspace, Enter, the caret keys and Delete.
-    const PAGE_KEYS: [i32; 11] = [0x08, 0x0d, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x2e];
-    // Select all, copy, paste, cut, undo, redo (Ctrl+Y on Windows); with Shift only paste as text and redo.
-    let letters: &[u8] = if has(F::EVENTFLAG_SHIFT_DOWN) {
-        b"VZ"
-    } else if cfg!(windows) {
-        b"ACVXYZ"
-    } else {
-        b"ACVXZ"
-    };
-    let editing = u8::try_from(key).is_ok_and(|k| letters.contains(&k)) || PAGE_KEYS.contains(&key);
     #[cfg(windows)]
-    return match (has(F::EVENTFLAG_CONTROL_DOWN), has(F::EVENTFLAG_ALT_DOWN)) {
-        (true, true) | (false, false) => false,
-        (true, false) => !editing,
-        (false, true) => true,
-    };
+    return crate::windows_shortcuts::forwarded(
+        has(F::EVENTFLAG_CONTROL_DOWN),
+        has(F::EVENTFLAG_ALT_DOWN),
+        has(F::EVENTFLAG_SHIFT_DOWN),
+        has(F::EVENTFLAG_COMMAND_DOWN),
+        key,
+    );
     #[cfg(target_os = "macos")]
-    if has(F::EVENTFLAG_COMMAND_DOWN) { !editing } else { has(F::EVENTFLAG_CONTROL_DOWN) && !PAGE_KEYS.contains(&key) }
+    {
+        use crate::windows_shortcuts::{MODIFIER_KEYS, PAGE_KEYS};
+        // F6 moves the keyboard out of the page.
+        if key == 0x75 {
+            return true;
+        }
+        // Shift, Ctrl, Alt, Caps Lock, the Windows and menu keys (Command and right Command on macOS),
+        // Num Lock, Scroll Lock and their left and right codes.
+        if MODIFIER_KEYS.contains(&key) {
+            return false;
+        }
+        // Ctrl+Page Up and Page Down are next and previous tab; the plain Page keys stay with the page.
+        if (key == 0x21 || key == 0x22)
+            && has(F::EVENTFLAG_CONTROL_DOWN)
+            && !has(F::EVENTFLAG_ALT_DOWN)
+            && !has(F::EVENTFLAG_COMMAND_DOWN)
+            && !has(F::EVENTFLAG_SHIFT_DOWN)
+        {
+            return true;
+        }
+        // Select all, copy, paste, cut and undo; with Shift only paste as text and redo.
+        let letters: &[u8] = if has(F::EVENTFLAG_SHIFT_DOWN) { b"VZ" } else { b"ACVXZ" };
+        let editing = u8::try_from(key).is_ok_and(|k| letters.contains(&k)) || PAGE_KEYS.contains(&key);
+        if has(F::EVENTFLAG_COMMAND_DOWN) { !editing } else { has(F::EVENTFLAG_CONTROL_DOWN) && !PAGE_KEYS.contains(&key) }
+    }
 }
 
 #[cfg(target_os = "macos")]

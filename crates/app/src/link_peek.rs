@@ -258,6 +258,13 @@ impl Browser {
         Some((generation, view))
     }
 
+    pub(crate) fn sync_peek_inspectable(&self) {
+        if let Some(view) = &self.link_peek.view {
+            let (private, profile) = self.link_peek.profile.map_or((false, None), |(p, id)| (p, Some(id)));
+            view.set_inspectable(self.inspectable_in(private, profile, view.committed_url().as_ref()));
+        }
+    }
+
     pub(crate) fn on_peek_event(&mut self, generation: u64, event: Event, window: &mut Window, cx: &mut Context<Self>) {
         if generation != self.link_peek.generation {
             self.on_auth_event(generation, &event, cx);
@@ -265,6 +272,7 @@ impl Browser {
         }
         match event {
             Event::Committed { url, title, .. } | Event::Finished { url, title, .. } => {
+                self.sync_peek_inspectable();
                 // From here on the peek's own page judges what it loads, also after a rebuild.
                 self.link_peek.opener = Some(url.clone());
                 self.link_peek.url = Some(url);
@@ -425,6 +433,7 @@ impl Browser {
         let view = view.rehost(&host, self.sink(key));
         self.view_prefs(&view);
         self.views.insert(key, Rc::new(view));
+        self.sync_inspectable(key);
         self.attach_tarn(key);
         self.reload_space();
         self.activate(key, window, cx);
@@ -691,6 +700,22 @@ impl Render for LinkPeekWindow {
             .on_action(cx.listener(|this, _: &crate::OpenFile, _, cx| this.move_to_tab(cx)))
             .on_action(cx.listener(|this, _: &OpenInTarn, _, cx| this.move_to_tab(cx)))
             .on_action(cx.listener(|this, _: &crate::CloseTab, _, cx| this.close(cx)))
+            .when(cfg!(windows), |d| {
+                d.on_action(cx.listener(|this, _: &crate::capture::ToggleInspector, window, cx| {
+                    let id = window.window_handle().window_id();
+                    this.browser
+                        .read_with(cx, |b, _| {
+                            let peek = &b.link_peek;
+                            if peek.window.is_some_and(|w| w.window_id() == id)
+                                && let (Some((private, profile)), Some(view)) = (peek.profile, &peek.view)
+                                && b.inspectable_in(private, Some(profile), view.committed_url().as_ref())
+                            {
+                                view.toggle_inspector();
+                            }
+                        })
+                        .ok();
+                }))
+            })
             .on_drag_move(cx.listener(|this, e: &DragMoveEvent<PeekResize>, window, cx| {
                 let PeekResize(right, bottom) = *e.drag(cx);
                 this.resize_to(e.event.position, (right, bottom), window, cx);

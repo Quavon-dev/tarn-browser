@@ -8,6 +8,9 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Added
 
+- macOS, Windows, Linux: ⌥⌘I (Ctrl+Shift+I on Windows and Linux) shows or hides Web Inspector where the
+  current page allows inspection; on macOS and Windows also View › Show or Hide Inspector. Change
+  the shortcut in Settings › Shortcuts.
 - macOS, Windows: Hide Toolbar, in the View menu, the command palette and Settings › Appearance,
   hides the bar above the page in the classic layout while the sidebar is shown. It comes back
   while the pointer is at the window's top edge or the address field is open (#246).

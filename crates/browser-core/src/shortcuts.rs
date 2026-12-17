@@ -43,6 +43,7 @@ pub enum Action {
     TakeScreenshot,
     ToggleReader,
     PictureInPicture,
+    ToggleInspector,
     Print,
     BookmarkTab,
     ToggleLibrary,
@@ -128,6 +129,7 @@ pub const SECTIONS: [(&str, &[Binding]); 4] = [
             ("Take screenshot", Action::TakeScreenshot, "mod+alt+s"),
             ("Reader", Action::ToggleReader, "mod+alt+r"),
             ("Picture in Picture", Action::PictureInPicture, "ctrl+mod+p"),
+            ("Show or hide inspector", Action::ToggleInspector, "mod+alt+i"),
             ("Print", Action::Print, "mod+p"),
         ],
     ),
@@ -161,8 +163,10 @@ pub const SECTIONS: [(&str, &[Binding]); 4] = [
     ),
 ];
 
-// On a PC keyboard Ctrl is the command key, so these Apple keys would land on a split view key.
-const PC: [(Action, &str); 2] = [(Action::CopyMarkdownLink, "mod+alt+c"), (Action::TakeScreenshot, "mod+alt+shift+s")];
+// On a PC keyboard Ctrl is the command key, so these Apple keys would land on a split view key;
+// the inspector takes the key other browsers there use.
+const PC: [(Action, &str); 3] =
+    [(Action::CopyMarkdownLink, "mod+alt+c"), (Action::TakeScreenshot, "mod+alt+shift+s"), (Action::ToggleInspector, "mod+shift+i")];
 const LINUX: [(Action, &str); 5] = [
     (Action::Back, "alt+left"),
     (Action::Forward, "alt+right"),
@@ -314,11 +318,18 @@ pub trait Keystrokes {
     fn offered(&self, action: Action) -> bool;
     fn written(&self, keys: &str) -> String;
     fn parse(&self, raw: &str) -> Result<String, &'static str>;
+    fn parse_binding(&self, _action: Action, raw: &str) -> Result<String, &'static str> {
+        self.parse(raw)
+    }
     fn fixed(&self, keys: &str) -> bool;
     fn same(&self, a: &str, b: &str) -> bool {
         a == b
     }
     fn display(&self, keys: &str) -> String;
+    /// A default this client gives `action` in place of its keyboard's, in the shared notation.
+    fn own_default(&self, _action: Action) -> Option<&'static str> {
+        None
+    }
 }
 
 pub fn rebindable(k: &impl Keystrokes) -> impl Iterator<Item = (&'static str, Action)> + '_ {
@@ -326,7 +337,7 @@ pub fn rebindable(k: &impl Keystrokes) -> impl Iterator<Item = (&'static str, Ac
 }
 
 pub fn default(k: &impl Keystrokes, action: Action) -> String {
-    default_keys(action, k.keyboard()).map(|keys| k.written(&keys)).unwrap_or_default()
+    k.own_default(action).map(str::to_owned).or_else(|| default_keys(action, k.keyboard())).map(|keys| k.written(&keys)).unwrap_or_default()
 }
 
 pub fn conflict(k: &impl Keystrokes, keys: &str, action: Action, keymap: &[(String, Action)]) -> Option<&'static str> {
@@ -337,7 +348,7 @@ pub fn conflict(k: &impl Keystrokes, keys: &str, action: Action, keymap: &[(Stri
 }
 
 pub fn keymap(k: &impl Keystrokes, stored: &HashMap<String, String>) -> Vec<(String, Action)> {
-    let chosen = |action: Action| stored.get(&action.setting_key()).and_then(|keys| k.parse(keys).ok());
+    let chosen = |action: Action| stored.get(&action.setting_key()).and_then(|keys| k.parse_binding(action, keys).ok());
     let mut keymap: Vec<(String, Action)> = rebindable(k).map(|(_, a)| (chosen(a).unwrap_or_else(|| default(k, a)), a)).collect();
     // A fallback can collide with a row already checked, so repeat until nothing changes.
     let mut changed = true;
@@ -359,7 +370,7 @@ pub fn stored(disk: &store::Store) -> HashMap<String, String> {
 }
 
 pub fn save(k: &impl Keystrokes, disk: &store::Store, action: Action, raw: &str) -> Result<(), String> {
-    let keys = k.parse(raw).map_err(str::to_owned)?;
+    let keys = k.parse_binding(action, raw).map_err(str::to_owned)?;
     if let Some(user) = conflict(k, &keys, action, &keymap(k, &stored(disk))) {
         return Err(format!("{} is already used by {user}.", k.display(&keys)));
     }
@@ -548,6 +559,9 @@ mod tests {
         assert_eq!(of(Keyboard::Apple, Action::ToggleSplitView), "ctrl+mod+n");
         assert_eq!(of(Keyboard::Linux, Action::ToggleSplitView), "alt+mod+n");
         assert_eq!(of(Keyboard::Apple, Action::TakeScreenshot), "mod+alt+s");
+        assert_eq!(shown(&of(Keyboard::Apple, Action::ToggleInspector), Keyboard::Apple), "⌥⌘I");
+        assert_eq!(shown(&of(Keyboard::Linux, Action::ToggleInspector), Keyboard::Linux), "Ctrl+Shift+I");
+        assert_eq!(shown(&of(Keyboard::Other, Action::ToggleInspector), Keyboard::Other), "Ctrl+Shift+I");
         assert_eq!(of(Keyboard::Linux, Action::TakeScreenshot), "mod+alt+shift+s");
         assert_eq!(of(Keyboard::Other, Action::CopyMarkdownLink), "mod+alt+c");
         assert_eq!(shown(&of(Keyboard::Apple, Action::ToggleTabsOnTop), Keyboard::Apple), "⌥⇧⌘T");

@@ -1106,8 +1106,15 @@ define_class!(
                 cert_exceptions: state.cert_exceptions.clone(),
                 ..DelegateState::new(Rc::new(|_| {}), state.site_for.clone(), state.level, state.filtered, state.downloads.clone(), true)
             };
-            // SAFETY: main thread; WebKit requires the returned view to use this configuration.
-            let view = unsafe { WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), NSRect::ZERO, configuration) };
+            // SAFETY: main thread; WKPreferences implements copyWithZone: and copy returns an
+            // owned copy. Keep WebKit's popup configuration, but give the popup its own
+            // preferences so changing inspection eligibility cannot change its opener's.
+            let view = unsafe {
+                let prefs: Retained<objc2_web_kit::WKPreferences> = msg_send![&*configuration.preferences(), copy];
+                crate::webview::set_local_inspector(&prefs, false);
+                configuration.setPreferences(&prefs);
+                WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), NSRect::ZERO, configuration)
+            };
             let delegate = Delegate::new(mtm, popup_state);
             delegate.attach(&view);
             let ptr = Retained::autorelease_return(view.clone());

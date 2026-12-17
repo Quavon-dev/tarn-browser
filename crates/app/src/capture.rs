@@ -6,6 +6,7 @@ use std::rc::Rc;
 
 use futures::StreamExt;
 use futures::channel::mpsc;
+use gpui::prelude::FluentBuilder;
 use gpui::{ClipboardItem, Context, Div, Image, ImageFormat, InteractiveElement, actions};
 use url::Url;
 
@@ -38,7 +39,7 @@ actions!(
     ]
 );
 
-pub fn listen(root: Div, cx: &mut Context<Browser>) -> Div {
+pub fn listen(root: Div, inspector: bool, cx: &mut Context<Browser>) -> Div {
     root.on_action(cx.listener(|b, _: &TakeScreenshot, _, cx| b.capture(true, cx)))
         .on_action(cx.listener(|b, _: &CaptureArea, w, cx| b.open_overlay(Purpose::Area, w, cx)))
         .on_action(cx.listener(|b, _: &Measure, w, cx| b.toggle_measure(w, cx)))
@@ -48,7 +49,7 @@ pub fn listen(root: Div, cx: &mut Context<Browser>) -> Div {
         .on_action(cx.listener(|b, _: &CopyMarkdownLink, _, cx| b.copy_page(true, cx)))
         .on_action(cx.listener(|b, _: &CopyTitle, _, cx| b.copy_page(false, cx)))
         .on_action(cx.listener(|b, _: &PictureInPicture, _, cx| b.picture_in_picture(cx)))
-        .on_action(cx.listener(|b, _: &ToggleInspector, _, _| b.active_view().iter().for_each(|v| v.toggle_inspector())))
+        .when(inspector, |d| d.on_action(cx.listener(|b, _: &ToggleInspector, _, _| b.active_view().iter().for_each(|v| v.toggle_inspector()))))
         .on_action(cx.listener(|b, _: &MoveInspector, _, _| b.active_view().iter().for_each(|v| v.move_inspector())))
         .on_action(cx.listener(|b, _: &ViewSource, _, cx| b.view_source(cx)))
 }
