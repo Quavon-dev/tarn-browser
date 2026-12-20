@@ -4,6 +4,23 @@ The Linux desktop app (plan `docs/nsh-plan.md` P2): a Native Shell (NSH 0.5.0) s
 `browser-core`, with Tarn's own `tarn.webview` component on the distribution's WebKitGTK 6.0. It is
 its own Cargo workspace, so NSH stays out of the root workspace and `Cargo.lock`.
 
+## Which package to download
+
+Each [release](https://github.com/Quavon-dev/tarn-browser/releases) lists one file per
+distribution. All of them are for x86_64 (amd64) only, and each needs the distribution's
+WebKitGTK 6.0.
+
+| Distribution | File |
+|---|---|
+| Debian 13 | `tarn_<version>_debian13_amd64.deb` |
+| Ubuntu 26.04 | `tarn_<version>_ubuntu26.04_amd64.deb` |
+| Fedora 43 | `tarn-<version>-1.fc43.x86_64.rpm` |
+| Arch Linux | `tarn-<version>-1-x86_64.pkg.tar.zst` |
+| Portable, unpack and run | `tarn-<version>-linux-x86_64.tar.gz` (releases after 0.2.0 and the Nightly) |
+
+Check a download against the release's `SHA256SUMS` in the folder that holds both:
+`sha256sum --check --ignore-missing SHA256SUMS`.
+
 ## Layout
 
 | Path | What |
