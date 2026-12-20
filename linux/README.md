@@ -20,8 +20,9 @@ WebKitGTK 6.0.
 | Portable, unpack and run | `tarn-<version>-linux-x86_64.tar.gz` (releases after 0.2.0 and the Nightly) |
 
 Check a download against the release's `SHA256SUMS` in the folder that holds both, naming the
-file you downloaded; it should print that file with `OK`:
-`grep -F ' ./tarn_<version>_debian13_amd64.deb' SHA256SUMS | sha256sum --check`.
+file you downloaded exactly; it should print that file with `OK`:
+`awk '$2 == "./tarn_<version>_debian13_amd64.deb"' SHA256SUMS | sha256sum --check`. Without a
+matching line it fails.
 
 ## Layout
 
