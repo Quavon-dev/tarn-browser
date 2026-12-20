@@ -1322,8 +1322,16 @@ fn present(controller: &WKWebExtensionController, action: &WKWebExtensionAction,
 const MAX_PENDING_SLEEPS: usize = 16;
 
 thread_local! {
-    /// By the context's unique identifier, which a later context never reuses by accident.
+    /// By `sleeper`, which a later context never reuses by accident.
     static PENDING_SLEEPS: RefCell<HashMap<String, usize>> = RefCell::new(HashMap::new());
+}
+
+/// The profile's seed and the context's unique identifier: an app extension keeps Safari's
+/// identifier in every profile, so the identifier alone would share one budget between profiles.
+fn sleeper(context: &WKWebExtensionContext) -> String {
+    let seed = loaded_key(context).map(|(seed, _)| seed).unwrap_or_default();
+    // SAFETY: main-thread read of a loaded context.
+    format!("{seed}\n{}", unsafe { context.uniqueIdentifier() })
 }
 
 /// Counts a sleep for `context` if it is under its cap.
@@ -1757,10 +1765,8 @@ fn native_message(
             let text = text.as_ref().map_or(std::ptr::null_mut(), |t| Retained::as_ptr(t) as *mut AnyObject);
             reply.call((text, std::ptr::null_mut()));
         }
-        // SAFETY: main-thread read of a loaded context.
-        Some("sleep") if start_sleep(&unsafe { context.uniqueIdentifier() }.to_string()) => {
-            // SAFETY: as above.
-            let id = unsafe { context.uniqueIdentifier() }.to_string();
+        Some("sleep") if start_sleep(&sleeper(context)) => {
+            let id = sleeper(context);
             let reply = reply.copy();
             let fire = RcBlock::new(move |_: std::ptr::NonNull<NSTimer>| {
                 end_sleep(&id);
