@@ -1715,6 +1715,12 @@ fn port_reply(id: Retained<AnyObject>, response: Retained<AnyObject>, user_key: 
     NSDictionary::<NSString, AnyObject>::from_retained_objects(&[&*NSString::from_str("message")], &[reply.into()]).into()
 }
 
+/// Whether a native message is answered only for Bitwarden's own extension. `sleep` always waits:
+/// an extension Tarn does not recognise as Bitwarden's would otherwise get an instant reply and spin.
+fn needs_bitwarden(command: Option<&str>) -> bool {
+    command != Some("sleep")
+}
+
 /// The messages the Safari build of Bitwarden sends to its app; anything else gets no reply value.
 fn native_message(
     controller: &WKWebExtensionController,
@@ -1727,14 +1733,15 @@ fn native_message(
         dict.objectForKey(&NSString::from_str(key))?.downcast::<NSString>().ok()
     };
     let none = || reply.call((std::ptr::null_mut(), std::ptr::null_mut()));
-    if speaks_native(context).is_none() {
+    let command = field("command").map(|c| c.to_string());
+    if needs_bitwarden(command.as_deref()) && speaks_native(context).is_none() {
         return none();
     }
     // SAFETY: main-thread reads of a loaded context and an exported WebKit constant.
     let writes = unsafe { WKWebExtensionPermissionClipboardWrite.is_some_and(|p| context.hasPermission(p)) };
     // SAFETY: main-thread read of a loaded context.
     let reads = writes && reads_clipboard(&*unsafe { context.webExtension() });
-    match field("command").map(|c| c.to_string()).as_deref() {
+    match command.as_deref() {
         Some("copyToClipboard") if writes => {
             if let Some(text) = field("data") {
                 let pasteboard = NSPasteboard::generalPasteboard();
@@ -1774,7 +1781,10 @@ fn native_message(
 
 #[cfg(test)]
 mod tests {
-    use super::{Request, context_id, move_storage, own_page, port_reply, port_request, route, safari_id, safari_name, storage_folders, unique_safari_ids};
+    use super::{
+        Request, context_id, move_storage, needs_bitwarden, own_page, port_reply, port_request, route, safari_id, safari_name, storage_folders,
+        unique_safari_ids,
+    };
     use objc2::rc::Retained;
     use objc2::runtime::AnyObject;
     use objc2_foundation::{NSDictionary, NSNumber, NSString};
@@ -1792,6 +1802,14 @@ mod tests {
 
     fn field(message: &NSDictionary, key: &str) -> Option<Retained<AnyObject>> {
         message.objectForKey(&NSString::from_str(key))
+    }
+
+    #[test]
+    fn sleep_waits_for_every_extension() {
+        assert!(!needs_bitwarden(Some("sleep")));
+        for command in [Some("readFromClipboard"), Some("copyToClipboard"), Some("showPopover"), Some("biometricUnlock"), None] {
+            assert!(needs_bitwarden(command), "{command:?}");
+        }
     }
 
     #[test]
