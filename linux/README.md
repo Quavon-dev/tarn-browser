@@ -6,8 +6,9 @@ its own Cargo workspace, so NSH stays out of the root workspace and `Cargo.lock`
 
 ## Which package to download
 
-Each [release](https://github.com/Quavon-dev/tarn-browser/releases) lists one file per
-distribution. All of them are for x86_64 (amd64) only, and each needs the distribution's
+A release with Linux files lists one per distribution; a release that only updates the Chromium
+engine has none, so take the newest [release](https://github.com/Quavon-dev/tarn-browser/releases)
+that lists them. All of them are for x86_64 (amd64) only, and each needs the distribution's
 WebKitGTK 6.0.
 
 | Distribution | File |
@@ -18,8 +19,9 @@ WebKitGTK 6.0.
 | Arch Linux | `tarn-<version>-1-x86_64.pkg.tar.zst` |
 | Portable, unpack and run | `tarn-<version>-linux-x86_64.tar.gz` (releases after 0.2.0 and the Nightly) |
 
-Check a download against the release's `SHA256SUMS` in the folder that holds both:
-`sha256sum --check --ignore-missing SHA256SUMS`.
+Check a download against the release's `SHA256SUMS` in the folder that holds both, naming the
+file you downloaded; it should print that file with `OK`:
+`grep -F ' ./tarn_<version>_debian13_amd64.deb' SHA256SUMS | sha256sum --check`.
 
 ## Layout
 
