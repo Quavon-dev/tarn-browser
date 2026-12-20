@@ -335,7 +335,13 @@ impl Browser {
         self.close_auth_of(id, cx);
         crate::shared::others(cx, |b, _, cx| b.close_auth_of(id, cx));
         let current = self.model.current_space().map(|s| (s.private, s.space.id));
+        #[cfg(target_os = "macos")]
+        let passwords = browser_core::passwords::vault(&self.core.disk, id, false);
         let Some(deleted) = browser_core::profiles::delete(&self.core.disk, id) else { return };
+        #[cfg(target_os = "macos")]
+        if let Some(vault) = passwords {
+            engine::passwords::remove_profile(&vault);
+        }
         cx.defer(crate::sync::forget_stale_key);
         let own_store = deleted.own_store;
         Self::sync_other_windows(cx);

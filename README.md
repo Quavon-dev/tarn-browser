@@ -207,6 +207,9 @@ Linux, iOS and Android.
   profile. On desktop, import history and bookmarks from Firefox, Chrome and other Chromium
   browsers, and cookies from Firefox everywhere and from Chromium browsers on macOS and Linux.
   History, notes, cookies, passwords and site data never sync.
+- **Password AutoFill** in macOS WebKit tabs. Turn it on in Settings › Protection to
+  [import a Safari export](docs/local-passwords.md), choose a saved login at a field and
+  confirm with Touch ID or the Mac login password. Entries stay in the local Keychain.
 - **Easels**: canvases of notes and clips of the pages you visit, per profile and on this device
   only. Clip to Easel takes the visible page; never in a private space, a burner tab
   or on a Lockdown page.

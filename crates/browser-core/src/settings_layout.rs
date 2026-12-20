@@ -54,7 +54,16 @@ pub const PANES: [PaneInfo; 10] = [
         summary: "Theme, accent and layout.",
         words: "theme dark light match system accent colour color logo icon mark original layout touch gestures rows design toolbar tabs top start page quick links favorites",
     },
-    PaneInfo { pane: Pane::Privacy, name: "Protection", summary: "Blocking, sites and your data.", words: "privacy history clear export delete data" },
+    PaneInfo {
+        pane: Pane::Privacy,
+        name: "Protection",
+        summary: "Blocking, sites and your data.",
+        words: if cfg!(target_os = "macos") {
+            "privacy history clear export delete data passwords autofill touch id safari import"
+        } else {
+            "privacy history clear export delete data"
+        },
+    },
     PaneInfo {
         pane: Pane::Extensions,
         name: "Extensions",

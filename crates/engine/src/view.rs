@@ -358,6 +358,10 @@ impl WebView {
         webkit_only!(self, v => v.set_passkeys(on), ())
     }
 
+    pub fn set_passwords(&self, vault: Option<&str>, palette: &[f32]) {
+        webkit_only!(self, v => v.set_passwords(vault, palette), ())
+    }
+
     pub fn picture_in_picture(&self, mode: crate::page_scripts::PipMode, done: impl Fn(String) + 'static) {
         webkit_only!(self, v => v.picture_in_picture(mode, done), done("refused".into()))
     }

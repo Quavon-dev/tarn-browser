@@ -165,3 +165,6 @@ also need Apple's `com.apple.developer.web-browser.public-key-credential` entitl
 app, which Apple grants per developer team; a build without it offers security keys only. Tarn
 cannot fill passwords from Apple Passwords: macOS gives third-party browsers no API to read them
 (AuthenticationServices' password APIs serve credential providers and an app's own domains).
+
+On macOS, [password AutoFill](local-passwords.md) imports a user-selected export into a separate
+Keychain service. It has no access to the Apple Passwords database and adds no passkey entitlement.

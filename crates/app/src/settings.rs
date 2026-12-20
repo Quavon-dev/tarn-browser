@@ -1782,6 +1782,20 @@ pub(crate) fn saved_profile(browser: &gpui::WeakEntity<Browser>, cx: &gpui::App)
     }
 }
 
+#[cfg(target_os = "macos")]
+pub(crate) fn password_colours() -> [f32; 18] {
+    let mut values = [0.; 18];
+    let panel = Theme::panel();
+    for (slot, colour) in values.chunks_exact_mut(3).zip([Theme::panel(), Theme::text(), Theme::muted(), Theme::accent_text(), Theme::selected()]) {
+        let blend = |fg: f32, bg: f32| fg * colour.a + bg * (1. - colour.a);
+        slot.copy_from_slice(&[blend(colour.r, panel.r), blend(colour.g, panel.g), blend(colour.b, panel.b)]);
+    }
+    values[15] = Theme::radius_panel();
+    values[16] = TEXT;
+    values[17] = TEXT_SMALL;
+    values
+}
+
 #[cfg(test)]
 mod tests {
     use super::confirm_twice;

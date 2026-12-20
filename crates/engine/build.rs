@@ -18,6 +18,11 @@ fn main() {
     if !matches!(env::var("CARGO_CFG_TARGET_OS").as_deref(), Ok("macos" | "ios")) {
         return;
     }
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        println!("cargo:rerun-if-changed=src/passwords.swift");
+        println!("cargo:rerun-if-changed=src/passwords");
+        swift("passwords", "TarnPasswords", "WebKit");
+    }
     swift("listen", "TarnListen", "Speech");
     if env::var_os("CARGO_FEATURE_TRANSLATION").is_some() {
         swift("translation", "TarnTranslation", "Translation");
@@ -51,6 +56,7 @@ fn swift(name: &str, module: &str, framework: &str) {
         .args(["--sdk", sdk, "swiftc", "-emit-library", "-static", "-parse-as-library", "-swift-version", "5", "-O", "-module-name", module])
         .args(["-target", &target])
         .arg(format!("src/{name}.swift"))
+        .args((name == "passwords").then_some(["src/passwords/Import.swift", "src/passwords/Vault.swift", "src/passwords/Menu.swift"]).into_iter().flatten())
         .arg("-o")
         .arg(out.join(format!("lib{lib}.a")))
         .status()

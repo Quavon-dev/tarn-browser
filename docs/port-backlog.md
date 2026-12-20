@@ -21,6 +21,19 @@ Reference: <files of the clients that have it, e.g. crates/app/...>.
 
 ## Open
 
+### Local password suggestions (2026-12-20)
+
+Click a login field and approve a saved login, or add one. Settings offers a per-profile
+import from Safari. Disabled by default. See `docs/local-passwords.md`.
+Shared API in `browser_core::passwords`. Reference implementation in
+`crates/app/src/settings/privacy.rs` and `crates/engine/src/passwords.swift`.
+
+- [x] macOS WebKit
+- [ ] macOS Chromium and Windows — CEF integration and secure account storage
+- [ ] Linux — integrate WebKitGTK and the system secret service
+- [ ] iOS — native credential picker and storage
+- [ ] Android — native credential picker and storage
+
 ### Hide Toolbar (2026-12-10)
 
 What it does: with the address field above the page and the sidebar shown, the bar above the page

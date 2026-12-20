@@ -73,6 +73,7 @@ pub mod open_file;
 pub mod page_history;
 pub mod page_ops;
 pub mod palette;
+pub mod passwords;
 pub mod permissions;
 pub mod prefs;
 pub mod profile_data;

@@ -176,6 +176,36 @@ impl SettingsWindow {
             None => " Needs the filter lists, which this build does not download.".into(),
         };
         let on = |pref| s.prefs.get(pref);
+        #[cfg(target_os = "macos")]
+        let passwords = {
+            let enabled = on(Pref::Passwords);
+            let mut list = group().child(self.pref_row(true, Pref::Passwords, "AutoFill passwords", browser_core::passwords::NOTE, enabled, cx));
+            if let Some((false, id)) = target.filter(|_| enabled && s.profile.as_ref().is_some_and(|p| !p.is_dev && !p.is_private)) {
+                let action = |import| {
+                    cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, _, cx| {
+                        if saved_profile(&this.browser, cx) != Some(id) {
+                            return;
+                        }
+                        let core = crate::shared::core(cx);
+                        if !core.pref(Pref::Passwords) {
+                            return;
+                        }
+                        if let Some(vault) = browser_core::passwords::vault(&core.disk, id, true) {
+                            engine::passwords::open(&vault, import);
+                        }
+                    })
+                };
+                list = list.child(last_row(
+                    row(false)
+                        .child(text_block("Saved passwords", profile_name.clone()))
+                        .child(button("password-manage", "Manage…", false).on_click(action(false)))
+                        .child(button("password-import", "Import from Safari…", false).on_click(action(true))),
+                ));
+            }
+            Some(div().child(section("Passwords")).child(list).into_any_element())
+        };
+        #[cfg(windows)]
+        let passwords: Option<AnyElement> = None;
         let blocking = group()
             .child(self.pref_row(
                 true,
@@ -408,6 +438,7 @@ impl SettingsWindow {
                         .into_any_element()
                 }),
             ))].into_iter().flatten().collect(), cx))
+            .children(passwords)
             .child(section("Your data"))
             .child(data)
             .child(note(s.notice.clone().unwrap_or_else(|| {

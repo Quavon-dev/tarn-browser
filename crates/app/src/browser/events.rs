@@ -911,7 +911,7 @@ impl Browser {
         };
         view.set_corner_radius(page_corner());
         view.set_dark(!ui::theme::Theme::is_light());
-        self.view_prefs(&view);
+        self.view_prefs(key, &view);
         crate::agent::gate_view(key, &view, cx);
         self.views.insert(key, Rc::new(view));
         self.link_loads.insert(key, None);

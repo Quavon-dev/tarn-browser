@@ -80,6 +80,10 @@ impl Browser {
                 v.set_dark(dark);
             });
             self.link_peek.set_dark(dark);
+            #[cfg(target_os = "macos")]
+            if self.pref(crate::prefs::Pref::Passwords) {
+                engine::passwords::theme(&crate::settings::password_colours());
+            }
         }
     }
 }
@@ -1124,7 +1128,7 @@ impl Browser {
             return None;
         };
         let view = Rc::new(view.rehost(&host, self.sink(key)));
-        self.view_prefs(&view);
+        self.view_prefs(key, &view);
         crate::agent::gate_view(key, &view, cx);
         self.views.insert(key, view.clone());
         self.pages.insert(key, page);
