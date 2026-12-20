@@ -954,10 +954,7 @@ impl Browser {
     }
 
     pub(crate) fn view_prefs(&self, key: TabKey, view: &engine::WebView) {
-        #[cfg(windows)]
-        let _ = key;
-        #[cfg(target_os = "macos")]
-        {
+        if cfg!(target_os = "macos") {
             let vault = if !key.private && self.pref(Pref::Passwords) && self.model.agent_profile.is_none() && self.agent_gate.is_none() {
                 self.profile_of(key).and_then(|id| browser_core::passwords::vault(&self.core.disk, id, true))
             } else {

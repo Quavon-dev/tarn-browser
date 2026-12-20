@@ -64,9 +64,20 @@ struct Tests {
         zip.waitUntilExit()
         for file in [input, zipped] {
             var count = 0
-            let skipped = try SafariExport.parse(file) { _, _ in count += 1 }
-            try check(count == 3 && skipped == 2, "streaming CSV and ZIP")
+            let bytes = try SafariExport.snapshot(file)
+            _ = try SafariExport.parse(bytes) { _, _ in }
+            try Data("invalid".utf8).write(to: file, options: .atomic)
+            let skipped = try SafariExport.parse(bytes) { _, _ in count += 1 }
+            try check(count == 3 && skipped == 2, "CSV and ZIP use the validated snapshot")
         }
+        let vault = Vault(id: UUID().uuidString)
+        let editor = Vault(id: vault.id)
+        try editor.requireActive()
+        vault.retire()
+        do {
+            try editor.requireActive()
+            throw Failure.check("a pending editor retained access after retirement")
+        } catch PasswordFailure.cancelled {}
         print("PASS  CSV, ZIP, malformed exports, HTTPS and account boundaries")
     }
 
@@ -115,7 +126,12 @@ struct Tests {
         _ = try await request("inspect")
         _ = try await page("box.action='https://other.test/'")
         try check(try await request("fill") as? Bool == false, "changed form destination")
-        _ = try await page("box.action='/'; p.focus()")
+        _ = try await page("""
+            box.insertAdjacentHTML('beforeend', '<input type=hidden name=action>');
+            p.focus()
+            """)
+        try check(try await request("inspect") as? Bool == false, "native form properties are authoritative")
+        _ = try await page("box.querySelectorAll('input[type=hidden]').forEach(e => e.remove()); box.action='/'; p.focus()")
         _ = try await request("inspect")
         _ = try await page("box.insertAdjacentHTML('beforeend', '<button formaction=https://other.test/>Go</button>')")
         try check(try await request("fill") as? Bool == false, "cross-origin submit override")
@@ -175,6 +191,19 @@ struct Tests {
         _ = try await page("card.insertAdjacentHTML('beforeend','<input type=password>')")
         let ambiguous = try await request("inspect") as? [String: NSNumber]
         try check(ambiguous?["hasPassword"]?.boolValue == false, "do not infer ambiguous password")
+        _ = try await page("""
+            document.body.innerHTML = '<div id="host"></div>';
+            const outer = document.getElementById('host').attachShadow({mode:'open'});
+            const inner = outer.appendChild(document.createElement('div')).attachShadow({mode:'open'});
+            inner.innerHTML = '<form method="post"><input autocomplete="username"><input type="password"></form>';
+            inner.querySelector('input').focus()
+            """)
+        try check(try await request("inspect") is [String: NSNumber], "nested open shadow input")
+        try check(try await request("fill") as? Bool == true, "fill in open shadow form")
+        try check(try await page("inner.querySelector('input[type=password]').value === 'test-only'") as? Bool == true, "shadow pair")
+        _ = try await request("inspect")
+        _ = try await page("document.getElementById('host').setAttribute('aria-hidden', 'true')")
+        try check(try await request("fill") as? Bool == false, "hidden shadow host")
         probes = 0
         let cancelled = await PasswordReturn.wait {
             probes += 1

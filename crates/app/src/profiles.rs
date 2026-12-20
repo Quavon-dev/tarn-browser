@@ -66,6 +66,25 @@ pub(crate) fn delete_retired_stores(core: &Rc<AppCore>) {
     }
 }
 
+/// Revoke outstanding prompts immediately. Only the Keychain call runs
+/// off the main thread. A shutdown or failure leaves the token for launch.
+#[cfg(target_os = "macos")]
+pub(crate) fn purge_passwords(core: &Rc<AppCore>, vault: String, cx: &mut App) {
+    engine::passwords::retire(&vault);
+    let core = core.clone();
+    cx.spawn(async move |cx| {
+        let token = vault.clone();
+        if cx.background_spawn(async move { engine::passwords::purge(&token) }).await {
+            core.disk.forget_retired_password_vault(&vault).ok();
+        }
+    })
+    .detach();
+}
+
+/// Windows cannot remove items from a Mac's Keychain. Keep the retry record.
+#[cfg(windows)]
+pub(crate) fn purge_passwords(_core: &Rc<AppCore>, _vault: String, _cx: &mut App) {}
+
 fn delete_store(core: Rc<AppCore>, uuid: String) {
     engine::DataStore::delete_persistent(&uuid.clone(), move |gone| {
         if gone {
@@ -335,12 +354,10 @@ impl Browser {
         self.close_auth_of(id, cx);
         crate::shared::others(cx, |b, _, cx| b.close_auth_of(id, cx));
         let current = self.model.current_space().map(|s| (s.private, s.space.id));
-        #[cfg(target_os = "macos")]
         let passwords = browser_core::passwords::vault(&self.core.disk, id, false);
         let Some(deleted) = browser_core::profiles::delete(&self.core.disk, id) else { return };
-        #[cfg(target_os = "macos")]
         if let Some(vault) = passwords {
-            engine::passwords::remove_profile(&vault);
+            purge_passwords(&self.core, vault, cx);
         }
         cx.defer(crate::sync::forget_stale_key);
         let own_store = deleted.own_store;

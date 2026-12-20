@@ -15,6 +15,8 @@ If enabled, a native menu can list saved usernames for the current HTTPS origin.
 login is filled only after device owner authentication. The site can read the filled values.
 A local Keychain item holds each saved password, with the site and username as metadata.
 Switching off suggestions leaves saved logins in place. Manage can remove them.
+Deleting the profile or choosing Delete Everything also requests removal of its saved logins.
+If Keychain is unavailable, the items can remain on the Mac until Tarn retries at startup.
 The file selected for import remains on disk. Delete the unencrypted export after use.
 
 History (and, only if you turn on Settings › Browsing › Search the text of visited pages, up to 4 KB

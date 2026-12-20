@@ -17,13 +17,21 @@ field offers generation. For a manually typed login use **Add a login…** or **
 - A saved profile gets a random vault identifier even when it shares a website data store.
   Passwords are generic Keychain items on this Mac. Site and username are metadata. The
   Keychain lookup for a menu requests matching attributes only. A username-only step
-  does not request the password. Disabling suggestions keeps the data. Removing the profile
-  requests removal of its local items. A failed deletion may leave items in Keychain.
+  does not request the password. Disabling suggestions keeps the data.
+- **Delete Everything** and removing a profile detach the vault in the same SQLite transaction
+  that clears the profile. A detached token belongs to no profile and stays on disk until
+  Keychain confirms removal. Tarn retries at startup if removal fails or the app quits.
+  An open editor or import cannot reopen a retired vault. The tokens are excluded from
+  profile export and sync. Older experimental builds used unbound row numbers. Their
+  Keychain items stay on the Mac and are never adopted or erased automatically by this build.
+  If you tested one of those builds, import your original export again in the correct profile.
 - No suggestions for private, developer or agent-controlled views, certificate exceptions,
   Lockdown, non-HTTPS pages, cross-origin destinations or subframes. Require a matching
   committed origin and a secure active view. Check the URL, focus, visibility, controls,
-  form destinations and one-use transaction again before filling. A successful fill gives
-  the page access to the values. On scripted login cards with no form, infer a pair only
+  native form destinations and one-use transaction again before filling. Focus and hit testing
+  follow up to eight open shadow roots. Navigation cancels the editor even on a reload of
+  the same URL. After a successful fill the page can read the values.
+  On scripted login cards with no form, infer a pair only
   for two visible, aligned inputs in the same small container. Isolated-world symbols
   identify the exact nodes across authentication without keeping detached nodes alive.
   There is no page-readable marker. The code never submits the form or reads back a password.
@@ -35,8 +43,9 @@ field offers generation. For a manually typed login use **Add a login…** or **
   This code has not been independently audited. No direct iCloud password or passkey access.
 - Import accepts a user-selected Apple CSV or a ZIP with Passwords.csv or Пароли.csv.
   The system unzip tool streams the selected member through a pipe. The parser accepts
-  UTF-8 tables up to 16 MiB and 10,000 rows, with a 32 MiB input file limit. It checks
-  the format before the write pass. Existing entries are skipped. The result gives counts
+  UTF-8 tables up to 16 MiB and 10,000 rows, with a 32 MiB input file limit. Both validation
+  and import use the same in-memory CSV snapshot. No temporary file is created.
+  Existing entries are skipped. The result gives counts
   for new, duplicate, skipped and failed rows. A failed write does not roll back earlier
   additions. Only HTTPS site, username and password are used. No notes, OTPs, cookies,
   sessions, links between domains or passkeys. Remove the unencrypted source after use.
@@ -49,7 +58,7 @@ From the repository root with the macOS SDK and the Rust toolchain installed, ru
 export CARGO_BUILD_JOBS=1 MACOSX_DEPLOYMENT_TARGET=14.0
 export TARN_DATA_DIR="$(mktemp -d)"
 cargo fmt --all --check
-nice -n 15 cargo test --locked -p browser-core -p engine -p app --lib -- --test-threads=1
+nice -n 15 cargo test --locked -p store -p browser-core -p engine -p app --lib -- --test-threads=1
 nice -n 15 cargo build --locked -p app --bin tarn
 nice -n 15 xcrun swiftc -swift-version 5 -parse-as-library -warnings-as-errors \
   crates/engine/src/passwords.swift crates/engine/src/passwords/*.swift \

@@ -343,6 +343,7 @@ impl Browser {
             .flat_map(|s| self.store(private).folders(s.space.id).unwrap_or_default())
             .map(|f| f.id)
             .collect();
+        let passwords = if private { None } else { browser_core::passwords::vault(&self.core.disk, profile_id, false) };
         let reset = match self.core.reset_profile_data(private, profile_id) {
             Ok(reset) => reset,
             Err(e) => {
@@ -350,6 +351,12 @@ impl Browser {
                 cx.notify();
                 return;
             }
+        };
+        let cleared = if let Some(vault) = passwords {
+            crate::profiles::purge_passwords(&self.core, vault, cx);
+            "Profile cleared. Saved passwords queued for Keychain removal."
+        } else {
+            "All data of this profile was deleted."
         };
         cx.defer(crate::sync::forget_stale_key);
         let space = reset.space;
@@ -400,7 +407,7 @@ impl Browser {
             self.retire_store(&own_store, cx);
             self.runtime(false, profile_id);
             self.core.sync_shield();
-            self.privacy_notice = Some((target, "All data of this profile was deleted.".into()));
+            self.privacy_notice = Some((target, cleared.into()));
             self.reload_spaces();
             let ix = self.model.spaces.iter().position(|s| !s.private && s.space.id == space.id).unwrap_or(0);
             self.switch_space(ix, window, cx);
@@ -438,7 +445,7 @@ impl Browser {
                 });
                 rt.data.remove_all_data(move || {
                     this.update(&mut async_cx, |b, cx| {
-                        b.privacy_notice = Some((target, "All data of this profile was deleted.".into()));
+                        b.privacy_notice = Some((target, cleared.into()));
                         cx.notify();
                     })
                     .ok();
@@ -448,7 +455,7 @@ impl Browser {
             None => false,
         };
         if !reached {
-            self.privacy_notice = Some((target, "Stored data was deleted; website data could not be reached.".into()));
+            self.privacy_notice = Some((target, "Profile cleared. Website data could not be reached.".into()));
         }
         self.core.sync_shield();
         self.reload_spaces();

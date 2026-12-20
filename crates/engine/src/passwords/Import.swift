@@ -13,6 +13,7 @@ struct SafariCSV {
     private var cell = [UInt8]()
     private var row = [String]()
     private var cr = false
+    static let maxBytes = 16 * 1024 * 1024
     private var size = 0
     private var prefix = [UInt8]()
     private var delimiter: UInt8?
@@ -23,7 +24,7 @@ struct SafariCSV {
 
     mutating func append(_ bytes: Data, visit: Visit) throws {
         size += bytes.count
-        guard size <= 16 * 1024 * 1024 else { throw PasswordFailure.tooLarge }
+        guard size <= Self.maxBytes else { throw PasswordFailure.tooLarge }
         for b in bytes {
             if prefix.count < 3 {
                 prefix.append(b)
@@ -120,7 +121,7 @@ struct ImportReport {
 
 enum SafariExport {
     // Read a single CSV stream. A ZIP never gets extracted to a directory.
-    static func parse(_ file: URL, visit: SafariCSV.Visit) throws -> Int {
+    static func snapshot(_ file: URL) throws -> Data {
         let attr = try file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
         guard attr.isRegularFile == true, let count = attr.fileSize, count <= 32 * 1024 * 1024
         else { throw PasswordFailure.tooLarge }
@@ -146,9 +147,10 @@ enum SafariExport {
             try? stream.close()
             if let unpack, unpack.isRunning { unpack.terminate() }
         }
-        var reader = SafariCSV()
+        var bytes = Data()
         while let chunk = try stream.read(upToCount: 32768), !chunk.isEmpty {
-            try reader.append(chunk, visit: visit)
+            guard bytes.count <= SafariCSV.maxBytes - chunk.count else { throw PasswordFailure.tooLarge }
+            bytes.append(chunk)
         }
         if let unpack {
             unpack.waitUntilExit()
@@ -157,6 +159,12 @@ enum SafariExport {
                 throw PasswordFailure.archive
             }
         }
+        return bytes
+    }
+
+    static func parse(_ bytes: Data, visit: SafariCSV.Visit) throws -> Int {
+        var reader = SafariCSV()
+        try reader.append(bytes, visit: visit)
         try reader.finish(visit: visit)
         return reader.skipped
     }
@@ -170,20 +178,24 @@ enum SafariExport {
         panel.message = "Choose a Passwords CSV or Safari ZIP. Existing logins won’t change."
         panel.prompt = "Import"
         panel.begin { response in
-            guard response == .OK, let url = panel.url else { return }
+            guard response == .OK, !vault.isRetired, let url = panel.url else { return }
             Owner.confirm("Import Safari passwords into this Mac’s Keychain") {
                 Vault.queue.async {
                     var report = ImportReport()
                     do {
-                        // Reject a truncated or malformed export before adding any item.
-                        _ = try parse(url) { _, _ in }
-                        report.skipped = try parse(url) { login, password in
+                        try vault.requireActive()
+                        // Both passes use the same bounded data, even if the file is replaced.
+                        let bytes = try snapshot(url)
+                        _ = try parse(bytes) { _, _ in }
+                        report.skipped = try parse(bytes) { login, password in
+                            try vault.requireActive()
                             do {
                                 if try vault.save(login, password) { report.added += 1 } else { report.existing += 1 }
                             } catch { report.failed += 1 }
                         }
                         let detail = report.detail
                         DispatchQueue.main.async {
+                            guard !vault.isRetired else { return }
                             notice(
                                 "Password import finished",
                                 detail + "\n\nOnly logins and passwords were imported. Remove the unencrypted export when done.")
@@ -191,7 +203,10 @@ enum SafariExport {
                     } catch {
                         let description = (error as? PasswordFailure ?? .invalid).message
                         let detail = report.detail
-                        DispatchQueue.main.async { notice(description, detail) }
+                        DispatchQueue.main.async {
+                            guard !vault.isRetired else { return }
+                            notice(description, detail)
+                        }
                     }
                 }
             }

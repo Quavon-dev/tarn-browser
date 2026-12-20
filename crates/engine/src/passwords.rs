@@ -16,6 +16,7 @@ unsafe extern "C" {
     fn tarn_passwords_theme(values: *const f32);
     fn tarn_passwords_dismiss(view: *const c_void);
     fn tarn_passwords_open(vault: *const c_char, action: i32);
+    fn tarn_passwords_purge(vault: *const c_char) -> i32;
 }
 
 fn secure_match(committed: &Url, live: &Url) -> bool {
@@ -78,8 +79,16 @@ pub fn theme(values: &[f32; 18]) {
 pub fn open(vault: &str, import: bool) {
     action(vault, i32::from(import))
 }
-pub fn remove_profile(vault: &str) {
+
+pub fn retire(vault: &str) {
     action(vault, 2)
+}
+
+/// Run off the main thread. A failed removal stays in the persistent retry queue.
+pub fn purge(vault: &str) -> bool {
+    let Ok(id) = CString::new(vault) else { return false };
+    // SAFETY: Swift copies this live C string and serializes access on the vault queue.
+    unsafe { tarn_passwords_purge(id.as_ptr()) == 1 }
 }
 
 #[cfg(test)]

@@ -357,7 +357,7 @@ impl SettingsWindow {
                 button("delete-profile", "Delete…", false).on_click(cx.listener(move |this, _, window, cx| {
                     let Some((private, id)) = target else { return };
                     let question = format!("Delete everything in the profile \u{201C}{delete_name}\u{201D}?");
-                    let detail = "Its spaces, tabs, history, cookies, site data and site settings are deleted. This cannot be undone.";
+                    let detail = "This deletes spaces, tabs, history, cookies, saved passwords, site data and site settings. This cannot be undone.";
                     this.ask(&question, Some(detail), &["Delete Everything"], window, cx, move |this, _, cx| {
                         this.with_browser(cx, |b, w, cx| b.delete_profile_data(private, id, w, cx))
                     });

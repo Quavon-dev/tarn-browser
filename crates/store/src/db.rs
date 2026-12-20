@@ -427,10 +427,16 @@ const MIGRATIONS: &[&str] = &[
          feature TEXT NOT NULL,
          PRIMARY KEY (profile_id, feature)
      );",
+    // A profile row owns a random token only for its lifetime. Even an older
+    // client deleting the row detaches it. NULL means Keychain cleanup is due.
+    "CREATE TABLE password_vaults (
+         token TEXT PRIMARY KEY NOT NULL,
+         profile_id INTEGER UNIQUE REFERENCES profiles(id) ON DELETE SET NULL
+     );",
 ];
-/// Tables that belong to no profile: never exported, reset or synced with one.
+/// Local metadata excluded from profile export and sync. Vaults have a separate reset path.
 #[cfg(test)]
-const PROFILE_NEUTRAL: [&str; 6] = ["settings", "themes", "effects", "backdrops", "windows", "sqlite_sequence"];
+const PROFILE_NEUTRAL: [&str; 7] = ["settings", "themes", "effects", "backdrops", "windows", "sqlite_sequence", "password_vaults"];
 /// Every table holding profile data, with the filter that selects one profile's rows.
 const PROFILE_TABLES: [(&str, &str); 41] = [
     ("profiles", "id = ?1"),
@@ -847,6 +853,31 @@ impl Store {
     pub fn new_shield_design(&self, profile_id: Id) -> Result<()> {
         self.shield_stats(profile_id)?;
         self.conn.execute("UPDATE shield_stats SET seed = random() & 0x7fffffffffff WHERE profile_id = ?1", [profile_id])?;
+        Ok(())
+    }
+
+    pub fn password_vault(&self, id: Id) -> Result<Option<String>> {
+        Ok(self.conn.query_row("SELECT token FROM password_vaults WHERE profile_id = ?1", [id], |r| r.get(0)).optional()?)
+    }
+
+    pub fn bind_password_vault(&self, id: Id, token: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO password_vaults (profile_id, token)
+             SELECT id, ?2 FROM profiles WHERE id = ?1 AND is_private = 0 AND is_dev = 0
+             ON CONFLICT(profile_id) DO NOTHING",
+            params![id, token],
+        )?;
+        Ok(())
+    }
+
+    pub fn retired_password_vaults(&self) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare("SELECT token FROM password_vaults WHERE profile_id IS NULL")?;
+        let rows = stmt.query_map([], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn forget_retired_password_vault(&self, token: &str) -> Result<()> {
+        self.conn.execute("DELETE FROM password_vaults WHERE token = ?1 AND profile_id IS NULL", [token])?;
         Ok(())
     }
 
@@ -2620,6 +2651,7 @@ impl Store {
     /// Deletes every row of the profile except the profile itself, then gives it one empty space.
     pub fn reset_profile(&self, profile_id: Id, space_name: &str) -> Result<Space> {
         let tx = self.conn.unchecked_transaction()?;
+        tx.execute("UPDATE password_vaults SET profile_id = NULL WHERE profile_id = ?1", [profile_id])?;
         for (table, filter) in PROFILE_TABLES.iter().skip(1).rev().filter(|(t, _)| !KEPT_ON_RESET.contains(t)) {
             tx.execute(&format!("DELETE FROM {table} WHERE {filter}"), [profile_id])?;
         }
@@ -3213,6 +3245,28 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         assert!(Store::open(dir.path()).unwrap().on_disk());
         assert!(!Store::open_in_memory().unwrap().on_disk());
+    }
+
+    #[test]
+    fn password_retirement_survives_reuse_and_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let id = store.create_profile("A", "first", false).unwrap().id;
+        store.bind_password_vault(id, "old-vault").unwrap();
+        assert!(!store.export_profile(id).unwrap().contains("old-vault"));
+        // Simulate an earlier client that only knows how to delete the profile row.
+        store.conn.execute("DELETE FROM profiles WHERE id = ?1", [id]).unwrap();
+        store.conn.execute("INSERT INTO profiles (id, name, data_store_uuid) VALUES (?1, 'B', 'second')", [id]).unwrap();
+        assert_eq!(store.password_vault(id).unwrap(), None);
+        store.bind_password_vault(id, "new-vault").unwrap();
+        drop(store);
+
+        let store = Store::open(dir.path()).unwrap();
+        assert_eq!(store.retired_password_vaults().unwrap(), ["old-vault"]);
+        store.forget_retired_password_vault("new-vault").unwrap();
+        assert_eq!(store.password_vault(id).unwrap().as_deref(), Some("new-vault"));
+        store.forget_retired_password_vault("old-vault").unwrap();
+        assert!(store.retired_password_vaults().unwrap().is_empty());
     }
 
     #[test]

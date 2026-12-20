@@ -86,7 +86,6 @@ pub fn delete(disk: &Store, id: Id) -> Option<Deleted> {
     share_store(disk, &mut profile);
     disk.delete_profile(id).ok()?;
     crate::sync::forget_profile(disk, id);
-    crate::passwords::forget(disk, id);
     for key in [shared_key(id), engine_key(false, id), crate::theme::pages_setting(id)] {
         disk.delete_setting(&key).ok();
     }

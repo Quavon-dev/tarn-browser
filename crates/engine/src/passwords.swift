@@ -35,6 +35,7 @@ private final class Binding {
     weak var delegate: AnyObject?
     let vault: Vault
     var palette: Palette
+    var documentRevision: UInt64 = 0
     let policy: PasswordPolicy
 
     init(_ view: WKWebView, _ delegate: AnyObject, _ id: String, _ palette: Palette, _ policy: @escaping PasswordPolicy) {
@@ -46,7 +47,7 @@ private final class Binding {
     }
 
     func state(_ url: URL, in parent: NSWindow) -> PasswordReturn.State {
-        guard let view, let delegate, view.window === parent, parent.isVisible, view.url == url,
+        guard !vault.isRetired, let view, let delegate, view.window === parent, parent.isVisible, view.url == url,
             !view.isLoading, !view.isHiddenOrHasHiddenAncestor, view.alphaValue > 0.9,
             view.hasOnlySecureContent,
             url.absoluteString.withCString({ policy(Unmanaged.passUnretained(delegate).toOpaque(), $0) == 1 })
@@ -127,6 +128,8 @@ private final class Passwords {
     }
 
     func dismiss(_ view: WKWebView) {
+        // A same-URL reload must cancel an editor even while AppKit owns focus.
+        if let binding = views.object(forKey: view) { binding.documentRevision &+= 1 }
         if active?.view === view { close() }
     }
 
@@ -244,18 +247,22 @@ private final class Passwords {
             if !logins.indices.contains(index) {
                 // AppKit runs its own modal loop. Invalidate the page transaction on
                 // navigation, hiding the view or disabling AutoFill during editing.
+                let document = binding.documentRevision
                 self.active = nil
                 DispatchQueue.main.async {
-                    guard self.revision == request, binding.permit(url) else { return }
+                    guard self.revision == request, binding.documentRevision == document, binding.permit(url) else { return }
                     Editor.edit(
                         vault: binding.vault, origin: origin, generate: fresh,
                         valid: {
                             await PasswordReturn.wait {
-                                guard self.revision == request, self.views.object(forKey: view) === binding else { return .invalid }
+                                guard self.revision == request, binding.documentRevision == document,
+                                    self.views.object(forKey: view) === binding
+                                else { return .invalid }
                                 return binding.state(url, in: parent)
                             }
                         },
                         saved: { login, secret in
+                            guard self.revision == request, binding.documentRevision == document else { return }
                             self.active = binding
                             fill(login, secret)
                         })
@@ -323,15 +330,33 @@ func themePasswords(_ values: UnsafePointer<Float>) {
 @MainActor @_cdecl("tarn_passwords_open")
 func openPasswords(_ raw: UnsafePointer<CChar>, _ action: Int32) {
     let vault = Vault(id: String(cString: raw))
+    if action == 2 {
+        vault.retire()
+        return
+    }
     DispatchQueue.main.async {
+        guard !vault.isRetired else { return }
         switch action {
         case 0: Editor.manage(vault)
         case 1: SafariExport.choose(vault)
-        case 2:
-            Vault.queue.async {
-                do { try vault.remove() } catch { DispatchQueue.main.async { notice(PasswordFailure.keychain.message) } }
-            }
         default: break
+        }
+    }
+}
+
+// Called on a background executor. An in-flight save must finish before the purge.
+@_cdecl("tarn_passwords_purge")
+func purgePasswords(_ raw: UnsafePointer<CChar>) -> Int32 {
+    let vault = Vault(id: String(cString: raw))
+    return Vault.queue.sync {
+        do {
+            try vault.remove()
+            return 1
+        } catch {
+            DispatchQueue.main.async {
+                notice("Password removal is pending.", "Tarn will retry when it next starts. Check access to this Mac’s Keychain.")
+            }
+            return 0
         }
     }
 }

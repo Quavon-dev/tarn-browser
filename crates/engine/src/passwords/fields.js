@@ -4,29 +4,46 @@
 // Body of callAsyncJavaScript in a dedicated WKContentWorld. Invoked by AppKit,
 // never registered as a page listener. Never return field values to the app.
 if (self !== top || !isSecureContext || location.origin !== origin || location.protocol !== 'https:') return false;
-const field = document.activeElement;
+// Walk only the active chain. A closed or overly deep tree is not eligible.
+const focused = () => {
+    let node = document.activeElement;
+    for (let depth = 0; depth < 8 && node?.shadowRoot?.activeElement; depth++) {
+        node = node.shadowRoot.activeElement;
+    }
+    return node;
+};
+const field = focused();
 const visible = e => {
     if (!(e instanceof HTMLInputElement) || e.ownerDocument !== document || !e.isConnected ||
         e.matches(':disabled, [readonly]') || e.closest('[inert], [hidden], [aria-hidden=true]')) return false;
     const r = e.getBoundingClientRect();
     if (r.width < 18 || r.height < 10 || r.width > innerWidth * 1.1) return false;
     if (e.checkVisibility && !e.checkVisibility({opacityProperty:true, visibilityProperty:true})) return false;
-    return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === e;
+    const x = r.left + r.width / 2, y = r.top + r.height / 2;
+    let hit = document.elementFromPoint(x, y);
+    for (let depth = 0; depth < 8 && hit && hit !== e; depth++) {
+        if (!hit.shadowRoot || hit.closest('[inert], [hidden], [aria-hidden=true]')) return false;
+        hit = hit.shadowRoot.elementFromPoint?.(x, y);
+    }
+    return hit === e;
 };
 if (!visible(field)) return false;
 const form = field.form;
+// Named controls can shadow form.action, method and elements even in an isolated world.
+const formValue = key => Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, key).get.call(form);
 const safeForm = () => {
     if (!form) return true;
     try {
-        const to = new URL(form.action, document.baseURI);
+        const to = new URL(formValue('action'), document.baseURI);
         if (to.origin !== origin || to.protocol !== 'https:' || to.username || to.password) return false;
         // A submit button can override the default form destination.
-        if (form.elements.length > 64) return false;
+        const elements = formValue('elements');
+        if (elements.length > 64) return false;
         // A named password in a GET submission could end up in history or logs.
-        const hasNamedSecret = Array.from(form.elements).some(e =>
+        const hasNamedSecret = Array.from(elements).some(e =>
             e instanceof HTMLInputElement && e.type === 'password' && e.name);
-        if (hasNamedSecret && form.method !== 'post') return false;
-        for (const control of form.elements) {
+        if (hasNamedSecret && formValue('method') !== 'post') return false;
+        for (const control of elements) {
             if (hasNamedSecret && control.hasAttribute('formmethod') && control.formMethod !== 'post') return false;
             if (!control.hasAttribute('formaction')) continue;
             const target = new URL(control.formAction, document.baseURI);
@@ -47,7 +64,7 @@ if (!login(field) && !password(field)) return false;
 // Pair only a unique adjacent login and password in the same small card.
 // Do not scan the document, join unrelated forms or cross a dialog boundary.
 function controls() {
-    if (form) return Array.from(form.elements);
+    if (form) return Array.from(formValue('elements'));
     let box = field.parentElement;
     for (let depth = 0; box && box !== document.body && depth < 5; depth++, box = box.parentElement) {
         const inputs = box.getElementsByTagName('input');
@@ -105,7 +122,8 @@ if (user && username) {
 if (!pass) return !!user && !!username;
 if (!password(pass) || !visible(pass) || pass.form !== form || !safeForm() ||
     (!form && user && (!controls().includes(pass) || !visible(user) || user.form)) ||
-    document.activeElement !== field || location.href !== previous.href || !secret ||
+    focused() !== field || field.form !== form || pass.getRootNode() !== field.getRootNode() ||
+    !visible(field) || location.href !== previous.href || !secret ||
     (auto(pass).includes('new-password') && operation !== 'new')) return false;
 put(pass,secret);
 return true;

@@ -162,6 +162,7 @@ enum Editor {
         valid: @escaping @MainActor () async -> Bool = { true }, saved: @escaping (Login, String) -> Void = { _, _ in }
     ) {
         let dialog = NSAlert()
+        guard !vault.isRetired else { return }
         dialog.messageText = existing == nil ? "Save login" : "Update password"
         dialog.addButton(withTitle: "Save")
         dialog.addButton(withTitle: "Cancel")
@@ -191,13 +192,14 @@ enum Editor {
         let password = secret.stringValue
         secret.stringValue = ""
         Task { @MainActor in
-            guard await valid() else { return }
+            guard !vault.isRetired, await valid() else { return }
             Owner.confirm("Save a password for " + login.site) {
                 Task { @MainActor in
-                    guard await valid() else { return }
+                    guard !vault.isRetired, await valid() else { return }
                     let success: Bool? = await withCheckedContinuation { done in
                         Vault.queue.async { done.resume(returning: try? vault.save(login, password, replace: existing != nil)) }
                     }
+                    guard !vault.isRetired else { return }
                     guard success != nil else {
                         notice(PasswordFailure.keychain.message)
                         return
@@ -217,6 +219,7 @@ enum Editor {
             Vault.queue.async {
                 let accounts = try? vault.accounts()
                 DispatchQueue.main.async {
+                    guard !vault.isRetired else { return }
                     guard let accounts else {
                         notice(PasswordFailure.keychain.message)
                         return
@@ -233,6 +236,7 @@ enum Editor {
                     dialog.addButton(withTitle: "Add…")
                     dialog.addButton(withTitle: "Done").keyEquivalent = "\u{1b}"
                     let action = dialog.runModal().rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
+                    guard !vault.isRetired else { return }
                     if action == (accounts.isEmpty ? 0 : 2) {
                         edit(vault: vault)
                         return

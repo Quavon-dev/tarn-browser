@@ -194,6 +194,9 @@ pub(crate) fn start(cx: &mut App) -> bool {
     core.set_update_checks(core.update_checks());
     cx.set_global(Shared(core.clone()));
     crate::profiles::delete_retired_stores(&core);
+    for vault in browser_core::passwords::retired(&core.disk) {
+        crate::profiles::purge_passwords(&core, vault, cx);
+    }
     crate::extensions::store_host_decisions(core.clone());
     let (tabs, mut extension_tabs) = mpsc::unbounded();
     engine::extensions::on_open_tab(move |seed, url, front| drop(tabs.unbounded_send((seed, url, front))));

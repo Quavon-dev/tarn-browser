@@ -6,7 +6,7 @@
 use store::{Id, Store};
 use uuid::Uuid;
 
-pub const ENABLED: &str = "local_password_autofill";
+pub const AUTOFILL: crate::prefs::Switch = crate::prefs::Switch { key: "local_password_autofill", default: false };
 pub const NOTE: &str = "Suggest saved logins in WebKit. Unlock with Touch ID. Stored in this Mac’s Keychain.";
 
 pub fn vault(store: &Store, id: Id, create: bool) -> Option<String> {
@@ -14,21 +14,25 @@ pub fn vault(store: &Store, id: Id, create: bool) -> Option<String> {
     if profile.is_private || profile.is_dev {
         return None;
     }
-    let key = format!("local_vault.{id}");
-    let uuid = match store.setting(&key).ok()? {
-        Some(value) => Uuid::parse_str(&value).ok()?,
+    // Never adopt an experimental local_vault.<rowid> setting. A recycled
+    // SQLite rowid cannot establish ownership of an older Keychain service.
+    let token = match store.password_vault(id).ok()? {
+        Some(token) => token,
         None if create => {
-            let uuid = Uuid::new_v4();
-            store.set_setting(&key, &uuid.to_string()).ok()?;
-            uuid
+            store.bind_password_vault(id, &Uuid::new_v4().to_string()).ok()?;
+            store.password_vault(id).ok()??
         }
         None => return None,
     };
-    Some(format!("{id}.{uuid}"))
+    canonical(&token).then_some(token)
 }
 
-pub fn forget(store: &Store, id: Id) {
-    store.delete_setting(&format!("local_vault.{id}")).ok();
+fn canonical(token: &str) -> bool {
+    Uuid::parse_str(token).is_ok_and(|uuid| uuid.to_string() == token)
+}
+
+pub fn retired(store: &Store) -> Vec<String> {
+    store.retired_password_vaults().unwrap_or_default().into_iter().filter(|token| canonical(token)).collect()
 }
 
 #[cfg(test)]
@@ -51,7 +55,25 @@ mod tests {
         let first = vault(&s, a, true).unwrap();
         assert_eq!(vault(&s, a, false).as_deref(), Some(first.as_str()));
         assert_ne!(first, vault(&s, b, true).unwrap());
-        forget(&s, a);
-        assert_ne!(first, vault(&s, a, true).unwrap());
+        s.reset_profile(a, "Home").unwrap();
+        assert!(vault(&s, a, false).is_none());
+        let next = vault(&s, a, true).unwrap();
+        assert_ne!(first, next);
+        assert_eq!(retired(&s), [first.as_str()]);
+        s.forget_retired_password_vault(&first).unwrap();
+        assert!(retired(&s).is_empty());
+        s.delete_profile(a).unwrap();
+        assert_eq!(retired(&s), [next]);
+        assert!(vault(&s, b, false).is_some());
+    }
+
+    #[test]
+    fn never_adopt_an_unbound_rowid_setting() {
+        let s = Store::open_in_memory().unwrap();
+        let id = s.create_profile("B", "new", false).unwrap().id;
+        let old = Uuid::new_v4().to_string();
+        s.set_setting(&format!("local_vault.{id}"), &old).unwrap();
+        assert!(vault(&s, id, false).is_none());
+        assert_ne!(vault(&s, id, true).unwrap(), old);
     }
 }

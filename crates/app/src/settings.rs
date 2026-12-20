@@ -1782,7 +1782,6 @@ pub(crate) fn saved_profile(browser: &gpui::WeakEntity<Browser>, cx: &gpui::App)
     }
 }
 
-#[cfg(target_os = "macos")]
 pub(crate) fn password_colours() -> [f32; 18] {
     let mut values = [0.; 18];
     let panel = Theme::panel();

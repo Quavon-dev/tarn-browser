@@ -56,11 +56,39 @@ enum PasswordFailure: Error {
     }
 }
 
+// Revocation happens on the main thread, before the queued purge. A file panel,
+// owner prompt or editor can outlive its profile. All copies share this check.
+private final class RetiredVaults: @unchecked Sendable {
+    private let lock = NSLock()
+    private var ids = Set<String>()
+
+    func insert(_ id: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        ids.insert(id)
+    }
+
+    func contains(_ id: String) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return ids.contains(id)
+    }
+}
+
 // One service per saved profile in the login Keychain. No synchronisable items or
 // shared access groups. Only the native selection path asks for kSecReturnData.
 struct Vault {
     static let queue = DispatchQueue(label: "tarn.passwords", qos: .userInitiated)
+    private static let retired = RetiredVaults()
     let id: String
+    var isRetired: Bool { Self.retired.contains(id) }
+
+    func retire() { Self.retired.insert(id) }
+
+    func requireActive() throws {
+        if isRetired { throw PasswordFailure.cancelled }
+    }
+
     private var query: [CFString: Any] {
         [
             kSecClass: kSecClassGenericPassword, kSecAttrService: "local.tarn.passwords.v1." + id,
@@ -68,6 +96,7 @@ struct Vault {
         ]
     }
     func accounts(_ origin: String? = nil) throws -> [Login] {
+        try requireActive()
         var q = query
         // Filter by origin in the Keychain too. A field click should not cost
         // an allocation per saved login in a large imported profile.
@@ -87,6 +116,7 @@ struct Vault {
         }.sorted { $0.key.localizedStandardCompare($1.key) == .orderedAscending }
     }
     func read(_ login: Login) throws -> String {
+        try requireActive()
         var q = query
         q[kSecAttrAccount] = login.key
         q[kSecReturnData] = true
@@ -98,6 +128,7 @@ struct Vault {
         return password
     }
     func save(_ login: Login, _ password: String, replace: Bool = false) throws -> Bool {
+        try requireActive()
         guard !password.isEmpty, password.utf8.count <= 4096 else { throw PasswordFailure.invalid }
         var q = query
         q[kSecAttrAccount] = login.key
@@ -116,7 +147,13 @@ struct Vault {
     }
     func remove(_ login: Login? = nil) throws {
         var q = query
-        if let login { q[kSecAttrAccount] = login.key } else { q[kSecMatchLimit] = kSecMatchLimitAll }
+        if let login {
+            try requireActive()
+            q[kSecAttrAccount] = login.key
+        } else {
+            guard isRetired else { throw PasswordFailure.cancelled }
+            q[kSecMatchLimit] = kSecMatchLimitAll
+        }
         let status = SecItemDelete(q as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else { throw PasswordFailure.keychain }
     }

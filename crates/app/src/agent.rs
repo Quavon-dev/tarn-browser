@@ -311,13 +311,20 @@ fn apply(effects: Vec<Effect<TabKey, Reply>>, cx: &mut App) {
             }
             Effect::Sites(sites) => {
                 let agent = cx.global_mut::<Agent>();
-                let ended = sites.is_none() && agent.gate.take().is_some();
-                if sites.is_none() {
-                    agent.touched.clear();
-                }
+                let stopped = sites.is_none();
                 *agent.sites.borrow_mut() = sites.map(|s| s.into_iter().collect());
-                if ended {
+                if stopped {
+                    let touched = std::mem::take(&mut agent.touched);
+                    if agent.gate.take().is_none() {
+                        continue;
+                    }
                     crate::shared::each(cx, |b, _, cx| {
+                        // Only release the session gate on the user's own tabs.
+                        if b.agent_gate.is_none() && b.model.agent_profile.is_none() {
+                            for view in touched.iter().filter_map(|key| b.views.get(key)) {
+                                view.set_agent_gate(None);
+                            }
+                        }
                         b.apply_view_prefs(cx);
                         cx.notify();
                     });
