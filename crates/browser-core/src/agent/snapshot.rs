@@ -14,6 +14,31 @@ pub fn split(raw: &str) -> (&str, &str) {
     }
 }
 
+/// `text` with each piece the snapshot script handed over whole, `\u{2}limit\u{3}piece\u{4}`, cut to
+/// its limit; the script replaces those characters in what a page shows. Runs once secrets are
+/// hidden, so no cut leaves part of one.
+pub fn clip(text: &str) -> String {
+    let mut parts = text.split('\u{2}');
+    let mut out = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        let Some((limit, rest)) = part.split_once('\u{3}') else {
+            out.push_str(part);
+            continue;
+        };
+        let (piece, after) = rest.split_once('\u{4}').unwrap_or((rest, ""));
+        let limit = limit.parse().unwrap_or(0);
+        let cut = piece.char_indices().nth(limit).map_or(piece, |(end, _)| &piece[..end]);
+        out.push_str(whole_handles(cut));
+        out.push_str(after);
+    }
+    out
+}
+
+/// `cut` without a `[secret N]` handle its end splits, which could read as another number.
+pub fn whole_handles(cut: &str) -> &str {
+    cut.rfind("[secret").filter(|at| !cut[*at..].contains(']')).map_or(cut, |at| &cut[..at])
+}
+
 /// `now` as its header and the element lines added (`+`), changed (`~`) or gone (`-`) since
 /// `before`; `None` when that is no shorter than `now` itself.
 pub fn changes(before: &str, now: &str) -> Option<String> {
@@ -66,6 +91,14 @@ mod tests {
     fn the_document_token_is_split_off_the_first_line() {
         assert_eq!(split("Document: abc\nAddress: x"), ("abc", "Address: x"));
         assert_eq!(split("Address: x"), ("", "Address: x"));
+    }
+
+    #[test]
+    fn long_pieces_are_cut_to_their_limit_and_never_inside_a_handle() {
+        assert_eq!(clip("[1] link \"\u{2}4\u{3}abcdefgh\u{4}\" -> x"), "[1] link \"abcd\" -> x");
+        assert_eq!(clip("\u{2}12\u{3}key [secret 12] more\u{4}!"), "key !");
+        assert_eq!(clip("\u{2}3\u{3}äöüß\u{4} \u{2}9\u{3}ab"), "äöü ab");
+        assert_eq!(clip("plain"), "plain");
     }
 
     #[test]
