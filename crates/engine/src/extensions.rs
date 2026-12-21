@@ -49,7 +49,7 @@ const MAX_POPOUTS: usize = 4;
 const BITWARDEN_APP: &str = "com.8bit.bitwarden";
 /// Native messages, the user key among them, go only to Bitwarden's own app extension.
 const BITWARDEN_EXTENSION: &str = "com.bitwarden.desktop.safari";
-const BITWARDEN_SIGNATURE: &str = r#"identifier "com.bitwarden.desktop.safari" and anchor apple generic and (certificate leaf[subject.OU] = "LTZ2PFU5D6" or certificate leaf[field.1.2.840.113635.100.6.1.9] and entitlement["com.apple.developer.team-identifier"] = "LTZ2PFU5D6")"#;
+const BITWARDEN_TEAM: &str = "LTZ2PFU5D6";
 const MAX_PORTS: usize = 4;
 /// API permissions an unpacked extension never gets, whatever its manifest asks for.
 const UNPACKED_NEVER: [&str; 2] = ["nativeMessaging", CLIPBOARD_READ];
@@ -298,10 +298,7 @@ fn load_app_extensions(found: Vec<(PathBuf, bool, Option<String>)>, done: impl F
 }
 
 fn signed_by_bitwarden(path: &Path) -> bool {
-    let Ok(requirement) = BITWARDEN_SIGNATURE.parse::<SecRequirement>() else { return false };
-    CFURL::from_path(path, true)
-        .and_then(|url| SecStaticCode::from_path(&url, Flags::NONE).ok())
-        .is_some_and(|code| code.check_validity(Flags::NONE, &requirement).is_ok())
+    signed_team(path, Some(BITWARDEN_EXTENSION)).as_deref() == Some(BITWARDEN_TEAM)
 }
 
 fn safari_extension(path: &Path) -> Option<Retained<NSBundle>> {
@@ -316,9 +313,16 @@ fn safari_extension(path: &Path) -> Option<Retained<NSBundle>> {
 
 /// Safari's identifier for the app extension at `path` with bundle id `bundle`,
 /// `<bundle id> (<team id>)`: pages address it in `runtime.sendMessage` (`externally_connectable`),
-/// and WebKit finds the context by it. The team must be the one Apple certified the signature
-/// for, as for Bitwarden's, so no other developer can take an identifier.
+/// and WebKit finds the context by it.
 fn safari_id(path: &Path, bundle: &str) -> Option<String> {
+    safari_name(bundle, &signed_team(path, None)?)
+}
+
+/// The team the code signature at `path` names, only for a signature that chains to Apple and
+/// whose team Apple certified, so no other developer can take a team's name: in the developer's
+/// certificate, or by signing it for the Mac App Store, where Apple signs an identifier only for
+/// the team that owns it. With `identifier`, only for that bundle id.
+fn signed_team(path: &Path, identifier: Option<&str>) -> Option<String> {
     #[link(name = "Security", kind = "framework")]
     unsafe extern "C" {
         static kSecCodeInfoTeamIdentifier: CFStringRef;
@@ -336,12 +340,16 @@ fn safari_id(path: &Path, bundle: &str) -> Option<String> {
         let info = CFDictionary::<CFString, CFType>::wrap_under_create_rule(info);
         info.find(CFString::wrap_under_get_rule(kSecCodeInfoTeamIdentifier)).and_then(|t| t.downcast::<CFString>())?.to_string()
     };
-    let name = safari_name(bundle, &claimed)?;
-    let requirement = format!(
-        r#"anchor apple generic and (certificate leaf[subject.OU] = "{claimed}" or certificate leaf[field.1.2.840.113635.100.6.1.9] and entitlement["com.apple.developer.team-identifier"] = "{claimed}")"#
-    );
-    code.check_validity(Flags::NONE, &requirement.parse::<SecRequirement>().ok()?).ok()?;
-    Some(name)
+    code.check_validity(Flags::NONE, &team_requirement(&claimed, identifier)?.parse::<SecRequirement>().ok()?).ok()?;
+    Some(claimed)
+}
+
+/// A code requirement for `team`'s signature, as `signed_team` describes, when `team` and
+/// `identifier` have the shape Apple gives them.
+fn team_requirement(team: &str, identifier: Option<&str>) -> Option<String> {
+    safari_name(identifier.unwrap_or("x"), team)?;
+    let only = identifier.map(|id| format!(r#"identifier "{id}" and "#)).unwrap_or_default();
+    Some(format!(r#"{only}anchor apple generic and (certificate leaf[subject.OU] = "{team}" or certificate leaf[field.1.2.840.113635.100.6.1.9])"#))
 }
 
 /// `<bundle id> (<team id>)` when both have the shape Apple gives them; the name is also a folder,
@@ -1807,8 +1815,13 @@ mod tests {
     }
 
     #[test]
-    fn bitwardens_signature_requirement_parses() {
-        assert!(super::BITWARDEN_SIGNATURE.parse::<security_framework::os::macos::code_signing::SecRequirement>().is_ok());
+    fn team_requirements_parse_only_for_apples_shapes() {
+        use security_framework::os::macos::code_signing::SecRequirement;
+        for identifier in [Some(super::BITWARDEN_EXTENSION), None] {
+            assert!(super::team_requirement(super::BITWARDEN_TEAM, identifier).unwrap().parse::<SecRequirement>().is_ok());
+        }
+        assert_eq!(super::team_requirement("LTZ2PFU5D\"", None), None);
+        assert_eq!(super::team_requirement(super::BITWARDEN_TEAM, Some("a\" or anchor apple")), None);
     }
 
     #[test]

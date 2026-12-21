@@ -20,6 +20,11 @@ All notable changes to Tarn are documented in this file. The format is based on
   modifiers and more keys (`Shift+Tab`, `Control+Enter`, Home, End, Space, Delete, single
   characters); `tarn fill`, `tarn hover` and `tarn key` do the same from a shell.
 
+### Fixed
+
+- macOS: Tarn recognises Bitwarden's Safari extension from the Mac App Store again, so it can copy
+  to the clipboard and unlock with Touch ID through the Bitwarden app (#259).
+
 ## [0.3.0] - 2026-12-08
 
 ### Added
