@@ -119,6 +119,7 @@ fn own_words(answer: String) -> String {
         (agent::control::STILL_LOADING, "The page is still loading; run tarn wait, then tarn snap."),
         (agent::control::ASKING, "Tarn is asking the user something; run tarn snap once they answered."),
         (agent::control::NO_TABS, "No agent tabs. Open one with tarn open."),
+        (agent::control::RELOADING, "Reloading; run tarn snap once the page loaded."),
     ]
     .iter()
     .fold(first.to_owned(), |text, (tool, command)| text.replace(tool, command));

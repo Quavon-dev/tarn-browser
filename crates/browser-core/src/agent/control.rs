@@ -25,6 +25,7 @@ const LOOK_GRACE_MS: i64 = 1_000;
 const MAX_LOOK_BYTES: usize = 8 * 1024;
 pub(crate) const STILL_LOADING: &str = "The page is still loading; use wait_for, then snapshot.";
 pub(crate) const ASKING: &str = "Tarn is asking the user something; take a snapshot once they answered.";
+pub(crate) const RELOADING: &str = "Reloading; take a snapshot once the page loaded.";
 pub(crate) const NO_TABS: &str = "No agent tabs. Open one with tab_open.";
 /// What a look's answer starts with when its page began to unload (`AgentScript::Look`).
 const UNLOADING: &str = "\u{5}";
@@ -465,8 +466,13 @@ impl<K: Copy + PartialEq, C> Controller<K, C> {
             (tool, Raw::Done) => {
                 let done = if let Tool::Navigate { url, .. } = tool { format!("Loading {url}.") } else { "Done.".to_owned() };
                 let leaves = matches!(tool, Tool::Navigate { .. } | Tool::Reload { .. } | Tool::Back { .. } | Tool::Forward { .. }).then(|| active.session.as_ref().and_then(|s| s.document(tool.tab()?))).flatten();
-                let left = (leaves.is_none() && !matches!(tool, Tool::Reload { .. })).then(|| page.as_ref().map(Url::to_string)).flatten();
-                return self.look(running, Look { done, leaves, left, from: ctx.now + LEAVE_MS, ..Look::default() }, page.as_ref(), ctx);
+                // A reload keeps the address, so without a known document the old page cannot be told apart.
+                if leaves.is_none() && matches!(tool, Tool::Reload { .. }) {
+                    Outcome::Text(RELOADING.into())
+                } else {
+                    let left = leaves.is_none().then(|| page.as_ref().map(Url::to_string)).flatten();
+                    return self.look(running, Look { done, leaves, left, from: ctx.now + LEAVE_MS, ..Look::default() }, page.as_ref(), ctx);
+                }
             }
             (tool @ (Tool::Screenshot { .. } | Tool::WaitFor { .. }), _) if tool.touches_page() && !allowed_here(active.session.as_ref(), page.as_ref(), ctx.lockdown) => {
                 Outcome::Error("The tab moved to a site the agent may not use yet.".into())
@@ -2038,10 +2044,9 @@ mod tests {
         let e = c.raw(*run, Raw::Unavailable, &ctx(&tabs, 4100));
         assert_eq!(replies(&e)[0].1, Outcome::Error(LOCKED.into()));
         let e = c.call(1, None, None, Tool::Reload { tab: 1 }, "r", &ctx(&tabs, 6000));
-        let run = runs(&e)[0].0;
-        assert!(c.raw(run, Raw::Done, &ctx(&tabs, 6100)).is_empty(), "the answer waits for the page");
-        assert!(c.tick(&ctx(&tabs, 6200)).is_empty(), "a load gets a moment to leave the old page");
-        assert!(matches!(seen(&mut c, run, PAGE, &ctx(&tabs, 6500)), Outcome::Text(t) if t.starts_with("Done.\n") && t.contains("[1] button")));
+        let e = c.raw(runs(&e)[0].0, Raw::Done, &ctx(&tabs, 6100));
+        assert!(runs(&e).is_empty(), "without a known document the old page cannot be told from the new: {e:?}");
+        assert!(matches!(&replies(&e)[0].1, Outcome::Text(t) if t.starts_with("Reloading;")));
     }
 
     /// A session with `shop.test` in tab 1 and its page's secret kept as `[secret 1]`.
