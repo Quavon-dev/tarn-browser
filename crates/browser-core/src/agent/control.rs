@@ -211,6 +211,7 @@ struct Running<K, C> {
     probing: bool,
 }
 
+#[derive(Default)]
 struct Look {
     /// The answer's first line; empty for a wait for changes, which has done nothing.
     done: String,
@@ -218,6 +219,8 @@ struct Look {
     change: bool,
     /// The document a load the agent started leaves, which is not what it wants to see.
     leaves: Option<String>,
+    /// Without such a document, the address a load to another one leaves.
+    left: Option<String>,
     /// When the page may be read first.
     from: i64,
 }
@@ -462,7 +465,8 @@ impl<K: Copy + PartialEq, C> Controller<K, C> {
             (tool, Raw::Done) => {
                 let done = if let Tool::Navigate { url, .. } = tool { format!("Loading {url}.") } else { "Done.".to_owned() };
                 let leaves = matches!(tool, Tool::Navigate { .. } | Tool::Reload { .. } | Tool::Back { .. } | Tool::Forward { .. }).then(|| active.session.as_ref().and_then(|s| s.document(tool.tab()?))).flatten();
-                return self.look(running, Look { done, change: false, leaves, from: ctx.now + LEAVE_MS }, page.as_ref(), ctx);
+                let left = (leaves.is_none() && !matches!(tool, Tool::Reload { .. })).then(|| page.as_ref().map(Url::to_string)).flatten();
+                return self.look(running, Look { done, leaves, left, from: ctx.now + LEAVE_MS, ..Look::default() }, page.as_ref(), ctx);
             }
             (tool @ (Tool::Screenshot { .. } | Tool::WaitFor { .. }), _) if tool.touches_page() && !allowed_here(active.session.as_ref(), page.as_ref(), ctx.lockdown) => {
                 Outcome::Error("The tab moved to a site the agent may not use yet.".into())
@@ -474,7 +478,7 @@ impl<K: Copy + PartialEq, C> Controller<K, C> {
                     s.id_of(key).unwrap_or_default()
                 });
                 let done = format!("Opened tab {} at {url}.", n.unwrap_or_default());
-                let look = Look { done, change: false, leaves: None, from: ctx.now + LEAVE_MS };
+                let look = Look { done, from: ctx.now + LEAVE_MS, ..Look::default() };
                 return self.look(Running { tab: Some(key), ..running }, look, None, ctx);
             }
             (Tool::TabOpen { .. }, _) => Outcome::Error("Tarn could not open the tab.".into()),
@@ -487,7 +491,7 @@ impl<K: Copy + PartialEq, C> Controller<K, C> {
             }
             (Tool::WaitFor { changes, .. }, Raw::Script(_)) if ctx.now < running.deadline => {
                 if *changes {
-                    let look = Look { done: "Ready.".into(), change: false, leaves: None, from: ctx.now };
+                    let look = Look { done: "Ready.".into(), from: ctx.now, ..Look::default() };
                     return self.look(running, look, page.as_ref(), ctx);
                 }
                 Outcome::Text("Ready.".into())
@@ -515,14 +519,19 @@ impl<K: Copy + PartialEq, C> Controller<K, C> {
                 let token = doc_token(&raw);
                 if Some(view_of(token)) == running.doc.as_deref().map(view_of) {
                     let png = running.png.clone().unwrap_or_default();
-                    if let Some(session) = active.session.as_mut() {
-                        match (super::png_size(&png), running.doc.clone()) {
-                            (Some((width, _)), Some(doc)) if token == doc => drop(session.shots.insert(*tab, (width, doc))),
-                            _ => drop(session.shots.remove(tab)),
-                        }
-                    }
                     let same = active.session.as_mut().is_some_and(|s| s.same_picture(*tab, &png));
-                    if *changes && same { Outcome::Text("The page looks as in this tab's last screenshot.".into()) } else { Outcome::Image(png) }
+                    if *changes && same {
+                        // Points stay bound to the picture the agent has, not to one it was not sent.
+                        Outcome::Text("The page looks as in this tab's last screenshot.".into())
+                    } else {
+                        if let Some(session) = active.session.as_mut() {
+                            match (super::png_size(&png), running.doc.clone()) {
+                                (Some((width, _)), Some(doc)) if token == doc => drop(session.shots.insert(*tab, (width, doc))),
+                                _ => drop(session.shots.remove(tab)),
+                            }
+                        }
+                        Outcome::Image(png)
+                    }
                 } else {
                     Outcome::Error("The page changed during the screenshot; take it again.".into())
                 }
@@ -556,7 +565,7 @@ impl<K: Copy + PartialEq, C> Controller<K, C> {
                 "" => Outcome::Error(LOCKED.into()),
                 ok if ok.starts_with("ok") => {
                     let done = ok.strip_prefix("ok:").map_or_else(|| "Done.".to_owned(), |info| format!("Done. Scrolled to {info}."));
-                    return self.look(running, Look { done, change: false, leaves: None, from: ctx.now }, page.as_ref(), ctx);
+                    return self.look(running, Look { done, from: ctx.now, ..Look::default() }, page.as_ref(), ctx);
                 }
                 error => Outcome::Error(error.strip_prefix("error:").unwrap_or(error).to_owned()),
             },
@@ -595,6 +604,9 @@ impl<K: Copy + PartialEq, C> Controller<K, C> {
                 // The page the load leaves answers until it unloads; one that never began to unload by
                 // `LEAVE_MS` later had a same-document load, or none.
                 let leaving = look.leaves.as_deref() == Some(doc) && (unloading || ctx.now < look.from + LEAVE_MS);
+                // A tab no snapshot was taken of yet tells the page it leaves only by its address.
+                let left = look.left.as_ref().is_some_and(|left| body.lines().next() == Some(&format!("Address: {left}")));
+                let leaving = leaving || left;
                 if raw.is_empty() || blank || leaving {
                     if ctx.now < running.deadline {
                         // Another document is loading, which a wait for changes counts as one.
@@ -606,12 +618,18 @@ impl<K: Copy + PartialEq, C> Controller<K, C> {
                 } else {
                     let tab = running.call.tool.tab().or_else(|| session.id_of(running.tab?)).unwrap_or_default();
                     let raw = session.hide(raw, page.as_ref());
-                    format!("{done}\n{}", super::page_answer(&first_lines(session.snapshot(tab, &raw, true, true))))
+                    // Elements an answer cuts off stay new for the next snapshot of changes.
+                    let changed = session.snapshot(tab, &raw, true, false);
+                    if changed.len() <= MAX_LOOK_BYTES {
+                        session.snapshot(tab, &raw, true, true);
+                    }
+                    let done = if done.is_empty() { "The page changed." } else { &done };
+                    format!("{done}\n{}", super::page_answer(&first_lines(changed)))
                 }
             }
             _ => format!("{done} Tarn cannot show the tab now."),
         };
-        self.finish(running.call, page.as_ref(), Outcome::Text(outcome), ctx.now)
+        self.finish(running.call, page.as_ref(), Outcome::Text(outcome.trim_start().to_owned()), ctx.now)
     }
 
     /// The connection `conn` closed. An approved session with a resume token stays until its agent
@@ -650,7 +668,7 @@ impl<K: Copy + PartialEq, C> Controller<K, C> {
         // A question can stay open for a minute, and what the action did is known already.
         if let Some(running) = active.running.take_if(|r| r.look.is_some() && active.held.is_some()) {
             let done = running.look.map(|l| l.done).unwrap_or_default();
-            return self.finish(running.call, None, Outcome::Text(format!("{done} {ASKING}")), t);
+            return self.finish(running.call, None, Outcome::Text(format!("{done} {ASKING}").trim_start().to_owned()), t);
         }
         if let Some(held) = active.held.as_ref() {
             let limit = if matches!(held.ask, Ask::User(_)) { ASK_USER_TIMEOUT_MS } else { PROMPT_TIMEOUT_MS };
@@ -909,9 +927,11 @@ impl<K: Copy + PartialEq, C> Controller<K, C> {
                                 format!("[{n}] a page on a site the agent may not use yet ({site})")
                             }
                             (url, _) => {
-                                let title = session.hide(&page.title, page.url.as_ref());
-                                let address = session.hide(url.as_ref().map_or("about:blank", Url::as_str), page.url.as_ref());
-                                format!("[{n}] {address} — {}", whole_handles(crate::text::bounded_title(&title)))
+                                // One text, so a secret either shows is hidden in both.
+                                let both = format!("{}\n{}", url.as_ref().map_or("about:blank", Url::as_str), page.title);
+                                let both = session.hide(&both, page.url.as_ref());
+                                let (address, title) = both.split_once('\n').unwrap_or((&both, ""));
+                                format!("[{n}] {address} — {}", whole_handles(crate::text::bounded_title(title)))
                             }
                         })
                     })
@@ -956,7 +976,7 @@ impl<K: Copy + PartialEq, C> Controller<K, C> {
                         let from = if from.is_empty() { "a page without an address".to_owned() } else { from.to_owned() };
                         let field =
                             self.active.as_ref().and_then(|a| a.session.as_ref()?.element(*tab, *target)).unwrap_or_else(|| format!("element {target}"));
-                        return self.hold(Ask::Paste { from, to, field }, Then::Call(call), page, ctx.now);
+                        return self.hold(Ask::Paste { from, to, field }, Then::Call(Call { sensitive_ok: false, ..call }), page, ctx.now);
                     }
                     (Some((value, _)), Some(_)) => {
                         script(AgentScript::Act { target: *target, act: Act::Paste(value), confirmed: confirmed && call.sensitive_ok, submits, trusted })
@@ -1000,14 +1020,9 @@ impl<K: Copy + PartialEq, C> Controller<K, C> {
         };
         self.next_run += 1;
         let run = self.next_run;
-        let confirmed = if matches!(call.tool, Tool::UploadFile { .. }) { confirmed && call.sensitive_ok } else { confirmed };
+        let confirmed = if matches!(call.tool, Tool::UploadFile { .. } | Tool::Paste { .. }) { confirmed && call.sensitive_ok } else { confirmed };
         let Some(active) = self.active.as_mut() else { return Vec::new() };
-        let look = matches!(call.tool, Tool::WaitFor { text: None, changes: true, .. }).then(|| Look {
-            done: "The page changed.".into(),
-            change: true,
-            leaves: None,
-            from: ctx.now,
-        });
+        let look = matches!(call.tool, Tool::WaitFor { text: None, changes: true, .. }).then(|| Look { change: true, from: ctx.now, ..Look::default() });
         let deadline = if look.is_some() { deadline + LOOK_GRACE_MS } else { deadline };
         active.running = Some(Running { run, tab, call, confirmed, deadline, origin, png: None, doc: None, look, probing: true });
         vec![Effect::Run { run, tab, op }]
@@ -2037,8 +2052,33 @@ mod tests {
         let e = ans(&mut c, Choice::Allow, &ctx(tabs, 1200));
         let e = c.raw(runs(&e)[0].0, Raw::Text(format!("API key: {KEY} Copy")), &ctx(tabs, 1300));
         let Outcome::Text(text) = &replies(&e)[0].1 else { panic!("{e:?}") };
-        assert!(text.contains("API key: [secret 1] Copy") && !text.contains(KEY), "{text}");
+        assert!(text.contains("API key: [secret 1] Copy") && !text.contains(KEY));
         c
+    }
+
+    #[test]
+    fn a_submit_an_approved_paste_causes_asks_on_its_own() {
+        let tabs = [page(3, "https://shop.test/")];
+        let mut c = with_secret(Choice::Act, &tabs);
+        c.call(1, None, None, Tool::Paste { tab: 1, target: 5, secret: 1 }, "p", &ctx(&tabs, 3000));
+        let e = ans(&mut c, Choice::Allow, &ctx(&tabs, 3100));
+        let run = runs(&e)[0].0;
+        let e = c.raw(run, Raw::Script("confirm".into()), &ctx(&tabs, 3200));
+        assert!(replies(&e).is_empty(), "the paste is not answered as failed");
+        assert!(c.banner().unwrap().text.contains("password or payment field"), "the submit gets its own question");
+        let e = ans(&mut c, Choice::Allow, &ctx(&tabs, 3300));
+        let [(_, _, Op::Script(src))] = &runs(&e)[..] else { panic!("{e:?}") };
+        assert!(src.contains("confirmed = true") && src.contains("kind: 'paste'"));
+    }
+
+    #[test]
+    fn a_tab_entry_hides_a_secret_its_address_shows_in_its_title_too() {
+        const NEW: &str = "1a2b3c4d5e6f7a8b9c0d";
+        let tabs = [Page { title: format!("Session {NEW}"), ..page(3, &format!("https://shop.test/?token={NEW}")) }];
+        let mut c = with_secret(Choice::Look, &tabs);
+        let e = c.call(1, None, None, Tool::TabsList, "l", &ctx(&tabs, 3000));
+        let Outcome::Text(text) = &replies(&e)[0].1 else { panic!() };
+        assert!(!text.contains(NEW) && text.contains("Session [secret 2]"));
     }
 
     const KEY: &str = "9f8e7d6c5b4a39281706";
@@ -2128,7 +2168,7 @@ mod tests {
         let e = c.call(1, None, None, paste(1), "p", &ctx(&tabs, 4000));
         assert!(runs(&e).is_empty() && replies(&e).is_empty(), "Allow All does not answer it: {e:?}");
         let banner = c.banner().unwrap();
-        assert!(banner.text.contains("Paste a secret from shop.test into ci.test?") && banner.text.ends_with("The field: element 5"), "{}", banner.text);
+        assert!(banner.text.contains("Paste a secret from shop.test into ci.test?") && banner.text.ends_with("The field: element 5"));
         assert!(banner.asking && !banner.text.contains(KEY));
         assert!(!banner.buttons.iter().any(|b| b.1 == Choice::AllowAll));
         let e = ans(&mut c, Choice::Deny, &ctx(&tabs, 4100));
@@ -2209,6 +2249,9 @@ mod tests {
         let answer = text(replies(&c.raw(runs(&e)[0].0, Raw::Script(shop("d2", &long)), &ctx(&tabs, 5200)))[0].1.clone());
         assert!(answer.starts_with("Done. Scrolled to 80 of 900.\n") && answer.len() < MAX_LOOK_BYTES + 400, "{}", answer.len());
         assert!(answer.contains(" more lines; snapshot lists them all]"));
+        let e = c.call(1, None, None, Tool::Snapshot { tab: 1, changes: true, remember: true }, "s", &ctx(&tabs, 7000));
+        let answer = text(replies(&c.raw(runs(&e)[0].0, Raw::Script(shop("d2", &long)), &ctx(&tabs, 7100)))[0].1.clone());
+        assert!(answer.contains("[399] link"), "what the cut answer left out is still new");
     }
 
     #[test]
@@ -2313,15 +2356,43 @@ mod tests {
         let tabs = [page(3, "https://shop.test/")];
         let mut c = shopping(&tabs);
         let png = "iVBORw0KGgoAAAANSUhEUgAABQAAAALQCAYAAAA=";
-        let mut shot = |changes: bool, small: bool, at: i64| {
+        let shot = |c: &mut Ctl, changes: bool, small: bool, at: i64, doc: &str| {
             let run = runs(&c.call(1, None, None, Tool::Screenshot { tab: 1, small, changes }, "s", &ctx(&tabs, at)))[0].0;
-            let e = c.raw(run, Raw::Script("0:d|1".into()), &ctx(&tabs, at + 1));
+            let e = c.raw(run, Raw::Script(format!("0:\u{3}{doc}")), &ctx(&tabs, at + 1));
             assert_eq!(runs(&e)[0].2, Op::Screenshot(if small { 640 } else { 1280 }));
             c.raw(run, Raw::Png(Some(png.into())), &ctx(&tabs, at + 2));
-            replies(&c.raw(run, Raw::Script("0:d|1".into()), &ctx(&tabs, at + 3)))[0].1.clone()
+            replies(&c.raw(run, Raw::Script(format!("0:\u{3}{doc}")), &ctx(&tabs, at + 3)))[0].1.clone()
         };
-        assert_eq!(shot(true, false, 3000), Outcome::Image(png.into()));
-        assert!(matches!(shot(true, true, 5000), Outcome::Text(t) if t.contains("last screenshot")));
-        assert_eq!(shot(false, false, 7000), Outcome::Image(png.into()));
+        assert_eq!(shot(&mut c, true, false, 3000, "d|1"), Outcome::Image(png.into()));
+        assert!(matches!(shot(&mut c, true, true, 5000, "e|1"), Outcome::Text(t) if t.contains("last screenshot")));
+        let e = c.call(1, None, None, Tool::Point { tab: 1, x: 1, y: 1, to: None }, "k", &ctx(&tabs, 6000));
+        let [(_, _, Op::Script(src))] = &runs(&e)[..] else { panic!("{e:?}") };
+        assert!(src.contains("doc: \"d|1\""), "points stay bound to the picture the agent was sent");
+        assert_eq!(shot(&mut c, false, false, 7000, "d|1"), Outcome::Image(png.into()));
+    }
+
+    #[test]
+    fn a_wait_for_changes_claims_no_change_it_did_not_see() {
+        let tabs = [page(3, "https://shop.test/")];
+        let mut c = shopping(&tabs);
+        c.call(1, None, None, Tool::WaitFor { tab: 1, text: None, ms: 4000, changes: true }, "w", &ctx(&tabs, 3000));
+        c.held_navigation(3, Url::parse("https://pay.test/").unwrap(), &ctx(&tabs, 3050));
+        let answer = text(replies(&c.tick(&ctx(&tabs, 3100)))[0].1.clone());
+        assert!(answer.starts_with("Tarn is asking"), "{answer}");
+    }
+
+    #[test]
+    fn a_load_in_a_tab_without_a_snapshot_is_not_answered_with_the_address_it_left() {
+        let tabs = [page(3, "https://shop.test/")];
+        let mut c = approved(Choice::Act);
+        c.call(1, None, None, Tool::TabsList, "l", &ctx(&tabs, 1000));
+        c.call(1, None, None, Tool::Navigate { tab: 1, url: "https://shop.test/next".into() }, "n", &ctx(&tabs, 1100));
+        let e = ans(&mut c, Choice::Allow, &ctx(&tabs, 1200));
+        let run = runs(&e)[0].0;
+        c.raw(run, Raw::Done, &ctx(&tabs, 1300));
+        assert_eq!(runs(&c.tick(&ctx(&tabs, 1700))).len(), 1);
+        assert!(c.raw(run, Raw::Script(shop("d1", "")), &ctx(&tabs, 2500)).is_empty(), "the page it left is read again");
+        let next = shop("d2", "").replace("https://shop.test/", "https://shop.test/next");
+        assert!(text(seen(&mut c, run, &next, &ctx(&tabs, 2700))).starts_with("Loading https://shop.test/next.\n"));
     }
 }

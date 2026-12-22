@@ -157,13 +157,15 @@ struct Cli {
     pinned: Option<u32>,
     name: String,
     quiet: bool,
+    /// A quiet action's answer showed no change, so the next `snap` lists the whole page.
+    unseen: bool,
     next: u64,
     calls: VecDeque<Instant>,
 }
 
 impl Cli {
     fn new(stream: Stream, state: PathBuf, options: &Options) -> Option<Cli> {
-        let (token, tab) = claim(&state);
+        let (token, tab, unseen) = claim(&state);
         Some(Cli {
             reader: BufReader::new(stream.try_clone().ok()?),
             writer: stream,
@@ -173,6 +175,7 @@ impl Cli {
             pinned: options.tab,
             name: options.name.clone().unwrap_or_else(|| NAME.into()),
             quiet: options.quiet,
+            unseen,
             next: 0,
             calls: VecDeque::new(),
         })
@@ -184,7 +187,8 @@ impl Cli {
             let _ = std::fs::remove_file(&self.state);
             return;
         };
-        let text = format!("{token}\n{}\n", self.tab.map(|t| t.to_string()).unwrap_or_default());
+        let unseen = if self.unseen { "unseen\n" } else { "" };
+        let text = format!("{token}\n{}\n{unseen}", self.tab.map(|t| t.to_string()).unwrap_or_default());
         let next = self.state.with_extension(format!("{}", std::process::id()));
         if let Err(e) = write_private(&next, &text).and_then(|()| std::fs::rename(&next, &self.state)) {
             let _ = std::fs::remove_file(&next);
@@ -349,11 +353,15 @@ impl Cli {
     fn act(&mut self, tool: &str, mut args: Value) -> Done {
         args["tab"] = json!(self.tab()?);
         let done = self.text(tool, args)?;
+        self.unseen |= self.quiet;
         Ok(if self.quiet { done.lines().next().unwrap_or_default().to_owned() } else { done })
     }
 
     fn snapshot(&mut self, changes: bool) -> Done {
-        self.text("snapshot", json!({ "tab": self.tab()?, "changes": changes }))
+        let changes = changes && !self.unseen;
+        let page = self.text("snapshot", json!({ "tab": self.tab()?, "changes": changes }))?;
+        self.unseen = false;
+        Ok(page)
     }
 
     /// A whole snapshot the agent does not see, which leaves the base of `changes` as it was.
@@ -450,20 +458,20 @@ impl Cli {
 
 /// The session token and tab a run continues with. A new token is written before it is used, so
 /// that of two first runs at once, both take the one that got there first.
-fn claim(state: &Path) -> (String, Option<u32>) {
+fn claim(state: &Path) -> (String, Option<u32>, bool) {
     let read = || {
         let saved = std::fs::read_to_string(state).ok()?;
         let mut lines = saved.lines();
         let token = lines.next().filter(|t| t.len() == 32 && t.bytes().all(|b| b.is_ascii_hexdigit()))?.to_owned();
-        Some((token, lines.next().and_then(|t| t.parse().ok())))
+        Some((token, lines.next().and_then(|t| t.parse().ok()), lines.next() == Some("unseen")))
     };
     if let Some(saved) = read() {
         return saved;
     }
     let token = uuid::Uuid::new_v4().simple().to_string();
     match write_private(state, &format!("{token}\n\n")) {
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => read().unwrap_or((token, None)),
-        _ => (token, None),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => read().unwrap_or((token, None, false)),
+        _ => (token, None, false),
     }
 }
 
@@ -658,6 +666,7 @@ mod tests {
             assert_eq!(run("do 'snap; links --match rust; read --match x'"), 0);
             assert_eq!(run("-q fill 'sign in' Ada 2 true"), 0);
             assert!(fake.lock().unwrap().scripts.last().unwrap().contains("act = { kind: 'fill', fields: [[1, \"Ada\"], [2, \"true\"]], submit: false };"));
+            assert!(std::fs::read_to_string(dir.path().join(STATE)).unwrap().ends_with("\nunseen\n"), "a quiet action leaves its change unseen");
             assert_eq!(run("-q hover link:Rust"), 0);
             assert!(
                 fake.lock().unwrap().scripts.last().unwrap().starts_with("if (!(location.origin")

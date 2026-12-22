@@ -5,6 +5,7 @@
 //! agent may ask to paste into a field but never read. Unlabelled codes, recovery words and secrets
 //! drawn as pictures or split across elements are not recognised.
 
+use std::borrow::Cow;
 use std::ops::Range;
 
 use zeroize::Zeroizing;
@@ -90,19 +91,21 @@ pub struct Vault(Vec<(Zeroizing<String>, String)>);
 impl Vault {
     /// `text` with every secret as its handle, new ones kept as shown by `site`.
     pub fn redact(&mut self, text: &str, site: &str) -> String {
-        let ranges = self.ranges(text);
+        let (ranges, params) = self.ranges(text);
         let mut coded: Vec<String> = self.0.iter().map(|(kept, _)| encoded(kept)).collect();
         let mut out = String::with_capacity(text.len());
         let mut last = 0;
         for range in ranges {
             out.push_str(&text[last..range.start]);
             last = range.end;
-            let value = &text[range];
-            let known = self.0.iter().zip(&coded).position(|((kept, _), code)| kept.as_str() == value || code == value);
+            let value = &text[range.clone()];
+            // An address parameter is kept as the value it stands for, which is what a paste needs.
+            let keep = if params.contains(&range) { decoded(value) } else { Cow::Borrowed(value) };
+            let known = self.0.iter().zip(&coded).position(|((kept, _), code)| kept.as_str() == keep || code == value);
             let id = known.or_else(|| {
-                (self.0.len() < MAX_KEPT && value.len() <= MAX_KEPT_BYTES).then(|| {
-                    coded.push(encoded(value));
-                    self.0.push((Zeroizing::new(value.to_owned()), site.to_owned()));
+                (self.0.len() < MAX_KEPT && keep.len() <= MAX_KEPT_BYTES).then(|| {
+                    coded.push(encoded(&keep));
+                    self.0.push((Zeroizing::new(keep.into_owned()), site.to_owned()));
                     self.0.len() - 1
                 })
             });
@@ -117,7 +120,7 @@ impl Vault {
 
     /// Whether `text` shows a secret.
     pub fn shows(&self, text: &str) -> bool {
-        !self.ranges(text).is_empty()
+        !self.ranges(text).0.is_empty()
     }
 
     /// Secret `id` and the site that showed it.
@@ -125,11 +128,13 @@ impl Vault {
         self.0.get((id as usize).checked_sub(1)?).map(|(value, site)| (value.as_str(), site.as_str()))
     }
 
-    fn ranges(&self, text: &str) -> Vec<Range<usize>> {
-        let found = find(text);
+    /// Where `text` shows a secret, and which of those places are address parameters.
+    fn ranges(&self, text: &str) -> (Vec<Range<usize>>, Vec<Range<usize>>) {
+        let (found, params) = scan(text);
         let mut all = found.clone();
-        let mut values: Vec<&str> = self.0.iter().map(|(v, _)| v.as_str()).collect();
-        for value in found.iter().map(|r| &text[r.clone()]) {
+        let mut values: Vec<Cow<str>> = self.0.iter().map(|(v, _)| Cow::Borrowed(v.as_str())).collect();
+        let shown = found.iter().map(|r| Cow::Borrowed(&text[r.clone()])).chain(params.iter().map(|r| decoded(&text[r.clone()])));
+        for value in shown {
             if values.len() >= 2 * MAX_KEPT {
                 break;
             }
@@ -137,11 +142,11 @@ impl Vault {
                 values.push(value);
             }
         }
-        for value in values.into_iter().filter(|v| v.len() >= MIN_KEPT_BYTES) {
+        for value in values.iter().filter(|v| v.len() >= MIN_KEPT_BYTES) {
             let mut add = |needle: &str| all.extend(text.match_indices(needle).map(|(at, m)| at..at + m.len()).take(MAX_RANGES + 1));
             add(value);
             let encoded = encoded(value);
-            if encoded != value {
+            if encoded != *value {
                 add(&encoded);
             }
             if all.len() > MAX_RANGES {
@@ -150,10 +155,25 @@ impl Vault {
         }
         if all.len() > MAX_RANGES {
             let whole = 0..text.len();
-            return vec![whole];
+            return (vec![whole], Vec::new());
         }
-        merged(all)
+        (merged(all), params)
     }
+}
+
+/// `value` with each `%XX` of an address decoded; as it is when that is no UTF-8.
+fn decoded(value: &str) -> Cow<'_, str> {
+    if !value.contains('%') {
+        return Cow::Borrowed(value);
+    }
+    let (bytes, mut out) = (value.as_bytes(), Vec::with_capacity(value.len()));
+    let mut at = 0;
+    while at < bytes.len() {
+        let hex = value.get(at + 1..at + 3).filter(|_| bytes[at] == b'%').and_then(|h| u8::from_str_radix(h, 16).ok());
+        out.push(hex.unwrap_or(bytes[at]));
+        at += if hex.is_some() { 3 } else { 1 };
+    }
+    String::from_utf8(out).map_or(Cow::Borrowed(value), Cow::Owned)
 }
 
 fn encoded(value: &str) -> String {
@@ -174,14 +194,22 @@ fn merged(mut ranges: Vec<Range<usize>>) -> Vec<Range<usize>> {
 
 /// Where `text` shows a secret, in order and apart from each other.
 pub fn find(text: &str) -> Vec<Range<usize>> {
+    scan(text).0
+}
+
+/// `find`, and the values of secret address parameters among them.
+fn scan(text: &str) -> (Vec<Range<usize>>, Vec<Range<usize>>) {
     let lower = text.to_ascii_lowercase();
     let mut out = Vec::new();
     keys(text, &mut out);
     private_keys(text, &mut out);
     cards(text.as_bytes(), &mut out);
-    addresses(text, &lower, &mut out);
+    let mut params = Vec::new();
+    addresses(text, &lower, &mut params);
+    out.extend(params.iter().cloned());
+    addresses_userinfo(text, &mut out);
     labelled(text, &lower, &mut out);
-    merged(out)
+    (merged(out), params)
 }
 
 fn run(bytes: &[u8], from: usize, part: impl Fn(u8) -> bool) -> usize {
@@ -285,7 +313,7 @@ fn luhn(number: &[u8]) -> bool {
     matches!(digits.first(), Some(2..=6)) && sum.is_multiple_of(10)
 }
 
-/// Secret parameters of an address, and the password of `user:password@host`.
+/// Secret parameters of an address.
 fn addresses(text: &str, lower: &str, out: &mut Vec<Range<usize>>) {
     let bytes = text.as_bytes();
     let ends = |b: u8| b.is_ascii_whitespace() || b.is_ascii_control() || matches!(b, b'"' | b'\'' | b'<' | b'>' | b'|');
@@ -308,6 +336,12 @@ fn addresses(text: &str, lower: &str, out: &mut Vec<Range<usize>>) {
             out.push(value);
         }
     }
+}
+
+/// The password of `user:password@host`.
+fn addresses_userinfo(text: &str, out: &mut Vec<Range<usize>>) {
+    let bytes = text.as_bytes();
+    let ends = |b: u8| b.is_ascii_whitespace() || b.is_ascii_control() || matches!(b, b'"' | b'\'' | b'<' | b'>' | b'|');
     for (at, _) in text.match_indices("://") {
         let host = at + 3..run(bytes, at + 3, |b| !ends(b) && !matches!(b, b'/' | b'?' | b'#'));
         let Some((user, _)) = text[host.clone()].rsplit_once('@') else { continue };
@@ -331,31 +365,43 @@ fn labelled(text: &str, lower: &str, out: &mut Vec<Range<usize>>) {
             .filter(|(at, _)| *at == 0 || !bytes[at - 1].is_ascii_alphabetic())
             .map(|(at, l)| at + l.len())
     };
+    // A token of at most `max` bytes, ending on a character boundary.
+    let token = |at: usize, max: usize, part: &dyn Fn(u8) -> bool| {
+        let mut end = at + bytes[at..].iter().take(max).take_while(|b| part(**b)).count();
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        at..end
+    };
     let next = |from: usize, limit: usize, part: &dyn Fn(u8) -> bool| {
         let at = from + bytes[from..].iter().take(limit.saturating_sub(from) + 1).take_while(|b| !part(**b)).count();
-        (at < bytes.len() && at <= limit).then(|| at..at + bytes[at..].iter().take(MAX_VALUE_BYTES).take_while(|b| part(**b)).count())
+        (at < bytes.len() && at <= limit).then(|| token(at, MAX_VALUE_BYTES, part))
     };
+    let mut read = 0;
     for from in after(&KEY_LABELS) {
         let mut at = from;
-        while let Some(mut token) = next(at, from + 64, &is_part) {
-            at = token.end;
-            let shown = text[token.clone()].trim_end_matches('.');
+        while let Some(found) = next(at, from + 64, &is_part).filter(|_| from >= read) {
+            at = found.end;
+            let shown = text[found.clone()].trim_end_matches('.');
             let random = shown.len() >= 16 && digits(shown) > 1 && letters(shown) > 1;
             if random && !shown.starts_with('/') && !shown.contains("//") {
-                token.end = token.start + shown.len();
-                token.end = run(bytes, token.end, |b| b == b'=').min(token.end + 2);
-                out.push(token);
+                let whole = token(found.start, MAX_KEPT_BYTES, &is_part);
+                let end = found.start + text[whole].trim_end_matches('.').len();
+                read = run(bytes, end, |b| b == b'=').min(end + 2);
+                out.push(found.start..read);
                 break;
             }
         }
     }
+    let mut read = 0;
     for from in after(&PASSWORD_LABELS) {
         let mut at = from;
-        while let Some(token) = next(at, from + 24, &is_word) {
-            at = token.end;
-            let shown = &text[token.clone()];
+        while let Some(found) = next(at, from + 24, &is_word).filter(|_| from >= read) {
+            at = found.end;
+            let shown = &text[found.clone()];
             if shown.len() >= 8 && digits(shown) > 0 && letters(shown) > 0 && !shown.contains("://") && !shown.starts_with(['/', '-', '[']) {
-                out.push(token);
+                read = token(found.start, MAX_KEPT_BYTES, &is_word).end;
+                out.push(found.start..read);
                 break;
             }
         }
@@ -385,12 +431,29 @@ fn labelled(text: &str, lower: &str, out: &mut Vec<Range<usize>>) {
         if from < read {
             continue;
         }
-        let mut found = first(from);
+        let Some(start) = first(from) else { continue };
+        let dashes = |t: &Range<usize>| text[t.clone()].bytes().map(|b| b == b'-').collect::<Vec<_>>();
+        let shape = dashes(&start);
+        let mut found = Some(start);
         for _ in 0..32 {
-            let Some(token) = found else { break };
-            found = next(token.end, token.end + 8, &is_code).filter(|t| (4..=40).contains(&t.len()) && digits(&text[t.clone()]) > 0);
-            read = token.end;
-            out.push(token);
+            let Some(code) = found else { break };
+            read = code.end;
+            out.push(code);
+            found = None;
+            let mut at = read;
+            // A list may number its codes, and a code may hold no digit when it has the first one's shape.
+            for _ in 0..2 {
+                let Some(next) = next(at, at + 8, &is_code) else { break };
+                let shown = &text[next.clone()];
+                if shown.len() <= 3 && digits(shown) == shown.len() {
+                    at = next.end;
+                    continue;
+                }
+                if (4..=40).contains(&shown.len()) && (digits(shown) > 0 || dashes(&next) == shape) {
+                    found = Some(next);
+                }
+                break;
+            }
         }
     }
 }
@@ -459,6 +522,27 @@ mod tests {
         assert!(vault.shows("x9f8e7d6c+5b4a3928/1706x") && !vault.shows("9f8e7d6c"));
         assert_eq!(vault.value(1).unwrap().1, "shop.test", "an echo does not move the secret to another site");
         assert_eq!((vault.value(0), vault.value(2)), (None, None));
+    }
+
+    #[test]
+    fn labelled_values_are_hidden_whole_whatever_their_length_or_characters() {
+        let long = format!("{}9", "a1".repeat(400));
+        assert_eq!(hidden(&format!("session token: {long} end")), "session token: [secret 1] end");
+        let wide = format!("password: {}x\u{e9}1 end", "a1".repeat(255));
+        assert_eq!(hidden(&wide), "password: [secret 1] end");
+    }
+
+    #[test]
+    fn an_address_parameter_is_kept_as_the_value_it_stands_for() {
+        let mut vault = Vault::default();
+        assert_eq!(vault.redact("https://a.test/?token=ab12%2Bcd34%3D%3D and ab12+cd34==", "a.test"), "https://a.test/?token=[secret 1] and [secret 1]");
+        assert_eq!(vault.value(1), Some(("ab12+cd34==", "a.test")));
+    }
+
+    #[test]
+    fn a_numbered_list_of_recovery_codes_is_hidden_whole() {
+        let page = "Recovery codes 1. a1b2c-3d4e5 2. f6a7b-8c9d0 3. klmno-pqrst";
+        assert_eq!(hidden(page), "Recovery codes 1. [secret 1] 2. [secret 2] 3. [secret 3]");
     }
 
     #[test]
