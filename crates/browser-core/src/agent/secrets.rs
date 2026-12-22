@@ -84,9 +84,10 @@ const SECRET_PARAMS: [&str; 13] =
 /// Parameters that often carry one, hidden only when the value looks random.
 const LIKELY_PARAMS: [&str; 8] = ["code", "key", "sig", "auth", "session", "sid", "state", "ticket"];
 
-/// The secrets the session has seen, by handle: number N is entry N-1, with the site that showed it.
+/// The secrets the session has seen, by handle: number N is entry N-1, with the site that showed it;
+/// then those hidden without a handle, so they stay hidden where no scanner finds them again.
 #[derive(Default)]
-pub struct Vault(Vec<(Zeroizing<String>, String)>);
+pub struct Vault(Vec<(Zeroizing<String>, String)>, Vec<Zeroizing<String>>);
 
 impl Vault {
     /// `text` with every secret as its handle, new ones kept as shown by `site`.
@@ -101,14 +102,17 @@ impl Vault {
             let value = &text[range.clone()];
             // An address parameter is kept as the value it stands for, which is what a paste needs.
             let keep = if params.contains(&range) { decoded(value) } else { Cow::Borrowed(value) };
-            let known = self.0.iter().zip(&coded).position(|((kept, _), code)| kept.as_str() == keep || code == value);
-            let id = known.or_else(|| {
-                (self.0.len() < MAX_KEPT && keep.len() <= MAX_KEPT_BYTES).then(|| {
+            let plain = decoded(value);
+            let mut id = self.0.iter().zip(&coded).position(|((kept, _), code)| kept.as_str() == keep || *kept.as_str() == *plain || code == value);
+            if id.is_none() && keep.len() <= MAX_KEPT_BYTES {
+                if self.0.len() < MAX_KEPT {
                     coded.push(encoded(&keep));
                     self.0.push((Zeroizing::new(keep.into_owned()), site.to_owned()));
-                    self.0.len() - 1
-                })
-            });
+                    id = Some(self.0.len() - 1);
+                } else if keep.len() >= MIN_KEPT_BYTES && self.1.len() < MAX_KEPT && !self.1.iter().any(|v| v.as_str() == keep) {
+                    self.1.push(Zeroizing::new(keep.into_owned()));
+                }
+            }
             match id {
                 Some(at) => out.push_str(&format!("[secret {}]", at + 1)),
                 None => out.push_str("[secret]"),
@@ -132,7 +136,7 @@ impl Vault {
     fn ranges(&self, text: &str) -> (Vec<Range<usize>>, Vec<Range<usize>>) {
         let (found, params) = scan(text);
         let mut all = found.clone();
-        let mut values: Vec<Cow<str>> = self.0.iter().map(|(v, _)| Cow::Borrowed(v.as_str())).collect();
+        let mut values: Vec<Cow<str>> = self.0.iter().map(|(v, _)| v).chain(&self.1).map(|v| Cow::Borrowed(v.as_str())).collect();
         let shown = found.iter().map(|r| Cow::Borrowed(&text[r.clone()])).chain(params.iter().map(|r| decoded(&text[r.clone()])));
         for value in shown {
             if values.len() >= 2 * MAX_KEPT {
@@ -364,6 +368,7 @@ fn labelled(text: &str, lower: &str, out: &mut Vec<Range<usize>>) {
             .flat_map(move |label| lower.match_indices(label))
             .filter(|(at, _)| *at == 0 || !bytes[at - 1].is_ascii_alphabetic())
             .map(|(at, l)| at + l.len())
+            .collect::<std::collections::BTreeSet<_>>()
     };
     // A token of at most `max` bytes, ending on a character boundary.
     let token = |at: usize, max: usize, part: &dyn Fn(u8) -> bool| {
@@ -385,7 +390,7 @@ fn labelled(text: &str, lower: &str, out: &mut Vec<Range<usize>>) {
             let shown = text[found.clone()].trim_end_matches('.');
             let random = shown.len() >= 16 && digits(shown) > 1 && letters(shown) > 1;
             if random && !shown.starts_with('/') && !shown.contains("//") {
-                let whole = token(found.start, MAX_KEPT_BYTES, &is_part);
+                let whole = token(found.start, text.len(), &is_part);
                 let end = found.start + text[whole].trim_end_matches('.').len();
                 read = run(bytes, end, |b| b == b'=').min(end + 2);
                 out.push(found.start..read);
@@ -400,7 +405,7 @@ fn labelled(text: &str, lower: &str, out: &mut Vec<Range<usize>>) {
             at = found.end;
             let shown = &text[found.clone()];
             if shown.len() >= 8 && digits(shown) > 0 && letters(shown) > 0 && !shown.contains("://") && !shown.starts_with(['/', '-', '[']) {
-                read = token(found.start, MAX_KEPT_BYTES, &is_word).end;
+                read = token(found.start, text.len(), &is_word).end;
                 out.push(found.start..read);
                 break;
             }
@@ -425,7 +430,7 @@ fn labelled(text: &str, lower: &str, out: &mut Vec<Range<usize>>) {
         }
         None
     };
-    out.extend(after(&CODE_LABELS).filter_map(first));
+    out.extend(after(&CODE_LABELS).into_iter().filter_map(first));
     let mut read = 0;
     for from in after(&CODE_LIST_LABELS) {
         if from < read {
@@ -574,5 +579,26 @@ mod tests {
             vault.redact(&format!("password: Secret-{n:04}"), "a.test");
         }
         assert_eq!(vault.redact("password: Secret-9999", "a.test"), "password: [secret]");
+        assert_eq!(vault.redact("later Secret-9999", "a.test"), "later [secret]", "a secret without a handle stays hidden");
+    }
+
+    #[test]
+    fn labels_are_read_in_the_order_the_text_shows_them() {
+        assert_eq!(hidden("token: a1b2c3d4e5f6g7h8\napi key: z9y8x7w6v5u4t3s2"), "token: [secret 1]\napi key: [secret 2]");
+    }
+
+    #[test]
+    fn a_value_too_long_to_keep_is_hidden_whole_without_a_handle() {
+        let long = "a1".repeat(MAX_KEPT_BYTES);
+        let mut vault = Vault::default();
+        assert_eq!(vault.redact(&format!("token: {long} end"), "a.test"), "token: [secret] end");
+        assert_eq!(vault.value(1), None);
+    }
+
+    #[test]
+    fn an_encoded_echo_of_an_address_secret_gets_its_handle() {
+        let mut vault = Vault::default();
+        assert_eq!(vault.redact("https://a.test/?token=%61b12cd34 and %61b12cd34", "a.test"), "https://a.test/?token=[secret 1] and [secret 1]");
+        assert_eq!(vault.value(2), None);
     }
 }

@@ -3,7 +3,7 @@
 
 //! A tab's snapshot as only what changed since the agent's last snapshot of the same document.
 
-const DOCUMENT: &str = "Document: ";
+pub(crate) const DOCUMENT: &str = "Document: ";
 const ELEMENTS: &str = "Elements:";
 
 /// The document token the snapshot script puts on its first line, and the snapshot without it.

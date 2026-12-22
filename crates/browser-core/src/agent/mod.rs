@@ -598,7 +598,7 @@ pub struct Session<K> {
     /// Each tab's latest snapshot and the document it came from, kept only for this session.
     snapshots: HashMap<u32, (String, String)>,
     /// Each agent tab's latest snapshot of any kind, whose numbers the page's elements now have.
-    named: HashMap<u32, String>,
+    named: HashMap<u32, (String, String)>,
     /// The pixel width of each tab's latest screenshot and the document it shows, which
     /// `Tool::Point` coordinates refer to.
     shots: HashMap<u32, (u32, String)>,
@@ -812,13 +812,13 @@ impl<K: Copy + PartialEq> Session<K> {
 
     /// The document tab `tab`'s latest snapshot came from.
     fn document(&self, tab: u32) -> Option<String> {
-        self.snapshots.get(&tab).map(|(doc, _)| doc.clone())
+        self.named.get(&tab).map(|(doc, _)| doc.clone())
     }
 
     /// What tab `tab`'s latest snapshot names element `n`, as a question may show it.
     fn element(&self, tab: u32, n: u32) -> Option<String> {
         let prefix = format!("[{n}] ");
-        let line = self.named.get(&tab)?.lines().find_map(|line| line.strip_prefix(&prefix))?;
+        let line = self.named.get(&tab)?.1.lines().find_map(|line| line.strip_prefix(&prefix))?;
         Some(snapshot::whole_handles(line.char_indices().nth(60).map_or(line, |(end, _)| &line[..end])).to_owned())
     }
 
@@ -842,7 +842,7 @@ impl<K: Copy + PartialEq> Session<K> {
     /// last remembered snapshot of the same document; with `remember` it becomes that snapshot.
     pub fn snapshot(&mut self, tab: u32, raw: &str, changes: bool, remember: bool) -> String {
         let (doc, body) = snapshot::split(raw);
-        self.named.insert(tab, body.to_owned());
+        self.named.insert(tab, (doc.to_owned(), body.to_owned()));
         let before = if remember { self.snapshots.insert(tab, (doc.to_owned(), body.to_owned())) } else { self.snapshots.get(&tab).cloned() };
         match before {
             Some((was, old)) if changes && !doc.is_empty() && was == doc => snapshot::changes(&old, body).unwrap_or_else(|| body.to_owned()),
@@ -1186,5 +1186,14 @@ args = ["--mcp"]"#
         }
         assert_eq!(s.log().count(), MAX_LOG);
         assert_eq!(s.log().next().unwrap().at, 5);
+    }
+
+    #[test]
+    fn a_snapshot_not_remembered_still_names_the_tab_s_document() {
+        let mut s = session();
+        let doc = |d: &str| format!("{}{d}\n[1] link Next", snapshot::DOCUMENT);
+        s.snapshot(1, &doc("a"), true, true);
+        s.snapshot(1, &doc("b"), true, false);
+        assert_eq!(s.document(1).as_deref(), Some("b"));
     }
 }
