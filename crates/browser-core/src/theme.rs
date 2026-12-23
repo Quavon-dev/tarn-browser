@@ -91,6 +91,8 @@ pub struct Tokens {
     /// Buttons, segmented controls, tabs in a bar and toasts: `PILL` for a capsule, else 0 to 24.
     pub control_radius: f32,
     pub shadow: f32,
+    /// How clear the chrome that floats over a page is, 0 (solid) to 100 (`crate::floating`).
+    pub glass: u8,
     pub fog_mode: Fog,
     /// The decoration around the search field (`crate::effects`) and its colour; `None` means the
     /// accent. `search_colors` adds up to two more colours.
@@ -139,6 +141,7 @@ impl Tokens {
         radius: [6., 9., 12., 14., 12., 16.],
         control_radius: PILL,
         shadow: 1.,
+        glass: GLASS,
         fog_mode: Fog::On,
         search_effect: Effect::None,
         search_color: None,
@@ -182,6 +185,7 @@ impl Tokens {
         radius: [6., 9., 12., 14., 12., 16.],
         control_radius: PILL,
         shadow: 0.6,
+        glass: GLASS,
         fog_mode: Fog::On,
         search_effect: Effect::None,
         search_color: None,
@@ -203,6 +207,9 @@ impl Tokens {
         }
     }
 }
+
+/// `--tarn-glass` of a theme that sets none.
+const GLASS: u8 = 80;
 
 type Slot = fn(&mut Tokens) -> &mut u32;
 
@@ -584,6 +591,8 @@ fn read_tokens(body: &[Node], tokens: &mut Tokens, font: &mut Option<String>, na
             px(value).map(|v| tokens.radius[i] = v.clamp(0., 24.)).is_some()
         } else if key == "shadow" {
             number(value).map(|v| tokens.shadow = v.clamp(0., 1.5)).is_some()
+        } else if key == "glass" {
+            number(value).map(|v| tokens.glass = v.clamp(0., 100.).round() as u8).is_some()
         } else if key == "fog" {
             match text_value(value).as_deref() {
                 Some("on") => Some(Fog::On),
@@ -1166,6 +1175,11 @@ pub fn switch_off(tokens: &Tokens, light: bool) -> u32 {
     })
 }
 
+/// Whether a page in `colour` (`0xRRGGBBAA`) reads as light, so that light glass fits over it.
+pub fn reads_light(colour: u32) -> bool {
+    luminance(colour) > 0.3
+}
+
 /// WCAG contrast ratio of two colours; `fg`'s alpha is composited over `bg`.
 pub fn contrast(fg: u32, bg: u32) -> f32 {
     let bg = bg | 0xff;
@@ -1450,7 +1464,7 @@ fn soften(c: u32) -> u32 {
 }
 
 /// `a` moved `k` of the way to `b`, keeping `a`'s alpha; colours are `0xRRGGBBAA`.
-fn toward(a: u32, b: u32, k: f32) -> u32 {
+pub(crate) fn toward(a: u32, b: u32, k: f32) -> u32 {
     let k = k.clamp(0., 1.);
     let mix = |shift: u32| ((a >> shift & 0xff) as f32 * (1. - k) + (b >> shift & 0xff) as f32 * k).round() as u32;
     (mix(24) << 24) | (mix(16) << 16) | (mix(8) << 8) | (a & 0xff)
@@ -1857,6 +1871,9 @@ fn tokens_css(meta: &Meta, tokens: &Tokens, font: Option<&str>) -> String {
         r => out.push_str(&format!("  --tarn-radius-control: {r}px;\n")),
     }
     out.push_str(&format!("  --tarn-shadow: {};\n", tokens.shadow));
+    if tokens.glass != GLASS {
+        out.push_str(&format!("  --tarn-glass: {};\n", tokens.glass));
+    }
     let fog = match tokens.fog_mode {
         Fog::On => "on",
         Fog::Still => "still",
@@ -2322,6 +2339,7 @@ mod tests {
                     "backdrop",
                     "sidebar",
                     "shadow",
+                    "glass",
                     "fog",
                     "font",
                     "search-effect",

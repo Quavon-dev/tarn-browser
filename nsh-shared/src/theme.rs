@@ -6,6 +6,7 @@ use std::sync::{PoisonError, RwLock};
 
 use browser_core::backdrop::Scene;
 use browser_core::effects::Style;
+use browser_core::floating::{self, Floating};
 use browser_core::theme::{self, GlassInk, Scheme, Tokens};
 use browser_core::type_scale;
 use nsh_core::element::{BoxShadow, Color};
@@ -53,6 +54,8 @@ static CHIP_FILL: AtomicU32 = AtomicU32::new(browser_core::theme::Tokens::DARK.p
 static SURFACE_FILL: AtomicU32 = AtomicU32::new(browser_core::theme::Tokens::DARK.surface);
 static COMPACT: AtomicBool = AtomicBool::new(false);
 static FRAME: AtomicU8 = AtomicU8::new(browser_core::frame::DEFAULT);
+static FLOATING: RwLock<Option<[Floating; 2]>> = RwLock::new(None);
+static MATCHED: AtomicBool = AtomicBool::new(true);
 static LIQUID: AtomicU32 = AtomicU32::new(u32::MAX);
 static LIQUID_CLEAR: AtomicBool = AtomicBool::new(false);
 
@@ -111,6 +114,7 @@ impl Theme {
         let light_changed = LIGHT.swap(scheme == Scheme::Light, Ordering::Relaxed) != (scheme == Scheme::Light);
         CHIP_FILL.store(browser_core::theme::secure_fill(&tokens, scheme == Scheme::Light, |t| t.panel_nav), Ordering::Relaxed);
         SURFACE_FILL.store(browser_core::theme::secure_fill(&tokens, scheme == Scheme::Light, |t| t.surface), Ordering::Relaxed);
+        *FLOATING.write().unwrap_or_else(PoisonError::into_inner) = Some([true, false].map(|m| Floating::of(&tokens, scheme == Scheme::Light, m)));
         if update(|t| *t = tokens) | font_changed | light_changed {
             changed();
         }
@@ -121,6 +125,34 @@ impl Theme {
     pub fn is_light() -> bool {
         track();
         LIGHT.load(Ordering::Relaxed)
+    }
+    /// The colours of the chrome that floats over a page (`browser_core::floating`).
+    pub fn floating() -> Floating {
+        track();
+        let found = *FLOATING.read().unwrap_or_else(PoisonError::into_inner);
+        let matched = MATCHED.load(Ordering::Relaxed);
+        found.map_or_else(|| Floating::of(&Tokens::DARK, false, matched), |f| f[usize::from(!matched)])
+    }
+    /// Whether the page beneath the floating chrome is as light or as dark as the theme.
+    pub fn set_matched(on: bool) {
+        if MATCHED.swap(on, Ordering::Relaxed) != on {
+            changed();
+        }
+    }
+    /// `fill` over a page as clear as the theme's glass while the fixed colours `inks` read on it.
+    pub fn hiding(fill: Rgba, inks: &[Rgba]) -> Rgba {
+        let packed = |c: &Rgba| [c.r, c.g, c.b, c.a].iter().fold(0, |all, v| all << 8 | (v * 255.).round() as u32);
+        let inks: Vec<u32> = inks.iter().map(packed).collect();
+        rgba(floating::hiding(packed(&fill), floating::wanted(&Self::tokens(), MATCHED.load(Ordering::Relaxed)), &inks))
+    }
+    /// `fill` over a page as clear as the theme's glass, or `fill`'s own alpha, allows while
+    /// Tarn's fixed `inks` read on it; Tarn's own surface where they cannot.
+    pub fn guarded(fill: Rgba, inks: &[Rgba]) -> Rgba {
+        let packed = |c: &Rgba| [c.r, c.g, c.b, c.a].iter().fold(0, |all, v| all << 8 | (v * 255.).round() as u32);
+        let inks: Vec<u32> = inks.iter().map(packed).collect();
+        let clear = floating::wanted(&Self::tokens(), MATCHED.load(Ordering::Relaxed));
+        let wanted = if fill.a < 1. { fill.a.max(clear) } else { clear };
+        rgba(floating::guarded(packed(&fill), packed(&Secure::surface()), wanted, &inks, packed(&Secure::control())))
     }
     /// Liquid Glass's clearness, 0 to 100, while it is on.
     pub fn liquid() -> Option<u8> {

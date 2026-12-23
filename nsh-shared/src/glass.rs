@@ -70,6 +70,16 @@ pub fn secure<E: ParentElement>(shown: E, radius: impl Fn() -> f32 + 'static, co
         .child(view().absolute().inset_0().rounded(move || px(radius())).style_with(move |s| glassy(s, Some(color()), true, false)))
 }
 
+/// How much of the page a control's glass hides under its colour.
+const VEIL: f32 = 0.78;
+
+/// Lies over a control's glass while `over_page` holds: the system's glass takes on the page's
+/// brightness, so the control's own colour keeps its label readable over any page.
+pub fn veil(radius: f32, color: impl Fn() -> Rgba + 'static, over_page: impl Fn() -> bool + 'static) -> View {
+    let shown = move || Rgba { a: if over_page() { VEIL } else { 0. }, ..color() };
+    view().absolute().inset_0().rounded(px(radius)).pointer_events(PointerEvents::None).bg(shown)
+}
+
 /// The system's Liquid Glass under a view while it is on (iOS 26 and later), in place of its
 /// fill and edge; nothing changes while it is off. For a button, use `backdrop`.
 pub trait Liquid: Styled + Sized {

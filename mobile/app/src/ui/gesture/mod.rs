@@ -53,7 +53,7 @@ pub(super) fn overview(ui: Ui) -> bool {
 }
 
 pub(super) fn backdrop(ui: Ui) -> impl IntoElement {
-    when(move || ui.gesture.get() && (super::start_shown(ui) || overview(ui)), move || themed(wash))
+    when(move || ui.gesture.get() && !super::phone::on(ui) && (super::start_shown(ui) || overview(ui)), move || themed(wash))
 }
 
 fn wash() -> View {

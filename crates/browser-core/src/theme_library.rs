@@ -274,9 +274,11 @@ pub fn remove_effect(store: &Store, id: Id) -> Result<(), String> {
     Ok(())
 }
 
-/// The start page backdrop chosen in Settings: the theme's, none, or an installed backdrop.
+/// The start page backdrop chosen in Settings: the lake in the theme's colours, the theme's own,
+/// none, or an installed backdrop.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BackdropChoice {
+    Lake,
     Theme,
     None,
     Installed(Id),
@@ -285,6 +287,7 @@ pub enum BackdropChoice {
 impl BackdropChoice {
     pub fn key(self) -> String {
         match self {
+            BackdropChoice::Lake => "lake".to_owned(),
             BackdropChoice::Theme => "theme".to_owned(),
             BackdropChoice::None => "none".to_owned(),
             BackdropChoice::Installed(id) => format!("backdrop:{id}"),
@@ -293,6 +296,7 @@ impl BackdropChoice {
 
     fn parse(s: &str) -> Option<BackdropChoice> {
         match s {
+            "lake" => Some(BackdropChoice::Lake),
             "theme" => Some(BackdropChoice::Theme),
             "none" => Some(BackdropChoice::None),
             _ => s.strip_prefix("backdrop:")?.parse().ok().map(BackdropChoice::Installed),
@@ -300,19 +304,47 @@ impl BackdropChoice {
     }
 }
 
+static LAKE: AtomicBool = AtomicBool::new(false);
+
+/// Set by a client whose start page draws `floating::lake`.
+pub fn set_lake(drawn: bool) {
+    LAKE.store(drawn, Ordering::Relaxed);
+}
+
+pub fn lake_offered(store: &Store) -> bool {
+    LAKE.load(Ordering::Relaxed) && glass_on(store)
+}
+
 pub fn backdrop_choice(store: &Store) -> BackdropChoice {
-    store.setting(BACKDROP_SETTING).ok().flatten().and_then(|v| BackdropChoice::parse(&v)).unwrap_or(BackdropChoice::Theme)
+    choice_or_default(store.setting(BACKDROP_SETTING).ok().flatten().as_deref(), lake_offered(store))
+}
+
+fn choice_or_default(stored: Option<&str>, lake: bool) -> BackdropChoice {
+    match stored.and_then(BackdropChoice::parse) {
+        None | Some(BackdropChoice::Lake) => {
+            if lake {
+                BackdropChoice::Lake
+            } else {
+                BackdropChoice::Theme
+            }
+        }
+        Some(choice) => choice,
+    }
 }
 
 pub fn set_backdrop_choice(store: &Store, choice: BackdropChoice) -> Result<(), String> {
     store.set_setting(BACKDROP_SETTING, &choice.key()).map_err(|e| e.to_string())
 }
 
-/// Chooses the next of: the theme's backdrop, none, then each installed backdrop that is not withdrawn.
+/// Chooses the next of: the lake where it is offered, the theme's backdrop, none, then each installed backdrop that is not withdrawn.
 pub fn next_backdrop(store: &Store) -> Result<BackdropChoice, String> {
     let installed = backdrop_rows(store).into_iter().filter(|b| !b.withdrawn);
-    let order: Vec<BackdropChoice> =
-        [BackdropChoice::Theme, BackdropChoice::None].into_iter().chain(installed.map(|b| BackdropChoice::Installed(b.id))).collect();
+    let order: Vec<BackdropChoice> = lake_offered(store)
+        .then_some(BackdropChoice::Lake)
+        .into_iter()
+        .chain([BackdropChoice::Theme, BackdropChoice::None])
+        .chain(installed.map(|b| BackdropChoice::Installed(b.id)))
+        .collect();
     let current = backdrop_choice(store);
     let next = order.iter().position(|c| *c == current).map_or(BackdropChoice::Theme, |ix| order[(ix + 1) % order.len()]);
     set_backdrop_choice(store, next)?;
@@ -337,7 +369,7 @@ pub fn scene(store: &Store, active: &Active) -> Scene {
     let tokens = &active.parsed.tokens;
     let theme = || active.parsed.backdrop.clone().map_or_else(|| Scene::fog(tokens), |s| s.with_theme(tokens));
     match backdrop_choice(store) {
-        BackdropChoice::Theme => theme(),
+        BackdropChoice::Lake | BackdropChoice::Theme => theme(),
         BackdropChoice::None => Scene::default(),
         BackdropChoice::Installed(id) => installed_scene(store, id).map_or_else(|_| theme(), |s| s.with_theme(tokens)),
     }
@@ -347,7 +379,7 @@ pub fn scene(store: &Store, active: &Active) -> Scene {
 pub fn backdrop_notice(store: &Store) -> Option<String> {
     match backdrop_choice(store) {
         BackdropChoice::Installed(id) => installed_scene(store, id).err(),
-        BackdropChoice::Theme | BackdropChoice::None => None,
+        BackdropChoice::Lake | BackdropChoice::Theme | BackdropChoice::None => None,
     }
 }
 
@@ -581,6 +613,73 @@ pub fn select(store: &Store, id: ThemeRef, scheme: Scheme) -> Result<(), String>
         selection.light = id;
     } else {
         selection.dark = id;
+    }
+    selection.save(store).map_err(|e| e.to_string())
+}
+
+/// A theme as the quick picker shows it: one theme, or a light and a dark one that belong together
+/// and take turns with the page beneath.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Offer {
+    pub name: String,
+    pub dark: Option<(ThemeRef, Tokens)>,
+    pub light: Option<(ThemeRef, Tokens)>,
+}
+
+impl Offer {
+    /// The theme and scheme the picker draws; `light` where the offer has both.
+    pub fn shown(&self, light: bool) -> Option<(&Tokens, bool)> {
+        let (dark, bright) = (self.dark.as_ref().map(|(_, t)| (t, false)), self.light.as_ref().map(|(_, t)| (t, true)));
+        if light { bright.or(dark) } else { dark.or(bright) }
+    }
+
+    pub fn chosen(&self, selection: &Selection) -> bool {
+        let is = |side: &Option<(ThemeRef, Tokens)>, id: &ThemeRef| side.as_ref().is_some_and(|(own, _)| own == id);
+        if selection.match_system {
+            is(&self.dark, &selection.dark) && is(&self.light, &selection.light)
+        } else {
+            is(&self.dark, &selection.dark) || is(&self.light, &selection.dark)
+        }
+    }
+}
+
+const LIGHT_HALF: &str = " Light";
+
+/// Every theme not withdrawn; "Lake" and "Lake Light" of the same source make one offer.
+pub fn offers(store: &Store) -> Vec<Offer> {
+    let cards: Vec<(Card, Tokens)> = cards(store).into_iter().filter(|c| !c.withdrawn).filter_map(|c| tokens_of(store, &c.id).map(|t| (c, t))).collect();
+    let half = |c: &Card| {
+        cards.iter().find(|(other, _)| {
+            c.scheme == Scheme::Dark && other.scheme == Scheme::Light && other.badge == c.badge && other.name.strip_suffix(LIGHT_HALF) == Some(&c.name)
+        })
+    };
+    let taken: Vec<ThemeRef> = cards.iter().filter_map(|(c, _)| half(c)).map(|(c, _)| c.id.clone()).collect();
+    cards
+        .iter()
+        .filter(|(c, _)| !taken.contains(&c.id))
+        .map(|(c, t)| {
+            let own = Some((c.id.clone(), *t));
+            let name = c.name.clone();
+            match c.scheme {
+                Scheme::Dark => Offer { name, dark: own, light: half(c).map(|(c, t)| (c.id.clone(), *t)) },
+                Scheme::Light => Offer { name, dark: None, light: own },
+            }
+        })
+        .collect()
+}
+
+fn tokens_of(store: &Store, id: &ThemeRef) -> Option<Tokens> {
+    let active = theme::resolve(store, id, &|_, _| false);
+    active.notice.is_none().then_some(active.parsed.tokens)
+}
+
+/// Shows `offer`: a pair in light and dark, a single theme always.
+pub fn take(store: &Store, offer: &Offer) -> Result<(), String> {
+    let mut selection = Selection::load(store);
+    match (&offer.dark, &offer.light) {
+        (Some((dark, _)), Some((light, _))) => selection = Selection { dark: dark.clone(), light: light.clone(), match_system: true },
+        (Some((id, _)), None) | (None, Some((id, _))) => (selection.dark, selection.match_system) = (id.clone(), false),
+        (None, None) => return Ok(()),
     }
     selection.save(store).map_err(|e| e.to_string())
 }
@@ -894,6 +993,42 @@ pub fn hex(c: u32) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_light_and_a_dark_half_make_one_offer_and_take_turns() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::open(dir.path()).unwrap();
+        let fake = r#"@tarn-theme { name: "Lake Light"; scheme: light; }"#;
+        theme::save(&s, 0, "file", fake, Origin::default(), 1).unwrap();
+        let list = offers(&s);
+        assert_eq!(
+            list.iter().map(|o| o.name.as_str()).collect::<Vec<_>>(),
+            ["Tarn", "High Contrast", "Lake", "Lake Light"],
+            "a file cannot join a built-in pair"
+        );
+        let lake = &list[2];
+        take(&s, lake).unwrap();
+        let picked = Selection::load(&s);
+        assert_eq!((picked.dark.key(), picked.light.key(), picked.match_system), ("builtin:lake".into(), "builtin:lake-light".into(), true));
+        assert!(lake.chosen(&picked) && !list[0].chosen(&picked));
+        assert_eq!((lake.shown(true).unwrap().1, list[1].shown(true).unwrap().1), (true, false));
+        take(&s, &list[1]).unwrap();
+        let picked = Selection::load(&s);
+        assert!(!picked.match_system && list[1].chosen(&picked) && !lake.chosen(&picked));
+    }
+
+    #[test]
+    fn the_lake_is_the_default_backdrop_only_where_it_is_drawn() {
+        for (stored, lake, choice) in [
+            (None, true, BackdropChoice::Lake),
+            (None, false, BackdropChoice::Theme),
+            (Some("lake"), false, BackdropChoice::Theme),
+            (Some("theme"), true, BackdropChoice::Theme),
+            (Some("none"), true, BackdropChoice::None),
+        ] {
+            assert_eq!(choice_or_default(stored, lake), choice);
+        }
+    }
+
     #[test]
     fn the_glass_mark_is_drawn_from_the_brand_mark() {
         let mark = super::glass_mark(include_str!("../../ui/brand/mark.svg"), 255).expect("the mark's outline and water line are found");

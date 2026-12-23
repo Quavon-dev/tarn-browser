@@ -189,8 +189,8 @@ Linux, iOS and Android.
 ### iPhone, iPad and Android
 
 - **Gestures layout,** the default for a new install: one bar at the bottom, the page on the rest of
-  the screen, swipes between tabs and a deck of tab cards. Touch and, on tablets, a Mac layout with
-  the desktop sidebar remain in Settings › Appearance › Layout.
+  the screen, swipes between tabs and an overview of them all. On an iPhone it floats over the page as Liquid
+  Glass in your theme's colours. Touch and, on tablets, a Mac layout with the desktop sidebar remain in Settings › Appearance › Layout.
 - **Pull to reload** in every layout, haptics you can turn off, and a page menu that starts with the
   site and its Shield level.
 - The same Shield levels, Shield card, profiles, private spaces, themes and encrypted sync as on

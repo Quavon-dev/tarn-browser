@@ -345,6 +345,33 @@ fn space_drafts_create_edit_and_add_a_profile_only_when_saved() {
 }
 
 #[test]
+fn a_paused_site_and_its_pop_up_rule_reach_the_component_and_can_be_taken_back() {
+    use engine::nav_policy::PopupRule;
+    let (_dir, mut shell) = open();
+    let none = json!({ "paused": [], "exceptions": [], "popups": {} });
+    shell.set_site_paused(true);
+    assert_eq!(shell.views()[0].blocking, none, "a start page has no site to pause");
+    shell.navigate("https://news.test/");
+    finish(&mut shell, "https://news.test/a", "News");
+    shell.set_site_paused(true);
+    shell.set_site_popups(PopupRule::Allow);
+    assert!(shell.site_paused());
+    assert_eq!(shell.paused_sites(), ["news.test"]);
+    assert_eq!(shell.site_popups(), PopupRule::Allow);
+    assert_eq!(shell.views()[0].blocking, json!({ "paused": ["news.test"], "exceptions": [], "popups": { "https://news.test": "allow" } }));
+    shell.set_site_paused(false);
+    shell.set_site_popups(PopupRule::Default);
+    assert_eq!(shell.views()[0].blocking, none);
+}
+
+#[test]
+fn typed_words_are_searched_and_addresses_opened() {
+    let (_dir, shell) = open();
+    assert!(shell.searches("mountain lake") && shell.searches("tarn"));
+    assert!(!shell.searches("news.test/a") && !shell.searches("https://news.test") && !shell.searches(" "));
+}
+
+#[test]
 fn site_and_default_levels_reach_the_component() {
     let (_dir, mut shell) = open();
     shell.navigate("https://news.test/");
@@ -1036,6 +1063,26 @@ fn a_page_that_has_not_committed_opens_no_popup() {
     let key = active(&shell);
     shell.event(key, "popup", &json!({ "url": "https://public.test/redirect" }), 1);
     assert_eq!(shell.tab_count(), 1);
+}
+
+#[test]
+fn only_a_page_that_loaded_over_https_is_called_secure() {
+    let (_dir, mut shell) = open();
+    shell.navigate("http://plain.test/");
+    finish(&mut shell, "http://plain.test/", "");
+    assert!(!shell.page_secure());
+    shell.navigate("https://down.test/");
+    let key = active(&shell);
+    assert!(!shell.page_secure(), "still loading over the page before it");
+    shell.event(key, "failed", &json!({ "url": "https://down.test/", "message": "offline" }), 3);
+    assert!(!shell.page_secure());
+    shell.pages.get_mut(&key).unwrap().error = None;
+    assert!(!shell.page_secure(), "a dismissed error leaves the page before it");
+    shell.navigate("https://up.test/");
+    finish(&mut shell, "https://up.test/", "");
+    assert!(shell.page_secure());
+    shell.event(key, "finished", &json!({ "url": "https://up.test/#a", "title": "" }), 4);
+    assert!(shell.page_secure());
 }
 
 #[test]

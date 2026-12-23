@@ -43,6 +43,7 @@ pub mod effects;
 pub mod ext_package;
 pub mod extensions;
 pub mod find;
+pub mod floating;
 pub mod focus;
 pub mod fog;
 pub mod formula;

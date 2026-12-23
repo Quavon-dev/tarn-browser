@@ -1552,23 +1552,8 @@ fn connect(state: &Rc<State>, web: &WebView) {
     }
 }
 
-fn hosts(value: &JsonValue) -> HashSet<String> {
-    value.as_array().into_iter().flatten().filter_map(|h| h.as_str()).map(|h| h.trim_end_matches('.').to_ascii_lowercase()).collect()
-}
-
 fn set_blocking(state: &Rc<State>, value: &JsonValue) {
-    *state.rules.paused.borrow_mut() = hosts(&value["paused"]);
-    *state.rules.exceptions.borrow_mut() = hosts(&value["exceptions"]);
-    *state.rules.popups.borrow_mut() = value["popups"]
-        .as_object()
-        .into_iter()
-        .flatten()
-        .filter_map(|(origin, rule)| match rule.as_str() {
-            Some("allow") => Some((origin.clone(), PopupRule::Allow)),
-            Some("block") => Some((origin.clone(), PopupRule::Block)),
-            _ => None,
-        })
-        .collect();
+    state.rules.set_from_json(value);
     let mut categories: Vec<Category> = value["sets"].as_array().into_iter().flatten().filter_map(|c| c.as_str().and_then(Category::parse)).collect();
     categories.retain(|c| browser_core::site::SET_SWITCHES.iter().any(|(s, ..)| s == c));
     categories.sort();

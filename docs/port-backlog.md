@@ -21,6 +21,35 @@ Reference: <files of the clients that have it, e.g. crates/app/...>.
 
 ## Open
 
+### Floating glass chrome and the lake start page (2026-12-23)
+
+What it does: the bar, menu, site card, tab overview and search float over the page as glass in the
+theme's colours, a theme is picked from the page menu, and the start page draws a mountain lake in
+the theme's colours. Address bar style, tab cards, shrinking and a left-handed bar are switches in
+Settings › Appearance.
+Shared API: `browser_core::floating`, `browser_core::theme_library::{offers, take, set_lake}`,
+`browser_core::prefs::{PLUS_BAR, TAB_CARDS, SHRINK_BAR, LEFT_HANDED}`, `Theme::floating` in `nsh-shared`.
+Reference: `mobile/app/src/ui/phone.rs`, `mobile/app/src/ui/gesture/bar.rs`, `mobile/ios/src/webkit.rs` (`set_covered`).
+
+- [ ] macOS — float the sidebar and address field over the page in `crates/app/src/sidebar.rs` and `toolbar.rs`; offer Lake in `crates/app/src/settings/appearance.rs`
+- [ ] Windows — the same shapes, solid, in `crates/app`
+- [ ] Linux — the same shapes, solid, in `linux/src/ui`
+- [ ] iOS — iPhone has it; the iPad layout (`mobile/app/src/ui/mac`) and its start page do not
+- [ ] Android — `phone.rs` with a solid fill, and `covered` and `tone` in `TarnWebView`
+
+### Pausing blocking and choosing pop-ups for one site (2026-12-23)
+
+What it does: a switch in the site card pauses ad, tracker and cookie-banner blocking on one site,
+and a row there allows or blocks its pop-ups; malware blocking, HTTPS and page isolation stay on.
+Shared API: `browser_core::site::SiteRules::{to_json, set_from_json}`, `shield::groups::pausable`.
+Reference: `mobile/app/src/shell.rs` (`blocking`), `mobile/ios/src/component.rs` (`apply_lists`), `linux/src/browser/blocking.rs`.
+
+- [x] macOS
+- [x] Windows
+- [x] Linux
+- [x] iOS
+- [ ] Android — read the `blocking` prop in `TarnWebView` as `docs/mobile-plan.md` describes, then show `site_blocking` in `mobile/app/src/ui/panels.rs` and the card's rows there
+
 ### Hide Toolbar (2026-12-10)
 
 What it does: with the address field above the page and the sidebar shown, the bar above the page

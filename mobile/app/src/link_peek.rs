@@ -67,6 +67,7 @@ impl<D: Platform> Shell<D> {
             youtube: props.youtube,
             cert_exceptions: props.cert_exceptions,
             site_exceptions: props.site_exceptions,
+            blocking: props.blocking,
             load: (!self.filters_held).then(|| peek.load.clone()),
             assistant: None,
             extension_menu: Value::Null,

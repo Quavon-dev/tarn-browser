@@ -8,6 +8,15 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Added
 
+- iPhone: with the Glass style, the address bar, menu, site card, tabs and search float over the page
+  as Liquid Glass in your theme's colours, light or dark with the page beneath.
+- iPhone: the start page shows a mountain lake in your theme's colours. Settings › Appearance ›
+  Backdrop still offers the theme's own, none or an installed one.
+- iPhone: Theme in the page menu changes theme and accent on the spot, and Settings › Appearance has
+  switches for a larger bar with its own New Tab button, wide tab cards, a bar that stays full size
+  and a left-handed bar.
+- iOS: the site card can pause ad and tracker blocking on one site and allow or block its pop-ups.
+- Themes can set `--tarn-glass`, how much of the page shows through the floating glass.
 - macOS, Windows: Hide Toolbar, in the View menu, the command palette and Settings › Appearance,
   hides the bar above the page in the classic layout while the sidebar is shown. It comes back
   while the pointer is at the window's top edge or the address field is open (#246).

@@ -81,6 +81,8 @@ pub fn panel(ui: Ui) -> impl IntoElement {
     let screen = shown_screen(ui);
     dynamic(move || match screen.get()? {
         Screen::Find => Some(find(ui).into_element()),
+        Screen::Settings if super::phone::settings_shown(ui) => Some(super::phone::settings(ui).into_element()),
+        Screen::Tabs if super::phone::carded(ui, Screen::Tabs) => Some(super::phone::tabs(ui).into_element()),
         Screen::Tabs if deck_shown(ui) => Some(super::gesture::deck(ui).into_element()),
         Screen::Setup => Some(super::onboarding::page(ui).into_element()),
         _ => None,
@@ -132,8 +134,11 @@ fn has_sheet(screen: Screen) -> bool {
 /// over the page once closed, which lays out at once beneath it. In a private space it goes at once.
 pub fn sheets(ui: Ui) -> impl IntoElement {
     let screen = shown_screen(ui);
-    let sheet_screen =
-        computed(move || screen.get().filter(|s| has_sheet(*s) && !(*s == Screen::Tabs && deck_shown(ui)) && !(*s == Screen::Menu && super::menu::carded(ui))));
+    let sheet_screen = computed(move || {
+        screen.get().filter(|s| {
+            has_sheet(*s) && !super::phone::carded(ui, *s) && !(*s == Screen::Tabs && deck_shown(ui)) && !(*s == Screen::Menu && super::menu::carded(ui))
+        })
+    });
     tarn_nsh_shared::motion::presence(
         move || sheet_screen.get(),
         move |_| ui.read(|s| s.model.private()) || (ui.screen.get_untracked() == Screen::Tabs && deck_shown(ui)),
@@ -518,7 +523,7 @@ fn toggle_tile(ui: Ui, key: TabKey) {
     });
 }
 
-fn tab_menu(ui: Ui, key: TabKey) {
+pub(super) fn tab_menu(ui: Ui, key: TabKey) {
     use browser_core::tab_menu::Command as C;
     tarn_nsh_shared::haptics::play(browser_core::haptics::Event::LongPress);
     let Some(tab) = ui.read(|s| s.tab_menu(key, ui.wide())) else { return };
@@ -543,7 +548,13 @@ fn tab_sheet(ui: Ui, key: TabKey, title: String, items: Vec<browser_core::tab_me
     let answer = dialog.cancel("cancel", "Cancel").show();
     spawn(async move {
         match answer.await.ok().and_then(|a| a.action).and_then(|ix| ix.parse::<usize>().ok()).and_then(|ix| picks.into_iter().nth(ix)) {
-            Some(Item::Command(command, ..)) => ui.run_tab_command(key, command, move || ui.renaming.set(Some(key))),
+            Some(Item::Command(command, ..)) => ui.run_tab_command(key, command, move || {
+                if untracked(|| super::phone::on(ui)) {
+                    ui.show(Screen::Tabs);
+                    ui.listing.set(true);
+                }
+                ui.renaming.set(Some(key));
+            }),
             Some(Item::Submenu(name, inner)) => tab_sheet(ui, key, name.to_owned(), inner),
             _ => {}
         }
@@ -843,7 +854,31 @@ fn site_shield(ui: Ui) -> impl IntoElement {
             }
         }))
         .child(caption(move || ui.read_data(|s| s.levels_note())))
+        .child(when(move || cfg!(target_os = "ios") && host().is_some(), move || site_blocking(ui)))
         .child(sheets::site(ui))
+}
+
+fn site_blocking(ui: Ui) -> View {
+    let pops = browser_core::site::POPUP_RULES.map(|(rule, name)| {
+        let choose = move || {
+            ui.act(|s| {
+                s.set_site_popups(rule);
+                Vec::new()
+            })
+        };
+        (name.to_owned(), Box::new(move || ui.read(|s| s.site_popups()) == rule) as Box<dyn Fn() -> bool>, Box::new(choose) as Box<dyn Fn()>)
+    });
+    let toggle = move || {
+        ui.act(|s| {
+            s.set_site_paused(!s.site_paused());
+            Vec::new()
+        })
+    };
+    framed(view().child(switch_row("Block ads and trackers here", move || ui.read(|s| !s.site_paused()), toggle)).child(choice_row(
+        "Pop-ups",
+        "Windows this site may open.",
+        segmented("Pop-ups", pops.into_iter().collect()),
+    )))
 }
 
 pub(super) fn open_file(ui: Ui) {
@@ -1026,10 +1061,24 @@ fn toolbar_design(ui: Ui) -> View {
 /// Settings › Appearance › Design, below Corners: the Mac layout's sidebar; the address stays in the toolbar on touch.
 pub(super) fn sidebar_rows(ui: Ui) -> Vec<AnyElement> {
     use browser_core::prefs::{
-        DIM_SLEEPING, FAVORITES_EVERYWHERE, PULL_REQUEST_GROUP, SIDEBAR_BOOKMARKS, SIDEBAR_CARDS, SIDEBAR_CHATS, TileShape, UNREAD_DOTS,
+        DIM_SLEEPING, FAVORITES_EVERYWHERE, LEFT_HANDED, PLUS_BAR, PULL_REQUEST_GROUP, SHRINK_BAR, SIDEBAR_BOOKMARKS, SIDEBAR_CARDS, SIDEBAR_CHATS, TAB_CARDS,
+        TileShape, UNREAD_DOTS,
     };
     use browser_core::settings::{FAVORITES_NOTE, GROUPS_NOTE, PREVIEWS_NOTE, UNREAD_NOTE};
+    let phone_only = move |row: fn(Ui) -> View| when(move || super::phone::on(ui), move || row(ui)).into_element();
     vec![
+        phone_only(|ui| {
+            choice_row(
+                "Address bar",
+                "The page's address in the bar, or a wide New Tab button with the address above it.",
+                switch_choice(ui, PLUS_BAR, [("Address", false), ("Big plus", true)]),
+            )
+        }),
+        phone_only(|ui| {
+            choice_row("Tab overview", "Small pages side by side, or one wide card per row.", switch_choice(ui, TAB_CARDS, [("Grid", false), ("Cards", true)]))
+        }),
+        phone_only(|ui| view().child(switch_line(ui, SHRINK_BAR, "Shrink the bar", "While you read on, only the address stays in view."))),
+        phone_only(|ui| view().child(switch_line(ui, LEFT_HANDED, "Left-handed bar", "The menu moves to the left, the tabs button to the right."))),
         super::calendar::settings_line(ui),
         switch_line(ui, PULL_REQUEST_GROUP, "Group pull requests", "Pull and merge request tabs you open from now on gather under the pinned tabs."),
         switch_line(ui, FAVORITES_EVERYWHERE, "Favorites in every space", FAVORITES_NOTE),
@@ -1054,13 +1103,36 @@ pub(super) fn sidebar_rows(ui: Ui) -> Vec<AnyElement> {
 
 /// Settings › Protection › Sites › Muted sites: the profile's muted sites, each with Unmute.
 fn muted_sites(ui: Ui) -> impl IntoElement {
+    listed_sites(ui, ["Muted sites", "Sites whose sound stays off in this profile.", "Unmute"], |s| s.muted_sites(), |s, host| s.unmute_site(&host))
+}
+
+/// The profile's sites with blocking paused, each with Turn On.
+fn paused_sites(ui: Ui) -> impl IntoElement {
+    let title = layout::SiteSection::Paused.title();
+    listed_sites(
+        ui,
+        [title, "Dangerous sites stay blocked there.", "Turn On"],
+        |s| s.paused_sites(),
+        |s, host| {
+            s.set_host_paused(host, false);
+            Vec::new()
+        },
+    )
+}
+
+fn listed_sites(
+    ui: Ui,
+    [title, about, does]: [&'static str; 3],
+    read: fn(&super::AppShell) -> Vec<String>,
+    undo: fn(&mut super::AppShell, String) -> Vec<crate::shell::Effect>,
+) -> impl IntoElement {
     dynamic(move || {
-        let sites = ui.read(|s| s.muted_sites());
+        let sites = ui.read(read);
         (!sites.is_empty()).then(|| {
             let rows = sites.into_iter().map(move |host| {
-                let unmute = {
+                let undone = {
                     let host = host.clone();
-                    move || ui.act(|s| s.unmute_site(&host))
+                    move || ui.act(|s| undo(s, host.clone()))
                 };
                 view()
                     .flex_row()
@@ -1071,13 +1143,10 @@ fn muted_sites(ui: Ui) -> impl IntoElement {
                     .relative()
                     .child(tarn_nsh_shared::grouped::rule())
                     .child(label(browser_core::text::bounded_title(&host)).flex_1().number_of_lines(1))
-                    .child(pill("Unmute", unmute))
+                    .child(pill(does, undone))
                     .into_element()
             });
-            view()
-                .gap_2()
-                .child(section_with("Muted sites", "Sites whose sound stays off in this profile."))
-                .child(framed(view().children(rows.collect::<Vec<_>>())))
+            view().gap_2().child(section_with(title, about)).child(framed(view().children(rows.collect::<Vec<_>>())))
         })
     })
 }
@@ -1812,6 +1881,7 @@ pub(super) fn pane_body(ui: Ui, pane: Pane) -> Option<View> {
                                 .child(super::cert::settings(ui))
                                 .child(section_with(layout::SiteSection::SpaceRules.title(), ""))
                                 .child(space_rules(ui))
+                                .child(paused_sites(ui))
                                 .child(muted_sites(ui))
                                 .into_element()
                         },

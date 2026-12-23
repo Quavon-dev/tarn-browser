@@ -13,6 +13,7 @@ use browser_core::split::Splits;
 use browser_core::suggest;
 use browser_core::tabs::{Model, TabKey};
 use browser_core::{Core, site::site_host};
+use engine::nav_policy::PopupRule;
 use engine::view_policy::{DEFAULT_LEVEL_KEY, zoom_factor};
 use serde_json::{Value, json};
 use shield::ShieldLevel;
@@ -108,6 +109,7 @@ pub struct ViewProps {
     pub youtube: Option<String>,
     pub cert_exceptions: Vec<browser_core::cert_error::Exception>,
     pub site_exceptions: Vec<String>,
+    pub blocking: serde_json::Value,
     pub load: Option<Load>,
     /// The selection menu's assistant commands; none where the assistant may not see the page.
     pub assistant: Option<Vec<String>>,
@@ -132,6 +134,8 @@ pub struct ProfileProps {
     pub cert_exceptions: Vec<browser_core::cert_error::Exception>,
     /// Malware hosts the user chose Visit Anyway for, until quit.
     pub site_exceptions: Vec<String>,
+    /// The per-site choices (`SiteRules::to_json`).
+    pub blocking: serde_json::Value,
     pub assistant: Option<Vec<String>>,
 }
 
@@ -485,6 +489,7 @@ impl<D: Platform> Shell<D> {
                 hosts.sort();
                 hosts
             },
+            blocking: rt.rules.to_json(),
             assistant: None,
         })
     }
@@ -519,6 +524,7 @@ impl<D: Platform> Shell<D> {
                 youtube: props.youtube.clone(),
                 cert_exceptions: props.cert_exceptions.clone(),
                 site_exceptions: props.site_exceptions.clone(),
+                blocking: props.blocking.clone(),
                 load: self.loads.get(&key).filter(|_| !self.filters_held).cloned(),
                 assistant: self.model.assistant_menu_for(&self.core, props.assistant.as_ref(), &self.tab_url(key)),
                 extension_menu: self.extension_menu(key),
@@ -677,6 +683,11 @@ impl<D: Platform> Shell<D> {
     /// only once the user picks something to open.
     pub fn open_typed_in_new_tab(&mut self, text: &str) -> Vec<Effect> {
         self.open_input(text, self.search_shortcuts(), true)
+    }
+
+    /// Whether typed `text` is searched for rather than opened as an address.
+    pub fn searches(&self, text: &str) -> bool {
+        matches!(classify_input(text, &ENGINES[self.search_engine()], self.search_shortcuts(), self.model.private()), Some(Input::Search(_)))
     }
 
     fn open_input(&mut self, text: &str, shortcuts: bool, new_tab: bool) -> Vec<Effect> {
@@ -1189,6 +1200,16 @@ impl<D: Platform> Shell<D> {
         self.core.level(private, id, url.as_ref())
     }
 
+    /// Whether the page shown came over https with a certificate the system trusts.
+    pub fn page_secure(&self) -> bool {
+        let shown = self.active_page().is_some_and(|p| {
+            let failed = p.error.is_some() || p.cert.is_some() || p.https.is_some() || p.blocked.is_some() || p.engine_error_page;
+            let origin = |url: &str| Url::parse(url).ok().map(|u| u.origin());
+            !failed && !p.awaiting_commit && p.committed.as_deref().is_some_and(|url| origin(url) == origin(&p.url))
+        });
+        shown && self.active_url().starts_with("https://") && !self.active_cert_excepted()
+    }
+
     pub fn active_host(&self) -> Option<String> {
         Url::parse(&self.active_url()).ok().and_then(|u| site_host(&u).map(str::to_owned))
     }
@@ -1202,6 +1223,56 @@ impl<D: Platform> Shell<D> {
             self.push_rules(id, std::time::Instant::now());
         }
         true
+    }
+
+    fn site_rules(&self) -> Option<(bool, Id, browser_core::site::SiteRules)> {
+        let (private, id) = self.model.profile()?;
+        Some((private, id, self.core.profiles.borrow().get(&(private, id))?.rules.clone()))
+    }
+
+    /// Whether the user turned ad, tracker and cookie-banner blocking off on the page's site.
+    pub fn site_paused(&self) -> bool {
+        self.active_host().zip(self.site_rules()).is_some_and(|(host, (_, _, rules))| rules.paused.borrow().contains(&host))
+    }
+
+    pub fn paused_sites(&self) -> Vec<String> {
+        let mut hosts: Vec<String> = self.site_rules().map(|(_, _, rules)| rules.paused.borrow().iter().cloned().collect()).unwrap_or_default();
+        hosts.sort();
+        hosts
+    }
+
+    pub fn set_site_paused(&mut self, paused: bool) {
+        if let Some(host) = self.active_host() {
+            self.set_host_paused(host, paused);
+        }
+    }
+
+    pub fn set_host_paused(&mut self, host: String, paused: bool) {
+        let Some((private, id, rules)) = self.site_rules() else { return };
+        if self.core.store(private).set_site_paused(id, &host, paused).is_err() {
+            return;
+        }
+        if paused {
+            rules.paused.borrow_mut().insert(host.clone());
+        } else {
+            rules.paused.borrow_mut().remove(&host);
+        }
+        self.reload_host(&host);
+    }
+
+    pub fn site_popups(&self) -> PopupRule {
+        let origin = Url::parse(&self.active_url()).ok().map(|u| browser_core::site::popup_origin(&u));
+        origin.zip(self.site_rules()).and_then(|(origin, (_, _, rules))| rules.popups.borrow().get(&origin).copied()).unwrap_or_default()
+    }
+
+    pub fn set_site_popups(&mut self, rule: PopupRule) {
+        let (Ok(url), Some((private, id))) = (Url::parse(&self.active_url()), self.model.profile()) else { return };
+        let allow = match rule {
+            PopupRule::Default => None,
+            PopupRule::Allow => Some(true),
+            PopupRule::Block => Some(false),
+        };
+        self.core.set_permission(private, id, &browser_core::site::popup_origin(&url), browser_core::site::POPUPS, allow).ok();
     }
 
     pub fn site_overrides(&self) -> Vec<(String, ShieldLevel)> {

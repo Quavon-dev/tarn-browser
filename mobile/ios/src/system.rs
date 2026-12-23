@@ -302,3 +302,20 @@ pub fn stop_listening() {
 pub fn take_heard() -> Vec<engine::listen::Heard> {
     HEARD.lock().map(|mut h| std::mem::take(&mut h.1)).unwrap_or_default()
 }
+
+/// Whether the system itself is dark, whatever appearance Tarn shows over the page; `None` before
+/// the window is up.
+pub fn is_dark() -> Option<bool> {
+    MainThreadMarker::new()?;
+    let class = AnyClass::get(c"UIApplication")?;
+    // SAFETY: main thread (marker); plain UIKit getters that return retained objects or nil, and the
+    // style is an NSInteger.
+    unsafe {
+        let app: Option<Retained<AnyObject>> = msg_send![class, sharedApplication];
+        let window: Option<Retained<AnyObject>> = msg_send![&*app?, keyWindow];
+        let scene: Option<Retained<AnyObject>> = msg_send![&*window?, windowScene];
+        let traits: Retained<AnyObject> = msg_send![&*scene?, traitCollection];
+        let style: isize = msg_send![&*traits, userInterfaceStyle];
+        Some(style == 2)
+    }
+}

@@ -615,7 +615,7 @@ struct Installable<C> {
     about: &'static str,
     noun: &'static str,
     chosen: C,
-    choices: [(&'static str, C); 2],
+    choices: Vec<(&'static str, C)>,
     installed: fn(Id) -> C,
     rows: Vec<library::EffectRow>,
     notice: Option<String>,
@@ -647,7 +647,7 @@ fn effect_rows<H: Host>(pane: Pane<H>) -> Vec<View> {
             about: "Around the search field on the start page, or one of your effects below.",
             noun: "effect",
             chosen,
-            choices: [("From theme", EffectChoice::Theme), ("None", EffectChoice::None)],
+            choices: vec![("From theme", EffectChoice::Theme), ("None", EffectChoice::None)],
             installed: EffectChoice::Installed,
             rows,
             notice,
@@ -666,7 +666,13 @@ fn backdrop_rows<H: Host>(pane: Pane<H>) -> Vec<View> {
             about: "Behind the start page, or one of your backdrops below. A backdrop that reacts to the pointer sees it there only.",
             noun: "backdrop",
             chosen,
-            choices: [("From theme", BackdropChoice::Theme), ("None", BackdropChoice::None)],
+            choices: pane
+                .host
+                .with_store(library::lake_offered)
+                .then_some(("Lake", BackdropChoice::Lake))
+                .into_iter()
+                .chain([("From theme", BackdropChoice::Theme), ("None", BackdropChoice::None)])
+                .collect(),
             installed: BackdropChoice::Installed,
             rows,
             notice,

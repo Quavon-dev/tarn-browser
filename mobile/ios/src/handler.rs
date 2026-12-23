@@ -15,7 +15,7 @@ use objc2::runtime::{AnyClass, AnyObject, Bool, NSObjectProtocol, ProtocolObject
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_core_foundation::{CFArray, CFData, CFError, CFRetained, CGRect};
 use objc2_foundation::{
-    NSArray, NSDictionary, NSError, NSHTTPURLResponse, NSInteger, NSObject, NSString, NSURL, NSURLAuthenticationChallenge, NSURLCredential,
+    NSArray, NSDictionary, NSError, NSHTTPURLResponse, NSInteger, NSObject, NSString, NSTimer, NSURL, NSURLAuthenticationChallenge, NSURLCredential,
     NSURLProtectionSpace,
 };
 use objc2_ui_kit::{
@@ -31,8 +31,10 @@ use serde_json::json;
 use shield::ShieldLevel;
 use url::Url;
 
-use crate::component::{DISPOSITION_REJECT, DISPOSITION_USE, Inner, MediaRequest, Pending, settle};
+use crate::component::{DISPOSITION_REJECT, DISPOSITION_USE, Frame, Inner, MediaRequest, Pending, settle};
 use crate::webkit::WebView;
+
+const SETTLED_SECONDS: f64 = 0.1;
 
 pub struct State {
     inner: Weak<Inner>,
@@ -257,6 +259,7 @@ define_class!(
                             let alive = weak.upgrade();
                             if let Some(i) = alive.as_ref().filter(|_| !send.as_bool()) {
                                 i.end_pull();
+                                i.cancelled();
                             }
                             let inner = alive.filter(|_| send.as_bool());
                             if inner.as_ref().is_some_and(|i| i.defer_frame(&web, &action, &preferences, &handler)) {
@@ -297,8 +300,9 @@ define_class!(
         fn did_commit(&self, web: &WebView, _navigation: Option<&WKNavigation>) {
             if let Some(inner) = self.inner() {
                 inner.committed();
-                inner.emit("committed", web.page());
+                inner.emit("committed", inner.page(web));
             }
+            self.keep_clear();
         }
 
         #[unsafe(method(webView:didFinishNavigation:))]
@@ -307,11 +311,13 @@ define_class!(
                 inner.page_finished();
             }
             self.emit("finished", web.page());
+            self.keep_clear();
         }
 
         #[unsafe(method(webView:didFailProvisionalNavigation:withError:))]
-        fn did_fail_provisional(&self, _web: &WebView, _navigation: Option<&WKNavigation>, error: &NSError) {
+        fn did_fail_provisional(&self, web: &WebView, _navigation: Option<&WKNavigation>, error: &NSError) {
             if let Some(inner) = self.inner() {
+                inner.not_committed(web);
                 inner.end_popup();
             }
             self.failed(error);
@@ -381,7 +387,11 @@ define_class!(
             if let Some(inner) = self.inner() {
                 // SAFETY: WebKit passes a live navigation action on the main thread.
                 let (url, kind) = unsafe { (ns_url(action.request().URL()), action.navigationType()) };
-                inner.popup(web, url, kind == WKNavigationType::LinkActivated, false, true, false);
+                // SAFETY: as above; the frame comes back retained or nil.
+                let source: Option<Retained<WKFrameInfo>> = unsafe { msg_send![action, sourceFrame] };
+                // SAFETY: a plain property read on the retained frame, on the main thread.
+                let main = source.is_some_and(|f| unsafe { f.isMainFrame() });
+                inner.popup(web, url, kind == WKNavigationType::LinkActivated, false, Some(if main { Frame::Main } else { Frame::Embedded }), false);
             }
             std::ptr::null_mut()
         }
@@ -401,7 +411,7 @@ define_class!(
                     let (inner, web) = (inner.clone(), web.clone());
                     let open = RcBlock::new(move |_: NonNull<UIAction>| {
                         if let Some(inner) = inner.upgrade() {
-                            inner.popup(&web, Some(url.clone()), true, beside, false, peek);
+                            inner.popup(&web, Some(url.clone()), true, beside, None, peek);
                         }
                     });
                     // SAFETY: the handler is a valid block, which UIKit copies; no image or identifier.
@@ -493,6 +503,8 @@ define_class!(
             let Some(web) = object.and_then(|o| o.downcast_ref::<WebView>()) else { return };
             if path.is_some_and(|p| p.to_string() == "title") {
                 self.emit("title", json!({ "title": web.title().map(|t| t.to_string()).unwrap_or_default() }));
+            } else if path.is_some_and(|p| p.to_string() == "underPageBackgroundColor") {
+                self.keep_clear();
             } else {
                 self.emit("history", json!({ "canGoBack": web.can_go_back(), "canGoForward": web.can_go_forward() }));
             }
@@ -542,6 +554,25 @@ fn is_download(response: &WKNavigationResponse) -> bool {
 }
 
 impl Handler {
+    /// WebKit settles whether a page asks for the whole screen a moment after it reports the page.
+    /// One timer at a time, so a page that keeps changing its colour cannot flood the shell.
+    fn keep_clear(&self) {
+        if self.inner().is_none_or(|inner| inner.settling.replace(true)) {
+            return;
+        }
+        let inner = self.ivars().inner.clone();
+        let block = RcBlock::new(move |_: NonNull<NSTimer>| {
+            let Some(inner) = inner.upgrade() else { return };
+            inner.settling.set(false);
+            if let Some(web) = inner.web() {
+                web.set_covered(inner.props.borrow().covered);
+                inner.emit("tone", json!({ "rgb": web.page_color() }));
+            }
+        });
+        // SAFETY: main thread; the run loop keeps the one-shot timer and its block until it fires.
+        unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(SETTLED_SECONDS, false, &block) };
+    }
+
     pub fn new(mtm: MainThreadMarker, inner: Weak<Inner>, level: ShieldLevel) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(State { inner, level, scrolled: Cell::new(None), pinch_armed: Cell::new(false) });
         // SAFETY: NSObject's designated initializer on a freshly allocated instance.

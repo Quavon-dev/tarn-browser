@@ -170,6 +170,47 @@ pub fn site_host(url: &Url) -> Option<&str> {
     url.host_str().map(|h| h.trim_end_matches('.')).filter(|h| !h.is_empty())
 }
 
+impl SiteRules {
+    /// The choices as a web view takes them (the `blocking` prop, `docs/mobile-plan.md` §2).
+    pub fn to_json(&self) -> serde_json::Value {
+        let sorted = |hosts: &Hosts| {
+            let mut list: Vec<String> = hosts.borrow().iter().cloned().collect();
+            list.sort();
+            list
+        };
+        let popups: serde_json::Map<String, serde_json::Value> = self
+            .popups
+            .borrow()
+            .iter()
+            .filter_map(|(origin, rule)| match rule {
+                PopupRule::Allow => Some((origin.clone(), "allow".into())),
+                PopupRule::Block => Some((origin.clone(), "block".into())),
+                PopupRule::Default => None,
+            })
+            .collect();
+        serde_json::json!({ "paused": sorted(&self.paused), "exceptions": sorted(&self.exceptions), "popups": popups })
+    }
+
+    /// Takes the choices of `to_json`; what cannot be read leaves blocking on.
+    pub fn set_from_json(&self, value: &serde_json::Value) {
+        let hosts = |value: &serde_json::Value| -> HashSet<String> {
+            value.as_array().into_iter().flatten().filter_map(|h| h.as_str()).map(|h| h.trim_end_matches('.').to_ascii_lowercase()).collect()
+        };
+        *self.paused.borrow_mut() = hosts(&value["paused"]);
+        *self.exceptions.borrow_mut() = hosts(&value["exceptions"]);
+        *self.popups.borrow_mut() = value["popups"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter_map(|(origin, rule)| match rule.as_str() {
+                Some("allow") => Some((origin.clone(), PopupRule::Allow)),
+                Some("block") => Some((origin.clone(), PopupRule::Block)),
+                _ => None,
+            })
+            .collect();
+    }
+}
+
 /// The page origin pop-up rules are stored under, with the same trailing-dot rule as `site_host`.
 pub fn popup_origin(url: &Url) -> String {
     let mut plain = url.clone();
@@ -270,8 +311,45 @@ pub fn keep_unsaved_mute(unsaved: &mut Option<String>, url: &str) {
     }
 }
 
+/// The page a commit shows, from the address the load was allowed for and the one the engine
+/// names. The engine's counts after an upgrade to https; it already names a load that waits.
+pub fn committed(allowed: Option<Url>, named: Option<Url>) -> Option<Url> {
+    match (allowed, named) {
+        (Some(allowed), Some(named)) if allowed.host() != named.host() => Some(allowed),
+        (allowed, named) => named.or(allowed),
+    }
+}
+
+/// Whether the pausable lists, and the YouTube ad script, apply between the page `shown` and the
+/// one that loads `next`: the lists while either wants them, the script as the next page wants it.
+pub fn filtering(shown: Option<bool>, next: Option<bool>) -> (bool, bool) {
+    (next == Some(true) || shown.or(next).unwrap_or(true), next.or(shown).unwrap_or(true))
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_commit_shows_the_upgraded_address_but_not_one_that_still_waits() {
+        use super::committed;
+        use url::Url;
+        let url = |u: &str| Url::parse(u).ok();
+        assert_eq!(committed(url("http://shop.test/a"), url("https://shop.test/a")), url("https://shop.test/a"));
+        assert_eq!(committed(url("https://shop.test/a"), url("https://next.test/")), url("https://shop.test/a"));
+        assert_eq!(committed(None, url("https://shop.test/")), url("https://shop.test/"));
+        assert_eq!(committed(url("https://shop.test/"), None), url("https://shop.test/"));
+    }
+
+    #[test]
+    fn a_paused_site_never_takes_blocking_from_another_page() {
+        use super::filtering;
+        assert_eq!(filtering(None, None), (true, true));
+        assert_eq!(filtering(Some(true), Some(false)), (true, false), "the page still shown keeps its lists");
+        assert_eq!(filtering(Some(false), Some(true)), (true, true), "the next page has them from its first request");
+        assert_eq!(filtering(None, Some(false)), (false, false));
+        assert_eq!(filtering(Some(false), None), (false, false));
+        assert_eq!(filtering(Some(true), None), (true, true));
+    }
+
     use super::*;
     use store::Store;
 
@@ -347,6 +425,22 @@ mod tests {
         set_site_muted(&store, profile, "a.test", false, true, &mut tabs);
         assert!(store.muted_sites(profile).unwrap().is_empty());
         assert_eq!(tabs, [None, None]);
+    }
+
+    #[test]
+    fn a_web_view_reads_the_choices_it_is_sent_and_nothing_else() {
+        let rules = SiteRules::default();
+        rules.paused.borrow_mut().insert("shop.test".into());
+        rules.exceptions.borrow_mut().insert("evil.test".into());
+        rules.popups.borrow_mut().extend([("https://a.test".to_owned(), PopupRule::Allow), ("https://b.test".to_owned(), PopupRule::Block)]);
+        let read = SiteRules::default();
+        read.set_from_json(&rules.to_json());
+        assert_eq!(
+            (&*read.paused.borrow(), &*read.exceptions.borrow(), &*read.popups.borrow()),
+            (&*rules.paused.borrow(), &*rules.exceptions.borrow(), &*rules.popups.borrow())
+        );
+        read.set_from_json(&serde_json::json!({ "paused": "shop.test", "popups": { "https://a.test": "maybe" } }));
+        assert!(read.paused.borrow().is_empty() && read.exceptions.borrow().is_empty() && read.popups.borrow().is_empty());
     }
 
     #[test]

@@ -18,7 +18,7 @@ use tarn_nsh_shared::icons as glyphs;
 use tarn_nsh_shared::motion as m;
 use tarn_nsh_shared::motion::Grows;
 
-use super::super::{Screen, Ui, above_keyboard, bars, small};
+use super::super::{Screen, Ui, above_keyboard, bars, phone, small};
 use super::{FOLLOW, PressStyle, Swiping, held, hint, light, page_shown, round, settle, spring};
 use crate::theme::{ICON, Secure, TEXT_SMALL, TEXT_TITLE, TOUCH_TARGET, Theme, themed};
 
@@ -46,7 +46,7 @@ pub(in crate::ui) fn bottom(ui: Ui) -> impl IntoElement {
     let mode = computed(move || {
         if typed.visible() {
             Mode::Typing
-        } else if ui.collapsed.get() && page_shown(ui) {
+        } else if ui.collapsed.get() && page_shown(ui) && !phone::over_page(ui) {
             Mode::Handle
         } else {
             Mode::Full
@@ -65,6 +65,7 @@ pub(in crate::ui) fn bottom(ui: Ui) -> impl IntoElement {
         }
     });
     dynamic(move || match (m::reduced(), mode.get()).1 {
+        Mode::Typing if phone::on(ui) => view().h(px(phone::BAR)).into_element(),
         Mode::Typing => typing(ui, typed).into_element(),
         Mode::Handle => handle(ui).into_element(),
         Mode::Full => full(ui).into_element(),
@@ -246,7 +247,8 @@ fn tuck(ui: Ui, collapse: bool) {
 }
 
 pub(in crate::ui) fn scrolled(ui: Ui, key: TabKey, y: f32, end: bool) {
-    if !ui.gesture.get_untracked() || ui.read(|s| s.model.active != Some(key)) {
+    let shrinks = || !untracked(|| phone::on(ui)) || ui.read_data(|s| s.switch_on(browser_core::prefs::SHRINK_BAR));
+    if !ui.gesture.get_untracked() || ui.read(|s| s.model.active != Some(key)) || !shrinks() {
         return;
     }
     if let Some(collapse) = FOLLOW.with(|f| f.borrow_mut().scrolled(y, end, ui.collapsed.get_untracked())) {
@@ -256,6 +258,7 @@ pub(in crate::ui) fn scrolled(ui: Ui, key: TabKey, y: f32, end: bool) {
 
 fn full(ui: Ui) -> View {
     hint::watch(ui);
+    let phone = phone::on(ui);
     let (slide, rise) = (ui.page_slide.slide, animated_value(0.));
     cleanup(move || {
         ui.page_slide.stay();
@@ -273,39 +276,62 @@ fn full(ui: Ui) -> View {
         })
     });
     let reach = 1000.;
-    let sliding = dynamic(move || {
-        let (previous, next) = near.get();
-        let pill = view().flex_1().items_center();
-        let pill = if m::reduced() {
-            pill
-        } else {
-            pill.bind_translate_x(&slide.interpolate(&[-reach, 0., reach], &[moves::follow(-reach, next), 0., moves::follow(reach, previous)]))
-                .bind_opacity(&slide.interpolate(&[-320., 0., 320.], &[0.35, 1., 0.35]))
-        };
+    let sliding = move || {
         let touched = touched.clone();
-        pill.child(themed(move || centre(ui, page, touched.clone())))
-    });
-    let row = view()
-        .flex_row()
-        .items_center()
-        .h(px(ROW))
-        .px_4()
-        .gap_3()
-        .child(themed(move || if overview.get() { done(ui).into_element() } else { stack(ui).into_element() }))
-        .child(sliding)
-        .child(themed(move || menu_button(ui)));
+        dynamic(move || {
+            let (previous, next) = near.get();
+            let pill = view().flex_1().items_center();
+            let pill = if m::reduced() {
+                pill
+            } else {
+                pill.bind_translate_x(&slide.interpolate(&[-reach, 0., reach], &[moves::follow(-reach, next), 0., moves::follow(reach, previous)]))
+                    .bind_opacity(&slide.interpolate(&[-320., 0., 320.], &[0.35, 1., 0.35]))
+            };
+            let touched = touched.clone();
+            pill.child(themed(move || if phone { floating(ui, page, touched.clone()) } else { centre(ui, page, touched.clone()) }))
+        })
+    };
+    let row = if phone {
+        let whole = move || !phone::settings_shown(ui);
+        let left_handed = move || ui.read_data(|s| s.switch_on(browser_core::prefs::LEFT_HANDED));
+        view()
+            .flex_row()
+            .items_center()
+            .style_when(left_handed, |s| s.flex_row_reverse())
+            .h(px(phone::KNOB))
+            .mt(px(10.))
+            .mb(px(phone::BAR - 10. - phone::KNOB))
+            .px_4()
+            .gap(px(10.))
+            .child(when(whole, move || phone::tabs_button(ui)))
+            .child(when(whole, move || view().flex_1().child(sliding())).otherwise(|| view().flex_1()))
+            .child(phone::end_button(ui))
+    } else {
+        view()
+            .flex_row()
+            .items_center()
+            .h(px(ROW))
+            .px_4()
+            .gap_3()
+            .child(themed(move || if overview.get() { done(ui).into_element() } else { stack(ui).into_element() }))
+            .child(sliding())
+            .child(themed(move || menu_button(ui)))
+    };
     let bar = view()
         .test_id("gesture-bar")
         .relative()
         .on_touch(move |_: &nsh_core::TouchEvent| ui.hint.set(None))
-        .pb_safe_area()
+        .style_when(!phone, |s| s.pb_safe_area())
         .bg(move || match (page.get(), overview.get()) {
+            _ if phone => Theme::clear(),
+            (true, _) if super::super::page_beneath(ui) => Theme::clear(),
             (true, _) => Theme::surface(),
             (false, true) => Theme::surface().opacity(0.),
             (false, false) => Theme::surface().opacity(0.55),
         })
-        .border_t_1()
-        .border_color(move || if page.get() { Theme::hairline() } else { Theme::hairline().opacity(0.) })
+        .style_when(!phone, |s| s.border_t_1())
+        .border_color(move || if page.get() && !super::super::page_beneath(ui) { Theme::hairline() } else { Theme::hairline().opacity(0.) })
+        .child(when(move || phone && page.get() && !overview.get() && phone::plus_bar(ui), move || view().items_center().child(phone::capsule(ui, 2., true))))
         .child(sideways(ui, row, slide, origin).pan_enabled(move || !overview.get()))
         .child(hint::callout(ui));
     let bar = if m::reduced() { bar.bind_motion(&m::fade_in()) } else { bar };
@@ -313,18 +339,34 @@ fn full(ui: Ui) -> View {
 }
 
 fn handle(ui: Ui) -> View {
+    if phone::on(ui) {
+        let bar = held("Show Toolbar").on_press(move || fold(ui, false)).items_center().bind_motion(&m::fade_in()).child(phone::capsule(
+            ui,
+            phone::CAPSULE_BOTTOM,
+            false,
+        ));
+        return upright(ui, bar, animated_value(0.), true);
+    }
     let host = bars::resting(ui);
+    let beneath = move || super::super::page_beneath(ui);
+    let capsule = view().rounded(px(HANDLE / 2.));
+    let capsule = if untracked(beneath) {
+        tarn_nsh_shared::glass::secure(capsule.bg(Secure::chip), || HANDLE / 2., Secure::chip).child(over_page(ui, HANDLE / 2., Secure::chip))
+    } else {
+        capsule
+    };
     let bar = held("Show Toolbar")
         .on_press(move || fold(ui, false))
         .min_h(px(TOUCH_TARGET))
         .justify_center()
         .pb_safe_area()
-        .bg(Theme::surface)
+        .bg(move || if beneath() { Theme::clear() } else { Theme::surface() })
         .border_t_1()
-        .border_color(Theme::hairline)
+        .border_color(move || if beneath() { Theme::clear() } else { Theme::hairline() })
         .bind_motion(&m::fade_in())
+        .items_center()
         .child(
-            view().h(px(HANDLE)).items_center().justify_center().child(
+            capsule.h(px(HANDLE)).px(px(HANDLE / 2.)).items_center().justify_center().child(
                 small(host)
                     .number_of_lines(1)
                     .text_color(move || if host().starts_with("Not Secure") { Secure::warning() } else { Secure::muted() })
@@ -341,7 +383,9 @@ fn stack(ui: Ui) -> impl IntoElement {
         (count.get(), private, active.filter(|_| page_shown(ui)).and_then(|key| super::still(ui, key)))
     });
     let radius = Theme::radius_tile().min(SQUARE_RADIUS);
-    behind(held(move || SharedString::from(format!("Tabs {}", count.get()))).w(px(TOUCH_TARGET)).h(px(TOUCH_TARGET)).rounded(px(radius)).smooth_press(), radius)
+    let button = held(move || SharedString::from(format!("Tabs {}", count.get()))).w(px(TOUCH_TARGET)).h(px(TOUCH_TARGET)).rounded(px(radius)).smooth_press();
+    behind(button, radius)
+        .child(over_page(ui, radius, Theme::surface))
         .on_press(move || {
             play(Event::Overview);
             ui.toggle(Screen::Tabs);
@@ -360,6 +404,10 @@ fn done(ui: Ui) -> impl IntoElement {
 
 fn glassy(button: View) -> View {
     behind(button, Theme::radius_control(TOUCH_TARGET))
+}
+
+fn over_page(ui: Ui, radius: f32, color: impl Fn() -> Rgba + 'static) -> View {
+    tarn_nsh_shared::glass::veil(radius, color, move || page_shown(ui) && super::super::page_beneath(ui))
 }
 
 fn behind(button: View, radius: f32) -> View {
@@ -423,6 +471,7 @@ fn menu_button(ui: Ui) -> impl IntoElement {
         })
         .element_ref(&ui.popovers.menu)
         .on_long_press(move || bars::hold_menu(ui))
+        .child(over_page(ui, Theme::radius_control(TOUCH_TARGET), Theme::surface))
         .child(view().text_color(Theme::text()).child(glyphs::icon(glyphs::ELLIPSIS, ICON)))
 }
 
@@ -432,6 +481,15 @@ fn centre(ui: Ui, page: Memo<bool>, origin: Rc<Origin>) -> AnyElement {
 
 fn new_tab(ui: Ui) {
     light();
+    if untracked(|| phone::on(ui)) && ui.read(|s| s.new_tab_reuses() || s.switch_on(browser_core::prefs::NEW_TAB_START_PAGE)) {
+        if !ui.read(|s| s.new_tab_reuses()) {
+            ui.act(|s| {
+                s.new_tab(None);
+                Vec::new()
+            });
+        }
+        return ui.show(Screen::Browse);
+    }
     bars::open_new_tab(ui);
 }
 
@@ -536,6 +594,7 @@ fn page_pill(ui: Ui, origin: Rc<Origin>) -> impl IntoElement {
         .border_color(move || if bars::mode_name(ui).is_some() { Secure::warning() } else { Secure::hairline() })
         .font_family(crate::theme::SYSTEM_FONT)
         .map(|v| tarn_nsh_shared::glass::secure(v, || TOUCH_TARGET / 2., Secure::chip))
+        .child(over_page(ui, TOUCH_TARGET / 2., Secure::chip))
         .bind_motion(&m::pop_in())
         .child(
             inner(
@@ -552,4 +611,75 @@ fn page_pill(ui: Ui, origin: Rc<Origin>) -> impl IntoElement {
         )
         .child(address)
         .child(inner("New Tab", move || new_tab(ui)).child(view().text_color(Secure::text()).child(glyphs::icon(glyphs::PLUS, INNER_GLYPH))))
+}
+
+fn floating(ui: Ui, page: Memo<bool>, origin: Rc<Origin>) -> AnyElement {
+    dynamic(move || {
+        Some(if super::overview(ui) || page.get() && phone::plus_bar(ui) {
+            phone::wide_pill("New tab", Some(glyphs::PLUS), move || new_tab(ui)).into_element()
+        } else if page.get() {
+            floating_pill(ui, origin.clone()).into_element()
+        } else {
+            phone::wide_pill("Search or address", None, move || ui.edit_address()).into_element()
+        })
+    })
+    .into_element()
+}
+
+fn floating_pill(ui: Ui, origin: Rc<Origin>) -> View {
+    let (resting, look) = (bars::resting(ui), computed(move || bars::shield_look(ui)));
+    let address = held(move || SharedString::from(format!("Address: {}", resting())))
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .justify_center()
+        .smooth_press()
+        .on_press(move || {
+            light();
+            ui.edit_address();
+        })
+        .on_long_press(move || super::super::page_history::ask(ui, None))
+        .accessibility_actions(
+            [("back", "Back"), ("forward", "Forward")]
+                .map(|(name, label)| AccessibilityActionDef { name: name.into(), label: Some(label.into()) })
+                .into_iter()
+                .chain(super::super::page_history::actions())
+                .collect(),
+        )
+        .on_accessibility_action(move |action: &str| match action {
+            "back" => go(ui, Step::Back),
+            "forward" => go(ui, Step::Forward),
+            other => super::super::page_history::act_on(ui, other),
+        })
+        .child(phone::host(ui));
+    let pill = view()
+        .on_touch(move |e: &TouchEvent| {
+            if e.phase == TouchPhase::Start {
+                origin.pill.set(true);
+            }
+        })
+        .flex_row()
+        .items_center()
+        .w_full()
+        .h(px(phone::KNOB))
+        .px(px(4.))
+        .rounded(px(phone::KNOB / 2.))
+        .bg(Secure::chip);
+    tarn_nsh_shared::glass::secure(pill, || phone::KNOB / 2., Secure::chip)
+        .child(phone::pill_veil(ui))
+        .child(
+            inner(
+                move || look.get().2,
+                move || {
+                    light();
+                    ui.show(Screen::Shield);
+                },
+            )
+            .child(dynamic(move || {
+                let (glyph, tint, _) = look.get();
+                Some(view().text_color(tint).child(glyphs::icon(glyph, 17.)))
+            })),
+        )
+        .child(address)
+        .child(inner("New Tab", move || new_tab(ui)).child(view().opacity(0.8).text_color(Secure::text).child(glyphs::icon(glyphs::PLUS, 17.))))
 }

@@ -24,6 +24,14 @@ pub const AUTO_PICTURE_IN_PICTURE: Switch = Switch { key: "auto_picture_in_pictu
 pub const FEATURE_HINTS: Switch = Switch { key: "feature_hints", default: true };
 /// Settings' Appearance switch for compact density: tighter sidebar and tab strip rows on every client.
 pub const COMPACT: Switch = Switch { key: "compact_density", default: false };
+/// On a phone: the tab overview shows one wide card per row instead of a grid.
+pub const TAB_CARDS: Switch = Switch { key: "phone_tab_cards", default: false };
+/// On a phone: a wide New Tab button takes the address's place in the bar, the address sits above it.
+pub const PLUS_BAR: Switch = Switch { key: "phone_plus_bar", default: false };
+/// On a phone: the bar's menu and tabs buttons change sides.
+pub const LEFT_HANDED: Switch = Switch { key: "phone_left_handed", default: false };
+/// On a phone: the bar shrinks to the address while a page scrolls down.
+pub const SHRINK_BAR: Switch = Switch { key: "phone_shrink_bar", default: true };
 /// A card with the tab's title while the pointer rests on a tab, on every client.
 pub const HOVER_CARDS: Switch = Switch { key: "tab_hover_cards", default: true };
 /// The card also shows a snapshot of an awake tab's page, kept in memory while the pointer rests.

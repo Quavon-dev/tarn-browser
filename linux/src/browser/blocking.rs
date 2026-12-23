@@ -8,7 +8,7 @@ use browser_core::permissions::PermissionRow;
 use browser_core::site::{POPUPS, SET_SWITCHES, SiteRules, popup_origin, set_categories, site_host, stable};
 use browser_core::tabs::TabKey;
 use engine::nav_policy::{self, PopupRule};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use shield::Category;
 use store::Id;
 use url::Url;
@@ -58,22 +58,9 @@ impl Browser {
     pub fn blocking_in(&self, private: bool, profile: Option<store::Id>) -> Value {
         let sets: Vec<&str> = self.set_categories().into_iter().map(Category::as_str).collect();
         let Some(rules) = profile.and_then(|p| self.rules_of(private, p)) else { return json!({ "sets": sets }) };
-        let sorted = |hosts: &std::collections::HashSet<String>| {
-            let mut list: Vec<String> = hosts.iter().cloned().collect();
-            list.sort();
-            list
-        };
-        let popups: Map<String, Value> = rules
-            .popups
-            .borrow()
-            .iter()
-            .filter_map(|(origin, rule)| match rule {
-                PopupRule::Allow => Some((origin.clone(), Value::from("allow"))),
-                PopupRule::Block => Some((origin.clone(), Value::from("block"))),
-                PopupRule::Default => None,
-            })
-            .collect();
-        json!({ "paused": sorted(&rules.paused.borrow()), "exceptions": sorted(&rules.exceptions.borrow()), "popups": popups, "sets": sets })
+        let mut blocking = rules.to_json();
+        blocking["sets"] = json!(sets);
+        blocking
     }
 
     /// Whether ad, tracker and cookie-banner blocking applies to `url` in the tab's profile.

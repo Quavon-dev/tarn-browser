@@ -201,7 +201,7 @@ pub(super) fn resting(ui: Ui) -> impl Fn() -> String + Copy + 'static {
     }
 }
 
-fn address_input(ui: Ui) -> nsh_base::Input {
+pub(super) fn address_input(ui: Ui) -> nsh_base::Input {
     let field = ui.field;
     let typed = signal(String::new());
     let completed = signal(None::<(String, String)>);
@@ -212,7 +212,7 @@ fn address_input(ui: Ui) -> nsh_base::Input {
         .element_ref(&field)
         .value(move || if ui.editing.get() { ui.address.get() } else { resting() })
         .on_focus(move || {
-            let current = if ui.new_tab.get_untracked() { String::new() } else { ui.read(|s| s.active_url()) };
+            let current = if ui.new_tab.get_untracked() || untracked(|| super::phone::on(ui)) { String::new() } else { ui.read(|s| s.active_url()) };
             let end = current.encode_utf16().count() as u32;
             ui.address.set(current);
             typed.set(String::new());
@@ -396,7 +396,7 @@ pub fn page_hang(ui: Ui) -> impl IntoElement {
 pub(super) fn shield_glyph(burner: bool, level: Option<ShieldLevel>, private: bool) -> (&'static str, fn() -> Rgba) {
     match (burner, level) {
         (true, _) => (glyphs::FLAME, Secure::warning),
-        (false, Some(ShieldLevel::Strict | ShieldLevel::Lockdown)) => (glyphs::SHIELD_CHECK, if private { Secure::warning } else { Secure::accent }),
+        (false, Some(ShieldLevel::Strict | ShieldLevel::Lockdown)) => (glyphs::SHIELD_CHECK, if private { Secure::warning } else { Secure::shield_raised }),
         (false, _) => (glyphs::SHIELD, if private { Secure::warning } else { Secure::muted }),
     }
 }
@@ -546,7 +546,7 @@ pub fn bottom_bar(ui: Ui) -> impl IntoElement {
 
 /// While the address field is edited, Up and Down step through the rows and wrap at the ends; Page
 /// Up and Page Down jump to the first and last. Elsewhere the keys stay with the page.
-fn suggestion_keys(ui: Ui) -> impl IntoElement {
+pub(super) fn suggestion_keys(ui: Ui) -> impl IntoElement {
     dynamic(move || {
         (ui.editing.get() && !ui.mac.get()).then(|| {
             bind_suggestion_keys(ui);
@@ -558,14 +558,15 @@ fn suggestion_keys(ui: Ui) -> impl IntoElement {
 fn bind_suggestion_keys(ui: Ui) {
     for key in ["up", "down", "pageup", "pagedown"] {
         on_key_with(key, KeyOptions { when: When::Always, repeat: true, ..KeyOptions::default() }, move |_| {
-            let len = ui.suggest.with_untracked(Vec::len);
+            let rises = super::phone::on(ui);
+            let len = ui.suggest.with_untracked(Vec::len).min(if rises { super::phone::FOUND } else { usize::MAX });
             if len == 0 {
                 return;
             }
-            let forward = matches!(key, "down" | "pagedown");
+            let forward = matches!(key, "down" | "pagedown") != rises;
             let next = match (key, ui.picked.get_untracked()) {
-                ("pageup", _) => 0,
-                ("pagedown", _) => len - 1,
+                ("pageup" | "pagedown", _) if forward => len - 1,
+                ("pageup" | "pagedown", _) => 0,
                 (_, Some(at)) => step_selection(at, len, forward),
                 (_, None) => step_selection(if forward { len - 1 } else { 0 }, len, forward),
             };
@@ -593,7 +594,7 @@ fn with_more(ui: Ui, row: impl IntoElement, item: browser_core::palette::Item, n
 }
 
 /// The actions page of the row the More button was pressed on, with Back to the list.
-fn action_rows(ui: Ui, item: browser_core::palette::Item, name: String) -> View {
+pub(super) fn action_rows(ui: Ui, item: browser_core::palette::Item, name: String) -> View {
     let back = button()
         .accessibility_label("Back to List")
         .flex_row()
@@ -626,7 +627,7 @@ fn action_rows(ui: Ui, item: browser_core::palette::Item, name: String) -> View 
 }
 
 /// The empty field's sections on a phone: a caps header per section and a touch-sized row per entry.
-fn section_rows(ui: Ui, sectioned: &super::mac::Sectioned, rise: impl Fn(usize) -> Motion) -> View {
+pub(super) fn section_rows(ui: Ui, sectioned: &super::mac::Sectioned, rise: impl Fn(usize) -> Motion) -> View {
     let mut list = view().flex_col();
     for (ix, (section, entry)) in sectioned.iter().enumerate() {
         if ix == 0 || sectioned[ix - 1].0 != *section {

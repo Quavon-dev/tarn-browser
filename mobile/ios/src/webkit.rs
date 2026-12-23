@@ -5,11 +5,13 @@ use std::ptr::NonNull;
 
 use block2::DynBlock;
 use objc2::rc::{Allocated, Retained};
-use objc2::runtime::{AnyObject, ProtocolObject};
-use objc2::{MainThreadMarker, MainThreadOnly, extern_class, extern_methods};
-use objc2_core_foundation::CGRect;
+use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject};
+use objc2::{MainThreadMarker, MainThreadOnly, extern_class, extern_methods, sel};
+use objc2_core_foundation::{CGPoint, CGRect};
 use objc2_foundation::{NSData, NSError, NSObject, NSString, NSURL, NSURLRequest};
-use objc2_ui_kit::{UIDevice, UIImage, UIResponder, UIScrollView, UIUserInterfaceIdiom, UIView};
+use objc2_ui_kit::{
+    UIColor, UIDevice, UIEdgeInsets, UIImage, UIResponder, UIScrollView, UIScrollViewContentInsetAdjustmentBehavior, UIUserInterfaceIdiom, UIView,
+};
 use objc2_web_kit::{
     WKContentWorld, WKDownload, WKFrameInfo, WKNavigation, WKNavigationDelegate, WKSnapshotConfiguration, WKUIDelegate, WKWebViewConfiguration,
 };
@@ -90,6 +92,10 @@ impl WebView {
         pub fn page_zoom(&self) -> f64;
         #[unsafe(method(setPageZoom:))]
         pub fn set_page_zoom(&self, zoom: f64);
+        #[unsafe(method(underPageBackgroundColor))]
+        fn under_page_color(&self) -> Option<Retained<UIColor>>;
+        #[unsafe(method(setObscuredContentInsets:))]
+        fn set_obscured_insets(&self, insets: UIEdgeInsets);
         #[unsafe(method(requestMediaPlaybackStateWithCompletionHandler:))]
         pub fn request_playback_state(&self, done: &DynBlock<dyn Fn(isize)>);
         #[unsafe(method(pauseAllMediaPlaybackWithCompletionHandler:))]
@@ -145,6 +151,40 @@ impl BackForwardItem {
 }
 
 impl WebView {
+    /// Keeps the page's content clear of the `bottom` points something covers and, unless the page
+    /// asks for the whole screen (`viewport-fit=cover`), of the status bar, while the page itself
+    /// runs on beneath both (`obscuredContentInsets`, iOS 26 and later).
+    pub fn set_covered(&self, bottom: f64) {
+        if !self.respondsToSelector(sel!(setObscuredContentInsets:)) {
+            return;
+        }
+        let (scroll, own) = (self.scroll_view(), self.safeAreaInsets());
+        let kept = scroll.contentInset().top;
+        let whole = scroll.contentInsetAdjustmentBehavior() == UIScrollViewContentInsetAdjustmentBehavior::Never;
+        let top = match self.window().filter(|_| self.bounds().size.height > 0.) {
+            Some(_) if whole => 0.,
+            Some(window) => (window.safeAreaInsets().top - self.convertRect_toView(self.bounds(), None).origin.y - own.top).max(0.),
+            None => kept,
+        };
+        let insets = UIEdgeInsets { top, left: 0., bottom: (bottom - own.bottom).max(0.), right: 0. };
+        if scroll.contentInset() != insets {
+            let resting = scroll.contentOffset().y <= -kept - own.top;
+            scroll.setContentInset(insets);
+            if resting && top != kept {
+                scroll.setContentOffset(CGPoint::new(scroll.contentOffset().x, -top - own.top));
+            }
+        }
+        self.set_obscured_insets(UIEdgeInsets { top: top + own.top, left: 0., bottom, right: 0. });
+    }
+
+    /// The colour WebKit shows behind the page, from the page's own background, over white.
+    pub fn page_color(&self) -> Option<[f64; 3]> {
+        let (mut r, mut g, mut b, mut a) = (0., 0., 0., 0.);
+        let color = self.under_page_color()?;
+        // SAFETY: the four pointers are live locals UIKit writes the components to.
+        unsafe { color.getRed_green_blue_alpha(&mut r, &mut g, &mut b, &mut a) }.then(|| [r, g, b].map(|c| c * a + 1. - a))
+    }
+
     pub fn page(&self) -> serde_json::Value {
         let url = self.url().and_then(|u| u.absoluteString()).map(|s| s.to_string());
         let title = self.title().map(|t| t.to_string()).unwrap_or_default();

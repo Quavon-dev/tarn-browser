@@ -45,6 +45,7 @@ Tokens (defaults are Tarn's dark theme; a missing or invalid one keeps its defau
 | `--tarn-radius-small`, `--tarn-radius-row`, `--tarn-radius-group`, `--tarn-radius-tile`, `--tarn-radius-panel`, `--tarn-radius-card` | `0` to `24px` |
 | `--tarn-radius-control` | `pill` (the default) or `0` to `24px`: buttons, segmented controls, tabs in a bar and toasts |
 | `--tarn-shadow` | `0` to `1.5` |
+| `--tarn-glass` | `0` (solid) to `100`, default `80`: how much of a page shows through the chrome that floats over it (*Glass over a page*, below) |
 | `--tarn-fog` | `on`, `still` or `off` |
 | `--tarn-search-effect` | `none`, `glow`, `flames`, `aurora` or `sparkle`: drawn around the search field on the start page and in the command bar (one still frame with Reduce Motion); Settings › Appearance › Search Bar Effect overrides it |
 | `--tarn-search-color` | a colour for the effect (its alpha is ignored); unset means the accent |
@@ -125,6 +126,17 @@ colour's wash slides.
 - **Withdrawn themes:** a theme on the revocation list is switched to the default and cannot be
   selected again.
 
+## Glass over a page
+
+Where the chrome floats over the page on the system's Liquid Glass (iPhone so far), its colours come
+from the theme through `browser_core::floating::Floating`, so a theme needs no tokens of its own for
+it. `--tarn-glass` is only a wish: the fill is made denser until the text on it keeps 4.5:1 over a
+white and over a black page, and `0` draws it solid with the theme's outline, as High Contrast does.
+Text, icons and warnings on it keep Tarn's fixed colours (`docs/threat-model.md` S29).
+
+Two themes of one source named "X" and "X Light" are one choice in the theme picker, which then
+follows the system's appearance; over a page the chrome follows the page's own light or dark.
+
 ## Search bar effects
 
 An effect is one UTF-8 `.css` file of at most 16 KiB, never code: it picks one of the effects drawn
@@ -158,6 +170,11 @@ catalog's, so catalog updates and withdrawals reach it as long as those ids stay
 notice; Reduce Motion draws every effect as one still frame.
 
 ## Backdrops
+
+With the Glass style on an iPhone the start page draws a mountain lake in the theme's colours
+(`browser_core::floating::lake`) until another backdrop is chosen; a theme with `--tarn-glass: 0`
+gets its own backdrop instead. A client that draws the lake says so with
+`theme_library::set_lake`; the others neither offer nor default to it.
 
 A backdrop is what the start page draws behind its card, where the ASCII fog has always been, and
 never behind web content, settings or security UI. It is one UTF-8 `.css` file of at most 256 KiB,

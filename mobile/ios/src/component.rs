@@ -8,7 +8,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use block2::RcBlock;
-use engine::nav_policy::{self, Decision, GateAction, LevelAction, Source};
+use engine::nav_policy::{self, Decision, GateAction, LevelAction, PopupRule, Source};
 use engine::view_policy::{self, Levels};
 use nsh_platform_ios::{ComponentContext, Components, NativeComponent};
 use objc2::rc::Retained;
@@ -36,7 +36,7 @@ use crate::zoom;
 const MAX_DIALOGS: u32 = 10;
 /// The web view's properties the handler reports: the title, and the history a same-document
 /// navigation (`pushState`, a fragment) changes without a `committed`.
-const OBSERVED: [&str; 3] = ["title", "canGoBack", "canGoForward"];
+const OBSERVED: [&str; 4] = ["title", "canGoBack", "canGoForward", "underPageBackgroundColor"];
 const SCROLLED: &str = "contentOffset";
 
 thread_local! {
@@ -84,11 +84,13 @@ pub(crate) struct Props {
     inspectable: bool,
     /// The page zoom Responsive Size draws the page at; `None` is the page's own size.
     page_scale: Option<f64>,
+    /// How much of the page's bottom lies under Tarn's glass.
+    pub(crate) covered: f64,
     /// The YouTube ad script (`shield::youtube::script`), or `None` while Block YouTube ads is off.
     youtube: Option<String>,
     /// The certificates the user confirmed in this profile (threat model S7).
     pub(crate) cert_exceptions: engine::cert::Exceptions,
-    /// The malware hosts the user chose Visit Anyway for in this profile.
+    /// The user's choices for sites in this profile: blocking paused, pop-ups, Visit Anyway.
     site_rules: browser_core::site::SiteRules,
     /// The commands a selection's edit menu offers after Ask Assistant about Selection; none hides both.
     pub(crate) assistant_menu: Option<Vec<String>>,
@@ -133,10 +135,18 @@ pub(crate) struct Built {
     lists: Vec<Retained<WKContentRuleList>>,
     pub(crate) ext: crate::ext_view::ExtView,
     pub(crate) youtube: Option<String>,
+    /// Whether the page's scripts include `youtube`: not on a site with blocking paused.
+    pub(crate) filtered: bool,
     pub(crate) levels: Levels,
     profile: String,
     pub(crate) level: ShieldLevel,
     safe_browsing_off: bool,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Frame {
+    Main,
+    Embedded,
 }
 
 pub struct Inner {
@@ -145,6 +155,11 @@ pub struct Inner {
     pub(crate) root: Retained<UIView>,
     pub(crate) props: RefCell<Props>,
     pub(crate) built: RefCell<Option<Built>>,
+    /// The page shown; the web view's own URL already names the target of a pending load.
+    shown: RefCell<Option<Url>>,
+    /// The page being loaded.
+    next: RefCell<Option<Url>>,
+    pub(crate) settling: Cell<bool>,
     level_dirty: Cell<bool>,
     safe_browsing_dirty: Cell<bool>,
     loaded_seq: Cell<u64>,
@@ -315,6 +330,8 @@ impl Inner {
 
     fn build(self: &Rc<Self>, profile: &str, level: ShieldLevel, list: &WKContentRuleList, safe_browsing_off: bool) {
         self.teardown();
+        self.shown.take();
+        self.next.take();
         let mtm = self.mtm;
         let (youtube, levels) = {
             let props = self.props.borrow();
@@ -371,6 +388,7 @@ impl Inner {
         };
         web.set_inspectable(self.props.borrow().inspectable && level != ShieldLevel::Lockdown);
         web.set_page_zoom(self.props.borrow().page_scale.unwrap_or(1.0));
+        web.set_covered(self.props.borrow().covered);
         self.root.addSubview(&web);
         *self.built.borrow_mut() = Some(Built {
             web,
@@ -386,6 +404,7 @@ impl Inner {
             lists: Vec::new(),
             ext: crate::ext_view::ExtView::default(),
             youtube,
+            filtered: true,
             levels,
             profile: profile.to_owned(),
             level,
@@ -396,10 +415,46 @@ impl Inner {
         self.apply_extensions();
     }
 
+    /// The lists and scripts for the page shown and the one that loads next. A site with blocking
+    /// paused keeps only the lists that cannot be (`shield::groups::pausable`), and only once its
+    /// page is the one shown.
     pub(crate) fn apply_lists(&self) {
+        let (groups, scripts) = {
+            let props = self.props.borrow();
+            let judged = |page: &RefCell<Option<Url>>| page.borrow().as_ref().map(|url| props.verdict(url).filtered);
+            let (filtered, scripts) = browser_core::site::filtering(judged(&self.shown), judged(&self.next));
+            (props.lists.iter().filter(|g| filtered || !shield::groups::pausable(g)).cloned().collect::<Vec<_>>(), scripts)
+        };
         if let Some(built) = self.built.borrow_mut().as_mut() {
-            crate::filter_lists::attach(&built.controller, &mut built.lists, &self.props.borrow().lists);
+            crate::filter_lists::attach(&built.controller, &mut built.lists, &groups);
+            if std::mem::replace(&mut built.filtered, scripts) != scripts && built.youtube.is_some() {
+                crate::ext_view::install_scripts(built, self.mtm);
+            }
         }
+    }
+
+    /// What the web view shows, under the address of the page that committed.
+    pub(crate) fn page(&self, web: &WebView) -> Value {
+        let mut page = web.page();
+        if let Some(shown) = self.shown.borrow().as_ref().filter(|shown| web.current_url().as_ref() != Some(shown)) {
+            page["url"] = json!(shown.as_str());
+        }
+        page
+    }
+
+    /// A load ended without a page. One that a newer load replaced ends after that one began.
+    pub(crate) fn not_committed(&self, web: &WebView) {
+        if !web.is_loading() {
+            if let Some(url) = web.current_url() {
+                *self.shown.borrow_mut() = Some(url);
+            }
+            self.cancelled();
+        }
+    }
+
+    pub(crate) fn cancelled(&self) {
+        self.next.take();
+        self.apply_lists();
     }
 
     fn listed(&self, url: &Url, main: bool, from_shell: bool, download: bool) -> bool {
@@ -474,10 +529,12 @@ impl Inner {
 
     pub fn decide(&self, web: &WebView, action: &WKNavigationAction, preferences: &WKWebpagePreferences, view: ShieldLevel) -> WKNavigationActionPolicy {
         // SAFETY: WebKit hands over a live navigation action on the main thread; its frames are valid during the call.
-        let (main, raw, kind, download) = unsafe {
-            let main = action.targetFrame().is_none_or(|frame| frame.isMainFrame());
+        let (main, here, raw, kind, download) = unsafe {
+            let target = action.targetFrame();
+            let here = target.is_some();
+            let main = target.is_none_or(|frame| frame.isMainFrame());
             let raw = action.request().URL().and_then(|url| url.absoluteString()).map(|s| s.to_string());
-            (main, raw, action.navigationType(), action.shouldPerformDownload())
+            (main, here, raw, action.navigationType(), action.shouldPerformDownload())
         };
         if raw.as_deref().and_then(|s| Url::parse(s).ok()).is_some_and(|url| self.auth_stopped(&url, main)) {
             return WKNavigationActionPolicy::Cancel;
@@ -541,8 +598,12 @@ impl Inner {
         if nav_policy::upgrades_to_https(&url, policy.https_only) && !history {
             self.emit("shielded", json!({ "kind": "https_upgrade", "url": url.as_str() }));
         }
-        match nav_policy::level_action(site, view, true, from_shell, &url) {
+        match nav_policy::level_action(site, view, site.filtered, from_shell, &url) {
             LevelAction::Continue { javascript } => {
+                if here && !download {
+                    *self.next.borrow_mut() = Some(url.clone());
+                    self.apply_lists();
+                }
                 // SAFETY: the preferences belong to this pending navigation and stay mutable until the handler is called.
                 unsafe { preferences.setAllowsContentJavaScript(javascript) };
                 if download { WKNavigationActionPolicy::Download } else { WKNavigationActionPolicy::Allow }
@@ -576,6 +637,9 @@ impl Inner {
         {
             self.context().emit("found", json!({}));
         }
+        let page = browser_core::site::committed(self.next.take(), self.web().and_then(|w| w.current_url()));
+        *self.shown.borrow_mut() = page;
+        self.apply_lists();
         self.ext_committed();
         self.end_popup();
     }
@@ -584,7 +648,8 @@ impl Inner {
         self.opener.borrow_mut().take();
     }
 
-    pub fn popup(&self, web: &WebView, url: Option<Url>, link: bool, split: bool, by_page: bool, peek: bool) {
+    /// `frame`: the page's frame that opens the window, unless the user does.
+    pub fn popup(&self, web: &WebView, url: Option<Url>, link: bool, split: bool, frame: Option<Frame>, peek: bool) {
         let Some(url) = url else { return };
         if !self.popups.borrow_mut().admit(view_policy::POPUP_BURST, Instant::now()) {
             if let Some(page) = web.current_url() {
@@ -597,22 +662,30 @@ impl Inner {
             Decision::Prompt => return self.emit("external", json!({ "url": url.as_str(), "origin": page_origin(web) })),
             Decision::Block => return self.emit("blocked", json!({ "url": url.as_str(), "reason": "nav_policy" })),
         }
+        let shown = self.shown.borrow().clone();
         let (target, opener) = {
             let props = self.props.borrow();
             let target = props.verdict(&url);
-            (target, web.current_url().map_or(nav_policy::Site::new(target.level), |page| props.verdict(&page)))
+            let mut page = shown.as_ref().map_or(nav_policy::Site::new(target.level), |page| props.verdict(page));
+            // A site's "Allow" covers its own pages, not the ad frames it embeds.
+            if frame == Some(Frame::Embedded) && page.popups == PopupRule::Allow {
+                page.popups = PopupRule::Default;
+            }
+            (target, page)
         };
-        if by_page && !nav_policy::popup_allowed(opener, Some(target)) {
-            let category = target.blocked.map(shield::Category::as_str).unwrap_or_default();
-            self.emit("blocked", json!({ "url": url.as_str(), "reason": "listed", "category": category, "popup": true }));
+        if frame.is_some() && !nav_policy::popup_allowed(opener, Some(target)) {
+            let Some(category) = target.blocked else {
+                return self.emit("blocked", json!({ "url": url.as_str(), "reason": "shield", "popup": true }));
+            };
+            self.emit("blocked", json!({ "url": url.as_str(), "reason": "listed", "category": category.as_str(), "popup": true }));
             return self.emit("shielded", json!({ "kind": "listed", "url": url.as_str() }));
         }
         let policy = target.level.policy();
-        if nav_policy::into_private_network(&url, web.current_url().as_ref(), false, policy.block_private_network) {
+        if nav_policy::into_private_network(&url, shown.as_ref(), false, policy.block_private_network) {
             self.emit("blocked", json!({ "url": url.as_str(), "reason": "shield", "popup": true }));
             return self.emit("shielded", json!({ "kind": "local_network", "url": url.as_str() }));
         }
-        self.emit("popup", json!({ "url": url.as_str(), "link": link, "split": split, "page": by_page, "peek": peek }));
+        self.emit("popup", json!({ "url": url.as_str(), "link": link, "split": split, "page": frame.is_some(), "peek": peek }));
     }
 
     pub fn ask(&self, kind: &str, origin: Option<Url>, fields: Value, pending: Pending, dialog: bool) {
@@ -849,6 +922,13 @@ impl NativeComponent for TarnWebView {
                     }
                     return;
                 }
+                "covered" => {
+                    props.covered = value.and_then(Value::as_f64).filter(|c| c.is_finite()).map_or(0., |c| c.max(0.));
+                    if let Some(built) = self.0.built.borrow().as_ref() {
+                        built.web.set_covered(props.covered);
+                    }
+                    return;
+                }
                 "pageScale" => {
                     props.page_scale = value.and_then(Value::as_f64).filter(|s| s.is_finite() && *s > 0.0 && *s < 1.0);
                     if let Some(built) = self.0.built.borrow().as_ref() {
@@ -886,10 +966,9 @@ impl NativeComponent for TarnWebView {
                     props.cert_exceptions.set(engine::cert::Exception::list_from_json(value.unwrap_or(&Value::Null)));
                     return;
                 }
-                "siteExceptions" => {
-                    let hosts = value.and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect();
-                    props.site_rules = browser_core::site::SiteRules { exceptions: std::rc::Rc::new(std::cell::RefCell::new(hosts)), ..Default::default() };
-                    return;
+                "blocking" => {
+                    props.site_rules = browser_core::site::SiteRules::default();
+                    props.site_rules.set_from_json(value.unwrap_or(&Value::Null));
                 }
                 "sortDownloads" => props.sort_downloads = value.and_then(Value::as_bool).unwrap_or(false),
                 "safeBrowsing" => {
@@ -978,6 +1057,7 @@ fn adopt(fresh: &Rc<Inner>) -> Option<Rc<Inner>> {
     if let Some(web) = parked.web() {
         parked.emit("committed", web.page());
         parked.emit("finished", web.page());
+        parked.emit("tone", json!({ "rgb": web.page_color() }));
     }
     Some(parked)
 }
@@ -1002,6 +1082,9 @@ pub(crate) fn inner(context: ComponentContext) -> Rc<Inner> {
         root: crate::page_root::PageRoot::view(mtm, weak.clone()),
         props: RefCell::new(Props::default()),
         built: RefCell::new(None),
+        shown: RefCell::default(),
+        next: RefCell::default(),
+        settling: Cell::default(),
         level_dirty: Cell::new(false),
         safe_browsing_dirty: Cell::new(false),
         loaded_seq: Cell::new(0),
