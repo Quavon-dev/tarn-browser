@@ -692,6 +692,30 @@ Security and privacy
        engine cannot hold these limits keeps the block and documents the gap.
      - It permits no scan of the network, no page-to-shell bridge and no new outbound request by
        the shell.
+   - **Plain HTTP on phones** (threat model S7). On iOS and Android, a release build may load plain
+     HTTP pages, and iOS may open a site under a certificate exception, as the desktop clients do,
+     under all of these conditions:
+     - Only web content: on iOS through App Transport Security's exception for web content alone,
+       on Android through the network security config of the web view's app, while Tarn's own code
+       refuses every request the shell makes that is not HTTPS, redirects included. Only a download
+       a page or the user started may use HTTP, where the level allows it, with every download
+       check unchanged.
+     - Tarn's own HTTPS rules do not lean on the system's block. Before it is lifted, every level
+       that allows only HTTPS refuses or upgrades plain HTTP by itself, for every port, local
+       hosts, redirects (of form posts too), frames, subresources, workers and WebSockets, and no
+       public page gains a way to a private address, WebSockets included, with tests that show it.
+       A client whose engine cannot hold this keeps the system's block and documents the gap.
+     - A plain-HTTP page shows as not secure for as long as it is in front, and a sign-in or
+       password it asks for in Tarn's own question says that it would be sent unencrypted.
+     - The engine's mixed-content block stays at its strictest setting: a secure page loads no
+       plain-HTTP script, frame or other active content, and on Android no plain-HTTP image or
+       media either.
+     - Certificates are evaluated as before: an error still stops the load, and the only way
+       through is a certificate exception under every condition of "Certificate exceptions". TLS
+       versions older than 1.2 stay refused, on iOS by Tarn's own answer to WebKit's
+       deprecated-TLS question.
+     - It permits no change to a Shield level, no page-to-shell bridge and no new outbound request
+       by the shell.
 8. **No new or changed connections.** Do not add a request the shell makes, or change the
    receiver, content or frequency of one listed in `PRIVACY.md` ("Connections the browser itself
    makes"). No telemetry, analytics, accounts or crash upload. Exception, decided by the
