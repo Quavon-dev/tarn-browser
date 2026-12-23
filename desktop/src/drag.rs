@@ -1,0 +1,288 @@
+//! Dragging a tab in the sidebar: within its list to reorder it, into another list (the Favorites
+//! tiles, Pinned, the tabs) to change what it is, into or out of a folder or group, or onto the
+//! page to open the two side by side. The rows it passes step aside on springs; the dragged row
+//! follows the pointer exactly. Where it may land is the core's call (`browser_core::sidebar_lines`).
+
+use browser_core::sidebar::DropAt;
+use browser_core::sidebar_lines::{Aim, Line, aim};
+use browser_core::tabs::{Model, TabKey};
+use store::TabKind;
+
+use crate::design::size;
+
+/// Between sidebar tabs: a little air, as Aside leaves.
+pub const GAP: f32 = 4.0;
+/// From one tab row to the next.
+pub fn pitch() -> f32 {
+    size::row() + GAP
+}
+/// How far a tab in a folder or group is set in from it.
+pub const INDENT: f32 = 14.0;
+/// Between Favorites tiles, across and down.
+pub const TILE_GAP: f32 = 6.0;
+/// Points the pointer travels before a press on a tab becomes a drag.
+const SLOP: f32 = 4.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Zone {
+    Tiles,
+    Pinned,
+    Tabs,
+}
+
+impl Zone {
+    pub fn kind(self) -> TabKind {
+        match self {
+            Zone::Tiles => TabKind::Tile,
+            Zone::Pinned => TabKind::Pinned,
+            Zone::Tabs => TabKind::Ephemeral,
+        }
+    }
+}
+
+/// What letting go now does.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Target {
+    Tile(DropAt),
+    List(Zone, Aim),
+    /// Joins the page shown in a split, on its left or not.
+    Page(bool),
+}
+
+/// What a drag can aim at, without the dragged tab.
+#[derive(Default)]
+pub struct Field {
+    pub tiles: Option<([f32; 4], Vec<TabKey>)>,
+    pub lists: Vec<(Zone, [f32; 4], Vec<Line>)>,
+    /// The page's rect, while the tab may join it in a split.
+    pub page: Option<[f32; 4]>,
+}
+
+/// How many Favorites tiles sit in one row of a sidebar list `width` wide.
+pub fn tile_columns(width: f32, count: usize) -> usize {
+    browser_core::tabs::tile_row_sized(width, TILE_GAP, count, size::TILE + 6.0).0
+}
+
+/// A press on a tab, and once it moves past the slop, the drag it became.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TabDrag {
+    pub key: TabKey,
+    pub from: Zone,
+    /// Its line in its own list when the press began, and how deep it sat.
+    pub index: usize,
+    pub depth: usize,
+    /// Where the press began and where the pointer is, in window points.
+    pub press: [f32; 2],
+    pub at: [f32; 2],
+    /// The row's top in the window when the press began, and where layout puts it now (drop
+    /// zones appearing above it move it, and the pointer must not lose it).
+    pub top0: f32,
+    pub top: f32,
+    /// The row's left edge in the window and its size, when the press began.
+    pub left: f32,
+    pub size: [f32; 2],
+    pub lifted: bool,
+    pub target: Option<Target>,
+}
+
+fn inside(r: [f32; 4], [x, y]: [f32; 2]) -> bool {
+    x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3]
+}
+
+impl TabDrag {
+    pub fn new(key: TabKey, from: Zone, index: usize, depth: usize, press: [f32; 2], top: f32) -> TabDrag {
+        TabDrag { key, from, index, depth, press, at: press, top0: top, top, left: press[0], size: [0.0, size::row()], lifted: false, target: None }
+    }
+
+    pub fn with_box(self, left: f32, size: [f32; 2]) -> TabDrag {
+        TabDrag { left, size, ..self }
+    }
+
+    /// Where the dragged row is drawn, its top-left corner in window points: under the pointer
+    /// as it was pressed.
+    pub fn drawn_at(&self) -> [f32; 2] {
+        [self.left + self.at[0] - self.press[0], self.top0 + self.at[1] - self.press[1]]
+    }
+
+    /// The pointer moved to `at`; past the slop the row lifts.
+    pub fn move_to(&mut self, at: [f32; 2]) {
+        self.at = at;
+        if !self.lifted && ((at[0] - self.press[0]).abs() > SLOP || (at[1] - self.press[1]).abs() > SLOP) {
+            self.lifted = true;
+        }
+    }
+
+    /// How far the dragged row is drawn from where layout puts it, so it stays under the pointer.
+    pub fn lift_offset(&self) -> (f32, f32) {
+        (self.at[0] - self.press[0], self.at[1] - self.press[1] - (self.top - self.top0))
+    }
+
+    /// The dragged row's centre, in window points.
+    fn centre_y(&self) -> f32 {
+        self.top0 + size::row() / 2.0 + (self.at[1] - self.press[1])
+    }
+
+    /// Aims at what is under the pointer: the page, the tiles, or the list there at the line its
+    /// centre is over.
+    pub fn aim(&mut self, model: &Model, field: &Field) {
+        self.target = self.lifted.then(|| self.aimed(model, field)).flatten();
+    }
+
+    fn aimed(&self, model: &Model, field: &Field) -> Option<Target> {
+        if let Some(r) = field.page.filter(|r| inside(*r, self.at)) {
+            return Some(Target::Page(browser_core::split::drops_before((self.at[0] - r[0]) / r[2].max(1.0))));
+        }
+        let [x, y] = self.at;
+        let below_tiles = field.lists.iter().map(|(_, r, _)| r[1]).fold(f32::INFINITY, f32::min);
+        if let Some((r, tiles)) = field.tiles.as_ref().filter(|(r, _)| y < (r[1] + r[3]).min(below_tiles)) {
+            let columns = tile_columns(r[2], tiles.len() + 1);
+            let column = ((x - r[0]) / (r[2] / columns as f32).max(1.0)).clamp(0.0, columns as f32 - 1.0) as usize;
+            let row = ((y - r[1]) / (size::TILE + TILE_GAP)).max(0.0) as usize;
+            let zone = DropAt::zone(TabKind::Tile, None, None);
+            return Some(Target::Tile(DropAt { before: tiles.get(row * columns + column).copied(), ..zone }));
+        }
+        // Between two lists it is still over the upper one; below them all, over the tabs.
+        let (zone, r, lines) = field.lists.iter().rev().find(|(_, r, _)| y >= r[1]).or(field.lists.first())?;
+        let depth = self.depth as f32 + (x - self.press[0]) / INDENT;
+        aim(model, lines, zone.kind(), (self.centre_y() - r[1]) / pitch(), depth).map(|a| Target::List(*zone, a))
+    }
+
+    /// How far line `index` of list `zone` steps aside, in points: lines after the dragged one's
+    /// old place close its gap, lines from its landing place on open one.
+    pub fn shift(&self, zone: Zone, index: usize) -> f32 {
+        if !self.lifted {
+            return 0.0;
+        }
+        let slot = self.slot(zone, index);
+        let opened = matches!(self.target, Some(Target::List(z, Aim::Between(l))) if z == zone && slot >= l.slot);
+        (slot as f32 + f32::from(opened) - index as f32) * pitch()
+    }
+
+    /// Line `index` of `zone` counted without the dragged one.
+    fn slot(&self, zone: Zone, index: usize) -> usize {
+        index - usize::from(zone == self.from && index > self.index)
+    }
+
+    /// Whether letting go now puts the tab into the folder or group whose header is this line.
+    pub fn enters(&self, zone: Zone, index: usize) -> bool {
+        matches!(self.target, Some(Target::List(z, Aim::Into(line, _))) if self.lifted && z == zone && line == self.slot(zone, index))
+    }
+
+    pub fn aims_at(&self, zone: Zone) -> bool {
+        match self.target {
+            Some(Target::Tile(_)) => zone == Zone::Tiles,
+            Some(Target::List(z, _)) => z == zone,
+            _ => false,
+        }
+    }
+
+    /// Whether a drop now would change anything.
+    pub fn moves(&self) -> bool {
+        match self.target.filter(|_| self.lifted) {
+            Some(Target::List(z, Aim::Between(l))) => (z, l.slot, l.depth) != (self.from, self.index, self.depth),
+            target => target.is_some(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use browser_core::sidebar_lines::{Item, Landing};
+
+    fn key(id: i64) -> TabKey {
+        TabKey { private: false, id }
+    }
+
+    fn tab(id: i64) -> Line {
+        Line { item: Item::Tab(key(id)), depth: 0, folder: None, group: None, open: false }
+    }
+
+    /// Two pinned tabs, and two tabs below them besides the dragged one.
+    fn field() -> Field {
+        Field {
+            tiles: None,
+            lists: vec![
+                (Zone::Pinned, [0.0, 100.0, 200.0, 2.0 * pitch()], vec![tab(11), tab(12)]),
+                (Zone::Tabs, [0.0, 200.0, 200.0, 3.0 * pitch()], vec![tab(2), tab(3)]),
+            ],
+            page: Some([240.0, 40.0, 600.0, 700.0]),
+        }
+    }
+
+    fn press() -> TabDrag {
+        TabDrag::new(key(1), Zone::Tabs, 0, 0, [10.0, 210.0], 200.0)
+    }
+
+    fn dragged(at: [f32; 2]) -> TabDrag {
+        let mut d = press();
+        d.move_to(at);
+        d.aim(&Model::new(4), &field());
+        d
+    }
+
+    fn landing(d: &TabDrag) -> (Zone, usize) {
+        match d.target {
+            Some(Target::List(z, Aim::Between(Landing { slot, .. }))) => (z, slot),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_short_move_is_still_a_click() {
+        let d = dragged([12.0, 212.0]);
+        assert!(!d.lifted && !d.moves());
+    }
+
+    #[test]
+    fn dragging_down_its_list_moves_it_and_the_rows_it_passes_step_up() {
+        let d = dragged([10.0, 210.0 + pitch() * 1.2]);
+        assert_eq!(landing(&d), (Zone::Tabs, 1));
+        assert_eq!((d.shift(Zone::Tabs, 1), d.shift(Zone::Tabs, 2)), (-pitch(), 0.0));
+        assert!(d.moves());
+        assert!(!dragged([10.0, 215.0]).moves(), "back over its own place nothing changes");
+    }
+
+    #[test]
+    fn dragging_into_pinned_opens_a_gap_there_and_closes_its_own() {
+        let d = dragged([10.0, 110.0 + pitch()]);
+        assert_eq!(landing(&d), (Zone::Pinned, 1));
+        assert_eq!((d.shift(Zone::Pinned, 0), d.shift(Zone::Pinned, 1), d.shift(Zone::Tabs, 1)), (0.0, pitch(), -pitch()));
+    }
+
+    #[test]
+    fn over_the_page_it_joins_on_the_side_it_is_let_go() {
+        assert_eq!(dragged([300.0, 300.0]).target, Some(Target::Page(true)));
+        assert_eq!(dragged([800.0, 300.0]).target, Some(Target::Page(false)));
+    }
+
+    #[test]
+    fn tiles_are_aimed_at_across_and_down() {
+        let mut d = press();
+        d.move_to([150.0, 30.0]);
+        let tiles: Vec<TabKey> = (21..29).map(key).collect();
+        let field = Field { tiles: Some(([0.0, 10.0, 200.0, 74.0], tiles)), ..field() };
+        assert_eq!(tile_columns(200.0, 9), 4);
+        d.aim(&Model::new(4), &field);
+        assert!(matches!(d.target, Some(Target::Tile(at)) if at.before == Some(key(24))));
+        d.move_to([10.0, 60.0]);
+        d.aim(&Model::new(4), &field);
+        assert!(matches!(d.target, Some(Target::Tile(at)) if at.before == Some(key(25))));
+    }
+
+    #[test]
+    fn the_lifted_copy_follows_the_pointer_from_where_the_row_was_pressed() {
+        let mut d = TabDrag::new(key(1), Zone::Tabs, 0, 0, [30.0, 210.0], 200.0).with_box(16.0, [200.0, size::row()]);
+        d.move_to([40.0, 120.0]);
+        d.top = 240.0;
+        assert_eq!(d.drawn_at(), [26.0, 110.0]);
+    }
+
+    #[test]
+    fn the_row_stays_under_the_pointer_when_layout_moves_it() {
+        let mut d = press();
+        d.move_to([10.0, 250.0]);
+        d.top = 240.0;
+        assert_eq!(d.lift_offset(), (0.0, 0.0));
+    }
+}

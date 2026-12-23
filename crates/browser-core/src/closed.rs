@@ -111,6 +111,101 @@ impl Closed {
 pub struct ClosedTabs {
     entries: Vec<(u64, Closed)>,
     serial: u64,
+    memory_only_through: u64,
+}
+
+const RECENT: &str = "desktop.recently_closed";
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SavedClose {
+    profile_id: Id,
+    space_id: Id,
+    store_uuid: String,
+    tabs: Vec<SavedTab>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SavedTab {
+    url: String,
+    title: String,
+    position: i64,
+    engine: Option<String>,
+}
+
+fn may_keep(disk: &Store, profile: &store::Profile, raw: &str) -> bool {
+    let Ok(url) = url::Url::parse(raw) else { return false };
+    let Some(host) = crate::site::site_host(&url) else { return false };
+    if !matches!(url.scheme(), "http" | "https") || !url.username().is_empty() || url.password().is_some() {
+        return false;
+    }
+    let Ok(site) = disk.site_override(profile.id, host) else { return false };
+    shield::ShieldLevel::effective(profile.shield_level, site).policy().save_interaction_state
+}
+
+impl Model {
+    /// Only web addresses and display metadata survive a restart, never page state or private tabs.
+    pub fn save_recent(&mut self, disk: &Store, enabled: bool) {
+        if !enabled {
+            self.closed_tabs.memory_only_through = self.closed_tabs.serial;
+            if disk.setting(RECENT).ok().flatten().is_some() {
+                disk.delete_setting(RECENT).ok();
+            }
+            return;
+        }
+        let entries: Vec<_> = self
+            .closed_tabs
+            .entries
+            .iter()
+            .filter(|(serial, c)| !c.private && *serial > self.closed_tabs.memory_only_through)
+            .filter_map(|(_, c)| {
+                c.space_ix(&self.spaces)?;
+                let profile = disk.profile(c.profile_id).ok()?;
+                let tabs: Vec<_> = c
+                    .tabs
+                    .iter()
+                    .filter(|t| may_keep(disk, &profile, &t.url))
+                    .map(|t| SavedTab {
+                        url: t.url.clone(),
+                        title: crate::text::bounded_title(&t.title),
+                        position: t.position,
+                        engine: t.web_engine.map(|e| e.as_str().to_owned()),
+                    })
+                    .collect();
+                (!tabs.is_empty()).then_some(SavedClose { profile_id: c.profile_id, space_id: c.space_id, store_uuid: profile.data_store_uuid, tabs })
+            })
+            .collect();
+        if let Ok(value) = serde_json::to_string(&entries) {
+            disk.set_setting(RECENT, &value).ok();
+        }
+    }
+
+    pub fn load_recent(&mut self, disk: &Store) {
+        let Ok(Some(value)) = disk.setting(RECENT) else { return };
+        let Ok(entries) = serde_json::from_str::<Vec<SavedClose>>(&value) else { return };
+        for entry in entries.into_iter().take(MAX_CLOSED_TABS) {
+            let Ok(profile) = disk.profile(entry.profile_id) else { continue };
+            if profile.data_store_uuid != entry.store_uuid {
+                continue;
+            }
+            let tabs: Vec<_> = entry
+                .tabs
+                .into_iter()
+                .filter(|t| may_keep(disk, &profile, &t.url))
+                .map(|t| ClosedTab {
+                    url: t.url,
+                    title: t.title,
+                    position: t.position,
+                    web_engine: t.engine.as_deref().and_then(WebEngine::parse),
+                    group: None,
+                    state: None,
+                })
+                .collect();
+            let closed = Closed { private: false, profile_id: entry.profile_id, space_id: entry.space_id, tabs, group: None };
+            if !closed.tabs.is_empty() && closed.space_ix(&self.spaces).is_some() {
+                self.push_closed(closed);
+            }
+        }
+    }
 }
 
 impl ClosedTabs {
@@ -356,6 +451,32 @@ mod tests {
 
     fn url(closed: &Closed) -> &str {
         &closed.tabs[0].url
+    }
+
+    #[test]
+    fn persisted_closes_exclude_private_and_lockdown_pages_and_can_be_erased() {
+        let disk = Store::open_in_memory().unwrap();
+        let profile = disk.create_profile("Main", "uuid", false).unwrap();
+        let id = disk.create_space(profile.id, "Home", "").unwrap().id;
+        disk.set_site_override(profile.id, "locked.test", Some(shield::ShieldLevel::Lockdown)).unwrap();
+        let mut model = Model::new(4);
+        model.spaces = vec![space(false, profile.id, id), space(true, profile.id, id)];
+        for (private, url) in [(false, "https://kept.test/"), (true, "https://private.test/"), (false, "https://locked.test/"), (false, "file:///tmp/test")] {
+            model.push_closed(closed(private, profile.id, id, url));
+        }
+        model.save_recent(&disk, true);
+        let value = disk.setting(RECENT).unwrap().unwrap();
+        assert!(value.contains("kept.test"));
+        assert!(!value.contains("private.test") && !value.contains("locked.test") && !value.contains("file:"));
+        model.closed_tabs = ClosedTabs::default();
+        model.load_recent(&disk);
+        assert_eq!(model.closed_tabs.recent(false, profile.id).len(), 1);
+        model.save_recent(&disk, false);
+        assert_eq!(disk.setting(RECENT).unwrap(), None);
+        model.push_closed(closed(false, profile.id, id, "https://after.test/"));
+        model.save_recent(&disk, true);
+        let value = disk.setting(RECENT).unwrap().unwrap();
+        assert!(value.contains("after.test") && !value.contains("kept.test"));
     }
 
     #[test]

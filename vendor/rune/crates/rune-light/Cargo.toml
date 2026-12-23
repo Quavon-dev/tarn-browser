@@ -1,0 +1,46 @@
+[package]
+name = "rune-light"
+version = "0.0.1"
+edition.workspace = true
+license.workspace = true
+description = "Real-time lighting for Rune UIs: SDF soft shadows, bevel normals, god rays and radiance-cascade GI over the frame's analytic primitives."
+autotests = false
+
+[features]
+# Live GPU resource counters (`Device::get_internal_counters`) for the bind-group test and `frame_bench`.
+test-gpu-counters = ["rune-gpu/test-gpu-counters"]
+
+[dependencies]
+rune-gpu = { workspace = true }
+rune-staging = { workspace = true }
+bytemuck = { workspace = true }
+
+[target.'cfg(target_vendor = "apple")'.dependencies]
+rune-gpu = { workspace = true, features = ["metal-ray-query"] }
+
+[dev-dependencies]
+rune = { workspace = true, default-features = true }
+rune-fx = { workspace = true }
+rune-core = { workspace = true }
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+rune-window = { workspace = true, features = ["macos"] }
+
+[target.'cfg(target_os = "windows")'.dev-dependencies]
+rune-window = { workspace = true, features = ["windows"] }
+
+[target.'cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))'.dev-dependencies]
+rune-window = { workspace = true, features = ["wayland", "wayland-dlopen", "x11"] }
+
+[[example]]
+name = "frame_bench"
+required-features = ["test-gpu-counters"]
+
+[[test]]
+name = "builtin_shaders"
+
+[[test]]
+name = "render"
+path = "tests/render/main.rs"
+
+[lints]
+workspace = true

@@ -68,7 +68,7 @@ impl PromptKind {
 
 /// Chromium's answer: `None` declines, otherwise the text and, for authentication, the credentials.
 #[cfg(any(windows, feature = "chromium"))]
-pub(crate) type Answer = Box<dyn FnOnce(Option<(String, Option<(String, String)>)>)>;
+pub type Answer = Box<dyn FnOnce(Option<(String, Option<(String, String)>)>)>;
 
 pub(crate) enum Reply {
     #[cfg(target_os = "macos")]
@@ -243,8 +243,9 @@ impl Prompt {
         }
     }
 
+    /// A question whose answer goes to `reply`, as Chromium's do.
     #[cfg(any(windows, feature = "chromium"))]
-    pub(crate) fn answered(
+    pub fn answered(
         origin: String,
         top_origin: Option<String>,
         insecure: bool,

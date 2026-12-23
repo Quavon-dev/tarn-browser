@@ -175,7 +175,7 @@ fn parse(s: &CefStringUserfree) -> Option<Url> {
 }
 
 wrap_resource_request_handler! {
-    pub(crate) struct TarnFilter {
+    pub struct TarnFilter {
         hold: Option<String>,
         profile: String,
         store: String,

@@ -86,6 +86,7 @@ pub mod settings_layout;
 pub mod shield_card;
 pub mod shortcuts;
 pub mod sidebar;
+pub mod sidebar_lines;
 pub mod site;
 pub mod snapshot;
 pub mod snippets;

@@ -52,6 +52,8 @@ mod delegates;
 pub mod extensions;
 #[cfg(any(target_os = "macos", windows))]
 mod load_gate;
+#[cfg(all(target_os = "macos", feature = "chromium"))]
+pub mod osr;
 #[cfg(any(target_os = "macos", windows))]
 pub use load_gate::{hold_for_filter_lists, release_filter_lists, release_filter_matcher};
 #[cfg(any(target_os = "macos", windows))]

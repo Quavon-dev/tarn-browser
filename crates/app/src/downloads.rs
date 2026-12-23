@@ -5,7 +5,6 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use browser_core::library::file_size as bytes;
 use gpui::{
     Bounds, Context, FocusHandle, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ParentElement, Render, StatefulInteractiveElement,
     Styled, Subscription, WeakEntity, Window, WindowHandle, div, point, prelude::FluentBuilder, px, size, svg,
@@ -67,18 +66,7 @@ pub(crate) struct Transfer {
     pub started: i64,
 }
 
-fn subtitle(d: &Download, size: Option<u64>) -> (String, bool) {
-    match d.state.as_str() {
-        "failed" => ("Failed".into(), true),
-        "cancelled" => ("Cancelled".into(), false),
-        "finished-unquarantined" => ("Not marked as downloaded · open only if you trust it".into(), true),
-        _ => {
-            let what = size
-                .map_or_else(|| Path::new(&d.path).extension().map_or_else(|| "File".into(), |e| bounded_title(&e.to_string_lossy().to_lowercase())), bytes);
-            (crate::browser::tab_host(&d.url).into_iter().fold(what, |line, host| format!("{line} · {host}")), false)
-        }
-    }
-}
+use browser_core::library::download_note as subtitle;
 
 /// The size of the file at `path`, or `None` when no file is there (moved, deleted or unreadable).
 pub(crate) fn file_size(path: &str) -> Option<u64> {
@@ -97,11 +85,7 @@ fn tile(name: &str, color: gpui::Rgba) -> gpui::Div {
 
 /// Under the name of a download in progress: how much of it is saved.
 fn transfer_subtitle(t: &Transfer) -> String {
-    let size = match t.total {
-        Some(total) => format!("{} of {}", bytes(t.done), bytes(total)),
-        None => bytes(t.done),
-    };
-    if t.paused { format!("Paused · {size}") } else { size }
+    browser_core::library::transfer_note(t.done, t.total, t.paused)
 }
 
 /// Saved share of the downloads saving with a known size, for the toolbar ring.

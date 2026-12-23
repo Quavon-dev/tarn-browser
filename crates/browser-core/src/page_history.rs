@@ -135,12 +135,47 @@ pub fn still_shown(shown: &str, current: &str) -> bool {
     matches!((Url::parse(shown), Url::parse(current)), (Ok(a), Ok(b)) if a == b)
 }
 
+/// The entry at a relative offset in Chromium's Page.getNavigationHistory response.
+fn chromium_entry(list: &Value, offset: i32) -> Option<(i32, HistoryItem)> {
+    let index = usize::try_from(list.get("currentIndex")?.as_u64()?).ok()?.checked_add_signed(offset as isize)?;
+    let item = list.get("entries")?.as_array()?.get(index)?;
+    let id = i32::try_from(item.get("id")?.as_i64()?).ok()?;
+    let url = Url::parse(item.get("url")?.as_str()?).ok()?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return None;
+    }
+    let title = item.get("title").and_then(Value::as_str).unwrap_or_default().to_owned();
+    Some((id, HistoryItem { url, title }))
+}
+
+pub fn chromium_entries(list: &Value, back: bool) -> Vec<Entry> {
+    let items: Vec<_> = (1..=MAX_SHOWN as i32).map_while(|n| chromium_entry(list, if back { -n } else { n }).map(|(_, item)| item)).collect();
+    entries(&items, back)
+}
+
+/// Re-read the list on selection so a navigation while the menu was open cannot retarget it.
+pub fn chromium_target(list: &Value, shown: &Entry) -> Option<i32> {
+    let (id, item) = chromium_entry(list, shown.offset)?;
+    (shown.offset != 0 && item.url == shown.url).then_some(id)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn item(url: &str, title: &str) -> HistoryItem {
         HistoryItem { url: Url::parse(url).unwrap(), title: title.to_owned() }
+    }
+
+    #[test]
+    fn chromium_selects_only_the_same_address_at_the_same_offset() {
+        let mut list = json!({"currentIndex":1,"entries":[{"id":7,"url":"https://first.test/"},{"id":9,"url":"https://second.test/"},{"id":10,"url":"https://third.test/"}]});
+        let back = chromium_entries(&list, true);
+        assert_eq!(back.len(), 1);
+        assert_eq!(chromium_target(&list, &back[0]), Some(7));
+        assert_eq!(chromium_entries(&list, false)[0].offset, 1);
+        list["currentIndex"] = json!(2);
+        assert_eq!(chromium_target(&list, &back[0]), None);
     }
 
     #[test]

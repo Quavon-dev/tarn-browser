@@ -1,0 +1,15 @@
+[package]
+name = "showreel"
+version = "0.0.1"
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+rune = { workspace = true, default-features = true, features = ["keys-overlay"] }
+rune-motion = { workspace = true }
+rune-fx = { workspace = true }
+rune-gpu = { workspace = true }
+
+[lints]
+workspace = true

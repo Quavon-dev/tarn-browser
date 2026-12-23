@@ -19,7 +19,7 @@ mod data {
     }
 }
 pub(crate) mod downloads;
-mod filter;
+pub(crate) mod filter;
 pub(crate) mod jar;
 #[cfg(windows)]
 mod pump_windows;

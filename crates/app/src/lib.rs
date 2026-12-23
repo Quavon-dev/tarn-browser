@@ -884,15 +884,11 @@ pub fn run() {
             if browser_core::onboarding::needed(&shared::core(cx).disk) {
                 let mut first = true;
                 shared::each(cx, |b, window, cx| {
-                    if first && b.model.agent_profile.is_none() {
-                        let over_link = b.model.active.is_some();
-                        if over_link {
-                            b.queue_setup(window, cx);
-                        } else {
-                            b.open_setup(window, cx);
-                        }
+                    // A launch that opened a link shows that page; setup waits for a launch on the start page.
+                    if first && b.model.agent_profile.is_none() && b.model.active.is_none() {
+                        b.open_setup(window, cx);
                         first = b.setup.is_none();
-                        if !first && !over_link && browser_core::onboarding::take_intro(&b.core.disk) {
+                        if !first && browser_core::onboarding::take_intro(&b.core.disk) {
                             b.play_setup_intro();
                         }
                     }

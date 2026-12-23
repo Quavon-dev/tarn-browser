@@ -13,6 +13,9 @@ use shield::ShieldLevel;
 /// cannot time a click to land on them.
 pub const BYPASS_DELAY: Duration = Duration::from_millis(700);
 
+/// The most questions one page may have waiting; more are declined unasked.
+pub const MAX_QUEUED: usize = 8;
+
 pub fn stable(since: Instant, now: Instant) -> bool {
     now.saturating_duration_since(since) >= BYPASS_DELAY
 }

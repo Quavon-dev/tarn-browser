@@ -1,0 +1,40 @@
+name: Tarn
+options:
+  bundleIdPrefix: com.tarnbrowser
+  deploymentTarget:
+    iOS: "18.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    SWIFT_STRICT_CONCURRENCY: minimal
+targets:
+  Tarn:
+    type: application
+    platform: iOS
+    sources:
+      - path: Tarn/Sources
+    info:
+      path: Tarn/Info.plist
+      properties:
+        CFBundleDisplayName: Tarn
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        ITSAppUsesNonExemptEncryption: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.tarnbrowser.ios.native
+        SWIFT_OBJC_BRIDGING_HEADER: Tarn/Sources/Tarn-Bridging-Header.h
+        LIBRARY_SEARCH_PATHS: "$(PROJECT_DIR)/../target/$(TARN_RUST_TARGET)/$(TARN_RUST_PROFILE)"
+        OTHER_LDFLAGS: "-ltarn_ios_core"
+        TARN_RUST_PROFILE: debug
+        "TARN_RUST_TARGET[sdk=iphonesimulator*]": aarch64-apple-ios-sim
+        "TARN_RUST_TARGET[sdk=iphoneos*]": aarch64-apple-ios
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+        TARGETED_DEVICE_FAMILY: "1,2"
+        GENERATE_INFOPLIST_FILE: NO
+    preBuildScripts:
+      - name: Build Rust core
+        script: "\"$PROJECT_DIR/scripts/build-core.sh\""
+        basedOnDependencyAnalysis: false

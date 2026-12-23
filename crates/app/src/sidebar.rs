@@ -300,8 +300,8 @@ impl Browser {
         self.motion.note(loading, ui::motion::reduced(), Instant::now());
     }
 
-    /// Slides from the space at `from`, whose lists are given, to the current one, picking up
-    /// wherever the old list was, mid-drag or mid-slide.
+    /// Slides from the space at `from`, whose lists are given, to the current one when a swipe or
+    /// its slide is under way; otherwise the switch shows at once.
     pub(crate) fn slide_from(&mut self, from: usize, (tabs, folders, groups): (Vec<Tab>, Vec<Folder>, Vec<Group>)) {
         let start = browser_core::sidebar::slide_start(self.slide_offset(), from, self.model.space_ix, self.sidebar_width, self.pref(Pref::ReduceMotion));
         self.slide = start.filter(|_| from < self.model.spaces.len()).map(|offset| Slide {

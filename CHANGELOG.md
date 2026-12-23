@@ -8,6 +8,15 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Added
 
+- The Rune desktop preview restores the last saved space and tab. You can undo closing a group of
+  tabs, edit spaces and profiles, set Shield and zoom per site, and open Keyboard Shortcuts with
+  ⌘/. Keeping Recently Closed across restarts is optional in Privacy settings.
+- The Rune desktop preview has a library of bookmarks with folders, history and downloads, which can
+  be paused, resumed and cancelled; import from other browsers; a reader, Picture in Picture,
+  screenshots of the page or a part of it, Save Page as PDF, Open File, a share menu with a QR code;
+  settings for sleeping and archiving tabs, the accent colour, row height and where the address
+  field sits; and a short setup on first launch. Search shortcuts such as !g are now off until you
+  turn them on, as in Tarn's other apps.
 - macOS, Windows: Hide Toolbar, in the View menu, the command palette and Settings › Appearance,
   hides the bar above the page in the classic layout while the sidebar is shown. It comes back
   while the pointer is at the window's top edge or the address field is open (#246).

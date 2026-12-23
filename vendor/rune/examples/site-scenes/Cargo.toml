@@ -1,0 +1,16 @@
+[package]
+name = "site-scenes"
+version = "0.0.1"
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Renders the material stills on Rune's home page headless: liquid metal, glass and light."
+
+[dependencies]
+rune = { workspace = true, default-features = true }
+rune-fx = { workspace = true }
+rune-gpu = { workspace = true }
+rune-light = { workspace = true }
+
+[lints]
+workspace = true

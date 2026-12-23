@@ -5356,6 +5356,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "tarn-ios-core"
+version = "0.3.0"
+dependencies = [
+ "base64 0.22.1",
+ "browser-core",
+ "engine",
+ "serde_json",
+ "shield",
+ "store",
+ "tempfile",
+ "url",
+]
+
+[[package]]
 name = "tarn-mobile"
 version = "0.3.0"
 dependencies = [

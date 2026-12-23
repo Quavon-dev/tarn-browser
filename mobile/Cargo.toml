@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["app", "ios", "android/rust"]
+members = ["app", "ios", "android/rust", "swift/core"]
 
 [workspace.package]
 version = "0.3.0"

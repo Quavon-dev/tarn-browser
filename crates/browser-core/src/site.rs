@@ -32,6 +32,44 @@ pub use crate::prompts::{BYPASS_DELAY, stable};
 pub const SET_SWITCHES: [(Category, &str, bool); 3] =
     [(Category::Malware, "block_malware", true), (Category::Adult, "block_adult", false), (Category::Popups, "block_popups", true)];
 
+/// A blocking switch as Settings lists it.
+pub struct Blocking {
+    pub switch: crate::prefs::Switch,
+    pub name: &'static str,
+    pub note: &'static str,
+}
+
+const fn blocking(key: &'static str, default: bool, name: &'static str, note: &'static str) -> Blocking {
+    Blocking { switch: crate::prefs::Switch { key, default }, name, note }
+}
+
+/// Every blocking switch, in the order Settings shows them; the adult list alone starts off.
+pub const BLOCKING: [Blocking; 7] = [
+    blocking("block_ads", true, "Ads", "Stops ad requests and hides the gaps they leave."),
+    blocking("block_trackers", true, "Trackers", "Stops requests that follow you from site to site."),
+    blocking("block_annoyances", true, "Cookie banners", "Hides consent pop-ups; nothing is accepted or refused for you."),
+    blocking(shield::groups::YOUTUBE_SETTING, true, "YouTube ads", "If videos stop playing, turn this off."),
+    blocking("block_popups", true, "Pop-ups and ad redirects", "Pages open windows only when you click, and never to known pop-up ad sites."),
+    blocking(
+        "block_malware",
+        true,
+        "Dangerous sites",
+        "Warns before malware, phishing and scam sites. WebKit also asks Apple's Safe Browsing about hashed addresses.",
+    ),
+    blocking("block_adult", false, "Adult sites", "Stops adult websites, with no way past the warning page."),
+];
+
+/// Whether the switch stored under `key`, one of `BLOCKING`, is on.
+pub fn blocks(store: &store::Store, key: &str) -> bool {
+    BLOCKING.iter().find(|b| b.switch.key == key).is_some_and(|b| b.switch.on(store))
+}
+
+/// Whether the switch of a rule-list group is on.
+pub fn group_on(store: &store::Store, group: &str) -> bool {
+    let key = shield::groups::SETTINGS.iter().find(|(g, _)| *g == group).map_or(shield::groups::YOUTUBE_SETTING, |(_, key)| key);
+    blocks(store, key)
+}
+
 /// The categories whose switch is on, read from settings stored as `on` / `off`.
 pub fn set_categories(setting: impl Fn(&str) -> Option<String>) -> Vec<Category> {
     SET_SWITCHES.iter().filter(|(_, key, default)| setting(key).map_or(*default, |v| v != "off")).map(|(c, ..)| *c).collect()
@@ -214,6 +252,17 @@ pub fn site_for(profile: Profile, overrides: Overrides, rules: SiteRules, sets: 
     Rc::new(move |url: &Url| site(effective_level(&profile, &overrides, Some(url)), &rules, &sets, url))
 }
 
+/// A reset discards the saved zoom even in Lockdown, which never records a new one.
+pub fn zoom_to_save(zoom: f64, level: ShieldLevel) -> Option<Option<f64>> {
+    if (zoom - 1.0).abs() <= 0.001 {
+        Some(None)
+    } else if level == ShieldLevel::Lockdown {
+        None
+    } else {
+        Some(Some(zoom))
+    }
+}
+
 /// A copy of the profile's choices for a filter that runs off the main thread; it does not follow
 /// later changes, so the shell builds a new one after each.
 pub fn shield(profile: &Profile, overrides: &Overrides, rules: &SiteRules, sets: &Sets, matcher: Matcher) -> Shield {
@@ -274,6 +323,28 @@ pub fn keep_unsaved_mute(unsaved: &mut Option<String>, url: &str) {
 mod tests {
     use super::*;
     use store::Store;
+
+    #[test]
+    fn the_blocking_switches_cover_every_group_and_domain_set() {
+        let store = store::Store::open_in_memory().unwrap();
+        for (group, _) in shield::groups::SETTINGS {
+            assert!(group_on(&store, group), "{group} starts on");
+        }
+        for (_, key, default) in SET_SWITCHES {
+            assert_eq!(blocks(&store, key), default, "{key}");
+        }
+        store.set_setting("block_ads", "off").unwrap();
+        assert!(!group_on(&store, "ads") && !group_on(&store, "cosmetic") && group_on(&store, "trackers"));
+        store.set_setting(shield::groups::YOUTUBE_SETTING, "off").unwrap();
+        assert!(!group_on(&store, shield::groups::YOUTUBE_GROUP));
+    }
+
+    #[test]
+    fn zoom_resets_even_when_lockdown_does_not_save_other_changes() {
+        assert_eq!(zoom_to_save(1.0, ShieldLevel::Lockdown), Some(None));
+        assert_eq!(zoom_to_save(1.1, ShieldLevel::Lockdown), None);
+        assert_eq!(zoom_to_save(1.2, ShieldLevel::Strict), Some(Some(1.2)));
+    }
 
     #[test]
     fn a_site_mute_reaches_the_profiles_tabs_on_its_host() {

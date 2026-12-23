@@ -120,6 +120,30 @@ pub fn download_missing(download: &Download) -> bool {
     download.state.starts_with("finished") && !std::fs::metadata(&download.path).is_ok_and(|m| m.is_file())
 }
 
+/// The line under a saved download's name and whether it warns: how it ended, else its `size` (or
+/// its type while the size is unknown) and the site it came from.
+pub fn download_note(d: &Download, size: Option<u64>) -> (String, bool) {
+    match d.state.as_str() {
+        "failed" => ("Failed".into(), true),
+        "cancelled" => ("Cancelled".into(), false),
+        "finished-unquarantined" => ("Not marked as downloaded · open only if you trust it".into(), true),
+        _ => {
+            let kind = || Path::new(&d.path).extension().map_or_else(|| "File".into(), |e| bounded_title(&e.to_string_lossy().to_lowercase()));
+            let what = size.map_or_else(kind, file_size);
+            (crate::command::host_of(&d.url).into_iter().fold(what, |line, host| format!("{line} · {host}")), false)
+        }
+    }
+}
+
+/// How much of a running download is saved.
+pub fn transfer_note(done: u64, total: Option<u64>, paused: bool) -> String {
+    let size = match total {
+        Some(total) => format!("{} of {}", file_size(done), file_size(total)),
+        None => file_size(done),
+    };
+    if paused { format!("Paused · {size}") } else { size }
+}
+
 pub fn downloads<'a>(downloads: &'a [Download], query: &'a str) -> impl Iterator<Item = &'a Download> {
     downloads.iter().filter(move |d| query.is_empty() || fuzzy_score(query, &download_name(d)).is_some())
 }

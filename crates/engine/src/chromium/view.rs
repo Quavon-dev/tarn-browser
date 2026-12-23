@@ -35,7 +35,7 @@ const ADD_SCRIPT: &str = "Page.addScriptToEvaluateOnNewDocument";
 #[path = "tarn.rs"]
 mod tarn;
 
-type CertFailure = (Url, crate::cert::Problem, Vec<Vec<u8>>);
+pub(crate) type CertFailure = (Url, crate::cert::Problem, Vec<Vec<u8>>);
 
 struct Tab {
     id: u64,
@@ -187,7 +187,7 @@ fn continued() -> std::sync::MutexGuard<'static, Continued> {
     CONTINUED.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-fn forget_other_ports(store: &str, profile: &str, url: &Url, browser: Option<&Browser>) {
+pub(crate) fn forget_other_ports(store: &str, profile: &str, url: &Url, browser: Option<&Browser>) {
     let Some((host, port)) = crate::cert::host_port(url).filter(|_| url.scheme() == "https") else { return };
     let mut continued = continued();
     if !continued_elsewhere(&continued, store, profile, &host, port) {
@@ -220,8 +220,20 @@ pub(crate) fn forget_continued(store: &str) {
     continued().retain(|(s, ..)| s != store);
 }
 
+/// Whether the user confirmed exactly this certificate for `url` (S7), never for a site at Lockdown;
+/// records that Chromium goes on past it.
+pub(crate) fn continues_past(store: &str, profile: &str, url: Option<&Url>, problem: crate::cert::Problem, chain: &[Vec<u8>]) -> bool {
+    let Some((url, (host, port))) = url.and_then(|u| Some((u, crate::cert::host_port(u)?))) else { return false };
+    let allowed = !lockdown(profile, url)
+        && chain.first().is_some_and(|leaf| super::filter::cert_exceptions_for(profile).is_some_and(|e| e.allows(&host, port, leaf, problem)));
+    if allowed {
+        continued().insert((store.to_owned(), profile.to_owned(), host, port));
+    }
+    allowed
+}
+
 /// The certificate's DER bytes followed by its issuers bounded by `cert::bounded_chain`.
-fn der_chain(cert: &X509Certificate) -> Vec<Vec<u8>> {
+pub(crate) fn der_chain(cert: &X509Certificate) -> Vec<Vec<u8>> {
     let bytes = |value: Option<BinaryValue>| {
         let value = value?;
         let mut buffer = vec![0; value.size().min(crate::cert::MAX_CERT_BYTES + 1)];
@@ -236,7 +248,7 @@ fn der_chain(cert: &X509Certificate) -> Vec<Vec<u8>> {
 
 /// Whether the owning profile's choices put `url` at `lockdown`; before the first snapshot every
 /// URL counts as one, as the request filter cancels everything until then.
-fn lockdown(profile: &str, url: &Url) -> bool {
+pub(crate) fn lockdown(profile: &str, url: &Url) -> bool {
     super::filter::shield_for(profile).is_none_or(|s| (s.site_for)(url).level == shield::ShieldLevel::Lockdown)
 }
 
@@ -289,7 +301,7 @@ fn emit(tab: &Tab, event: Event) {
     sink(event);
 }
 
-fn string(s: Option<&CefString>) -> String {
+pub(crate) fn string(s: Option<&CefString>) -> String {
     s.map(|s| s.to_string()).unwrap_or_default()
 }
 
@@ -480,7 +492,7 @@ pub(crate) fn restyle(profile: &str) {
 }
 
 /// The bytes of a base64 answer of DevTools.
-fn decode(data: Option<String>) -> Option<Vec<u8>> {
+pub(crate) fn decode(data: Option<String>) -> Option<Vec<u8>> {
     let binary = base64_decode(Some(&CefString::from(data?.as_str())))?;
     let mut bytes = vec![0; binary.size()];
     (binary.data(Some(&mut bytes), 0) == bytes.len() && !bytes.is_empty()).then_some(bytes)
@@ -1077,15 +1089,7 @@ wrap_request_handler! {
             let problem = crate::cert::Problem::from_chromium(sys::cef_errorcode_t::from(cert_error) as i64).unwrap_or(crate::cert::Problem::Refused);
             let chain = ssl_info.and_then(|info| info.x509_certificate()).map(|c| der_chain(&c)).unwrap_or_default();
             let url = Url::parse(&string(request_url)).ok();
-            let allowed = url.as_ref().is_some_and(|url| {
-                !lockdown(&self.profile, url)
-                    && crate::cert::host_port(url).zip(chain.first()).is_some_and(|((host, port), leaf)| {
-                        super::filter::cert_exceptions_for(&self.profile).is_some_and(|e| e.allows(&host, port, leaf, problem))
-                    })
-            });
-            if allowed && let (Some((host, port)), Some(tab)) = (url.as_ref().and_then(crate::cert::host_port), tab(self.id)) {
-                continued().insert((tab.store.clone(), self.profile.clone(), host, port));
-            }
+            let allowed = tab(self.id).is_some_and(|tab| continues_past(&tab.store, &self.profile, url.as_ref(), problem, &chain));
             if !allowed && let (Some(tab), Some(url)) = (tab(self.id), url) {
                 *tab.cert_failure.borrow_mut() = Some((url, problem, chain));
             }
@@ -1400,6 +1404,13 @@ fn media_kind(camera: bool, microphone: bool) -> Option<crate::PromptKind> {
     }
 }
 
+/// The prompt for CEF's media access flags; `None` for screen capture and anything else.
+pub(crate) fn media_kind_of(requested: u32) -> Option<crate::PromptKind> {
+    use sys::cef_media_access_permission_types_t as P;
+    let (audio, video) = (P::CEF_MEDIA_PERMISSION_DEVICE_AUDIO_CAPTURE as u32, P::CEF_MEDIA_PERMISSION_DEVICE_VIDEO_CAPTURE as u32);
+    (requested & !(audio | video) == 0).then(|| media_kind(requested & video != 0, requested & audio != 0)).flatten()
+}
+
 /// Asks the shell about a media request of the tab `id`; `answer` gets whether it was allowed.
 fn ask_media(id: u64, browser: Option<&mut Browser>, origin: Option<&CefString>, kind: crate::PromptKind, answer: impl FnOnce(bool) + 'static) {
     let origin = Url::parse(&string(origin)).ok().as_ref().and_then(crate::page::serialized_origin);
@@ -1418,8 +1429,7 @@ wrap_permission_handler! {
     impl PermissionHandler {
         fn on_request_media_access_permission(&self, browser: Option<&mut Browser>, _frame: Option<&mut Frame>, requesting_origin: Option<&CefString>, requested_permissions: u32, callback: Option<&mut MediaAccessCallback>) -> i32 {
             let Some(callback) = callback else { return 1 };
-            let (audio, video) = (sys::cef_media_access_permission_types_t::CEF_MEDIA_PERMISSION_DEVICE_AUDIO_CAPTURE as u32, sys::cef_media_access_permission_types_t::CEF_MEDIA_PERMISSION_DEVICE_VIDEO_CAPTURE as u32);
-            let kind = (requested_permissions & !(audio | video) == 0).then(|| media_kind(requested_permissions & video != 0, requested_permissions & audio != 0)).flatten();
+            let kind = media_kind_of(requested_permissions);
             let Some(kind) = kind else {
                 callback.cancel();
                 return 1;
@@ -1539,7 +1549,7 @@ pub(super) fn refuse_shell_download(id: u64, first: &str) {
 }
 
 /// Chrome commands that act on the page only and draw no Chrome UI; every other one is refused.
-const PAGE_COMMANDS: [i32; 8] =
+pub(crate) const PAGE_COMMANDS: [i32; 8] =
     [sys::IDC_BACK, sys::IDC_FORWARD, sys::IDC_RELOAD, sys::IDC_RELOAD_BYPASSING_CACHE, sys::IDC_STOP, sys::IDC_CUT, sys::IDC_COPY, sys::IDC_PASTE];
 
 wrap_task! {
@@ -1729,7 +1739,7 @@ fn history_entries(browser: &Browser) -> (Vec<HistoryEntry>, Option<usize>) {
 /// The URLs of the history entries whose index `side` picks against the current one: where the
 /// shell's step may go, since Chromium's back skips entries a page added without a gesture. A step
 /// to any other URL, a same-document one included, is not the user's.
-fn history_urls(browser: &Browser, side: impl Fn(usize, usize) -> bool) -> Vec<Url> {
+pub(crate) fn history_urls(browser: &Browser, side: impl Fn(usize, usize) -> bool) -> Vec<Url> {
     let (entries, Some(current)) = history_entries(browser) else { return Vec::new() };
     entries.into_iter().enumerate().filter(|(i, _)| side(*i, current)).filter_map(|(_, entry)| entry.map(|(url, _)| url)).collect()
 }
@@ -2136,7 +2146,7 @@ fn to_shell(event: &NSEvent) -> bool {
 /// reserved commands and the key handler may both pass one on. A modifier key arrives as a
 /// flags-changed event, whose characters AppKit raises on reading, so it never reaches `perform`.
 #[cfg(target_os = "macos")]
-fn once_per_key_press(event: &NSEvent, perform: impl FnOnce() -> bool) -> bool {
+pub(crate) fn once_per_key_press(event: &NSEvent, perform: impl FnOnce() -> bool) -> bool {
     thread_local! {
         static LAST: Cell<(f64, bool)> = const { Cell::new((-1., false)) };
     }
@@ -2174,7 +2184,7 @@ fn history_key(modifiers: u32, key: i32) -> bool {
 /// macOS ⌘ or ⌃ with a key. Never a modifier alone, nor the editing and caret keys pages use with
 /// the shortcut modifier.
 #[cfg(any(windows, target_os = "macos"))]
-fn forwarded(modifiers: u32, key: i32) -> bool {
+pub(crate) fn forwarded(modifiers: u32, key: i32) -> bool {
     use sys::cef_event_flags_t as F;
     let has = |flag: F| u64::from(modifiers) & flag.0 as u64 != 0;
     // F6 moves the keyboard out of the page.

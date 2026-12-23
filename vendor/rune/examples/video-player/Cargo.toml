@@ -1,0 +1,15 @@
+[package]
+name = "video-player"
+version = "0.0.1"
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rune = { workspace = true, default-features = true, features = ["keys-overlay"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# Ogg and WebM audio tracks in videos, which AVFoundation can't read directly on macOS.
+rune = { workspace = true, features = ["ogg-audio"] }
+
+[lints]
+workspace = true

@@ -254,6 +254,12 @@ impl DataStore {
         true
     }
 
+    /// The script that applies the site styles, for a Chromium view of the Rune shell (`osr`).
+    #[cfg(feature = "chromium")]
+    pub fn styles_script(&self) -> Option<String> {
+        self.site_styles()
+    }
+
     #[cfg(feature = "chromium")]
     pub(crate) fn site_styles(&self) -> Option<String> {
         self.site_styles.borrow().clone()

@@ -324,7 +324,7 @@ impl Browser {
         if self.model.tab(key).is_none() {
             return;
         }
-        self.forget_setup_resume();
+        self.leave_setup();
         let switched = self.model.active != Some(key);
         let _span = switched.then(|| engine::startup::span(engine::startup::TAB_SWITCH)).flatten();
         if switched {
@@ -698,6 +698,9 @@ impl Browser {
             return;
         }
         let _span = (ix != self.model.space_ix).then(|| engine::startup::span(engine::startup::SPACE_SWITCH)).flatten();
+        if ix != self.model.space_ix {
+            self.leave_setup();
+        }
         self.commit_rename(cx);
         self.hide_hover_card(cx);
         self.tab_switcher = None;

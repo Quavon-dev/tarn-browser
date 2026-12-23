@@ -250,20 +250,11 @@ impl Browser {
         cx.notify();
     }
 
-    /// Opens setup at launch without covering a tab that a link opened; it shows on the start page.
-    pub(crate) fn queue_setup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_setup(window, cx);
-        if let Some(key) = self.setup.as_mut().and_then(|s| s.resume.take()) {
-            self.activate(key, window, cx);
-        }
-    }
-
-    /// A tab picked while setup waits is where the user went: setup does not return to the old one,
-    /// and an intro still playing gives way to it.
-    pub(crate) fn forget_setup_resume(&mut self) {
-        if let Some(s) = &mut self.setup {
-            s.resume = None;
-            s.intro = false;
+    /// Going to a tab or another space ends setup, keeping what was chosen, so it never comes back
+    /// later on its own; Settings starts it again.
+    pub(crate) fn leave_setup(&mut self) {
+        if self.setup.take().is_some() {
+            setup::finish(&self.core.disk).ok();
         }
     }
 

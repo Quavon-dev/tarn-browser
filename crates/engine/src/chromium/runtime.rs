@@ -323,6 +323,35 @@ pub fn set_google_time_check(allowed: bool) {
     GOOGLE_TIME.set(allowed);
 }
 
+/// Gives the offscreen Chromium of the Rune shell (`crate::osr`) the same command line as Tarn's
+/// own: the refused switches removed, Tarn's quiet switches, the disk cache under `root` and the
+/// requests to Google turned off.
+#[cfg(target_os = "macos")]
+pub(crate) fn quiet_command_line(line: &mut CommandLine, root: &str) {
+    for switch in REFUSED.iter().filter(|s| **s != "no-sandbox") {
+        line.remove_switch(Some(&CefString::from(*switch)));
+    }
+    for switch in SWITCHES {
+        line.append_switch(Some(&CefString::from(*switch)));
+    }
+    line.append_switch_with_value(Some(&CefString::from("disk-cache-dir")), Some(&CefString::from(root)));
+    let name = CefString::from("disable-features");
+    let old = CefString::from(&line.switch_value(Some(&name))).to_string();
+    let value = disabled_features(&old, GOOGLE_TIME.get());
+    if value != old {
+        line.append_switch_with_value(Some(&name), Some(&CefString::from(value.as_str())));
+    }
+    if !PASSKEYS.get() {
+        line.append_switch_with_value(Some(&CefString::from("disable-blink-features")), Some(&CefString::from("WebAuth")));
+    }
+}
+
+/// Writes Tarn's locked preferences into the profile under `root` before Chromium starts.
+#[cfg(target_os = "macos")]
+pub(crate) fn lock_profile(root: &Path) -> bool {
+    write_preferences(&root.join("Default"))
+}
+
 /// Sets whether pages may ask for a passkey or security key; read when Chromium starts, as CEF
 /// has no per-view switch for WebAuthn.
 pub fn set_passkeys_at_start(on: bool) {
@@ -785,7 +814,7 @@ pub fn shutdown() {
 
 /// Whether AppKit is dispatching an event right now, so `NSApp.currentEvent` is the one being handled.
 #[cfg(target_os = "macos")]
-pub(super) fn in_send_event() -> bool {
+pub(crate) fn in_send_event() -> bool {
     HANDLING_SEND_EVENT.get()
 }
 
@@ -806,8 +835,9 @@ type SendEvent = unsafe extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject);
 extern "C-unwind" fn send_event(this: &AnyObject, cmd: Sel, event: *mut AnyObject) {
     let was = HANDLING_SEND_EVENT.replace(true);
     if let Some(imp) = NSAPP_SEND_EVENT.get() {
-        // SAFETY: the IMP is NSApplication's own sendEvent:, called as the `super` of the method
-        // this module adds to GPUI's subclass, with the receiver and arguments it was given.
+        // SAFETY: the IMP is the `sendEvent:` the application class had before this module wrapped
+        // it (NSApplication's own for GPUI's subclass, Rune's for the Rune shell), called with the
+        // receiver and arguments it was given.
         unsafe { std::mem::transmute::<Imp, SendEvent>(*imp)(this, cmd, event) };
     }
     HANDLING_SEND_EVENT.set(was);
@@ -817,13 +847,34 @@ extern "C-unwind" fn send_event(this: &AnyObject, cmd: Sel, event: *mut AnyObjec
 /// object, so the methods and protocols are added to its class at run time.
 #[cfg(target_os = "macos")]
 fn adopt_cef_protocols() -> bool {
-    let (Some(nsapp), Some(gpui)) = (AnyClass::get(c"NSApplication"), AnyClass::get(c"GPUIApplication")) else { return false };
-    let Some(super_send) = nsapp.instance_method(sel!(sendEvent:)) else { return false };
-    NSAPP_SEND_EVENT.get_or_init(|| super_send.implementation());
-    let class = gpui as *const AnyClass as *mut AnyClass;
+    AnyClass::get(c"GPUIApplication").is_some_and(adopt_cef_protocols_on)
+}
+
+/// As `adopt_cef_protocols`, for the class of the running application object, whichever shell
+/// made it (the Rune shell's is `NSApplication` itself, whose `sendEvent:` Rune already wraps).
+#[cfg(target_os = "macos")]
+pub(crate) fn adopt_app_protocols() -> bool {
+    let Some(mtm) = objc2::MainThreadMarker::new() else { return false };
+    let app = objc2_app_kit::NSApplication::sharedApplication(mtm);
+    let app: &AnyObject = &app;
+    adopt_cef_protocols_on(app.class())
+}
+
+#[cfg(target_os = "macos")]
+fn adopt_cef_protocols_on(class: &AnyClass) -> bool {
+    if NSAPP_SEND_EVENT.get().is_some() {
+        return true;
+    }
+    let Some(current) = class.instance_method(sel!(sendEvent:)) else { return false };
+    NSAPP_SEND_EVENT.get_or_init(|| current.implementation());
+    let class = class as *const AnyClass as *mut AnyClass;
     let bool_encoding = <Bool as objc2::Encode>::ENCODING.to_string();
     let (Ok(is_handling), Ok(set_handling)) = (CString::new(format!("{bool_encoding}@:")), CString::new(format!("v@:{bool_encoding}"))) else {
         return false;
+    };
+    let ours = |f: extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject)| {
+        // SAFETY: `f` has the `void (id, SEL, id)` signature of `sendEvent:`.
+        unsafe { std::mem::transmute::<extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject), Imp>(f) }
     };
     // SAFETY: `class` is a registered class; each IMP has the signature its type encoding states.
     let added = unsafe {
@@ -840,13 +891,16 @@ fn adopt_cef_protocols() -> bool {
                 std::mem::transmute::<extern "C-unwind" fn(&AnyObject, Sel, Bool), Imp>(set_handling_send_event),
                 set_handling.as_ptr(),
             ),
-            ffi::class_addMethod(
-                class,
-                sel!(sendEvent:),
-                std::mem::transmute::<extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject), Imp>(send_event),
-                c"v@:@".as_ptr(),
-            ),
         ]
+    };
+    // A subclass gets its own `sendEvent:` calling the inherited one; a class that defines it
+    // (Rune's `NSApplication`) has it replaced, calling the implementation it had.
+    // SAFETY: `class` is a registered class and `send_event` has the signature `v@:@` states.
+    let wrapped = unsafe {
+        ffi::class_addMethod(class, sel!(sendEvent:), ours(send_event), c"v@:@".as_ptr()).as_bool() || {
+            ffi::class_replaceMethod(class, sel!(sendEvent:), ours(send_event), c"v@:@".as_ptr());
+            true
+        }
     };
     let protocols: [&CStr; 2] = [c"CrAppProtocol", c"CrAppControlProtocol"];
     for name in protocols {
@@ -854,7 +908,7 @@ fn adopt_cef_protocols() -> bool {
         // SAFETY: both are live runtime objects.
         unsafe { ffi::class_addProtocol(class, protocol) };
     }
-    added.iter().all(|b| b.as_bool())
+    wrapped && added.iter().all(|b| b.as_bool())
 }
 
 #[cfg(target_os = "macos")]
