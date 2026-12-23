@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use browser_core::toast::Countdown;
 use rune::{Align, El, Side, Tx, el, row, text};
 
-use crate::design::{Palette, radius, size, space, text as type_};
+use crate::design::{radius, size, space, text as type_};
 use crate::icons::glyph;
 use crate::state::State;
 
@@ -58,8 +58,9 @@ impl State {
     }
 }
 
-pub fn view(s: &State, p: &Palette) -> Option<El> {
+pub fn view(s: &State) -> Option<El> {
     let t = s.toast.as_ref()?;
+    let p = &s.secure_palette();
     let mut card = row()
         .key("toast")
         .role("status")

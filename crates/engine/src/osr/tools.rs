@@ -3,13 +3,10 @@
 
 //! What the shell's page tools read from a Chromium page: its article, pictures of it and a PDF.
 
-use std::collections::HashSet;
-
 use serde_json::{Value, json};
 
 use super::*;
-use crate::chromium::jar;
-use crate::page_scripts::{PipMode, picture_in_picture_script};
+use crate::page_scripts::{PipMode, SELECTED_TEXT, insert_text_script, page_text_script, picture_in_picture_script, split_address, with_address};
 use crate::view_policy::{SNAPSHOT_MAX_SIDE, snapshot_height};
 
 fn bytes(answer: Option<Value>) -> Option<Vec<u8>> {
@@ -22,16 +19,61 @@ impl OsrView {
         self.run_isolated(&crate::reader::script(&origin.origin().ascii_serialization(), false), false, done);
     }
 
-    /// The user's own command, so the page's video gets the gesture it needs; answers as
+    /// The page's visible text with the address it was read from, while it shows `origin`'s origin;
+    /// both empty otherwise.
+    pub fn page_text(&self, origin: &Url, max_chars: usize, done: impl Fn(String, String) + 'static) {
+        match page_text_script(origin, max_chars) {
+            Some(script) => self.run_isolated(&with_address(&script), false, split_address(done)),
+            None => done(String::new(), String::new()),
+        }
+    }
+
+    /// The selected text with the address it was read from.
+    pub fn selected_text(&self, done: impl Fn(String, String) + 'static) {
+        self.run_isolated(&with_address(SELECTED_TEXT), false, split_address(done));
+    }
+
+    /// Types `text` into the page's focused field; "1" when it did.
+    pub fn insert_text(&self, text: &str, done: impl FnOnce(String) + 'static) {
+        self.run_isolated(&insert_text_script(text), false, done);
+    }
+
+    /// Runs as the user's gesture, which the page's video needs; answers as
     /// `page_scripts::picture_in_picture_script` does.
-    pub fn picture_in_picture(&self, done: impl FnOnce(String) + 'static) {
-        self.run_isolated(&picture_in_picture_script(PipMode::Toggle), true, done);
+    pub fn picture_in_picture(&self, mode: PipMode, done: impl FnOnce(String) + 'static) {
+        self.run_isolated(&picture_in_picture_script(mode), true, done);
+    }
+
+    /// The page's memory in bytes and its CPU use in percent of one core, from Chromium's own task
+    /// manager; `None` until it measured the page.
+    pub fn cost(&self) -> Option<(u64, f64)> {
+        let tasks = task_manager_get()?;
+        let task = tasks.task_id_for_browser_id(self.browser.identifier());
+        let mut info = TaskInfo::default();
+        let known = task >= 0 && tasks.task_info(task, Some(&mut info)) == 1;
+        let memory = u64::try_from(info.memory).ok().filter(|m| known && *m > 0)?;
+        Some((memory, info.cpu_usage.max(0.0)))
     }
 
     /// The visible page as PNG.
     pub fn snapshot_png(&self, done: impl FnOnce(Option<Vec<u8>>) + 'static) {
         let Some(host) = self.host() else { return done(None) };
         call(&host, &self.calls, "Page.captureScreenshot", json!({ "format": "png" }), move |shot| done(bytes(shot)));
+    }
+
+    /// What the page shows now, scaled to `width` CSS pixels, as PNG.
+    pub fn thumbnail(&self, width: f64, done: impl FnOnce(Option<Vec<u8>>) + 'static) {
+        let Some(host) = self.host() else { return done(None) };
+        let calls = self.calls.clone();
+        call(&host.clone(), &self.calls, "Page.getLayoutMetrics", json!({}), move |metrics| {
+            let side = |name: &str| metrics.as_ref().and_then(|m| m["cssVisualViewport"][name].as_f64()).filter(|v| v.is_finite());
+            let (Some(x), Some(y), Some(w), Some(h)) = (side("pageX"), side("pageY"), side("clientWidth"), side("clientHeight")) else { return done(None) };
+            if w < 1. || h < 1. {
+                return done(None);
+            }
+            let clip = json!({ "x": x, "y": y, "width": w, "height": h, "scale": width / w });
+            call(&host, &calls, "Page.captureScreenshot", json!({ "format": "png", "clip": clip }), move |shot| done(bytes(shot)));
+        });
     }
 
     /// The whole document as PNG, cut to `SNAPSHOT_MAX_SIDE` and `SNAPSHOT_MAX_PIXELS`.
@@ -55,19 +97,4 @@ impl OsrView {
         let Some(host) = self.host() else { return done(None) };
         call(&host, &self.calls, "Page.printToPDF", json!({ "printBackground": true }), move |pdf| done(bytes(pdf)));
     }
-}
-
-/// Writes cookies from another browser into Chromium's jar under the same rules as
-/// `DataStore::import_cookies`: what Tarn already holds wins.
-pub fn import_cookies(cookies: Vec<crate::cookies::Cookie>, now: i64) {
-    if !STARTED.load(Ordering::Relaxed) {
-        return;
-    }
-    let manager = cookie_manager_get_global_manager(None);
-    jar::visit(manager.clone(), HashSet::new(), move |existing| {
-        let (Some(existing), Some(manager)) = (existing, manager) else { return };
-        for cookie in crate::cookies::admit_imported(cookies, &existing, now).0 {
-            manager.set_cookie(Some(&jar::url(&cookie)), Some(&jar::to_cef(&cookie)), None);
-        }
-    });
 }

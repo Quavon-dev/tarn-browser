@@ -1125,9 +1125,15 @@ pub fn secure_fill(tokens: &Tokens, light: bool, slot: fn(&Tokens) -> u32) -> u3
         (&Tokens::DARK, [WARNING_DARK, DANGER_DARK, SUCCESS_DARK, SHIELD_RAISED_DARK])
     };
     let (fill, own) = (slot(tokens), slot(base));
-    let states = |fill: u32| [fill, over(base.well, fill), over(base.hover, fill), over(base.pressed, fill), over(base.control, fill)];
-    let readable = |fg: u32| states(fill).into_iter().zip(states(own)).all(|(on, own)| contrast(fg, on) >= contrast(fg, own).min(4.5));
-    if fill & 0xff == 0xff && [base.text, base.muted, base.faint, base.accent].into_iter().chain(fixed).all(readable) { fill } else { own }
+    let inks: Vec<u32> = [base.text, base.muted, base.faint, base.accent].into_iter().chain(fixed).collect();
+    if keeps_readable(fill, own, &inks, &[base.well, base.hover, base.pressed, base.control]) { fill } else { own }
+}
+
+/// Whether every one of the `inks` drawn on `fill` stays at least as readable as on `own`, or
+/// reaches 4.5:1, also under each of the `tints`; false for a fill that is not opaque.
+pub fn keeps_readable(fill: u32, own: u32, inks: &[u32], tints: &[u32]) -> bool {
+    let states = |fill: u32| std::iter::once(fill).chain(tints.iter().map(move |t| over(*t, fill)));
+    fill & 0xff == 0xff && inks.iter().all(|&ink| states(fill).zip(states(own)).all(|(on, own)| contrast(ink, on) >= contrast(ink, own).min(4.5)))
 }
 
 /// White, as on macOS: a switch's knob in every theme, and the label `on_fill` prefers on a fill.

@@ -205,6 +205,11 @@ impl WebView {
         both!(self, v => v.pick_rect(done))
     }
 
+    /// Ends a pick that still waits for a click; its answer is the empty one.
+    pub fn stop_picking(&self) {
+        both!(self, v => v.stop_picking())
+    }
+
     /// Types `text` into the page's focused text field for Insert Snippet; answers "1" when it did
     /// (`browser_core::snippets::inserted`), empty otherwise and under Lockdown.
     pub fn insert_text(&self, text: &str, done: impl Fn(String) + 'static) {

@@ -15,7 +15,7 @@ const WIDTH: f32 = 260.0;
 
 pub fn tab(s: &mut State, key: TabKey, anchor: String, tx: &mut Tx) {
     if let Some(menu) = tab_state(s, key) {
-        show(s, key, anchor, tab_menu::items(&menu, |_| true), tx);
+        show(s, key, anchor, tab_menu::items(&menu, |_| true), s.tear_off_label(key).is_some(), tx);
     }
 }
 
@@ -47,8 +47,9 @@ fn tab_state(s: &State, key: TabKey) -> Option<tab_menu::Tab> {
 }
 
 /// Lists `items`; a submenu opens in the menu's place.
-fn show(s: &mut State, key: TabKey, anchor: String, items: Vec<tab_menu::Item>, tx: &mut Tx) {
-    let entries = items
+/// `window` adds the way to a window of its own.
+fn show(s: &mut State, key: TabKey, anchor: String, items: Vec<tab_menu::Item>, window: bool, tx: &mut Tx) {
+    let mut entries: Vec<Entry> = items
         .iter()
         .enumerate()
         .map(|(i, item)| match item {
@@ -64,10 +65,15 @@ fn show(s: &mut State, key: TabKey, anchor: String, items: Vec<tab_menu::Item>, 
             }
         })
         .collect();
+    if window {
+        let row = Item::new("window", "Move to New Window").icon("app-window");
+        entries.extend([Entry::Separator, Entry::Item(row)]);
+    }
     let at = anchor.clone();
     open(s, tx, anchor, Side::Right, Align::Start, WIDTH, entries, move |s, picked, tx| match picked.parse::<usize>().ok().and_then(|i| items.get(i)) {
-        Some(tab_menu::Item::Submenu(_, inner)) => show(s, key, at.clone(), inner.clone(), tx),
+        Some(tab_menu::Item::Submenu(_, inner)) => show(s, key, at.clone(), inner.clone(), false, tx),
         Some(tab_menu::Item::Command(c, ..)) => run(s, key, *c, tx),
+        None if picked == "window" => s.tear_off(key, None, tx),
         _ => {}
     });
 }
@@ -162,18 +168,30 @@ pub fn add_to_group(s: &mut State, key: TabKey, tx: &mut Tx) {
 }
 
 pub fn folder(s: &mut State, id: Id, anchor: String, tx: &mut Tx) {
-    let entries = vec![
+    use browser_core::live_folder;
+    let mut entries = vec![
         Entry::Item(Item::new("rename", "Rename").icon("pencil")),
         Entry::Item(Item::new("icon", "Change Icon…").icon("palette")),
         Entry::Item(Item::new("inside", "New Subfolder").icon("folder-plus")),
         Entry::Separator,
-        Entry::Item(Item::new("delete", "Delete Folder…").icon("trash")),
     ];
+    if live_folder::source_of(&s.model, id).is_some() {
+        entries.push(Entry::Item(Item::new("source", live_folder::OPEN_SOURCE).icon("reload")));
+        entries.push(Entry::Item(Item::new("stop", live_folder::STOP)));
+        entries.push(Entry::Separator);
+    } else if live_folder::offered(&s.model) {
+        entries.push(Entry::Item(Item::new("live", live_folder::MAKE_LIVE)));
+        entries.push(Entry::Separator);
+    }
+    entries.push(Entry::Item(Item::new("delete", "Delete Folder…").icon("trash")));
     let at = anchor.clone();
     open(s, tx, anchor, Side::Right, Align::Start, WIDTH, entries, move |s, picked, tx| match picked {
         "rename" => s.begin_rename(Subject::Folder(id)),
         "icon" => s.begin_style(Subject::Folder(id)),
         "inside" => s.new_folder(Some(id)),
+        "live" => s.ask_live_source(Some(id)),
+        "source" => s.open_live_source(id),
+        "stop" => s.stop_live(id),
         "delete" => delete_folder(s, id, at.clone(), tx),
         _ => {}
     });

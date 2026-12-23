@@ -153,6 +153,10 @@ impl WebView {
         self.view.find_text(query, done);
     }
 
+    pub fn stop_picking(&self) {
+        self.view.stop_picking();
+    }
+
     pub fn pick_element(&self, done: impl Fn(String) + 'static) {
         self.view.pick_element(done);
     }

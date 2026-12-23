@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The sidebar's pinned and unpinned lists as lines of one height, and where a dragged tab may land
-//! between them: a folder or group only shows as its header and the tabs under it, so a gap between
+//! between them, or a dragged folder between its like: a folder or group only shows as its header and the tabs under it, so a gap between
 //! two lines can belong to more than one of them.
 
 use store::{Id, TabKind};
@@ -156,6 +156,75 @@ pub fn aim(model: &Model, lines: &[Line], kind: TabKind, y: f32, depth: f32) -> 
         .map(Aim::Between)
 }
 
+/// Where a dragged folder goes: `index` among the folders of `parent`, itself not counted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FolderAt {
+    pub parent: Option<Id>,
+    pub index: usize,
+}
+
+/// What letting go of a folder does: it lands before the line at `slot`, `depth` deep, or in the
+/// folder whose header is at `line`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FolderAim {
+    Between { slot: usize, depth: usize, at: FolderAt },
+    Into { line: usize, at: FolderAt },
+}
+
+impl FolderAim {
+    pub fn at(&self) -> FolderAt {
+        match self {
+            FolderAim::Between { at, .. } | FolderAim::Into { at, .. } => *at,
+        }
+    }
+}
+
+/// Where a folder over the pinned `lines` (the list without it and what is in it) is aimed, as
+/// `aim` does for a tab. `dragged` keeps it out of the count of its siblings.
+pub fn aim_folder(model: &Model, lines: &[Line], dragged: Id, y: f32, depth: f32) -> Option<FolderAim> {
+    let siblings = |parent: Option<Id>| model.folders.iter().filter(|f| f.parent_id == parent && f.id != dragged).count();
+    let parent_of = |id: Id| model.folders.iter().find(|f| f.id == id).and_then(|f| f.parent_id);
+    let header = |line: &Line| if let Item::Folder(id) = line.item { Some(id) } else { None };
+    let y = y.max(0.);
+    let (over, share) = (y as usize, y.fract());
+    let hovered = lines.get(over).and_then(header);
+    if let Some(id) = hovered.filter(|_| (EDGE..1. - EDGE).contains(&share)) {
+        return Some(FolderAim::Into { line: over, at: FolderAt { parent: Some(id), index: siblings(Some(id)) } });
+    }
+    let slot_at = over + usize::from(hovered.is_some() && share >= 1. - EDGE);
+    // Every folder can be landed before, and every open one, and the list itself, behind its last line.
+    let mut places: Vec<(usize, usize, FolderAt)> = Vec::new();
+    let mut seen: Vec<(Option<Id>, usize)> = Vec::new();
+    for (slot, line) in lines.iter().enumerate() {
+        let Some(id) = header(line) else { continue };
+        let parent = parent_of(id);
+        let index = match seen.iter_mut().find(|(p, _)| *p == parent) {
+            Some((_, n)) => {
+                *n += 1;
+                *n
+            }
+            None => {
+                seen.push((parent, 0));
+                0
+            }
+        };
+        places.push((slot, line.depth, FolderAt { parent, index }));
+        if line.open {
+            let end = (slot + 1..lines.len()).find(|&i| lines[i].depth <= line.depth).unwrap_or(lines.len());
+            places.push((end, line.depth + 1, FolderAt { parent: Some(id), index: siblings(Some(id)) }));
+        }
+    }
+    places.push((lines.len(), 0, FolderAt { parent: None, index: siblings(None) }));
+    let cost = |(slot, d, _): &(usize, usize, FolderAt)| (slot.abs_diff(slot_at), (*d as f32 - depth).abs());
+    places
+        .into_iter()
+        .min_by(|a, b| {
+            let (a, b) = (cost(a), cost(b));
+            a.0.cmp(&b.0).then(a.1.total_cmp(&b.1))
+        })
+        .map(|(slot, depth, at)| FolderAim::Between { slot, depth, at })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -262,5 +331,31 @@ mod tests {
     fn an_empty_list_takes_a_tab() {
         let f = fixture();
         assert_eq!(aim(&f.model, &[], TabKind::Ephemeral, 0.5, 0.).map(|a| a.at()), Some(DropAt::zone(TabKind::Ephemeral, None, None)));
+    }
+
+    #[test]
+    fn a_folder_lands_between_its_like_or_inside_one_with_all_it_holds() {
+        use crate::sidebar::move_folder;
+        let mut f = fixture();
+        let (a, b) = (f.folder, f.model.new_folder(&f.core, None).unwrap().id);
+        let c = f.model.new_folder(&f.core, None).unwrap().id;
+        f.model.reload_space(&f.core);
+        // p, a (open, with f), b, c; c is dragged.
+        let shown = |f: &Fixture, without: Id| -> Vec<Line> { lists(f).0.into_iter().filter(|l| l.item != Item::Folder(without)).collect() };
+        let over = shown(&f, c);
+        let at = |f: &Fixture, y: f32, depth: f32| aim_folder(&f.model, &over, c, y, depth).unwrap();
+        assert_eq!(at(&f, 1.5, 0.), FolderAim::Into { line: 1, at: FolderAt { parent: Some(a), index: 0 } });
+        assert_eq!(at(&f, 1.1, 0.).at(), FolderAt { parent: None, index: 0 }, "above the first folder");
+        assert_eq!(at(&f, 0.2, 0.).at(), FolderAt { parent: None, index: 0 }, "never above the loose pinned tabs");
+        assert_eq!(at(&f, 3.0, 0.).at(), FolderAt { parent: None, index: 1 });
+        assert_eq!(at(&f, 3.0, 1.).at(), FolderAt { parent: Some(a), index: 0 }, "the indent decides where two meet");
+        assert_eq!(at(&f, 9.0, 0.).at(), FolderAt { parent: None, index: 2 });
+        let order = |f: &Fixture| lists(f).0.iter().filter_map(|l| if let Item::Folder(id) = l.item { Some((id, l.depth)) } else { None }).collect::<Vec<_>>();
+        assert!(move_folder(&mut f.model, &f.core, c, None, 0));
+        assert_eq!(order(&f), [(c, 0), (a, 0), (b, 0)]);
+        assert!(move_folder(&mut f.model, &f.core, a, Some(b), 0));
+        assert_eq!(order(&f), [(c, 0), (b, 0), (a, 1)], "its new parent opens");
+        assert!(!move_folder(&mut f.model, &f.core, b, Some(a), 0), "never into itself");
+        assert_eq!(f.model.tab(f.tabs[1]).unwrap().folder_id, Some(a), "its tabs went along");
     }
 }

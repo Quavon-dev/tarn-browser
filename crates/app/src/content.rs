@@ -495,6 +495,7 @@ pub(crate) fn kind_name(kind: &PromptKind) -> &'static str {
         PromptKind::Camera => "camera",
         PromptKind::Microphone => "microphone",
         PromptKind::CameraAndMicrophone => "camera+microphone",
+        PromptKind::Location => "location",
         PromptKind::Credentials { .. } => "credentials",
         PromptKind::ClientCertificate { .. } => "certificate",
         PromptKind::ExtensionAccess { .. } => "extension",
@@ -518,6 +519,7 @@ fn prompt_card(b: &Browser, window: &Window, cx: &mut Context<Browser>) -> Optio
         PromptKind::Camera => (origin, "wants to use your camera".into()),
         PromptKind::Microphone => (origin, "wants to use your microphone".into()),
         PromptKind::CameraAndMicrophone => (origin, "wants to use your camera and microphone".into()),
+        PromptKind::Location => (origin, "wants to know where you are".into()),
         PromptKind::Credentials { realm } => {
             (origin, format!("asks you to sign in{}", if realm.is_empty() { String::new() } else { format!(" ({})", ui::text::bounded_title(realm)) }))
         }

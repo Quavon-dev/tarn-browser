@@ -33,7 +33,7 @@ pub fn view(s: &State, p: &Palette) -> El {
         Some(split) => area = panes(s, area, split, p),
         None => {
             if let Some(t) = s.active_tab() {
-                area = area.child(tab_page(s, t, p));
+                area = area.child(crate::dev::frame(s, tab_page(s, t, p), p));
             }
         }
     }

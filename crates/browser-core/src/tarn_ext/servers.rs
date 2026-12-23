@@ -146,8 +146,8 @@ pub fn question(name: &str, servers: &[String]) -> (String, String) {
         );
     }
     let lines: Vec<String> = servers.iter().map(|s| if on_network(s) { format!("{s} (on your own network)") } else { s.clone() }).collect();
-    let what = if servers.len() == 1 { "this server" } else { "these servers" };
-    (format!("Allow \u{201C}{name}\u{201D} to reach {what}?"), format!("{}\n\nIts own pages could read what {what} sends them.", lines.join("\n")))
+    let (what, sends) = if servers.len() == 1 { ("this server", "sends") } else { ("these servers", "send") };
+    (format!("Allow \u{201C}{name}\u{201D} to reach {what}?"), format!("{}\n\nIts own pages could read what {what} {sends} them.", lines.join("\n")))
 }
 
 #[cfg(test)]

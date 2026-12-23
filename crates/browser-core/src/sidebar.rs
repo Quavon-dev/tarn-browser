@@ -219,6 +219,16 @@ pub fn new_folder<D: WebsiteData>(model: &mut Model, core: &Core<D>, parent: Opt
     Some(folder.id)
 }
 
+/// Puts a folder, with all in it, at `index` among the folders of `parent`; true when it moved.
+pub fn move_folder<D: WebsiteData>(model: &mut Model, core: &Core<D>, id: Id, parent: Option<Id>, index: usize) -> bool {
+    let moved = core.store(model.private()).move_folder_to(id, parent, index).is_ok();
+    if moved {
+        model.expanded.extend(parent);
+        model.reload_space(core);
+    }
+    moved
+}
+
 pub fn delete_folder<D: WebsiteData>(model: &mut Model, core: &Core<D>, id: Id) -> bool {
     let tree = folder_tree(&model.folders, id);
     let deleted = core.store(model.private()).delete_folder(id).is_ok();

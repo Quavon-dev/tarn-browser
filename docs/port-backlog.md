@@ -21,6 +21,34 @@ Reference: <files of the clients that have it, e.g. crates/app/...>.
 
 ## Open
 
+### A page's request for your location (2026-12-23)
+
+What it does: a page that asks where you are gets Tarn's own question, as for the camera, and an
+answer kept for the site only at Standard. Before, every page was refused.
+Shared API: `engine::PromptKind::Location`, `engine::Event::Prompt`,
+`browser_core::permissions::standing` with the kind `location`.
+Reference: `crates/engine/src/chromium/location.rs`, `crates/engine/src/osr.rs` (`Permissions`),
+`crates/engine/src/delegates.rs` (`location_permission`), `desktop/src/safety.rs`.
+
+- [x] macOS — WebKit asks from macOS 27, where `WKUIDelegate` has the call; Chromium on every version. A release also needs the location entitlement and usage text in `packaging/`, which S12 of the threat model lists
+- [x] Windows — `crates/engine/src/chromium/view.rs`; not tried on a Windows machine
+- [x] Linux — `linux/src/webview/mod.rs` (`permission`)
+- [ ] iOS — `webView:requestGeolocationPermissionForOrigin:initiatedByFrame:decisionHandler:` (iOS 27) in `mobile/ios`, and `NSLocationWhenInUseUsageDescription` in `mobile/app/nsh.json`
+- [x] Android — `TarnWebView.java` (`onGeolocationPermissionsShowPrompt`)
+
+### Cancel button while picking an element (2026-12-23)
+
+What it does: while Zap Element or Capture Element waits for a click, the line over the page has a
+Cancel button besides Esc.
+Shared API: `engine::page_scripts::STOP_PICKING`, `engine::WebView::stop_picking`.
+Reference: `desktop/src/picker.rs`.
+
+- [x] macOS
+- [ ] Windows — `view_windows.rs` has `stop_picking`; `crates/app/src/zaps.rs` shows no line to put the button on
+- [ ] Linux — run the script from `linux/src/webview` and add the button in `linux/src/ui/tools.rs`
+- [ ] iOS — run the script in `mobile/ios` and add the button in `mobile/app/src/ui/panels.rs`
+- [ ] Android — the same through `TarnWebView`
+
 ### Hide Toolbar (2026-12-10)
 
 What it does: with the address field above the page and the sidebar shown, the bar above the page

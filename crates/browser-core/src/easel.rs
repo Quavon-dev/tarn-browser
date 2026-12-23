@@ -172,6 +172,36 @@ pub fn add_note(store: &Store, profile: Id, easel: Id, text: &str) -> Result<Id,
     store.add_easel_item(profile, easel, &item).map_err(|_| "The note could not be added.".to_owned())
 }
 
+/// An easel with everything on it, held so a deletion can be undone.
+pub struct Kept {
+    easel: Easel,
+    items: Vec<EaselItem>,
+}
+
+impl Kept {
+    pub fn of(store: &Store, profile: Id, easel: Id) -> Option<Kept> {
+        let found = store.easels(profile).ok()?.into_iter().find(|e| e.id == easel)?;
+        let mut items = store.easel_items(profile, easel).ok()?;
+        for item in &mut items {
+            item.image = store.easel_image(profile, item.id).ok()?;
+        }
+        Some(Kept { easel: found, items })
+    }
+
+    /// Puts it back as a new easel; its id.
+    pub fn restore(&self, store: &Store) -> Option<Id> {
+        let profile = self.easel.profile_id;
+        let easel = store.save_easel(profile, None, &self.easel.title).ok()?.id;
+        for item in &self.items {
+            let id = store.add_easel_item(profile, easel, &EaselItem { live: false, ..item.clone() }).ok()?;
+            if item.live {
+                store.set_easel_live(profile, id, true).ok();
+            }
+        }
+        Some(easel)
+    }
+}
+
 /// Makes the profile's clip `item` live, or a plain clip again, or says why not.
 pub fn set_live(store: &Store, profile: Id, item: Id, live: bool) -> Result<(), &'static str> {
     store.set_easel_live(profile, item, live).map_err(|_| LIVE_FULL)
@@ -312,6 +342,25 @@ mod tests {
         let private = store.create_profile("Private", "u-p", true).unwrap().id;
         assert!(add_clip(&store, private, png(800, 600), "https://a.test/").is_err());
         assert!(store.easels(private).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_deleted_easel_comes_back_with_its_notes_and_pictures() {
+        let store = Store::open_in_memory().unwrap();
+        let profile = store.create_profile("P", "u1", false).unwrap().id;
+        add_clip(&store, profile, png(800, 600), "https://a.test/").unwrap();
+        let easel = store.easels(profile).unwrap()[0].id;
+        add_note(&store, profile, easel, "idea").unwrap();
+        set_live(&store, profile, store.easel_items(profile, easel).unwrap()[0].id, true).unwrap();
+        let kept = Kept::of(&store, profile, easel).unwrap();
+        store.delete_easel(profile, easel).unwrap();
+        let back = kept.restore(&store).unwrap();
+        let items = store.easel_items(profile, back).unwrap();
+        assert_eq!(
+            items.iter().map(|i| (i.kind, i.live, i.text.as_str())).collect::<Vec<_>>(),
+            [(EaselItemKind::Clip, true, ""), (EaselItemKind::Note, false, "idea")]
+        );
+        assert_eq!(store.easel_image(profile, items[0].id).unwrap(), Some(png(800, 600)));
     }
 
     #[test]

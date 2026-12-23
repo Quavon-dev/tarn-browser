@@ -3,7 +3,10 @@ use browser_core::closed::{Closed, ClosedTab};
 
 impl State {
     pub(super) fn save_place(&mut self) {
-        let Some(space) = self.model.current_space().filter(|s| !s.private) else { return };
+        if self.model.agent_profile.is_some() {
+            return;
+        }
+        let Some(space) = self.model.current_space().filter(|s| self.open && !s.private) else { return };
         let place = browser_core::windows::saved_place(space.private, Some(space.space.id), self.model.active.filter(|k| !k.private).map(|k| k.id));
         if place == (self.window.space_id, self.window.active_tab_id) {
             return;
@@ -58,7 +61,7 @@ impl State {
             }
             removed.push(key);
         }
-        if !tabs.is_empty() && !self.model.burner_shown() {
+        if !tabs.is_empty() && !self.model.burner_shown() && self.model.agent_profile.is_none() {
             let (count, grouped) = (tabs.len(), group.is_some());
             let serial = self.model.push_closed(Closed { private, profile_id, space_id, tabs, group });
             if !private {

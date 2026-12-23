@@ -67,6 +67,11 @@ pub fn dev_space(disk: &Store, uuid: &str) -> Option<store::Space> {
     }
 }
 
+/// `dev_space` with a data store of its own for a profile made now.
+pub fn open_dev_space(disk: &Store) -> Option<store::Space> {
+    dev_space(disk, &uuid::Uuid::new_v4().to_string())
+}
+
 pub fn deletable(disk: &Store, id: Id) -> bool {
     let profiles = disk.profiles().unwrap_or_default();
     profiles.len() > 1 && profiles.iter().any(|p| p.id == id)

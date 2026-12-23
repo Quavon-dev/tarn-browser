@@ -14,7 +14,7 @@ use browser_core::tabs::TabKey;
 use shield::ShieldLevel;
 use store::WebEngine;
 
-use crate::state::{Layout, Section, State, shield_label};
+use crate::state::{Section, State, shield_label};
 
 pub struct Item {
     id: String,
@@ -44,7 +44,7 @@ impl Item {
         self.icon = Some(name);
         self
     }
-    fn checked(mut self, on: bool) -> Item {
+    pub fn checked(mut self, on: bool) -> Item {
         self.checked = on;
         self
     }
@@ -102,7 +102,7 @@ pub fn open(
         s.menu_closed = None;
         return;
     }
-    let window = tx.window_key().unwrap_or("main").to_owned();
+    let window = tx.window_key().filter(|w| *w == crate::state::windows::SETTINGS).unwrap_or(&s.at).to_owned();
     // The menu takes the keyboard from a page in Chromium's own view, so Esc reaches it and a
     // click back in the page closes it.
     tx.focus_when_shown(format!("menu-{anchor}"), false);
@@ -126,7 +126,7 @@ fn pick_shield(s: &mut State, picked: &str) {
         "shield-Lockdown" => ShieldLevel::Lockdown,
         _ => return,
     };
-    s.set_shield(level);
+    s.choose_shield(level);
 }
 
 pub fn spaces(s: &mut State, tx: &mut Tx) {
@@ -140,17 +140,14 @@ pub fn spaces(s: &mut State, tx: &mut Tx) {
         })
         .collect();
     entries.push(Entry::Separator);
-    entries.extend([Command::EditSpace, Command::HideSpace, Command::DeleteSpace].map(|c| command_item(s, c)));
-    entries.push(Entry::Item(Item::new("space-new", "New Space").icon("plus")));
+    let own = [Command::EditSpace, Command::HideSpace, Command::ShareSpace, Command::DeleteSpace];
+    entries.extend(own.map(|c| command_item(s, c)));
+    entries.push(Entry::Separator);
+    entries.extend([Command::NewSpace, Command::ImportSpace].map(|c| command_item(s, c)));
     entries.push(Entry::Item(Item::new("space-private", "Private Space").icon("eye-off").keys(s.bindings.get(Command::PrivateSpace))));
-    let (anchor, side, align) = if s.layout == Layout::TopTabs {
-        ("top-space".to_owned(), Side::Bottom, Align::Start)
-    } else {
-        (format!("space-dot-{}", s.space()), Side::Top, Align::Center)
-    };
+    let (anchor, side, align) = crate::spaces::anchor(s);
     open(s, tx, anchor, side, align, 220.0, entries, |s, picked, tx| match picked {
         id if id.starts_with("tarn.") => run_item(s, id, tx),
-        "space-new" => s.new_space(),
         "space-private" => s.private_space(),
         p => {
             if let Some(i) = p.strip_prefix("space-").and_then(|i| i.parse().ok()) {
@@ -404,6 +401,7 @@ pub fn page_context(s: &mut State, tx: &mut Tx) {
     if let Some(link) = &menu.link {
         entries.extend([
             Entry::Item(Item::new("open-link", "Open Link in New Tab")),
+            Entry::Item(Item::new("peek-link", "Peek at Link")),
             Entry::Item(Item::new("copy-link-url", "Copy Link Address").icon("link")),
             Entry::Separator,
         ]);
@@ -413,6 +411,7 @@ pub fn page_context(s: &mut State, tx: &mut Tx) {
         entries.extend([
             Entry::Item(Item::new("open-image", "Open Image in New Tab")),
             Entry::Item(Item::new("copy-image-url", "Copy Image Address")),
+            Entry::Item(Item::new("save-image", "Save Image").icon("circle-arrow-down")),
             Entry::Separator,
         ]);
     }
@@ -421,14 +420,21 @@ pub fn page_context(s: &mut State, tx: &mut Tx) {
         entries.extend([
             Entry::Item(Item::new("copy", "Copy")),
             Entry::Item(Item::new("search", format!("Search for “{short}”")).icon("search")),
-            Entry::Separator,
         ]);
+        // Only where the assistant is on and may see this page (S3).
+        if let Some(commands) = s.selection_commands(key) {
+            entries.push(Entry::Item(Item::new("ask", "Ask Assistant about Selection").icon("sparkles")));
+            let commands = commands.into_iter().take(engine::view_policy::MAX_MENU_COMMANDS);
+            entries.extend(commands.map(|name| Entry::Item(Item::new(format!("ask-{name}"), format!("{name} Selection")))));
+        }
+        entries.push(Entry::Separator);
     }
     if menu.editable {
         entries.extend([
             Entry::Item(Item::new("cut", "Cut")),
             Entry::Item(Item::new("copy", "Copy")),
             Entry::Item(Item::new("paste", "Paste")),
+            Entry::Item(Item::new("snippet", "Insert Snippet…").more()),
             Entry::Separator,
         ]);
     }
@@ -438,6 +444,11 @@ pub fn page_context(s: &mut State, tx: &mut Tx) {
         Entry::Item(Item::new("forward", "Forward").enabled(forward).keys(s.bindings.get(Command::Forward))),
         Entry::Item(Item::new("reload", "Reload").keys(s.bindings.get(Command::Reload))),
     ]);
+    entries.extend([Entry::Separator, Entry::Item(Item::new("zap", "Zap Element…").icon("eye-off"))]);
+    if s.inspectable(key) {
+        entries.push(Entry::Item(Item::new("inspect", "Inspect").icon("code")));
+    }
+    entries.extend(crate::extensions::page_entries(s, key, &menu.context));
     s.page_menu = None;
     let open_at = move |s: &mut State, url: &str| {
         if let Some(new) = s.model.open_tab(&s.core, url, None, browser_core::tabs::Opened::Link(key), browser_core::layout::TabPlacement::Top) {
@@ -451,19 +462,51 @@ pub fn page_context(s: &mut State, tx: &mut Tx) {
             "open-link" => open_at(s, menu.link.as_deref().unwrap_or_default()),
             "copy-link-url" => tx.copy(menu.link.clone().unwrap_or_default()),
             "open-image" => open_at(s, menu.image.as_deref().unwrap_or_default()),
+            "peek-link" => {
+                let from = s.pages.get(&key).and_then(|p| p.url());
+                s.open_peek(Some(key), menu.link.as_deref().unwrap_or_default(), Some(from));
+            }
+            "save-image" => {
+                let url = menu.image.as_deref().and_then(|u| url::Url::parse(u).ok());
+                if !url.zip(view).is_some_and(|(url, v)| v.download(&url)) {
+                    s.show_toast("This picture cannot be saved");
+                }
+            }
+            "snippet" => insert_snippet(s, "page-menu-anchor", tx),
+            "zap" => s.pick(crate::picker::Aim::Hide),
+            "inspect" => s.inspect(key, Some((menu.x, menu.y))),
             "copy-image-url" => tx.copy(menu.image.clone().unwrap_or_default()),
             "search" => {
                 if let Some(url) = s.to_url(&format!("{} ", menu.selection.trim())) {
                     open_at(s, &url);
                 }
             }
+            "ask" => s.ask_selection(key, None),
+            id if id.starts_with("ask-") => s.ask_selection(key, id.strip_prefix("ask-").map(str::to_owned)),
             "copy" => drop(view.map(|v| v.edit('c'))),
             "cut" => drop(view.map(|v| v.edit('x'))),
             "paste" => drop(view.map(|v| v.edit('v'))),
             "back" => drop(view.map(|v| v.back())),
             "forward" => drop(view.map(|v| v.forward())),
             "reload" => drop(view.map(|v| v.reload())),
-            _ => {}
+            id => drop(crate::extensions::pick_entry(s, key, id, &menu.context)),
+        }
+    });
+}
+
+/// The profile's snippets, to type one into the page's focused field.
+pub fn insert_snippet(s: &mut State, anchor: &str, tx: &mut Tx) {
+    let Some(key) = s.model.active else { return };
+    let snippets = crate::library::snippets::snippet_items(s);
+    if snippets.is_empty() {
+        return s.show_toast(browser_core::snippets::EMPTY);
+    }
+    let entries = std::iter::once(Entry::Header("Insert Snippet".into()))
+        .chain(snippets.into_iter().map(|(id, name)| Entry::Item(Item::new(id.to_string(), name))))
+        .collect();
+    open(s, tx, anchor, Side::Bottom, Align::Start, 240.0, entries, move |s, id, _| {
+        if let Ok(id) = id.parse() {
+            s.insert_snippet(key, id);
         }
     });
 }
@@ -504,6 +547,9 @@ pub fn pop(side: Side, align: Align) -> Transition {
 /// The open menu, when it belongs to `window`.
 pub fn render(s: &State, p: &Palette, window: &str) -> Option<El> {
     let m = s.menu.as_ref().filter(|m| m.window == window)?;
+    // Questions that give a program or an extension more access show in Tarn's own colours (S29).
+    let secure = matches!(&*m.anchor, "ai-all-access" | "server-every").then(|| s.secure_palette_in(p.ink.r > 0.5));
+    let p = secure.as_ref().unwrap_or(p);
     let mut list = col()
         .key(format!("menu-{}", m.anchor))
         .role("menu")
@@ -533,6 +579,13 @@ pub fn render(s: &State, p: &Palette, window: &str) -> Option<El> {
         });
     }
     Some(list)
+}
+
+/// Closes the open menu and runs what its item `id` does.
+pub fn pick(s: &mut State, id: &str, tx: &mut Tx) {
+    if let Some(m) = s.menu.take() {
+        (m.pick)(s, id, tx);
+    }
 }
 
 fn close_menu(s: &mut State) {
@@ -576,9 +629,7 @@ fn item_row(i: usize, it: &Item, p: &Palette) -> El {
     }
     let id = it.id.clone();
     r.focusable(true).hover_fill(p.hover).press_fill(p.press).on_press(move |s: &mut State, tx: &mut Tx| {
-        if let Some(m) = s.menu.take() {
-            (m.pick)(s, &id, tx);
-        }
+        pick(s, &id, tx);
         tx.instant();
     })
 }

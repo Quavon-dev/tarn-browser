@@ -17,6 +17,35 @@ All notable changes to Tarn are documented in this file. The format is based on
   settings for sleeping and archiving tabs, the accent colour, row height and where the address
   field sits; and a short setup on first launch. Search shortcuts such as !g are now off until you
   turn them on, as in Tarn's other apps.
+- The Rune desktop preview opens several windows (⌘N), private and burner windows among them, and a
+  tab dragged out of the sidebar gets a window of its own; Chromium tabs work in every profile, each
+  with its own cookies; spaces have a colour of your own, a theme and a schedule, and can be shared as
+  a file; a profile can be exported, emptied or deleted; links from other apps open in Tarn, which can
+  be set as the default browser; F6 moves the keyboard between the page, the address and the sidebar;
+  folders are dragged, can be live, and tab cards show the page.
+- The Rune desktop preview's library also holds notes, snippets, easels, snapshots of a space and what
+  each tab costs in memory; bookmarks are reordered by dragging, and the start page has quick links.
+- The Rune desktop preview gets page tools: Zap Element, also on Chromium pages, with Undo; a link
+  peek (⇧-click), a player in the sidebar for what plays in another tab, with the chat of a Meet
+  call; Capture Element; Read Aloud and a wide column in the Reader; translation on the Mac itself;
+  Save Image, Insert Snippet and Inspect in a Chromium page's menu; two-finger swipes over pages, the
+  sidebar and the address; and Show All Tabs (⇧⌘\).
+- The Rune desktop preview has the assistant, off until you turn it on for a profile: ask about the
+  page, other tabs or a selection, with saved chats, your own commands, Ask by Voice, Browse for Me,
+  Group with Assistant and Tidy Tab Titles. Agent control is there too, off until you turn it on.
+- The Rune desktop preview runs extensions in WebKit and Chromium tabs, with their toolbar buttons,
+  side panels, options, network rules and site questions. Their `cookies` calls cover both engines.
+  Sign-in windows do not open yet, and `downloads` needs a WebKit tab in front.
+- The Rune desktop preview takes Tarn's themes, start page backdrops and search bar effects, with
+  Frosted or Clear glass; a theme's corners, frame width and fonts are not used yet.
+- The Rune desktop preview syncs a profile through a folder you pick, off until you turn it on, and
+  checks for updates in Settings › About. Settings › Privacy has the passkey switch and lists every
+  connection Tarn makes itself.
+- The Rune desktop preview gets developer tools, off until you turn them on in Settings › General: the
+  inspector, View Page Source, a JSON viewer, Measure, device sizes and the servers running on this
+  computer.
+- macOS, Windows: a page that asks for your location gets Tarn's question in place of a refusal. In
+  Chromium tabs the location comes only from the system's location service, never from Google.
 - macOS, Windows: Hide Toolbar, in the View menu, the command palette and Settings › Appearance,
   hides the bar above the page in the classic layout while the sidebar is shown. It comes back
   while the pointer is at the window's top edge or the address field is open (#246).

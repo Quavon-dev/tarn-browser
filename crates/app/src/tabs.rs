@@ -18,7 +18,7 @@ use url::Url;
 #[cfg(feature = "chromium")]
 use crate::blocking::Offer;
 use crate::browser::{Browser, TabKey};
-use crate::memory::Cost;
+use browser_core::memory::Cost;
 
 actions!(tarn, [RenameTab, ResetTabTitle, ReturnToPinnedUrl, SetPinnedUrl, SleepOtherTabs, ReloadInChromium, ReloadInWebKit, CloseDuplicateTabs]);
 
@@ -695,6 +695,7 @@ mod tests {
             PromptKind::Camera,
             PromptKind::Microphone,
             PromptKind::CameraAndMicrophone,
+            PromptKind::Location,
             PromptKind::Credentials { realm: String::new() },
             PromptKind::ClientCertificate { names: Vec::new() },
             PromptKind::ExtensionAccess { extension: String::new(), key: String::new() },

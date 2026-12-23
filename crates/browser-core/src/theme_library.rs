@@ -86,6 +86,29 @@ pub fn current(store: &Store, system_light: bool, safe: bool) -> Active {
     theme::resolve(store, &wanted, &|sha, repo| withdrawn(store, sha, u64::try_from(repo).ok().filter(|r| *r > 0)))
 }
 
+/// The theme chosen for one appearance, for a shell that picks light or dark apart from the theme.
+/// A choice made with Match system off sits in the dark slot whatever its scheme, so it counts for
+/// its own; an appearance without a choice shows the built-in theme.
+pub fn for_scheme(store: &Store, scheme: Scheme, safe: bool) -> Active {
+    let own = if scheme == Scheme::Light { ThemeRef::LIGHT } else { ThemeRef::DARK };
+    let load = |id: &ThemeRef| theme::resolve(store, id, &|sha, repo| withdrawn(store, sha, u64::try_from(repo).ok().filter(|r| *r > 0)));
+    let selection = (!safe).then(|| Selection::load(store));
+    let slots = selection.iter().flat_map(|s| match (s.match_system, scheme) {
+        (false, _) => vec![&s.dark, &s.light],
+        (true, Scheme::Light) => vec![&s.light],
+        (true, Scheme::Dark) => vec![&s.dark],
+    });
+    slots.map(load).find(|a| a.parsed.meta.scheme == scheme).unwrap_or_else(|| load(&own))
+}
+
+/// Chooses `id` for the appearance it is made for and leaves the other one's theme alone.
+pub fn choose(store: &Store, id: ThemeRef, scheme: Scheme) -> Result<(), String> {
+    if !Selection::load(store).match_system {
+        set_match_system(store, true)?;
+    }
+    select(store, id, scheme)
+}
+
 /// The theme `space` picked: `None` for "Default", a private space, or a key that names no theme.
 pub fn space_pick(space: Option<&SpaceRef>) -> Option<ThemeRef> {
     space.filter(|s| !s.private).and_then(|s| ThemeRef::parse(s.space.theme_id.as_deref()?))
@@ -1350,5 +1373,17 @@ mod tests {
             s.set_setting(YOUR_COLOURS_SETTING, bad).unwrap();
             assert_eq!(your_colours(&s), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn each_appearance_shows_the_theme_chosen_for_it() {
+        let s = Store::open_in_memory().unwrap();
+        let shown = |scheme| for_scheme(&s, scheme, false).id;
+        assert_eq!((shown(Scheme::Dark), shown(Scheme::Light)), (ThemeRef::DARK, ThemeRef::LIGHT));
+        select(&s, ThemeRef::BuiltIn("lake-light"), Scheme::Light).unwrap();
+        assert_eq!((shown(Scheme::Dark), shown(Scheme::Light)), (ThemeRef::DARK, ThemeRef::BuiltIn("lake-light")), "a light pick in the dark slot");
+        choose(&s, ThemeRef::BuiltIn("lake"), Scheme::Dark).unwrap();
+        assert_eq!((shown(Scheme::Dark), shown(Scheme::Light)), (ThemeRef::BuiltIn("lake"), ThemeRef::BuiltIn("lake-light")));
+        assert_eq!(for_scheme(&s, Scheme::Dark, true).id, ThemeRef::DARK, "safe mode");
     }
 }

@@ -7,6 +7,7 @@
 //! the world's context of the frame they go to. Frames in other processes are targets of their
 //! own, attached over the same channel (`Target.setAutoAttach`), where the same happens.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 use std::sync::{Mutex, PoisonError};
@@ -14,7 +15,7 @@ use std::sync::{Mutex, PoisonError};
 use cef::*;
 use url::Url;
 
-use super::{ADD_SCRIPT, Tab, call, call_in, emit, string_at, value_at};
+use super::{ADD_SCRIPT, string_at, value_at};
 use crate::Event;
 use crate::handover::js_string;
 use crate::tarn_ext::{
@@ -26,11 +27,11 @@ use crate::tarn_ext::{
 static PAGE_BROWSERS: Mutex<BTreeMap<i32, String>> = Mutex::new(BTreeMap::new());
 
 #[derive(Default)]
-pub(super) struct TarnTab {
+pub(crate) struct TarnTab {
     gate: Option<Gate>,
     worlds: BTreeMap<World, WorldState>,
     /// The install whose own page this view shows; its bootstrap runs in the main world.
-    pub(super) page: Option<PageSpec>,
+    pub(crate) page: Option<PageSpec>,
     /// The main world's contexts, by the DevTools frame they belong to.
     page_contexts: HashMap<i32, String>,
     /// DevTools' id of the tab's main frame.
@@ -137,18 +138,60 @@ fn page_setup(spec: &PageSpec) -> String {
     )
 }
 
-fn host_of(tab: &Tab) -> Option<BrowserHost> {
-    tab.browser.borrow().as_ref()?.host()
+type Reply = Box<dyn FnOnce(Option<Value>)>;
+
+/// A page Tarn's extensions run in, whichever view shows it: its extension state, and the DevTools
+/// channel they are run over.
+pub(crate) trait Channel: 'static {
+    fn tarn(&self) -> &RefCell<TarnTab>;
+    fn browser_host(&self) -> Option<BrowserHost>;
+    fn event(&self, event: Event);
+    /// Sends one DevTools method to the target attached as `session` or, without one, the page.
+    fn send(&self, host: &BrowserHost, session: Option<&str>, method: &str, params: &str, reply: Reply);
 }
 
-pub(super) fn set_gate(tab: &Tab, gate: Gate) {
-    tab.tarn.borrow_mut().gate = Some(gate);
+impl<T: Channel> Channel for Rc<T> {
+    fn tarn(&self) -> &RefCell<TarnTab> {
+        T::tarn(self)
+    }
+
+    fn browser_host(&self) -> Option<BrowserHost> {
+        T::browser_host(self)
+    }
+
+    fn event(&self, event: Event) {
+        T::event(self, event);
+    }
+
+    fn send(&self, host: &BrowserHost, session: Option<&str>, method: &str, params: &str, reply: Reply) {
+        T::send(self, host, session, method, params, reply);
+    }
 }
 
-pub(super) fn add(tab: &Rc<Tab>, scripts: Rc<WorldScripts>) {
+fn host_of(tab: &impl Channel) -> Option<BrowserHost> {
+    tab.browser_host()
+}
+
+fn emit(tab: &impl Channel, event: Event) {
+    tab.event(event);
+}
+
+fn call(tab: &impl Channel, host: &BrowserHost, method: &str, params: &str, reply: impl FnOnce(Option<Value>) + 'static) {
+    tab.send(host, None, method, params, Box::new(reply));
+}
+
+fn call_in(tab: &impl Channel, host: &BrowserHost, session: Option<&str>, method: &str, params: &str, reply: impl FnOnce(Option<Value>) + 'static) {
+    tab.send(host, session, method, params, Box::new(reply));
+}
+
+pub(crate) fn set_gate(tab: &impl Channel, gate: Gate) {
+    tab.tarn().borrow_mut().gate = Some(gate);
+}
+
+pub(crate) fn add(tab: &Rc<impl Channel>, scripts: Rc<WorldScripts>) {
     let world = scripts.world.clone();
     {
-        let mut tarn = tab.tarn.borrow_mut();
+        let mut tarn = tab.tarn().borrow_mut();
         match tarn.worlds.get_mut(&world) {
             Some(state) if *state.scripts == *scripts => return,
             Some(state) => {
@@ -176,13 +219,13 @@ pub(super) fn add(tab: &Rc<Tab>, scripts: Rc<WorldScripts>) {
     }
 }
 
-pub(super) fn remove(tab: &Rc<Tab>, world: &World) {
-    let Some(state) = tab.tarn.borrow_mut().worlds.remove(world) else { return };
+pub(crate) fn remove(tab: &Rc<impl Channel>, world: &World) {
+    let Some(state) = tab.tarn().borrow_mut().worlds.remove(world) else { return };
     let Some(host) = host_of(tab) else { return };
     for (target, identifier) in state.registered {
         remove_script(tab, &host, target.as_deref(), &identifier);
     }
-    let last = tab.tarn.borrow().worlds.is_empty() && tab.tarn.borrow().page.is_none();
+    let last = tab.tarn().borrow().worlds.is_empty() && tab.tarn().borrow().page.is_none();
     for target in targets(tab) {
         call_in(tab, &host, target.as_deref(), "Runtime.removeBinding", &format!("{{\"name\":{}}}", js_string(&binding(world))), |_| {});
         if last {
@@ -192,38 +235,38 @@ pub(super) fn remove(tab: &Rc<Tab>, world: &World) {
     }
 }
 
-fn remove_script(tab: &Tab, host: &BrowserHost, target: Option<&str>, identifier: &str) {
+fn remove_script(tab: &impl Channel, host: &BrowserHost, target: Option<&str>, identifier: &str) {
     call_in(tab, host, target, "Page.removeScriptToEvaluateOnNewDocument", &format!("{{\"identifier\":{}}}", js_string(identifier)), |_| {});
 }
 
 /// The page and every attached frame.
-fn targets(tab: &Tab) -> Vec<Target> {
-    std::iter::once(None).chain(tab.tarn.borrow().sessions.live.keys().cloned().map(Some)).collect()
+fn targets(tab: &impl Channel) -> Vec<Target> {
+    std::iter::once(None).chain(tab.tarn().borrow().sessions.live.keys().cloned().map(Some)).collect()
 }
 
 /// The Runtime domain must be on for a binding to reach contexts made after it, as every new
 /// document's are (without it no `Runtime.bindingCalled` arrives from a new document); it is
 /// only on in tabs of a profile with Tarn extensions.
-fn bind(tab: &Rc<Tab>, host: &BrowserHost, world: &World) {
+fn bind(tab: &Rc<impl Channel>, host: &BrowserHost, world: &World) {
     enable(tab, host);
     for target in targets(tab) {
         bind_in(tab, host, target.as_deref(), world);
     }
 }
 
-fn bind_in(tab: &Tab, host: &BrowserHost, target: Option<&str>, world: &World) {
+fn bind_in(tab: &impl Channel, host: &BrowserHost, target: Option<&str>, world: &World) {
     let params = format!("{{\"name\":{},\"executionContextName\":{}}}", js_string(&binding(world)), js_string(world.name()));
     call_in(tab, host, target, "Runtime.addBinding", &params, |_| {});
 }
 
 /// Everything for the tab's first page, sent before the steps its first load waits for.
-pub(super) fn first(tab: &Rc<Tab>, host: &BrowserHost) -> bool {
-    let worlds: Vec<World> = tab.tarn.borrow().worlds.keys().cloned().collect();
+pub(crate) fn first(tab: &Rc<impl Channel>, host: &BrowserHost) -> bool {
+    let worlds: Vec<World> = tab.tarn().borrow().worlds.keys().cloned().collect();
     for world in &worlds {
         bind(tab, host, world);
         register(tab, host, world);
     }
-    let page = tab.tarn.borrow().page.clone();
+    let page = tab.tarn().borrow().page.clone();
     if let Some(spec) = &page {
         enable(tab, host);
         call(tab, host, "Runtime.addBinding", &format!("{{\"name\":{}}}", js_string(&binding(&spec.world))), |_| {});
@@ -234,17 +277,17 @@ pub(super) fn first(tab: &Rc<Tab>, host: &BrowserHost) -> bool {
 
 /// Turns on the domains whose events say which frame and origin each context belongs to, has
 /// frames in other processes attached before their first document, and learns the main frame's id.
-fn enable(tab: &Rc<Tab>, host: &BrowserHost) {
+fn enable(tab: &Rc<impl Channel>, host: &BrowserHost) {
     enable_in(tab, host, None);
     let weak = Rc::downgrade(tab);
     call(tab, host, "Page.getFrameTree", "{}", move |tree| {
         if let (Some(tab), Some(id)) = (weak.upgrade(), string_at(tree, &["frameTree", "frame", "id"])) {
-            tab.tarn.borrow_mut().main_frame = Some(id);
+            tab.tarn().borrow_mut().main_frame = Some(id);
         }
     });
 }
 
-fn enable_in(tab: &Tab, host: &BrowserHost, target: Option<&str>) {
+fn enable_in(tab: &impl Channel, host: &BrowserHost, target: Option<&str>) {
     call_in(tab, host, target, "Page.enable", "{}", |_| {});
     call_in(tab, host, target, "Runtime.enable", "{}", |_| {});
     let attach = r#"{"autoAttach":true,"waitForDebuggerOnStart":true,"flatten":true,"filter":[{"type":"iframe"}]}"#;
@@ -253,7 +296,7 @@ fn enable_in(tab: &Tab, host: &BrowserHost, target: Option<&str>) {
 
 /// Replaces the world's new-document scripts in every target with ones carrying its current
 /// decisions.
-fn register(tab: &Rc<Tab>, host: &BrowserHost, world: &World) {
+fn register(tab: &Rc<impl Channel>, host: &BrowserHost, world: &World) {
     for target in targets(tab) {
         register_in(tab, host, target, world);
     }
@@ -263,9 +306,9 @@ fn register(tab: &Rc<Tab>, host: &BrowserHost, world: &World) {
 /// were added, the gate first, so every decision brings all of them again; the old ones are removed
 /// first, by the identifiers their replies gave, and while any reply is owed the swap waits for it,
 /// so no document ever gets two generations (scripts twice, an older gate deciding).
-fn register_in(tab: &Rc<Tab>, host: &BrowserHost, target: Target, world: &World) {
+fn register_in(tab: &Rc<impl Channel>, host: &BrowserHost, target: Target, world: &World) {
     let (generation, old, list) = {
-        let mut tarn = tab.tarn.borrow_mut();
+        let mut tarn = tab.tarn().borrow_mut();
         let Some(state) = tarn.worlds.get_mut(world) else { return };
         if let Some((owed, stale)) = state.waiting.get_mut(&target)
             && *owed > 0
@@ -289,7 +332,7 @@ fn register_in(tab: &Rc<Tab>, host: &BrowserHost, target: Target, world: &World)
         call_in(tab, host, target.clone().as_deref(), ADD_SCRIPT, &params, move |result| {
             let Some(tab) = weak.upgrade() else { return };
             let identifier = string_at(result, &["identifier"]);
-            let done = tab.tarn.borrow_mut().worlds.get_mut(&world).filter(|s| s.generation == generation).and_then(|s| s.added(&target, identifier.clone()));
+            let done = tab.tarn().borrow_mut().worlds.get_mut(&world).filter(|s| s.generation == generation).and_then(|s| s.added(&target, identifier.clone()));
             let Some(host) = host_of(&tab) else { return };
             match (done, identifier) {
                 (Some(true), _) => register_in(&tab, &host, target, &world),
@@ -303,14 +346,14 @@ fn register_in(tab: &Rc<Tab>, host: &BrowserHost, target: Target, world: &World)
 /// A frame in another process was attached, paused before its first document: it gets the
 /// worlds' bindings and scripts, and attaches its own such frames, before it goes on. Called
 /// after the event's dispatch: a resume sent from inside it is lost and the frame never loads.
-fn attach(tab: &Rc<Tab>, session: &str, params: Option<Value>) {
+fn attach(tab: &Rc<impl Channel>, session: &str, params: Option<Value>) {
     let frame = string_at(params, &["targetInfo", "type"]).as_deref() == Some("iframe");
-    if !tab.tarn.borrow_mut().sessions.start(session, frame) {
+    if !tab.tarn().borrow_mut().sessions.start(session, frame) {
         return;
     }
     let Some(host) = host_of(tab) else { return };
     if frame {
-        let worlds: Vec<World> = tab.tarn.borrow().worlds.keys().cloned().collect();
+        let worlds: Vec<World> = tab.tarn().borrow().worlds.keys().cloned().collect();
         enable_in(tab, &host, Some(session));
         for world in &worlds {
             bind_in(tab, &host, Some(session), world);
@@ -321,9 +364,9 @@ fn attach(tab: &Rc<Tab>, session: &str, params: Option<Value>) {
 }
 
 /// A frame's session ended, and with it the sessions attached through it.
-fn detach(tab: &Tab, params: Option<Value>) {
+fn detach(tab: &impl Channel, params: Option<Value>) {
     let Some(session) = string_at(params, &["sessionId"]) else { return };
-    let mut tarn = tab.tarn.borrow_mut();
+    let mut tarn = tab.tarn().borrow_mut();
     let gone = tarn.sessions.end(session);
     for state in tarn.worlds.values_mut() {
         state.registered.retain(|(t, _)| !gone.contains(t));
@@ -334,12 +377,12 @@ fn detach(tab: &Tab, params: Option<Value>) {
 
 /// A frame is about to navigate: the gate decides now, and the world's scripts follow before
 /// Chromium is answered. A document whose decision has not arrived runs nothing.
-pub(super) fn before_browse(tab: &Rc<Tab>, url: &Url, top: Option<&Url>, main_frame: bool) {
-    let Some(gate) = tab.tarn.borrow().gate.clone() else { return };
+pub(crate) fn before_browse(tab: &Rc<impl Channel>, url: &Url, top: Option<&Url>, main_frame: bool) {
+    let Some(gate) = tab.tarn().borrow().gate.clone() else { return };
     let Some(top) = (if main_frame { Some(url) } else { top }) else { return };
     let frame = FrameNav { url, top, main_frame };
     let changed: Vec<World> = {
-        let mut tarn = tab.tarn.borrow_mut();
+        let mut tarn = tab.tarn().borrow_mut();
         tarn.worlds
             .iter_mut()
             .filter_map(|(world, state)| {
@@ -356,8 +399,8 @@ pub(super) fn before_browse(tab: &Rc<Tab>, url: &Url, top: Option<&Url>, main_fr
 }
 
 /// Whether an extension page view may load `url`: its own origin only, or a blank frame in it.
-pub(super) fn page_allows(tab: &Tab, url: &Url, main_frame: bool) -> Option<bool> {
-    let tarn = tab.tarn.borrow();
+pub(crate) fn page_allows(tab: &impl Channel, url: &Url, main_frame: bool) -> Option<bool> {
+    let tarn = tab.tarn().borrow();
     let spec = tarn.page.as_ref()?;
     Some(crate::tarn_ext::page_loads(url, &spec.origin, main_frame))
 }
@@ -371,7 +414,7 @@ fn int_at(params: Option<Value>, path: &[&str]) -> Option<i32> {
 }
 
 /// The only DevTools events read; others are dropped before their parameters are parsed.
-pub(super) const EVENTS: [&str; 7] = [
+pub(crate) const EVENTS: [&str; 7] = [
     "Page.frameNavigated",
     "Runtime.bindingCalled",
     "Runtime.executionContextCreated",
@@ -382,11 +425,11 @@ pub(super) const EVENTS: [&str; 7] = [
 ];
 
 /// The DevTools events of the page that say where each context is, and the bindings' calls.
-pub(super) fn devtools_event(tab: &Rc<Tab>, method: &str, params: Option<Value>) {
+pub(crate) fn devtools_event(tab: &Rc<impl Channel>, method: &str, params: Option<Value>) {
     match method {
         "Page.frameNavigated" if string_at(params.clone(), &["frame", "parentId"]).is_none() => {
             if let Some(id) = string_at(params, &["frame", "id"]) {
-                tab.tarn.borrow_mut().main_frame = Some(id);
+                tab.tarn().borrow_mut().main_frame = Some(id);
             }
         }
         _ => target_event(tab, None, method, params),
@@ -394,12 +437,12 @@ pub(super) fn devtools_event(tab: &Rc<Tab>, method: &str, params: Option<Value>)
 }
 
 /// An event of an attached frame, with the session it came from.
-pub(super) fn session_event(tab: &Rc<Tab>, message: Value) {
+pub(crate) fn session_event(tab: &Rc<impl Channel>, message: Value) {
     let (Some(session), Some(method)) = (string_at(Some(message.clone()), &["sessionId"]), string_at(Some(message.clone()), &["method"])) else { return };
     target_event(tab, Some(session), &method, value_at(Some(message), &["params"]));
 }
 
-fn target_event(tab: &Rc<Tab>, target: Target, method: &str, params: Option<Value>) {
+fn target_event(tab: &Rc<impl Channel>, target: Target, method: &str, params: Option<Value>) {
     match method {
         "Runtime.bindingCalled" => binding_called(tab, target, params),
         "Runtime.executionContextCreated" => context_created(tab, target, params),
@@ -411,7 +454,7 @@ fn target_event(tab: &Rc<Tab>, target: Target, method: &str, params: Option<Valu
         "Runtime.executionContextsCleared" => forget_contexts(tab, &target, None),
         "Target.attachedToTarget" => {
             let Some(session) = string_at(params.clone(), &["sessionId"]) else { return };
-            tab.tarn.borrow_mut().sessions.announce(session.clone(), target);
+            tab.tarn().borrow_mut().sessions.announce(session.clone(), target);
             let weak = Rc::downgrade(tab);
             super::super::runtime::after(std::time::Duration::ZERO, move || {
                 if let Some(tab) = weak.upgrade() {
@@ -424,7 +467,7 @@ fn target_event(tab: &Rc<Tab>, target: Target, method: &str, params: Option<Valu
     }
 }
 
-fn context_created(tab: &Tab, target: Target, params: Option<Value>) {
+fn context_created(tab: &impl Channel, target: Target, params: Option<Value>) {
     let Some(id) = int_at(params.clone(), &["context", "id"]) else { return };
     let (Some(name), Some(frame)) = (string_at(params.clone(), &["context", "name"]), string_at(params.clone(), &["context", "auxData", "frameId"])) else {
         return;
@@ -432,7 +475,7 @@ fn context_created(tab: &Tab, target: Target, params: Option<Value>) {
     let default = value_at(params.clone(), &["context", "auxData", "isDefault"]).filter(|v| v.get_type() == ValueType::BOOL).is_some_and(|v| v.bool() == 1);
     let isolated = string_at(params.clone(), &["context", "auxData", "type"]).as_deref() == Some("isolated");
     let origin = string_at(params, &["context", "origin"]).and_then(|o| Url::parse(&o).ok()).filter(|u| matches!(u.scheme(), "http" | "https"));
-    let mut tarn = tab.tarn.borrow_mut();
+    let mut tarn = tab.tarn().borrow_mut();
     tarn.contexts_seen += 1;
     let serial = tarn.contexts_seen;
     if default && tarn.page.is_some() {
@@ -447,8 +490,8 @@ fn context_created(tab: &Tab, target: Target, params: Option<Value>) {
     }
 }
 
-fn forget_contexts(tab: &Tab, target: &Target, context: Option<i32>) {
-    let mut tarn = tab.tarn.borrow_mut();
+fn forget_contexts(tab: &impl Channel, target: &Target, context: Option<i32>) {
+    let mut tarn = tab.tarn().borrow_mut();
     let gone = |t: &Target, c: &i32| t == target && context.is_none_or(|x| x == *c);
     tarn.page_contexts.retain(|c, _| !gone(&None, c));
     for state in tarn.worlds.values_mut() {
@@ -458,17 +501,17 @@ fn forget_contexts(tab: &Tab, target: &Target, context: Option<i32>) {
 
 /// `Runtime.bindingCalled`: the world is the binding's, the frame and origin those DevTools gave
 /// the context it was called in; a context DevTools did not report sends nothing.
-fn binding_called(tab: &Rc<Tab>, target: Target, params: Option<Value>) {
+fn binding_called(tab: &Rc<impl Channel>, target: Target, params: Option<Value>) {
     let (Some(name), Some(payload)) = (string_at(params.clone(), &["name"]), string_at(params.clone(), &["payload"])) else { return };
     let Some(context) = int_at(params, &["executionContextId"]) else { return };
     let hello = payload.strip_prefix(HELLO);
-    let page_world = tab.tarn.borrow().page.as_ref().filter(|s| binding(&s.world) == name).map(|s| s.world.clone());
+    let page_world = tab.tarn().borrow().page.as_ref().filter(|s| binding(&s.world) == name).map(|s| s.world.clone());
     if let Some(world) = page_world {
         if target.is_some() {
             return;
         }
         let main = {
-            let tarn = tab.tarn.borrow();
+            let tarn = tab.tarn().borrow();
             tarn.page_contexts.get(&context).is_some_and(|f| tarn.main_frame.as_ref() == Some(f))
         };
         if main && hello.is_none() && payload.starts_with('{') {
@@ -476,10 +519,10 @@ fn binding_called(tab: &Rc<Tab>, target: Target, params: Option<Value>) {
         }
         return;
     }
-    let Some(world) = tab.tarn.borrow().worlds.keys().find(|w| binding(w) == name).cloned() else { return };
+    let Some(world) = tab.tarn().borrow().worlds.keys().find(|w| binding(w) == name).cloned() else { return };
     let mut evaluate = Vec::new();
     let message = {
-        let mut tarn = tab.tarn.borrow_mut();
+        let mut tarn = tab.tarn().borrow_mut();
         let main_frame = tarn.main_frame.clone();
         let Some(state) = tarn.worlds.get_mut(&world) else { return };
         let Some(known) = state.contexts.get_mut(&(target.clone(), context)) else { return };
@@ -504,16 +547,16 @@ fn binding_called(tab: &Rc<Tab>, target: Target, params: Option<Value>) {
     }
 }
 
-fn run_in(tab: &Tab, host: &BrowserHost, target: Option<&str>, context: i32, source: &str) {
+fn run_in(tab: &impl Channel, host: &BrowserHost, target: Option<&str>, context: i32, source: &str) {
     let params = format!("{{\"expression\":{},\"contextId\":{context},\"returnByValue\":true,\"silent\":true}}", js_string(source));
     call_in(tab, host, target, "Runtime.evaluate", &params, |_| {});
 }
 
-pub(super) fn post(tab: &Rc<Tab>, world: &World, frame: Option<FrameId>, json: &str) {
+pub(crate) fn post(tab: &Rc<impl Channel>, world: &World, frame: Option<FrameId>, json: &str) {
     let Some(host) = host_of(tab) else { return };
     let source = crate::tarn_ext::receive(json);
     let contexts: Vec<(Target, i32)> = {
-        let tarn = tab.tarn.borrow();
+        let tarn = tab.tarn().borrow();
         if tarn.page.as_ref().is_some_and(|s| s.world == *world) {
             tarn.page_contexts.iter().filter(|(_, f)| tarn.main_frame.as_ref() == Some(*f)).map(|(c, _)| (None, *c)).collect()
         } else {
@@ -535,10 +578,10 @@ pub(super) fn post(tab: &Rc<Tab>, world: &World, frame: Option<FrameId>, json: &
 /// Runs `run` in the frames it names: in the install's world of the tab's top frame, which
 /// `Page.createIsolatedWorld` makes there (with the binding) when no content script did, and in
 /// the world's contexts in subframes, where its scripts run only behind the shim the gate set up.
-pub(super) fn run(tab: &Rc<Tab>, world: &World, run: &ScriptRun, request: u64) {
+pub(crate) fn run(tab: &Rc<impl Channel>, world: &World, run: &ScriptRun, request: u64) {
     let host = host_of(tab);
     let (frame, subframes) = {
-        let tarn = tab.tarn.borrow();
+        let tarn = tab.tarn().borrow();
         let frame = tarn.main_frame.clone().filter(|_| tarn.worlds.contains_key(world) && run.frames.reaches(FrameId::MAIN));
         let subframes: Vec<(Target, i32, FrameId)> = match tarn.worlds.get(world).filter(|_| run.frames.reaches_subframes()) {
             Some(state) => state
@@ -588,7 +631,7 @@ pub(super) fn run(tab: &Rc<Tab>, world: &World, run: &ScriptRun, request: u64) {
 
 /// Evaluates `scripts` in order in `context` of `target`; `answer` gets the last one's string
 /// value, empty for another value, `None` when it threw.
-fn evaluate_all(tab: &Tab, host: &BrowserHost, target: Option<&str>, context: i32, scripts: Vec<String>, answer: Rc<dyn Fn(Option<String>)>) {
+fn evaluate_all(tab: &impl Channel, host: &BrowserHost, target: Option<&str>, context: i32, scripts: Vec<String>, answer: Rc<dyn Fn(Option<String>)>) {
     let last = scripts.len().saturating_sub(1);
     for (ix, source) in scripts.iter().enumerate() {
         let params = format!("{{\"expression\":{},\"returnByValue\":true,\"silent\":true,\"contextId\":{context}}}", js_string(source));
@@ -606,19 +649,19 @@ fn evaluate_all(tab: &Tab, host: &BrowserHost, target: Option<&str>, context: i3
 }
 
 /// The browser of an extension page view was made: it alone may load its origin.
-pub(super) fn page_created(tab: &Tab, browser: &Browser) {
-    if let Some(spec) = tab.tarn.borrow().page.as_ref() {
+pub(crate) fn page_created(tab: &impl Channel, browser: &Browser) {
+    if let Some(spec) = tab.tarn().borrow().page.as_ref() {
         PAGE_BROWSERS.lock().unwrap_or_else(PoisonError::into_inner).insert(browser.identifier(), spec.origin.clone());
     }
 }
 
-pub(super) fn page_closed(browser: &Browser) {
+pub(crate) fn page_closed(browser: &Browser) {
     PAGE_BROWSERS.lock().unwrap_or_else(PoisonError::into_inner).remove(&browser.identifier());
 }
 
 /// Serves an extension page view's own origin from its profile's handler, off the UI thread, to
 /// that view's browser only: the request context is the profile's, shared with its web tabs.
-pub(super) fn register_scheme(context: &mut RequestContext, spec: &PageSpec) {
+pub(crate) fn register_scheme(context: &mut RequestContext, spec: &PageSpec) {
     let mut factory = TarnSchemeFactory::new(spec.origin.clone(), spec.resources.clone());
     context.register_scheme_handler_factory(Some(&CefString::from(SCHEME)), Some(&CefString::from(spec.origin.as_str())), Some(&mut factory));
 }

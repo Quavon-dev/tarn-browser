@@ -21,6 +21,7 @@ mod data {
 pub(crate) mod downloads;
 pub(crate) mod filter;
 pub(crate) mod jar;
+pub(crate) mod location;
 #[cfg(windows)]
 mod pump_windows;
 pub(crate) mod runtime;
@@ -31,7 +32,7 @@ mod zone;
 #[cfg(target_os = "macos")]
 pub use data::{clear_cache, clear_cert_decisions, clear_site, wipe};
 pub(crate) use filter::frame_hiding_of;
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 pub use filter::take_blocked;
 #[cfg(windows)]
 pub(crate) use filter::{drop_shield, set_shield_for, shield_for, take_blocked_for};

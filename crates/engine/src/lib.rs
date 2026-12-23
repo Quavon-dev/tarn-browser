@@ -109,7 +109,7 @@ pub use chromium::runtime::set_swipe_navigation;
 pub use data_store::{DataStore, FilterLists, builtin_rules_failed, prepare_builtin_rules};
 #[cfg(windows)]
 pub use data_store_windows::{DataStore, FilterLists, builtin_rules_failed, prepare_builtin_rules};
-pub use events::{Event, Protection};
+pub use events::{Event, HiddenStep, Protection};
 #[cfg(windows)]
 pub use host_windows::{
     Host, MIN_ZOOM, Popup, alert, app_active, app_icon_png, bundle_identifier, input_idle, is_default_browser, local_app_data, make_default_browser,

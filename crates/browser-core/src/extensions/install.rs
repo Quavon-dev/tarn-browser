@@ -78,6 +78,10 @@ pub fn installed_dir(root: &Path, row: &InstalledExtension) -> PathBuf {
     install_dir(root, row.profile_id, &row.install_id).join(version)
 }
 
+pub fn new_id() -> String {
+    uuid::Uuid::new_v4().simple().to_string()
+}
+
 /// A new numbered directory for the install, or for an update of `update_of`.
 pub fn slot(store: &Store, profile_id: Id, root: &Path, update_of: Option<&str>, new_id: impl FnOnce() -> String) -> Result<Slot, String> {
     let rows = store.extensions(profile_id).map_err(|e| e.to_string())?;
@@ -142,17 +146,23 @@ pub fn fetch(net: &dyn Fetch, what: Install, slot: &Slot, revoked: &BTreeSet<(St
         Err(LoadError::Changed) => return refuse("The extension changed while it was unpacked.".to_owned()),
         Err(LoadError::Refused(why)) => return refuse(why),
     };
-    let (apis, sites) = package.manifest.consent();
-    Ok(Fetched::Offer(Offer {
-        unpacked: Box::new(unpacked),
-        name: shown(&package.name),
-        version: shown(&package.manifest.version),
-        description: shown(&package.description),
-        apis,
-        optional: package.manifest.optional_hosts.clone(),
-        sites,
-        servers: package.manifest.server_patterns(),
-    }))
+    Ok(Fetched::Offer(Offer::of(unpacked, &package)))
+}
+
+impl Offer {
+    pub fn of(unpacked: Unpacked, package: &tarn_ext::Package) -> Offer {
+        let (apis, sites) = package.manifest.consent();
+        Offer {
+            unpacked: Box::new(unpacked),
+            name: shown(&package.name),
+            version: shown(&package.manifest.version),
+            description: shown(&package.description),
+            apis,
+            optional: package.manifest.optional_hosts.clone(),
+            sites,
+            servers: package.manifest.server_patterns(),
+        }
+    }
 }
 
 /// Waiting for the user's consent.
@@ -189,8 +199,10 @@ impl Pending {
         }
         out.push(format!("Source: {}", self.badge()));
         if !self.apis.is_empty() {
-            out.push(format!("Uses: {}", self.apis.iter().map(|a| tarn_ext::starting(a)).collect::<Vec<_>>().join(", ")));
-            if self.apis.iter().any(|a| tarn_ext::grants::has_switch(a)) {
+            // An install outside Tarn's runtime (`tarn_runtime` off) has no switches for its APIs.
+            let named = |a: &String| if self.row.tarn_runtime { tarn_ext::starting(a) } else { shown(a) };
+            out.push(format!("Uses: {}", self.apis.iter().map(named).collect::<Vec<_>>().join(", ")));
+            if self.row.tarn_runtime && self.apis.iter().any(|a| tarn_ext::grants::has_switch(a)) {
                 out.push(tarn_ext::SWITCH_NOTE.to_owned());
             }
         }

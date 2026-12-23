@@ -462,6 +462,12 @@ fn control(store: &str, id: u64, act: impl FnOnce(&DownloadItemCallback)) {
     }
 }
 
+/// The store of the running download `id`, which is unique across stores.
+#[cfg(target_os = "macos")]
+pub(crate) fn store_of(id: u64) -> Option<String> {
+    DOWNLOADS.with_borrow(|d| d.iter().find(|(_, dl)| dl.id == id).map(|((store, _), _)| store.clone()))
+}
+
 /// `id` is from `Event::DownloadProgress`.
 pub(crate) fn pause(store: &str, id: u64) {
     control(store, id, |c| c.pause());
@@ -484,6 +490,14 @@ pub(crate) fn quit(store: &str) {
     for control in controls {
         control.cancel();
     }
+}
+
+/// `quit` for every store.
+#[cfg(target_os = "macos")]
+pub(crate) fn quit_all() {
+    let mut stores: HashSet<String> = DOWNLOADS.with_borrow(|d| d.keys().map(|(s, _)| s.clone()).collect());
+    stores.extend(HELD.with_borrow(|h| h.keys().map(|(s, _)| s.clone()).collect::<Vec<_>>()));
+    stores.iter().for_each(|s| quit(s));
 }
 
 /// Quarantines the file as WebKit tabs do, and drops the `kMDItemWhereFroms` record Chromium

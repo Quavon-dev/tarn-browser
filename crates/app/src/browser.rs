@@ -439,7 +439,7 @@ pub struct Browser {
     pub(crate) library_closed: Option<std::time::Instant>,
     pub(crate) space_popover: Option<(WindowHandle<crate::spaces::SpacePopover>, WindowHandle<Browser>)>,
     pub(crate) space_closed: Option<std::time::Instant>,
-    pub(crate) samples: crate::memory::Samples,
+    pub(crate) samples: browser_core::memory::Samples,
     pub(crate) new_tab_group: Option<Id>,
     pub(crate) launcher_from: Option<TabKey>,
     pub(crate) quick_link_card: Option<crate::quick_links::LinkCard>,

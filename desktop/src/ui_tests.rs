@@ -167,3 +167,109 @@ fn the_switcher_shows_its_cards_and_a_click_picks_one() {
     settle(&mut rt);
     assert_eq!((rt.state.model.active, rt.state.switcher.is_none()), (Some(key), true));
 }
+
+#[test]
+fn a_bookmark_is_dragged_past_another_and_into_a_folder_and_a_click_opens_it() {
+    use crate::library::Shelf;
+    let mut rt = window(|s| {
+        s.demo_library();
+        s.show_shelf(Shelf::Bookmarks);
+    });
+    let top = |s: &State| s.bookmarks().iter().filter(|b| b.parent_id.is_none()).map(|b| (b.id, b.title.clone())).collect::<Vec<_>>();
+    let marks = top(&rt.state);
+    assert_eq!(marks.len(), 3);
+    let row = |ix: usize| format!("mark-{}-row", marks[ix].0);
+    let (from, to) = (centre(&rt, &row(2)), centre(&rt, &row(1)));
+    drag(&mut rt, from, (to.0, to.1 - 12.0));
+    rt.pointer_up(to.0, to.1 - 12.0);
+    settle(&mut rt);
+    assert_eq!(top(&rt.state).iter().map(|m| m.0).collect::<Vec<_>>(), [marks[0].0, marks[2].0, marks[1].0]);
+    let (from, to) = (centre(&rt, &row(1)), centre(&rt, &row(0)));
+    drag(&mut rt, from, to);
+    rt.pointer_up(to.0, to.1);
+    settle(&mut rt);
+    assert_eq!(rt.state.bookmarks().iter().find(|b| b.id == marks[1].0).unwrap().parent_id, Some(marks[0].0));
+    let (tabs, at) = (rt.state.model.tabs.len(), centre(&rt, &row(2)));
+    rt.pointer_move(at.0, at.1);
+    rt.pointer_down(at.0, at.1);
+    rt.pointer_up(at.0, at.1);
+    settle(&mut rt);
+    assert_eq!((rt.state.model.tabs.len(), rt.state.library.shelf), (tabs + 1, None));
+}
+
+#[test]
+fn a_folder_dragged_onto_another_goes_in_with_its_tabs() {
+    let mut rt = window(|s| {
+        s.new_folder(None);
+        s.end_rename();
+    });
+    let (a, b) = (rt.state.model.folders[0].id, rt.state.model.folders[1].id);
+    let inside = rt.state.model.folder_contents(a).0;
+    assert!(!inside.is_empty());
+    let (from, mut to) = (centre(&rt, &format!("folder-{a}")), centre(&rt, &format!("folder-{b}")));
+    drag(&mut rt, from, to);
+    // Lifted, the folder and its tab left their two rows to the ones below.
+    to.1 -= 2.0 * crate::drag::pitch();
+    rt.pointer_move(to.0, to.1);
+    settle(&mut rt);
+    assert!(rt.find("lifted").is_some());
+    rt.pointer_up(to.0, to.1);
+    settle(&mut rt);
+    let s = &rt.state;
+    assert_eq!(s.model.folders.iter().find(|f| f.id == a).unwrap().parent_id, Some(b));
+    assert_eq!(s.model.folder_contents(b).0, inside, "its tabs went along");
+}
+
+#[test]
+fn a_tab_let_go_outside_the_window_gets_a_window_of_its_own() {
+    let mut rt = window(|s| s.window_for_tests([1280.0, 800.0]));
+    let key = *rt.state.model.ephemeral_keys().first().unwrap();
+    let from = centre(&rt, &row(key));
+    drag(&mut rt, from, (-40.0, 300.0));
+    assert!(rt.find("tear-hint").is_some(), "it says what letting go does");
+    rt.pointer_up(-40.0, 300.0);
+    settle(&mut rt);
+    assert!(rt.state.model.tab(key).is_none());
+    let torn = rt.state.front.clone();
+    rt.state.show(&torn);
+    assert_eq!(rt.state.model.active, Some(key));
+}
+
+#[test]
+fn the_space_card_takes_typing_and_saves() {
+    let mut rt = window(|s| s.edit_space(crate::keys::Command::NewSpace));
+    assert!(rt.find("space-card").is_some());
+    rt.key(KeyEvent::from(Key::Text("Reading".into())));
+    rt.click("colour-teal");
+    rt.click("space-save");
+    settle(&mut rt);
+    assert_eq!((rt.state.current().name.as_str(), rt.state.spaces.len(), rt.state.editor.is_none()), ("Reading", 2, true));
+    assert_eq!(rt.state.model.current_space().unwrap().space.color, "teal");
+}
+
+/// Two real windows of one app: each turn works on its own window's state, both draw, and closing
+/// one leaves the other as it was.
+#[test]
+fn two_windows_draw_their_own_tabs_and_close_apart() {
+    use crate::state::windows;
+    let mut s = crate::state::tests::fresh();
+    s.demo_sidebar();
+    let shown = s.model.active.unwrap();
+    let spec = rune::AppSpec::new("Tarn", windows::SIZE, || unreachable!(), crate::views::view);
+    let app = rune::App::new(spec).init(move || s).turn_scope_with_key(windows::enter, windows::leave).on_close(windows::closed);
+    let mut rt = app.headless_runtime(windows::SIZE, Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt.update(|s, tx| s.open_window(windows::Start::New, tx));
+    rt.frame(1.0 / 60.0);
+    let second = rt.state.front.clone();
+    assert_eq!(rt.shared_window_keys(), [second.as_str()]);
+    let start = rt.with_window(&second, |w| {
+        w.frame(1.0 / 60.0);
+        w.find("start-field").is_some()
+    });
+    assert_eq!(start, Some(true), "the new window shows its start page");
+    rt.update(|s, _| assert_eq!((s.at.as_str(), s.model.active), (windows::MAIN, Some(shown))));
+    assert!(rt.find("start-field").is_none());
+    assert!(rt.request_close_window(&second));
+    rt.update(|s, _| assert_eq!((s.parked.len(), s.model.active), (0, Some(shown))));
+}

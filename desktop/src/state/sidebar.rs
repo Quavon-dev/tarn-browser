@@ -8,7 +8,7 @@ use browser_core::sidebar::{self as core_sidebar, DropAt};
 use browser_core::sidebar_lines::Line;
 use browser_core::undo::Step;
 
-use crate::drag::{Field, TabDrag, Target, Zone};
+use crate::drag::{Field, Held, TabDrag, Target, Zone};
 
 /// What a name field, an icon picker or a menu in the sidebar is about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,11 +38,17 @@ pub struct Bar {
     pub hover_cards: bool,
     pub unread_dots: bool,
     pub dim_sleeping: bool,
+    /// Hover cards show the page as it was last on screen.
+    pub previews: bool,
+    /// The picture on the open card.
+    pub shot: Option<rune::Pixels>,
+    /// The folder whose live source is being asked for.
+    pub live: Option<Id>,
 }
 
 impl Bar {
     pub fn load(disk: &store::Store) -> Bar {
-        use browser_core::prefs::{DIM_SLEEPING, HOVER_CARDS, UNREAD_DOTS};
+        use browser_core::prefs::{DIM_SLEEPING, HOVER_CARDS, PAGE_PREVIEWS, UNREAD_DOTS};
         Bar {
             pinned: Vec::new(),
             tabs: Vec::new(),
@@ -56,6 +62,9 @@ impl Bar {
             hover_cards: HOVER_CARDS.on(disk),
             unread_dots: UNREAD_DOTS.on(disk),
             dim_sleeping: DIM_SLEEPING.on(disk),
+            previews: PAGE_PREVIEWS.on(disk),
+            shot: None,
+            live: None,
         }
     }
 }
@@ -64,6 +73,9 @@ impl State {
     pub(super) fn sync_lines(&mut self) {
         let model = &self.model;
         (self.bar.pinned, self.bar.tabs) = browser_core::sidebar_lines::lines(model, &core_sidebar::sidebar(model, &self.splits));
+        if let Some(peek) = &self.tools.peek {
+            self.bar.tabs.retain(|line| !line.item.holds(peek.key));
+        }
     }
 
     /// Reads the space again after its tabs, folders or groups changed.
@@ -82,6 +94,26 @@ impl State {
 
     // Dragging.
 
+    /// What a dragged folder can aim at: the pinned list without it and what is in it.
+    fn folder_field(&self, id: Id) -> Field {
+        let tree = self.model.folder_contents(id).1;
+        let without = self.bar.pinned.iter().filter(|l| l.folder.is_none_or(|f| !tree.contains(&f))).cloned().collect();
+        let rect = self.zones.iter().find(|(z, _)| *z == Zone::Pinned).map(|(_, r)| *r);
+        Field { lists: rect.map(|r| (Zone::Pinned, r, without)).into_iter().collect(), ..Default::default() }
+    }
+
+    /// The pointer dragging `held` is at `at`.
+    pub fn drag_to(&mut self, held: Held, at: [f32; 2]) {
+        let field = match held {
+            Held::Tab(key) => self.drag_field(key),
+            Held::Folder(id) => self.folder_field(id),
+        };
+        if let Some(d) = self.drag.as_mut().filter(|d| d.held == held) {
+            d.move_to(at);
+            d.aim(&self.model, &field);
+        }
+    }
+
     /// What the drag of `key` can aim at.
     pub fn drag_field(&self, key: TabKey) -> Field {
         let rect = |zone| self.zones.iter().find(|(z, _)| *z == zone).map(|(_, r)| *r);
@@ -89,22 +121,28 @@ impl State {
         let tiles = self.current().tiles.iter().map(|t| t.key).filter(|k| *k != key).collect();
         let lists = [(Zone::Pinned, &self.bar.pinned), (Zone::Tabs, &self.bar.tabs)];
         let page = self.model.active.filter(|a| self.splits.can_join(*a, key)).map(|_| self.bar.page);
-        Field { tiles: rect(Zone::Tiles).map(|r| (r, tiles)), lists: lists.into_iter().filter_map(|(z, l)| Some((z, rect(z)?, without(l)))).collect(), page }
+        let window = self.size().filter(|_| self.tear_off_label(key).is_some());
+        Field { tiles: rect(Zone::Tiles).map(|r| (r, tiles)), lists: lists.into_iter().filter_map(|(z, l)| Some((z, rect(z)?, without(l)))).collect(), page, window }
     }
 
-    /// Lets go of a lifted tab where it aims. A tile another space shows stays as it is.
-    pub fn drop_drag(&mut self, drag: TabDrag) {
-        match drag.target.filter(|_| drag.moves()) {
-            Some(Target::Tile(at)) => self.drop_at(drag.key, at),
-            Some(Target::List(_, aim)) => self.drop_at(drag.key, aim.at()),
-            Some(Target::Page(before)) => {
-                if let Some(active) = self.model.active
-                    && self.splits.join_at(active, drag.key, before)
-                {
-                    self.select_key(drag.key);
+    /// Lets go of what is lifted where it aims. A tile another space shows stays as it is.
+    pub fn drop_drag(&mut self, drag: TabDrag, tx: &mut rune::Tx) {
+        let Some(target) = drag.target.filter(|_| drag.moves()) else { return };
+        match (drag.held, target) {
+            (Held::Tab(key), Target::Tile(at)) => self.drop_at(key, at),
+            (Held::Tab(key), Target::List(_, aim)) => self.drop_at(key, aim.at()),
+            (Held::Tab(key), Target::Page(before)) => {
+                if self.model.active.is_some_and(|active| self.splits.join_at(active, key, before)) {
+                    self.select_key(key);
                 }
             }
-            None => {}
+            (Held::Tab(key), Target::Window) => self.tear_off(key, Some(drag.at), tx),
+            (Held::Folder(id), Target::Folder(aim)) => {
+                let at = aim.at();
+                core_sidebar::move_folder(&mut self.model, &self.core, id, at.parent, at.index);
+                self.sync();
+            }
+            _ => {}
         }
     }
 
@@ -323,7 +361,11 @@ impl State {
 
     /// The tabs on screen: the shown tab, and those split with it.
     pub fn on_screen(&self) -> Vec<TabKey> {
-        browser_core::split::on_screen(self.model.active.and_then(|a| self.splits.of(a)), self.model.active).into_iter().map(|(k, _)| k).collect()
+        browser_core::split::on_screen(self.model.active.and_then(|a| self.splits.of(a)), self.model.active)
+            .into_iter()
+            .map(|(k, _)| k)
+            .chain(self.tools.peek.as_ref().map(|p| p.key))
+            .collect()
     }
 
     /// Splits the shown tab with `key`, or with the tab used last before it.
@@ -390,7 +432,7 @@ impl State {
     pub fn rest_on(&mut self, key: TabKey, inside: bool) {
         let gone = if inside { self.bar.rest.enter(key, std::time::Instant::now()) } else { self.bar.rest.leave(key) };
         if gone {
-            self.bar.card = None;
+            (self.bar.card, self.bar.shot) = (None, None);
         }
     }
 
@@ -402,6 +444,9 @@ impl State {
         let due = self.bar.rest.due(now).filter(|_| self.bar.hover_cards && !busy);
         let card = due.filter(|(k, wait)| wait.is_zero() && self.tab(*k).is_some()).map(|(k, _)| k);
         let mut changed = std::mem::replace(&mut self.bar.card, card) != card;
+        if changed {
+            self.ask_shot();
+        }
         if self.sidebar && self.bar.peek.open {
             self.bar.peek.closed();
             changed = true;
@@ -543,7 +588,7 @@ mod tests {
         let mut d = TabDrag::new(keys[0], Zone::Tabs, 0, 0, [20.0, 200.0], 190.0);
         d.move_to([300.0, 300.0]);
         d.aim(&s.model, &s.drag_field(keys[0]));
-        s.drop_drag(d);
+        s.drop_drag(d, &mut rune::Tx::default());
         assert_eq!(s.on_screen(), [keys[0], keys[1]]);
         assert!(s.drag_field(keys[0]).page.is_none(), "a pane cannot join its own split again");
     }

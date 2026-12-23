@@ -33,7 +33,7 @@ type CreatedHook = Box<dyn FnOnce(Browser)>;
 const ADD_SCRIPT: &str = "Page.addScriptToEvaluateOnNewDocument";
 
 #[path = "tarn.rs"]
-mod tarn;
+pub(crate) mod tarn;
 
 pub(crate) type CertFailure = (Url, crate::cert::Problem, Vec<Vec<u8>>);
 
@@ -323,6 +323,24 @@ pub(crate) fn close_all() {
     }
 }
 
+impl tarn::Channel for Tab {
+    fn tarn(&self) -> &RefCell<tarn::TarnTab> {
+        &self.tarn
+    }
+
+    fn browser_host(&self) -> Option<BrowserHost> {
+        self.browser.borrow().as_ref()?.host()
+    }
+
+    fn event(&self, event: Event) {
+        emit(self, event);
+    }
+
+    fn send(&self, host: &BrowserHost, session: Option<&str>, method: &str, params: &str, reply: Reply) {
+        call_in(self, host, session, method, params, reply);
+    }
+}
+
 /// Sends one DevTools method to the tab's page; `reply` gets the parsed result, or `None`.
 fn call(tab: &Tab, host: &BrowserHost, method: &str, params: &str, reply: impl FnOnce(Option<Value>) + 'static) {
     call_in(tab, host, None, method, params, reply);
@@ -498,7 +516,7 @@ pub(crate) fn decode(data: Option<String>) -> Option<Vec<u8>> {
     (binary.data(Some(&mut bytes), 0) == bytes.len() && !bytes.is_empty()).then_some(bytes)
 }
 
-fn string_at(value: Option<Value>, path: &[&str]) -> Option<String> {
+pub(crate) fn string_at(value: Option<Value>, path: &[&str]) -> Option<String> {
     value_at(value, path).filter(|v| v.get_type() == ValueType::STRING).map(|v| CefString::from(&v.string()).to_string())
 }
 
@@ -554,7 +572,7 @@ pub(crate) fn clear_store_storage(store: &str) {
 
 /// The method of an event, read without parsing the message: DevTools writes it first. `None`
 /// for a reply or another layout, which is parsed.
-fn event_method(message: &[u8]) -> Option<&str> {
+pub(crate) fn event_method(message: &[u8]) -> Option<&str> {
     let rest = message.strip_prefix(b"{\"method\":\"")?;
     std::str::from_utf8(&rest[..rest.iter().position(|b| *b == b'"')?]).ok()
 }
@@ -711,6 +729,7 @@ wrap_load_handler! {
         fn on_load_start(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, _transition_type: TransitionType) {
             let (Some(tab), Some(frame)) = (tab(self.id), frame) else { return };
             if frame.is_main() == 1 {
+                super::location::left(self.id);
                 tab.cert_failure.take();
             }
             // A subframe, often in a renderer of its own, gets its host's list hiding through CEF, which reaches any frame.
@@ -1194,7 +1213,7 @@ fn offer_from_inspector(id: u64, target_url: Option<&CefString>, user_gesture: i
 }
 
 wrap_request_handler! {
-    struct InspectorRequests {
+    pub(crate) struct InspectorRequests {
         id: u64,
     }
 
@@ -1289,7 +1308,7 @@ fn menu_scheme(browser: Option<&Browser>, scheme: ColorVariant) {
 }
 
 wrap_download_handler! {
-    struct NoDownloads;
+    pub(crate) struct NoDownloads;
 
     impl DownloadHandler {
         fn can_download(&self, _browser: Option<&mut Browser>, _url: Option<&CefString>, _request_method: Option<&CefString>) -> i32 {
@@ -1439,10 +1458,16 @@ wrap_permission_handler! {
             1
         }
 
-        fn on_show_permission_prompt(&self, _browser: Option<&mut Browser>, _prompt_id: u64, _requesting_origin: Option<&CefString>, _requested_permissions: u32, callback: Option<&mut PermissionPromptCallback>) -> i32 {
-            if let Some(callback) = callback {
+        fn on_show_permission_prompt(&self, browser: Option<&mut Browser>, _prompt_id: u64, requesting_origin: Option<&CefString>, requested_permissions: u32, callback: Option<&mut PermissionPromptCallback>) -> i32 {
+            let Some(callback) = callback else { return 1 };
+            if !super::location::asked(requested_permissions) {
                 callback.cont(PermissionRequestResult::DISMISS);
+                return 1;
             }
+            let (id, shown, callback) = (self.id, browser.as_deref().cloned(), callback.clone());
+            let site = (string(requesting_origin), page_origin(browser).unwrap_or_default());
+            let mut asking = shown.clone();
+            ask_media(id, asking.as_mut(), requesting_origin, crate::PromptKind::Location, move |ok| super::location::answer(id, shown.as_ref(), site, ok, &callback));
             1
         }
     }
@@ -1873,7 +1898,7 @@ const EXTENSION_GROUPS: i32 = FIRST_EXTENSION + MAX_EXTENSION_ENTRIES as i32;
 const INSERT_SNIPPET: i32 = EXTENSION_GROUPS + MAX_EXTENSION_GROUPS as i32;
 
 /// Where the menu opened, as Chromium reports it; `frame_url` names a subframe only.
-fn menu_context(p: &ContextMenuParams) -> MenuContext {
+pub(crate) fn menu_context(p: &ContextMenuParams) -> MenuContext {
     let url = |s: CefStringUserfree| Url::parse(&CefString::from(&s).to_string()).ok();
     let page = url(p.page_url());
     let frame = url(p.frame_url()).filter(|f| Some(f) != page.as_ref());
@@ -2882,6 +2907,10 @@ impl WebView {
         self.run_isolated_as_gesture(&crate::page_scripts::pick_rect_script(), true, done);
     }
 
+    pub fn stop_picking(&self) {
+        self.run_isolated(crate::page_scripts::STOP_PICKING, |_| {});
+    }
+
     pub fn insert_text(&self, text: &str, done: impl Fn(String) + 'static) {
         if self.lockdown_view() {
             return done(String::new());
@@ -3741,6 +3770,9 @@ impl Drop for WebView {
         }
         self.0.tab.released.set(true);
         super::downloads::forget_frames(self.0.tab.id);
+        if super::runtime::running() {
+            super::location::left(self.0.tab.id);
+        }
         if self.0.visible.get() {
             VISIBLE.set(VISIBLE.get().saturating_sub(1));
         }

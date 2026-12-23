@@ -9,15 +9,15 @@ use browser_core::tabs::TabKey;
 use engine::page_scripts::PipMode;
 use engine::reader::{Article, Block};
 use engine::view_policy::SnapshotArea;
-use rune::{Color, Cursor, Drag, El, FileDialogOptions, Phase, Pixels, ScrollSpec, TextStyle, Tx, col, el, row, spacer, text};
+use rune::{Color, Cursor, Drag, El, FileDialogOptions, Phase, Pixels, Tx, el};
 use store::Id;
 use url::Url;
 
-use crate::design::{Palette, radius, size, space, text as type_};
-use crate::icons::glyph;
-use crate::library::view::pill;
+use crate::design::Palette;
+use crate::picker::Aim;
+use crate::reader::Reader;
 use crate::state::{State, now};
-use crate::web::Msg;
+use crate::web::{Msg, on_view};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shot {
@@ -31,22 +31,31 @@ pub enum Shot {
 /// The page a tool was asked for; its tab may show another once the answer comes.
 #[derive(Clone)]
 pub struct Asked {
-    profile: Id,
-    url: String,
-    title: String,
-    at: i64,
+    pub profile: Id,
+    pub url: String,
+    pub title: String,
+    pub at: i64,
 }
 
 pub enum Answer {
     Article(Asked, String),
     Pip(String),
     Shot(Shot, Asked, Option<Vec<u8>>),
-}
-
-struct Reader {
-    key: TabKey,
-    url: String,
-    article: Article,
+    /// What the user pointed at: an element's selector or its rectangle, empty for nothing.
+    Picked(Aim, Asked, String),
+    /// The page's picture, of which a part was asked for in shares of its width.
+    Cut([f64; 4], Asked, Option<Vec<u8>>),
+    /// Whether a snippet went into a field.
+    Typed(String),
+    /// Esc while a peek is open.
+    Leave,
+    Meet(String),
+    LeftForPip(String),
+    /// Which way a sideways scroll may leave the page.
+    Ways(String),
+    Language(Asked, String, bool),
+    Texts(String),
+    Done,
 }
 
 /// A still of the page and the part of it dragged out so far, in points.
@@ -61,7 +70,14 @@ struct Still {
 
 #[derive(Default)]
 pub struct Tools {
-    reader: Option<Reader>,
+    pub reader: Option<Reader>,
+    pub picking: Option<crate::picker::Picking>,
+    pub peek: Option<crate::peek::Peek>,
+    pub media: crate::media::Media,
+    pub translation: crate::translate::Translating,
+    pub swipe: crate::swipe::Swiping,
+    /// The card picked in the deck, while it is open.
+    pub deck: Option<usize>,
     still: Option<Still>,
     /// A picture on its way to the clipboard, which takes a `Tx`.
     copy: Option<Vec<u8>>,
@@ -69,16 +85,13 @@ pub struct Tools {
     files: HashMap<TabKey, Url>,
 }
 
-const READER_SIZES: [f32; 5] = [15.0, 17.0, 19.0, 22.0, 25.0];
-const READER_SIZE: &str = "desktop.reader_size";
-
 /// Only a web address means something on another device.
 pub fn web_link(url: &str) -> bool {
     url.starts_with("https://") || url.starts_with("http://")
 }
 
 /// The part `[x, y, width, height]` of an RGBA picture, as PNG.
-fn crop((w, h, rgba): &(u32, u32, Vec<u8>), [x, y, cw, ch]: [f64; 4]) -> Option<Vec<u8>> {
+pub fn crop((w, h, rgba): &(u32, u32, Vec<u8>), [x, y, cw, ch]: [f64; 4]) -> Option<Vec<u8>> {
     let (left, top) = ((x.round() as u32).min(*w), (y.round() as u32).min(*h));
     let (cw, ch) = ((cw.round() as u32).min(w - left), (ch.round() as u32).min(h - top));
     let row = |y: u32| {
@@ -91,14 +104,18 @@ fn crop((w, h, rgba): &(u32, u32, Vec<u8>), [x, y, cw, ch]: [f64; 4]) -> Option<
 
 impl State {
     /// The shown tab's page, and what to send an answer about it with.
-    fn asked(&self) -> Option<(TabKey, Asked)> {
+    pub fn asked(&self) -> Option<(TabKey, Asked)> {
         let key = self.model.active?;
+        Some((key, self.asked_of(key)?))
+    }
+
+    pub fn asked_of(&self, key: TabKey) -> Option<Asked> {
         let t = self.model.tab(key)?;
-        Some((key, Asked { profile: self.profile_of(key)?.1, url: t.url.clone(), title: t.title.clone(), at: now() }))
+        Some(Asked { profile: self.profile_of(key)?.1, url: t.url.clone(), title: t.title.clone(), at: now() })
     }
 
     /// Whether the shown page is covered by its article or by a still of it.
-    fn covers(&self, key: TabKey, url: &str) -> bool {
+    pub fn covers(&self, key: TabKey, url: &str) -> bool {
         self.model.active == Some(key) && self.model.tab(key).is_some_and(|t| t.url == url)
     }
 
@@ -106,8 +123,11 @@ impl State {
         self.tools.reader.as_ref().is_some_and(|r| self.covers(r.key, &r.url))
     }
 
-    /// Closes the reader or the still over the page; whether one was open.
+    /// Closes what is over the page or waits for a click in it; whether something did.
     pub fn close_tools(&mut self) -> bool {
+        if self.close_peek() || self.stop_picking().is_some() || self.tools.deck.take().is_some() {
+            return true;
+        }
         let open = self.reading() || self.tools.still.as_ref().is_some_and(|a| self.covers(a.key, &a.asked.url));
         self.tools.reader = None;
         self.tools.still = None;
@@ -135,11 +155,7 @@ impl State {
         let Some(page) = self.pages.get(&key) else { return };
         let send = self.engine.sink(key, Msg::Tool);
         let done = move |answer: String| send(Answer::Pip(answer));
-        if let Some(v) = page.osr() {
-            v.picture_in_picture(done);
-        } else if let Some(v) = page.webkit() {
-            v.picture_in_picture(PipMode::Toggle, done);
-        }
+        on_view!(page, v => v.picture_in_picture(PipMode::Toggle, done));
     }
 
     pub fn capture(&mut self, shot: Shot) {
@@ -168,7 +184,7 @@ impl State {
             Answer::Article(asked, json) => match Article::parse(&json) {
                 Some(article) => {
                     self.close_overlays();
-                    self.tools.reader = Some(Reader { key, url: asked.url, article });
+                    self.tools.reader = Some(Reader::new(key, asked.url, article));
                 }
                 None => self.show_toast("No article found on this page"),
             },
@@ -187,12 +203,23 @@ impl State {
                 }
             }
             Answer::Shot(shot, asked, bytes) => self.save_capture(key.private, shot, asked, bytes),
+            Answer::Picked(aim, asked, picked) => self.picked(key, aim, asked, picked),
+            Answer::Cut(part, asked, bytes) => self.cut_out(key, part, asked, bytes),
+            Answer::Typed(answer) if browser_core::snippets::inserted(&answer) => {}
+            Answer::Typed(_) => self.show_toast(browser_core::snippets::NO_FIELD),
+            Answer::Leave => drop(self.close_peek()),
+            Answer::Meet(chat) => self.heard_meet(key, &chat),
+            Answer::LeftForPip(answer) => self.left_for_pip(key, &answer),
+            Answer::Ways(ways) => self.heard_ways(key, ways),
+            Answer::Language(asked, lang, by_user) => self.heard_language(key, asked, &lang, by_user),
+            Answer::Texts(json) => self.heard_texts(key, &json),
+            Answer::Done => {}
         }
     }
 
     /// Saves a capture to Downloads and lists it there; a picture is also copied, except from a
     /// private space.
-    fn save_capture(&mut self, private: bool, shot: Shot, asked: Asked, bytes: Option<Vec<u8>>) {
+    pub fn save_capture(&mut self, private: bool, shot: Shot, asked: Asked, bytes: Option<Vec<u8>>) {
         let Some(bytes) = bytes else { return self.show_toast("The page could not be captured") };
         let name = browser_core::text::capture_name(&asked.title, Url::parse(&asked.url).ok().as_ref(), if shot == Shot::Pdf { "pdf" } else { "png" });
         let saved = engine::downloads::default_folder().ok_or(std::io::ErrorKind::NotFound.into()).and_then(|dir| capture::save_new(&dir, &name, &bytes));
@@ -211,11 +238,16 @@ impl State {
         self.offer(note, "Show", move |_, _| engine::reveal_in_finder(&path));
     }
 
-    /// What of the tools needs a `Tx`, every frame.
-    pub fn poll_tools(&mut self, tx: &mut Tx) {
+    /// The tools' work of every frame; true when it moved something.
+    pub fn poll_tools(&mut self, tx: &mut Tx) -> bool {
+        self.poll_peek();
+        self.poll_media();
+        self.poll_translation();
+        self.poll_reader(tx);
         if let Some(png) = self.tools.copy.take() {
             tx.copy_formats(rune::ClipboardOffer::new().mime("image/png", png));
         }
+        self.poll_swipe(tx)
     }
 
     pub fn open_file(&mut self, tx: &mut Tx) {
@@ -243,62 +275,24 @@ impl State {
             }
         });
     }
-
-    fn reader_size(&self) -> usize {
-        self.core.disk.setting(READER_SIZE).ok().flatten().and_then(|v| v.parse().ok()).unwrap_or(1usize).min(READER_SIZES.len() - 1)
-    }
-
-    fn step_reader_size(&mut self, by: isize) {
-        let next = self.reader_size().saturating_add_signed(by).min(READER_SIZES.len() - 1);
-        self.core.disk.set_setting(READER_SIZE, &next.to_string()).ok();
-    }
 }
 
 /// What covers the page instead of its view: a shelf of the library, a still to capture a part of,
 /// setup or the page's article.
 pub fn cover(s: &State, p: &Palette) -> Option<El> {
+    if s.tools.deck.is_some() {
+        return crate::swipe::deck(s, p, s.drawn_dark.get());
+    }
+    if let Some(dev) = crate::dev::cover(s, p) {
+        return Some(dev);
+    }
     if let Some(still) = s.tools.still.as_ref().filter(|a| s.covers(a.key, &a.asked.url)) {
         return Some(area(still, p));
     }
     if let Some(shelf) = s.library.shelf {
         return Some(crate::library::view::view(s, shelf, p));
     }
-    crate::settings::welcome::view(s, p).or_else(|| s.reading().then(|| reader(s, s.tools.reader.as_ref(), p)).flatten())
-}
-
-fn reader(s: &State, r: Option<&Reader>, p: &Palette) -> Option<El> {
-    let article = &r?.article;
-    let px = READER_SIZES[s.reader_size()];
-    let bar = row()
-        .h(size::TOOLBAR)
-        .w_full()
-        .px(space::S4)
-        .gap(space::S1)
-        .center_y()
-        .child(spacer())
-        .child(pill("reader-smaller", "Smaller", false, p, |s, _| s.step_reader_size(-1)))
-        .child(pill("reader-larger", "Larger", false, p, |s, _| s.step_reader_size(1)))
-        .child(pill("reader-close", "Done", false, p, |s, tx| {
-            s.toggle_reader();
-            tx.instant();
-        }));
-    let mut words = col()
-        .w_full()
-        .max_w(px * 38.0)
-        .px(space::S7)
-        .pt(space::S6)
-        .pb(64.0)
-        .gap(px * 0.9)
-        .child(text(article.title.clone()).font(TextStyle::new(px * 1.7, 700.0)).color(p.ink).wrap().selectable(true));
-    if !article.byline.is_empty() {
-        words = words.child(text(article.byline.clone()).font(type_::BODY).color(p.ink_faint).wrap());
-    }
-    words = words.children(article.blocks.iter().map(|b| match b {
-        Block::Heading(t) => text(t.clone()).font(TextStyle::new(px * 1.2, 600.0)).color(p.ink).wrap().selectable(true),
-        Block::Paragraph(t) => text(t.clone()).font(TextStyle::new(px, 400.0).lh(px * 1.6)).color(p.ink).wrap().selectable(true),
-    }));
-    let page = col().key("reader-scroll").grow(1.0).w_full().min_h(0.0).items_center().scroll(ScrollSpec::default()).child(words);
-    Some(col().key("reader").label("Reader").grow(1.0).w_full().min_h(0.0).fill(p.card).child(bar).child(page))
+    crate::settings::welcome::view(s, p).or_else(|| s.tools.reader.as_ref().filter(|_| s.reading()).map(|r| crate::reader::view(s, r, p)))
 }
 
 /// The still, dimmed around the part dragged out; letting go saves that part, a click nothing.
@@ -353,26 +347,10 @@ fn area(still: &Still, p: &Palette) -> El {
         }
         None => page = page.child(el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).fill(dim)),
     }
-    page.child(
-        row().key("capture-hint").pin(Some(0.0), Some(space::S5), Some(0.0), None).center().child(
-            row()
-                .h(34.0)
-                .pl(space::S5)
-                .pr(space::S2)
-                .gap(space::S4)
-                .radius(radius::FLOAT)
-                .center_y()
-                .fill(p.float)
-                .border(1.0, p.line)
-                .shadow(6.0, 20.0, p.shadow)
-                .child(glyph("camera", 14.0, p.ink_muted))
-                .child(text(capture::AREA_HINT).font(type_::BODY).color(p.ink))
-                .child(pill("capture-cancel", "Cancel", false, p, |s, tx| {
-                    s.close_tools();
-                    tx.instant();
-                })),
-        ),
-    )
+    page.child(crate::picker::banner("capture-hint", "camera", capture::AREA_HINT, p, |s, tx| {
+        s.close_tools();
+        tx.instant();
+    }))
 }
 
 impl State {
@@ -382,7 +360,7 @@ impl State {
         let Some((key, asked)) = self.asked() else { return };
         let words = "A tarn is a small mountain lake, most often in a hollow a glacier carved out. Its water is cold and clear, and few people ever see it. ";
         let blocks = vec![Block::Paragraph(words.repeat(4)), Block::Heading("Where the name comes from".into()), Block::Paragraph(words.repeat(6))];
-        self.tools.reader = Some(Reader { key, url: asked.url, article: Article { title: "Tarn (lake)".into(), byline: "The lakes desk".into(), blocks } });
+        self.tools.reader = Some(Reader::new(key, asked.url, Article { title: "Tarn (lake)".into(), byline: "The lakes desk".into(), blocks }));
     }
 }
 

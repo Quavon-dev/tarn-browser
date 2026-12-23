@@ -526,6 +526,12 @@ define_class!(
         }
 
         /// The download button of WebKit's PDF viewer: saves the document on screen, with no new request.
+        // `WKUIDelegate`'s own from macOS 27; before that WebKit refuses every page the location.
+        #[unsafe(method(webView:requestGeolocationPermissionForOrigin:initiatedByFrame:decisionHandler:))]
+        fn location_permission(&self, _web_view: &WKWebView, _origin: &WKSecurityOrigin, frame: &WKFrameInfo, handler: &DynBlock<dyn Fn(WKPermissionDecision)>) {
+            self.page_prompt(frame, &NSString::new(), PromptKind::Location, Reply::Permission(handler.copy()));
+        }
+
         #[unsafe(method(_webView:saveDataToFile:suggestedFilename:mimeType:originatingURL:))]
         fn save_data_to_file(&self, web_view: &WKWebView, data: &NSData, name: &NSString, mime: &NSString, url: Option<&NSURL>) {
             if mime.to_string().eq_ignore_ascii_case("application/pdf") {

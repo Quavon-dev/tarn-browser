@@ -71,10 +71,10 @@ impl State {
 
     fn write_import(&mut self, job: &Job, mut read: Box<Read>) -> Result<Stage, data::Refused> {
         // Chromium keeps its own jar; the WebKit one is written by `Core::import`.
-        if Some(job.profile) == self.chromium_owner
+        if let Some(seat) = crate::web::seat(&self.core, job.profile)
             && let Some(Ok(cookies)) = &mut read.cookies
         {
-            engine::osr::import_cookies(cookies.items.iter().cloned().map(|mut c| data::engine_cookie(&mut c)).collect(), now() / 1000);
+            engine::osr::import_cookies(&seat, cookies.items.iter().cloned().map(|mut c| data::engine_cookie(&mut c)).collect(), now() / 1000);
         }
         let report = Rc::new(Cell::new(None));
         let done = report.clone();

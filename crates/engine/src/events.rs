@@ -197,3 +197,35 @@ pub enum Event {
         ctx: Box<crate::tarn_ext::MenuContext>,
     },
 }
+
+/// What an event of a view the user never sees (Browse for Me, a live folder) asks for. Prompts,
+/// pop-ups and everything else are dropped, which declines and refuses them.
+#[derive(Debug, PartialEq)]
+pub enum HiddenStep {
+    Read(Url, String),
+    Rebuild(Url),
+    Skip,
+    Keep,
+}
+
+impl Event {
+    /// Whether this follows a download, which outlives the page and window it began in.
+    pub fn is_download(&self) -> bool {
+        matches!(self, Event::DownloadProgress { .. } | Event::DownloadFinished { .. } | Event::DownloadFailed { .. } | Event::DownloadCancelled(_))
+    }
+
+    /// The step this event of a hidden view asks for; `committed` once its page showed.
+    pub fn hidden_step(self, committed: bool) -> HiddenStep {
+        match self {
+            Event::Finished { url, title, .. } => HiddenStep::Read(url, title),
+            Event::RebuildForLink(url) | Event::ShieldLevelChanged(url) => HiddenStep::Rebuild(url),
+            // A load the next one replaced, or one that became a download.
+            Event::Failed { code: -999 | 102, .. } => HiddenStep::Keep,
+            Event::Failed { .. } | Event::CertificateError { .. } | Event::WebEngineOutdated | Event::ContentProcessTerminated | Event::Closed => {
+                HiddenStep::Skip
+            }
+            Event::Blocked { .. } | Event::AgentHeld(_) | Event::HttpsRefused(_) | Event::WebEngineRequired(_) if !committed => HiddenStep::Skip,
+            _ => HiddenStep::Keep,
+        }
+    }
+}

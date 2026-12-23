@@ -1,13 +1,18 @@
-//! The window's state: the core's spaces and tabs (`browser_core`, kept on disk by `store`), what
+//! The windows' state: the core's spaces and tabs (`browser_core`, kept on disk by `store`), what
 //! each live page reports, and the shell's own UI state. Views read the projection in `spaces`,
 //! which `sync` rebuilds from the core after every change.
 
 mod browsing;
+pub mod extensions;
+pub mod incoming;
+pub mod live;
+pub mod assistant;
 pub mod safety;
 pub mod sidebar;
 mod site;
 pub mod spaces;
 mod tabs;
+pub mod windows;
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -31,23 +36,31 @@ pub enum Layout {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Section {
     General,
+    Themes,
+    Sync,
     Privacy,
     Tabs,
     Search,
+    Extensions,
     Shortcuts,
+    Ai,
     About,
 }
 
 impl Section {
-    pub const ALL: [Section; 6] = [Section::General, Section::Privacy, Section::Tabs, Section::Search, Section::Shortcuts, Section::About];
+    pub const ALL: [Section; 10] = [Section::General, Section::Themes, Section::Privacy, Section::Tabs, Section::Search, Section::Sync, Section::Extensions, Section::Shortcuts, Section::Ai, Section::About];
 
     /// The section's icon and the colour of its tile in the Settings sidebar.
     pub fn icon(self) -> (&'static str, &'static str) {
         match self {
             Section::General => ("gear", "#8E8E93"),
+            Section::Themes => ("palette", "#FF375F"),
+            Section::Sync => ("reload", "#5AC8FA"),
             Section::Privacy => ("shield", "#0A84FF"),
             Section::Tabs => ("layout-grid", "#FF9F0A"),
             Section::Search => ("search", "#30B158"),
+            Section::Ai => ("sparkles", "#FF375F"),
+            Section::Extensions => ("braces", "#5E5CE6"),
             Section::Shortcuts => ("keyboard", "#AF52DE"),
             Section::About => ("info", "#636366"),
         }
@@ -57,25 +70,33 @@ impl Section {
     pub fn keywords(self) -> &'static str {
         match self {
             Section::General => {
-                "appearance theme dark light tabs on top sidebar accent colour density compact toolbar address transparent glass motion default browser profile engine webkit chromium"
+                "appearance theme dark light tabs on top sidebar accent colour density compact toolbar address transparent glass motion default browser profile engine webkit chromium developer tools inspector devtools localhost json measure"
             }
             Section::Privacy => {
-                "shield ads trackers cookies banners youtube pop-ups malware dangerous adult https tracking lockdown strict history clear sites permissions camera microphone zoom muted certificates connections filter lists updates"
+                "passkeys sign-in shield ads trackers cookies banners youtube pop-ups malware dangerous adult https tracking lockdown strict history clear sites permissions camera microphone zoom muted certificates connections filter lists updates"
             }
-            Section::Tabs => "sleep awake archive close unused memory new tab start page",
+            Section::Tabs => "swipe gestures two fingers picture in picture video sleep awake archive close unused memory new tab start page",
             Section::Search => "engine duckduckgo startpage ecosia google brave bing suggestions shortcuts bangs",
+            Section::Extensions => "add-ons addons plugins install github bitwarden servers sites permissions updates",
             Section::Shortcuts => "keyboard hotkeys keys",
-            Section::About => "version licence source code privacy notice imprint",
+            Section::Themes => "theme appearance colours colors gallery backdrop fog search bar effect css github websites reset",
+            Section::Sync => "devices icloud drive google dropbox onedrive syncthing folder passphrase encrypted",
+            Section::Ai => "assistant chat claude openai ollama codex cli api key commands browse for me voice history titles agents mcp control",
+            Section::About => "version licence source code privacy notice imprint update updates nightly restart",
         }
     }
 
     pub fn label(self) -> &'static str {
         match self {
             Section::General => "General",
+            Section::Themes => "Themes",
+            Section::Sync => "Sync",
             Section::Privacy => "Privacy & Shield",
             Section::Tabs => "Tabs",
             Section::Search => "Search",
+            Section::Extensions => "Extensions",
             Section::Shortcuts => "Shortcuts",
+            Section::Ai => "AI",
             Section::About => "About Tarn",
         }
     }
@@ -178,6 +199,8 @@ pub struct Tab {
 pub struct Space {
     pub name: String,
     pub hue: f32,
+    /// The user's own colour, in place of the hue.
+    pub rgb: Option<u32>,
     pub private: bool,
     /// The tiles, the pinned tabs and the other tabs; filled for the current space only.
     pub tiles: Vec<Tab>,
@@ -232,8 +255,36 @@ pub struct State {
     /// The command whose new keys the Settings window is waiting for.
     pub recording: Option<Command>,
     window: store::SavedWindow,
-    pub chromium_owner: Option<Id>,
+    /// The window whose own state is in place now, the others' (`windows`), and the browser window
+    /// and the window of any kind used last.
+    pub at: String,
+    pub parked: HashMap<String, windows::Own>,
+    pub front: String,
+    pub focused: String,
+    windows_opened: u32,
+    /// Whether this window is on screen; the first one stays, hidden, once closed.
+    pub open: bool,
+    /// Where the window stands, until it rested long enough to save.
+    frame: Option<(browser_core::windows::Frame, std::time::Instant)>,
+    placed: bool,
+    /// The stores' change counts this window last read its lists at.
+    seen: (u64, u64),
+    /// Windows of the last run still to open.
+    restore: Vec<store::SavedWindow>,
+    /// Commands picked from the menu bar, for the window they are meant for.
+    pub asked: Vec<(String, Command)>,
+    /// When the user last changed space by hand; schedules wait an hour after it.
+    space_switched_at: Option<i64>,
+    /// When other apps last sent links, so a flood of them is dropped.
+    incoming: Vec<std::time::Instant>,
+    /// Whether macOS opens web links here, and when it was last asked.
+    pub default_browser: Option<(bool, std::time::Instant)>,
+    /// When this window last looked at the spaces' schedules.
+    scheduled: Option<std::time::Instant>,
+    /// The space or profile Delete is asking about.
     pub draft: Option<browser_core::space_card::SpaceDraft>,
+    /// The open card for a space or profile.
+    pub editor: Option<spaces::Editor>,
     pub prompt: Option<(Command, Option<TabKey>)>,
     pub pending_command: Option<Command>,
     typed_address: String,
@@ -248,6 +299,11 @@ pub struct State {
     pub rest: browsing::Rest,
     pub library: crate::library::Library,
     pub tools: crate::tools::Tools,
+    pub dev: crate::dev::Dev,
+    pub themes: crate::themes::Themes,
+    pub backdrop: crate::backdrop::Backdrop,
+    pub updates: crate::updates::Updates,
+    pub folder_sync: crate::folder_sync::Sync,
     history: std::cell::RefCell<Option<HistoryCache>>,
     /// The pointer shape a Chromium page asks for.
     pub cursor: engine::osr::Cursor,
@@ -284,6 +340,12 @@ pub struct State {
     /// Filter-list bundles the worker prepared (`filters::start`).
     pub filters: Option<crate::filters::Worker>,
     pub safety: safety::Safety,
+    pub ext: extensions::Extensions,
+    pub ext_here: extensions::Here,
+    pub assistant: assistant::Assistant,
+    /// What Settings › AI is being told.
+    pub ai: crate::settings::ai::Pane,
+    pub agent: crate::agent::Agent,
 }
 
 /// A profile's history as last read, with the mark of the database's last write it was read at.
@@ -348,6 +410,7 @@ impl State {
             s.open_settings(Section::General);
         }
         if !args.iter().any(|a| a == "--snap") {
+            s.load_themes();
             s.offer_setup();
             for arg in args.iter().filter(|a| a.starts_with("https://") || a.starts_with("http://")) {
                 if let Some(url) = s.to_url(arg) {
@@ -367,14 +430,16 @@ impl State {
         #[cfg(target_os = "macos")]
         engine::prepare_builtin_rules();
         check_chromium(&core);
+        crate::web::default_store(&core);
         let mut model = Model::new(browser_core::settings::live_tabs(&core.disk));
         model.reload_spaces(&core);
-        let window = core.disk.windows().ok().and_then(|v| v.into_iter().next()).unwrap_or_default();
+        let mut saved = core.disk.windows().unwrap_or_default().into_iter();
+        let window = saved.next().unwrap_or_default();
         let ix = model.launch_space(&core, &window);
         model.switch_space(&core, ix);
         let bar = sidebar::Bar::load(&core.disk);
+        let agent = crate::agent::Agent::new(&core.disk);
         let mut s = State {
-            chromium_owner: core.disk.profiles().ok().and_then(|p| p.first().map(|p| p.id)),
             core: Rc::new(core),
             model,
             spaces: Vec::new(),
@@ -407,7 +472,23 @@ impl State {
             recording: None,
             settings_query: TextEdit::new(""),
             window,
+            at: windows::MAIN.into(),
+            parked: HashMap::new(),
+            front: windows::MAIN.into(),
+            focused: windows::MAIN.into(),
+            windows_opened: 0,
+            open: true,
+            frame: None,
+            placed: false,
+            seen: (0, 0),
+            restore: saved.collect(),
+            asked: Vec::new(),
+            space_switched_at: None,
+            incoming: Vec::new(),
+            default_browser: None,
+            scheduled: None,
             draft: None,
+            editor: None,
             prompt: None,
             pending_command: None,
             typed_address: String::new(),
@@ -420,6 +501,11 @@ impl State {
             rest: Default::default(),
             library: Default::default(),
             tools: Default::default(),
+            dev: Default::default(),
+            themes: Default::default(),
+            backdrop: Default::default(),
+            updates: Default::default(),
+            folder_sync: Default::default(),
             history: Default::default(),
             cursor: engine::osr::Cursor::Pointer,
             hover_link: None,
@@ -431,6 +517,11 @@ impl State {
             page_dark: false,
             filters: None,
             safety: Default::default(),
+            ext: Default::default(),
+            ext_here: Default::default(),
+            assistant: Default::default(),
+            ai: Default::default(),
+            agent,
             drag: None,
             zones: Vec::new(),
             splits: Default::default(),
@@ -474,7 +565,8 @@ impl State {
         self.theme = match self.setting("theme").as_deref() {
             Some("light") => Theme::Light,
             Some("dark") => Theme::Dark,
-            _ => Theme::System,
+            Some(_) => Theme::System,
+            None => crate::themes::first_appearance(&self.core.disk),
         };
         self.sidebar = on(self, "sidebar", true);
         if let Some(w) = self.setting("sidebar_width").and_then(|w| w.parse::<f32>().ok()) {
@@ -510,6 +602,7 @@ impl State {
     /// Writes what changed since the last save; called every frame, cheap when nothing did.
     pub fn save_changes(&mut self) {
         self.save_place();
+        self.save_frame();
         if self.resizing {
             return;
         }
@@ -548,15 +641,21 @@ impl State {
             let profile = (space.private, space.space.profile_id);
             self.load_icons(profile);
         }
+        let mut peeked = None;
         let mut spaces = Vec::with_capacity(self.model.spaces.len());
         for (ix, sr) in self.model.spaces.iter().enumerate() {
-            let mut space = Space { name: sr.space.name.clone(), hue: space_hue(&sr.space), private: sr.private, tiles: vec![], pinned: vec![], tabs: vec![] };
+            let mut space = Space { name: sr.space.name.clone(), hue: space_hue(&sr.space), rgb: browser_core::space_card::color_rgb(&sr.space.color, &[]), private: sr.private, tiles: vec![], pinned: vec![], tabs: vec![] };
             if ix == current {
                 let mut tabs: Vec<&store::Tab> = self.model.tabs.iter().collect();
                 tabs.sort_by_key(|t| (t.folder_id.is_some(), t.position));
                 for t in tabs {
                     let key = TabKey { private: sr.private, id: t.id };
                     let tab = self.view_tab(key, t, (sr.private, sr.space.profile_id));
+                    // The sidebar lists a peek only once the user keeps it.
+                    if self.peeks(key) {
+                        peeked = Some(tab);
+                        continue;
+                    }
                     match t.kind {
                         TabKind::Tile => space.tiles.push(tab),
                         TabKind::Pinned => space.pinned.push(tab),
@@ -567,6 +666,9 @@ impl State {
             spaces.push(space);
         }
         self.spaces = spaces;
+        if let Some(peek) = &mut self.tools.peek {
+            peek.tab = peeked;
+        }
         self.sync_lines();
     }
 
@@ -615,7 +717,7 @@ impl State {
     pub fn set_icon(&mut self, key: TabKey, host: &str, png: &[u8]) {
         let Some(profile) = self.profile_of(key) else { return };
         if let Some((w, h, rgba)) = rune::image::png_rgba_bytes(png) {
-            if self.core.keeps_records(profile.0, profile.1) {
+            if self.core.keeps_records(profile.0, profile.1) && self.model.agent_profile.is_none() {
                 self.core.store(profile.0).set_favicon(profile.1, host, png).ok();
             }
             self.icons.insert((profile, host.to_owned()), Pixels::from_rgba(w, h, rgba));
@@ -628,20 +730,17 @@ impl State {
     }
 
     pub fn can_use_chromium(&self, key: TabKey) -> bool {
-        !key.private && self.profile_of(key).is_some_and(|(_, id)| Some(id) == self.chromium_owner)
+        !key.private && self.model.agent_profile.is_none() && self.profile_of(key).is_some_and(|(private, id)| self.core.level(private, id, None) != Some(ShieldLevel::Lockdown))
     }
 
     /// The engine a tab gets: its own choice, else the default; never Chromium in a private space
     /// or for a site at Lockdown.
     pub fn engine_for(&self, key: TabKey, url: &str) -> WebEngine {
-        if key.private || url.starts_with("file:") {
+        // An agent works in WebKit only (`crate::agent`).
+        if key.private || url.starts_with("file:") || self.model.agent_profile.is_some() {
             return WebEngine::WebKit;
         }
         let Some((private, profile)) = self.profile_of(key) else { return WebEngine::WebKit };
-        // Rune’s Chromium context has one data directory. Other profiles need their own WebKit store.
-        if Some(profile) != self.chromium_owner {
-            return WebEngine::WebKit;
-        }
         let tab = self.model.tab(key).and_then(|t| t.web_engine);
         let url = url::Url::parse(url).ok();
         let stale = matches!(self.core.chromium_staleness.get(), browser_core::staleness::Staleness::Unavailable(_));
@@ -662,7 +761,7 @@ impl State {
 
     pub fn tab(&self, key: TabKey) -> Option<&Tab> {
         let s = self.spaces.get(self.model.space_ix)?;
-        s.tiles.iter().chain(&s.pinned).chain(&s.tabs).find(|t| t.key == key)
+        s.tiles.iter().chain(&s.pinned).chain(&s.tabs).chain(self.tools.peek.as_ref().and_then(|p| p.tab.as_ref())).find(|t| t.key == key)
     }
 
     pub fn active_tab(&self) -> Option<&Tab> {
@@ -685,6 +784,10 @@ impl State {
     /// Sets the profile's level; its open pages reload in views built for it.
     pub fn set_shield(&mut self, level: ShieldLevel) {
         let Some((private, id)) = self.model.profile() else { return };
+        if self.model.shield_fixed(private, id) {
+            return self.show_toast("An agent's window stays at Strict");
+        }
+        let was = self.shield();
         if self.core.store(private).set_profile_shield_level(id, level).is_err() {
             return;
         }
@@ -697,14 +800,59 @@ impl State {
         if !private {
             self.save_recent();
         }
-        if !private && Some(id) == self.chromium_owner {
-            crate::web::sync_shield(&self.core, private, id);
+        // Into or out of Lockdown the profile gets another website data store: none on disk in it.
+        if !private && was != level && was.max(level) == ShieldLevel::Lockdown {
+            return self.cross_lockdown(id, level);
         }
-        let keys: Vec<TabKey> = self.pages.keys().copied().filter(|k| self.profile_of(*k) == Some((private, id))).collect();
-        for k in keys {
-            self.drop_page(k);
+        if !private {
+            crate::web::resync_profile(&self.core, id);
         }
+        self.drop_pages_of((private, id));
+    }
+
+    /// Sets the level the user picked; Lockdown, which deletes the profile's cookies and site data,
+    /// asks first.
+    pub fn choose_shield(&mut self, level: ShieldLevel) {
+        use browser_core::profiles::{LOCKDOWN_WIPE, shield_wipes_data};
+        let private = self.model.private();
+        if !shield_wipes_data(level, private, self.shield()) {
+            return self.set_shield(level);
+        }
+        let target = self.model.profile();
+        self.offer(LOCKDOWN_WIPE, "Use Lockdown", move |s: &mut State, _| {
+            if s.model.profile() == target {
+                s.set_shield(level);
+            }
+        });
+        self.hold_toast();
+    }
+
+    fn cross_lockdown(&mut self, id: Id, level: ShieldLevel) {
+        let core = self.core.clone();
+        self.drop_pages_of((false, id));
+        if let Some(old) = core.profiles.borrow_mut().remove(&(false, id)) {
+            // Its downloads go on; WebKit holds their delegate weakly.
+            core.retired_stores.borrow_mut().push(old.data);
+        }
+        if level == ShieldLevel::Lockdown
+            && let Some(data) = crate::web::chromium_data(&core, id)
+        {
+            crate::web::forget_chromium(&core, &data);
+        }
+        self.engine.open_profile(&core, false, id);
+        crate::web::resync_profile(&core, id);
         self.sync();
+    }
+
+    /// Puts a profile's pages to sleep in every window; the ones on screen are made again.
+    pub fn drop_pages_of(&mut self, profile: (bool, Id)) {
+        self.each_window(|s| {
+            let keys: Vec<TabKey> = s.pages.keys().copied().filter(|k| s.profile_of(*k) == Some(profile)).collect();
+            for k in keys {
+                s.drop_page(k);
+            }
+            s.sync();
+        });
     }
 
     /// ⌘T: on the new tab page, its own field takes the typing; elsewhere the new tab popup opens,
@@ -901,6 +1049,11 @@ impl State {
     pub fn submit_prompt(&mut self, value: &str) {
         let prompt = self.prompt;
         match prompt {
+            Some((Command::LiveFolder, _)) => {
+                if !self.make_live(value) {
+                    return self.show_toast(browser_core::live_folder::REFUSED);
+                }
+            }
             Some((c, _)) if !self.save_space(c, value) => return self.show_toast("Check the name and try again"),
             _ => {}
         }
@@ -910,7 +1063,7 @@ impl State {
     }
 
     pub fn close_overlays(&mut self) -> bool {
-        let open = self.command.is_some() || self.address.is_some() || self.menu.is_some() || self.find.is_some();
+        let open = self.editor.take().is_some() || self.command.is_some() || self.address.is_some() || self.menu.is_some() || self.find.is_some();
         self.menu = None;
         self.command = None;
         self.address = None;
@@ -935,6 +1088,12 @@ impl State {
     /// Shows `key`: its page wakes, the least recently used page past the limit sleeps.
     pub fn select_key(&mut self, key: TabKey) {
         self.close_shelf();
+        self.tools.deck = None;
+        if self.peeks(key) {
+            return self.keep_peek(false);
+        }
+        self.close_peek();
+        self.stop_picking();
         self.address = None;
         if self.model.tab(key).is_none() {
             return;
@@ -946,6 +1105,7 @@ impl State {
         self.start.focused = false;
         self.model.active = Some(key);
         self.model.seen();
+        browser_core::live_folder::opened(&mut self.model, &self.core, key);
         let shown = self.on_screen();
         let evicted = self.model.lifecycle.activate_with(&shown, key);
         if self.prefs.sleep_tabs {
@@ -966,6 +1126,7 @@ impl State {
 
     pub fn drop_page(&mut self, key: TabKey) {
         self.pages.remove(&key);
+        self.forget_media(key);
         if let Some(l) = self.live.get_mut(&key) {
             l.loading = false;
             l.applied_url = None;
@@ -980,8 +1141,9 @@ impl State {
         self.address = None;
         self.close_overlays();
         self.model.switch_space(&self.core, ix);
+        self.space_switched_at = Some(now());
         self.burn_left();
-        match self.model.pick(|_| false) {
+        match self.pick_tab() {
             Some(key) => self.select_key(key),
             None => self.sync(),
         }
@@ -1125,6 +1287,7 @@ impl State {
         }
     }
 
+    #[cfg(test)]
     pub fn new_space(&mut self) {
         let Some((private, profile)) = self.model.profile() else { return };
         let name = format!("Space {}", self.model.spaces.len() + 1);
@@ -1165,7 +1328,8 @@ impl State {
 
     /// Notes a page the tab showed in the profile's history, unless the profile keeps none.
     pub fn record_visit(&mut self, key: TabKey, url: &str, title: &str) {
-        if !self.prefs.keep_history || !(url.starts_with("http://") || url.starts_with("https://")) {
+        // What an agent does leaves no history; a peek counts as a visit once the user keeps it.
+        if self.peeks(key) || !self.prefs.keep_history || self.model.agent_profile.is_some() || !(url.starts_with("http://") || url.starts_with("https://")) {
             return;
         }
         let Some((private, profile)) = self.profile_of(key) else { return };
@@ -1194,7 +1358,8 @@ impl State {
         if let Some(cmd) = query.trim_start().strip_prefix('>') {
             let q = cmd.trim().to_lowercase();
             let commands = crate::keys::specs().map(|spec| Action { id: ActionId::Command(spec.command), title: spec.title, keys: "" });
-            return commands.chain(ACTIONS.iter().copied()).filter(|a| a.title.to_lowercase().contains(&q)).map(Pick::Action).collect();
+            let extensions = self.extension_picks().into_iter().filter(|(_, t)| t.to_lowercase().contains(&q)).map(|(pick, title)| Pick::Extension(pick, title));
+            return commands.chain(ACTIONS.iter().copied()).filter(|a| a.title.to_lowercase().contains(&q)).map(Pick::Action).chain(extensions).collect();
         }
         let q = query.trim().to_lowercase();
         let hit = |s: &str| q.is_empty() || s.to_lowercase().contains(&q);
@@ -1233,6 +1398,7 @@ impl State {
             Pick::Tab(k) => self.select_key(k),
             Pick::Text(k, query, _) => self.find_text_in(k, query),
             Pick::Visit(url, _) => self.new_tab(&url),
+            Pick::Extension(pick, _) => self.run_extension(pick),
             Pick::Go(q) => {
                 if let Some(url) = self.to_url(&q) {
                     self.new_tab(&url);
@@ -1242,8 +1408,7 @@ impl State {
             }
             Pick::Action(a) => match a.id {
                 ActionId::Command(c) => self.pending_command = Some(c),
-                ActionId::Shield(level) => self.set_shield(level),
-                ActionId::NewSpace => self.new_space(),
+                ActionId::Shield(level) => self.choose_shield(level),
                 ActionId::SwitchEngine => {
                     if let Some(k) = self.model.active {
                         self.switch_engine(k);
@@ -1261,6 +1426,8 @@ pub enum Pick {
     Text(TabKey, String, String),
     /// A page from history: its address and title.
     Visit(String, String),
+    /// An extension's options or command, and its title.
+    Extension(extensions::ExtensionPick, String),
     Action(Action),
     Go(String),
 }
@@ -1269,7 +1436,6 @@ pub enum Pick {
 pub enum ActionId {
     Command(Command),
     Shield(ShieldLevel),
-    NewSpace,
     SwitchEngine,
 }
 
@@ -1281,7 +1447,6 @@ pub struct Action {
 }
 
 pub const ACTIONS: &[Action] = &[
-    Action { id: ActionId::NewSpace, title: "New Space", keys: "" },
     Action { id: ActionId::SwitchEngine, title: "Reopen Tab in Other Engine", keys: "" },
     Action { id: ActionId::Shield(ShieldLevel::Standard), title: "Shield: Standard", keys: "" },
     Action { id: ActionId::Shield(ShieldLevel::Strict), title: "Shield: Strict", keys: "" },
@@ -1297,6 +1462,13 @@ pub mod tests {
         let dir = std::env::temp_dir().join(format!("tarn-desktop-test-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
         std::fs::create_dir_all(&dir).unwrap();
         State::open(&dir)
+    }
+
+    pub fn new_profile(s: &mut State, name: &str) {
+        s.edit_space(Command::NewProfile);
+        let e = s.editor.as_mut().unwrap();
+        (e.name, e.profile) = (TextEdit::new(name), TextEdit::new(name));
+        s.save_space_card();
     }
 
     #[test]
@@ -1444,8 +1616,10 @@ pub mod tests {
         let mut s = fresh();
         s.new_space();
         s.edit_space(Command::EditSpace);
-        s.draft.as_mut().unwrap().color = "teal".into();
-        s.submit_prompt("Work");
+        let e = s.editor.as_mut().unwrap();
+        e.pick_colour("teal");
+        e.name = TextEdit::new("Work");
+        s.save_space_card();
         assert_eq!(s.current().name, "Work");
         let ix = s.space();
         s.toggle_space_hidden();
@@ -1465,13 +1639,13 @@ pub mod tests {
         let mut s = fresh();
         s.new_tab("https://one.test/");
         let key = s.model.active.unwrap();
-        s.edit_space(Command::NewProfile);
-        s.submit_prompt("Work");
+        new_profile(&mut s, "Work");
         assert_eq!(s.current().name, "Work");
         assert!(s.on_start_page());
         assert!(!s.model.same_profile(&s.core, key, s.space()));
         s.edit_space(Command::EditProfile);
-        s.submit_prompt("Office");
+        s.editor.as_mut().unwrap().profile = TextEdit::new("Office");
+        s.save_space_card();
         assert_eq!(s.core.disk.profile(s.model.profile().unwrap().1).unwrap().name, "Office");
     }
 
@@ -1510,11 +1684,11 @@ pub mod tests {
     #[test]
     fn deleting_a_secondary_profile_drops_its_tabs_and_recent_entries() {
         let mut s = fresh();
-        s.edit_space(Command::NewProfile);
-        s.submit_prompt("Work");
+        new_profile(&mut s, "Work");
         let profile = s.model.profile().unwrap();
         s.new_tab("https://work.test/");
-        assert!(!s.can_use_chromium(s.model.active.unwrap()));
+        let key = s.model.active.unwrap();
+        assert!(s.can_use_chromium(key));
         s.close_active();
         s.edit_space(Command::DeleteProfile);
         s.submit_prompt("Work");

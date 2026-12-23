@@ -14,13 +14,23 @@ description = "Tarn's desktop shell on Rune (macOS, Windows, Linux)"
 name = "tarn-desktop"
 path = "src/main.rs"
 
+[features]
+default = ["translation"]
+# Translating pages on the Mac itself, weakly linked, since the framework came with macOS 15.
+translation = ["engine/translation"]
+# Commands answered by Apple's on-device model; needs a Swift toolchain with FoundationModels.
+foundation-models = ["engine/foundation-models"]
+
 [dependencies]
 rune = { path = "../vendor/rune/crates/rune" }
 engine = { path = "../crates/engine", features = ["chromium"] }
 shield = { path = "../crates/shield" }
 browser-core = { path = "../crates/browser-core" }
+devkit = { path = "../crates/devkit" }
 store = { path = "../crates/store" }
 import = { path = "../crates/import" }
+ai = { path = "../crates/ai" }
+platform = { path = "../crates/platform" }
 url = "=2.5.9"
 rustls = { version = "=0.23.46", default-features = false, features = ["ring"] }
 ureq = { version = "=3.5.2", default-features = false, features = ["rustls-no-provider", "platform-verifier"] }

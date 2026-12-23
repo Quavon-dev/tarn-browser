@@ -1,20 +1,19 @@
-//! Dragging a tab in the sidebar: within its list to reorder it, into another list (the Favorites
-//! tiles, Pinned, the tabs) to change what it is, into or out of a folder or group, or onto the
-//! page to open the two side by side. The rows it passes step aside on springs; the dragged row
-//! follows the pointer exactly. Where it may land is the core's call (`browser_core::sidebar_lines`).
+//! Dragging in the sidebar. A tab moves within its list, into another one (the Favorites tiles,
+//! Pinned, the tabs), into or out of a folder or group, onto the page to open the two side by side,
+//! or out of the window into one of its own; a folder moves among the pinned ones with all it
+//! holds. The rows it passes step aside on springs; the dragged row follows the pointer exactly.
+//! Where it may land is the core's call (`browser_core::sidebar_lines`).
 
 use browser_core::sidebar::DropAt;
-use browser_core::sidebar_lines::{Aim, Line, aim};
+use browser_core::sidebar_lines::{Aim, FolderAim, Line, aim, aim_folder};
 use browser_core::tabs::{Model, TabKey};
-use store::TabKind;
+use store::{Id, TabKind};
 
 use crate::design::size;
 
-/// Between sidebar tabs: a little air, as Aside leaves.
-pub const GAP: f32 = 4.0;
 /// From one tab row to the next.
 pub fn pitch() -> f32 {
-    size::row() + GAP
+    size::row() + size::row_gap()
 }
 /// How far a tab in a folder or group is set in from it.
 pub const INDENT: f32 = 14.0;
@@ -47,15 +46,28 @@ pub enum Target {
     List(Zone, Aim),
     /// Joins the page shown in a split, on its left or not.
     Page(bool),
+    /// A folder's new place among the pinned ones.
+    Folder(FolderAim),
+    /// Let go outside the window: a window of its own.
+    Window,
 }
 
-/// What a drag can aim at, without the dragged tab.
+/// What is being dragged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Held {
+    Tab(TabKey),
+    Folder(Id),
+}
+
+/// What a drag can aim at, without what is dragged.
 #[derive(Default)]
 pub struct Field {
     pub tiles: Option<([f32; 4], Vec<TabKey>)>,
     pub lists: Vec<(Zone, [f32; 4], Vec<Line>)>,
     /// The page's rect, while the tab may join it in a split.
     pub page: Option<[f32; 4]>,
+    /// The window's size, while the tab may leave it.
+    pub window: Option<[f32; 2]>,
 }
 
 /// How many Favorites tiles sit in one row of a sidebar list `width` wide.
@@ -63,14 +75,16 @@ pub fn tile_columns(width: f32, count: usize) -> usize {
     browser_core::tabs::tile_row_sized(width, TILE_GAP, count, size::TILE + 6.0).0
 }
 
-/// A press on a tab, and once it moves past the slop, the drag it became.
+/// A press on a tab or folder, and once it moves past the slop, the drag it became.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TabDrag {
-    pub key: TabKey,
+    pub held: Held,
     pub from: Zone,
     /// Its line in its own list when the press began, and how deep it sat.
     pub index: usize,
     pub depth: usize,
+    /// How many lines go with it: one, or a folder's header and all it lists.
+    pub span: usize,
     /// Where the press began and where the pointer is, in window points.
     pub press: [f32; 2],
     pub at: [f32; 2],
@@ -91,7 +105,40 @@ fn inside(r: [f32; 4], [x, y]: [f32; 2]) -> bool {
 
 impl TabDrag {
     pub fn new(key: TabKey, from: Zone, index: usize, depth: usize, press: [f32; 2], top: f32) -> TabDrag {
-        TabDrag { key, from, index, depth, press, at: press, top0: top, top, left: press[0], size: [0.0, size::row()], lifted: false, target: None }
+        TabDrag {
+            held: Held::Tab(key),
+            from,
+            index,
+            depth,
+            span: 1,
+            press,
+            at: press,
+            top0: top,
+            top,
+            left: press[0],
+            size: [0.0, size::row()],
+            lifted: false,
+            target: None,
+        }
+    }
+
+    /// The drag of a pinned folder that lists `span` lines, its header among them.
+    pub fn folder(id: Id, index: usize, depth: usize, span: usize, press: [f32; 2], top: f32) -> TabDrag {
+        let tab = TabKey { private: false, id: 0 };
+        TabDrag { held: Held::Folder(id), span, ..TabDrag::new(tab, Zone::Pinned, index, depth, press, top) }
+    }
+
+    pub fn tab(&self) -> Option<TabKey> {
+        if let Held::Tab(key) = self.held { Some(key) } else { None }
+    }
+
+    pub fn holds(&self, key: TabKey) -> bool {
+        self.held == Held::Tab(key)
+    }
+
+    /// Whether line `index` of `zone` is inside the lifted folder, and so out of sight.
+    pub fn carries(&self, zone: Zone, index: usize) -> bool {
+        self.lifted && zone == self.from && (self.index + 1..self.index + self.span).contains(&index)
     }
 
     pub fn with_box(self, left: f32, size: [f32; 2]) -> TabDrag {
@@ -129,6 +176,14 @@ impl TabDrag {
     }
 
     fn aimed(&self, model: &Model, field: &Field) -> Option<Target> {
+        if let Held::Folder(id) = self.held {
+            let (_, r, lines) = field.lists.iter().find(|(z, ..)| *z == Zone::Pinned)?;
+            let depth = self.depth as f32 + (self.at[0] - self.press[0]) / INDENT;
+            return aim_folder(model, lines, id, (self.centre_y() - r[1]) / pitch(), depth).map(Target::Folder);
+        }
+        if field.window.is_some_and(|[w, h]| !inside([0.0, 0.0, w, h], self.at)) {
+            return Some(Target::Window);
+        }
         if let Some(r) = field.page.filter(|r| inside(*r, self.at)) {
             return Some(Target::Page(browser_core::split::drops_before((self.at[0] - r[0]) / r[2].max(1.0))));
         }
@@ -154,24 +209,35 @@ impl TabDrag {
             return 0.0;
         }
         let slot = self.slot(zone, index);
-        let opened = matches!(self.target, Some(Target::List(z, Aim::Between(l))) if z == zone && slot >= l.slot);
+        let opened = match self.target {
+            Some(Target::List(z, Aim::Between(l))) => z == zone && slot >= l.slot,
+            Some(Target::Folder(FolderAim::Between { slot: gap, .. })) => zone == Zone::Pinned && slot >= gap,
+            _ => false,
+        };
         (slot as f32 + f32::from(opened) - index as f32) * pitch()
     }
 
-    /// Line `index` of `zone` counted without the dragged one.
+    /// Line `index` of `zone` counted without the dragged ones.
     fn slot(&self, zone: Zone, index: usize) -> usize {
-        index - usize::from(zone == self.from && index > self.index)
+        if zone == self.from && index > self.index { index.saturating_sub(self.span).max(self.index) } else { index }
     }
 
     /// Whether letting go now puts the tab into the folder or group whose header is this line.
     pub fn enters(&self, zone: Zone, index: usize) -> bool {
-        matches!(self.target, Some(Target::List(z, Aim::Into(line, _))) if self.lifted && z == zone && line == self.slot(zone, index))
+        let line = match self.target {
+            Some(Target::List(z, Aim::Into(line, _))) if z == zone => line,
+            Some(Target::Folder(FolderAim::Into { line, .. })) if zone == Zone::Pinned => line,
+            _ => return false,
+        };
+        let own = zone == self.from && (self.index..self.index + self.span).contains(&index);
+        self.lifted && !own && line == self.slot(zone, index)
     }
 
     pub fn aims_at(&self, zone: Zone) -> bool {
         match self.target {
             Some(Target::Tile(_)) => zone == Zone::Tiles,
             Some(Target::List(z, _)) => z == zone,
+            Some(Target::Folder(_)) => zone == Zone::Pinned,
             _ => false,
         }
     }
@@ -180,6 +246,7 @@ impl TabDrag {
     pub fn moves(&self) -> bool {
         match self.target.filter(|_| self.lifted) {
             Some(Target::List(z, Aim::Between(l))) => (z, l.slot, l.depth) != (self.from, self.index, self.depth),
+            Some(Target::Folder(FolderAim::Between { slot, depth, .. })) => (slot, depth) != (self.index, self.depth),
             target => target.is_some(),
         }
     }
@@ -207,6 +274,7 @@ mod tests {
                 (Zone::Tabs, [0.0, 200.0, 200.0, 3.0 * pitch()], vec![tab(2), tab(3)]),
             ],
             page: Some([240.0, 40.0, 600.0, 700.0]),
+            window: Some([1000.0, 800.0]),
         }
     }
 
@@ -254,6 +322,25 @@ mod tests {
     fn over_the_page_it_joins_on_the_side_it_is_let_go() {
         assert_eq!(dragged([300.0, 300.0]).target, Some(Target::Page(true)));
         assert_eq!(dragged([800.0, 300.0]).target, Some(Target::Page(false)));
+    }
+
+    #[test]
+    fn let_go_outside_the_window_it_gets_one_of_its_own() {
+        for at in [[-20.0, 300.0], [500.0, 900.0]] {
+            assert_eq!(dragged(at).target, Some(Target::Window));
+        }
+        let mut d = press();
+        d.move_to([-20.0, 300.0]);
+        d.aim(&Model::new(4), &Field { window: None, ..field() });
+        assert!(matches!(d.target, Some(Target::List(..))), "a tab that must stay aims at the lists");
+    }
+
+    #[test]
+    fn a_dragged_folder_takes_the_lines_it_lists_along() {
+        let mut d = TabDrag::folder(7, 1, 0, 3, [10.0, 200.0], 190.0);
+        d.move_to([10.0, 400.0]);
+        assert!(d.carries(Zone::Pinned, 2) && d.carries(Zone::Pinned, 3) && !d.carries(Zone::Pinned, 4));
+        assert_eq!((d.shift(Zone::Pinned, 0), d.shift(Zone::Pinned, 4), d.shift(Zone::Tabs, 0)), (0.0, -3.0 * pitch(), 0.0));
     }
 
     #[test]

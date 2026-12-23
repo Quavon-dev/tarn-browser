@@ -50,6 +50,16 @@ pub enum LoadError {
     NewerVersion,
 }
 
+impl LoadError {
+    pub fn message(&self) -> &'static str {
+        match self {
+            LoadError::Missing => "This snapshot no longer exists.",
+            LoadError::Unreadable => "This snapshot could not be read.",
+            LoadError::NewerVersion => "This snapshot was saved by a newer version of Tarn.",
+        }
+    }
+}
+
 impl SpaceSnapshot {
     /// The space's unpinned tabs in sidebar order and the groups they are in.
     pub fn capture(store: &Store, space_id: Id) -> Result<Self, store::Error> {

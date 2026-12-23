@@ -66,6 +66,13 @@ impl State {
         self.core.set_switch(switch, on);
     }
 
+    /// Turns a core switch over from the command bar and says how it stands.
+    pub fn flip(&mut self, switch: prefs::Switch, what: &str) {
+        let on = !switch.on(&self.core.disk);
+        self.set_switch(switch, on);
+        self.show_toast(format!("{what} {}", if on { "on" } else { "off" }));
+    }
+
     /// Lets pages rest that were off screen for as long as the setting says; one playing sound
     /// stays awake.
     pub fn rest_pages(&mut self) {

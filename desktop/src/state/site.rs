@@ -126,10 +126,12 @@ impl State {
 
     /// Makes the open pages of `host` again with its new settings.
     fn rebuild_site(&mut self, private: bool, profile: Id, host: &str) {
-        for key in self.matching_pages(TabKey { private, id: 0 }, profile, host) {
-            self.drop_page(key);
-        }
-        self.sync();
+        self.each_window(|s| {
+            for key in s.matching_pages(TabKey { private, id: 0 }, profile, host) {
+                s.drop_page(key);
+            }
+            s.sync();
+        });
     }
 
     /// Asks the current site's pages for a dark appearance, or stops asking.
@@ -173,8 +175,20 @@ impl State {
     pub fn unhide(&mut self, host: &str, selector: &str) {
         let Some((false, profile)) = self.model.profile() else { return };
         if self.core.disk.unzap_element(profile, host, Some(selector)).is_ok() {
-            crate::web::apply_hidden(&self.core, profile);
+            self.restyle(profile);
         }
+    }
+
+    /// Puts the profile's hidden elements and site styles into its open pages.
+    pub fn restyle(&mut self, profile: Id) {
+        crate::web::apply_hidden(&self.core, profile);
+        self.each_window(|s| {
+            for (key, page) in &s.pages {
+                if let Some(v) = page.osr().filter(|_| s.profile_of(*key) == Some((false, profile))) {
+                    crate::web::style(&s.core, profile, &v);
+                }
+            }
+        });
     }
 
     /// Takes away a site's own Shield level from Settings; the profile's pages are made again.
@@ -217,17 +231,16 @@ impl State {
 
     fn override_site(&mut self, private: bool, profile: Id, host: &str, level: Option<ShieldLevel>) {
         let key = TabKey { private, id: 0 };
+        if self.model.shield_fixed(private, profile) {
+            return self.show_toast("An agent's window stays at Strict");
+        }
         if self.core.set_site_override(key.private, profile, host.trim_end_matches('.'), level).is_err() {
             return;
         }
-        if self.core.chromium_profile.get() == Some(profile) && !key.private {
-            crate::web::sync_shield(&self.core, false, profile);
+        if !key.private {
+            crate::web::resync_profile(&self.core, profile);
         }
-        let keys: Vec<_> = self.pages.keys().copied().filter(|k| self.profile_of(*k) == Some((key.private, profile))).collect();
-        for k in keys {
-            self.drop_page(k);
-        }
+        self.drop_pages_of((private, profile));
         self.save_recent();
-        self.sync();
     }
 }

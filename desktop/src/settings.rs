@@ -2,13 +2,15 @@
 //! shows in every browser window at once. A searchable sidebar of sections on the glass, and the
 //! section's settings in rounded cards beside it, as in macOS System Settings.
 
+mod extensions;
 mod protection;
+pub mod ai;
 
 use rune::{
     Color, Cx, El, Mods, PhysicalInput, PhysicalKeyCode, ScrollSpec, SharedWindowSpec, TextStyle, Tx, WindowOptions, col, el, row, spacer, text, text_input,
 };
 
-use crate::design::{Palette, palette, radius, size, space, text as type_};
+use crate::design::{Palette, radius, size, space, text as type_};
 use crate::icons::glyph;
 use crate::keys::{self, Command};
 use shield::ShieldLevel;
@@ -32,18 +34,13 @@ pub fn show(s: &mut State, section: Section, tx: &mut Tx) {
         w.raise();
         return;
     }
-    let spec = SharedWindowSpec::new("settings", "Settings", (860.0, 640.0), view)
+    let spec = SharedWindowSpec::new(crate::state::windows::SETTINGS, "Settings", (860.0, 640.0), view)
+        .poll(crate::poll_settings)
+        .on_focus(crate::state::windows::focused)
+        .on_close(|s, _| s.focused.clone_from(&s.front))
         .options(WindowOptions::default().min_size((680.0, 460.0)).transparent(crate::views::GLASS))
         .centered();
     s.settings_window = Some(tx.open_shared_window(spec));
-}
-
-fn is_dark(s: &State, cx: &Cx<State>) -> bool {
-    match s.theme {
-        Theme::Light => false,
-        Theme::Dark => true,
-        Theme::System => s.dark.unwrap_or_else(|| cx.system_dark()),
-    }
 }
 
 macro_rules! pref_switch {
@@ -54,6 +51,7 @@ macro_rules! pref_switch {
 
 // After the macro it uses.
 mod browsing;
+mod themes;
 pub mod welcome;
 
 const THEMES: &[(Theme, &str)] = &[(Theme::System, "System"), (Theme::Light, "Light"), (Theme::Dark, "Dark")];
@@ -119,7 +117,7 @@ fn nav(s: &State, p: &Palette, lead: f32, dark: bool) -> El {
     let glass = crate::views::GLASS && s.prefs.translucent;
     // The sidebar is glass when the window is, as in System Settings and Aside.
     let nav = col().key("settings-nav").w(220.0).h_full().px(space::S5);
-    let nav = if glass { nav.system_material(crate::design::GLASS_MATERIAL).child(crate::design::glass_layer(dark)) } else { nav.fill(p.backdrop) };
+    let nav = s.grounded(nav, p, dark, glass);
     nav.child(row().h(size::HEADER).pl(lead).window_drag()).child(search).child(list)
 }
 
@@ -128,8 +126,8 @@ fn matches(sec: Section, q: &str) -> bool {
 }
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
-    let dark = is_dark(s, cx);
-    let p = &palette(dark).accented(browser_core::prefs::accent(&s.core.disk));
+    let dark = s.draws_dark(cx.system_dark());
+    let p = &s.palette(dark);
     let lead = cx.chrome_insets().leading;
     let section = s.section;
     let blocks: Vec<El> = match section {
@@ -158,6 +156,10 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                     ],
                     p,
                 ),
+                heading("This profile", p),
+                group(browsing::profile(p), p),
+                heading("Default browser", p),
+                group(vec![browsing::default_browser(s, p)], p),
                 heading("Appearance", p),
                 group(
                     [
@@ -167,9 +169,11 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                     .into_iter()
                     .chain(browsing::appearance(s, p))
                     .chain([
-                        setting_row("Transparent window", "", pref_switch!(s, p, translucent), p),
-                        setting_row("Reduce motion", "", pref_switch!(s, p, reduce_motion), p),
+                        link_row("go-themes", "palette", "Themes, backdrops and effects", "chevron-right", p, |s| s.section = Section::Themes),
+                        setting_row("Transparent window", "", pref_switch!(s, p, translucent).label("Transparent window"), p),
                     ])
+                    .chain(themes::glass(s, p))
+                    .chain([setting_row("Reduce motion", "", pref_switch!(s, p, reduce_motion).label("Reduce motion"), p)])
                     .collect(),
                     p,
                 ),
@@ -183,6 +187,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                     )],
                     p,
                 ),
+                heading("Developer", p),
+                crate::dev::settings(s, p),
             ]
         }
         Section::Privacy => vec![
@@ -190,19 +196,30 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 vec![setting_row(
                     "Shield level",
                     "Strict blocks trackers and upgrades to HTTPS; Lockdown also turns off JavaScript and keeps nothing.",
-                    dropdown("shield", LEVELS, s.shield(), p, |s, v| s.set_shield(v)),
+                    dropdown("shield", LEVELS, s.shield(), p, |s, v| s.choose_shield(v)),
                     p,
                 )],
+                p,
+            ),
+            heading("Sign-in", p),
+            group(
+                vec![{
+                    let on = browser_core::settings::passkeys(&s.core.disk);
+                    let flip = switch("passkeys".into(), on, p, move |s| {
+                        s.core.disk.set_setting(browser_core::settings::PASSKEYS, if on { "off" } else { "on" }).ok();
+                    });
+                    setting_row("Passkeys", browser_core::settings::PASSKEYS_NOTE, flip.label("Passkeys"), p)
+                }],
                 p,
             ),
             heading("History", p),
             group(
                 vec![
-                    setting_row("Keep history", "", pref_switch!(s, p, keep_history), p),
+                    setting_row("Keep history", "", pref_switch!(s, p, keep_history).label("Keep history"), p),
                     setting_row(
                         "Keep Recently Closed after restart",
                         "Save closed web addresses and titles on this device when history is on.",
-                        pref_switch!(s, p, keep_closed),
+                        pref_switch!(s, p, keep_closed).label("Keep Recently Closed after restart"),
                         p,
                     ),
                     setting_row(
@@ -216,9 +233,13 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             ),
         ],
         Section::Tabs => browsing::tabs(s, p),
+        Section::Ai => ai::pane(s, p),
         Section::Search => browsing::search(s, p),
         Section::Shortcuts => vec![shortcuts(s, p)],
-        Section::About => browsing::about(p),
+        Section::Extensions => extensions::blocks(s, dark, p),
+        Section::About => browsing::about(s, p),
+        Section::Themes => themes::blocks(s, dark, p),
+        Section::Sync => crate::folder_sync::settings(s, p),
     };
     let mut content = col().key(format!("settings-{}", section.label())).w_full().max_w(640.0).px(space::S7).pb(space::S7).gap(space::S4);
     for b in blocks {
@@ -243,6 +264,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .child(title)
                 .child(col().grow(1.0).w_full().min_h(0.0).items_center().scroll(ScrollSpec::default()).child(content)),
         )
+        // What a setting has to say or ask shows here too, not only in the browser window.
+        .children(crate::toast::view(s))
         .children(crate::menus::render(s, p, "settings"))
 }
 
@@ -343,7 +366,7 @@ pub fn switch(key: String, on: bool, p: &Palette, flip: impl Fn(&mut State) + 's
         .child(el().size(18.0, 18.0).radius(9.0).fill(Color::WHITE).shadow(1.0, 2.0, p.lift).absolute(if on { 18.0 } else { 2.0 }, 2.0))
 }
 
-fn setting_row(title: &str, note: &str, control: El, p: &Palette) -> El {
+pub fn setting_row(title: &str, note: &str, control: El, p: &Palette) -> El {
     let mut words = col().grow(1.0).shrink().min_w(0.0).gap(space::S1).child(text(title.to_owned()).font(TITLE).color(p.ink));
     if !note.is_empty() {
         words = words.child(text(note.to_owned()).font(type_::LABEL).color(p.ink_faint).wrap());
@@ -352,7 +375,7 @@ fn setting_row(title: &str, note: &str, control: El, p: &Palette) -> El {
 }
 
 /// A rounded card of rows with hairlines between them, as in System Settings.
-fn group(rows: Vec<El>, p: &Palette) -> El {
+pub fn group(rows: Vec<El>, p: &Palette) -> El {
     let mut g = col().w_full().px(space::S5).radius(radius::CARD).fill(p.hover);
     let n = rows.len();
     for (i, r) in rows.into_iter().enumerate() {
@@ -365,7 +388,7 @@ fn group(rows: Vec<El>, p: &Palette) -> El {
 }
 
 /// A heading above a card.
-fn heading(label: &str, p: &Palette) -> El {
+pub fn heading(label: &str, p: &Palette) -> El {
     row().px(space::S2).pt(space::S5).child(text(label.to_owned()).font(STRONG).color(p.ink))
 }
 

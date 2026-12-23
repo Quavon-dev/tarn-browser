@@ -8,7 +8,7 @@
 
 use std::rc::Rc;
 
-use store::{Id, Snippet};
+use store::{Id, Snippet, Store};
 
 use crate::{Core, WebsiteData};
 
@@ -65,6 +65,27 @@ pub fn matching<'a>(query: &str, snippets: &'a [Snippet]) -> Vec<&'a Snippet> {
         .collect();
     found.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.name.cmp(&b.1.name)));
     found.into_iter().map(|(_, s)| s).collect()
+}
+
+/// Saves a new snippet, or the profile's snippet `id` under a name that may be new; what to tell the
+/// user when it cannot. Another snippet's name is refused rather than its text replaced.
+pub fn save(store: &Store, profile: Id, id: Option<Id>, name: &str, body: &str) -> Result<Snippet, String> {
+    let name = name.trim();
+    if !valid_name(name) {
+        return Err(NAME_RULE.into());
+    }
+    if body.trim().is_empty() {
+        return Err("Write the text the snippet inserts.".into());
+    }
+    let all = store.snippets(profile).map_err(|e| e.to_string())?;
+    if all.iter().any(|s| s.name == name && Some(s.id) != id) {
+        return Err(format!("There is already a snippet named {name}."));
+    }
+    let saved = store.save_snippet(profile, name, body).map_err(|_| format!("A snippet holds up to {} KB.", MAX_SNIPPET / 1024))?;
+    if let Some(old) = id.filter(|old| *old != saved.id) {
+        store.delete_snippet(profile, old).ok();
+    }
+    Ok(saved)
 }
 
 /// The first line of `body`, cut for a list row.
@@ -134,6 +155,20 @@ mod tests {
         assert_eq!(core.expand_snippet(p, "hi ;sig").as_deref(), Some("hi Ada"));
         assert!(EXPAND.set(&core.disk, false));
         assert_eq!(core.expand_snippet(p, "hi ;sig"), None);
+    }
+
+    #[test]
+    fn saving_renames_in_place_and_never_replaces_another_snippet() {
+        let store = Store::open_in_memory().unwrap();
+        let p = store.create_profile("P", "u", false).unwrap().id;
+        let sig = save(&store, p, None, " sig ", "Ada").unwrap();
+        let addr = save(&store, p, None, "addr", "Reef Road").unwrap();
+        assert!(save(&store, p, None, "sig", "x").is_err());
+        assert!(save(&store, p, Some(addr.id), "sig", "x").is_err());
+        assert!(save(&store, p, None, "Bad Name", "x").is_err() && save(&store, p, None, "ok", " ").is_err());
+        save(&store, p, Some(sig.id), "sign", "Ada L").unwrap();
+        let names: Vec<_> = store.snippets(p).unwrap().into_iter().map(|s| (s.name, s.body)).collect();
+        assert_eq!(names, [("addr".into(), "Reef Road".into()), ("sign".into(), "Ada L".to_owned())]);
     }
 
     fn snippet(name: &str, body: &str) -> Snippet {

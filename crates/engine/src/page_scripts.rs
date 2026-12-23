@@ -71,6 +71,35 @@ pub fn pick_rect_script() -> String {
     format!("const pickRect = true;\n{PICKER}")
 }
 
+/// Ends a pick that `PICKER` waits for, as Escape does. An async function body for the same world.
+pub const STOP_PICKING: &str = "if (window.tarnPick) window.tarnPick(); return '';";
+
+/// Which way a two-finger sideways scroll may leave the page: "b" for back, "f" for forward, both or
+/// neither, from the first sideways wheel event. A page that handles the scroll itself, one with
+/// room left to scroll that way or one that turns overscroll off keeps it; so does a frame, whose
+/// events never arrive here. An async function body for the engine's isolated world.
+pub const SWIPE_PROBE: &str = r"return await new Promise(resolve => {
+    const finish = way => { clearTimeout(late); removeEventListener('wheel', wheel); resolve(way); };
+    const late = setTimeout(() => finish(''), 700);
+    const wheel = e => {
+        if (!e.isTrusted || Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return;
+        if (e.defaultPrevented) return finish('');
+        let back = true, forward = true;
+        const above = el => el.assignedSlot || el.parentElement || (el.getRootNode() instanceof ShadowRoot ? el.getRootNode().host : null);
+        for (let el = e.composedPath()[0]; el; el = above(el)) {
+            const style = getComputedStyle(el), over = el.scrollWidth - el.clientWidth;
+            if (over > 1 && (el === document.scrollingElement ? style.overflowX !== 'hidden' : /auto|scroll/.test(style.overflowX))) {
+                const left = style.direction === 'rtl' ? over + el.scrollLeft : el.scrollLeft;
+                if (left > 1) back = false;
+                if (left < over - 1) forward = false;
+            }
+            if (style.overscrollBehaviorX !== 'auto') back = forward = false;
+        }
+        finish((back ? 'b' : '') + (forward ? 'f' : ''));
+    };
+    addEventListener('wheel', wheel, { passive: true });
+});";
+
 /// Types `text` into the focused text field of the top document with the editing command the
 /// page's own undo knows, as the user's explicit Insert Snippet; answers "1" when a field had the
 /// focus and "" otherwise (none, read only, or a password field). It listens for nothing. An async

@@ -706,6 +706,11 @@ impl WebView {
         self.read_isolated(&crate::page_scripts::pick_rect_script(), done);
     }
 
+    /// Ends a pick that still waits, as Escape in the page does.
+    pub fn stop_picking(&self) {
+        self.read_isolated(crate::page_scripts::STOP_PICKING, |_| {});
+    }
+
     /// Types `text` into the page's focused field (`page_scripts::insert_text_script`); "1" when
     /// it did, empty otherwise and under Lockdown.
     pub fn insert_text(&self, text: &str, done: impl Fn(String) + 'static) {

@@ -280,6 +280,20 @@ fn key_equivalent(shortcut: &str) -> (String, NSEventModifierFlags) {
 /// Removes the event monitor when dropped.
 pub struct EventMonitor(Retained<AnyObject>);
 
+impl EventMonitor {
+    /// Shows `seen` each of the app's own events of `mask`, which go on unchanged.
+    #[cfg(feature = "chromium")]
+    pub(crate) fn watching(mask: NSEventMask, seen: impl Fn(&NSEvent) + 'static) -> Option<Self> {
+        let handler = RcBlock::new(move |event: NonNull<NSEvent>| -> *mut NSEvent {
+            // SAFETY: AppKit passes a valid event for the duration of the handler.
+            seen(unsafe { event.as_ref() });
+            event.as_ptr()
+        });
+        // SAFETY: as in `on_navigation_buttons`; the handler passes every event on unchanged.
+        unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(mask, &handler) }.map(EventMonitor)
+    }
+}
+
 impl Drop for EventMonitor {
     fn drop(&mut self) {
         // SAFETY: the object was returned by `addLocalMonitorForEventsMatchingMask:handler:`.

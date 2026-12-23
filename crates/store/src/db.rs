@@ -982,6 +982,23 @@ impl Store {
         Ok(())
     }
 
+    /// Moves a folder to `index` among the folders of `parent_id`; refused as `move_folder` is.
+    pub fn move_folder_to(&self, id: Id, parent_id: Option<Id>, index: usize) -> Result<()> {
+        self.batch(|s| {
+            s.move_folder(id, parent_id)?;
+            let mut ids: Vec<Id> = {
+                let space = "space_id = (SELECT space_id FROM folders WHERE id = ?1)";
+                let mut stmt = s.conn.prepare(&format!("SELECT id FROM folders WHERE {space} AND parent_id IS ?2 AND id != ?1 ORDER BY position"))?;
+                stmt.query_map(params![id, parent_id], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?
+            };
+            ids.insert(index.min(ids.len()), id);
+            for (position, folder) in ids.iter().enumerate() {
+                s.conn.execute("UPDATE folders SET position = ?2 WHERE id = ?1", params![folder, position as i64])?;
+            }
+            Ok(())
+        })
+    }
+
     pub fn delete_folder(&self, id: Id) -> Result<()> {
         self.conn.execute("DELETE FROM folders WHERE id = ?1", [id])?;
         Ok(())
@@ -2800,6 +2817,11 @@ impl Store {
             return Err(Error::Invalid("checkpoint busy"));
         }
         Ok(())
+    }
+
+    /// How many rows this store has written so far: another window's lists are stale once it grew.
+    pub fn changes(&self) -> u64 {
+        self.conn.total_changes()
     }
 
     pub fn windows(&self) -> Result<Vec<SavedWindow>> {

@@ -202,11 +202,16 @@ fn sites(s: &State, p: &Palette) -> Vec<El> {
 
 fn connections(s: &State, p: &Palette) -> El {
     let status = s.filters.as_ref().map(|w| w.status.summary()).unwrap_or_default();
-    // This shell has no updater, translation, extension downloads or AI yet; it lists what it does.
-    let listed = settings_layout::connections(&settings_layout::Connections { filters: &status, updates: None, translation: false });
+    let updates = Some((s.updates.available(), privacy::UPDATE_CHECKS.on(&s.core.disk)));
+    let translation = cfg!(all(target_os = "macos", feature = "translation"));
+    let listed = settings_layout::connections(&settings_layout::Connections { filters: &status, updates, translation });
     let rows = listed
         .into_iter()
-        .filter(|c| matches!(c.connection, Connection::FilterUpdates | Connection::SiteIcons))
+        .map(|mut c| {
+            // The shared words name the panes of Tarn's other clients.
+            c.detail = c.detail.replace("in General", "in About").replace("Settings › Extensions & AI", "Settings › AI");
+            c
+        })
         .map(|c| match c.connection {
             Connection::FilterUpdates if shield::update::configured() => {
                 let on = privacy::FILTER_UPDATES.on(&s.core.disk);

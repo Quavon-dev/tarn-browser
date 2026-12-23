@@ -1,7 +1,13 @@
 //! Bookmarks, history, downloads and the import from other browsers: what the shell does with the
 //! core's rules for them. `view` draws them in the card in place of the page.
 
+mod easel;
+pub mod editor;
+pub mod entries;
 mod import;
+mod memory;
+pub mod quick_links;
+pub mod snippets;
 pub mod view;
 
 use std::cell::RefCell;
@@ -23,17 +29,28 @@ pub enum Shelf {
     History,
     Bookmarks,
     Downloads,
+    Notes,
+    Snippets,
+    Easels,
+    Snapshots,
+    Memory,
     Import,
 }
 
 impl Shelf {
-    pub const ALL: [Shelf; 4] = [Shelf::History, Shelf::Bookmarks, Shelf::Downloads, Shelf::Import];
+    pub const ALL: [Shelf; 9] =
+        [Shelf::History, Shelf::Bookmarks, Shelf::Downloads, Shelf::Notes, Shelf::Snippets, Shelf::Easels, Shelf::Snapshots, Shelf::Memory, Shelf::Import];
 
     pub fn label(self) -> &'static str {
         match self {
             Shelf::History => "History",
             Shelf::Bookmarks => "Bookmarks",
             Shelf::Downloads => "Downloads",
+            Shelf::Notes => "Notes",
+            Shelf::Snippets => "Snippets",
+            Shelf::Easels => "Easels",
+            Shelf::Snapshots => "Snapshots",
+            Shelf::Memory => "Memory",
             Shelf::Import => "Import",
         }
     }
@@ -58,15 +75,44 @@ pub struct Transfer {
 /// One line of a shelf, built when what it shows changes.
 pub enum Row {
     Heading(&'static str),
-    Folder { id: Id, title: String, count: usize },
-    Page { url: String, title: String, detail: String, mark: Option<Id> },
+    Folder {
+        id: Id,
+        title: String,
+        count: usize,
+    },
+    Page {
+        url: String,
+        title: String,
+        detail: String,
+        mark: Option<Id>,
+    },
     Transfer(u64),
-    Download { row: store::Download, name: String, note: String, warns: bool, missing: bool },
+    Download {
+        row: store::Download,
+        name: String,
+        note: String,
+        warns: bool,
+        missing: bool,
+    },
     Source(usize),
+    /// A note, snippet, easel or snapshot.
+    Entry {
+        id: Id,
+        title: String,
+        detail: String,
+        icon: &'static str,
+    },
+    /// An open tab and what its page costs.
+    Tab {
+        key: TabKey,
+        url: String,
+        title: String,
+        detail: String,
+    },
     Note(String),
 }
 
-type Stamp = (Shelf, Option<(bool, Id)>, Option<Id>, String, (i64, (i64, i64)), u64, usize);
+type Stamp = (Shelf, Option<(bool, Id)>, Option<Id>, String, (i64, (i64, i64)), u64, (usize, usize));
 /// The menu bar's bookmarks, and its recent pages by title and address.
 type Listed = (Rc<Vec<Bookmark>>, Vec<(String, String)>);
 type Marks = ((bool, Id), (i64, (i64, i64)), Rc<Vec<Bookmark>>);
@@ -92,6 +138,48 @@ pub struct Library {
     menu: Option<Listed>,
     menu_checked: Option<std::time::Instant>,
     archived: Option<std::time::Instant>,
+    /// The note, snippet or quick link being written.
+    pub editing: Option<editor::Editor>,
+    /// Takes an edit that arrives after its field is gone.
+    nowhere: TextEdit,
+    easel: Option<easel::Canvas>,
+    pub memory: memory::Memory,
+    /// The bookmark being dragged in its list.
+    pub drag: Option<MarkDrag>,
+}
+
+/// A bookmark pressed in the list, and once it moved past the slop, the drag it became.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MarkDrag {
+    id: Id,
+    /// Its row when the press began, that row's height and how far the pointer went.
+    index: usize,
+    height: f32,
+    dy: f32,
+    lifted: bool,
+    target: Option<(usize, Place)>,
+}
+
+/// A field holding `text`, all of it selected, ready for typing.
+fn selected(text: String) -> TextEdit {
+    let mut edit = TextEdit::new(text);
+    edit.set_selection(0, edit.text.len());
+    edit.focused = true;
+    edit
+}
+
+impl Library {
+    /// Keeps in place what every window shares (transfers, a running import, the menu bar's lists)
+    /// when the rest changes hands with `other`.
+    pub fn share(&mut self, other: &mut Library) {
+        use std::mem::swap;
+        swap(&mut self.transfers, &mut other.transfers);
+        swap(&mut self.transfers_changed, &mut other.transfers_changed);
+        swap(&mut self.import, &mut other.import);
+        swap(&mut self.menu, &mut other.menu);
+        swap(&mut self.menu_checked, &mut other.menu_checked);
+        swap(&mut self.archived, &mut other.archived);
+    }
 }
 
 impl State {
@@ -165,16 +253,13 @@ impl State {
 
     pub fn rename_mark(&mut self, id: Id) {
         let Some(title) = self.bookmarks().iter().find(|b| b.id == id).map(|b| b.title.clone()) else { return };
-        let mut edit = TextEdit::new(title);
-        edit.set_selection(0, edit.text.len());
-        edit.focused = true;
-        self.library.renaming = Some((id, edit));
+        self.library.renaming = Some((id, selected(title)));
     }
 
     pub fn end_mark_rename(&mut self) {
         let Some((id, edit)) = self.library.renaming.take() else { return };
         let title = browser_core::text::clean_title(&edit.text);
-        if !title.is_empty() {
+        if !title.is_empty() && !self.rename_entry(id, &title) {
             self.core.store(self.model.private()).rename_bookmark(id, &title).ok();
         }
     }
@@ -216,6 +301,46 @@ impl State {
         bookmarks::drop_bookmark(self.core.store(self.model.private()), marks, id, target, place);
     }
 
+    /// A press on a bookmark's row: let go in place it opens, dragged it moves in the list or into
+    /// the folder it is let go on. A searched list has no order to change.
+    pub fn drag_mark(&mut self, id: Id, d: &rune::Drag) -> bool {
+        const SLOP: f32 = 4.0;
+        let row_of = |s: &State, id: Id| s.library.rows.iter().position(|r| r.mark() == Some(id));
+        match d.phase {
+            rune::Phase::Down => {
+                self.library.drag = row_of(self, id).map(|index| MarkDrag { id, index, height: d.h, dy: 0.0, lifted: false, target: None });
+            }
+            rune::Phase::Move => {
+                let ordered = self.library.query.text.trim().is_empty();
+                let last = self.library.rows.len().saturating_sub(1);
+                let Some(m) = self.library.drag.as_mut().filter(|m| m.id == id && ordered) else { return false };
+                m.dy = d.dy;
+                m.lifted |= d.dy.abs() > SLOP;
+                // Where the dragged row's middle is, in rows from the top of the list.
+                let at = (m.index as f32 + 0.5 + d.dy / m.height.max(1.0)).clamp(0.0, last as f32 + 0.999);
+                let over = at as usize;
+                let folder = matches!(self.library.rows.get(over), Some(Row::Folder { .. }));
+                m.target = (m.lifted && over != m.index).then(|| (over, bookmarks::drop_place(folder, false, at.fract())));
+            }
+            rune::Phase::Up => {
+                let Some(m) = self.library.drag.take().filter(|m| m.id == id) else { return false };
+                if !m.lifted {
+                    if let Some(ix) = row_of(self, id).filter(|_| !d.cancelled()) {
+                        self.open_row(ix);
+                    }
+                    return false;
+                }
+                let target = m.target.and_then(|(over, place)| Some((self.library.rows.get(over)?.mark()?, place)));
+                if let Some((target, place)) = target.filter(|_| !d.cancelled()) {
+                    let marks = self.bookmarks();
+                    self.place_mark(&marks, id, target, place);
+                    self.refresh_library();
+                }
+            }
+        }
+        true
+    }
+
     pub fn open_folder(&mut self, folder: Option<Id>) {
         self.library.folder = folder;
         self.library.query = TextEdit::new("");
@@ -227,6 +352,8 @@ impl State {
     pub fn show_shelf(&mut self, shelf: Shelf) {
         self.close_overlays();
         self.start.focused = false;
+        self.leave_editor();
+        self.library.easel = None;
         self.library.shelf = Some(shelf);
         self.library.renaming = None;
         if shelf == Shelf::Import {
@@ -247,10 +374,13 @@ impl State {
 
     /// Puts the page back; whether a shelf was open.
     pub fn close_shelf(&mut self) -> bool {
+        let editing = self.leave_editor();
+        self.library.easel = None;
+        self.library.drag = None;
         self.library.renaming = None;
         self.library.stamp = None;
         self.library.rows.clear();
-        self.library.shelf.take().is_some()
+        self.library.shelf.take().is_some() || editing
     }
 
     /// The newest pages of the profile's history, for the History menu: title and address.
@@ -436,6 +566,7 @@ impl State {
                 crate::refresh_menu(self);
             }
         }
+        self.read_memory();
         import::poll(self) | self.refresh_library()
     }
 
@@ -452,7 +583,7 @@ impl State {
             self.library.query.text.trim().to_owned(),
             store.bookmarks_signature(id).unwrap_or_default(),
             self.library.transfers_changed,
-            self.library.import.sources.len(),
+            (self.library.import.sources.len(), if shelf == Shelf::Memory { self.library.memory.readings } else { 0 }),
         );
         if self.library.stamp.as_ref() == Some(&stamp) {
             return false;
@@ -501,15 +632,24 @@ impl State {
                 rows.extend(self.transfers().filter(|_| query.is_empty()).map(|t| Row::Transfer(t.serial)));
                 rows.extend(core_library::downloads(&self.saved_downloads(), query).map(download_row));
             }
+            Shelf::Notes | Shelf::Snippets | Shelf::Easels | Shelf::Snapshots => rows = self.entry_rows(shelf, query),
+            Shelf::Memory => rows = self.memory_rows(query),
             Shelf::Import => rows.extend((0..self.library.import.sources.len()).map(Row::Source)),
         }
         if rows.is_empty() {
             rows.push(Row::Note(match shelf {
+                // The words above the list say where they are kept instead.
+                shelf if shelf.holds_entries() && self.model.private() => "Nothing is kept from a private space".into(),
                 _ if !query.is_empty() => format!("Nothing found for “{}”", browser_core::text::bounded_title(query)),
                 Shelf::History => "No history yet".into(),
                 Shelf::Bookmarks if self.library.folder.is_some() => "This folder is empty".into(),
                 Shelf::Bookmarks => "No bookmarks yet. Bookmark a page from its menu.".into(),
                 Shelf::Downloads => "No downloads yet".into(),
+                Shelf::Notes => browser_core::notes::EMPTY.into(),
+                Shelf::Snippets => "No snippets yet".into(),
+                Shelf::Easels => browser_core::easel::EMPTY.into(),
+                Shelf::Snapshots => "No snapshots yet".into(),
+                Shelf::Memory => "No open tabs".into(),
                 Shelf::Import => "No supported browser found on this device".into(),
             }));
         }
@@ -539,6 +679,14 @@ impl State {
                 let id = *id;
                 self.open_folder(Some(id));
             }
+            Some(Row::Entry { id, .. }) => {
+                let id = *id;
+                self.open_entry(id);
+            }
+            Some(Row::Tab { key, .. }) => {
+                let key = *key;
+                self.select_key(key);
+            }
             Some(Row::Download { row, missing: false, .. }) => engine::reveal_in_finder(Path::new(&row.path)),
             _ => {}
         }
@@ -547,7 +695,15 @@ impl State {
 
 impl Row {
     fn opens(&self) -> bool {
-        matches!(self, Row::Page { .. } | Row::Folder { .. } | Row::Download { missing: false, .. })
+        matches!(self, Row::Page { .. } | Row::Folder { .. } | Row::Entry { .. } | Row::Tab { .. } | Row::Download { missing: false, .. })
+    }
+
+    /// The bookmark or folder it shows.
+    fn mark(&self) -> Option<Id> {
+        match self {
+            Row::Folder { id, .. } | Row::Page { mark: Some(id), .. } => Some(*id),
+            _ => None,
+        }
     }
 }
 
@@ -593,6 +749,39 @@ impl State {
                 started: at,
             })
             .into();
+    }
+}
+
+impl State {
+    /// One of everything the entry shelves hold, for the headless `--snap` scenes.
+    pub fn demo_entries(&mut self, shelf: Shelf) {
+        self.demo_library();
+        let Some(profile) = self.saved_profile() else { return };
+        let (disk, at) = (&self.core.disk, now());
+        for (title, body) in [("Packing list", "Tent\nStove\nMap of the tarns"), ("", "Ask the hut about beds in March"), ("Reading", "The Living Mountain")] {
+            disk.save_note(profile, None, title, body).ok();
+        }
+        for (name, body) in [("sig", "Best,\nAda"), ("addr", "1 Reef Road, 1010 Vienna")] {
+            disk.save_snippet(profile, name, body).ok();
+        }
+        if let Ok(easel) = disk.save_easel(profile, None, "Trip ideas") {
+            let picture: Vec<u8> = (0..160 * 100).flat_map(|i| [90, 140 + (i / 160) as u8, 170, 255]).collect();
+            if let Ok(png) = rune::image::encode_png_rgba8(160, 100, &picture) {
+                browser_core::easel::add_clip(disk, profile, png, "https://en.wikipedia.org/wiki/Tarn").ok();
+            }
+            browser_core::easel::add_note(disk, profile, easel.id, "Walk in from the north side, the path is drier.").ok();
+        }
+        if let Some(space) = self.model.current_space() {
+            browser_core::snapshot::save(disk, space, "Morning", at);
+        }
+        self.show_shelf(shelf);
+    }
+
+    pub fn demo_quick_links(&mut self) {
+        let profile = self.model.profile();
+        for (title, url) in [("Wikipedia", "https://en.wikipedia.org/"), ("Docs.rs", "https://docs.rs/"), ("Rust", "https://www.rust-lang.org/")] {
+            self.core.edit_quick_links(profile, browser_core::quick_links::Edit::Add { title: title.into(), url: url.into() }).ok();
+        }
     }
 }
 
@@ -689,5 +878,57 @@ mod tests {
         assert!(s.is_bookmarked("https://secret.test/"));
         assert!(s.core.disk.profiles().unwrap().iter().all(|p| s.core.disk.bookmarks(p.id).unwrap().is_empty()));
         assert!(s.import_refused().is_some());
+    }
+
+    #[test]
+    fn a_note_is_saved_when_its_editor_is_left_and_cancel_keeps_the_old_text() {
+        let mut s = fresh("notes");
+        s.new_entry(Shelf::Notes);
+        s.library.editing.as_mut().unwrap().type_in("Trip", "Day 1");
+        s.close_shelf();
+        s.show_shelf(Shelf::Notes);
+        s.open_row(0);
+        s.library.editing.as_mut().unwrap().type_in("Trip", "Day 2");
+        s.leave_editor();
+        let profile = s.saved_profile().unwrap();
+        let notes = s.core.disk.notes(profile).unwrap();
+        assert_eq!(notes.iter().map(|n| (n.title.as_str(), n.body.as_str())).collect::<Vec<_>>(), [("Trip", "Day 2")]);
+        s.delete_entry(notes[0].id);
+        assert!(s.core.disk.notes(profile).unwrap().is_empty());
+        s.new_entry(Shelf::Notes);
+        s.leave_editor();
+        assert!(s.core.disk.notes(profile).unwrap().is_empty(), "an empty note is not kept");
+    }
+
+    #[test]
+    fn a_snapshot_opens_as_a_space_of_its_own_and_a_snippet_expands_in_the_command_bar() {
+        let mut s = fresh("snapshots");
+        s.new_tab("https://one.test/");
+        s.new_entry(Shelf::Snapshots);
+        assert!(s.library.renaming.is_some(), "it is named in its row");
+        s.end_mark_rename();
+        s.refresh_library();
+        s.open_row(0);
+        assert_eq!((s.spaces.len(), s.current().tabs.len()), (2, 1));
+        let profile = s.saved_profile().unwrap();
+        s.core.disk.save_snippet(profile, "gh", "github.com/tarn").unwrap();
+        s.core.snippets_changed();
+        s.open_command();
+        s.command = Some(TextEdit::new(";gh"));
+        s.command.as_mut().unwrap().set_selection(3, 3);
+        s.expand_snippet(|s| s.command.as_mut());
+        assert_eq!(&*s.command.as_ref().unwrap().text, "github.com/tarn");
+    }
+
+    #[test]
+    fn a_private_space_keeps_no_notes_easels_or_quick_links() {
+        let mut s = fresh("private-entries");
+        s.private_space();
+        for shelf in [Shelf::Notes, Shelf::Snippets, Shelf::Easels, Shelf::Snapshots] {
+            s.new_entry(shelf);
+            assert!(s.library.editing.is_none() && s.library.shelf.is_none());
+        }
+        s.add_quick_link();
+        assert!(s.library.editing.is_none());
     }
 }

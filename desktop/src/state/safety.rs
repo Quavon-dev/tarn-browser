@@ -36,6 +36,10 @@ pub enum Offer {
     Popup { url: Url, origin: Option<String> },
     /// A site at Lockdown a Chromium page led to: only the user opens it, in WebKit.
     WebKit(Url),
+    /// Translate the page at the address from this language, on this computer.
+    Translate(String, String),
+    /// Load a translated page again as it was.
+    ShowOriginal,
 }
 
 #[derive(Clone, PartialEq)]
@@ -67,6 +71,11 @@ pub struct TabSafety {
 }
 
 impl TabSafety {
+    /// Whether something waits that only a tab's own card can show.
+    pub fn asks(&self) -> bool {
+        !self.prompts.is_empty() || self.stopped.is_some() || self.external.is_some() || self.notice.as_ref().is_some_and(|n| !matches!(n.offer, Some(Offer::Translate(..))))
+    }
+
     /// The page is gone: its questions are declined.
     pub fn page_gone(&mut self) {
         self.prompts.clear();
@@ -142,6 +151,7 @@ pub fn kind_name(kind: &PromptKind) -> &'static str {
         PromptKind::Camera => "camera",
         PromptKind::Microphone => "microphone",
         PromptKind::CameraAndMicrophone => "camera+microphone",
+        PromptKind::Location => "location",
         PromptKind::Credentials { .. } => "credentials",
         PromptKind::ClientCertificate { .. } => "certificate",
         PromptKind::ExtensionAccess { .. } => "extension",
@@ -264,7 +274,9 @@ impl State {
 
     /// Whether the answer to the question in front may be kept for its site.
     pub fn may_remember(&self) -> bool {
-        self.model.active.zip(self.front_prompt()).is_some_and(|(key, p)| self.prompt_standing(key, p) == Standing::Ask { remember: true })
+        self.model.active.zip(self.front_prompt()).is_some_and(|(key, p)| {
+            matches!(p.kind, PromptKind::ExtensionAccess { .. }) || self.prompt_standing(key, p) == Standing::Ask { remember: true }
+        })
     }
 
     fn queue_prompt(&mut self, key: TabKey, prompt: Prompt) {
@@ -310,6 +322,9 @@ impl State {
         }
         let remember = remember && self.may_remember();
         let Some((key, prompt)) = self.take_prompt() else { return };
+        if remember && matches!(prompt.kind, PromptKind::ExtensionAccess { .. }) {
+            return prompt.remember(accept);
+        }
         if remember && let (Some(kind), Some((private, profile))) = (prompt.kind.permission_key(), self.profile_of(key)) {
             let asked = permission_origin(&prompt.origin, prompt.top_origin.as_deref());
             self.core.set_permission(private, profile, &asked, kind, Some(accept)).ok();
@@ -367,6 +382,8 @@ impl State {
         let Some(offer) = self.safety_mut(key).notice.take().and_then(|n| n.offer) else { return };
         match offer {
             Offer::Open(url) | Offer::WebKit(url) => self.navigate(url.as_str()),
+            Offer::Translate(source, page) => self.start_translation(key, source, page),
+            Offer::ShowOriginal => self.with_page(|p| p.reload()),
             Offer::Popup { url, origin } => {
                 if let Some(origin) = origin.filter(|_| always) {
                     self.set_popups(key, &origin, Some(true));
@@ -392,8 +409,13 @@ impl State {
     /// Keeps or forgets a permission of the current profile.
     pub fn set_permission(&mut self, private: bool, origin: &str, kind: &str, allow: Option<bool>) {
         let Some((_, profile)) = self.model.profile().filter(|(p, _)| *p == private) else { return };
-        if self.core.set_permission(private, profile, origin, kind, allow).is_ok() && kind == POPUPS {
-            crate::web::resync_shield(&self.core);
+        if self.core.set_permission(private, profile, origin, kind, allow).is_err() {
+            return;
+        }
+        match kind {
+            POPUPS => crate::web::resync_shield(&self.core),
+            "location" => engine::osr::forget_locations(),
+            _ => {}
         }
     }
 
@@ -581,8 +603,8 @@ impl State {
         if let Some(rt) = self.core.profiles.borrow().get(&(false, profile)) {
             rt.data.cert_exceptions().set(browser_core::cert_error::exceptions(&self.core.disk, profile));
         }
-        if self.core.chromium_profile.get() == Some(profile) {
-            engine::osr::clear_cert_decisions();
+        if let Some(seat) = crate::web::seat(&self.core, profile) {
+            engine::osr::clear_cert_decisions(&seat);
         }
     }
 

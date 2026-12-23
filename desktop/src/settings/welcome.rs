@@ -126,7 +126,7 @@ fn protection_step(s: &State, p: &Palette) -> El {
                 .label(name)
                 .checked(on)
                 .focusable(true)
-                .on_press(move |s: &mut State| s.set_shield(level))
+                .on_press(move |s: &mut State| s.choose_shield(level))
         })
         .collect();
     levels.push(setting_row(Step::Search.title(), "", dropdown("setup-engine", ENGINE_CHOICES, s.search_engine(), p, |s, v| s.set_search_engine(v)), p));

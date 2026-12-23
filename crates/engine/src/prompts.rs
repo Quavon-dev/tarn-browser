@@ -27,6 +27,8 @@ pub enum PromptKind {
     Camera,
     Microphone,
     CameraAndMicrophone,
+    /// Where the user is, from the system's location service.
+    Location,
     /// HTTP Basic or Digest authentication.
     Credentials {
         realm: String,
@@ -60,6 +62,7 @@ impl PromptKind {
             PromptKind::Camera => Some("camera"),
             PromptKind::Microphone => Some("microphone"),
             PromptKind::CameraAndMicrophone => Some("camera+microphone"),
+            PromptKind::Location => Some("location"),
             PromptKind::ExtensionAccess { .. } => Some("extension"),
             _ => None,
         }

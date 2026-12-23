@@ -67,10 +67,11 @@ const REFUSED: &[&str] = &[
 /// Chromium preferences Tarn holds fixed, by dotted path. CEF's preference API refuses them at run
 /// time, so they are written before Chromium starts. Permissions that ask default to "block", so Chrome
 /// never asks or counts dismissals, and device choosers (USB, HID, serial, Bluetooth) never open.
+/// Location alone is asked for, through Tarn's prompt (`location`).
 const LOCKED: &[(&str, i64)] = &[
     ("profile.cookie_controls_mode", 1),
     ("net.network_prediction_options", 2),
-    ("profile.default_content_setting_values.geolocation", 2),
+    ("profile.default_content_setting_values.geolocation", 3),
     ("profile.default_content_setting_values.notifications", 2),
     ("profile.default_content_setting_values.media_stream_camera", 2),
     ("profile.default_content_setting_values.media_stream_mic", 2),
@@ -105,6 +106,7 @@ fn lock_preferences(preferences: &str) -> String {
         ("download_bubble.partial_view_enabled", false.into()),
         ("autofill.profile_enabled", false.into()),
         ("autofill.credit_card_enabled", false.into()),
+        ("profile.content_settings.exceptions.geolocation", serde_json::json!({})),
     ]);
     for (path, value) in values {
         let (parents, leaf) = path.rsplit_once('.').expect("a dotted path");
@@ -214,7 +216,8 @@ wrap_app! {
             // Chrome moves the disk cache of a profile under `~/Library/Application Support` to
             // `~/Library/Caches`, outside the folder a wipe deletes. With it, each profile's
             // cache is `<root>/<profile folder name>`, which on Windows is the profile folder.
-            line.append_switch_with_value(Some(&CefString::from("disk-cache-dir")), Some(&CefString::from(self.root.as_str())));
+            system_location_only(line);
+line.append_switch_with_value(Some(&CefString::from("disk-cache-dir")), Some(&CefString::from(self.root.as_str())));
             // CEF disables features of its own here, which Chromium's children need.
             let name = CefString::from("disable-features");
             let old = CefString::from(&line.switch_value(Some(&name))).to_string();
@@ -334,6 +337,7 @@ pub(crate) fn quiet_command_line(line: &mut CommandLine, root: &str) {
     for switch in SWITCHES {
         line.append_switch(Some(&CefString::from(*switch)));
     }
+    system_location_only(line);
     line.append_switch_with_value(Some(&CefString::from("disk-cache-dir")), Some(&CefString::from(root)));
     let name = CefString::from("disable-features");
     let old = CefString::from(&line.switch_value(Some(&name))).to_string();
@@ -346,10 +350,10 @@ pub(crate) fn quiet_command_line(line: &mut CommandLine, root: &str) {
     }
 }
 
-/// Writes Tarn's locked preferences into the profile under `root` before Chromium starts.
+/// Writes Tarn's locked preferences into the Chromium profile at `dir` before Chromium opens it.
 #[cfg(target_os = "macos")]
-pub(crate) fn lock_profile(root: &Path) -> bool {
-    write_preferences(&root.join("Default"))
+pub(crate) fn lock_profile(dir: &Path) -> bool {
+    write_preferences(dir)
 }
 
 /// Sets whether pages may ask for a passkey or security key; read when Chromium starts, as CEF
@@ -367,10 +371,25 @@ fn disabled_features(old: &str, time_check: bool) -> String {
     let ours = [
         (cfg!(windows), "BackForwardCache"),
         (!time_check, "NetworkTimeServiceQuerying"),
+        // A page then asks for one kind of location, which `location` answers and takes back.
+        (true, "ApproximateGeolocationPermission"),
         (true, "AimServerRequestOnStartupEnabled,AimServerRequestOnIdentityChangeEnabled,AimUrlNavigationFetchEnabled"),
     ];
     let ours = ours.into_iter().filter_map(|(on, features)| on.then_some(features));
     std::iter::once(old).filter(|old| !old.is_empty()).chain(ours).collect::<Vec<_>>().join(",")
+}
+
+/// Keeps location to the operating system's own service: Chromium's other source sends the Wi-Fi
+/// networks around the user to Google.
+fn system_location_only(line: &mut CommandLine) {
+    let name = CefString::from("enable-features");
+    let old = CefString::from(&line.switch_value(Some(&name))).to_string();
+    let value = enabled_features(&old);
+    line.append_switch_with_value(Some(&name), Some(&CefString::from(value.as_str())));
+}
+
+fn enabled_features(old: &str) -> String {
+    std::iter::once(old).filter(|old| !old.is_empty()).chain(["LocationProviderManager:LocationProviderManagerMode/PlatformOnly"]).collect::<Vec<_>>().join(",")
 }
 
 /// Chooses Chrome's two-finger swipe back and forward for every browser at once. Chrome keeps it
@@ -1039,6 +1058,12 @@ mod tests {
     }
 
     #[test]
+    fn location_never_comes_from_google() {
+        assert_eq!(super::enabled_features(""), "LocationProviderManager:LocationProviderManagerMode/PlatformOnly");
+        assert!(super::enabled_features("CefOwn").starts_with("CefOwn,"));
+    }
+
+    #[test]
     fn tarn_never_adds_a_switch_it_refuses() {
         assert!(SWITCHES.iter().all(|switch| !REFUSED.contains(switch)));
         assert!(REFUSED.iter().all(|switch| !switch.starts_with('-') && *switch == switch.to_ascii_lowercase()));
@@ -1065,6 +1090,8 @@ mod tests {
         assert_eq!((&all["autofill"]["profile_enabled"], &all["autofill"]["credit_card_enabled"]), (&false.into(), &false.into()));
         assert_eq!(parsed(r#"{"profile":{"default_content_setting_values":7}}"#)["profile"]["default_content_setting_values"]["usb_guard"], 2);
         assert_eq!(parsed("")["profile"]["cookie_controls_mode"], 1);
+        let given = parsed(r#"{"profile":{"content_settings":{"exceptions":{"geolocation":{"https://a.test:443,*":{"setting":1}}}}}}"#);
+        assert_eq!(given["profile"]["content_settings"]["exceptions"]["geolocation"], serde_json::json!({}), "Chromium keeps no yes of its own");
         let kept = parsed(r#"{"profile":{"cookie_controls_mode":2,"name":"x"},"other":true}"#);
         assert_eq!(kept["profile"]["cookie_controls_mode"], 1);
         assert_eq!((kept["profile"]["name"].as_str(), kept["other"].as_bool()), (Some("x"), Some(true)));

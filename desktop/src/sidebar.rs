@@ -10,12 +10,12 @@ use rune::{
 use store::TabKind;
 
 use crate::design::{Palette, motion, radius, size, space, text as type_};
-use crate::drag::{GAP, INDENT, TILE_GAP, TabDrag, Target, Zone, tile_columns};
+use crate::drag::{Held, INDENT, TILE_GAP, TabDrag, Target, Zone, tile_columns};
 use crate::icons::glyph;
 use crate::menus::pop;
 use crate::state::sidebar::Subject;
 use crate::state::{State, Tab, colour_hue};
-use crate::views::{button, favicon, key_id, nav_buttons, space_colour};
+use crate::views::{button, favicon, key_id, nav_buttons, space_colour, space_ink};
 
 /// The window's layer the lifted tab is drawn in, above the sidebar's lists and their clips.
 pub const DRAGGED: &str = "dragged-tab";
@@ -123,18 +123,14 @@ fn drag_tab(key: TabKey, zone: Zone, index: usize, depth: usize) -> impl Fn(&mut
         match d.phase {
             Phase::Down => s.drag = Some(TabDrag::new(key, zone, index, depth, at, at[1] - d.start_y).with_box(at[0] - d.start_x, [d.w, d.h])),
             Phase::Move => {
-                let field = s.drag_field(key);
-                if let Some(dr) = s.drag.as_mut().filter(|dr| dr.key == key) {
-                    dr.move_to(at);
-                    dr.aim(&s.model, &field);
-                }
+                s.drag_to(Held::Tab(key), at);
                 tx.animated();
             }
             Phase::Up => {
-                let Some(dr) = s.drag.take().filter(|dr| dr.key == key) else { return };
+                let Some(dr) = s.drag.take().filter(|dr| dr.holds(key)) else { return };
                 if dr.lifted {
                     if !d.cancelled() {
-                        s.drop_drag(dr);
+                        s.drop_drag(dr, tx);
                     }
                     return tx.animated();
                 }
@@ -148,12 +144,45 @@ fn drag_tab(key: TabKey, zone: Zone, index: usize, depth: usize) -> impl Fn(&mut
     }
 }
 
+/// The press on a folder's header: a click folds it, a second one names it, a drag carries it with
+/// all it holds to another place among the pinned ones.
+fn drag_folder(id: store::Id, index: usize, depth: usize) -> impl Fn(&mut State, &mut Drag, &mut Tx) + 'static {
+    move |s: &mut State, d: &mut Drag, tx: &mut Tx| {
+        let at = d.window_point();
+        match d.phase {
+            Phase::Down => {
+                let tail = s.bar.pinned.get(index + 1..).unwrap_or_default();
+                let span = 1 + tail.iter().take_while(|l| l.depth > depth).count();
+                s.drag = Some(TabDrag::folder(id, index, depth, span, at, at[1] - d.start_y).with_box(at[0] - d.start_x, [d.w, d.h]));
+            }
+            Phase::Move => {
+                s.drag_to(Held::Folder(id), at);
+                tx.animated();
+            }
+            Phase::Up => {
+                let Some(dr) = s.drag.take().filter(|dr| dr.held == Held::Folder(id)) else { return };
+                if dr.lifted {
+                    if !d.cancelled() {
+                        s.drop_drag(dr, tx);
+                    }
+                    return tx.animated();
+                }
+                s.toggle_folder(id);
+                if d.clicks == 2 {
+                    s.begin_rename(Subject::Folder(id));
+                }
+            }
+        }
+    }
+}
+
 /// While a row is lifted: a copy of it (`lifted`) follows the pointer above everything in the
 /// window, the others step aside on springs. The row itself stays in its list, unseen, and holds
 /// the drag; let go, it slides from where the copy was to its new place.
-fn drag_pose(s: &State, r: El, key: TabKey, zone: Zone, index: usize, p: &Palette, lifted: impl FnOnce() -> El) -> El {
+fn drag_pose(s: &State, r: El, held: Held, zone: Zone, index: usize, p: &Palette, lifted: impl FnOnce() -> El) -> El {
     let Some(d) = s.drag.filter(|d| d.lifted) else { return r };
-    if d.key != key {
+    if d.held != held {
+        let r = if d.carries(zone, index) { r.opacity(0.0) } else { r };
         return if zone == Zone::Tiles { r } else { r.offset(0.0, d.shift(zone, index)) };
     }
     let (dx, dy) = d.lift_offset();
@@ -166,7 +195,7 @@ fn drag_pose(s: &State, r: El, key: TabKey, zone: Zone, index: usize, p: &Palett
 fn tab_events(r: El, key: TabKey, anchor: String) -> El {
     r.on_layout(move |s: &mut State, r: [f32; 4]| {
         // Drop zones that appear above the dragged row must not pull it from under the pointer.
-        if let Some(d) = s.drag.as_mut().filter(|d| d.key == key) {
+        if let Some(d) = s.drag.as_mut().filter(|d| d.holds(key)) {
             d.top = r[1];
         }
     })
@@ -226,7 +255,7 @@ fn tab_item(s: &State, t: &Tab, zone: Zone, index: usize, depth: usize, p: &Pale
                 .on_press(move |s: &mut State| s.close_tab(key)),
         );
     }
-    drag_pose(s, r, key, zone, index, p, || {
+    drag_pose(s, r, Held::Tab(key), zone, index, p, || {
         sidebar_row("lifted".into(), t.title.clone(), favicon(t, size::FAVICON, p, dark), title(t.title.clone(), on, p), on, p)
     })
 }
@@ -270,7 +299,13 @@ fn split_item(s: &State, keys: &[TabKey], zone: Zone, index: usize, depth: usize
             );
         r = r.child(tab_events(cell, key, id));
     }
+    stepped_aside(s, r, zone, index)
+}
+
+/// A row that is not dragged itself: it makes way, or goes along inside the dragged folder.
+fn stepped_aside(s: &State, r: El, zone: Zone, index: usize) -> El {
     match s.drag.filter(|d| d.lifted) {
+        Some(d) if d.carries(zone, index) => r.opacity(0.0).offset(0.0, d.shift(zone, index)),
         Some(d) => r.offset(0.0, d.shift(zone, index)),
         None => r,
     }
@@ -325,29 +360,28 @@ fn header_item(s: &State, line: &Line, subject: Subject, zone: Zone, index: usiz
             r = r.child(text(count.to_string()).font(type_::LABEL).color(p.ink_faint));
         }
         let turn = if line.open { std::f32::consts::FRAC_PI_2 } else { 0.0 };
-        r = r
-            .child(spacer())
-            .child(
-                el().size(16.0, 16.0)
-                    .center()
-                    .group_opacity(if line.open { 0.0 } else { 0.6 }, 1.0)
-                    .child(glyph("chevron-right", 12.0, p.ink_faint).rotate(turn)),
-            )
-            .on_double_press(move |s: &mut State| s.begin_rename(subject))
-            .on_press(move |s: &mut State| match subject {
-                Subject::Folder(id) => s.toggle_folder(id),
-                Subject::Group(id) => s.toggle_group(id),
-                Subject::Tab(_) => {}
-            });
+        r = r.child(spacer()).child(
+            el().size(16.0, 16.0).center().group_opacity(if line.open { 0.0 } else { 0.6 }, 1.0).child(glyph("chevron-right", 12.0, p.ink_faint).rotate(turn)),
+        );
+        r = match subject {
+            Subject::Folder(id) => r.on_drag(drag_folder(id, index, line.depth)).on_layout(move |s: &mut State, r: [f32; 4]| {
+                if let Some(d) = s.drag.as_mut().filter(|d| d.held == Held::Folder(id)) {
+                    d.top = r[1];
+                }
+            }),
+            Subject::Group(id) => r.on_double_press(move |s: &mut State| s.begin_rename(subject)).on_press(move |s: &mut State| s.toggle_group(id)),
+            Subject::Tab(_) => r,
+        };
     }
-    match s.drag.filter(|d| d.lifted) {
-        Some(d) => r.offset(0.0, d.shift(zone, index)),
-        None => r,
-    }
+    let Subject::Folder(id) = subject else { return stepped_aside(s, r, zone, index) };
+    drag_pose(s, r, Held::Folder(id), zone, index, p, || {
+        let words = text(name.clone()).font(type_::HEADER).color(p.ink).truncate_fade_width(2.5).shrink().min_w(0.0);
+        sidebar_row("lifted".into(), name.clone(), mark(s, subject, false, ink), words, false, p)
+    })
 }
 
 fn list(s: &State, key: &str, zone: Zone, lines: &[Line], p: &Palette, dark: bool) -> El {
-    let mut list = col().key(key.to_owned()).gap(GAP).on_layout(zone_rect(zone));
+    let mut list = col().key(key.to_owned()).gap(size::row_gap()).on_layout(zone_rect(zone));
     for (i, line) in lines.iter().enumerate() {
         list = list.child(match &line.item {
             Item::Tab(k) => s.tab(*k).map_or_else(el, |t| tab_item(s, t, zone, i, line.depth, p, dark)),
@@ -378,7 +412,7 @@ fn tile_item(s: &State, t: &Tab, index: usize, p: &Palette, dark: bool) -> El {
         .child(favicon(t, 18.0, p, dark));
     let tile = tab_events(tile, key, id);
     let tile = if s.model.active == Some(key) { selected_pill(tile, p) } else { tile.fill(p.tile).hover_fill(p.press) };
-    drag_pose(s, tile, key, Zone::Tiles, index, p, || el().radius(radius::TAB).center().child(favicon(t, 18.0, p, dark)))
+    drag_pose(s, tile, Held::Tab(key), Zone::Tiles, index, p, || el().radius(radius::TAB).center().child(favicon(t, 18.0, p, dark)))
 }
 
 /// Where a dragged tab can go that holds nothing yet: shown only while one is lifted.
@@ -475,7 +509,7 @@ pub fn sidebar(s: &State, p: &Palette, dark: bool, lead: f32) -> El {
         );
 
     // Pinned: kept when closed (they sleep instead), above a divider.
-    let mut body = col().key(format!("lists-{}", s.space())).px(space::S4).gap(GAP);
+    let mut body = col().key(format!("lists-{}", s.space())).px(space::S4).gap(size::row_gap());
     let mut pinned = list(s, "pinned", Zone::Pinned, &s.bar.pinned, p, dark);
     if s.bar.pinned.is_empty()
         && let Some(d) = lifted
@@ -498,7 +532,11 @@ pub fn sidebar(s: &State, p: &Palette, dark: bool, lead: f32) -> El {
     let new_tab = sidebar_row("new-tab".into(), "New Tab".into(), glyph("plus", 14.0, p.ink_faint), title("New Tab".into(), false, p), false, p);
     body = body.child(new_tab.role("button").on_press(|s: &mut State| s.new_tab_key()));
     body = body.child(list(s, "tabs", Zone::Tabs, &s.bar.tabs, p, dark));
-    side.child(heading).child(col().grow(1.0).min_h(0.0).scroll(ScrollSpec::default()).child(body.pb(space::S4))).child(footer(s, p, dark))
+    let body = body.pb(space::S4).offset(s.tools.swipe.shift, 0.0).offset_motion(motion::PANEL);
+    side.child(heading)
+        .child(col().grow(1.0).min_h(0.0).scroll(ScrollSpec::default()).on_wheel(|s: &mut State, w, tx: &mut Tx| s.sidebar_wheel(&w, tx)).child(body))
+        .children(crate::media::card(s, p, dark))
+        .child(footer(s, p, dark))
 }
 
 /// Downloads on the left, the spaces in the middle, the profile menu on the right.
@@ -509,7 +547,7 @@ fn footer(s: &State, p: &Palette, dark: bool) -> El {
             continue;
         }
         let on = i == s.space();
-        let c = space_colour(sp.hue, dark);
+        let c = space_ink(sp, dark);
         let mark = if sp.private {
             let burner = s.model.burner == Some(s.model.spaces[i].space.id);
             glyph(if burner { "flame" } else { "eye-off" }, 12.0, if on { p.ink } else { p.ink_faint })
@@ -597,13 +635,23 @@ pub fn peek(s: &State, p: &Palette, dark: bool, lead: f32, glass: bool) -> El {
         .shadow(12.0, 40.0, p.shadow)
         .transition(Transition::offset(-24.0, 0.0).combined(Transition::opacity()).springs(rune::SpringPair::new(motion::PANEL, motion::EXIT)))
         .on_hover_change(|s: &mut State, inside: bool, _: &mut Tx| s.bar.peek.card(inside, std::time::Instant::now()));
-    let card = if glass { card.system_material(crate::design::GLASS_MATERIAL).child(crate::design::glass_layer(dark)) } else { card.fill(p.backdrop) };
-    card.child(sidebar(s, p, dark, lead))
+    s.grounded(card, p, dark, glass).child(sidebar(s, p, dark, lead))
 }
 
 /// What hangs off the sidebar's rows, drawn above the page.
 pub fn floats(s: &State, p: &Palette, dark: bool) -> Vec<El> {
-    style_picker(s, p, dark).into_iter().chain(hover_card(s, p)).collect()
+    style_picker(s, p, dark).into_iter().chain(hover_card(s, p)).chain(tear_hint(s, p)).collect()
+}
+
+/// Says what letting go outside the window does, at the edge the tab was dragged over.
+fn tear_hint(s: &State, p: &Palette) -> Option<El> {
+    let d = s.drag.filter(|d| d.target == Some(Target::Window))?;
+    let (label, [w, h]) = (s.tear_off_label(d.tab()?)?, s.size()?);
+    let [x, y] = d.at;
+    let hint = row().h(size::BUTTON + 2.0).px(space::S5).gap(space::S3).radius(15.0).center_y().fill(p.float).border(1.0, p.accent).shadow(6.0, 18.0, p.shadow);
+    let hint = hint.child(glyph("app-window", 14.0, p.accent)).child(text(label).font(type_::LABEL).color(p.ink));
+    let at = (x.clamp(space::S4, (w - 250.0).max(space::S4)), y.clamp(space::S4, (h - 40.0).max(space::S4)));
+    Some(hint.key("tear-hint").role("status").a11y_hidden().absolute(at.0, at.1).motion(motion::INSTANT).transition(Transition::scale(0.96)))
 }
 
 /// A tab's title in full, where it is and what it is doing, beside the row the pointer rests on.
@@ -624,6 +672,12 @@ fn hover_card(s: &State, p: &Palette) -> Option<El> {
         .shadow(8.0, 24.0, p.shadow)
         .anchored(anchor, Side::Right, Align::Start, space::S4)
         .transition(pop(Side::Right, Align::Start))
+        .children(s.bar.shot.as_ref().map(|shot| {
+            let (w, h) = shot.size();
+            let width = crate::state::live::SHOT_WIDTH;
+            let tall = (width * h as f32 / w.max(1) as f32).min(width * 0.7);
+            el().key("hover-shot").size(width, tall).mb(space::S2).radius(radius::CONTROL).border(1.0, p.line).pixels_fit(shot, rune::SurfaceFit::Fill)
+        }))
         .child(text(t.title.clone()).font(type_::STRONG).color(p.ink).wrap())
         .child(text(place).font(type_::LABEL).color(p.ink_muted).truncate());
     if !state.is_empty() {

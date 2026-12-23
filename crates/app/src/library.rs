@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use browser_core::bookmarks::{self, title_or_host};
 use browser_core::import::{self as data, Kinds, Source};
 use browser_core::library::{self, HISTORY_LOAD, LIST_ROWS as MAX_LIST, SECTION_ROWS as MAX_ROWS, ago};
-use browser_core::snapshot::{self, LoadError, SpaceSnapshot};
+use browser_core::snapshot::{self, SpaceSnapshot};
 use engine::menu::Item as MenuItem;
 use futures::channel::oneshot;
 use gpui::{
@@ -100,14 +100,6 @@ fn visit(r: &Row) -> Option<&str> {
 
 fn detect_sources() -> Vec<Source> {
     std::env::home_dir().map(|home| data::sources(&home)).unwrap_or_default()
-}
-
-fn snapshot_error(e: LoadError) -> &'static str {
-    match e {
-        LoadError::Missing => "This snapshot no longer exists.",
-        LoadError::Unreadable => "This snapshot could not be read.",
-        LoadError::NewerVersion => "This snapshot was saved by a newer version of Tarn.",
-    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

@@ -7,15 +7,15 @@ use crate::library::Shelf;
 use crate::library::view::downloads_popover;
 
 /// Text a menu shows above its choices, wrapped.
-fn words(message: String) -> Entry {
+pub fn words(message: String) -> Entry {
     Entry::View(Rc::new(move |_, p| col().px(space::S4).py(space::S3).child(text(message.clone()).font(type_::LABEL).color(p.ink_muted).wrap())))
 }
 
-fn danger(item: Item) -> Entry {
+pub fn danger(item: Item) -> Entry {
     Entry::Item(Item { destructive: true, ..item })
 }
 
-fn cancel() -> Entry {
+pub fn cancel() -> Entry {
     Entry::Item(Item::new("cancel", "Cancel"))
 }
 
@@ -143,6 +143,8 @@ pub fn page_items(s: &State) -> Vec<Entry> {
         (Command::PictureInPicture, "picture-in-picture-2"),
         (Command::Screenshot, "camera"),
         (Command::ScreenshotArea, "app-window"),
+        (Command::ZapElement, "eye-off"),
+        (Command::TranslatePage, "globe"),
         (Command::Share, "share"),
     ];
     items.extend(tools.map(|(c, icon)| with_icon(s, c, icon)));
@@ -261,6 +263,6 @@ pub fn shelf(c: Command) -> Option<Shelf> {
         Command::ShowHistory => Shelf::History,
         Command::ShowDownloads => Shelf::Downloads,
         Command::ImportData => Shelf::Import,
-        _ => return None,
+        _ => return Shelf::of(c),
     })
 }

@@ -27,7 +27,7 @@ const STRONG: rune::TextStyle = rune::TextStyle::new(13.0, 600.0);
 const TITLE: rune::TextStyle = rune::TextStyle::new(17.0, 600.0);
 
 #[derive(Clone, Copy, PartialEq)]
-enum Look {
+pub enum Look {
     Main,
     Plain,
     Quiet,
@@ -35,7 +35,7 @@ enum Look {
 }
 
 /// A button; `waiting` fades one that takes no click yet (`State::guarded`).
-fn action(key: &str, label: &str, look: Look, waiting: bool, p: &Palette, act: impl Fn(&mut State, &mut Tx) + 'static) -> El {
+pub fn action(key: &str, label: &str, look: Look, waiting: bool, p: &Palette, act: impl Fn(&mut State, &mut Tx) + 'static) -> El {
     let ink = match look {
         Look::Main => p.card,
         Look::Plain => p.ink,
@@ -65,8 +65,9 @@ fn action(key: &str, label: &str, look: Look, waiting: bool, p: &Palette, act: i
 }
 
 /// What floats over the page of the active tab, and what replaces it.
-pub fn layers(s: &State, p: &Palette) -> Vec<El> {
+pub fn layers(s: &State) -> Vec<El> {
     let Some(t) = s.tab_safety() else { return Vec::new() };
+    let p = &s.secure_palette();
     let mut out = Vec::new();
     if let Some(stopped) = &t.stopped {
         let card = match stopped {
@@ -82,7 +83,7 @@ pub fn layers(s: &State, p: &Palette) -> Vec<El> {
                 .absolute(0.0, 0.0)
                 .w_full()
                 .h_full()
-                .fill(p.card)
+                .fill(s.secure_ground())
                 .items_center()
                 .scroll(ScrollSpec::default())
                 .child(card.w_full().max_w(560.0).px(space::S7).pt(96.0).pb(space::S7)),
@@ -133,6 +134,8 @@ fn notice(s: &State, p: &Palette) -> Option<El> {
             Offer::Open(_) => "Open Anyway",
             Offer::Popup { .. } => "Open",
             Offer::WebKit(_) => "Open in WebKit",
+            Offer::Translate(..) => "Translate",
+            Offer::ShowOriginal => "Show Original",
         };
         if matches!(offer, Offer::Popup { origin: Some(_), .. }) {
             buttons = buttons.child(action("notice-always", "Always Allow for This Site", Look::Quiet, waiting, p, |s, _| s.take_offer(true)));
@@ -211,6 +214,7 @@ fn prompt(s: &State, q: &Prompt, p: &Palette) -> El {
         PromptKind::Camera => (origin, "wants to use your camera".into()),
         PromptKind::Microphone => (origin, "wants to use your microphone".into()),
         PromptKind::CameraAndMicrophone => (origin, "wants to use your camera and microphone".into()),
+        PromptKind::Location => (origin, "wants to know where you are".into()),
         PromptKind::Credentials { realm } if realm.is_empty() => (origin, "asks you to sign in".into()),
         PromptKind::Credentials { realm } => (origin, format!("asks you to sign in ({})", bounded_title(realm))),
         PromptKind::ClientCertificate { .. } => (origin, "asks for a certificate to identify you".into()),
@@ -227,6 +231,7 @@ fn prompt(s: &State, q: &Prompt, p: &Palette) -> El {
     let icon = match &q.kind {
         PromptKind::Camera | PromptKind::CameraAndMicrophone => "camera",
         PromptKind::Microphone => "mic",
+        PromptKind::Location => "map-pin",
         PromptKind::Credentials { .. } | PromptKind::ClientCertificate { .. } => "key-round",
         PromptKind::MaliciousDownload { .. } | PromptKind::ResendForm => "triangle-alert",
         _ => "globe",
@@ -298,6 +303,9 @@ fn prompt_buttons(s: &State, q: &Prompt, p: &Palette) -> El {
     buttons = buttons.child(spacer());
     match &q.kind {
         k if k.is_permission() => {
+            if matches!(k, PromptKind::ExtensionAccess { .. }) {
+                buttons = buttons.child(action("prompt-never", "Never", Look::Quiet, false, p, |s, _| s.answer_prompt(false, true)));
+            }
             buttons = buttons.child(no("Deny", Look::Quiet));
             if s.may_remember() {
                 let always = action("prompt-always", "Always Allow", Look::Main, waiting, p, |s, _| s.answer_prompt(true, true));
@@ -509,10 +517,11 @@ fn site_row(icon: &'static str, label: String, control: El, p: &Palette) -> El {
 
 /// The site card: what the lock says about the connection, and every choice kept for this site in
 /// this profile. A private space keeps its choices in memory only.
-pub fn site_card(s: &State, p: &Palette, dark: bool) -> Option<El> {
+pub fn site_card(s: &State, dark: bool) -> Option<El> {
     if !s.safety.site_card {
         return None;
     }
+    let p = &s.secure_palette();
     let (key, profile, host) = s.current_site()?;
     let t = s.active_tab()?;
     let url = Url::parse(&t.url).ok()?;
@@ -599,7 +608,7 @@ pub fn site_card(s: &State, p: &Palette, dark: bool) -> Option<El> {
     for (i, r) in browser_core::permissions::site_rows(store, profile, &url).into_iter().enumerate() {
         let icon = match r.kind.as_str() {
             "microphone" => "mic",
-            "geolocation" => "map-pin",
+            "location" | "geolocation" => "map-pin",
             _ => "camera",
         };
         let current = DECISIONS.iter().map(|(d, _)| *d).find(|d| *d == r.decision).unwrap_or("ask");
