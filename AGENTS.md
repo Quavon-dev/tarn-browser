@@ -394,7 +394,10 @@ Security and privacy
    remove a mitigation, a status or a rule from the docs. Validate untrusted input where it
    enters. A security fix or a change to a protection lands on every client ("Rules", rule 8).
 
-   Exceptions, decided by the maintainers. Each permits exactly what it says:
+   Exceptions, decided by the maintainers. Each permits exactly what it says. The threat model
+   describes what clients do now: until a client uses an exception, its rows there hold as written,
+   and the change that first uses it updates them, with the cases that still ask, stay blocked or
+   keep an old limit:
 
    - **Signing in CI.** Releases and nightly builds are signed in CI (Developer ID, notarisation,
      the update key and the Android sideload APK key), in the `release-signing` and
@@ -614,9 +617,9 @@ Security and privacy
        colour alone, and the host is yellow. The yellow reaches 4.5:1 on the field, no theme or
        page reaches it or the mark, and no other state of the field, a private tab's included,
        uses a yellow shield or host.
-     - One click or tap on the shield opens the site card, which says "Not Secure" in words first
-       and why. The field's accessibility label says it too, and warning pages and questions keep
-       their words.
+     - One click or tap on the shield opens the site card. On a page that is not secure, and only
+       there, the card says "Not Secure" in words first and why, and the field's accessibility
+       label says it too. Warning pages and questions keep their words.
      - Where these exceptions and the threat model ask for "Not Secure" or for a page shown as not
        secure, this mark counts. The host stays as visible as before.
      - Here and in the exceptions below, a page is secure only when its committed address, or the
