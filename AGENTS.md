@@ -680,6 +680,9 @@ Security and privacy
      - A permission covers one site and one device, each by scheme, host and port, in one profile.
        It holds only while that site is the page itself, over a secure connection, and never for a
        frame of another site or for a redirect to another address.
+     - The permission is for the address, whichever device answers there, and the question says so.
+       It holds only on the network it was given on; on another one Tarn asks again. Where a client
+       cannot tell networks apart, it ends when the network connection changes or Tarn quits.
      - Never for this computer (loopback, `localhost` and names under it, unspecified addresses
        such as `0.0.0.0` and the computer's own network addresses, in any spelling), link-local
        addresses or cloud metadata addresses, and never in a private space, a burner tab, a tab an
