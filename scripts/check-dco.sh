@@ -10,7 +10,7 @@ head="${2:?usage: check-dco.sh BASE HEAD}"
 git rev-list --quiet "$base..$head"
 status=0
 while IFS= read -r commit; do
-  if [[ "$(git rev-list --no-walk --count --merges "$commit")" == 1 && -z "$(git show --cc --format= "$commit")" ]]; then
+  if [[ "$(git rev-list --no-walk --count --merges "$commit")" == 1 && -z "$(git show --remerge-diff --format= "$commit")" ]]; then
     continue
   fi
   email="$(git show -s --format=%ae "$commit")"
