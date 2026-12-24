@@ -716,4 +716,30 @@ mod display_tests {
         assert!(leaked.is_empty(), "private data reached disk: {leaked:?}");
         eprintln!("control data found in {kept:?}; no private data under {}", home.display());
     }
+
+    #[test]
+    #[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
+    fn a_site_is_cleared_in_a_store_that_is_not_open() {
+        crate::webview::display_tests::on_display_thread(a_site_is_cleared_in_a_store_that_is_not_open_in_a_view);
+    }
+
+    fn a_site_is_cleared_in_a_store_that_is_not_open_in_a_view() {
+        let (space, other) = (StoreKey::Persistent("clear-space".into()), StoreKey::Persistent("clear-other".into()));
+        for key in [&space, &other] {
+            assert!(store_marker(&acquire(key).unwrap(), "zqSITEzq"), "the page stored its data");
+        }
+        spin_until(|| false, 2);
+        SESSIONS.with_borrow_mut(|sessions| sessions.clear());
+        spin_until(|| false, 2);
+        let cleared = |key: &StoreKey| {
+            let count = Rc::new(Cell::new(None));
+            let seen = count.clone();
+            clear_site(key, "marker.test", move |n| seen.set(Some(n)));
+            assert!(spin_until(|| count.get().is_some(), 30), "the store answers");
+            count.get().unwrap()
+        };
+        assert!(cleared(&space) > 0, "the closed store had data of the site");
+        assert_eq!(cleared(&space), 0, "none is left");
+        assert!(cleared(&other) > 0, "another store keeps its own until it is cleared");
+    }
 }
