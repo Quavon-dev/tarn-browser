@@ -47,23 +47,34 @@ impl<D: Platform> Shell<D> {
         }
     }
 
-    pub(crate) fn media_answered(&mut self, key: TabKey, data: &Value) {
-        if self.answer_for(key, data, Script::Media).is_some() {
-            let state = MediaState::parse(data.get("text").and_then(Value::as_str).unwrap_or_default());
-            match &state {
-                Some(state) if state.playing => self.audible.insert(key),
-                _ => self.audible.remove(&key),
-            };
-            if crate::platform::PICTURE_IN_PICTURE && self.auto_pip.returned(key, state.as_ref()) && self.auto_pip.may_show(std::time::Instant::now()) {
-                self.activate(key);
-            }
-            self.player.answer(key, state);
+    pub(crate) fn media_answered(&mut self, key: TabKey, data: &Value) -> Vec<Effect> {
+        if self.answer_for(key, data, Script::Media).is_none() {
+            return Vec::new();
         }
+        let state = MediaState::parse(data.get("text").and_then(Value::as_str).unwrap_or_default());
+        let playing = state.as_ref().is_some_and(|s| s.playing);
+        match playing {
+            true => self.audible.insert(key),
+            false => self.audible.remove(&key),
+        };
+        if crate::platform::PICTURE_IN_PICTURE && self.auto_pip.returned(key, state.as_ref()) && self.auto_pip.may_show(std::time::Instant::now()) {
+            self.activate(key);
+        }
+        self.player.answer(key, state);
+        match self.pip_paused.remove(&key) && playing && !self.visible_tabs().contains(&key) {
+            true => self.float_beside_paused(key),
+            false => Vec::new(),
+        }
+    }
+
+    fn float_beside_paused(&mut self, key: TabKey) -> Vec<Effect> {
+        self.ask(key, Script::Pip, "pictureInPicture", json!({ "mode": "enter", "playing": true }))
     }
 
     /// A new document committed in `key`: what the last one said of its media says nothing of it.
     pub(crate) fn forget_page_media(&mut self, key: TabKey) {
         self.audible.remove(&key);
+        self.pip_paused.remove(&key);
     }
 
     /// After every action: a playing video of a tab that left the screen floats in Picture in
@@ -89,8 +100,13 @@ impl<D: Platform> Shell<D> {
         let result = data.get("text").and_then(Value::as_str).unwrap_or_default();
         let visible = self.visible_tabs().contains(&key);
         // WebKit calls the whole page paused once one of its elements is, even while another plays.
-        if result == "paused" && !visible && self.audible.contains(&key) {
-            return self.ask(key, Script::Pip, "pictureInPicture", json!({ "mode": "enter", "playing": true }));
+        if result == "paused" && !visible {
+            if self.audible.contains(&key) {
+                return self.float_beside_paused(key);
+            }
+            if self.scripts.values().any(|asked| *asked == (key, Script::Media)) {
+                self.pip_paused.insert(key);
+            }
         }
         match self.auto_pip.answered(key, result, visible) {
             true => vec![Effect::Command(key, "pictureInPicture", json!({ "mode": "exit" }))],
@@ -121,6 +137,7 @@ impl<D: Platform> Shell<D> {
         }
         let live: Vec<TabKey> = self.model.lifecycle.live().collect();
         self.audible.retain(|k| live.contains(k));
+        self.pip_paused.retain(|k| live.contains(k));
         match before.filter(|k| self.model.active != Some(*k) && self.model.lifecycle.live().any(|l| l == *k)) {
             Some(left) => self.ask_media(left),
             None => Vec::new(),

@@ -240,6 +240,8 @@ pub struct Shell<D: Platform> {
     pub(crate) auto_pip: browser_core::media::AutoPip,
     /// The tabs whose page last answered that an audible element of it plays.
     pub(crate) audible: std::collections::HashSet<TabKey>,
+    /// The tabs WebKit called paused before their page answered whether something in it plays.
+    pub(crate) pip_paused: std::collections::HashSet<TabKey>,
     pub translation: crate::translate::Translation,
     /// Insert Snippet waiting for its answer: the tab and the request.
     pub inserting: Option<(TabKey, u64)>,
@@ -356,6 +358,7 @@ impl<D: Platform> Shell<D> {
             meet: None,
             auto_pip: Default::default(),
             audible: Default::default(),
+            pip_paused: Default::default(),
             translation: crate::translate::Translation::new(crate::platform::translates()),
             inserting: None,
             snippet_page: None,

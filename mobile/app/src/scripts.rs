@@ -382,7 +382,7 @@ impl<D: Platform> Shell<D> {
             "iconLinks" => return self.icon_links(key, data),
             "iconData" => self.icon_event(key, name, data, favicon::normalize(&text(data, "text"))),
             "textFound" => self.text_found(key, data),
-            "mediaState" => self.media_answered(key, data),
+            "mediaState" => return self.media_answered(key, data),
             "meetChat" => self.meet_answered(key, data),
             "pictureInPicture" => return self.pip_answered(key, data),
             "translationStep" => return self.translation_answered(key, data),

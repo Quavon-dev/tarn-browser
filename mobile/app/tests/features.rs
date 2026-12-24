@@ -501,6 +501,48 @@ fn leave(shell: &mut TestShell, key: TabKey) -> (u64, u64) {
 }
 
 #[test]
+fn a_video_floats_beside_a_paused_one_also_when_its_media_is_answered_last() {
+    let (_dir, mut shell) = open();
+    let url = "https://video.test/";
+    visit(&mut shell, url, "Video");
+    let key = active(&shell);
+    let paused = |shell: &mut TestShell, seq: u64| shell.event(key, "pictureInPicture", &json!({ "seq": seq, "url": url, "text": "paused" }), 3);
+    let media = |shell: &mut TestShell, seq: u64, playing: bool| {
+        let text = json!({ "playing": playing, "title": "" }).to_string();
+        let effects = shell.event(key, "mediaState", &json!({ "seq": seq, "url": url, "text": text }), 3);
+        command(&effects, "pictureInPicture").map(|args| args["playing"].clone())
+    };
+
+    let (media_seq, pip_seq) = leave(&mut shell, key);
+    assert!(paused(&mut shell, pip_seq).is_empty(), "its media is not answered yet");
+    assert_eq!(media(&mut shell, media_seq, true), Some(json!(true)));
+
+    shell.activate(key);
+    shell.settle_pip();
+    let polled = seq(command(&shell.poll_media(), "readMedia").unwrap());
+    assert_eq!(media(&mut shell, polled, false), None);
+    let (media_seq, pip_seq) = leave(&mut shell, key);
+    paused(&mut shell, pip_seq);
+    assert_eq!(media(&mut shell, media_seq, false), None, "everything is paused");
+    let pressed = shell.press_media(browser_core::media::Control::PlayPause);
+    assert_eq!(media(&mut shell, seq(command(&pressed, "readMedia").unwrap()), true), None, "what plays only later stays in its page");
+
+    let polled = seq(command(&shell.poll_media(), "readMedia").unwrap());
+    media(&mut shell, polled, false);
+    let (media_seq, pip_seq) = leave(&mut shell, key);
+    paused(&mut shell, pip_seq);
+    shell.activate(key);
+    assert_eq!(media(&mut shell, media_seq, true), None, "its tab is on screen again");
+
+    let polled = seq(command(&shell.poll_media(), "readMedia").unwrap());
+    media(&mut shell, polled, false);
+    let (media_seq, pip_seq) = leave(&mut shell, key);
+    paused(&mut shell, pip_seq);
+    shell.event(key, "committed", &json!({ "url": url, "title": "Video" }), 4);
+    assert_eq!(media(&mut shell, media_seq, true), None, "another document");
+}
+
+#[test]
 fn what_a_page_said_of_its_media_ends_with_its_document() {
     let (_dir, mut shell) = open();
     let url = "https://video.test/";
