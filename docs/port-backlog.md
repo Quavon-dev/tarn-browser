@@ -26,7 +26,7 @@ Reference: <files of the clients that have it, e.g. crates/app/...>.
 What it does: an optional bar above the page with the profile's top-level bookmarks and folders,
 with context menus and drag and drop. Off by default.
 Shared API: `browser_core::prefs::BOOKMARK_BAR`, `browser_core::bookmarks::{bar_items, bar_hidden,
-opening, contents, Clip, accepts_url, drop_bookmark}`, `store::Store::edit_bookmark`.
+opening, Doomed, Clip, save, accepts_url, drop_bookmark}`.
 Reference: `crates/app/src/sidebar.rs` (`bookmark_bar`, `bookmark_drag`), `crates/app/src/bar.rs`,
 `crates/app/src/browser/context.rs` (`bar_menu`), `linux/src/ui/chrome.rs` (`bookmark_bar`).
 
@@ -36,11 +36,25 @@ Reference: `crates/app/src/sidebar.rs` (`bookmark_bar`, `bookmark_drag`), `crate
 - [ ] iOS — `mobile/app/src/ui`; offer `Action::ToggleBookmarkBar` in `mobile/app/src/ui/mac/input.rs` on the iPad Mac layout
 - [ ] Android — the same in `mobile/app/src/ui`
 
+### Bookmark manager (2026-12-24)
+
+What it does: a manager for folders and bookmarks with search, multi-select, sort, bulk move and
+delete, and "Move Imported Toolbar to Top".
+Shared API: `browser_core::bookmarks::{listed, folder_rows, shown_url, opening, Doomed, move_many,
+drop_many, sort_folder, imported_toolbars, restore_toolbar}`.
+Reference: `crates/app/src/manager.rs`, `crates/app/src/bar.rs` (`ask_delete`, `open_marks`).
+
+- [x] macOS
+- [x] Windows
+- [ ] Linux — the Library has folders, search, rename, delete and move one at a time; multi-select, sort, bulk move and delete and the imported toolbar are missing in `linux/src/ui/library.rs`
+- [ ] iOS — the same is missing in `mobile/app/src/ui/bookmarks.rs`, which renames, moves and deletes one at a time
+- [ ] Android — the same in `mobile/app/src/ui/bookmarks.rs`
+
 ### Bookmarks HTML import and export (2026-12-24)
 
 What it does: bookmarks come in from, and go out to, the HTML file other browsers read and write.
-Shared API: `browser_core::bookmark_html::{read, export_html}`,
-`browser_core::Core::{import_target, import_html}`.
+Shared API: `browser_core::bookmark_html::{read, save, Export}`,
+`browser_core::Core::{import_target, import_html, export_bookmarks}`.
 Reference: `crates/app/src/manager.rs` (`import_html`, `export_html`).
 
 - [x] macOS
