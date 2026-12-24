@@ -122,11 +122,9 @@ impl SyncDir for FsDir {
             _ => {}
         }
         let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
-        let written = file.write_all(bytes).and_then(|()| file.sync_all());
-        drop(file);
-        written.and_then(|()| std::fs::rename(&tmp, self.0.join(name))).inspect_err(|_| {
-            std::fs::remove_file(&tmp).ok();
-        })
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        std::fs::rename(tmp, self.0.join(name))
     }
 }
 

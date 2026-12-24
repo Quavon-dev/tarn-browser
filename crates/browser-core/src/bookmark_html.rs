@@ -6,7 +6,6 @@ use std::collections::{HashMap, HashSet};
 use store::Id;
 
 use crate::import::{Bookmark, Error, Parsed};
-use crate::sync::{FsDir, SyncDir};
 
 const MAX_FILE: usize = 32 * 1024 * 1024;
 const MAX_ITEMS: usize = 50_000;
@@ -267,12 +266,27 @@ pub fn export_html(marks: &[store::Bookmark]) -> Option<Export> {
     Some(Export { html, unreadable, too_big })
 }
 
-/// Replaces `path` whole or not at all, so a failed export keeps the previous file.
+/// Replaces `path`, or what it links to, whole or not at all. Where only the chosen file may be
+/// written, as after a sandboxed save panel, writes it in place.
 pub fn save(path: &std::path::Path, html: &str) -> std::io::Result<()> {
-    let (Some(dir), Some(name)) = (path.parent(), path.file_name().and_then(|n| n.to_str())) else {
-        return Err(std::io::ErrorKind::InvalidInput.into());
+    use std::io::{ErrorKind, Write};
+    let path = path.canonicalize().unwrap_or_else(|_| path.to_owned());
+    let Some(name) = path.file_name().and_then(|n| n.to_str()) else { return Err(ErrorKind::InvalidInput.into()) };
+    let kept = std::fs::metadata(&path).ok().map(|m| m.permissions());
+    if kept.as_ref().is_some_and(std::fs::Permissions::readonly) {
+        return Err(ErrorKind::PermissionDenied.into());
+    }
+    let tmp = path.with_file_name(format!(".{name}.tmp"));
+    std::fs::remove_file(&tmp).ok();
+    let mut file = match std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp) {
+        Err(e) if e.kind() == ErrorKind::PermissionDenied => return std::fs::write(&path, html),
+        opened => opened?,
     };
-    FsDir(dir.to_owned()).write_atomic(name, html.as_bytes())
+    let written = kept.map_or(Ok(()), |p| file.set_permissions(p)).and_then(|()| file.write_all(html.as_bytes())).and_then(|()| file.sync_all());
+    drop(file);
+    written.and_then(|()| std::fs::rename(&tmp, &path)).inspect_err(|_| {
+        std::fs::remove_file(&tmp).ok();
+    })
 }
 
 #[cfg(test)]
@@ -378,5 +392,35 @@ mod tests {
         let mut left: Vec<_> = std::fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
         left.sort();
         assert_eq!(left, ["b.html", "taken"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn saving_follows_a_link_and_keeps_the_permissions() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let (there, here) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (file, link) = (there.path().join("b.html"), here.path().join("link.html"));
+        std::fs::write(&file, "old").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        symlink(&file, &link).unwrap();
+        save(&link, "new").unwrap();
+        assert!(link.symlink_metadata().unwrap().is_symlink());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "new");
+        assert_eq!(file.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn saving_writes_in_place_where_the_folder_takes_no_second_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("b.html");
+        std::fs::write(&file, "old").unwrap();
+        let folder = |mode| std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(mode)).unwrap();
+        folder(0o500);
+        let saved = save(&file, "new");
+        folder(0o700);
+        saved.unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "new");
     }
 }
