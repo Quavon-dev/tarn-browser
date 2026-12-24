@@ -1219,14 +1219,11 @@ final class TarnWebView implements NshComponent {
     }
 
     private void rebuildOnCurrentPage() {
-        synchronized (navigation) {
-            Page next = pending;
-            Page page = next != null ? next : top;
-            if (page != null && Objects.equals(loadSeq, appliedSeq) && !shellLoaded) {
-                loadUrl = page.url();
-                loadOpener = next == null || shellNavigation ? null : next.from();
-                loadFile = isFile(loadUrl) && fileFolder != null;
-            }
+        Page current = top;
+        if (current != null && Objects.equals(loadSeq, appliedSeq)) {
+            loadUrl = current.url();
+            loadOpener = null;
+            loadFile = isFile(loadUrl) && fileFolder != null;
         }
         tearDown();
         appliedSeq = null;
