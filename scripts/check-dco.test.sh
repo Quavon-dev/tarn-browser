@@ -48,6 +48,12 @@ expect 1 "unsigned merge commit that adds a change between nearby lines"
 git reset -q --hard HEAD^
 git merge -q --no-ff --no-edit -s ours near
 expect 1 "unsigned merge commit that drops one parent's change"
+git reset -q --hard HEAD^
+printf '[submodule "sub"]\n\tpath = sub\n\turl = ./sub\n\tignore = all\n' > .gitmodules; git add .gitmodules
+git update-index --add --cacheinfo "160000,$base,sub"; git commit -q -s -m "add submodule"
+git merge -q --no-ff --no-commit near
+git update-index --cacheinfo "160000,$(git rev-parse near),sub"; git commit -q --no-edit
+expect 1 "unsigned merge commit that moves a submodule marked ignore = all"
 git checkout -q --detach "$base"
 commit two -m "Signed-off-by: Someone Else <else@example.com>"
 expect 1 "sign-off by another email"
