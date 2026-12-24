@@ -61,6 +61,11 @@ impl<D: Platform> Shell<D> {
         }
     }
 
+    /// A new document committed in `key`: what the last one said of its media says nothing of it.
+    pub(crate) fn forget_page_media(&mut self, key: TabKey) {
+        self.audible.remove(&key);
+    }
+
     /// After every action: a playing video of a tab that left the screen floats in Picture in
     /// Picture, and one Tarn floated comes back into its page with its tab.
     pub fn settle_pip(&mut self) -> Vec<Effect> {

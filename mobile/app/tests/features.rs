@@ -501,6 +501,24 @@ fn leave(shell: &mut TestShell, key: TabKey) -> (u64, u64) {
 }
 
 #[test]
+fn what_a_page_said_of_its_media_ends_with_its_document() {
+    let (_dir, mut shell) = open();
+    let url = "https://video.test/";
+    visit(&mut shell, url, "Video");
+    let key = active(&shell);
+    for (same_document, asked_again) in [(true, true), (false, false)] {
+        let (media_seq, _) = leave(&mut shell, key);
+        shell.event(key, "mediaState", &json!({ "seq": media_seq, "url": url, "text": r#"{"playing":true,"title":""}"# }), 3);
+        shell.activate(key);
+        shell.settle_pip();
+        shell.event(key, "committed", &json!({ "url": url, "title": "Video", "sameDocument": same_document }), 4);
+        let (_, pip_seq) = leave(&mut shell, key);
+        let again = shell.event(key, "pictureInPicture", &json!({ "seq": pip_seq, "url": url, "text": "paused" }), 5);
+        assert_eq!(command(&again, "pictureInPicture").is_some(), asked_again, "same document: {same_document}");
+    }
+}
+
+#[test]
 fn only_the_pane_with_the_focus_of_a_split_left_is_asked_for_its_media() {
     let (_dir, mut shell) = open();
     shell.set_wide(true);
