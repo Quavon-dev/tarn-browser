@@ -97,7 +97,9 @@ fn the_phone_shell_opens_tabs_spaces_and_settings() {
     app.wait_for("label:History").unwrap();
     app.press("label:History").unwrap();
     app.wait_for("label:Back to Menu").unwrap();
-    assert!(!app.screen().shows("example.com"), "a typed address is history only once a page commits");
+    assert!(app.screen().shows("No history yet"), "a typed address is history only once a page commits");
+    assert!(app.screen().matches("label:Address: example.com").unwrap(), "the typed address is the tab's");
+    assert_eq!(app.screen().count("text:example.com"), Ok(1), "only the bar names it; History lists nothing");
     app.press("Done").unwrap();
 
     app.press("label:Menu").unwrap();
