@@ -690,14 +690,21 @@ The person's machine
     - Before the checkout, the agent lists from the diff every changed build script, workflow
       script, hook, `.cargo` configuration, dependency and vendored crate for the person. A change
       to an agent's instruction file, hook, skill or MCP configuration is not checked out: the
-      worktree keeps `main`'s version, and that content stays data (Authority 2).
-    - It is checked out, built and run in a worktree of its own, with Tarn on throwaway data (hard
-      rule 12), inside an operating-system sandbox with a cleaned environment. The sandbox denies
-      the person's SSH and signing keys, keychains, tokens, browser and agent profiles and the
-      sockets of credential agents to every process of the branch, build scripts included.
+      clone keeps `main`'s version, and that content stays data (Authority 2).
+    - It is checked out, built and run in a disposable clone that shares no Git directory with the
+      person's other checkouts, with Tarn on throwaway data (hard rule 12), inside an
+      operating-system sandbox with a cleaned environment. For every process of the branch, build
+      scripts included, the sandbox denies reading the person's home directory and writing anywhere,
+      except that clone, its own home and temporary directories and the toolchains' files and
+      compiler caches a build needs, none of which may hold a credential. It also denies the
+      keychain service and the sockets of credential agents and container runtimes.
     - Before the first build and after each change to the sandbox, the agent shows the person that
-      access to each of these fails inside it, without printing their content. Where that cannot be
-      shown, the branch stays in CI, a container or a VM.
+      inside it reading a dummy `.env` elsewhere in the home directory, the SSH and keychain
+      directories and the trusted checkout's Git directory, writing to that Git directory and
+      reaching each of these services fail. Where that cannot be shown, the branch stays in CI, a
+      container or a VM.
+    - Only commits leave the clone: the agent fetches them into the trusted repository without
+      checking them out there, and nothing the branch's code wrote is run outside the sandbox.
 
 Supply chain and origin
 
