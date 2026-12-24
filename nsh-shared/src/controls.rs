@@ -852,11 +852,12 @@ pub fn code_block(code: String, copy: &str) -> View {
 
 pub fn row_action(glyph: &str, name: impl Into<String>, press: impl Fn() + 'static) -> ButtonElement {
     let name: String = name.into();
-    let mut icon = view().size_full().items_center().justify_center().child(icons::icon(glyph, icon_size()));
+    let icon = view().size_full().items_center().justify_center().child(icons::icon(glyph, icon_size()));
+    let mut button = icon_button(icon, name.clone(), press);
     if density() == Density::Desktop {
-        icon = icon.tooltip(tip(&name, Placement::Top));
+        button = button.tooltip(tip(&name, Placement::Top));
     }
-    icon_button(icon, name, press).flex_none()
+    button.flex_none()
 }
 
 /// The button that opens a list's editor for a new entry.

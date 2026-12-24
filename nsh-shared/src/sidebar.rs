@@ -67,8 +67,8 @@ pub fn group_color(color: &str, id: i64) -> Rgba {
 }
 
 pub fn glyph_button(glyph: &'static str, name: &str, side: Placement, press: impl Fn() + 'static) -> ButtonElement {
-    let face = view().size_full().items_center().justify_center().tooltip(tip(name, side)).child(icons::icon(glyph, GLYPH));
-    icon_button(face, name.to_owned(), press).flex_none()
+    let face = view().size_full().items_center().justify_center().child(icons::icon(glyph, GLYPH));
+    icon_button(face, name.to_owned(), press).tooltip(tip(name, side)).flex_none()
 }
 
 pub fn new_tab_mark() -> View {

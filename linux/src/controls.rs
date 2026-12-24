@@ -28,11 +28,11 @@ pub fn icon_button(icon: &str, name: &str, on: impl Fn() + 'static) -> nsh_base:
 
 /// An icon button whose tooltip goes on `side`: one that would land on the page is hidden behind the web view.
 pub fn icon_button_at(icon: &str, name: &str, side: Placement, on: impl Fn() + 'static) -> nsh_base::ButtonElement {
-    tarn_nsh_shared::controls::icon_button(glyph(icon, name, side), name.to_owned(), on)
+    tarn_nsh_shared::controls::icon_button(glyph(icon), name.to_owned(), on).tooltip(tip(name, side))
 }
 
-fn glyph(icon: &str, name: &str, side: Placement) -> View {
-    view().size_full().items_center().justify_center().tooltip(tip(name, side)).child(icons::icon(icon, icon_size()))
+fn glyph(icon: &str) -> View {
+    view().size_full().items_center().justify_center().child(icons::icon(icon, icon_size()))
 }
 
 pub fn row<M>(name: impl IntoProp<Option<SharedString>, M>, on: impl Fn() + 'static) -> nsh_base::ButtonElement {
