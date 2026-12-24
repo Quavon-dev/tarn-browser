@@ -464,8 +464,11 @@ impl SettingsWindow {
                 let question = format!("Delete the profile \u{201C}{}\u{201D}?", bounded_title(&p.name));
                 d.child(row_action(("delete-profile", ix), Icon::Trash, "Delete…").on_click(cx.listener(move |this, _, window, cx| {
                     let detail = "Its spaces, tabs, history and website data are deleted. Website data another profile shares stays for that profile.";
+                    let shown = browser_core::profiles::identity(&crate::shared::core(cx).disk, id);
                     this.ask(&question, Some(detail), &["Delete Profile"], window, cx, move |this, _, cx| {
-                        this.with_browser(cx, |b, w, cx| b.delete_profile(id, w, cx))
+                        if browser_core::profiles::identity(&crate::shared::core(cx).disk, id) == shown {
+                            this.with_browser(cx, |b, w, cx| b.delete_profile(id, w, cx))
+                        }
                     });
                 })))
             })

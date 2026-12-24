@@ -922,10 +922,11 @@ impl Browser {
             let message = format!(
                 "Delete the space “{name}”? It is the last space of the profile “{owner}”, so the profile is deleted with it: its spaces, tabs and history, and its cookies and website data unless another profile shares them. This cannot be undone."
             );
-            // Asked again on confirming: another window may have added a space to the profile.
+            let shown = browser_core::profiles::identity(&self.core.disk, profile);
+            // Asked again on confirming: another window may have added a space to the profile or deleted it.
             return self.confirm(&message, window, cx, move |b, window, cx| {
                 let ix = b.model.spaces.iter().position(|s| (s.private, s.space.id) == (private, id));
-                if ix.and_then(|ix| b.model.profile_deleted_with(ix)) == Some(profile) {
+                if ix.and_then(|ix| b.model.profile_deleted_with(ix)) == Some(profile) && browser_core::profiles::identity(&b.core.disk, profile) == shown {
                     b.delete_profile(profile, window, cx);
                 }
             });

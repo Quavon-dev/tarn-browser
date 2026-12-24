@@ -363,8 +363,11 @@ impl SettingsWindow {
                     let Some((private, id)) = target else { return };
                     let question = format!("Delete everything in the profile \u{201C}{delete_name}\u{201D}?");
                     let detail = "This deletes spaces, tabs, history, cookies, saved passwords, site data and site settings. This cannot be undone.";
+                    let shown = browser_core::profiles::identity(crate::shared::core(cx).store(private), id);
                     this.ask(&question, Some(detail), &["Delete Everything"], window, cx, move |this, _, cx| {
-                        this.with_browser(cx, |b, w, cx| b.delete_profile_data(private, id, w, cx))
+                        if browser_core::profiles::identity(crate::shared::core(cx).store(private), id) == shown {
+                            this.with_browser(cx, |b, w, cx| b.delete_profile_data(private, id, w, cx))
+                        }
                     });
                 })),
             ));

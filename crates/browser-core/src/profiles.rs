@@ -67,6 +67,11 @@ pub fn dev_space(disk: &Store, uuid: &str) -> Option<store::Space> {
     }
 }
 
+/// Tells a profile from a later one with its id, which SQLite gives out again after a deletion.
+pub fn identity(disk: &Store, id: Id) -> Option<String> {
+    disk.profile(id).ok().map(|p| p.data_store_uuid)
+}
+
 pub fn deletable(disk: &Store, id: Id) -> bool {
     let profiles = disk.profiles().unwrap_or_default();
     profiles.len() > 1 && profiles.iter().any(|p| p.id == id)
@@ -166,6 +171,19 @@ mod tests {
         let own = NewProfile { share: None, ..new };
         let (id, _) = create(&disk, &own, "uuid-c").unwrap();
         assert_eq!(delete(&disk, id), Some(Deleted { own_store: "uuid-c".into(), store: "uuid-c".into(), still_used: false }));
+    }
+
+    #[test]
+    fn a_profile_that_takes_over_an_id_is_another_profile() {
+        let disk = Store::open_in_memory().unwrap();
+        disk.create_profile("Personal", "uuid-a", false).unwrap();
+        let id = disk.create_profile("Work", "uuid-b", false).unwrap().id;
+        let shown = identity(&disk, id);
+        assert_eq!(identity(&disk, id), shown);
+        delete(&disk, id).unwrap();
+        assert_eq!(identity(&disk, id), None);
+        assert_eq!(disk.create_profile("Next", "uuid-c", false).unwrap().id, id);
+        assert_ne!(identity(&disk, id), shown);
     }
 
     #[test]

@@ -24,6 +24,11 @@ All notable changes to Tarn are documented in this file. The format is based on
   modifiers and more keys (`Shift+Tab`, `Control+Enter`, Home, End, Space, Delete, single
   characters); `tarn fill`, `tarn hover` and `tarn key` do the same from a shell.
 
+### Fixed
+
+- macOS, Windows: confirming a question about deleting a profile acts only on that profile, also when
+  another window deleted it and made a new one meanwhile.
+
 ## [0.3.0] - 2026-12-08
 
 ### Added
