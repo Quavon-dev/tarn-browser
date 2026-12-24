@@ -928,6 +928,8 @@ impl Browser {
                 let ix = b.model.spaces.iter().position(|s| (s.private, s.space.id) == (private, id));
                 if ix.and_then(|ix| b.model.profile_deleted_with(ix)) == Some(profile) && browser_core::profiles::identity(&b.core.disk, profile) == shown {
                     b.delete_profile(profile, window, cx);
+                } else {
+                    b.show_toast(browser_core::profiles::CHANGED, None, cx);
                 }
             });
         }

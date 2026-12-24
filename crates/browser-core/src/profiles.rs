@@ -67,6 +67,8 @@ pub fn dev_space(disk: &Store, uuid: &str) -> Option<store::Space> {
     }
 }
 
+pub const CHANGED: &str = "The profile changed in another window, so nothing was deleted. Ask again.";
+
 /// Tells a profile from a later one with its id, which SQLite gives out again after a deletion.
 pub fn identity(disk: &Store, id: Id) -> Option<String> {
     disk.profile(id).ok().map(|p| p.data_store_uuid)

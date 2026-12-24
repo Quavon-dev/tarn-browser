@@ -468,6 +468,8 @@ impl SettingsWindow {
                     this.ask(&question, Some(detail), &["Delete Profile"], window, cx, move |this, _, cx| {
                         if browser_core::profiles::identity(&crate::shared::core(cx).disk, id) == shown {
                             this.with_browser(cx, |b, w, cx| b.delete_profile(id, w, cx))
+                        } else {
+                            this.in_main(cx, |b, _, cx| b.show_toast(browser_core::profiles::CHANGED, None, cx))
                         }
                     });
                 })))
