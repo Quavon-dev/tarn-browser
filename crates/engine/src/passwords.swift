@@ -156,11 +156,16 @@ private final class Passwords {
                 guard self.revision == request, let url = view.url else { return .invalid }
                 return binding.state(url, in: parent)
             }
+            var failure: PasswordFailure?
             if ready, let url = view.url, let origin = Login.canonical(url.absoluteString) {
-                await self.inspect(binding, url: url, origin: origin, click: nil, request: request)
+                failure = await self.inspect(binding, url: url, origin: origin, click: nil, request: request)
             }
             guard self.revision == request, self.menu == nil else { return }
             self.close()
+            if let failure {
+                notice(failure.message)
+                return
+            }
             notice("No login field to fill", "Put the cursor in a username or password field on a secure page, then try again.")
         }
     }
@@ -210,8 +215,12 @@ private final class Passwords {
         active === binding && revision == request && binding.permit(url)
     }
 
-    private func inspect(_ binding: Binding, url: URL, origin: String, click: NSPoint?, request: UInt64) async {
-        guard valid(binding, url, request), let view = binding.view, let parent = view.window else { return }
+    // Opens the picker, or tells why it cannot where the reason is not the page.
+    @discardableResult
+    private func inspect(
+        _ binding: Binding, url: URL, origin: String, click: NSPoint?, request: UInt64
+    ) async -> PasswordFailure? {
+        guard valid(binding, url, request), let view = binding.view, let parent = view.window else { return nil }
         let nonce = UUID().uuidString
         let args = ["origin": origin, "nonce": nonce, "operation": "inspect"]
         guard
@@ -219,43 +228,52 @@ private final class Passwords {
                 as? [String: NSNumber],
             valid(binding, url, request), let x = info["x"], let y = info["y"], let w = info["w"], let h = info["h"],
             let viewport = info["width"], viewport.doubleValue > 0
-        else { return }
+        else { return nil }
         let scale = view.bounds.width / viewport.doubleValue
         let top = CGFloat(y.doubleValue) * scale
         let height = CGFloat(h.doubleValue) * scale
         let rect = NSRect(
             x: x.doubleValue * scale, y: view.isFlipped ? top : view.bounds.height - top - height,
             width: w.doubleValue * scale, height: height)
-        if let click, !rect.insetBy(dx: -5, dy: -5).contains(click) { return }
+        if let click, !rect.insetBy(dx: -5, dy: -5).contains(click) { return nil }
         let field = parent.convertToScreen(view.convert(rect, to: nil))
         let fresh = info["fresh"]?.boolValue == true
         let needsSecret = info["hasPassword"]?.boolValue == true
         let logins: [Login]? = await withCheckedContinuation { done in
-            Vault.queue.async { done.resume(returning: fresh ? [] : try? binding.vault.accounts(origin)) }
+            Vault.queue.async { done.resume(returning: try? binding.vault.accounts(origin)) }
         }
-        guard valid(binding, url, request), let logins else { return }
-        let state: @MainActor () -> PasswordReturn.State = { [weak self, weak binding, weak parent] in
-            guard let self, let binding, let parent, self.revision == request,
-                self.active === binding, let view = binding.view, self.views.object(forKey: view) === binding
+        guard valid(binding, url, request) else { return nil }
+        guard let logins else { return .keychain }
+        // The page of this picker, whatever is open in other windows meanwhile.
+        let document = binding.documentRevision
+        let place: @MainActor () -> PasswordReturn.State = { [weak self, weak binding, weak parent] in
+            guard let self, let binding, let parent, binding.documentRevision == document,
+                let view = binding.view, self.views.object(forKey: view) === binding
             else { return .invalid }
             return binding.state(url, in: parent)
         }
+        let state: @MainActor () -> PasswordReturn.State = { [weak self, weak binding] in
+            guard let self, self.revision == request, self.active === binding else { return .invalid }
+            return place()
+        }
         let stillValid = { state() == .ready }
-        let fill: (Login, String) -> Void = { [weak self, weak view] login, secret in
-            guard let self, let view, stillValid(), login.origin == origin else { return }
+        let fill: @MainActor (Login, String) async -> Bool = { [weak self, weak view] login, secret in
+            guard let self, let view, place() == .ready, login.origin == origin else { return false }
             let values = [
-                "origin": origin, "nonce": nonce, "operation": fresh ? "new" : "fill",
+                "origin": origin, "nonce": nonce, "operation": "fill",
                 "username": login.name, "secret": needsSecret ? secret : "",
             ]
+            let filled = try? await view.callAsyncJavaScript(self.script, arguments: values, in: nil, contentWorld: self.world)
+            return (filled as? Bool) == true
+        }
+        let finish: @MainActor (Login, String) -> Void = { [weak self, weak binding] login, secret in
+            guard let self, let binding, stillValid() else { return }
             Task { @MainActor in
-                guard stillValid() else { return }
-                let filled = try? await view.callAsyncJavaScript(
-                    self.script, arguments: values, in: nil, contentWorld: self.world)
-                if self.revision == request {
-                    self.close()
-                    if (filled as? Bool) != true, binding.permit(url) {
-                        notice("AutoFill stopped", "Click the login field again. The page or its fields may have changed.")
-                    }
+                let filled = await fill(login, secret)
+                guard self.revision == request else { return }
+                self.close()
+                if !filled, binding.permit(url) {
+                    notice("AutoFill stopped", "Click the login field again. The page or its fields may have changed.")
                 }
             }
         }
@@ -266,27 +284,14 @@ private final class Passwords {
             self.menu?.hide()
             self.menu = nil
             if !logins.indices.contains(index) {
-                // The editor outlives this click. Invalidate the page transaction on
-                // navigation, hiding the view or disabling AutoFill during editing.
-                let document = binding.documentRevision
-                self.active = nil
+                // The editor outlives this click, and clicks in other windows. Only navigation,
+                // hiding the view or disabling AutoFill during editing ends it.
+                self.close()
                 DispatchQueue.main.async {
-                    guard self.revision == request, binding.documentRevision == document, binding.permit(url) else { return }
+                    guard place() == .ready else { return }
                     Editor.edit(
                         vault: binding.vault, on: parent, origin: origin, generate: fresh,
-                        valid: {
-                            await PasswordReturn.wait {
-                                guard self.revision == request, binding.documentRevision == document,
-                                    self.views.object(forKey: view) === binding
-                                else { return .invalid }
-                                return binding.state(url, in: parent)
-                            }
-                        },
-                        saved: { login, secret in
-                            guard self.revision == request, binding.documentRevision == document else { return }
-                            self.active = binding
-                            fill(login, secret)
-                        })
+                        valid: { await PasswordReturn.wait(place) }, saved: fill)
                 }
                 return
             }
@@ -301,7 +306,7 @@ private final class Passwords {
                     guard await PasswordReturn.wait(state), stillValid() else { stop(); return }
                     if !needsSecret {
                         self.authenticating = false
-                        fill(login, "")
+                        finish(login, "")
                         return
                     }
                     // A Keychain access prompt may also take the key window.
@@ -315,10 +320,11 @@ private final class Passwords {
                         notice(PasswordFailure.keychain.message)
                         return
                     }
-                    fill(login, password)
+                    finish(login, password)
                 }
             }
         }
+        return nil
     }
 }
 

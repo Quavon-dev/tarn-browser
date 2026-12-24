@@ -156,10 +156,8 @@ struct Tests {
         }
         _ = try await page("document.getElementById('new').focus()")
         _ = try await request("inspect")
-        try check(try await request("fill") as? Bool == false, "no saved login on registration")
-        _ = try await request("inspect")
-        try check(try await request("new") as? Bool == true, "generated password")
-        for tag in ["form method=post", "div"] {
+        try check(try await request("fill") as? Bool == true, "a login on a lone new-password field")
+        for tag in ["div", "form method=post"] {
             _ = try await page("""
                 document.getElementById('signup')?.remove();
                 document.body.insertAdjacentHTML('beforeend', '<\(tag) id=signup><p><input id=mail1 type=email></p><p><input id=now type=password ' +
@@ -170,10 +168,21 @@ struct Tests {
                 _ = try await page("one.value=two.value=''; \(start).focus()")
                 let info = try await request("inspect") as? [String: NSNumber]
                 try check(info?["fresh"] == true && info?["hasPassword"] == true, "sign-up from \(start)")
-                try check(try await request("new") as? Bool == true, "generated password from \(start)")
+                try check(try await request("fill") as? Bool == true, "generated password from \(start)")
                 try check(try await page("one.value==='test-only' && two.value==='test-only' && now.value===''") as? Bool == true, "password and confirmation")
             }
         }
+        _ = try await page("one.value=two.value=''; two.hidden=true; one.focus()")
+        _ = try await request("inspect")
+        try check(try await request("fill") as? Bool == true, "a confirmation that is not shown yet")
+        _ = try await page("two.hidden=false; two.focus()")
+        _ = try await request("inspect")
+        try check(try await request("fill") as? Bool == true, "the saved login on the confirmation shown later")
+        try check(try await page("one.value==='test-only' && two.value==='test-only'") as? Bool == true, "both hold the saved password")
+        _ = try await page("one.value=two.value=''; now.hidden=false; mail1.focus()")
+        _ = try await request("inspect")
+        try check(try await request("fill") as? Bool == true, "a change form from its username")
+        try check(try await page("now.value==='test-only' && !one.value && !two.value") as? Bool == true, "the saved password is the current one")
         _ = try await page("document.getElementById('signup').remove()")
         _ = try await page("document.getElementById('email').focus()")
         let email = try await request("inspect") as? [String: NSNumber]

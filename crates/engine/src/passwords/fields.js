@@ -95,9 +95,10 @@ function controls() {
 const candidates = controls();
 const users = candidates.filter(e => login(e) && visible(e));
 const secrets = candidates.filter(e => password(e) && visible(e));
-const fresh = isNew(field) || (login(field) && secrets.some(isNew));
+const current = secrets.filter(e => !isNew(e));
+const fresh = isNew(field) || (login(field) && !current.length && secrets.length > 0);
 const user = login(field) ? field : (users.length === 1 ? users[0] : null);
-const targets = fresh ? secrets.filter(isNew) : password(field) ? [field] : secrets.length === 1 ? secrets : [];
+const targets = fresh ? secrets.filter(isNew) : password(field) ? [field] : current.length === 1 ? current : [];
 const r = field.getBoundingClientRect();
 // A weak reference to a JS wrapper can disappear during the biometric
 // prompt. Tag the exact nodes in this isolated world only. No DOM attributes,
@@ -115,7 +116,7 @@ if (!previous || previous.nonce !== nonce || previous.field !== identity(field) 
     previous.form !== identity(form) || previous.user !== identity(user) ||
     previous.targets.length !== targets.length || targets.some((e, i) => previous.targets[i] !== identity(e)) ||
     previous.href !== location.href || previous.fresh !== fresh || Math.abs(previous.x-r.x) > 3 ||
-    Math.abs(previous.y-r.y) > 3 || (fresh && operation !== 'new')) return false;
+    Math.abs(previous.y-r.y) > 3) return false;
 const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
 const put = (e,value) => {
     set.call(e,value);
@@ -129,8 +130,7 @@ for (const pass of targets) {
     if (!password(pass) || !visible(pass) || pass.form !== form || !safeForm() ||
         (!form && (!controls().includes(pass) || (user && (!visible(user) || user.form)))) ||
         focused() !== field || field.form !== form || pass.getRootNode() !== field.getRootNode() ||
-        !visible(field) || location.href !== previous.href || !secret ||
-        (isNew(pass) && operation !== 'new')) return false;
+        !visible(field) || location.href !== previous.href || !secret) return false;
     put(pass,secret);
 }
 return true;

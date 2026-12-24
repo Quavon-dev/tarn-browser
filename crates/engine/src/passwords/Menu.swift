@@ -125,7 +125,7 @@ final class PasswordMenu: NSObject {
         if parent.isVisible {
             parent.addChildWindow(panel, ordered: .above)
             panel.orderFront(nil)
-            let count = fresh ? "New password" : accounts.count == 1 ? "1 saved login" : "\(accounts.count) saved logins"
+            let count = fresh && accounts.isEmpty ? "New password" : accounts.count == 1 ? "1 saved login" : "\(accounts.count) saved logins"
             announce("\(count) for \(site). Choose with the up and down arrow keys, then press Return.", from: parent)
         }
     }
@@ -169,7 +169,7 @@ enum Editor {
     // Only the native editor receives new credentials. No password is read back from a page.
     static func edit(
         vault: Vault, on parent: NSWindow? = nil, origin: String? = nil, existing: Login? = nil, generate: Bool = false,
-        valid: @escaping @MainActor () async -> Bool = { true }, saved: @escaping (Login, String) -> Void = { _, _ in }
+        valid: @escaping @MainActor () async -> Bool = { true }, saved: @escaping @MainActor (Login, String) async -> Bool = { _, _ in true }
     ) {
         let dialog = NSAlert()
         guard !vault.isRetired else { return }
@@ -208,7 +208,7 @@ enum Editor {
 
     private static func save(
         _ login: Login, _ password: String, in vault: Vault, replace: Bool,
-        valid: @escaping @MainActor () async -> Bool, saved: @escaping (Login, String) -> Void
+        valid: @escaping @MainActor () async -> Bool, saved: @escaping @MainActor (Login, String) async -> Bool
     ) {
         let changed: @MainActor () -> Void = {
             notice("Login not saved", "The page changed. Click the field again, or add the login under Manage in Settings.")
@@ -232,7 +232,8 @@ enum Editor {
                         notice("Already saved. Choose Manage to update it.")
                         return
                     }
-                    if await valid() { saved(login, password) }
+                    if await valid(), await saved(login, password) { return }
+                    notice("Login saved, but not filled", "Click the login field again and choose it from the list.")
                 }
             }
         }

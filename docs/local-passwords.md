@@ -4,8 +4,9 @@ Enable **Settings › Protection › Passwords › AutoFill
 passwords** in a saved profile. Click a username or password field, or focus one and run **Fill
 Password…** from the command palette, choose a login and approve
 with Touch ID or the Mac login password. The menu's fill, corner radius and font sizes follow the
-browser theme; its text, icons and highlight keep Tarn's fixed security colours. The editor and file chooser use AppKit. A new-password
-field offers generation. For a manually typed login use **Add a login…** or **Manage…**.
+browser theme; its text, icons and highlight keep Tarn's fixed security colours. The
+editor and file chooser use AppKit. A new-password field offers the site's saved logins and
+generation. For a manually typed login use **Add a login…** or **Manage…**.
 
 ## Data flow and limits
 
@@ -30,7 +31,8 @@ field offers generation. For a manually typed login use **Add a login…** or **
   Lockdown, non-HTTPS pages, cross-origin destinations or subframes. Require a matching
   committed origin and a secure active view. Check the URL, focus, visibility, controls,
   native form destinations, image buttons included, and one-use transaction again before
-  filling. A document with a CSP sandbox has no origin and gets no picker, and neither does a form
+  filling. A login saved from the editor that cannot be filled afterwards stays saved, and Tarn
+  says so. A document with a CSP sandbox has no origin and gets no picker, and neither does a form
   that asks for `GET` and names its password field; one that names no method does, since a script
   usually sends it. If the script fails, such a form puts the password in the address, as it would
   with a typed one. Focus and hit testing
