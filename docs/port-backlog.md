@@ -21,6 +21,34 @@ Reference: <files of the clients that have it, e.g. crates/app/...>.
 
 ## Open
 
+### Bookmarks bar (2026-12-24)
+
+What it does: an optional bar above the page with the profile's top-level bookmarks and folders,
+with context menus and drag and drop. Off by default.
+Shared API: `browser_core::prefs::BOOKMARK_BAR`, `browser_core::bookmarks::{bar_items, bar_hidden,
+opening, contents, Clip, accepts_url, drop_bookmark}`, `store::Store::edit_bookmark`.
+Reference: `crates/app/src/sidebar.rs` (`bookmark_bar`, `bookmark_drag`), `crates/app/src/bar.rs`,
+`crates/app/src/browser/context.rs` (`bar_menu`), `linux/src/ui/chrome.rs` (`bookmark_bar`).
+
+- [x] macOS
+- [x] Windows
+- [ ] Linux — the bar shows and opens; context menus, drag and drop, editing in place and the count of hidden items are missing in `linux/src/ui/chrome.rs`
+- [ ] iOS — `mobile/app/src/ui`; offer `Action::ToggleBookmarkBar` in `mobile/app/src/ui/mac/input.rs` on the iPad Mac layout
+- [ ] Android — the same in `mobile/app/src/ui`
+
+### Bookmarks HTML import and export (2026-12-24)
+
+What it does: bookmarks come in from, and go out to, the HTML file other browsers read and write.
+Shared API: `browser_core::bookmark_html::{read, export_html}`,
+`browser_core::Core::{import_target, import_html}`.
+Reference: `crates/app/src/manager.rs` (`import_html`, `export_html`).
+
+- [x] macOS
+- [x] Windows
+- [ ] Linux — file choosers in `linux/src/ui/library.rs`
+- [ ] iOS — the document picker, from `mobile/app/src/ui/bookmarks.rs`
+- [ ] Android — the Storage Access Framework, from `mobile/app/src/ui/bookmarks.rs`
+
 ### Hide Toolbar (2026-12-10)
 
 What it does: with the address field above the page and the sidebar shown, the bar above the page
