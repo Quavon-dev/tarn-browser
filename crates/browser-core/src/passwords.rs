@@ -9,7 +9,7 @@ use uuid::Uuid;
 use crate::{Core, WebsiteData};
 
 pub const AUTOFILL: crate::prefs::Switch = crate::prefs::Switch { key: "local_password_autofill", default: false };
-pub const NOTE: &str = "Suggest saved logins in WebKit. Unlock with Touch ID. Stored in this Mac’s Keychain.";
+pub const NOTE: &str = "Suggest saved logins in WebKit. Tarn asks for Touch ID or your Mac password before it fills one. Stored in this Mac’s Keychain.";
 
 /// What decides whether a tab may offer saved logins at all.
 pub struct Tab {

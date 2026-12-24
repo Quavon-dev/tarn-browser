@@ -3,10 +3,11 @@
 Enable **Settings › Protection › Passwords › AutoFill
 passwords** in a saved profile. Click a username or password field, or focus one and run **Fill
 Password…** from the command palette, choose a login and approve
-with Touch ID or the Mac login password. The menu's fill, corner radius and font sizes follow the
-browser theme; its text, icons and highlight keep Tarn's fixed security colours. The
-editor and file chooser use AppKit. A new-password field offers the site's saved logins and
-generation. For a manually typed login use **Add a login…** or **Manage…**.
+with Touch ID or the Mac login password. The menu's fill and corner radius follow the
+browser theme; its font sizes are fixed, and its text, icons and highlight keep Tarn's fixed
+security colours. The editor and file chooser use AppKit. A new-password field offers the
+site's saved logins and generation. For a manually typed login use **Add a login…** or
+**Manage…**.
 
 ## Data flow and limits
 
@@ -44,7 +45,9 @@ generation. For a manually typed login use **Add a login…** or **Manage…**.
   There is no page-readable marker. The code never submits the form or reads back a password.
   It does not guard against a compromised matching site or code running inside the browser.
 - Tarn checks the device owner through LocalAuthentication in the app. It uses
-  the local file-based login Keychain, without a biometric ACL on individual items.
+  the local file-based login Keychain, without a biometric ACL on individual items:
+  those exist only in the data protection keychain, which needs an entitlement and a provisioning
+  profile Tarn's build does not have.
   Rebuilding an ad hoc signed app can cause new Keychain access prompts. Validate
   authentication, Keychain behaviour and cancellation with a disposable login first.
   This code has not been independently audited. No direct iCloud password or passkey access.
