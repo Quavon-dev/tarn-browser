@@ -35,6 +35,11 @@ All notable changes to Tarn are documented in this file. The format is based on
 - macOS: Bitwarden's Safari extension no longer keeps WebKit busy when Tarn does not recognise it
   as Bitwarden's own; Tarn now waits before answering its idle checks in every case (#259).
 
+### Fixed
+
+- macOS: Tarn recognises Bitwarden's Safari extension from the Mac App Store again, so it can copy
+  to the clipboard and unlock with Touch ID through the Bitwarden app (#259).
+
 ## [0.3.0] - 2026-12-08
 
 ### Added
