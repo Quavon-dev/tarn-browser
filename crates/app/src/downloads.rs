@@ -153,16 +153,20 @@ impl Browser {
     }
 
     fn pause_or_resume(&self, id: u64, paused: bool) {
-        let Some(s) = self.model.current_space() else { return };
-        let Some(rt) = self.loaded(s.private, s.space.profile_id) else { return };
-        rt.stores().for_each(|data| if paused { data.resume_download(id) } else { data.pause_download(id) });
+        self.each_download_store(|data| if paused { data.resume_download(id) } else { data.pause_download(id) });
     }
 
     fn cancel_download(&self, id: u64) {
+        self.each_download_store(|data| data.cancel_download(id));
+    }
+
+    /// The stores the current space's downloads may run in, those its profile let go of included.
+    fn each_download_store(&self, f: impl Fn(&engine::DataStore)) {
         let Some(s) = self.model.current_space() else { return };
         if let Some(rt) = self.loaded(s.private, s.space.profile_id) {
-            rt.stores().for_each(|data| data.cancel_download(id));
+            rt.stores().for_each(&f);
         }
+        self.core.retired_stores.borrow().iter().for_each(f);
     }
 
     pub(crate) fn close_downloads(&mut self, cx: &mut Context<Self>) {
