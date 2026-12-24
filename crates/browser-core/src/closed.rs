@@ -181,6 +181,10 @@ impl ClosedTabs {
         self.entries.retain(|(_, c)| c.space_ix(spaces).is_some());
     }
 
+    pub fn forget_space(&mut self, private: bool, id: Id) {
+        self.entries.retain(|(_, c)| (c.private, c.space_id) != (private, id));
+    }
+
     pub fn clear_profile(&mut self, private: bool, profile_id: Id) {
         self.entries.retain(|(_, c)| (c.private, c.profile_id) != (private, profile_id));
     }
@@ -334,6 +338,24 @@ mod tests {
                 theme_id: None,
                 data_store_uuid: None,
             },
+        }
+    }
+
+    #[test]
+    fn tabs_closed_with_other_sign_ins_are_forgotten() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = TestCore::open(dir.path(), false);
+        let profile = core.disk.profiles().unwrap()[0].id;
+        let other = core.disk.create_space(profile, "Other", "").unwrap().id;
+        let mut model = crate::tabs::Model::new(4);
+        model.reload_spaces(&core);
+        for on in [true, false] {
+            let marked = model.spaces.iter().find(|s| s.space.id != other).unwrap().clone();
+            let kept = model.closed_tabs.push(closed(false, profile, other, "https://b.test/"));
+            model.closed_tabs.push(closed(false, profile, marked.space.id, "https://a.test/"));
+            core.set_space_isolated(&marked, on).unwrap();
+            model.reload_spaces(&core);
+            assert_eq!(model.closed_tabs.newest(), Some(kept), "only the other space's tab may return");
         }
     }
 

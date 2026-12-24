@@ -332,7 +332,12 @@ impl Model {
             }
         }
         let current = self.current_space().map(|s| (s.private, s.space.id));
-        self.spaces = spaces;
+        for old in std::mem::replace(&mut self.spaces, spaces) {
+            let now = self.spaces.iter().find(|s| (s.private, s.space.id) == (old.private, old.space.id));
+            if now.is_some_and(|s| s.space.data_store_uuid != old.space.data_store_uuid) {
+                self.closed_tabs.forget_space(old.private, old.space.id);
+            }
+        }
         self.space_ix = current.and_then(|c| self.spaces.iter().position(|s| (s.private, s.space.id) == c)).unwrap_or(self.spaces.len());
     }
 
@@ -354,7 +359,8 @@ impl Model {
         let mut tabs = tabs;
         if let Some(s) = self.spaces.get(self.space_ix).filter(|s| !s.private && self.confined.is_none() && crate::prefs::FAVORITES_EVERYWHERE.on(&core.disk)) {
             let mut seen: HashSet<String> = tabs.iter().filter(|t| t.kind == TabKind::Tile).map(|t| t.url.clone()).collect();
-            let others = self.spaces.iter().filter(|o| !o.private && o.space.profile_id == s.space.profile_id && o.space.id != s.space.id);
+            let same = |o: &store::Space| (o.profile_id, &o.data_store_uuid) == (s.space.profile_id, &s.space.data_store_uuid);
+            let others = self.spaces.iter().filter(|o| !o.private && same(&o.space) && o.space.id != s.space.id);
             for other in others {
                 let tiles = core.disk.tabs(other.space.id).unwrap_or_default().into_iter().filter(|t| t.kind == TabKind::Tile);
                 tabs.extend(tiles.filter(|t| seen.insert(t.url.clone())));
@@ -797,6 +803,13 @@ impl Model {
             None => core.store(key.private).tab(key.id).ok()?.space_id,
         };
         self.spaces.iter().find(|s| s.private == key.private && s.space.id == space_id)
+    }
+
+    /// Whether the current space uses the website data store of the space holding `key`, so a page
+    /// `key`'s page opens may become a tab here.
+    pub fn same_store<D: WebsiteData>(&self, core: &Core<D>, key: TabKey) -> bool {
+        let store = |s: &SpaceRef| (s.private, s.space.profile_id, s.space.data_store_uuid.clone());
+        self.space_of(core, key).map(store) == self.current_space().map(store)
     }
 
     pub fn active_profile<D: WebsiteData>(&self, core: &Core<D>) -> Option<(bool, Id)> {
@@ -1361,8 +1374,12 @@ mod tests {
         beside.switch_space(&core, 0).unwrap();
         assert_eq!(beside.pick(|k| k != key(&loose)), Some(key(&loose)), "the torn tab is picked first");
 
+        core.set_space_isolated(&model.spaces[0], true).unwrap();
+        model.reload_spaces(&core);
         let torn = model.tear_off(&core, key(&loose), "https://b.test/", true).unwrap();
         let Some((false, temporary)) = torn.confined else { panic!("no temporary space") };
+        let store = core.disk.temporary_space(temporary).unwrap().data_store_uuid;
+        assert!(store.is_some() && store == model.spaces[0].space.data_store_uuid, "it keeps the sign-ins of the space it left");
         assert_eq!(torn.place(&core), (Some(temporary), Some(loose.id)));
         let moved = core.disk.tab(loose.id).unwrap();
         assert_eq!((moved.space_id, moved.url.as_str()), (temporary, "https://b.test/"));
@@ -1726,6 +1743,12 @@ mod tests {
         assert_eq!(tiles(&model), ["https://a.test/", "https://b.test/"]);
         model.switch_space(&core, ib).unwrap();
         assert_eq!(tiles(&model), ["https://b.test/", "https://a.test/"], "one tile per address, the space's own first");
+        core.set_space_isolated(&model.spaces[ib], true).unwrap();
+        model.reload_spaces(&core);
+        model.reload_space(&core);
+        assert_eq!(tiles(&model), ["https://b.test/", "https://a.test/"]);
+        model.switch_space(&core, ia).unwrap();
+        assert_eq!(tiles(&model), ["https://a.test/"], "never into another store");
         model.switch_space(&core, ic).unwrap();
         assert_eq!(tiles(&model), ["https://c.test/"], "never across profiles");
         let private = model.private_space(&core).unwrap();
