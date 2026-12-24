@@ -170,7 +170,8 @@ enum Editor {
     // Only the native editor receives new credentials. No password is read back from a page.
     static func edit(
         vault: Vault, on parent: NSWindow? = nil, origin: String? = nil, existing: Login? = nil, generate: Bool = false,
-        valid: @escaping @MainActor () async -> Bool = { true }, saved: @escaping @MainActor (Login, String) async -> Bool = { _, _ in true }
+        valid: @escaping @MainActor () async -> Bool = { true }, saved: @escaping @MainActor (Login, String) async -> Bool = { _, _ in true },
+        refused: String = "The page or profile changed. Click the field again."
     ) {
         let dialog = NSAlert()
         guard !vault.isRetired else { return }
@@ -203,17 +204,15 @@ enum Editor {
                 notice("Check the HTTPS site and password.")
                 return
             }
-            save(login, password, in: vault, replace: existing != nil, valid: valid, saved: saved)
+            save(login, password, in: vault, replace: existing != nil, valid: valid, saved: saved, refused: refused)
         }
     }
 
     private static func save(
         _ login: Login, _ password: String, in vault: Vault, replace: Bool,
-        valid: @escaping @MainActor () async -> Bool, saved: @escaping @MainActor (Login, String) async -> Bool
+        valid: @escaping @MainActor () async -> Bool, saved: @escaping @MainActor (Login, String) async -> Bool, refused: String
     ) {
-        let changed: @MainActor () -> Void = {
-            notice("Login not saved", "The page or profile changed. Click the field again, or add the login under Manage in Settings.")
-        }
+        let changed: @MainActor () -> Void = { notice("Login not saved", refused) }
         Task { @MainActor in
             guard !vault.isRetired else { return }
             guard await valid() else { changed(); return }
@@ -259,7 +258,8 @@ enum Editor {
                     let dialog = NSAlert()
                     dialog.messageText = "Passwords"
                     let writable = vault.takesImport
-                    if !writable { dialog.informativeText = "This profile takes no new logins now. Saved ones can be deleted." }
+                    let refused = "This profile takes no new logins now."
+                    if !writable { dialog.informativeText = refused + " Saved ones can be deleted." }
                     let list = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 350, height: 28))
                     if !accounts.isEmpty {
                         // addItems(withTitles:) drops equal titles, which would shift the rows.
@@ -278,12 +278,12 @@ enum Editor {
                         guard actions.indices.contains(button) else { return }
                         let valid: @MainActor () async -> Bool = { vault.takesImport }
                         if actions[button] == .add {
-                            edit(vault: vault, valid: valid)
+                            edit(vault: vault, valid: valid, refused: refused)
                             return
                         }
                         guard accounts.indices.contains(list.indexOfSelectedItem) else { return }
                         let login = accounts[list.indexOfSelectedItem]
-                        if actions[button] == .update { edit(vault: vault, existing: login, valid: valid) }
+                        if actions[button] == .update { edit(vault: vault, existing: login, valid: valid, refused: refused) }
                         if actions[button] == .delete { delete(login, from: vault) }
                     }
                 }
