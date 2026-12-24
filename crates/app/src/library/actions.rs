@@ -31,12 +31,12 @@ impl LibraryWindow {
             }
             Named::Snapshot(_) => None,
         };
-        self.renaming = Some((named, seen, input, [events, blur]));
+        self.renaming = Some(Renaming { named, seen, input, _events: [events, blur] });
         cx.notify();
     }
 
     pub(super) fn end_rename(&mut self, commit: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((named, seen, input, _)) = self.renaming.take() else { return };
+        let Some(Renaming { named, seen, input, .. }) = self.renaming.take() else { return };
         let title = input.read(cx).text().trim().to_owned();
         if commit && !title.is_empty() {
             match named {
