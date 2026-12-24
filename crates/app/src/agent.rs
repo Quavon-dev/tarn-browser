@@ -6,7 +6,7 @@
 //! draws its bar.
 
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::BufReader;
 use std::rc::Rc;
 use std::sync::mpsc as std_mpsc;
@@ -319,11 +319,9 @@ fn apply(effects: Vec<Effect<TabKey, Reply>>, cx: &mut App) {
                         continue;
                     }
                     crate::shared::each(cx, |b, _, cx| {
-                        // Only release the session gate on the user's own tabs.
-                        if b.agent_gate.is_none() && b.model.agent_profile.is_none() {
-                            for view in touched.iter().filter_map(|key| b.views.get(key)) {
-                                view.set_agent_gate(None);
-                            }
+                        let agents = b.agent_gate.is_some() || b.model.agent_profile.is_some();
+                        for view in released(agents, &touched, &b.views) {
+                            view.set_agent_gate(None);
                         }
                         b.apply_view_prefs(cx);
                         cx.notify();
@@ -336,6 +334,11 @@ fn apply(effects: Vec<Effect<TabKey, Reply>>, cx: &mut App) {
     if cx.global::<Agent>().ctl.active() {
         tick_while_active(cx);
     }
+}
+
+/// The views of a window that lose the session's gate: the user's own tabs it drove, none in a window of the agent's.
+fn released<'a, V>(agents: bool, touched: &'a HashSet<TabKey>, views: &'a HashMap<TabKey, V>) -> impl Iterator<Item = &'a V> {
+    touched.iter().filter(move |_| !agents).filter_map(|key| views.get(key))
 }
 
 fn new_gate(cx: &mut App) -> engine::agent_scripts::Gate {
@@ -513,4 +516,18 @@ pub(crate) fn banner(b: &Browser, window: &Window, cx: &mut Context<Browser>, pu
         }))
     });
     push("banner-agent", text.clone(), Secure::text(), crate::content::banner(text).children(buttons));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_stopped_session_releases_only_the_users_tabs_it_drove() {
+        let key = |id| TabKey { private: false, id };
+        let views = HashMap::from([(key(1), "driven"), (key(2), "untouched")]);
+        let touched = HashSet::from([key(1), key(3)]);
+        assert_eq!(released(false, &touched, &views).collect::<Vec<_>>(), [&"driven"]);
+        assert_eq!(released(true, &touched, &views).count(), 0, "the agent's window keeps its gate");
+    }
 }
