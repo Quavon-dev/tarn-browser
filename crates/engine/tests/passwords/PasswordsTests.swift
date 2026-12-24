@@ -66,6 +66,23 @@ struct Tests {
         try check(!vault.takesImport, "no import without the app's rule")
         PasswordRules.mayImport = { $0.pointee == 0 ? 1 : 0 }
         try check(!vault.takesImport && Vault(id: "").takesImport, "the app's rule decides by vault")
+        var report = ImportReport()
+        var saved = 0
+        do {
+            try SafariExport.store(
+                Array(repeating: export.logins[0], count: 3), into: &report, allowed: { saved < 2 },
+                save: { _, _ in
+                    saved += 1
+                    return saved == 1
+                })
+            throw Failure.check("an import went on after the profile refused it")
+        } catch PasswordFailure.refused {}
+        try check(saved == 2 && report.added == 1 && report.existing == 1, "logins written before the refusal are counted")
+        do {
+            try SafariExport.store(export.logins, into: &report, allowed: { false }, save: { _, _ in throw Failure.check("written") })
+            throw Failure.check("an import began after the profile refused it")
+        } catch PasswordFailure.refused {}
+        try check(report.failed == 0, "nothing is written once refused")
         let editor = Vault(id: vault.id)
         try editor.requireActive()
         vault.retire()

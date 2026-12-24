@@ -47,7 +47,7 @@ struct Login: Hashable {
 }
 
 enum PasswordFailure: Error {
-    case keychain, invalid, tooLarge, archive, cancelled
+    case keychain, invalid, tooLarge, archive, cancelled, refused
     var message: String {
         switch self {
         case .keychain: return "Could not access this Mac’s Keychain."
@@ -55,6 +55,7 @@ enum PasswordFailure: Error {
         case .tooLarge: return "This export is too large."
         case .archive: return "Could not read a password file in the ZIP file."
         case .cancelled: return "Cancelled."
+        case .refused: return "This profile no longer takes imported passwords."
         }
     }
 }
@@ -81,6 +82,7 @@ private final class RetiredVaults: @unchecked Sendable {
 // One service per saved profile in the login Keychain. No synchronisable items or
 // shared access groups. Only the native selection path asks for kSecReturnData.
 struct Vault {
+    // The main thread never waits for this queue: an import asks it whether to go on.
     static let queue = DispatchQueue(label: "tarn.passwords", qos: .userInitiated)
     private static let retired = RetiredVaults()
     let id: String

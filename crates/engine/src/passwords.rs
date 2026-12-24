@@ -142,8 +142,8 @@ pub fn manage(vault: &str) {
     action(vault, 0)
 }
 
-/// Asks for a file and imports it. `allowed` is asked again, on the main thread, before the first
-/// login is written.
+/// Asks for a file and imports it. `allowed` is asked again, on the main thread, before each login
+/// is written.
 pub fn import(vault: &str, allowed: impl Fn(&str) -> bool + 'static) {
     IMPORTS.set(Some(Box::new(allowed)));
     action(vault, 1)

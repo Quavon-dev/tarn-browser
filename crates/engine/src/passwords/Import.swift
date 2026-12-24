@@ -77,6 +77,19 @@ enum SafariExport {
         return (rows.logins, skipped)
     }
 
+    // Asks before each login, as the profile can change while the earlier ones are written.
+    static func store(
+        _ logins: [(login: Login, password: String)], into report: inout ImportReport,
+        allowed: () -> Bool, save: (Login, String) throws -> Bool
+    ) throws {
+        for (login, password) in logins {
+            guard allowed() else { throw PasswordFailure.refused }
+            do {
+                if try save(login, password) { report.added += 1 } else { report.existing += 1 }
+            } catch { report.failed += 1 }
+        }
+    }
+
     @MainActor static func choose(_ vault: Vault) {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.commaSeparatedText, .zip]
@@ -89,7 +102,7 @@ enum SafariExport {
             guard response == .OK, !vault.isRetired, let url = panel.url else { return }
             Owner.confirm("Import Safari passwords into this Mac’s Keychain") {
                 guard vault.takesImport else {
-                    notice("Nothing was imported", "This profile no longer takes imported passwords.")
+                    notice(PasswordFailure.refused.message, "Nothing was imported.")
                     return
                 }
                 Vault.queue.async {
@@ -101,12 +114,10 @@ enum SafariExport {
                         defer { bytes.resetBytes(in: 0..<bytes.count) }
                         let export = try parse(bytes)
                         report.skipped = export.skipped
-                        for (login, password) in export.logins {
-                            try vault.requireActive()
-                            do {
-                                if try vault.save(login, password) { report.added += 1 } else { report.existing += 1 }
-                            } catch { report.failed += 1 }
-                        }
+                        try store(
+                            export.logins, into: &report,
+                            allowed: { !vault.isRetired && DispatchQueue.main.sync { MainActor.assumeIsolated { vault.takesImport } } },
+                            save: { try vault.save($0, $1) })
                         let detail = report.detail
                         DispatchQueue.main.async {
                             guard !vault.isRetired else { return }
