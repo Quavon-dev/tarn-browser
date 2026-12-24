@@ -370,7 +370,6 @@ impl Browser {
             )
             .children(assistant::render(self, window, cx))
             .child(watch)
-            .children(bar::render(self, window, cx))
             .children(onboarding::tour_overlay(self, window, cx))
             .children(onboarding::intro_overlay(self, window, cx))
             .into_any_element()
@@ -403,9 +402,7 @@ impl Browser {
                 if b.page_fullscreen.is_on() { b.leave_page_fullscreen(w) } else { w.toggle_fullscreen() }
             }))
             .on_action(cx.listener(|b, _: &CloseOverlay, w, cx| {
-                if b.bar.visible() {
-                    b.close_bar(cx);
-                } else if b.close_capture_overlay(cx) {
+                if b.close_capture_overlay(cx) {
                 } else if b.overlay_open() {
                     b.dismiss_overlay(w, cx);
                 } else if b.active_prompt().is_some() {
@@ -560,11 +557,6 @@ impl Browser {
         {
             use engine::chromium::EditCommand as E;
             root = root
-                .capture_any_mouse_down(cx.listener(|b, e: &gpui::MouseDownEvent, _, cx| {
-                    if b.bar.outside(e.position) {
-                        b.close_bar(cx);
-                    }
-                }))
                 .capture_any_mouse_down(|_, _, _| engine::dismiss_extension_popup())
                 .on_action(cx.listener(|b, _: &text_input::Redo, w, _| b.edit_page(E::Redo, w)))
                 .on_action(cx.listener(|b, _: &text_input::Cut, w, _| b.edit_page(E::Cut, w)))

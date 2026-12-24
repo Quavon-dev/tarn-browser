@@ -244,7 +244,7 @@ fn folder(s: &Store, profile_id: Id, existing: &mut Vec<store::Bookmark>, parent
     }
 }
 
-pub fn import_bar(store: &Store, profile: Id, parsed: &Parsed<Bookmark>) -> Result<Outcome, Error> {
+pub(crate) fn import_bar(store: &Store, profile: Id, parsed: &Parsed<Bookmark>) -> Result<Outcome, Error> {
     let mut out = Outcome { skipped: parsed.skipped, ..Default::default() };
     store.batch(|db| add(db, profile, &mut db.bookmarks(profile)?, None, &parsed.items, &mut out)).map_err(store_error)?;
     Ok(out)
@@ -447,6 +447,12 @@ impl<D: WebsiteData> Core<D> {
             return Err(Refused::NotPersistent);
         }
         Ok(())
+    }
+
+    /// A bookmarks HTML file: its toolbar entries land at the top level, its folders beside them.
+    pub fn import_html(&self, private: bool, profile_id: Id, parsed: &Parsed<Bookmark>) -> Result<Result<Outcome, Error>, Refused> {
+        self.import_target(private, profile_id)?;
+        Ok(import_bar(&self.disk, profile_id, parsed))
     }
 
     /// Writes the next batch of `pending` into `profile_id`; false once nothing is left to write
@@ -832,6 +838,13 @@ mod tests {
         assert_eq!(core.import(lockdown, import::Browser::Arc, read, |_| panic!("nothing is written")), Err(Refused::NotPersistent));
         let read = Read { cookies: Some(Ok(Parsed::default())), ..Read::default() };
         assert_eq!(core.import(normal, import::Browser::Arc, read, |_| panic!()), Err(Refused::NotOpen), "cookies need the profile's runtime");
+        let page = Bookmark::Url { title: "A".into(), url: "https://a.test/".into() };
+        let parsed = Parsed { items: vec![page], skipped: 0 };
+        for (private, id) in [(false, lockdown), (false, sharing), (true, private)] {
+            assert_eq!(core.import_html(private, id, &parsed).map(drop), Err(Refused::NotPersistent));
+        }
+        assert!(core.disk.bookmarks(lockdown).unwrap().is_empty());
+        assert_eq!(core.import_html(false, normal, &parsed).map(|r| r.map(|o| o.imported)), Ok(Ok(1)));
     }
 
     fn visits(n: usize) -> Option<import::Result<Parsed<Visit>>> {

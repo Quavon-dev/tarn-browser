@@ -771,6 +771,7 @@ fn chats(b: &Browser, cx: &mut Context<Browser>) -> Option<Div> {
 
 pub(crate) fn bookmark_bar(b: &Browser, cx: &mut Context<Browser>) -> Div {
     let items = browser_core::bookmarks::bar_items(&b.bookmarks);
+    let hidden = browser_core::bookmarks::bar_hidden(&b.bookmarks);
     let empty = items.is_empty();
     let buttons = items
         .into_iter()
@@ -781,7 +782,6 @@ pub(crate) fn bookmark_bar(b: &Browser, cx: &mut Context<Browser>) -> Div {
                 None => icon(Icon::Folder, ICON, Theme::muted()).into_any_element(),
             };
             let at = std::rc::Rc::<std::cell::Cell<_>>::default();
-            let hover_at = at.clone();
             let folder = item.url.is_none();
             let title = SharedString::from(item.title);
             let button = keyboard_row(div().id(("bookmark-bar-item", id as u64)), move |b, w, cx| b.bar_menu(id, false, w, cx), cx)
@@ -799,18 +799,9 @@ pub(crate) fn bookmark_bar(b: &Browser, cx: &mut Context<Browser>) -> Div {
                 .child(hover_fill(Theme::radius_row()))
                 .child(div().flex_none().child(leading))
                 .child(div().min_w_0().one_line(title.clone()))
-                .on_hover(cx.listener(move |b, over, w, cx| {
-                    if *over && b.bar.browsing() {
-                        b.hover_bar(0, id, folder, hover_at.get(), w, cx);
-                    }
-                }))
                 .on_mouse_down(MouseButton::Right, cx.listener(move |b, _, w, cx| b.bar_menu(id, false, w, cx)))
                 .on_click(cx.listener(move |b, _, w, cx| match &item.url {
-                    Some(url) => {
-                        b.close_bar(cx);
-                        b.open_url(url, w, cx)
-                    }
-                    None if cfg!(windows) => b.toggle_bar_folder(id, at.get(), w, cx),
+                    Some(url) => b.open_url(url, w, cx),
                     None => {
                         b.menu_at = Some(at.get());
                         b.bar_menu(id, true, w, cx);
@@ -823,8 +814,6 @@ pub(crate) fn bookmark_bar(b: &Browser, cx: &mut Context<Browser>) -> Div {
         .flex()
         .flex_none()
         .items_center()
-        .relative()
-        .child(crate::address::measure(b.bar.anchor.clone()))
         .h(px(34.))
         .px_2()
         .gap_1()
@@ -844,40 +833,19 @@ pub(crate) fn bookmark_bar(b: &Browser, cx: &mut Context<Browser>) -> Div {
                     cx.listener(|b, d: &DraggedBookmark, _, cx| {
                         if b.model.profile() == d.profile {
                             b.drop_at_end(d.id, None, cx);
-                            b.close_bar(cx);
                         }
                     }),
                 ))
                 .on_mouse_down(MouseButton::Right, cx.listener(|b, _, w, cx| b.bar_menu(0, false, w, cx)))
-                .when(empty, |d| d.child(div().text_color(Theme::muted()).one_line("Clique com o botão direito para importar favoritos HTML"))),
+                .when(empty, |d| d.child(div().text_color(Theme::muted()).one_line("Right-click to import bookmarks from HTML"))),
         )
-        .when(cfg!(windows) && !empty, |d| {
-            d.child(
-                div()
-                    .id("bar-overflow")
-                    .relative()
-                    .px_2()
-                    .h(px(26.))
-                    .flex()
-                    .items_center()
-                    .cursor_pointer()
-                    .child(crate::address::measure(b.bar.overflow.clone()))
-                    .child("»")
-                    .tooltip(tooltip("Mais favoritos", None))
-                    .on_drag_move(cx.listener(|b, e: &DragMoveEvent<DraggedBookmark>, w, cx| {
-                        if e.bounds.contains(&e.event.position) {
-                            b.hover_bar(0, 0, true, e.bounds, w, cx);
-                        }
-                    }))
-                    .on_click(cx.listener(|b, _, w, cx| b.toggle_bar_folder(0, b.bar.overflow.get(), w, cx))),
-            )
-        })
-        .child(tab_stop(icon_button("bar-new-folder", Icon::Plus, true)).tooltip(tooltip("Adicionar pasta", None)).on_click(cx.listener(|b, _, w, cx| {
+        .when(hidden > 0, |d| d.child(button("bar-more", format!("{hidden} more"), false).on_click(cx.listener(|b, _, w, cx| b.manage_marks(w, cx)))))
+        .child(tab_stop(icon_button("bar-new-folder", Icon::Plus, true)).tooltip(tooltip("New Folder", None)).on_click(cx.listener(|b, _, w, cx| {
             b.edit_bar(None, None, true, w, cx);
         })))
         .child(
             tab_stop(icon_button("bar-library", Icon::Library, true))
-                .tooltip(tooltip("Todos os favoritos", None))
+                .tooltip(tooltip("All Bookmarks", None))
                 .on_click(cx.listener(|b, _, w, cx| b.manage_marks(w, cx))),
         )
 }
@@ -999,7 +967,7 @@ pub(crate) fn bookmark_drag(
                 d.child(if place == Place::Before { line.top_0() } else { line.bottom_0() })
             }
         })
-        .on_drag_move(cx.listener(move |b, e: &DragMoveEvent<DraggedBookmark>, w, cx| {
+        .on_drag_move(cx.listener(move |b, e: &DragMoveEvent<DraggedBookmark>, _, cx| {
             let share = if horizontal {
                 (e.event.position.x - e.bounds.origin.x) / e.bounds.size.width
             } else {
@@ -1010,9 +978,6 @@ pub(crate) fn bookmark_drag(
                 && e.drag(cx).profile == b.model.profile()
                 && e.drag(cx).id != id
                 && (horizontal || !subtree(&b.bookmarks, e.drag(cx).id).contains(&id));
-            if horizontal && over && folder && browser_core::split::drops_into(share) {
-                b.hover_bar(0, id, true, e.bounds, w, cx);
-            }
             let target = if over { Some((id, drop_place(folder, children_below.unwrap_or(false), share))) } else { b.bookmark_drop.filter(|(t, _)| *t != id) };
             if b.bookmark_drop != target {
                 b.bookmark_drop = target;
@@ -1023,7 +988,6 @@ pub(crate) fn bookmark_drag(
             cx.stop_propagation();
             if let Some((_, place)) = b.bookmark_drop.take().filter(|(t, _)| *t == id && dragged.profile == b.model.profile()) {
                 b.drop_marks(dragged.id, id, place, cx);
-                b.close_bar(cx);
             }
         }))
 }

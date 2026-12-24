@@ -10,7 +10,7 @@ impl Browser {
         }
         self.new_tab_group = None;
         self.overlay_exit = None;
-        self.manager = None;
+        let covered = self.manager.take().is_some() | self.bar.editor.take().is_some();
         self.shortcuts_open = false;
         self.deck = None;
         self.easels = None;
@@ -39,6 +39,9 @@ impl Browser {
         });
         if self.model.active.is_some() && !self.profile_editor.as_ref().is_some_and(|e| !e.floating) {
             self.open_inline(window, cx);
+            if covered {
+                self.reveal_page(window, cx);
+            }
         } else if let Some(view) = self.active_view() {
             view.set_visible(false);
         }
@@ -86,7 +89,7 @@ impl Browser {
 
     pub fn close_command(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let field = self.command_mode.is_some();
-        let covered = field || self.manager.is_some() || self.shortcuts_open || self.deck.is_some() || self.easels.is_some();
+        let covered = field || self.manager.is_some() || self.bar.editor.is_some() || self.shortcuts_open || self.deck.is_some() || self.easels.is_some();
         self.launcher_from = None;
         self.actions_page = None;
         self.rejected = 0;
@@ -97,16 +100,25 @@ impl Browser {
         self.profile_editor = None;
         self.quick_link_card = None;
         self.manager = None;
+        self.bar.editor = None;
         self.shortcuts_open = false;
         self.deck = None;
         self.easels = None;
         (self.shortcut_recording, self.shortcut_error) = (None, None);
         self.tab_switcher = None;
         self.reader = self.reader.take().filter(|r| field || crate::reader::keeps_reader(covered, r.speaking()));
+        self.reveal_page(window, cx);
+        self.prepare_prompt(window, cx);
+    }
+
+    /// Shows the page and its split partners again once a card that covered them has gone.
+    pub(crate) fn reveal_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus);
-        for key in self.model.active.and_then(|a| Some(self.splits.of(a)?.others(a))).unwrap_or_default() {
-            if let Some(view) = self.views.get(&key) {
-                view.set_visible(true);
+        if !self.card_open() {
+            for key in self.model.active.and_then(|a| Some(self.splits.of(a)?.others(a))).unwrap_or_default() {
+                if let Some(view) = self.views.get(&key) {
+                    view.set_visible(true);
+                }
             }
         }
         if let Some(view) = self.active_view().filter(|_| !self.overlay_open()) {
@@ -114,7 +126,6 @@ impl Browser {
             self.focus_content(window, cx);
         }
         self.layout_changed();
-        self.prepare_prompt(window, cx);
         cx.notify();
     }
 
@@ -129,6 +140,7 @@ impl Browser {
         (self.command_mode.is_some() && !self.inline_editing())
             || self.profile_editor.as_ref().is_some_and(|e| !e.floating)
             || self.manager.is_some()
+            || self.bar.editor.is_some()
             || self.shortcuts_open
             || self.deck.is_some()
             || self.easels.is_some()

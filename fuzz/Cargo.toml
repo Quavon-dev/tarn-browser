@@ -184,3 +184,10 @@ path = "fuzz_targets/calendar_ical.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "bookmark_html"
+path = "fuzz_targets/bookmark_html.rs"
+test = false
+doc = false
+bench = false

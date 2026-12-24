@@ -1546,8 +1546,15 @@ impl Store {
         Ok(())
     }
 
-    pub fn edit_bookmark_page(&self, id: Id, title: &str, url: &str) -> Result<()> {
-        self.conn.execute("UPDATE bookmarks SET title = ?2, url = ?3 WHERE id = ?1 AND url IS NOT NULL", params![id, title, url])?;
+    /// A page takes a `url`, a folder none; an error when `profile` holds no such entry.
+    pub fn edit_bookmark(&self, profile: Id, id: Id, title: &str, url: Option<&str>) -> Result<()> {
+        let changed = self.conn.execute(
+            "UPDATE bookmarks SET title = ?3, url = ?4 WHERE id = ?1 AND profile_id = ?2 AND (url IS NULL) = (?4 IS NULL)",
+            params![id, profile, title, url],
+        )?;
+        if changed == 0 {
+            return Err(Error::Invalid("bookmark"));
+        }
         Ok(())
     }
 

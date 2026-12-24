@@ -188,6 +188,7 @@ impl Browser {
         if floating {
             return cx.notify();
         }
+        (self.manager, self.bar.editor) = (None, None);
         if let Some(view) = self.active_view() {
             view.set_visible(false);
         }

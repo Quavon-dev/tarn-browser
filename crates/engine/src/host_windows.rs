@@ -68,11 +68,6 @@ impl Host {
         unsafe { SetFocus(self.hwnd) };
     }
 
-    pub fn page_has_focus(&self) -> bool {
-        // SAFETY: both handles belong to this UI thread, and neither is retained.
-        unsafe { windows_sys::Win32::UI::WindowsAndMessaging::IsChild(self.hwnd, windows_sys::Win32::UI::Input::KeyboardAndMouse::GetFocus()) != 0 }
-    }
-
     pub fn double_buffer(&self) {}
 
     /// Chromium's pages are child windows of the shell's on Windows, so the shell's window is the
