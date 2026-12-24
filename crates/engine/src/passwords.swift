@@ -239,11 +239,11 @@ private final class Passwords {
         let field = parent.convertToScreen(view.convert(rect, to: nil))
         let fresh = info["fresh"]?.boolValue == true
         let needsSecret = info["hasPassword"]?.boolValue == true
-        let logins: [Login]? = await withCheckedContinuation { done in
+        let found: [Login]? = await withCheckedContinuation { done in
             Vault.queue.async { done.resume(returning: try? binding.vault.accounts(origin)) }
         }
         guard valid(binding, url, request) else { return nil }
-        guard let logins else { return .keychain }
+        guard let logins = found ?? (fresh ? [] : nil) else { return .keychain }
         // The page of this picker, whatever is open in other windows meanwhile.
         let document = binding.documentRevision
         let place: @MainActor () -> PasswordReturn.State = { [weak self, weak binding, weak parent] in
