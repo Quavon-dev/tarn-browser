@@ -159,6 +159,14 @@ Tarn tells you that Chromium connects to Google. When a profile uses Chromium:
 - Chromium's time check with Google (`clients2.google.com`), made when it starts, is off unless you
   turn it on in Settings › Advanced. Its check whether Google Search's AI Mode is available to you
   (`www.google.com`, with your language and country) is always off.
+- Also always off are Chromium's check of downloaded files with Google Safe Browsing
+  (`sb-ssl.google.com`, with the file's address, name and hash), its description of each page's form
+  fields for autofill (`content-autofill.googleapis.com`), its connectivity check after a page fails
+  to load (`connectivitycheck.gstatic.com` and a lookup of `google.com`) and its translation model
+  (`www.gstatic.com`). Tarn's own block lists and warnings still check downloads on your device.
+- Spelling uses the system's spell checker. On Windows, for a language that checker does not know,
+  Chromium downloads a dictionary from Google (`redirector.gvt1.com`), which sees your IP address
+  and that language.
 - Chromium's background networking, component updater and search-engine choice screen are off,
   third-party cookies are blocked, and every permission that would ask (location, camera, microphone, notifications, devices and others) defaults to "block". The list of hosts
   Chromium may contact on its own is not enforced.
