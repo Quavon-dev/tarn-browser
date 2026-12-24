@@ -1339,7 +1339,11 @@ thread_local! {
 fn sleeper(context: &WKWebExtensionContext) -> String {
     let seed = loaded_key(context).map(|(seed, _)| seed).unwrap_or_default();
     // SAFETY: main-thread read of a loaded context.
-    format!("{seed}\n{}", unsafe { context.uniqueIdentifier() })
+    sleep_key(&seed, &unsafe { context.uniqueIdentifier() }.to_string())
+}
+
+fn sleep_key(seed: &str, id: &str) -> String {
+    format!("{seed}\n{id}")
 }
 
 /// Counts a sleep for `context` if it is under its cap.
@@ -1731,8 +1735,8 @@ fn port_reply(id: Retained<AnyObject>, response: Retained<AnyObject>, user_key: 
     NSDictionary::<NSString, AnyObject>::from_retained_objects(&[&*NSString::from_str("message")], &[reply.into()]).into()
 }
 
-/// Whether a native message is answered only for Bitwarden's own extension. `sleep` always waits:
-/// an extension Tarn does not recognise as Bitwarden's would otherwise get an instant reply and spin.
+/// Whether a native message is answered only for Bitwarden's own extension. `sleep` waits for every
+/// extension, up to `MAX_PENDING_SLEEPS`: one Tarn does not recognise would otherwise spin.
 fn needs_bitwarden(command: Option<&str>) -> bool {
     command != Some("sleep")
 }
@@ -1819,7 +1823,7 @@ mod tests {
     }
 
     #[test]
-    fn sleep_waits_for_every_extension() {
+    fn only_sleep_is_answered_for_every_extension() {
         assert!(!needs_bitwarden(Some("sleep")));
         for command in [Some("readFromClipboard"), Some("copyToClipboard"), Some("showPopover"), Some("biometricUnlock"), None] {
             assert!(needs_bitwarden(command), "{command:?}");
@@ -1892,9 +1896,10 @@ mod tests {
 
     #[test]
     fn sleep_budget_is_per_context() {
-        use super::{MAX_PENDING_SLEEPS, end_sleep, start_sleep};
+        use super::{MAX_PENDING_SLEEPS, end_sleep, sleep_key, start_sleep};
+        assert_ne!(sleep_key("one", "id"), sleep_key("two", "id"), "one extension keeps a budget in each profile");
         assert!((0..MAX_PENDING_SLEEPS).all(|_| start_sleep("a")));
-        assert!(!start_sleep("a"), "a full context waits instead of answering at once");
+        assert!(!start_sleep("a"), "a full context is answered at once");
         assert!(start_sleep("b"), "another context keeps its own budget");
         end_sleep("a");
         assert!(start_sleep("a"));
