@@ -703,15 +703,14 @@ const MEDIA_PICK: &str = r"const all = [...document.querySelectorAll('video, aud
 /// Answers the page's media as JSON `{playing, title, duration, position, audible, pip, back}`: the
 /// element `MEDIA_PICK` finds, not `audible` without one, with the media session's title, else the
 /// document's; `pip` while any element is in Picture in Picture, muted, ended or loading ones too;
-/// and `back` whether the last one a read or `PIP_ENTER` saw there plays on. Empty when the page has
-/// none of these. No artwork is fetched. An async function body for the engine's isolated world, on
-/// Android the page's, which keeps that element between runs and nothing where none was there.
+/// and `back` whether the last one a read or `PIP_ENTER` saw there plays on. No artwork is fetched.
+/// An async function body for the engine's isolated world, on Android the page's, which keeps that
+/// element between runs and nothing where none was there.
 pub fn media_state_script() -> String {
     format!(
         r"{MEDIA_PICK}const floating = all.find(floats);
             if (floating) window.tarnPip = floating;
             const was = window.tarnPip;
-            if (!m && !was) return '';
             const meta = navigator.mediaSession && navigator.mediaSession.metadata;
             const time = v => Number.isFinite(v) && v >= 0 ? v : null;
             const title = String((meta && meta.title) || document.title || '').slice(0, {});
@@ -1053,7 +1052,7 @@ mod tests {
             "true,true,2,true,true false true false,true,2,true,false true,false,1,true,false true,true,3,true,true true,true,3,true,true\n\
              false,true,,false,true true,true,1,true,true false,true,,false,false true,true,1,true,false false,true,,false,true true,true,1,true,true\n\
              true,false,1,true,true true,false,2,true,true true,false,1,true,true false,false,,false,true \
-             true,false,1,true,false false,false,2,true,false true,false,1,true,false false,false,,false,false none\n\
+             true,false,1,true,false false,false,2,true,false true,false,1,true,false false,false,,false,false false,false,,false,false\n\
              true,false,1,true,false 0 pip true,false,1,true,true pip true,false,1,true,false pip true,false,1,true,true pip true,false,1,true,false",
             "{}",
             String::from_utf8_lossy(&output.stderr)

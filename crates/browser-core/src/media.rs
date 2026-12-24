@@ -160,6 +160,7 @@ impl AutoPip {
     /// `key`'s media answered `state`: true when a video in Picture in Picture, moved there by
     /// Tarn or by the page, came back still playing, as the Picture in Picture window's button to
     /// return does, so its tab should show. Closing that window pauses the video, which shows nothing.
+    /// An empty answer, of a page that could not be read, changes nothing.
     /// A shell whose engine sends `PictureInPictureReturn` shows the tab on that event alone; any
     /// other asks `may_show` first.
     pub fn returned(&mut self, key: TabKey, state: Option<&MediaState>) -> bool {
@@ -168,7 +169,8 @@ impl AutoPip {
                 self.in_pip.insert(key);
                 false
             }
-            state => (self.entered.remove(&key) | self.in_pip.remove(&key)) && state.is_some_and(|s| s.back),
+            Some(state) => (self.entered.remove(&key) | self.in_pip.remove(&key)) && state.back,
+            None => false,
         }
     }
 
@@ -199,6 +201,10 @@ mod tests {
 
     fn state(playing: bool, title: &str) -> Option<MediaState> {
         Some(MediaState { playing, title: title.into(), duration: Some(100.), position: Some(1.), audible: true, pip: false, back: playing })
+    }
+
+    fn without_media() -> Option<MediaState> {
+        MediaState::parse(r#"{"playing":false,"title":"Page","duration":null,"position":null,"audible":false,"pip":false,"back":false}"#)
     }
 
     #[test]
@@ -237,8 +243,23 @@ mod tests {
     fn a_page_without_media_ends_its_picture_in_picture() {
         let mut pip = AutoPip::default();
         assert!(!pip.answered(key(1), "pip", false));
-        assert!(!pip.returned(key(1), None));
+        assert!(!pip.returned(key(1), without_media().as_ref()));
         assert!(!pip.returned(key(1), state(true, "Song").as_ref()), "what plays later never was in Picture in Picture");
+    }
+
+    #[test]
+    fn an_empty_answer_leaves_a_video_in_picture_in_picture_as_it_was() {
+        let (mut pip, mut player) = (AutoPip::default(), Player::default());
+        pip.screen(vec![key(1)]);
+        pip.screen(vec![key(2)]);
+        assert!(!pip.answered(key(1), "pip", false));
+        assert!(!pip.returned(key(1), None));
+        assert_eq!(pip.due(&player), [key(1)]);
+        assert_eq!(pip.screen(vec![key(1)]).1, [key(1)], "Tarn still takes it back out with its tab");
+        for none in [None, without_media()] {
+            player.answer(key(1), state(true, "Song"));
+            assert!(player.answer(key(1), none) && player.tab().is_none(), "the mini-player lets go either way");
+        }
     }
 
     #[test]
@@ -280,7 +301,7 @@ mod tests {
 
         pip.answered(key(3), "pip", false);
         assert_eq!(pip.due(&player), [key(2), key(3)], "the window Tarn opened");
-        assert!(!pip.returned(key(3), None));
+        assert!(!pip.returned(key(3), without_media().as_ref()));
         assert_eq!(pip.due(&player), [key(2)], "its page has no media any more");
 
         player.answer(key(2), None);
