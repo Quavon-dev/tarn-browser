@@ -1476,7 +1476,6 @@ impl Browser {
     pub fn open_blocked_popup(&mut self) {
         if let Some(Notice::NewTab { key, url, .. }) = self.notice.take_if(|n| matches!(n, Notice::NewTab { .. }))
             && self.model.tab(key).is_some()
-            && self.model.same_store(&self.core, key)
         {
             self.open_tab(&url, Opened::Link(key));
         }

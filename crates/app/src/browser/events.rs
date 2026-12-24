@@ -892,7 +892,7 @@ impl Browser {
         }
         // The pop-up shares its opener's store, so it may only become a tab of a space that uses it.
         let store = self.page(opener).store;
-        let Some(space) = self.model.current_space().filter(|s| s.space.data_store_uuid == store) else { return };
+        let Some(space) = self.model.current_space().filter(|_| self.model.same_store(&self.core, opener)) else { return };
         let (private, space_id) = (space.private, space.space.id);
         let url = popup.url.as_ref().map_or("about:blank".to_owned(), Url::to_string);
         let Ok(tab) = self.store(private).create_tab(space_id, TabKind::Ephemeral, None, &url, "") else {
