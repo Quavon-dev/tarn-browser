@@ -691,8 +691,13 @@ The person's machine
       script, hook, `.cargo` configuration, dependency and vendored crate for the person. A change
       to an agent's instruction file, hook, skill or MCP configuration is not checked out: the
       worktree keeps `main`'s version, and that content stays data (Authority 2).
-    - It is built in a worktree of its own, and Tarn runs on throwaway data (hard rule 12). The
-      build gets no signing key, token or other credential.
+    - It is checked out, built and run in a worktree of its own, with Tarn on throwaway data (hard
+      rule 12), inside an operating-system sandbox with a cleaned environment. The sandbox denies
+      the person's SSH and signing keys, keychains, tokens, browser and agent profiles and the
+      sockets of credential agents to every process of the branch, build scripts included.
+    - Before the first build and after each change to the sandbox, the agent shows the person that
+      access to each of these fails inside it, without printing their content. Where that cannot be
+      shown, the branch stays in CI, a container or a VM.
 
 Supply chain and origin
 
