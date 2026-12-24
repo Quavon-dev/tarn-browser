@@ -119,6 +119,7 @@ fn finished(report: Result<sync::Report, String>, seen: (u64, i64), cx: &mut App
     let report = report.unwrap_or_default();
     if report.changed {
         crate::shared::each(cx, |b, window, cx| b.sync_shared(window, cx));
+        crate::profiles::settle_stores(cx);
     }
     if let Some(config) = sync::config(&core.disk).filter(|_| report.levels) {
         core.refresh_levels(config.profile);
