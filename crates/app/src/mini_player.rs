@@ -356,7 +356,7 @@ mod tests {
     use super::*;
 
     fn media(title: &str) -> MediaState {
-        MediaState { playing: true, title: title.to_owned(), duration: None, position: None, pip: false }
+        MediaState { playing: true, title: title.to_owned(), duration: None, position: None, audible: true, pip: false, back: true }
     }
 
     #[test]

@@ -215,7 +215,7 @@ its own text and a selector hiding part of itself.
 | event | `selection` | `{seq, url, text}` | The component emits only `browser_core::page_ops::selection_answer` of the answer (Android checks it in Rust, as the page world may forge it); the shell keeps only `browser_core::page_ops::selection(text)` (trimmed, at most `SELECTION_MAX_BYTES`, `None` when blank) |
 | command | `ping` | `{seq}` | The hung-page ping (`engine::lifecycle::Hang`): runs `engine::page_scripts::PING`, which reads nothing (page world on Android). Under Lockdown it answers at once, so a hang is not noticed there |
 | event | `pong` | `{seq}` | The page ran the ping; the shell calls `Hang::answered` and redraws only when the hung-page card appears or goes |
-| command | `readMedia` | `{seq}` | Runs `engine::page_scripts::media_state_script()`: the first audible media element; it fetches nothing |
+| command | `readMedia` | `{seq}` | Runs `engine::page_scripts::media_state_script()`: the audible media element, and the state of a video in Picture in Picture; it fetches nothing |
 | event | `mediaState` | `{seq, url, text}` | The component emits only `browser_core::page_ops::media_answer` of the answer (in Rust on Android); the shell keeps only `browser_core::page_ops::MediaState::parse(text)`; empty means none |
 | command | `readMeet` | `{seq}` | Runs `engine::page_scripts::meet_chat_script()` in the isolated world: a Meet call's latest chat lines; it fetches nothing. The shell sends it only while `browser_core::page_ops::meet_chat_allowed` holds, never on Android (S37) |
 | event | `meetChat` | `{seq, url, text}` | The component emits only `browser_core::page_ops::meet_answer` of the answer; the shell keeps only `MeetChat::parse(text)` |

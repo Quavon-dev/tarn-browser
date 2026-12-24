@@ -38,6 +38,9 @@ All notable changes to Tarn are documented in this file. The format is based on
 - On macOS, Picture in Picture's Back to Tab button shows the video's tab, with Tarn in front, also
   when you are on another tab. On every client with Picture in Picture it no longer matters whether
   another tab plays media too (#244).
+- A page that plays other media beside its video in Picture in Picture no longer switches you to its
+  tab while the video stays there or when you close its window, and the sidebar's controls act on
+  that video (#244).
 
 ## [0.3.0] - 2026-12-08
 

@@ -75,8 +75,9 @@ pub struct Player {
 }
 
 impl Player {
-    /// Takes a tab's answer (`None`: no audible media); true when what shows changed.
+    /// Takes a tab's answer, only for its audible media; true when what shows changed.
     pub fn answer(&mut self, key: TabKey, state: Option<MediaState>) -> bool {
+        let state = state.filter(|s| s.audible);
         let before = self.shown.clone();
         match (&self.shown, state) {
             (Some((shown, _)), None) if *shown == key => self.shown = None,
@@ -162,11 +163,7 @@ impl AutoPip {
                 self.in_pip.insert(key);
                 false
             }
-            Some(state) => (self.entered.remove(&key) | self.in_pip.remove(&key)) && state.playing,
-            None => {
-                self.in_pip.remove(&key);
-                false
-            }
+            state => (self.entered.remove(&key) | self.in_pip.remove(&key)) && state.is_some_and(|s| s.back),
         }
     }
 
@@ -187,7 +184,7 @@ mod tests {
     }
 
     fn state(playing: bool, title: &str) -> Option<MediaState> {
-        Some(MediaState { playing, title: title.into(), duration: Some(100.), position: Some(1.), pip: false })
+        Some(MediaState { playing, title: title.into(), duration: Some(100.), position: Some(1.), audible: true, pip: false, back: playing })
     }
 
     #[test]
@@ -220,6 +217,31 @@ mod tests {
         assert!(!pip.returned(key(4), Some(&shown)));
         pip.screen(vec![key(4)]);
         assert!(!pip.returned(key(4), state(true, "Film").as_ref()), "its tab is on screen already");
+    }
+
+    #[test]
+    fn a_page_without_media_ends_its_picture_in_picture() {
+        let mut pip = AutoPip::default();
+        assert!(!pip.answered(key(1), "pip", false));
+        assert!(!pip.returned(key(1), None));
+        assert!(!pip.returned(key(1), state(true, "Song").as_ref()), "what plays later never was in Picture in Picture");
+    }
+
+    #[test]
+    fn a_quiet_video_in_picture_in_picture_is_followed_without_taking_the_player() {
+        let (mut pip, mut player) = (AutoPip::default(), Player::default());
+        let quiet = MediaState { audible: false, pip: true, ..state(false, "Film").unwrap() };
+        assert!(!pip.answered(key(1), "pip", false) && !pip.returned(key(1), Some(&quiet)));
+        assert!(!player.answer(key(1), Some(quiet.clone())));
+        assert_eq!(pip.due(&player), [key(1)], "muted, ended or loading, it is still there");
+        assert!(pip.returned(key(1), Some(&MediaState { pip: false, back: true, ..quiet })), "a muted video returns too");
+    }
+
+    #[test]
+    fn closing_the_window_shows_nothing_while_the_page_plays_on() {
+        let mut pip = AutoPip::default();
+        assert!(!pip.answered(key(1), "pip", false));
+        assert!(!pip.returned(key(1), Some(&MediaState { back: false, ..state(true, "Song").unwrap() })));
     }
 
     #[test]
