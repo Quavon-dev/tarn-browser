@@ -12,6 +12,10 @@ const WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 #[test]
 fn the_mac_layout_opens_a_file_from_the_palette_and_its_key() {
     let dir = tempfile::tempdir().unwrap();
+    let store = store::Store::open(dir.path()).unwrap();
+    store.create_first_profile("Personal", "test", "Home", &browser_core::onboarding::FRESH).unwrap();
+    browser_core::onboarding::finish(&store).unwrap();
+    drop(store);
     // SAFETY: this binary has one test, and it sets the variable before the engine starts.
     unsafe { std::env::set_var("TARN_DATA_DIR", dir.path()) };
     let mut config = EngineConfig::new(Root::of::<tarn_mobile::App>());

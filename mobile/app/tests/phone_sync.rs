@@ -10,6 +10,7 @@ fn the_sync_pane_shows_a_synced_profile_turns_off_and_asks_for_a_folder() {
     let (dir, shared) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let store = store::Store::open(dir.path()).unwrap();
     store.create_first_profile("Personal", &uuid::Uuid::new_v4().to_string(), "Home", &browser_core::onboarding::FRESH).unwrap();
+    browser_core::onboarding::finish(&store).unwrap();
     let profile = store.profiles().unwrap()[0].id;
     let key = sync::new_key("correct horse battery").unwrap();
     sync::enable(&store, &FsDir(shared.path().into()), profile, &shared.path().to_string_lossy(), &key).unwrap();
