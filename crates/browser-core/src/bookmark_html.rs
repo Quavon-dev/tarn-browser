@@ -266,20 +266,8 @@ pub fn export_html(marks: &[store::Bookmark]) -> Option<Export> {
     Some(Export { html, unreadable, too_big })
 }
 
-fn overwrite(path: &std::path::Path, content: &[u8]) -> std::io::Result<()> {
-    let old = match std::fs::read(path) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        read => Some(read?),
-    };
-    std::fs::write(path, content).inspect_err(|_| {
-        if let Some(old) = old {
-            std::fs::write(path, old).ok();
-        }
-    })
-}
-
 /// Replaces `path`, or what it links to, whole or not at all. Where only the chosen file may be
-/// written, as after a sandboxed save panel, writes it in place.
+/// written, as after a sandboxed save panel, writes a new one in place and refuses to replace one.
 pub fn save(path: &std::path::Path, html: &str) -> std::io::Result<()> {
     use std::io::{ErrorKind, Write};
     let path = path.canonicalize().unwrap_or_else(|_| path.to_owned());
@@ -288,9 +276,10 @@ pub fn save(path: &std::path::Path, html: &str) -> std::io::Result<()> {
         return Err(ErrorKind::PermissionDenied.into());
     }
     let tmp = path.with_file_name(format!(".{}.tmp", uuid::Uuid::new_v4().simple()));
-    let mut file = match std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp) {
-        Err(e) if e.kind() == ErrorKind::PermissionDenied => return overwrite(&path, html.as_bytes()),
-        opened => opened?,
+    let create = |at: &std::path::Path| std::fs::OpenOptions::new().write(true).create_new(true).open(at);
+    let (mut file, tmp) = match create(&tmp) {
+        Err(e) if e.kind() == ErrorKind::PermissionDenied && kept.is_none() => (create(&path)?, path.clone()),
+        opened => (opened?, tmp),
     };
     let written = kept.map_or(Ok(()), |p| file.set_permissions(p)).and_then(|()| file.write_all(html.as_bytes())).and_then(|()| file.sync_all());
     drop(file);
@@ -436,36 +425,17 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn saving_writes_in_place_where_the_folder_takes_no_second_file() {
+    fn saving_keeps_the_old_file_where_the_folder_takes_no_second_one() {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("b.html");
         std::fs::write(&file, "old").unwrap();
         let folder = |mode| std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(mode)).unwrap();
         folder(0o500);
+        let root = std::fs::File::create(dir.path().join("probe")).is_ok();
         let saved = save(&file, "new");
         folder(0o700);
-        saved.unwrap();
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), "new");
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn saving_in_place_refuses_what_it_cannot_read_back() {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("b.html");
-        std::fs::write(&file, "old").unwrap();
-        let mode = |path: &std::path::Path, mode| std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
-        mode(&file, 0o200);
-        if std::fs::read(&file).is_ok() {
-            return;
-        }
-        mode(dir.path(), 0o500);
-        let saved = save(&file, "new");
-        mode(dir.path(), 0o700);
-        mode(&file, 0o600);
-        assert!(saved.is_err());
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), "old");
+        assert_eq!(saved.is_ok(), root);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), if root { "new" } else { "old" });
     }
 }

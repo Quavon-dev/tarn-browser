@@ -161,7 +161,7 @@ impl Browser {
             let notice = export.notice();
             let saved = cx.background_executor().spawn(async move { bookmark_html::save(&dest, &export.html) }).await;
             this.update_in(cx, |b, _, cx| {
-                b.show_toast(if saved.is_ok() { notice } else { "Could not save the HTML file.".to_owned() }, None, cx);
+                b.show_toast(if saved.is_ok() { notice } else { "Could not save the HTML file. Try another name or folder.".to_owned() }, None, cx);
             })
             .ok();
         })
