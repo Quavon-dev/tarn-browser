@@ -41,10 +41,11 @@ const safeForm = () => {
         const images = Array.from(field.getRootNode().querySelectorAll('input')).filter(e => e.type === 'image' && e.form === form);
         const elements = [...formValue('elements'), ...images];
         if (elements.length > 64) return false;
-        // A named password in a GET submission could end up in history or logs.
+        // A form that asks for GET would put a named password in the address, so in history and logs.
+        // One that names no method is usually sent by the page's script.
         const hasNamedSecret = elements.some(e =>
             e instanceof HTMLInputElement && e.type === 'password' && e.name);
-        if (hasNamedSecret && formValue('method') !== 'post') return false;
+        if (hasNamedSecret && Element.prototype.hasAttribute.call(form, 'method') && formValue('method') !== 'post') return false;
         for (const control of elements) {
             if (hasNamedSecret && control.hasAttribute('formmethod') && control.formMethod !== 'post') return false;
             if (!control.hasAttribute('formaction')) continue;
@@ -121,10 +122,7 @@ const put = (e,value) => {
     e.dispatchEvent(new InputEvent('input',{bubbles:true, composed:true, inputType:'insertReplacementText'}));
     e.dispatchEvent(new Event('change',{bubbles:true}));
 };
-if (user && username) {
-    if (user.value && user.value !== username) return false;
-    if (!user.value) put(user,username);
-}
+if (user && username && user.value !== username) put(user,username);
 if (!targets.length) return !!user && !!username;
 // Checked before each field, since the page's own listeners run in between.
 for (const pass of targets) {

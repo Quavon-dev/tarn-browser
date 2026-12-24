@@ -28,7 +28,11 @@ field offers generation. For a manually typed login use **Add a login…** or **
 - No suggestions for private, developer or agent-controlled views, certificate exceptions,
   Lockdown, non-HTTPS pages, cross-origin destinations or subframes. Require a matching
   committed origin and a secure active view. Check the URL, focus, visibility, controls,
-  native form destinations and one-use transaction again before filling. Focus and hit testing
+  native form destinations, image buttons included, and one-use transaction again before
+  filling. A document with a CSP sandbox has no origin and gets no picker, and neither does a form
+  that asks for `GET` and names its password field; one that names no method does, since a script
+  usually sends it. If the script fails, such a form puts the password in the address, as it would
+  with a typed one. Focus and hit testing
   follow up to eight open shadow roots. Navigation cancels the editor even on a reload of
   the same URL. After a successful fill the page can read the values.
   On scripted login cards with no form, infer a pair only
