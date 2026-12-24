@@ -138,7 +138,9 @@ pub fn theme(values: &[f32; 18]) {
     }
 }
 
-pub fn manage(vault: &str) {
+/// Lists the saved logins. They can only be deleted while `allowed`, asked on the main thread, refuses.
+pub fn manage(vault: &str, allowed: impl Fn(&str) -> bool + 'static) {
+    IMPORTS.set(Some(Box::new(allowed)));
     action(vault, 0)
 }
 

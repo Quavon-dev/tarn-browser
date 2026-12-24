@@ -191,11 +191,10 @@ impl SettingsWindow {
                         }
                         let core = crate::shared::core(cx);
                         let Some(vault) = browser_core::passwords::vault(&core.disk, id, core.pref(Pref::Passwords)) else { return };
-                        if !import {
-                            return engine::passwords::manage(&vault);
-                        }
                         let allowed = move |vault: &str| core.pref(Pref::Passwords) && core.imports_logins(vault);
-                        if allowed(&vault) {
+                        if !import {
+                            engine::passwords::manage(&vault, allowed);
+                        } else if allowed(&vault) {
                             engine::passwords::import(&vault, allowed);
                         }
                     })

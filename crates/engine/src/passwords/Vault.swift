@@ -15,7 +15,7 @@ typealias ImportRule = @convention(c) (UnsafePointer<CChar>) -> Int32
 enum PasswordRules {
     static var account: AccountRule?
     static var export: ExportRule?
-    // Whether the vault's profile still takes imported logins. Asked on the main thread.
+    // Whether the vault's profile still takes new logins. Asked on the main thread.
     static var mayImport: ImportRule?
 }
 

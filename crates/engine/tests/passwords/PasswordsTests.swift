@@ -66,6 +66,9 @@ struct Tests {
         try check(!vault.takesImport, "no import without the app's rule")
         PasswordRules.mayImport = { $0.pointee == 0 ? 1 : 0 }
         try check(!vault.takesImport && Vault(id: "").takesImport, "the app's rule decides by vault")
+        try check(Editor.actions(saved: true, writable: true) == [.update, .delete, .add], "every action on saved logins")
+        try check(Editor.actions(saved: false, writable: true) == [.add], "only adding to an empty list")
+        try check(Editor.actions(saved: true, writable: false) == [.delete], "only deletion where no login is taken")
         var report = ImportReport()
         var saved = 0
         do {

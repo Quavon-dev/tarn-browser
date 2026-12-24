@@ -211,7 +211,7 @@ enum Editor {
         valid: @escaping @MainActor () async -> Bool, saved: @escaping @MainActor (Login, String) async -> Bool
     ) {
         let changed: @MainActor () -> Void = {
-            notice("Login not saved", "The page changed. Click the field again, or add the login under Manage in Settings.")
+            notice("Login not saved", "The page or profile changed. Click the field again, or add the login under Manage in Settings.")
         }
         Task { @MainActor in
             guard !vault.isRetired else { return }
@@ -239,6 +239,12 @@ enum Editor {
         }
     }
 
+    enum Action: String { case update = "Update…", delete = "Delete…", add = "Add…" }
+
+    static func actions(saved: Bool, writable: Bool) -> [Action] {
+        (saved && writable ? [.update] : []) + (saved ? [.delete] : []) + (writable ? [.add] : [])
+    }
+
     static func manage(_ vault: Vault) {
         Owner.confirm("Manage saved passwords") {
             Vault.queue.async {
@@ -251,6 +257,8 @@ enum Editor {
                     }
                     let dialog = NSAlert()
                     dialog.messageText = "Passwords"
+                    let writable = vault.takesImport
+                    if !writable { dialog.informativeText = "This profile takes no new logins now. Saved ones can be deleted." }
                     let list = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 350, height: 28))
                     if !accounts.isEmpty {
                         // addItems(withTitles:) drops equal titles, which would shift the rows.
@@ -259,22 +267,23 @@ enum Editor {
                         }
                         list.selectItem(at: 0)
                         dialog.accessoryView = list
-                        dialog.addButton(withTitle: "Update…")
-                        dialog.addButton(withTitle: "Delete…")
                     }
-                    dialog.addButton(withTitle: "Add…")
+                    let actions = Self.actions(saved: !accounts.isEmpty, writable: writable)
+                    for action in actions { dialog.addButton(withTitle: action.rawValue) }
                     dialog.addButton(withTitle: "Done").keyEquivalent = "\u{1b}"
                     present(dialog) { response in
                         guard !vault.isRetired else { return }
-                        let action = response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
-                        if action == (accounts.isEmpty ? 0 : 2) {
-                            edit(vault: vault)
+                        let button = response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
+                        guard actions.indices.contains(button) else { return }
+                        let valid: @MainActor () async -> Bool = { vault.takesImport }
+                        if actions[button] == .add {
+                            edit(vault: vault, valid: valid)
                             return
                         }
                         guard accounts.indices.contains(list.indexOfSelectedItem) else { return }
                         let login = accounts[list.indexOfSelectedItem]
-                        if action == 0 { edit(vault: vault, existing: login) }
-                        if action == 1 { delete(login, from: vault) }
+                        if actions[button] == .update { edit(vault: vault, existing: login, valid: valid) }
+                        if actions[button] == .delete { delete(login, from: vault) }
                     }
                 }
             }
