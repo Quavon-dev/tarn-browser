@@ -35,6 +35,11 @@ All notable changes to Tarn are documented in this file. The format is based on
   and `screenshot` takes `small` (640 pixels wide) and `changes`, which sends no picture when the
   page looks as it did.
 
+### Changed
+
+- iOS: deleting a profile deletes its website data store, at a later launch where a page still uses
+  it.
+
 ## [0.3.0] - 2026-12-08
 
 ### Added

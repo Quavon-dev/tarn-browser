@@ -335,6 +335,29 @@ pub fn set_see_through(on: bool) {
     let _ = on;
 }
 
+/// Deletes a persistent website data store; whether it is gone. Android keeps a list of its own of
+/// the stores it could not delete yet.
+pub async fn delete_store(uuid: String) -> bool {
+    #[cfg(target_os = "ios")]
+    {
+        let asked = uuid.clone();
+        if run_on_main_thread(move || tarn_mobile_ios::remove_store(&asked)).await.is_err() {
+            return false;
+        }
+        loop {
+            match tarn_mobile_ios::store_removed(&uuid) {
+                Some(gone) => return gone,
+                None => timer(SPEECH_POLL).await,
+            }
+        }
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        <crate::data::Data as browser_core::WebsiteData>::wipe_persistent(&uuid);
+        true
+    }
+}
+
 /// Starts a page process for the store's pages ahead of its first tab; only Android's WebView offers it.
 pub fn warm_up(store: String) {
     #[cfg(target_os = "android")]

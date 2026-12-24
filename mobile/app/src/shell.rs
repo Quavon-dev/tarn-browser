@@ -181,6 +181,8 @@ pub(crate) type IconAsk = ((bool, Id), String);
 
 pub struct Shell<D: Platform> {
     pub core: Core<D>,
+    /// Website data stores no space or profile uses any more, for the UI to delete.
+    pub retired: Vec<String>,
     pub model: Model,
     pub splits: Splits<TabKey>,
     /// Whether the layout is wide enough to show a split's panes; a phone shows one tab.
@@ -287,10 +289,7 @@ impl<D: Platform> Shell<D> {
     pub fn open(dir: &Path) -> Self {
         let core = Core::open(dir, false);
         engine::startup::mark("store open");
-        for store in core.take_retired_stores() {
-            D::wipe_persistent(&store.uuid);
-            browser_core::profiles::set_retired(&core.disk, &store.uuid, false);
-        }
+        let retired = core.take_retired_stores().into_iter().map(|s| s.uuid).collect();
         if D::private_process()
             && let Ok(file) = std::fs::File::open(dir.join(LOOKS_FILE))
         {
@@ -315,6 +314,7 @@ impl<D: Platform> Shell<D> {
         browser_core::open_file::clear(&opened);
         let mut shell = Shell {
             core,
+            retired,
             model,
             splits: Splits::default(),
             wide: false,
@@ -1028,11 +1028,12 @@ impl<D: Platform> Shell<D> {
         }
     }
 
-    /// Empties the website data stores no space uses any more; the next launch empties them again,
-    /// as a page that still showed may have written to them, and forgets them.
-    fn settle_stores(&self) {
+    /// Empties the website data stores no space or profile uses any more and leaves them to the UI
+    /// to delete; each stays listed until it is gone, so a later launch retries.
+    fn settle_stores(&mut self) {
         for store in self.core.take_retired_stores() {
             D::wipe_persistent(&store.uuid);
+            self.retired.push(store.uuid);
         }
     }
 
@@ -1098,11 +1099,11 @@ impl<D: Platform> Shell<D> {
         }
         self.drop_extensions(id);
         self.close_link_peek_of(|p| p == (false, id));
+        if !deleted.still_used {
+            browser_core::profiles::set_retired(&self.core.disk, &deleted.store, true);
+        }
         self.settle_stores();
         self.core.profiles.borrow_mut().remove(&(false, id));
-        if !deleted.still_used {
-            D::wipe_persistent(&deleted.store);
-        }
         self.model.reload_spaces(&self.core);
         if self.model.current_space().is_none()
             && let Some(ix) = self.model.spaces.iter().position(Self::shows)

@@ -1434,7 +1434,7 @@ fn auto_hide_hides_the_sidebar_and_turning_it_off_brings_it_back() {
 
 #[test]
 fn a_space_keeps_its_own_sign_ins_until_that_is_switched_off() {
-    let (_dir, mut shell) = open();
+    let (dir, mut shell) = open();
     let store = |shell: &TestShell| shell.views().iter().find(|v| Some(v.key) == shell.model.active).unwrap().profile.clone();
     let profile = store(&shell);
     let mut draft = shell.space_draft(Some(shell.model.space_ix));
@@ -1450,7 +1450,16 @@ fn a_space_keeps_its_own_sign_ins_until_that_is_switched_off() {
     assert!(shell.core.disk.space_stores(shell.profile_id().unwrap()).unwrap().contains(&other));
     draft.separate = false;
     assert!(shell.save_space(&draft));
-    assert_eq!(browser_core::profiles::retired_stores(&shell.core.disk), [own], "its store is emptied");
+    assert_eq!(browser_core::profiles::retired_stores(&shell.core.disk), shell.retired, "its store is listed until it is deleted");
+    assert_eq!(shell.retired, [own]);
     shell.switch_space(0);
     assert_eq!(store(&shell), profile);
+    drop(shell);
+    let mut shell = TestShell::open(dir.path());
+    assert_eq!(browser_core::profiles::retired_stores(&shell.core.disk), shell.retired, "a launch retries and keeps it listed");
+    assert!(add_profile(&mut shell, "Banking"));
+    let banking = shell.profile_id().unwrap();
+    let store = shell.core.disk.profile(banking).unwrap().data_store_uuid;
+    assert!(shell.delete_profile(banking) && shell.retired.contains(&store));
+    assert_eq!(browser_core::profiles::retired_stores(&shell.core.disk), shell.retired);
 }
