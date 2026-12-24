@@ -9,6 +9,20 @@ use uuid::Uuid;
 pub const AUTOFILL: crate::prefs::Switch = crate::prefs::Switch { key: "local_password_autofill", default: false };
 pub const NOTE: &str = "Suggest saved logins in WebKit. Unlock with Touch ID. Stored in this Mac’s Keychain.";
 
+/// What decides whether a tab may offer saved logins at all.
+pub struct Tab {
+    pub enabled: bool,
+    pub private: bool,
+    /// An agent's own window or profile, or a tab of the user's it controls.
+    pub agent: bool,
+}
+
+impl Tab {
+    pub fn offers_logins(&self) -> bool {
+        self.enabled && !self.private && !self.agent
+    }
+}
+
 pub fn vault(store: &Store, id: Id, create: bool) -> Option<String> {
     let profile = store.profile(id).ok()?;
     if profile.is_private || profile.is_dev {
@@ -38,6 +52,18 @@ pub fn retired(store: &Store) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tab_offers_logins_only_when_on_and_neither_private_nor_an_agents() {
+        for enabled in [false, true] {
+            for private in [false, true] {
+                for agent in [false, true] {
+                    assert_eq!(Tab { enabled, private, agent }.offers_logins(), (enabled, private, agent) == (true, false, false));
+                }
+            }
+        }
+    }
+
     #[test]
     fn separate_vaults_even_when_the_website_store_is_shared() {
         let s = Store::open_in_memory().unwrap();

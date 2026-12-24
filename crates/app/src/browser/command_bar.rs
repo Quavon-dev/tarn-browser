@@ -334,7 +334,7 @@ impl Browser {
             _ => {}
         }
         let site = self.site();
-        let state = self.palette_state();
+        let state = self.palette_state(cx);
         let zappable = site.as_ref().is_some_and(|(k, u)| self.zappable(*k, u));
         let syncing = browser_core::sync::config(&self.core.disk).is_some();
         let offered = |c: Command| {
@@ -405,7 +405,7 @@ impl Browser {
         cx.notify();
     }
 
-    fn palette_state(&self) -> browser_core::palette::State {
+    fn palette_state(&self, cx: &gpui::App) -> browser_core::palette::State {
         let tab = self.model.active_tab();
         let idle = |a: &dyn gpui::Action| self.idle(a);
         browser_core::palette::State {
@@ -437,7 +437,7 @@ impl Browser {
             forward: !idle(&crate::Forward),
             quick_links: self.pref(crate::prefs::Pref::QuickLinks),
             calendar: platform::calendar::access() != platform::calendar::Access::Unavailable,
-            passwords: self.fills_passwords(),
+            passwords: self.fills_passwords(cx),
             ..Default::default()
         }
     }

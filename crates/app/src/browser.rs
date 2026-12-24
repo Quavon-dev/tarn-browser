@@ -1128,7 +1128,7 @@ impl Browser {
             return None;
         };
         let view = Rc::new(view.rehost(&host, self.sink(key)));
-        self.view_prefs(key, &view);
+        self.view_prefs(key, &view, cx);
         crate::agent::gate_view(key, &view, cx);
         self.views.insert(key, view.clone());
         self.pages.insert(key, page);

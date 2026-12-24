@@ -945,7 +945,7 @@ impl Browser {
 
     pub(crate) fn apply_view_prefs(&self, cx: &gpui::App) {
         for (key, view) in &self.views {
-            self.view_prefs(*key, view);
+            self.view_prefs(*key, view, cx);
             crate::agent::gate_view(*key, view, cx);
         }
         if let Some(peek) = &self.link_peek.view {
@@ -953,13 +953,10 @@ impl Browser {
         }
     }
 
-    pub(crate) fn view_prefs(&self, key: TabKey, view: &engine::WebView) {
+    pub(crate) fn view_prefs(&self, key: TabKey, view: &engine::WebView, cx: &gpui::App) {
         if cfg!(target_os = "macos") {
-            let vault = if !key.private && self.pref(Pref::Passwords) && self.model.agent_profile.is_none() && self.agent_gate.is_none() {
-                self.profile_of(key).and_then(|id| browser_core::passwords::vault(&self.core.disk, id, true))
-            } else {
-                None
-            };
+            let profile = self.profile_of(key).filter(|_| self.offers_logins(key, cx));
+            let vault = profile.and_then(|id| browser_core::passwords::vault(&self.core.disk, id, true));
             view.set_passwords(vault.as_deref(), &crate::settings::password_colours());
         }
         view.set_gestures(self.pref(Pref::Gestures));
