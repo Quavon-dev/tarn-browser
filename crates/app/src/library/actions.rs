@@ -363,12 +363,18 @@ impl LibraryWindow {
                 MenuItem::action("Delete", Cmd::Delete(Named::Bookmark(id))),
             ]);
         }
+        let held = match named {
+            Some(Named::Bookmark(id)) => b.bookmarks.iter().find(|bm| bm.id == id).map(bookmarks::Seen::of),
+            _ => None,
+        };
         self.holding = true;
         cx.spawn_in(window, async move |this, cx| {
             let cmd = ui::menu::show(&host, crate::menu_glyphs::with_glyphs(items), None, false, cx).await;
             this.update_in(cx, |this, window, cx| {
                 this.holding = false;
+                let replaced = held.is_some_and(|s| this.browser.upgrade().is_none_or(|b| s.id(&b.read(cx).bookmarks).is_none()));
                 match cmd {
+                    Some(_) if replaced => {}
                     Some(cmd) => this.run(cmd, window, cx),
                     None if !window.is_window_active() => this.close(false, window, cx),
                     None => {}
