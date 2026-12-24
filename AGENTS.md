@@ -394,7 +394,10 @@ Security and privacy
    remove a mitigation, a status or a rule from the docs. Validate untrusted input where it
    enters. A security fix or a change to a protection lands on every client ("Rules", rule 8).
 
-   Exceptions, decided by the maintainers. Each permits exactly what it says:
+   Exceptions, decided by the maintainers. Each permits exactly what it says. The threat model
+   describes what clients do now: until a client uses an exception, its rows there hold as written,
+   and the change that first uses it updates them, with the cases that still ask, stay blocked or
+   keep an old limit:
 
    - **Signing in CI.** Releases and nightly builds are signed in CI (Developer ID, notarisation,
      the update key and the Android sideload APK key), in the `release-signing` and
@@ -601,6 +604,124 @@ Security and privacy
        origin, and guarded controls restart their wait when the bar folds or unfolds.
      - It permits no change to how the chip names a site, no page-to-shell bridge and no new
        outbound request by the shell.
+   - **Address field on glass** (threat model S5, S7, S29). On every client, the address field may
+     be as see-through as the glass around it, and a yellow mark may stand in for the words "Not
+     Secure", under all of these conditions:
+     - The field takes the glass only while the page is secure, its text and icons, also under the
+       hover and pressed tints, reach 4.5:1 over every colour a page can show, not only black and
+       white, and the glass blurs the page so that no text or shape in it can be made out.
+       Otherwise, and wherever the system asks for less transparency, it keeps the opaque fill of
+       "Themed security surfaces". One shared function decides, so every client decides alike.
+     - On a page that is not secure, one loaded under a certificate exception included, the field
+       is opaque, the shield is yellow and carries an exclamation mark, so it does not rest on
+       colour alone, and the host is yellow. The yellow reaches 4.5:1 on the field, no theme or
+       page reaches it or the mark, and no other state of the field, a private tab's included,
+       uses a yellow shield or host.
+     - One click or tap on the shield opens the site card. On a page that is not secure, and only
+       there, the card says "Not Secure" in words first and why, and the field's accessibility
+       label says it too. Warning pages and questions keep their words.
+     - Where these exceptions and the threat model ask for "Not Secure" or for a page shown as not
+       secure, this mark counts. The host stays as visible as before.
+     - Here and in the exceptions below, a page is secure only when its committed address, or the
+       address a `blob:` page wraps, is HTTPS with a certificate the engine accepted without an
+       exception. Plain HTTP, local servers included, is not secure. A page with no site of its
+       own (a file, `about:blank`) is neither; its field stays opaque, without the mark.
+   - **Downloads from embedded pages** (threat model S11). On every client, a frame inside a page
+     may start a download, under all of these conditions:
+     - The engine reports that the user clicked in that frame for it; one click starts at most one
+       download. Where the engine does not say so, or a sandbox on the frame forbids downloads, it
+       stays refused with a notice.
+     - The downloads list names the frame's site and the page around it; the notice of a refusal
+       names neither where the engine does not say which frame asked.
+     - Every check of a page's own download applies unchanged: the malware hold for the frame's,
+       the page's and the file's hosts, the limit per tab, safe names, quarantine, the warning for
+       types that can run code, and never opening a file on its own.
+     - Never while the profile, the page's site or the frame's site is at Lockdown, or in a tab an
+       agent controls.
+   - **One pop-up per click** (threat model S11). On every client, each click or tap of the
+     user in a page, or Enter or Space pressed on a link or button (never the repeat of a held
+     key), may open one pop-up, in place of the limit of 3 in 10 seconds, under all of these
+     conditions:
+     - A second pop-up from the same click, and any pop-up without one, is refused with the notice
+       that offers to open it. A link the user opens in a new tab with a modifier, a middle click
+       or a menu does not use up the click's pop-up, but every check of a pop-up still applies to
+       it; where the engine cannot tell the user's own click from one a script made, it counts as
+       a pop-up.
+     - Where the engine does not tell one click from the next, at Lockdown and in a tab an agent
+       controls, the limit of 3 in 10 seconds stays.
+     - The checks of a pop-up's address, the pop-up site lists and the refusal in a burner tab
+       apply as before.
+   - **Remembered app links** (threat model S6). On every client, the question before a page opens
+     another app may offer to always allow it, under all of these conditions:
+     - The choice is off in every question, and only the user turns it on. It holds for one site
+       (scheme, host and port), one link scheme and one profile, and never for a scheme that can
+       name any app, such as `intent:` or `android-app:`.
+     - It is offered and used only for a secure page's own request, when the engine names that page
+       as the one that asked. Each click in the page opens at most one app, right away; any further
+       request, a frame's, a redirect and one that could be either are asked about each time,
+       within the limit on questions.
+     - Where the system says which app opens the scheme, the question names it, and Tarn asks again
+       when another app has taken its place; where it does not, the question says so.
+     - Never in a private space, a burner tab, a tab an agent controls or at Lockdown.
+     - The site card and Settings list each choice with a way to remove it, and it is deleted with
+       the profile's site data.
+   - **Devices on the user's network** (threat model S10). On every client, a public site may reach
+     a device on the user's own network that the user allowed it to reach, under all of these
+     conditions:
+     - Only the user allows it, in Tarn's own question, which names the site and the device's
+       address and says that the device is on their own network. The question comes only after a
+       click in the page, at most once per page load, and its buttons wait as those of other
+       permission questions do. A refusal holds for that site and device, and a site refused twice
+       may not ask again, until the user changes it in the site card; closing the question or
+       leaving it unanswered counts as a refusal.
+     - It covers requests the page itself makes, never opening the device in a tab, a frame or a
+       pop-up. It is the only exception to the private-network rules that "Extension servers" keeps
+       for web pages; an extension's content scripts gain nothing from it.
+     - A permission covers one site and one device, each by scheme, host and port, in one profile.
+       It holds only while that site is the page itself, over a secure connection, and never for a
+       frame of another site or for a redirect to another address.
+     - The permission is for the address, whichever device answers there, and the question says so.
+       It holds only on the network it was given on; on another one Tarn asks again. Where a client
+       cannot tell networks apart, it ends when the network connection changes or Tarn quits.
+     - Never for this computer (loopback, `localhost` and names under it, unspecified addresses
+       such as `0.0.0.0` and the computer's own network addresses, in any spelling), link-local
+       addresses or cloud metadata addresses, and never in a private space, a burner tab, a tab an
+       agent controls, a profile at Lockdown or for a site at Lockdown.
+     - The site card and Settings list each permission with a way to remove it, and it is deleted
+       with the profile's site data.
+     - Every other private address stays blocked, and CORS, the engine's mixed-content block and
+       the HTTPS rules still apply. Tarn asks only where the mixed-content block and the HTTPS
+       rules, judged from the addresses alone, allow the request, nothing reaches the device
+       before the user allows it, and CORS then applies to its answer. Otherwise a notice, under
+       the same click and once-per-load limits, says why and offers to open the device's start
+       page in a tab (scheme, host and port only, never the page's path or query). A client whose
+       engine cannot hold these limits keeps the block and documents the gap.
+     - It permits no scan of the network, no page-to-shell bridge and no new outbound request by
+       the shell.
+   - **Plain HTTP on phones** (threat model S7). On iOS and Android, a release build may load plain
+     HTTP pages, and iOS may open a site under a certificate exception, as the desktop clients do,
+     under all of these conditions:
+     - Only web content: on iOS through App Transport Security's exception for web content alone,
+       on Android through the network security config of the web view's app, while Tarn's own code
+       refuses every request the shell makes that is not HTTPS, redirects included. Only a download
+       a page or the user started may use HTTP, where the level allows it, with every download
+       check unchanged.
+     - Tarn's own HTTPS rules do not lean on the system's block. Before it is lifted, every level
+       that allows only HTTPS refuses or upgrades plain HTTP by itself, for every port, local
+       hosts, redirects (of form posts too), frames, subresources, workers and WebSockets, and no
+       public page gains a way to a private address, WebSockets included, with tests that show it.
+       A client whose engine cannot hold this keeps the system's block and documents the gap.
+     - A plain-HTTP page shows as not secure for as long as it is in front, and a sign-in or
+       password it asks for in Tarn's own question says that it would be sent unencrypted.
+     - The engine's mixed-content block stays at its strictest setting: a secure page loads no
+       plain-HTTP script, frame or other active content, and on Android no plain-HTTP image or
+       media either.
+     - Certificates are evaluated as before: an error still stops the load, and the only way
+       through is a certificate exception under every condition of "Certificate exceptions". TLS
+       versions older than 1.2 stay refused, on iOS by Tarn's own answer to WebKit's
+       deprecated-TLS question.
+     - It permits no change to a Shield level, no page-to-shell bridge and no new outbound request
+       by the shell.
 8. **No new or changed connections.** Do not add a request the shell makes, or change the
    receiver, content or frequency of one listed in `PRIVACY.md` ("Connections the browser itself
    makes"). No telemetry, analytics, accounts or crash upload. Exception, decided by the
