@@ -69,7 +69,7 @@ fn swift(name: &str, module: &str, framework: &str) {
     println!("cargo:rustc-link-search=native={sdk_path}/usr/lib/swift");
     println!("cargo:rustc-link-search=native={}", toolchain.display());
     println!("cargo:rustc-link-lib=static={lib}");
-    // Rust links for an older system than Swift Concurrency shipped in, so it is named @rpath.
+    // Linked for macOS older than 12, Swift Concurrency is named @rpath.
     println!("cargo:rustc-link-arg=-Wl,-rpath,/usr/lib/swift");
     println!("cargo:rustc-link-arg=-weak_framework");
     println!("cargo:rustc-link-arg={framework}");
