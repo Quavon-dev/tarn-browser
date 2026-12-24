@@ -56,17 +56,14 @@ field offers generation. For a manually typed login use **Add a login…** or **
 From the repository root with the macOS SDK and the Rust toolchain installed, run
 
 ```sh
-export CARGO_BUILD_JOBS=1 MACOSX_DEPLOYMENT_TARGET=14.0
+export CARGO_BUILD_JOBS=1
 export TARN_DATA_DIR="$(mktemp -d)"
 cargo fmt --all --check
 nice -n 15 cargo test --locked -p store -p browser-core -p engine -p app --lib -- --test-threads=1
 nice -n 15 cargo build --locked -p app --bin tarn
-nice -n 15 xcrun swiftc -swift-version 5 -parse-as-library -warnings-as-errors \
-  crates/engine/src/passwords.swift crates/engine/src/passwords/*.swift \
-  crates/engine/tests/passwords/PasswordsTests.swift -o "$TARN_DATA_DIR/check-passwords"
-"$TARN_DATA_DIR/check-passwords"
+scripts/passwords.test.sh
 ```
 
-The Swift harness uses in-memory examples, temporary CSV and ZIP files, a non-persistent
+The Swift harness, which CI runs too, uses in-memory examples, temporary CSV and ZIP files, a non-persistent
 WebKit page with a restrictive CSP and two offscreen AppKit menus. No Keychain operations
 or real authentication are performed. Always run the test build with a throwaway data directory.

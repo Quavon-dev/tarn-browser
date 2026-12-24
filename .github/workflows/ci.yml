@@ -121,6 +121,8 @@ jobs:
       - run: cargo clippy $CRATES --all-targets --locked -- -D warnings
       - run: cargo test $CRATES --locked
       - run: scripts/dmg.test.sh && scripts/windows-feed.test.sh && scripts/homebrew-cask.test.sh
+      - run: scripts/passwords.test.sh
+        timeout-minutes: 5
       - name: Chromium feature
         run: |
           scripts/fetch-ninja.sh "$RUNNER_TEMP/ninja"
