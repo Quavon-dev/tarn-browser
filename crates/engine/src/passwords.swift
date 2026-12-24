@@ -52,7 +52,7 @@ private final class Binding {
             view.hasOnlySecureContent,
             url.absoluteString.withCString({ policy(Unmanaged.passUnretained(delegate).toOpaque(), $0) == 1 })
         else { return .invalid }
-        if let key = NSApp.keyWindow, key !== parent { return .invalid }
+        if let key = NSApp.keyWindow, key !== parent, key.sheetParent !== parent { return .invalid }
         guard NSApp.isActive, parent.isKeyWindow,
             let responder = parent.firstResponder as? NSView, responder === view || responder.isDescendant(of: view)
         else { return .restoring }
@@ -245,14 +245,14 @@ private final class Passwords {
             self.menu?.hide()
             self.menu = nil
             if !logins.indices.contains(index) {
-                // AppKit runs its own modal loop. Invalidate the page transaction on
+                // The editor outlives this click. Invalidate the page transaction on
                 // navigation, hiding the view or disabling AutoFill during editing.
                 let document = binding.documentRevision
                 self.active = nil
                 DispatchQueue.main.async {
                     guard self.revision == request, binding.documentRevision == document, binding.permit(url) else { return }
                     Editor.edit(
-                        vault: binding.vault, origin: origin, generate: fresh,
+                        vault: binding.vault, on: parent, origin: origin, generate: fresh,
                         valid: {
                             await PasswordReturn.wait {
                                 guard self.revision == request, binding.documentRevision == document,

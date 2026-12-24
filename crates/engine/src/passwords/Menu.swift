@@ -158,7 +158,7 @@ enum Editor {
 
     // Only the native editor receives new credentials. No password is read back from a page.
     static func edit(
-        vault: Vault, origin: String? = nil, existing: Login? = nil, generate: Bool = false,
+        vault: Vault, on parent: NSWindow? = nil, origin: String? = nil, existing: Login? = nil, generate: Bool = false,
         valid: @escaping @MainActor () async -> Bool = { true }, saved: @escaping (Login, String) -> Void = { _, _ in }
     ) {
         let dialog = NSAlert()
@@ -182,22 +182,36 @@ enum Editor {
         box.frame.size = box.fittingSize
         dialog.accessoryView = box
         dialog.window.initialFirstResponder = site.isEditable ? site : (name.isEditable ? name : secret)
-        guard dialog.runModal() == .alertFirstButtonReturn else { return }
-        guard let login = Login(site.stringValue, name.stringValue),
-            origin == nil || origin == login.origin, !secret.stringValue.isEmpty, secret.stringValue.utf8.count <= 4096
-        else {
-            notice("Check the HTTPS site and password.")
-            return
+        present(dialog, on: parent) { response in
+            let password = secret.stringValue
+            secret.stringValue = ""
+            guard response == .alertFirstButtonReturn else { return }
+            guard let login = Login(site.stringValue, name.stringValue),
+                origin == nil || origin == login.origin, !password.isEmpty, password.utf8.count <= 4096
+            else {
+                notice("Check the HTTPS site and password.")
+                return
+            }
+            save(login, password, in: vault, replace: existing != nil, valid: valid, saved: saved)
         }
-        let password = secret.stringValue
-        secret.stringValue = ""
+    }
+
+    private static func save(
+        _ login: Login, _ password: String, in vault: Vault, replace: Bool,
+        valid: @escaping @MainActor () async -> Bool, saved: @escaping (Login, String) -> Void
+    ) {
+        let changed: @MainActor () -> Void = {
+            notice("Login not saved", "The page changed. Click the field again, or add the login under Manage in Settings.")
+        }
         Task { @MainActor in
-            guard !vault.isRetired, await valid() else { return }
+            guard !vault.isRetired else { return }
+            guard await valid() else { changed(); return }
             Owner.confirm("Save a password for " + login.site) {
                 Task { @MainActor in
-                    guard !vault.isRetired, await valid() else { return }
+                    guard !vault.isRetired else { return }
+                    guard await valid() else { changed(); return }
                     let success: Bool? = await withCheckedContinuation { done in
-                        Vault.queue.async { done.resume(returning: try? vault.save(login, password, replace: existing != nil)) }
+                        Vault.queue.async { done.resume(returning: try? vault.save(login, password, replace: replace)) }
                     }
                     guard !vault.isRetired else { return }
                     guard success != nil else {
@@ -235,28 +249,34 @@ enum Editor {
                     }
                     dialog.addButton(withTitle: "Add…")
                     dialog.addButton(withTitle: "Done").keyEquivalent = "\u{1b}"
-                    let action = dialog.runModal().rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
-                    guard !vault.isRetired else { return }
-                    if action == (accounts.isEmpty ? 0 : 2) {
-                        edit(vault: vault)
-                        return
-                    }
-                    guard accounts.indices.contains(list.indexOfSelectedItem) else { return }
-                    let login = accounts[list.indexOfSelectedItem]
-                    if action == 0 { edit(vault: vault, existing: login) }
-                    if action == 1 {
-                        let confirm = NSAlert()
-                        confirm.messageText = "Delete login for " + login.site + "?"
-                        confirm.informativeText = login.label
-                        confirm.addButton(withTitle: "Cancel")
-                        confirm.addButton(withTitle: "Delete").hasDestructiveAction = true
-                        guard confirm.runModal() == .alertSecondButtonReturn else { return }
-                        Vault.queue.async {
-                            do { try vault.remove(login) } catch {
-                                DispatchQueue.main.async { notice(PasswordFailure.keychain.message) }
-                            }
+                    present(dialog) { response in
+                        guard !vault.isRetired else { return }
+                        let action = response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
+                        if action == (accounts.isEmpty ? 0 : 2) {
+                            edit(vault: vault)
+                            return
                         }
+                        guard accounts.indices.contains(list.indexOfSelectedItem) else { return }
+                        let login = accounts[list.indexOfSelectedItem]
+                        if action == 0 { edit(vault: vault, existing: login) }
+                        if action == 1 { delete(login, from: vault) }
                     }
+                }
+            }
+        }
+    }
+
+    private static func delete(_ login: Login, from vault: Vault) {
+        let confirm = NSAlert()
+        confirm.messageText = "Delete login for " + login.site + "?"
+        confirm.informativeText = login.label
+        confirm.addButton(withTitle: "Cancel")
+        confirm.addButton(withTitle: "Delete").hasDestructiveAction = true
+        present(confirm) { response in
+            guard response == .alertSecondButtonReturn else { return }
+            Vault.queue.async {
+                do { try vault.remove(login) } catch {
+                    DispatchQueue.main.async { notice(PasswordFailure.keychain.message) }
                 }
             }
         }

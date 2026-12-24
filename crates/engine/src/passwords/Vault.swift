@@ -192,10 +192,26 @@ enum Owner {
     }
 }
 
+// A sheet holds its own window only. With no window open there is none to hold up.
+@MainActor
+func present(
+    _ alert: NSAlert, on parent: NSWindow? = nil, then: @escaping @MainActor (NSApplication.ModalResponse) -> Void = { _ in }
+) {
+    let front = parent ?? NSApp.keyWindow ?? NSApp.mainWindow ?? NSApp.orderedWindows.first { $0.isVisible && $0.canBecomeMain }
+    guard let window = front?.sheetParent ?? front else {
+        then(alert.runModal())
+        return
+    }
+    alert.beginSheetModal(for: window) { response in
+        alert.window.orderOut(nil)
+        then(response)
+    }
+}
+
 @MainActor
 func notice(_ message: String, _ detail: String = "") {
     let alert = NSAlert()
     alert.messageText = message
     alert.informativeText = detail
-    alert.runModal()
+    present(alert)
 }
