@@ -4036,10 +4036,11 @@ pub fn App() -> impl IntoElement {
         open_window(if i == 0 { first.id("main") } else { first });
     });
     drop(spawn(async move {
-        if peek::held(webkit6::gdk::ModifierType::SHIFT_MASK).await
-            && let Some(ui) = WINDOWS.with_borrow(|w| w.first().copied())
-        {
-            act(ui, Browser::enter_safe_mode);
+        if peek::held(webkit6::gdk::ModifierType::SHIFT_MASK).await {
+            match WINDOWS.with_borrow(|w| w.first().copied()) {
+                Some(ui) => act(ui, Browser::enter_safe_mode),
+                None => PENDING_MODE.set(Some(Browser::enter_safe_mode)),
+            }
         }
     }));
     LAUNCH_ARGS.set(std::env::args().skip(1).collect());
