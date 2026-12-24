@@ -133,7 +133,7 @@ fn the_mac_sidebar_has_tidy_cards_and_a_footer_with_the_space_and_profile_menus(
     }
     app.wait_for("Drag tabs here").expect("an open, empty folder card offers itself as a drop target");
     let (row, folder) = (bounds_of(&app, "label:example.com"), bounds_of(&app, "label:Folder 1"));
-    app.drag("label:example.com", point(Points(folder.origin.x.0 - row.origin.x.0), Points(folder.origin.y.0 - row.origin.y.0))).unwrap();
+    app.drag("label:example.com", point(Points(folder.origin.x.0 - row.origin.x.0), Points(folder.origin.y.0 - row.origin.y.0)), Default::default()).unwrap();
     app.wait_for_gone("Drag tabs here", WAIT).expect("a loose tab above the cards files into the folder");
     assert!(bounds_of(&app, "label:example.com").origin.y.0 > bounds_of(&app, "label:Folder 1").origin.y.0, "the tab moved into the folder card");
     app.set_environment("touch", |e| (e.os, e.idiom) = touch.unwrap()).unwrap();

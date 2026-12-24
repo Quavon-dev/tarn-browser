@@ -39,12 +39,12 @@ fn a_tab_swiped_onto_the_page_splits_it_on_that_side_in_the_mac_layout() {
 
     open(&mut app, "example.com", "example.com");
     open(&mut app, "example.org", "example.org");
-    app.drag("label:example.com", point(Points(0.), Points(40.))).unwrap();
+    app.drag("label:example.com", point(Points(0.), Points(40.)), Default::default()).unwrap();
     assert!(!app.screen().shows("Split on the left") && !app.screen().shows("Split on the right"), "an upright drag shows no drop zone");
     assert!(!app.screen().matches("id:pane").unwrap(), "an upright drag splits nothing");
     let first = |app: &Headless, text: &str| app.screen().texts().iter().position(|t| *t == text).unwrap();
     assert!(first(&app, "example.org") < first(&app, "example.com"), "the newer tab is listed first");
-    app.drag_and_hold("label:example.com", point(Points(300.), Points(0.))).unwrap();
+    app.drag_and_hold("label:example.com", point(Points(300.), Points(0.)), Default::default()).unwrap();
     app.wait_for("Split on the left").unwrap();
     app.drop_held().unwrap();
     app.wait_for("id:pane >> nth=1").unwrap();

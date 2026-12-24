@@ -241,11 +241,11 @@ fn the_phone_shell_opens_tabs_spaces_and_settings() {
         node.expect("a column divider").bounds.origin.x.0
     };
     let even = divider_x(&app);
-    app.drag("label:Column divider", point(px(120.), px(0.))).unwrap();
+    app.drag("label:Column divider", point(px(120.), px(0.)), Default::default()).unwrap();
     let moved = divider_x(&app);
     assert!(moved > even + 60., "the divider follows the finger: {even} -> {moved}");
-    app.drag("label:Column divider", point(px(0.), px(0.))).unwrap();
-    app.drag("label:Column divider", point(px(0.), px(0.))).unwrap();
+    app.drag("label:Column divider", point(px(0.), px(0.)), Default::default()).unwrap();
+    app.drag("label:Column divider", point(px(0.), px(0.)), Default::default()).unwrap();
     assert!((divider_x(&app) - even).abs() < 1., "a double tap evens the panes out");
     let header_x = |app: &Headless| {
         let id = app.screen().press_target("label:Remove from Split View >> nth=0").unwrap().expect("a pane header");
@@ -253,7 +253,7 @@ fn the_phone_shell_opens_tabs_spaces_and_settings() {
     };
     let before = header_x(&app);
     let across = if before < even { 600. } else { -600. };
-    app.drag("label:Remove from Split View >> nth=0", point(px(across), px(200.))).unwrap();
+    app.drag("label:Remove from Split View >> nth=0", point(px(across), px(200.)), Default::default()).unwrap();
     assert!((header_x(&app) - before).abs() > 200., "a header dropped on the other pane swaps the two");
     tab_list(&mut app, "Tabs 2", "example.org");
     app.wait_for("Rotate Layout").unwrap();

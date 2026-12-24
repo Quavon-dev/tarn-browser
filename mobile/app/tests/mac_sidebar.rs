@@ -93,7 +93,7 @@ fn the_mac_sidebar_pins_groups_and_files_tabs_from_its_rows_and_menus() {
     };
     let (tidy, row) = (bounds(&app, "label:Tidy"), bounds(&app, "label:example.com"));
     let above_tidy = tidy.origin.y.0 - 10. - (row.origin.y.0 + row.size.height.0 / 2.);
-    app.drag("label:example.com", point(Points(0.), Points(above_tidy))).unwrap();
+    app.drag("label:example.com", point(Points(0.), Points(above_tidy)), Default::default()).unwrap();
     app.set_environment("touch", |e| (e.os, e.idiom) = touch.unwrap()).unwrap();
     app.long_press("label:example.com").unwrap();
     app.wait_for("label:Unpin Tab").unwrap();

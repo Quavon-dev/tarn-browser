@@ -31,7 +31,7 @@ fn an_easel_is_made_noted_on_and_deleted_from_the_page_menu() {
         node.map(|n| n.bounds.origin).unwrap()
     };
     let before = at(&app);
-    app.drag("label:Move Note", point(Points(60.), Points(40.))).unwrap();
+    app.drag("label:Move Note", point(Points(60.), Points(40.)), Default::default()).unwrap();
     app.run_for(std::time::Duration::from_millis(300)).unwrap();
     let after = at(&app);
     assert!(after.x.0 > before.x.0 && after.y.0 > before.y.0, "a dragged note moves and stays where it was dropped: {before:?} -> {after:?}");
