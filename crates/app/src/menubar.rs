@@ -284,6 +284,12 @@ impl Browser {
 
     pub(crate) fn set_bookmarks(&mut self, bookmarks: Vec<Bookmark>) {
         if self.bookmarks != bookmarks {
+            let same = browser_core::bookmarks::unchanged(&self.bookmarks, &bookmarks);
+            self.bookmark_folders_open.retain(&same);
+            self.bookmark_drop = self.bookmark_drop.filter(|(id, _)| same.contains(id));
+            if let Some(manager) = &mut self.manager {
+                manager.retain(&same);
+            }
             self.bookmarks = bookmarks;
             self.menu.bookmarks += 1;
         }

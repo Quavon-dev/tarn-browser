@@ -25,16 +25,26 @@ impl LibraryWindow {
         let focus = input.focus_handle(cx);
         let blur = cx.on_blur(&focus, window, |this, window, cx| this.end_rename(true, window, cx));
         window.focus(&focus);
-        self.renaming = Some((named, input, [events, blur]));
+        let seen = match named {
+            Named::Bookmark(id) => {
+                self.browser.upgrade().and_then(|b| b.read(cx).bookmarks.iter().find(|bm| bm.id == id).map(browser_core::bookmarks::Seen::of))
+            }
+            Named::Snapshot(_) => None,
+        };
+        self.renaming = Some((named, seen, input, [events, blur]));
         cx.notify();
     }
 
     pub(super) fn end_rename(&mut self, commit: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((named, input, _)) = self.renaming.take() else { return };
+        let Some((named, seen, input, _)) = self.renaming.take() else { return };
         let title = input.read(cx).text().trim().to_owned();
         if commit && !title.is_empty() {
             match named {
-                Named::Bookmark(id) => drop(self.browser.update(cx, |b, cx| b.rename_bookmark(id, &title, cx))),
+                Named::Bookmark(_) => drop(self.browser.update(cx, |b, cx| {
+                    if let Some(id) = seen.and_then(|s| s.id(&b.bookmarks)) {
+                        b.rename_bookmark(id, &title, cx);
+                    }
+                })),
                 Named::Snapshot(id) => {
                     if let Some(saved) = self.snapshots.iter().find(|s| s.id == id).cloned() {
                         self.browser.update(cx, |b, _| b.rename_snapshot(&saved, &title)).ok();

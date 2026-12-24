@@ -106,6 +106,12 @@ impl Seen {
     }
 }
 
+/// The ids that name the same bookmark in both lists.
+pub fn unchanged(before: &[Bookmark], after: &[Bookmark]) -> HashSet<Id> {
+    let after: HashSet<Seen> = after.iter().map(Seen::of).collect();
+    before.iter().filter(|b| after.contains(&Seen::of(b))).map(|b| b.id).collect()
+}
+
 /// A copied or cut bookmark.
 #[derive(Clone, Copy, Debug)]
 pub struct Clip {
@@ -334,6 +340,10 @@ impl SidebarFolders {
 
     pub fn open(&self) -> &HashSet<Id> {
         &self.open
+    }
+
+    pub fn retain(&mut self, ids: &HashSet<Id>) {
+        self.open.retain(|id| ids.contains(id));
     }
 
     pub fn toggle(&mut self, id: Id) {
@@ -634,6 +644,20 @@ mod tests {
 
     fn mark(id: Id, parent_id: Option<Id>, url: Option<&str>) -> Bookmark {
         Bookmark { id, profile_id: 1, parent_id, url: url.map(String::from), title: String::new(), position: 0, created_at: id }
+    }
+
+    #[test]
+    fn a_reused_id_is_not_the_same_bookmark() {
+        let (db, p) = store();
+        let kept = page(&db, p, None, "kept");
+        let old = page(&db, p, None, "old");
+        let before = db.bookmarks(p).unwrap();
+        db.delete_bookmark(old).unwrap();
+        assert_eq!(db.add_bookmark(p, None, Some("https://new.test/"), "new", 1).unwrap().id, old);
+        let mut selected = HashSet::from([kept, old]);
+        let same = unchanged(&before, &db.bookmarks(p).unwrap());
+        selected.retain(|id| same.contains(id));
+        assert_eq!(selected, HashSet::from([kept]));
     }
 
     fn store() -> (Store, Id) {

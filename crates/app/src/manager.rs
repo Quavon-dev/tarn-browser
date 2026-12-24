@@ -42,6 +42,14 @@ pub(crate) struct Manager {
     nav_scroll: UniformListScrollHandle,
 }
 
+impl Manager {
+    pub(crate) fn retain(&mut self, ids: &HashSet<Id>) {
+        self.selected.retain(|id| ids.contains(id));
+        self.folder = self.folder.filter(|id| ids.contains(id));
+        self.moving &= !self.selected.is_empty();
+    }
+}
+
 fn step_cursor(key: &str, cursor: usize, last: usize) -> Option<usize> {
     match key {
         "up" => Some(cursor.saturating_sub(1)),
@@ -356,8 +364,10 @@ impl Browser {
                     }))
                     .drag_over::<DraggedBookmark>(|s, _, _, _| s.bg(Theme::accent_soft()))
                     .on_drop(cx.listener(move |b, d: &DraggedBookmark, _, cx| {
-                        if d.profile == b.model.profile() {
-                            b.drop_at_end(d.id, id, cx);
+                        if d.profile == b.model.profile()
+                            && let Some(source) = d.seen.id(&b.bookmarks)
+                        {
+                            b.drop_at_end(source, id, cx);
                         }
                     }))
                     .into_any_element()
@@ -422,9 +432,6 @@ pub(crate) fn render(b: &mut Browser, w: &mut Window, cx: &mut Context<Browser>)
         b.close_command(w, cx);
     }
     let Some(m) = &mut b.manager else { return div().into_any_element() };
-    if m.folder.is_some_and(|id| !b.bookmarks.iter().any(|r| r.id == id && r.url.is_none())) {
-        m.folder = None;
-    }
     let folder = m.folder;
     let query = m.query.read(cx).text().trim().to_owned();
     let rows = bookmarks::listed(&b.bookmarks, folder, &query);

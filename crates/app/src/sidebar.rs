@@ -183,7 +183,7 @@ impl Render for DraggedFolder {
 
 #[derive(Clone)]
 pub struct DraggedBookmark {
-    pub(crate) id: Id,
+    pub(crate) seen: browser_core::bookmarks::Seen,
     title: SharedString,
     pub(crate) profile: Option<(bool, Id)>,
 }
@@ -831,8 +831,10 @@ pub(crate) fn bookmark_bar(b: &Browser, cx: &mut Context<Browser>) -> Div {
                 .children(buttons)
                 .child(div().id("bar-end").flex_1().min_w(px(20.)).h(px(26.)).drag_over::<DraggedBookmark>(|s, _, _, _| s.bg(Theme::accent_soft())).on_drop(
                     cx.listener(|b, d: &DraggedBookmark, _, cx| {
-                        if b.model.profile() == d.profile {
-                            b.drop_at_end(d.id, None, cx);
+                        if b.model.profile() == d.profile
+                            && let Some(source) = d.seen.id(&b.bookmarks)
+                        {
+                            b.drop_at_end(source, None, cx);
                         }
                     }),
                 ))
@@ -870,8 +872,10 @@ fn bookmarks(b: &Browser, cx: &mut Context<Browser>) -> Option<Div> {
         .on_mouse_down(MouseButton::Right, cx.listener(|b, _, w, cx| b.bookmarks_menu(w, cx)))
         .drag_over::<DraggedBookmark>(|s, _, _, _| s.bg(Theme::accent_soft()))
         .on_drop(cx.listener(|b, dragged: &DraggedBookmark, _, cx| {
-            if dragged.profile == b.model.profile() {
-                b.bookmark_to_top(dragged.id, cx);
+            if dragged.profile == b.model.profile()
+                && let Some(source) = dragged.seen.id(&b.bookmarks)
+            {
+                b.bookmark_to_top(source, cx);
             }
         }))
         .child(div().flex().items_center().gap_1().child("Bookmarks").child(icon(
@@ -948,11 +952,12 @@ pub(crate) fn bookmark_drag(
     title: SharedString,
     cx: &mut Context<Browser>,
 ) -> Stateful<Div> {
-    use browser_core::bookmarks::{Place, drop_place, subtree};
+    use browser_core::bookmarks::{Place, Seen, drop_place, subtree};
+    let Some(seen) = b.bookmarks.iter().find(|m| m.id == id).map(Seen::of) else { return row };
     // The sidebar has a vertical axis. The bar has no expanded rows beneath it.
     let horizontal = children_below.is_none();
     let profile = b.model.profile();
-    row.on_drag(DraggedBookmark { id, title, profile }, |d, _, _, cx| cx.new(|_| d.clone()))
+    row.on_drag(DraggedBookmark { seen, title, profile }, |d, _, _, cx| cx.new(|_| d.clone()))
         .map(|d| match b.bookmark_drop.filter(|_| cx.has_active_drag()).filter(|(t, _)| *t == id).map(|(_, place)| place) {
             None => d,
             Some(Place::Into) => d.bg(Theme::accent_soft()),
@@ -974,8 +979,7 @@ pub(crate) fn bookmark_drag(
             let over = e.bounds.contains(&e.event.position)
                 && (!horizontal || b.bar.strip.bounds().contains(&e.event.position))
                 && e.drag(cx).profile == b.model.profile()
-                && e.drag(cx).id != id
-                && (horizontal || !subtree(&b.bookmarks, e.drag(cx).id).contains(&id));
+                && e.drag(cx).seen.id(&b.bookmarks).is_some_and(|source| source != id && (horizontal || !subtree(&b.bookmarks, source).contains(&id)));
             let target = if over { Some((id, drop_place(folder, children_below.unwrap_or(false), share))) } else { b.bookmark_drop.filter(|(t, _)| *t != id) };
             if b.bookmark_drop != target {
                 b.bookmark_drop = target;
@@ -984,8 +988,10 @@ pub(crate) fn bookmark_drag(
         }))
         .on_drop(cx.listener(move |b, dragged: &DraggedBookmark, _, cx| {
             cx.stop_propagation();
-            if let Some((_, place)) = b.bookmark_drop.take().filter(|(t, _)| *t == id && dragged.profile == b.model.profile()) {
-                b.drop_marks(dragged.id, id, place, cx);
+            if let Some((_, place)) = b.bookmark_drop.take().filter(|(t, _)| *t == id && dragged.profile == b.model.profile())
+                && let Some(source) = dragged.seen.id(&b.bookmarks)
+            {
+                b.drop_marks(source, id, place, cx);
             }
         }))
 }

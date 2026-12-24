@@ -8,6 +8,7 @@ use gpui::{ClipboardItem, Context, Pixels, Point, PromptLevel, Window, px};
 use store::{Counter, Id, SavedWindow, Tab, WebEngine};
 use url::Url;
 
+use browser_core::bookmarks::Seen;
 use browser_core::closed::{Closed, ClosedGroup, ClosedTab};
 use browser_core::live_folder;
 use browser_core::menus;
@@ -29,14 +30,14 @@ pub(crate) fn bar_label(mark: &store::Bookmark) -> String {
 fn bookmark_dropdown(
     children: &std::collections::HashMap<Id, Vec<&store::Bookmark>>,
     profile: (bool, Id),
-    id: Id,
+    folder: &store::Bookmark,
     depth: usize,
     remaining: &mut usize,
 ) -> Vec<Item<Cmd>> {
     let mut items = Vec::new();
     let mut promote = Vec::new();
     let mut truncated = false;
-    for mark in children.get(&id).into_iter().flatten() {
+    for mark in children.get(&folder.id).into_iter().flatten() {
         if *remaining == 0 || depth >= 10 {
             truncated = true;
             break;
@@ -44,13 +45,13 @@ fn bookmark_dropdown(
         *remaining -= 1;
         let label = bar_label(mark);
         if mark.url.is_some() {
-            items.push(Item::action(label.clone(), Cmd::Bar(profile, mark.id, BarAction::Open)));
+            items.push(Item::action(label.clone(), Cmd::Bar(profile, Some(Seen::of(mark)), BarAction::Open)));
         } else {
-            items.push(Item::Submenu(label.clone(), bookmark_dropdown(children, profile, mark.id, depth + 1, remaining)));
+            items.push(Item::Submenu(label.clone(), bookmark_dropdown(children, profile, mark, depth + 1, remaining)));
         }
-        promote.push(Item::action(label, Cmd::Bar(profile, mark.id, BarAction::Promote)));
+        promote.push(Item::action(label, Cmd::Bar(profile, Some(Seen::of(mark)), BarAction::Promote)));
     }
-    let cmd = |action| Cmd::Bar(profile, id, action);
+    let cmd = |action| Cmd::Bar(profile, Some(Seen::of(folder)), action);
     if !promote.is_empty() {
         items.push(Item::Separator);
         items.push(Item::Submenu("Move to Bookmarks Bar".into(), promote));
@@ -80,7 +81,7 @@ pub enum BarAction {
     Manage,
     Promote,
     Step(bool),
-    File(Id),
+    File(Seen),
     NewFolder,
 }
 
@@ -118,7 +119,7 @@ pub enum Cmd {
     SidebarChats(bool),
     SidebarBookmarks(bool),
     ManageBookmarks,
-    Bar((bool, Id), Id, BarAction),
+    Bar((bool, Id), Option<Seen>, BarAction),
     Settings,
     Rename(RenameTarget),
     ChangeIcon(RenameTarget),
@@ -339,8 +340,8 @@ impl Browser {
         if id != 0 && mark.is_none() {
             return;
         }
-        let command = |action| Cmd::Bar(profile, id, action);
-        let items = if contents && mark.is_some_and(|m| m.url.is_none()) {
+        let command = |action| Cmd::Bar(profile, mark.map(Seen::of), action);
+        let items = if let Some(folder) = mark.filter(|m| contents && m.url.is_none()) {
             let mut children = std::collections::HashMap::new();
             for m in &self.bookmarks {
                 if let Some(parent) = m.parent_id {
@@ -348,7 +349,7 @@ impl Browser {
                 }
             }
             let mut remaining = 500;
-            bookmark_dropdown(&children, profile, id, 0, &mut remaining)
+            bookmark_dropdown(&children, profile, folder, 0, &mut remaining)
         } else {
             use BarAction as A;
             let mut items = vec![];
@@ -385,7 +386,7 @@ impl Browser {
                     };
                     moves.push(Item::action(label, command(A::Step(left))).enabled(step(&self.bookmarks, id, left).is_some()));
                 }
-                moves.extend(move_targets(&self.bookmarks, id).into_iter().take(200).map(|f| Item::action(bar_label(f), command(A::File(f.id)))));
+                moves.extend(move_targets(&self.bookmarks, id).into_iter().take(200).map(|f| Item::action(bar_label(f), command(A::File(Seen::of(f))))));
                 items.push(Item::Submenu("Move".into(), moves));
             }
             items.push(Item::Separator);
@@ -658,15 +659,13 @@ impl Browser {
             Cmd::SwitchSpace(ix) => self.switch_space(ix, window, cx),
             Cmd::SidebarChats(on) => self.set_pref(Pref::SidebarChats, on, cx),
             Cmd::SidebarBookmarks(on) => self.set_pref(Pref::SidebarBookmarks, on, cx),
-            Cmd::Bar(profile, id, action) => {
+            Cmd::Bar(profile, seen, action) => {
                 if self.model.profile() != Some(profile) {
                     return;
                 }
                 use BarAction as A;
+                let Some(id) = seen.map_or(Some(0), |s| s.id(&self.bookmarks)) else { return };
                 let mark = self.bookmarks.iter().find(|m| m.id == id).cloned();
-                if id != 0 && mark.is_none() {
-                    return;
-                }
                 let folder = mark.as_ref().is_some_and(|m| m.url.is_none());
                 let dest = if folder { Some(id) } else { mark.as_ref().and_then(|m| m.parent_id) };
                 match action {
@@ -715,7 +714,11 @@ impl Browser {
                             self.drop_bookmark(id, target, place, cx);
                         }
                     }
-                    BarAction::File(folder) => self.move_bookmark(id, Some(folder), cx),
+                    BarAction::File(folder) => {
+                        if let Some(folder) = folder.id(&self.bookmarks) {
+                            self.move_bookmark(id, Some(folder), cx);
+                        }
+                    }
                     BarAction::NewFolder => {
                         if let Some(child) = self.new_bookmark_folder(Some(id), cx) {
                             self.show_library(Some(child), window, cx);
