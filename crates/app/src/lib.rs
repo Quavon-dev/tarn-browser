@@ -36,6 +36,7 @@ mod menubar;
 mod mini_player;
 mod onboarding;
 mod page_history;
+mod passwords;
 mod peek;
 mod prefs;
 mod profiles;
@@ -246,6 +247,7 @@ pub(crate) fn command_action(command: browser_core::palette::Command) -> Option<
         C::RefreshLiveClips => &easel::RefreshLiveClips,
         C::SidebarCalendar => &calendar::ToggleSidebarCalendar,
         C::OpenSnippets => &library::OpenSnippets,
+        C::FillPassword => &passwords::FillPassword,
         C::ManageBookmarks => &menubar::ManageBookmarks,
         C::ImportBrowserData => &menubar::ImportBrowserData,
         C::Ask => &assistant::Ask,
@@ -546,7 +548,7 @@ impl Browser {
         root = quick_links::listen(tabs::listen(root, cx), cx);
         let page = self.model.active.is_some();
         root = toast::listen(root.when(page, |r| qr::listen(reader::listen(r, cx), cx)), cx);
-        root = calendar::listen(easel::listen(root, cx), cx);
+        root = passwords::listen(calendar::listen(easel::listen(root, cx), cx), cx);
         root = find_tabs::listen(shortcuts::listen(root, cx).when(page, |r| snippets::listen(capture::listen(split::listen(r, cx), cx), cx)), cx);
         #[cfg(windows)]
         {

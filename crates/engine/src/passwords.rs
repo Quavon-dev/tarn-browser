@@ -21,6 +21,7 @@ unsafe extern "C" {
     fn tarn_passwords_set(view: *const c_void, delegate: *const c_void, vault: *const c_char, palette: *const f32, policy: Policy, script: *const c_char);
     fn tarn_passwords_theme(values: *const f32);
     fn tarn_passwords_dismiss(view: *const c_void);
+    fn tarn_passwords_show(view: *const c_void);
     fn tarn_passwords_open(vault: *const c_char, action: i32);
     fn tarn_passwords_purge(vault: *const c_char) -> i32;
 }
@@ -99,6 +100,11 @@ pub(crate) fn configure(view: &WKWebView, delegate: &Delegate, vault: Option<&st
 pub(crate) fn dismiss(view: &WKWebView) {
     // SAFETY: synchronous, on a live main-thread WKWebView.
     unsafe { tarn_passwords_dismiss(std::ptr::from_ref(view).cast()) }
+}
+
+pub(crate) fn show(view: &WKWebView) {
+    // SAFETY: a live main-thread WKWebView, which Swift keeps weakly past this call.
+    unsafe { tarn_passwords_show(std::ptr::from_ref(view).cast()) }
 }
 
 fn action(vault: &str, action: i32) {

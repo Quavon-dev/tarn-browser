@@ -41,6 +41,7 @@ final class PasswordMenu: NSObject {
     private let colour: Palette
     private var buttons = [Suggestion]()
     private var selected = -1
+    private let titles: [String]
     private let choose: (Int) -> Void
     var window: NSWindow { panel }
 
@@ -50,6 +51,8 @@ final class PasswordMenu: NSObject {
     ) {
         self.colour = colours
         self.choose = choose
+        let site = String(origin.dropFirst(8))
+        titles = accounts.map(\.label) + [fresh ? "Use a strong password…" : "Add a login…"]
         let screen = parent.screen?.visibleFrame ?? parent.frame
         let width = min(max(field.width, 270), 370)
         let row: CGFloat = 34
@@ -75,20 +78,19 @@ final class PasswordMenu: NSObject {
         card.layer?.borderColor = colours.muted.withAlphaComponent(0.28).cgColor
         card.layer?.masksToBounds = true
         panel.contentView = card
-        let site = NSTextField(labelWithString: String(origin.dropFirst(8)))
-        site.font = .systemFont(ofSize: colours.small, weight: .medium)
-        site.textColor = colours.muted
-        site.lineBreakMode = .byTruncatingMiddle
-        site.frame = NSRect(x: 14, y: height - 25, width: width - 28, height: 18)
-        card.addSubview(site)
+        let heading = NSTextField(labelWithString: site)
+        heading.font = .systemFont(ofSize: colours.small, weight: .medium)
+        heading.textColor = colours.muted
+        heading.lineBreakMode = .byTruncatingMiddle
+        heading.frame = NSRect(x: 14, y: height - 25, width: width - 28, height: 18)
+        card.addSubview(heading)
         let scroll = NSScrollView(frame: NSRect(x: 5, y: 5, width: width - 10, height: height - header - 5))
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = accounts.count > 5
         scroll.autohidesScrollers = true
         scroll.scrollerStyle = .overlay
         let rows = NSView(frame: NSRect(x: 0, y: 0, width: width - 10, height: CGFloat(accounts.count + 1) * row))
-        let items = accounts.map(\.label) + [fresh ? "Use a strong password…" : "Add a login…"]
-        for (index, title) in items.enumerated() {
+        for (index, title) in titles.enumerated() {
             let item = Suggestion(
                 frame: NSRect(x: 0, y: rows.frame.height - CGFloat(index + 1) * row, width: width - 10, height: row))
             let add = index == accounts.count
@@ -123,6 +125,8 @@ final class PasswordMenu: NSObject {
         if parent.isVisible {
             parent.addChildWindow(panel, ordered: .above)
             panel.orderFront(nil)
+            let count = fresh ? "New password" : accounts.count == 1 ? "1 saved login" : "\(accounts.count) saved logins"
+            announce("\(count) for \(site). Choose with the up and down arrow keys, then press Return.", from: parent)
         }
     }
 
@@ -138,6 +142,7 @@ final class PasswordMenu: NSObject {
                 ? (code == 125 ? 0 : buttons.count - 1) : (selected + (code == 125 ? 1 : -1) + buttons.count) % buttons.count
             select(next)
             buttons[next].scrollToVisible(buttons[next].bounds)
+            if let parent = panel.parent { announce(titles[next], from: parent) }
             return true
         }
         if code == 36 && selected >= 0 {

@@ -515,6 +515,10 @@ impl WebView {
         crate::passwords::configure(&self.view, &self._delegate, vault, palette);
     }
 
+    pub fn open_passwords(&self) {
+        crate::passwords::show(&self.view);
+    }
+
     pub fn set_visible(&self, visible: bool) {
         if !visible {
             crate::passwords::dismiss(&self.view);

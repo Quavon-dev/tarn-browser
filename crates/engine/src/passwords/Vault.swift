@@ -192,6 +192,14 @@ enum Owner {
     }
 }
 
+// VoiceOver keeps its place on the page, so it is told what the picker shows.
+@MainActor
+func announce(_ text: String, from window: NSWindow) {
+    NSAccessibility.post(
+        element: window, notification: .announcementRequested,
+        userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+}
+
 // A sheet holds its own window only. With no window open there is none to hold up.
 @MainActor
 func present(

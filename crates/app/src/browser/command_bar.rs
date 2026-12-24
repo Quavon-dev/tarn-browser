@@ -437,6 +437,7 @@ impl Browser {
             forward: !idle(&crate::Forward),
             quick_links: self.pref(crate::prefs::Pref::QuickLinks),
             calendar: platform::calendar::access() != platform::calendar::Access::Unavailable,
+            passwords: self.fills_passwords(),
             ..Default::default()
         }
     }

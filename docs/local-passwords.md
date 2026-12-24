@@ -1,7 +1,8 @@
 # Local password suggestions for WebKit on macOS
 
 Enable **Settings › Protection › Passwords › AutoFill
-passwords** in a saved profile. Click a username or password field, choose a login and approve
+passwords** in a saved profile. Click a username or password field, or focus one and run **Fill
+Password…** from the command palette, choose a login and approve
 with Touch ID or the Mac login password. The menu's fill, corner radius and font sizes follow the
 browser theme; its text, icons and highlight keep Tarn's fixed security colours. The editor and file chooser use AppKit. A new-password
 field offers generation. For a manually typed login use **Add a login…** or **Manage…**.

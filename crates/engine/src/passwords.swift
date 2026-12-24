@@ -144,6 +144,27 @@ private final class Passwords {
         }
     }
 
+    // The Fill Password command, for the field that already has the focus.
+    func show(_ view: WKWebView) {
+        guard let binding = views.object(forKey: view), let parent = view.window else { return }
+        close()
+        active = binding
+        let request = revision
+        Task { @MainActor in
+            // The command bar hands the keyboard back to the page first.
+            let ready = await PasswordReturn.wait {
+                guard self.revision == request, let url = view.url else { return .invalid }
+                return binding.state(url, in: parent)
+            }
+            if ready, let url = view.url, let origin = Login.canonical(url.absoluteString) {
+                await self.inspect(binding, url: url, origin: origin, click: nil, request: request)
+            }
+            guard self.revision == request, self.menu == nil else { return }
+            self.close()
+            notice("No login field to fill", "Put the cursor in a username or password field on a secure page, then try again.")
+        }
+    }
+
     private func event(_ event: NSEvent) -> NSEvent? {
         if let menu, event.window === menu.window { return event }
         switch event.type {
@@ -326,6 +347,11 @@ func setPasswords(
 @MainActor @_cdecl("tarn_passwords_dismiss")
 func dismissPasswords(_ raw: UnsafeRawPointer) {
     Passwords.instance?.dismiss(Unmanaged<WKWebView>.fromOpaque(raw).takeUnretainedValue())
+}
+
+@MainActor @_cdecl("tarn_passwords_show")
+func showPasswords(_ raw: UnsafeRawPointer) {
+    Passwords.instance?.show(Unmanaged<WKWebView>.fromOpaque(raw).takeUnretainedValue())
 }
 
 @MainActor @_cdecl("tarn_passwords_theme")

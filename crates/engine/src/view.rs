@@ -362,6 +362,11 @@ impl WebView {
         webkit_only!(self, v => v.set_passwords(vault, palette), ())
     }
 
+    /// Opens the login picker at the page's focused field, as a click on it does.
+    pub fn open_passwords(&self) {
+        webkit_only!(self, v => v.open_passwords(), ())
+    }
+
     pub fn picture_in_picture(&self, mode: crate::page_scripts::PipMode, done: impl Fn(String) + 'static) {
         webkit_only!(self, v => v.picture_in_picture(mode, done), done("refused".into()))
     }

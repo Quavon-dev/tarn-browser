@@ -97,6 +97,8 @@ impl WebView {
     /// The local picker requires macOS WebKit (docs/port-backlog.md).
     pub fn set_passwords(&self, _vault: Option<&str>, _palette: &[f32]) {}
 
+    pub fn open_passwords(&self) {}
+
     pub fn set_visible(&self, visible: bool) {
         self.view.set_visible(visible);
     }
