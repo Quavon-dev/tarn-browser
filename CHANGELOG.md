@@ -30,6 +30,11 @@ All notable changes to Tarn are documented in this file. The format is based on
   and `screenshot` takes `small` (640 pixels wide) and `changes`, which sends no picture when the
   page looks as it did.
 
+### Changed
+
+- Linux: the first page after a restart loads sooner, because Tarn keeps the compiled filter lists
+  instead of compiling them at every start.
+
 ## [0.3.0] - 2026-12-08
 
 ### Added

@@ -1642,6 +1642,7 @@ fn a_filter_update_with_a_group_that_does_not_compile_swaps_no_group_in_a_view()
 
     assert_eq!(replace(vec![group("ads", "a", rule), group("trackers", "b", rule)]), Ok(()));
     assert_eq!(ads(), ["tarn-ads-aaaaaaaaaaaaaaaa-0"]);
+    assert_eq!(replace(vec![group("ads", "a", "not json")]), Ok(()), "a list already compiled is loaded, not compiled again");
     let staged = Rc::new(RefCell::new(None));
     let slot = staged.clone();
     filters::stage(vec![group("ads", "f", rule)], move |r| *slot.borrow_mut() = Some(r));
