@@ -1222,7 +1222,7 @@ final class TarnWebView implements NshComponent {
         Page current = top;
         if (current != null && Objects.equals(loadSeq, appliedSeq)) {
             loadUrl = current.url();
-            loadOpener = null;
+            loadOpener = isWeb(loadUrl) ? loadUrl : null;
             loadFile = isFile(loadUrl) && fileFolder != null;
         }
         tearDown();
