@@ -321,9 +321,9 @@ icons and brand mark are `crates/ui`'s own files. Deviations:
   a component's WebKit view to another, `docs/port-backlog.md`). A window reloads its
   spaces and tabs when it gains the focus. Download events reach every window and are recorded once.
   Closing a window burns its burner tab and deletes its saved row; closing the last one quits and
-  keeps its row. The main window hides when closed while others stay open (NSH closes a main
-  window's windows with it). Each window's row keeps its space, tab and size and reopens at launch;
-  the first window also keeps its placement (`linux.window_placement`). GTK 4 sets no window
+  keeps its row. Each window's row keeps its space, tab and size and reopens at launch; the
+  window opened first at launch also keeps its placement (`linux.window_placement`) until it is
+  closed. GTK 4 sets no window
   position, so a new window does not open offset from the front one as on macOS. Evidence:
   `linux/evidence/backlog2-new-window.png`.
 - Import Browser Data follows macOS (History panel › Import, Settings › your profile › Import, the

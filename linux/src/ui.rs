@@ -41,7 +41,7 @@ use nsh_base::input;
 use nsh_core::JsonValue;
 use nsh_core::desktop::{WindowAttributes, WindowPlacement};
 use nsh_core::element::IntoProp;
-use nsh_core::element::desktop::{WindowRef, current_window, open_window, quit, window};
+use nsh_core::element::desktop::{Window, WindowRef, current_window, open_window, quit, window};
 use nsh_core::prelude::*;
 use nsh_core::{LayoutCurve, LayoutTransition};
 use nsh_core::{Points, Size};
@@ -3547,16 +3547,18 @@ pub(crate) fn tear_off(ui: Ui, key: TabKey) {
 }
 
 fn open_browser_window(row: SavedWindow, torn: Option<browser_core::tabs::Torn>) {
+    open_window(browser_window_for(row, torn));
+}
+
+fn browser_window_for(row: SavedWindow, torn: Option<browser_core::tabs::Torn>) -> Window {
     let (width, height) = if row.width > 0. && row.height > 0. { (row.width as f32, row.height as f32) } else { WINDOW_SIZE };
     let mut attributes = WindowAttributes::default();
     attributes.close_on_press = Some(false);
-    open_window(
-        window()
-            .title("Tarn")
-            .default_size(Size { width: Points(width), height: Points(height) })
-            .attributes(attributes)
-            .content(move || browser_window(new_ui(row.clone(), torn))),
-    );
+    window()
+        .title("Tarn")
+        .default_size(Size { width: Points(width), height: Points(height) })
+        .attributes(attributes)
+        .content(move || browser_window(new_ui(row.clone(), torn)))
 }
 
 fn close_window(ui: Ui, here: &WindowRef) {
@@ -3586,15 +3588,9 @@ fn retire_window(ui: Ui, here: &WindowRef) {
     BROWSERS.with_borrow_mut(|windows| windows.remove(&ui.window));
     WINDOWS.with_borrow_mut(|windows| windows.retain(|w| w.window != ui.window));
     crate::memory::forget_critical(ui.window);
-    if !here.is_main() {
-        WINDOW_REFS.with_borrow_mut(|refs| refs.remove(&ui.window));
-    }
+    WINDOW_REFS.with_borrow_mut(|refs| refs.remove(&ui.window));
     ui.open.set(false);
-    if here.is_main() {
-        here.hide();
-    } else {
-        here.close();
-    }
+    here.close();
 }
 
 fn icon_data(ui: Ui, key: TabKey, data: JsonValue) {
@@ -4035,7 +4031,10 @@ pub fn App() -> impl IntoElement {
     let saved = Browser::saved_windows(&core());
     let rows = if saved.is_empty() { vec![SavedWindow::default()] } else { saved };
     LAUNCHING.set(rows.len());
-    rows.into_iter().for_each(|row| open_browser_window(row, None));
+    rows.into_iter().enumerate().for_each(|(i, row)| {
+        let first = browser_window_for(row, None);
+        open_window(if i == 0 { first.id("main") } else { first });
+    });
     drop(spawn(async move {
         if peek::held(webkit6::gdk::ModifierType::SHIFT_MASK).await
             && let Some(ui) = WINDOWS.with_borrow(|w| w.first().copied())
@@ -4063,7 +4062,6 @@ fn window_mode(args: &[String]) -> Option<fn(&mut Browser)> {
 
 fn open_app_links(args: Vec<String>) {
     let windows = WINDOWS.with_borrow(Vec::clone);
-    hide_closed_main(&windows);
     let now = std::time::Instant::now();
     if let Some(mode) = window_mode(&args) {
         if INCOMING.with_borrow_mut(|seen| browser_core::incoming::admit(seen, now, 1)) == 1 {
@@ -4121,12 +4119,6 @@ fn deliver_links(ui: Ui, urls: &[String], dropped: usize) {
         here.show();
         here.focus();
     }
-}
-
-fn hide_closed_main(windows: &[Ui]) {
-    let open: HashSet<u64> = windows.iter().map(|w| w.window).collect();
-    let closed = WINDOW_REFS.with_borrow(|refs| refs.iter().filter(|(id, r)| r.is_main() && !open.contains(id)).map(|(_, r)| r.clone()).collect::<Vec<_>>());
-    closed.iter().for_each(WindowRef::hide);
 }
 
 #[cfg(test)]
