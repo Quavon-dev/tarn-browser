@@ -1274,20 +1274,22 @@ impl Browser {
         let limited = stores.len() < rt.stores().count();
         let space = self.model.space_of(&self.core, key).filter(|_| limited).map(|s| s.space.name.clone());
         let this = cx.entity().downgrade();
-        let mut async_cx = cx.to_async();
+        let async_cx = cx.to_async();
         let cleared = host.clone();
         let done = browser_core::site::summed(stores.len(), move |count| {
-            this.update(&mut async_cx, |b, cx| {
-                let message = if kept_certificate {
-                    format!("Cleared stored data for {host}, but the certificate trusted for it is still kept.")
-                } else {
-                    browser_core::site::cleared_notice(&host, count, space.as_deref())
-                };
-                b.notify_offer(key, message, None);
-                b.reload_view(key, false);
-                cx.notify();
-            })
-            .ok();
+            let notice = async move |cx: &mut gpui::AsyncApp| {
+                this.update(cx, |b, cx| {
+                    let message = if kept_certificate {
+                        format!("Cleared stored data for {host}, but the certificate trusted for it is still kept.")
+                    } else {
+                        browser_core::site::cleared_notice(&host, count, space.as_deref())
+                    };
+                    b.notify_offer(key, message, None);
+                    b.reload_view(key, false);
+                    cx.notify();
+                })
+            };
+            async_cx.spawn(notice).detach();
         });
         for data in stores {
             let done = done.clone();

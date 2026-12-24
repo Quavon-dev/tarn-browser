@@ -44,8 +44,12 @@ pub fn cleared_notice(host: &str, count: usize, space: Option<&str>) -> String {
     if count == 0 { format!("{host} had no stored data{place}.") } else { format!("Cleared stored data for {host}{place}.") }
 }
 
-/// A callback for each of `parts` counts; `done` gets their sum with the last one.
+/// A callback for each of `parts` counts; `done` gets their sum with the last one, at once when there are none.
 pub fn summed(parts: usize, done: impl FnOnce(usize) + 'static) -> Rc<dyn Fn(usize)> {
+    if parts == 0 {
+        done(0);
+        return Rc::new(|_| {});
+    }
     let state = RefCell::new((parts, 0, Some(done)));
     Rc::new(move |count| {
         let mut state = state.borrow_mut();
@@ -310,6 +314,9 @@ mod tests {
         part(1);
         part(5);
         assert_eq!(*sum.borrow(), [3]);
+        let seen = sum.clone();
+        summed(0, move |n| seen.borrow_mut().push(n));
+        assert_eq!(*sum.borrow(), [3, 0], "no store to wait for");
         assert_eq!(cleared_notice("a.test", 3, None), "Cleared stored data for a.test.");
         assert_eq!(cleared_notice("a.test", 0, None), "a.test had no stored data.");
         assert_eq!(cleared_notice("a.test", 1, Some("Work")), "Cleared stored data for a.test in “Work”, not in spaces with other sign-ins.");
