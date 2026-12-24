@@ -37,8 +37,8 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Changed
 
-- iOS: deleting a profile deletes its website data store, at a later launch where a page still uses
-  it.
+- iOS: deleting a profile deletes its website data store, at a later launch where a page or a
+  download still uses it.
 
 ## [0.3.0] - 2026-12-08
 
