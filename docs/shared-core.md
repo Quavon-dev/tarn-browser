@@ -48,6 +48,10 @@ Every shell's web view offers the same operations and reports the same events. T
   over the page (`browser_core::theme::glass_ink`). Not done yet with Chromium (port backlog).
   NSH components do not take it: no system glass of theirs lies over the page (`docs/nsh-plan.md`,
   `docs/mobile-plan.md`);
+- `set_passwords` and `open_passwords`: the vault a view may offer logins from, with the picker's
+  colours, or none, which closes the picker and cancels a fill; and the picker at the page's focused
+  field, for Fill Password. macOS WebKit only so far (port backlog); Chromium views take both and do
+  nothing. The origin rule, the username rule and the export reader are `engine::logins`;
 - `clear_find`: removes the marks a `find` left, when the find bar closes or its text is
   emptied, and keeps the last match selected, as in Safari (macOS WebKit with WKWebView's private
   `_hideFindUI`, called only where the view responds to it; iOS `clearAllDecoratedFoundText`, where

@@ -13,7 +13,9 @@ is at https://tarnbrowser.com/privacy.
 On macOS, Settings › Protection › AutoFill passwords is off by default.
 If enabled, a native menu can list saved usernames for the current HTTPS origin. A selected
 login is filled only after device owner authentication. The site can read the filled values.
-A local Keychain item holds each saved password, with the site and username as metadata.
+A local Keychain item holds each saved password, with the site and username as metadata. Other apps
+running under your account can read that metadata without asking you, so they can see for which
+sites you saved a login and under which name; the password itself stays protected by the Keychain.
 Switching off suggestions leaves saved logins in place. Manage can remove them.
 Deleting the profile or choosing Delete Everything also requests removal of its saved logins.
 If Keychain is unavailable, the items can remain on the Mac until Tarn retries at startup.

@@ -8,8 +8,10 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Added
 
-- macOS WebKit tabs. Enable AutoFill passwords under Protection to choose
-  a login at a field, create a password or import a Safari export into this Mac’s Keychain.
+- macOS: Password AutoFill in WebKit tabs. Turn on AutoFill passwords in Settings › Protection to
+  choose a saved login at a field or with Fill Password in the command palette, create a password
+  or import a Safari export. Logins stay in this Mac's Keychain, and each fill asks for Touch ID or
+  your login password.
 - macOS, Windows: Hide Toolbar, in the View menu, the command palette and Settings › Appearance,
   hides the bar above the page in the classic layout while the sidebar is shown. It comes back
   while the pointer is at the window's top edge or the address field is open (#246).

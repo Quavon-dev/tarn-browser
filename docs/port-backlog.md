@@ -23,10 +23,13 @@ Reference: <files of the clients that have it, e.g. crates/app/...>.
 
 ### Local password suggestions (2026-12-20)
 
-Click a login field and approve a saved login, or add one. Settings offers a per-profile
-import from Safari. Disabled by default. See `docs/local-passwords.md`.
-Shared API in `browser_core::passwords`. Reference implementation in
-`crates/app/src/settings/privacy.rs` and `crates/engine/src/passwords.swift`.
+What it does: click a login field, or run Fill Password from the command palette, and approve a
+saved login, or add one. Settings offers a per-profile import from Safari. Off by default. See
+`docs/local-passwords.md`.
+Shared API: `browser_core::passwords` (vaults), `engine::logins` (origins, usernames and the export
+reader), `browser_core::palette::Command::FillPassword` with `State::passwords`.
+Reference: `crates/app/src/settings/privacy.rs`, `crates/app/src/passwords.rs`,
+`crates/engine/src/passwords.swift`.
 
 - [x] macOS WebKit
 - [ ] macOS Chromium and Windows — CEF integration and secure account storage
