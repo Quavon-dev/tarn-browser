@@ -499,7 +499,7 @@ fn page_pill(ui: Ui, origin: Rc<Origin>) -> impl IntoElement {
                 .map(|(name, label)| AccessibilityActionDef { name: name.into(), label: Some(label.into()) })
                 .into_iter()
                 .chain(super::super::page_history::actions())
-                .collect(),
+                .collect::<Vec<_>>(),
         )
         .on_accessibility_action(move |action: &str| match action {
             "back" => go(ui, Step::Back),
