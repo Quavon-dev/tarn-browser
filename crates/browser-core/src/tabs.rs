@@ -805,6 +805,12 @@ impl Model {
         self.spaces.iter().find(|s| s.private == key.private && s.space.id == space_id)
     }
 
+    /// Whether the space holding `key` no longer uses `store`, the one `key`'s page was made in. Not
+    /// for a space this window does not list: its tab is on its way to another window.
+    pub fn left_store<D: WebsiteData>(&self, core: &Core<D>, key: TabKey, store: Option<&str>) -> bool {
+        self.space_of(core, key).is_some_and(|s| s.space.data_store_uuid.as_deref() != store)
+    }
+
     /// Whether the current space uses the website data store of the space holding `key`, so a page
     /// `key`'s page opens may become a tab here.
     pub fn same_store<D: WebsiteData>(&self, core: &Core<D>, key: TabKey) -> bool {
@@ -1385,6 +1391,9 @@ mod tests {
         assert_eq!((moved.space_id, moved.url.as_str()), (temporary, "https://b.test/"));
         model.reload_spaces(&core);
         assert_eq!(model.spaces.len(), 1, "other windows do not list it");
+        model.reload_space(&core);
+        assert!(!model.left_store(&core, key(&loose), store.as_deref()), "a torn tab's page moves to its window as it is");
+        assert!(!model.left_store(&core, key(&other), store.as_deref()) && model.left_store(&core, key(&other), None));
         let undone = model.tear_off(&core, key(&other), "https://a.test/", true).unwrap();
         undone.undo(&core);
         assert_eq!(core.disk.tab(other.id).unwrap().space_id, space, "a tab whose window did not open goes back");

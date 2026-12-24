@@ -1080,7 +1080,7 @@ impl Browser {
     /// Pages never stay in a store their space no longer uses (S9): their views are made again in the
     /// space's own, without the page state of the old one. True when there were any.
     fn remake_moved_views(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let moved: Vec<TabKey> = self.views.keys().copied().filter(|k| self.page(*k).store != self.space_store(*k)).collect();
+        let moved: Vec<TabKey> = self.views.keys().copied().filter(|k| self.model.left_store(&self.core, *k, self.page(*k).store.as_deref())).collect();
         if moved.is_empty() {
             return false;
         }
