@@ -39,6 +39,7 @@ mod tests {
                 schedule: Schedule::default(),
                 hidden: false,
                 theme_id: None,
+                data_store_uuid: None,
             },
         }
     }

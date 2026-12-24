@@ -116,7 +116,7 @@ fn throwaway<D: WebsiteData>(core: &Core<D>, name: &str, temporary: bool) -> Opt
     let profile = store.create_profile(name, &uuid::Uuid::new_v4().to_string(), true).ok()?;
     let space = store
         .set_profile_shield_level(profile.id, ShieldLevel::Strict)
-        .and_then(|_| if temporary { store.create_temporary_space(profile.id, name) } else { store.create_space(profile.id, name, "") });
+        .and_then(|_| if temporary { store.create_temporary_space(profile.id, name, None) } else { store.create_space(profile.id, name, "") });
     let Ok(space) = space else {
         store.delete_profile(profile.id).ok();
         return None;
@@ -216,7 +216,7 @@ impl Model {
     }
 
     pub fn open_agent_in<D: WebsiteData>(&mut self, core: &Core<D>, profile: Id) -> Option<usize> {
-        let space = core.store(false).create_temporary_space(profile, "Agent").ok()?;
+        let space = core.store(false).create_temporary_space(profile, "Agent", None).ok()?;
         self.agent_profile = Some(profile);
         self.agent_throwaway = false;
         Some(self.confine(core, false, space.id))
@@ -421,7 +421,8 @@ impl Model {
             return Some(Torn { key, from, confined: None });
         }
         let store = core.store(key.private);
-        let space = store.create_temporary_space(self.current_space()?.space.profile_id, "Temporary").ok()?;
+        let home = self.space_of(core, key)?.space.clone();
+        let space = store.create_temporary_space(home.profile_id, "Temporary", home.data_store_uuid.as_deref()).ok()?;
         store.update_tab_page(key.id, url, &tab.title).ok();
         let moved = store.move_tab_to_space(key.id, space.id).is_ok() && store.tab(key.id).is_ok_and(|t| t.space_id == space.id);
         if !moved {
@@ -786,11 +787,16 @@ impl Model {
 
     /// The profile of the space holding `key`, which need not be the current one.
     pub fn profile_of<D: WebsiteData>(&self, core: &Core<D>, key: TabKey) -> Option<Id> {
+        self.space_of(core, key).map(|s| s.space.profile_id)
+    }
+
+    /// The space holding `key`, which need not be the current one.
+    pub fn space_of<D: WebsiteData>(&self, core: &Core<D>, key: TabKey) -> Option<&SpaceRef> {
         let space_id = match self.tab(key) {
             Some(t) => t.space_id,
             None => core.store(key.private).tab(key.id).ok()?.space_id,
         };
-        self.spaces.iter().find(|s| s.private == key.private && s.space.id == space_id).map(|s| s.space.profile_id)
+        self.spaces.iter().find(|s| s.private == key.private && s.space.id == space_id)
     }
 
     pub fn active_profile<D: WebsiteData>(&self, core: &Core<D>) -> Option<(bool, Id)> {
@@ -1395,14 +1401,14 @@ mod tests {
     fn a_confined_window_whose_space_went_lists_every_space() {
         let (_dir, core, mut model) = opened();
         let profile = model.current_space().unwrap().space.profile_id;
-        let temporary = core.disk.create_temporary_space(profile, "Temporary").unwrap().id;
+        let temporary = core.disk.create_temporary_space(profile, "Temporary", None).unwrap().id;
         model.confine(&core, false, temporary);
         assert_eq!(model.spaces.len(), 1);
         core.disk.delete_space(temporary).unwrap();
         model.reload_spaces(&core);
         assert!(model.confined.is_none() && model.spaces.len() == 1 && model.spaces[0].space.id != temporary);
 
-        let again = core.disk.create_temporary_space(profile, "Temporary").unwrap().id;
+        let again = core.disk.create_temporary_space(profile, "Temporary", None).unwrap().id;
         model.confine(&core, false, again);
         core.disk.delete_space(again).unwrap();
         let reused = core.disk.create_space(profile, "Home 2", "").unwrap().id;

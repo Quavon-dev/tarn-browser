@@ -332,6 +332,7 @@ mod tests {
                 schedule: Default::default(),
                 hidden: false,
                 theme_id: None,
+                data_store_uuid: None,
             },
         }
     }

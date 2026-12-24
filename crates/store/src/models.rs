@@ -143,6 +143,8 @@ pub struct Space {
     pub hidden: bool,
     /// The theme this space shows (`browser_core::theme::ThemeRef::key`); `None` for the one chosen in Settings.
     pub theme_id: Option<String>,
+    /// The website data store this space keeps for itself; `None` for its profile's.
+    pub data_store_uuid: Option<String>,
 }
 
 /// When a window switches to a space by itself: on `days` (bit 0 Sunday … bit 6 Saturday) from
