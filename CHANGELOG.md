@@ -30,6 +30,11 @@ All notable changes to Tarn are documented in this file. The format is based on
   and `screenshot` takes `small` (640 pixels wide) and `changes`, which sends no picture when the
   page looks as it did.
 
+### Changed
+
+- Linux: a page in fullscreen reaches the window's edges with square corners, so the system can
+  show its video without drawing it again where the graphics driver supports that.
+
 ## [0.3.0] - 2026-12-08
 
 ### Added

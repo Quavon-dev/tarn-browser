@@ -1140,7 +1140,7 @@ fn the_page_joins_the_window_only_once_its_area_has_a_size_in_a_view() {
     spin_until(|| false, 1);
     assert!(web.parent().is_none(), "a page mapped at no size never paints");
     state.container().set_size_request(300, 200);
-    assert!(spin_until(|| web.parent().as_ref() == Some(state.container().upcast_ref()), 10), "the page joins once the area is laid out");
+    assert!(spin_until(|| web.is_ancestor(state.container()), 10), "the page joins once the area is laid out");
     state.drop_view();
     assert!(state.container().first_child().is_none());
     window.destroy();

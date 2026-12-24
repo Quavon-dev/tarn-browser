@@ -259,14 +259,8 @@ impl State {
         self.content.replace(None);
         if let Some(old) = self.view.replace(None) {
             old.stop_loading();
-            if let Some(parent) = old.parent() {
-                if parent.is::<gtk::GraphicsOffload>() {
-                    if parent.parent().is_some() {
-                        self.container().remove(&parent);
-                    }
-                } else {
-                    self.container().remove(&old);
-                }
+            if let Some(page) = self.container().first_child() {
+                self.container().remove(&page);
             }
         }
     }
