@@ -127,7 +127,12 @@ struct Tests {
         _ = try await request("inspect")
         _ = try await page("box.insertAdjacentHTML('beforeend', '<button formaction=https://other.test/>Go</button>')")
         try check(try await request("fill") as? Bool == false, "cross-origin submit override")
-        _ = try await page("box.querySelector('button').remove(); p.name='password'; p.focus()")
+        _ = try await page("box.querySelector('button').remove(); p.focus()")
+        _ = try await request("inspect")
+        _ = try await page("box.insertAdjacentHTML('beforeend', '<input type=image formaction=https://other.test/>')")
+        try check(try await request("fill") as? Bool == false, "cross-origin image button")
+        try check(try await request("inspect") as? Bool == false, "no picker beside a cross-origin image button")
+        _ = try await page("box.querySelector('[type=image]').remove(); p.name='password'; p.focus()")
         _ = try await request("inspect")
         _ = try await page("box.method='get'")
         try check(try await request("fill") as? Bool == false, "refuse a password in the URL")
@@ -196,6 +201,17 @@ struct Tests {
         _ = try await request("inspect")
         _ = try await page("document.getElementById('host').setAttribute('aria-hidden', 'true')")
         try check(try await request("fill") as? Bool == false, "hidden shadow host")
+        let headers = ["Content-Type": "text/html", "Content-Security-Policy": "sandbox allow-scripts"]
+        view.loadSimulatedRequest(
+            URLRequest(url: start), response: HTTPURLResponse(url: start, statusCode: 200, httpVersion: nil, headerFields: headers)!,
+            responseData: Data("<input id=boxed autocomplete=username autofocus>".utf8))
+        for _ in 0..<100 {
+            if !view.isLoading { break }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        try check(try await page("boxed.focus(); location.origin + self.origin") as? String == start.scheme! + "://" + start.host! + "null",
+                  "a sandboxed document keeps its address")
+        try check(try await request("inspect") as? Bool == false, "sandboxed document")
         probes = 0
         let cancelled = await PasswordReturn.wait {
             probes += 1

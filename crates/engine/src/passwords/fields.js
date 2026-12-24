@@ -3,7 +3,7 @@
 
 // Body of callAsyncJavaScript in a dedicated WKContentWorld. Invoked by AppKit,
 // never registered as a page listener. Never return field values to the app.
-if (self !== top || !isSecureContext || location.origin !== origin || location.protocol !== 'https:') return false;
+if (self !== top || !isSecureContext || self.origin !== origin || location.origin !== origin || location.protocol !== 'https:') return false;
 // Walk only the active chain. A closed or overly deep tree is not eligible.
 const focused = () => {
     let node = document.activeElement;
@@ -37,10 +37,12 @@ const safeForm = () => {
         const to = new URL(formValue('action'), document.baseURI);
         if (to.origin !== origin || to.protocol !== 'https:' || to.username || to.password) return false;
         // A submit button can override the default form destination.
-        const elements = formValue('elements');
+        // form.elements leaves out image buttons.
+        const images = Array.from(field.getRootNode().querySelectorAll('input')).filter(e => e.type === 'image' && e.form === form);
+        const elements = [...formValue('elements'), ...images];
         if (elements.length > 64) return false;
         // A named password in a GET submission could end up in history or logs.
-        const hasNamedSecret = Array.from(elements).some(e =>
+        const hasNamedSecret = elements.some(e =>
             e instanceof HTMLInputElement && e.type === 'password' && e.name);
         if (hasNamedSecret && formValue('method') !== 'post') return false;
         for (const control of elements) {
