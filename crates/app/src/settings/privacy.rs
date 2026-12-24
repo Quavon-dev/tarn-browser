@@ -183,18 +183,20 @@ impl SettingsWindow {
             if let Some((false, id)) = target.filter(|_| s.profile.as_ref().is_some_and(|p| !p.is_dev && !p.is_private))
                 && (enabled || browser_core::passwords::vault(&crate::shared::core(cx).disk, id, false).is_some())
             {
+                let imports = enabled && crate::shared::core(cx).import_target(false, id).is_ok();
                 let action = |import| {
                     cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, _, cx| {
                         if saved_profile(&this.browser, cx) != Some(id) {
                             return;
                         }
                         let core = crate::shared::core(cx);
-                        let enabled = core.pref(Pref::Passwords);
-                        if import && !enabled {
-                            return;
+                        let Some(vault) = browser_core::passwords::vault(&core.disk, id, core.pref(Pref::Passwords)) else { return };
+                        if !import {
+                            return engine::passwords::manage(&vault);
                         }
-                        if let Some(vault) = browser_core::passwords::vault(&core.disk, id, enabled) {
-                            engine::passwords::open(&vault, import);
+                        let allowed = move |vault: &str| core.pref(Pref::Passwords) && core.imports_logins(vault);
+                        if allowed(&vault) {
+                            engine::passwords::import(&vault, allowed);
                         }
                     })
                 };
@@ -202,7 +204,7 @@ impl SettingsWindow {
                     row(false)
                         .child(text_block("Saved passwords", profile_name.clone()))
                         .child(button("password-manage", "Manage…", false).on_click(action(false)))
-                        .children(enabled.then(|| button("password-import", "Import from Safari…", false).on_click(action(true)))),
+                        .children(imports.then(|| button("password-import", "Import from Safari…", false).on_click(action(true)))),
                 ));
             }
             Some(div().child(section("Passwords")).child(list).into_any_element())

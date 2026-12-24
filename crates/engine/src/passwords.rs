@@ -6,6 +6,7 @@ use crate::delegates::Delegate;
 use crate::logins::{self, ExportError};
 use objc2::DefinedClass;
 use objc2_web_kit::WKWebView;
+use std::cell::RefCell;
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::sync::Once;
 use url::Url;
@@ -14,9 +15,10 @@ type Policy = extern "C" fn(*const c_void, *const c_char) -> i32;
 type Account = extern "C" fn(*const u8, usize, *const u8, usize, *mut u8, usize) -> isize;
 type Row = extern "C" fn(*mut c_void, *const u8, usize, *const u8, usize);
 type Export = extern "C" fn(*const u8, usize, *mut c_void, Row) -> isize;
+type MayImport = extern "C" fn(*const c_char) -> i32;
 
 unsafe extern "C" {
-    fn tarn_passwords_rules(account: Account, export: Export);
+    fn tarn_passwords_rules(account: Account, export: Export, may_import: MayImport);
     fn tarn_passwords_set(view: *const c_void, delegate: *const c_void, vault: *const c_char, palette: *const f32, policy: Policy, script: *const c_char);
     fn tarn_passwords_theme(values: *const f32);
     fn tarn_passwords_dismiss(view: *const c_void);
@@ -60,10 +62,20 @@ extern "C" fn export(data: *const u8, len: usize, context: *mut c_void, row: Row
     }
 }
 
+thread_local! {
+    static IMPORTS: RefCell<Option<Box<dyn Fn(&str) -> bool>>> = const { RefCell::new(None) };
+}
+
+extern "C" fn may_import(vault: *const c_char) -> i32 {
+    // SAFETY: Swift passes a string that lives for this call.
+    let Ok(vault) = unsafe { CStr::from_ptr(vault) }.to_str() else { return 0 };
+    IMPORTS.with_borrow(|allowed| i32::from(allowed.as_ref().is_some_and(|allowed| allowed(vault))))
+}
+
 fn give_rules() {
     static GIVEN: Once = Once::new();
-    // SAFETY: Swift keeps the two functions, which live as long as the program.
-    GIVEN.call_once(|| unsafe { tarn_passwords_rules(account, export) });
+    // SAFETY: Swift keeps the three functions, which live as long as the program.
+    GIVEN.call_once(|| unsafe { tarn_passwords_rules(account, export, may_import) });
 }
 
 extern "C" fn allowed(delegate: *const c_void, url: *const c_char) -> i32 {
@@ -124,8 +136,15 @@ pub fn theme(values: &[f32; 18]) {
     }
 }
 
-pub fn open(vault: &str, import: bool) {
-    action(vault, i32::from(import))
+pub fn manage(vault: &str) {
+    action(vault, 0)
+}
+
+/// Asks for a file and imports it. `allowed` is asked again, on the main thread, before the first
+/// login is written.
+pub fn import(vault: &str, allowed: impl Fn(&str) -> bool + 'static) {
+    IMPORTS.set(Some(Box::new(allowed)));
+    action(vault, 1)
 }
 
 pub fn retire(vault: &str) {
@@ -168,5 +187,12 @@ mod tests {
         };
         assert_eq!(read("url,username,password\nhttps://a.test,me,pw\nhttp://a.test,me,pw"), (1, vec![(b"https://a.test me".to_vec(), b"pw".to_vec())]));
         assert_eq!(read("url,username"), (-1, vec![]));
+    }
+
+    #[test]
+    fn an_import_is_refused_unless_the_app_allows_its_vault() {
+        assert_eq!(may_import(c"one".as_ptr()), 0);
+        IMPORTS.set(Some(Box::new(|vault| vault == "one")));
+        assert_eq!((may_import(c"one".as_ptr()), may_import(c"two".as_ptr())), (1, 0));
     }
 }

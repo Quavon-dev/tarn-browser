@@ -87,6 +87,10 @@ enum SafariExport {
         panel.begin { response in
             guard response == .OK, !vault.isRetired, let url = panel.url else { return }
             Owner.confirm("Import Safari passwords into this Mac’s Keychain") {
+                guard vault.takesImport else {
+                    notice("Nothing was imported", "This profile no longer takes imported passwords.")
+                    return
+                }
                 Vault.queue.async {
                     var report = ImportReport()
                     do {

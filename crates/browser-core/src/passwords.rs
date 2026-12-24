@@ -6,6 +6,8 @@
 use store::{Id, Store};
 use uuid::Uuid;
 
+use crate::{Core, WebsiteData};
+
 pub const AUTOFILL: crate::prefs::Switch = crate::prefs::Switch { key: "local_password_autofill", default: false };
 pub const NOTE: &str = "Suggest saved logins in WebKit. Unlock with Touch ID. Stored in this Mac’s Keychain.";
 
@@ -39,6 +41,14 @@ pub fn vault(store: &Store, id: Id, create: bool) -> Option<String> {
         None => return None,
     };
     canonical(&token).then_some(token)
+}
+
+impl<D: WebsiteData> Core<D> {
+    /// Whether logins may be imported into `vault`, by the rule of every import (`import_target`).
+    pub fn imports_logins(&self, vault: &str) -> bool {
+        let owns = |id| self.disk.password_vault(id).is_ok_and(|token| token.as_deref() == Some(vault));
+        self.disk.profiles().unwrap_or_default().iter().any(|p| owns(p.id) && self.import_target(false, p.id).is_ok())
+    }
 }
 
 fn canonical(token: &str) -> bool {
@@ -91,6 +101,23 @@ mod tests {
         s.delete_profile(a).unwrap();
         assert_eq!(retired(&s), [next]);
         assert!(vault(&s, b, false).is_some());
+    }
+
+    #[test]
+    fn logins_are_imported_only_into_a_profile_that_keeps_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = crate::TestCore::open(dir.path(), false);
+        let normal = core.disk.profiles().unwrap()[0].id;
+        let lockdown = core.disk.create_profile("L", "uuid-l", false).unwrap().id;
+        let sharing = core.disk.create_profile("S", "uuid-s", false).unwrap().id;
+        core.disk.set_setting(&crate::shared_key(sharing), "uuid-l").unwrap();
+        let [normal_vault, lockdown_vault, sharing_vault] = [normal, lockdown, sharing].map(|id| vault(&core.disk, id, true).unwrap());
+        assert!(core.imports_logins(&normal_vault) && core.imports_logins(&lockdown_vault) && core.imports_logins(&sharing_vault));
+        core.disk.set_profile_shield_level(lockdown, shield::ShieldLevel::Lockdown).unwrap();
+        assert!(core.imports_logins(&normal_vault));
+        assert!(!core.imports_logins(&lockdown_vault) && !core.imports_logins(&sharing_vault), "Lockdown chosen while the file was picked");
+        core.disk.reset_profile(normal, "Home").unwrap();
+        assert!(!core.imports_logins(&normal_vault), "a retired vault");
     }
 
     #[test]

@@ -8,12 +8,15 @@ import Security
 typealias AccountRule = @convention(c) (UnsafePointer<UInt8>?, Int, UnsafePointer<UInt8>?, Int, UnsafeMutablePointer<UInt8>?, Int) -> Int
 typealias ExportRow = @convention(c) (UnsafeMutableRawPointer, UnsafePointer<UInt8>, Int, UnsafePointer<UInt8>, Int) -> Void
 typealias ExportRule = @convention(c) (UnsafePointer<UInt8>?, Int, UnsafeMutableRawPointer, ExportRow) -> Int
+typealias ImportRule = @convention(c) (UnsafePointer<CChar>) -> Int32
 
 // The shared rules in `engine::logins`, set before the first vault opens. Without them nothing
 // is a login.
 enum PasswordRules {
     static var account: AccountRule?
     static var export: ExportRule?
+    // Whether the vault's profile still takes imported logins. Asked on the main thread.
+    static var mayImport: ImportRule?
 }
 
 struct Login: Hashable {
@@ -84,6 +87,11 @@ struct Vault {
     var isRetired: Bool { Self.retired.contains(id) }
 
     func retire() { Self.retired.insert(id) }
+
+    @MainActor var takesImport: Bool {
+        guard let rule = PasswordRules.mayImport else { return false }
+        return id.withCString { rule($0) == 1 }
+    }
 
     func requireActive() throws {
         if isRetired { throw PasswordFailure.cancelled }

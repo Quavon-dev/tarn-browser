@@ -28,7 +28,7 @@ struct Tests {
         }
     }
 
-    static func files() throws {
+    @MainActor static func files() throws {
         try check(Login("https://example.test", "one") == nil, "no login without the shared rules")
         do {
             _ = try SafariExport.parse(Data("x".utf8))
@@ -63,6 +63,9 @@ struct Tests {
             try check(bytes == Data(sample.utf8), "CSV and ZIP are read once")
         }
         let vault = Vault(id: UUID().uuidString)
+        try check(!vault.takesImport, "no import without the app's rule")
+        PasswordRules.mayImport = { $0.pointee == 0 ? 1 : 0 }
+        try check(!vault.takesImport && Vault(id: "").takesImport, "the app's rule decides by vault")
         let editor = Vault(id: vault.id)
         try editor.requireActive()
         vault.retire()

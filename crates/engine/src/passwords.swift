@@ -323,9 +323,10 @@ private final class Passwords {
 }
 
 @_cdecl("tarn_passwords_rules")
-func givePasswordRules(_ account: @escaping AccountRule, _ export: @escaping ExportRule) {
+func givePasswordRules(_ account: @escaping AccountRule, _ export: @escaping ExportRule, _ mayImport: @escaping ImportRule) {
     PasswordRules.account = account
     PasswordRules.export = export
+    PasswordRules.mayImport = mayImport
 }
 
 @MainActor @_cdecl("tarn_passwords_set")
