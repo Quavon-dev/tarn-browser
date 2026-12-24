@@ -491,6 +491,39 @@ fn a_video_floats_beside_a_paused_one_only_once_its_page_said_it_plays() {
 }
 
 #[test]
+fn every_pane_of_a_split_left_is_asked_for_its_media_before_its_video_floats() {
+    let (_dir, mut shell) = open();
+    shell.set_wide(true);
+    visit(&mut shell, "https://video.test/", "Video");
+    let video = active(&shell);
+    shell.new_tab(None);
+    visit(&mut shell, "https://b.test/", "B");
+    let b = active(&shell);
+    let away = shell.new_tab(None).unwrap();
+    shell.activate(video);
+    shell.split_with(b);
+    assert_eq!((active(&shell), shell.visible_tabs()), (b, vec![video, b]));
+    shell.settle_pip();
+    shell.activate(away);
+    let mut left = shell.settle_media(Some(b));
+    left.extend(shell.settle_pip());
+    let asked = |name: &str| -> Vec<(TabKey, u64)> {
+        left.iter()
+            .filter_map(|e| match e {
+                Effect::Command(k, n, args) if *n == name => Some((*k, seq(args))),
+                _ => None,
+            })
+            .collect()
+    };
+    let (media, pip) = (asked("readMedia"), asked("pictureInPicture"));
+    assert_eq!((media.len(), pip.len()), (2, 2), "each pane once");
+    let seq_of = |all: &[(TabKey, u64)]| all.iter().find(|(k, _)| *k == video).unwrap().1;
+    shell.event(video, "mediaState", &json!({ "seq": seq_of(&media), "url": "https://video.test/", "text": r#"{"playing":true,"title":""}"# }), 3);
+    let again = shell.event(video, "pictureInPicture", &json!({ "seq": seq_of(&pip), "url": "https://video.test/", "text": "paused" }), 3);
+    assert_eq!(command(&again, "pictureInPicture").expect("the pane without the focus floats too")["playing"], json!(true));
+}
+
+#[test]
 fn a_video_in_picture_in_picture_brings_its_tab_back_while_another_tab_plays() {
     let (_dir, mut shell) = open();
     let left_playing = |shell: &mut TestShell, url: &str, pip: bool| {

@@ -43,6 +43,7 @@ All notable changes to Tarn are documented in this file. The format is based on
 - A page that plays other media beside its video in Picture in Picture no longer switches you to its
   tab while the video stays there or when you close its window, and the sidebar's controls act on
   that video (#244).
+- On iPad, a video in either pane of a split moves into Picture in Picture beside a paused one (#244).
 
 ## [0.3.0] - 2026-12-08
 

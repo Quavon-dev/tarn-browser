@@ -54,7 +54,7 @@ impl<D: Platform> Shell<D> {
                 Some(state) if state.playing => self.audible.insert(key),
                 _ => self.audible.remove(&key),
             };
-            if self.auto_pip.returned(key, state.as_ref()) && self.auto_pip.may_show(std::time::Instant::now()) {
+            if crate::platform::PICTURE_IN_PICTURE && self.auto_pip.returned(key, state.as_ref()) && self.auto_pip.may_show(std::time::Instant::now()) {
                 self.activate(key);
             }
             self.player.answer(key, state);
@@ -72,6 +72,10 @@ impl<D: Platform> Shell<D> {
         let live: Vec<TabKey> = self.model.lifecycle.live().collect();
         let mut effects: Vec<Effect> = back.into_iter().map(|k| Effect::Command(k, "pictureInPicture", json!({ "mode": "exit" }))).collect();
         for key in left.into_iter().filter(|k| on && live.contains(k)) {
+            // `settle_media` asked only the active tab, not a split's other panes.
+            if !self.scripts.values().any(|asked| *asked == (key, Script::Media)) {
+                effects.extend(self.ask_media(key));
+            }
             effects.extend(self.ask(key, Script::Pip, "pictureInPicture", json!({ "mode": "enter" })));
         }
         effects
