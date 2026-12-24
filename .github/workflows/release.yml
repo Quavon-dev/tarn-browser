@@ -272,8 +272,8 @@ jobs:
     permissions:
       contents: read
     env:
-      NSH_RELEASE: https://github.com/longbridge/nsh/releases/download/v0.5.0
-      NSH_SHA256: e6722427b391b00cf7ec13137db9366e78d1e7a045f2933cf00b340365309d9d
+      NSH_RELEASE: https://github.com/longbridge/nsh/releases/download/v0.11.0
+      NSH_SHA256: 0a226c02f5fed9f2259394f8aabd0ffb5bbdbdf226711ea4be429639ca91761c
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -351,9 +351,9 @@ jobs:
     permissions:
       contents: read
     env:
-      NSH_RELEASE: https://github.com/longbridge/nsh/releases/download/v0.5.0
-      NSH_LINUX_SHA256: a422bbe5dc2a7ae3ff308ee56e05d73d5becc81f57adf11447fc570dcee65e0f
-      NSH_ANDROID_SHA256: bd9f42c043c08f0c29c874d2a8247e389258f88778a5160d646f73fc2ccfbe73
+      NSH_RELEASE: https://github.com/longbridge/nsh/releases/download/v0.11.0
+      NSH_LINUX_SHA256: 518c8536ce9c4bbcf47b5827af70404027a2bb7d287c05f1537d0dbbdd4dc287
+      NSH_ANDROID_SHA256: 4684cd0e68c5d2620d7906829942a6c2854c7e9c6095bf5af72810ef7eb69fec
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
