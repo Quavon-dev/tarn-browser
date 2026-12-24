@@ -158,8 +158,11 @@ fn removed() -> std::sync::MutexGuard<'static, Vec<(String, bool)>> {
 }
 
 /// Deletes the folder WebKit keeps for the store; `store_removed` has the answer. WebKit refuses
-/// while a web view still uses the store.
+/// while a web view still uses the store, and a store with a download stays.
 pub fn remove_store(uuid: &str) {
+    if crate::transfers::uses(uuid) {
+        return removed().push((uuid.to_owned(), false));
+    }
     let id = NSUUID::from_string(&NSString::from_str(uuid));
     let (Some(mtm), Some(id)) = (MainThreadMarker::new(), id) else { return removed().push((uuid.to_owned(), false)) };
     let uuid = uuid.to_owned();
