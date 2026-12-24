@@ -64,8 +64,9 @@ enum SafariExport {
     static func parse(_ bytes: Data) throws -> (logins: [(login: Login, password: String)], skipped: Int) {
         guard let rule = PasswordRules.export else { throw PasswordFailure.invalid }
         let rows = ExportRows()
-        let skipped = [UInt8](bytes).withUnsafeBufferPointer { buffer in
-            rule(buffer.baseAddress, buffer.count, Unmanaged.passUnretained(rows).toOpaque()) { context, key, keyLength, secret, secretLength in
+        let skipped = bytes.withUnsafeBytes { raw in
+            let buffer = raw.bindMemory(to: UInt8.self)
+            return rule(buffer.baseAddress, buffer.count, Unmanaged.passUnretained(rows).toOpaque()) { context, key, keyLength, secret, secretLength in
                 let key = String(decoding: UnsafeBufferPointer(start: key, count: keyLength), as: UTF8.self)
                 let secret = String(decoding: UnsafeBufferPointer(start: secret, count: secretLength), as: UTF8.self)
                 guard let login = Login(key: key) else { return }
@@ -96,7 +97,9 @@ enum SafariExport {
                     do {
                         try vault.requireActive()
                         // The whole file is read and checked before the first login is saved.
-                        let export = try parse(snapshot(url))
+                        var bytes = try snapshot(url)
+                        defer { bytes.resetBytes(in: 0..<bytes.count) }
+                        let export = try parse(bytes)
                         report.skipped = export.skipped
                         for (login, password) in export.logins {
                             try vault.requireActive()

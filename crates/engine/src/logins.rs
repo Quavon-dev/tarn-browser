@@ -9,6 +9,7 @@ use std::str::Chars;
 
 use shield::ShieldLevel;
 use url::Url;
+use zeroize::Zeroizing;
 
 use crate::downloads::is_bidi_or_control;
 
@@ -81,7 +82,7 @@ pub enum ExportError {
 
 /// The logins of an export as `account` and password, and how many rows held none Tarn can keep.
 pub struct Export {
-    pub logins: Vec<(String, String)>,
+    pub logins: Vec<(String, Zeroizing<String>)>,
     pub skipped: usize,
 }
 
@@ -120,8 +121,8 @@ pub fn export(bytes: &[u8]) -> Result<Export, ExportError> {
 }
 
 /// The next record. The first separator outside quotes is the file's; quoted cells may hold line breaks.
-fn record(rest: &mut Peekable<Chars>, delimiter: &mut Option<char>) -> Result<Vec<String>, ExportError> {
-    let (mut row, mut cell, mut quoted) = (Vec::new(), String::new(), false);
+fn record(rest: &mut Peekable<Chars>, delimiter: &mut Option<char>) -> Result<Vec<Zeroizing<String>>, ExportError> {
+    let (mut row, mut cell, mut quoted) = (Vec::new(), Zeroizing::new(String::new()), false);
     loop {
         let next = rest.next();
         if cell.len() > MAX_CELL || row.len() >= MAX_COLUMNS {
@@ -156,7 +157,7 @@ fn record(rest: &mut Peekable<Chars>, delimiter: &mut Option<char>) -> Result<Ve
     }
 }
 
-fn columns(header: &[String]) -> Option<[usize; 3]> {
+fn columns(header: &[Zeroizing<String>]) -> Option<[usize; 3]> {
     let names: Vec<String> = header.iter().map(|name| name.trim().to_lowercase()).collect();
     let places = COLUMNS.map(|known| names.iter().enumerate().filter(|(_, n)| known.contains(&n.as_str())).map(|(ix, _)| ix).collect::<Vec<_>>());
     if let [&[site], &[username], &[password]] = places.each_ref().map(Vec::as_slice) {
@@ -176,7 +177,7 @@ mod tests {
     const HEADER: &str = "Title,URL,Username,Password,Notes,OTPAuth\r\n";
 
     fn read(text: &str) -> Result<(Vec<(String, String)>, usize), ExportError> {
-        export(text.as_bytes()).map(|e| (e.logins, e.skipped))
+        export(text.as_bytes()).map(|e| (e.logins.into_iter().map(|(account, password)| (account, password.to_string())).collect(), e.skipped))
     }
 
     fn login(account: &str, password: &str) -> (String, String) {
