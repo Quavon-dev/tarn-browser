@@ -102,7 +102,7 @@ impl Browser {
     }
 
     /// Lets go of the website data stores no space uses any more; the window's next update empties them.
-    pub(super) fn settle_stores(&mut self) {
+    pub fn settle_stores(&mut self) {
         for store in self.core.take_retired_stores() {
             self.released.extend(store.open.map(|(data, _)| data.key));
             self.retired.push(store.uuid);
