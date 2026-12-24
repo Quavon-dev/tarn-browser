@@ -184,7 +184,7 @@ impl SettingsWindow {
                 && (enabled || browser_core::passwords::vault(&crate::shared::core(cx).disk, id, false).is_some())
             {
                 let imports = enabled && crate::shared::core(cx).import_target(false, id).is_ok();
-                let action = |import| {
+                let action = |import: bool| {
                     cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, _, cx| {
                         if saved_profile(&this.browser, cx) != Some(id) {
                             return;
