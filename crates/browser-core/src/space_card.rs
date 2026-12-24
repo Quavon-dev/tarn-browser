@@ -16,15 +16,20 @@ pub const DEFAULT_SPACE_ICON: &str = "house";
 /// The switch that gives a space cookies and site data of its own, and what it says under itself.
 pub const SEPARATE: &str = "Keep this space's sign-ins separate";
 pub const SEPARATE_NOTE: &str = if cfg!(target_os = "macos") {
-    "Sites here start signed out and keep cookies and site data of their own, so you can use another account; pages open in WebKit and Safari extensions do not run."
+    "Sites here start signed out and keep cookies and site data of their own, so you can use another account. Permissions, certificate exceptions, hidden elements and Shield choices stay the profile's, and extensions use the profile's sign-ins; pages open in WebKit and Safari extensions do not run."
 } else {
-    "Sites here start signed out and keep cookies and site data of their own, so you can use another account."
+    "Sites here start signed out and keep cookies and site data of their own, so you can use another account. Permissions, certificate exceptions, hidden elements and Shield choices stay the profile's, and extensions use the profile's sign-ins."
 };
 pub const NEW_SPACE_NOTE: &str =
     "A space keeps its own tabs, pinned tabs and folders; spaces of one profile share its history and, unless you keep them separate, its logins and cookies.";
 /// What the mark beside such a space's name says.
 pub const SEPARATE_MARK: &str = "This space keeps its own sign-ins";
 pub const DEFAULT_SCHEDULE: Schedule = Schedule { days: 0, start: 9, end: 17 };
+
+/// What the question before deleting a space says about its sign-ins; empty when it shares its profile's.
+pub fn delete_note(space: &store::Space) -> &'static str {
+    if space.data_store_uuid.is_some() { " The space's own sign-ins and site data are deleted too." } else { "" }
+}
 
 /// The question before a space goes back to its profile's sign-ins.
 pub fn share_question(space: &str) -> String {
@@ -475,6 +480,16 @@ mod tests {
         assert_eq!(work.shield_level, shield::ShieldLevel::Standard);
         assert_eq!(disk.setting(&crate::command::engine_key(false, work.id)).unwrap().as_deref(), Some(crate::command::ENGINES[0].name));
         assert_eq!(disk.setting(&crate::shared_key(work.id)).unwrap().as_deref(), Some(""), "a new profile keeps its own website data, as on macOS");
+    }
+
+    #[test]
+    fn deleting_a_space_names_its_own_sign_ins_only_when_it_keeps_some() {
+        let disk = Store::open_in_memory().unwrap();
+        let home = disk.create_profile("Personal", "uuid", false).unwrap();
+        let mut space = disk.create_space(home.id, "Home", "").unwrap();
+        assert_eq!(delete_note(&space), "");
+        space.data_store_uuid = Some("own".into());
+        assert!(delete_note(&space).contains("own sign-ins"));
     }
 
     #[test]

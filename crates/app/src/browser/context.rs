@@ -923,10 +923,11 @@ impl Browser {
         let Some(space) = self.model.spaces.get(ix).filter(|_| self.model.can_delete_space(ix)) else { return };
         let (private, id) = (space.private, space.space.id);
         let name = ui::text::bounded_title(&space.space.name);
+        let sign_ins = browser_core::space_card::delete_note(&space.space);
         if let Some(profile) = self.model.profile_deleted_with(ix) {
             let owner = self.core.disk.profile(profile).map(|p| ui::text::bounded_title(&p.name)).unwrap_or_default();
             let message = format!(
-                "Delete the space “{name}”? It is the last space of the profile “{owner}”, so the profile is deleted with it: its spaces, tabs and history, and its cookies and website data unless another profile shares them. This cannot be undone."
+                "Delete the space “{name}”? It is the last space of the profile “{owner}”, so the profile is deleted with it: its spaces, tabs and history, and its cookies and website data unless another profile shares them.{sign_ins} This cannot be undone."
             );
             // Asked again on confirming: another window may have added a space to the profile.
             return self.confirm(&message, window, cx, move |b, window, cx| {
@@ -936,7 +937,7 @@ impl Browser {
                 }
             });
         }
-        let message = format!("Delete the space “{name}” and all its tabs?");
+        let message = format!("Delete the space “{name}” and all its tabs?{sign_ins}");
         self.confirm(&message, window, cx, move |b, window, cx| b.delete_space(private, id, window, cx));
     }
 

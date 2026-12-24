@@ -350,7 +350,12 @@ pub fn space_delete(ui: Ui, key: SpaceKey) -> Option<View> {
 
 fn delete_row(ui: Ui, key: SpaceKey) -> View {
     // The last space of a profile takes the profile with it.
-    let profile = read(ui, |b| b.model.spaces.iter().position(|s| (s.private, s.space.id) == key).and_then(|ix| b.model.profile_deleted_with(ix))).flatten();
+    let (profile, sign_ins) = read(ui, |b| {
+        let ix = b.model.spaces.iter().position(|s| (s.private, s.space.id) == key)?;
+        Some((b.model.profile_deleted_with(ix), browser_core::space_card::delete_note(&b.model.spaces[ix].space)))
+    })
+    .flatten()
+    .unwrap_or_default();
     let delete = line("Delete Space…").child(confirmed(ui, format!("space {key:?}"), "Delete", move || {
         ui.panel.set(Panel::None);
         act(ui, |b| b.delete_space_or_profile(key, profile));
@@ -361,7 +366,7 @@ fn delete_row(ui: Ui, key: SpaceKey) -> View {
     } else {
         "Deletes the space and all its tabs."
     };
-    view().flex_col().gap_2().child(delete).child(note(detail))
+    view().flex_col().gap_2().child(delete).child(note(format!("{detail}{sign_ins}")))
 }
 
 pub fn switcher(ui: Ui) -> View {

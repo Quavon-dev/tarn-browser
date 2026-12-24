@@ -739,10 +739,11 @@ pub fn space_card_parts(ui: Ui, editing: Option<usize>) -> (View, View) {
         }))
         .child((!new && !private).then(|| schedule(draft)));
     let manage = editing.filter(|_| !private).map(|ix| {
-        let (hidden, hideable, deletable, key) = ui.read(|s| {
+        let (hidden, hideable, deletable, key, sign_ins) = ui.read(|s| {
             let space = s.model.spaces.get(ix);
             let deletable = s.model.can_delete_space(ix).then(|| s.model.profile_deleted_with(ix));
-            (space.is_some_and(|sp| sp.space.hidden), s.model.can_hide_space(ix), deletable, space.map(|sp| (sp.private, sp.space.id)))
+            let sign_ins = space.map_or("", |sp| browser_core::space_card::delete_note(&sp.space));
+            (space.is_some_and(|sp| sp.space.hidden), s.model.can_hide_space(ix), deletable, space.map(|sp| (sp.private, sp.space.id)), sign_ins)
         });
         let hide = key.filter(|_| hidden || hideable).map(|(private, id)| {
             pill(if hidden { "Show Space" } else { "Hide Space" }, move || {
@@ -762,7 +763,7 @@ pub fn space_card_parts(ui: Ui, editing: Option<usize>) -> (View, View) {
                     ),
                     None => ("Delete this space?", "The space and all its tabs are deleted."),
                 };
-                super::panels::confirm(question, detail, "Delete", move || {
+                super::panels::confirm(question, format!("{detail}{sign_ins}"), "Delete", move || {
                     ui.act(|s| {
                         s.delete_space_or_profile(private, id, profile);
                         Vec::new()
