@@ -866,7 +866,7 @@ pub(super) fn open_file(ui: Ui) {
 pub fn share(ui: Ui, url: String) {
     spawn(async move {
         if !crate::platform::share(url.clone()).await {
-            set_clipboard(url);
+            drop(set_clipboard_text(url));
             tarn_nsh_shared::haptics::play(browser_core::haptics::Event::Copied);
             ui.act(|s| {
                 s.toast_as(browser_core::toast::Tone::Success, "Link copied".into());

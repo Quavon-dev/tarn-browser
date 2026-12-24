@@ -12,7 +12,14 @@ use tarn_nsh_shared::keys::HardwareKeys;
 
 use super::super::{Screen, Ui, bars};
 
-const ALWAYS: KeyOptions = KeyOptions { when: When::Always, repeat: false, pass_through: false };
+const ALWAYS: KeyOptions = KeyOptions {
+    scope: KeyScope::Window,
+    when: When::Always,
+    repeat: false,
+    pass_through: false,
+    for_focus: false,
+    over_focused: nsh_core::keymap::OverFocused::Never,
+};
 
 fn select_tab(ui: Ui, action: Action) {
     let target = ui.read(|s| match action {

@@ -389,7 +389,7 @@ impl Ui {
             Vec::new()
         });
         if let Some(link) = link {
-            set_clipboard(link);
+            drop(set_clipboard_text(link));
             tarn_nsh_shared::haptics::play(browser_core::haptics::Event::Copied);
         }
     }
@@ -458,7 +458,7 @@ impl Ui {
     }
 
     pub fn copy_answer(self, text: String) {
-        set_clipboard(text);
+        drop(set_clipboard_text(text));
         tarn_nsh_shared::haptics::play(browser_core::haptics::Event::Copied);
         self.act(|s| {
             s.toast_as(browser_core::toast::Tone::Success, "Copied".into());

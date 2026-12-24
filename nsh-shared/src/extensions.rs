@@ -250,11 +250,9 @@ impl<H: Host> Pane<H> {
                     Err(e) => self.say(true, format!("The folder could not be read: {e}")),
                 };
             }
-            match pick_paths(nsh_core::file_dialog::OpenDialog::folders()).await {
-                Ok(Some(paths)) => {
-                    if let Some(dir) = paths.into_iter().next() {
-                        self.run(Install::File(dir), None, None, None);
-                    }
+            match nsh_core::file_dialog::FileDialog::new().open_folder().await {
+                Ok(Some(dir)) => {
+                    self.run(Install::File(dir), None, None, None);
                 }
                 Ok(None) => {}
                 Err(e) => self.say(true, format!("The folder could not be chosen: {e}")),

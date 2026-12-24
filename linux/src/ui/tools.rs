@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use browser_core::palette;
 use browser_core::toast::Countdown;
-use nsh_core::file_dialog::{FileFilter, SaveDialog};
+use nsh_core::file_dialog::{FileDialog, FileFilter};
 use nsh_core::prelude::*;
 
 use super::{Panel, Ui, act, read, show};
@@ -355,7 +355,7 @@ pub fn run(ui: Ui, command: Command) {
     ui.panel.set(Panel::None);
     match command {
         Command::Copy(text) => {
-            set_clipboard(text);
+            drop(set_clipboard_text(text));
             act(ui, |b| b.show_toast_as(browser_core::toast::Tone::Success, "Copied", None));
         }
         Command::PageHistory(back) => super::page_history::ask(ui, back),
@@ -543,7 +543,7 @@ pub fn copy_link(ui: Ui, clean: bool) {
     let mut link = None;
     act(ui, |b| link = b.copy_link(clean));
     if let Some(link) = link {
-        set_clipboard(link);
+        drop(set_clipboard_text(link));
     }
 }
 
@@ -592,7 +592,7 @@ pub fn copy_page(ui: Ui, markdown: bool) {
     let mut text = None;
     act(ui, |b| text = b.copy_page(markdown));
     if let Some(text) = text {
-        set_clipboard(text);
+        drop(set_clipboard_text(text));
     }
 }
 
@@ -608,10 +608,10 @@ pub fn show_qr(ui: Ui) {
 
 fn save_pdf(ui: Ui) {
     let Some((key, url, name)) = read(ui, Browser::pdf_name).flatten() else { return };
-    let dialog = SaveDialog::new().file_name(name).filter(FileFilter::new("PDF document", ["pdf"])).directory(crate::webview::session::downloads_dir());
+    let dialog = FileDialog::new().file_name(name).filter(FileFilter::new("PDF document", ["pdf"])).directory(crate::webview::session::downloads_dir());
     ui.root.run(|| {
         drop(spawn(async move {
-            if let Ok(Some(path)) = pick_save_path(dialog).await {
+            if let Ok(Some(path)) = dialog.save_file().await {
                 act(ui, |b| b.save_pdf(key, &url, &path));
             }
         }))

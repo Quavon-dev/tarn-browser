@@ -119,7 +119,7 @@ fn cert_viewer(cert: &CertError) -> View {
             .child(row("Valid", format!("{} to {}", date(d.not_before), date(d.not_after))))
             .children((!d.names.is_empty()).then(|| row("Names", d.names.join(", "))))
             .child(row("SHA-256", d.fingerprint))
-            .child(view().flex_row().pt_1().child(secure_ghost("Copy SHA-256", move || set_clipboard(fingerprint.clone()))))
+            .child(view().flex_row().pt_1().child(secure_ghost("Copy SHA-256", move || drop(set_clipboard_text(fingerprint.clone())))))
     });
     view()
         .flex_col()

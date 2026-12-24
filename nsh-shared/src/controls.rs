@@ -847,7 +847,7 @@ pub fn code_block(code: String, copy: &str) -> View {
         .rounded(px(Theme::radius_small()))
         .bg(Theme::raised())
         .child(text(code).font_family("monospace").text_size(px(TEXT_SMALL)).text_color(Theme::text()).selectable(true).flex_1().min_w(px(0.)))
-        .child(row_action(icons::COPY, copy, move || set_clipboard(copied.clone())))
+        .child(row_action(icons::COPY, copy, move || drop(set_clipboard_text(copied.clone()))))
 }
 
 pub fn row_action(glyph: &str, name: impl Into<String>, press: impl Fn() + 'static) -> ButtonElement {

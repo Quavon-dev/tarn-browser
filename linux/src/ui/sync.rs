@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use ai::secrets::{Keyring, SERVICE, Secrets};
 use browser_core::sync::{self, FsDir, SyncKey};
-use nsh_core::file_dialog::OpenDialog;
+use nsh_core::file_dialog::FileDialog;
 use nsh_core::prelude::*;
 use store::{Id, Store};
 use tarn_nsh_shared::controls::{empty, hint, list_row, row_text, section_with, signal_field};
@@ -199,8 +199,8 @@ pub fn pane(ui: Ui) -> View {
     let choose = move || {
         Owner::detached().run(|| {
             drop(spawn(async move {
-                match pick_paths(OpenDialog::folders().button_label("Sync Here")).await {
-                    Ok(paths) => folder.set(paths.and_then(|p| p.into_iter().next())),
+                match FileDialog::new().button_label("Sync Here").open_folder().await {
+                    Ok(path) => folder.set(path),
                     Err(_) => message.set(Some("The folder dialog could not open.".into())),
                 }
             }))

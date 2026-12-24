@@ -7,7 +7,7 @@ use browser_core::space_card::SpaceDraft;
 use browser_core::text::bounded_title;
 use browser_core::theme::ThemeRef;
 use browser_core::theme_library::space_choice;
-use nsh_core::file_dialog::{FileFilter, SaveDialog};
+use nsh_core::file_dialog::{FileDialog, FileFilter};
 use nsh_core::prelude::*;
 use store::{Bookmark, Id, Profile, Schedule};
 use tarn_nsh_shared::grouped;
@@ -541,13 +541,13 @@ impl tarn_nsh_shared::notes::Host for Notes {
     }
     fn export(self, markdown: String) {
         let ui = self.0;
-        let dialog = SaveDialog::new()
+        let dialog = FileDialog::new()
             .file_name(browser_core::notes::EXPORT_NAME)
             .filter(FileFilter::new("Markdown", ["md"]))
             .directory(webview::session::downloads_dir());
         ui.root.run(|| {
             drop(spawn(async move {
-                let said = match pick_save_path(dialog).await {
+                let said = match dialog.save_file().await {
                     Ok(None) => return,
                     Ok(Some(path)) if std::fs::write(&path, markdown).is_ok() => "Notes exported",
                     _ => "The notes could not be exported",

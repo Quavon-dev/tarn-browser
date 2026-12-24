@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use browser_core::shield_card::{Card, H, SHORT, W, back, day_totals, face, front, front_svg, stamps_text, thousands};
-use nsh_core::file_dialog::{FileFilter, SaveDialog};
+use nsh_core::file_dialog::{FileDialog, FileFilter};
 use nsh_core::prelude::*;
 use shield::{Category, ShieldLevel};
 use tarn_nsh_shared::controls::{described, described_more, empty, list_row, row_action, section_with};
@@ -244,13 +244,13 @@ impl Tilt {
 fn save_card(ui: Ui, card: Card) {
     let svg = front_svg(&card, true);
     let dialog =
-        SaveDialog::new().file_name("Tarn Shield card.png").filter(FileFilter::new("PNG image", ["png"])).directory(crate::webview::session::downloads_dir());
+        FileDialog::new().file_name("Tarn Shield card.png").filter(FileFilter::new("PNG image", ["png"])).directory(crate::webview::session::downloads_dir());
     ui.root.run(|| {
         drop(spawn(async move {
             let Ok(Some(png)) = run_on_main_thread(move || card_png(&svg)).await else {
                 return act(ui, |b| b.show_toast("The card could not be drawn as an image", None));
             };
-            let Ok(Some(path)) = pick_save_path(dialog).await else { return };
+            let Ok(Some(path)) = dialog.save_file().await else { return };
             let saved = std::fs::write(&path, png);
             act(ui, |b| b.show_toast(if saved.is_ok() { "Card saved" } else { "The card could not be saved" }, None));
         }))
@@ -497,10 +497,10 @@ fn export_profile(ui: Ui) {
         Some(Err(e)) => return act(ui, |b| b.notice = Some(Notice::Message(format!("Export failed: {e}.")))),
         None => return,
     };
-    let dialog = SaveDialog::new().file_name(name).filter(FileFilter::new("JSON", ["json"])).directory(crate::webview::session::downloads_dir());
+    let dialog = FileDialog::new().file_name(name).filter(FileFilter::new("JSON", ["json"])).directory(crate::webview::session::downloads_dir());
     ui.root.run(|| {
         drop(spawn(async move {
-            let Ok(Some(path)) = pick_save_path(dialog).await else { return };
+            let Ok(Some(path)) = dialog.save_file().await else { return };
             let message = match write_private(&path, &json) {
                 Ok(()) => format!("Exported to {}.", path.display()),
                 Err(e) => format!("Export failed: {e}."),
@@ -697,7 +697,7 @@ fn bar(ui: Ui, current: Pane) -> View {
             }
         });
     for key in ["up", "down"] {
-        let options = KeyOptions { when: nsh_core::keymap::When::Always, repeat: true, pass_through: true };
+        let options = KeyOptions { when: nsh_core::keymap::When::Always, repeat: true, pass_through: true, ..KeyOptions::default() };
         on_key_with(key, options, move |_| {
             if focused.get_untracked() {
                 step_hit(ui, key == "down");

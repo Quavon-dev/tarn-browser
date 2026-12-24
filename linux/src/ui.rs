@@ -41,7 +41,7 @@ use nsh_base::input;
 use nsh_core::JsonValue;
 use nsh_core::desktop::{WindowAttributes, WindowPlacement};
 use nsh_core::element::IntoProp;
-use nsh_core::element::desktop::{WindowRef, current_window, main_window, open_window, quit, window};
+use nsh_core::element::desktop::{WindowRef, current_window, open_window, quit, window};
 use nsh_core::prelude::*;
 use nsh_core::{LayoutCurve, LayoutTransition};
 use nsh_core::{Points, Size};
@@ -681,11 +681,11 @@ fn open_new_tab(ui: Ui, reuse: bool) {
 }
 
 fn open_file(ui: Ui) {
-    let dialog = nsh_core::file_dialog::OpenDialog::files().button_label("Open");
+    let dialog = nsh_core::file_dialog::FileDialog::new().button_label("Open");
     ui.root.run(|| {
         drop(spawn(async move {
-            let path = match pick_paths(dialog).await {
-                Ok(paths) => paths.and_then(|p| p.into_iter().next()),
+            let path = match dialog.open_file().await {
+                Ok(path) => path,
                 Err(_) => return act(ui, |b| b.show_toast("The file dialog could not open", None)),
             };
             let Some(url) = path.as_deref().and_then(browser_core::open_file::url_for) else { return };
@@ -1735,7 +1735,7 @@ fn go(ui: Ui, text: String) {
 fn address_menu(ui: Ui) {
     ui.pasteable.set(false);
     drop(spawn(async move {
-        let has = nsh_core::prelude::clipboard_has_string().await;
+        let has = nsh_core::prelude::clipboard_has_text().await;
         ui.pasteable.set(has);
     }));
     show(ui, Panel::Address);
@@ -1743,7 +1743,7 @@ fn address_menu(ui: Ui) {
 
 pub(super) fn paste_and_go(ui: Ui) {
     drop(spawn(async move {
-        let text = nsh_core::prelude::clipboard_string().await;
+        let text = nsh_core::prelude::clipboard_text().await;
         let line: String = text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
         if line.trim().is_empty() {
             return;
@@ -4029,22 +4029,20 @@ fn browser_window(ui: Ui) -> AnyElement {
 
 #[component]
 pub fn App() -> impl IntoElement {
-    let mut attributes = WindowAttributes::default();
-    attributes.close_on_press = Some(false);
-    main_window().set(attributes);
     route_downloads();
     extensions::route(core());
     agent::init();
     let saved = Browser::saved_windows(&core());
-    LAUNCHING.set(saved.len().max(1));
-    let mut rows = saved.into_iter();
-    let ui = new_ui(rows.next().unwrap_or_default(), None);
+    let rows = if saved.is_empty() { vec![SavedWindow::default()] } else { saved };
+    LAUNCHING.set(rows.len());
+    rows.into_iter().for_each(|row| open_browser_window(row, None));
     drop(spawn(async move {
-        if peek::held(webkit6::gdk::ModifierType::SHIFT_MASK).await {
+        if peek::held(webkit6::gdk::ModifierType::SHIFT_MASK).await
+            && let Some(ui) = WINDOWS.with_borrow(|w| w.first().copied())
+        {
             act(ui, Browser::enter_safe_mode);
         }
     }));
-    rows.for_each(|row| open_browser_window(row, None));
     LAUNCH_ARGS.set(std::env::args().skip(1).collect());
     drop(spawn(async move {
         loop {
@@ -4052,7 +4050,7 @@ pub fn App() -> impl IntoElement {
             open_app_links(launch.args);
         }
     }));
-    view().size_full().child(when(move || ui.open.get(), move || browser_window(ui)))
+    view()
 }
 
 fn window_mode(args: &[String]) -> Option<fn(&mut Browser)> {

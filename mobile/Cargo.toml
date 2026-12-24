@@ -20,11 +20,11 @@ tarn-mobile-ios = { path = "ios" }
 tarn-mobile-android = { path = "android/rust" }
 tarn-nsh-shared = { path = "../nsh-shared" }
 jni = "=0.21.1"
-nsh-core = "=0.5.0"
-nsh-base = "=0.5.0"
-nsh-engine = "=0.5.0"
-nsh-testing = "=0.5.0"
-nsh-platform-ios = { version = "=0.5.0", default-features = false }
+nsh-core = "=0.11.0"
+nsh-base = "=0.11.0"
+nsh-engine = "=0.11.0"
+nsh-testing = "=0.11.0"
+nsh-platform-ios = { version = "=0.11.0", default-features = false }
 serde_json = "1"
 url = "=2.5.9"
 uuid = { version = "1", features = ["v4"] }

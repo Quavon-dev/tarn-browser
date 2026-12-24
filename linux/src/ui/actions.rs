@@ -133,7 +133,7 @@ pub fn run(ui: Ui, ix: usize) {
 /// The open actions page: the row's name with a way back, then its actions.
 pub fn rows(ui: Ui, address: bool) -> AnyElement {
     for key in ["up", "down", "pageup", "pagedown", "left"] {
-        let options = KeyOptions { when: nsh_core::keymap::When::Always, repeat: key != "left", pass_through: key == "left" };
+        let options = KeyOptions { when: nsh_core::keymap::When::Always, repeat: key != "left", pass_through: key == "left", ..KeyOptions::default() };
         on_key_with(key, options, move |_| {
             if ui.editing.get_untracked() == address && ui.actions.with_untracked(Option::is_some) {
                 if key == "left" {

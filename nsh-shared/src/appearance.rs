@@ -13,7 +13,7 @@ use browser_core::theme_fetch::{self as fetch, Pending, Release};
 use browser_core::theme_library::{self as library, BackdropChoice, Card, EffectChoice};
 use browser_core::type_scale;
 use nsh_base::input;
-use nsh_core::file_dialog::{FileFilter, SaveDialog};
+use nsh_core::file_dialog::{FileDialog, FileFilter};
 use nsh_core::picker::FilePickRequest;
 use nsh_core::prelude::*;
 use store::{Id, Store};
@@ -165,7 +165,7 @@ impl<H: Host> Pane<H> {
 
     fn paste(self) {
         detached(async move {
-            let text = clipboard_string().await;
+            let text = clipboard_text().await;
             self.add(Some(text).filter(|t| !t.trim().is_empty()).ok_or_else(|| "The clipboard holds no text.".to_owned()));
         });
     }
@@ -233,12 +233,12 @@ impl<H: Host> Pane<H> {
             Err(e) => return self.say(Some((true, e))),
         };
         let file: String = name.chars().map(|c| if c.is_alphanumeric() || c == ' ' || c == '-' { c } else { '_' }).collect();
-        let mut dialog = SaveDialog::new().file_name(format!("{}.css", file.trim())).filter(FileFilter::new("Theme", ["css"]));
+        let mut dialog = FileDialog::new().file_name(format!("{}.css", file.trim())).filter(FileFilter::new("Theme", ["css"]));
         if let Some(downloads) = self.host.save_dir() {
             dialog = dialog.directory(downloads);
         }
         detached(async move {
-            let Ok(Some(path)) = pick_save_path(dialog).await else { return };
+            let Ok(Some(path)) = dialog.save_file().await else { return };
             self.say(Some(match std::fs::write(&path, css) {
                 Ok(()) => (false, "Saved.".to_owned()),
                 Err(e) => (true, format!("The theme could not be saved: {e}")),
