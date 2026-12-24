@@ -31,9 +31,10 @@ enum SafariExport {
             let task = Process()
             let pipe = Pipe()
             task.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
-            task.arguments = ["-p", "-C", file.path, "*.csv", "-x", "__MACOSX/*"]
+            // As a path, `unzip` would take `[`, `*` and `?` in the name as a pattern.
+            task.arguments = ["-p", "-C", "/dev/stdin", "*.csv", "-x", "__MACOSX/*"]
             task.environment = ["LANG": "en_US.UTF-8"]
-            task.standardInput = FileHandle.nullDevice
+            task.standardInput = try FileHandle(forReadingFrom: file)
             task.standardError = FileHandle.nullDevice
             task.standardOutput = pipe
             try task.run()

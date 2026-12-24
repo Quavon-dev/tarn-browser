@@ -50,7 +50,8 @@ struct Tests {
         try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: temporary) }
         let input = temporary.appendingPathComponent("Passwörter.csv")
-        let zipped = temporary.appendingPathComponent("Test.zip")
+        let zipped = temporary.appendingPathComponent("Test[1].zip")
+        try Data("another file".utf8).write(to: temporary.appendingPathComponent("Test1.zip"))
         try Data(sample.utf8).write(to: input)
         let zip = Process()
         zip.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
