@@ -269,6 +269,7 @@ private final class Passwords {
         let finish: @MainActor (Login, String) -> Void = { [weak self, weak binding] login, secret in
             guard let self, let binding, stillValid() else { return }
             Task { @MainActor in
+                guard stillValid() else { return }
                 let filled = await fill(login, secret)
                 guard self.revision == request else { return }
                 self.close()
