@@ -19,7 +19,6 @@ use crate::command::{ENGINES, search_url};
 /// The file in the data folder that holds the session token and the current tab.
 const STATE: &str = "agent-cli";
 const NAME: &str = "Tarn CLI";
-const SETTLE: Duration = Duration::from_millis(300);
 const LOAD_MS: u32 = 5_000;
 /// A screenshot, the longest call, runs in three steps of up to `PROMPT_TIMEOUT_MS` each.
 const STILL_RUNNING_WAIT: Duration = Duration::from_millis(3 * agent::PROMPT_TIMEOUT_MS as u64 + 5_000);
@@ -93,6 +92,40 @@ pub fn main(words: &[String], data_dir: &Path) -> i32 {
     )
 }
 
+/// The page an answer shows after its first line, or the whole answer when it shows none.
+fn shown(answer: &str) -> &str {
+    answer.split_once('\n').map_or(answer, |(_, page)| page)
+}
+
+/// Tarn's own `text` with each tool it names as the command that does it.
+fn commands(text: String) -> String {
+    [
+        ("tabs_list", "tarn tabs"),
+        ("tab_open", "tarn open"),
+        ("ask_user", "tarn ask"),
+        ("wait_for", "tarn wait"),
+        ("take a new snapshot", "run tarn snap"),
+        ("take a new screenshot", "run tarn shot"),
+        ("start a new session with a new session token", "run tarn stop, then try again"),
+    ]
+    .iter()
+    .fold(text, |text, (tool, command)| text.replace(tool, command))
+}
+
+/// `answer` with Tarn's own sentences in its first line, never the page's, naming commands.
+fn own_words(answer: String) -> String {
+    let (first, rest) = answer.split_once('\n').map_or((answer.as_str(), None), |(first, rest)| (first, Some(rest)));
+    let first = [
+        (agent::control::STILL_LOADING, "The page is still loading; run tarn wait, then tarn snap."),
+        (agent::control::ASKING, "Tarn is asking the user something; run tarn snap once they answered."),
+        (agent::control::NO_TABS, "No agent tabs. Open one with tarn open."),
+        (agent::control::RELOADING, "Reloading; run tarn snap once the page loaded."),
+    ]
+    .iter()
+    .fold(first.to_owned(), |text, (tool, command)| text.replace(tool, command));
+    rest.map_or_else(|| first.clone(), |rest| format!("{first}\n{rest}"))
+}
+
 fn stdin() -> Result<String, String> {
     let mut text = String::new();
     std::io::stdin().read_to_string(&mut text).map_err(|e| format!("cannot read stdin: {e}"))?;
@@ -125,13 +158,15 @@ struct Cli {
     pinned: Option<u32>,
     name: String,
     quiet: bool,
+    /// A quiet action's answer showed no change, so the next `snap` lists the whole page.
+    unseen: bool,
     next: u64,
     calls: VecDeque<Instant>,
 }
 
 impl Cli {
     fn new(stream: Stream, state: PathBuf, options: &Options) -> Option<Cli> {
-        let (token, tab) = claim(&state);
+        let (token, tab, unseen) = claim(&state);
         Some(Cli {
             reader: BufReader::new(stream.try_clone().ok()?),
             writer: stream,
@@ -141,6 +176,7 @@ impl Cli {
             pinned: options.tab,
             name: options.name.clone().unwrap_or_else(|| NAME.into()),
             quiet: options.quiet,
+            unseen,
             next: 0,
             calls: VecDeque::new(),
         })
@@ -152,7 +188,8 @@ impl Cli {
             let _ = std::fs::remove_file(&self.state);
             return;
         };
-        let text = format!("{token}\n{}\n", self.tab.map(|t| t.to_string()).unwrap_or_default());
+        let unseen = if self.unseen { "unseen\n" } else { "" };
+        let text = format!("{token}\n{}\n{unseen}", self.tab.map(|t| t.to_string()).unwrap_or_default());
         let next = self.state.with_extension(format!("{}", std::process::id()));
         if let Err(e) = write_private(&next, &text).and_then(|()| std::fs::rename(&next, &self.state)) {
             let _ = std::fs::remove_file(&next);
@@ -166,12 +203,11 @@ impl Cli {
                 let opened = self.text("tab_open", json!({ "url": address(url) }))?;
                 let tab = opened.strip_prefix("Opened tab ").and_then(|t| t.split(' ').next()).and_then(|n| n.parse().ok());
                 self.tab = tab.or(self.tab);
-                let page = self.settled(false)?;
-                Ok(format!("Tab {}.\n{page}", self.tab.unwrap_or_default()))
+                Ok(format!("Tab {}.\n{}", self.tab.unwrap_or_default(), shown(&opened)))
             }
             Command::Go(url) => {
-                self.text("navigate", json!({ "tab": self.tab()?, "url": address(url) }))?;
-                self.settled(true)
+                let done = self.text("navigate", json!({ "tab": self.tab()?, "url": address(url) }))?;
+                Ok(shown(&done).to_owned())
             }
             Command::Back => self.act("back", json!({})),
             Command::Forward => self.act("forward", json!({})),
@@ -183,10 +219,10 @@ impl Cli {
                     Some(tab) => self.text("navigate", json!({ "tab": tab, "url": url }))?,
                     None => self.step(&Command::Open(url.clone()))?,
                 };
-                self.text("wait_for", json!({ "tab": self.tab()?, "ms": LOAD_MS }))?;
                 let site = url::Url::parse(&url).ok().as_ref().and_then(agent::site_of).unwrap_or(url);
                 let answer = self.text("ask_user", json!({ "message": format!("Please sign in to {site} in the agent's window, then press Done.") }))?;
-                Ok(format!("{answer}\n{}", self.settled(true)?))
+                self.text("wait_for", json!({ "tab": self.tab()?, "ms": LOAD_MS }))?;
+                Ok(format!("{answer}\n{}", self.snapshot(true)?))
             }
             Command::Tabs => self.text("tabs_list", json!({})),
             Command::Use(tab) => {
@@ -216,8 +252,8 @@ impl Cli {
                 Ok(format!("Elements:\n{elements}\nText:\n{text}"))
             }
             Command::Links(needle) => Ok(view::links(&self.peek()?, needle.as_deref(), None)),
-            Command::Shot(path) => {
-                let png = match self.call("screenshot", json!({ "tab": self.tab()? }))? {
+            Command::Shot { path, small } => {
+                let png = match self.call("screenshot", json!({ "tab": self.tab()?, "small": small }))? {
                     mcp::Outcome::Image(data) => engine::agent_scripts::unbase64(&data).ok_or(Failure(FAILED, "Tarn sent a broken image.".into()))?,
                     _ => return Err(Failure(FAILED, "Tarn sent no image.".into())),
                 };
@@ -232,6 +268,7 @@ impl Cli {
             Command::ClickAt(x, y) => self.act("click_at", json!({ "x": x, "y": y })),
             Command::Drag { from, to } => self.act("drag", json!({ "x": from.0, "y": from.1, "to_x": to.0, "to_y": to.1 })),
             Command::Type { target, text, submit } => self.on(target, "type", json!({ "text": text, "submit": submit })),
+            Command::Paste { target, secret } => self.on(target, "paste", json!({ "secret": secret })),
             Command::Fill { fields, submit } => {
                 let snapshot = if fields.iter().all(|(t, _)| matches!(t, Target::Number(_))) { String::new() } else { self.peek()? };
                 let mut list = Vec::new();
@@ -254,8 +291,8 @@ impl Cli {
                     None => self.act("scroll", json!({ "direction": direction })),
                 }
             }
-            Command::Wait { text, ms } => {
-                let mut args = json!({ "tab": self.tab()? });
+            Command::Wait { text, ms, changes } => {
+                let mut args = json!({ "tab": self.tab()?, "changes": changes });
                 if let Some(text) = text {
                     args["text"] = json!(text);
                 }
@@ -294,8 +331,6 @@ impl Cli {
         let own = url::Url::parse(engine.site()).ok().as_ref().and_then(agent::site_of);
         let mut links = String::new();
         for _ in 0..3 {
-            std::thread::sleep(SETTLE);
-            self.text("wait_for", json!({ "tab": self.tab()?, "ms": LOAD_MS }))?;
             links = view::links(&self.peek()?, None, own.as_deref());
             if links.starts_with(agent::UNTRUSTED) {
                 break;
@@ -319,22 +354,15 @@ impl Cli {
     fn act(&mut self, tool: &str, mut args: Value) -> Done {
         args["tab"] = json!(self.tab()?);
         let done = self.text(tool, args)?;
-        let scrolled = done.strip_prefix("Done. Scrolled to ").map(|s| format!(" Scrolled to {s}"));
-        if self.quiet {
-            return Ok(format!("Done.{}", scrolled.unwrap_or_default()));
-        }
-        Ok(format!("Done.{}\n{}", scrolled.unwrap_or_default(), self.settled(true)?))
-    }
-
-    /// The page once it has loaded: whole, or only what changed.
-    fn settled(&mut self, changes: bool) -> Done {
-        std::thread::sleep(SETTLE);
-        self.text("wait_for", json!({ "tab": self.tab()?, "ms": LOAD_MS }))?;
-        self.snapshot(changes)
+        self.unseen |= self.quiet;
+        Ok(if self.quiet { done.lines().next().unwrap_or_default().to_owned() } else { done })
     }
 
     fn snapshot(&mut self, changes: bool) -> Done {
-        self.text("snapshot", json!({ "tab": self.tab()?, "changes": changes }))
+        let changes = changes && !self.unseen;
+        let page = self.text("snapshot", json!({ "tab": self.tab()?, "changes": changes }))?;
+        self.unseen = false;
+        Ok(page)
     }
 
     /// A whole snapshot the agent does not see, which leaves the base of `changes` as it was.
@@ -348,7 +376,7 @@ impl Cli {
 
     fn text(&mut self, tool: &str, args: Value) -> Done {
         match self.call(tool, args)? {
-            mcp::Outcome::Text(text) => Ok(text),
+            mcp::Outcome::Text(text) => Ok(own_words(text)),
             _ => Err(Failure(FAILED, "Unexpected answer from Tarn.".into())),
         }
     }
@@ -425,37 +453,26 @@ impl Cli {
             self.tab = None;
         }
         let code = if error == agent::OFF { OFFLINE } else { FAILED };
-        let text = [
-            ("tabs_list", "tarn tabs"),
-            ("tab_open", "tarn open"),
-            ("ask_user", "tarn ask"),
-            ("wait_for", "tarn wait"),
-            ("take a new snapshot", "run tarn snap"),
-            ("take a new screenshot", "run tarn shot"),
-            ("start a new session with a new session token", "run tarn stop, then try again"),
-        ]
-        .iter()
-        .fold(error, |text, (tool, command)| text.replace(tool, command));
-        Failure(code, text)
+        Failure(code, commands(error))
     }
 }
 
 /// The session token and tab a run continues with. A new token is written before it is used, so
 /// that of two first runs at once, both take the one that got there first.
-fn claim(state: &Path) -> (String, Option<u32>) {
+fn claim(state: &Path) -> (String, Option<u32>, bool) {
     let read = || {
         let saved = std::fs::read_to_string(state).ok()?;
         let mut lines = saved.lines();
         let token = lines.next().filter(|t| t.len() == 32 && t.bytes().all(|b| b.is_ascii_hexdigit()))?.to_owned();
-        Some((token, lines.next().and_then(|t| t.parse().ok())))
+        Some((token, lines.next().and_then(|t| t.parse().ok()), lines.next() == Some("unseen")))
     };
     if let Some(saved) = read() {
         return saved;
     }
     let token = uuid::Uuid::new_v4().simple().to_string();
     match write_private(state, &format!("{token}\n\n")) {
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => read().unwrap_or((token, None)),
-        _ => (token, None),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => read().unwrap_or((token, None, false)),
+        _ => (token, None, false),
     }
 }
 
@@ -529,6 +546,15 @@ mod tests {
             tabs: Vec<Page<u8>>,
             asked: Vec<String>,
             scripts: Vec<String>,
+            calls: Vec<&'static str>,
+        }
+
+        fn now() -> i64 {
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64
+        }
+
+        fn ctx(tabs: &[Page<u8>], now: i64) -> Ctx<'_, u8> {
+            Ctx { enabled: true, localhost: true, now, tabs, profile_on: false, profile: None, tabs_on: false, yours: &[], lockdown: &|_| false }
         }
 
         /// Runs `effects` the way a shell would, answering every question with Allow Acting or Allow
@@ -536,19 +562,9 @@ mod tests {
         fn shell(fake: &mut Fake, effects: Vec<Effect<u8, Sender<mcp::Outcome>>>) {
             let mut queue: VecDeque<_> = effects.into();
             while let Some(effect) = queue.pop_front() {
-                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
+                let now = now();
                 let tabs = fake.tabs.clone();
-                let ctx = Ctx {
-                    enabled: true,
-                    localhost: true,
-                    now,
-                    tabs: &tabs,
-                    profile_on: false,
-                    profile: None,
-                    tabs_on: false,
-                    yours: &[],
-                    lockdown: &|_| false,
-                };
+                let ctx = ctx(&tabs, now);
                 let more = match effect {
                     Effect::Show(true) => {
                         let banner = fake.ctl.banner().unwrap();
@@ -586,7 +602,7 @@ mod tests {
         }
 
         fn fake_tarn(dir: &Path) -> (engine::agent_socket::Server, Arc<Mutex<Fake>>) {
-            let fake = Arc::new(Mutex::new(Fake { ctl: Controller::default(), tabs: Vec::new(), asked: Vec::new(), scripts: Vec::new() }));
+            let fake = Arc::new(Mutex::new(Fake { ctl: Controller::default(), tabs: Vec::new(), asked: Vec::new(), scripts: Vec::new(), calls: Vec::new() }));
             let shared = fake.clone();
             let server = engine::agent_socket::Server::start(dir, agent::FULL, move |conn, stream| {
                 let reader = BufReader::new(stream.try_clone().unwrap());
@@ -595,22 +611,25 @@ mod tests {
                     {
                         let mut fake = shared.lock().unwrap();
                         let tabs = fake.tabs.clone();
-                        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
-                        let ctx = Ctx {
-                            enabled: true,
-                            localhost: true,
-                            now,
-                            tabs: &tabs,
-                            profile_on: false,
-                            profile: None,
-                            tabs_on: false,
-                            yours: &[],
-                            lockdown: &|_| false,
-                        };
+                        let now = now();
+                        let ctx = ctx(&tabs, now);
+                        let name = tool.name();
                         let effects = fake.ctl.call(conn, client, session, tool, reply, &ctx);
+                        let retried = [agent::RATE_LIMITED, agent::BUSY, agent::STILL_RUNNING];
+                        if !effects.iter().any(|e| matches!(e, Effect::Reply(_, mcp::Outcome::Error(t)) if retried.contains(&t.as_str()))) {
+                            fake.calls.push(name);
+                        }
                         shell(&mut fake, effects);
                     }
-                    answer.recv().unwrap()
+                    loop {
+                        if let Ok(outcome) = answer.recv_timeout(Duration::from_millis(20)) {
+                            return outcome;
+                        }
+                        let mut fake = shared.lock().unwrap();
+                        let tabs = fake.tabs.clone();
+                        let effects = fake.ctl.tick(&ctx(&tabs, now()));
+                        shell(&mut fake, effects);
+                    }
                 });
                 let mut fake = shared.lock().unwrap();
                 let effects = fake.ctl.closed(conn);
@@ -641,10 +660,14 @@ mod tests {
                 0o600,
                 "rewritten private"
             );
+            assert_eq!(fake.lock().unwrap().calls, ["tab_open", "tabs_list"], "opening a page shows it in the same call");
+            assert_eq!(run("click 1"), 0);
+            assert_eq!(fake.lock().unwrap().calls[2..], ["click"], "a click answers with what changed");
             assert_eq!(run("click 'sign in'"), 0);
             assert_eq!(run("do 'snap; links --match rust; read --match x'"), 0);
             assert_eq!(run("-q fill 'sign in' Ada 2 true"), 0);
             assert!(fake.lock().unwrap().scripts.last().unwrap().contains("act = { kind: 'fill', fields: [[1, \"Ada\"], [2, \"true\"]], submit: false };"));
+            assert!(std::fs::read_to_string(dir.path().join(STATE)).unwrap().ends_with("\nunseen\n"), "a quiet action leaves its change unseen");
             assert_eq!(run("-q hover link:Rust"), 0);
             assert!(
                 fake.lock().unwrap().scripts.last().unwrap().starts_with("if (!(location.origin")
