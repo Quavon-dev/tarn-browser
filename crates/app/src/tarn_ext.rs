@@ -340,7 +340,7 @@ fn attach_rules(core: &Rc<AppCore>, profile: Id) {
     if !chromium_applied(core, profile)
         && let Some(rt) = core.profiles.borrow().get(&(false, profile))
     {
-        rt.data.set_extension_rules(&all);
+        rt.stores().for_each(|data| data.set_extension_rules(&all));
     }
     #[cfg(feature = "chromium")]
     if core.chromium_profile.get() == Some(profile) && !chromium_applied(core, profile) {
@@ -369,10 +369,10 @@ pub(crate) fn opened(core: &Rc<AppCore>, profile: Id) {
         tarn.rt.reset_rules(profile);
         tarn.chromium_rules.remove(&profile);
         let profiles = core.profiles.borrow();
-        let store = profiles.get(&(false, profile)).map(|rt| &rt.data);
-        let hold = tarn.holds.open(profile, if store.is_some() { installs } else { HashSet::new() });
-        if let (Some(store), Some(hold)) = (store, hold) {
-            store.hold_loads();
+        let rt = profiles.get(&(false, profile));
+        let hold = tarn.holds.open(profile, if rt.is_some() { installs } else { HashSet::new() });
+        if let (Some(rt), Some(hold)) = (rt, hold) {
+            rt.stores().for_each(engine::DataStore::hold_loads);
             tarn.send(Msg::Held(profile, hold));
         }
     }
@@ -391,7 +391,7 @@ fn release_if_ready(core: &Rc<AppCore>, profile: Id) {
 
 fn release(core: &AppCore, profile: Id) {
     if let Some(rt) = core.profiles.borrow().get(&(false, profile)) {
-        rt.data.release_loads();
+        rt.stores().for_each(engine::DataStore::release_loads);
     }
 }
 
@@ -400,7 +400,7 @@ fn release(core: &AppCore, profile: Id) {
 pub(crate) fn chromium_owner_changed(core: &Rc<AppCore>, profile: Id) {
     #[cfg(target_os = "macos")]
     if let Some(rt) = core.profiles.borrow().get(&(false, profile)) {
-        engine::chromium::set_cert_exceptions(rt.data.cert_exceptions());
+        engine::chromium::set_cert_exceptions(rt.data().cert_exceptions());
     }
     core.tarn.borrow_mut().chromium_rules.remove(&profile);
     apply_rules(core, profile);
@@ -412,7 +412,7 @@ fn webkit_rules(core: &Rc<AppCore>, profile: Id, lists: &BTreeMap<String, String
     for id in before.keys().filter(|id| !lists.contains_key(*id)) {
         let group = format!("{GROUP}.{id}");
         if let Some(rt) = core.profiles.borrow().get(&(false, profile)) {
-            rt.data.set_extension_rule_lists(&group, None);
+            rt.stores().for_each(|data| data.set_extension_rule_lists(&group, None));
         }
         FilterLists::remove(&group);
     }
@@ -427,7 +427,7 @@ fn webkit_rules(core: &Rc<AppCore>, profile: Id, lists: &BTreeMap<String, String
             match result {
                 Ok(lists) if current => {
                     if let Some(rt) = core.profiles.borrow().get(&(false, profile)) {
-                        rt.data.set_extension_rule_lists(&group, Some(&lists));
+                        rt.stores().for_each(|data| data.set_extension_rule_lists(&group, Some(&lists)));
                     }
                 }
                 Ok(_) => {}
@@ -844,7 +844,7 @@ fn refresh_servers(core: &Rc<AppCore>, profile: Id, install: Option<&str>) {
     for (install, kind) in pages {
         let (rules, cors) = page_servers(core, profile, &install, kind);
         for (_, _, _, page) in core.tarn.borrow().rt.pages().filter(|(p, i, k, _)| *p == profile && *i == install && *k == kind) {
-            page.set_servers(&rt.data, level, rules.clone(), &cors);
+            page.set_servers(rt.data(), level, rules.clone(), &cors);
         }
     }
 }
@@ -914,7 +914,7 @@ fn open_page(core: &Rc<AppCore>, profile: Id, install: &str, kind: PageKind, hos
     let closed: Rc<dyn Fn()> = Rc::new(move || drop(closing.unbounded_send(Msg::PageClosed { profile, install: id.clone(), kind })));
     let profiles = core.profiles.borrow();
     let rt = profiles.get(&(false, profile))?;
-    ExtensionPage::new(host, &rt.data, level, spec, sink, closed)
+    ExtensionPage::new(host, rt.data(), level, spec, sink, closed)
 }
 
 /// Opens the install's background or offscreen page, which no window shows.
@@ -1050,13 +1050,13 @@ fn cookies(core: &AppCore, profile: Id, request: u64, op: CookieOp) -> Effects {
         return core.tarn.borrow_mut().rt.request_failed(profile, request, "The profile is not open.");
     };
     match op {
-        CookieOp::Read => rt.data.cookies(move |jar| drop(sender.unbounded_send(Msg::CookiesRead { profile, request, jar }))),
-        CookieOp::Write(cookie) => rt.data.set_cookie(&cookie, move |ok| {
+        CookieOp::Read => rt.data().cookies(move |jar| drop(sender.unbounded_send(Msg::CookiesRead { profile, request, jar }))),
+        CookieOp::Write(cookie) => rt.data().set_cookie(&cookie, move |ok| {
             let result = if ok { Ok(()) } else { Err("cookies.set: the cookie could not be stored.".to_owned()) };
             drop(sender.unbounded_send(Msg::CookieWritten { profile, request, result }));
         }),
         CookieOp::Delete(cookie) => {
-            rt.data.delete_cookie(&cookie, move || drop(sender.unbounded_send(Msg::CookieWritten { profile, request, result: Ok(()) })))
+            rt.data().delete_cookie(&cookie, move || drop(sender.unbounded_send(Msg::CookieWritten { profile, request, result: Ok(()) })))
         }
     }
     Vec::new()

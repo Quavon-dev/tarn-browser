@@ -1168,7 +1168,7 @@ impl Browser {
 
     pub fn store_key(&self) -> Option<crate::data::StoreKey> {
         let (private, id) = self.profile_of_space()?;
-        self.core.profiles.borrow().get(&(private, id)).map(|rt| rt.data.key.clone())
+        self.core.profiles.borrow().get(&(private, id)).map(|rt| rt.data().key.clone())
     }
 
     fn take_prompt(&mut self, id: u64) -> Option<(TabKey, Prompt)> {
@@ -1550,7 +1550,7 @@ impl Browser {
     pub fn burn_agent(&mut self) {
         let Some(profile) = self.model.agent_profile else { return };
         let throwaway = self.model.agent_throwaway();
-        if let Some(store) = self.core.profiles.borrow().get(&(true, profile)).filter(|_| throwaway).map(|rt| rt.data.key.burner()) {
+        if let Some(store) = self.core.profiles.borrow().get(&(true, profile)).filter(|_| throwaway).map(|rt| rt.data().key.burner()) {
             self.released.push(store);
         }
         let keys: Vec<TabKey> = self.model.tabs.iter().map(|t| self.model.key(t)).collect();
@@ -1685,7 +1685,10 @@ impl Browser {
     pub fn store_prop_in(&self, private: bool, profile: Option<Id>) -> String {
         let profiles = self.core.profiles.borrow();
         let burner = profile.is_some_and(|p| private && self.core.burners.borrow().contains(&p));
-        profile.and_then(|p| profiles.get(&(private, p))).map(|rt| if burner { rt.data.key.burner().prop() } else { rt.data.key.prop() }).unwrap_or_default()
+        profile
+            .and_then(|p| profiles.get(&(private, p)))
+            .map(|rt| if burner { rt.data().key.burner().prop() } else { rt.data().key.prop() })
+            .unwrap_or_default()
     }
 }
 

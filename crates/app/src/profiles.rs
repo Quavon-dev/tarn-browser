@@ -350,9 +350,9 @@ impl Browser {
         #[cfg(windows)]
         crate::shared::count_chromium_blocks(&self.core);
         if let Some(rt) = self.core.profiles.borrow_mut().remove(&(false, id)) {
-            rt.data.set_extensions(&[], &[], rt.profile.shield_level);
+            rt.data().set_extensions(&[], &[], rt.profile.shield_level);
             if deleted.still_used || self.downloads_popover.active.get(&(false, id)).is_some_and(|n| *n > 0) {
-                self.core.retired_stores.borrow_mut().push(rt.data);
+                self.core.retired_stores.borrow_mut().extend(rt.into_stores());
             }
         }
         engine::DataStore::wipe_extensions(&own_store);

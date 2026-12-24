@@ -67,7 +67,7 @@ impl Browser {
         if let Some(rt) = self.core.profiles.borrow_mut().remove(&(false, id))
             && !deleted.still_used
         {
-            self.released.push(rt.data.key);
+            self.released.extend(rt.into_stores().map(|data| data.key));
         }
         self.favicons.forget(&(false, id));
         self.core.wiped_at.borrow_mut().remove(&(false, id));

@@ -118,7 +118,7 @@ impl Browser {
     pub(super) fn burn(&mut self) {
         let keys = self.model.burner_tabs(&self.core);
         let profile = self.model.burner.and_then(|space| self.model.spaces.iter().find(|s| s.private && s.space.id == space)).map(|s| s.space.profile_id);
-        if let Some(rt) = profile.and_then(|p| self.core.profiles.borrow().get(&(true, p)).map(|rt| rt.data.key.burner())) {
+        if let Some(rt) = profile.and_then(|p| self.core.profiles.borrow().get(&(true, p)).map(|rt| rt.data().key.burner())) {
             self.released.push(rt);
         }
         for key in keys {

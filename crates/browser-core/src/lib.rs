@@ -204,10 +204,26 @@ pub fn share_store(disk: &Store, profile: &mut Profile) {
 
 pub struct ProfileRuntime<D> {
     pub profile: Profile,
-    pub data: D,
+    data: D,
     pub overrides: Overrides,
     pub rules: SiteRules,
     pub own_store: String,
+}
+
+impl<D> ProfileRuntime<D> {
+    /// The profile's own store, for what belongs to no space: extensions, cookie import and hidden views.
+    pub fn data(&self) -> &D {
+        &self.data
+    }
+
+    /// Every store of the profile, for a setting that must hold in each.
+    pub fn stores(&self) -> impl Iterator<Item = &D> {
+        std::iter::once(&self.data)
+    }
+
+    pub fn into_stores(self) -> impl Iterator<Item = D> {
+        std::iter::once(self.data)
+    }
 }
 
 /// App-level state shared by every window. Fields change through `Cell`/`RefCell`, so callers

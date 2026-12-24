@@ -81,14 +81,14 @@ impl AppCore {
     pub fn set_youtube_config(&self, config: &youtube::Config) {
         *self.youtube_script.borrow_mut() = youtube::script(config);
         for rt in self.profiles.borrow().values() {
-            rt.data.set_page_script(self.pref(Pref::YouTubeAds).then_some(self.youtube_script.borrow().as_str()));
+            rt.stores().for_each(|data| data.set_page_script(self.pref(Pref::YouTubeAds).then_some(self.youtube_script.borrow().as_str())));
         }
     }
 
     pub fn set_rule_lists(&self, group: &'static str, lists: FilterLists) {
         self.rule_lists.borrow_mut().insert(group, lists);
         for rt in self.profiles.borrow().values() {
-            self.apply_group(&rt.data, group);
+            rt.stores().for_each(|data| self.apply_group(data, group));
         }
     }
 
@@ -110,7 +110,7 @@ impl AppCore {
 
     pub(crate) fn apply_blocking(&self) {
         for rt in self.profiles.borrow().values() {
-            self.apply_blocking_to(&rt.data);
+            rt.stores().for_each(|data| self.apply_blocking_to(data));
         }
         for (_, data) in self.browse_stores() {
             self.apply_blocking_to(&data);
@@ -144,8 +144,10 @@ impl AppCore {
         // Every profile and the private space have a Chromium profile of their own on Windows.
         #[cfg(windows)]
         for rt in self.profiles.borrow().values() {
-            self.shield_store(&rt.data, rt);
-            rt.data.clear_cert_decisions();
+            for data in rt.stores() {
+                self.shield_store(data, rt);
+                data.clear_cert_decisions();
+            }
         }
         #[cfg(windows)]
         for (profile, data) in self.browse_stores() {
@@ -434,9 +436,11 @@ impl Browser {
     /// Hands the profile's stored exceptions to its open views; private profiles never have any.
     pub(crate) fn apply_cert_exceptions(&self, profile: Id) {
         if let Some(rt) = self.loaded(false, profile) {
-            rt.data.cert_exceptions().set(browser_core::cert_error::exceptions(&self.core.disk, profile));
-            #[cfg(windows)]
-            rt.data.clear_cert_decisions();
+            for data in rt.stores() {
+                data.cert_exceptions().set(browser_core::cert_error::exceptions(&self.core.disk, profile));
+                #[cfg(windows)]
+                data.clear_cert_decisions();
+            }
         }
         #[cfg(all(target_os = "macos", feature = "chromium"))]
         if self.core.chromium_profile.get() == Some(profile) {
@@ -450,7 +454,7 @@ impl Browser {
     }
 
     pub(crate) fn cert_excepted_in(&self, (private, profile_id): (bool, Id), url: &Url) -> bool {
-        !private && self.loaded(false, profile_id).is_some_and(|rt| rt.data.cert_exceptions().covers(url))
+        !private && self.loaded(false, profile_id).is_some_and(|rt| rt.data().cert_exceptions().covers(url))
     }
 
     pub fn take_offer(&mut self, window: &mut Window, cx: &mut Context<Self>) {

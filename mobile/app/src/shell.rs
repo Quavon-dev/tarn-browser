@@ -426,7 +426,7 @@ impl<D: Platform> Shell<D> {
     }
 
     pub fn store_id(&self, private: bool, profile_id: Id) -> Option<String> {
-        let id = self.core.profiles.borrow().get(&(private, profile_id)).map(|rt| rt.data.store_id())?;
+        let id = self.core.profiles.borrow().get(&(private, profile_id)).map(|rt| rt.data().store_id())?;
         let burner = private && self.core.burners.borrow().contains(&profile_id);
         Some(match id.strip_prefix("private:") {
             Some(session) if burner => format!("{BURNER_PREFIX}{session}"),
@@ -535,7 +535,7 @@ impl<D: Platform> Shell<D> {
     fn open_current_profile(&self) {
         if let Some((private, id)) = self.model.profile() {
             self.core.open_profile(private, id, downloads_sink);
-            if let Some(store) = self.core.profiles.borrow().get(&(private, id)).map(|rt| rt.data.store_id()) {
+            if let Some(store) = self.core.profiles.borrow().get(&(private, id)).map(|rt| rt.data().store_id()) {
                 crate::platform::warm_up(store);
             }
         }

@@ -271,7 +271,7 @@ impl State {
         let policy = policy(&core, profile);
         let url = self.rt.page_url(profile, install_id, kind, &policy)?;
         let l = self.rt.loaded(profile, install_id)?;
-        let key = core.profiles.borrow().get(&(false, profile)).map(|rt| rt.data.key.clone());
+        let key = core.profiles.borrow().get(&(false, profile)).map(|rt| rt.data().key.clone());
         let (rules, cors) = self.page_servers(&core, profile, install_id, kind);
         Some(PageSpec {
             key: key.or_else(|| Some(StoreKey::Persistent(self.uuids.get(&profile)?.clone())))?,

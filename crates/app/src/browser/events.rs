@@ -1006,7 +1006,7 @@ impl Browser {
     pub(super) fn after_load_devtools(&mut self, key: TabKey, url: &Url) {
         let dev = self.is_dev_tab(key);
         if dev && let Some(rt) = self.profile_of(key).and_then(|p| self.loaded(key.private, p)) {
-            rt.data.clear_cache();
+            rt.data().clear_cache();
             #[cfg(feature = "chromium")]
             engine::chromium::clear_cache(&data_dir().join("Chromium"), &rt.own_store);
         }
@@ -1265,7 +1265,7 @@ impl Browser {
         self.clear_chromium_site(&rt.own_store, &host);
         let this = cx.entity().downgrade();
         let mut async_cx = cx.to_async();
-        rt.data.clear_site_data(&host.clone(), move |count| {
+        rt.data().clear_site_data(&host.clone(), move |count| {
             this.update(&mut async_cx, |b, cx| {
                 let message = match (kept_certificate, count) {
                     (true, _) => format!("Cleared stored data for {host}, but the certificate trusted for it is still kept."),

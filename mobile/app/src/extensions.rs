@@ -124,11 +124,11 @@ pub fn world(install_id: &str) -> String {
 
 impl<D: Platform> Shell<D> {
     fn persistent_store(&self, profile: Id) -> Option<String> {
-        self.core.profiles.borrow().get(&(false, profile)).map(|rt| rt.data.store_id())
+        self.core.profiles.borrow().get(&(false, profile)).map(|rt| rt.data().store_id())
     }
 
     fn profile_of_store(&self, store_id: &str) -> Option<Id> {
-        self.core.profiles.borrow().iter().find(|((private, _), rt)| !private && rt.data.store_id() == store_id).map(|((_, id), _)| *id)
+        self.core.profiles.borrow().iter().find(|((private, _), rt)| !private && rt.data().store_id() == store_id).map(|((_, id), _)| *id)
     }
 
     /// The persistent profile on screen; none in a private space or burner tab.

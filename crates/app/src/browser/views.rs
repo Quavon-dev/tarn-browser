@@ -84,9 +84,10 @@ impl Browser {
         };
         if self.core.open_profile(private, profile_id, downloads)? {
             let profiles = self.core.profiles.borrow();
-            let data = &profiles[&(private, profile_id)].data;
-            self.core.apply_blocking_to(data);
-            data.set_sort_downloads(self.pref(crate::prefs::Pref::SortDownloads));
+            for data in profiles[&(private, profile_id)].stores() {
+                self.core.apply_blocking_to(data);
+                data.set_sort_downloads(self.pref(crate::prefs::Pref::SortDownloads));
+            }
             drop(profiles);
             self.core.apply_extensions(private, profile_id);
             if !private {
@@ -195,7 +196,7 @@ impl Browser {
         let page = Url::parse(url).ok();
         let inspectable = hidden.is_none() && browser_core::devtools::inspectable(developer, rt.profile.is_dev, local, private, site.level, page.as_ref());
         let features = engine::Features { filtered: site.filtered, extensions };
-        Some(WebView::new(host, hidden.flatten().unwrap_or(&rt.data), site.level, features, inspectable, site_for, sink))
+        Some(WebView::new(host, hidden.flatten().unwrap_or(rt.data()), site.level, features, inspectable, site_for, sink))
     }
 
     #[cfg_attr(not(feature = "chromium"), allow(unused_variables))]
@@ -219,7 +220,7 @@ impl Browser {
         let chromium = wants_chromium
             .then(|| self.runtime(private, profile_id))
             .flatten()
-            .and_then(|rt| WebView::chromium(&host, &rt.data, &data_dir().join("Chromium"), &rt.own_store, developer || rt.profile.is_dev, sink.clone()));
+            .and_then(|rt| WebView::chromium(&host, rt.data(), &data_dir().join("Chromium"), &rt.own_store, developer || rt.profile.is_dev, sink.clone()));
         #[cfg(feature = "chromium")]
         if wants_chromium && chromium.is_none() && engine::chromium::failed() && !CHROMIUM_FAILURE_SHOWN.swap(true, std::sync::atomic::Ordering::Relaxed) {
             self.notify_offer(key, "Chromium could not start, so this tab is open in WebKit.".to_owned(), None);

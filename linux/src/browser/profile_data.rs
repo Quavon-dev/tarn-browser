@@ -107,7 +107,7 @@ impl Browser {
         let Some((private, profile)) = self.model.profile() else { return Vec::new() };
         let current = self.core.profiles.borrow().get(&(private, profile)).map(|rt| {
             let locked = (!private && rt.profile.shield_level == ShieldLevel::Lockdown).then(|| StoreKey::Persistent(rt.profile.data_store_uuid.clone()));
-            (rt.data.key.clone(), locked)
+            (rt.data().key.clone(), locked)
         });
         let reset = match self.core.reset_profile_data(private, profile) {
             Ok(reset) => reset,

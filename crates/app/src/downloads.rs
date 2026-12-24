@@ -155,17 +155,13 @@ impl Browser {
     fn pause_or_resume(&self, id: u64, paused: bool) {
         let Some(s) = self.model.current_space() else { return };
         let Some(rt) = self.loaded(s.private, s.space.profile_id) else { return };
-        if paused {
-            rt.data.resume_download(id);
-        } else {
-            rt.data.pause_download(id);
-        }
+        rt.stores().for_each(|data| if paused { data.resume_download(id) } else { data.pause_download(id) });
     }
 
     fn cancel_download(&self, id: u64) {
         let Some(s) = self.model.current_space() else { return };
         if let Some(rt) = self.loaded(s.private, s.space.profile_id) {
-            rt.data.cancel_download(id);
+            rt.stores().for_each(|data| data.cancel_download(id));
         }
     }
 

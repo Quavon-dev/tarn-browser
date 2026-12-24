@@ -794,7 +794,7 @@ fn a_burner_tab_has_its_own_store_keeps_no_records_and_is_released_when_burned()
     shell.enter_private();
     let private = shell.views()[0].profile.clone();
     assert!(!shell.in_burner(), "leaving the burner burns it");
-    assert!(shell.core.profiles.borrow().values().all(|rt| !burner.ends_with(rt.data.store_id().trim_start_matches("private:"))), "its store is released");
+    assert!(shell.core.profiles.borrow().values().all(|rt| !burner.ends_with(rt.data().store_id().trim_start_matches("private:"))), "its store is released");
     assert_ne!(burner.trim_start_matches("burner:"), private.trim_start_matches("private:"));
     shell.close_private();
 
