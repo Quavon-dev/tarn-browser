@@ -62,8 +62,10 @@ extern "C" fn export(data: *const u8, len: usize, context: *mut c_void, row: Row
     }
 }
 
+type Allowed = Box<dyn Fn(&str) -> bool>;
+
 thread_local! {
-    static IMPORTS: RefCell<Option<Box<dyn Fn(&str) -> bool>>> = const { RefCell::new(None) };
+    static IMPORTS: RefCell<Option<Allowed>> = const { RefCell::new(None) };
 }
 
 extern "C" fn may_import(vault: *const c_char) -> i32 {
