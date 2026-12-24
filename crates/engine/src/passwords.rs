@@ -6,7 +6,6 @@ use crate::delegates::Delegate;
 use crate::logins::{self, ExportError};
 use objc2::DefinedClass;
 use objc2_web_kit::WKWebView;
-use shield::ShieldLevel;
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::sync::Once;
 use url::Url;
@@ -77,14 +76,15 @@ extern "C" fn allowed(delegate: *const c_void, url: *const c_char) -> i32 {
     let Ok(s) = unsafe { CStr::from_ptr(url) }.to_str() else { return 0 };
     let (Some(committed), Ok(live)) = (delegate.committed_url(), Url::parse(s)) else { return 0 };
     let state = delegate.ivars();
-    i32::from(
-        logins::same_origin(committed.as_str(), s)
-            && state.provisional.get().is_none()
-            && state.agent_gate.borrow().is_none()
-            && state.level != ShieldLevel::Lockdown
-            && (state.site_for)(&live).level != ShieldLevel::Lockdown
-            && !state.cert_exceptions.covers(&live),
-    )
+    let page = logins::Page {
+        committed: committed.as_str(),
+        live: s,
+        leaving: state.provisional.get().is_some(),
+        agent: state.agent_gate.borrow().is_some(),
+        levels: [state.level, (state.site_for)(&live).level],
+        cert_exception: state.cert_exceptions.covers(&live),
+    };
+    i32::from(page.takes_logins())
 }
 
 pub(crate) fn configure(view: &WKWebView, delegate: &Delegate, vault: Option<&str>, palette: &[f32]) {

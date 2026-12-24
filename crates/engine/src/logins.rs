@@ -7,6 +7,7 @@
 use std::iter::Peekable;
 use std::str::Chars;
 
+use shield::ShieldLevel;
 use url::Url;
 
 use crate::downloads::is_bidi_or_control;
@@ -43,8 +44,26 @@ pub fn origin(address: &str) -> Option<String> {
     plain.then(|| url.origin().ascii_serialization())
 }
 
-/// Whether the page shown is still on the origin its navigation committed, and logins may be used there.
-pub fn same_origin(committed: &str, live: &str) -> bool {
+/// What a web view knows of the page a login would go to.
+pub struct Page<'a> {
+    /// The address its navigation committed, and the one it shows.
+    pub committed: &'a str,
+    pub live: &'a str,
+    /// A navigation has begun and not committed yet.
+    pub leaving: bool,
+    pub agent: bool,
+    /// The view's Shield level and the site's.
+    pub levels: [ShieldLevel; 2],
+    pub cert_exception: bool,
+}
+
+impl Page<'_> {
+    pub fn takes_logins(&self) -> bool {
+        same_origin(self.committed, self.live) && !self.leaving && !self.agent && !self.levels.contains(&ShieldLevel::Lockdown) && !self.cert_exception
+    }
+}
+
+fn same_origin(committed: &str, live: &str) -> bool {
     origin(committed).is_some_and(|o| origin(live) == Some(o))
 }
 
@@ -215,6 +234,30 @@ mod tests {
         ] {
             assert!(!same_origin(committed, other) && !same_origin(other, committed), "{other}");
             assert!(!same_origin("http://example.test", other), "{other}");
+        }
+    }
+
+    #[test]
+    fn a_page_takes_logins_only_while_nothing_speaks_against_it() {
+        let page = || Page {
+            committed: "https://example.test/a",
+            live: "https://example.test/b",
+            leaving: false,
+            agent: false,
+            levels: [ShieldLevel::Standard, ShieldLevel::Strict],
+            cert_exception: false,
+        };
+        assert!(page().takes_logins());
+        for (reason, page) in [
+            ("another origin", Page { live: "https://other.test/", ..page() }),
+            ("plain HTTP", Page { committed: "http://example.test/", live: "http://example.test/", ..page() }),
+            ("a navigation under way", Page { leaving: true, ..page() }),
+            ("an agent", Page { agent: true, ..page() }),
+            ("a view at Lockdown", Page { levels: [ShieldLevel::Lockdown, ShieldLevel::Standard], ..page() }),
+            ("a site at Lockdown", Page { levels: [ShieldLevel::Standard, ShieldLevel::Lockdown], ..page() }),
+            ("a certificate exception", Page { cert_exception: true, ..page() }),
+        ] {
+            assert!(!page.takes_logins(), "{reason}");
         }
     }
 
