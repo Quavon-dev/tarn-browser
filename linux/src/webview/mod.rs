@@ -1192,11 +1192,13 @@ fn mute(state: &State, muted: bool) {
     }
 }
 
-fn snapshot(state: &Rc<State>, web: &WebView, seq: JsonValue) {
+fn snapshot(state: &Rc<State>, web: &WebView, args: &JsonValue) {
+    let seq = args["seq"].clone();
+    let width = args["width"].as_i64().and_then(|w| i32::try_from(w).ok()).map_or(SNAPSHOT_WIDTH, |w| w.clamp(1, SNAPSHOT_WIDTH));
     let weak = Rc::downgrade(state);
     web.snapshot(webkit6::SnapshotRegion::Visible, webkit6::SnapshotOptions::NONE, None::<&webkit6::gio::Cancellable>, move |result| {
         let Some(state) = weak.upgrade() else { return };
-        let png = result.ok().and_then(|texture| scaled_png(&texture, SNAPSHOT_WIDTH));
+        let png = result.ok().and_then(|texture| scaled_png(&texture, width));
         state.emit("snapshot", json!({ "seq": seq, "png": png.map(|b| format!("data:image/png;base64,{}", glib::base64_encode(&b))) }));
     });
 }
@@ -1939,7 +1941,7 @@ impl NativeComponent for TarnWebView {
                 });
             }
             "pdf" => save_pdf(state, &web, args),
-            "snapshot" => snapshot(state, &web, args["seq"].clone()),
+            "snapshot" => snapshot(state, &web, args),
             "screenshot" => screenshot(state, &web, args),
             "snapshotRect" => snapshot_rect(state, &web, args),
             "zoom" => {

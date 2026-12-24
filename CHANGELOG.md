@@ -26,6 +26,16 @@ All notable changes to Tarn are documented in this file. The format is based on
   menus a page's scripts open (menus shown only by CSS `:hover` stay closed), and key presses with
   modifiers and more keys (`Shift+Tab`, `Control+Enter`, Home, End, Space, Delete, single
   characters); `tarn fill`, `tarn hover` and `tarn key` do the same from a shell.
+- Agent control hides keys, tokens, one-time and recovery codes, card numbers, private keys and
+  secret address parameters it recognises on a page: the agent sees `[secret N]` instead, in
+  snapshots, page text, tab titles and addresses, and gets no screenshot while the page shows one.
+  The new `paste` tool (`tarn paste`) puts such a secret into a one-line text field without the agent ever
+  reading it, after you agree in a question that names both sites, also under Allow All.
+- Agents need fewer calls and less text: a click, typing, scrolling or opening a page waits until
+  the page settles and answers with what changed, up to 8 KiB. `wait_for` with `changes`
+  (`tarn wait --changes`) returns at the page's next change, so an agent can follow a live page,
+  and `screenshot` takes `small` (640 pixels wide) and `changes`, which sends no picture when the
+  page looks as it did.
 
 ## [0.3.0] - 2026-12-08
 

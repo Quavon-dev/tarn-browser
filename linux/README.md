@@ -4,6 +4,26 @@ The Linux desktop app (plan `docs/nsh-plan.md` P2): a Native Shell (NSH 0.5.0) s
 `browser-core`, with Tarn's own `tarn.webview` component on the distribution's WebKitGTK 6.0. It is
 its own Cargo workspace, so NSH stays out of the root workspace and `Cargo.lock`.
 
+## Which package to download
+
+A release with Linux files lists one per distribution; a release that only updates the Chromium
+engine has none, so take the newest [release](https://github.com/Quavon-dev/tarn-browser/releases)
+that lists them. All of them are for x86_64 (amd64) only, and each needs the distribution's
+WebKitGTK 6.0.
+
+| Distribution | File |
+|---|---|
+| Debian 13 | `tarn_<version>_debian13_amd64.deb` |
+| Ubuntu 26.04 | `tarn_<version>_ubuntu26.04_amd64.deb` |
+| Fedora 43 | `tarn-<version>-1.fc43.x86_64.rpm` |
+| Arch Linux | `tarn-<version>-1-x86_64.pkg.tar.zst` |
+| Portable, unpack and run | `tarn-<version>-linux-x86_64.tar.gz` (releases after 0.2.0 and the Nightly) |
+
+Check a download against the release's `SHA256SUMS` in the folder that holds both, naming the
+file you downloaded exactly; it should print that file with `OK`:
+`awk '$2 == "./tarn_<version>_debian13_amd64.deb"' SHA256SUMS | sha256sum --check`. Without a
+matching line it fails.
+
 ## Layout
 
 | Path | What |
