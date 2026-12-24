@@ -30,6 +30,15 @@ All notable changes to Tarn are documented in this file. The format is based on
   and `screenshot` takes `small` (640 pixels wide) and `changes`, which sends no picture when the
   page looks as it did.
 
+### Fixed
+
+- A video playing with sound moves into Picture in Picture when you switch tabs also while the page
+  holds another, paused video, as YouTube does after a preview played in a list, on macOS and iOS;
+  on macOS such a tab also no longer goes to sleep while it plays (#244).
+- On macOS, Picture in Picture's Back to Tab button shows the video's tab, with Tarn in front, also
+  when you are on another tab. On every client with Picture in Picture it no longer matters whether
+  another tab plays media too (#244).
+
 ## [0.3.0] - 2026-12-08
 
 ### Added

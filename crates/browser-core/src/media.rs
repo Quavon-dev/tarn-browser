@@ -3,7 +3,7 @@
 
 //! The window's mini-player: which tab's media it shows and the commands its buttons send. Shells
 //! ask `page_ops::MediaState` of a tab once the engine says it plays, and again every `POLL` only
-//! while the shown media plays, so nothing ticks while nothing plays.
+//! while `AutoPip::due` names it, so nothing ticks while nothing plays or floats.
 
 use std::collections::HashSet;
 use std::time::Duration;
@@ -102,7 +102,7 @@ impl Player {
         self.shown.as_ref().filter(|(k, _)| !visible.contains(k)).map(|(k, s)| (*k, s))
     }
 
-    /// Whether the shell should ask the shown tab again after `POLL`: only while its media plays.
+    /// Whether the shown tab is due again after `POLL`: only while its media plays.
     pub fn polls(&self) -> bool {
         self.shown.as_ref().is_some_and(|(_, s)| s.playing)
     }
@@ -142,6 +142,7 @@ impl AutoPip {
         let entered = result == "pip";
         if entered && !visible {
             self.entered.insert(key);
+            self.in_pip.insert(key);
         }
         entered && visible
     }
@@ -162,8 +163,18 @@ impl AutoPip {
                 false
             }
             Some(state) => (self.entered.remove(&key) | self.in_pip.remove(&key)) && state.playing,
-            None => false,
+            None => {
+                self.in_pip.remove(&key);
+                false
+            }
         }
+    }
+
+    /// The tabs a shell asks for their media again after `POLL`: the one `player` shows while it
+    /// plays, and every tab with a video in Picture in Picture, whose return only its answer tells.
+    pub fn due(&self, player: &Player) -> Vec<TabKey> {
+        let playing = player.tab().filter(|_| player.polls());
+        playing.into_iter().chain(self.in_pip.iter().copied().filter(|k| Some(*k) != playing)).collect()
     }
 }
 
@@ -209,6 +220,33 @@ mod tests {
         assert!(!pip.returned(key(4), Some(&shown)));
         pip.screen(vec![key(4)]);
         assert!(!pip.returned(key(4), state(true, "Film").as_ref()), "its tab is on screen already");
+    }
+
+    #[test]
+    fn a_video_in_picture_in_picture_is_asked_for_while_another_tab_holds_the_player() {
+        let (mut pip, mut player) = (AutoPip::default(), Player::default());
+        assert!(pip.due(&player).is_empty(), "nothing plays");
+        player.answer(key(2), state(true, "Song"));
+        assert_eq!(pip.due(&player), [key(2)]);
+        let shown = MediaState { pip: true, ..state(true, "Film").unwrap() };
+        pip.returned(key(1), Some(&shown));
+        assert_eq!(pip.due(&player), [key(2), key(1)], "the page's own window");
+        assert!(pip.returned(key(1), state(true, "Film").as_ref()));
+        assert_eq!(pip.due(&player), [key(2)], "back in its page");
+
+        pip.answered(key(3), "pip", false);
+        assert_eq!(pip.due(&player), [key(2), key(3)], "the window Tarn opened");
+        assert!(!pip.returned(key(3), None));
+        assert_eq!(pip.due(&player), [key(2)], "its page has no media any more");
+
+        player.answer(key(2), None);
+        player.answer(key(4), state(true, "Film"));
+        pip.returned(key(4), Some(&shown));
+        assert_eq!(pip.due(&player), [key(4)], "asked once");
+        player.answer(key(4), state(false, "Film"));
+        assert_eq!(pip.due(&player), [key(4)], "also while paused in its window");
+        pip.take(key(4));
+        assert!(pip.due(&player).is_empty());
     }
 
     #[test]

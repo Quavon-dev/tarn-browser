@@ -467,6 +467,63 @@ fn a_playing_video_floats_while_its_tab_is_away_and_comes_back_with_it() {
 }
 
 #[test]
+fn a_video_floats_beside_a_paused_one_only_once_its_page_said_it_plays() {
+    let (_dir, mut shell) = open();
+    visit(&mut shell, "https://video.test/", "Video");
+    let key = active(&shell);
+    shell.settle_pip();
+    let leave = |shell: &mut TestShell, media: &str| {
+        shell.activate(key);
+        shell.settle_pip();
+        shell.new_tab(None);
+        let asked = shell.settle_media(Some(key));
+        let media_seq = seq(command(&asked, "readMedia").unwrap());
+        let left = shell.settle_pip();
+        let pip_seq = seq(command(&left, "pictureInPicture").unwrap());
+        shell.event(key, "mediaState", &json!({ "seq": media_seq, "url": "https://video.test/", "text": media }), 3);
+        shell.event(key, "pictureInPicture", &json!({ "seq": pip_seq, "url": "https://video.test/", "text": "paused" }), 3)
+    };
+    assert!(leave(&mut shell, r#"{"playing":false,"title":""}"#).is_empty(), "everything is paused");
+    assert!(leave(&mut shell, "").is_empty(), "nothing is audible");
+    let again = leave(&mut shell, r#"{"playing":true,"title":""}"#);
+    let args = command(&again, "pictureInPicture").expect("one video plays beside a paused one");
+    assert_eq!((&args["mode"], &args["playing"]), (&json!("enter"), &json!(true)));
+}
+
+#[test]
+fn a_video_in_picture_in_picture_brings_its_tab_back_while_another_tab_plays() {
+    let (_dir, mut shell) = open();
+    let left_playing = |shell: &mut TestShell, url: &str, pip: bool| {
+        visit(shell, url, "Media");
+        let key = active(shell);
+        shell.settle_pip();
+        shell.new_tab(None);
+        let asked = shell.settle_media(Some(key));
+        shell.settle_pip();
+        let text = json!({ "playing": true, "title": "", "pip": pip }).to_string();
+        shell.event(key, "mediaState", &json!({ "seq": seq(command(&asked, "readMedia").unwrap()), "url": url, "text": text }), 3);
+        key
+    };
+    let music = left_playing(&mut shell, "https://music.test/", false);
+    let video = left_playing(&mut shell, "https://video.test/", true);
+    assert_eq!(shell.player.tab(), Some(music));
+    let polled = shell.poll_media();
+    let asked = polled.iter().find_map(|e| match e {
+        Effect::Command(k, "readMedia", args) if *k == video => Some(seq(args)),
+        _ => None,
+    });
+    let answer =
+        json!({ "seq": asked.expect("the video's tab is asked too"), "url": "https://video.test/", "text": r#"{"playing":true,"title":"","pip":false}"# });
+    shell.event(video, "mediaState", &answer, 3);
+    assert_eq!(active(&shell), video, "back in its page, its tab shows");
+
+    let video = left_playing(&mut shell, "https://video.test/2", true);
+    shell.close_or_unload(video);
+    shell.settle_media(None);
+    assert!(shell.poll_media().iter().all(|e| !matches!(e, Effect::Command(k, ..) if *k == video)), "a closed tab is not asked");
+}
+
+#[test]
 fn a_page_in_another_language_is_offered_translation_on_the_device() {
     let (_dir, mut shell) = open();
     shell.translation.available = true;

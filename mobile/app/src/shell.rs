@@ -238,6 +238,8 @@ pub struct Shell<D: Platform> {
     /// The chat of a Meet call the mini-player shows (S37).
     pub meet: Option<(TabKey, browser_core::page_ops::MeetChat)>,
     pub(crate) auto_pip: browser_core::media::AutoPip,
+    /// The tabs whose page last answered that an audible element of it plays.
+    pub(crate) audible: std::collections::HashSet<TabKey>,
     pub translation: crate::translate::Translation,
     /// Insert Snippet waiting for its answer: the tab and the request.
     pub inserting: Option<(TabKey, u64)>,
@@ -353,6 +355,7 @@ impl<D: Platform> Shell<D> {
             player: Default::default(),
             meet: None,
             auto_pip: Default::default(),
+            audible: Default::default(),
             translation: crate::translate::Translation::new(crate::platform::translates()),
             inserting: None,
             snippet_page: None,

@@ -161,16 +161,20 @@ impl Browser {
         self.await_meet(key, weak, rx, cx);
     }
 
-    /// One timer while the shown media plays; none otherwise.
+    fn media_due(&self) -> Vec<TabKey> {
+        self.mini_player.auto_pip.due(&self.mini_player.player)
+    }
+
+    /// One timer while a tab is due; none otherwise.
     fn poll_media(&mut self, cx: &mut Context<Self>) {
-        if !self.mini_player.player.polls() || self.mini_player.poll.is_some() {
+        if self.mini_player.poll.is_some() || self.media_due().is_empty() {
             return;
         }
         self.mini_player.poll = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(POLL).await;
             this.update(cx, |b, cx| {
                 b.mini_player.poll = None;
-                if let Some(key) = b.mini_player.player.tab().filter(|_| b.mini_player.player.polls()) {
+                for key in b.media_due() {
                     b.ask_media(key, cx);
                 }
             })
@@ -201,18 +205,23 @@ impl Browser {
     /// Shows the tab whose video its Picture in Picture window sent back, with Tarn in front.
     pub(crate) fn show_returned_media(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(key) = self.mini_player.returned.take() {
-            cx.defer_in(window, move |b, window, cx| {
-                window.activate_window();
-                b.open_media_tab(key, window, cx);
-            });
+            cx.defer_in(window, move |b, window, cx| b.show_media_tab(key, window, cx));
         }
+    }
+
+    /// Shows `key` with Tarn in front.
+    pub(crate) fn show_media_tab(&mut self, key: TabKey, window: &mut Window, cx: &mut Context<Self>) {
+        window.activate_window();
+        self.open_media_tab(key, window, cx);
     }
 
     /// Called on every render, after whatever changed the tabs on screen: a playing video of a tab
     /// that left moves into Picture in Picture, and one Tarn moved there comes back with its tab.
+    /// A tab that left is asked for its media only here, since while it fades out it counts as on screen.
     pub(crate) fn settle_screen(&mut self, cx: &mut Context<Self>) {
         let (left, back) = self.mini_player.auto_pip.screen(self.screen_tabs());
         for key in left {
+            self.ask_media(key, cx);
             self.leave_for_pip(key, cx);
         }
         for key in back {
@@ -236,7 +245,7 @@ impl Browser {
                 view.picture_in_picture(PipMode::Enter, move |result| drop(tx.unbounded_send(result)));
                 cx.spawn(async move |this, cx| {
                     let Some(result) = rx.next().await else { return };
-                    this.update(cx, |b, _| {
+                    this.update(cx, |b, cx| {
                         if !b.same_view(key, &weak) {
                             // The view moved to another window or was replaced meanwhile.
                             if let Some(view) = weak.upgrade().filter(|_| result == "pip") {
@@ -245,6 +254,7 @@ impl Browser {
                         } else if b.mini_player.auto_pip.answered(key, &result, b.screen_tabs().contains(&key)) {
                             b.exit_pip(key);
                         }
+                        b.poll_media(cx);
                     })
                     .ok();
                 })

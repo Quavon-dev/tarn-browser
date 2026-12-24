@@ -352,9 +352,6 @@ impl Browser {
                 prev.set_visible(false);
             }
         }
-        if let Some(prev) = self.model.active.filter(|p| *p != key) {
-            self.ask_media(prev, cx);
-        }
         let left = Instant::now();
         self.seen.extend(self.model.active.into_iter().chain([key]).map(|k| (k, left)));
         self.typed_in.remove(&key);

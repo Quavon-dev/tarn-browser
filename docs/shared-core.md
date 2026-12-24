@@ -128,7 +128,8 @@ Every shell's web view offers the same operations and reports the same events. T
   Android draw only the visible page. The window's mini-player is `browser_core::media::Player`:
   shells ask `media_state` of a tab when the engine says it plays (Linux's `playing` event, the
   macOS and Windows background probe), when the user leaves it and after a button press, and
-  again every `media::POLL` only while the shown media plays; its buttons send
+  again every `media::POLL` for the tabs `media::AutoPip::due` names: the shown one while its media
+  plays, and each with a video in Picture in Picture, whose return only its answer tells; its buttons send
   `media::Control::command` (`args` for NSH components). Its title is `text::bounded_title` of the
   page's media title or the tab's title on every client;
 - `meet_chat` and `meet_send`: a Meet call's chat, read with the media while
@@ -211,6 +212,11 @@ Every shell's web view offers the same operations and reports the same events. T
   page, so a split pane takes the focus. macOS and Windows see the same press through the shell's
   mouse monitor (`engine::menu::EventMonitor::on_mouse_down`);
 - `PageColourChanged`: `page_colour` changed (macOS WebKit, observing `underPageBackgroundColor`);
+- `PictureInPictureReturn`: the user pressed the Picture in Picture window's button back to the tab,
+  so the shell shows the tab with Tarn in front (macOS WebKit: WKUIDelegate's private
+  `_webViewFullscreenMayReturnToInline:`; WebKit keeps the video in that window while the page is
+  hidden, so `media_state` alone never tells). Chromium takes the video back by itself, which the
+  next `media_state` shows; iOS sends none (`docs/mobile-plan.md`);
 - `LinkHovered`: the link under the pointer as the page wrote it, `None` once the pointer leaves it,
   shown through `browser_core::link_status` at the page's bottom-left corner (macOS WebKit:
   WKUIDelegate's private `_webView:mouseDidMoveOverElement:withFlags:userInfo:`; Chromium:

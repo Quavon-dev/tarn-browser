@@ -50,6 +50,10 @@ impl<D: Platform> Shell<D> {
     pub(crate) fn media_answered(&mut self, key: TabKey, data: &Value) {
         if self.answer_for(key, data, Script::Media).is_some() {
             let state = MediaState::parse(data.get("text").and_then(Value::as_str).unwrap_or_default());
+            match &state {
+                Some(state) if state.playing => self.audible.insert(key),
+                _ => self.audible.remove(&key),
+            };
             if self.auto_pip.returned(key, state.as_ref()) {
                 self.activate(key);
             }
@@ -78,7 +82,12 @@ impl<D: Platform> Shell<D> {
             return Vec::new();
         }
         let result = data.get("text").and_then(Value::as_str).unwrap_or_default();
-        match self.auto_pip.answered(key, result, self.visible_tabs().contains(&key)) {
+        let visible = self.visible_tabs().contains(&key);
+        // WebKit calls the whole page paused once one of its elements is, even while another plays.
+        if result == "paused" && !visible && self.audible.contains(&key) {
+            return self.ask(key, Script::Pip, "pictureInPicture", json!({ "mode": "enter", "playing": true }));
+        }
+        match self.auto_pip.answered(key, result, visible) {
             true => vec![Effect::Command(key, "pictureInPicture", json!({ "mode": "exit" }))],
             false => Vec::new(),
         }
@@ -105,17 +114,21 @@ impl<D: Platform> Shell<D> {
             self.player.forget(key);
             self.meet.take_if(|(k, _)| *k == key);
         }
+        let live: Vec<TabKey> = self.model.lifecycle.live().collect();
+        self.audible.retain(|k| live.contains(k));
         match before.filter(|k| self.model.active != Some(*k) && self.model.lifecycle.live().any(|l| l == *k)) {
             Some(left) => self.ask_media(left),
             None => Vec::new(),
         }
     }
 
+    /// The tabs to ask again after `media::POLL`.
+    pub fn media_due(&self) -> Vec<TabKey> {
+        self.auto_pip.due(&self.player).into_iter().filter(|k| self.model.lifecycle.live().any(|l| l == *k)).collect()
+    }
+
     pub fn poll_media(&mut self) -> Vec<Effect> {
-        match self.player.tab().filter(|_| self.player.polls()) {
-            Some(key) => self.ask_media(key),
-            None => Vec::new(),
-        }
+        self.media_due().into_iter().flat_map(|key| self.ask_media(key)).collect()
     }
 
     pub fn press_media(&mut self, control: Control) -> Vec<Effect> {

@@ -29,6 +29,7 @@ impl Browser {
             Event::AssistantSelection(command) => return self.ask_selection(key, command, cx),
             Event::InsertSnippet if self.model.active == Some(key) => return self.insert_snippet(window, cx),
             Event::InsertSnippet => return,
+            Event::PictureInPictureReturn => return self.show_media_tab(key, window, cx),
             Event::Committed { url, title, can_go_back, can_go_forward, error_page } => {
                 self.link_hovered(key, None, cx);
                 engine::startup::mark("first page commit");
