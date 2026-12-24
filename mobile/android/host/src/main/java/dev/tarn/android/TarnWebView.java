@@ -789,10 +789,11 @@ final class TarnWebView implements NshComponent {
             UNSENT.clear();
             for (Map<String, Object> data : held) emitMap("download", data);
         }
-        if (web != null && dark != builtDark && !retheme()) {
+        boolean moved = !Objects.equals(store, builtStore);
+        if (web != null && (moved && Objects.equals(loadSeq, appliedSeq) || dark != builtDark && !retheme())) {
             rebuildOnCurrentPage();
         }
-        if (web == null || !Objects.equals(store, builtStore)) {
+        if (web == null || moved) {
             if (!build()) return;
         }
         if (sslStale) {
