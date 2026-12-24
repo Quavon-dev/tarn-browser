@@ -301,6 +301,12 @@ private final class Passwords {
     }
 }
 
+@_cdecl("tarn_passwords_rules")
+func givePasswordRules(_ account: @escaping AccountRule, _ export: @escaping ExportRule) {
+    PasswordRules.account = account
+    PasswordRules.export = export
+}
+
 @MainActor @_cdecl("tarn_passwords_set")
 func setPasswords(
     _ raw: UnsafeRawPointer, _ delegate: UnsafeRawPointer, _ vault: UnsafePointer<CChar>?,

@@ -151,6 +151,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "logins_export"
+path = "fuzz_targets/logins_export.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "json_view"
 path = "fuzz_targets/json_view.rs"
 test = false

@@ -17,6 +17,7 @@ pub mod foundation_models;
 pub mod handover;
 pub mod lifecycle;
 pub mod listen;
+pub mod logins;
 pub mod nav_policy;
 pub mod page_scripts;
 #[cfg(target_os = "macos")]

@@ -224,7 +224,7 @@ const DEVICES: &[&str] = &[
     "LPT8", "LPT9", "COM¹", "COM²", "COM³", "LPT¹", "LPT²", "LPT³", "CONIN$", "CONOUT$",
 ];
 
-fn is_bidi_or_control(c: char) -> bool {
+pub(crate) fn is_bidi_or_control(c: char) -> bool {
     c.is_control()
         || matches!(c, '\u{061C}' | '\u{115F}' | '\u{180E}' | '\u{200B}'..='\u{200F}' | '\u{2028}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{3164}' | '\u{FEFF}' | '\u{FFA0}' | '\u{E0000}'..='\u{E007F}')
 }

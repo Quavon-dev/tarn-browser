@@ -11,46 +11,41 @@ func check(_ value: Bool, _ label: String) throws {
 }
 @main
 struct Tests {
-    static func csv() throws {
-        let header = "Title,URL,Username,Password,Notes,OTPAuth\r\n"
-        let sample =
-            "\u{feff}" + header + "x,https://EXAMPLE.test:443/login,one,\"a,\"\"b\",\"line1\r\nline2\",\r\n"
-            + "y,https://example.test:9443/,two,тест,,\r\n" + "z,http://example.test/,three,x,,\r\n"
-            + "z,https://example.test/,t,,,\r\n" + "z,https://other.invalid/,,no-name,,"
-        for stride in [1, 2, 3, 7, 256, 1024] {
-            var reader = SafariCSV()
-            var found = [(Login, String)]()
-            let add: SafariCSV.Visit = { found.append(($0, $1)) }
-            let bytes = Data(sample.utf8)
-            for i in Swift.stride(from: 0, to: bytes.count, by: stride) {
-                try reader.append(bytes.subdata(in: i..<min(i + stride, bytes.count)), visit: add)
-            }
-            try reader.finish(visit: add)
-            try check(found.count == 3 && reader.skipped == 2, "row counts")
-            try check(found[0].0.origin == "https://example.test" && found[0].1 == "a,\"b", "quoted field")
-            try check(found[1].0.site == "example.test:9443" && found[1].1 == "тест", "unicode and port")
-            try check(found[2].0.name == "", "empty username")
-            try check(Login(key: found[0].0.key) == found[0].0, "identity")
+    // The real rules are tested in `engine::logins`. These only join the two parts.
+    static func rules() {
+        PasswordRules.account = { site, siteLength, name, nameLength, out, capacity in
+            guard let site, let name, let out, siteLength + nameLength < capacity else { return -1 }
+            out.update(from: site, count: siteLength)
+            out[siteLength] = 32
+            (out + siteLength + 1).update(from: name, count: nameLength)
+            return siteLength + nameLength + 1
         }
-        let invalid = [
-            "", "not a CSV", "URL,Username,Password,Password\n", header + "\"unfinished", header + "a,b",
-            header + "a,b,c,\u{0},e,f",
-        ]
-        for text in invalid {
-            var parser = SafariCSV()
-            do {
-                try parser.append(Data(text.utf8)) { _, _ in }
-                try parser.finish { _, _ in }
-                throw Failure.check("accepted invalid export")
-            } catch is PasswordFailure {}
+        PasswordRules.export = { bytes, length, context, row in
+            guard let bytes, length > 0 else { return -1 }
+            let key = Array("https://example.test one".utf8)
+            row(context, key, key.count, bytes, length)
+            return 2
         }
-        for site in [
-            "file:///tmp/x", "javascript:1", "https://u@bad.test", "http://example.test", "https://bad.test./",
-            "https://example.test\\@other.test",
-        ] {
-            try check(Login.canonical(site) == nil, "reject origin")
-        }
-        try check(Login("https://example.test", "name\u{202e}") == nil, "reject bidi")
+    }
+
+    static func files() throws {
+        try check(Login("https://example.test", "one") == nil, "no login without the shared rules")
+        do {
+            _ = try SafariExport.parse(Data("x".utf8))
+            throw Failure.check("imported without the shared rules")
+        } catch PasswordFailure.invalid {}
+        rules()
+        let login = Login("https://example.test", "one two")
+        try check(login?.origin == "https://example.test" && login?.name == "one two", "origin and username")
+        try check(login.flatMap { Login(key: $0.key) } == login, "identity")
+        let sample = "Title,URL,Username,Password\nx,https://example.test,one,тест\n"
+        let export = try SafariExport.parse(Data(sample.utf8))
+        try check(export.skipped == 2 && export.logins.count == 1, "row counts")
+        try check(export.logins[0].login.name == "one" && export.logins[0].password == sample, "row bytes")
+        do {
+            _ = try SafariExport.parse(Data())
+            throw Failure.check("accepted an empty export")
+        } catch PasswordFailure.invalid {}
         let temporary = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: temporary) }
@@ -63,12 +58,9 @@ struct Tests {
         try zip.run()
         zip.waitUntilExit()
         for file in [input, zipped] {
-            var count = 0
             let bytes = try SafariExport.snapshot(file)
-            _ = try SafariExport.parse(bytes) { _, _ in }
             try Data("invalid".utf8).write(to: file, options: .atomic)
-            let skipped = try SafariExport.parse(bytes) { _, _ in count += 1 }
-            try check(count == 3 && skipped == 2, "CSV and ZIP use the validated snapshot")
+            try check(bytes == Data(sample.utf8), "CSV and ZIP are read once")
         }
         let vault = Vault(id: UUID().uuidString)
         let editor = Vault(id: vault.id)
@@ -78,7 +70,7 @@ struct Tests {
             try editor.requireActive()
             throw Failure.check("a pending editor retained access after retirement")
         } catch PasswordFailure.cancelled {}
-        print("PASS  CSV, ZIP, malformed exports, HTTPS and account boundaries")
+        print("PASS  CSV, ZIP, shared rules and retired vaults")
     }
 
     @MainActor static func web() async throws {
@@ -249,7 +241,7 @@ struct Tests {
     }
     @MainActor static func main() async {
         do {
-            try csv()
+            try files()
             try await web()
             try menus()
         } catch {

@@ -5,6 +5,17 @@ import AppKit
 import LocalAuthentication
 import Security
 
+typealias AccountRule = @convention(c) (UnsafePointer<UInt8>?, Int, UnsafePointer<UInt8>?, Int, UnsafeMutablePointer<UInt8>?, Int) -> Int
+typealias ExportRow = @convention(c) (UnsafeMutableRawPointer, UnsafePointer<UInt8>, Int, UnsafePointer<UInt8>, Int) -> Void
+typealias ExportRule = @convention(c) (UnsafePointer<UInt8>?, Int, UnsafeMutableRawPointer, ExportRow) -> Int
+
+// The shared rules in `engine::logins`, set before the first vault opens. Without them nothing
+// is a login.
+enum PasswordRules {
+    static var account: AccountRule?
+    static var export: ExportRule?
+}
+
 struct Login: Hashable {
     let origin: String
     let name: String
@@ -12,33 +23,22 @@ struct Login: Hashable {
     var site: String { String(origin.dropFirst(8)) }
     var label: String { name.isEmpty ? "Password" : name }
 
-    static func canonical(_ value: String) -> String? {
-        guard value.utf8.count <= 8192, !value.contains("\\"),
-            !value.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains),
-            let url = URL(string: value), url.scheme?.lowercased() == "https",
-            url.user == nil, url.password == nil, var host = url.host?.lowercased(),
-            !host.isEmpty, host.utf8.count <= 253, !host.hasSuffix("."),
-            host.utf8.allSatisfy({ (97...122).contains($0) || (48...57).contains($0) || [45, 46, 58, 91, 93].contains($0) })
-        else { return nil }
-        if let port = url.port, port != 443 {
-            guard (1...65535).contains(port) else { return nil }
-            host += ":\(port)"
-        }
-        return "https://" + host
-    }
+    static func canonical(_ address: String) -> String? { Login(address, "")?.origin }
 
     init?(_ site: String, _ username: String) {
-        guard let origin = Self.canonical(site), username.utf8.count <= 512,
-            !username.unicodeScalars.contains(where: {
-                CharacterSet.controlCharacters.contains($0) || $0.properties.isBidiControl || CharacterSet.newlines.contains($0)
-            })
+        guard let rule = PasswordRules.account else { return nil }
+        let site = Array(site.utf8)
+        let name = Array(username.utf8)
+        var out = [UInt8](repeating: 0, count: 1024)
+        let length = rule(site, site.count, name, name.count, &out, out.count)
+        guard length > 0, let key = String(bytes: out[..<length], encoding: .utf8), let space = key.utf8.firstIndex(of: 32)
         else { return nil }
-        self.origin = origin
-        name = username
+        self.origin = String(key[..<space])
+        self.name = String(key[key.utf8.index(after: space)...])
     }
     init?(key: String) {
-        guard let i = key.firstIndex(of: " ") else { return nil }
-        self.init(String(key[..<i]), String(key[key.index(after: i)...]))
+        guard let space = key.utf8.firstIndex(of: 32) else { return nil }
+        self.init(String(key[..<space]), String(key[key.utf8.index(after: space)...]))
         guard self.key == key else { return nil }
     }
 }
