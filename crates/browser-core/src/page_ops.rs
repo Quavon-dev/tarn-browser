@@ -61,15 +61,14 @@ impl MediaState {
         let duration = time("duration");
         let position = time("position").map(|p| duration.map_or(p, |d| p.min(d)));
         let flag = |key: &str, default| value[key].as_bool().unwrap_or(default);
-        let playing = value["playing"].as_bool()?;
         Some(MediaState {
-            playing,
+            playing: value["playing"].as_bool()?,
             title: text::bounded_title(value["title"].as_str().unwrap_or_default()),
             duration,
             position,
             audible: flag("audible", true),
             pip: flag("pip", false),
-            back: flag("back", playing),
+            back: flag("back", false),
         })
     }
 }
@@ -162,10 +161,10 @@ mod tests {
         let state = MediaState::parse(r#"{"playing":true,"title":" Song\u202e\n  one ","duration":200.5,"position":12}"#).unwrap();
         assert_eq!(
             state,
-            MediaState { playing: true, title: "Song one".into(), duration: Some(200.5), position: Some(12.), audible: true, pip: false, back: true }
+            MediaState { playing: true, title: "Song one".into(), duration: Some(200.5), position: Some(12.), audible: true, pip: false, back: false }
         );
         let quiet = MediaState::parse(r#"{"playing":false,"audible":false,"pip":true,"back":true}"#).unwrap();
-        assert!(!quiet.audible && quiet.pip && quiet.back && MediaState::parse(&media_answer(r#"{"playing":true,"back":false}"#)).is_some_and(|m| !m.back));
+        assert!(!quiet.audible && quiet.pip && quiet.back && MediaState::parse(&media_answer(r#"{"playing":true,"back":true}"#)).is_some_and(|m| m.back));
         assert!(MediaState::parse(r#"{"playing":true,"pip":true}"#).unwrap().pip);
         let live = MediaState::parse(r#"{"playing":false,"title":"","duration":null,"position":-3}"#).unwrap();
         assert_eq!((live.duration, live.position), (None, None), "a live stream has no duration");
@@ -207,8 +206,8 @@ mod tests {
         assert_eq!(MediaState::parse(&answer), MediaState::parse(&forged), "the answer parses as what it came from");
         assert_eq!(MediaState::parse(&answer).unwrap().position, Some(5.));
         assert_eq!(media_answer("not json"), "");
-        let bare = MediaState { playing: true, title: String::new(), duration: None, position: None, audible: true, pip: false, back: true };
-        assert_eq!(MediaState::parse(&media_answer(r#"{"playing":true}"#)), Some(bare));
+        let bare = MediaState { playing: true, title: String::new(), duration: None, position: None, audible: true, pip: false, back: false };
+        assert_eq!(MediaState::parse(&media_answer(r#"{"playing":true}"#)), Some(bare), "no video is known to be back");
     }
 
     #[test]

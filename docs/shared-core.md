@@ -103,10 +103,11 @@ Every shell's web view offers the same operations and reports the same events. T
   into `Core::snippets`, shared by every window, and forgotten by `Core::snippets_changed` after an
   edit, `reset_profile_data` or a shell's profile deletion; it takes the space's `(private, id)` and
   answers none for a private space, whose snippets the store never saves;
-- `selected_text`, `media_state`, `media_command` and `snapshot_rect`: the selection, the first
-  audible media element (read, and play, pause or seek), and a PNG of a rectangle of the visible
-  page or of the whole document. The reads are isolated-world scripts from `engine::page_scripts`
-  that answer empty under Lockdown; `browser_core::page_ops` checks every answer and command
+- `selected_text`, `media_state`, `media_command` and `snapshot_rect`: the selection, the
+  audible media element (read, and play, pause or seek) and the state of a video in Picture in
+  Picture, and a PNG of a rectangle of the visible page or of the whole document. The reads are
+  isolated-world scripts from `engine::page_scripts` that answer empty under Lockdown;
+  `browser_core::page_ops` checks every answer and command
   (`selection`, `MediaState::parse`, `media_command`, `snapshot_area`); components emit only
   `selection_answer` and `media_answer` of a script's answer. NSH components:
   `readSelection` (`selection`), `ping` (`pong`), `readMedia` (`mediaState`), `readKeep` (`pageKeep`), `scrollTo`, `media` and `snapshotRect`

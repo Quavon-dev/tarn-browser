@@ -35,8 +35,8 @@ All notable changes to Tarn are documented in this file. The format is based on
 - A video playing with sound moves into Picture in Picture when you switch tabs also while the page
   holds another, paused video, as YouTube does after a preview played in a list, on macOS and iOS;
   on macOS such a tab also no longer goes to sleep while it plays (#244).
-- On macOS, Picture in Picture's Back to Tab button shows the video's tab, with Tarn in front, also
-  when you are on another tab, and only that button shows it (#244).
+- In WebKit tabs on macOS, Picture in Picture's Back to Tab button shows the video's tab, with Tarn
+  in front, also when you are on another tab, and only that button shows it (#244).
 - On Windows, in Chromium tabs on macOS and on iOS, the tab of a video that returns from Picture in
   Picture shows also while another tab plays media or the video is muted, at most once a minute and
   without bringing Tarn in front (#244).

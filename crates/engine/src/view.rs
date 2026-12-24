@@ -254,8 +254,9 @@ impl WebView {
         both!(self, v => v.selected_text(done))
     }
 
-    /// The page's audible media as `page_scripts::media_state_script` answers it, for
-    /// `browser_core::page_ops::MediaState::parse`; empty under Lockdown.
+    /// The audible media element and the state of a video in Picture in Picture, as
+    /// `page_scripts::media_state_script` answers them for `browser_core::page_ops::MediaState::parse`;
+    /// empty under Lockdown.
     pub fn media_state(&self, done: impl Fn(String) + 'static) {
         both!(self, v => v.media_state(done))
     }

@@ -547,7 +547,7 @@ fn a_video_in_picture_in_picture_brings_its_tab_back_while_another_tab_plays() {
             _ => None,
         });
         let seq = asked.expect("the video's tab is asked too");
-        shell.event(key, "mediaState", &json!({ "seq": seq, "url": url, "text": r#"{"playing":true,"title":"","pip":false}"# }), 3);
+        shell.event(key, "mediaState", &json!({ "seq": seq, "url": url, "text": r#"{"playing":true,"title":"","pip":false,"back":true}"# }), 3);
     };
     back_in_page(&mut shell, video, "https://video.test/");
     assert_eq!(active(&shell), video, "back in its page, its tab shows");
