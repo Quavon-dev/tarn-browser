@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 use store::Id;
 
 use crate::import::{Bookmark, Error, Parsed};
+use crate::sync::{FsDir, SyncDir};
 
 const MAX_FILE: usize = 32 * 1024 * 1024;
 const MAX_ITEMS: usize = 50_000;
@@ -109,6 +110,11 @@ fn tag_end(s: &str) -> Option<usize> {
     None
 }
 
+/// The links the reader takes; `parse` skips the rest.
+fn readable(url: &str) -> bool {
+    url.len() <= MAX_URL && url::Url::parse(url).is_ok_and(|u| matches!(u.scheme(), "http" | "https") && u.has_host())
+}
+
 pub fn read(path: &std::path::Path) -> Result<Parsed<Bookmark>, Error> {
     use std::io::Read;
     let mut s = String::new();
@@ -126,7 +132,11 @@ pub fn parse(mut s: &str) -> Result<Parsed<Bookmark>, Error> {
     let mut skipped = 0;
     let mut count = 0;
     let mut list = false;
+    let mut wrapped = false;
     while let Some((_, rest)) = s.split_once('<') {
+        if count > MAX_ITEMS {
+            return Err(bad);
+        }
         if let Some(comment) = rest.strip_prefix("!--") {
             let Some((_, next)) = comment.split_once("-->") else { return Err(bad) };
             s = next;
@@ -139,17 +149,14 @@ pub fn parse(mut s: &str) -> Result<Parsed<Bookmark>, Error> {
         let args = &tag[n..];
         let text = || decode(s.split_once('<').map_or(s, |x| x.0).trim());
         let name = tag[..n].to_ascii_lowercase();
-        if matches!(name.as_str(), "h3" | "a") {
-            count += 1;
-            if count > MAX_ITEMS {
-                return Err(bad);
-            }
-        }
         match name.as_str() {
             "h3" => {
                 let title = text();
                 let bar = stack.len() <= 2 && (toolbar(&title) || attr(args, "personal_toolbar_folder").is_some_and(|v| v.eq_ignore_ascii_case("true")));
                 pending = (!bar).then_some(title);
+                if !bar || std::mem::replace(&mut wrapped, true) {
+                    count += 1;
+                }
             }
             "dl" => {
                 list = true;
@@ -158,7 +165,10 @@ pub fn parse(mut s: &str) -> Result<Parsed<Bookmark>, Error> {
                 }
                 stack.push((pending.take(), vec![]));
             }
-            "/dl" if stack.len() > 1 => {
+            "/dl" => {
+                if stack.len() == 1 {
+                    return Err(bad);
+                }
                 let (name, children) = stack.pop().unwrap();
                 let parent = &mut stack.last_mut().unwrap().1;
                 if let Some(title) = name {
@@ -168,10 +178,8 @@ pub fn parse(mut s: &str) -> Result<Parsed<Bookmark>, Error> {
                 }
             }
             "a" => {
-                let Some(url) = attr(args, "href")
-                    .map(decode)
-                    .filter(|s| s.len() <= MAX_URL && url::Url::parse(s).is_ok_and(|u| matches!(u.scheme(), "http" | "https") && u.has_host()))
-                else {
+                count += 1;
+                let Some(url) = attr(args, "href").map(decode).filter(|s| readable(s)) else {
                     skipped += 1;
                     continue;
                 };
@@ -180,7 +188,7 @@ pub fn parse(mut s: &str) -> Result<Parsed<Bookmark>, Error> {
             _ => {}
         }
     }
-    if !list || stack.len() != 1 {
+    if !list || stack.len() != 1 || count > MAX_ITEMS {
         return Err(bad);
     }
     Ok(Parsed { items: stack.pop().unwrap().1, skipped })
@@ -222,18 +230,49 @@ fn write_nodes(children: &Children, parent: Option<Id>, depth: usize, out: &mut 
     Some(())
 }
 
+/// A written file, and what `parse` would not take back from it.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Export {
+    pub html: String,
+    unreadable: usize,
+    too_big: bool,
+}
+
+impl Export {
+    pub fn notice(&self) -> String {
+        if self.too_big {
+            "Bookmarks exported, but the file is larger than Tarn can import.".to_owned()
+        } else if self.unreadable > 0 {
+            format!("Bookmarks exported. Tarn cannot import {} of their addresses again.", self.unreadable)
+        } else {
+            "Bookmarks exported.".to_owned()
+        }
+    }
+}
+
 /// `None` when a folder is nested deeper than the reader accepts, so no file is ever cut short.
-pub fn export_html(marks: &[store::Bookmark]) -> Option<String> {
+pub fn export_html(marks: &[store::Bookmark]) -> Option<Export> {
     let mut children = Children::new();
     for m in marks {
         children.entry(m.parent_id).or_default().push(m);
     }
-    let mut out = String::from(
+    let mut html = String::from(
         "<!DOCTYPE NETSCAPE-Bookmark-file-1>\n<META HTTP-EQUIV=\"Content-Type\" CONTENT=\"text/html; charset=UTF-8\">\n<TITLE>Bookmarks</TITLE>\n<H1>Bookmarks</H1>\n<DL><p>\n    <DT><H3 PERSONAL_TOOLBAR_FOLDER=\"true\">Bookmarks bar</H3>\n    <DL><p>\n",
     );
-    write_nodes(&children, None, 0, &mut out, &mut HashSet::new())?;
-    out.push_str("    </DL><p>\n</DL><p>\n");
-    Some(out)
+    let mut seen = HashSet::new();
+    write_nodes(&children, None, 0, &mut html, &mut seen)?;
+    html.push_str("    </DL><p>\n</DL><p>\n");
+    let unreadable = marks.iter().filter(|m| seen.contains(&m.id) && m.url.as_deref().is_some_and(|u| !readable(u))).count();
+    let too_big = seen.len() > MAX_ITEMS || html.len() > MAX_FILE;
+    Some(Export { html, unreadable, too_big })
+}
+
+/// Replaces `path` whole or not at all, so a failed export keeps the previous file.
+pub fn save(path: &std::path::Path, html: &str) -> std::io::Result<()> {
+    let (Some(dir), Some(name)) = (path.parent(), path.file_name().and_then(|n| n.to_str())) else {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    };
+    FsDir(dir.to_owned()).write_atomic(name, html.as_bytes())
 }
 
 #[cfg(test)]
@@ -256,7 +295,7 @@ mod tests {
         assert_eq!(m.len(), 4);
         assert_eq!(m[0].title, "A & B");
         assert_eq!(m[0].url.as_deref(), Some("https://a.test/?x=1&y=2"));
-        let reparsed = parse(&export_html(&m).unwrap()).unwrap();
+        let reparsed = parse(&export_html(&m).unwrap().html).unwrap();
         assert_eq!(reparsed.items.len(), 3);
         assert!(parse("<DL><A HREF='https://a.test'>bad").is_err());
     }
@@ -279,6 +318,10 @@ mod tests {
         let long = format!("<DL><A HREF=\"https://a.test/{}\">A</A></DL>", "x".repeat(MAX_URL));
         assert_eq!(parse(&long).unwrap().skipped, 1);
         assert!(parse(&format!("<DL>{}</DL>", "<H3>f</H3>".repeat(MAX_ITEMS + 1))).is_err());
+        let nested = |n| "<DL>".repeat(n) + &"</DL>".repeat(n);
+        assert!(parse(&nested(MAX_LISTS)).is_ok());
+        assert!(parse(&nested(MAX_LISTS + 1)).is_err());
+        assert!(parse(&format!("<DL></DL>{}", " ".repeat(MAX_FILE))).is_err());
     }
 
     #[test]
@@ -290,10 +333,50 @@ mod tests {
             parent = Some(db.add_bookmark(p, parent, None, "F", 0).unwrap().id);
         }
         db.add_bookmark(p, parent, Some("https://deep.test/"), "D", 0).unwrap();
-        let html = export_html(&db.bookmarks(p).unwrap()).unwrap();
+        let html = export_html(&db.bookmarks(p).unwrap()).unwrap().html;
         assert!(html.contains("https://deep.test/"));
         assert!(parse(&html).is_ok());
         db.add_bookmark(p, parent, None, "F", 0).unwrap();
         assert_eq!(export_html(&db.bookmarks(p).unwrap()), None);
+    }
+
+    fn marks(n: usize, url: &str) -> Vec<store::Bookmark> {
+        (1..=n as Id)
+            .map(|id| store::Bookmark { id, profile_id: 1, parent_id: None, url: Some(url.into()), title: "A".into(), position: id, created_at: 0 })
+            .collect()
+    }
+
+    #[test]
+    fn an_export_says_what_the_reader_will_not_take_back() {
+        let full = export_html(&marks(MAX_ITEMS, "https://a.test/")).unwrap();
+        assert_eq!(full.notice(), "Bookmarks exported.");
+        assert_eq!(parse(&full.html).unwrap().items.len(), MAX_ITEMS);
+        let over = export_html(&marks(MAX_ITEMS + 1, "https://a.test/")).unwrap();
+        assert!(over.too_big && parse(&over.html).is_err());
+        let local = export_html(&marks(2, "file:///x")).unwrap();
+        assert_eq!(local.unreadable, 2);
+        assert!(local.html.contains("file:///x"));
+    }
+
+    #[test]
+    fn a_surplus_list_end_is_refused() {
+        assert!(parse("<DL></DL>").is_ok());
+        assert!(parse("<DL></DL></DL>").is_err());
+        assert!(parse("</DL><DL></DL>").is_err());
+    }
+
+    #[test]
+    fn saving_replaces_the_file_whole_and_leaves_nothing_behind() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("b.html");
+        std::fs::write(&file, "old").unwrap();
+        save(&file, "new").unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "new");
+        let taken = dir.path().join("taken");
+        std::fs::create_dir_all(taken.join("kept")).unwrap();
+        assert!(save(&taken, "new").is_err());
+        let mut left: Vec<_> = std::fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
+        left.sort();
+        assert_eq!(left, ["b.html", "taken"]);
     }
 }

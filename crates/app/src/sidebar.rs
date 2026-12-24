@@ -840,13 +840,11 @@ pub(crate) fn bookmark_bar(b: &Browser, cx: &mut Context<Browser>) -> Div {
                 .when(empty, |d| d.child(div().text_color(Theme::muted()).one_line("Right-click to import bookmarks from HTML"))),
         )
         .when(hidden > 0, |d| d.child(button("bar-more", format!("{hidden} more"), false).on_click(cx.listener(|b, _, w, cx| b.manage_marks(w, cx)))))
-        .child(tab_stop(icon_button("bar-new-folder", Icon::Plus, true)).tooltip(tooltip("New Folder", None)).on_click(cx.listener(|b, _, w, cx| {
+        .child(icon_button("bar-new-folder", Icon::Plus, true).tooltip(tooltip("New Folder", None)).on_click(cx.listener(|b, _, w, cx| {
             b.edit_bar(None, None, true, w, cx);
         })))
         .child(
-            tab_stop(icon_button("bar-library", Icon::Library, true))
-                .tooltip(tooltip("All Bookmarks", None))
-                .on_click(cx.listener(|b, _, w, cx| b.manage_marks(w, cx))),
+            icon_button("bar-library", Icon::Library, true).tooltip(tooltip("All Bookmarks", None)).on_click(cx.listener(|b, _, w, cx| b.manage_marks(w, cx))),
         )
 }
 

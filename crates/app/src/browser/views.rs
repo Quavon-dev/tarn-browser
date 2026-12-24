@@ -324,7 +324,7 @@ impl Browser {
         if self.model.tab(key).is_none() {
             return;
         }
-        (self.manager, self.bar.editor) = (None, None);
+        let covered = self.manager.take().is_some() | self.bar.editor.take().is_some();
         self.forget_setup_resume();
         let switched = self.model.active != Some(key);
         let _span = switched.then(|| engine::startup::span(engine::startup::TAB_SWITCH)).flatten();
@@ -414,7 +414,7 @@ impl Browser {
         if !self.overlay_open() {
             self.focus_content(window, cx);
         }
-        if switched {
+        if switched || covered {
             self.layout_changed();
             if self.active_prompt().is_some() {
                 self.prepare_prompt(window, cx);

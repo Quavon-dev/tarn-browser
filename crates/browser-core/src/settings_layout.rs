@@ -52,7 +52,7 @@ pub const PANES: [PaneInfo; 10] = [
         pane: Pane::Appearance,
         name: "Appearance",
         summary: "Theme, accent and layout.",
-        words: "theme dark light match system accent colour color logo icon mark original layout touch gestures rows design toolbar tabs top start page quick links favorites bookmarks bar",
+        words: "theme dark light match system accent colour color logo icon mark original layout touch gestures rows design toolbar tabs top start page quick links favorites always show bookmarks bar",
     },
     PaneInfo { pane: Pane::Privacy, name: "Protection", summary: "Blocking, sites and your data.", words: "privacy history clear export delete data" },
     PaneInfo {
@@ -564,7 +564,7 @@ mod tests {
         assert!(search("filter list updates").iter().any(|h| h.pane == Pane::Privacy));
         assert!(search("first-run").contains(&Hit { pane: Pane::General, fold: None }));
         assert!(search("quick links").contains(&Hit { pane: Pane::Appearance, fold: None }));
-        assert!(search("bookmarks bar").contains(&Hit { pane: Pane::Appearance, fold: None }));
+        assert!(search("always show bookmarks bar").contains(&Hit { pane: Pane::Appearance, fold: None }));
     }
 
     #[test]

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: The Tarn contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::ops::Range;
 
 use browser_core::{bookmark_html, bookmarks};
@@ -11,7 +11,7 @@ use gpui::{
 };
 use store::Id;
 use ui::{
-    controls::{button, field, tab_stop},
+    controls::{button, field},
     icon::{Icon, icon},
     text::OneLine,
     text_input::{TextInput, TextInputEvent},
@@ -32,11 +32,26 @@ pub(crate) struct Manager {
     folder: Option<Id>,
     pub selected: HashSet<Id>,
     query: Entity<TextInput>,
-    _events: Subscription,
+    _events: [Subscription; 2],
     pub moving: bool,
     cursor: usize,
     pub list: FocusHandle,
     scroll: UniformListScrollHandle,
+    nav: FocusHandle,
+    nav_cursor: usize,
+    nav_scroll: UniformListScrollHandle,
+}
+
+fn step_cursor(key: &str, cursor: usize, last: usize) -> Option<usize> {
+    match key {
+        "up" => Some(cursor.saturating_sub(1)),
+        "down" => Some((cursor + 1).min(last)),
+        "pageup" => Some(cursor.saturating_sub(10)),
+        "pagedown" => Some((cursor + 10).min(last)),
+        "home" => Some(0),
+        "end" => Some(last),
+        _ => None,
+    }
 }
 
 impl Browser {
@@ -52,11 +67,17 @@ impl Browser {
                     m.selected.clear();
                     m.moving = false;
                     m.cursor = 0;
+                    m.scroll.scroll_to_item(0, ScrollStrategy::Top);
                     cx.notify();
                 }
                 TextInputEvent::Down | TextInputEvent::Submit => w.focus(&m.list),
                 TextInputEvent::Cancel => b.close_command(w, cx),
                 _ => {}
+            }
+        });
+        let lost = cx.on_focus_lost(w, |b, w, _| {
+            if let Some(m) = b.manager.as_ref().filter(|_| b.bar.editor.is_none()) {
+                w.focus(&m.list);
             }
         });
         for view in self.views.values() {
@@ -71,11 +92,14 @@ impl Browser {
             folder: None,
             selected: HashSet::new(),
             query,
-            _events: events,
+            _events: [events, lost],
             moving: false,
             cursor: 0,
             list: cx.focus_handle().tab_stop(true),
             scroll: UniformListScrollHandle::new(),
+            nav: cx.focus_handle().tab_stop(true),
+            nav_cursor: 0,
+            nav_scroll: UniformListScrollHandle::new(),
         });
         cx.notify();
     }
@@ -116,17 +140,20 @@ impl Browser {
     }
 
     fn export_html(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        let Some(html) = bookmark_html::export_html(&self.bookmarks) else {
-            return self.show_toast("Folders are nested too deeply to export.", None, cx);
+        let Some((private, profile)) = self.model.profile() else { return };
+        let export = match self.core.export_bookmarks(private, profile) {
+            Ok(export) => export,
+            Err(message) => return self.show_toast(message, None, cx),
         };
         let dir =
             std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(std::path::PathBuf::from).unwrap_or_else(|| std::path::PathBuf::from("."));
         let path = cx.prompt_for_new_path(&dir, Some("tarn-bookmarks.html"));
         cx.spawn_in(w, async move |this, cx| {
             let Ok(Ok(Some(dest))) = path.await else { return };
-            let ok = cx.background_executor().spawn(async move { std::fs::write(&dest, html) }).await.is_ok();
+            let notice = export.notice();
+            let saved = cx.background_executor().spawn(async move { bookmark_html::save(&dest, &export.html) }).await;
             this.update_in(cx, |b, _, cx| {
-                b.show_toast(if ok { "Bookmarks exported." } else { "Could not save the HTML file." }, None, cx);
+                b.show_toast(if saved.is_ok() { notice } else { "Could not save the HTML file.".to_owned() }, None, cx);
             })
             .ok();
         })
@@ -139,6 +166,7 @@ impl Browser {
             m.selected.clear();
             m.moving = false;
             m.cursor = 0;
+            m.scroll.scroll_to_item(0, ScrollStrategy::Top);
             m.query.update(cx, |q, cx| q.set_text("", cx));
             cx.notify();
         }
@@ -224,16 +252,7 @@ impl Browser {
         let at = rows.get(cursor).map(|r| r.id);
         let parent = m.folder.and_then(|f| self.bookmarks.iter().find(|b| b.id == f)).map(|f| f.parent_id);
         let key = &event.keystroke;
-        let moved = match key.key.as_str() {
-            "up" => Some(cursor.saturating_sub(1)),
-            "down" => Some((cursor + 1).min(last)),
-            "pageup" => Some(cursor.saturating_sub(10)),
-            "pagedown" => Some((cursor + 10).min(last)),
-            "home" => Some(0),
-            "end" => Some(last),
-            _ => None,
-        };
-        if let Some(to) = moved {
+        if let Some(to) = step_cursor(&key.key, cursor, last) {
             if let Some(m) = &mut self.manager {
                 m.cursor = to;
                 m.scroll.scroll_to_item(to, ScrollStrategy::Top);
@@ -241,6 +260,7 @@ impl Browser {
             }
             return cx.stop_propagation();
         }
+        let target = at.or(m.folder).unwrap_or(0);
         let delete = key.key == "delete" || (key.key == "backspace" && key.modifiers.secondary());
         match key.key.as_str() {
             _ if delete => {
@@ -262,11 +282,87 @@ impl Browser {
                     self.toggle_selected(id, cx);
                 }
             }
+            "f10" if key.modifiers.shift => self.bar_menu(target, false, w, cx),
+            "menu" => self.bar_menu(target, false, w, cx),
+            _ => return,
+        }
+        cx.stop_propagation();
+    }
+
+    fn pick_folder(&mut self, folder: Option<Id>, cx: &mut Context<Self>) {
+        if self.manager.as_ref().is_some_and(|m| m.moving) {
+            self.move_selected(folder, cx);
+        } else {
+            self.visit_folder(folder, cx);
+        }
+    }
+
+    fn nav_key(&mut self, event: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(m) = &self.manager else { return };
+        let rows = bookmarks::folder_rows(&self.bookmarks);
+        let last = rows.len() - 1;
+        let cursor = m.nav_cursor.min(last);
+        let at = rows[cursor].0.map(|f| f.id);
+        let key = &event.keystroke;
+        if let Some(to) = step_cursor(&key.key, cursor, last) {
+            if let Some(m) = &mut self.manager {
+                m.nav_cursor = to;
+                m.nav_scroll.scroll_to_item(to, ScrollStrategy::Top);
+                cx.notify();
+            }
+            return cx.stop_propagation();
+        }
+        match key.key.as_str() {
+            "enter" | "space" if !event.is_held => self.pick_folder(at, cx),
             "f10" if key.modifiers.shift => self.bar_menu(at.unwrap_or(0), false, w, cx),
             "menu" => self.bar_menu(at.unwrap_or(0), false, w, cx),
             _ => return,
         }
         cx.stop_propagation();
+    }
+
+    fn folder_rows(&mut self, range: Range<usize>, w: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let Some(m) = &self.manager else { return Vec::new() };
+        let focused = m.nav.is_focused(w);
+        bookmarks::folder_rows(&self.bookmarks)
+            .into_iter()
+            .enumerate()
+            .skip(range.start)
+            .take(range.len())
+            .map(|(ix, (folder, depth))| {
+                let id = folder.map(|f| f.id);
+                div()
+                    .id(("mark-dest", id.unwrap_or(0) as u64))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .w_full()
+                    .h(px(36.))
+                    .pl(px(10. + depth.min(6) as f32 * 14.))
+                    .pr_2()
+                    .rounded(px(Theme::radius_row()))
+                    .border_2()
+                    .border_color(if focused && ix == m.nav_cursor { Theme::accent_text() } else { gpui::rgba(0) })
+                    .cursor_pointer()
+                    .when(id == m.folder, |d| d.bg(Theme::accent_soft()))
+                    .hover(|s| s.bg(Theme::hover()))
+                    .child(icon(Icon::Folder, 15., Theme::muted()))
+                    .child(div().flex_1().min_w_0().one_line(folder.map_or_else(|| "Bookmarks bar".to_owned(), bar_label)))
+                    .on_click(cx.listener(move |b, _, _, cx| {
+                        if let Some(m) = &mut b.manager {
+                            m.nav_cursor = ix;
+                        }
+                        b.pick_folder(id, cx);
+                    }))
+                    .drag_over::<DraggedBookmark>(|s, _, _, _| s.bg(Theme::accent_soft()))
+                    .on_drop(cx.listener(move |b, d: &DraggedBookmark, _, cx| {
+                        if d.profile == b.model.profile() {
+                            b.drop_at_end(d.id, id, cx);
+                        }
+                    }))
+                    .into_any_element()
+            })
+            .collect()
     }
 
     fn manager_rows(&mut self, range: Range<usize>, w: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -307,7 +403,7 @@ impl Browser {
                     })))
                     .child(leading)
                     .child(div().min_w_0().flex_1().one_line(title.clone()))
-                    .when_some(url, |d, s| d.child(div().flex_1().min_w_0().text_color(Theme::muted()).one_line(s)))
+                    .when_some(url, |d, s| d.child(div().flex_1().min_w_0().text_color(Theme::muted()).one_line(bookmarks::shown_url(&s))))
                     .child(div().id(("mark-more", id as u64)).px_3().child("⋮").on_click(cx.listener(move |b, _, w, cx| {
                         cx.stop_propagation();
                         b.bar_menu(id, false, w, cx);
@@ -340,43 +436,24 @@ pub(crate) fn render(b: &mut Browser, w: &mut Window, cx: &mut Context<Browser>)
     let count = m.selected.len();
     let total = rows.len();
 
-    let mut under: HashMap<Option<Id>, Vec<&store::Bookmark>> = HashMap::new();
-    for r in b.bookmarks.iter().filter(|r| r.url.is_none()) {
-        under.entry(r.parent_id).or_default().push(r);
-    }
-    let mut nav = div().id("mark-nav").w(px(238.)).flex_none().h_full().overflow_y_scroll().p_2();
-    let mut stack = vec![(None, 0usize, String::from("Bookmarks bar"))];
-    while let Some((id, depth, title)) = stack.pop() {
-        stack.extend(under.remove(&id).into_iter().flatten().rev().map(|f| (Some(f.id), depth + 1, bar_label(f))));
-        nav = nav.child(
-            tab_stop(div().id(("mark-dest", id.unwrap_or(0) as u64)))
-                .flex()
-                .items_center()
-                .gap_2()
-                .pl(px(10. + depth.min(6) as f32 * 14.))
-                .pr_2()
-                .h(px(36.))
-                .rounded(px(Theme::radius_row()))
-                .cursor_pointer()
-                .when(id == folder, |d| d.bg(Theme::accent_soft()))
-                .hover(|s| s.bg(Theme::hover()))
-                .child(icon(Icon::Folder, 15., Theme::muted()))
-                .child(div().flex_1().min_w_0().one_line(title))
-                .on_click(cx.listener(move |b, _, _, cx| {
-                    if b.manager.as_ref().is_some_and(|m| m.moving) {
-                        b.move_selected(id, cx);
-                    } else {
-                        b.visit_folder(id, cx);
-                    }
-                }))
-                .drag_over::<DraggedBookmark>(|s, _, _, _| s.bg(Theme::accent_soft()))
-                .on_drop(cx.listener(move |b, d: &DraggedBookmark, _, cx| {
-                    if d.profile == b.model.profile() {
-                        b.drop_at_end(d.id, id, cx);
-                    }
-                })),
+    let folders_shown = bookmarks::folder_rows(&b.bookmarks).len();
+    m.nav_cursor = m.nav_cursor.min(folders_shown - 1);
+    let nav = div()
+        .id("mark-nav")
+        .track_focus(&m.nav)
+        .w(px(238.))
+        .flex_none()
+        .h_full()
+        .flex()
+        .flex_col()
+        .p_2()
+        .on_key_down(cx.listener(|b, e, w, cx| b.nav_key(e, w, cx)))
+        .child(
+            uniform_list("mark-folders", folders_shown, cx.processor(|b, range, w, cx| b.folder_rows(range, w, cx)))
+                .track_scroll(m.nav_scroll.clone())
+                .flex_1()
+                .min_h_0(),
         );
-    }
     let list = if total == 0 {
         div().p_4().text_color(Theme::muted()).child("No bookmarks here.").into_any_element()
     } else {

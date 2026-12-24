@@ -550,8 +550,8 @@ pub(crate) enum WindowStart {
     Private,
     Burner,
     Agent(Option<Id>),
-    /// The regular space of this id, so that what opens there stays in its profile.
-    Space(Id),
+    /// The regular space of this id, or else of this profile, so that what opens there stays in it.
+    Space(Id, Id),
 }
 
 impl Browser {
@@ -865,7 +865,7 @@ impl Browser {
         let back = browser.model.spaces.get(restore).map(|s| (s.private, s.space.id));
         let restore = match start {
             WindowStart::Saved => Some(restore),
-            WindowStart::Space(id) => browser.model.spaces.iter().position(|s| !s.private && s.space.id == id),
+            WindowStart::Space(id, profile) => browser.model.regular_space(id, profile),
             WindowStart::Private => browser.model.private_space(&browser.core),
             WindowStart::Burner => browser.model.open_burner(&browser.core).inspect(|_| browser.burner_return = back),
             WindowStart::Agent(profile) => {

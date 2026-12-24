@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: The Tarn contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use store::{Bookmark, Id, Store};
 
@@ -61,27 +61,66 @@ pub fn listed<'a>(bookmarks: &'a [Bookmark], folder: Option<Id>, query: &str) ->
         .collect()
 }
 
+/// The manager's folder pane: the root, then every folder under its parent, with its depth.
+pub fn folder_rows(bookmarks: &[Bookmark]) -> Vec<(Option<&Bookmark>, usize)> {
+    let mut under: HashMap<Option<Id>, Vec<&Bookmark>> = HashMap::new();
+    for b in bookmarks.iter().filter(|b| b.url.is_none()) {
+        under.entry(b.parent_id).or_default().push(b);
+    }
+    let mut rows = Vec::new();
+    let mut stack = vec![(None, 0)];
+    while let Some((folder, depth)) = stack.pop() {
+        rows.push((folder, depth));
+        let id = folder.map(|f: &Bookmark| f.id);
+        stack.extend(under.remove(&id).into_iter().flatten().rev().map(|f| (Some(f), depth + 1)));
+    }
+    rows
+}
+
+/// An address as a list shows it: without a user name, the end of a long host kept.
+pub fn shown_url(url: &str) -> String {
+    let (host, rest) = crate::command::history_detail(url);
+    if host.is_empty() { crate::text::bounded_url(url) } else { host + &rest }
+}
+
 /// An address the editor may save: a web page, or the one the bookmark already holds.
 pub fn accepts_url(url: &str, old: Option<&str>) -> bool {
     old == Some(url) || url::Url::parse(url).is_ok_and(|u| matches!(u.scheme(), "http" | "https") && u.has_host())
 }
 
-/// A copied or cut bookmark. The store reuses ids, so the creation time tells a replacement apart.
-#[derive(Clone, Copy, Debug)]
-pub struct Clip {
-    pub profile: (bool, Id),
-    pub cut: bool,
+/// One bookmark as the user saw it. The store reuses ids, so the creation time tells a replacement apart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Seen {
     id: Id,
     created_at: i64,
 }
 
+impl Seen {
+    pub fn of(mark: &Bookmark) -> Self {
+        Seen { id: mark.id, created_at: mark.created_at }
+    }
+
+    /// Its id, while that still names the same bookmark.
+    pub fn id(&self, bookmarks: &[Bookmark]) -> Option<Id> {
+        bookmarks.iter().any(|b| Seen::of(b) == *self).then_some(self.id)
+    }
+}
+
+/// A copied or cut bookmark.
+#[derive(Clone, Copy, Debug)]
+pub struct Clip {
+    pub profile: (bool, Id),
+    pub cut: bool,
+    seen: Seen,
+}
+
 impl Clip {
     pub fn new(profile: (bool, Id), mark: &Bookmark, cut: bool) -> Self {
-        Clip { profile, cut, id: mark.id, created_at: mark.created_at }
+        Clip { profile, cut, seen: Seen::of(mark) }
     }
 
     pub fn source(&self, bookmarks: &[Bookmark]) -> Option<Id> {
-        bookmarks.iter().any(|b| b.id == self.id && b.created_at == self.created_at).then_some(self.id)
+        self.seen.id(bookmarks)
     }
 
     pub fn can_paste(&self, profile: (bool, Id), bookmarks: &[Bookmark], dest: Option<Id>) -> bool {
@@ -95,6 +134,62 @@ impl Clip {
             Some(source) => store.copy_bookmark_tree(profile.1, source, dest, at).is_ok(),
             None => false,
         }
+    }
+}
+
+/// Writes what an editor holds, unless its bookmark or folder is no longer the one it opened on.
+pub fn save(store: &Store, profile_id: Id, target: Option<Seen>, parent: Option<Seen>, title: &str, url: Option<&str>, at: i64) -> Result<(), store::Error> {
+    store.batch(|db| {
+        let marks = db.bookmarks(profile_id)?;
+        let current = |seen: Seen| seen.id(&marks).ok_or(store::Error::Invalid("bookmark"));
+        let parent = parent.map(current).transpose()?;
+        match target.map(current).transpose()? {
+            Some(id) => db.edit_bookmark(profile_id, id, title, url),
+            None => db.add_bookmark(profile_id, parent, url, title, at).map(drop),
+        }
+    })
+}
+
+/// What a delete question was about: the chosen rows and everything that goes with them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Doomed {
+    chosen: HashSet<Id>,
+    seen: HashSet<Seen>,
+}
+
+impl Doomed {
+    pub fn new(bookmarks: &[Bookmark], ids: &HashSet<Id>) -> Self {
+        let chosen: HashSet<Id> = bookmarks.iter().filter(|b| ids.contains(&b.id)).map(|b| b.id).collect();
+        let inside = grow(bookmarks, chosen.clone());
+        Doomed { chosen, seen: bookmarks.iter().filter(|b| inside.contains(&b.id)).map(Seen::of).collect() }
+    }
+
+    /// How many bookmarks and folders the delete removes.
+    pub fn len(&self) -> usize {
+        self.seen.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.seen.is_empty()
+    }
+
+    /// The chosen rows that are still the ones asked about, to ask again with.
+    pub fn chosen(&self, bookmarks: &[Bookmark]) -> HashSet<Id> {
+        self.seen.iter().filter(|s| self.chosen.contains(&s.id)).filter_map(|s| s.id(bookmarks)).collect()
+    }
+
+    /// Deletes nothing and returns false when what would go differs from what was asked about.
+    pub fn delete(&self, store: &Store, profile_id: Id) -> Result<bool, store::Error> {
+        store.batch(|db| {
+            let marks = db.bookmarks(profile_id)?;
+            if Doomed::new(&marks, &self.chosen) != *self {
+                return Ok(false);
+            }
+            for id in ordered(&marks, &self.chosen) {
+                db.delete_bookmark(id)?;
+            }
+            Ok(true)
+        })
     }
 }
 
@@ -116,11 +211,6 @@ fn grow(bookmarks: &[Bookmark], mut inside: HashSet<Id>) -> HashSet<Id> {
     }
 }
 
-/// How many bookmarks and folders deleting `ids` removes.
-pub fn contents(bookmarks: &[Bookmark], ids: &HashSet<Id>) -> usize {
-    grow(bookmarks, bookmarks.iter().filter(|b| ids.contains(&b.id)).map(|b| b.id).collect()).len()
-}
-
 /// `ids` in their saved order.
 pub fn ordered(bookmarks: &[Bookmark], ids: &HashSet<Id>) -> Vec<Id> {
     bookmarks.iter().filter(|b| ids.contains(&b.id)).map(|b| b.id).collect()
@@ -136,15 +226,6 @@ pub fn move_many(store: &Store, profile_id: Id, ids: &[Id], dest: Option<Id>) ->
         }
         for id in ids {
             db.move_bookmark(*id, dest)?;
-        }
-        Ok(())
-    })
-}
-
-pub fn delete_many(store: &Store, profile_id: Id, ids: &HashSet<Id>) -> Result<(), store::Error> {
-    store.batch(|db| {
-        for id in ordered(&db.bookmarks(profile_id)?, ids) {
-            db.delete_bookmark(id)?;
         }
         Ok(())
     })
@@ -425,8 +506,9 @@ mod tests {
         assert_eq!(titles(&db, p, Some(f)), Vec::<String>::new());
         move_many(&db, p, &[a, b], Some(f)).unwrap();
         let marks = db.bookmarks(p).unwrap();
-        assert_eq!(contents(&marks, &HashSet::from([f, a, 999])), 3);
-        delete_many(&db, p, &HashSet::from([f, a])).unwrap();
+        let doomed = Doomed::new(&marks, &HashSet::from([f, a, 999]));
+        assert_eq!(doomed.len(), 3);
+        assert!(doomed.delete(&db, p).unwrap());
         assert_eq!(titles(&db, p, None), ["c"]);
     }
 
@@ -502,6 +584,52 @@ mod tests {
             db.add_bookmark(p, None, None, "X", 0).unwrap();
         }
         assert_eq!(bar_items(&db.bookmarks(p).unwrap()).len(), 33);
+    }
+
+    #[test]
+    fn a_replaced_bookmark_is_neither_saved_over_nor_deleted() {
+        let (db, p) = store();
+        let old = db.add_bookmark(p, None, Some("https://a.test/"), "A", 1).unwrap();
+        let seen = Seen::of(&old);
+        let doomed = Doomed::new(&db.bookmarks(p).unwrap(), &HashSet::from([old.id]));
+        db.delete_bookmark(old.id).unwrap();
+        let new = db.add_bookmark(p, None, Some("https://b.test/"), "B", 2).unwrap();
+        assert_eq!(new.id, old.id);
+        assert!(save(&db, p, Some(seen), None, "X", Some("https://x.test/"), 3).is_err());
+        assert!(!doomed.delete(&db, p).unwrap());
+        assert!(doomed.chosen(&db.bookmarks(p).unwrap()).is_empty());
+        assert_eq!(titles(&db, p, None), ["B"]);
+        save(&db, p, Some(Seen::of(&new)), None, "C", Some("https://c.test/"), 3).unwrap();
+        assert_eq!(titles(&db, p, None), ["C"]);
+    }
+
+    #[test]
+    fn a_folder_that_changed_since_the_question_is_asked_about_again() {
+        let (db, p) = store();
+        let folder = db.add_bookmark(p, None, None, "F", 1).unwrap().id;
+        let child = page(&db, p, Some(folder), "a");
+        let ask = || Doomed::new(&db.bookmarks(p).unwrap(), &HashSet::from([folder]));
+        let before = ask();
+        page(&db, p, Some(folder), "b");
+        assert!(!before.delete(&db, p).unwrap());
+        assert_eq!(ask().len(), 3);
+        let before = ask();
+        db.move_bookmark(child, None).unwrap();
+        assert!(!before.delete(&db, p).unwrap());
+        assert_eq!(db.bookmarks(p).unwrap().len(), 3);
+        assert!(ask().delete(&db, p).unwrap());
+        assert_eq!(titles(&db, p, None), ["a"]);
+    }
+
+    #[test]
+    fn the_folder_pane_nests_and_shows_addresses_without_their_user() {
+        let marks = [mark(1, None, None), mark(4, None, None), mark(2, Some(1), None), mark(3, Some(1), Some("https://a.test/"))];
+        assert_eq!(
+            folder_rows(&marks).iter().map(|(f, depth)| (f.map(|f| f.id), *depth)).collect::<Vec<_>>(),
+            [(None, 0), (Some(1), 1), (Some(2), 2), (Some(4), 1)]
+        );
+        assert_eq!(shown_url("https://bank.com@evil.test/x\u{202e}y"), "evil.test/x%E2%80%AEy");
+        assert_eq!(shown_url("javascript:1"), "javascript:1");
     }
 
     fn mark(id: Id, parent_id: Option<Id>, url: Option<&str>) -> Bookmark {

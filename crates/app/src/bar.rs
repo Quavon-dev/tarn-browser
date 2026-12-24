@@ -26,8 +26,8 @@ pub(crate) struct State {
 
 pub(crate) struct Editor {
     profile: (bool, Id),
-    id: Option<Id>,
-    parent: Option<Id>,
+    seen: Option<bookmarks::Seen>,
+    parent: Option<bookmarks::Seen>,
     name: Entity<TextInput>,
     url: Option<Entity<TextInput>>,
     _events: Vec<Subscription>,
@@ -59,6 +59,11 @@ impl Browser {
             let (title, url) = self.bookmark_target(None).unwrap_or_default();
             (title, Some(url))
         };
+        let seen_of = |id: Option<Id>| id.and_then(|id| self.bookmarks.iter().find(|m| m.id == id)).map(bookmarks::Seen::of);
+        let (seen, parent_seen) = (seen_of(id), seen_of(parent));
+        if parent.is_some() && parent_seen.is_none() {
+            return;
+        }
         if self.manager.is_none() {
             self.close_command(w, cx);
         }
@@ -86,7 +91,12 @@ impl Browser {
             host.focus();
         }
         w.focus(&name.focus_handle(cx));
-        self.bar.editor = Some(Editor { profile, id, parent, name, url, _events: events, error: None });
+        events.push(cx.on_focus_lost(w, |b, w, cx| {
+            if let Some(e) = &b.bar.editor {
+                w.focus(&e.name.focus_handle(cx));
+            }
+        }));
+        self.bar.editor = Some(Editor { profile, seen, parent: parent_seen, name, url, _events: events, error: None });
         cx.notify();
     }
 
@@ -95,6 +105,7 @@ impl Browser {
             return;
         }
         self.reveal_page(w, cx);
+        self.prepare_prompt(w, cx);
         if let Some(m) = &self.manager {
             w.focus(&m.list);
         }
@@ -107,16 +118,13 @@ impl Browser {
         }
         let title = e.name.read(cx).text().trim().to_owned();
         let url = e.url.as_ref().map(|u| u.read(cx).text().trim().to_owned());
-        let old = self.bookmarks.iter().find(|m| Some(m.id) == e.id).and_then(|m| m.url.as_deref());
+        let old = self.bookmarks.iter().find(|m| Some(bookmarks::Seen::of(m)) == e.seen).and_then(|m| m.url.as_deref());
         let store = self.store(e.profile.0);
         let error = if url.as_deref().is_some_and(|u| !bookmarks::accepts_url(u, old)) {
             Some("Enter a full web address, starting with http:// or https://.")
         } else if title.is_empty() && url.is_none() {
             Some("Enter a name.")
-        } else if match e.id {
-            Some(id) => store.edit_bookmark(e.profile.1, id, &title, url.as_deref()).is_err(),
-            None => store.add_bookmark(e.profile.1, e.parent, url.as_deref(), &title, browser_core::now()).is_err(),
-        } {
+        } else if bookmarks::save(store, e.profile.1, e.seen, e.parent, &title, url.as_deref(), browser_core::now()).is_err() {
             Some("This bookmark or its folder no longer exists.")
         } else {
             None
@@ -155,7 +163,7 @@ impl Browser {
             let private = profile.0 || matches!(how, BarAction::Private);
             let start = match self.model.current_space() {
                 _ if private => crate::browser::WindowStart::Private,
-                Some(space) => crate::browser::WindowStart::Space(space.space.id),
+                Some(space) => crate::browser::WindowStart::Space(space.space.id, space.space.profile_id),
                 None => return,
             };
             return cx.defer(move |cx| {
@@ -188,19 +196,26 @@ impl Browser {
 
     pub(crate) fn ask_delete(&mut self, ids: HashSet<Id>, w: &mut Window, cx: &mut Context<Self>) {
         let Some(profile) = self.model.profile() else { return };
-        let total = bookmarks::contents(&self.bookmarks, &ids);
+        let doomed = bookmarks::Doomed::new(&self.bookmarks, &ids);
+        let total = doomed.len();
         let message = match self.bookmarks.iter().find(|m| ids.len() == 1 && ids.contains(&m.id)) {
             _ if total == 0 => return,
             Some(m) if total == 1 => format!("Delete “{}”?", bar_label(m)),
             Some(m) => format!("Delete “{}” and everything in it, {total} items in all?", bar_label(m)),
             None => format!("Delete {total} bookmarks and folders?"),
         };
-        self.confirm(&message, "Delete", w, cx, move |b, _, cx| {
+        self.confirm(&message, "Delete", w, cx, move |b, w, cx| {
             if b.model.profile() != Some(profile) {
                 return;
             }
-            if bookmarks::delete_many(b.store(profile.0), profile.1, &ids).is_err() {
-                b.show_toast("Could not delete those bookmarks.", None, cx);
+            match doomed.delete(b.store(profile.0), profile.1) {
+                Ok(true) => {}
+                Ok(false) => {
+                    b.reload_bookmarks(cx);
+                    let ids = doomed.chosen(&b.bookmarks);
+                    return b.ask_delete(ids, w, cx);
+                }
+                Err(_) => b.show_toast("Could not delete those bookmarks.", None, cx),
             }
             if let Some(m) = &mut b.manager {
                 m.selected.retain(|id| !ids.contains(id));
@@ -216,7 +231,7 @@ pub(crate) fn render_editor(b: &mut Browser, w: &mut Window, cx: &mut Context<Br
         b.close_editor(w, cx);
     }
     let e = b.bar.editor.as_ref()?;
-    let title = match (e.id, &e.url) {
+    let title = match (e.seen, &e.url) {
         (None, Some(_)) => "Add Page",
         (Some(_), Some(_)) => "Edit Bookmark",
         (Some(_), None) => "Rename Folder",

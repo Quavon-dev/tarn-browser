@@ -480,6 +480,15 @@ impl<D: WebsiteData> Core<D> {
         Ok(import_bar(&self.disk, profile_id, parsed))
     }
 
+    /// A profile's bookmarks as a file, which a private space never writes to disk.
+    pub fn export_bookmarks(&self, private: bool, profile_id: Id) -> Result<crate::bookmark_html::Export, &'static str> {
+        if private {
+            return Err("A private space does not export its bookmarks.");
+        }
+        let marks = self.disk.bookmarks(profile_id).map_err(|_| "Could not read the bookmarks.")?;
+        crate::bookmark_html::export_html(&marks).ok_or("Folders are nested too deeply to export.")
+    }
+
     /// Writes the next batch of `pending` into `profile_id`; false once nothing is left to write
     /// now: all of it is in, a batch failed, the profile stopped taking imported data or its
     /// history was cleared since the import began. Between calls the window gets on with its work.
@@ -870,6 +879,8 @@ mod tests {
         }
         assert!(core.disk.bookmarks(lockdown).unwrap().is_empty());
         assert_eq!(core.import_html(false, normal, &parsed).map(|r| r.map(|o| o.imported)), Ok(Ok(1)));
+        assert!(core.export_bookmarks(false, normal).unwrap().html.contains("https://a.test/"));
+        assert!(core.export_bookmarks(true, private).is_err());
     }
 
     fn visits(n: usize) -> Option<import::Result<Parsed<Visit>>> {
