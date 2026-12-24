@@ -152,6 +152,22 @@ struct Tests {
         try check(try await request("fill") as? Bool == false, "no saved login on registration")
         _ = try await request("inspect")
         try check(try await request("new") as? Bool == true, "generated password")
+        for tag in ["form method=post", "div"] {
+            _ = try await page("""
+                document.getElementById('signup')?.remove();
+                document.body.insertAdjacentHTML('beforeend', '<\(tag) id=signup><p><input id=mail1 type=email></p><p><input id=now type=password ' +
+                    'autocomplete=current-password hidden></p><p><input id=one type=password autocomplete=new-password></p>' +
+                    '<p><input id=two type=password autocomplete=new-password></p></\(tag.prefix(4).trimmingCharacters(in: .whitespaces))>');
+                """)
+            for start in ["mail1", "one", "two"] {
+                _ = try await page("one.value=two.value=''; \(start).focus()")
+                let info = try await request("inspect") as? [String: NSNumber]
+                try check(info?["fresh"] == true && info?["hasPassword"] == true, "sign-up from \(start)")
+                try check(try await request("new") as? Bool == true, "generated password from \(start)")
+                try check(try await page("one.value==='test-only' && two.value==='test-only' && now.value===''") as? Bool == true, "password and confirmation")
+            }
+        }
+        _ = try await page("document.getElementById('signup').remove()")
         _ = try await page("document.getElementById('email').focus()")
         let email = try await request("inspect") as? [String: NSNumber]
         try check(email?["hasPassword"]?.boolValue == false, "username only step")

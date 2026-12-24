@@ -62,11 +62,13 @@ const login = e => e instanceof HTMLInputElement && ['text', 'email', 'tel'].inc
 const password = e => e instanceof HTMLInputElement && e.type === 'password' &&
     !auto(e).some(v => v === 'one-time-code' || v.startsWith('cc-')) && !/otp|pin.code|verification.code/i.test(e.name);
 if (!login(field) && !password(field)) return false;
+const isNew = e => auto(e).includes('new-password');
 // Some sign-in cards use nested divs and a JS button instead of a form.
 // Pair only a unique adjacent login and password in the same small card.
 // Do not scan the document, join unrelated forms or cross a dialog boundary.
 function controls() {
     if (form) return Array.from(formValue('elements'));
+    const apart = e => e.form || e.closest('form, dialog, [role=dialog], [role=form]') !== field.closest('form, dialog, [role=dialog], [role=form]');
     let box = field.parentElement;
     for (let depth = 0; box && box !== document.body && depth < 5; depth++, box = box.parentElement) {
         const inputs = box.getElementsByTagName('input');
@@ -74,9 +76,11 @@ function controls() {
         if (inputs.length > 1) {
             const pair = Array.from(inputs).filter(e => (login(e) || password(e)) && visible(e));
             if (pair.length > 1) {
-                if (pair.length !== 2 || !login(pair[0]) || !password(pair[1]) ||
-                    pair.some(e => e.form || e.closest('form, dialog, [role=dialog], [role=form]') !==
-                        field.closest('form, dialog, [role=dialog], [role=form]'))) break;
+                if (pair.some(apart)) break;
+                // A sign-up card: a new password, its confirmation and at most one login.
+                const secrets = pair.filter(password);
+                if (secrets.length > 1 && secrets.every(isNew) && pair.length - secrets.length < 2) return pair;
+                if (pair.length !== 2 || !login(pair[0]) || !password(pair[1])) break;
                 const a = pair[0].getBoundingClientRect(), b = pair[1].getBoundingClientRect();
                 if (b.top < a.bottom - 2 || b.top - a.bottom > 160 ||
                     Math.abs(a.left - b.left) > Math.min(a.width, b.width) / 3) break;
@@ -90,10 +94,9 @@ function controls() {
 const candidates = controls();
 const users = candidates.filter(e => login(e) && visible(e));
 const secrets = candidates.filter(e => password(e) && visible(e));
-const fresh = auto(field).includes('new-password') ||
-    (login(field) && secrets.some(e => auto(e).includes('new-password')));
+const fresh = isNew(field) || (login(field) && secrets.some(isNew));
 const user = login(field) ? field : (users.length === 1 ? users[0] : null);
-const pass = password(field) ? field : (secrets.length === 1 ? secrets[0] : null);
+const targets = fresh ? secrets.filter(isNew) : password(field) ? [field] : secrets.length === 1 ? secrets : [];
 const r = field.getBoundingClientRect();
 // A weak reference to a JS wrapper can disappear during the biometric
 // prompt. Tag the exact nodes in this isolated world only. No DOM attributes,
@@ -102,13 +105,14 @@ const mark = Symbol.for('tarn.local-password-field');
 const identity = e => e ? (e[mark] ??= Symbol()) : null;
 if (operation === 'inspect') {
     globalThis.tarnFields = {nonce, field:identity(field), form:identity(form), user:identity(user),
-        pass:identity(pass), fresh, href:location.href, x:r.x, y:r.y};
-    return {x:r.x, y:r.y, w:r.width, h:r.height, width:innerWidth, height:innerHeight, fresh, hasPassword:!!pass};
+        targets:targets.map(identity), fresh, href:location.href, x:r.x, y:r.y};
+    return {x:r.x, y:r.y, w:r.width, h:r.height, width:innerWidth, height:innerHeight, fresh, hasPassword:targets.length > 0};
 }
 const previous = globalThis.tarnFields;
 delete globalThis.tarnFields;
 if (!previous || previous.nonce !== nonce || previous.field !== identity(field) ||
-    previous.form !== identity(form) || previous.user !== identity(user) || previous.pass !== identity(pass) ||
+    previous.form !== identity(form) || previous.user !== identity(user) ||
+    previous.targets.length !== targets.length || targets.some((e, i) => previous.targets[i] !== identity(e)) ||
     previous.href !== location.href || previous.fresh !== fresh || Math.abs(previous.x-r.x) > 3 ||
     Math.abs(previous.y-r.y) > 3 || (fresh && operation !== 'new')) return false;
 const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
@@ -121,11 +125,14 @@ if (user && username) {
     if (user.value && user.value !== username) return false;
     if (!user.value) put(user,username);
 }
-if (!pass) return !!user && !!username;
-if (!password(pass) || !visible(pass) || pass.form !== form || !safeForm() ||
-    (!form && user && (!controls().includes(pass) || !visible(user) || user.form)) ||
-    focused() !== field || field.form !== form || pass.getRootNode() !== field.getRootNode() ||
-    !visible(field) || location.href !== previous.href || !secret ||
-    (auto(pass).includes('new-password') && operation !== 'new')) return false;
-put(pass,secret);
+if (!targets.length) return !!user && !!username;
+// Checked before each field, since the page's own listeners run in between.
+for (const pass of targets) {
+    if (!password(pass) || !visible(pass) || pass.form !== form || !safeForm() ||
+        (!form && (!controls().includes(pass) || (user && (!visible(user) || user.form)))) ||
+        focused() !== field || field.form !== form || pass.getRootNode() !== field.getRootNode() ||
+        !visible(field) || location.href !== previous.href || !secret ||
+        (isNew(pass) && operation !== 'new')) return false;
+    put(pass,secret);
+}
 return true;
