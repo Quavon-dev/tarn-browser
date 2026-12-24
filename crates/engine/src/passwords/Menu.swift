@@ -106,7 +106,7 @@ final class PasswordMenu: NSObject {
             let label = NSTextField(labelWithString: title)
             label.font = .systemFont(ofSize: colours.body, weight: .medium)
             label.lineBreakMode = .byTruncatingMiddle
-            label.textColor = add ? colours.accent : colours.text
+            label.textColor = colours.text
             label.frame = NSRect(x: 36, y: 6, width: width - 62, height: 21)
             item.addSubview(label)
             rows.addSubview(item)

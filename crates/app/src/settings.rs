@@ -21,7 +21,7 @@ use ui::motion::fade_in;
 use ui::text::OneLine;
 use ui::text::bounded_title;
 use ui::text_input::{TextInput, TextInputEvent};
-use ui::theme::{ACCENTS, TEXT, TEXT_HEADING, TEXT_SMALL, TEXT_TINY, Theme};
+use ui::theme::{ACCENTS, Secure, TEXT, TEXT_HEADING, TEXT_SMALL, TEXT_TINY, Theme};
 
 use crate::browser::Browser;
 
@@ -1784,8 +1784,8 @@ pub(crate) fn saved_profile(browser: &gpui::WeakEntity<Browser>, cx: &gpui::App)
 
 pub(crate) fn password_colours() -> [f32; 18] {
     let mut values = [0.; 18];
-    let panel = Theme::panel();
-    let palette = [panel, Theme::text(), Theme::muted(), Theme::accent_text(), Theme::selected()];
+    let panel = Secure::surface();
+    let palette = [panel, Secure::text(), Secure::muted(), Secure::accent(), Secure::hover()];
     for (slot, colour) in values.as_chunks_mut::<3>().0.iter_mut().zip(palette) {
         let blend = |fg: f32, bg: f32| fg * colour.a + bg * (1. - colour.a);
         slot.copy_from_slice(&[blend(colour.r, panel.r), blend(colour.g, panel.g), blend(colour.b, panel.b)]);

@@ -2,8 +2,8 @@
 
 Enable **Settings › Protection › Passwords › AutoFill
 passwords** in a saved profile. Click a username or password field, choose a login and approve
-with Touch ID or the Mac login password. The menu takes its colours, corner radius and font
-sizes from the current browser theme. The editor and file chooser use AppKit. A new-password
+with Touch ID or the Mac login password. The menu's fill, corner radius and font sizes follow the
+browser theme; its text, icons and highlight keep Tarn's fixed security colours. The editor and file chooser use AppKit. A new-password
 field offers generation. For a manually typed login use **Add a login…** or **Manage…**.
 
 ## Data flow and limits
