@@ -262,8 +262,9 @@ WebView2 plan and are kept for the security mapping; where they disagree, this s
    site storage stays until then. Delete Everything on a profile that keeps its store clears
    cookies, cache and the storage of the sites its open tabs show; storage of other sites stays
    (no CEF call clears all origins). Clear Site Data reaches storage only through an open tab of
-   the same store. Request contexts of closed private spaces stay in memory until quit. A profile
-   folder Chromium cannot write leaves its tabs blank without a notice.
+   the same store, so it clears the store of the tab in front and not those of other spaces with
+   their own sign-ins; its notice names the space. Request contexts of closed private spaces stay in
+   memory until quit. A profile folder Chromium cannot write leaves its tabs blank without a notice.
 4. Profiles that share a store have their own Shield in their tabs; requests of service workers
    follow the Shield of the profile that opened the store first.
 

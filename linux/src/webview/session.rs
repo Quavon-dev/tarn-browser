@@ -142,10 +142,10 @@ fn clear_then(key: &StoreKey, done: impl FnOnce() + Send + 'static) {
     }
 }
 
-/// Removes every kind of stored data of `host` and the sites below it from the profile's open
-/// store, then reports how many records went.
+/// Removes every kind of stored data of `host` and the sites below it from the store, then reports
+/// how many records went.
 pub fn clear_site(key: &StoreKey, host: &str, done: impl FnOnce(usize) + 'static) {
-    let Some(manager) = SESSIONS.with_borrow(|sessions| sessions.get(key).cloned()).and_then(|s| s.website_data_manager()) else { return done(0) };
+    let Some(manager) = acquire(key).and_then(|s| s.website_data_manager()) else { return done(0) };
     let host = host.trim_end_matches('.').to_ascii_lowercase();
     let remover = manager.clone();
     manager.fetch(WebsiteDataTypes::all(), None::<&gio::Cancellable>, move |records| {

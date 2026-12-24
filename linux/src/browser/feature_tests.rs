@@ -1419,7 +1419,13 @@ fn clearing_site_data_forgets_its_zaps_and_reports_what_went() {
     visit(&mut b, key, "https://news.test/");
     let profile = b.model.profile().unwrap().1;
     b.core.disk.zap_element(profile, "news.test", "div.ad").unwrap();
-    assert!(b.clear_site("news.test").is_some(), "the tab's store is named");
+    let mut draft = b.new_space_draft();
+    draft.separate = true;
+    assert!(b.save_space(&draft));
+    let own = crate::data::StoreKey::parse(&b.store_prop(b.model.active.unwrap())).unwrap();
+    b.switch_space(0);
+    let shared = crate::data::StoreKey::parse(&b.store_prop(key)).unwrap();
+    assert_eq!(b.clear_site("news.test"), [shared, own], "every store of the profile is named");
     assert!(b.core.disk.zapped_elements(profile).unwrap().is_empty());
     b.site_cleared("news.test", 2);
     assert_eq!(b.notice, Some(Notice::Message("Cleared stored data for news.test.".into())));

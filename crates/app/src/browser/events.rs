@@ -1251,7 +1251,8 @@ impl Browser {
         self.clear_site(key, host, cx);
     }
 
-    /// Removes every WebKit data type of `host` in the tab's store, then reloads the tab.
+    /// Removes every data type of `host` in the stores of the tab's profile, then reloads the tab.
+    /// On Windows only in the tab's own store: Chromium clears storage through an open tab of a store.
     pub(crate) fn clear_site(&mut self, key: TabKey, host: String, cx: &mut Context<Self>) {
         let mut kept_certificate = false;
         if let Some(profile_id) = self.profile_of(key).filter(|_| !key.private) {
@@ -1267,20 +1268,20 @@ impl Browser {
             }
         }
         let Some(rt) = self.profile_of(key).and_then(|p| self.loaded(key.private, p)) else { return };
-        let store = self.space_store(key);
         #[cfg(feature = "chromium")]
-        if store.is_none() {
-            self.clear_chromium_site(&rt.own_store, &host);
-        }
-        let Some(data) = rt.data_of(store.as_deref()) else { return };
+        self.clear_chromium_site(&rt.own_store, &host);
+        let stores: Vec<_> = if cfg!(windows) { rt.data_of(self.space_store(key).as_deref()).into_iter().collect() } else { rt.stores().collect() };
+        let limited = stores.len() < rt.stores().count();
+        let space = self.model.space_of(&self.core, key).filter(|_| limited).map(|s| s.space.name.clone());
         let this = cx.entity().downgrade();
         let mut async_cx = cx.to_async();
-        data.clear_site_data(&host.clone(), move |count| {
+        let cleared = host.clone();
+        let done = browser_core::site::summed(stores.len(), move |count| {
             this.update(&mut async_cx, |b, cx| {
-                let message = match (kept_certificate, count) {
-                    (true, _) => format!("Cleared stored data for {host}, but the certificate trusted for it is still kept."),
-                    (false, 0) => format!("{host} had no stored data."),
-                    (false, _) => format!("Cleared stored data for {host}."),
+                let message = if kept_certificate {
+                    format!("Cleared stored data for {host}, but the certificate trusted for it is still kept.")
+                } else {
+                    browser_core::site::cleared_notice(&host, count, space.as_deref())
                 };
                 b.notify_offer(key, message, None);
                 b.reload_view(key, false);
@@ -1288,5 +1289,9 @@ impl Browser {
             })
             .ok();
         });
+        for data in stores {
+            let done = done.clone();
+            data.clear_site_data(&cleared, move |count| done(count));
+        }
     }
 }
