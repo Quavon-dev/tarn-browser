@@ -3126,7 +3126,7 @@ fn content(ui: Ui) -> View {
     view()
         .flex_col()
         .flex_1()
-        .rounded(px(Theme::radius_page()))
+        .rounded(move || px(if ui.snap.with(|s| s.fullscreen) { 0. } else { Theme::radius_page() }))
         .overflow_hidden()
         .bg(move || if bare() { rgba(0) } else { Theme::page() })
         .border_1()

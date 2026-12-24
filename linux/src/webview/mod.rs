@@ -259,8 +259,14 @@ impl State {
         self.content.replace(None);
         if let Some(old) = self.view.replace(None) {
             old.stop_loading();
-            if old.parent().is_some() {
-                self.container().remove(&old);
+            if let Some(parent) = old.parent() {
+                if parent.is::<gtk::GraphicsOffload>() {
+                    if parent.parent().is_some() {
+                        self.container().remove(&parent);
+                    }
+                } else {
+                    self.container().remove(&old);
+                }
             }
         }
     }
@@ -470,7 +476,10 @@ fn attach_when_sized(state: &Rc<State>, web: &WebView) {
             return glib::ControlFlow::Continue;
         }
         if current {
-            container.append(&web);
+            let offload = gtk::GraphicsOffload::new(Some(&web));
+            offload.set_hexpand(true);
+            offload.set_vexpand(true);
+            container.append(&offload);
         }
         glib::ControlFlow::Break
     });
