@@ -48,17 +48,29 @@ enum SafariExport {
             try? stream.close()
             if let unpack, unpack.isRunning { unpack.terminate() }
         }
-        var bytes = Data()
-        while let chunk = try stream.read(upToCount: 32768), !chunk.isEmpty {
-            guard bytes.count <= maxBytes - chunk.count else { throw PasswordFailure.tooLarge }
-            bytes.append(chunk)
-        }
-        if let unpack {
-            unpack.waitUntilExit()
-            guard unpack.terminationReason == .exit && unpack.terminationStatus == 0 else {
-                throw PasswordFailure.archive
+        // One buffer at full size, so no growth or chunk leaves a copy that cannot be wiped.
+        var bytes = Data(count: maxBytes + 1)
+        var used = 0
+        do {
+            while true {
+                let count = bytes.withUnsafeMutableBytes { Darwin.read(stream.fileDescriptor, $0.baseAddress! + used, $0.count - used) }
+                if count < 0 && errno == EINTR { continue }
+                guard count >= 0 else { throw PasswordFailure.invalid }
+                if count == 0 { break }
+                used += count
+                guard used <= maxBytes else { throw PasswordFailure.tooLarge }
             }
+            if let unpack {
+                unpack.waitUntilExit()
+                guard unpack.terminationReason == .exit && unpack.terminationStatus == 0 else {
+                    throw PasswordFailure.archive
+                }
+            }
+        } catch {
+            bytes.resetBytes(in: 0..<used)
+            throw error
         }
+        bytes.count = used
         return bytes
     }
 

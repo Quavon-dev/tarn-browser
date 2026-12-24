@@ -120,6 +120,16 @@ pub fn export(bytes: &[u8]) -> Result<Export, ExportError> {
     layout.map(|_| found).ok_or(ExportError::Invalid)
 }
 
+/// Grows into a new allocation, so the old one is wiped.
+fn push(cell: &mut Zeroizing<String>, c: char) {
+    if cell.capacity() - cell.len() < c.len_utf8() {
+        let mut grown = Zeroizing::new(String::with_capacity(2 * cell.capacity() + 32));
+        grown.push_str(cell);
+        *cell = grown;
+    }
+    cell.push(c);
+}
+
 /// The next record. The first separator outside quotes is the file's; quoted cells may hold line breaks.
 fn record(rest: &mut Peekable<Chars>, delimiter: &mut Option<char>) -> Result<Vec<Zeroizing<String>>, ExportError> {
     let (mut row, mut cell, mut quoted) = (Vec::new(), Zeroizing::new(String::new()), false);
@@ -133,9 +143,9 @@ fn record(rest: &mut Peekable<Chars>, delimiter: &mut Option<char>) -> Result<Ve
                 quoted = true;
                 loop {
                     match rest.next() {
-                        Some('"') if rest.next_if_eq(&'"').is_some() => cell.push('"'),
+                        Some('"') if rest.next_if_eq(&'"').is_some() => push(&mut cell, '"'),
                         Some('"') => break,
-                        Some(c) if cell.len() < MAX_CELL => cell.push(c),
+                        Some(c) if cell.len() < MAX_CELL => push(&mut cell, c),
                         _ => return Err(ExportError::Invalid),
                     }
                 }
@@ -151,21 +161,21 @@ fn record(rest: &mut Peekable<Chars>, delimiter: &mut Option<char>) -> Result<Ve
                 row.push(cell);
                 return Ok(row);
             }
-            Some(c) if !quoted && c != '"' => cell.push(c),
+            Some(c) if !quoted && c != '"' => push(&mut cell, c),
             Some(_) => return Err(ExportError::Invalid),
         }
     }
 }
 
 fn columns(header: &[Zeroizing<String>]) -> Option<[usize; 3]> {
-    let names: Vec<String> = header.iter().map(|name| name.trim().to_lowercase()).collect();
+    let names: Vec<_> = header.iter().map(|name| Zeroizing::new(name.trim().to_lowercase())).collect();
     let places = COLUMNS.map(|known| names.iter().enumerate().filter(|(_, n)| known.contains(&n.as_str())).map(|(ix, _)| ix).collect::<Vec<_>>());
     if let [&[site], &[username], &[password]] = places.each_ref().map(Vec::as_slice) {
         return Some([site, username, password]);
     }
     // Only Apple's exports end with OTPAuth, so names Tarn does not know are read in Apple's order,
     // unless one it does know stands elsewhere: a swap would show a password as a username.
-    let apple = matches!(names.len(), 5 | 6) && names.last().is_some_and(|n| n == "otpauth");
+    let apple = matches!(names.len(), 5 | 6) && names.last().is_some_and(|n| n.as_str() == "otpauth");
     let agrees = places.iter().zip(APPLE_ORDER).all(|(found, ix)| found.iter().all(|f| *f == ix));
     (apple && agrees).then_some(APPLE_ORDER)
 }
@@ -289,6 +299,8 @@ mod tests {
             assert_eq!(read(&text), Ok((vec![login("https://a.test u", "p,;")], 0)));
         }
         assert_eq!(read(HEADER), Ok((vec![], 0)));
+        let long = "ж€a".repeat(600);
+        assert_eq!(read(&format!("{HEADER}x,https://a.test,u,{long},,\n")), Ok((vec![login("https://a.test u", &long)], 0)));
     }
 
     #[test]

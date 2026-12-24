@@ -38,7 +38,7 @@ struct Tests {
         let login = Login("https://example.test", "one two")
         try check(login?.origin == "https://example.test" && login?.name == "one two", "origin and username")
         try check(login.flatMap { Login(key: $0.key) } == login, "identity")
-        let sample = "Title,URL,Username,Password\nx,https://example.test,one,тест\n"
+        let sample = "Title,URL,Username,Password\n" + String(repeating: "x,https://example.test,one,тест\n", count: 5000)
         let export = try SafariExport.parse(Data(sample.utf8))
         try check(export.skipped == 2 && export.logins.count == 1, "row counts")
         try check(export.logins[0].login.name == "one" && export.logins[0].password == sample, "row bytes")
@@ -63,6 +63,11 @@ struct Tests {
             try Data("invalid".utf8).write(to: file, options: .atomic)
             try check(bytes == Data(sample.utf8), "CSV and ZIP are read once")
         }
+        try Data(count: SafariExport.maxBytes + 1).write(to: input)
+        do {
+            _ = try SafariExport.snapshot(input)
+            throw Failure.check("accepted a table over the limit")
+        } catch PasswordFailure.tooLarge {}
         let vault = Vault(id: UUID().uuidString)
         try check(!vault.takesImport, "no import without the app's rule")
         PasswordRules.mayImport = { $0.pointee == 0 ? 1 : 0 }
