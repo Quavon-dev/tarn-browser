@@ -264,13 +264,10 @@ pub fn sort_folder(store: &Store, profile_id: Id, bookmarks: &[Bookmark], folder
 
 /// Another browser's toolbar folder, left at the top level or inside an import's folder.
 pub fn imported_toolbars(bookmarks: &[Bookmark]) -> Vec<Id> {
+    let imports: HashSet<Id> = bookmarks.iter().filter(|r| r.parent_id.is_none() && r.title.starts_with("Imported from ")).map(|r| r.id).collect();
     bookmarks
         .iter()
-        .filter(|m| {
-            m.url.is_none()
-                && crate::bookmark_html::toolbar(&m.title)
-                && m.parent_id.is_none_or(|p| bookmarks.iter().any(|r| r.id == p && r.parent_id.is_none() && r.title.starts_with("Imported from ")))
-        })
+        .filter(|m| m.url.is_none() && crate::bookmark_html::toolbar(&m.title) && m.parent_id.is_none_or(|p| imports.contains(&p)))
         .map(|m| m.id)
         .collect()
 }
@@ -279,18 +276,13 @@ pub fn imported_toolbars(bookmarks: &[Bookmark]) -> Vec<Id> {
 pub fn restore_toolbar(store: &Store, profile_id: Id) -> Result<(), store::Error> {
     store.batch(|db| {
         let all = db.bookmarks(profile_id)?;
-        for id in imported_toolbars(&all) {
-            let parent = all.iter().find(|m| m.id == id).and_then(|m| m.parent_id);
-            for child in all.iter().filter(|m| m.parent_id == Some(id)) {
-                db.move_bookmark(child.id, None)?;
-            }
-            for folder in [Some(id), parent].into_iter().flatten() {
-                if !db.bookmarks(profile_id)?.iter().any(|m| m.parent_id == Some(folder)) {
-                    db.delete_bookmark(folder)?;
-                }
-            }
+        let bars: HashSet<Id> = imported_toolbars(&all).into_iter().collect();
+        for child in all.iter().filter(|m| m.parent_id.is_some_and(|p| bars.contains(&p))) {
+            db.move_bookmark(child.id, None)?;
         }
-        Ok(())
+        let kept: HashSet<Id> = all.iter().filter(|m| !bars.contains(&m.id)).filter_map(|m| m.parent_id).collect();
+        let imports: HashSet<Id> = all.iter().filter(|m| bars.contains(&m.id)).filter_map(|m| m.parent_id).collect();
+        bars.iter().chain(imports.difference(&kept)).try_for_each(|id| db.delete_bookmark(*id))
     })
 }
 
@@ -528,8 +520,15 @@ mod tests {
         let root = db.add_bookmark(p, None, None, "Imported from Arc", 0).unwrap().id;
         let bar = db.add_bookmark(p, Some(root), None, "Bookmarks Bar", 0).unwrap().id;
         page(&db, p, Some(bar), "a");
+        let mixed = db.add_bookmark(p, None, None, "Imported from Chrome", 0).unwrap().id;
+        page(&db, p, Some(mixed), "beside");
+        let second = db.add_bookmark(p, Some(mixed), None, "Bookmarks Bar", 0).unwrap().id;
+        page(&db, p, Some(second), "b");
+        let own = db.add_bookmark(p, None, None, "Mine", 0).unwrap().id;
+        db.add_bookmark(p, Some(own), None, "Bookmarks Bar", 0).unwrap();
         restore_toolbar(&db, p).unwrap();
-        assert_eq!(titles(&db, p, None), ["a"]);
+        assert_eq!(titles(&db, p, None), ["Imported from Chrome", "Mine", "a", "b"]);
+        assert_eq!((titles(&db, p, Some(mixed)), titles(&db, p, Some(own))), (vec!["beside".to_owned()], vec!["Bookmarks Bar".to_owned()]));
     }
 
     #[test]
