@@ -1,6 +1,6 @@
 # Tarn for Linux
 
-The Linux desktop app (plan `docs/nsh-plan.md` P2): a Native Shell (NSH 0.5.0) shell in Rust over
+The Linux desktop app (plan `docs/nsh-plan.md` P2): a Native Shell (NSH 0.11.0) shell in Rust over
 `browser-core`, with Tarn's own `tarn.webview` component on the distribution's WebKitGTK 6.0. It is
 its own Cargo workspace, so NSH stays out of the root workspace and `Cargo.lock`.
 

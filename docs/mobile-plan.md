@@ -1009,7 +1009,7 @@ Not run in this pass: `Medium_Phone_API_36.1` (the emulator had 344 MB free and 
   device build; job `android` on `ubuntu-24.04`, in parallel, runs `cargo clippy --target
   aarch64-linux-android` with the runner's NDK (`$ANDROID_NDK_HOME`, API 28 clang; lib and bin targets
   only, because `nsh-testing`'s QuickJS bindings do not build for Android), the arm64-only debug APK
-  (`android/build.sh` with nsh 0.5.0's Linux CLI from its release archive, SHA-256 checked) and the
+  (`android/build.sh` with nsh 0.11.0's Linux CLI from its release archive, SHA-256 checked) and the
   host unit tests (`testDebugUnitTest`); job `nsh-shared` on `ubuntu-24.04`. `release.yml` splits its
   iOS and Android builds the same way. No secrets. Each command was run locally on macOS (macOS 27,
   NDK 28.2; the APK from a fresh nsh install; `nsh-shared` in an `ubuntu:24.04` container); the
@@ -1194,16 +1194,15 @@ toolbar choice yet (`docs/port-backlog.md`). The sidebar shows no agent or updat
 control is a desktop-only listener (threat model S22), and the App Store and Google Play install updates.
 The profile menu has no New Profile…, since the mobile clients make profiles only in the space card.
 In the Mac layout, Ctrl+Tab and Ctrl+Shift+Tab show the recent-tab switcher strip shared with Linux
-(`tarn_nsh_shared::switcher`). Gap: NSH 0.5.0 reports no key release, so letting go of Ctrl cannot
-switch; Return or a click switches, Esc cancels, and 800 ms without another press switches to the
+(`tarn_nsh_shared::switcher`). Gap: NSH 0.11.0 reports a key release only to the focused view and its ancestors, not to the app, so
+letting go of Ctrl does not switch; Return or a click switches, Esc cancels, and 800 ms without another press switches to the
 selected tab. The Touch layout keeps its Tabs panel.
-The Change Icon… picker takes an emoji in a text field: NSH 0.5.0 has no call that opens the system
+The Change Icon… picker takes an emoji in a text field: NSH 0.11.0 has no call that opens the system
 emoji keyboard or the Emoji & Symbols palette, which the macOS picker offers.
 
-Gaps (NSH 0.5.0): iPadOS lists no hardware-keyboard shortcut in the ⌘-hold overlay or the menu bar, since
-`nsh-platform-ios` matches keys in `pressesBegan` and registers no `UIKeyCommand` or menu builder;
-Android delivers no secondary click as a context-menu event, so tab menus open with a long press there.
-NSH 0.5.0's press events carry no pointer type, and its iOS long-press timer runs for a trackpad press as
+Gaps (NSH 0.11.0): iPadOS lists no hardware-keyboard shortcut in the ⌘-hold overlay or the menu bar, since
+`nsh-platform-ios` registers `UIKeyCommand`s only for Tab and builds no menu.
+NSH 0.11.0's press events carry no pointer type, and its iOS long-press timer runs for a trackpad press as
 well, so the sidebar tells a held trackpad click from a held finger by whether the pointer hovers the row:
 a hovered row opens its tab on a long press, an unhovered one opens the menu. A hovering Apple Pencil
 therefore also opens the tab. The Settings window is a card inside the app's surface, since separate OS
@@ -1211,7 +1210,7 @@ windows are desktop-only in NSH. For the same reason a tab dragged out of the wi
 of its own (a temporary or a full one, Settings › Browsing › Tabs on the desktop clients), and the mobile Settings have
 no such row.
 The Profile pane's Shield card offers Flip, Change Design and Share Card but no Save as Image: NSH
-0.5.0's save dialog answers at once with no path on iOS and Android (`nsh_core::file_dialog`), and the
+0.11.0 has no save dialog on iOS and Android (`nsh_core::file_dialog`), and the
 mobile workspace has no SVG rasterizer to make the PNG the desktop clients save. Share Card hands the
 card to the system share sheet, whose Save to Files (iOS) or a target app (Android) keeps a copy.
 The hung-page card's Reload gives the tab a new view; on Android every WebView shares the app's one
@@ -1219,9 +1218,9 @@ renderer process, and `WebViewRenderProcess.terminate()` would end every tab's p
 that keeps that renderer busy can stay hung after Reload until it lets go. iOS has no public call that
 ends one `WKWebView`'s content process; the new view gets whichever process WebKit picks.
 Sidebar tab rows and tiles drag (to reorder, pin, tile, file into a folder or a group) with a trackpad
-or mouse only: NSH 0.5.0 has pans but no lift-to-drag interaction, a long press already opens the tab's
-menu, and a finger pan on a row would take the list's scrolling; a touch user pins, tiles and groups
-from the menu. A pan reports only its start and end, so no insertion line follows the pointer while
+or mouse only: they use pans, a long press already opens the tab's menu, and a finger pan on a row would
+take the list's scrolling; a touch user pins, tiles and groups from the menu. A finger drag over NSH
+0.11.0's `drag_value` is not built yet (`docs/port-backlog.md`, "Drag bookmarks in the sidebar"). A pan reports only its start and end, so no insertion line follows the pointer while
 dragging, as it does on macOS.
 
 Stable full releases dispatch protected iOS and Android store jobs (`docs/release.md`, "Store submission").

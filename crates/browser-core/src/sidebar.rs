@@ -600,7 +600,7 @@ impl Pan {
     }
 }
 
-/// A `Pan` fed by wheel events that carry no touch phases (NSH 0.5 on Linux): the first event
+/// A `Pan` fed by wheel events that carry no touch phases (NSH 0.11 on Linux): the first event
 /// after a pause of `SWIPE_GAP` starts a gesture, and such a pause ends it (`paused`).
 #[derive(Clone, Copy, Debug)]
 pub struct WheelPan {

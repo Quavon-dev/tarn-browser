@@ -20,7 +20,7 @@ TARN_DATA_DIR="$(mktemp -d)" cargo run -p app -- https://example.com     # open 
 installer and signing: [`docs/windows-plan.md`](windows-plan.md).
 
 **Linux, iOS and Android** each have their own Cargo workspace on [Native Shell](https://nsh.dev/)
-0.5.0:
+0.11.0:
 
 | Directory | What |
 |---|---|

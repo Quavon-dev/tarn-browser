@@ -42,7 +42,7 @@ request helps more than opening a second one for the same problem.
 - Rust through [rustup](https://rustup.rs); the version is pinned in `rust-toolchain.toml` and
   installed on first use, with clippy and rustfmt.
 - [`cargo-deny`](https://github.com/EmbarkStudios/cargo-deny) for the licence and advisory check.
-- For Linux, iOS and Android: Docker, [Native Shell](https://nsh.dev/) 0.5.0, the Android SDK, NDK
+- For Linux, iOS and Android: Docker, [Native Shell](https://nsh.dev/) 0.11.0, the Android SDK, NDK
   and JDK 17+, as described in the README. The Linux app links the distribution's WebKitGTK 6.0
   and GTK 4; the Fedora 43 container in `linux/docker/` has them. Gradle 8.14.3 is fetched by
   `mobile/android/gradle.sh`.

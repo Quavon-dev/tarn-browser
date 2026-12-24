@@ -60,7 +60,7 @@ private process the shell shows only the private space and "Close Private Space"
 
 ```sh
 cd mobile/android
-./build.sh                                   # nsh 0.5.0 on PATH, ANDROID_HOME, rustup with the Android targets
+./build.sh                                   # nsh 0.11.0 on PATH, ANDROID_HOME, rustup with the Android targets
 adb install -r host/build/outputs/apk/debug/tarn-android-debug.apk
 adb shell "run-as de.quavon.tarn sh -c 'echo localhost:8771 > /data/user/0/de.quavon.tarn/debug-proxy'"
 openssl req -x509 -newkey rsa:2048 -nodes -days 7 -subj /CN=public.test \
