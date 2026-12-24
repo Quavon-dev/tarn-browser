@@ -179,7 +179,7 @@ private final class Passwords {
                     close()
                     return nil
                 }
-                if menu.key(event.keyCode) { return nil }
+                if menu.key(event.keyCode, at: event.timestamp) { return nil }
             }
             if active != nil { close() }
             return event

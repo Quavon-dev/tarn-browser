@@ -296,9 +296,10 @@ struct Tests {
             let origin = "https://accounts.example.test"
             let logins = ["alex@example.test","work@example.test"].compactMap { Login(origin,$0) }
             var choice:Int?
+            let start = ProcessInfo.processInfo.systemUptime
             let menu = PasswordMenu(parent:parent,field:NSRect(x:120,y:550,width:330,height:42),
                 origin:origin,accounts:logins,fresh:false,colours:palette){choice=$0}
-            try check(!menu.key(36) && choice == nil, "no default selection")
+            try check(!menu.key(36, at: start) && choice == nil, "no default selection")
             func press(_ type: NSEvent.EventType) -> NSEvent {
                 NSEvent.mouseEvent(
                     with: type, location: NSPoint(x: 60, y: 60), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
@@ -308,7 +309,8 @@ struct Tests {
             let row = menu.window.contentView?.hitTest(NSPoint(x: 60, y: 60)) as? NSButton
             row?.mouseDown(with: press(.leftMouseDown))
             try check(row != nil && choice == nil, "a press right after the menu appears")
-            try check(menu.key(125) && menu.key(36) && choice == 0, "keyboard selection")
+            try check(menu.key(125, at: start) && menu.key(36, at: start) && choice == nil, "Return right after the menu appears")
+            try check(menu.key(36, at: start + 60) && choice == 0, "keyboard selection")
             let card = menu.window.contentView!
             card.layoutSubtreeIfNeeded()
             try check(card.bounds.width == 330 && card.bounds.height == 140, "compact card")

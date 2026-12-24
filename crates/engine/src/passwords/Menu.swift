@@ -24,9 +24,10 @@ struct Palette {
 private final class Suggestion: NSButton {
     var hover: (() -> Void)?
     private let shown = ProcessInfo.processInfo.systemUptime
+    func settled(at time: TimeInterval) -> Bool { time - shown >= 0.3 }
     // The second press of a double-click on the page must not pick a row that just appeared.
     override func mouseDown(with event: NSEvent) {
-        if event.timestamp - shown >= 0.3 { super.mouseDown(with: event) }
+        if settled(at: event.timestamp) { super.mouseDown(with: event) }
     }
     override func hitTest(_ point: NSPoint) -> NSView? {
         frame.contains(point) ? self : nil
@@ -135,7 +136,7 @@ final class PasswordMenu: NSObject {
         selected = i
         buttons[i].layer?.backgroundColor = colour.selection.cgColor
     }
-    func key(_ code: UInt16) -> Bool {
+    func key(_ code: UInt16, at time: TimeInterval) -> Bool {
         if code == 125 || code == 126 {
             let next =
                 selected == -1
@@ -146,7 +147,7 @@ final class PasswordMenu: NSObject {
             return true
         }
         if code == 36 && selected >= 0 {
-            choose(selected)
+            if buttons[selected].settled(at: time) { choose(selected) }
             return true
         }
         return false
