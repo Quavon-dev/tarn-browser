@@ -507,17 +507,24 @@ fn a_video_in_picture_in_picture_brings_its_tab_back_while_another_tab_plays() {
     let music = left_playing(&mut shell, "https://music.test/", false);
     let video = left_playing(&mut shell, "https://video.test/", true);
     assert_eq!(shell.player.tab(), Some(music));
-    let polled = shell.poll_media();
-    let asked = polled.iter().find_map(|e| match e {
-        Effect::Command(k, "readMedia", args) if *k == video => Some(seq(args)),
-        _ => None,
-    });
-    let answer =
-        json!({ "seq": asked.expect("the video's tab is asked too"), "url": "https://video.test/", "text": r#"{"playing":true,"title":"","pip":false}"# });
-    shell.event(video, "mediaState", &answer, 3);
+    let back_in_page = |shell: &mut TestShell, key: TabKey, url: &str| {
+        let polled = shell.poll_media();
+        let asked = polled.iter().find_map(|e| match e {
+            Effect::Command(k, "readMedia", args) if *k == key => Some(seq(args)),
+            _ => None,
+        });
+        let seq = asked.expect("the video's tab is asked too");
+        shell.event(key, "mediaState", &json!({ "seq": seq, "url": url, "text": r#"{"playing":true,"title":"","pip":false}"# }), 3);
+    };
+    back_in_page(&mut shell, video, "https://video.test/");
     assert_eq!(active(&shell), video, "back in its page, its tab shows");
 
     let video = left_playing(&mut shell, "https://video.test/2", true);
+    let here = active(&shell);
+    back_in_page(&mut shell, video, "https://video.test/2");
+    assert_eq!(active(&shell), here, "at most once a minute");
+
+    let video = left_playing(&mut shell, "https://video.test/3", true);
     shell.close_or_unload(video);
     shell.settle_media(None);
     assert!(shell.poll_media().iter().all(|e| !matches!(e, Effect::Command(k, ..) if *k == video)), "a closed tab is not asked");

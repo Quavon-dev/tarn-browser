@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Media in a real WebKit view: a page plays while one of its elements does, also with another
-//! element paused, and stops once all are; the Picture in Picture window's button back to the tab
-//! reaches the shell. It opens a window and plays a quiet tone, so it runs only when asked:
+//! element paused, and stops once all are. The UI delegate answers the call WebKit makes for the
+//! Picture in Picture window's button back to the tab; the test makes that call itself, with no video
+//! in Picture in Picture. It opens a window and plays a quiet tone, so it runs only when asked:
 //! `cargo test -p engine --test media_playing -- --ignored`.
 
 #[cfg(target_os = "macos")]

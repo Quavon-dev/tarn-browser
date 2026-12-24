@@ -59,7 +59,7 @@ pub struct MiniPlayer {
     pub(crate) player: browser_core::media::Player,
     auto_pip: browser_core::media::AutoPip,
     poll: Option<Task<()>>,
-    /// A tab whose video came back from Picture in Picture by its button, to show on the next frame.
+    /// A Chromium tab whose video came back from Picture in Picture, to show on the next frame.
     returned: Option<TabKey>,
     ending: RefCell<Ending>,
     /// The chat of a Meet call whose tab the card shows (S37), and the field to answer it.
@@ -84,7 +84,9 @@ impl Browser {
             this.update(cx, |b, cx| {
                 if b.same_view(key, &weak) {
                     let state = MediaState::parse(&raw);
-                    if b.mini_player.auto_pip.returned(key, state.as_ref()) {
+                    let back = b.mini_player.auto_pip.returned(key, state.as_ref());
+                    // WebKit sends `PictureInPictureReturn` instead.
+                    if back && b.views.get(&key).is_some_and(|v| v.is_chromium()) && b.mini_player.auto_pip.may_show(Instant::now()) {
                         b.mini_player.returned = Some(key);
                         cx.notify();
                     }
@@ -161,8 +163,12 @@ impl Browser {
         self.await_meet(key, weak, rx, cx);
     }
 
+    /// The tabs to ask again after `POLL`; a WebKit tab only while it is the player's, since the
+    /// engine itself tells when its video returns.
     fn media_due(&self) -> Vec<TabKey> {
-        self.mini_player.auto_pip.due(&self.mini_player.player)
+        let player = &self.mini_player.player;
+        let chromium = |k: &TabKey| self.views.get(k).is_some_and(|v| v.is_chromium());
+        self.mini_player.auto_pip.due(player).into_iter().filter(|k| player.polls() && player.tab() == Some(*k) || chromium(k)).collect()
     }
 
     /// One timer while a tab is due; none otherwise.
@@ -202,14 +208,14 @@ impl Browser {
         tabs
     }
 
-    /// Shows the tab whose video its Picture in Picture window sent back, with Tarn in front.
+    /// Shows the tab whose video came back from Picture in Picture, without raising Tarn.
     pub(crate) fn show_returned_media(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(key) = self.mini_player.returned.take() {
-            cx.defer_in(window, move |b, window, cx| b.show_media_tab(key, window, cx));
+            cx.defer_in(window, move |b, window, cx| b.open_media_tab(key, window, cx));
         }
     }
 
-    /// Shows `key` with Tarn in front.
+    /// Shows the tab whose Picture in Picture window's button the user pressed, with Tarn in front.
     pub(crate) fn show_media_tab(&mut self, key: TabKey, window: &mut Window, cx: &mut Context<Self>) {
         window.activate_window();
         self.open_media_tab(key, window, cx);

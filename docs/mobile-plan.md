@@ -479,7 +479,8 @@ decisions come from `browser_core::tarn_ext`.
 - **Gap: the Picture in Picture window's return button on iOS.** WebKit reports it only through the
   private UI delegate call `_webViewFullscreenMayReturnToInline:`, which macOS answers
   (`engine::Event::PictureInPictureReturn`) and an App Store app may not. The shell sees a return only
-  in the next `mediaState`, once WebKit has taken the video back into the page.
+  in the next `mediaState`, once WebKit has taken the video back into the page, and shows the tab for
+  it at most once a minute (`AutoPip::may_show`).
 - **Gap: playing media on Android.** Android has no isolated world that runs as the user's gesture, so the
   `media` command's `play` is refused where the page's media needs one (`setMediaPlaybackRequiresUserGesture`);
   pause and seek work.

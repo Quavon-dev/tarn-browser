@@ -54,7 +54,7 @@ impl<D: Platform> Shell<D> {
                 Some(state) if state.playing => self.audible.insert(key),
                 _ => self.audible.remove(&key),
             };
-            if self.auto_pip.returned(key, state.as_ref()) {
+            if self.auto_pip.returned(key, state.as_ref()) && self.auto_pip.may_show(std::time::Instant::now()) {
                 self.activate(key);
             }
             self.player.answer(key, state);

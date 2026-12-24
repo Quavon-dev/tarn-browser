@@ -6,7 +6,7 @@
 //! while `AutoPip::due` names it, so nothing ticks while nothing plays or floats.
 
 use std::collections::HashSet;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use engine::page_scripts::MediaCommand;
 
@@ -15,6 +15,8 @@ use crate::tabs::TabKey;
 
 /// How often a shell asks the shown tab for its media while it plays.
 pub const POLL: Duration = Duration::from_secs(2);
+/// The least time between two tabs shown because polling saw their video leave Picture in Picture.
+const SHOW_EVERY: Duration = Duration::from_secs(60);
 /// What the mini-player's back and forward buttons skip, in seconds.
 pub const SKIP: f64 = 15.;
 
@@ -123,6 +125,7 @@ pub struct AutoPip {
     entered: HashSet<TabKey>,
     screen: Vec<TabKey>,
     in_pip: HashSet<TabKey>,
+    shown: Option<Instant>,
 }
 
 impl AutoPip {
@@ -157,6 +160,8 @@ impl AutoPip {
     /// `key`'s media answered `state`: true when a video in Picture in Picture, moved there by
     /// Tarn or by the page, came back still playing, as the Picture in Picture window's button to
     /// return does, so its tab should show. Closing that window pauses the video, which shows nothing.
+    /// A shell whose engine sends `PictureInPictureReturn` shows the tab on that event alone; any
+    /// other asks `may_show` first.
     pub fn returned(&mut self, key: TabKey, state: Option<&MediaState>) -> bool {
         match state {
             Some(state) if state.pip => {
@@ -165,6 +170,15 @@ impl AutoPip {
             }
             state => (self.entered.remove(&key) | self.in_pip.remove(&key)) && state.is_some_and(|s| s.back),
         }
+    }
+
+    /// Whether a tab may show for a return only polling saw: at most once in `SHOW_EVERY`.
+    pub fn may_show(&mut self, now: Instant) -> bool {
+        let may = self.shown.is_none_or(|at| now.saturating_duration_since(at) >= SHOW_EVERY);
+        if may {
+            self.shown = Some(now);
+        }
+        may
     }
 
     /// The tabs a shell asks for their media again after `POLL`: the one `player` shows while it
@@ -242,6 +256,14 @@ mod tests {
         let mut pip = AutoPip::default();
         assert!(!pip.answered(key(1), "pip", false));
         assert!(!pip.returned(key(1), Some(&MediaState { back: false, ..state(true, "Song").unwrap() })));
+    }
+
+    #[test]
+    fn a_return_only_polling_saw_shows_a_tab_once_a_minute() {
+        let (mut pip, now) = (AutoPip::default(), Instant::now());
+        assert!(pip.may_show(now));
+        assert!(!pip.may_show(now + SHOW_EVERY / 2), "within the minute");
+        assert!(pip.may_show(now + SHOW_EVERY), "a refused one does not push the next back");
     }
 
     #[test]
