@@ -501,7 +501,7 @@ impl<D: WebsiteData> Core<D> {
         }
         let mut report = Report {
             history: read.history_added.or_else(|| read.history.map(|r| r.and_then(|p| import_history(&self.disk, profile_id, &p)))),
-            bookmarks: read.bookmarks.map(|r| r.and_then(|p| import_bar(&self.disk, profile_id, &p))),
+            bookmarks: read.bookmarks.map(|r| r.and_then(|p| import_bookmarks(&self.disk, profile_id, browser.name(), &p))),
             spaces: read.sidebar.map(|r| r.and_then(|p| import_sidebar(&self.disk, profile_id, browser.name(), &p))),
             cookies: None,
         };
