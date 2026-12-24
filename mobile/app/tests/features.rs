@@ -490,8 +490,18 @@ fn a_video_floats_beside_a_paused_one_only_once_its_page_said_it_plays() {
     assert_eq!((&args["mode"], &args["playing"]), (&json!("enter"), &json!(true)));
 }
 
+/// `key` leaves the screen: the requests its page still has to answer, for its media and to float its video.
+fn leave(shell: &mut TestShell, key: TabKey) -> (u64, u64) {
+    shell.activate(key);
+    shell.settle_pip();
+    shell.new_tab(None);
+    let asked = shell.settle_media(Some(key));
+    let left = shell.settle_pip();
+    (seq(command(&asked, "readMedia").unwrap()), seq(command(&left, "pictureInPicture").unwrap()))
+}
+
 #[test]
-fn every_pane_of_a_split_left_is_asked_for_its_media_before_its_video_floats() {
+fn only_the_pane_with_the_focus_of_a_split_left_is_asked_for_its_media() {
     let (_dir, mut shell) = open();
     shell.set_wide(true);
     visit(&mut shell, "https://video.test/", "Video");
@@ -507,60 +517,44 @@ fn every_pane_of_a_split_left_is_asked_for_its_media_before_its_video_floats() {
     shell.activate(away);
     let mut left = shell.settle_media(Some(b));
     left.extend(shell.settle_pip());
-    let asked = |name: &str| -> Vec<(TabKey, u64)> {
+    let asked = |name: &str| -> Vec<TabKey> {
         left.iter()
             .filter_map(|e| match e {
-                Effect::Command(k, n, args) if *n == name => Some((*k, seq(args))),
+                Effect::Command(k, n, _) if *n == name => Some(*k),
                 _ => None,
             })
             .collect()
     };
-    let (media, pip) = (asked("readMedia"), asked("pictureInPicture"));
-    assert_eq!((media.len(), pip.len()), (2, 2), "each pane once");
-    let seq_of = |all: &[(TabKey, u64)]| all.iter().find(|(k, _)| *k == video).unwrap().1;
-    shell.event(video, "mediaState", &json!({ "seq": seq_of(&media), "url": "https://video.test/", "text": r#"{"playing":true,"title":""}"# }), 3);
-    let again = shell.event(video, "pictureInPicture", &json!({ "seq": seq_of(&pip), "url": "https://video.test/", "text": "paused" }), 3);
-    assert_eq!(command(&again, "pictureInPicture").expect("the pane without the focus floats too")["playing"], json!(true));
+    assert_eq!((asked("readMedia"), asked("pictureInPicture")), (vec![b], vec![video, b]));
 }
 
 #[test]
-fn a_video_in_picture_in_picture_brings_its_tab_back_while_another_tab_plays() {
+fn only_the_tab_the_mini_player_shows_playing_is_polled() {
     let (_dir, mut shell) = open();
-    let left_playing = |shell: &mut TestShell, url: &str, pip: bool| {
-        visit(shell, url, "Media");
-        let key = active(shell);
-        shell.settle_pip();
-        shell.new_tab(None);
-        let asked = shell.settle_media(Some(key));
-        shell.settle_pip();
+    let mut left_playing = |url: &str, pip: bool| {
+        visit(&mut shell, url, "Media");
+        let key = active(&shell);
+        let (media_seq, _) = leave(&mut shell, key);
         let text = json!({ "playing": true, "title": "", "pip": pip }).to_string();
-        shell.event(key, "mediaState", &json!({ "seq": seq(command(&asked, "readMedia").unwrap()), "url": url, "text": text }), 3);
+        shell.event(key, "mediaState", &json!({ "seq": media_seq, "url": url, "text": text }), 3);
         key
     };
-    let music = left_playing(&mut shell, "https://music.test/", false);
-    let video = left_playing(&mut shell, "https://video.test/", true);
-    assert_eq!(shell.player.tab(), Some(music));
-    let back_in_page = |shell: &mut TestShell, key: TabKey, url: &str| {
-        let polled = shell.poll_media();
-        let asked = polled.iter().find_map(|e| match e {
-            Effect::Command(k, "readMedia", args) if *k == key => Some(seq(args)),
-            _ => None,
-        });
-        let seq = asked.expect("the video's tab is asked too");
-        shell.event(key, "mediaState", &json!({ "seq": seq, "url": url, "text": r#"{"playing":true,"title":"","pip":false,"back":true}"# }), 3);
+    let video = left_playing("https://video.test/", true);
+    let other = left_playing("https://other.test/", true);
+    let polled = shell.poll_media();
+    assert!(polled.iter().all(|e| !matches!(e, Effect::Command(k, ..) if *k == other)), "a video in Picture in Picture beside it is not");
+    let answer = |shell: &mut TestShell, seq: u64, pip: bool| {
+        let text = json!({ "playing": true, "title": "", "pip": pip, "back": true }).to_string();
+        shell.event(video, "mediaState", &json!({ "seq": seq, "url": "https://video.test/", "text": text }), 3);
     };
-    back_in_page(&mut shell, video, "https://video.test/");
+    answer(&mut shell, seq(command(&polled, "readMedia").unwrap()), false);
     assert_eq!(active(&shell), video, "back in its page, its tab shows");
 
-    let video = left_playing(&mut shell, "https://video.test/2", true);
-    let here = active(&shell);
-    back_in_page(&mut shell, video, "https://video.test/2");
-    assert_eq!(active(&shell), here, "at most once a minute");
-
-    let video = left_playing(&mut shell, "https://video.test/3", true);
-    shell.close_or_unload(video);
-    shell.settle_media(None);
-    assert!(shell.poll_media().iter().all(|e| !matches!(e, Effect::Command(k, ..) if *k == video)), "a closed tab is not asked");
+    let (media_seq, _) = leave(&mut shell, video);
+    answer(&mut shell, media_seq, true);
+    let polled = seq(command(&shell.poll_media(), "readMedia").unwrap());
+    answer(&mut shell, polled, false);
+    assert_ne!(active(&shell), video, "at most once a minute");
 }
 
 #[test]

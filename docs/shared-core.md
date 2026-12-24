@@ -129,9 +129,8 @@ Every shell's web view offers the same operations and reports the same events. T
   Android draw only the visible page. The window's mini-player is `browser_core::media::Player`:
   shells ask `media_state` of a tab when the engine says it plays (Linux's `playing` event, the
   macOS and Windows background probe), when the user leaves it and after a button press, and
-  again every `media::POLL` for the tabs `media::AutoPip::due` names: the shown one while its media
-  plays, and each with a video in Picture in Picture, except macOS WebKit tabs, whose engine sends
-  `PictureInPictureReturn`; its buttons send
+  again every `media::POLL` for the shown one while its media plays; Chromium tabs also for each
+  with a video in Picture in Picture (`media::AutoPip::due`). Its buttons send
   `media::Control::command` (`args` for NSH components). Its title is `text::bounded_title` of the
   page's media title or the tab's title on every client;
 - `meet_chat` and `meet_send`: a Meet call's chat, read with the media while

@@ -72,10 +72,6 @@ impl<D: Platform> Shell<D> {
         let live: Vec<TabKey> = self.model.lifecycle.live().collect();
         let mut effects: Vec<Effect> = back.into_iter().map(|k| Effect::Command(k, "pictureInPicture", json!({ "mode": "exit" }))).collect();
         for key in left.into_iter().filter(|k| on && live.contains(k)) {
-            // `settle_media` asked only the active tab, not a split's other panes.
-            if !self.scripts.values().any(|asked| *asked == (key, Script::Media)) {
-                effects.extend(self.ask_media(key));
-            }
             effects.extend(self.ask(key, Script::Pip, "pictureInPicture", json!({ "mode": "enter" })));
         }
         effects
@@ -126,13 +122,11 @@ impl<D: Platform> Shell<D> {
         }
     }
 
-    /// The tabs to ask again after `media::POLL`.
-    pub fn media_due(&self) -> Vec<TabKey> {
-        self.auto_pip.due(&self.player).into_iter().filter(|k| self.model.lifecycle.live().any(|l| l == *k)).collect()
-    }
-
     pub fn poll_media(&mut self) -> Vec<Effect> {
-        self.media_due().into_iter().flat_map(|key| self.ask_media(key)).collect()
+        match self.player.tab().filter(|_| self.player.polls()) {
+            Some(key) => self.ask_media(key),
+            None => Vec::new(),
+        }
     }
 
     pub fn press_media(&mut self, control: Control) -> Vec<Effect> {

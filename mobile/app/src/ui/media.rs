@@ -6,9 +6,9 @@ use tarn_nsh_shared::mini_player::{every, meet_chat, mini_player};
 
 use super::{Screen, Ui};
 
-/// Asks the tabs that are due for their media every `media::POLL`; registered once per app.
+/// Asks the shown tab for its media every `media::POLL` while it plays; registered once per app.
 pub fn poll(ui: Ui) {
-    let polls = computed(move || ui.read(|s| !s.media_due().is_empty()));
+    let polls = computed(move || ui.read(|s| s.player.polls()));
     every(browser_core::media::POLL, move || polls.get(), move || ui.act_on_screen(|s| s.poll_media()));
 }
 
