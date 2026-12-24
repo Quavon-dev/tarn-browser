@@ -180,17 +180,20 @@ impl SettingsWindow {
         let passwords = {
             let enabled = on(Pref::Passwords);
             let mut list = group().child(self.pref_row(true, Pref::Passwords, "AutoFill passwords", browser_core::passwords::NOTE, enabled, cx));
-            if let Some((false, id)) = target.filter(|_| enabled && s.profile.as_ref().is_some_and(|p| !p.is_dev && !p.is_private)) {
+            if let Some((false, id)) = target.filter(|_| s.profile.as_ref().is_some_and(|p| !p.is_dev && !p.is_private))
+                && (enabled || browser_core::passwords::vault(&crate::shared::core(cx).disk, id, false).is_some())
+            {
                 let action = |import| {
                     cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, _, cx| {
                         if saved_profile(&this.browser, cx) != Some(id) {
                             return;
                         }
                         let core = crate::shared::core(cx);
-                        if !core.pref(Pref::Passwords) {
+                        let enabled = core.pref(Pref::Passwords);
+                        if import && !enabled {
                             return;
                         }
-                        if let Some(vault) = browser_core::passwords::vault(&core.disk, id, true) {
+                        if let Some(vault) = browser_core::passwords::vault(&core.disk, id, enabled) {
                             engine::passwords::open(&vault, import);
                         }
                     })
@@ -199,7 +202,7 @@ impl SettingsWindow {
                     row(false)
                         .child(text_block("Saved passwords", profile_name.clone()))
                         .child(button("password-manage", "Manage…", false).on_click(action(false)))
-                        .child(button("password-import", "Import from Safari…", false).on_click(action(true))),
+                        .children(enabled.then(|| button("password-import", "Import from Safari…", false).on_click(action(true)))),
                 ));
             }
             Some(div().child(section("Passwords")).child(list).into_any_element())
