@@ -41,8 +41,9 @@ field offers generation. For a manually typed login use **Add a login…** or **
   Rebuilding an ad hoc signed app can cause new Keychain access prompts. Validate
   authentication, Keychain behaviour and cancellation with a disposable login first.
   This code has not been independently audited. No direct iCloud password or passkey access.
-- Import accepts a user-selected Apple CSV or a ZIP with Passwords.csv or Пароли.csv.
-  The system unzip tool streams the selected member through a pipe. The parser accepts
+- Import accepts a user-selected Apple CSV or a ZIP that holds one, whatever its name.
+  The system unzip tool streams the ZIP's CSV through a pipe. Columns are found by their English
+  or Russian names, or by Apple's order in a file that ends with Apple's OTPAuth column. The parser accepts
   UTF-8 tables up to 16 MiB and 10,000 rows, with a 32 MiB input file limit. Both validation
   and import use the same in-memory CSV snapshot. No temporary file is created.
   Existing entries are skipped. The result gives counts

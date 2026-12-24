@@ -31,7 +31,7 @@ enum SafariExport {
             let task = Process()
             let pipe = Pipe()
             task.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
-            task.arguments = ["-p", "-C", file.path, "Passwords.csv", "*/Passwords.csv", "Пароли.csv", "*/Пароли.csv"]
+            task.arguments = ["-p", "-C", file.path, "*.csv", "-x", "__MACOSX/*"]
             task.environment = ["LANG": "en_US.UTF-8"]
             task.standardInput = FileHandle.nullDevice
             task.standardError = FileHandle.nullDevice
@@ -54,8 +54,7 @@ enum SafariExport {
         }
         if let unpack {
             unpack.waitUntilExit()
-            // Info-ZIP also returns 11 if one of several requested filenames isn't present.
-            guard unpack.terminationReason == .exit && [0, 11].contains(unpack.terminationStatus) else {
+            guard unpack.terminationReason == .exit && unpack.terminationStatus == 0 else {
                 throw PasswordFailure.archive
             }
         }

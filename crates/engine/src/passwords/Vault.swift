@@ -50,7 +50,7 @@ enum PasswordFailure: Error {
         case .keychain: return "Could not access this Mac’s Keychain."
         case .invalid: return "Choose a password export from Safari or Passwords."
         case .tooLarge: return "This export is too large."
-        case .archive: return "Could not open Passwords.csv in the ZIP file."
+        case .archive: return "Could not read a password file in the ZIP file."
         case .cancelled: return "Cancelled."
         }
     }

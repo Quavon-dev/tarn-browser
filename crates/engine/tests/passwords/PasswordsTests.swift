@@ -49,7 +49,7 @@ struct Tests {
         let temporary = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: temporary) }
-        let input = temporary.appendingPathComponent("Passwords.csv")
+        let input = temporary.appendingPathComponent("Passwörter.csv")
         let zipped = temporary.appendingPathComponent("Test.zip")
         try Data(sample.utf8).write(to: input)
         let zip = Process()
