@@ -373,7 +373,14 @@ fn tabs(ui: Ui) -> impl IntoElement {
     };
     view()
         .gap_3()
-        .child(caption(move || ui.read(|s| s.model.current_space().map(|c| c.space.name.clone()).unwrap_or_default())).text_color(Theme::space_label))
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap_1()
+                .child(caption(move || ui.read(|s| s.model.current_space().map(|c| c.space.name.clone()).unwrap_or_default())).text_color(Theme::space_label))
+                .child(separate_mark(ui)),
+        )
         .child(tiles(ui))
         .child(list)
         .child(
@@ -1366,6 +1373,11 @@ fn open_hit(ui: Ui, hit: Hit) {
         ui.settings_folds.update(|open| open.push(fold));
     }
     ui.settings_query.set(String::new());
+}
+
+/// Beside the name of a space that keeps its own sign-ins.
+pub(super) fn separate_mark(ui: Ui) -> impl IntoElement {
+    dynamic(move || ui.read(|s| s.model.current_space().is_some_and(|c| c.space.data_store_uuid.is_some())).then(tarn_nsh_shared::sidebar::separate_mark))
 }
 
 /// The page outside Settings a palette command of `settings_layout::elsewhere` opens.

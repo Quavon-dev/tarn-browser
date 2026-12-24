@@ -44,7 +44,7 @@ impl Browser {
         self.next_generation += 1;
         let (generation, events) = (self.next_generation, self.events.clone());
         let sink: Rc<dyn Fn(Event)> = Rc::new(move |event| drop(events.unbounded_send(msg(generation, event))));
-        let view = self.make_view(&host, false, profile_id, url.as_str(), Some(data), sink)?;
+        let view = self.make_view(&host, (false, profile_id, None), url.as_str(), Some(data), sink)?;
         view.set_agent_gate(Some(gate));
         view.refuse_downloads();
         view.set_passkeys(false);

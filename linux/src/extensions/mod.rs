@@ -193,9 +193,16 @@ impl State {
     fn profile_of(&self, store: &str) -> Option<Id> {
         let core = self.core()?;
         let profiles = core.profiles.borrow();
-        let mut users = profiles.iter().filter(|((private, _), rt)| !private && rt.profile.data_store_uuid == store).map(|((_, id), _)| *id);
-        let only = users.next().filter(|_| users.next().is_none())?;
-        self.uuids.get(&only).is_some_and(|own| own == store).then_some(only)
+        let uses = |rt: &browser_core::ProfileRuntime<Data>| rt.profile.data_store_uuid == store || rt.data_of(Some(store)).is_some();
+        let mut users = profiles.iter().filter(|((private, _), rt)| !private && uses(rt)).map(|((_, id), rt)| (*id, rt));
+        let (only, rt) = users.next().filter(|_| users.next().is_none())?;
+        self.uuids.get(&only).is_some_and(|own| *own == rt.profile.data_store_uuid).then_some(only)
+    }
+
+    /// The website data stores the profile's tabs use: its own and those of its spaces.
+    fn stores(&self, profile: Id) -> Vec<String> {
+        let (Some(core), Some(own)) = (self.core(), self.uuids.get(&profile)) else { return Vec::new() };
+        std::iter::once(own.clone()).chain(core.disk.space_stores(profile).unwrap_or_default()).collect()
     }
 
     fn rule_ids(&self, profile: Id) -> Vec<(String, String)> {
@@ -212,17 +219,18 @@ impl State {
 
     /// Hands the profile's worlds and rules to its views.
     fn push(&mut self, profile: Id) {
-        let Some(store) = self.uuids.get(&profile).cloned() else { return };
-        view::set_scripts(store, self.rt.scripts(profile).iter().map(|w| (**w).clone()).collect());
+        for store in self.stores(profile) {
+            view::set_scripts(store, self.rt.scripts(profile).iter().map(|w| (**w).clone()).collect());
+        }
         self.rt.reset_rules(profile);
         self.push_rules(profile);
     }
 
     /// The profile's network rules where its installs hold grants now; sent when they changed.
     fn push_rules(&mut self, profile: Id) {
-        let (Some(core), Some(store)) = (self.core(), self.uuids.get(&profile).cloned()) else { return };
+        let Some(core) = self.core().filter(|_| self.uuids.contains_key(&profile)) else { return };
         if self.rt.update_rules(profile, &policy(&core, profile), Instant::now()).is_some() {
-            view::set_rules(store, self.rule_ids(profile));
+            self.stores(profile).into_iter().for_each(|store| view::set_rules(store, self.rule_ids(profile)));
         }
     }
 
@@ -483,7 +491,8 @@ fn hold_loads(profile: Id) {
     let rows = core.disk.extensions(profile).unwrap_or_default();
     let installs = load_hold::held_installs(rows, runtime::row_dir, false, policy(&core, profile).level);
     if !row.is_private && !installs.is_empty() {
-        view::hold_loads(row.data_store_uuid, installs);
+        let spaces = core.disk.space_stores(profile).unwrap_or_default();
+        spaces.into_iter().chain([row.data_store_uuid]).for_each(|store| view::hold_loads(store, installs.clone()));
     }
 }
 
@@ -515,6 +524,11 @@ pub fn restart(profile: Id) {
     reload(profile);
 }
 
+/// A space of the profile uses another website data store now.
+pub fn stores_changed(profile: Id) {
+    with(|rt| rt.push(profile));
+}
+
 pub fn unload(profile: Id, seed: &str) {
     apply(profile, seed, Vec::new());
 }
@@ -534,7 +548,7 @@ fn apply(profile: Id, seed: &str, results: Results) {
         let call = Call { tabs: &[], store: Some(&core.disk), policy: &policy(&core, profile), now: Instant::now() };
         let done = rt.rt.replace(profile, results, &core.disk, icon_file, &call);
         rt.push(profile);
-        view::release_loads(seed.to_owned());
+        rt.stores(profile).into_iter().for_each(view::release_loads);
         note(rt, Note::Changed);
         done
     });

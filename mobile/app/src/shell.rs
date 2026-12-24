@@ -287,6 +287,10 @@ impl<D: Platform> Shell<D> {
     pub fn open(dir: &Path) -> Self {
         let core = Core::open(dir, false);
         engine::startup::mark("store open");
+        for store in core.take_retired_stores() {
+            D::wipe_persistent(&store.uuid);
+            browser_core::profiles::set_retired(&core.disk, &store.uuid, false);
+        }
         if D::private_process()
             && let Ok(file) = std::fs::File::open(dir.join(LOOKS_FILE))
         {
@@ -426,7 +430,13 @@ impl<D: Platform> Shell<D> {
     }
 
     pub fn store_id(&self, private: bool, profile_id: Id) -> Option<String> {
-        let id = self.core.profiles.borrow().get(&(private, profile_id)).map(|rt| rt.data().store_id())?;
+        self.store_id_of(private, profile_id, None)
+    }
+
+    /// The store of the profile, or the own one of its space; none, so no page loads, while that
+    /// store is not open.
+    pub(crate) fn store_id_of(&self, private: bool, profile_id: Id, space_store: Option<&str>) -> Option<String> {
+        let id = self.core.profiles.borrow().get(&(private, profile_id)).and_then(|rt| rt.data_of(space_store).map(D::store_id))?;
         let burner = private && self.core.burners.borrow().contains(&profile_id);
         Some(match id.strip_prefix("private:") {
             Some(session) if burner => format!("{BURNER_PREFIX}{session}"),
@@ -500,12 +510,17 @@ impl<D: Platform> Shell<D> {
         let mut keys: Vec<TabKey> = self.model.lifecycle.live().filter(|k| self.model.tab(*k).is_some()).collect();
         keys.sort_by_key(|k| k.id);
         let local = browser_core::devtools::LOCAL_PAGES.on(&self.core.disk) && !cfg!(target_os = "android");
+        let store = |key| {
+            let space = self.model.space_of(&self.core, key)?;
+            Some((key, self.store_id_of(space.private, space.space.profile_id, space.space.data_store_uuid.as_deref())?))
+        };
         keys.into_iter()
-            .map(|key| ViewProps {
+            .filter_map(store)
+            .map(|(key, profile)| ViewProps {
                 key,
                 born: self.model.lifecycle.born(key).unwrap_or_default(),
                 tab: format!("{}{}", if key.private { "p" } else { "n" }, key.id),
-                profile: props.profile.clone(),
+                profile,
                 level: props.level,
                 levels: props.levels.clone(),
                 lists: props.lists.clone(),
@@ -535,7 +550,8 @@ impl<D: Platform> Shell<D> {
     fn open_current_profile(&self) {
         if let Some((private, id)) = self.model.profile() {
             self.core.open_profile(private, id, downloads_sink);
-            if let Some(store) = self.core.profiles.borrow().get(&(private, id)).map(|rt| rt.data().store_id()) {
+            let space_store = self.model.current_space().and_then(|s| s.space.data_store_uuid.as_deref());
+            if let Some(store) = self.core.profiles.borrow().get(&(private, id)).and_then(|rt| rt.data_of(space_store).map(D::store_id)) {
                 crate::platform::warm_up(store);
             }
         }
@@ -971,7 +987,12 @@ impl<D: Platform> Shell<D> {
         if D::private_process() && !draft.private {
             return false;
         }
-        match draft.save(&self.core.disk, self.core.store(draft.private), &self.model.spaces, &self.profiles()) {
+        let separation = draft.separation(&self.model.spaces);
+        let saved = draft.save(&self.core.disk, self.core.store(draft.private), &self.model.spaces, &self.profiles());
+        if let (Ok(id), Some(on)) = (&saved, separation) {
+            self.set_space_isolated(*id, on);
+        }
+        match saved {
             Ok(id) if draft.editing.is_none() => self.show_space(draft.private, id),
             Ok(_) => {
                 self.model.reload_spaces(&self.core);
@@ -983,6 +1004,35 @@ impl<D: Platform> Shell<D> {
                 self.toast_as(browser_core::toast::Tone::Warning, "The space could not be saved.".into());
                 false
             }
+        }
+    }
+
+    /// Gives a space cookies and site data of its own or takes them away; its tabs load again in
+    /// the store they use then.
+    fn set_space_isolated(&mut self, id: Id, on: bool) {
+        self.model.reload_spaces(&self.core);
+        let Some(space) = self.model.spaces.iter().find(|s| !s.private && s.space.id == id).cloned() else { return };
+        if self.core.set_space_isolated(&space, on).is_err() {
+            return self.toast_as(browser_core::toast::Tone::Warning, "The space could not be saved.".into());
+        }
+        self.model.reload_spaces(&self.core);
+        self.model.reload_space(&self.core);
+        self.settle_stores();
+        self.push_extensions(space.space.profile_id);
+        if self.model.active.is_some_and(|k| self.model.tab(k).is_none()) {
+            self.model.active = None;
+            match self.model.pick(|_| false) {
+                Some(key) => self.activate(key),
+                None => drop(self.new_tab(None)),
+            }
+        }
+    }
+
+    /// Empties the website data stores no space uses any more; the next launch empties them again,
+    /// as a page that still showed may have written to them, and forgets them.
+    fn settle_stores(&self) {
+        for store in self.core.take_retired_stores() {
+            D::wipe_persistent(&store.uuid);
         }
     }
 
@@ -998,6 +1048,7 @@ impl<D: Platform> Shell<D> {
     /// Deletes a space and its tabs, unless it is its profile's last (`Model::delete_space`).
     pub fn delete_space(&mut self, private: bool, id: Id) {
         let Some((keys, next)) = self.model.delete_space(&self.core, private, id) else { return };
+        self.settle_stores();
         for key in keys {
             self.forget(key);
         }
@@ -1047,6 +1098,7 @@ impl<D: Platform> Shell<D> {
         }
         self.drop_extensions(id);
         self.close_link_peek_of(|p| p == (false, id));
+        self.settle_stores();
         self.core.profiles.borrow_mut().remove(&(false, id));
         if !deleted.still_used {
             D::wipe_persistent(&deleted.store);
@@ -1087,6 +1139,7 @@ impl<D: Platform> Shell<D> {
         if !changed {
             return;
         }
+        self.settle_stores();
         let gone = self.tabs_gone();
         for key in &gone {
             self.forget(*key);
@@ -1294,6 +1347,9 @@ impl<D: Platform> Shell<D> {
         let before = self.store_id(private, id);
         if let Some(rt) = self.core.profiles.borrow_mut().remove(&(private, id)) {
             D::wipe_persistent(&rt.own_store);
+            if !private {
+                self.core.disk.space_stores(id).unwrap_or_default().iter().for_each(|uuid| D::wipe_persistent(uuid));
+            }
         }
         self.open_current_profile();
         if !private {
@@ -1405,6 +1461,7 @@ impl<D: Platform> Shell<D> {
             self.notice = Some("A burner tab does not open pop-ups.".into());
             return;
         }
+        let same_store = self.model.same_store(&self.core, opener);
         let fresh = Url::parse(url).ok().filter(|u| link && browser_core::extensions::store_install(u).is_none());
         if let Some(ix) = fresh.and_then(|u| self.routed_space(&u)) {
             self.switch_space(ix);
@@ -1413,6 +1470,9 @@ impl<D: Platform> Shell<D> {
             {
                 self.by_page.insert(key);
             }
+            return;
+        }
+        if !same_store {
             return;
         }
         let beside = split && self.wide && (self.model.active == Some(opener) || self.shown_split().is_some_and(|s| s.panes().contains(&opener)));

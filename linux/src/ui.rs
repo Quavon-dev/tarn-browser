@@ -2704,7 +2704,8 @@ fn start_card(ui: Ui) -> AnyElement {
                             chip_content("Space Options")
                                 .child(dot)
                                 .child(icons::icon(icons::FOLDER, 12.))
-                                .child(small(move || ui.snap.with(|s| s.space_name.clone()))),
+                                .child(small(move || ui.snap.with(|s| s.space_name.clone())))
+                                .child(chrome::separate_mark(ui)),
                         ),
                     )
                     .child(

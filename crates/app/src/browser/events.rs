@@ -890,7 +890,9 @@ impl Browser {
         if gate.is_none() && popup.link && popup.url.clone().is_some_and(|url| self.open_routed(&url, window, cx)) {
             return;
         }
-        let Some(space) = self.model.current_space() else { return };
+        // The pop-up shares its opener's store, so it may only become a tab of a space that uses it.
+        let store = self.page(opener).store;
+        let Some(space) = self.model.current_space().filter(|s| s.space.data_store_uuid == store) else { return };
         let (private, space_id) = (space.private, space.space.id);
         let url = popup.url.as_ref().map_or("about:blank".to_owned(), Url::to_string);
         let Ok(tab) = self.store(private).create_tab(space_id, TabKind::Ephemeral, None, &url, "") else {
@@ -914,6 +916,7 @@ impl Browser {
         self.view_prefs(&view);
         crate::agent::gate_view(key, &view, cx);
         self.views.insert(key, Rc::new(view));
+        self.pages.entry(key).or_default().store = store;
         self.link_loads.insert(key, None);
         self.attach_tarn(key);
         self.reload_space();
@@ -1006,9 +1009,12 @@ impl Browser {
     pub(super) fn after_load_devtools(&mut self, key: TabKey, url: &Url) {
         let dev = self.is_dev_tab(key);
         if dev && let Some(rt) = self.profile_of(key).and_then(|p| self.loaded(key.private, p)) {
-            rt.data().clear_cache();
+            let store = self.space_store(key);
+            rt.data_of(store.as_deref()).into_iter().for_each(DataStore::clear_cache);
             #[cfg(feature = "chromium")]
-            engine::chromium::clear_cache(&data_dir().join("Chromium"), &rt.own_store);
+            if store.is_none() {
+                engine::chromium::clear_cache(&data_dir().join("Chromium"), &rt.own_store);
+            }
         }
         if !(self.developer || dev) {
             return;
@@ -1245,7 +1251,7 @@ impl Browser {
         self.clear_site(key, host, cx);
     }
 
-    /// Removes every WebKit data type of `host` in the tab's profile, then reloads the tab.
+    /// Removes every WebKit data type of `host` in the tab's store, then reloads the tab.
     pub(crate) fn clear_site(&mut self, key: TabKey, host: String, cx: &mut Context<Self>) {
         let mut kept_certificate = false;
         if let Some(profile_id) = self.profile_of(key).filter(|_| !key.private) {
@@ -1261,11 +1267,15 @@ impl Browser {
             }
         }
         let Some(rt) = self.profile_of(key).and_then(|p| self.loaded(key.private, p)) else { return };
+        let store = self.space_store(key);
         #[cfg(feature = "chromium")]
-        self.clear_chromium_site(&rt.own_store, &host);
+        if store.is_none() {
+            self.clear_chromium_site(&rt.own_store, &host);
+        }
+        let Some(data) = rt.data_of(store.as_deref()) else { return };
         let this = cx.entity().downgrade();
         let mut async_cx = cx.to_async();
-        rt.data().clear_site_data(&host.clone(), move |count| {
+        data.clear_site_data(&host.clone(), move |count| {
             this.update(&mut async_cx, |b, cx| {
                 let message = match (kept_certificate, count) {
                     (true, _) => format!("Cleared stored data for {host}, but the certificate trusted for it is still kept."),

@@ -8,6 +8,11 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Added
 
+- Keep this space's sign-ins separate, a switch in Edit Space and New Space, and on desktop in the
+  command palette, gives a space cookies and site data of its own, so two spaces of one profile can
+  use different accounts of the same site. History, bookmarks and settings stay with the profile. It
+  is off by default; switching it off asks first and deletes what the space kept. On macOS such a
+  space opens pages in WebKit and runs no Safari extensions (#267).
 - macOS, Windows: Hide Toolbar, in the View menu, the command palette and Settings › Appearance,
   hides the bar above the page in the classic layout while the sidebar is shown. It comes back
   while the pointer is at the window's top edge or the address field is open (#246).

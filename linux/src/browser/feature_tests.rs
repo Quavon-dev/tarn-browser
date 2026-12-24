@@ -2158,7 +2158,7 @@ fn profiles_are_created_edited_switched_and_deleted_with_their_store_retired() {
     assert!(b.edit_profile(work, "Office", "blue"));
     assert_eq!((b.core.disk.profile(work).unwrap().name.as_str(), b.core.disk.profile(work).unwrap().color.as_str()), ("Office", "blue"));
     let key = b.new_tab("https://work.test/").unwrap();
-    let store = b.store_key().unwrap();
+    let store = b.store_keys().remove(0);
     b.switch_profile(first);
     assert_eq!(b.current_profile(), Some(first));
     b.switch_profile(work);
@@ -2823,4 +2823,35 @@ fn a_tab_an_agent_uses_is_gated_and_opens_nothing_on_its_own_until_released() {
     assert_eq!(b.agent_gate(used), None, "released, the tab is the user's again");
     b.on_event(used, "popup", &json!({ "url": "https://pop.test/", "link": true }));
     assert_eq!(b.model.tabs.len(), tabs + 2);
+}
+
+#[test]
+fn a_space_keeps_its_own_sign_ins_until_that_is_switched_off() {
+    let (_dir, mut b) = browser();
+    let home = b.model.active.unwrap();
+    let profile = b.store_prop(home);
+    visit(&mut b, home, "https://a.test/");
+    b.open_link_peek(home, "https://peek.test/");
+    let mut draft = SpaceDraft::edit(b.model.current_space().unwrap());
+    draft.separate = true;
+    assert!(b.save_space(&draft));
+    let own = b.store_prop(home);
+    assert!(own != profile && crate::data::StoreKey::parse(&own).is_some());
+    assert!(b.link_peek.is_none(), "a page peeked with the old sign-ins closes");
+    b.open_link_peek(home, "https://peek.test/");
+    assert_eq!(crate::snapshot::snapshot(&b, true).link_peek.unwrap().view.profile, own, "a peek uses its opener's store");
+    let mut second = b.new_space_draft();
+    second.separate = true;
+    assert!(b.save_space(&second));
+    let other = b.store_prop(b.model.active.unwrap());
+    assert!(other != own && other != profile);
+    assert_eq!(b.store_keys().len(), 3, "clearing website data reaches every store");
+    let tabs = b.model.tabs.len();
+    b.on_event(home, "popup", &json!({ "url": "https://pop.test/" }));
+    assert_eq!(b.model.tabs.len(), tabs, "a pop-up never becomes a tab with other sign-ins");
+    draft.separate = false;
+    assert!(b.save_space(&draft));
+    assert_eq!(b.store_prop(home), profile);
+    assert_eq!(b.released, [crate::data::StoreKey::parse(&own).unwrap()]);
+    assert_eq!(b.retired, [own], "its store is emptied");
 }

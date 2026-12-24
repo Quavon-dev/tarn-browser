@@ -62,6 +62,7 @@ impl Browser {
         for key in keys {
             self.forget_tab(key);
         }
+        self.settle_stores();
         crate::extensions::unload(id, &deleted.own_store);
         browser_core::ext_package::remove_tree(&self.extensions_root.join(id.to_string())).ok();
         if let Some(rt) = self.core.profiles.borrow_mut().remove(&(false, id))
@@ -110,11 +111,12 @@ impl Browser {
         for key in keys {
             self.forget_tab(key);
         }
+        self.settle_stores();
         self.after_removal(next.unwrap_or(0));
     }
 
     fn after_removal(&mut self, fallback: usize) {
-        self.close_orphan_mini_window();
+        self.close_orphan_peek();
         if self.model.current_space().is_some() {
             self.model.reload_space(&self.core);
         } else {

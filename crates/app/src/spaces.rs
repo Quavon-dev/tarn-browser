@@ -10,7 +10,7 @@ use gpui::{
     Styled, Subscription, Task, WeakEntity, Window, actions, canvas, div, point, prelude::FluentBuilder, px, size,
 };
 use store::{Id, Profile, Schedule};
-use ui::controls::{button, caption, popup_options, swatch, tooltip};
+use ui::controls::{button, caption, popup_options, swatch, switch, text_block, tooltip};
 use ui::icon::{Icon, SPACE_ICONS, icon};
 use ui::motion::hover_fill;
 use ui::motion::{FADE, REOPEN_GUARD, animate, rise_in};
@@ -19,7 +19,7 @@ use ui::text_input::{TextInput, TextInputEvent};
 use ui::theme::{PROFILE_COLORS, TEXT_SMALL, TOOLBAR_HEIGHT, Theme};
 
 pub use browser_core::space_card::space_name;
-use browser_core::space_card::{SpaceDraft, custom_color, step_profile_color};
+use browser_core::space_card::{NEW_SPACE_NOTE, SEPARATE, SEPARATE_NOTE, SpaceDraft, custom_color, share_question, step_profile_color};
 use browser_core::theme::ThemeRef;
 use browser_core::theme_library::space_choice;
 
@@ -29,7 +29,7 @@ use crate::prefs::Pref;
 use crate::profiles::{Parts, ProfileEditor, choice_row, color_row, focus_ring, input, profile_dot};
 use crate::sidebar::SIDEBAR_MARGIN;
 
-actions!(spaces, [EditSpace]);
+actions!(spaces, [EditSpace, SeparateSignIns]);
 
 /// Weekday bits of `Schedule::days`, Monday first as the card lists them.
 const DAYS: [(&str, u8); 7] = [("Mon", 1), ("Tue", 2), ("Wed", 3), ("Thu", 4), ("Fri", 5), ("Sat", 6), ("Sun", 0)];
@@ -53,6 +53,7 @@ pub struct SpaceCard {
     /// `browser_core::theme_library::space_choices`, and the one picked.
     themes: Vec<(Option<ThemeRef>, String)>,
     theme: Option<ThemeRef>,
+    separate: bool,
     _subscriptions: [Subscription; 2],
 }
 
@@ -78,6 +79,7 @@ enum Field {
     Custom,
     Icon,
     Theme,
+    Separate,
     Days,
     Start,
     End,
@@ -128,7 +130,7 @@ impl Browser {
             None => SpaceDraft::new(&self.model.spaces, self.model.current_space(), &self.core.disk.profiles().unwrap_or_default()),
         };
         let themes = browser_core::theme_library::space_choices(&self.core.disk);
-        let SpaceDraft { editing, private, profile, schedule, theme, .. } = draft;
+        let SpaceDraft { editing, private, profile, schedule, theme, separate, .. } = draft;
         let typed = draft.color.starts_with('#').then(|| custom_color(&draft.color)).flatten();
         let color = PROFILE_COLORS.iter().position(|(n, _)| *n == draft.color).or(typed.is_some().then_some(CUSTOM));
         let icon = SPACE_ICONS.iter().position(|(n, _)| *n == draft.icon).unwrap_or(0);
@@ -151,8 +153,20 @@ impl Browser {
         };
         let subscriptions = [cx.subscribe_in(&name, window, events), cx.subscribe_in(&custom, window, events)];
         let Some(editor) = &mut self.profile_editor else { return };
-        editor.space =
-            Some(SpaceCard { editing, private, profile, name: name.clone(), color, custom, icon, schedule, themes, theme, _subscriptions: subscriptions });
+        editor.space = Some(SpaceCard {
+            editing,
+            private,
+            profile,
+            name: name.clone(),
+            color,
+            custom,
+            icon,
+            schedule,
+            themes,
+            theme,
+            separate,
+            _subscriptions: subscriptions,
+        });
         editor.field = usize::from(editing.is_none());
         self.show_space_popover(window, cx);
         cx.notify();
@@ -279,7 +293,7 @@ impl Browser {
         }
         fields.push(Field::Icon);
         if !card.private {
-            fields.push(Field::Theme);
+            fields.extend([Field::Theme, Field::Separate]);
         }
         if card.editing.is_some() && !card.private {
             fields.extend([Field::Days, Field::Start, Field::End]);
@@ -299,6 +313,7 @@ impl Browser {
             icon: SPACE_ICONS[card.icon].0.into(),
             schedule: card.schedule,
             theme: card.theme.clone(),
+            separate: card.separate,
             profile_name: editor.name.read(cx).text().to_owned(),
             profile_color: browser_core::space_card::profile_color_name(editor.color, &PROFILE_COLORS).into(),
         })
@@ -356,6 +371,7 @@ impl Browser {
                 Some(Field::Color) => card.color = wrap(card.color.map_or(0, |c| c + 1), CUSTOM + 2).checked_sub(1),
                 Some(Field::Icon) => card.icon = wrap(card.icon, SPACE_ICONS.len()),
                 Some(Field::Theme) => card.theme = space_choice(&card.themes, card.theme.as_ref(), step).and_then(|(id, _)| id.clone()),
+                Some(Field::Separate) => card.separate = !card.separate,
                 Some(Field::Days) => {
                     // A custom set of days steps to the presets next to "none" rather than jumping to it.
                     let ix = wrap(DAY_PRESETS.iter().position(|d| *d == card.schedule.days).unwrap_or(0), DAY_PRESETS.len());
@@ -382,11 +398,15 @@ impl Browser {
                     }
                     self.reload_spaces();
                 }
+                if draft.separate {
+                    self.set_space_isolated(space, true, cx);
+                }
                 crate::themes::follow_space(browser_core::theme_library::space_pick(self.model.current_space()), cx);
                 self.close_space_card(Some(window), cx);
             }
             return;
         }
+        let separation = draft.separation(&self.model.spaces);
         let id = match draft.save(&self.core.disk, self.store(draft.private), &self.model.spaces, &profiles) {
             Ok(id) => id,
             Err(_) => {
@@ -397,6 +417,9 @@ impl Browser {
         self.close_space_card(Some(window), cx);
         self.reload_spaces();
         Self::sync_other_windows(cx);
+        if let Some(on) = separation {
+            self.separate_space(id, on, window, cx);
+        }
         if draft.editing.is_none()
             && let Some(ix) = self.model.spaces.iter().position(|s| s.private == draft.private && s.space.id == id)
         {
@@ -404,6 +427,24 @@ impl Browser {
         }
         crate::themes::follow_space(browser_core::theme_library::space_pick(self.model.current_space()), cx);
         cx.notify();
+    }
+}
+
+impl Browser {
+    pub(crate) fn toggle_space_separate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let space = self.model.current_space().filter(|s| !s.private).map(|s| (s.space.id, s.space.data_store_uuid.is_none()));
+        if let Some((id, on)) = space {
+            self.separate_space(id, on, window, cx);
+        }
+    }
+
+    /// Gives a space sign-ins of its own; taking them away deletes them, so it asks first.
+    fn separate_space(&mut self, id: Id, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if on {
+            return self.set_space_isolated(id, true, cx);
+        }
+        let Some(space) = self.model.spaces.iter().find(|s| !s.private && s.space.id == id) else { return };
+        self.confirm(&share_question(&space.space.name), window, cx, move |b, _, cx| b.set_space_isolated(id, false, cx));
     }
 }
 
@@ -622,6 +663,16 @@ pub(crate) fn parts(b: &Browser, editor: &ProfileEditor, card: &SpaceCard, windo
                 .child(button(("space-theme", 1usize), "›", false).on_click(cx.listener(move |b, _, _, cx| b.update_card(cx, step(1))))),
         );
     }
+    if !card.private {
+        body = body.child(
+            focus_ring(div(), ring(Field::Separate)).child(
+                choice_row("space-separate", false)
+                    .child(text_block(SEPARATE, SEPARATE_NOTE))
+                    .child(switch(card.separate))
+                    .on_click(cx.listener(|b, _, _, cx| b.update_card(cx, |c| c.separate = !c.separate))),
+            ),
+        );
+    }
     if !creating && !card.private {
         body = body.child(div().pt_1().child(caption("Schedule"))).child(schedule_rows(
             card.schedule,
@@ -635,14 +686,7 @@ pub(crate) fn parts(b: &Browser, editor: &ProfileEditor, card: &SpaceCard, windo
     );
     let ready = b.space_ready(&profiles, cx).is_some();
     if creating {
-        (
-            "New Space",
-            "A space keeps its own tabs, pinned tabs and folders; spaces of one profile share its logins, cookies and history.",
-            body,
-            leading,
-            "Create Space",
-            ready,
-        )
+        ("New Space", NEW_SPACE_NOTE, body, leading, "Create Space", ready)
     } else {
         ("Edit Space", "Rename the space, give it another colour, icon or theme, or schedule it.", body, leading, "Save", ready)
     }

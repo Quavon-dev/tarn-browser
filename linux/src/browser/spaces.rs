@@ -67,6 +67,7 @@ impl Browser {
 
     pub fn save_space(&mut self, draft: &SpaceDraft) -> bool {
         let profiles = self.core.disk.profiles().unwrap_or_default();
+        let separation = draft.separation(&self.model.spaces);
         let id = match draft.save(&self.core.disk, self.core.store(draft.private), &self.model.spaces, &profiles) {
             Ok(id) => id,
             Err(Unsaved::Invalid) => return false,
@@ -76,6 +77,9 @@ impl Browser {
             }
         };
         self.model.reload_spaces(&self.core);
+        if let Some(on) = separation {
+            self.set_space_isolated(id, on);
+        }
         if draft.editing.is_none()
             && let Some(ix) = self.model.spaces.iter().position(|s| s.private == draft.private && s.space.id == id)
         {
@@ -83,6 +87,26 @@ impl Browser {
         }
         self.follow_space_theme();
         true
+    }
+
+    /// Gives a space cookies and site data of its own or takes them away; its tabs load again in
+    /// the store they use then.
+    fn set_space_isolated(&mut self, id: Id, on: bool) {
+        let Some(space) = self.model.spaces.iter().find(|s| !s.private && s.space.id == id).cloned() else { return };
+        if self.core.set_space_isolated(&space, on).is_err() {
+            return self.show_toast_as(browser_core::toast::Tone::Warning, "Tarn could not save this space", None);
+        }
+        self.sync_shared();
+        self.settle_stores();
+        crate::extensions::stores_changed(space.space.profile_id);
+    }
+
+    /// Lets go of the website data stores no space uses any more; the window's next update empties them.
+    pub(super) fn settle_stores(&mut self) {
+        for store in self.core.take_retired_stores() {
+            self.released.extend(store.open.map(|(data, _)| data.key));
+            self.retired.push(store.uuid);
+        }
     }
 
     pub fn duplicate_tabs(&self) -> Vec<TabKey> {

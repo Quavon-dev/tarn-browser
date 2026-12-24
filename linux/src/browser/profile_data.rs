@@ -116,6 +116,7 @@ impl Browser {
                 return Vec::new();
             }
         };
+        self.settle_stores();
         let wipes = if reset.fresh_store.is_some() {
             self.core.profiles.borrow_mut().remove(&(false, profile));
             let key = current.map_or_else(|| StoreKey::Persistent(reset.own_store.clone()), |(key, _)| key);

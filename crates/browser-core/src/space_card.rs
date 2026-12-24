@@ -13,7 +13,26 @@ use crate::theme::ThemeRef;
 pub const MAX_NAME: usize = 48;
 pub const DEFAULT_PROFILE_COLOR: &str = "blue";
 pub const DEFAULT_SPACE_ICON: &str = "house";
+/// The switch that gives a space cookies and site data of its own, and what it says under itself.
+pub const SEPARATE: &str = "Keep this space's sign-ins separate";
+pub const SEPARATE_NOTE: &str = if cfg!(target_os = "macos") {
+    "Sites here start signed out and keep cookies and site data of their own, so you can use another account; pages open in WebKit and Safari extensions do not run."
+} else {
+    "Sites here start signed out and keep cookies and site data of their own, so you can use another account."
+};
+pub const NEW_SPACE_NOTE: &str =
+    "A space keeps its own tabs, pinned tabs and folders; spaces of one profile share its history and, unless you keep them separate, its logins and cookies.";
+/// What the mark beside such a space's name says.
+pub const SEPARATE_MARK: &str = "This space keeps its own sign-ins";
 pub const DEFAULT_SCHEDULE: Schedule = Schedule { days: 0, start: 9, end: 17 };
+
+/// The question before a space goes back to its profile's sign-ins.
+pub fn share_question(space: &str) -> String {
+    format!(
+        "Stop keeping the sign-ins of “{}” separate? The cookies and site data kept for it are deleted, and its pages use the profile's sign-ins again. This cannot be undone.",
+        crate::text::bounded_title(space)
+    )
+}
 
 pub fn valid_name<'a>(raw: &str, taken: impl IntoIterator<Item = &'a str>) -> Option<String> {
     let name: String = name_chars(raw).take(MAX_NAME).collect();
@@ -95,6 +114,8 @@ pub struct SpaceDraft {
     pub schedule: Schedule,
     /// `None` shows the theme chosen in Settings; a private space never has its own.
     pub theme: Option<ThemeRef>,
+    /// The space keeps cookies and site data of its own; a private space already keeps none.
+    pub separate: bool,
     pub profile_name: String,
     pub profile_color: String,
 }
@@ -117,6 +138,7 @@ impl SpaceDraft {
             icon: DEFAULT_SPACE_ICON.into(),
             schedule: DEFAULT_SCHEDULE,
             theme: None,
+            separate: false,
             profile_name: String::new(),
             profile_color: DEFAULT_PROFILE_COLOR.into(),
         }
@@ -132,9 +154,18 @@ impl SpaceDraft {
             icon: space.space.icon.clone(),
             schedule: Some(space.space.schedule).filter(|s| s.days != 0).unwrap_or(DEFAULT_SCHEDULE),
             theme: crate::theme_library::space_pick(Some(space)),
+            separate: space.space.data_store_uuid.is_some(),
             profile_name: String::new(),
             profile_color: String::new(),
         }
+    }
+
+    /// What to pass to `Core::set_space_isolated` once `save` stored the rest, if anything; before
+    /// switching it off the shell asks `share_question`.
+    pub fn separation(&self, spaces: &[SpaceRef]) -> Option<bool> {
+        let edited = spaces.iter().find(|s| !s.private && Some(s.space.id) == self.editing);
+        let now = edited.is_some_and(|s| s.space.data_store_uuid.is_some());
+        (!self.private && self.separate != now).then_some(self.separate)
     }
 
     /// Picks the profile a new space goes to. A new profile's first space takes the profile's name
@@ -235,6 +266,21 @@ mod tests {
         assert_eq!(color_rgb("#ff8800", &palette), Some(0xff8800));
         assert_eq!(color_rgb("ff8800", &palette), None, "a stored custom colour starts with #");
         assert_eq!(color_rgb("", &palette), None);
+    }
+
+    #[test]
+    fn a_draft_changes_the_sign_ins_only_where_its_switch_moved() {
+        let mut spaces = [space(1, 1, "Home", false)];
+        let mut draft = SpaceDraft::edit(&spaces[0]);
+        assert_eq!(draft.separation(&spaces), None);
+        draft.separate = true;
+        assert_eq!(draft.separation(&spaces), Some(true));
+        spaces[0].space.data_store_uuid = Some("uuid-s".into());
+        assert_eq!(draft.separation(&spaces), None);
+        draft.separate = false;
+        assert_eq!(draft.separation(&spaces), Some(false));
+        draft.private = true;
+        assert_eq!(draft.separation(&spaces), None);
     }
 
     #[test]

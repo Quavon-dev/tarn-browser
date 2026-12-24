@@ -1431,3 +1431,26 @@ fn auto_hide_hides_the_sidebar_and_turning_it_off_brings_it_back() {
     let shell = TestShell::open(dir.path());
     assert!(!shell.sidebar_open, "a shown sidebar starts hidden again while it hides automatically");
 }
+
+#[test]
+fn a_space_keeps_its_own_sign_ins_until_that_is_switched_off() {
+    let (_dir, mut shell) = open();
+    let store = |shell: &TestShell| shell.views().iter().find(|v| Some(v.key) == shell.model.active).unwrap().profile.clone();
+    let profile = store(&shell);
+    let mut draft = shell.space_draft(Some(shell.model.space_ix));
+    draft.separate = true;
+    assert!(shell.save_space(&draft));
+    let own = store(&shell);
+    assert_ne!(own, profile);
+    let mut second = shell.space_draft(None);
+    second.separate = true;
+    assert!(shell.save_space(&second));
+    let other = store(&shell);
+    assert!(other != own && other != profile);
+    assert!(shell.core.disk.space_stores(shell.profile_id().unwrap()).unwrap().contains(&other));
+    draft.separate = false;
+    assert!(shell.save_space(&draft));
+    assert_eq!(browser_core::profiles::retired_stores(&shell.core.disk), [own], "its store is emptied");
+    shell.switch_space(0);
+    assert_eq!(store(&shell), profile);
+}

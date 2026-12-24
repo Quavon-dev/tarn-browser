@@ -1677,6 +1677,7 @@ fn footer(bar: Bar) -> View {
                 .text_color(Theme::text)
                 .truncate(),
         )
+        .child(crate::ui::panels::separate_mark(ui))
         .child(view().text_color(Theme::muted).child(glyphs::icon(glyphs::CHEVRON_UP, 12.)));
     let profile = dynamic(move || {
         let (name, color) = ui

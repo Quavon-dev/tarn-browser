@@ -1166,9 +1166,11 @@ impl Browser {
         self.downloads.retain(|d| d.state == "started" || d.state == "flagged");
     }
 
-    pub fn store_key(&self) -> Option<crate::data::StoreKey> {
-        let (private, id) = self.profile_of_space()?;
-        self.core.profiles.borrow().get(&(private, id)).map(|rt| rt.data().key.clone())
+    /// The website data stores of the current profile, its spaces' own ones included.
+    pub fn store_keys(&self) -> Vec<crate::data::StoreKey> {
+        let profiles = self.core.profiles.borrow();
+        let rt = self.profile_of_space().and_then(|key| profiles.get(&key));
+        rt.map(|rt| rt.stores().map(|data| data.key.clone()).collect()).unwrap_or_default()
     }
 
     fn take_prompt(&mut self, id: u64) -> Option<(TabKey, Prompt)> {
@@ -1299,6 +1301,7 @@ impl Browser {
                 let url = text("url");
                 let split = data["split"].as_bool() == Some(true) && (self.model.active == Some(key) || self.in_split(key)) && !self.model.burner_shown();
                 if !(data["link"].as_bool() == Some(true) && self.open_routed(&url))
+                    && self.model.same_store(&self.core, key)
                     && let Some(popup) = self.open_tab(&url, Opened::Link(key))
                 {
                     self.pages.entry(popup).or_default().opener = Some(key);
@@ -1473,6 +1476,7 @@ impl Browser {
     pub fn open_blocked_popup(&mut self) {
         if let Some(Notice::NewTab { key, url, .. }) = self.notice.take_if(|n| matches!(n, Notice::NewTab { .. }))
             && self.model.tab(key).is_some()
+            && self.model.same_store(&self.core, key)
         {
             self.open_tab(&url, Opened::Link(key));
         }
@@ -1541,6 +1545,7 @@ impl Browser {
         self.burn();
         self.burn_agent();
         self.model.release_confined(&self.core);
+        self.settle_stores();
         self.core.disk.delete_window(self.window.id).ok();
         crate::extensions::window_closed(self.window.id);
     }
@@ -1648,13 +1653,13 @@ impl Browser {
         let profile = self.model.profile();
         self.model.reload_spaces(&self.core);
         self.model.closed_tabs.retain(&self.model.spaces);
-        self.close_orphan_mini_window();
+        self.close_orphan_peek();
         if self.model.current_space().is_none() {
             let ix = self.model.spaces.iter().position(|s| Some((s.private, s.space.profile_id)) == profile).unwrap_or(0);
             return self.switch_space(ix);
         }
         self.model.reload_space(&self.core);
-        if self.model.active.is_some_and(|k| gone.contains(&k)) {
+        if self.model.active.is_some_and(|k| self.model.tab(k).is_none()) {
             self.model.active = None;
             match self.model.pick(|k| self.elsewhere.contains(&k)) {
                 Some(key) => self.activate(key),
@@ -1679,16 +1684,17 @@ impl Browser {
     }
 
     pub fn store_prop(&self, key: TabKey) -> String {
-        self.store_prop_in(key.private, self.model.profile_of(&self.core, key))
+        let Some(space) = self.model.space_of(&self.core, key) else { return String::new() };
+        self.store_prop_in(key.private, space.space.profile_id, space.space.data_store_uuid.as_deref())
     }
 
-    pub fn store_prop_in(&self, private: bool, profile: Option<Id>) -> String {
+    /// The store of the profile, or the own one of its space; empty, so no page loads, while that
+    /// store is not open.
+    pub fn store_prop_in(&self, private: bool, profile: Id, space_store: Option<&str>) -> String {
         let profiles = self.core.profiles.borrow();
-        let burner = profile.is_some_and(|p| private && self.core.burners.borrow().contains(&p));
-        profile
-            .and_then(|p| profiles.get(&(private, p)))
-            .map(|rt| if burner { rt.data().key.burner().prop() } else { rt.data().key.prop() })
-            .unwrap_or_default()
+        let burner = private && self.core.burners.borrow().contains(&profile);
+        let data = profiles.get(&(private, profile)).and_then(|rt| rt.data_of(space_store));
+        data.map(|data| if burner { data.key.burner().prop() } else { data.key.prop() }).unwrap_or_default()
     }
 }
 

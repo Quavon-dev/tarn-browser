@@ -24,7 +24,7 @@ use url::Url;
 
 use browser_core::assistant::{Origin, Pill};
 
-use crate::browser::{Browser, TabKey, page_corner};
+use crate::browser::{Browser, Home, SpaceRef, TabKey, page_corner};
 use crate::prefs::Pref;
 
 actions!(tarn, [OpenInTarn]);
@@ -55,6 +55,8 @@ pub struct LinkPeek {
     host: Option<Host>,
     page: (f64, f64, f64, f64),
     profile: Option<(bool, Id)>,
+    /// The store of the space it was opened from or belongs to, when that keeps its own.
+    store: Option<String>,
     /// The origin the peeked link was judged from, which also judges the peek's first load (S10).
     opener: Option<Url>,
     web_engine: Option<store::WebEngine>,
@@ -136,7 +138,7 @@ impl Browser {
         let Some(profile_id) = self.profile_of(opener) else { return };
         // Only WebKit views peek links, so an opener with an engine of its own ran in WebKit.
         let web_engine = self.model.tab(opener).and_then(|t| t.web_engine).map(|_| store::WebEngine::WebKit);
-        let peek = LinkPeek { opener: from, profile: Some((opener.private, profile_id)), web_engine, ..Default::default() };
+        let peek = LinkPeek { opener: from, profile: Some((opener.private, profile_id)), web_engine, store: self.space_store(opener), ..Default::default() };
         let (bounds, page) = layout(window.bounds(), self.sidebar_inset());
         self.show_link_peek(peek, (url, false), bounds, page, window, cx);
     }
@@ -148,14 +150,15 @@ impl Browser {
         let ix = self.routed_space(url).unwrap_or(self.model.space_ix);
         let (Some(space), Some(display)) = (self.model.spaces.get(ix), window.display(cx)) else { return false };
         let (private, profile_id, space_id) = (space.private, space.space.profile_id, space.space.id);
+        let store = space.space.data_store_uuid.clone();
         if self.link_peek.mini_window() {
             return false;
         }
         #[cfg(feature = "chromium")]
-        if !private && self.web_engine_in(private, profile_id, self.saved.web_engine, Some(url)) == store::WebEngine::Chromium {
+        if !private && store.is_none() && self.web_engine_in(private, profile_id, self.saved.web_engine, Some(url)) == store::WebEngine::Chromium {
             return false;
         }
-        let peek = LinkPeek { profile: Some((private, profile_id)), space: Some(space_id), web_engine: self.saved.web_engine, ..Default::default() };
+        let peek = LinkPeek { profile: Some((private, profile_id)), space: Some(space_id), web_engine: self.saved.web_engine, store, ..Default::default() };
         let (bounds, page) = mini_layout(crate::shared::usable_bounds(&*display));
         self.show_link_peek(peek, (url.clone(), typed), bounds, page, window, cx);
         true
@@ -167,7 +170,7 @@ impl Browser {
             // The open peek's page would judge the new link's redirects (S10), so it gets a view of its own.
             self.close_link_peek(cx);
         }
-        let space = peek.space;
+        let (space, store) = (peek.space, peek.store.clone());
         let mini = space.is_some();
         let LinkPeek { window: pending, leaving, .. } = std::mem::take(&mut self.link_peek);
         self.link_peek = LinkPeek { window: pending, leaving, ..peek };
@@ -182,7 +185,7 @@ impl Browser {
             });
             let attached = match (handle, popup) {
                 (Some(handle), Some(popup)) => {
-                    browser.update(cx, |b, cx| b.attach_link_peek(handle, &popup, private, profile_id, link, page, cx)).unwrap_or(false)
+                    browser.update(cx, |b, cx| b.attach_link_peek(handle, &popup, (private, profile_id, store.as_deref()), link, page, cx)).unwrap_or(false)
                 }
                 (handle, _) => {
                     handle.into_iter().for_each(|h| drop(h.update(cx, |_, window, _| window.remove_window())));
@@ -199,18 +202,16 @@ impl Browser {
         });
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn attach_link_peek(
         &mut self,
         handle: WindowHandle<LinkPeekWindow>,
         popup: &Host,
-        private: bool,
-        profile_id: Id,
+        home: Home,
         (url, typed): (Url, bool),
         page: (f64, f64, f64, f64),
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some((generation, view)) = self.peek_view(popup, private, profile_id, &url, typed, page) else {
+        let Some((generation, view)) = self.peek_view(popup, home, &url, typed, page) else {
             cx.defer(move |cx| drop(handle.update(cx, |_, window, _| window.remove_window())));
             return false;
         };
@@ -241,9 +242,9 @@ impl Browser {
     }
 
     /// `typed` loads the first page as the user's own, as a tab does for `nav_policy::app_link_typed`.
-    fn peek_view(&mut self, popup: &Host, private: bool, profile_id: Id, url: &Url, typed: bool, (x, y, w, h): Frame) -> Option<(u64, WebView)> {
+    fn peek_view(&mut self, popup: &Host, home: Home, url: &Url, typed: bool, (x, y, w, h): Frame) -> Option<(u64, WebView)> {
         let (generation, sink) = self.peek_sink();
-        let view = self.web_view(popup, private, profile_id, url.as_str(), sink)?;
+        let view = self.web_view(popup, home, url.as_str(), sink)?;
         view.set_corner_radius(page_corner());
         view.set_dark(!ui::theme::Theme::is_light());
         view.set_passkeys(self.pref(Pref::Passkeys) && self.model.agent_profile.is_none());
@@ -315,8 +316,9 @@ impl Browser {
                 }
             }
             Event::ShieldLevelChanged(url) | Event::RebuildForLink(url) => {
+                let store = self.link_peek.store.clone();
                 if let (Some(host), Some((private, profile_id))) = (self.link_peek.host.clone(), self.link_peek.profile)
-                    && let Some((generation, view)) = self.peek_view(&host, private, profile_id, &url, false, self.link_peek.page)
+                    && let Some((generation, view)) = self.peek_view(&host, (private, profile_id, store.as_deref()), &url, false, self.link_peek.page)
                 {
                     self.link_peek.view = Some(Rc::new(view));
                     self.link_peek.generation = generation;
@@ -411,7 +413,8 @@ impl Browser {
             url.into_iter().for_each(|url| self.navigate(&url, window, cx));
             return None;
         }
-        let target = self.model.current_space().map(|s| (s.private, s.space.profile_id, s.space.id));
+        let store = self.link_peek.store.clone();
+        let target = self.model.current_space().filter(|s| s.space.data_store_uuid == store).map(|s| (s.private, s.space.profile_id, s.space.id));
         let view = self.link_peek.view.take().and_then(|v| Rc::try_unwrap(v).ok());
         let url = view.as_ref().and_then(|v| v.url()).or(self.link_peek.url.clone());
         let title = self.link_peek.title.clone();
@@ -425,6 +428,7 @@ impl Browser {
         let view = view.rehost(&host, self.sink(key));
         self.view_prefs(&view);
         self.views.insert(key, Rc::new(view));
+        self.pages.entry(key).or_default().store = store;
         self.attach_tarn(key);
         self.reload_space();
         self.activate(key, window, cx);
@@ -438,9 +442,14 @@ impl Browser {
         }
     }
 
-    /// Closes a mini window whose space no longer exists.
-    pub(crate) fn close_orphan_mini_window(&mut self, cx: &mut Context<Self>) {
-        if self.link_peek.space.is_some_and(|id| !self.model.spaces.iter().any(|s| s.space.id == id)) {
+    /// Closes a mini window whose space no longer exists, and a peek whose store no space of its
+    /// profile uses any more.
+    pub(crate) fn close_orphan_peek(&mut self, cx: &mut Context<Self>) {
+        let peek = &self.link_peek;
+        let home = |s: &SpaceRef| {
+            Some((s.private, s.space.profile_id)) == peek.profile && s.space.data_store_uuid == peek.store && peek.space.is_none_or(|id| s.space.id == id)
+        };
+        if peek.profile.is_some() && !self.model.spaces.iter().any(home) {
             self.close_link_peek(cx);
         }
     }

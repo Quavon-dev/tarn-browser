@@ -105,8 +105,9 @@ fn install_bundle(data: &std::path::Path, key: &ed25519_dalek::SigningKey) {
 }
 
 /// Requests each server saw while the app ran: the page on `localhost` and the listed host on 127.0.0.1.
-/// With `chromium`, the bundled app at that path runs the page in a Chromium tab.
-fn run_listed(paused: bool, chromium: Option<&std::path::Path>) -> (Vec<String>, Vec<String>) {
+/// With `chromium`, the bundled app at that path runs the page in a Chromium tab; with `space_store`,
+/// the page's space keeps its website data in that store.
+fn run_listed(paused: bool, chromium: Option<&std::path::Path>, space_store: Option<&str>) -> (Vec<String>, Vec<String>) {
     let page = TcpListener::bind("127.0.0.1:0").unwrap();
     let listed = TcpListener::bind("127.0.0.1:0").unwrap();
     let (page_port, listed_port) = (page.local_addr().unwrap().port(), listed.local_addr().unwrap().port());
@@ -142,7 +143,8 @@ fn run_listed(paused: bool, chromium: Option<&std::path::Path>) -> (Vec<String>,
         let store = store::Store::open(data.path()).unwrap();
         store.set_setting("filter_updates", "off").unwrap();
         let profile = store.create_profile("Personal", "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b", false).unwrap();
-        store.create_space(profile.id, "Home", "").unwrap();
+        let space = store.create_space(profile.id, "Home", "").unwrap();
+        space_store.into_iter().for_each(|uuid| store.set_space_store(space.id, uuid).unwrap());
         store.set_site_paused(profile.id, "localhost", paused).unwrap();
         if chromium.is_some() {
             store.set_setting("default_web_engine", "chromium").unwrap();
@@ -183,7 +185,17 @@ fn run_listed(paused: bool, chromium: Option<&std::path::Path>) -> (Vec<String>,
 #[test]
 #[ignore = "opens a window"]
 fn signed_lists_block_ads_cookie_banners_and_dangerous_sites_and_a_pause_lifts_only_page_lists() {
-    let (page, listed) = run_listed(false, None);
+    lists_hold(None);
+}
+
+#[test]
+#[ignore = "opens a window"]
+fn the_same_lists_hold_in_a_space_with_its_own_website_data() {
+    lists_hold(Some("6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4c"));
+}
+
+fn lists_hold(space_store: Option<&str>) {
+    let (page, listed) = run_listed(false, None, space_store);
     assert!(page.iter().any(|l| l.contains("/done")), "the page never finished: {page:?}");
     assert!(!page.iter().any(|l| l.contains("/ad-banner.png")), "the ad was requested: {page:?}");
     assert!(page.iter().any(|l| l.contains("/cosmetic?none")), "the ad slot was not hidden: {page:?}");
@@ -192,7 +204,7 @@ fn signed_lists_block_ads_cookie_banners_and_dangerous_sites_and_a_pause_lifts_o
     assert!(page.iter().any(|l| l.contains("/redirect?to=")), "the redirect was never requested: {page:?}");
     assert!(listed.is_empty(), "the listed host was reached: {listed:?}");
 
-    let (page, listed) = run_listed(true, None);
+    let (page, listed) = run_listed(true, None, space_store);
     assert!(page.iter().any(|l| l.contains("/done")), "the paused page never finished: {page:?}");
     assert!(page.iter().any(|l| l.contains("/ad-banner.png")), "a paused site still blocks ads: {page:?}");
     assert!(page.iter().any(|l| l.contains("/cosmetic?block")), "a paused site still hides ad slots: {page:?}");
@@ -209,14 +221,14 @@ fn signed_lists_block_ads_cookie_banners_and_dangerous_sites_and_a_pause_lifts_o
 fn chromium_tabs_block_like_webkit() {
     let Some(app) = std::env::var_os("TARN_TEST_CHROMIUM_APP") else { return };
     let app = std::path::PathBuf::from(app);
-    let (page, listed) = run_listed(false, Some(&app));
+    let (page, listed) = run_listed(false, Some(&app), None);
     assert!(page.iter().any(|l| l.contains("/done")), "the page never finished: {page:?}");
     assert!(!page.iter().any(|l| l.contains("/ad-banner.png")), "the ad was requested: {page:?}");
     assert!(!page.iter().any(|l| l.contains("/consent-banner.js")), "the consent script was requested: {page:?}");
     assert!(page.iter().any(|l| l.contains("/redirect?to=")), "the redirect was never requested: {page:?}");
     assert!(listed.is_empty(), "the listed host was reached: {listed:?}");
 
-    let (page, listed) = run_listed(true, Some(&app));
+    let (page, listed) = run_listed(true, Some(&app), None);
     assert!(page.iter().any(|l| l.contains("/done")), "the paused page never finished: {page:?}");
     assert!(page.iter().any(|l| l.contains("/ad-banner.png")), "a paused site still blocks ads: {page:?}");
     assert!(page.iter().any(|l| l.contains("/consent-banner.js")), "a paused site still blocks consent scripts: {page:?}");

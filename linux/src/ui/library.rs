@@ -3,7 +3,7 @@
 
 use browser_core::bookmarks;
 use browser_core::library::{self, Counts, LIBRARY, OPEN_TABS, RowKind, Shelf};
-use browser_core::space_card::SpaceDraft;
+use browser_core::space_card::{NEW_SPACE_NOTE, SEPARATE, SEPARATE_NOTE, SpaceDraft, share_question};
 use browser_core::text::bounded_title;
 use browser_core::theme::ThemeRef;
 use browser_core::theme_library::space_choice;
@@ -93,6 +93,8 @@ const MAX_FOUND: usize = 200;
 /// The key that removes the Library row it is on (`bind_row_keys`).
 const REMOVE_KEY: &str = "Delete";
 const FIELD_WIDTH: f32 = 388.;
+/// What `Ui::confirm` holds while the panel asks before a space's own sign-ins are deleted.
+const SHARING: &str = "share sign-ins";
 const DAYS: [(&str, u8); 7] = [("Mon", 1), ("Tue", 2), ("Wed", 3), ("Thu", 4), ("Fri", 5), ("Sat", 6), ("Sun", 0)];
 
 fn hour(value: u8, set: impl Fn(u8) + Copy + 'static) -> View {
@@ -128,11 +130,35 @@ fn ready(ui: Ui, profiles: &[Profile]) -> bool {
 
 fn confirm(ui: Ui) {
     let Some(d) = ui.space_draft.get_untracked().filter(|_| ready(ui, &profiles(ui))) else { return };
+    let separation = read(ui, |b| d.separation(&b.model.spaces)).flatten();
+    if separation == Some(false) && ui.confirm.with_untracked(|c| c.as_deref() != Some(SHARING)) {
+        return ui.confirm.set(Some(SHARING.to_owned()));
+    }
     let saved = std::cell::Cell::new(false);
     act(ui, |b| saved.set(b.save_space(&d)));
     if saved.get() {
         super::show(ui, Panel::None);
+        if separation.is_some() {
+            super::sync_others(ui);
+        }
     }
+}
+
+/// Gives the current space sign-ins of its own, or shows its panel with the question before they go.
+pub(super) fn toggle_separate(ui: Ui) {
+    let Some(mut d) = read(ui, |b| b.model.current_space().filter(|s| !s.private).map(SpaceDraft::edit)).flatten() else { return };
+    d.separate = !d.separate;
+    if !d.separate && ui.panel.get_untracked() != Panel::Space {
+        super::show(ui, Panel::Space);
+    }
+    ui.space_draft.set(Some(d));
+    confirm(ui);
+}
+
+fn separate_row(ui: Ui) -> View {
+    let on = move || draft(ui, |d| d.separate) == Some(true);
+    let toggle = move || edit_draft(ui, |d| d.separate = !d.separate);
+    view().flex_col().pt_2().child(tarn_nsh_shared::controls::switch_row(SEPARATE, on, toggle)).child(note(SEPARATE_NOTE).px_3())
 }
 
 fn field(ui: Ui, name: &str, get: fn(&SpaceDraft) -> String, set: fn(&mut SpaceDraft, String)) -> nsh_base::Input {
@@ -140,13 +166,17 @@ fn field(ui: Ui, name: &str, get: fn(&SpaceDraft) -> String, set: fn(&mut SpaceD
         .on_submit(move |_: &str| confirm(ui))
 }
 
-fn footer(ui: Ui, name: &str) -> View {
+fn close_pill(ui: Ui) -> nsh_base::ButtonElement {
+    pill("Cancel", move || super::show(ui, Panel::None))
+}
+
+fn footer(ui: Ui, name: &str, cancel: nsh_base::ButtonElement) -> View {
     let known = profiles(ui);
     view()
         .flex_row()
         .justify_end()
         .gap_2()
-        .child(pill("Cancel", move || super::show(ui, Panel::None)))
+        .child(cancel)
         .child(accent_pill(name, move || confirm(ui)).disabled(move || !ready(ui, &known)).disabled_style(|s| s.text_color(Theme::faint())))
 }
 
@@ -318,7 +348,7 @@ pub fn new_space_panel(ui: Ui) -> AnyElement {
     };
     popover()
         .child(heading(ui, title("New Space")))
-        .child(note("A space keeps its own tabs, pinned tabs and folders; spaces of one profile share its logins, cookies and history."))
+        .child(note(NEW_SPACE_NOTE))
         .child(section("Profile"))
         .child(dynamic(move || draft(ui, |d| profile_rows(ui, &profiles, d.profile))))
         .child(when(move || draft(ui, |d| d.profile.is_none()) == Some(true), new_profile))
@@ -331,11 +361,29 @@ pub fn new_space_panel(ui: Ui) -> AnyElement {
         .child(dynamic(move || draft(ui, |d| icon_grid(ui, d))))
         .child(section("Theme"))
         .child(dynamic(move || draft(ui, |d| theme_row(ui, themes.clone(), d.theme.as_ref()))))
-        .child(footer(ui, "Create Space"))
+        .child(separate_row(ui))
+        .child(footer(ui, "Create Space", close_pill(ui)))
         .into_element()
 }
 
+/// The space's form, or the question before its own sign-ins are deleted in its place.
 pub fn space_panel(ui: Ui) -> AnyElement {
+    when(move || ui.confirm.with(|c| c.as_deref() == Some(SHARING)), move || sharing_panel(ui)).otherwise(move || space_form(ui)).into_element()
+}
+
+fn sharing_panel(ui: Ui) -> AnyElement {
+    let name = draft(ui, |d| d.name.clone()).unwrap_or_default();
+    let keep = move || {
+        edit_draft(ui, |d| d.separate = true);
+        ui.confirm.set(None);
+    };
+    let first = element_ref();
+    let cancel = pill("Cancel", keep).element_ref(&first);
+    drop(set_timeout(std::time::Duration::ZERO, move || first.focus()));
+    popover().child(heading(ui, title("Edit Space"))).child(note(share_question(&name))).child(footer(ui, "Delete and Save", cancel)).into_element()
+}
+
+fn space_form(ui: Ui) -> AnyElement {
     let Some((current, snapshots)) = read(ui, |b| (b.model.current_space().map(SpaceDraft::edit), b.snapshots())) else {
         return view().into_element();
     };
@@ -359,14 +407,14 @@ pub fn space_panel(ui: Ui) -> AnyElement {
     body = body.child(section("Icon")).child(dynamic(move || draft(ui, |d| icon_grid(ui, d))));
     if !private {
         let themes = space_themes(ui);
-        body = body.child(section("Theme")).child(dynamic(move || draft(ui, |d| theme_row(ui, themes.clone(), d.theme.as_ref()))));
+        body = body.child(section("Theme")).child(dynamic(move || draft(ui, |d| theme_row(ui, themes.clone(), d.theme.as_ref())))).child(separate_row(ui));
     }
     body = if private {
         body.child(note("A private space has no schedule or snapshots."))
     } else {
         body.child(section("Schedule")).child(dynamic(move || draft(ui, |d| schedule_rows(ui, d.schedule))))
     };
-    body = body.child(footer(ui, "Save"));
+    body = body.child(footer(ui, "Save", close_pill(ui)));
     body = body.children(ui.snap.with_untracked(|s| s.space).and_then(|key| super::profiles::space_delete(ui, key)));
     let rows: Vec<AnyElement> = snapshots
         .into_iter()
@@ -582,7 +630,7 @@ impl tarn_nsh_shared::easels::Host for Notes {
                 let window = self.0.window;
                 let rules = read(self.0, |b| {
                     let (private, id) = b.model.profile()?;
-                    Some(Rules { store: Some(b.store_prop_in(private, Some(id))), shown_in: Some(window), ..super::assistant::hidden_rules(b)? })
+                    Some(Rules { store: Some(b.store_prop_in(private, id, None)), shown_in: Some(window), ..super::assistant::hidden_rules(b)? })
                 });
                 match rules.flatten() {
                     Some(rules) => self.0.root.run(|| drop(spawn(refresh_clip(self, run, url, rules)))),

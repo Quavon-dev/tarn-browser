@@ -61,8 +61,8 @@ use browser_core::command::engine_key;
 
 /// Only stores Tarn retired itself: other data folders share WebKit's store folder.
 pub(crate) fn delete_retired_stores(core: &Rc<AppCore>) {
-    for uuid in browser_core::profiles::retired_stores(&core.disk) {
-        delete_store(core.clone(), uuid);
+    for retired in core.take_retired_stores() {
+        delete_store(core.clone(), retired.uuid);
     }
 }
 
@@ -74,17 +74,31 @@ fn delete_store(core: Rc<AppCore>, uuid: String) {
     });
 }
 
+/// Empties and deletes the stores of spaces that no longer keep one, once no view uses them.
+pub(crate) fn settle_stores(cx: &mut App) {
+    let core = crate::shared::core(cx);
+    for retired in core.take_retired_stores() {
+        // WebKit holds a download's delegate weakly, so the store outlives its downloads.
+        core.retired_stores.borrow_mut().extend(retired.open.filter(|(_, downloading)| *downloading).map(|(data, _)| data));
+        engine::DataStore::wipe_persistent(&retired.uuid);
+        delete_store_later(core.clone(), retired.uuid, cx);
+    }
+}
+
+fn delete_store_later(core: Rc<AppCore>, uuid: String, cx: &App) {
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(std::time::Duration::from_secs(3)).await;
+        delete_store(core, uuid);
+    })
+    .detach();
+}
+
 impl Browser {
     /// Removes the store a few seconds from now, once its views and extension pages let go of it,
     /// and keeps it listed until WebKit confirms, so a later launch retries.
     pub(crate) fn retire_store(&mut self, uuid: &str, cx: &mut Context<Self>) {
         browser_core::profiles::set_retired(&self.core.disk, uuid, true);
-        let (uuid, core) = (uuid.to_owned(), self.core.clone());
-        cx.spawn(async move |_, cx| {
-            cx.background_executor().timer(std::time::Duration::from_secs(3)).await;
-            delete_store(core, uuid);
-        })
-        .detach();
+        delete_store_later(self.core.clone(), uuid.to_owned(), cx);
     }
 
     /// The Chromium side of deleting a profile's website data, once its Chromium views are

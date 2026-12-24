@@ -35,6 +35,7 @@ mod profile;
 mod views;
 
 pub(crate) use context::Cmd;
+pub(crate) use views::Home;
 
 const MAX_SUGGESTIONS: usize = 8;
 type FaviconMemo = HashMap<String, Option<Arc<Image>>>;
@@ -124,6 +125,8 @@ pub struct PageState {
     pub typed: Option<String>,
     /// The file this tab opened with Open File: a slept, rebuilt or moved view shows it again (S6).
     pub opened_file: Option<Url>,
+    /// The store the view was made in, as its space named it (`Space::data_store_uuid`).
+    pub store: Option<String>,
     /// The page and scroll offset the tab had when it went to sleep, restored when that page loads again.
     pub scroll_back: Option<(String, (f64, f64))>,
 }
@@ -1037,6 +1040,7 @@ impl Browser {
         }
         self.model.release_confined(&self.core);
         crate::shared::window_closed(&self.core, self.saved.id, cx);
+        cx.defer(crate::profiles::settle_stores);
     }
 
     /// Saves the window's frame and what it shows, for the next launch.
@@ -1056,7 +1060,8 @@ impl Browser {
         let lost_active = self.drop_gone_views(cx);
         let profile = self.model.current_space().map(|s| (s.private, s.space.profile_id));
         self.reload_spaces();
-        self.close_orphan_mini_window(cx);
+        self.close_orphan_peek(cx);
+        let moved = self.remake_moved_views(window, cx);
         self.model.closed_tabs.retain(&self.model.spaces);
         if self.model.current_space().is_none() {
             let ix = self.model.spaces.iter().position(|s| Some((s.private, s.space.profile_id)) == profile).unwrap_or(0);
@@ -1067,9 +1072,24 @@ impl Browser {
         }
         self.reload_space();
         self.reload_bookmarks(cx);
-        if lost_active {
+        if lost_active || moved && self.model.active.is_some_and(|key| self.model.tab(key).is_none()) {
             self.pick_active(window, cx);
         }
+    }
+
+    /// Pages never stay in a store their space no longer uses (S9): their views are made again in the
+    /// space's own, without the page state of the old one. True when there were any.
+    fn remake_moved_views(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let moved: Vec<TabKey> = self.views.keys().copied().filter(|k| self.page(*k).store != self.space_store(*k)).collect();
+        if moved.is_empty() {
+            return false;
+        }
+        self.remake_views(moved.clone(), window, cx, |b| {
+            for key in moved {
+                b.store(key.private).set_interaction_state(key.id, None).ok();
+            }
+        });
+        true
     }
 
     /// Drops views of tabs that are no longer stored; true when the active tab was one of them.
@@ -1098,7 +1118,10 @@ impl Browser {
                 });
             }
         });
-        cx.defer(|cx| crate::shared::each(cx, |b, window, cx| b.sync_shared(window, cx)));
+        cx.defer(|cx| {
+            crate::shared::each(cx, |b, window, cx| b.sync_shared(window, cx));
+            crate::profiles::settle_stores(cx);
+        });
     }
 
     /// Moves a live view of `key` from another window here, with its page and history.
@@ -1114,7 +1137,7 @@ impl Browser {
         if let Some(from) = link {
             self.link_loads.insert(key, from);
         }
-        let Some((view, page)) = taken else {
+        let Some((view, page)) = taken.filter(|(_, page)| page.store == self.space_store(key)) else {
             // A view still held there was hibernated; the tab's opened file comes along all the same.
             let mut opened = None;
             crate::shared::others(cx, |b, _, _| opened = opened.take().or_else(|| b.pages.get_mut(&key).and_then(|p| p.opened_file.take())));

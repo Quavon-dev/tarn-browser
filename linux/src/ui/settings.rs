@@ -1102,8 +1102,9 @@ fn pane_body(ui: Ui, pane: Pane, head: View) -> Option<View> {
             let has_zooms = !zoom_rows.is_empty();
             let sites = sites + zoom_rows.len() + paused.len() + muted.len() + read(ui, |b| b.space_rule_rows().len()).unwrap_or_default();
             let clear_data = move || {
-                if let Some(key) = read(ui, |b| b.store_key()).flatten() {
-                    run_on_main_thread(move || webview::session::clear(&key));
+                let keys = read(ui, |b| b.store_keys()).unwrap_or_default();
+                if !keys.is_empty() {
+                    run_on_main_thread(move || keys.iter().for_each(webview::session::clear));
                     act(ui, |b| b.notice = Some(Notice::Message("Website data of this profile was cleared.".into())));
                 }
             };

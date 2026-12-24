@@ -127,8 +127,14 @@ impl<D: Platform> Shell<D> {
         self.core.profiles.borrow().get(&(false, profile)).map(|rt| rt.data().store_id())
     }
 
+    /// The stores the profile's tabs use: its own and those of its spaces.
+    fn tab_stores(&self, profile: Id) -> Vec<String> {
+        self.core.profiles.borrow().get(&(false, profile)).map(|rt| rt.stores().map(D::store_id).collect()).unwrap_or_default()
+    }
+
     fn profile_of_store(&self, store_id: &str) -> Option<Id> {
-        self.core.profiles.borrow().iter().find(|((private, _), rt)| !private && rt.data().store_id() == store_id).map(|((_, id), _)| *id)
+        let uses = |rt: &browser_core::ProfileRuntime<D>| rt.stores().any(|data| data.store_id() == store_id);
+        self.core.profiles.borrow().iter().find(|((private, _), rt)| !private && uses(rt)).map(|((_, id), _)| *id)
     }
 
     /// The persistent profile on screen; none in a private space or burner tab.
@@ -150,12 +156,13 @@ impl<D: Platform> Shell<D> {
     /// installs on Tarn's runtime are loaded and their rule lists compiled, at most
     /// `load_hold::LIMIT`, so a first page is not loaded without their network rules.
     pub(crate) fn open_extensions(&mut self, profile: Id) {
-        if let Some(store_id) = self.persistent_store(profile) {
+        let stores = self.tab_stores(profile);
+        if !stores.is_empty() {
             let root = self.ext.root.clone();
             let rows = self.core.disk.extensions(profile).unwrap_or_default();
             let installs = load_hold::held_installs(rows, |row| installed_dir(&root, row), false, self.policy(profile).level);
             if !installs.is_empty() {
-                ext::hold_loads(&store_id, installs);
+                stores.iter().for_each(|id| ext::hold_loads(id, installs.clone()));
             }
         }
         self.load_extensions(profile);
@@ -164,7 +171,6 @@ impl<D: Platform> Shell<D> {
     /// Loads the enabled installs of an opened persistent profile, each only if its files still
     /// hash as recorded, and hands their scripts, rules and pages to the engine.
     pub fn load_extensions(&mut self, profile: Id) {
-        let Some(store_id) = self.persistent_store(profile) else { return };
         let Some(seed) = self.core.profiles.borrow().get(&(false, profile)).map(|rt| rt.own_store.clone()) else { return };
         let rows = self.core.disk.extensions(profile).unwrap_or_default();
         let root = self.ext.root.clone();
@@ -182,15 +188,22 @@ impl<D: Platform> Shell<D> {
         self.ext.asks.retain(|a| a.profile != profile || rt.loaded(profile, &a.install_id).is_some());
         let effects = self.carry(outs, Instant::now());
         self.ext.queued.extend(effects);
-        if let Some(resolver) = self.ext.rt.resolver(profile) {
-            ext::serve(&store_id, resolver.handler());
-        }
-        if ext::worlds_supported() {
-            ext::set_scripts(&store_id, self.ext.rt.scripts(profile));
+        self.push_extensions(profile);
+        self.tab_stores(profile).iter().for_each(|id| ext::release_loads(id));
+    }
+
+    /// Hands the pages, scripts and rules of the profile's installs to every store its tabs use.
+    pub(crate) fn push_extensions(&mut self, profile: Id) {
+        for store_id in self.tab_stores(profile) {
+            if let Some(resolver) = self.ext.rt.resolver(profile) {
+                ext::serve(&store_id, resolver.handler());
+            }
+            if ext::worlds_supported() {
+                ext::set_scripts(&store_id, self.ext.rt.scripts(profile));
+            }
         }
         self.ext.rt.reset_rules(profile);
         self.push_rules(profile, Instant::now());
-        ext::release_loads(&store_id);
     }
 
     /// Ends every install of a deleted profile and removes their files.
@@ -207,10 +220,14 @@ impl<D: Platform> Shell<D> {
     /// The installs' network rules where they hold grants now; sent again only when they change.
     pub fn push_rules(&mut self, profile: Id, now: Instant) {
         self.refresh_servers(profile, None);
-        let Some(store_id) = self.persistent_store(profile) else { return };
+        let stores = self.tab_stores(profile);
+        if stores.is_empty() {
+            return;
+        }
         let policy = self.policy(profile);
         if self.ext.rt.update_rules(profile, &policy, now).is_some() {
-            ext::set_rule_lists(&store_id, self.ext.rt.rules(profile).cloned().unwrap_or_default().into_iter().collect());
+            let rules: Vec<(String, String)> = self.ext.rt.rules(profile).cloned().unwrap_or_default().into_iter().collect();
+            stores.iter().for_each(|id| ext::set_rule_lists(id, rules.clone()));
         }
     }
 
@@ -562,7 +579,7 @@ impl<D: Platform> Shell<D> {
                     }
                 }
                 runtime::Effect::ScriptsChanged(profile) => {
-                    if let Some(store_id) = self.persistent_store(profile).filter(|_| ext::worlds_supported()) {
+                    for store_id in self.tab_stores(profile).into_iter().filter(|_| ext::worlds_supported()) {
                         ext::set_scripts(&store_id, self.ext.rt.scripts(profile));
                     }
                 }
