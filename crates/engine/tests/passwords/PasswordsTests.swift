@@ -261,6 +261,15 @@ struct Tests {
             let menu = PasswordMenu(parent:parent,field:NSRect(x:120,y:550,width:330,height:42),
                 origin:origin,accounts:logins,fresh:false,colours:palette){choice=$0}
             try check(!menu.key(36) && choice == nil, "no default selection")
+            func press(_ type: NSEvent.EventType) -> NSEvent {
+                NSEvent.mouseEvent(
+                    with: type, location: NSPoint(x: 60, y: 60), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: menu.window.windowNumber, context: nil, eventNumber: 0, clickCount: 2, pressure: 1)!
+            }
+            NSApp.postEvent(press(.leftMouseUp), atStart: false)
+            let row = menu.window.contentView?.hitTest(NSPoint(x: 60, y: 60)) as? NSButton
+            row?.mouseDown(with: press(.leftMouseDown))
+            try check(row != nil && choice == nil, "a press right after the menu appears")
             try check(menu.key(125) && menu.key(36) && choice == 0, "keyboard selection")
             let card = menu.window.contentView!
             card.layoutSubtreeIfNeeded()

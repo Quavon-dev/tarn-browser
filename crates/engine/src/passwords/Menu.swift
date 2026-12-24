@@ -23,6 +23,11 @@ struct Palette {
 
 private final class Suggestion: NSButton {
     var hover: (() -> Void)?
+    private let shown = ProcessInfo.processInfo.systemUptime
+    // The second press of a double-click on the page must not pick a row that just appeared.
+    override func mouseDown(with event: NSEvent) {
+        if event.timestamp - shown >= 0.3 { super.mouseDown(with: event) }
+    }
     override func hitTest(_ point: NSPoint) -> NSView? {
         frame.contains(point) ? self : nil
     }
@@ -242,7 +247,11 @@ enum Editor {
                     dialog.messageText = "Passwords"
                     let list = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 350, height: 28))
                     if !accounts.isEmpty {
-                        list.addItems(withTitles: accounts.map { $0.site + "   ·   " + $0.label })
+                        // addItems(withTitles:) drops equal titles, which would shift the rows.
+                        for login in accounts {
+                            list.menu?.addItem(withTitle: login.site + "   ·   " + login.label, action: nil, keyEquivalent: "")
+                        }
+                        list.selectItem(at: 0)
                         dialog.accessoryView = list
                         dialog.addButton(withTitle: "Update…")
                         dialog.addButton(withTitle: "Delete…")
