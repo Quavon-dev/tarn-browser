@@ -3,6 +3,7 @@
 
 //! The app switch is global. The vault identifier is private to the saved profile,
 //! even if two profiles share cookies. No accounts or passwords go into Store.
+use shield::ShieldLevel;
 use store::{Id, Store};
 use uuid::Uuid;
 
@@ -17,11 +18,13 @@ pub struct Tab {
     pub private: bool,
     /// An agent's own window or profile, or a tab of the user's it controls.
     pub agent: bool,
+    /// The level of the page shown; `None` for the tab's view, which checks each page itself.
+    pub level: Option<ShieldLevel>,
 }
 
 impl Tab {
     pub fn offers_logins(&self) -> bool {
-        self.enabled && !self.private && !self.agent
+        self.enabled && !self.private && !self.agent && self.level != Some(ShieldLevel::Lockdown)
     }
 }
 
@@ -64,11 +67,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_tab_offers_logins_only_when_on_and_neither_private_nor_an_agents() {
+    fn a_tab_offers_logins_only_when_on_below_lockdown_and_neither_private_nor_an_agents() {
         for enabled in [false, true] {
             for private in [false, true] {
                 for agent in [false, true] {
-                    assert_eq!(Tab { enabled, private, agent }.offers_logins(), (enabled, private, agent) == (true, false, false));
+                    for level in [None, Some(ShieldLevel::Standard), Some(ShieldLevel::Strict), Some(ShieldLevel::Lockdown)] {
+                        let expected = (enabled, private, agent) == (true, false, false) && level != Some(ShieldLevel::Lockdown);
+                        assert_eq!(Tab { enabled, private, agent, level }.offers_logins(), expected);
+                    }
                 }
             }
         }
@@ -113,7 +119,7 @@ mod tests {
         core.disk.set_setting(&crate::shared_key(sharing), "uuid-l").unwrap();
         let [normal_vault, lockdown_vault, sharing_vault] = [normal, lockdown, sharing].map(|id| vault(&core.disk, id, true).unwrap());
         assert!(core.imports_logins(&normal_vault) && core.imports_logins(&lockdown_vault) && core.imports_logins(&sharing_vault));
-        core.disk.set_profile_shield_level(lockdown, shield::ShieldLevel::Lockdown).unwrap();
+        core.disk.set_profile_shield_level(lockdown, ShieldLevel::Lockdown).unwrap();
         assert!(core.imports_logins(&normal_vault));
         assert!(!core.imports_logins(&lockdown_vault) && !core.imports_logins(&sharing_vault), "Lockdown chosen while the file was picked");
         core.disk.reset_profile(normal, "Home").unwrap();

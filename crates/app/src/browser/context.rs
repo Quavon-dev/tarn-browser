@@ -956,7 +956,7 @@ impl Browser {
 
     pub(crate) fn view_prefs(&self, key: TabKey, view: &engine::WebView, cx: &gpui::App) {
         if cfg!(target_os = "macos") {
-            let profile = self.profile_of(key).filter(|_| self.offers_logins(key, cx));
+            let profile = self.profile_of(key).filter(|_| self.offers_logins(key, None, cx));
             let vault = profile.and_then(|id| browser_core::passwords::vault(&self.core.disk, id, true));
             view.set_passwords(vault.as_deref(), &crate::settings::password_colours());
         }
