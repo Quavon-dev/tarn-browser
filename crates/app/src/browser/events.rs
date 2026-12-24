@@ -1279,12 +1279,8 @@ impl Browser {
         let done = browser_core::site::summed(stores.len(), move |count| {
             let notice = async move |cx: &mut gpui::AsyncApp| {
                 this.update(cx, |b, cx| {
-                    let message = if kept_certificate {
-                        format!("Cleared stored data for {host}, but the certificate trusted for it is still kept.")
-                    } else {
-                        browser_core::site::cleared_notice(&host, count, space.as_deref())
-                    };
-                    b.notify_offer(key, message, None);
+                    let certificate = if kept_certificate { " The certificate trusted for it is still kept." } else { "" };
+                    b.notify_offer(key, browser_core::site::cleared_notice(&host, count, space.as_deref()) + certificate, None);
                     b.reload_view(key, false);
                     cx.notify();
                 })
