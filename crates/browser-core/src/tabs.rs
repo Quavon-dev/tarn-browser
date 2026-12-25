@@ -364,8 +364,8 @@ impl Model {
             let others = self.spaces.iter().filter(|o| !o.private && same(&o.space) && o.space.id != s.space.id);
             for other in others {
                 let tiles = core.disk.tabs(other.space.id).unwrap_or_default().into_iter().filter(|t| t.kind == TabKind::Tile);
-                // One listed already stays when a link in it leads to the address of another: it may be on screen.
-                tabs.extend(tiles.filter(|t| seen.insert(t.url.clone()) || self.tabs.iter().any(|listed| listed.id == t.id)));
+                // An awake one stays when a link in it leads to the address of another: it may be on screen.
+                tabs.extend(tiles.filter(|t| seen.insert(t.url.clone()) || self.lifecycle.live().any(|k| k == TabKey { private: false, id: t.id })));
             }
         }
         self.folders = folders;
@@ -1826,6 +1826,7 @@ mod tests {
         model.active = model.tabs.iter().find(|t| t.space_id == b).map(|t| model.key(t));
         assert!(model.active.is_some() && !model.lost_active(&core));
         let shown = model.active.unwrap();
+        model.lifecycle.activate(shown);
         core.disk.update_tab_page(shown.id, "https://a.test/", "").unwrap();
         model.reload_space(&core);
         assert!(model.tab(shown).is_some() && !model.lost_active(&core), "the favorite on screen stays at an address another one has");
@@ -1833,10 +1834,16 @@ mod tests {
         let mut splits = Splits::default();
         assert!(splits.join(own, shown));
         model.active = Some(own);
+        model.lifecycle.activate(own);
         model.reload_space(&core);
         assert!(!model.leave_moved_panes(&core, &mut splits, model.active) && splits.contains(shown), "so does one beside the active tab");
         assert!(model.tab(shown).is_some());
+        model.lifecycle.remove(shown);
+        model.reload_space(&core);
+        assert_eq!(tiles(&model), ["https://a.test/"], "asleep, it is a duplicate like any other");
+        model.lifecycle.activate(shown);
         model.active = Some(shown);
+        model.reload_space(&core);
         core.set_space_isolated(&model.spaces[ib], true).unwrap();
         model.reload_spaces(&core);
         model.reload_space(&core);
