@@ -107,7 +107,7 @@ pub(super) fn layer(ui: Ui) -> AnyElement {
     themed(move || {
         let (cards, selected) = open.get()?;
         for (keys, repeat) in [(MOVES.as_slice(), true), (ACTS.as_slice(), false)] {
-            let options = KeyOptions { when: When::NotEditing, repeat, ..KeyOptions::default() };
+            let options = KeyOptions { when: When::NotEditing, repeat, for_focus: true, ..KeyOptions::default() };
             for key in keys {
                 on_key_with(key, options, move |_| {
                     act(ui, |b| {
