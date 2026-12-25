@@ -48,9 +48,9 @@ A space can keep its own sign-ins (Edit Space, off by default). Its cookies, cac
 then live in a separate store on this device; history, bookmarks and settings stay with the profile.
 Permissions, certificate exceptions, hidden elements and Shield choices stay with the profile too,
 and extensions' own pages and `cookies` calls use the profile's cookies. Switching the setting off
-or deleting the space deletes that store, and so does deleting everything in the profile. Neither
-sync nor a shared space file carries it; a profile's JSON export names the store but holds none of
-its data.
+deletes that store, and so does deleting everything in the profile or deleting the space, there once
+no window torn off it uses the store. Neither sync nor a shared space file carries it; a profile's
+JSON export names the store but holds none of its data.
 
 Uninstalling Tarn on Windows keeps `%LOCALAPPDATA%\Tarn` unless you answer Yes when asked (a silent uninstall always keeps it) and removes Tarn's registration as a browser.
 

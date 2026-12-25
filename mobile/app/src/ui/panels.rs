@@ -2303,7 +2303,7 @@ fn spaces(ui: Ui) -> impl IntoElement {
                     .child(row(icons::SHARE, "Share All Spaces\u{2026}", move || super::space_share::share_all(ui))),
             )
         }))
-        .child(caption("A profile keeps its own cookies and website data; its spaces share them."))
+        .child(caption("A profile keeps its own cookies and website data; its spaces share them unless you keep their sign-ins separate."))
         .child(dynamic(move || (!ui.read(|s| s.model.private())).then(|| sheets::snapshots(ui))))
 }
 
