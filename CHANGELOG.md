@@ -34,6 +34,13 @@ All notable changes to Tarn are documented in this file. The format is based on
   and `screenshot` takes `small` (640 pixels wide) and `changes`, which sends no picture when the
   page looks as it did.
 
+### Security
+
+- macOS, Windows: Chromium tabs no longer send Google the address, name and hash of files you
+  download or a description of the form fields on a page, and no longer ask Google whether you are
+  online when a page fails to load. Google already refused the first two, as Tarn has no Google API
+  key, so no protection is lost: Tarn's block lists and download warnings work as before.
+
 ### Fixed
 
 - A video playing with sound moves into Picture in Picture when you switch tabs also while the page
