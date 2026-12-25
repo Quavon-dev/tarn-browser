@@ -591,15 +591,18 @@ Security and privacy
        is compiled to machine code and nothing executable is downloaded.
      - Formulas exist only in backdrops. They never reach theme tokens, page CSS or security UI,
        and the formula reader has its own fuzz target.
-   - **Hidden toolbar** (threat model S5). On macOS and Windows, the bar above the page, with
-     its origin chip, may be hidden, under all of these conditions:
+   - **Hidden toolbar** (threat model S5). On every client that has one, the bar above the page,
+     with its origin chip, may be hidden, under all of these conditions:
      - It is off by default and only the user turns it on, in the View menu, the command palette
        or Settings › Appearance; one action turns it off.
-     - It applies only while the address field sits above the page and the docked sidebar is
-       shown; in every other layout the origin chip stays where it is.
+     - It applies only while the address field sits above the page and the sidebar is docked or
+       hidden by the user; in every other layout the origin chip stays where it is.
+     - While the sidebar is hidden too, the bar stays on a page that is not secure.
      - The bar, its origin chip and "Not Secure" included, comes back while the pointer is at the
        window's top edge or on the bar, while the address field is open and while a menu or
-       popover the bar opened is showing.
+       popover the bar opened is showing. A client used without a pointer brings it back with a
+       swipe or tap at the top edge, or does not hide it. While the sidebar is hidden too, a
+       sidebar that slides in from its edge brings the bar with it.
      - Prompts, dialogs and permission, sign-in and client certificate cards still name the
        origin, and guarded controls restart their wait when the bar folds or unfolds.
      - It permits no change to how the chip names a site, no page-to-shell bridge and no new
