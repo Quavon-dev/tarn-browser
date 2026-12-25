@@ -578,7 +578,10 @@ impl<D: Platform> Shell<D> {
         if self.external.as_ref().is_some_and(|(k, _)| *k != key) {
             self.external = None;
         }
-        let partners = self.splits.of(key).filter(|_| self.wide).map(|s| s.others(key)).unwrap_or_default();
+        let mut partners = self.splits.partners(key, |pane| self.model.tab(pane).is_some());
+        if !self.wide {
+            partners.clear();
+        }
         let (kept, pages) = (&self.kept, &self.pages);
         let gone = self.model.lifecycle.activate_with_sparing(&partners, key, |t| types_in(kept, pages, t));
         for gone in gone {

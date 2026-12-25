@@ -1648,6 +1648,13 @@ fn a_sync_round_that_moves_a_shown_tab_to_another_space_shows_the_next_one() {
     shell.synced(true, None);
     assert!(shell.shown_split().is_none() && !shell.splits.contains(first), "the last pane is no split");
     assert!(shell.model.active.is_some_and(|k| shell.model.tab(k).is_some()), "a moved tab gives way to one that is left");
+    let [fourth, fifth] = ["https://4.test/", "https://5.test/"].map(|url| shell.new_tab(Some(url)).unwrap());
+    shell.split_with(first);
+    shell.activate(fourth);
+    shell.core.disk.move_tab_to_space(first.id, elsewhere).unwrap();
+    shell.synced(true, None);
+    shell.activate(fifth);
+    assert!(shell.shown_split().is_none(), "a split opened later has no pane for a tab that moved meanwhile");
 }
 
 #[test]
