@@ -36,6 +36,17 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
+- A video playing with sound moves into Picture in Picture when you switch tabs also while the page
+  holds another, paused video, on macOS and iOS; on macOS also on YouTube after a preview played in
+  a list, and such a tab no longer goes to sleep while it plays (#244).
+- In WebKit tabs on macOS, Picture in Picture's Back to Tab button shows the video's tab, with Tarn
+  in front, also when you are on another tab, and only that button shows it (#244).
+- On Windows and in Chromium tabs on macOS, the tab of a video that returns from Picture in Picture
+  shows also while another tab plays media or the video is muted. There and on iOS it shows at most
+  once a minute and without bringing Tarn in front (#244).
+- A page that plays other media beside its video in Picture in Picture no longer switches you to its
+  tab while the video stays there or when you close its window, and the sidebar's controls act on
+  that video unless it is muted (#244).
 - macOS: Bitwarden's Safari extension no longer keeps WebKit busy while Tarn does not recognise it
   as Bitwarden's own or Bitwarden integration is off (#259).
 - macOS: Tarn recognises Bitwarden's Safari extension from the Mac App Store, so with Bitwarden

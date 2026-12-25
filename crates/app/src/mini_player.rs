@@ -59,7 +59,7 @@ pub struct MiniPlayer {
     pub(crate) player: browser_core::media::Player,
     auto_pip: browser_core::media::AutoPip,
     poll: Option<Task<()>>,
-    /// A tab whose video came back from Picture in Picture by its button, to show on the next frame.
+    /// A Chromium tab whose video came back from Picture in Picture, to show on the next frame.
     returned: Option<TabKey>,
     ending: RefCell<Ending>,
     /// The chat of a Meet call whose tab the card shows (S37), and the field to answer it.
@@ -78,18 +78,24 @@ impl Browser {
         let Some(view) = self.views.get(&key) else { return };
         let (weak, (tx, mut rx)) = (Rc::downgrade(view), mpsc::unbounded());
         view.media_state(move |raw| drop(tx.unbounded_send(raw)));
-        self.ask_meet(key, cx);
         cx.spawn(async move |this, cx| {
             let Some(raw) = rx.next().await else { return };
             this.update(cx, |b, cx| {
                 if b.same_view(key, &weak) {
                     let state = MediaState::parse(&raw);
-                    if b.mini_player.auto_pip.returned(key, state.as_ref()) {
+                    let back = b.mini_player.auto_pip.returned(key, state.as_ref());
+                    // WebKit sends `PictureInPictureReturn` instead.
+                    if back && b.views.get(&key).is_some_and(|v| v.is_chromium()) && b.mini_player.auto_pip.may_show(Instant::now()) {
                         b.mini_player.returned = Some(key);
                         cx.notify();
                     }
                     if b.mini_player.player.answer(key, state) {
                         cx.notify();
+                    }
+                    if b.mini_player.player.tab() == Some(key) {
+                        b.ask_meet(key, cx);
+                    } else {
+                        b.mini_player.chat.take_if(|(k, _)| *k == key);
                     }
                     b.poll_media(cx);
                 }
@@ -106,7 +112,7 @@ impl Browser {
         browser_core::page_ops::meet_chat_allowed(&url, key.private, self.level_for_tab(key, &url)).then_some(view)
     }
 
-    /// Asks `key`'s Meet call for its chat, with its media; any other page has none.
+    /// Asks `key`'s Meet call for its chat once the card shows its media; any other page has none.
     fn ask_meet(&mut self, key: TabKey, cx: &mut Context<Self>) {
         let Some(view) = self.meet_view(key) else {
             if self.mini_player.chat.take_if(|(k, _)| *k == key).is_some() {
@@ -161,16 +167,24 @@ impl Browser {
         self.await_meet(key, weak, rx, cx);
     }
 
-    /// One timer while the shown media plays; none otherwise.
+    /// The tabs to ask again after `POLL`; a WebKit tab only while it is the player's, since the
+    /// engine itself tells when its video returns.
+    fn media_due(&self) -> Vec<TabKey> {
+        let player = &self.mini_player.player;
+        let chromium = |k: &TabKey| self.views.get(k).is_some_and(|v| v.is_chromium());
+        self.mini_player.auto_pip.due(player).into_iter().filter(|k| player.polls() && player.tab() == Some(*k) || chromium(k)).collect()
+    }
+
+    /// One timer while a tab is due; none otherwise.
     fn poll_media(&mut self, cx: &mut Context<Self>) {
-        if !self.mini_player.player.polls() || self.mini_player.poll.is_some() {
+        if self.mini_player.poll.is_some() || self.media_due().is_empty() {
             return;
         }
         self.mini_player.poll = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(POLL).await;
             this.update(cx, |b, cx| {
                 b.mini_player.poll = None;
-                if let Some(key) = b.mini_player.player.tab().filter(|_| b.mini_player.player.polls()) {
+                for key in b.media_due() {
                     b.ask_media(key, cx);
                 }
             })
@@ -198,21 +212,26 @@ impl Browser {
         tabs
     }
 
-    /// Shows the tab whose video its Picture in Picture window sent back, with Tarn in front.
+    /// Shows the tab whose video came back from Picture in Picture, without raising Tarn.
     pub(crate) fn show_returned_media(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(key) = self.mini_player.returned.take() {
-            cx.defer_in(window, move |b, window, cx| {
-                window.activate_window();
-                b.open_media_tab(key, window, cx);
-            });
+            cx.defer_in(window, move |b, window, cx| b.open_media_tab(key, window, cx));
         }
+    }
+
+    /// Shows the tab whose Picture in Picture window's button the user pressed, with Tarn in front.
+    pub(crate) fn show_media_tab(&mut self, key: TabKey, window: &mut Window, cx: &mut Context<Self>) {
+        window.activate_window();
+        self.open_media_tab(key, window, cx);
     }
 
     /// Called on every render, after whatever changed the tabs on screen: a playing video of a tab
     /// that left moves into Picture in Picture, and one Tarn moved there comes back with its tab.
+    /// A tab that left is asked for its media only here, since while it fades out it counts as on screen.
     pub(crate) fn settle_screen(&mut self, cx: &mut Context<Self>) {
         let (left, back) = self.mini_player.auto_pip.screen(self.screen_tabs());
         for key in left {
+            self.ask_media(key, cx);
             self.leave_for_pip(key, cx);
         }
         for key in back {
@@ -236,7 +255,7 @@ impl Browser {
                 view.picture_in_picture(PipMode::Enter, move |result| drop(tx.unbounded_send(result)));
                 cx.spawn(async move |this, cx| {
                     let Some(result) = rx.next().await else { return };
-                    this.update(cx, |b, _| {
+                    this.update(cx, |b, cx| {
                         if !b.same_view(key, &weak) {
                             // The view moved to another window or was replaced meanwhile.
                             if let Some(view) = weak.upgrade().filter(|_| result == "pip") {
@@ -245,6 +264,7 @@ impl Browser {
                         } else if b.mini_player.auto_pip.answered(key, &result, b.screen_tabs().contains(&key)) {
                             b.exit_pip(key);
                         }
+                        b.poll_media(cx);
                     })
                     .ok();
                 })
@@ -346,7 +366,7 @@ mod tests {
     use super::*;
 
     fn media(title: &str) -> MediaState {
-        MediaState { playing: true, title: title.to_owned(), duration: None, position: None, pip: false }
+        MediaState { playing: true, title: title.to_owned(), duration: None, position: None, audible: true, pip: false, back: true }
     }
 
     #[test]

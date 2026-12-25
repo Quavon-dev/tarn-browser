@@ -510,6 +510,11 @@ define_class!(
             self.emit(Event::InsertSnippet);
         }
 
+        #[unsafe(method(_webViewFullscreenMayReturnToInline:))]
+        fn picture_in_picture_return(&self, _web_view: &WKWebView) {
+            self.emit(Event::PictureInPictureReturn);
+        }
+
         #[unsafe(method(askAssistant:))]
         fn ask_assistant(&self, sender: &NSMenuItem) {
             let command = (sender.tag() >= 0).then(|| sender.title().to_string());

@@ -43,8 +43,9 @@ fn save_download(name: &str, data: &NSData) -> Result<String, String> {
         .map_err(|e| e.to_string())
 }
 
-/// `WKMediaPlaybackStatePlaying`.
+/// `WKMediaPlaybackStatePlaying` and `WKMediaPlaybackStatePaused`.
 const MEDIA_PLAYING: isize = 1;
+const MEDIA_PAUSED: isize = 2;
 
 fn run_in_shell_world(web: &WebView, body: &str, done: impl Fn(String) + 'static) {
     // SAFETY: main thread (the web view is main-thread only); the script runs in the shell's isolated world, not the page's.
@@ -75,7 +76,8 @@ impl Inner {
     }
 
     /// Entering asks WebKit first whether the page plays, so a page that plays nothing gets no
-    /// script, and with it no gesture, when its tab leaves the screen.
+    /// script, and with it no gesture, when its tab leaves the screen. A page WebKit calls paused
+    /// answers "paused"; the shell asks again with `playing` once the page's media said it plays.
     fn picture_in_picture(&self, args: &Value, done: impl Fn(String) + 'static) {
         let mode = match args.get("mode").and_then(Value::as_str) {
             Some("enter") => PipMode::Enter,
@@ -86,9 +88,10 @@ impl Inner {
             return self.run(Some(page_scripts::picture_in_picture_script(mode)), done);
         }
         let Some(web) = self.web().filter(|_| !self.locked()) else { return done(String::new()) };
-        let (page, done) = (web.clone(), Rc::new(done));
+        let (page, done, playing) = (web.clone(), Rc::new(done), args.get("playing").and_then(Value::as_bool) == Some(true));
         let handler = RcBlock::new(move |state: isize| match state {
-            MEDIA_PLAYING => {
+            MEDIA_PAUSED if !playing => done("paused".into()),
+            MEDIA_PLAYING | MEDIA_PAUSED => {
                 let done = done.clone();
                 run_in_shell_world(&page, &page_scripts::picture_in_picture_script(PipMode::Enter), move |text| done(text));
             }

@@ -877,14 +877,19 @@ impl WebView {
     }
 
     /// Whether the page is playing video or audio now, in any frame, or using the camera or microphone.
+    /// WebKit calls the whole page paused once one of its elements is, even while another plays, so
+    /// its private `_isPlayingAudio` is asked too where it exists.
     pub fn media_playing(&self, done: impl Fn(bool) + 'static) {
         use objc2_web_kit::WKMediaCaptureState;
-        // SAFETY: main-thread calls on a live web view; WebKit copies the block.
+        // SAFETY: main-thread calls on a live web view; WebKit copies the block, and `_isPlayingAudio`
+        // exists on this view where it is called and returns a BOOL.
         unsafe {
             if self.view.cameraCaptureState() != WKMediaCaptureState::None || self.view.microphoneCaptureState() != WKMediaCaptureState::None {
                 return done(true);
             }
-            let handler = RcBlock::new(move |state: objc2_web_kit::WKMediaPlaybackState| done(state == objc2_web_kit::WKMediaPlaybackState::Playing));
+            let audible = self.view.respondsToSelector(sel!(_isPlayingAudio)) && msg_send![&*self.view, _isPlayingAudio];
+            let handler =
+                RcBlock::new(move |state: objc2_web_kit::WKMediaPlaybackState| done(audible || state == objc2_web_kit::WKMediaPlaybackState::Playing));
             self.view.requestMediaPlaybackStateWithCompletionHandler(&handler);
         }
     }
