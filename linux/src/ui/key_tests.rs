@@ -165,21 +165,24 @@ async fn focus_row(ui: Ui) {
 
 fn deck_scenario(ui: Ui) -> Pin<Box<dyn Future<Output = ()>>> {
     Box::pin(async move {
-        act(ui, |b| {
-            b.new_tab("about:blank");
-        });
-        pause(500).await;
+        for _ in 0..2 {
+            act(ui, |b| {
+                b.new_tab("about:blank");
+            });
+            pause(500).await;
+        }
         for key in ["Return", "space"] {
+            let first = read(ui, |b| b.deck_order()).unwrap()[0];
+            act(ui, |b| b.activate(first));
             let order = read(ui, |b| b.deck_order()).unwrap();
-            act(ui, |b| b.activate(order[1]));
             act(ui, Browser::toggle_deck);
             pause(600).await;
-            press("Left").await;
-            until("Left on the first card", || read(ui, |b| b.deck.map(|d| d.selected)) == Some(Some(0))).await;
+            press("Right").await;
+            until("Right on the second card", || read(ui, |b| b.deck.map(|d| d.selected)) == Some(Some(1))).await;
             press("Tab").await;
             press(key).await;
             until(&format!("{key} to open the selected tab"), || {
-                read(ui, |b| (b.deck.is_none(), b.model.active, b.deck_order().len())) == Some((true, Some(order[0]), 2))
+                read(ui, |b| (b.deck.is_none(), b.model.active, b.deck_order().len())) == Some((true, Some(order[1]), 3))
             })
             .await;
         }
