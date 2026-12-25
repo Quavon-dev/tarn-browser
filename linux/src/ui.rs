@@ -3217,6 +3217,8 @@ fn run_action(ui: Ui, action: Action) {
         Action::CopyCleanLink => tools::copy_link(ui, true),
         Action::TakeScreenshot => act(ui, Browser::take_screenshot),
         Action::ToggleReader => act(ui, |b| b.toggle_reader()),
+        Action::ToggleInspector if !ui.snap.with_untracked(no_page) => act(ui, Browser::toggle_inspector),
+        Action::ToggleInspector => {}
         Action::Print => act(ui, Browser::print),
         Action::BookmarkTab => library::bookmark_tab(ui, None),
         Action::ManageBookmarks => show(ui, Panel::Bookmarks(None)),

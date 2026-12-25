@@ -231,8 +231,8 @@ impl Browser {
         let rt = self.runtime(private, profile_id)?;
         let site_for = browser_core::site::site_for(rt.profile.clone(), rt.overrides.clone(), rt.rules.clone(), sets);
         let site = Url::parse(url).map_or(nav_policy::Site::new(rt.profile.shield_level), |u| site_for(&u));
-        let page = Url::parse(url).ok();
-        let inspectable = hidden.is_none() && browser_core::devtools::inspectable(developer, rt.profile.is_dev, local, private, site.level, page.as_ref());
+        // Nothing is committed yet; a page that only its address makes inspectable is judged once it commits.
+        let inspectable = hidden.is_none() && browser_core::devtools::inspectable(developer, rt.profile.is_dev, local, private, site.level, None);
         let features = engine::Features { filtered: site.filtered, extensions };
         let data = match hidden.flatten() {
             Some(data) => data,
@@ -294,6 +294,7 @@ impl Browser {
         crate::agent::gate_view(key, &view, cx);
         self.views.insert(key, view.clone());
         self.pages.entry(key).or_default().store = store;
+        self.sync_inspectable(key);
         self.attach_tarn(key);
         Some(view)
     }

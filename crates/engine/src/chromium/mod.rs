@@ -95,7 +95,48 @@ pub fn set_root(root: &std::path::Path) {
 
 pub use view::{EditCommand, WebView};
 
+#[cfg(windows)]
+thread_local! {
+    static EXTENSION_KEY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether the shell is handling a key forwarded synchronously from an extension page.
+#[cfg(windows)]
+pub fn extension_key_dispatch() -> bool {
+    EXTENSION_KEY.get()
+}
+
+#[cfg(windows)]
+fn with_extension_key<T>(extension: bool, dispatch: impl FnOnce() -> T) -> T {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            EXTENSION_KEY.set(self.0);
+        }
+    }
+    let _restore = Restore(EXTENSION_KEY.replace(extension));
+    dispatch()
+}
+
 /// Whether Chromium could not start in this run, as without its framework in the bundle.
 pub fn failed() -> bool {
     runtime::failed()
+}
+
+#[cfg(all(test, windows))]
+mod dispatch_tests {
+    use super::{extension_key_dispatch, with_extension_key};
+
+    #[test]
+    fn extension_key_scope_restores_after_nested_dispatch_and_unwind() {
+        assert!(!extension_key_dispatch());
+        with_extension_key(true, || {
+            assert!(extension_key_dispatch());
+            with_extension_key(false, || assert!(!extension_key_dispatch()));
+            assert!(extension_key_dispatch());
+            let _ = std::panic::catch_unwind(|| with_extension_key(false, || panic!("test unwind")));
+            assert!(extension_key_dispatch());
+        });
+        assert!(!extension_key_dispatch());
+    }
 }

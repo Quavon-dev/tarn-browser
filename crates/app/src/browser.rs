@@ -1159,6 +1159,7 @@ impl Browser {
         crate::agent::gate_view(key, &view, cx);
         self.views.insert(key, view.clone());
         self.pages.insert(key, page);
+        self.sync_inspectable(key);
         self.attach_tarn(key);
         Some(view)
     }
