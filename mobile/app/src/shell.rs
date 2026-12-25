@@ -1102,6 +1102,7 @@ impl<D: Platform> Shell<D> {
         self.drop_extensions(id);
         self.close_link_peek_of(|p| p == (false, id));
         if !deleted.still_used {
+            D::wipe_persistent(&deleted.store);
             browser_core::profiles::set_retired(&self.core.disk, &deleted.store, true);
         }
         self.settle_stores();
