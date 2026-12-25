@@ -1200,8 +1200,9 @@ impl Store {
         Ok(())
     }
 
+    /// Leaves a space alone that has a store of its own already.
     pub fn set_space_store(&self, id: Id, data_store: &str) -> Result<()> {
-        self.conn.execute("UPDATE spaces SET data_store_uuid = ?2 WHERE id = ?1", params![id, data_store])?;
+        self.conn.execute("UPDATE spaces SET data_store_uuid = ?2 WHERE id = ?1 AND data_store_uuid IS NULL", params![id, data_store])?;
         Ok(())
     }
 

@@ -93,8 +93,6 @@ const MAX_FOUND: usize = 200;
 /// The key that removes the Library row it is on (`bind_row_keys`).
 const REMOVE_KEY: &str = "Delete";
 const FIELD_WIDTH: f32 = 388.;
-/// What `Ui::confirm` holds while the panel asks before a space's own sign-ins are deleted.
-const SHARING: &str = "share sign-ins";
 const DAYS: [(&str, u8); 7] = [("Mon", 1), ("Tue", 2), ("Wed", 3), ("Thu", 4), ("Fri", 5), ("Sat", 6), ("Sun", 0)];
 
 fn hour(value: u8, set: impl Fn(u8) + Copy + 'static) -> View {
@@ -128,17 +126,22 @@ fn ready(ui: Ui, profiles: &[Profile]) -> bool {
     read(ui, |b| d.ready(&b.model.spaces, profiles).is_some()) == Some(true)
 }
 
+/// What `Ui::confirm` holds while the panel asks before the draft's own sign-ins are deleted.
+fn sharing(d: &SpaceDraft) -> Option<String> {
+    d.store.as_ref().filter(|_| d.separation() == Some(false)).map(|store| format!("share {store}"))
+}
+
 fn confirm(ui: Ui) {
     let Some(d) = ui.space_draft.get_untracked().filter(|_| ready(ui, &profiles(ui))) else { return };
-    let separation = read(ui, |b| d.separation(&b.model.spaces)).flatten();
-    if separation == Some(false) && ui.confirm.with_untracked(|c| c.as_deref() != Some(SHARING)) {
-        return ui.confirm.set(Some(SHARING.to_owned()));
+    let question = sharing(&d);
+    if question.is_some() && ui.confirm.get_untracked() != question {
+        return ui.confirm.set(question);
     }
     let saved = std::cell::Cell::new(false);
     act(ui, |b| saved.set(b.save_space(&d)));
     if saved.get() {
         super::show(ui, Panel::None);
-        if separation.is_some() {
+        if d.separation().is_some() {
             super::sync_others(ui);
         }
     }
@@ -368,7 +371,8 @@ pub fn new_space_panel(ui: Ui) -> AnyElement {
 
 /// The space's form, or the question before its own sign-ins are deleted in its place.
 pub fn space_panel(ui: Ui) -> AnyElement {
-    when(move || ui.confirm.with(|c| c.as_deref() == Some(SHARING)), move || sharing_panel(ui)).otherwise(move || space_form(ui)).into_element()
+    let asking = move || draft(ui, sharing).flatten().is_some_and(|question| ui.confirm.with(|c| c.as_ref() == Some(&question)));
+    when(asking, move || sharing_panel(ui)).otherwise(move || space_form(ui)).into_element()
 }
 
 fn sharing_panel(ui: Ui) -> AnyElement {

@@ -953,6 +953,20 @@ impl Model {
         (!others).then_some(space.space.profile_id)
     }
 
+    /// What deleting the space at `ix` takes with it, for the question before it to name; none while
+    /// it may not be deleted.
+    pub fn deletion(&self, ix: usize) -> Option<Deletion> {
+        let space = self.spaces.get(ix).filter(|_| self.can_delete_space(ix))?;
+        Some(Deletion { private: space.private, space: space.space.id, profile: self.profile_deleted_with(ix), store: space.space.data_store_uuid.clone() })
+    }
+
+    /// Whether deleting the space still takes only what `asked` named: another window may have added
+    /// a space to its profile or given it another store since.
+    pub fn still_deletes(&self, asked: &Deletion) -> bool {
+        let ix = self.spaces.iter().position(|s| (s.private, s.space.id) == (asked.private, asked.space));
+        ix.and_then(|ix| self.deletion(ix)).as_ref() == Some(asked)
+    }
+
     /// Moves the tab's row to the space at `ix` with the page it shows; false when that space
     /// belongs to another profile or the tab is a favorite shown from another space.
     pub fn move_to_space<D: WebsiteData>(&self, core: &Core<D>, key: TabKey, ix: usize, url: &str) -> bool {
@@ -971,6 +985,16 @@ impl Model {
             .filter(|ix| self.can_delete_space(*ix) && self.profile_deleted_with(*ix).is_none())?;
         Some((ix, core.store(private).tabs(id).unwrap_or_default().into_iter().map(|t| TabKey { private, id: t.id }).collect()))
     }
+}
+
+/// What `Model::deletion` found: the profile that goes with its last space, and the store the space
+/// keeps for itself.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Deletion {
+    pub private: bool,
+    pub space: Id,
+    pub profile: Option<Id>,
+    pub store: Option<String>,
 }
 
 fn holds(space: &SpaceRef, key: TabKey, profile: Option<Id>) -> bool {
@@ -1908,6 +1932,17 @@ mod tests {
         assert_eq!(model.profile_deleted_with(ix(mine.id)), None);
         assert!(model.can_delete_space(ix(theirs.id)), "the profile's last space, with its profile");
         assert_eq!(model.profile_deleted_with(ix(theirs.id)), Some(other.id));
+        let asked = model.deletion(ix(mine.id)).unwrap();
+        assert!(model.still_deletes(&asked) && asked.store.is_none());
+        core.set_space_isolated(&model.spaces[ix(mine.id)], true).unwrap();
+        model.reload_spaces(&core);
+        let ix = |id| model.spaces.iter().position(|s| s.space.id == id).unwrap();
+        assert!(!model.still_deletes(&asked), "the space has sign-ins of its own since");
+        let asked = model.deletion(ix(mine.id)).unwrap();
+        assert!(model.still_deletes(&asked) && asked.store.is_some());
+        let last = model.deletion(ix(theirs.id)).unwrap();
+        assert_eq!(last.profile, Some(other.id));
+        assert!(!model.still_deletes(&Deletion { profile: None, ..last }), "never the profile unasked");
         assert_eq!(model.space_to_delete(&core, false, mine.id), Some((ix(mine.id), vec![key])));
         assert_eq!(model.space_to_delete(&core, false, theirs.id), None, "deleting the profile deletes it");
         assert_eq!(model.delete_space(&core, false, theirs.id), None);

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use browser_core::profiles::{self, NewProfile};
-use browser_core::tabs::TabKey;
+use browser_core::tabs::{Deletion, TabKey};
 use store::{Id, Profile};
 
 use super::Browser;
@@ -93,16 +93,15 @@ impl Browser {
         }
     }
 
-    /// Deletes the space, or with its profile's last space the profile (`Model::profile_deleted_with`),
-    /// only as the user was told (`profile`): nothing when that changed since.
-    pub fn delete_space_or_profile(&mut self, key: SpaceKey, profile: Option<Id>) {
-        let ix = self.model.spaces.iter().position(|s| (s.private, s.space.id) == key);
-        if ix.map(|ix| self.model.profile_deleted_with(ix)) != Some(profile) {
+    /// Deletes the space, or with its profile's last space the profile, only as the user was told
+    /// (`Model::deletion`): nothing when that changed since.
+    pub fn delete_space_or_profile(&mut self, asked: &Deletion) {
+        if !self.model.still_deletes(asked) {
             return;
         }
-        match profile {
+        match asked.profile {
             Some(profile) => drop(self.delete_profile(profile)),
-            None => self.delete_space(key),
+            None => self.delete_space((asked.private, asked.space)),
         }
     }
 

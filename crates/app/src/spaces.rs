@@ -23,7 +23,7 @@ use browser_core::space_card::{NEW_SPACE_NOTE, SEPARATE, SEPARATE_NOTE, SpaceDra
 use browser_core::theme::ThemeRef;
 use browser_core::theme_library::space_choice;
 
-use crate::browser::Browser;
+use crate::browser::{Browser, SpaceRef};
 use crate::library::SPACE_ROW;
 use crate::prefs::Pref;
 use crate::profiles::{Parts, ProfileEditor, choice_row, color_row, focus_ring, input, profile_dot};
@@ -54,6 +54,7 @@ pub struct SpaceCard {
     themes: Vec<(Option<ThemeRef>, String)>,
     theme: Option<ThemeRef>,
     separate: bool,
+    store: Option<String>,
     _subscriptions: [Subscription; 2],
 }
 
@@ -130,7 +131,7 @@ impl Browser {
             None => SpaceDraft::new(&self.model.spaces, self.model.current_space(), &self.core.disk.profiles().unwrap_or_default()),
         };
         let themes = browser_core::theme_library::space_choices(&self.core.disk);
-        let SpaceDraft { editing, private, profile, schedule, theme, separate, .. } = draft;
+        let SpaceDraft { editing, private, profile, schedule, theme, separate, store, .. } = draft;
         let typed = draft.color.starts_with('#').then(|| custom_color(&draft.color)).flatten();
         let color = PROFILE_COLORS.iter().position(|(n, _)| *n == draft.color).or(typed.is_some().then_some(CUSTOM));
         let icon = SPACE_ICONS.iter().position(|(n, _)| *n == draft.icon).unwrap_or(0);
@@ -165,6 +166,7 @@ impl Browser {
             themes,
             theme,
             separate,
+            store,
             _subscriptions: subscriptions,
         });
         editor.field = usize::from(editing.is_none());
@@ -314,6 +316,7 @@ impl Browser {
             schedule: card.schedule,
             theme: card.theme.clone(),
             separate: card.separate,
+            store: card.store.clone(),
             profile_name: editor.name.read(cx).text().to_owned(),
             profile_color: browser_core::space_card::profile_color_name(editor.color, &PROFILE_COLORS).into(),
         })
@@ -386,7 +389,7 @@ impl Browser {
 
     pub(crate) fn confirm_space(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let profiles = self.core.disk.profiles().unwrap_or_default();
-        let Some((draft, name, profile_name)) = self.space_ready(&profiles, cx) else { return };
+        let Some((mut draft, name, profile_name)) = self.space_ready(&profiles, cx) else { return };
         if let Some(profile_name) = profile_name {
             let Some(editor) = self.profile_editor.take() else { return };
             let made = self.create_profile(&editor, &profile_name, &draft.profile_color, [&name, &draft.color, &draft.icon], window, cx);
@@ -398,16 +401,20 @@ impl Browser {
                     }
                     self.reload_spaces();
                 }
-                if draft.separate {
-                    self.set_space_isolated(space, true, cx);
+                if draft.separate
+                    && let Some(space) = self.saved_space(space)
+                {
+                    self.set_space_isolated(&space, true, cx);
                 }
                 crate::themes::follow_space(browser_core::theme_library::space_pick(self.model.current_space()), cx);
                 self.close_space_card(Some(window), cx);
             }
             return;
         }
-        let separation = draft.separation(&self.model.spaces);
-        let id = match draft.save(&self.core.disk, self.store(draft.private), &self.model.spaces, &profiles) {
+        // Sharing the sign-ins again deletes them, so it waits for its own question below.
+        let share = draft.separation() == Some(false);
+        draft.separate |= share;
+        let id = match self.core.save_space(&draft, &self.model.spaces, &profiles) {
             Ok(id) => id,
             Err(_) => {
                 self.warning = Some("The space could not be saved.".into());
@@ -416,9 +423,13 @@ impl Browser {
         };
         self.close_space_card(Some(window), cx);
         self.reload_spaces();
+        let saved = self.saved_space(id).filter(|_| !draft.private);
+        if let Some(space) = saved.as_ref().filter(|_| draft.separation() == Some(true)) {
+            self.prepare_opened_stores(space.space.profile_id);
+        }
         Self::sync_other_windows(cx);
-        if let Some(on) = separation {
-            self.separate_space(id, on, window, cx);
+        if let Some(space) = saved.filter(|s| share && s.space.data_store_uuid.is_some()) {
+            self.separate_space(space, window, cx);
         }
         if draft.editing.is_none()
             && let Some(ix) = self.model.spaces.iter().position(|s| s.private == draft.private && s.space.id == id)
@@ -432,19 +443,22 @@ impl Browser {
 
 impl Browser {
     pub(crate) fn toggle_space_separate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let space = self.model.current_space().filter(|s| !s.private).map(|s| (s.space.id, s.space.data_store_uuid.is_none()));
-        if let Some((id, on)) = space {
-            self.separate_space(id, on, window, cx);
+        if let Some(space) = self.model.current_space().filter(|s| !s.private).cloned() {
+            self.separate_space(space, window, cx);
         }
     }
 
-    /// Gives a space sign-ins of its own; taking them away deletes them, so it asks first.
-    fn separate_space(&mut self, id: Id, on: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if on {
-            return self.set_space_isolated(id, true, cx);
+    fn saved_space(&self, id: Id) -> Option<SpaceRef> {
+        self.model.spaces.iter().find(|s| !s.private && s.space.id == id).cloned()
+    }
+
+    /// Gives a space sign-ins of its own or, as that deletes them, asks before it shares its profile's
+    /// again.
+    fn separate_space(&mut self, space: SpaceRef, window: &mut Window, cx: &mut Context<Self>) {
+        if space.space.data_store_uuid.is_none() {
+            return self.set_space_isolated(&space, true, cx);
         }
-        let Some(space) = self.model.spaces.iter().find(|s| !s.private && s.space.id == id) else { return };
-        self.confirm(&share_question(&space.space.name), window, cx, move |b, _, cx| b.set_space_isolated(id, false, cx));
+        self.confirm(&share_question(&space.space.name), window, cx, move |b, _, cx| b.set_space_isolated(&space, false, cx));
     }
 }
 

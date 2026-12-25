@@ -605,7 +605,7 @@ pub fn space_card_parts(ui: Ui, editing: Option<usize>) -> (View, View) {
             return;
         }
         let d = draft.get_untracked();
-        if ui.read(|s| d.separation(&s.model.spaces)) != Some(false) {
+        if d.separation() != Some(false) {
             return save();
         }
         super::panels::confirm("Share the profile's sign-ins again?", share_question(&d.name), "Delete", save);
@@ -739,11 +739,10 @@ pub fn space_card_parts(ui: Ui, editing: Option<usize>) -> (View, View) {
         }))
         .child((!new && !private).then(|| schedule(draft)));
     let manage = editing.filter(|_| !private).map(|ix| {
-        let (hidden, hideable, deletable, key, sign_ins) = ui.read(|s| {
+        let (hidden, hideable, deletion, key, sign_ins) = ui.read(|s| {
             let space = s.model.spaces.get(ix);
-            let deletable = s.model.can_delete_space(ix).then(|| s.model.profile_deleted_with(ix));
             let sign_ins = space.map_or("", |sp| browser_core::space_card::delete_note(&sp.space));
-            (space.is_some_and(|sp| sp.space.hidden), s.model.can_hide_space(ix), deletable, space.map(|sp| (sp.private, sp.space.id)), sign_ins)
+            (space.is_some_and(|sp| sp.space.hidden), s.model.can_hide_space(ix), s.model.deletion(ix), space.map(|sp| (sp.private, sp.space.id)), sign_ins)
         });
         let hide = key.filter(|_| hidden || hideable).map(|(private, id)| {
             pill(if hidden { "Show Space" } else { "Hide Space" }, move || {
@@ -754,9 +753,10 @@ pub fn space_card_parts(ui: Ui, editing: Option<usize>) -> (View, View) {
                 back();
             })
         });
-        let delete = key.zip(deletable).map(|((private, id), profile)| {
+        let delete = deletion.map(|asked| {
             pill("Delete Space…", move || {
-                let (question, detail) = match profile {
+                let asked = asked.clone();
+                let (question, detail) = match asked.profile {
                     Some(_) => (
                         "Delete this space and its profile?",
                         "The last space of its profile: deletes the profile too, with its spaces, tabs and history, and its cookies and website data unless another profile shares them.",
@@ -765,7 +765,7 @@ pub fn space_card_parts(ui: Ui, editing: Option<usize>) -> (View, View) {
                 };
                 super::panels::confirm(question, format!("{detail}{sign_ins}"), "Delete", move || {
                     ui.act(|s| {
-                        s.delete_space_or_profile(private, id, profile);
+                        s.delete_space_or_profile(&asked);
                         Vec::new()
                     });
                     back();

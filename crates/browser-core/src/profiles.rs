@@ -41,21 +41,24 @@ pub struct NewProfile<'a> {
 }
 
 pub fn create(disk: &Store, new: &NewProfile, uuid: &str) -> Result<(Id, Id), store::Error> {
+    disk.batch(|disk| create_in(disk, new, uuid))
+}
+
+/// As `create`, in the caller's `Store::batch`.
+pub(crate) fn create_in(disk: &Store, new: &NewProfile, uuid: &str) -> Result<(Id, Id), store::Error> {
     let [space, color, icon] = new.space;
-    disk.batch(|disk| {
-        let shared = new.share.and_then(|id| disk.profile(id).ok()).map(|mut p| {
-            share_store(disk, &mut p);
-            p.data_store_uuid
-        });
-        let id = disk.create_profile(new.name, uuid, false)?.id;
-        disk.set_profile(id, new.name, new.color)?;
-        disk.set_profile_shield_level(id, new.level)?;
-        disk.set_setting(&shared_key(id), shared.as_deref().unwrap_or(""))?;
-        disk.set_setting(&engine_key(false, id), new.engine)?;
-        let space_id = disk.create_space(id, space, icon)?.id;
-        disk.update_space(space_id, space, color, icon)?;
-        Ok((id, space_id))
-    })
+    let shared = new.share.and_then(|id| disk.profile(id).ok()).map(|mut p| {
+        share_store(disk, &mut p);
+        p.data_store_uuid
+    });
+    let id = disk.create_profile(new.name, uuid, false)?.id;
+    disk.set_profile(id, new.name, new.color)?;
+    disk.set_profile_shield_level(id, new.level)?;
+    disk.set_setting(&shared_key(id), shared.as_deref().unwrap_or(""))?;
+    disk.set_setting(&engine_key(false, id), new.engine)?;
+    let space_id = disk.create_space(id, space, icon)?.id;
+    disk.update_space(space_id, space, color, icon)?;
+    Ok((id, space_id))
 }
 
 /// The Developer profile's first space, creating the profile with `uuid` as its data store when

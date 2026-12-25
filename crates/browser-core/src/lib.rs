@@ -517,21 +517,37 @@ impl<D: WebsiteData> Core<D> {
         Some(true)
     }
 
-    /// Gives a saved space a store of its own, opened with its profile, or takes it from every space
-    /// that names it, a window torn off it included; `take_retired_stores` then has that store. A
-    /// private space already keeps nothing, so it is left alone.
+    /// Gives a saved space a store of its own, opened with its profile, or takes the one `space`
+    /// names, as it was when the user was asked, from every space that names it, a window torn off it
+    /// included; `take_retired_stores` then has that store. A private space already keeps nothing, so
+    /// it is left alone.
     pub fn set_space_isolated(&self, space: &tabs::SpaceRef, on: bool) -> Result<(), store::Error> {
         match &space.space.data_store_uuid {
             None if on && !space.private => {
-                let uuid = uuid::Uuid::new_v4().to_string();
-                self.disk.set_space_store(space.space.id, &uuid)?;
-                if let Some(rt) = self.profiles.borrow_mut().get_mut(&(false, space.space.profile_id)) {
-                    rt.open_space(&uuid);
-                }
+                self.disk.set_space_store(space.space.id, &uuid::Uuid::new_v4().to_string())?;
+                self.open_space_stores();
                 Ok(())
             }
             Some(uuid) if !on => self.disk.clear_space_store(uuid),
             _ => Ok(()),
+        }
+    }
+
+    /// Saves a space's draft and opens the store it gave the space; `take_retired_stores` has one it
+    /// took away.
+    pub fn save_space(&self, draft: &space_card::SpaceDraft, spaces: &[tabs::SpaceRef], profiles: &[Profile]) -> Result<Id, space_card::Unsaved> {
+        let id = draft.save(&self.disk, self.store(draft.private), spaces, profiles)?;
+        self.open_space_stores();
+        Ok(id)
+    }
+
+    fn open_space_stores(&self) {
+        for ((_, id), rt) in self.profiles.borrow_mut().iter_mut().filter(|((private, _), _)| !private) {
+            for uuid in self.disk.space_stores(*id).unwrap_or_default() {
+                if !rt.spaces.contains_key(&uuid) {
+                    rt.open_space(&uuid);
+                }
+            }
         }
     }
 
@@ -753,10 +769,18 @@ mod tests {
         let torn = core.disk.create_temporary_space(p.id, "T", Some(&sa)).unwrap();
         assert!(core.take_retired_stores().is_empty());
 
-        core.set_space_isolated(&space(&core, a), false).unwrap();
+        let asked = space(&core, a);
+        core.set_space_isolated(&asked, false).unwrap();
         assert_eq!((store(a), store(torn.id)), (store(home), store(home)), "with the window torn off it");
         assert!(matches!(core.take_retired_stores().as_slice(), [Retired { uuid, open: Some((_, false)) }] if *uuid == sa));
         assert!(core.take_retired_stores().is_empty(), "taken once");
+        let spaces: Vec<_> = core.disk.spaces(p.id).unwrap().into_iter().map(|space| tabs::SpaceRef { private: false, space }).collect();
+        let draft = space_card::SpaceDraft { separate: true, ..space_card::SpaceDraft::edit(&space(&core, a)) };
+        core.save_space(&draft, &spaces, &core.disk.profiles().unwrap()).unwrap();
+        let since = store(a).unwrap();
+        assert!(since != sa && Some(&since) != store(home).as_ref(), "a saved draft's store is open at once");
+        core.set_space_isolated(&asked, false).unwrap();
+        assert_eq!(store(a), Some(since), "an answer about the old store leaves the new one");
         assert_eq!(profiles::retired_stores(&core.disk), [sa], "but listed until the shell deleted it");
         core.disk.delete_space(b).unwrap();
         assert!(matches!(core.take_retired_stores().as_slice(), [Retired { uuid, open: Some(_) }] if *uuid == sb), "a deleted space's store goes too");

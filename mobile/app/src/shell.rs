@@ -11,7 +11,7 @@ use browser_core::prompts::Prompt;
 use browser_core::space_card::{SpaceDraft, Unsaved};
 use browser_core::split::Splits;
 use browser_core::suggest;
-use browser_core::tabs::{Model, TabKey};
+use browser_core::tabs::{Deletion, Model, TabKey};
 use browser_core::{Core, site::site_host};
 use engine::view_policy::{DEFAULT_LEVEL_KEY, zoom_factor};
 use serde_json::{Value, json};
@@ -987,10 +987,9 @@ impl<D: Platform> Shell<D> {
         if D::private_process() && !draft.private {
             return false;
         }
-        let separation = draft.separation(&self.model.spaces);
-        let saved = draft.save(&self.core.disk, self.core.store(draft.private), &self.model.spaces, &self.profiles());
-        if let (Ok(id), Some(on)) = (&saved, separation) {
-            self.set_space_isolated(*id, on);
+        let saved = self.core.save_space(draft, &self.model.spaces, &self.profiles());
+        if let (Ok(id), Some(_)) = (&saved, draft.separation()) {
+            self.store_changed(*id);
         }
         match saved {
             Ok(id) if draft.editing.is_none() => self.show_space(draft.private, id),
@@ -1007,18 +1006,13 @@ impl<D: Platform> Shell<D> {
         }
     }
 
-    /// Gives a space cookies and site data of its own or takes them away; its tabs load again in
-    /// the store they use then.
-    fn set_space_isolated(&mut self, id: Id, on: bool) {
+    /// Loads the tabs of a space again in the store it uses since it was saved.
+    fn store_changed(&mut self, id: Id) {
         self.model.reload_spaces(&self.core);
-        let Some(space) = self.model.spaces.iter().find(|s| !s.private && s.space.id == id).cloned() else { return };
-        if self.core.set_space_isolated(&space, on).is_err() {
-            return self.toast_as(browser_core::toast::Tone::Warning, "The space could not be saved.".into());
-        }
-        self.model.reload_spaces(&self.core);
+        let Some(profile) = self.model.spaces.iter().find(|s| !s.private && s.space.id == id).map(|s| s.space.profile_id) else { return };
         self.model.reload_space(&self.core);
         self.settle_stores();
-        self.push_extensions(space.space.profile_id);
+        self.push_extensions(profile);
         if self.model.active.is_some_and(|k| self.model.tab(k).is_none()) {
             self.model.active = None;
             match self.model.pick(|_| false) {
@@ -1058,16 +1052,15 @@ impl<D: Platform> Shell<D> {
         }
     }
 
-    /// Deletes the space, or with its profile's last space the profile (`Model::profile_deleted_with`),
-    /// only as the user was told (`profile`): nothing when that changed since.
-    pub fn delete_space_or_profile(&mut self, private: bool, id: Id, profile: Option<Id>) {
-        let ix = self.model.spaces.iter().position(|s| (s.private, s.space.id) == (private, id));
-        if ix.map(|ix| self.model.profile_deleted_with(ix)) != Some(profile) {
+    /// Deletes the space, or with its profile's last space the profile, only as the user was told
+    /// (`Model::deletion`): nothing when that changed since.
+    pub fn delete_space_or_profile(&mut self, asked: &Deletion) {
+        if !self.model.still_deletes(asked) {
             return;
         }
-        match profile {
+        match asked.profile {
             Some(profile) => drop(self.delete_profile(profile)),
-            None => self.delete_space(private, id),
+            None => self.delete_space(asked.private, asked.space),
         }
     }
 

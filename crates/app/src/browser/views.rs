@@ -115,18 +115,25 @@ impl Browser {
         self.core.sync_shield();
     }
 
-    /// Gives a saved space a store of its own or takes it away; every window's pages of it load again.
-    pub(crate) fn set_space_isolated(&mut self, space: Id, on: bool, cx: &mut Context<Self>) {
-        let Some(space) = self.model.spaces.iter().find(|s| !s.private && s.space.id == space) else { return };
+    /// Gives a saved space a store of its own or takes the one it names away; every window's pages of it
+    /// load again.
+    pub(crate) fn set_space_isolated(&mut self, space: &SpaceRef, on: bool, cx: &mut Context<Self>) {
         let profile = space.space.profile_id;
         if let Err(e) = self.core.set_space_isolated(space, on) {
             self.warning = Some(format!("The space's website data could not be changed ({e})."));
-        } else if on && self.loaded(false, profile).is_some() {
-            self.prepare_stores(false, profile);
+        } else if on {
+            self.prepare_opened_stores(profile);
         }
         self.reload_spaces();
         Self::sync_other_windows(cx);
         cx.notify();
+    }
+
+    /// Prepares the stores of a saved profile again after a space of it got its own.
+    pub(crate) fn prepare_opened_stores(&mut self, profile: Id) {
+        if self.loaded(false, profile).is_some() {
+            self.prepare_stores(false, profile);
+        }
     }
 
     /// The store of the tab's space, when it keeps its own.

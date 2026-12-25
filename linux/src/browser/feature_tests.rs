@@ -6,6 +6,7 @@ use crate::browser::pages::HISTORY_TEXT;
 use crate::browser::spaces::SpaceCommand;
 use browser_core::settings::Pressure;
 use browser_core::space_card::SpaceDraft;
+use browser_core::tabs::Deletion;
 
 fn browser() -> (tempfile::TempDir, Browser) {
     let dir = tempfile::tempdir().unwrap();
@@ -707,7 +708,7 @@ fn a_space_shows_its_theme_until_it_is_left_or_deleted() {
     assert_eq!(shown(), None, "back on Default");
     b.switch_space_by_user(b.model.spaces.iter().position(|s| (s.private, s.space.id) == work).unwrap());
     assert_eq!(shown(), draft.theme);
-    b.delete_space_or_profile(work, None);
+    b.delete_space_or_profile(&b.model.deletion(b.model.space_ix).unwrap());
     assert_eq!(shown(), None, "deleting the space in use leaves its theme too");
 }
 
@@ -1730,7 +1731,9 @@ fn a_single_link_from_another_app_opens_in_a_mini_window_that_moves_into_its_rou
 
     b.switch_space_by_user(home);
     assert!(b.open_app_links(&links(&["https://docs.test/again"])));
-    b.delete_space_or_profile((false, work_id), Some(profile));
+    let asked = b.model.deletion(work).unwrap();
+    assert_eq!((asked.space, asked.profile), (work_id, Some(profile)));
+    b.delete_space_or_profile(&asked);
     assert!(!b.mini_window(), "a mini window whose space and profile are gone closes");
 }
 
@@ -2235,12 +2238,14 @@ fn a_space_hides_and_its_profile_goes_with_its_last_space() {
     assert_eq!(b.current_profile(), Some(first), "hiding the space in use leaves it");
     assert!(b.model.spaces.iter().any(|s| (s.private, s.space.id) == desk && s.space.hidden));
     b.set_space_hidden(desk, false);
-    b.delete_space_or_profile(desk, None);
+    let asked = b.model.deletion(b.model.spaces.iter().position(|s| (s.private, s.space.id) == desk).unwrap()).unwrap();
+    assert_eq!(asked.profile, Some(work));
+    b.delete_space_or_profile(&Deletion { profile: None, ..asked.clone() });
     assert!(b.core.disk.profile(work).is_ok(), "told only the space: the profile stays");
-    b.delete_space_or_profile(desk, Some(work));
+    b.delete_space_or_profile(&asked);
     assert!(b.core.disk.profile(work).is_err(), "the profile's last space takes the profile");
     let home = b.model.current_space().map(|s| (s.private, s.space.id)).unwrap();
-    b.delete_space_or_profile(home, None);
+    b.delete_space_or_profile(&Deletion { private: home.0, space: home.1, profile: None, store: None });
     assert!(b.core.disk.profile(first).is_ok(), "the last space of the last profile stays");
 }
 
@@ -2855,6 +2860,7 @@ fn a_space_keeps_its_own_sign_ins_until_that_is_switched_off() {
     let tabs = b.model.tabs.len();
     b.on_event(home, "popup", &json!({ "url": "https://pop.test/" }));
     assert_eq!(b.model.tabs.len(), tabs, "a pop-up never becomes a tab with other sign-ins");
+    let mut draft = SpaceDraft::edit(&b.model.spaces[0]);
     draft.separate = false;
     assert!(b.save_space(&draft));
     assert_eq!(b.store_prop(home), profile);

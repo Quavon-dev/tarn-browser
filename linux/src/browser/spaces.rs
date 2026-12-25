@@ -67,8 +67,7 @@ impl Browser {
 
     pub fn save_space(&mut self, draft: &SpaceDraft) -> bool {
         let profiles = self.core.disk.profiles().unwrap_or_default();
-        let separation = draft.separation(&self.model.spaces);
-        let id = match draft.save(&self.core.disk, self.core.store(draft.private), &self.model.spaces, &profiles) {
+        let id = match self.core.save_space(draft, &self.model.spaces, &profiles) {
             Ok(id) => id,
             Err(Unsaved::Invalid) => return false,
             Err(Unsaved::Failed(_)) => {
@@ -77,8 +76,8 @@ impl Browser {
             }
         };
         self.model.reload_spaces(&self.core);
-        if let Some(on) = separation {
-            self.set_space_isolated(id, on);
+        if draft.separation().is_some() {
+            self.store_changed(id);
         }
         if draft.editing.is_none()
             && let Some(ix) = self.model.spaces.iter().position(|s| s.private == draft.private && s.space.id == id)
@@ -89,16 +88,12 @@ impl Browser {
         true
     }
 
-    /// Gives a space cookies and site data of its own or takes them away; its tabs load again in
-    /// the store they use then.
-    fn set_space_isolated(&mut self, id: Id, on: bool) {
-        let Some(space) = self.model.spaces.iter().find(|s| !s.private && s.space.id == id).cloned() else { return };
-        if self.core.set_space_isolated(&space, on).is_err() {
-            return self.show_toast_as(browser_core::toast::Tone::Warning, "Tarn could not save this space", None);
-        }
+    /// Loads the tabs of a space again in the store it uses since it was saved.
+    fn store_changed(&mut self, id: Id) {
+        let Some(profile) = self.model.spaces.iter().find(|s| !s.private && s.space.id == id).map(|s| s.space.profile_id) else { return };
         self.sync_shared();
         self.settle_stores();
-        crate::extensions::stores_changed(space.space.profile_id);
+        crate::extensions::stores_changed(profile);
     }
 
     /// Lets go of the website data stores no space uses any more; the window's next update empties them.

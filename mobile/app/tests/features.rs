@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: The Tarn contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use browser_core::tabs::TabKey;
+use browser_core::tabs::{Deletion, TabKey};
 use browser_core::toast::Tone;
 use serde_json::{Value, json};
 use store::Schedule;
@@ -263,9 +263,11 @@ fn deleting_a_profiles_last_space_deletes_the_profile() {
     let ix = shell.model.space_ix;
     let profile = shell.model.profile_deleted_with(ix).expect("the profile's last space");
     let store = shell.profile_props().unwrap().profile;
-    shell.delete_space_or_profile(false, space.space.id, None);
+    let asked = shell.model.deletion(ix).unwrap();
+    assert_eq!((asked.space, asked.profile), (space.space.id, Some(profile)));
+    shell.delete_space_or_profile(&Deletion { profile: None, ..asked.clone() });
     assert!(shell.core.disk.profiles().unwrap().iter().any(|p| p.id == profile), "nothing happens unless the user was told");
-    shell.delete_space_or_profile(false, space.space.id, Some(profile));
+    shell.delete_space_or_profile(&asked);
     assert!(shell.core.disk.profiles().unwrap().iter().all(|p| p.id != profile));
     assert!(shell.model.current_space().is_some_and(|s| s.space.profile_id != profile));
     assert!(shell.views().iter().all(|v| v.profile != store), "its pages are gone");
@@ -1448,6 +1450,7 @@ fn a_space_keeps_its_own_sign_ins_until_that_is_switched_off() {
     let other = store(&shell);
     assert!(other != own && other != profile);
     assert!(shell.core.disk.space_stores(shell.profile_id().unwrap()).unwrap().contains(&other));
+    let mut draft = shell.space_draft(Some(0));
     draft.separate = false;
     assert!(shell.save_space(&draft));
     assert_eq!(browser_core::profiles::retired_stores(&shell.core.disk), shell.retired, "its store is listed until it is deleted");

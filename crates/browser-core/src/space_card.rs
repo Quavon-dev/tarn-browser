@@ -121,6 +121,9 @@ pub struct SpaceDraft {
     pub theme: Option<ThemeRef>,
     /// The space keeps cookies and site data of its own; a private space already keeps none.
     pub separate: bool,
+    /// The store the edited space kept for itself when the draft was made: switching `separate` off
+    /// deletes this one, never one another window gave the space since.
+    pub store: Option<String>,
     pub profile_name: String,
     pub profile_color: String,
 }
@@ -144,6 +147,7 @@ impl SpaceDraft {
             schedule: DEFAULT_SCHEDULE,
             theme: None,
             separate: false,
+            store: None,
             profile_name: String::new(),
             profile_color: DEFAULT_PROFILE_COLOR.into(),
         }
@@ -160,17 +164,24 @@ impl SpaceDraft {
             schedule: Some(space.space.schedule).filter(|s| s.days != 0).unwrap_or(DEFAULT_SCHEDULE),
             theme: crate::theme_library::space_pick(Some(space)),
             separate: space.space.data_store_uuid.is_some(),
+            store: space.space.data_store_uuid.clone(),
             profile_name: String::new(),
             profile_color: String::new(),
         }
     }
 
-    /// What to pass to `Core::set_space_isolated` once `save` stored the rest, if anything; before
-    /// switching it off the shell asks `share_question`.
-    pub fn separation(&self, spaces: &[SpaceRef]) -> Option<bool> {
-        let edited = spaces.iter().find(|s| !s.private && Some(s.space.id) == self.editing);
-        let now = edited.is_some_and(|s| s.space.data_store_uuid.is_some());
-        (!self.private && self.separate != now).then_some(self.separate)
+    /// Whether `save` separates the space's sign-ins or shares them again, if either; before sharing
+    /// them the shell asks `share_question`.
+    pub fn separation(&self) -> Option<bool> {
+        (!self.private && self.separate != self.store.is_some()).then_some(self.separate)
+    }
+
+    fn save_separation(&self, store: &Store, space: Id) -> Result<(), store::Error> {
+        match (self.separation(), &self.store) {
+            (Some(true), _) => store.set_space_store(space, &uuid::Uuid::new_v4().to_string()),
+            (Some(false), Some(asked)) => store.clear_space_store(asked),
+            _ => Ok(()),
+        }
     }
 
     /// Picks the profile a new space goes to. A new profile's first space takes the profile's name
@@ -216,6 +227,7 @@ impl SpaceDraft {
         self.theme.as_ref().filter(|t| !self.private && crate::theme_library::for_space(disk, Some(t), false).is_some()).map(ThemeRef::key)
     }
 
+    /// Stores the draft, all or nothing; `Core::save_space` also opens the store a separated space got.
     pub fn save(&self, disk: &Store, store: &Store, spaces: &[SpaceRef], profiles: &[Profile]) -> Result<Id, Unsaved> {
         let (name, profile_name) = self.ready(spaces, profiles).ok_or(Unsaved::Invalid)?;
         let theme = self.theme_key(disk);
@@ -228,12 +240,14 @@ impl SpaceDraft {
                     store.set_space_schedule(id, self.schedule)?;
                 }
                 store.set_space_theme(id, theme)?;
+                self.save_separation(store, id)?;
                 Ok(id)
             }),
             (None, Some(profile), _) => store.batch(|store| {
                 let id = store.create_space(profile, &name, &self.icon)?.id;
                 store.update_space(id, &name, &color, &self.icon)?;
                 store.set_space_theme(id, theme)?;
+                self.save_separation(store, id)?;
                 Ok(id)
             }),
             (None, None, Some(profile_name)) => {
@@ -245,8 +259,12 @@ impl SpaceDraft {
                     share: None,
                     space: [&name, &color, &self.icon],
                 };
-                let space = crate::profiles::create(disk, &profile, &uuid::Uuid::new_v4().to_string()).map(|(_, space)| space);
-                space.and_then(|space| disk.set_space_theme(space, theme).map(|()| space))
+                disk.batch(|disk| {
+                    let (_, id) = crate::profiles::create_in(disk, &profile, &uuid::Uuid::new_v4().to_string())?;
+                    disk.set_space_theme(id, theme)?;
+                    self.save_separation(disk, id)?;
+                    Ok(id)
+                })
             }
             (None, None, None) => return Err(Unsaved::Invalid),
         };
@@ -275,17 +293,49 @@ mod tests {
 
     #[test]
     fn a_draft_changes_the_sign_ins_only_where_its_switch_moved() {
-        let mut spaces = [space(1, 1, "Home", false)];
-        let mut draft = SpaceDraft::edit(&spaces[0]);
-        assert_eq!(draft.separation(&spaces), None);
+        let mut home = space(1, 1, "Home", false);
+        let mut draft = SpaceDraft::edit(&home);
+        assert_eq!(draft.separation(), None);
         draft.separate = true;
-        assert_eq!(draft.separation(&spaces), Some(true));
-        spaces[0].space.data_store_uuid = Some("uuid-s".into());
-        assert_eq!(draft.separation(&spaces), None);
+        assert_eq!(draft.separation(), Some(true));
+        home.space.data_store_uuid = Some("uuid-s".into());
+        let mut draft = SpaceDraft::edit(&home);
+        assert_eq!(draft.separation(), None);
         draft.separate = false;
-        assert_eq!(draft.separation(&spaces), Some(false));
+        assert_eq!(draft.separation(), Some(false));
         draft.private = true;
-        assert_eq!(draft.separation(&spaces), None);
+        assert_eq!(draft.separation(), None);
+    }
+
+    #[test]
+    fn saving_separates_the_sign_ins_or_deletes_only_those_the_draft_was_made_with() {
+        let disk = Store::open_in_memory().unwrap();
+        let home = disk.create_profile("Personal", "uuid", false).unwrap();
+        disk.create_space(home.id, "Home", "").unwrap();
+        let profiles = disk.profiles().unwrap();
+        let save = |draft: &SpaceDraft| draft.save(&disk, &disk, &refs(&disk), &profiles).unwrap();
+        let own = |id| refs(&disk).into_iter().find(|s| s.space.id == id).unwrap();
+
+        let id = save(&SpaceDraft { separate: true, ..SpaceDraft::new(&refs(&disk), None, &profiles) });
+        let asked = SpaceDraft { separate: false, ..SpaceDraft::edit(&own(id)) };
+        assert!(asked.store.is_some());
+        save(&SpaceDraft::edit(&own(id)));
+        assert_eq!(own(id).space.data_store_uuid, asked.store, "an unmoved switch keeps the store");
+
+        disk.clear_space_store(asked.store.as_deref().unwrap()).unwrap();
+        let (one, two) = (SpaceDraft { separate: true, ..SpaceDraft::edit(&own(id)) }, SpaceDraft { separate: true, ..SpaceDraft::edit(&own(id)) });
+        save(&one);
+        let since = own(id).space.data_store_uuid;
+        assert!(since.is_some() && since != asked.store);
+        save(&two);
+        assert_eq!(own(id).space.data_store_uuid, since, "a second window's switch does not replace it");
+        save(&asked);
+        assert_eq!(own(id).space.data_store_uuid, since, "an answer about the old store leaves the new one");
+        save(&SpaceDraft { separate: false, ..SpaceDraft::edit(&own(id)) });
+        assert_eq!(own(id).space.data_store_uuid, None);
+
+        let work = SpaceDraft { profile: None, profile_name: "Work".into(), separate: true, ..SpaceDraft::new(&refs(&disk), None, &profiles) };
+        assert!(own(save(&work)).space.data_store_uuid.is_some());
     }
 
     #[test]
