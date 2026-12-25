@@ -1,8 +1,9 @@
 // SPDX-FileCopyrightText: The Tarn contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! An extension's `cookies` calls on the `WKHTTPCookieStore` of a view's persistent profile. The
-//! router has already decided what the install may see or change; this only reads and writes.
+//! An extension's `cookies` calls on the `WKHTTPCookieStore` of its profile, which the tab's space
+//! may not use. The router has already decided what the install may see or change; this only reads
+//! and writes.
 
 use std::cell::RefCell;
 use std::ptr::NonNull;
@@ -23,8 +24,8 @@ use crate::component::Inner;
 use crate::data::{StoreKind, store_kind};
 use crate::ext_scripts::COOKIES;
 
-/// Carries out `COOKIES` and answers with an event of the same name: `jar` for a read, `ok` for a
-/// write or delete. A view of a private space or burner tab touches no jar.
+/// Carries out `COOKIES` in the profile's `store` and answers with an event of the same name: `jar` for
+/// a read, `ok` for a write or delete. A view of a private space or burner tab touches no jar.
 pub(crate) fn command(view: &Rc<Inner>, args: &Value) {
     let request = args.get("request").cloned();
     let answer = {
@@ -37,11 +38,12 @@ pub(crate) fn command(view: &Rc<Inner>, args: &Value) {
             }
         }
     };
-    if !matches!(store_kind(&view.profile()), StoreKind::Persistent(_)) {
+    let profile = args.get("store").and_then(Value::as_str).unwrap_or_default();
+    if [profile, view.profile().as_str()].iter().any(|store| !matches!(store_kind(store), StoreKind::Persistent(_))) {
         return answer(json!({ "ok": false }));
     }
     // SAFETY: main thread (the view's marker); the profile's data store outlives the call.
-    let store = unsafe { crate::stores::live_store(&view.profile(), view.mtm).httpCookieStore() };
+    let store = unsafe { crate::stores::live_store(profile, view.mtm).httpCookieStore() };
     let cookie = args.get("cookie").and_then(Cookie::from_json);
     match (args.get("op").and_then(Value::as_str), cookie) {
         (Some("read"), _) => {

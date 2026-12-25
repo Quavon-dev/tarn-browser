@@ -510,7 +510,11 @@ impl<D: Platform> Shell<D> {
                             CookieOp::Write(cookie) => ("write", cookie.to_json()),
                             CookieOp::Delete(cookie) => ("delete", cookie.to_json()),
                         };
-                        effects.push(Effect::Command(key, COOKIES, json!({ "request": request, "op": op, "cookie": cookie })));
+                        effects.push(Effect::Command(
+                            key,
+                            COOKIES,
+                            json!({ "request": request, "op": op, "cookie": cookie, "store": self.persistent_store(profile) }),
+                        ));
                     }
                     None => {
                         let why = if ext::COOKIES { "cookies: no tab of this profile is open." } else { "is not available in Tarn on Android." };
