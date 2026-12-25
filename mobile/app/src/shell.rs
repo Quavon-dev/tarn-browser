@@ -1013,6 +1013,12 @@ impl<D: Platform> Shell<D> {
         self.model.reload_space(&self.core);
         self.settle_stores();
         self.push_extensions(profile);
+        self.leave_unlisted();
+    }
+
+    /// Lets go of the panes and the active tab the space does not list any more.
+    fn leave_unlisted(&mut self) {
+        self.model.leave_moved_panes(&self.core, &mut self.splits, self.model.active);
         if self.model.active.is_some_and(|k| self.model.tab(k).is_none()) {
             self.model.active = None;
             match self.model.pick(|_| false) {
@@ -1149,15 +1155,7 @@ impl<D: Platform> Shell<D> {
             return;
         }
         self.model.reload_space(&self.core);
-        if self.model.active.is_some_and(|k| gone.contains(&k)) {
-            self.model.active = None;
-            match self.model.pick(|_| false) {
-                Some(key) => self.activate(key),
-                None => {
-                    self.new_tab(None);
-                }
-            }
-        }
+        self.leave_unlisted();
     }
 
     /// Tabs live or asleep whose row another change deleted.

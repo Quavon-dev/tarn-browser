@@ -1629,6 +1629,28 @@ fn a_sync_round_drops_deleted_tabs_and_applies_synced_levels() {
 }
 
 #[test]
+fn a_sync_round_that_moves_a_shown_tab_to_another_space_shows_the_next_one() {
+    let (_dir, mut shell) = open();
+    let home = shell.model.space_ix;
+    let draft = shell.space_draft(None);
+    assert!(shell.save_space(&draft));
+    let elsewhere = shell.model.current_space().unwrap().space.id;
+    shell.switch_space(home);
+    shell.set_wide(true);
+    let [first, second, third] = ["https://1.test/", "https://2.test/", "https://3.test/"].map(|url| shell.new_tab(Some(url)).unwrap());
+    shell.activate(first);
+    shell.split_with(second);
+    shell.split_with(third);
+    shell.core.disk.move_tab_to_space(second.id, elsewhere).unwrap();
+    shell.synced(true, None);
+    assert_eq!((shell.shown_split().map(|s| s.panes().to_vec()), shell.model.active), (Some(vec![first, third]), Some(third)));
+    shell.core.disk.move_tab_to_space(third.id, elsewhere).unwrap();
+    shell.synced(true, None);
+    assert!(shell.shown_split().is_none() && !shell.splits.contains(first), "the last pane is no split");
+    assert!(shell.model.active.is_some_and(|k| shell.model.tab(k).is_some()), "a moved tab gives way to one that is left");
+}
+
+#[test]
 fn links_from_other_apps_open_as_links_of_an_opaque_page_and_a_flood_is_capped() {
     let (_dir, mut shell) = open();
     let now = std::time::Instant::now();

@@ -1662,6 +1662,7 @@ impl Browser {
             return self.switch_space(ix);
         }
         self.model.reload_space(&self.core);
+        self.model.leave_moved_panes(&self.core, &mut self.splits, self.model.active);
         if self.model.active.is_some_and(|k| self.model.tab(k).is_none()) {
             self.model.active = None;
             match self.model.pick(|k| self.elsewhere.contains(&k)) {

@@ -14,6 +14,7 @@ use url::Url;
 use crate::assistant::{Origin, ProfileKind};
 use crate::closed::ClosedTabs;
 use crate::layout::TabPlacement;
+use crate::split::Splits;
 use crate::{Core, WebsiteData};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -822,7 +823,20 @@ impl Model {
     /// Whether the window has to pick another tab: it shows none, or one the current space does not
     /// list any more. A tab on its way to another window is picked for by `tear_off`'s caller.
     pub fn lost_active<D: WebsiteData>(&self, core: &Core<D>) -> bool {
-        self.active.is_none_or(|key| self.tab(key).is_none() && self.stored_space(core, key).is_some())
+        self.active.is_none_or(|key| self.moved_away(core, key))
+    }
+
+    fn moved_away<D: WebsiteData>(&self, core: &Core<D>, key: TabKey) -> bool {
+        self.tab(key).is_none() && self.stored_space(core, key).is_some()
+    }
+
+    /// Takes the panes the current space does not list any more out of `shown`'s split; true when
+    /// one left.
+    pub fn leave_moved_panes<D: WebsiteData>(&self, core: &Core<D>, splits: &mut Splits<TabKey>, shown: Option<TabKey>) -> bool {
+        let mut moved = shown.and_then(|key| splits.of(key)).map(|s| s.panes().to_vec()).unwrap_or_default();
+        moved.retain(|pane| self.moved_away(core, *pane));
+        splits.retain(|pane| !moved.contains(&pane));
+        !moved.is_empty()
     }
 
     /// Whether the current space uses the website data store of the space holding `key`, so a page

@@ -1075,6 +1075,9 @@ impl Browser {
             return;
         }
         self.reload_bookmarks(cx);
+        if self.model.leave_moved_panes(&self.core, &mut self.splits, self.model.active.or(self.launcher_from)) {
+            self.split_moved(cx);
+        }
         if lost_active || shown && self.model.lost_active(&self.core) {
             self.pick_active(window, cx);
         }

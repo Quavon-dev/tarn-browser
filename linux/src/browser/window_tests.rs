@@ -139,3 +139,25 @@ fn closing_a_tab_never_takes_the_neighbour_another_window_shows() {
     assert_ne!(a.model.active, Some(right));
     assert_eq!(a.forgotten, [left], "the shell tells other windows which tabs went");
 }
+
+#[test]
+fn a_pane_moved_to_another_space_leaves_the_split_of_every_window() {
+    let (_dir, mut a, mut b) = two_windows();
+    let home = a.model.space_ix;
+    a.save_space(&a.new_space_draft());
+    let (other, elsewhere) = (a.model.space_ix, a.model.current_space().unwrap().space.id);
+    a.switch_space(home);
+    let [first, second, third] = ["https://1.test/", "https://2.test/", "https://3.test/"].map(|url| b.new_tab(url).unwrap());
+    b.activate(first);
+    b.split_with(second);
+    b.split_with(third);
+    a.model.reload_space(&a.core);
+    a.move_to_space(second, other);
+    assert_eq!(a.core.disk.tab(second.id).unwrap().space_id, elsewhere);
+    b.sync_shared();
+    assert_eq!((b.shown_split().map(|s| s.panes().to_vec()), b.model.active), (Some(vec![first, third]), Some(third)));
+    a.move_to_space(third, other);
+    b.sync_shared();
+    assert!(b.shown_split().is_none() && !b.splits.contains(first), "the last pane is no split");
+    assert!(b.model.active.is_some_and(|k| b.model.tab(k).is_some()));
+}
