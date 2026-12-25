@@ -805,10 +805,12 @@ impl Model {
         self.spaces.iter().find(|s| s.private == key.private && s.space.id == space_id)
     }
 
-    /// Whether the space holding `key` no longer uses `store`, the one `key`'s page was made in. Not
-    /// for a space this window does not list: its tab is on its way to another window.
+    /// Whether the space holding `key`, as stored now, no longer uses `store`, the one `key`'s page was
+    /// made in. Not for a space this window does not list: its tab is on its way to another window.
     pub fn left_store<D: WebsiteData>(&self, core: &Core<D>, key: TabKey, store: Option<&str>) -> bool {
-        self.space_of(core, key).is_some_and(|s| s.space.data_store_uuid.as_deref() != store)
+        let Ok(tab) = core.store(key.private).tab(key.id) else { return false };
+        let space = self.spaces.iter().find(|s| s.private == key.private && s.space.id == tab.space_id);
+        space.is_some_and(|s| s.space.data_store_uuid.as_deref() != store)
     }
 
     /// Whether the current space uses the website data store of the space holding `key`, so a page
@@ -1394,6 +1396,13 @@ mod tests {
         model.reload_space(&core);
         assert!(!model.left_store(&core, key(&loose), store.as_deref()), "a torn tab's page moves to its window as it is");
         assert!(!model.left_store(&core, key(&other), store.as_deref()) && model.left_store(&core, key(&other), None));
+        let elsewhere = core.disk.create_space(model.spaces[0].space.profile_id, "Elsewhere", "").unwrap().id;
+        model.reload_spaces(&core);
+        core.disk.move_tab_to_space(other.id, elsewhere).unwrap();
+        assert!(model.left_store(&core, key(&other), store.as_deref()), "before this window reads its tabs again");
+        core.disk.move_tab_to_space(other.id, space).unwrap();
+        core.disk.delete_space(elsewhere).unwrap();
+        model.reload_spaces(&core);
         let undone = model.tear_off(&core, key(&other), "https://a.test/", true).unwrap();
         undone.undo(&core);
         assert_eq!(core.disk.tab(other.id).unwrap().space_id, space, "a tab whose window did not open goes back");

@@ -1058,9 +1058,13 @@ impl Browser {
             return;
         }
         let lost_active = self.drop_gone_views(cx);
+        let shown = self.model.active.is_some();
         let profile = self.model.current_space().map(|s| (s.private, s.space.profile_id));
         self.reload_spaces();
         self.close_orphan_peek(cx);
+        if self.model.current_space().is_some() {
+            self.reload_space();
+        }
         let moved = self.remake_moved_views(window, cx);
         self.model.closed_tabs.retain(&self.model.spaces);
         if self.model.current_space().is_none() {
@@ -1070,9 +1074,8 @@ impl Browser {
             self.space_switched_at = held;
             return;
         }
-        self.reload_space();
         self.reload_bookmarks(cx);
-        if lost_active || moved && self.model.active.is_some_and(|key| self.model.tab(key).is_none()) {
+        if lost_active || moved && shown && self.model.active.is_none_or(|key| self.model.tab(key).is_none()) {
             self.pick_active(window, cx);
         }
     }
@@ -1080,16 +1083,17 @@ impl Browser {
     /// Pages never stay in a store their space no longer uses (S9): their views are made again in the
     /// space's own, without the page state of the old one. True when there were any.
     fn remake_moved_views(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let moved: Vec<TabKey> = self.views.keys().copied().filter(|k| self.model.left_store(&self.core, *k, self.page(*k).store.as_deref())).collect();
+        let moved: Vec<TabKey> = self.views.keys().copied().filter(|k| self.left_store(*k)).collect();
         if moved.is_empty() {
             return false;
         }
-        self.remake_views(moved.clone(), window, cx, |b| {
-            for key in moved {
-                b.store(key.private).set_interaction_state(key.id, None).ok();
-            }
-        });
+        self.remake_views(moved, window, cx, |_| {});
         true
+    }
+
+    /// Whether the tab's view was made in a store its space no longer uses.
+    pub(crate) fn left_store(&self, key: TabKey) -> bool {
+        self.model.left_store(&self.core, key, self.pages.get(&key).and_then(|p| p.store.as_deref()))
     }
 
     /// Drops views of tabs that are no longer stored; true when the active tab was one of them.

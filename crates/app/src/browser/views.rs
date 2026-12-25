@@ -358,6 +358,12 @@ impl Browser {
     }
 
     pub fn activate(&mut self, key: TabKey, window: &mut Window, cx: &mut Context<Self>) {
+        // A sync round may have moved a tab since this window last read its lists.
+        let moved: Vec<TabKey> = self.views.keys().copied().filter(|k| self.left_store(*k)).collect();
+        if !moved.is_empty() {
+            moved.into_iter().for_each(|k| self.hibernate(k, cx));
+            self.reload_space();
+        }
         if self.model.tab(key).is_none() {
             return;
         }
@@ -500,10 +506,12 @@ impl Browser {
         }
     }
 
+    /// Keeps the page state for the tab's next view, unless its space uses another store by now.
     pub(super) fn save_state(&self, key: TabKey) {
         let Some(view) = self.views.get(&key) else { return };
         let url = view.url().map(String::from).unwrap_or_default();
-        let state = self.level_for_tab(key, &url).policy().save_interaction_state.then(|| view.interaction_state()).flatten();
+        let kept = self.level_for_tab(key, &url).policy().save_interaction_state && !self.left_store(key);
+        let state = kept.then(|| view.interaction_state()).flatten();
         self.store(key.private).set_interaction_state(key.id, state.as_deref()).ok();
     }
 
