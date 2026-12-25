@@ -273,7 +273,7 @@ pub const COMMANDS: [(&str, &str, Command); 110] = [
     (crate::easel::REFRESH, "easel live clips reload update pictures", Command::RefreshLiveClips),
     ("Calendar in Sidebar", "events today meetings agenda schedule", Command::SidebarCalendar),
     ("Open Snippets", "library text expansion templates signature edit", Command::OpenSnippets),
-    ("Keep This Space's Sign-Ins Separate", "space cookies site data account login container isolate share", Command::SeparateSignIns),
+    ("Keep This Space's Sign-Ins Separate", "space cookies site data account login container isolate share with its profile", Command::SeparateSignIns),
 ];
 
 impl Command {
@@ -635,6 +635,7 @@ mod tests {
     fn a_space_s_sign_ins_are_kept_separate_or_shared_again_but_never_in_a_private_space() {
         assert_eq!(names("sign-ins", State::default()), ["Keep This Space's Sign-Ins Separate"]);
         assert_eq!(names("sign-ins", State { separate: true, ..State::default() }), ["Share This Space's Sign-Ins with Its Profile"]);
+        assert_eq!(names("share with its profile", State { separate: true, ..State::default() }), ["Share This Space's Sign-Ins with Its Profile"]);
         assert!(names("sign-ins", State { private: true, ..State::default() }).is_empty());
     }
 
