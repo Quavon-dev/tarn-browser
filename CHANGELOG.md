@@ -8,26 +8,78 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Added
 
-- macOS: Password AutoFill in WebKit tabs. Turn on AutoFill passwords in Settings › Protection to
-  choose a saved login at a field or with Fill Password in the command palette, create a password
-  or import a Safari export. Logins stay in this Mac's Keychain, and each fill asks for Touch ID or
-  your login password.
+- On macOS, Windows and Linux, ⌥⌘I (Ctrl+Shift+I on Windows and Linux) shows or hides Web Inspector
+  where the current page allows inspection. On macOS and Windows, the command also appears in
+  View › Show or Hide Inspector. Change the binding in the Keyboard Shortcuts sheet
+  (⌘/ on macOS, Ctrl+/ on Windows and Linux).
 - macOS, Windows: Hide Toolbar, in the View menu, the command palette and Settings › Appearance,
   hides the bar above the page in the classic layout while the sidebar is shown. It comes back
   while the pointer is at the window's top edge or the address field is open (#246).
+- Keep this space's sign-ins separate, a switch in Edit Space and New Space, and on desktop in the
+  command palette, gives a space cookies and site data of its own, so two spaces of one profile can
+  use different accounts of the same site. History, bookmarks and settings stay with the profile. It
+  is off by default; switching it off asks first and deletes what the space kept. On macOS such a
+  space opens pages in WebKit and runs no Safari extensions (#267).
 - Agent control: Allow All in the agent's bar, after a second confirmation, lets the agent use every
   site, submit forms, act where password or payment fields hold values and upload files without
   asking, until the session ends or you press Ask Again. Private and Lockdown pages stay out of
   reach and it still never types passwords.
+- macOS: Password AutoFill in WebKit tabs. Turn on AutoFill passwords in Settings › Protection to
+  choose a saved login at a field or with Fill Password in the command palette, create a password
+  or import a Safari export. Logins stay in this Mac's Keychain, and each fill asks for Touch ID or
+  your login password.
 - Agents get `fill_form` to fill several fields in one call, `hover`, which sends hover events for
   menus a page's scripts open (menus shown only by CSS `:hover` stay closed), and key presses with
   modifiers and more keys (`Shift+Tab`, `Control+Enter`, Home, End, Space, Delete, single
   characters); `tarn fill`, `tarn hover` and `tarn key` do the same from a shell.
+- Agent control hides keys, tokens, one-time and recovery codes, card numbers, private keys and
+  secret address parameters it recognises on a page: the agent sees `[secret N]` instead, in
+  snapshots, page text, tab titles and addresses, and gets no screenshot while the page shows one.
+  The new `paste` tool (`tarn paste`) puts such a secret into a one-line text field without the agent ever
+  reading it, after you agree in a question that names both sites, also under Allow All.
+- Agents need fewer calls and less text: a click, typing, scrolling or opening a page waits until
+  the page settles and answers with what changed, up to 8 KiB. `wait_for` with `changes`
+  (`tarn wait --changes`) returns at the page's next change, so an agent can follow a live page,
+  and `screenshot` takes `small` (640 pixels wide) and `changes`, which sends no picture when the
+  page looks as it did.
+
+### Security
+
+- macOS, Windows: Chromium tabs no longer send Google the address, name and hash of files you
+  download or a description of the form fields on a page, and no longer ask Google whether you are
+  online when a page fails to load. Google already refused the first two, as Tarn has no Google API
+  key, so no protection is lost: Tarn's block lists and download warnings work as before.
 
 ### Fixed
 
+- A video playing with sound moves into Picture in Picture when you switch tabs also while the page
+  holds another, paused video, on macOS and iOS; on macOS also on YouTube after a preview played in
+  a list, and such a tab no longer goes to sleep while it plays (#244).
+- In WebKit tabs on macOS, Picture in Picture's Back to Tab button shows the video's tab, with Tarn
+  in front, also when you are on another tab, and only that button shows it (#244).
+- On Windows and in Chromium tabs on macOS, the tab of a video that returns from Picture in Picture
+  shows also while another tab plays media or the video is muted. There and on iOS it shows at most
+  once a minute and without bringing Tarn in front (#244).
+- A page that plays other media beside its video in Picture in Picture no longer switches you to its
+  tab while the video stays there or when you close its window, and the sidebar's controls act on
+  that video unless it is muted (#244).
+- Linux: the first page after a restart loads sooner, because Tarn keeps the compiled filter lists
+  instead of compiling them at every start.
 - macOS, Windows: confirming a question about deleting a profile acts only on that profile, also when
   another window deleted it and made a new one meanwhile.
+- macOS: Bitwarden's Safari extension no longer keeps WebKit busy while Tarn does not recognise it
+  as Bitwarden's own or Bitwarden integration is off (#259).
+- macOS: Tarn recognises Bitwarden's Safari extension from the Mac App Store, so with Bitwarden
+  integration on it can copy to the clipboard and unlock with Touch ID through the Bitwarden app.
+  Other Mac App Store extensions keep the identifier they have in Safari, so their websites can
+  reach them (#259).
+- iOS: deleting a profile deletes its website data store, at a later launch where a page or a
+  download still uses it.
+- A file opened with Open File still shows after you move its tab to another space.
+- Linux: a tab you move to another space before opening it again keeps its address, and one you
+  close then keeps its title under Reopen Closed Tab.
+- A tab moved to another space by sync or in another window no longer stays in the split view it
+  left, and on iOS and Android another tab takes its place on screen.
 
 ## [0.3.0] - 2026-12-08
 

@@ -2,7 +2,8 @@
 
 The macOS defaults (Windows and Linux use <kbd>Ctrl</kbd> where macOS uses <kbd>⌘</kbd>). Most can
 be changed in the Keyboard Shortcuts sheet (⌘/); tab and space numbers, Esc, Undo/Redo and ⌘Q stay fixed. On
-Linux, Reader is <kbd>Ctrl+Alt+E</kbd>, since <kbd>Ctrl+Alt+R</kbd> rotates the split layout.
+Linux, Reader is <kbd>Ctrl+Alt+E</kbd>, since <kbd>Ctrl+Alt+R</kbd> rotates the split layout. On
+Windows and Linux, Show or Hide Inspector is <kbd>Ctrl+Shift+I</kbd>, the key other browsers there use.
 
 | | |
 |---|---|
@@ -40,6 +41,7 @@ Linux, Reader is <kbd>Ctrl+Alt+E</kbd>, since <kbd>Ctrl+Alt+R</kbd> rotates the 
 | ⌃⌘W | Remove the current tab from Split View |
 | ⌥⌘S | Screenshot of the visible page to Downloads and the clipboard (Save Page as PDF is in the File menu) |
 | ⌃⌘P | Picture in Picture for the page's largest playing video |
+| ⌥⌘I | Show or hide Web Inspector (DevTools in Chromium tabs) when the page allows inspection |
 | ⌘/ | Keyboard shortcut cheat sheet |
 | ⌘D | Pin or unpin the current tab |
 | ⌥⌘G | New tab group (with the current tab) |

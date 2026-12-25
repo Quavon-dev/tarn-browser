@@ -6,6 +6,10 @@ use super::*;
 #[cfg(feature = "chromium")]
 static CHROMIUM_FAILURE_SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Where a view keeps its website data: private or not, the profile and the store of the space, when
+/// it keeps its own (`Space::data_store_uuid`).
+pub(crate) type Home<'a> = (bool, Id, Option<&'a str>);
+
 impl Browser {
     pub(crate) fn store(&self, private: bool) -> &Store {
         self.core.store(private)
@@ -83,26 +87,58 @@ impl Browser {
             Rc::new(move |event| drop(events.unbounded_send((private, profile_id, event))))
         };
         if self.core.open_profile(private, profile_id, downloads)? {
-            let profiles = self.core.profiles.borrow();
-            let data = &profiles[&(private, profile_id)].data;
-            self.core.apply_blocking_to(data);
-            data.set_sort_downloads(self.pref(crate::prefs::Pref::SortDownloads));
-            drop(profiles);
-            self.core.apply_extensions(private, profile_id);
-            if !private {
-                crate::tarn_ext::opened(&self.core, profile_id);
-            }
-            self.apply_site_styles(private, profile_id);
-            crate::site_settings::apply_site_scripts(&self.core, private, profile_id);
-            if !private {
-                self.apply_cert_exceptions(profile_id);
-            }
-            crate::zaps::apply(&self.core, private, profile_id);
-            // Chromium refuses a profile's requests until its Shield choices arrive.
-            #[cfg(windows)]
-            self.core.sync_shield();
+            self.prepare_stores(private, profile_id);
         }
         self.loaded(private, profile_id)
+    }
+
+    /// Gives every store of an open profile its Shield lists, scripts and other settings.
+    fn prepare_stores(&self, private: bool, profile_id: Id) {
+        let profiles = self.core.profiles.borrow();
+        for data in profiles[&(private, profile_id)].stores() {
+            self.core.apply_blocking_to(data);
+            data.set_sort_downloads(self.pref(crate::prefs::Pref::SortDownloads));
+        }
+        drop(profiles);
+        self.core.apply_extensions(private, profile_id);
+        if !private {
+            crate::tarn_ext::opened(&self.core, profile_id);
+        }
+        self.apply_site_styles(private, profile_id);
+        crate::site_settings::apply_site_scripts(&self.core, private, profile_id);
+        if !private {
+            self.apply_cert_exceptions(profile_id);
+        }
+        crate::zaps::apply(&self.core, private, profile_id);
+        // Chromium refuses a profile's requests until its Shield choices arrive.
+        #[cfg(windows)]
+        self.core.sync_shield();
+    }
+
+    /// Gives a saved space a store of its own or takes the one it names away; every window's pages of it
+    /// load again.
+    pub(crate) fn set_space_isolated(&mut self, space: &SpaceRef, on: bool, cx: &mut Context<Self>) {
+        let profile = space.space.profile_id;
+        if let Err(e) = self.core.set_space_isolated(space, on) {
+            self.warning = Some(format!("The space's website data could not be changed ({e})."));
+        } else if on {
+            self.prepare_opened_stores(profile);
+        }
+        self.reload_spaces();
+        Self::sync_other_windows(cx);
+        cx.notify();
+    }
+
+    /// Prepares the stores of a saved profile again after a space of it got its own.
+    pub(crate) fn prepare_opened_stores(&mut self, profile: Id) {
+        if self.loaded(false, profile).is_some() {
+            self.prepare_stores(false, profile);
+        }
+    }
+
+    /// The store of the space the tab is stored in, when it keeps its own.
+    pub(crate) fn space_store(&self, key: TabKey) -> Option<String> {
+        self.model.stored_space(&self.core, key)?.space.data_store_uuid.clone()
     }
 
     /// The runtime of a profile already opened; the borrow ends with the returned guard.
@@ -158,6 +194,9 @@ impl Browser {
 
     #[cfg(feature = "chromium")]
     pub(crate) fn web_engine_for(&mut self, key: TabKey, url: &str) -> WebEngine {
+        if self.space_store(key).is_some() {
+            return WebEngine::WebKit;
+        }
         let tab = self.model.tab(key).and_then(|t| t.web_engine);
         let Some((private, profile_id)) = self.model.profile().filter(|_| self.model.agent_profile.is_none()) else { return WebEngine::WebKit };
         self.web_engine_in(private, profile_id, tab, Url::parse(url).ok().as_ref())
@@ -170,9 +209,10 @@ impl Browser {
         self.core.web_engine(private, profile_id, tab, url).unwrap_or(WebEngine::WebKit)
     }
 
-    /// A web view of the profile's data store with the Shield rules for `url`.
-    pub(crate) fn web_view(&mut self, host: &Host, private: bool, profile_id: Id, url: &str, sink: Rc<dyn Fn(Event)>) -> Option<WebView> {
-        self.make_view(host, private, profile_id, url, None, sink)
+    /// A web view of the store of `home` with the Shield rules for `url`; none while that store is
+    /// not open.
+    pub(crate) fn web_view(&mut self, host: &Host, home: Home, url: &str, sink: Rc<dyn Fn(Event)>) -> Option<WebView> {
+        self.make_view(host, home, url, None, sink)
     }
 
     /// As `web_view`; `hidden` makes a view without extensions or the inspector, in the store it
@@ -180,8 +220,7 @@ impl Browser {
     pub(super) fn make_view(
         &mut self,
         host: &Host,
-        private: bool,
-        profile_id: Id,
+        (private, profile_id, store): Home,
         url: &str,
         hidden: Option<Option<&DataStore>>,
         sink: Rc<dyn Fn(Event)>,
@@ -192,18 +231,22 @@ impl Browser {
         let rt = self.runtime(private, profile_id)?;
         let site_for = browser_core::site::site_for(rt.profile.clone(), rt.overrides.clone(), rt.rules.clone(), sets);
         let site = Url::parse(url).map_or(nav_policy::Site::new(rt.profile.shield_level), |u| site_for(&u));
-        let page = Url::parse(url).ok();
-        let inspectable = hidden.is_none() && browser_core::devtools::inspectable(developer, rt.profile.is_dev, local, private, site.level, page.as_ref());
+        // Nothing is committed yet; a page that only its address makes inspectable is judged once it commits.
+        let inspectable = hidden.is_none() && browser_core::devtools::inspectable(developer, rt.profile.is_dev, local, private, site.level, None);
         let features = engine::Features { filtered: site.filtered, extensions };
-        Some(WebView::new(host, hidden.flatten().unwrap_or(&rt.data), site.level, features, inspectable, site_for, sink))
+        let data = match hidden.flatten() {
+            Some(data) => data,
+            None => rt.data_of(store)?,
+        };
+        Some(WebView::new(host, data, site.level, features, inspectable, site_for, sink))
     }
 
     #[cfg_attr(not(feature = "chromium"), allow(unused_variables))]
     pub(crate) fn create_view(&mut self, key: TabKey, url: &str, cx: &mut Context<Self>) -> Option<Rc<WebView>> {
         let host = self.host.clone()?;
         let sink = self.sink(key);
-        let space = self.model.current_space()?;
-        let (private, profile_id) = (space.private, space.space.profile_id);
+        let space = self.model.stored_space(&self.core, key)?;
+        let (private, profile_id, store) = (space.private, space.space.profile_id, space.space.data_store_uuid.clone());
         if self.core.awaits_extensions(private, profile_id) {
             return None;
         }
@@ -219,7 +262,7 @@ impl Browser {
         let chromium = wants_chromium
             .then(|| self.runtime(private, profile_id))
             .flatten()
-            .and_then(|rt| WebView::chromium(&host, &rt.data, &data_dir().join("Chromium"), &rt.own_store, developer || rt.profile.is_dev, sink.clone()));
+            .and_then(|rt| WebView::chromium(&host, rt.data(), &data_dir().join("Chromium"), &rt.own_store, developer || rt.profile.is_dev, sink.clone()));
         #[cfg(feature = "chromium")]
         if wants_chromium && chromium.is_none() && engine::chromium::failed() && !CHROMIUM_FAILURE_SHOWN.swap(true, std::sync::atomic::Ordering::Relaxed) {
             self.notify_offer(key, "Chromium could not start, so this tab is open in WebKit.".to_owned(), None);
@@ -243,13 +286,15 @@ impl Browser {
         }
         let view = Rc::new(match chromium {
             Some(view) => view,
-            None => self.web_view(&host, private, profile_id, url, sink)?,
+            None => self.web_view(&host, (private, profile_id, store.as_deref()), url, sink)?,
         });
         view.set_corner_radius(page_corner());
         view.set_dark(!ui::theme::Theme::is_light());
         self.view_prefs(key, &view, cx);
         crate::agent::gate_view(key, &view, cx);
         self.views.insert(key, view.clone());
+        self.pages.entry(key).or_default().store = store;
+        self.sync_inspectable(key);
         self.attach_tarn(key);
         Some(view)
     }
@@ -321,6 +366,15 @@ impl Browser {
     }
 
     pub fn activate(&mut self, key: TabKey, window: &mut Window, cx: &mut Context<Self>) {
+        // A sync round may have moved a tab since this window last read its lists.
+        let moved: Vec<TabKey> = self.views.keys().copied().filter(|k| self.left_store(*k)).collect();
+        if !moved.is_empty() {
+            moved.into_iter().for_each(|k| self.hibernate(k, cx));
+            self.reload_space();
+            if self.model.tab(key).is_none() && self.model.lost_active(&self.core) {
+                return self.pick_active(window, cx);
+            }
+        }
         if self.model.tab(key).is_none() {
             return;
         }
@@ -351,9 +405,6 @@ impl Browser {
             } else {
                 prev.set_visible(false);
             }
-        }
-        if let Some(prev) = self.model.active.filter(|p| *p != key) {
-            self.ask_media(prev, cx);
         }
         let left = Instant::now();
         self.seen.extend(self.model.active.into_iter().chain([key]).map(|k| (k, left)));
@@ -463,10 +514,12 @@ impl Browser {
         }
     }
 
+    /// Keeps the page state for the tab's next view, unless its space uses another store by now.
     pub(super) fn save_state(&self, key: TabKey) {
         let Some(view) = self.views.get(&key) else { return };
         let url = view.url().map(String::from).unwrap_or_default();
-        let state = self.level_for_tab(key, &url).policy().save_interaction_state.then(|| view.interaction_state()).flatten();
+        let kept = self.level_for_tab(key, &url).policy().save_interaction_state && !self.left_store(key);
+        let state = kept.then(|| view.interaction_state()).flatten();
         self.store(key.private).set_interaction_state(key.id, state.as_deref()).ok();
     }
 
@@ -629,6 +682,9 @@ impl Browser {
         match self.model.pick(|k| Some(k) != adopting && crate::shared::live_elsewhere(k, cx)) {
             Some(key) => self.activate(key, window, cx),
             None => {
+                if let Some(view) = self.active_view() {
+                    view.set_visible(false);
+                }
                 self.model.active = None;
                 cx.notify();
             }

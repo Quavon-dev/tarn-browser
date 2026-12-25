@@ -129,6 +129,13 @@ pub fn level_action(site: Site, view: ShieldLevel, filtered: bool, from_shell: b
     }
 }
 
+/// The level a page is loaded at again when its view is remade in another store: the one it had,
+/// `held`, only while a navigation had carried that over its site's own, `before`, and the user did
+/// not lower the site's since. `now` is the site's own level by then.
+pub fn remade_level(held: ShieldLevel, before: ShieldLevel, now: ShieldLevel) -> ShieldLevel {
+    if held > before && now >= before { held.max(now) } else { now }
+}
+
 pub fn decide(url: &Url, source: Source) -> Decision {
     match url.scheme() {
         "http" | "https" => Decision::Allow,
@@ -536,6 +543,19 @@ mod tests {
         assert_eq!(level_action(s(Standard), Lockdown, true, false, &https), LevelAction::Continue { javascript: false });
         assert_eq!(level_action(s(Lockdown), Standard, true, false, &https), LevelAction::Continue { javascript: false });
         assert_eq!(level_action(s(Standard), Standard, true, true, &http), LevelAction::Continue { javascript: true });
+    }
+
+    #[test]
+    fn a_remade_view_keeps_an_inherited_level_and_follows_the_users_changes() {
+        use ShieldLevel::*;
+        assert_eq!(remade_level(Lockdown, Standard, Standard), Lockdown, "inherited, and only the store changed");
+        assert_eq!(remade_level(Lockdown, Lockdown, Standard), Standard, "the profile left Lockdown");
+        assert_eq!(remade_level(Strict, Strict, Standard), Standard, "the site was lowered");
+        assert_eq!(remade_level(Lockdown, Strict, Standard), Standard, "the site was lowered under an inherited level");
+        assert_eq!(remade_level(Standard, Standard, Strict), Strict, "the site was raised");
+        assert_eq!(remade_level(Lockdown, Standard, Strict), Lockdown, "raised, and still below the inherited level");
+        assert_eq!(remade_level(Strict, Standard, Lockdown), Lockdown, "raised above the inherited level");
+        assert_eq!(remade_level(Standard, Standard, Standard), Standard);
     }
 
     #[test]

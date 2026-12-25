@@ -23,6 +23,8 @@ pub struct MiniWindow {
     pub profile: Id,
     /// The space its page moves to with Open in Tarn.
     pub space: Id,
+    /// That space's own website data store.
+    pub store: Option<String>,
     pub url: String,
     pub title: String,
     pub load: Load,
@@ -38,12 +40,12 @@ impl<D: Platform> Shell<D> {
         }
         let ix = self.routed_space(url).unwrap_or(self.model.space_ix);
         let Some(space) = self.model.spaces.get(ix).filter(|s| !s.private) else { return false };
-        let (profile, space) = (space.space.profile_id, space.space.id);
+        let (profile, store, space) = (space.space.profile_id, space.space.data_store_uuid.clone(), space.space.id);
         self.core.open_profile(false, profile, crate::shell::downloads_sink);
         let url = self.core.clean_counted_url(Some((false, profile)), url.clone()).to_string();
         self.seq += 1;
         let load = Load { url: url.clone(), seq: self.seq, opener: (!typed).then(|| "about:blank".to_owned()), file: false, adopt: false };
-        self.mini = Some(MiniWindow { profile, space, url, title: String::new(), load });
+        self.mini = Some(MiniWindow { profile, space, store, url, title: String::new(), load });
         true
     }
 
@@ -55,7 +57,7 @@ impl<D: Platform> Shell<D> {
             key: MINI_KEY,
             born: 0,
             tab: "mini".to_owned(),
-            profile: props.profile,
+            profile: self.store_id_of(false, mini.profile, mini.store.as_deref())?,
             level: props.level,
             levels: props.levels,
             lists: props.lists,
@@ -151,6 +153,7 @@ impl<D: Platform> Shell<D> {
     }
 
     fn mini_space(&self, mini: &MiniWindow) -> Option<usize> {
-        self.model.spaces.iter().position(|s| !s.private && s.space.id == mini.space && s.space.profile_id == mini.profile)
+        let home = |s: &browser_core::tabs::SpaceRef| s.space.profile_id == mini.profile && s.space.data_store_uuid == mini.store;
+        self.model.spaces.iter().position(|s| !s.private && s.space.id == mini.space && home(s))
     }
 }

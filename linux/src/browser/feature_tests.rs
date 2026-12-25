@@ -6,6 +6,7 @@ use crate::browser::pages::HISTORY_TEXT;
 use crate::browser::spaces::SpaceCommand;
 use browser_core::settings::Pressure;
 use browser_core::space_card::SpaceDraft;
+use browser_core::tabs::Deletion;
 
 fn browser() -> (tempfile::TempDir, Browser) {
     let dir = tempfile::tempdir().unwrap();
@@ -707,7 +708,7 @@ fn a_space_shows_its_theme_until_it_is_left_or_deleted() {
     assert_eq!(shown(), None, "back on Default");
     b.switch_space_by_user(b.model.spaces.iter().position(|s| (s.private, s.space.id) == work).unwrap());
     assert_eq!(shown(), draft.theme);
-    b.delete_space_or_profile(work, None);
+    b.delete_space_or_profile(&b.model.deletion(b.model.space_ix).unwrap());
     assert_eq!(shown(), None, "deleting the space in use leaves its theme too");
 }
 
@@ -1419,7 +1420,13 @@ fn clearing_site_data_forgets_its_zaps_and_reports_what_went() {
     visit(&mut b, key, "https://news.test/");
     let profile = b.model.profile().unwrap().1;
     b.core.disk.zap_element(profile, "news.test", "div.ad").unwrap();
-    assert!(b.clear_site("news.test").is_some(), "the tab's store is named");
+    let mut draft = b.new_space_draft();
+    draft.separate = true;
+    assert!(b.save_space(&draft));
+    let own = crate::data::StoreKey::parse(&b.store_prop(b.model.active.unwrap())).unwrap();
+    b.switch_space(0);
+    let shared = crate::data::StoreKey::parse(&b.store_prop(key)).unwrap();
+    assert_eq!(b.clear_site("news.test"), [shared, own], "every store of the profile is named");
     assert!(b.core.disk.zapped_elements(profile).unwrap().is_empty());
     b.site_cleared("news.test", 2);
     assert_eq!(b.notice, Some(Notice::Message("Cleared stored data for news.test.".into())));
@@ -1724,7 +1731,9 @@ fn a_single_link_from_another_app_opens_in_a_mini_window_that_moves_into_its_rou
 
     b.switch_space_by_user(home);
     assert!(b.open_app_links(&links(&["https://docs.test/again"])));
-    b.delete_space_or_profile((false, work_id), Some(profile));
+    let asked = b.model.deletion(work).unwrap();
+    assert_eq!((asked.space, asked.profile), (work_id, Some(profile)));
+    b.delete_space_or_profile(&asked);
     assert!(!b.mini_window(), "a mini window whose space and profile are gone closes");
 }
 
@@ -2158,7 +2167,7 @@ fn profiles_are_created_edited_switched_and_deleted_with_their_store_retired() {
     assert!(b.edit_profile(work, "Office", "blue"));
     assert_eq!((b.core.disk.profile(work).unwrap().name.as_str(), b.core.disk.profile(work).unwrap().color.as_str()), ("Office", "blue"));
     let key = b.new_tab("https://work.test/").unwrap();
-    let store = b.store_key().unwrap();
+    let store = b.store_keys().remove(0);
     b.switch_profile(first);
     assert_eq!(b.current_profile(), Some(first));
     b.switch_profile(work);
@@ -2229,12 +2238,14 @@ fn a_space_hides_and_its_profile_goes_with_its_last_space() {
     assert_eq!(b.current_profile(), Some(first), "hiding the space in use leaves it");
     assert!(b.model.spaces.iter().any(|s| (s.private, s.space.id) == desk && s.space.hidden));
     b.set_space_hidden(desk, false);
-    b.delete_space_or_profile(desk, None);
+    let asked = b.model.deletion(b.model.spaces.iter().position(|s| (s.private, s.space.id) == desk).unwrap()).unwrap();
+    assert_eq!(asked.profile, Some(work));
+    b.delete_space_or_profile(&Deletion { profile: None, ..asked.clone() });
     assert!(b.core.disk.profile(work).is_ok(), "told only the space: the profile stays");
-    b.delete_space_or_profile(desk, Some(work));
+    b.delete_space_or_profile(&asked);
     assert!(b.core.disk.profile(work).is_err(), "the profile's last space takes the profile");
     let home = b.model.current_space().map(|s| (s.private, s.space.id)).unwrap();
-    b.delete_space_or_profile(home, None);
+    b.delete_space_or_profile(&Deletion { private: home.0, space: home.1, profile: None, store: None });
     assert!(b.core.disk.profile(first).is_ok(), "the last space of the last profile stays");
 }
 
@@ -2823,4 +2834,36 @@ fn a_tab_an_agent_uses_is_gated_and_opens_nothing_on_its_own_until_released() {
     assert_eq!(b.agent_gate(used), None, "released, the tab is the user's again");
     b.on_event(used, "popup", &json!({ "url": "https://pop.test/", "link": true }));
     assert_eq!(b.model.tabs.len(), tabs + 2);
+}
+
+#[test]
+fn a_space_keeps_its_own_sign_ins_until_that_is_switched_off() {
+    let (_dir, mut b) = browser();
+    let home = b.model.active.unwrap();
+    let profile = b.store_prop(home);
+    visit(&mut b, home, "https://a.test/");
+    b.open_link_peek(home, "https://peek.test/");
+    let mut draft = SpaceDraft::edit(b.model.current_space().unwrap());
+    draft.separate = true;
+    assert!(b.save_space(&draft));
+    let own = b.store_prop(home);
+    assert!(own != profile && crate::data::StoreKey::parse(&own).is_some());
+    assert!(b.link_peek.is_none(), "a page peeked with the old sign-ins closes");
+    b.open_link_peek(home, "https://peek.test/");
+    assert_eq!(crate::snapshot::snapshot(&b, true).link_peek.unwrap().view.profile, own, "a peek uses its opener's store");
+    let mut second = b.new_space_draft();
+    second.separate = true;
+    assert!(b.save_space(&second));
+    let other = b.store_prop(b.model.active.unwrap());
+    assert!(other != own && other != profile);
+    assert_eq!(b.store_keys().len(), 3, "clearing website data reaches every store");
+    let tabs = b.model.tabs.len();
+    b.on_event(home, "popup", &json!({ "url": "https://pop.test/" }));
+    assert_eq!(b.model.tabs.len(), tabs, "a pop-up never becomes a tab with other sign-ins");
+    let mut draft = SpaceDraft::edit(&b.model.spaces[0]);
+    draft.separate = false;
+    assert!(b.save_space(&draft));
+    assert_eq!(b.store_prop(home), profile);
+    assert_eq!(b.released, [crate::data::StoreKey::parse(&own).unwrap()]);
+    assert_eq!(b.retired, [own], "its store is emptied");
 }

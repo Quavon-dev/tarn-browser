@@ -50,7 +50,7 @@ pub(crate) fn apply(core: &Rc<AppCore>, private: bool, profile_id: Id) {
     if let Some(rt) = core.profiles.borrow().get(&(false, profile_id)) {
         let kept: Vec<(String, String)> =
             lists::kept_zaps(zaps.iter().map(|(h, s)| (h.as_str(), s.as_str()))).map(|(h, s)| (h.to_owned(), s.to_owned())).collect();
-        rt.data.set_hidden_elements(&kept);
+        rt.stores().for_each(|data| data.set_hidden_elements(&kept));
     }
     if cfg!(windows) {
         return;
@@ -60,7 +60,7 @@ pub(crate) fn apply(core: &Rc<AppCore>, private: bool, profile_id: Id) {
         let profiles = core.profiles.borrow();
         let Some(rt) = profiles.get(&(false, profile_id)) else { return };
         if json.is_none() {
-            rt.data.set_rule_lists(GROUP, None, false);
+            rt.stores().for_each(|data| data.set_rule_lists(GROUP, None, false));
         }
         group(&rt.own_store)
     };
@@ -71,7 +71,7 @@ pub(crate) fn apply(core: &Rc<AppCore>, private: bool, profile_id: Id) {
         // A later change may have finished first; only the rules of the stored rows apply.
         Ok(lists) if key(&core.disk.zapped_elements(profile_id).unwrap_or_default()) == Some(compiled) => {
             if let Some(rt) = core.profiles.borrow().get(&(false, profile_id)) {
-                rt.data.set_rule_lists(GROUP, Some(&lists), false);
+                rt.stores().for_each(|data| data.set_rule_lists(GROUP, Some(&lists), false));
             }
         }
         Ok(_) => {}

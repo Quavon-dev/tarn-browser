@@ -7,6 +7,7 @@
 pub mod cli;
 pub mod control;
 pub mod mcp;
+pub mod secrets;
 pub mod snapshot;
 
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -24,7 +25,8 @@ pub const IDLE_MS: i64 = 15 * 60 * 1000;
 pub const PROMPT_TIMEOUT_MS: i64 = 60 * 1000;
 pub const MAX_WAIT_MS: u32 = 10_000;
 pub const MAX_ANSWER_BYTES: usize = 48 * 1024;
-pub const SCREENSHOT_WIDTH: f64 = 1280.;
+pub const SCREENSHOT_WIDTH: u32 = 1280;
+pub const SMALL_SCREENSHOT_WIDTH: u32 = 640;
 pub const MAX_UPLOAD_BYTES: u64 = 10 * 1024 * 1024;
 pub const MAX_FILL_FIELDS: usize = 50;
 const MAX_LOG: usize = 200;
@@ -47,7 +49,7 @@ pub const STILL_RUNNING: &str = "The agent's previous call is still running; try
 pub const FULL: &str = "Too many agent connections are open.";
 pub const LOCKED: &str = "Tarn cannot read or act on this page (Lockdown, or no page loaded).";
 /// The switch's description in Settings › Extensions & AI, as every client shows it.
-pub const DETAIL: &str = "An AI agent on this computer, such as Claude Code or Codex, can browse for you in a window of its own that keeps nothing. You allow each agent, each site and each click on a page with a filled password or payment field, or choose Allow All in its bar to skip those questions until the session ends; it never types passwords. Pause or Stop it in the bar at the top of its window.";
+pub const DETAIL: &str = "An AI agent on this computer, such as Claude Code or Codex, can browse for you in a window of its own that keeps nothing. You allow each agent, each site and each click on a page with a filled password or payment field, or choose Allow All in its bar to skip those questions until the session ends; it never types passwords, and keys, tokens and card numbers Tarn recognises on a page are hidden from it. Pause or Stop it in the bar at the top of its window.";
 pub const DETAIL_PROFILE: &str = "When an agent connects, you may let it open its own tabs in the profile of your front window, signed in with that profile's cookies. It still needs your approval for each site unless you choose Allow All for that session, gets no extensions, passkeys or saved passwords, and leaves no history.";
 /// The switch in Settings › Extensions & AI that turns on every AI feature at once, as every client shows it.
 pub const FULL_ACCESS: &str = "Give AI full access";
@@ -206,16 +208,17 @@ pub enum Tool {
     Reload { tab: u32 },
     Snapshot { tab: u32, changes: bool, remember: bool },
     ReadText { tab: u32 },
-    Screenshot { tab: u32 },
+    Screenshot { tab: u32, small: bool, changes: bool },
     Click { tab: u32, target: u32 },
     Point { tab: u32, x: u32, y: u32, to: Option<(u32, u32)> },
     Type { tab: u32, target: u32, text: String, submit: bool },
+    Paste { tab: u32, target: u32, secret: u32 },
     Select { tab: u32, target: u32, value: String },
     PressKey { tab: u32, key: Press },
     Hover { tab: u32, target: u32 },
     FillForm { tab: u32, fields: Vec<(u32, String)>, submit: bool },
     Scroll { tab: u32, target: Option<u32>, down: bool },
-    WaitFor { tab: u32, text: Option<String>, ms: u32 },
+    WaitFor { tab: u32, text: Option<String>, ms: u32, changes: bool },
     AskUser { message: String },
     UploadFile { tab: u32, target: u32, path: String },
     EndSession,
@@ -238,6 +241,7 @@ impl Tool {
             Tool::Point { to: None, .. } => "click_at",
             Tool::Point { to: Some(_), .. } => "drag",
             Tool::Type { .. } => "type",
+            Tool::Paste { .. } => "paste",
             Tool::Select { .. } => "select",
             Tool::PressKey { .. } => "press_key",
             Tool::Hover { .. } => "hover",
@@ -273,10 +277,11 @@ impl Tool {
             | Tool::Reload { tab }
             | Tool::Snapshot { tab, .. }
             | Tool::ReadText { tab }
-            | Tool::Screenshot { tab }
+            | Tool::Screenshot { tab, .. }
             | Tool::Click { tab, .. }
             | Tool::Point { tab, .. }
             | Tool::Type { tab, .. }
+            | Tool::Paste { tab, .. }
             | Tool::Select { tab, .. }
             | Tool::PressKey { tab, .. }
             | Tool::Hover { tab, .. }
@@ -297,12 +302,14 @@ impl Tool {
                 | Tool::Click { .. }
                 | Tool::Point { .. }
                 | Tool::Type { .. }
+                | Tool::Paste { .. }
                 | Tool::Select { .. }
                 | Tool::PressKey { .. }
                 | Tool::Hover { .. }
                 | Tool::FillForm { .. }
                 | Tool::Scroll { .. }
                 | Tool::WaitFor { text: Some(_), .. }
+                | Tool::WaitFor { changes: true, .. }
                 | Tool::UploadFile { .. }
         )
     }
@@ -590,9 +597,15 @@ pub struct Session<K> {
     log: VecDeque<Entry>,
     /// Each tab's latest snapshot and the document it came from, kept only for this session.
     snapshots: HashMap<u32, (String, String)>,
+    /// Each agent tab's latest snapshot of any kind, whose numbers the page's elements now have.
+    named: HashMap<u32, (String, String)>,
     /// The pixel width of each tab's latest screenshot and the document it shows, which
     /// `Tool::Point` coordinates refer to.
     shots: HashMap<u32, (u32, String)>,
+    /// A hash of each tab's latest screenshot, to say when a new one looks the same.
+    pictures: HashMap<u32, u64>,
+    /// The secrets hidden from the agent, dropped with the session.
+    secrets: secrets::Vault,
 }
 
 impl<K: Copy + PartialEq> Session<K> {
@@ -614,7 +627,10 @@ impl<K: Copy + PartialEq> Session<K> {
             last: now,
             log: VecDeque::new(),
             snapshots: HashMap::new(),
+            named: HashMap::new(),
             shots: HashMap::new(),
+            pictures: HashMap::new(),
+            secrets: secrets::Vault::default(),
         }
     }
 
@@ -794,10 +810,39 @@ impl<K: Copy + PartialEq> Session<K> {
         &self.tabs
     }
 
+    /// The document tab `tab`'s latest snapshot came from.
+    fn document(&self, tab: u32) -> Option<String> {
+        self.named.get(&tab).map(|(doc, _)| doc.clone())
+    }
+
+    /// What tab `tab`'s latest snapshot names element `n`, as a question may show it.
+    fn element(&self, tab: u32, n: u32) -> Option<String> {
+        let prefix = format!("[{n}] ");
+        let line = self.named.get(&tab)?.1.lines().find_map(|line| line.strip_prefix(&prefix))?;
+        Some(snapshot::whole_handles(line.char_indices().nth(60).map_or(line, |(end, _)| &line[..end])).to_owned())
+    }
+
+    /// Whether `png` is the picture tab `tab`'s previous screenshot gave.
+    fn same_picture(&mut self, tab: u32, png: &str) -> bool {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut hasher = DefaultHasher::new();
+        png.hash(&mut hasher);
+        let hash = hasher.finish();
+        self.pictures.insert(tab, hash) == Some(hash)
+    }
+
+    /// Page content `text` of `page` as the agent may see it: each secret as its handle, then every
+    /// long piece cut (`snapshot::clip`).
+    pub fn hide(&mut self, text: &str, page: Option<&Url>) -> String {
+        let site = page.and_then(site_of).unwrap_or_default();
+        snapshot::clip(&self.secrets.redact(text, &site))
+    }
+
     /// The snapshot `raw` of agent tab `tab`, or with `changes` only what changed since the tab's
     /// last remembered snapshot of the same document; with `remember` it becomes that snapshot.
     pub fn snapshot(&mut self, tab: u32, raw: &str, changes: bool, remember: bool) -> String {
         let (doc, body) = snapshot::split(raw);
+        self.named.insert(tab, (doc.to_owned(), body.to_owned()));
         let before = if remember { self.snapshots.insert(tab, (doc.to_owned(), body.to_owned())) } else { self.snapshots.get(&tab).cloned() };
         match before {
             Some((was, old)) if changes && !doc.is_empty() && was == doc => snapshot::changes(&old, body).unwrap_or_else(|| body.to_owned()),
@@ -1141,5 +1186,14 @@ args = ["--mcp"]"#
         }
         assert_eq!(s.log().count(), MAX_LOG);
         assert_eq!(s.log().next().unwrap().at, 5);
+    }
+
+    #[test]
+    fn a_snapshot_not_remembered_still_names_the_tab_s_document() {
+        let mut s = session();
+        let doc = |d: &str| format!("{}{d}\n[1] link Next", snapshot::DOCUMENT);
+        s.snapshot(1, &doc("a"), true, true);
+        s.snapshot(1, &doc("b"), true, false);
+        assert_eq!(s.document(1).as_deref(), Some("b"));
     }
 }

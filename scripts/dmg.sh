@@ -20,7 +20,7 @@ codesign --verify --deep --strict -R '=anchor apple generic and certificate leaf
   || { echo "$app is not signed by team CFV35FGSHF" >&2; exit 1; }
 
 tmp="$(mktemp -d)"
-trap 'hdiutil detach -quiet "$tmp/mnt" 2>/dev/null || true; rm -rf "$tmp"' EXIT
+trap 'hdiutil detach -quiet -force "$tmp/mnt" 2>/dev/null || true; rm -rf "$tmp"' EXIT
 "$(dirname "$0")/dmg-layout.sh" "$app" "$out"
 codesign --force --timestamp -s "$identity" "$out"
 

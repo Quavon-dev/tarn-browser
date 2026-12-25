@@ -72,7 +72,12 @@ import org.json.JSONObject;
 import org.json.JSONTokener;
 
 final class TarnWebView implements NshComponent {
-    private record Page(String url, int level, String from) {}
+    /** `own` is the site's level when the page was loaded, `level` the one it got, which a navigation may have carried over. */
+    private record Page(String url, int level, int own, String from) {
+        Page at(String next) {
+            return new Page(next, level, own, null);
+        }
+    }
 
     private record PageText(String url, String text) {}
 
@@ -120,6 +125,7 @@ final class TarnWebView implements NshComponent {
     private String loadUrl;
     private String loadOpener;
     private boolean loadFile;
+    private Page remade;
     private boolean loadAdopt;
     private volatile String fileFolder;
     private Object loadSeq;
@@ -300,6 +306,7 @@ final class TarnWebView implements NshComponent {
                     loadSeq = load.get("seq");
                     loadOpener = load.get("opener") instanceof String opener ? opener : null;
                     loadFile = Boolean.TRUE.equals(load.get("file"));
+                    remade = null;
                     loadAdopt = Boolean.TRUE.equals(load.get("adopt"));
                 }
             }
@@ -781,6 +788,11 @@ final class TarnWebView implements NshComponent {
         return fallback == null ? level : fallback;
     }
 
+    private int loadLevel(String url) {
+        int now = levelFor(url);
+        return remade == null ? now : Native.remadeLevel(remade.level(), remade.own(), now);
+    }
+
     private void apply() {
         applyPosted = false;
         if (destroyed) return;
@@ -789,10 +801,11 @@ final class TarnWebView implements NshComponent {
             UNSENT.clear();
             for (Map<String, Object> data : held) emitMap("download", data);
         }
-        if (web != null && dark != builtDark && !retheme()) {
-            rebuildOnCurrentPage();
+        boolean moved = !Objects.equals(store, builtStore);
+        if (web != null && (moved || dark != builtDark && !retheme())) {
+            rebuildOnCurrentPage(false);
         }
-        if (web == null || !Objects.equals(store, builtStore)) {
+        if (web == null) {
             if (!build()) return;
         }
         if (sslStale) {
@@ -932,7 +945,7 @@ final class TarnWebView implements NshComponent {
             javaScriptOn = javaScriptOn && adopted.javaScriptOn() && viewLevel != Native.LOCKDOWN;
             view.getSettings().setJavaScriptEnabled(javaScriptOn);
             appliedSeq = loadSeq;
-            top = new Page(adopted.url(), viewLevel, null);
+            top = new Page(adopted.url(), viewLevel, levelFor(adopted.url()), null);
             emitPage("committed", view, adopted.url());
             emitPage("finished", view, adopted.url());
         }
@@ -1212,16 +1225,20 @@ final class TarnWebView implements NshComponent {
         PageView view = web;
         boolean wanted = dark;
         if (javaScriptOn) view.evaluateJavascript("matchMedia('(prefers-color-scheme: dark)').matches", result -> {
-            if (web == view && builtDark == wanted && String.valueOf(!wanted).equals(result)) rebuildOnCurrentPage();
+            if (web == view && builtDark == wanted && String.valueOf(!wanted).equals(result)) rebuildOnCurrentPage(false);
         });
         return true;
     }
 
-    private void rebuildOnCurrentPage() {
+    private void rebuildOnCurrentPage(boolean processEnded) {
         Page current = top;
-        if (current != null) {
+        if (current != null && Objects.equals(loadSeq, appliedSeq)) {
             loadUrl = current.url();
-            loadOpener = null;
+            remade = new Page(loadUrl, Math.max(current.level(), viewLevel), current.own(), null);
+            // A router's own name never counts as a local page, so such a page is no opener of itself,
+            // except after its process ended: that reload does not count as the user's (S10).
+            boolean opens = isWeb(loadUrl) && (processEnded || !Native.intoPrivateNetwork(loadUrl, loadUrl, false, loadLevel(loadUrl)));
+            loadOpener = opens ? loadUrl : null;
             loadFile = isFile(loadUrl) && fileFolder != null;
         }
         tearDown();
@@ -1257,7 +1274,7 @@ final class TarnWebView implements NshComponent {
         boolean fileLoad = file && opener == null && isFile(target);
         if (!passesNavPolicy(target, fileLoad ? Native.FILE_OPEN : opener == null ? Native.TYPED : Native.POPUP, opener)) return;
         if (listed(target, true, false)) return;
-        int site = levelFor(target);
+        int site = loadLevel(target);
         if (opener != null && isWeb(target) && Native.intoPrivateNetwork(target, opener, false, site)) {
             blockLocal(target);
             return;
@@ -1311,8 +1328,12 @@ final class TarnWebView implements NshComponent {
     }
 
     private void startNavigation(String url, int site, boolean userStarted, String from, boolean shell) {
+        startNavigation(url, site, levelFor(url), userStarted, from, shell);
+    }
+
+    private void startNavigation(String url, int site, int own, boolean userStarted, String from, boolean shell) {
         synchronized (navigation) {
-            pending = url == null ? null : new Page(url, site, from);
+            pending = url == null ? null : new Page(url, site, own, from);
             shellNavigation = userStarted && url != null;
             shellLoaded = shell && url != null;
             pendingStarted = false;
@@ -1411,7 +1432,7 @@ final class TarnWebView implements NshComponent {
         if (url == null) return;
         Page current = top;
         if (current != null && withoutFragment(url).equals(withoutFragment(current.url()))) {
-            startNavigation(url, current.level(), true, current.url(), false);
+            startNavigation(url, current.level(), current.own(), true, current.url(), false);
             web.goBackOrForward(offset);
             return;
         }
@@ -1462,7 +1483,8 @@ final class TarnWebView implements NshComponent {
             return;
         }
         Page current = top;
-        startNavigation(url, current == null ? levelFor(url) : current.level(), true, url, false);
+        int site = levelFor(url);
+        startNavigation(url, current == null ? site : current.level(), current == null ? site : current.own(), true, url, false);
         fileAccess(isFile(url) ? url : null);
         web.reload();
     }
@@ -1880,7 +1902,7 @@ final class TarnWebView implements NshComponent {
                 reason = "rebuild";
             }
             if (verdict == Native.VERDICT_ALLOW && !expected) {
-                pending = new Page(target, pageLevel, from);
+                pending = new Page(target, pageLevel, site, from);
                 shellNavigation = false;
                 shellLoaded = false;
             }
@@ -1931,7 +1953,7 @@ final class TarnWebView implements NshComponent {
             if (url != null && url.equals(refusedUrl)) return;
             synchronized (navigation) {
                 Page next = pending;
-                top = new Page(url, next != null ? next.level() : viewLevel, null);
+                top = next != null ? next.at(url) : new Page(url, viewLevel, levelFor(url), null);
                 pending = null;
                 refusedUrl = null;
                 shellNavigation = false;
@@ -1954,7 +1976,7 @@ final class TarnWebView implements NshComponent {
             if (next != null && next.url().equals(url)) {
                 if (!isReload && !pendingStarted && current != null && !url.equals(current.url()) && withoutFragment(url).equals(withoutFragment(current.url()))) {
                     endNavigation();
-                    top = new Page(url, current.level(), null);
+                    top = current.at(url);
                     emitSameDocument(view, url);
                 } else {
                     commit(view, url);
@@ -1963,7 +1985,7 @@ final class TarnWebView implements NshComponent {
             }
             if (next == null && current != null && url != null && !url.equals(current.url())
                     && !url.equals(refusedUrl)) {
-                top = new Page(url, current.level(), null);
+                top = current.at(url);
                 // No load started since the last commit: a fragment or history.pushState change.
                 if (documentStarted) {
                     documentStarted = false;
@@ -2078,7 +2100,7 @@ final class TarnWebView implements NshComponent {
         @Override
         public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
             if (view != web) return true;
-            rebuildOnCurrentPage();
+            rebuildOnCurrentPage(true);
             emit("crashed");
             return true;
         }

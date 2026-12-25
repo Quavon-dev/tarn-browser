@@ -4,7 +4,7 @@
 //! The rule-list groups built from a filter-list bundle, shared by every shell.
 
 use crate::bundle::{FILTER_BUNDLE_PUBLIC_KEY, Kind, VerifiedBundle};
-use crate::{Category, lists, rules};
+use crate::{Category, domains, lists, rules};
 
 /// Groups built from the bundle, in install order.
 pub const GROUPS: [&str; 5] = ["ads", "trackers", "cosmetic", "malware", "annoyances"];
@@ -73,7 +73,7 @@ impl Inputs {
             "trackers" => lists::network_key(&trackers, &ads),
             "cosmetic" => lists::cosmetic_key(&ads),
             "annoyances" => lists::network_key(&annoyances, &[ads, trackers].concat()),
-            _ => lists::fingerprint(&[&self.malware, rules::DOMAIN_RULES_VERSION]),
+            _ => lists::fingerprint(&[&[self.malware.as_str(), rules::DOMAIN_RULES_VERSION], domains::PROTECTED].concat()),
         })
     }
 
@@ -150,6 +150,14 @@ mod tests {
         assert!(keys.iter().all(|k| k.len() == 64));
         assert_eq!(keys.iter().collect::<std::collections::BTreeSet<_>>().len(), keys.len());
         assert_eq!(inputs.key("ads"), Inputs::new(&bundle()).key("ads"));
+    }
+
+    #[test]
+    fn the_malware_key_covers_the_domains_its_rules_leave_out() {
+        let inputs = Inputs::new(&bundle());
+        assert_ne!(inputs.key("malware"), hex(lists::fingerprint(&[&inputs.malware, rules::DOMAIN_RULES_VERSION])));
+        let pin = include_str!("../Cargo.toml").lines().find_map(|l| l.strip_prefix("psl = \"=")).and_then(|l| l.split('"').next()).unwrap();
+        assert!(rules::DOMAIN_RULES_VERSION.ends_with(&format!("psl-{pin}")));
     }
 
     #[test]

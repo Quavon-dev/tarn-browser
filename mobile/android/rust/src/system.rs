@@ -1,6 +1,11 @@
 // SPDX-FileCopyrightText: The Tarn contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+/// Deletes a persistent store; whether it is gone or saved as due at the next launch. On the main thread.
+pub fn delete_store(uuid: &str) -> bool {
+    crate::data::canonical_uuid(uuid).is_some_and(|uuid| crate::host::call_bool("deleteStore", &uuid))
+}
+
 pub fn share(url: &str) -> bool {
     crate::host::call_bool("share", url)
 }

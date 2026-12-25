@@ -44,3 +44,5 @@ pub mod zoom;
 #[cfg(target_os = "ios")]
 pub use component::register;
 pub use data::{BURNER_PREFIX, Data, PRIVATE_PREFIX, StoreKind, burner_id, store_kind};
+#[cfg(target_os = "ios")]
+pub use stores::{remove_store, store_removed};

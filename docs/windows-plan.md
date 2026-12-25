@@ -94,9 +94,11 @@ WebView2 plan and are kept for the security mapping; where they disagree, this s
   is handed to Windows. Shift-click opens a link in a peek; Ctrl- and middle-click and the page
   menu's Open Link in New Tab open a tab under the pop-up rules, its first load judged as the
   page's link (S10). The page menu keeps Chrome's editing, link, image and media items; saving
-  goes through Tarn's downloads. With developer tools on, the page menu's Inspect, F12 and
-  Ctrl+Shift+I open DevTools in a window of its own over the right part of Tarn's window (no
-  debugging port, S22); with them off, or on a site at Lockdown, those keys do nothing. Its client
+  goes through Tarn's downloads. Where inspection is allowed, Tarn's Show or Hide Inspector
+  (Ctrl+Shift+I by default) toggles DevTools, and the page menu's Inspect and F12 also open it;
+  where it is not, or on a site at Lockdown, those keys do nothing. From an extension's popup or
+  side panel the shortcut does nothing, so it never toggles the tab's DevTools. DevTools opens in a
+  window of its own over the right part of Tarn's window (no debugging port, S22). Its client
   shows only `devtools://` pages, cancels every web request it would make, refuses downloads and
   offers the links it opens in the inspected tab, where the user's click opens them.
 - **Pop-up windows:** a clicked pop-up the site's rule and the block lists allow (`window.open`,
@@ -262,8 +264,9 @@ WebView2 plan and are kept for the security mapping; where they disagree, this s
    site storage stays until then. Delete Everything on a profile that keeps its store clears
    cookies, cache and the storage of the sites its open tabs show; storage of other sites stays
    (no CEF call clears all origins). Clear Site Data reaches storage only through an open tab of
-   the same store. Request contexts of closed private spaces stay in memory until quit. A profile
-   folder Chromium cannot write leaves its tabs blank without a notice.
+   the same store, so it clears the store of the tab in front and not those of other spaces with
+   their own sign-ins; its notice names the space. Request contexts of closed private spaces stay in
+   memory until quit. A profile folder Chromium cannot write leaves its tabs blank without a notice.
 4. Profiles that share a store have their own Shield in their tabs; requests of service workers
    follow the Shield of the profile that opened the store first.
 

@@ -319,7 +319,7 @@ pub(crate) fn start(cx: &mut App) -> bool {
             b.save_window(window);
         });
         let core = self::core(cx);
-        core.profiles.borrow().values().for_each(|rt| rt.data.quit_downloads());
+        core.profiles.borrow().values().for_each(|rt| rt.stores().for_each(engine::DataStore::quit_downloads));
         core.retired_stores.borrow().iter().for_each(engine::DataStore::quit_downloads);
         // Before Chromium shuts down, which can take seconds; the installer waits for Tarn to exit.
         if let Some(updater) = &self::core(cx).updater {
@@ -361,13 +361,11 @@ pub(crate) fn count_chromium_blocks(core: &AppCore) {
 pub(crate) fn count_chromium_blocks(core: &AppCore) {
     let mut counted = false;
     for (&(private, profile_id), rt) in core.profiles.borrow().iter() {
-        let blocked = rt.data.take_blocked();
-        if blocked.is_empty() {
-            continue;
+        for blocked in rt.stores().map(engine::DataStore::take_blocked).filter(|blocked| !blocked.is_empty()) {
+            let items: Vec<_> = blocked.iter().map(|(host, n)| (Some(host.as_str()), *n)).collect();
+            core.store(private).count_many(profile_id, store::Counter::ChromiumRequests, &items).ok();
+            counted = true;
         }
-        let items: Vec<_> = blocked.iter().map(|(host, n)| (Some(host.as_str()), *n)).collect();
-        core.store(private).count_many(profile_id, store::Counter::ChromiumRequests, &items).ok();
-        counted = true;
     }
     if counted {
         crate::shield_card::touch();

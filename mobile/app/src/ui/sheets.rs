@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use browser_core::shield_card::{Card, H, Label, W, back, day_totals, engraving_svg, face, front, front_svg, stamps_text, thousands};
-use browser_core::space_card::SpaceDraft;
+use browser_core::space_card::{NEW_SPACE_NOTE, SEPARATE, SEPARATE_NOTE, SpaceDraft, share_question};
 use browser_core::tabs::TabKey;
 use browser_core::theme::ThemeRef;
 use browser_core::theme_library::space_choice;
@@ -589,10 +589,7 @@ pub fn space_card_parts(ui: Ui, editing: Option<usize>) -> (View, View) {
     let ready = move || custom_ok() && ui.read_data(|s| known.with(|p| draft.get().ready(&s.model.spaces, p).is_some()));
     let back = move || ui.show(if ui.mac.get_untracked() { Screen::Browse } else { Screen::Spaces });
     on_key_with("escape", KeyOptions { when: nsh_core::keymap::When::Always, ..KeyOptions::default() }, move |_| back());
-    let confirm = move || {
-        if !ready() {
-            return;
-        }
+    let save = move || {
         let d = draft.get_untracked();
         let saved = std::cell::Cell::new(false);
         ui.act(|s| {
@@ -602,6 +599,16 @@ pub fn space_card_parts(ui: Ui, editing: Option<usize>) -> (View, View) {
         if saved.get() {
             ui.show(if d.editing.is_none() || ui.mac.get_untracked() { Screen::Browse } else { Screen::Spaces });
         }
+    };
+    let confirm = move || {
+        if !ready() {
+            return;
+        }
+        let d = draft.get_untracked();
+        if d.separation() != Some(false) {
+            return save();
+        }
+        super::panels::confirm("Share the profile's sign-ins again?", share_question(&d.name), "Delete", save);
     };
     let private = draft.get_untracked().private;
     let new = editing.is_none();
@@ -674,11 +681,7 @@ pub fn space_card_parts(ui: Ui, editing: Option<usize>) -> (View, View) {
         .collect::<Vec<_>>();
     let body = view()
         .gap_2()
-        .child(caption(if new {
-            "A space keeps its own tabs, pinned tabs and folders; spaces of one profile share its logins, cookies and history."
-        } else {
-            "Rename the space, give it another colour, icon or theme, or schedule it."
-        }))
+        .child(caption(if new { NEW_SPACE_NOTE } else { "Rename the space, give it another colour, icon or theme, or schedule it." }))
         .child(new.then(|| view().gap_2().child(section("Profile")).child(framed(view().children(profile_rows)))))
         .child(dynamic(move || {
             (draft.get().profile.is_none()).then(|| {
@@ -730,12 +733,16 @@ pub fn space_card_parts(ui: Ui, editing: Option<usize>) -> (View, View) {
         .child(section("Icon"))
         .child(view().flex_row().flex_wrap().gap_1().children(icons_grid))
         .child((!private).then(|| theme(draft, ui.read_data(|s| browser_core::theme_library::space_choices(&s.core.disk)))))
+        .child((!private).then(|| {
+            let toggle = move || draft.update(|d| d.separate = !d.separate);
+            view().gap_1().child(super::switch_row(SEPARATE, move || draft.get().separate, toggle)).child(small(SEPARATE_NOTE))
+        }))
         .child((!new && !private).then(|| schedule(draft)));
     let manage = editing.filter(|_| !private).map(|ix| {
-        let (hidden, hideable, deletable, key) = ui.read(|s| {
+        let (hidden, hideable, deletion, key, sign_ins) = ui.read(|s| {
             let space = s.model.spaces.get(ix);
-            let deletable = s.model.can_delete_space(ix).then(|| s.model.profile_deleted_with(ix));
-            (space.is_some_and(|sp| sp.space.hidden), s.model.can_hide_space(ix), deletable, space.map(|sp| (sp.private, sp.space.id)))
+            let sign_ins = space.map_or("", |sp| browser_core::space_card::delete_note(&sp.space));
+            (space.is_some_and(|sp| sp.space.hidden), s.model.can_hide_space(ix), s.model.deletion(ix), space.map(|sp| (sp.private, sp.space.id)), sign_ins)
         });
         let hide = key.filter(|_| hidden || hideable).map(|(private, id)| {
             pill(if hidden { "Show Space" } else { "Hide Space" }, move || {
@@ -746,18 +753,19 @@ pub fn space_card_parts(ui: Ui, editing: Option<usize>) -> (View, View) {
                 back();
             })
         });
-        let delete = key.zip(deletable).map(|((private, id), profile)| {
+        let delete = deletion.map(|asked| {
             pill("Delete Space…", move || {
-                let (question, detail) = match profile {
+                let asked = asked.clone();
+                let (question, detail) = match asked.profile {
                     Some(_) => (
                         "Delete this space and its profile?",
                         "The last space of its profile: deletes the profile too, with its spaces, tabs and history, and its cookies and website data unless another profile shares them.",
                     ),
                     None => ("Delete this space?", "The space and all its tabs are deleted."),
                 };
-                super::panels::confirm(question, detail, "Delete", move || {
+                super::panels::confirm(question, format!("{detail}{sign_ins}"), "Delete", move || {
                     ui.act(|s| {
-                        s.delete_space_or_profile(private, id, profile);
+                        s.delete_space_or_profile(&asked);
                         Vec::new()
                     });
                     back();

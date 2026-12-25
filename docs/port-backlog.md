@@ -21,6 +21,20 @@ Reference: <files of the clients that have it, e.g. crates/app/...>.
 
 ## Open
 
+### Chromium and Safari extensions in a space with its own sign-ins (2026-12-24)
+
+What it does: a space can keep its own cookies and site data. On macOS its tabs always open in
+WebKit and run no Safari extensions, and on every client an extension's `cookies` calls and its own
+pages see the profile's cookies, not the space's.
+Shared API: `browser_core::ProfileRuntime::data_of` and `stores`, `Model::space_of`.
+Reference: `crates/engine/src/chromium` (Windows: one Chromium profile per store), `crates/app/src/browser/views.rs`.
+
+- [ ] macOS — one Chromium profile per store in place of the only one, with its cookie bridge; Safari extensions loaded into each store of the profile
+- [ ] Windows — `cookies` calls answered from the store of the tab they concern
+- [ ] Linux — the same in `linux/src/extensions/mod.rs` (`cookies`)
+- [ ] iOS — the same in `mobile/app/src/extensions.rs`
+- [ ] Android — the same in `mobile/app/src/extensions.rs`
+
 ### Local password suggestions (2026-12-20)
 
 What it does: click a login field, or run Fill Password from the command palette, and approve a

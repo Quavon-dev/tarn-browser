@@ -160,10 +160,11 @@ pub enum Command {
     RefreshLiveClips,
     SidebarCalendar,
     OpenSnippets,
+    SeparateSignIns,
     FillPassword,
 }
 
-pub const COMMANDS: [(&str, &str, Command); 110] = [
+pub const COMMANDS: [(&str, &str, Command); 111] = [
     ("Settings", "preferences options", Command::Settings),
     ("Open File\u{2026}", "local disk html pdf image text document view", Command::OpenFile),
     ("New Tab Group", "group", Command::NewGroup),
@@ -273,6 +274,7 @@ pub const COMMANDS: [(&str, &str, Command); 110] = [
     (crate::easel::REFRESH, "easel live clips reload update pictures", Command::RefreshLiveClips),
     ("Calendar in Sidebar", "events today meetings agenda schedule", Command::SidebarCalendar),
     ("Open Snippets", "library text expansion templates signature edit", Command::OpenSnippets),
+    ("Keep This Space's Sign-Ins Separate", "space cookies site data account login container isolate share with its profile", Command::SeparateSignIns),
     ("Fill Password\u{2026}", "autofill login username sign in saved key", Command::FillPassword),
 ];
 
@@ -325,6 +327,8 @@ pub struct State {
     pub quick_links: bool,
     /// The system has a calendar store the sidebar calendar can read.
     pub calendar: bool,
+    /// The space keeps cookies and site data of its own.
+    pub separate: bool,
     /// The tab shown takes saved logins: they are on, and its engine and profile can fill them.
     pub passwords: bool,
 }
@@ -350,7 +354,7 @@ impl State {
             ToggleSplitView => tab && !self.split,
             CloseSplit | FocusNextPane | FocusPreviousPane | SwapPanes | RotateSplitLayout | RemoveFromSplitView => self.split,
             SaveSnapshot | Snapshots | SetUpTarn | ShareSpace | ShareAllSpaces | ImportSpace | AddQuickLink | OpenNotes | OpenEasels | RefreshLiveClips
-            | OpenSnippets => !self.private,
+            | OpenSnippets | SeparateSignIns => !self.private,
             SidebarCalendar => self.calendar && !self.private,
             ClipToEasel => tab && !self.no_page && !self.private,
             OpenInTarn => self.mini_window,
@@ -390,6 +394,7 @@ impl State {
             Command::TogglePin => pick(self.pinned, "Unpin Tab", "Pin Tab"),
             Command::ToggleMute => pick(self.muted == Some(true), "Unmute Site", "Mute Site"),
             Command::ToggleQuickLinks => pick(self.quick_links, "Hide Quick Links", "Show Quick Links"),
+            Command::SeparateSignIns => pick(self.separate, "Share This Space's Sign-Ins with Its Profile", command.label()),
             Command::Reader if self.reader.is_some() => pick(self.reader == Some(true), "Hide Reader", "Show Reader"),
             Command::ToastAction => self.toast.clone().unwrap_or_default(),
             _ => command.label().to_owned(),
@@ -634,6 +639,14 @@ mod tests {
         let extra = [("Switch to Work".to_owned(), "space workspace")];
         let found = rows(">", State::default(), |c| c == Command::Reader, &extra);
         assert_eq!(found, [("Reader".to_owned(), Row::Command(Command::Reader)), ("Switch to Work".to_owned(), Row::Extra(0))]);
+    }
+
+    #[test]
+    fn a_space_s_sign_ins_are_kept_separate_or_shared_again_but_never_in_a_private_space() {
+        assert_eq!(names("sign-ins", State::default()), ["Keep This Space's Sign-Ins Separate"]);
+        assert_eq!(names("sign-ins", State { separate: true, ..State::default() }), ["Share This Space's Sign-Ins with Its Profile"]);
+        assert_eq!(names("share with its profile", State { separate: true, ..State::default() }), ["Share This Space's Sign-Ins with Its Profile"]);
+        assert!(names("sign-ins", State { private: true, ..State::default() }).is_empty());
     }
 
     #[test]

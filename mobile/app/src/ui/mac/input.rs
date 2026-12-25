@@ -144,6 +144,7 @@ pub(super) fn offered(action: Action) -> bool {
             | Action::FindPrevious
             | Action::CopyMarkdownLink
             | Action::PictureInPicture
+            | Action::ToggleInspector
             | Action::ToggleLibrary
             | Action::NewWindow
             | Action::CloseWindow
@@ -255,6 +256,7 @@ fn run(ui: Ui, action: Action) {
         | Action::FindPrevious
         | Action::CopyMarkdownLink
         | Action::PictureInPicture
+        | Action::ToggleInspector
         | Action::ToggleLibrary
         | Action::NewWindow
         | Action::CloseWindow

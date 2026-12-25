@@ -191,3 +191,10 @@ path = "fuzz_targets/calendar_ical.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "agent_secrets"
+path = "fuzz_targets/agent_secrets.rs"
+test = false
+doc = false
+bench = false

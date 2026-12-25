@@ -189,6 +189,8 @@ pub struct Browser {
     pub text_found: suggest::TextMatches,
     pub favicons: engine::favicon::Tracker<icons::Profile, std::sync::Arc<str>>,
     pub elsewhere: HashSet<TabKey>,
+    /// The files other windows opened, by tab, for a tab this window shows next.
+    pub opened_elsewhere: HashSet<(TabKey, String)>,
     /// Tabs this window closed or moved between lists; other windows holding them reload theirs.
     pub forgotten: Vec<TabKey>,
     /// Pages, tabs and selections read for the assistant, with the command a selection runs, for
@@ -333,6 +335,7 @@ impl Browser {
             text_found: Default::default(),
             favicons: Default::default(),
             elsewhere,
+            opened_elsewhere: HashSet::new(),
             forgotten: Vec::new(),
             assistant_pages: Vec::new(),
             forgotten_groups: Vec::new(),
@@ -563,6 +566,10 @@ impl Browser {
         Some(key)
     }
 
+    pub fn opened_files(&self) -> impl Iterator<Item = (TabKey, String)> + '_ {
+        self.pages.iter().filter_map(|(key, page)| Some((*key, page.opened_file.clone()?)))
+    }
+
     /// Shows a file the user picked in a new tab; only Open File reaches `file:` URLs (S6).
     pub fn open_file(&mut self, url: &Url) -> Option<TabKey> {
         let key = self.new_tab(url.as_str())?;
@@ -580,7 +587,11 @@ impl Browser {
         let seq = self.next_seq();
         let level = self.level_for(key, url);
         let paused = !self.filtered(key, url);
+        let opened = self.opened_elsewhere.contains(&(key, url.to_owned()));
         let page = self.pages.entry(key).or_default();
+        if opened {
+            page.opened_file = Some(url.to_owned());
+        }
         let was_loading = page.loading;
         page.opening = url != START_URL && (page.url.is_empty() || page.url == START_URL);
         page.load = Some((url.to_owned(), seq));
@@ -673,7 +684,7 @@ impl Browser {
                 continue;
             }
             let url = self.pages.get(key).map(|p| p.url.clone()).filter(|u| !u.is_empty()).unwrap_or(tab.url.clone());
-            let title = self.pages.get(key).map(|p| p.title.clone()).unwrap_or(tab.title.clone());
+            let title = self.pages.get(key).filter(|p| !p.title.is_empty() || url != tab.url).map(|p| p.title.clone()).unwrap_or(tab.title.clone());
             let in_group = tab.group_id.and_then(|id| Some((id, self.model.groups.iter().find(|g| g.id == id)?.name.clone())));
             closed.push(ClosedTab { url, title, state: None, position: tab.position, group: in_group, web_engine: None });
             self.core.store(private).delete_tab(key.id).ok();
@@ -887,9 +898,14 @@ impl Browser {
     }
 
     pub fn move_to_space(&mut self, key: TabKey, ix: usize) {
-        let url = self.pages.get(&key).map(|p| p.url.clone()).unwrap_or_default();
+        let Some(tab) = self.model.tab(key).cloned() else { return };
+        let url = self.pages.get(&key).map(|p| p.url.clone()).filter(|u| !u.is_empty()).unwrap_or(tab.url);
         if self.model.move_to_space(&self.core, key, ix, &url) {
+            let opened_file = self.pages.get(&key).and_then(|p| p.opened_file.clone());
             self.forget_tab(key);
+            if opened_file.is_some() {
+                self.pages.entry(key).or_default().opened_file = opened_file;
+            }
             self.model.reload_space(&self.core);
             if self.model.active.is_some_and(|a| a != key && self.model.tab(a).is_some()) {
                 return;
@@ -1166,9 +1182,11 @@ impl Browser {
         self.downloads.retain(|d| d.state == "started" || d.state == "flagged");
     }
 
-    pub fn store_key(&self) -> Option<crate::data::StoreKey> {
-        let (private, id) = self.profile_of_space()?;
-        self.core.profiles.borrow().get(&(private, id)).map(|rt| rt.data.key.clone())
+    /// The website data stores of the current profile, its spaces' own ones included.
+    pub fn store_keys(&self) -> Vec<crate::data::StoreKey> {
+        let profiles = self.core.profiles.borrow();
+        let rt = self.profile_of_space().and_then(|key| profiles.get(&key));
+        rt.map(|rt| rt.stores().map(|data| data.key.clone()).collect()).unwrap_or_default()
     }
 
     fn take_prompt(&mut self, id: u64) -> Option<(TabKey, Prompt)> {
@@ -1299,6 +1317,7 @@ impl Browser {
                 let url = text("url");
                 let split = data["split"].as_bool() == Some(true) && (self.model.active == Some(key) || self.in_split(key)) && !self.model.burner_shown();
                 if !(data["link"].as_bool() == Some(true) && self.open_routed(&url))
+                    && self.model.same_store(&self.core, key)
                     && let Some(popup) = self.open_tab(&url, Opened::Link(key))
                 {
                     self.pages.entry(popup).or_default().opener = Some(key);
@@ -1541,6 +1560,7 @@ impl Browser {
         self.burn();
         self.burn_agent();
         self.model.release_confined(&self.core);
+        self.settle_stores();
         self.core.disk.delete_window(self.window.id).ok();
         crate::extensions::window_closed(self.window.id);
     }
@@ -1550,7 +1570,7 @@ impl Browser {
     pub fn burn_agent(&mut self) {
         let Some(profile) = self.model.agent_profile else { return };
         let throwaway = self.model.agent_throwaway();
-        if let Some(store) = self.core.profiles.borrow().get(&(true, profile)).filter(|_| throwaway).map(|rt| rt.data.key.burner()) {
+        if let Some(store) = self.core.profiles.borrow().get(&(true, profile)).filter(|_| throwaway).map(|rt| rt.data().key.burner()) {
             self.released.push(store);
         }
         let keys: Vec<TabKey> = self.model.tabs.iter().map(|t| self.model.key(t)).collect();
@@ -1648,13 +1668,14 @@ impl Browser {
         let profile = self.model.profile();
         self.model.reload_spaces(&self.core);
         self.model.closed_tabs.retain(&self.model.spaces);
-        self.close_orphan_mini_window();
+        self.close_orphan_peek();
         if self.model.current_space().is_none() {
             let ix = self.model.spaces.iter().position(|s| Some((s.private, s.space.profile_id)) == profile).unwrap_or(0);
             return self.switch_space(ix);
         }
         self.model.reload_space(&self.core);
-        if self.model.active.is_some_and(|k| gone.contains(&k)) {
+        self.model.leave_moved_panes(&self.core, &mut self.splits, self.model.active);
+        if self.model.active.is_some_and(|k| self.model.tab(k).is_none()) {
             self.model.active = None;
             match self.model.pick(|k| self.elsewhere.contains(&k)) {
                 Some(key) => self.activate(key),
@@ -1679,13 +1700,17 @@ impl Browser {
     }
 
     pub fn store_prop(&self, key: TabKey) -> String {
-        self.store_prop_in(key.private, self.model.profile_of(&self.core, key))
+        let Some(space) = self.model.space_of(&self.core, key) else { return String::new() };
+        self.store_prop_in(key.private, space.space.profile_id, space.space.data_store_uuid.as_deref())
     }
 
-    pub fn store_prop_in(&self, private: bool, profile: Option<Id>) -> String {
+    /// The store of the profile, or the own one of its space; empty, so no page loads, while that
+    /// store is not open.
+    pub fn store_prop_in(&self, private: bool, profile: Id, space_store: Option<&str>) -> String {
         let profiles = self.core.profiles.borrow();
-        let burner = profile.is_some_and(|p| private && self.core.burners.borrow().contains(&p));
-        profile.and_then(|p| profiles.get(&(private, p))).map(|rt| if burner { rt.data.key.burner().prop() } else { rt.data.key.prop() }).unwrap_or_default()
+        let burner = private && self.core.burners.borrow().contains(&profile);
+        let data = profiles.get(&(private, profile)).and_then(|rt| rt.data_of(space_store));
+        data.map(|data| if burner { data.key.burner().prop() } else { data.key.prop() }).unwrap_or_default()
     }
 }
 

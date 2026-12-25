@@ -6,6 +6,7 @@ use std::rc::Rc;
 
 use futures::StreamExt;
 use futures::channel::mpsc;
+use gpui::prelude::FluentBuilder;
 use gpui::{ClipboardItem, Context, Div, Image, ImageFormat, InteractiveElement, actions};
 use url::Url;
 
@@ -48,12 +49,51 @@ pub fn listen(root: Div, cx: &mut Context<Browser>) -> Div {
         .on_action(cx.listener(|b, _: &CopyMarkdownLink, _, cx| b.copy_page(true, cx)))
         .on_action(cx.listener(|b, _: &CopyTitle, _, cx| b.copy_page(false, cx)))
         .on_action(cx.listener(|b, _: &PictureInPicture, _, cx| b.picture_in_picture(cx)))
-        .on_action(cx.listener(|b, _: &ToggleInspector, _, _| b.active_view().iter().for_each(|v| v.toggle_inspector())))
         .on_action(cx.listener(|b, _: &MoveInspector, _, _| b.active_view().iter().for_each(|v| v.move_inspector())))
         .on_action(cx.listener(|b, _: &ViewSource, _, cx| b.view_source(cx)))
 }
 
+pub fn listen_inspector(root: Div, inspector: bool, cx: &mut Context<Browser>) -> Div {
+    root.when(inspector, |d| {
+        d.on_action(cx.listener(|b, _: &ToggleInspector, _, cx| {
+            #[cfg(windows)]
+            if engine::chromium::extension_key_dispatch() {
+                return;
+            }
+            if let Some(view) = b.inspector_target(cx) {
+                view.toggle_inspector();
+            }
+        }))
+    })
+}
+
 impl Browser {
+    /// AppKit can send a menu action to any browser window while an auxiliary window holds the
+    /// keyboard. A focused auxiliary window without permission must never fall through to a tab.
+    pub(crate) fn inspector_target(&self, cx: &gpui::App) -> Option<Rc<WebView>> {
+        #[cfg(target_os = "macos")]
+        {
+            let focused = |b: &Browser| b.focused_auth_inspector().or_else(|| b.focused_peek_inspector());
+            if let Some(target) = focused(self) {
+                return target;
+            }
+            let windows = cx.windows();
+            let auxiliary_open =
+                windows.iter().any(|w| w.downcast::<crate::auth_window::AuthWindow>().is_some() || w.downcast::<crate::link_peek::LinkPeekWindow>().is_some());
+            if auxiliary_open {
+                let own = self.peek.main.map(|w| w.window_id());
+                for handle in windows.into_iter().filter_map(|w| w.downcast::<Browser>()).filter(|w| Some(w.window_id()) != own) {
+                    if let Some(target) = handle.read(cx).ok().and_then(focused) {
+                        return target;
+                    }
+                }
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = cx;
+        self.active_view().filter(|_| self.model.active.is_some_and(|key| self.inspectable(key)))
+    }
+
     fn page_title(&self, key: TabKey) -> String {
         self.views.get(&key).map(|v| v.title()).filter(|t| !t.is_empty()).or_else(|| self.model.tab(key).map(|t| t.title.clone())).unwrap_or_default()
     }

@@ -215,7 +215,7 @@ its own text and a selector hiding part of itself.
 | event | `selection` | `{seq, url, text}` | The component emits only `browser_core::page_ops::selection_answer` of the answer (Android checks it in Rust, as the page world may forge it); the shell keeps only `browser_core::page_ops::selection(text)` (trimmed, at most `SELECTION_MAX_BYTES`, `None` when blank) |
 | command | `ping` | `{seq}` | The hung-page ping (`engine::lifecycle::Hang`): runs `engine::page_scripts::PING`, which reads nothing (page world on Android). Under Lockdown it answers at once, so a hang is not noticed there |
 | event | `pong` | `{seq}` | The page ran the ping; the shell calls `Hang::answered` and redraws only when the hung-page card appears or goes |
-| command | `readMedia` | `{seq}` | Runs `engine::page_scripts::media_state_script()`: the first audible media element; it fetches nothing |
+| command | `readMedia` | `{seq}` | Runs `engine::page_scripts::media_state_script()`: the audible media element, and the state of a video in Picture in Picture; it fetches nothing |
 | event | `mediaState` | `{seq, url, text}` | The component emits only `browser_core::page_ops::media_answer` of the answer (in Rust on Android); the shell keeps only `browser_core::page_ops::MediaState::parse(text)`; empty means none |
 | command | `readMeet` | `{seq}` | Runs `engine::page_scripts::meet_chat_script()` in the isolated world: a Meet call's latest chat lines; it fetches nothing. The shell sends it only while `browser_core::page_ops::meet_chat_allowed` holds, never on Android (S37) |
 | event | `meetChat` | `{seq, url, text}` | The component emits only `browser_core::page_ops::meet_answer` of the answer; the shell keeps only `MeetChat::parse(text)` |
@@ -228,7 +228,7 @@ its own text and a selector hiding part of itself.
 | command | `media` | `{action, seconds?}` | `play`, `pause` or `seekBy` on that element, checked with `browser_core::page_ops::media_command` and run as `engine::page_scripts::media_command_script`; no answer. WebKit runs it as the user's gesture; Android runs it in the page world without one, so `play` works only where the page has allowed playback |
 | command | `mute` | `{muted}` | Mutes or unmutes the page's media elements, and those that start playing later, with `engine::page_scripts::mute_script`; no answer. The shell sends it when the user mutes or unmutes the site and after each `finished` of a muted site's page; nothing runs under Lockdown (gap below) |
 | command | `translationStep` | `{seq?, step, start?, texts?}` | Runs `engine::translation::Step::from_args(args)` (`language`, `read` or `write`; a write of more than `BATCH` texts or past `MAX_NODES` is refused) in the client world, on Android an androidx.webkit execution world of the top document; nothing under Lockdown. Emits `translationStep` `{seq, url, text}` |
-| command | `pictureInPicture` | `{seq?, mode}` | iOS only (Android gap below): runs `engine::page_scripts::picture_in_picture_script` for `enter`, `exit` or `toggle` in the client world, as the user's gesture; `enter` runs only while WebKit reports the page playing (`requestMediaPlaybackState`), nothing under Lockdown. The shell asks with `enter` for a tab that leaves the screen while `browser_core::prefs::AUTO_PICTURE_IN_PICTURE` is on and sends `exit` when `browser_core::media::AutoPip` says the tab is back. Emits `pictureInPicture` `{seq, url, text}` with `pip`, `open`, `exit`, `none` or `refused` |
+| command | `pictureInPicture` | `{seq?, mode, playing?}` | iOS only (Android gap below): runs `engine::page_scripts::picture_in_picture_script` for `enter`, `exit` or `toggle` in the client world, as the user's gesture; `enter` runs only while WebKit reports the page playing (`requestMediaPlaybackState`), nothing under Lockdown. WebKit reports the whole page paused once one of its elements is, so a paused page answers `paused` and the shell asks again with `playing: true` when the document's last `mediaState`, or the one it still waits for, says an audible element plays. Of a split the user leaves only the focused pane is asked for its `mediaState`, so a video beside a paused one in the other pane floats only if that pane had said so before. After a `pushState`, which iOS does not report, the page's answers name another address and are dropped, so nothing floats beside a paused element until the next load. The shell asks with `enter` for a tab that leaves the screen while `browser_core::prefs::AUTO_PICTURE_IN_PICTURE` is on and sends `exit` when `browser_core::media::AutoPip` says the tab is back. Emits `pictureInPicture` `{seq, url, text}` with `pip`, `open`, `exit`, `paused`, `none` or `refused` |
 | command | `snapshotRect` | `{seq, fullPage: true}` or `{seq, x, y, width, height}` | Checked with `browser_core::page_ops::snapshot_area` (CSS pixels of the visible page, sides cut to `engine::view_policy::SNAPSHOT_MAX_SIDE` and the height to `SNAPSHOT_MAX_PIXELS` at the component's device scale). iOS and Android draw only the visible page, so a full page is the visible one there (gap below) |
 | event | `snapshotRect` | `{seq, png}` | A PNG `data:` URI, or null when the area was refused or nothing was drawn |
 | command | `screenshot` | `{seq, name, copy}`, plus `fullPage: true` or `x, y, width, height` | Saves the visible page, or the area (`browser_core::capture::area_args`, checked with `page_ops::snapshot_area`; a refused area saves nothing), as a new PNG under the sanitised `name` in the component's Downloads folder (`capture::save_new`; on Android the private session's folder in a private space) and copies it to the clipboard when `copy` is true (Linux, iOS; not Android, see gaps). The shell sends `copy: browser_core::capture::copies(private)`, so a private space or burner tab never puts a capture on the clipboard or the pasteboard; a missing `copy` copies nothing |
@@ -476,6 +476,13 @@ decisions come from `browser_core::tarn_ext`.
   Picture for a page's video; Android's own picture-in-picture mode
   shrinks the whole activity, not one tab's video, so neither the command nor its automatic move on
   a tab switch exists there.
+- **Gap: the Picture in Picture window's return button on iOS.** WebKit reports it only through the
+  private UI delegate call `_webViewFullscreenMayReturnToInline:`, which macOS answers
+  (`engine::Event::PictureInPictureReturn`) and an App Store app may not. The shell sees a return only
+  in the next `mediaState`, once WebKit has taken the video back into the page, and shows the tab for
+  it at most once a minute (`AutoPip::may_show`). It asks again only the tab the mini-player shows
+  playing, so that no other page is lent a gesture for it (threat model S23); a muted video, or one
+  beside another tab's media, returns without its tab.
 - **Gap: playing media on Android.** Android has no isolated world that runs as the user's gesture, so the
   `media` command's `play` is refused where the page's media needs one (`setMediaPlaybackRequiresUserGesture`);
   pause and seek work.
@@ -787,7 +794,8 @@ of the same profile). A pending "open in another app" choice goes away when anot
 Popups: WebKit refuses ones without a gesture; allowed ones are checked for the private network against the
 opener and emitted as `popup`. `Data` maps a UUID to `dataStoreForIdentifier:` and anything else to one shared
 `nonPersistentDataStore` per session (`ios/src/data.rs` has the unit test of that rule; the disk check is below);
-`wipe_persistent` removes all data types. `nsh.json` raises `MinimumOSVersion` to 17.0 through `ios.infoPlist`,
+`wipe_persistent` removes all data types, and `remove_store` deletes the store of a deleted profile or
+space, which stays listed until WebKit confirms. `nsh.json` raises `MinimumOSVersion` to 17.0 through `ios.infoPlist`,
 which `nsh package` accepts. `.app` (debug runner): 52 MB.
 
 Exit checks, iPhone 17 simulator (iOS 27.0) and iPad Pro 13-inch (iOS 26.2), local server

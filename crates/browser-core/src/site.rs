@@ -37,6 +37,34 @@ pub fn set_categories(setting: impl Fn(&str) -> Option<String>) -> Vec<Category>
     SET_SWITCHES.iter().filter(|(_, key, default)| setting(key).map_or(*default, |v| v != "off")).map(|(c, ..)| *c).collect()
 }
 
+/// What Clear Site Data says once `count` records of `host` went; `space` is the one it was limited
+/// to where the engine cannot reach the profile's other stores.
+pub fn cleared_notice(host: &str, count: usize, space: Option<&str>) -> String {
+    let place = space.map(|s| format!(" in “{}”, not in spaces with other sign-ins", crate::text::bounded_title(s))).unwrap_or_default();
+    if count == 0 { format!("{host} had no stored data{place}.") } else { format!("Cleared stored data for {host}{place}.") }
+}
+
+/// A callback for each of `parts` counts; `done` gets their sum with the last one, at once when there are none.
+pub fn summed(parts: usize, done: impl FnOnce(usize) + 'static) -> Rc<dyn Fn(usize)> {
+    if parts == 0 {
+        done(0);
+        return Rc::new(|_| {});
+    }
+    let state = RefCell::new((parts, 0, Some(done)));
+    Rc::new(move |count| {
+        let mut state = state.borrow_mut();
+        state.0 = state.0.saturating_sub(1);
+        state.1 += count;
+        if state.0 == 0
+            && let Some(done) = state.2.take()
+        {
+            let sum = state.1;
+            drop(state);
+            done(sum);
+        }
+    })
+}
+
 pub fn warning_heading(category: Category) -> &'static str {
     match category {
         Category::Malware => "Dangerous site blocked",
@@ -274,6 +302,25 @@ pub fn keep_unsaved_mute(unsaved: &mut Option<String>, url: &str) {
 mod tests {
     use super::*;
     use store::Store;
+
+    #[test]
+    fn a_site_is_cleared_once_every_store_answered() {
+        let sum = Rc::new(RefCell::new(Vec::new()));
+        let seen = sum.clone();
+        let part = summed(3, move |n| seen.borrow_mut().push(n));
+        part(2);
+        part(0);
+        assert!(sum.borrow().is_empty(), "one store is still at it");
+        part(1);
+        part(5);
+        assert_eq!(*sum.borrow(), [3]);
+        let seen = sum.clone();
+        summed(0, move |n| seen.borrow_mut().push(n));
+        assert_eq!(*sum.borrow(), [3, 0], "no store to wait for");
+        assert_eq!(cleared_notice("a.test", 3, None), "Cleared stored data for a.test.");
+        assert_eq!(cleared_notice("a.test", 0, None), "a.test had no stored data.");
+        assert_eq!(cleared_notice("a.test", 1, Some("Work")), "Cleared stored data for a.test in “Work”, not in spaces with other sign-ins.");
+    }
 
     #[test]
     fn a_site_mute_reaches_the_profiles_tabs_on_its_host() {

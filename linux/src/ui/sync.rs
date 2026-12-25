@@ -125,6 +125,7 @@ fn finished(ui: Ui, report: Result<sync::Report, String>, seen: (u64, i64)) {
         for window in WINDOWS.with_borrow(Vec::clone) {
             act(window, move |b| {
                 b.sync_shared();
+                b.settle_stores();
                 if let Some(id) = profile {
                     b.reload_profile_pages(false, id);
                 }

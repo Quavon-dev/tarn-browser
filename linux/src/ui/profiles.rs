@@ -5,6 +5,7 @@ use browser_core::command::ENGINES;
 use browser_core::profiles::NewProfile;
 use browser_core::space_card::{name_too_long, profile_color_index, profile_color_name};
 use browser_core::space_share;
+use browser_core::tabs::Deletion;
 use nsh_core::file_dialog::{FileFilter, SaveDialog};
 use nsh_core::prelude::*;
 use shield::ShieldLevel;
@@ -217,7 +218,6 @@ pub fn space_menu(ui: Ui, key: SpaceKey) -> AnyElement {
     .flatten() else {
         return view().into_element();
     };
-    let deletable = state.deletable;
     let items = browser_core::menus::space(&state)
         .into_iter()
         .filter(|i| !matches!(i, browser_core::menus::Item::Command { command: browser_core::menus::Command::DeleteSpace, .. }))
@@ -247,7 +247,7 @@ pub fn space_menu(ui: Ui, key: SpaceKey) -> AnyElement {
     popover()
         .child(heading(ui, title(format!("Space “{name}”")).truncate()))
         .children(super::panels::menu_rows(ui, items, std::rc::Rc::new(run)))
-        .children(deletable.then(|| delete_row(ui, key)))
+        .children(space_delete(ui, key))
         .into_element()
 }
 
@@ -343,25 +343,28 @@ fn edit_space(ui: Ui, key: SpaceKey) {
 }
 
 pub fn space_delete(ui: Ui, key: SpaceKey) -> Option<View> {
-    let deletable =
-        read(ui, |b| b.model.spaces.iter().position(|s| (s.private, s.space.id) == key).is_some_and(|ix| b.model.can_delete_space(ix))).unwrap_or(false);
-    deletable.then(|| delete_row(ui, key))
+    let (asked, sign_ins) = read(ui, |b| {
+        let ix = b.model.spaces.iter().position(|s| (s.private, s.space.id) == key)?;
+        Some((b.model.deletion(ix)?, browser_core::space_card::delete_note(&b.model.spaces[ix].space)))
+    })
+    .flatten()?;
+    Some(delete_row(ui, asked, sign_ins))
 }
 
-fn delete_row(ui: Ui, key: SpaceKey) -> View {
+fn delete_row(ui: Ui, asked: Deletion, sign_ins: &str) -> View {
     // The last space of a profile takes the profile with it.
-    let profile = read(ui, |b| b.model.spaces.iter().position(|s| (s.private, s.space.id) == key).and_then(|ix| b.model.profile_deleted_with(ix))).flatten();
-    let delete = line("Delete Space…").child(confirmed(ui, format!("space {key:?}"), "Delete", move || {
+    let with_profile = asked.profile.is_some();
+    let delete = line("Delete Space…").child(confirmed(ui, format!("{asked:?}"), "Delete", move || {
         ui.panel.set(Panel::None);
-        act(ui, |b| b.delete_space_or_profile(key, profile));
+        act(ui, |b| b.delete_space_or_profile(&asked));
         super::sync_others(ui);
     }));
-    let detail = if profile.is_some() {
+    let detail = if with_profile {
         "The last space of its profile: deletes the profile too, with its spaces, tabs and history, and its cookies and website data unless another profile shares them."
     } else {
         "Deletes the space and all its tabs."
     };
-    view().flex_col().gap_2().child(delete).child(note(detail))
+    view().flex_col().gap_2().child(delete).child(note(format!("{detail}{sign_ins}")))
 }
 
 pub fn switcher(ui: Ui) -> View {

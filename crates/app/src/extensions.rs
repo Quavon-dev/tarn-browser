@@ -512,8 +512,8 @@ impl AppCore {
         let level = rt.profile.shield_level;
         let enabled = if private || level == ShieldLevel::Lockdown { Vec::new() } else { self.enabled_extensions(profile_id) };
         let blocked: Vec<String> = rt.overrides.borrow().iter().filter(|(_, level)| **level == ShieldLevel::Lockdown).map(|(host, _)| host.clone()).collect();
-        rt.data.set_extensions(&enabled, &blocked, level);
-        let loaded = rt.data.running_extensions();
+        rt.data().set_extensions(&enabled, &blocked, level);
+        let loaded = rt.data().running_extensions();
         let running: Vec<String> = enabled.into_iter().map(|e| e.extension.key).filter(|k| loaded.contains(k)).collect();
         self.extensions.borrow_mut().running.insert((private, profile_id), running.clone()).unwrap_or_default() != running
     }
@@ -718,7 +718,7 @@ impl Browser {
             async_cx.spawn(async move |cx| cx.update(|cx| refresh(profile_id, cx)).ok()).detach();
         };
         match self.core.profiles.borrow().get(&(false, row.profile_id)).filter(|_| !tarn) {
-            Some(rt) => rt.data.remove_extension(&key, done),
+            Some(rt) => rt.data().remove_extension(&key, done),
             None => done(),
         }
         cx.notify();
@@ -1337,7 +1337,7 @@ impl Browser {
         };
         let ext = self.core.extensions.borrow();
         if let (Some(extension), Some(rt)) = (ext.unpacked.get(&row.path), self.core.profiles.borrow().get(&(false, profile))) {
-            rt.data.open_extension_options(extension);
+            rt.data().open_extension_options(extension);
         }
     }
 
@@ -1346,7 +1346,7 @@ impl Browser {
         let ext = self.core.extensions.borrow();
         let extension = ext.apps.iter().chain(ext.unpacked.values()).find(|e| e.key == key);
         if let (Some(extension), Some(rt)) = (extension, self.core.profiles.borrow().get(&(space.private, space.space.profile_id))) {
-            rt.data.open_extension_popup(extension);
+            rt.data().open_extension_popup(extension);
         }
     }
 }

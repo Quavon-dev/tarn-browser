@@ -113,8 +113,17 @@ fn a_slept_file_tab_wakes_as_open_file() {
     }
     assert!(shell.views().iter().all(|v| v.key != file), "the file tab sleeps");
     shell.activate(file);
-    let load = shell.views().into_iter().find(|v| v.key == file).and_then(|v| v.load).unwrap();
-    assert_eq!((load.url.as_str(), load.file), (url.as_str(), true));
+    let load = |shell: &TestShell| shell.views().into_iter().find(|v| v.key == file).and_then(|v| v.load).map(|l| (l.url, l.file));
+    assert_eq!(load(&shell), Some((url.to_string(), true)));
+    let home = shell.model.space_ix;
+    let draft = shell.space_draft(None);
+    assert!(shell.save_space(&draft));
+    let other = shell.model.space_ix;
+    shell.switch_space(home);
+    assert!(shell.move_tab(file, other));
+    shell.switch_space(other);
+    shell.activate(file);
+    assert_eq!(load(&shell), Some((url.to_string(), true)), "and so does one moved to another space");
 }
 
 #[test]
@@ -1617,6 +1626,35 @@ fn a_sync_round_drops_deleted_tabs_and_applies_synced_levels() {
     assert_eq!(active(&shell), first, "the tab another device closed gives way to one that is left");
     assert!(shell.views().iter().all(|v| v.key != second));
     assert_eq!(shell.core.level(false, profile, Some(&url::Url::parse("https://example.org/").unwrap())), Some(ShieldLevel::Strict));
+}
+
+#[test]
+fn a_sync_round_that_moves_a_shown_tab_to_another_space_shows_the_next_one() {
+    let (_dir, mut shell) = open();
+    let home = shell.model.space_ix;
+    let draft = shell.space_draft(None);
+    assert!(shell.save_space(&draft));
+    let elsewhere = shell.model.current_space().unwrap().space.id;
+    shell.switch_space(home);
+    shell.set_wide(true);
+    let [first, second, third] = ["https://1.test/", "https://2.test/", "https://3.test/"].map(|url| shell.new_tab(Some(url)).unwrap());
+    shell.activate(first);
+    shell.split_with(second);
+    shell.split_with(third);
+    shell.core.disk.move_tab_to_space(second.id, elsewhere).unwrap();
+    shell.synced(true, None);
+    assert_eq!((shell.shown_split().map(|s| s.panes().to_vec()), shell.model.active), (Some(vec![first, third]), Some(third)));
+    shell.core.disk.move_tab_to_space(third.id, elsewhere).unwrap();
+    shell.synced(true, None);
+    assert!(shell.shown_split().is_none() && !shell.splits.contains(first), "the last pane is no split");
+    assert!(shell.model.active.is_some_and(|k| shell.model.tab(k).is_some()), "a moved tab gives way to one that is left");
+    let [fourth, fifth] = ["https://4.test/", "https://5.test/"].map(|url| shell.new_tab(Some(url)).unwrap());
+    shell.split_with(first);
+    shell.activate(fourth);
+    shell.core.disk.move_tab_to_space(first.id, elsewhere).unwrap();
+    shell.synced(true, None);
+    shell.activate(fifth);
+    assert!(shell.shown_split().is_none(), "a split opened later has no pane for a tab that moved meanwhile");
 }
 
 #[test]

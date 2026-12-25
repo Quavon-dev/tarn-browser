@@ -77,6 +77,11 @@ pub extern "system" fn Java_dev_tarn_android_Native_levelAction(
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_tarn_android_Native_remadeLevel(_: JNIEnv, _: JClass, held: jint, before: jint, now: jint) -> jint {
+    policy::remade_level(held, before, now)
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_tarn_android_Native_intoPrivateNetwork(
     mut env: JNIEnv,
     _: JClass,

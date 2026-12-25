@@ -674,7 +674,7 @@ mod tests {
     #[test]
     fn temporary_spaces_and_profiles_leave_no_tombstones() {
         let (s, p) = store();
-        let temp = s.create_temporary_space(p, "T").unwrap();
+        let temp = s.create_temporary_space(p, "T", None).unwrap();
         s.create_tab(temp.id, StoreTabKind::Pinned, None, "https://a.test/", "A").unwrap();
         s.delete_space(temp.id).unwrap();
         assert!(s.sync_snapshot(p, A).unwrap().spaces.is_empty());

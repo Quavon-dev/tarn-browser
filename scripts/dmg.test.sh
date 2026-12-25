@@ -34,14 +34,13 @@ refused layout-not-dmg bash "$layout" "$dir/Tarn.app" "$dir/out.zip"
 
 cp "$(dirname "$script")/../packaging/Tarn.icns" "$dir/Tarn.app/Contents/"
 bash "$layout" "$dir/Tarn.app" "$dir/styled.dmg"
-hdiutil attach -quiet -nobrowse -readonly -mountpoint "$dir/mnt" "$dir/styled.dmg"
+hdiutil attach -nobrowse -readonly -mountpoint "$dir/mnt" "$dir/styled.dmg"
 items=("$dir/mnt"/*)
 [[ "${items[*]##*/}" == "Applications Tarn.app" ]] || { echo "FAIL layout: holds ${items[*]##*/}" >&2; failed=1; }
 cmp -s "$dir/mnt/.background/background.tiff" "$(dirname "$script")/../packaging/dmg-background.tiff" \
   || { echo "FAIL layout: background missing" >&2; failed=1; }
 [[ -f "$dir/mnt/.VolumeIcon.icns" && "$(GetFileInfo -ac "$dir/mnt")" == 1 ]] || { echo "FAIL layout: no volume icon" >&2; failed=1; }
 if ! grep -q Iloc "$dir/mnt/.DS_Store" || ! grep -q icvp "$dir/mnt/.DS_Store"; then echo "FAIL layout: no window layout" >&2; failed=1; fi
-hdiutil detach -quiet "$dir/mnt"
 
 [[ "$failed" == 0 ]] && echo "dmg: all cases pass"
 exit "$failed"

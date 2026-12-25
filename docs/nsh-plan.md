@@ -552,7 +552,7 @@ frame a navigation targets, so only one the existing gate counts as the main fra
 as a user gesture, the agent's included, or a redirect of the tab's load) is held and asked about; any other
 page-started navigation to a site without a grant (a frame's load, a script's navigation) is cancelled
 without asking, so allowing it cannot load a frame's target into the whole tab. A gesture click on a link
-inside a frame still counts as the main frame's, as it does for the existing gate. Screenshots are the 752 px `snapshot`, matched to the agent's request by
+inside a frame still counts as the main frame's, as it does for the existing gate. Screenshots are the `snapshot`, at most 752 px wide (640 px for a `small` one), matched to the agent's request by
 its seq. Checked by display tests (an agent script answers; a refused navigation does not load; only a known
 main-frame one is reported) and by `browser::tests` (the agent window refuses pop-ups, Ctrl-click tabs,
 peeks, tear-off and permission prompts, and burns its profile on close); the window, bar and switch are not
