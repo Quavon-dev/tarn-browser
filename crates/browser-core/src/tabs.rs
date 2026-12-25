@@ -805,12 +805,23 @@ impl Model {
         self.spaces.iter().find(|s| s.private == key.private && s.space.id == space_id)
     }
 
-    /// Whether the space holding `key`, as stored now, no longer uses `store`, the one `key`'s page was
-    /// made in. Not for a space this window does not list: its tab is on its way to another window.
+    /// As `space_of`, but where the tab is stored now: sync or another window may have moved it since
+    /// this window read its lists. None for a space this window does not list, whose tab is on its way
+    /// to another window.
+    pub fn stored_space<D: WebsiteData>(&self, core: &Core<D>, key: TabKey) -> Option<&SpaceRef> {
+        let space_id = core.store(key.private).tab(key.id).ok()?.space_id;
+        self.spaces.iter().find(|s| s.private == key.private && s.space.id == space_id)
+    }
+
+    /// Whether the tab's space no longer uses `store`, the one `key`'s page was made in.
     pub fn left_store<D: WebsiteData>(&self, core: &Core<D>, key: TabKey, store: Option<&str>) -> bool {
-        let Ok(tab) = core.store(key.private).tab(key.id) else { return false };
-        let space = self.spaces.iter().find(|s| s.private == key.private && s.space.id == tab.space_id);
-        space.is_some_and(|s| s.space.data_store_uuid.as_deref() != store)
+        self.stored_space(core, key).is_some_and(|s| s.space.data_store_uuid.as_deref() != store)
+    }
+
+    /// Whether the window has to pick another tab: it shows none, or one the current space does not
+    /// list any more. A tab on its way to another window is picked for by `tear_off`'s caller.
+    pub fn lost_active<D: WebsiteData>(&self, core: &Core<D>) -> bool {
+        self.active.is_none_or(|key| self.tab(key).is_none() && self.stored_space(core, key).is_some())
     }
 
     /// Whether the current space uses the website data store of the space holding `key`, so a page
@@ -1424,9 +1435,20 @@ mod tests {
         model.reload_spaces(&core);
         core.disk.move_tab_to_space(other.id, elsewhere).unwrap();
         assert!(model.left_store(&core, key(&other), store.as_deref()), "before this window reads its tabs again");
+        let id = |space: Option<&SpaceRef>| space.map(|s| s.space.id);
+        assert_eq!((id(model.space_of(&core, key(&other))), id(model.stored_space(&core, key(&other)))), (Some(space), Some(elsewhere)));
+        model.active = Some(key(&other));
+        assert!(!model.lost_active(&core), "still on the list this window read");
+        model.reload_space(&core);
+        assert!(model.lost_active(&core), "it shows in the other space now");
+        model.active = Some(key(&loose));
+        assert!(model.tab(key(&loose)).is_none() && !model.lost_active(&core), "a torn tab waits for its window");
+        model.active = None;
+        assert!(model.lost_active(&core));
         core.disk.move_tab_to_space(other.id, space).unwrap();
         core.disk.delete_space(elsewhere).unwrap();
         model.reload_spaces(&core);
+        model.reload_space(&core);
         let undone = model.tear_off(&core, key(&other), "https://a.test/", true).unwrap();
         undone.undo(&core);
         assert_eq!(core.disk.tab(other.id).unwrap().space_id, space, "a tab whose window did not open goes back");
@@ -1785,9 +1807,14 @@ mod tests {
         assert_eq!(tiles(&model), ["https://a.test/", "https://b.test/"]);
         model.switch_space(&core, ib).unwrap();
         assert_eq!(tiles(&model), ["https://b.test/", "https://a.test/"], "one tile per address, the space's own first");
+        model.switch_space(&core, ia).unwrap();
+        model.active = model.tabs.iter().find(|t| t.space_id == b).map(|t| model.key(t));
+        assert!(model.active.is_some() && !model.lost_active(&core));
         core.set_space_isolated(&model.spaces[ib], true).unwrap();
         model.reload_spaces(&core);
         model.reload_space(&core);
+        assert!(model.lost_active(&core), "a favorite of a space separated since is not shown on");
+        model.switch_space(&core, ib).unwrap();
         assert_eq!(tiles(&model), ["https://b.test/", "https://a.test/"]);
         model.switch_space(&core, ia).unwrap();
         assert_eq!(tiles(&model), ["https://a.test/"], "never into another store");

@@ -136,9 +136,9 @@ impl Browser {
         }
     }
 
-    /// The store of the tab's space, when it keeps its own.
+    /// The store of the space the tab is stored in, when it keeps its own.
     pub(crate) fn space_store(&self, key: TabKey) -> Option<String> {
-        self.model.space_of(&self.core, key)?.space.data_store_uuid.clone()
+        self.model.stored_space(&self.core, key)?.space.data_store_uuid.clone()
     }
 
     /// The runtime of a profile already opened; the borrow ends with the returned guard.
@@ -245,7 +245,7 @@ impl Browser {
     pub(crate) fn create_view(&mut self, key: TabKey, url: &str, cx: &mut Context<Self>) -> Option<Rc<WebView>> {
         let host = self.host.clone()?;
         let sink = self.sink(key);
-        let space = self.model.space_of(&self.core, key)?;
+        let space = self.model.stored_space(&self.core, key)?;
         let (private, profile_id, store) = (space.private, space.space.profile_id, space.space.data_store_uuid.clone());
         if self.core.awaits_extensions(private, profile_id) {
             return None;
@@ -370,6 +370,9 @@ impl Browser {
         if !moved.is_empty() {
             moved.into_iter().for_each(|k| self.hibernate(k, cx));
             self.reload_space();
+            if self.model.tab(key).is_none() && self.model.lost_active(&self.core) {
+                return self.pick_active(window, cx);
+            }
         }
         if self.model.tab(key).is_none() {
             return;
@@ -681,6 +684,9 @@ impl Browser {
         match self.model.pick(|k| Some(k) != adopting && crate::shared::live_elsewhere(k, cx)) {
             Some(key) => self.activate(key, window, cx),
             None => {
+                if let Some(view) = self.active_view() {
+                    view.set_visible(false);
+                }
                 self.model.active = None;
                 cx.notify();
             }

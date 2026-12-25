@@ -837,6 +837,7 @@ impl Browser {
         if was_active {
             self.pick_active(window, cx);
         }
+        Self::sync_other_windows(cx);
         cx.notify();
     }
 

@@ -1065,7 +1065,7 @@ impl Browser {
         if self.model.current_space().is_some() {
             self.reload_space();
         }
-        let moved = self.remake_moved_views(window, cx);
+        self.remake_moved_views(window, cx);
         self.model.closed_tabs.retain(&self.model.spaces);
         if self.model.current_space().is_none() {
             let ix = self.model.spaces.iter().position(|s| Some((s.private, s.space.profile_id)) == profile).unwrap_or(0);
@@ -1075,20 +1075,18 @@ impl Browser {
             return;
         }
         self.reload_bookmarks(cx);
-        if lost_active || moved && shown && self.model.active.is_none_or(|key| self.model.tab(key).is_none()) {
+        if lost_active || shown && self.model.lost_active(&self.core) {
             self.pick_active(window, cx);
         }
     }
 
     /// Pages never stay in a store their space no longer uses (S9): their views are made again in the
-    /// space's own, without the page state of the old one. True when there were any.
-    fn remake_moved_views(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    /// space's own, without the page state of the old one.
+    fn remake_moved_views(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let moved: Vec<TabKey> = self.views.keys().copied().filter(|k| self.left_store(*k)).collect();
-        if moved.is_empty() {
-            return false;
+        if !moved.is_empty() {
+            self.remake_views(moved, window, cx, |_| {});
         }
-        self.remake_views(moved, window, cx, |_| {});
-        true
     }
 
     /// Whether the tab's view was made in a store its space no longer uses.

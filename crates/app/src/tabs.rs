@@ -324,7 +324,7 @@ impl Browser {
         match self.views.get(&key) {
             Some(view) if view.is_chromium() => WebEngine::Chromium,
             Some(_) => WebEngine::WebKit,
-            None if key.private || self.space_store(key).is_some() => WebEngine::WebKit,
+            None if key.private || self.model.space_of(&self.core, key).is_some_and(|s| s.space.data_store_uuid.is_some()) => WebEngine::WebKit,
             None => self.model.tab(key).map_or(WebEngine::WebKit, |t| {
                 browser_core::tabs::sleeping_engine(t, key.private, || self.level_for(&t.url), self.core.default_web_engine.get())
             }),
