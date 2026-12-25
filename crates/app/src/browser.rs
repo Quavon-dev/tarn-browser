@@ -417,7 +417,7 @@ pub struct Browser {
     pub(crate) page_fullscreen: browser_core::fullscreen::PageFullScreen,
     pub responsive: Option<usize>,
     zoom_before_responsive: HashMap<TabKey, f64>,
-    clear_site_armed: Option<(TabKey, String)>,
+    clear_site_armed: Option<(TabKey, String, Option<String>)>,
     pub local_servers: Option<Vec<u16>>,
     pub dev_pages: HashMap<TabKey, DevPage>,
     pub(crate) events: mpsc::UnboundedSender<Msg>,

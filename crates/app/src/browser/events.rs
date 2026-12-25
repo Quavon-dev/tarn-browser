@@ -1238,12 +1238,13 @@ impl Browser {
         self.responsive_preset().is_some()
     }
 
-    /// The first click asks; a second click on the same tab and host clears.
+    /// The first click asks; a second click on the same tab, host and store clears.
     pub fn clear_site_data(&mut self, cx: &mut Context<Self>) {
         let Some(key) = self.model.active else { return };
         let Some(host) = self.active_view().and_then(|v| v.url()).and_then(|u| u.host_str().map(str::to_owned)) else { return };
-        if self.clear_site_armed.take() != Some((key, host.clone())) {
-            self.clear_site_armed = Some((key, host.clone()));
+        let armed = Some((key, host.clone(), self.space_store(key)));
+        if self.clear_site_armed.take() != armed {
+            self.clear_site_armed = armed;
             self.notify_offer(key, format!("Click Clear Site Data again to remove cookies, storage and caches of {host}."), None);
             cx.notify();
             return;
