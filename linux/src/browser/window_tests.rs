@@ -174,6 +174,14 @@ fn a_sleeping_tab_keeps_its_address_title_and_file_when_it_is_moved_or_closed() 
     a.close_tab(file);
     let (_, closed) = a.model.closed_tabs.pop(&a.model.spaces).unwrap();
     assert_eq!((closed.tabs[0].url.clone(), closed.tabs[0].title.clone()), kept);
+
+    let awake = a.new_tab("https://old.test/").unwrap();
+    a.core.disk.update_tab_page(awake.id, "https://old.test/", "Old").unwrap();
+    a.model.reload_space(&a.core);
+    a.pages.get_mut(&awake).unwrap().url = "https://new.test/".into();
+    a.close_tab(awake);
+    let (_, closed) = a.model.closed_tabs.pop(&a.model.spaces).unwrap();
+    assert_eq!((closed.tabs[0].url.as_str(), closed.tabs[0].title.as_str()), ("https://new.test/", ""), "never the title of the page before");
 }
 
 #[test]

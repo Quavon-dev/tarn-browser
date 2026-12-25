@@ -684,7 +684,7 @@ impl Browser {
                 continue;
             }
             let url = self.pages.get(key).map(|p| p.url.clone()).filter(|u| !u.is_empty()).unwrap_or(tab.url.clone());
-            let title = self.pages.get(key).map(|p| p.title.clone()).filter(|t| !t.is_empty()).unwrap_or(tab.title.clone());
+            let title = self.pages.get(key).filter(|p| !p.url.is_empty()).map(|p| p.title.clone()).unwrap_or(tab.title.clone());
             let in_group = tab.group_id.and_then(|id| Some((id, self.model.groups.iter().find(|g| g.id == id)?.name.clone())));
             closed.push(ClosedTab { url, title, state: None, position: tab.position, group: in_group, web_engine: None });
             self.core.store(private).delete_tab(key.id).ok();
