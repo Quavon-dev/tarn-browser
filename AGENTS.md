@@ -493,6 +493,30 @@ Security and privacy
        it was.
      - It permits no TCP listener, local HTTP API, remote-debugging port, page-to-shell bridge or
        new outbound request by the shell.
+   - **Assistant on pages** (threat model S2, S22, S31). On every client, Tarn's own assistant may
+     read pages and act on them (open, click, type, scroll) for a task the user gives it, under all
+     of these conditions:
+     - It is off by default behind its own switch, on top of AI, which only the user can turn on in
+       Tarn and which says that the pages it works on go to the AI provider the user chose. A task
+       starts only when the user sends it.
+     - It works in tabs of the user's profile under the conditions "Local agent control" sets for
+       an agent in the two further modes: the user approves each site and the list starts empty for
+       every task, the Shield level is never lowered, every tab it controls shows the indicator with
+       a one-tap stop, form submissions, payments, filled secret fields and uploads ask first, and
+       it never types into password fields or reads their values, saved passwords, passkeys or
+       autofill. Allow All holds for one task, with the same second confirmation and limits. A tab
+       it controls counts as a tab an agent controls in every rule here, and it never takes one
+       that an agent already controls.
+     - Never in a private space, a burner tab, a profile or site at Lockdown, a local file or a
+       home-network page, and never while a CLI has all access.
+     - The model gets no tool of its provider. It may only ask for actions from a fixed list in the
+       shared crates, which check each one as they check an agent's, with the same rate and size
+       limits. Page content is marked untrusted, and what is withheld from an agent is withheld
+       from the model.
+     - One task runs at a time. It ends when it is done, on Stop, when the switch or AI goes off and
+       after 15 minutes without use; on phones it pauses while Tarn is not in front.
+     - It permits no listener, no page-to-shell bridge and no new outbound request by the shell
+       beyond the AI request, as hard rule 8 allows it.
    - **Certificate exceptions** (threat model S7). On every client, the page Tarn shows for a
      certificate error may offer to continue to the site, under all of these conditions:
      - The way through sits under the page's details, not beside Go Back, and needs a second
@@ -610,16 +634,16 @@ Security and privacy
    - **Address field on glass** (threat model S5, S7, S29). On every client, the address field may
      be as see-through as the glass around it, and a yellow mark may stand in for the words "Not
      Secure", under all of these conditions:
-     - The field takes the glass only while the page is secure, its text and icons, also under the
-       hover and pressed tints, reach 4.5:1 over every colour a page can show, not only black and
-       white, and the glass blurs the page so that no text or shape in it can be made out.
-       Otherwise, and wherever the system asks for less transparency, it keeps the opaque fill of
-       "Themed security surfaces". One shared function decides, so every client decides alike.
-     - On a page that is not secure, one loaded under a certificate exception included, the field
-       is opaque, the shield is yellow and carries an exclamation mark, so it does not rest on
-       colour alone, and the host is yellow. The yellow reaches 4.5:1 on the field, no theme or
-       page reaches it or the mark, and no other state of the field, a private tab's included,
-       uses a yellow shield or host.
+     - The field takes the glass only while its text and icons (on a page that is not secure the
+       yellow shield, its mark and the yellow host too), also under the hover and pressed tints,
+       reach 4.5:1 over every colour a page can show, not only black and white, and the glass blurs
+       the page so that no text or shape in it can be made out. Otherwise, and wherever the system
+       asks for less transparency, it keeps the opaque fill of "Themed security surfaces". One
+       shared function decides, so every client decides alike.
+     - On a page that is not secure, one loaded under a certificate exception included, the shield
+       is yellow and carries an exclamation mark, so it does not rest on colour alone, and the host
+       is yellow. The yellow reaches 4.5:1 on the field, no theme or page reaches it or the mark,
+       and no other state of the field, a private tab's included, uses a yellow shield or host.
      - One click or tap on the shield opens the site card. On a page that is not secure, and only
        there, the card says "Not Secure" in words first and why, and the field's accessibility
        label says it too. Warning pages and questions keep their words.
@@ -759,7 +783,13 @@ Security and privacy
    the user runs Tidy Tab Titles, the hosts, without a path, and titles of the pinned tabs it
    renames (S38); when the user clicks Summarise in a link preview, that page (S39). None of it
    comes from a local file, a home-network page, a private space, a burner tab or a Lockdown page or
-   is sent with CLI all access (S17), and the AI request row then lists each.
+   is sent with CLI all access (S17), and the AI request row then lists each. Exception, decided by
+   the maintainers: while a task under "Assistant on pages" (hard rule 7) runs, the AI request may
+   carry the user's task, the steps so far and the addresses, without query or fragment, titles,
+   text and pictures of the pages it works on, on sites the user approved for it or let through
+   with Allow All, and may be sent after each step without another press of Send, only to the
+   provider the user chose and never after the task ends; the provider's own tools stay off, and the
+   AI request row then lists it.
 9. **No unsafe shortcuts.** Do not add `unsafe` to a crate that forbids it or remove
    `#![forbid(unsafe_code)]`; every new `unsafe` block states its invariant (threat model S21). Do
    not write your own cryptography; use what `crates/sync` and the platform already use.

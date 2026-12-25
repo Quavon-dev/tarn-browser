@@ -9,7 +9,7 @@ use futures::StreamExt;
 use futures::channel::mpsc;
 use gpui::{
     App, Context, FocusHandle, InteractiveElement, IntoElement, ParentElement, Render, StatefulInteractiveElement, Styled, Subscription, WeakEntity, Window,
-    WindowHandle, div, px,
+    WindowHandle, div, prelude::FluentBuilder, px,
 };
 use store::Id;
 use ui::controls::{button, open_movable_popup};
@@ -108,8 +108,31 @@ impl Browser {
         Some((generation, view))
     }
 
+    pub(crate) fn sync_auth_inspectable(&self) {
+        if let Some(auth) = &self.auth
+            && let Some(view) = &auth.view
+        {
+            view.set_inspectable(self.inspectable_in(false, Some(auth.profile), view.committed_url().as_ref()));
+        }
+    }
+
+    /// The sign-in view may be inspected only from its own window and at its committed page.
+    pub(crate) fn auth_inspector(&self, id: gpui::WindowId) -> Option<Rc<WebView>> {
+        let auth = self.auth.as_ref().filter(|a| a.window.is_some_and(|w| w.window_id() == id))?;
+        auth.view.as_ref().filter(|view| self.inspectable_in(false, Some(auth.profile), view.committed_url().as_ref())).cloned()
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn focused_auth_inspector(&self) -> Option<Option<Rc<WebView>>> {
+        let auth = self.auth.as_ref().filter(|a| a.host.as_ref().is_some_and(Host::holds_key))?;
+        Some(auth.window.and_then(|w| self.auth_inspector(w.window_id())))
+    }
+
     /// Handles an event of the sign-in window's view; others are dropped.
     pub(crate) fn on_auth_event(&mut self, generation: u64, event: &Event, cx: &mut Context<Self>) {
+        if matches!(event, Event::Committed { .. }) && self.auth.as_ref().is_some_and(|a| a.generation == generation) {
+            self.sync_auth_inspectable();
+        }
         let Some(auth) = self.auth.as_mut().filter(|a| a.generation == generation && a.view.is_some()) else { return };
         match event {
             Event::Committed { url, title, .. } | Event::Finished { url, title, .. } => {
@@ -186,7 +209,14 @@ impl AuthWindow {
         window.focus(&focus);
         let (id, owner) = (window.window_handle().window_id(), browser.clone());
         let gone = cx.on_release(move |_, cx| cx.defer(move |cx| drop(owner.update(cx, |b, cx| b.auth_window_gone(id, cx)))));
-        let subscriptions = browser.upgrade().map(|b| cx.observe(&b, |_, _, cx| cx.notify())).into_iter().chain([gone]).collect();
+        #[cfg(target_os = "macos")]
+        let activation = cx.observe_window_activation(window, |_, window, cx| {
+            cx.refresh_windows();
+            cx.on_next_frame(window, |_, _, cx| cx.refresh_windows());
+        });
+        let subscriptions = browser.upgrade().map(|b| cx.observe(&b, |_, _, cx| cx.notify())).into_iter().chain([gone]).collect::<Vec<_>>();
+        #[cfg(target_os = "macos")]
+        let subscriptions = subscriptions.into_iter().chain([activation]).collect();
         AuthWindow { browser, focus, _subscriptions: subscriptions }
     }
 
@@ -196,10 +226,11 @@ impl AuthWindow {
 }
 
 impl Render for AuthWindow {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(browser) = self.browser.upgrade() else { return div().into_any_element() };
         let b = browser.read(cx);
         let Some(auth) = &b.auth else { return div().into_any_element() };
+        let inspector = b.auth_inspector(window.window_handle().window_id()).is_some();
         let crate::toolbar::Site { host, insecure, .. } = crate::toolbar::site_of(Some(auth.url.clone()));
         let insecure = insecure || b.cert_excepted_in((false, auth.profile), &auth.url);
         let header = div()
@@ -228,6 +259,23 @@ impl Render for AuthWindow {
             .text_color(Theme::text())
             .child(header)
             .child(div().flex_1().mx(px(PAD)).mb(px(PAD)).rounded(px(page_corner() as f32)).bg(Theme::page()));
-        div().size_full().track_focus(&self.focus).on_action(cx.listener(|this, _: &crate::CloseTab, _, cx| this.cancel(cx))).child(card).into_any_element()
+        div()
+            .size_full()
+            .track_focus(&self.focus)
+            .on_action(cx.listener(|this, _: &crate::CloseTab, _, cx| this.cancel(cx)))
+            .when(inspector, |d| {
+                d.on_action(cx.listener(|this, _: &crate::capture::ToggleInspector, window, cx| {
+                    let id = window.window_handle().window_id();
+                    this.browser
+                        .read_with(cx, |b, _| {
+                            if let Some(view) = b.auth_inspector(id) {
+                                view.toggle_inspector();
+                            }
+                        })
+                        .ok();
+                }))
+            })
+            .child(card)
+            .into_any_element()
     }
 }

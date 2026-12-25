@@ -95,9 +95,10 @@ const LOCKED: &[(&str, i64)] = &[
 ];
 
 /// `preferences` with every `LOCKED` value set, `ssl.error_override_allowed` off, Chrome's
-/// download bubble kept from opening over the page, as Tarn lists downloads itself, and Chrome's
-/// form history and address and card autofill off, as the WebKit clients keep none; unreadable
-/// preferences start fresh, as Chromium itself would.
+/// download bubble kept from opening over the page, as Tarn lists downloads itself, Chrome's
+/// form history and address and card autofill off, as the WebKit clients keep none, and the
+/// requests to Google that report a download (Safe Browsing) or a failed page (the connectivity
+/// check) off; unreadable preferences start fresh, as Chromium itself would.
 fn lock_preferences(preferences: &str) -> String {
     let mut prefs = serde_json::from_str::<serde_json::Value>(preferences).ok().filter(serde_json::Value::is_object).unwrap_or_else(|| serde_json::json!({}));
     let values = LOCKED.iter().map(|(path, v)| (*path, serde_json::Value::from(*v))).chain([
@@ -105,6 +106,8 @@ fn lock_preferences(preferences: &str) -> String {
         ("download_bubble.partial_view_enabled", false.into()),
         ("autofill.profile_enabled", false.into()),
         ("autofill.credit_card_enabled", false.into()),
+        ("safebrowsing.enabled", false.into()),
+        ("alternate_error_pages.enabled", false.into()),
     ]);
     for (path, value) in values {
         let (parents, leaf) = path.rsplit_once('.').expect("a dotted path");
@@ -330,7 +333,8 @@ pub fn set_passkeys_at_start(on: bool) {
 }
 
 /// CEF's `disable-features` list `old` with Tarn's: the requests to Google (the time check unless
-/// `time_check`) and, on Windows, the back-forward cache.
+/// `time_check`, the description of each form for autofill, the translation model) and, on
+/// Windows, the back-forward cache.
 fn disabled_features(old: &str, time_check: bool) -> String {
     // With the back-forward cache a navigation moves the page into a new view, which Chrome
     // paints in its theme's new-tab colour: dark grey behind every page without a background
@@ -339,6 +343,7 @@ fn disabled_features(old: &str, time_check: bool) -> String {
         (cfg!(windows), "BackForwardCache"),
         (!time_check, "NetworkTimeServiceQuerying"),
         (true, "AimServerRequestOnStartupEnabled,AimServerRequestOnIdentityChangeEnabled,AimUrlNavigationFetchEnabled"),
+        (true, "AutofillServerCommunication,TranslateRankerQuery,TranslateRankerEnforcement"),
     ];
     let ours = ours.into_iter().filter_map(|(on, features)| on.then_some(features));
     std::iter::once(old).filter(|old| !old.is_empty()).chain(ours).collect::<Vec<_>>().join(",")
@@ -446,6 +451,10 @@ fn start(root: &Path) -> bool {
         return false;
     }
     let Some(root) = std::fs::create_dir_all(root).and_then(|()| std::path::absolute(root)).ok() else { return false };
+    // In-memory stores (private, Lockdown) inherit the preferences of Chromium's default profile.
+    if !write_preferences(&root.join("Default")) {
+        return false;
+    }
     super::pump_windows::init(|| pump(std::ptr::null_mut()));
     let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
     let args = args::Args::new();
@@ -945,6 +954,9 @@ mod tests {
         assert!(off.starts_with("CefOwn,"), "{off}");
         assert!(off.split(',').any(|f| f == "NetworkTimeServiceQuerying"));
         assert!(off.split(',').any(|f| f == "AimServerRequestOnStartupEnabled"));
+        for feature in ["AutofillServerCommunication", "TranslateRankerQuery", "TranslateRankerEnforcement"] {
+            assert!([&off, &disabled_features("", true)].iter().all(|list| list.split(',').any(|f| f == feature)), "{feature}");
+        }
         let time_only = disabled_features("", true);
         assert!(!time_only.contains("NetworkTime") && time_only.contains("AimServerRequestOnStartupEnabled") && !time_only.starts_with(','));
     }
@@ -1009,6 +1021,7 @@ mod tests {
         assert_eq!(all["ssl"]["error_override_allowed"], false);
         assert_eq!(all["download_bubble"]["partial_view_enabled"], false);
         assert_eq!((&all["autofill"]["profile_enabled"], &all["autofill"]["credit_card_enabled"]), (&false.into(), &false.into()));
+        assert_eq!((&all["safebrowsing"]["enabled"], &all["alternate_error_pages"]["enabled"]), (&false.into(), &false.into()));
         assert_eq!(parsed(r#"{"profile":{"default_content_setting_values":7}}"#)["profile"]["default_content_setting_values"]["usb_guard"], 2);
         assert_eq!(parsed("")["profile"]["cookie_controls_mode"], 1);
         let kept = parsed(r#"{"profile":{"cookie_controls_mode":2,"name":"x"},"other":true}"#);

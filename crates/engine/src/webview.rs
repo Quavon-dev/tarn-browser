@@ -275,11 +275,9 @@ impl WebView {
             }
             let prefs = config.defaultWebpagePreferences();
             prefs.setAllowsContentJavaScript(level.policy().javascript);
-            config.preferences().setElementFullscreenEnabled(true);
-            // Pop-ups need a user gesture; the delegate then applies the site's rule and the sets.
-            config.preferences().setJavaScriptCanOpenWindowsAutomatically(false);
-            config.preferences().setFraudulentWebsiteWarningEnabled(data.safe_browsing());
-            allow_picture_in_picture(&config.preferences());
+            configure_page_preferences(&config.preferences(), data.safe_browsing());
+            let inspectable = inspectable && level != ShieldLevel::Lockdown;
+            set_local_inspector(&config.preferences(), inspectable);
 
             share_process_pool(&config);
             let view = WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), NSRect::ZERO, &config);
@@ -311,8 +309,12 @@ impl WebView {
     /// Takes over a popup WebKit created, routing its events to `sink`.
     pub fn adopt(mut popup: Popup, host: &Host, inspectable: bool, sink: Rc<dyn Fn(Event)>) -> Option<Self> {
         let (view, delegate) = popup.parts.take()?;
-        // SAFETY: main-thread call on a live web view.
-        unsafe { view.setInspectable(inspectable) };
+        let inspectable = inspectable && delegate.level() != ShieldLevel::Lockdown;
+        // SAFETY: main-thread calls on a live web view, whose preferences are its own copy.
+        unsafe {
+            view.setInspectable(inspectable);
+            set_local_inspector(&view.configuration().preferences(), inspectable);
+        }
         delegate.set_sink(sink.clone());
         let title = crate::delegates::page_title(&view);
         objc2::DefinedClass::ivars(&*delegate).last_title.replace(title.clone());
@@ -492,23 +494,9 @@ impl WebView {
     /// WebKit's own default. Passkeys from
     /// iCloud Keychain also need the `com.apple.developer.web-browser.public-key-credential` entitlement.
     pub fn set_passkeys(&self, on: bool) {
-        let class = WKPreferences::class();
         // SAFETY: main-thread read; the view's configuration shares its live preferences object.
         let prefs = unsafe { self.view.configuration().preferences() };
-        if !class.metaclass().responds_to(sel!(_features)) || !prefs.respondsToSelector(sel!(_setEnabled:forFeature:)) {
-            return;
-        }
-        // SAFETY: `_features` (checked above) returns WebKit's `_WKFeature` objects, each with an NSString `key`.
-        let features: Retained<NSArray<NSObject>> = unsafe { msg_send![class, _features] };
-        for feature in features.iter() {
-            // SAFETY: every `_WKFeature` answers `key` with a non-null NSString.
-            let key: Retained<NSString> = unsafe { msg_send![&*feature, key] };
-            if matches!(key.to_string().as_str(), "WebAuthenticationEnabled" | "WebAuthenticationASEnabled") {
-                // SAFETY: every `_WKFeature` answers `defaultValue` with a BOOL; `_setEnabled:forFeature:`
-                // (checked above) takes a BOOL and one of `_features`.
-                let () = unsafe { msg_send![&*prefs, _setEnabled: on && msg_send![&*feature, defaultValue], forFeature: &*feature] };
-            }
-        }
+        set_passkey_preferences(&prefs, on);
     }
 
     pub fn set_visible(&self, visible: bool) {
@@ -555,7 +543,10 @@ impl WebView {
             self.toggle_inspector_if(true);
         }
         // SAFETY: main-thread call on a live web view.
-        unsafe { self.view.setInspectable(on) };
+        unsafe {
+            self.view.setInspectable(on);
+            set_local_inspector(&self.view.configuration().preferences(), on);
+        }
     }
 
     /// Opens Web Inspector, docked by WebKit itself, or closes it; opening only where it is on.
@@ -574,7 +565,9 @@ impl WebView {
             let inspector: *mut objc2::runtime::AnyObject = msg_send![&*self.view, _inspector];
             let Some(inspector) = inspector.as_ref() else { return };
             let visible: bool = msg_send![inspector, isVisible];
-            if visible {
+            let supports_connected: bool = only_close && msg_send![inspector, respondsToSelector: sel!(isConnected)];
+            let connected: bool = supports_connected && msg_send![inspector, isConnected];
+            if visible || connected {
                 let _: () = msg_send![inspector, close];
             } else if !only_close && self.view.isInspectable() {
                 let _: () = msg_send![inspector, show];
@@ -884,14 +877,19 @@ impl WebView {
     }
 
     /// Whether the page is playing video or audio now, in any frame, or using the camera or microphone.
+    /// WebKit calls the whole page paused once one of its elements is, even while another plays, so
+    /// its private `_isPlayingAudio` is asked too where it exists.
     pub fn media_playing(&self, done: impl Fn(bool) + 'static) {
         use objc2_web_kit::WKMediaCaptureState;
-        // SAFETY: main-thread calls on a live web view; WebKit copies the block.
+        // SAFETY: main-thread calls on a live web view; WebKit copies the block, and `_isPlayingAudio`
+        // exists on this view where it is called and returns a BOOL.
         unsafe {
             if self.view.cameraCaptureState() != WKMediaCaptureState::None || self.view.microphoneCaptureState() != WKMediaCaptureState::None {
                 return done(true);
             }
-            let handler = RcBlock::new(move |state: objc2_web_kit::WKMediaPlaybackState| done(state == objc2_web_kit::WKMediaPlaybackState::Playing));
+            let audible = self.view.respondsToSelector(sel!(_isPlayingAudio)) && msg_send![&*self.view, _isPlayingAudio];
+            let handler =
+                RcBlock::new(move |state: objc2_web_kit::WKMediaPlaybackState| done(audible || state == objc2_web_kit::WKMediaPlaybackState::Playing));
             self.view.requestMediaPlaybackStateWithCompletionHandler(&handler);
         }
     }
@@ -1242,6 +1240,45 @@ fn load_url(view: &WKWebView, url: &Url) -> Option<Retained<objc2_web_kit::WKNav
     let request = NSURLRequest::requestWithURL(&ns_url);
     // SAFETY: main-thread call with a valid request.
     unsafe { view.loadRequest(&request) }
+}
+
+/// Local Web Inspector uses this preference, separate from the remote-inspection flag.
+pub(crate) fn set_local_inspector(prefs: &WKPreferences, on: bool) {
+    if prefs.respondsToSelector(sel!(_setDeveloperExtrasEnabled:)) {
+        // SAFETY: the main-thread preferences object implements this WebKit setter taking a BOOL.
+        unsafe {
+            let _: () = msg_send![prefs, _setDeveloperExtrasEnabled: on];
+        }
+    }
+}
+
+pub(crate) fn configure_page_preferences(prefs: &WKPreferences, safe_browsing: bool) {
+    // SAFETY: callers configure a new preferences object on the main thread.
+    unsafe {
+        prefs.setElementFullscreenEnabled(true);
+        // Pop-ups need a user gesture; the delegate then applies the site's rule and the sets.
+        prefs.setJavaScriptCanOpenWindowsAutomatically(false);
+        prefs.setFraudulentWebsiteWarningEnabled(safe_browsing);
+    }
+    allow_picture_in_picture(prefs);
+}
+
+pub(crate) fn set_passkey_preferences(prefs: &WKPreferences, on: bool) {
+    let class = WKPreferences::class();
+    if !class.metaclass().responds_to(sel!(_features)) || !prefs.respondsToSelector(sel!(_setEnabled:forFeature:)) {
+        return;
+    }
+    // SAFETY: `_features` (checked above) returns WebKit's `_WKFeature` objects, each with an NSString `key`.
+    let features: Retained<NSArray<NSObject>> = unsafe { msg_send![class, _features] };
+    for feature in features.iter() {
+        // SAFETY: every `_WKFeature` answers `key` with a non-null NSString.
+        let key: Retained<NSString> = unsafe { msg_send![&*feature, key] };
+        if matches!(key.to_string().as_str(), "WebAuthenticationEnabled" | "WebAuthenticationASEnabled") {
+            // SAFETY: every `_WKFeature` answers `defaultValue` with a BOOL; `_setEnabled:forFeature:`
+            // (checked above) takes a BOOL and one of `_features`.
+            let () = unsafe { msg_send![prefs, _setEnabled: on && msg_send![&*feature, defaultValue], forFeature: &*feature] };
+        }
+    }
 }
 
 /// macOS WebKit has no public switch for Picture in Picture, and video elements report it as

@@ -212,6 +212,7 @@ impl<D: Platform> Shell<D> {
             }
             if !same_document {
                 self.json_pages.remove(&key);
+                self.forget_page_media(key);
             }
             if self.picking.is_some_and(|(k, _)| k == key) {
                 self.picking = None;

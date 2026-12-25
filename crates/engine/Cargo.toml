@@ -105,6 +105,10 @@ name = "extension_menu"
 harness = false
 
 [[test]]
+name = "media_playing"
+harness = false
+
+[[test]]
 name = "import_cookies"
 harness = false
 

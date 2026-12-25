@@ -510,6 +510,11 @@ define_class!(
             self.emit(Event::InsertSnippet);
         }
 
+        #[unsafe(method(_webViewFullscreenMayReturnToInline:))]
+        fn picture_in_picture_return(&self, _web_view: &WKWebView) {
+            self.emit(Event::PictureInPictureReturn);
+        }
+
         #[unsafe(method(askAssistant:))]
         fn ask_assistant(&self, sender: &NSMenuItem) {
             let command = (sender.tag() >= 0).then(|| sender.title().to_string());
@@ -1106,8 +1111,28 @@ define_class!(
                 cert_exceptions: state.cert_exceptions.clone(),
                 ..DelegateState::new(Rc::new(|_| {}), state.site_for.clone(), state.level, state.filtered, state.downloads.clone(), true)
             };
-            // SAFETY: main thread; WebKit requires the returned view to use this configuration.
-            let view = unsafe { WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), NSRect::ZERO, configuration) };
+            // SAFETY: WebKit supplies a live configuration on the main thread.
+            let preferences = unsafe { configuration.preferences() };
+            let copied = if preferences.respondsToSelector(sel!(copy)) && preferences.respondsToSelector(sel!(copyWithZone:)) {
+                // SAFETY: main thread; both selectors required for copying have been checked.
+                let copy: Option<Retained<objc2_web_kit::WKPreferences>> = unsafe { msg_send![&*preferences, copy] };
+                copy.filter(|prefs| !std::ptr::eq(&**prefs, &*preferences))
+            } else {
+                None
+            };
+            let prefs = copied.unwrap_or_else(|| {
+                // SAFETY: the source preferences are live and WebKit calls this on the main thread.
+                let (fresh, safe_browsing) = unsafe { (objc2_web_kit::WKPreferences::new(mtm), preferences.isFraudulentWebsiteWarningEnabled()) };
+                crate::webview::configure_page_preferences(&fresh, safe_browsing);
+                crate::webview::set_passkey_preferences(&fresh, false);
+                fresh
+            });
+            // SAFETY: main thread; the popup has its own preferences and retains WebKit's configuration.
+            let view = unsafe {
+                crate::webview::set_local_inspector(&prefs, false);
+                configuration.setPreferences(&prefs);
+                WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), NSRect::ZERO, configuration)
+            };
             let delegate = Delegate::new(mtm, popup_state);
             delegate.attach(&view);
             let ptr = Retained::autorelease_return(view.clone());

@@ -29,6 +29,7 @@ impl Browser {
             Event::AssistantSelection(command) => return self.ask_selection(key, command, cx),
             Event::InsertSnippet if self.model.active == Some(key) => return self.insert_snippet(window, cx),
             Event::InsertSnippet => return,
+            Event::PictureInPictureReturn => return self.show_media_tab(key, window, cx),
             Event::Committed { url, title, can_go_back, can_go_forward, error_page } => {
                 self.link_hovered(key, None, cx);
                 engine::startup::mark("first page commit");
@@ -914,6 +915,7 @@ impl Browser {
         self.view_prefs(&view);
         crate::agent::gate_view(key, &view, cx);
         self.views.insert(key, Rc::new(view));
+        self.sync_inspectable(key);
         self.link_loads.insert(key, None);
         self.attach_tarn(key);
         self.reload_space();
@@ -1126,17 +1128,20 @@ impl Browser {
         self.devtools_on() || self.model.active.is_some_and(|key| self.inspectable(key))
     }
 
-    fn inspectable(&self, key: TabKey) -> bool {
-        let page = self.tab_url(key).and_then(|u| Url::parse(&u).ok());
-        let level = self.level_for_tab(key, page.as_ref().map_or("", Url::as_str));
-        browser_core::devtools::inspectable(
-            self.developer,
-            self.is_dev_tab(key),
-            self.pref(crate::prefs::Pref::LocalDevtools),
-            key.private,
-            level,
-            page.as_ref(),
-        )
+    pub(crate) fn inspectable(&self, key: TabKey) -> bool {
+        let page = match self.views.get(&key) {
+            Some(view) => view.committed_url(),
+            None => self.model.tab(key).and_then(|t| Url::parse(&t.url).ok()),
+        };
+        self.inspectable_in(key.private, self.profile_of(key), page.as_ref())
+    }
+
+    /// Whether a view of the profile that has committed `page` may be inspected; any view, a peek or
+    /// sign-in window included, is judged again on each page it commits.
+    pub(crate) fn inspectable_in(&self, private: bool, profile: Option<Id>, page: Option<&Url>) -> bool {
+        let level = profile.and_then(|p| self.core.level(private, p, page)).unwrap_or(ShieldLevel::Lockdown);
+        let dev = profile.and_then(|p| self.loaded(private, p)).is_some_and(|rt| rt.profile.is_dev);
+        browser_core::devtools::inspectable(self.developer, dev, self.pref(crate::prefs::Pref::LocalDevtools), private, level, page)
     }
 
     pub(crate) fn sync_inspectable(&self, key: TabKey) {
@@ -1147,6 +1152,8 @@ impl Browser {
 
     pub(crate) fn sync_all_inspectable(&self) {
         self.views.keys().for_each(|key| self.sync_inspectable(*key));
+        self.sync_peek_inspectable();
+        self.sync_auth_inspectable();
     }
 
     /// Every live view is rebuilt so the change reaches it, open inspectors included.

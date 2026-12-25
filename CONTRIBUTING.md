@@ -127,9 +127,10 @@ git commit -s
 ```
 
 This adds a `Signed-off-by: Your Name <you@example.com>` line with the name and email of your Git
-identity. The `dco` check refuses a pull request while any of its commits (other than merges) lacks
-a sign-off with its author's email; `git rebase --signoff main` signs off a whole branch. Commits
-made in GitHub's web editor are signed off by GitHub, which the repository requires.
+identity. The `dco` check refuses a pull request while any of its commits lacks a sign-off with its
+author's email, other than a merge that changes nothing beyond what git merges by itself;
+`git rebase --signoff main` signs off a whole branch. Commits made in GitHub's web editor are signed
+off by GitHub, which the repository requires.
 
 ### Licence headers
 

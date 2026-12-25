@@ -28,6 +28,10 @@ pub enum Event {
     AssistantSelection(Option<String>),
     /// The user chose Insert Snippet… in an editable field's menu.
     InsertSnippet,
+    /// The user pressed the Picture in Picture window's button back to the tab; WebKit keeps the
+    /// video in that window until the page shows. Closing the window, or a page taking its video
+    /// back, sends none.
+    PictureInPictureReturn,
     /// The page started (`true`) or stopped (`false`) loading, before it commits or after it ends;
     /// WebKit says only when a main-frame load starts, `Finished` and `Failed` end it.
     Loading(bool),
