@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: The Tarn contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use nsh_core::ViewKind;
 use nsh_core::platform::{Idiom, Os};
+use nsh_core::{Command, ViewKind};
 use nsh_engine::{EngineConfig, Root};
 use nsh_testing::Headless;
 
@@ -30,4 +30,10 @@ fn return_answers_a_pages_dialog_while_a_button_behind_has_the_focus() {
     app.wait_for("Sure?").unwrap();
     app.press_key("enter").unwrap();
     assert!(!app.screen().matches("Sure?").unwrap(), "Return answered the page's question");
+    let accepted = app
+        .screen()
+        .commands()
+        .iter()
+        .any(|(_, command)| matches!(command, Command::Native { name, args } if &**name == "answer" && args["id"] == 1 && args["accept"] == true));
+    assert!(accepted, "Return accepted the page's question");
 }
