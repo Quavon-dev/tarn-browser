@@ -197,7 +197,8 @@ pub fn builtin_id(prefix: &str, level: crate::ShieldLevel) -> String {
 const SUBRESOURCES: &[&str] = &["image", "style-sheet", "script", "font", "raw", "svg-document", "media", "popup", "ping", "fetch", "websocket", "other"];
 
 /// Part of the malware group's key; bump it when `domain_rules` changes its output.
-pub const DOMAIN_RULES_VERSION: &str = "\0domain-rules-2";
+/// Includes the pinned `psl` version, whose suffixes `domains::entry` refuses.
+pub const DOMAIN_RULES_VERSION: &str = "\0domain-rules-2/psl-2.1.252";
 
 /// Block rules for the hosts in `text` (one per line) and their subdomains, chunked under WebKit's
 /// limit. Lines are checked again with `domains::entry`, so the bundle cannot widen them.

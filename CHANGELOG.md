@@ -34,6 +34,15 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 - Linux, iOS and Android: Tarn is built on Native Shell 0.11.0, up from 0.5.0.
 
+### Fixed
+
+- macOS: Bitwarden's Safari extension no longer keeps WebKit busy while Tarn does not recognise it
+  as Bitwarden's own or Bitwarden integration is off (#259).
+- macOS: Tarn recognises Bitwarden's Safari extension from the Mac App Store, so with Bitwarden
+  integration on it can copy to the clipboard and unlock with Touch ID through the Bitwarden app.
+  Other Mac App Store extensions keep the identifier they have in Safari, so their websites can
+  reach them (#259).
+
 ## [0.3.0] - 2026-12-08
 
 ### Added
