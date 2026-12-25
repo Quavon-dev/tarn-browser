@@ -1262,9 +1262,11 @@ fn up_next(step: Step) -> View {
 pub fn panel(ui: Ui) -> AnyElement {
     let touring = computed(move || ui.setup.with(|s| s.as_ref().map(|s| s.flow.scene().is_some())));
     let not_editing = KeyOptions { when: nsh_core::keymap::When::NotEditing, ..KeyOptions::default() };
-    on_key_with("enter", KeyOptions { over_focused: nsh_core::keymap::OverFocused::Pointer, ..not_editing }, move |_| {
-        if ui.setup.with_untracked(|s| s.as_ref().is_some_and(|s| s.intro.is_some())) { end_intro(ui) } else { next(ui) }
-    });
+    on_key_with(
+        "enter",
+        not_editing,
+        move |_| if ui.setup.with_untracked(|s| s.as_ref().is_some_and(|s| s.intro.is_some())) { end_intro(ui) } else { next(ui) },
+    );
     for key in ["up", "down"] {
         on_key_with(key, KeyOptions { pass_through: true, ..not_editing }, move |_| {
             tour::segment_arrow(key);
