@@ -1523,6 +1523,41 @@ impl Store {
         )?)
     }
 
+    pub fn copy_bookmark_tree(&self, profile: Id, id: Id, parent: Option<Id>, at: i64) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        let all = self.bookmarks(profile)?;
+        let root = all.iter().find(|m| m.id == id).ok_or(Error::Invalid("bookmark"))?;
+        let mut children = std::collections::HashMap::new();
+        for m in &all {
+            children.entry(m.parent_id).or_insert_with(Vec::new).push(m);
+        }
+        let mut queue = std::collections::VecDeque::from([(root, parent)]);
+        let mut seen = std::collections::HashSet::new();
+        while let Some((m, dest)) = queue.pop_front() {
+            if !seen.insert(m.id) || Some(m.id) == parent {
+                return Err(Error::Invalid("bookmark folder"));
+            }
+            let copy = self.add_bookmark(profile, dest, m.url.as_deref(), &m.title, at)?;
+            if let Some(rows) = children.get(&Some(m.id)) {
+                queue.extend(rows.iter().map(|child| (*child, Some(copy.id))));
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// A page takes a `url`, a folder none; an error when `profile` holds no such entry.
+    pub fn edit_bookmark(&self, profile: Id, id: Id, title: &str, url: Option<&str>) -> Result<()> {
+        let changed = self.conn.execute(
+            "UPDATE bookmarks SET title = ?3, url = ?4 WHERE id = ?1 AND profile_id = ?2 AND (url IS NULL) = (?4 IS NULL)",
+            params![id, profile, title, url],
+        )?;
+        if changed == 0 {
+            return Err(Error::Invalid("bookmark"));
+        }
+        Ok(())
+    }
+
     pub fn rename_bookmark(&self, id: Id, title: &str) -> Result<()> {
         self.conn.execute("UPDATE bookmarks SET title = ?2 WHERE id = ?1", params![id, title])?;
         Ok(())

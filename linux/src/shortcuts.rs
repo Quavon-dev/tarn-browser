@@ -245,6 +245,7 @@ mod tests {
             (Action::NewGroup, "ctrl+alt+g"),
             (Action::BurnerTab, "ctrl+alt+shift+n"),
             (Action::CopyCleanLink, "ctrl+alt+shift+c"),
+            (Action::ToggleBookmarkBar, "ctrl+shift+b"),
             (Action::ManageBookmarks, "ctrl+alt+b"),
             (Action::NewWindow, "ctrl+n"),
             (Action::ToggleLibrary, "ctrl+shift+a"),

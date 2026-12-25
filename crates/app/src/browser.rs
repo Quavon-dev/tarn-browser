@@ -518,6 +518,8 @@ pub struct Browser {
     pub(crate) chats_open: bool,
     pub(crate) bookmarks_open: bool,
     pub(crate) bookmark_folders_open: browser_core::bookmarks::SidebarFolders,
+    pub(crate) manager: Option<crate::manager::Manager>,
+    pub(crate) bar: crate::bar::State,
     pub(crate) bookmark_drop: Option<(Id, browser_core::bookmarks::Place)>,
     pub reader: Option<crate::reader::Reader>,
     pub reader_layout: crate::reader::Layout,
@@ -548,6 +550,8 @@ pub(crate) enum WindowStart {
     Private,
     Burner,
     Agent(Option<Id>),
+    /// The regular space of this id, or else of this profile, so that what opens there stays in it.
+    Space(Id, Id),
 }
 
 impl Browser {
@@ -786,6 +790,8 @@ impl Browser {
             chats_open: true,
             bookmarks_open: false,
             bookmark_folders_open: Default::default(),
+            manager: None,
+            bar: Default::default(),
             bookmark_drop: None,
             reader: None,
             reader_layout: Default::default(),
@@ -859,6 +865,7 @@ impl Browser {
         let back = browser.model.spaces.get(restore).map(|s| (s.private, s.space.id));
         let restore = match start {
             WindowStart::Saved => Some(restore),
+            WindowStart::Space(id, profile) => browser.model.regular_space(id, profile),
             WindowStart::Private => browser.model.private_space(&browser.core),
             WindowStart::Burner => browser.model.open_burner(&browser.core).inspect(|_| browser.burner_return = back),
             WindowStart::Agent(profile) => {

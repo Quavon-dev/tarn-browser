@@ -8,6 +8,12 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Added
 
+- macOS, Windows, Linux: a bookmarks bar above the page, off until you turn it on with View ›
+  Always Show Bookmarks Bar, the command palette, Settings › Appearance or Ctrl/⌘+Shift+B. Linux
+  has a simpler bar without drag and drop or context menus.
+- macOS, Windows: a bookmark manager in the window to search, select, move, sort, open and delete
+  bookmarks, with import from and export to a bookmarks HTML file. Importing also turns the bar on.
+  Deleting asks first, and so does opening more than 15 pages at once.
 - macOS, Windows: Hide Toolbar, in the View menu, the command palette and Settings › Appearance,
   hides the bar above the page in the classic layout while the sidebar is shown. It comes back
   while the pointer is at the window's top edge or the address field is open (#246).

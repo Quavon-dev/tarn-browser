@@ -6,7 +6,7 @@
 //! Chromium on each site's next load; on Windows straight into its Chromium jar. Only a normal
 //! persistent profile is a target.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use engine::cookies::{Cookie, SameSite};
 use engine::nav_policy::{self, Decision};
@@ -229,7 +229,7 @@ pub fn import_bookmarks(store: &Store, profile_id: Id, browser: &str, parsed: &P
         .batch(|s| {
             let mut existing = s.bookmarks(profile_id)?;
             let root = folder(s, profile_id, &mut existing, None, &title)?;
-            add(s, profile_id, &mut existing, root, &parsed.items, &mut out)
+            add(s, profile_id, &mut Held::new(existing), Some(root), &parsed.items, &mut out)
         })
         .map_err(store_error)?;
     Ok(out)
@@ -244,17 +244,48 @@ fn folder(s: &Store, profile_id: Id, existing: &mut Vec<store::Bookmark>, parent
     }
 }
 
-fn add(s: &Store, profile_id: Id, existing: &mut Vec<store::Bookmark>, parent: Id, nodes: &[Bookmark], out: &mut Outcome) -> Result<(), store::Error> {
+pub(crate) fn import_bar(store: &Store, profile: Id, parsed: &Parsed<Bookmark>) -> Result<Outcome, Error> {
+    let mut out = Outcome { skipped: parsed.skipped, ..Default::default() };
+    store.batch(|db| add(db, profile, &mut Held::new(db.bookmarks(profile)?), None, &parsed.items, &mut out)).map_err(store_error)?;
+    Ok(out)
+}
+
+/// What the profile already holds, keyed so that a large import stays linear.
+struct Held {
+    pages: HashSet<(Option<Id>, String)>,
+    folders: HashMap<(Option<Id>, String), VecDeque<Id>>,
+}
+
+impl Held {
+    fn new(bookmarks: Vec<store::Bookmark>) -> Self {
+        let mut held = Held { pages: HashSet::new(), folders: HashMap::new() };
+        for b in bookmarks {
+            match b.url {
+                Some(url) => {
+                    held.pages.insert((b.parent_id, url));
+                }
+                None => held.folders.entry((b.parent_id, clean_title(&b.title))).or_default().push_back(b.id),
+            }
+        }
+        held
+    }
+}
+
+fn add(s: &Store, profile_id: Id, held: &mut Held, parent: Option<Id>, nodes: &[Bookmark], out: &mut Outcome) -> Result<(), store::Error> {
     for node in nodes {
         match node {
-            Bookmark::Url { url, .. } if existing.iter().any(|b| b.parent_id == Some(parent) && b.url.as_deref() == Some(url)) => out.skipped += 1,
+            Bookmark::Url { url, .. } if held.pages.contains(&(parent, url.clone())) => out.skipped += 1,
             Bookmark::Url { title, url } => {
-                s.add_bookmark(profile_id, Some(parent), Some(url), &clean_title(title), now())?;
+                s.add_bookmark(profile_id, parent, Some(url), &clean_title(title), now())?;
                 out.imported += 1;
             }
             Bookmark::Folder { title, children } => {
-                let id = folder(s, profile_id, existing, Some(parent), title)?;
-                add(s, profile_id, existing, id, children, out)?;
+                let title = clean_title(title);
+                let id = match held.folders.get_mut(&(parent, title.clone())).and_then(VecDeque::pop_front) {
+                    Some(id) => id,
+                    None => s.add_bookmark(profile_id, parent, None, &title, now())?.id,
+                };
+                add(s, profile_id, held, Some(id), children, out)?;
             }
         }
     }
@@ -441,6 +472,21 @@ impl<D: WebsiteData> Core<D> {
             return Err(Refused::NotPersistent);
         }
         Ok(())
+    }
+
+    /// A bookmarks HTML file: its toolbar entries land at the top level, its folders beside them.
+    pub fn import_html(&self, private: bool, profile_id: Id, parsed: &Parsed<Bookmark>) -> Result<Result<Outcome, Error>, Refused> {
+        self.import_target(private, profile_id)?;
+        Ok(import_bar(&self.disk, profile_id, parsed))
+    }
+
+    /// A profile's bookmarks as a file, which a private space never writes to disk.
+    pub fn export_bookmarks(&self, private: bool, profile_id: Id) -> Result<crate::bookmark_html::Export, &'static str> {
+        if private {
+            return Err("A private space does not export its bookmarks.");
+        }
+        let marks = self.disk.bookmarks(profile_id).map_err(|_| "Could not read the bookmarks.")?;
+        crate::bookmark_html::export_html(&marks).ok_or("Folders are nested too deeply to export.")
     }
 
     /// Writes the next batch of `pending` into `profile_id`; false once nothing is left to write
@@ -826,6 +872,15 @@ mod tests {
         assert_eq!(core.import(lockdown, import::Browser::Arc, read, |_| panic!("nothing is written")), Err(Refused::NotPersistent));
         let read = Read { cookies: Some(Ok(Parsed::default())), ..Read::default() };
         assert_eq!(core.import(normal, import::Browser::Arc, read, |_| panic!()), Err(Refused::NotOpen), "cookies need the profile's runtime");
+        let page = Bookmark::Url { title: "A".into(), url: "https://a.test/".into() };
+        let parsed = Parsed { items: vec![page], skipped: 0 };
+        for (private, id) in [(false, lockdown), (false, sharing), (true, private)] {
+            assert_eq!(core.import_html(private, id, &parsed).map(drop), Err(Refused::NotPersistent));
+        }
+        assert!(core.disk.bookmarks(lockdown).unwrap().is_empty());
+        assert_eq!(core.import_html(false, normal, &parsed).map(|r| r.map(|o| o.imported)), Ok(Ok(1)));
+        assert!(core.export_bookmarks(false, normal).unwrap().html.contains("https://a.test/"));
+        assert!(core.export_bookmarks(true, private).is_err());
     }
 
     fn visits(n: usize) -> Option<import::Result<Parsed<Visit>>> {

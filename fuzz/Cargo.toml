@@ -186,6 +186,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "bookmark_html"
+path = "fuzz_targets/bookmark_html.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "agent_secrets"
 path = "fuzz_targets/agent_secrets.rs"
 test = false

@@ -25,16 +25,26 @@ impl LibraryWindow {
         let focus = input.focus_handle(cx);
         let blur = cx.on_blur(&focus, window, |this, window, cx| this.end_rename(true, window, cx));
         window.focus(&focus);
-        self.renaming = Some((named, input, [events, blur]));
+        let seen = match named {
+            Named::Bookmark(id) => {
+                self.browser.upgrade().and_then(|b| b.read(cx).bookmarks.iter().find(|bm| bm.id == id).map(browser_core::bookmarks::Seen::of))
+            }
+            Named::Snapshot(_) => None,
+        };
+        self.renaming = Some(Renaming { named, seen, input, _events: [events, blur] });
         cx.notify();
     }
 
     pub(super) fn end_rename(&mut self, commit: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((named, input, _)) = self.renaming.take() else { return };
+        let Some(Renaming { named, seen, input, .. }) = self.renaming.take() else { return };
         let title = input.read(cx).text().trim().to_owned();
         if commit && !title.is_empty() {
             match named {
-                Named::Bookmark(id) => drop(self.browser.update(cx, |b, cx| b.rename_bookmark(id, &title, cx))),
+                Named::Bookmark(_) => drop(self.browser.update(cx, |b, cx| {
+                    if let Some(id) = seen.and_then(|s| s.id(&b.bookmarks)) {
+                        b.rename_bookmark(id, &title, cx);
+                    }
+                })),
                 Named::Snapshot(id) => {
                     if let Some(saved) = self.snapshots.iter().find(|s| s.id == id).cloned() {
                         self.browser.update(cx, |b, _| b.rename_snapshot(&saved, &title)).ok();
@@ -261,6 +271,9 @@ impl LibraryWindow {
                 self.close(true, window, cx);
             }
             Cmd::Rename(named) => self.begin_rename(named, window, cx),
+            Cmd::ToBar(id) => {
+                self.browser.update(cx, |b, cx| b.bookmark_to_top(id, cx)).ok();
+            }
             Cmd::Move(id, parent) => {
                 self.browser.update(cx, |b, cx| b.move_bookmark(id, parent, cx)).ok();
             }
@@ -330,6 +343,9 @@ impl LibraryWindow {
         let searching = !self.query.read(cx).text().trim().is_empty();
         if let Some(Named::Bookmark(id)) = named {
             let parent = b.bookmarks.iter().find(|bm| bm.id == id).and_then(|bm| bm.parent_id);
+            if parent.is_some() {
+                items.push(MenuItem::action("Move to Bookmarks Bar", Cmd::ToBar(id)));
+            }
             let mut folders = vec![MenuItem::action("Bookmarks", Cmd::Move(id, None)).checked(parent.is_none()).enabled(parent.is_some())];
             folders.extend(
                 bookmarks::move_targets(&b.bookmarks, id)
@@ -347,12 +363,18 @@ impl LibraryWindow {
                 MenuItem::action("Delete", Cmd::Delete(Named::Bookmark(id))),
             ]);
         }
+        let held = match named {
+            Some(Named::Bookmark(id)) => b.bookmarks.iter().find(|bm| bm.id == id).map(bookmarks::Seen::of),
+            _ => None,
+        };
         self.holding = true;
         cx.spawn_in(window, async move |this, cx| {
             let cmd = ui::menu::show(&host, crate::menu_glyphs::with_glyphs(items), None, false, cx).await;
             this.update_in(cx, |this, window, cx| {
                 this.holding = false;
+                let replaced = held.is_some_and(|s| this.browser.upgrade().is_none_or(|b| s.id(&b.read(cx).bookmarks).is_none()));
                 match cmd {
+                    Some(_) if replaced => {}
                     Some(cmd) => this.run(cmd, window, cx),
                     None if !window.is_window_active() => this.close(false, window, cx),
                     None => {}

@@ -562,3 +562,53 @@ pub(super) fn drop_into_folder(ui: Ui, id: Id) {
         act(ui, |b: &mut Browser| b.move_to_folder(dragged, id));
     }
 }
+
+pub(super) fn bookmark_bar(ui: Ui) -> AnyElement {
+    themed(move || {
+        let items = ui.snap.with(|s| s.bookmark_bar.clone())?;
+        let empty = items.is_empty();
+        let buttons = items
+            .into_iter()
+            .map(|item| {
+                let id = item.id;
+                let leading = match &item.url {
+                    Some(url) => {
+                        let host = url::Url::parse(url).ok().and_then(|u| u.host_str().map(str::to_owned)).unwrap_or_default();
+                        site_tile(ui, &host, 16.).into_element()
+                    }
+                    None => view().text_color(Theme::muted()).child(icons::icon(icons::FOLDER, 14.)).into_element(),
+                };
+                let button = controls::row(item.title.clone(), move || match &item.url {
+                    Some(url) => act(ui, |b| b.open_bookmark(url)),
+                    None => super::library::open_bookmarks(ui, Some(id), None),
+                })
+                .h(px(26.))
+                .max_w(px(168.))
+                .child(leading)
+                .child(body(item.title).truncate());
+                super::keyboard_row(ui, format!("bookmark-bar-{id}"), button)
+            })
+            .collect::<Vec<_>>();
+        let mut strip = view().flex_row().items_center().children(buttons);
+        if empty {
+            strip = strip.child(small("Add bookmarks or create a folder").text_color(Theme::muted()).truncate());
+        }
+        Some(
+            view()
+                .flex_row()
+                .items_center()
+                .h(px(34.))
+                .px_2()
+                .gap_1()
+                .child(scroll().horizontal().scrollbar(false).flex_1().min_w(px(0.)).child(strip))
+                .child(icon_button(icons::PLUS, "New Bookmarks Folder", move || {
+                    let mut folder = None;
+                    act(ui, |b| folder = b.new_bookmark_folder(None));
+                    if folder.is_some() {
+                        super::library::open_bookmarks(ui, None, folder);
+                    }
+                }))
+                .child(icon_button(icons::LIBRARY, "All Bookmarks", move || super::library::open_bookmarks(ui, None, None))),
+        )
+    })
+}

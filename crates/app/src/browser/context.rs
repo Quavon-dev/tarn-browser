@@ -8,6 +8,7 @@ use gpui::{ClipboardItem, Context, Pixels, Point, PromptLevel, Window, px};
 use store::{Counter, Id, SavedWindow, Tab, WebEngine};
 use url::Url;
 
+use browser_core::bookmarks::Seen;
 use browser_core::closed::{Closed, ClosedGroup, ClosedTab};
 use browser_core::live_folder;
 use browser_core::menus;
@@ -18,6 +19,71 @@ use super::{Browser, TabKey, now};
 use crate::groups::RenameTarget;
 use crate::prefs::Pref;
 use crate::settings::SettingsPane;
+
+pub(crate) fn bar_label(mark: &store::Bookmark) -> String {
+    let title = browser_core::bookmarks::label(mark).replace(['\t', '\r', '\n', '\0'], " ");
+    if title.chars().count() > 64 { format!("{}…", title.chars().take(63).collect::<String>()) } else { title }
+}
+
+// Keep large imports within the native menu's resource limits. The library
+// always offers the complete folder, including entries beyond the menu budget.
+fn bookmark_dropdown(
+    children: &std::collections::HashMap<Id, Vec<&store::Bookmark>>,
+    profile: (bool, Id),
+    folder: &store::Bookmark,
+    depth: usize,
+    remaining: &mut usize,
+) -> Vec<Item<Cmd>> {
+    let mut items = Vec::new();
+    let mut promote = Vec::new();
+    let mut truncated = false;
+    for mark in children.get(&folder.id).into_iter().flatten() {
+        if *remaining == 0 || depth >= 10 {
+            truncated = true;
+            break;
+        }
+        *remaining -= 1;
+        let label = bar_label(mark);
+        if mark.url.is_some() {
+            items.push(Item::action(label.clone(), Cmd::Bar(profile, Some(Seen::of(mark)), BarAction::Open)));
+        } else {
+            items.push(Item::Submenu(label.clone(), bookmark_dropdown(children, profile, mark, depth + 1, remaining)));
+        }
+        promote.push(Item::action(label, Cmd::Bar(profile, Some(Seen::of(mark)), BarAction::Promote)));
+    }
+    let cmd = |action| Cmd::Bar(profile, Some(Seen::of(folder)), action);
+    if !promote.is_empty() {
+        items.push(Item::Separator);
+        items.push(Item::Submenu("Move to Bookmarks Bar".into(), promote));
+    }
+    if depth > 0 {
+        items.push(Item::action("Move This Folder to Bookmarks Bar", cmd(BarAction::Promote)));
+    }
+    items.push(Item::action("New Folder…", cmd(BarAction::NewFolder)));
+    items.push(Item::action(if truncated { "Show All in Library…" } else { "Manage Folder…" }, cmd(BarAction::Manage)));
+    items
+}
+
+#[derive(Clone, Copy)]
+pub enum BarAction {
+    Html,
+    Tabs,
+    Window,
+    Private,
+    Group,
+    Clipboard(bool),
+    Paste,
+    Delete,
+    Add(bool),
+    ToggleBar,
+    Open,
+    Edit,
+    Manage,
+    Promote,
+    Step(bool),
+    File(Seen),
+    NewFolder,
+}
 
 #[derive(Clone)]
 pub enum Cmd {
@@ -53,6 +119,7 @@ pub enum Cmd {
     SidebarChats(bool),
     SidebarBookmarks(bool),
     ManageBookmarks,
+    Bar((bool, Id), Option<Seen>, BarAction),
     Settings,
     Rename(RenameTarget),
     ChangeIcon(RenameTarget),
@@ -263,6 +330,74 @@ impl Browser {
             Item::Separator,
             Item::action("Customize in Settings…", Cmd::Settings).key(crate::shortcuts::keys(&crate::Settings, cx)),
         ];
+        self.show_menu(items, window, cx);
+    }
+
+    pub(crate) fn bar_menu(&mut self, id: Id, contents: bool, window: &mut Window, cx: &mut Context<Self>) {
+        use browser_core::bookmarks::{move_targets, step};
+        let Some(profile) = self.model.profile() else { return };
+        let mark = self.bookmarks.iter().find(|m| m.id == id);
+        if id != 0 && mark.is_none() {
+            return;
+        }
+        let command = |action| Cmd::Bar(profile, mark.map(Seen::of), action);
+        let items = if let Some(folder) = mark.filter(|m| contents && m.url.is_none()) {
+            let mut children = std::collections::HashMap::new();
+            for m in &self.bookmarks {
+                if let Some(parent) = m.parent_id {
+                    children.entry(parent).or_insert_with(Vec::new).push(m);
+                }
+            }
+            let mut remaining = 500;
+            bookmark_dropdown(&children, profile, folder, 0, &mut remaining)
+        } else {
+            use BarAction as A;
+            let mut items = vec![];
+            let dest = mark.and_then(|m| if m.url.is_none() { Some(id) } else { m.parent_id });
+            if let Some(m) = mark {
+                let folder = m.url.is_none();
+                let count = if folder { self.bookmarks.iter().filter(|m| m.parent_id == Some(id) && m.url.is_some()).count() } else { 1 };
+                let open = if folder { format!("Open All ({count})") } else { "Open".to_owned() };
+                items.push(Item::action(if folder { open.clone() } else { "Open in New Tab".into() }, command(A::Tabs)).enabled(count > 0));
+                items.push(Item::action(format!("{open} in New Window"), command(A::Window)).enabled(count > 0));
+                items.push(Item::action(format!("{open} in Private Window"), command(A::Private)).enabled(count > 0));
+                items.push(Item::action(format!("{open} in New Tab Group"), command(A::Group)).enabled(count > 0 && !self.model.burner_shown()));
+                items.push(Item::Separator);
+                items.push(Item::action(if folder { "Rename…" } else { "Edit…" }, command(A::Edit)));
+                items.push(Item::Separator);
+                items.push(Item::action("Cut", command(A::Clipboard(true))));
+                items.push(Item::action("Copy", command(A::Clipboard(false))));
+            }
+            let paste = self.bar.clipboard.is_some_and(|clip| clip.can_paste(profile, &self.bookmarks, dest));
+            items.push(Item::action("Paste", command(A::Paste)).enabled(paste));
+            if let Some(m) = mark {
+                items.push(Item::Separator);
+                items.push(Item::action("Delete…", command(A::Delete)));
+                let mut moves = vec![];
+                if m.parent_id.is_some() {
+                    moves.push(Item::action("Bookmarks Bar", command(A::Promote)));
+                }
+                for left in [true, false] {
+                    let label = match (m.parent_id.is_some(), left) {
+                        (true, true) => "Up",
+                        (true, false) => "Down",
+                        (false, true) => "Left",
+                        _ => "Right",
+                    };
+                    moves.push(Item::action(label, command(A::Step(left))).enabled(step(&self.bookmarks, id, left).is_some()));
+                }
+                moves.extend(move_targets(&self.bookmarks, id).into_iter().take(200).map(|f| Item::action(bar_label(f), command(A::File(Seen::of(f))))));
+                items.push(Item::Submenu("Move".into(), moves));
+            }
+            items.push(Item::Separator);
+            items.push(Item::action("Add Page…", command(A::Add(false))));
+            items.push(Item::action("Add Folder…", command(A::Add(true))));
+            items.push(Item::Separator);
+            items.push(Item::action("Import Bookmarks from HTML…", command(A::Html)).enabled(!profile.0));
+            items.push(Item::action("Manage Bookmarks", Cmd::ManageBookmarks));
+            items.push(Item::action("Show Bookmarks Bar", command(A::ToggleBar)).checked(self.pref(Pref::BookmarkBar)));
+            items
+        };
         self.show_menu(items, window, cx);
     }
 
@@ -524,7 +659,74 @@ impl Browser {
             Cmd::SwitchSpace(ix) => self.switch_space(ix, window, cx),
             Cmd::SidebarChats(on) => self.set_pref(Pref::SidebarChats, on, cx),
             Cmd::SidebarBookmarks(on) => self.set_pref(Pref::SidebarBookmarks, on, cx),
-            Cmd::ManageBookmarks => self.open_library(crate::library::Page::Bookmarks(None), None, window, cx),
+            Cmd::Bar(profile, seen, action) => {
+                if self.model.profile() != Some(profile) {
+                    return;
+                }
+                use BarAction as A;
+                let Some(id) = seen.map_or(Some(0), |s| s.id(&self.bookmarks)) else { return };
+                let mark = self.bookmarks.iter().find(|m| m.id == id).cloned();
+                let folder = mark.as_ref().is_some_and(|m| m.url.is_none());
+                let dest = if folder { Some(id) } else { mark.as_ref().and_then(|m| m.parent_id) };
+                match action {
+                    A::Html => self.import_html(window, cx),
+                    A::ToggleBar => self.set_pref(Pref::BookmarkBar, !self.pref(Pref::BookmarkBar), cx),
+                    A::Clipboard(cut) => {
+                        let Some(mark) = mark else { return };
+                        self.bar.clipboard = Some(browser_core::bookmarks::Clip::new(profile, &mark, cut));
+                        if !cut
+                            && !profile.0
+                            && let Some(url) = mark.url
+                        {
+                            cx.write_to_clipboard(ClipboardItem::new_string(url));
+                        }
+                    }
+                    A::Paste => {
+                        if let Some(clip) = self.bar.clipboard {
+                            if clip.paste(self.store(profile.0), profile, dest, now()) && clip.cut {
+                                self.bar.clipboard = None;
+                            }
+                            self.reload_bookmarks(cx);
+                        }
+                    }
+                    A::Delete => self.ask_delete(std::iter::once(id).collect(), window, cx),
+                    A::Add(folder) => self.edit_bar(None, dest, folder, window, cx),
+                    A::Tabs | A::Group | A::Window | A::Private => {
+                        let urls = self
+                            .bookmarks
+                            .iter()
+                            .filter(|m| if folder { m.parent_id == Some(id) } else { m.id == id })
+                            .filter_map(|m| Url::parse(m.url.as_deref()?).ok())
+                            .collect();
+                        let name = mark.as_ref().map(bar_label).unwrap_or_default();
+                        self.open_marks(urls, action, name, window, cx);
+                    }
+                    BarAction::Open => {
+                        if let Some(url) = mark.and_then(|m| m.url) {
+                            self.open_url(&url, window, cx);
+                        }
+                    }
+                    BarAction::Edit => self.edit_bar(Some(id), dest, folder, window, cx),
+                    BarAction::Manage => self.open_library(crate::library::Page::Bookmarks(Some(id)), None, window, cx),
+                    BarAction::Promote => self.bookmark_to_top(id, cx),
+                    BarAction::Step(left) => {
+                        if let Some((target, place)) = browser_core::bookmarks::step(&self.bookmarks, id, left) {
+                            self.drop_bookmark(id, target, place, cx);
+                        }
+                    }
+                    BarAction::File(folder) => {
+                        if let Some(folder) = folder.id(&self.bookmarks) {
+                            self.move_bookmark(id, Some(folder), cx);
+                        }
+                    }
+                    BarAction::NewFolder => {
+                        if let Some(child) = self.new_bookmark_folder(Some(id), cx) {
+                            self.show_library(Some(child), window, cx);
+                        }
+                    }
+                }
+            }
+            Cmd::ManageBookmarks => self.manage_marks(window, cx),
             Cmd::QuickLink(command, ix) => self.quick_link_command(command, ix, window, cx),
             Cmd::Settings => self.open_settings_pane(SettingsPane::Appearance, window, cx),
             Cmd::Rename(target) => self.begin_rename(target, window, cx),
@@ -865,8 +1067,15 @@ impl Browser {
         cx.notify();
     }
 
-    fn confirm(&mut self, message: &str, window: &mut Window, cx: &mut Context<Self>, then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static) {
-        let answer = window.prompt(PromptLevel::Warning, message, None, &["Delete", "Cancel"], cx);
+    pub(crate) fn confirm(
+        &mut self,
+        message: &str,
+        action: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        let answer = window.prompt(PromptLevel::Warning, message, None, &[action, "Cancel"], cx);
         cx.spawn_in(window, async move |this, cx| {
             if answer.await == Ok(0) {
                 this.update_in(cx, |b, window, cx| then(b, window, cx)).ok();
@@ -882,7 +1091,7 @@ impl Browser {
             return self.delete_folder(id, window, cx);
         }
         let message = format!("Delete “{}” and the {count} tabs in it?", ui::text::bounded_title(&folder.name));
-        self.confirm(&message, window, cx, move |b, window, cx| b.delete_folder(id, window, cx));
+        self.confirm(&message, "Delete", window, cx, move |b, window, cx| b.delete_folder(id, window, cx));
     }
 
     pub fn delete_folder(&mut self, id: Id, window: &mut Window, cx: &mut Context<Self>) {
@@ -923,7 +1132,7 @@ impl Browser {
                 "Delete the space “{name}”? It is the last space of the profile “{owner}”, so the profile is deleted with it: its spaces, tabs and history, and its cookies and website data unless another profile shares them. This cannot be undone."
             );
             // Asked again on confirming: another window may have added a space to the profile.
-            return self.confirm(&message, window, cx, move |b, window, cx| {
+            return self.confirm(&message, "Delete", window, cx, move |b, window, cx| {
                 let ix = b.model.spaces.iter().position(|s| (s.private, s.space.id) == (private, id));
                 if ix.and_then(|ix| b.model.profile_deleted_with(ix)) == Some(profile) {
                     b.delete_profile(profile, window, cx);
@@ -931,7 +1140,7 @@ impl Browser {
             });
         }
         let message = format!("Delete the space “{name}” and all its tabs?");
-        self.confirm(&message, window, cx, move |b, window, cx| b.delete_space(private, id, window, cx));
+        self.confirm(&message, "Delete", window, cx, move |b, window, cx| b.delete_space(private, id, window, cx));
     }
 
     pub fn delete_space(&mut self, private: bool, id: Id, window: &mut Window, cx: &mut Context<Self>) {

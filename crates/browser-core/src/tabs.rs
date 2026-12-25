@@ -442,6 +442,13 @@ impl Model {
         self.tears_into_temporary(key, temporary).map(|t| if t { "Opens in a temporary window" } else { "Opens in a new window" })
     }
 
+    /// The regular space `id`, or else one of `profile`: what a new window shows when opened
+    /// from a temporary space, which only its own window lists.
+    pub fn regular_space(&self, id: Id, profile: Id) -> Option<usize> {
+        let regular = |wanted: &dyn Fn(&Space) -> bool| self.spaces.iter().position(|s| !s.private && wanted(&s.space));
+        regular(&|s| s.id == id).or_else(|| regular(&|s| s.profile_id == profile))
+    }
+
     pub fn launch_torn<D: WebsiteData>(&mut self, core: &Core<D>, torn: Torn) -> Option<usize> {
         let ix = match torn.confined {
             Some((private, id)) => self.confine(core, private, id),
@@ -1362,6 +1369,8 @@ mod tests {
         assert_eq!((moved.space_id, moved.url.as_str()), (temporary, "https://b.test/"));
         model.reload_spaces(&core);
         assert_eq!(model.spaces.len(), 1, "other windows do not list it");
+        assert_eq!(model.regular_space(temporary, model.spaces[0].space.profile_id), Some(0));
+        assert_eq!(model.regular_space(temporary, -1), None);
         let undone = model.tear_off(&core, key(&other), "https://a.test/", true).unwrap();
         undone.undo(&core);
         assert_eq!(core.disk.tab(other.id).unwrap().space_id, space, "a tab whose window did not open goes back");

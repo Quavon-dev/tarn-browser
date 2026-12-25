@@ -106,6 +106,7 @@ impl ToolbarDesign {
 pub const SIDEBAR_CHATS: Switch = Switch { key: "sidebar_chats", default: true };
 /// The profile's bookmarks in the sidebar, folded until opened.
 pub const SIDEBAR_BOOKMARKS: Switch = Switch { key: "sidebar_bookmarks", default: true };
+pub const BOOKMARK_BAR: Switch = Switch { key: "bookmark_bar", default: false };
 /// The compact row of pinned sites in place of square or wide tiles.
 pub const SMALL_TILES: Switch = Switch { key: "sidebar_small_tiles", default: false };
 /// Wide, short pinned tiles in place of square ones.

@@ -158,6 +158,7 @@ enum Cmd {
     OpenInNewTab(String),
     Rename(Named),
     Move(Id, Option<Id>),
+    ToBar(Id),
     Place(Id, Id, bookmarks::Place),
     Delete(Named),
     Restore(Snapshot, bool),
@@ -182,6 +183,13 @@ enum Entry {
     Gap,
     Empty(String),
     Row(Row),
+}
+
+struct Renaming {
+    named: Named,
+    seen: Option<browser_core::bookmarks::Seen>,
+    input: Entity<TextInput>,
+    _events: [Subscription; 2],
 }
 
 pub struct LibraryWindow {
@@ -209,7 +217,7 @@ pub struct LibraryWindow {
     screenshots: Vec<browser_core::system_screenshots::Shot>,
     screenshots_on: bool,
     sources: Vec<Source>,
-    renaming: Option<(Named, Entity<TextInput>, [Subscription; 2])>,
+    renaming: Option<Renaming>,
     scroll: ScrollHandle,
     /// Counts page changes so each one replays the list's slide.
     turn: usize,
@@ -245,7 +253,7 @@ impl LibraryWindow {
         let mut subscriptions = vec![
             cx.subscribe_in(&query, window, Self::on_query),
             cx.observe_window_activation(window, |this, window, cx| {
-                let menu = this.query.read(cx).menu_open() || this.renaming.as_ref().is_some_and(|(_, input, _)| input.read(cx).menu_open());
+                let menu = this.query.read(cx).menu_open() || this.renaming.as_ref().is_some_and(|r| r.input.read(cx).menu_open());
                 if !window.is_window_active() && !this.holding && !menu {
                     this.close(false, window, cx);
                 }
@@ -689,7 +697,7 @@ impl LibraryWindow {
     fn render_row(&self, ix: usize, r: Row, leading: AnyElement, cx: &mut Context<Self>) -> AnyElement {
         let selected = ix == self.selected;
         let drills = matches!(r.item, Item::Folder(_) | Item::Page(_));
-        let editing = r.named.zip(self.renaming.as_ref()).filter(|(named, (renamed, _, _))| named == renamed).map(|(_, (_, input, _))| input.clone());
+        let editing = r.named.zip(self.renaming.as_ref()).filter(|(named, renaming)| *named == renaming.named).map(|(_, renaming)| renaming.input.clone());
         let editing_now = editing.is_some();
         let item = r.item.clone();
         let menu_item = r.item.clone();

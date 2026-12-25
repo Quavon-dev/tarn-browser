@@ -621,7 +621,7 @@ impl Browser {
         self.prompts.get(&self.model.active?)?.front()
     }
 
-    pub(super) fn prepare_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn prepare_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.overlay_open() {
             return;
         }
