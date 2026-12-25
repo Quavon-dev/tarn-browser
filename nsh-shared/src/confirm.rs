@@ -120,10 +120,11 @@ fn sheet(at: Confirmations, ask: Ask) -> AnyElement {
     let main = actions.iter().rposition(|a| a.role != AlertDialogRole::Cancel);
     let return_id = return_answers(&ask, density() == Density::Desktop);
     let keyed = return_id.is_some();
-    if let Some(id) = return_id {
+    let row_ref = element_ref();
+    let enter = return_id.map(|id| {
         let answer = answer.clone();
-        on_key_with("enter", KeyOptions { when: When::NotEditing, ..KeyOptions::default() }, move |_| answer(Some(id.clone())));
-    }
+        return_in_card(row_ref, move || answer(Some(id.clone())))
+    });
     let buttons = actions.iter().enumerate().map(|(ix, action)| {
         let (answer, id) = (answer.clone(), action.id.clone());
         let press = move || answer(Some(id.clone()));
@@ -138,7 +139,7 @@ fn sheet(at: Confirmations, ask: Ask) -> AnyElement {
         }
         .into_element()
     });
-    let row = view().flex_row().flex_wrap().justify_end().items_center().gap_2().children(buttons.collect::<Vec<_>>());
+    let row = view().element_ref(&row_ref).flex_row().flex_wrap().justify_end().items_center().gap_2().children(buttons.collect::<Vec<_>>());
     let card = if ask.secure { secure_card(&ask.options) } else { themed_card(&ask.options) }.child(row);
     let dim = view().absolute().inset_0().bg(DIM).accessibility_elements_hidden(true).on_press(|| {}).bind_motion(&crate::motion::fade_in());
     let mut layer = overlay().inset_0();
@@ -146,6 +147,7 @@ fn sheet(at: Confirmations, ask: Ask) -> AnyElement {
         layer = layer.on_cancel(move || answer(None));
     }
     layer
+        .children(enter)
         .child(dim)
         .child(
             view()
@@ -157,6 +159,20 @@ fn sheet(at: Confirmations, ask: Ask) -> AnyElement {
                 .child(card.w(px(WIDTH)).max_w(relative(1.)).bind_motion(&crate::motion::popup_in())),
         )
         .into_element()
+}
+
+pub fn return_in_card(card: ElementRef, accept: impl Fn() + Clone + 'static) -> AnyElement {
+    let inside = signal(false);
+    card.on_focus_in(move || inside.set(true));
+    card.on_focus_out(move || inside.set(false));
+    dynamic(move || {
+        let (accept, for_focus) = (accept.clone(), !inside.get());
+        on_key_with("enter", KeyOptions { when: When::NotEditing, for_focus, ..KeyOptions::default() }, move |_| {
+            accept();
+        });
+        None::<View>
+    })
+    .into_element()
 }
 
 fn themed_card(options: &AlertDialogOptions) -> View {
