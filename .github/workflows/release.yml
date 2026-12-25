@@ -319,7 +319,7 @@ jobs:
           [[ -n "$major" && -n "$xcode_build" && -n "$sdk_build" && "${sdk%%.*}" -ge 26 ]] || { echo "unexpected toolchain: $xcode, SDK $sdk" >&2; exit 1; }
           vtool -show-build "$app/Tarn" | grep -q "sdk ${sdk}$" || { echo "Tarn was not linked against the iOS $sdk SDK" >&2; exit 1; }
           while IFS='|' read -r key value; do
-            /usr/libexec/PlistBuddy -c "Add :$key string $value" "$app/Info.plist"
+            plutil -replace "$key" -string "$value" "$app/Info.plist"
           done <<EOF
           DTPlatformName|iphoneos
           DTPlatformVersion|$sdk
