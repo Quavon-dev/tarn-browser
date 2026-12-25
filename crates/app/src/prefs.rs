@@ -47,6 +47,7 @@ pub enum Pref {
     HistoryText,
     SortDownloads,
     LocalhostFromApps,
+    Passwords,
     Passkeys,
     FeatureHints,
     CompactDensity,
@@ -66,7 +67,7 @@ pub enum Pref {
 }
 
 impl Pref {
-    pub const ALL: [Pref; 52] = [
+    pub const ALL: [Pref; 53] = [
         Pref::CompactToolbar,
         Pref::SidebarToolbar,
         Pref::SidebarChats,
@@ -103,6 +104,7 @@ impl Pref {
         Pref::HistoryText,
         Pref::SortDownloads,
         Pref::LocalhostFromApps,
+        Pref::Passwords,
         Pref::Passkeys,
         Pref::FeatureHints,
         Pref::CompactDensity,
@@ -159,6 +161,7 @@ impl Pref {
             Pref::HistoryText => "history_text",
             Pref::SortDownloads => "sort_downloads",
             Pref::LocalhostFromApps => browser_core::incoming::LOCALHOST_FROM_APPS,
+            Pref::Passwords => browser_core::passwords::AUTOFILL.key,
             Pref::Passkeys => browser_core::settings::PASSKEYS,
             Pref::FeatureHints => browser_core::prefs::FEATURE_HINTS.key,
             Pref::CompactDensity => browser_core::prefs::COMPACT.key,
@@ -180,6 +183,9 @@ impl Pref {
 
     /// Every blocking switch is on by default except adult content, which is the user's choice.
     fn default(self) -> bool {
+        if self == Pref::Passwords {
+            return browser_core::passwords::AUTOFILL.default;
+        }
         matches!(
             self,
             Pref::Gestures
@@ -370,7 +376,7 @@ impl Browser {
             if matches!(pref, Pref::AgentProfile | Pref::AgentTabs) {
                 crate::agent::recheck(cx);
             }
-            if matches!(pref, Pref::Gestures | Pref::Passkeys) {
+            if matches!(pref, Pref::Gestures | Pref::Passkeys | Pref::Passwords) {
                 self.apply_view_prefs(cx);
                 crate::shared::others(cx, |b, _, cx| b.apply_view_prefs(cx));
             }
@@ -569,6 +575,14 @@ fn prefs_default_and_roundtrip() {
     assert!(prefs.get(Pref::BlockAds) && prefs.get(Pref::BlockMalware) && prefs.get(Pref::YouTubeAds) && !prefs.get(Pref::BlockAdult));
     assert!(prefs.get(Pref::UpdateChecks) && !prefs.get(Pref::HistoryText) && !prefs.get(Pref::SortDownloads));
     assert!(!prefs.get(Pref::ExtensionsBitwarden) && !prefs.get(Pref::SearchShortcuts) && !prefs.get(Pref::SiteScripts));
+    {
+        assert_eq!(prefs.get(Pref::Passwords), browser_core::passwords::AUTOFILL.default);
+        assert!(!prefs.get(Pref::Passwords));
+        store.set_setting(Pref::Passwords.key(), "on").unwrap();
+        assert!(Prefs::load(&store).get(Pref::Passwords));
+        store.set_setting(Pref::Passwords.key(), "off").unwrap();
+        assert!(!Prefs::load(&store).get(Pref::Passwords));
+    }
     assert_eq!(prefs.get(Pref::Passkeys), browser_core::settings::passkeys(&store), "the switch is the setting every client reads");
     store.set_setting(Pref::Passkeys.key(), "off").unwrap();
     assert!(!Prefs::load(&store).get(Pref::Passkeys) && !browser_core::settings::passkeys(&store));

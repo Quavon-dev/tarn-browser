@@ -3,7 +3,7 @@
 
 /// Link arguments of a dependency do not reach this binary, so engine's Swift shims need them
 /// here too: Swift Concurrency is named through @rpath when linked for a macOS older than 12
-/// (Rust's default), Translation exists only from macOS 15 and FoundationModels from macOS 26.
+/// (`.cargo/config.toml` sets 14), Translation exists only from macOS 15 and FoundationModels from macOS 26.
 fn main() {
     let frameworks: Vec<&str> = [("CARGO_FEATURE_TRANSLATION", "Translation"), ("CARGO_FEATURE_FOUNDATION_MODELS", "FoundationModels")]
         .into_iter()

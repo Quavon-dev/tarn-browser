@@ -1,0 +1,138 @@
+// SPDX-FileCopyrightText: The Tarn contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The app switch is global. The vault identifier is private to the saved profile,
+//! even if two profiles share cookies. No accounts or passwords go into Store.
+use shield::ShieldLevel;
+use store::{Id, Store};
+use uuid::Uuid;
+
+use crate::{Core, WebsiteData};
+
+pub const AUTOFILL: crate::prefs::Switch = crate::prefs::Switch { key: "local_password_autofill", default: false };
+pub const NOTE: &str = "Suggest saved logins in WebKit. Tarn asks for Touch ID or your Mac password before it fills one. Stored in this Mac’s Keychain.";
+
+/// What decides whether a tab may offer saved logins at all.
+pub struct Tab {
+    pub enabled: bool,
+    pub private: bool,
+    /// An agent's own window or profile, or a tab of the user's it controls.
+    pub agent: bool,
+    /// The level of the page shown; `None` for the tab's view, which checks each page itself.
+    pub level: Option<ShieldLevel>,
+}
+
+impl Tab {
+    pub fn offers_logins(&self) -> bool {
+        self.enabled && !self.private && !self.agent && self.level != Some(ShieldLevel::Lockdown)
+    }
+}
+
+pub fn vault(store: &Store, id: Id, create: bool) -> Option<String> {
+    let profile = store.profile(id).ok()?;
+    if profile.is_private || profile.is_dev {
+        return None;
+    }
+    // Never adopt an experimental local_vault.<rowid> setting. A recycled
+    // SQLite rowid cannot establish ownership of an older Keychain service.
+    let token = match store.password_vault(id).ok()? {
+        Some(token) => token,
+        None if create => {
+            store.bind_password_vault(id, &Uuid::new_v4().to_string()).ok()?;
+            store.password_vault(id).ok()??
+        }
+        None => return None,
+    };
+    canonical(&token).then_some(token)
+}
+
+impl<D: WebsiteData> Core<D> {
+    /// Whether logins may be imported into `vault`, by the rule of every import (`import_target`).
+    pub fn imports_logins(&self, vault: &str) -> bool {
+        let owns = |id| self.disk.password_vault(id).is_ok_and(|token| token.as_deref() == Some(vault));
+        self.disk.profiles().unwrap_or_default().iter().any(|p| owns(p.id) && self.import_target(false, p.id).is_ok())
+    }
+}
+
+fn canonical(token: &str) -> bool {
+    Uuid::parse_str(token).is_ok_and(|uuid| uuid.to_string() == token)
+}
+
+pub fn retired(store: &Store) -> Vec<String> {
+    store.retired_password_vaults().unwrap_or_default().into_iter().filter(|token| canonical(token)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tab_offers_logins_only_when_on_below_lockdown_and_neither_private_nor_an_agents() {
+        for enabled in [false, true] {
+            for private in [false, true] {
+                for agent in [false, true] {
+                    for level in [None, Some(ShieldLevel::Standard), Some(ShieldLevel::Strict), Some(ShieldLevel::Lockdown)] {
+                        let expected = (enabled, private, agent) == (true, false, false) && level != Some(ShieldLevel::Lockdown);
+                        assert_eq!(Tab { enabled, private, agent, level }.offers_logins(), expected);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn separate_vaults_even_when_the_website_store_is_shared() {
+        let s = Store::open_in_memory().unwrap();
+        let a = s.create_profile("A", "shared", false).unwrap().id;
+        let b = s.create_profile("B", "separate", false).unwrap().id;
+        s.set_setting(&crate::shared_key(b), "shared").unwrap();
+        let mut effective = s.profile(b).unwrap();
+        crate::share_store(&s, &mut effective);
+        assert_eq!(s.profile(a).unwrap().data_store_uuid, effective.data_store_uuid);
+        let dev = crate::profiles::dev_space(&s, "dev").unwrap().profile_id;
+        assert!(vault(&s, dev, true).is_none());
+        let p = s.create_profile("P", "private", true).unwrap().id;
+        assert!(vault(&s, p, true).is_none());
+        assert!(vault(&s, a, false).is_none());
+        let first = vault(&s, a, true).unwrap();
+        assert_eq!(vault(&s, a, false).as_deref(), Some(first.as_str()));
+        assert_ne!(first, vault(&s, b, true).unwrap());
+        s.reset_profile(a, "Home").unwrap();
+        assert!(vault(&s, a, false).is_none());
+        let next = vault(&s, a, true).unwrap();
+        assert_ne!(first, next);
+        assert_eq!(retired(&s), [first.as_str()]);
+        s.forget_retired_password_vault(&first).unwrap();
+        assert!(retired(&s).is_empty());
+        s.delete_profile(a).unwrap();
+        assert_eq!(retired(&s), [next]);
+        assert!(vault(&s, b, false).is_some());
+    }
+
+    #[test]
+    fn logins_are_imported_only_into_a_profile_that_keeps_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = crate::TestCore::open(dir.path(), false);
+        let normal = core.disk.profiles().unwrap()[0].id;
+        let lockdown = core.disk.create_profile("L", "uuid-l", false).unwrap().id;
+        let sharing = core.disk.create_profile("S", "uuid-s", false).unwrap().id;
+        core.disk.set_setting(&crate::shared_key(sharing), "uuid-l").unwrap();
+        let [normal_vault, lockdown_vault, sharing_vault] = [normal, lockdown, sharing].map(|id| vault(&core.disk, id, true).unwrap());
+        assert!(core.imports_logins(&normal_vault) && core.imports_logins(&lockdown_vault) && core.imports_logins(&sharing_vault));
+        core.disk.set_profile_shield_level(lockdown, ShieldLevel::Lockdown).unwrap();
+        assert!(core.imports_logins(&normal_vault));
+        assert!(!core.imports_logins(&lockdown_vault) && !core.imports_logins(&sharing_vault), "Lockdown chosen while the file was picked");
+        core.disk.reset_profile(normal, "Home").unwrap();
+        assert!(!core.imports_logins(&normal_vault), "a retired vault");
+    }
+
+    #[test]
+    fn never_adopt_an_unbound_rowid_setting() {
+        let s = Store::open_in_memory().unwrap();
+        let id = s.create_profile("B", "new", false).unwrap().id;
+        let old = Uuid::new_v4().to_string();
+        s.set_setting(&format!("local_vault.{id}"), &old).unwrap();
+        assert!(vault(&s, id, false).is_none());
+        assert_ne!(vault(&s, id, true).unwrap(), old);
+    }
+}

@@ -35,6 +35,22 @@ Reference: `crates/engine/src/chromium` (Windows: one Chromium profile per store
 - [ ] iOS — the same in `mobile/app/src/extensions.rs`
 - [ ] Android — the same in `mobile/app/src/extensions.rs`
 
+### Local password suggestions (2026-12-20)
+
+What it does: click a login field, or run Fill Password from the command palette, and approve a
+saved login, or add one. Settings offers a per-profile import from Safari. Off by default. See
+`docs/local-passwords.md`.
+Shared API: `browser_core::passwords` (vaults), `engine::logins` (origins, usernames and the export
+reader), `browser_core::palette::Command::FillPassword` with `State::passwords`.
+Reference: `crates/app/src/settings/privacy.rs`, `crates/app/src/passwords.rs`,
+`crates/engine/src/passwords.swift`.
+
+- [x] macOS WebKit
+- [ ] macOS Chromium and Windows — CEF integration and secure account storage
+- [ ] Linux — integrate WebKitGTK and the system secret service
+- [ ] iOS — native credential picker and storage
+- [ ] Android — native credential picker and storage
+
 ### Hide Toolbar (2026-12-10)
 
 What it does: with the address field above the page and the sidebar shown, the bar above the page

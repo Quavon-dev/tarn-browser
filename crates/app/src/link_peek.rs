@@ -448,7 +448,7 @@ impl Browser {
         self.store(private).set_tab_web_engine(tab.id, web_engine).ok();
         let key = TabKey { private, id: tab.id };
         let view = view.rehost(&host, self.sink(key));
-        self.view_prefs(&view);
+        self.view_prefs(key, &view, cx);
         self.views.insert(key, Rc::new(view));
         self.pages.entry(key).or_default().store = store;
         self.sync_inspectable(key);

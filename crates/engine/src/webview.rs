@@ -499,8 +499,17 @@ impl WebView {
         set_passkey_preferences(&prefs, on);
     }
 
+    pub fn set_passwords(&self, vault: Option<&str>, palette: &[f32]) {
+        crate::passwords::configure(&self.view, &self._delegate, vault, palette);
+    }
+
+    pub fn open_passwords(&self) {
+        crate::passwords::show(&self.view);
+    }
+
     pub fn set_visible(&self, visible: bool) {
         if !visible {
+            crate::passwords::dismiss(&self.view);
             self.exit_fullscreen();
         }
         self.view.setHidden(!visible);
@@ -711,6 +720,9 @@ impl WebView {
     }
 
     pub fn set_agent_gate(&self, gate: Option<crate::agent_scripts::Gate>) {
+        if gate.is_some() {
+            self.set_passwords(None, &[]);
+        }
         *objc2::DefinedClass::ivars(&*self._delegate).agent_gate.borrow_mut() = gate;
     }
 
@@ -1149,6 +1161,7 @@ impl WebView {
 
 impl Drop for WebView {
     fn drop(&mut self) {
+        self.set_passwords(None, &[]);
         for key in OBSERVED {
             // SAFETY: removes the observations added in `new`/`adopt` while both objects are alive.
             unsafe { self.view.removeObserver_forKeyPath(&self._delegate, &NSString::from_str(key)) };

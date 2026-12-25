@@ -176,6 +176,40 @@ impl SettingsWindow {
             None => " Needs the filter lists, which this build does not download.".into(),
         };
         let on = |pref| s.prefs.get(pref);
+        #[cfg(target_os = "macos")]
+        let passwords = {
+            let enabled = on(Pref::Passwords);
+            let mut list = group().child(self.pref_row(true, Pref::Passwords, "AutoFill passwords", browser_core::passwords::NOTE, enabled, cx));
+            if let Some((false, id)) = target.filter(|_| s.profile.as_ref().is_some_and(|p| !p.is_dev && !p.is_private))
+                && (enabled || browser_core::passwords::vault(&crate::shared::core(cx).disk, id, false).is_some())
+            {
+                let imports = enabled && crate::shared::core(cx).import_target(false, id).is_ok();
+                let action = |import: bool| {
+                    cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, _, cx| {
+                        if saved_profile(&this.browser, cx) != Some(id) {
+                            return;
+                        }
+                        let core = crate::shared::core(cx);
+                        let Some(vault) = browser_core::passwords::vault(&core.disk, id, core.pref(Pref::Passwords)) else { return };
+                        let allowed = move |vault: &str| core.pref(Pref::Passwords) && core.imports_logins(vault);
+                        if !import {
+                            engine::passwords::manage(&vault, allowed);
+                        } else if allowed(&vault) {
+                            engine::passwords::import(&vault, allowed);
+                        }
+                    })
+                };
+                list = list.child(last_row(
+                    row(false)
+                        .child(text_block("Saved passwords", profile_name.clone()))
+                        .child(button("password-manage", "Manage…", false).on_click(action(false)))
+                        .children(imports.then(|| button("password-import", "Import from Safari…", false).on_click(action(true)))),
+                ));
+            }
+            Some(div().child(section("Passwords")).child(list).into_any_element())
+        };
+        #[cfg(windows)]
+        let passwords: Option<AnyElement> = None;
         let blocking = group()
             .child(self.pref_row(
                 true,
@@ -327,9 +361,14 @@ impl SettingsWindow {
                 button("delete-profile", "Delete…", false).on_click(cx.listener(move |this, _, window, cx| {
                     let Some((private, id)) = target else { return };
                     let question = format!("Delete everything in the profile \u{201C}{delete_name}\u{201D}?");
-                    let detail = "Its spaces, tabs, history, cookies, site data and site settings are deleted. This cannot be undone.";
+                    let detail = "This deletes spaces, tabs, history, cookies, saved passwords, site data and site settings. This cannot be undone.";
+                    let shown = browser_core::profiles::identity(crate::shared::core(cx).store(private), id);
                     this.ask(&question, Some(detail), &["Delete Everything"], window, cx, move |this, _, cx| {
-                        this.with_browser(cx, |b, w, cx| b.delete_profile_data(private, id, w, cx))
+                        if browser_core::profiles::identity(crate::shared::core(cx).store(private), id) == shown {
+                            this.with_browser(cx, |b, w, cx| b.delete_profile_data(private, id, w, cx))
+                        } else {
+                            this.in_main(cx, |b, _, cx| b.show_toast(browser_core::profiles::CHANGED, None, cx))
+                        }
                     });
                 })),
             ));
@@ -408,6 +447,7 @@ impl SettingsWindow {
                         .into_any_element()
                 }),
             ))].into_iter().flatten().collect(), cx))
+            .children(passwords)
             .child(section("Your data"))
             .child(data)
             .child(note(s.notice.clone().unwrap_or_else(|| {

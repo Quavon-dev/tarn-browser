@@ -24,6 +24,10 @@ All notable changes to Tarn are documented in this file. The format is based on
   site, submit forms, act where password or payment fields hold values and upload files without
   asking, until the session ends or you press Ask Again. Private and Lockdown pages stay out of
   reach and it still never types passwords.
+- macOS: Password AutoFill in WebKit tabs. Turn on AutoFill passwords in Settings › Protection to
+  choose a saved login at a field or with Fill Password in the command palette, create a password
+  or import a Safari export. Logins stay in this Mac's Keychain, and each fill asks for Touch ID or
+  your login password.
 - Agents get `fill_form` to fill several fields in one call, `hover`, which sends hover events for
   menus a page's scripts open (menus shown only by CSS `:hover` stay closed), and key presses with
   modifiers and more keys (`Shift+Tab`, `Control+Enter`, Home, End, Space, Delete, single
@@ -61,6 +65,8 @@ All notable changes to Tarn are documented in this file. The format is based on
   that video unless it is muted (#244).
 - Linux: the first page after a restart loads sooner, because Tarn keeps the compiled filter lists
   instead of compiling them at every start.
+- macOS, Windows: confirming a question about deleting a profile acts only on that profile, also when
+  another window deleted it and made a new one meanwhile.
 - macOS: Bitwarden's Safari extension no longer keeps WebKit busy while Tarn does not recognise it
   as Bitwarden's own or Bitwarden integration is off (#259).
 - macOS: Tarn recognises Bitwarden's Safari extension from the Mac App Store, so with Bitwarden

@@ -10,6 +10,17 @@ is at https://tarnbrowser.com/privacy.
 
 ## What stays on your device
 
+On macOS, Settings › Protection › AutoFill passwords is off by default.
+If enabled, a native menu can list saved usernames for the current HTTPS origin. A selected
+login is filled only after device owner authentication. The site can read the filled values.
+A local Keychain item holds each saved password, with the site and username as metadata. Other apps
+running under your account can read that metadata without asking you, so they can see for which
+sites you saved a login and under which name; the password itself stays protected by the Keychain.
+Switching off suggestions leaves saved logins in place. Manage can remove them.
+Deleting the profile or choosing Delete Everything also requests removal of its saved logins.
+If Keychain is unavailable, the items can remain on the Mac until Tarn retries at startup.
+The file selected for import remains on disk. Delete the unencrypted export after use.
+
 History (and, only if you turn on Settings › Browsing › Search the text of visited pages, up to 4 KB
 of each visited page's text), cookies, cache, open tabs, permissions, downloads, favicons, settings,
 how often and when each shortcut tip was shown, your snippets, your notes, the quick links you add to the start page (their names and addresses), the assistant chats you had (your questions, its answers and the addresses of the pages you attached, without query, fragment or sign-in parts, kept so content from a site you later put in Lockdown can be removed), and the Shield card's counters (tracking parameters removed, pages upgraded to HTTPS, local-network

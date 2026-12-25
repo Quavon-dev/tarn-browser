@@ -935,9 +935,12 @@ impl Browser {
             let message = format!(
                 "Delete the space “{name}”? It is the last space of the profile “{owner}”, so the profile is deleted with it: its spaces, tabs and history, and its cookies and website data unless another profile shares them.{sign_ins} This cannot be undone."
             );
+            let shown = browser_core::profiles::identity(&self.core.disk, profile);
             return self.confirm(&message, window, cx, move |b, window, cx| {
-                if b.model.still_deletes(&asked) {
+                if b.model.still_deletes(&asked) && browser_core::profiles::identity(&b.core.disk, profile) == shown {
                     b.delete_profile(profile, window, cx);
+                } else {
+                    b.show_toast(browser_core::profiles::CHANGED, None, cx);
                 }
             });
         }
@@ -960,7 +963,7 @@ impl Browser {
 
     pub(crate) fn apply_view_prefs(&self, cx: &gpui::App) {
         for (key, view) in &self.views {
-            self.view_prefs(view);
+            self.view_prefs(*key, view, cx);
             crate::agent::gate_view(*key, view, cx);
         }
         if let Some(peek) = &self.link_peek.view {
@@ -968,7 +971,12 @@ impl Browser {
         }
     }
 
-    pub(crate) fn view_prefs(&self, view: &engine::WebView) {
+    pub(crate) fn view_prefs(&self, key: TabKey, view: &engine::WebView, cx: &gpui::App) {
+        if cfg!(target_os = "macos") {
+            let profile = self.profile_of(key).filter(|_| self.offers_logins(key, None, cx));
+            let vault = profile.and_then(|id| browser_core::passwords::vault(&self.core.disk, id, true));
+            view.set_passwords(vault.as_deref(), &crate::settings::password_colours());
+        }
         view.set_gestures(self.pref(Pref::Gestures));
         view.set_passkeys(self.pref(Pref::Passkeys) && self.model.agent_profile.is_none());
         if self.agent_gate.is_some() {

@@ -2,3 +2,6 @@
 # SQLite's macOS allocator sizes blocks through malloc_default_zone(), which changes when
 # Chromium's PartitionAlloc loads; with this it keeps its own size header instead.
 LIBSQLITE3_FLAGS = { value = "SQLITE_WITHOUT_ZONEMALLOC", force = true }
+# The oldest macOS Tarn runs on (packaging/Info.plist). Rust's default of 11 links Swift Concurrency
+# as @rpath, which a crate that only depends on engine does not resolve, so it would not start.
+MACOSX_DEPLOYMENT_TARGET = "14.0"

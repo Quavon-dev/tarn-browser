@@ -921,7 +921,8 @@ define_class!(
         }
 
         #[unsafe(method(webView:didStartProvisionalNavigation:))]
-        fn did_start_provisional(&self, _web_view: &WKWebView, navigation: Option<&WKNavigation>) {
+        fn did_start_provisional(&self, web_view: &WKWebView, navigation: Option<&WKNavigation>) {
+            crate::passwords::dismiss(web_view);
             let id = navigation_id(navigation);
             self.ivars().provisional.set(Some(id));
             self.ivars().certificates.borrow_mut().next_page();

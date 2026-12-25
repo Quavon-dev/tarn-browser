@@ -290,7 +290,7 @@ impl Browser {
         });
         view.set_corner_radius(page_corner());
         view.set_dark(!ui::theme::Theme::is_light());
-        self.view_prefs(&view);
+        self.view_prefs(key, &view, cx);
         crate::agent::gate_view(key, &view, cx);
         self.views.insert(key, view.clone());
         self.pages.entry(key).or_default().store = store;

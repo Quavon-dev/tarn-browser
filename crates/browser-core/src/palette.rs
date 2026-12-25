@@ -161,9 +161,10 @@ pub enum Command {
     SidebarCalendar,
     OpenSnippets,
     SeparateSignIns,
+    FillPassword,
 }
 
-pub const COMMANDS: [(&str, &str, Command); 110] = [
+pub const COMMANDS: [(&str, &str, Command); 111] = [
     ("Settings", "preferences options", Command::Settings),
     ("Open File\u{2026}", "local disk html pdf image text document view", Command::OpenFile),
     ("New Tab Group", "group", Command::NewGroup),
@@ -274,6 +275,7 @@ pub const COMMANDS: [(&str, &str, Command); 110] = [
     ("Calendar in Sidebar", "events today meetings agenda schedule", Command::SidebarCalendar),
     ("Open Snippets", "library text expansion templates signature edit", Command::OpenSnippets),
     ("Keep This Space's Sign-Ins Separate", "space cookies site data account login container isolate share with its profile", Command::SeparateSignIns),
+    ("Fill Password\u{2026}", "autofill login username sign in saved key", Command::FillPassword),
 ];
 
 impl Command {
@@ -327,6 +329,8 @@ pub struct State {
     pub calendar: bool,
     /// The space keeps cookies and site data of its own.
     pub separate: bool,
+    /// The tab shown takes saved logins: they are on, and its engine and profile can fill them.
+    pub passwords: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -377,6 +381,7 @@ impl State {
             Reader | SaveForLater | CopyLink | CopyCleanLink | CopyMarkdownLink | CopyTitle | ShowQrCode | Share | SavePdf | ZapElement | BookmarkTab
             | TakeScreenshot | DuplicateTab | PictureInPicture => tab,
             CaptureArea | CaptureElement | CaptureFullPage | InsertSnippet | ViewSource => tab && !self.no_page,
+            FillPassword => tab && !self.no_page && !self.private && self.passwords,
             Measure => tab && !self.no_page && self.developer,
             ToggleInspector | MoveInspector => tab && !self.no_page && self.inspector,
             _ => true,
@@ -616,6 +621,11 @@ mod tests {
         assert!(!names("measure", State::default()).contains(&"Measure".to_owned()), "only with the developer tools on");
         assert_eq!(names("measure", State { developer: true, ..State::default() })[0], "Measure");
         assert!(names("inspector", State::default()).is_empty(), "the inspector only where it may attach");
+        let passwords = State { passwords: true, ..State::default() };
+        assert_eq!(names("fill password", passwords.clone()), ["Fill Password\u{2026}"]);
+        for state in [State::default(), State { no_page: true, ..passwords.clone() }, State { private: true, ..passwords }] {
+            assert!(names("fill password", state).is_empty(), "only where a saved login can be filled");
+        }
         assert!(names("inspector", State { developer: true, ..State::default() }).is_empty(), "the developer tools do not decide it here");
         assert_eq!(names("show inspector", State { inspector: true, ..State::default() })[0], "Show or Hide Inspector");
         assert!(

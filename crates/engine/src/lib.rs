@@ -17,8 +17,11 @@ pub mod foundation_models;
 pub mod handover;
 pub mod lifecycle;
 pub mod listen;
+pub mod logins;
 pub mod nav_policy;
 pub mod page_scripts;
+#[cfg(target_os = "macos")]
+pub mod passwords;
 pub mod qr;
 pub mod reader;
 pub mod request_filter;
