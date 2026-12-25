@@ -28,7 +28,7 @@ pub const DEFAULT_SCHEDULE: Schedule = Schedule { days: 0, start: 9, end: 17 };
 
 /// What the question before deleting a space says about its sign-ins; empty when it shares its profile's.
 pub fn delete_note(space: &store::Space) -> &'static str {
-    if space.data_store_uuid.is_some() { " The space's own sign-ins and site data are deleted too, once no window torn off it uses them." } else { "" }
+    if space.data_store_uuid.is_some() { " The space's own sign-ins and site data are deleted too, once no page or download uses them." } else { "" }
 }
 
 /// The question before a space goes back to its profile's sign-ins.
