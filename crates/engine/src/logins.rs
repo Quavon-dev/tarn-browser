@@ -190,10 +190,6 @@ mod tests {
         export(text.as_bytes()).map(|e| (e.logins.into_iter().map(|(account, password)| (account, password.to_string())).collect(), e.skipped))
     }
 
-    fn login(account: &str, password: &str) -> (String, String) {
-        (account.to_owned(), password.to_owned())
-    }
-
     #[test]
     fn a_login_belongs_to_one_https_origin() {
         for (address, expected) in [
@@ -289,18 +285,21 @@ mod tests {
                     z,http://example.test/,three,x,,\r\n\
                     z,https://example.test/,t,,,\r\n\r\n\
                     z,https://other.invalid/,,no-name,,";
-        let expected =
-            vec![login("https://example.test one", "a,\"b"), login("https://example.test:9443 two", "тест"), login("https://other.invalid ", "no-name")];
+        let expected = vec![
+            ("https://example.test one".to_owned(), "a,\"b".to_owned()),
+            ("https://example.test:9443 two".to_owned(), "тест".to_owned()),
+            ("https://other.invalid ".to_owned(), "no-name".to_owned()),
+        ];
         assert_eq!(read(&format!("\u{feff}{HEADER}{rows}")), Ok((expected.clone(), 2)));
         assert_eq!(read(&format!("{HEADER}{rows}").replace("\r\n", "\n")), Ok((expected, 2)));
         for separator in [";", "\t"] {
             let text =
                 "url,username,password\nhttps://a.test,u,\"p,;\"\n".replacen(',', separator, 2).replace("test,u,", &format!("test{separator}u{separator}"));
-            assert_eq!(read(&text), Ok((vec![login("https://a.test u", "p,;")], 0)));
+            assert_eq!(read(&text), Ok((vec![("https://a.test u".to_owned(), "p,;".to_owned())], 0)));
         }
         assert_eq!(read(HEADER), Ok((vec![], 0)));
         let long = "ж€a".repeat(600);
-        assert_eq!(read(&format!("{HEADER}x,https://a.test,u,{long},,\n")), Ok((vec![login("https://a.test u", &long)], 0)));
+        assert_eq!(read(&format!("{HEADER}x,https://a.test,u,{long},,\n")), Ok((vec![("https://a.test u".to_owned(), long)], 0)));
     }
 
     #[test]
@@ -322,7 +321,7 @@ mod tests {
 
     #[test]
     fn columns_are_found_by_name_or_in_apples_order() {
-        let one = Ok((vec![login("https://a.test u", "p")], 0));
+        let one = Ok((vec![("https://a.test u".to_owned(), "p".to_owned())], 0));
         assert_eq!(read("password,url,username\np,https://a.test,u"), one);
         assert_eq!(read("Название,Сайт,Имя пользователя,Пароль\nx,https://a.test,u,p"), one);
         assert_eq!(read("Titel,URL,Benutzername,Passwort,Notizen,OTPAuth\nx,https://a.test,u,p,,"), one);
