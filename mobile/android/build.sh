@@ -12,12 +12,11 @@ OUT=build/tarn
 
 mkdir -p "$OUT/jni/arm64-v8a" "$OUT/assets"
 
-if [ ! -f "$OUT/nsh-classes.jar" ]; then
-    curl -fsSL -o "$OUT/nsh-embed-android.zip" "$EMBED_URL"
-    echo "$EMBED_SHA256  $OUT/nsh-embed-android.zip" | shasum -a 256 -c -
-    unzip -p "$OUT/nsh-embed-android.zip" nsh-embed-android/nsh.aar > "$OUT/nsh.aar"
-    unzip -p "$OUT/nsh.aar" classes.jar > "$OUT/nsh-classes.jar"
-fi
+verify() { echo "$EMBED_SHA256  $OUT/nsh-embed-android.zip" | shasum -a 256 -c -; }
+verify >/dev/null 2>&1 || curl -fsSL -o "$OUT/nsh-embed-android.zip" "$EMBED_URL"
+verify
+unzip -p "$OUT/nsh-embed-android.zip" nsh-embed-android/nsh.aar > "$OUT/nsh.aar"
+unzip -p "$OUT/nsh.aar" classes.jar > "$OUT/nsh-classes.jar"
 
 (cd "$APP_DIR" && nsh package --target android --abi arm64-v8a)
 rm -rf "$OUT/apk" "$OUT/assets"
