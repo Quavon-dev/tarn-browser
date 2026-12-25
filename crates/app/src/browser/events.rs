@@ -1272,7 +1272,7 @@ impl Browser {
         self.clear_chromium_site(&rt.own_store, &host);
         let stores: Vec<_> = if cfg!(windows) { rt.data_of(self.space_store(key).as_deref()).into_iter().collect() } else { rt.stores().collect() };
         let limited = stores.len() < rt.stores().count();
-        let space = self.model.space_of(&self.core, key).filter(|_| limited).map(|s| s.space.name.clone());
+        let space = self.model.stored_space(&self.core, key).filter(|_| limited).map(|s| s.space.name.clone());
         let this = cx.entity().downgrade();
         let async_cx = cx.to_async();
         let cleared = host.clone();
