@@ -1222,7 +1222,9 @@ final class TarnWebView implements NshComponent {
         Page current = top;
         if (current != null && Objects.equals(loadSeq, appliedSeq)) {
             loadUrl = current.url();
-            loadOpener = isWeb(loadUrl) ? loadUrl : null;
+            // A router's own name never counts as a local page, so such a page is no opener of itself.
+            boolean opens = isWeb(loadUrl) && !Native.intoPrivateNetwork(loadUrl, loadUrl, false, levelFor(loadUrl));
+            loadOpener = opens ? loadUrl : null;
             loadFile = isFile(loadUrl) && fileFolder != null;
         }
         tearDown();
