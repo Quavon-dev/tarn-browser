@@ -182,6 +182,13 @@ fn a_sleeping_tab_keeps_its_address_title_and_file_when_it_is_moved_or_closed() 
     a.close_tab(awake);
     let (_, closed) = a.model.closed_tabs.pop(&a.model.spaces).unwrap();
     assert_eq!((closed.tabs[0].url.as_str(), closed.tabs[0].title.as_str()), ("https://new.test/", ""), "never the title of the page before");
+
+    let loading = a.new_tab("https://slow.test/").unwrap();
+    a.core.disk.update_tab_page(loading.id, "https://slow.test/", "Slow").unwrap();
+    a.model.reload_space(&a.core);
+    a.close_tab(loading);
+    let (_, closed) = a.model.closed_tabs.pop(&a.model.spaces).unwrap();
+    assert_eq!(closed.tabs[0].title, "Slow", "the saved title while its page has none yet");
 }
 
 #[test]
