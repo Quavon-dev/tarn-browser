@@ -142,6 +142,10 @@ pub fn level_action(url: &str, site: i32, view: i32, from_shell: bool) -> i32 {
     }
 }
 
+pub fn remade_level(held: i32, before: i32, now: i32) -> i32 {
+    nav_policy::remade_level(level(held), level(before), level(now)) as i32
+}
+
 pub fn into_private_network(target: &str, from: Option<&str>, user_started: bool, level_index: i32) -> bool {
     let Ok(target) = Url::parse(target) else {
         return true;
@@ -295,6 +299,7 @@ mod tests {
         assert_eq!(level_action("https://a.test/", 2, 0, true), REBUILD);
         assert_eq!(level_action("http://a.test/", 1, 0, false), BLOCK_INSECURE);
         assert_eq!(level_action("not a url", 0, 0, true), BLOCK_INSECURE);
+        assert_eq!((remade_level(2, 0, 0), remade_level(2, 2, 0), remade_level(0, 0, 1)), (2, 0, 1));
         assert_eq!(level(-1), ShieldLevel::Lockdown, "an unknown level is the strictest");
         assert_eq!(level(7), ShieldLevel::Lockdown);
     }

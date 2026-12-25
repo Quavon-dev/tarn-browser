@@ -67,7 +67,7 @@ impl Browser {
 
     pub fn save_space(&mut self, draft: &SpaceDraft) -> bool {
         let profiles = self.core.disk.profiles().unwrap_or_default();
-        let id = match draft.save(&self.core.disk, self.core.store(draft.private), &self.model.spaces, &profiles) {
+        let id = match self.core.save_space(draft, &self.model.spaces, &profiles) {
             Ok(id) => id,
             Err(Unsaved::Invalid) => return false,
             Err(Unsaved::Failed(_)) => {
@@ -76,6 +76,9 @@ impl Browser {
             }
         };
         self.model.reload_spaces(&self.core);
+        if draft.separation().is_some() {
+            self.store_changed(id);
+        }
         if draft.editing.is_none()
             && let Some(ix) = self.model.spaces.iter().position(|s| s.private == draft.private && s.space.id == id)
         {
@@ -83,6 +86,22 @@ impl Browser {
         }
         self.follow_space_theme();
         true
+    }
+
+    /// Loads the tabs of a space again in the store it uses since it was saved.
+    fn store_changed(&mut self, id: Id) {
+        let Some(profile) = self.model.spaces.iter().find(|s| !s.private && s.space.id == id).map(|s| s.space.profile_id) else { return };
+        self.sync_shared();
+        self.settle_stores();
+        crate::extensions::stores_changed(profile);
+    }
+
+    /// Lets go of the website data stores no space uses any more; the window's next update empties them.
+    pub fn settle_stores(&mut self) {
+        for store in self.core.take_retired_stores() {
+            self.released.extend(store.open.map(|(data, _)| data.key));
+            self.retired.push(store.uuid);
+        }
     }
 
     pub fn duplicate_tabs(&self) -> Vec<TabKey> {
@@ -118,7 +137,7 @@ impl Browser {
     pub(super) fn burn(&mut self) {
         let keys = self.model.burner_tabs(&self.core);
         let profile = self.model.burner.and_then(|space| self.model.spaces.iter().find(|s| s.private && s.space.id == space)).map(|s| s.space.profile_id);
-        if let Some(rt) = profile.and_then(|p| self.core.profiles.borrow().get(&(true, p)).map(|rt| rt.data.key.burner())) {
+        if let Some(rt) = profile.and_then(|p| self.core.profiles.borrow().get(&(true, p)).map(|rt| rt.data().key.burner())) {
             self.released.push(rt);
         }
         for key in keys {

@@ -5,6 +5,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use browser_core::ext_package;
+use browser_core::space_card::SpaceDraft;
 use browser_core::tarn_ext::router::IDLE;
 use engine::tarn_ext::FrameNav;
 use serde_json::json;
@@ -640,6 +641,16 @@ fn cookies_are_read_through_a_view_and_filtered_by_the_router() {
     let effects = background_call(&mut s, 11, "cookies.getAll", json!([{}]), now);
     let (key, args) = command(&effects, COOKIES).expect("the jar is read through a view of the profile");
     assert_eq!((key, args["op"].as_str()), (s.tab, Some("read")));
+    let data = |s: &Setup, space: Option<&str>| s.shell.core.profiles.borrow()[&(false, s.profile)].data_of(space).unwrap().store_id();
+    assert_eq!(args["store"], json!(data(&s, None)));
+    let request = args["request"].clone();
+    let draft = SpaceDraft { separate: true, ..s.shell.space_draft(Some(s.shell.model.space_ix)) };
+    assert!(s.shell.save_space(&draft));
+    let own = s.shell.model.current_space().unwrap().space.data_store_uuid.clone();
+    let effects = background_call(&mut s, 12, "cookies.getAll", json!([{}]), now);
+    let (key, args) = command(&effects, COOKIES).expect("a tab with sign-ins of its own still carries the call");
+    assert_eq!((key, &args["store"]), (s.tab, &json!(data(&s, None))), "the jar stays the profile's");
+    assert_ne!(args["store"], json!(data(&s, own.as_deref())));
     let cookie = |domain: &str| engine::cookies::Cookie {
         name: "id".into(),
         value: "1".into(),
@@ -652,7 +663,7 @@ fn cookies_are_read_through_a_view_and_filtered_by_the_router() {
         expires: None,
         partitioned: false,
     };
-    let jar = json!({"request": args["request"], "jar": [cookie("shop.test").to_json(), cookie("bank.test").to_json()]});
+    let jar = json!({"request": request, "jar": [cookie("shop.test").to_json(), cookie("bank.test").to_json()]});
     let read = background_events(&s.shell.event(s.tab, COOKIES, &jar, 3));
     let listed = read.iter().find(|r| r["id"] == 11).expect("the call ends")["result"].as_array().cloned().unwrap();
     assert_eq!(listed.iter().map(|c| c["domain"].as_str().unwrap()).collect::<Vec<_>>(), ["shop.test"], "only a granted host's cookies");

@@ -831,12 +831,17 @@ impl Browser {
     pub fn move_to_space(&mut self, key: TabKey, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tab) = self.model.tab(key).cloned().filter(|_| self.model.same_profile(&self.core, key, ix)) else { return };
         let url = self.tab_url(key).unwrap_or(tab.url);
+        let opened_file = self.pages.get(&key).and_then(|p| p.opened_file.clone());
         let was_active = self.discard_tab(key, cx);
+        if opened_file.is_some() {
+            self.pages.entry(key).or_default().opened_file = opened_file;
+        }
         self.model.move_to_space(&self.core, key, ix, &url);
         self.reload_space();
         if was_active {
             self.pick_active(window, cx);
         }
+        Self::sync_other_windows(cx);
         cx.notify();
     }
 
@@ -865,7 +870,13 @@ impl Browser {
         cx.notify();
     }
 
-    fn confirm(&mut self, message: &str, window: &mut Window, cx: &mut Context<Self>, then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static) {
+    pub(crate) fn confirm(
+        &mut self,
+        message: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) {
         let answer = window.prompt(PromptLevel::Warning, message, None, &["Delete", "Cancel"], cx);
         cx.spawn_in(window, async move |this, cx| {
             if answer.await == Ok(0) {
@@ -914,24 +925,28 @@ impl Browser {
     }
 
     fn confirm_delete_space(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(space) = self.model.spaces.get(ix).filter(|_| self.model.can_delete_space(ix)) else { return };
-        let (private, id) = (space.private, space.space.id);
+        // Checked again on confirming: another window may have changed what goes with the space.
+        let Some(asked) = self.model.deletion(ix) else { return };
+        let space = &self.model.spaces[ix];
         let name = ui::text::bounded_title(&space.space.name);
-        if let Some(profile) = self.model.profile_deleted_with(ix) {
+        let sign_ins = browser_core::space_card::delete_note(&space.space);
+        if let Some(profile) = asked.profile {
             let owner = self.core.disk.profile(profile).map(|p| ui::text::bounded_title(&p.name)).unwrap_or_default();
             let message = format!(
-                "Delete the space “{name}”? It is the last space of the profile “{owner}”, so the profile is deleted with it: its spaces, tabs and history, and its cookies and website data unless another profile shares them. This cannot be undone."
+                "Delete the space “{name}”? It is the last space of the profile “{owner}”, so the profile is deleted with it: its spaces, tabs and history, and its cookies and website data unless another profile shares them.{sign_ins} This cannot be undone."
             );
-            // Asked again on confirming: another window may have added a space to the profile.
             return self.confirm(&message, window, cx, move |b, window, cx| {
-                let ix = b.model.spaces.iter().position(|s| (s.private, s.space.id) == (private, id));
-                if ix.and_then(|ix| b.model.profile_deleted_with(ix)) == Some(profile) {
+                if b.model.still_deletes(&asked) {
                     b.delete_profile(profile, window, cx);
                 }
             });
         }
-        let message = format!("Delete the space “{name}” and all its tabs?");
-        self.confirm(&message, window, cx, move |b, window, cx| b.delete_space(private, id, window, cx));
+        let message = format!("Delete the space “{name}” and all its tabs?{sign_ins}");
+        self.confirm(&message, window, cx, move |b, window, cx| {
+            if b.model.still_deletes(&asked) {
+                b.delete_space(asked.private, asked.space, window, cx);
+            }
+        });
     }
 
     pub fn delete_space(&mut self, private: bool, id: Id, window: &mut Window, cx: &mut Context<Self>) {

@@ -29,6 +29,7 @@ pub mod translation;
 #[cfg(target_os = "linux")]
 pub mod trim;
 pub mod view_policy;
+pub mod windows_shortcuts;
 
 #[cfg(target_os = "macos")]
 mod biometrics;

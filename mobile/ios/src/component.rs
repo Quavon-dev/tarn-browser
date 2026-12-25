@@ -145,7 +145,10 @@ pub struct Inner {
     pub(crate) root: Retained<UIView>,
     pub(crate) props: RefCell<Props>,
     pub(crate) built: RefCell<Option<Built>>,
-    level_dirty: Cell<bool>,
+    /// The levels before the first change to them or the store that the view does not show yet.
+    old_levels: RefCell<Option<Levels>>,
+    /// The next load keeps the level of its view, which may be above its site's own.
+    keeps_level: Cell<bool>,
     safe_browsing_dirty: Cell<bool>,
     loaded_seq: Cell<u64>,
     scheduled: Cell<bool>,
@@ -234,11 +237,11 @@ impl Inner {
         let load = props.load.clone().filter(|(_, seq)| *seq != self.loaded_seq.get());
         let target = match &load {
             Some((url, _)) => Some(url.clone()),
-            None if self.level_dirty.get() || self.safe_browsing_dirty.get() => self.web().and_then(|w| w.current_url()).map(|u| u.to_string()),
+            None if self.old_levels.borrow().is_some() || self.safe_browsing_dirty.get() => self.web().and_then(|w| w.current_url()).map(|u| u.to_string()),
             None => None,
         };
         let Some(raw) = target else {
-            self.level_dirty.set(false);
+            self.old_levels.take();
             self.safe_browsing_dirty.set(false);
             let stale = self
                 .built
@@ -259,7 +262,11 @@ impl Inner {
             }
             return self.emit("failed", json!({ "url": raw, "message": "This is not a web address." }));
         };
-        let kept = self.built.borrow().as_ref().filter(|b| load.is_none() && !self.level_dirty.get() && b.profile == props.profile).map(|b| b.level);
+        let kept = self.built.borrow().as_ref().filter(|_| load.is_none()).and_then(|b| match self.old_levels.borrow().as_ref() {
+            None if b.profile == props.profile => Some(b.level),
+            Some(old) if b.profile != props.profile => Some(nav_policy::remade_level(b.level, old.level(&url), props.site(&url))),
+            _ => None,
+        });
         let level = kept.unwrap_or_else(|| props.site(&url));
         if level != ShieldLevel::Lockdown && crate::tarn_ext::loads_held(&props.profile) {
             return;
@@ -272,18 +279,23 @@ impl Inner {
             let Some(list) = stores::rule_list(level) else { return self.compile(level, load.map(|(_, seq)| seq)) };
             self.build(&props.profile, level, &list, props.safe_browsing_off);
         } else if load.is_none() {
-            self.level_dirty.set(false);
+            self.old_levels.take();
             self.safe_browsing_dirty.set(false);
             return;
         }
-        self.level_dirty.set(false);
+        self.old_levels.take();
         self.safe_browsing_dirty.set(false);
         let opener = load.as_ref().and(props.opener.as_deref()).and_then(|o| Url::parse(o).ok());
         let file = if load.is_none() { self.opened_files.borrow().contains(&url) } else { props.file };
         if let Some((_, seq)) = load {
             self.loaded_seq.set(seq);
         }
+        self.keeps_level.set(kept.is_some());
         self.load(&url, opener, file);
+    }
+
+    fn levels_change(&self, props: &Props) {
+        self.old_levels.borrow_mut().get_or_insert_with(|| props.levels());
     }
 
     fn apply_active(&self, active: bool) {
@@ -308,7 +320,7 @@ impl Inner {
         if let Some(seq) = seq {
             self.loaded_seq.set(seq);
         }
-        self.level_dirty.set(false);
+        self.old_levels.take();
         self.safe_browsing_dirty.set(false);
         self.emit("failed", json!({ "url": null, "message": format!("Shield's rules could not be compiled: {message}") }));
     }
@@ -525,7 +537,10 @@ impl Inner {
         if self.listed(&url, true, from_shell, download) {
             return WKNavigationActionPolicy::Cancel;
         }
-        let site = self.props.borrow().verdict(&url);
+        let mut site = self.props.borrow().verdict(&url);
+        if from_shell && self.keeps_level.take() {
+            site.level = site.level.max(view);
+        }
         let policy = site.level.max(view).policy();
         let user_started = (from_shell && opener.is_none()) || history;
         // Only the user's own Back or Forward asks to send a form again; a page's `history.back()` cannot.
@@ -803,17 +818,23 @@ impl NativeComponent for TarnWebView {
             match name {
                 "profile" => {
                     let profile = text();
-                    self.0.level_dirty.set(self.0.level_dirty.get() || props.profile != profile);
+                    if props.profile != profile {
+                        self.0.levels_change(&props);
+                    }
                     props.profile = profile;
                 }
                 "level" => {
                     let level = ShieldLevel::parse(&text()).unwrap_or(ShieldLevel::Lockdown);
-                    self.0.level_dirty.set(self.0.level_dirty.get() || props.level != level);
+                    if props.level != level {
+                        self.0.levels_change(&props);
+                    }
                     props.level = level;
                 }
                 "levels" => {
                     let levels = value.cloned().unwrap_or(Value::Null);
-                    self.0.level_dirty.set(self.0.level_dirty.get() || props.levels != levels);
+                    if props.levels != levels {
+                        self.0.levels_change(&props);
+                    }
                     props.levels = levels;
                     if let Some(built) = self.0.built.borrow_mut().as_mut().filter(|b| b.levels != props.levels()) {
                         built.levels = props.levels();
@@ -1002,7 +1023,8 @@ pub(crate) fn inner(context: ComponentContext) -> Rc<Inner> {
         root: crate::page_root::PageRoot::view(mtm, weak.clone()),
         props: RefCell::new(Props::default()),
         built: RefCell::new(None),
-        level_dirty: Cell::new(false),
+        old_levels: RefCell::new(None),
+        keeps_level: Cell::new(false),
         safe_browsing_dirty: Cell::new(false),
         loaded_seq: Cell::new(0),
         scheduled: Cell::new(false),

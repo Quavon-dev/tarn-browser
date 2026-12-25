@@ -465,6 +465,14 @@ fn space_dots(ui: Ui) -> View {
     tarn_nsh_shared::sidebar::space_dots(dots, more, pick, open)
 }
 
+pub(super) fn separate_mark(ui: Ui) -> AnyElement {
+    use browser_core::space_card::SEPARATE_MARK;
+    dynamic(move || {
+        let mark = || tarn_nsh_shared::sidebar::separate_mark().tooltip(controls::tip(SEPARATE_MARK, Placement::Top));
+        ui.snap.with(|s| s.separate).then(mark)
+    })
+}
+
 fn space_switcher(ui: Ui) -> nsh_base::ButtonElement {
     let name = move || ui.snap.with(|s| s.space_name.clone());
     let open = move || {
@@ -482,6 +490,7 @@ fn space_switcher(ui: Ui) -> nsh_base::ButtonElement {
             private.then(|| view().text_color(Theme::warning()).child(icons::icon(if burner { icons::FLAME } else { icons::HAND }, 14.)))
         }))
         .child(text(name).text_size(px(13.)).text_color(Theme::text()).truncate())
+        .child(separate_mark(ui))
         .child(view().text_color(Theme::muted()).child(icons::icon(icons::CHEVRON_UP, 12.)))
 }
 

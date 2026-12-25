@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use browser_core::profiles::{self, NewProfile};
-use browser_core::tabs::TabKey;
+use browser_core::tabs::{Deletion, TabKey};
 use store::{Id, Profile};
 
 use super::Browser;
@@ -62,12 +62,13 @@ impl Browser {
         for key in keys {
             self.forget_tab(key);
         }
+        self.settle_stores();
         crate::extensions::unload(id, &deleted.own_store);
         browser_core::ext_package::remove_tree(&self.extensions_root.join(id.to_string())).ok();
         if let Some(rt) = self.core.profiles.borrow_mut().remove(&(false, id))
             && !deleted.still_used
         {
-            self.released.push(rt.data.key);
+            self.released.extend(rt.into_stores().map(|data| data.key));
         }
         self.favicons.forget(&(false, id));
         self.core.wiped_at.borrow_mut().remove(&(false, id));
@@ -92,16 +93,15 @@ impl Browser {
         }
     }
 
-    /// Deletes the space, or with its profile's last space the profile (`Model::profile_deleted_with`),
-    /// only as the user was told (`profile`): nothing when that changed since.
-    pub fn delete_space_or_profile(&mut self, key: SpaceKey, profile: Option<Id>) {
-        let ix = self.model.spaces.iter().position(|s| (s.private, s.space.id) == key);
-        if ix.map(|ix| self.model.profile_deleted_with(ix)) != Some(profile) {
+    /// Deletes the space, or with its profile's last space the profile, only as the user was told
+    /// (`Model::deletion`): nothing when that changed since.
+    pub fn delete_space_or_profile(&mut self, asked: &Deletion) {
+        if !self.model.still_deletes(asked) {
             return;
         }
-        match profile {
+        match asked.profile {
             Some(profile) => drop(self.delete_profile(profile)),
-            None => self.delete_space(key),
+            None => self.delete_space((asked.private, asked.space)),
         }
     }
 
@@ -110,11 +110,12 @@ impl Browser {
         for key in keys {
             self.forget_tab(key);
         }
+        self.settle_stores();
         self.after_removal(next.unwrap_or(0));
     }
 
     fn after_removal(&mut self, fallback: usize) {
-        self.close_orphan_mini_window();
+        self.close_orphan_peek();
         if self.model.current_space().is_some() {
             self.model.reload_space(&self.core);
         } else {

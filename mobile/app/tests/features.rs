@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: The Tarn contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use browser_core::tabs::TabKey;
+use browser_core::tabs::{Deletion, TabKey};
 use browser_core::toast::Tone;
 use serde_json::{Value, json};
 use store::Schedule;
@@ -263,9 +263,11 @@ fn deleting_a_profiles_last_space_deletes_the_profile() {
     let ix = shell.model.space_ix;
     let profile = shell.model.profile_deleted_with(ix).expect("the profile's last space");
     let store = shell.profile_props().unwrap().profile;
-    shell.delete_space_or_profile(false, space.space.id, None);
+    let asked = shell.model.deletion(ix).unwrap();
+    assert_eq!((asked.space, asked.profile), (space.space.id, Some(profile)));
+    shell.delete_space_or_profile(&Deletion { profile: None, ..asked.clone() });
     assert!(shell.core.disk.profiles().unwrap().iter().any(|p| p.id == profile), "nothing happens unless the user was told");
-    shell.delete_space_or_profile(false, space.space.id, Some(profile));
+    shell.delete_space_or_profile(&asked);
     assert!(shell.core.disk.profiles().unwrap().iter().all(|p| p.id != profile));
     assert!(shell.model.current_space().is_some_and(|s| s.space.profile_id != profile));
     assert!(shell.views().iter().all(|v| v.profile != store), "its pages are gone");
@@ -464,6 +466,199 @@ fn a_playing_video_floats_while_its_tab_is_away_and_comes_back_with_it() {
     shell.set_choice(browser_core::prefs::AUTO_PICTURE_IN_PICTURE, false);
     shell.new_tab(None);
     assert!(command(&shell.settle_pip(), "pictureInPicture").is_none(), "the switch off leaves the video in its page");
+}
+
+#[test]
+fn a_video_floats_beside_a_paused_one_only_once_its_page_said_it_plays() {
+    let (_dir, mut shell) = open();
+    visit(&mut shell, "https://video.test/", "Video");
+    let key = active(&shell);
+    shell.settle_pip();
+    let leave = |shell: &mut TestShell, media: &str| {
+        shell.activate(key);
+        shell.settle_pip();
+        shell.new_tab(None);
+        let asked = shell.settle_media(Some(key));
+        let media_seq = seq(command(&asked, "readMedia").unwrap());
+        let left = shell.settle_pip();
+        let pip_seq = seq(command(&left, "pictureInPicture").unwrap());
+        shell.event(key, "mediaState", &json!({ "seq": media_seq, "url": "https://video.test/", "text": media }), 3);
+        shell.event(key, "pictureInPicture", &json!({ "seq": pip_seq, "url": "https://video.test/", "text": "paused" }), 3)
+    };
+    assert!(leave(&mut shell, r#"{"playing":false,"title":""}"#).is_empty(), "everything is paused");
+    assert!(leave(&mut shell, "").is_empty(), "nothing is audible");
+    let again = leave(&mut shell, r#"{"playing":true,"title":""}"#);
+    let args = command(&again, "pictureInPicture").expect("one video plays beside a paused one");
+    assert_eq!((&args["mode"], &args["playing"]), (&json!("enter"), &json!(true)));
+}
+
+/// `key` leaves the screen: the requests its page still has to answer, for its media and to float its video.
+fn leave(shell: &mut TestShell, key: TabKey) -> (u64, u64) {
+    shell.activate(key);
+    shell.settle_pip();
+    shell.new_tab(None);
+    let asked = shell.settle_media(Some(key));
+    let left = shell.settle_pip();
+    (seq(command(&asked, "readMedia").unwrap()), seq(command(&left, "pictureInPicture").unwrap()))
+}
+
+#[test]
+fn a_video_floats_beside_a_paused_one_also_when_its_media_is_answered_last() {
+    let (_dir, mut shell) = open();
+    let url = "https://video.test/";
+    visit(&mut shell, url, "Video");
+    let key = active(&shell);
+    let paused = |shell: &mut TestShell, seq: u64| shell.event(key, "pictureInPicture", &json!({ "seq": seq, "url": url, "text": "paused" }), 3);
+    let media = |shell: &mut TestShell, seq: u64, playing: bool| {
+        let text = json!({ "playing": playing, "title": "" }).to_string();
+        let effects = shell.event(key, "mediaState", &json!({ "seq": seq, "url": url, "text": text }), 3);
+        command(&effects, "pictureInPicture").map(|args| args["playing"].clone())
+    };
+
+    let (media_seq, pip_seq) = leave(&mut shell, key);
+    assert!(paused(&mut shell, pip_seq).is_empty(), "its media is not answered yet");
+    assert_eq!(media(&mut shell, media_seq, true), Some(json!(true)));
+
+    shell.activate(key);
+    shell.settle_pip();
+    let polled = seq(command(&shell.poll_media(), "readMedia").unwrap());
+    assert_eq!(media(&mut shell, polled, false), None);
+    let (media_seq, pip_seq) = leave(&mut shell, key);
+    paused(&mut shell, pip_seq);
+    assert_eq!(media(&mut shell, media_seq, false), None, "everything is paused");
+    let pressed = shell.press_media(browser_core::media::Control::PlayPause);
+    assert_eq!(media(&mut shell, seq(command(&pressed, "readMedia").unwrap()), true), None, "what plays only later stays in its page");
+
+    let polled = seq(command(&shell.poll_media(), "readMedia").unwrap());
+    media(&mut shell, polled, false);
+    let (media_seq, pip_seq) = leave(&mut shell, key);
+    paused(&mut shell, pip_seq);
+    shell.activate(key);
+    assert_eq!(media(&mut shell, media_seq, true), None, "its tab is on screen again");
+
+    let polled = seq(command(&shell.poll_media(), "readMedia").unwrap());
+    media(&mut shell, polled, false);
+    let (media_seq, pip_seq) = leave(&mut shell, key);
+    paused(&mut shell, pip_seq);
+    shell.event(key, "committed", &json!({ "url": url, "title": "Video" }), 4);
+    assert_eq!(media(&mut shell, media_seq, true), None, "another document");
+}
+
+#[test]
+fn an_answer_the_last_document_still_owed_says_nothing_of_the_next() {
+    let (_dir, mut shell) = open();
+    let url = "https://video.test/";
+    visit(&mut shell, url, "Video");
+    let key = active(&shell);
+    let (media_seq, pip_seq) = leave(&mut shell, key);
+    shell.event(key, "committed", &json!({ "url": url, "title": "Video" }), 4);
+    shell.event(key, "mediaState", &json!({ "seq": media_seq, "url": url, "text": r#"{"playing":true,"title":""}"# }), 4);
+    shell.event(key, "pictureInPicture", &json!({ "seq": pip_seq, "url": url, "text": "pip" }), 4);
+    assert!(shell.poll_media().is_empty(), "the mini-player shows nothing of it");
+    shell.activate(key);
+    let back = shell.settle_pip().iter().any(|e| matches!(e, Effect::Command(k, "pictureInPicture", args) if *k == key && args["mode"] == "exit"));
+    assert!(!back, "no video of it to take back");
+    shell.new_tab(None);
+    let pip_seq = seq(command(&shell.settle_pip(), "pictureInPicture").unwrap());
+    let again = shell.event(key, "pictureInPicture", &json!({ "seq": pip_seq, "url": url, "text": "paused" }), 5);
+    assert_eq!(command(&again, "pictureInPicture"), None);
+}
+
+#[test]
+fn no_video_floats_beside_a_paused_one_once_the_switch_is_off() {
+    let url = "https://video.test/";
+    for media_first in [true, false] {
+        let (_dir, mut shell) = open();
+        visit(&mut shell, url, "Video");
+        let key = active(&shell);
+        let (media_seq, pip_seq) = leave(&mut shell, key);
+        let mut answers = [
+            ("mediaState", json!({ "seq": media_seq, "url": url, "text": r#"{"playing":true,"title":""}"# })),
+            ("pictureInPicture", json!({ "seq": pip_seq, "url": url, "text": "paused" })),
+        ];
+        if !media_first {
+            answers.reverse();
+        }
+        shell.event(key, answers[0].0, &answers[0].1, 3);
+        shell.set_choice(browser_core::prefs::AUTO_PICTURE_IN_PICTURE, false);
+        let effects = shell.event(key, answers[1].0, &answers[1].1, 3);
+        assert_eq!(command(&effects, "pictureInPicture"), None, "media first: {media_first}");
+    }
+}
+
+#[test]
+fn what_a_page_said_of_its_media_ends_with_its_document() {
+    let (_dir, mut shell) = open();
+    let url = "https://video.test/";
+    visit(&mut shell, url, "Video");
+    let key = active(&shell);
+    for (same_document, asked_again) in [(true, true), (false, false)] {
+        let (media_seq, _) = leave(&mut shell, key);
+        shell.event(key, "mediaState", &json!({ "seq": media_seq, "url": url, "text": r#"{"playing":true,"title":""}"# }), 3);
+        shell.activate(key);
+        shell.settle_pip();
+        shell.event(key, "committed", &json!({ "url": url, "title": "Video", "sameDocument": same_document }), 4);
+        let (_, pip_seq) = leave(&mut shell, key);
+        let again = shell.event(key, "pictureInPicture", &json!({ "seq": pip_seq, "url": url, "text": "paused" }), 5);
+        assert_eq!(command(&again, "pictureInPicture").is_some(), asked_again, "same document: {same_document}");
+    }
+}
+
+#[test]
+fn only_the_pane_with_the_focus_of_a_split_left_is_asked_for_its_media() {
+    let (_dir, mut shell) = open();
+    shell.set_wide(true);
+    visit(&mut shell, "https://video.test/", "Video");
+    let video = active(&shell);
+    shell.new_tab(None);
+    visit(&mut shell, "https://b.test/", "B");
+    let b = active(&shell);
+    let away = shell.new_tab(None).unwrap();
+    shell.activate(video);
+    shell.split_with(b);
+    assert_eq!((active(&shell), shell.visible_tabs()), (b, vec![video, b]));
+    shell.settle_pip();
+    shell.activate(away);
+    let mut left = shell.settle_media(Some(b));
+    left.extend(shell.settle_pip());
+    let asked = |name: &str| -> Vec<TabKey> {
+        left.iter()
+            .filter_map(|e| match e {
+                Effect::Command(k, n, _) if *n == name => Some(*k),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!((asked("readMedia"), asked("pictureInPicture")), (vec![b], vec![video, b]));
+}
+
+#[test]
+fn only_the_tab_the_mini_player_shows_playing_is_polled() {
+    let (_dir, mut shell) = open();
+    let mut left_playing = |url: &str, pip: bool| {
+        visit(&mut shell, url, "Media");
+        let key = active(&shell);
+        let (media_seq, _) = leave(&mut shell, key);
+        let text = json!({ "playing": true, "title": "", "pip": pip }).to_string();
+        shell.event(key, "mediaState", &json!({ "seq": media_seq, "url": url, "text": text }), 3);
+        key
+    };
+    let video = left_playing("https://video.test/", true);
+    let other = left_playing("https://other.test/", true);
+    let polled = shell.poll_media();
+    assert!(polled.iter().all(|e| !matches!(e, Effect::Command(k, ..) if *k == other)), "a video in Picture in Picture beside it is not");
+    let answer = |shell: &mut TestShell, seq: u64, pip: bool| {
+        let text = json!({ "playing": true, "title": "", "pip": pip, "back": true }).to_string();
+        shell.event(video, "mediaState", &json!({ "seq": seq, "url": "https://video.test/", "text": text }), 3);
+    };
+    answer(&mut shell, seq(command(&polled, "readMedia").unwrap()), false);
+    assert_eq!(active(&shell), video, "back in its page, its tab shows");
+
+    let (media_seq, _) = leave(&mut shell, video);
+    answer(&mut shell, media_seq, true);
+    let polled = seq(command(&shell.poll_media(), "readMedia").unwrap());
+    answer(&mut shell, polled, false);
+    assert_ne!(active(&shell), video, "at most once a minute");
 }
 
 #[test]
@@ -794,7 +989,7 @@ fn a_burner_tab_has_its_own_store_keeps_no_records_and_is_released_when_burned()
     shell.enter_private();
     let private = shell.views()[0].profile.clone();
     assert!(!shell.in_burner(), "leaving the burner burns it");
-    assert!(shell.core.profiles.borrow().values().all(|rt| !burner.ends_with(rt.data.store_id().trim_start_matches("private:"))), "its store is released");
+    assert!(shell.core.profiles.borrow().values().all(|rt| !burner.ends_with(rt.data().store_id().trim_start_matches("private:"))), "its store is released");
     assert_ne!(burner.trim_start_matches("burner:"), private.trim_start_matches("private:"));
     shell.close_private();
 
@@ -1430,4 +1625,37 @@ fn auto_hide_hides_the_sidebar_and_turning_it_off_brings_it_back() {
     drop(shell);
     let shell = TestShell::open(dir.path());
     assert!(!shell.sidebar_open, "a shown sidebar starts hidden again while it hides automatically");
+}
+
+#[test]
+fn a_space_keeps_its_own_sign_ins_until_that_is_switched_off() {
+    let (dir, mut shell) = open();
+    let store = |shell: &TestShell| shell.views().iter().find(|v| Some(v.key) == shell.model.active).unwrap().profile.clone();
+    let profile = store(&shell);
+    let mut draft = shell.space_draft(Some(shell.model.space_ix));
+    draft.separate = true;
+    assert!(shell.save_space(&draft));
+    let own = store(&shell);
+    assert_ne!(own, profile);
+    let mut second = shell.space_draft(None);
+    second.separate = true;
+    assert!(shell.save_space(&second));
+    let other = store(&shell);
+    assert!(other != own && other != profile);
+    assert!(shell.core.disk.space_stores(shell.profile_id().unwrap()).unwrap().contains(&other));
+    let mut draft = shell.space_draft(Some(0));
+    draft.separate = false;
+    assert!(shell.save_space(&draft));
+    assert_eq!(browser_core::profiles::retired_stores(&shell.core.disk), shell.retired, "its store is listed until it is deleted");
+    assert_eq!(shell.retired, [own]);
+    shell.switch_space(0);
+    assert_eq!(store(&shell), profile);
+    drop(shell);
+    let mut shell = TestShell::open(dir.path());
+    assert_eq!(browser_core::profiles::retired_stores(&shell.core.disk), shell.retired, "a launch retries and keeps it listed");
+    assert!(add_profile(&mut shell, "Banking"));
+    let banking = shell.profile_id().unwrap();
+    let store = shell.core.disk.profile(banking).unwrap().data_store_uuid;
+    assert!(shell.delete_profile(banking) && shell.retired.contains(&store));
+    assert_eq!(browser_core::profiles::retired_stores(&shell.core.disk), shell.retired);
 }

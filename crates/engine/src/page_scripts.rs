@@ -599,9 +599,10 @@ pub enum PipMode {
 }
 
 const PIP_ENTER_PICK: &str = "document.pictureInPictureElement || videos.some(shown) ? 'open' : videos.find(v => !v.paused && !v.ended && !v.muted && v.volume > 0 && v.videoWidth > 0 && v.clientWidth >= 200 && v.clientHeight >= 200)";
-const PIP_ENTER: &str = r"try { await video.requestPictureInPicture(); return 'pip'; } catch (e) {}
+const PIP_ENTER: &str = r"try { await video.requestPictureInPicture(); window.tarnPip = video; return 'pip'; } catch (e) {}
             if (!video.disablePictureInPicture && video.webkitSupportsPresentationMode && video.webkitSupportsPresentationMode('picture-in-picture')) {
                 video.webkitSetPresentationMode('picture-in-picture');
+                window.tarnPip = video;
                 return 'pip';
             }
             return 'refused';";
@@ -683,7 +684,7 @@ pub fn split_address(done: impl Fn(String, String) + 'static) -> impl Fn(String)
 /// The furthest one `MediaCommand::SeekBy` moves, in seconds either way.
 pub const MEDIA_SEEK_MAX: f64 = 3600.;
 
-/// What the shell asks of the page's first audible media element.
+/// What the shell asks of the element `media_state_script` reads.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum MediaCommand {
     Play,
@@ -691,23 +692,30 @@ pub enum MediaCommand {
     SeekBy(f64),
 }
 
-/// The first audible media element of the top document: playing, else paused after it started.
-const MEDIA_PICK: &str = r"const media = [...document.querySelectorAll('video, audio')].slice(0, 200);
+/// The top document's audible video in Picture in Picture, else its first audible media element:
+/// playing, else paused after it started.
+const MEDIA_PICK: &str = r"const all = [...document.querySelectorAll('video, audio')], media = all.slice(0, 200);
             const audible = m => !m.muted && m.volume > 0 && m.readyState > 0 && !m.ended;
-            const m = media.find(m => audible(m) && !m.paused) || media.find(m => audible(m) && m.currentTime > 0);
-            if (!m) return '';
+            const floats = m => document.pictureInPictureElement === m || m.webkitPresentationMode === 'picture-in-picture';
+            const m = all.find(m => floats(m) && audible(m)) || media.find(m => audible(m) && !m.paused) || media.find(m => audible(m) && m.currentTime > 0);
             ";
 
-/// Answers the first audible media element as JSON `{playing, title, duration, position}`, with
-/// the media session's title, else the document's; empty when there is none. It only reads: no
-/// artwork is fetched. An async function body for the engine's isolated world.
+/// Answers the page's media as JSON `{playing, title, duration, position, audible, pip, back}`: the
+/// element `MEDIA_PICK` finds, not `audible` without one, with the media session's title, else the
+/// document's; `pip` while any element is in Picture in Picture, muted, ended or loading ones too;
+/// and `back` whether the last one a read or `PIP_ENTER` saw there plays on. No artwork is fetched.
+/// An async function body for the engine's isolated world, on Android the page's, which keeps that
+/// element between runs and nothing where none was there.
 pub fn media_state_script() -> String {
     format!(
-        r"{MEDIA_PICK}const meta = navigator.mediaSession && navigator.mediaSession.metadata;
+        r"{MEDIA_PICK}const floating = all.find(floats);
+            if (floating) window.tarnPip = floating;
+            const was = window.tarnPip;
+            const meta = navigator.mediaSession && navigator.mediaSession.metadata;
             const time = v => Number.isFinite(v) && v >= 0 ? v : null;
             const title = String((meta && meta.title) || document.title || '').slice(0, {});
-            const pip = document.pictureInPictureElement === m || m.webkitPresentationMode === 'picture-in-picture';
-            return JSON.stringify({{ playing: !m.paused, title: title.toWellFormed ? title.toWellFormed() : title, duration: time(m.duration), position: time(m.currentTime), pip }});",
+            return JSON.stringify({{ playing: !!m && !m.paused, title: title.toWellFormed ? title.toWellFormed() : title, duration: time(m && m.duration), position: time(m && m.currentTime),
+                audible: !!m, pip: !!floating, back: !!was && !was.paused && !was.ended }});",
         crate::view_policy::MAX_TITLE
     )
 }
@@ -723,7 +731,7 @@ pub fn media_command_script(command: MediaCommand) -> String {
             format!("m.currentTime = Math.max(0, Math.min(Number.isFinite(m.duration) ? m.duration : Infinity, m.currentTime + ({by})));")
         }
     };
-    format!("{MEDIA_PICK}{action}\n            return '';")
+    format!("{MEDIA_PICK}if (!m) return '';\n            {action}\n            return '';")
 }
 
 /// The one host Tarn's Meet script runs on (S37).
@@ -983,6 +991,72 @@ mod tests {
         let ready = picture_in_picture_ready_script();
         assert!(ready.contains("document.pictureInPictureElement || videos.some(shown) ? 'open'") && ready.contains("return 'ready'"));
         assert!(!ready.contains("requestPictureInPicture") && !ready.contains("webkitSetPresentationMode('picture-in-picture')"));
+    }
+
+    /// `cargo test -p engine a_floating_video -- --ignored`.
+    #[test]
+    #[ignore = "needs node"]
+    fn a_floating_video_is_read_and_controlled_before_other_audio() {
+        let check = r#"
+            let window = {};
+            const run = (body, list, floating) => new Function('document', 'navigator', 'window', 'return (async () => {' + body + '})()')(
+                { querySelectorAll: () => list, pictureInPictureElement: floating || null, title: 'Page' }, {}, window);
+            const media = more => ({ muted: false, volume: 1, readyState: 4, ended: false, paused: false, currentTime: 9, duration: 90, pause() { this.paused = true; }, ...more });
+            (async () => {
+                const [, state, pause, enter] = process.argv;
+                const read = async (list, floating) => { const a = await run(state, list, floating); if (!a) return 'none'; const m = JSON.parse(a); return [m.playing, m.pip, m.position, m.audible, m.back].join(); };
+                const [song, film] = [media({ currentTime: 1 }), media({ currentTime: 2 })];
+                const out = [await read([song, film], film)];
+                await run(pause, [song, film], film);
+                out.push(song.paused, film.paused, await read([song, film], film), await read([song, film]));
+                const webkit = media({ currentTime: 3, webkitPresentationMode: 'picture-in-picture' });
+                out.push(await read([song, webkit]), await read([...Array(300).fill(song), webkit]));
+                console.log(out.join(' '));
+                const quiet = [];
+                for (const more of [{ muted: true }, { ended: true }, { readyState: 0 }]) {
+                    window = {};
+                    const film = media({ currentTime: 2, ...more });
+                    quiet.push(await read([film], film), await read([song, film], film));
+                }
+                console.log(quiet.join(' '));
+                const back = [];
+                for (const paused of [false, true]) for (const muted of [false, true]) {
+                    window = {};
+                    const film = media({ currentTime: 2, muted });
+                    await read([song, film], film);
+                    film.paused = paused;
+                    back.push(await read([song, film]), await read([film]));
+                }
+                window = {};
+                back.push(await read([media({ muted: true })]));
+                console.log(back.join(' '));
+                window = {};
+                const unread = [await read([song]), Object.keys(window).length];
+                const video = more => media({ currentTime: 2, videoWidth: 640, clientWidth: 640, clientHeight: 360, requestPictureInPicture: async () => {}, ...more });
+                const older = { requestPictureInPicture: undefined, webkitSupportsPresentationMode: () => true, webkitSetPresentationMode() {} };
+                for (const [more, read_before] of [[{}, true], [older, false]]) for (const paused of [false, true]) {
+                    const [before, film] = [video({ paused: true }), video(more)];
+                    window = {};
+                    if (read_before) await read([before], before);
+                    unread.push(await run(enter, [before, film]));
+                    film.paused = paused;
+                    unread.push(await read([song, before, film]));
+                }
+                console.log(unread.join(' '));
+            })();
+        "#;
+        let scripts = [media_state_script(), media_command_script(MediaCommand::Pause), picture_in_picture_script(PipMode::Enter)];
+        let output = std::process::Command::new("node").args(["-e", check]).args(&scripts).output().expect("node");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            "true,true,2,true,true false true false,true,2,true,false true,false,1,true,false true,true,3,true,true true,true,3,true,true\n\
+             false,true,,false,true true,true,1,true,true false,true,,false,false true,true,1,true,false false,true,,false,true true,true,1,true,true\n\
+             true,false,1,true,true true,false,2,true,true true,false,1,true,true false,false,,false,true \
+             true,false,1,true,false false,false,2,true,false true,false,1,true,false false,false,,false,false false,false,,false,false\n\
+             true,false,1,true,false 0 pip true,false,1,true,true pip true,false,1,true,false pip true,false,1,true,true pip true,false,1,true,false",
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
 
     const HOSTILE_CSS: &str = "</style><script>globalThis.pwned=1</script>\"'`${x}\\\u{2028}\nbody{}";

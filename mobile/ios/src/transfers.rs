@@ -171,6 +171,11 @@ fn emit(origin: &Weak<Inner>, data: Value) {
     }
 }
 
+/// Whether a download of the store is still listed; resuming it opens the store.
+pub(crate) fn uses(store: &str) -> bool {
+    TRANSFERS.with_borrow(|t| t.iter().any(|t| t.props.profile == store))
+}
+
 fn with<T>(id: &str, f: impl FnOnce(&mut Transfer) -> T) -> Option<T> {
     TRANSFERS.with(|t| t.borrow_mut().iter_mut().find(|t| t.id == id).map(f))
 }

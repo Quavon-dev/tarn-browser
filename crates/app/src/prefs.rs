@@ -408,7 +408,7 @@ impl Browser {
                 crate::shared::others(cx, |b, _, cx| b.refresh_open_suggestions(cx));
             }
             if pref == Pref::SortDownloads {
-                self.core.profiles.borrow().values().for_each(|rt| rt.data.set_sort_downloads(on));
+                self.core.profiles.borrow().values().for_each(|rt| rt.stores().for_each(|data| data.set_sort_downloads(on)));
             }
             if pref == Pref::ExtensionsEverySite {
                 let profiles: Vec<_> = self.core.profiles.borrow().keys().filter(|(private, _)| !private).map(|(_, id)| *id).collect();

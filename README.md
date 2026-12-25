@@ -166,7 +166,8 @@ Linux, iOS and Android.
   page, tiles, folders, tab groups, Split View with up to four tabs, link peek and a mini window for
   links from other apps. Unused tabs sleep, and the heaviest background tabs sleep once they use
   over 1 GB.
-- **Spaces,** each with its own name, colour, icon and theme. Hosts can be routed to a space, and
+- **Spaces,** each with its own name, colour, icon and theme. A space can keep its own sign-ins, so
+  you can use two accounts of one site side by side. Hosts can be routed to a space, and
   Share Space… saves a space's pinned tabs and folders as a file, and Share All Spaces… saves every
   space of a profile in one.
 

@@ -12,7 +12,8 @@ Every shell's web view offers the same operations and reports the same events. T
 (`crates/engine/src/events.rs`). The NSH component `tarn.webview` follows the same contract.
 
 **Operations:**
-- create for a profile's data store at a Shield level;
+- create for a profile's data store, or the own one of the tab's space
+  (`ProfileRuntime::data_of`), at a Shield level; none is made where that store is not open;
 - adopt a popup and move to another host (`adopt`, `rehost`);
 - `load`, `back`, `forward`, `reload`, `reload_from_origin`, `stop`;
 - `history_list` and `go_to_history`: the tab's back or forward list, nearest page first, each
@@ -103,10 +104,11 @@ Every shell's web view offers the same operations and reports the same events. T
   into `Core::snippets`, shared by every window, and forgotten by `Core::snippets_changed` after an
   edit, `reset_profile_data` or a shell's profile deletion; it takes the space's `(private, id)` and
   answers none for a private space, whose snippets the store never saves;
-- `selected_text`, `media_state`, `media_command` and `snapshot_rect`: the selection, the first
-  audible media element (read, and play, pause or seek), and a PNG of a rectangle of the visible
-  page or of the whole document. The reads are isolated-world scripts from `engine::page_scripts`
-  that answer empty under Lockdown; `browser_core::page_ops` checks every answer and command
+- `selected_text`, `media_state`, `media_command` and `snapshot_rect`: the selection, the
+  audible media element (read, and play, pause or seek) and the state of a video in Picture in
+  Picture, and a PNG of a rectangle of the visible page or of the whole document. The reads are
+  isolated-world scripts from `engine::page_scripts` that answer empty under Lockdown;
+  `browser_core::page_ops` checks every answer and command
   (`selection`, `MediaState::parse`, `media_command`, `snapshot_area`); components emit only
   `selection_answer` and `media_answer` of a script's answer. NSH components:
   `readSelection` (`selection`), `ping` (`pong`), `readMedia` (`mediaState`), `readKeep` (`pageKeep`), `scrollTo`, `media` and `snapshotRect`
@@ -128,7 +130,8 @@ Every shell's web view offers the same operations and reports the same events. T
   Android draw only the visible page. The window's mini-player is `browser_core::media::Player`:
   shells ask `media_state` of a tab when the engine says it plays (Linux's `playing` event, the
   macOS and Windows background probe), when the user leaves it and after a button press, and
-  again every `media::POLL` only while the shown media plays; its buttons send
+  again every `media::POLL` for the shown one while its media plays; Chromium tabs also for each
+  with a video in Picture in Picture (`media::AutoPip::due`). Its buttons send
   `media::Control::command` (`args` for NSH components). Its title is `text::bounded_title` of the
   page's media title or the tab's title on every client;
 - `meet_chat` and `meet_send`: a Meet call's chat, read with the media while
@@ -143,9 +146,10 @@ Every shell's web view offers the same operations and reports the same events. T
   has no isolated world and runs those scripts in the page world, so a shell must not send it
   `readIconLinks` or `fetchIcon`, and Android shows letter tiles (`docs/mobile-plan.md`);
 - `interaction_state` and `restore_interaction_state`, where the engine has them;
-- Web Inspector availability, fixed when the view is created (macOS and Windows: `inspectable`
-  at creation; NSH: the `inspectable` prop, which Linux applies outside Lockdown views only), and
-  `clear_cache` on the profile's data store (NSH: the `clearCache` command on a view of that
+- Web Inspector availability on macOS and Windows is set at view creation and refreshed against
+  the committed page on navigation and when Developer Tools settings change. NSH uses the
+  `inspectable` prop, which Linux applies outside Lockdown views only.
+- `clear_cache` on the data store the tab uses (NSH: the `clearCache` command on a view of that
   store). Linux's component implements `reloadFromOrigin`, `clearCache` and `readJson` (answered
   by `jsonText`); iOS (WebKit's `reloadFromOrigin`) and Android (one reload with
   `WebSettings.LOAD_NO_CACHE`, back to `LOAD_DEFAULT` when the page finishes, fails or stops) have
@@ -211,6 +215,13 @@ Every shell's web view offers the same operations and reports the same events. T
   page, so a split pane takes the focus. macOS and Windows see the same press through the shell's
   mouse monitor (`engine::menu::EventMonitor::on_mouse_down`);
 - `PageColourChanged`: `page_colour` changed (macOS WebKit, observing `underPageBackgroundColor`);
+- `PictureInPictureReturn`: the user pressed the Picture in Picture window's button back to the tab,
+  so the shell shows the tab with Tarn in front (macOS WebKit: WKUIDelegate's private
+  `_webViewFullscreenMayReturnToInline:`; WebKit keeps the video in that window while the page is
+  hidden, so `media_state` alone never tells). There the shell
+  shows the tab on this event alone. Chromium and iOS (`docs/mobile-plan.md`) send none: the next
+  `media_state` shows the return, for which the shell asks `AutoPip::may_show` and does not raise
+  Tarn;
 - `LinkHovered`: the link under the pointer as the page wrote it, `None` once the pointer leaves it,
   shown through `browser_core::link_status` at the page's bottom-left corner (macOS WebKit:
   WKUIDelegate's private `_webView:mouseDidMoveOverElement:withFlags:userInfo:`; Chromium:

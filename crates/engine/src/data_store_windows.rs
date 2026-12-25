@@ -111,9 +111,9 @@ fn next_shield() -> Rc<ShieldKey> {
     Rc::new(ShieldKey(format!("s:{}", NEXT.fetch_add(1, Ordering::Relaxed))))
 }
 
-/// A store UUID names a folder, so it may hold nothing but letters, digits and dashes.
+/// A store's name is a folder's, so only a hyphenated UUID is one.
 fn valid(uuid: &str) -> bool {
-    !uuid.is_empty() && uuid.len() <= 64 && uuid.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    uuid.len() == 36 && uuid.bytes().enumerate().all(|(i, b)| if matches!(i, 8 | 13 | 18 | 23) { b == b'-' } else { b.is_ascii_hexdigit() })
 }
 
 fn folder(uuid: &str) -> Option<PathBuf> {
@@ -535,7 +535,7 @@ mod tests {
     #[test]
     fn only_plain_uuids_name_a_folder() {
         assert!(super::valid("0b8f3c1e-2d4a-4f6b-9c7d-1e2f3a4b5c6d"));
-        for bad in ["", "..", "a/b", "a\\b", "C:", "a b", &"x".repeat(65)] {
+        for bad in ["", "..", "a/b", "a\\b", "C:", "a b", "CON", "Default", "0b8f3c1e2d4a4f6b9c7d1e2f3a4b5c6d", &"-".repeat(36), &"a".repeat(36)] {
             assert!(!super::valid(bad), "{bad}");
         }
     }
@@ -544,11 +544,12 @@ mod tests {
     fn wiped_stores_go_and_only_plain_names_are_followed() {
         let root = tempfile::tempdir().unwrap();
         let root = root.path();
-        std::fs::create_dir_all(root.join("aa-1/Cache")).unwrap();
+        let gone = "0b8f3c1e-2d4a-4f6b-9c7d-1e2f3a4b5c6d";
+        std::fs::create_dir_all(root.join(gone).join("Cache")).unwrap();
         std::fs::create_dir_all(root.join("keep")).unwrap();
-        std::fs::write(root.join(super::WIPED), "aa-1\n..\nmissing\n").unwrap();
+        std::fs::write(root.join(super::WIPED), format!("{gone}\n..\nkeep\n")).unwrap();
         super::sweep_wiped(root);
-        assert!(!root.join("aa-1").exists());
+        assert!(!root.join(gone).exists());
         assert!(root.join("keep").is_dir() && root.exists());
         assert!(!root.join(super::WIPED).exists());
     }

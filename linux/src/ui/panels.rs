@@ -219,11 +219,14 @@ fn clear_site(ui: Ui, host: &str) -> AnyElement {
     crate::controls::row("Clear site data…", move || {
         let host = host.clone();
         tarn_nsh_shared::controls::confirm(question.clone(), "Its cookies and stored data are deleted.", "Clear", move || {
-            let mut store = None;
-            act(ui, |b| store = b.clear_site(&host));
-            let Some(store) = store else { return };
-            let (cleared, host) = (host.clone(), host.clone());
-            crate::webview::session::clear_site(&store, &host, move |count| act(ui, move |b| b.site_cleared(&cleared, count)));
+            let mut stores = Vec::new();
+            act(ui, |b| stores = b.clear_site(&host));
+            let cleared = host.clone();
+            let done = browser_core::site::summed(stores.len(), move |count| act(ui, move |b| b.site_cleared(&cleared, count)));
+            for store in stores {
+                let done = done.clone();
+                crate::webview::session::clear_site(&store, &host, move |count| done(count));
+            }
         });
     })
     .px_1()

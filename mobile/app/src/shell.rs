@@ -11,7 +11,7 @@ use browser_core::prompts::Prompt;
 use browser_core::space_card::{SpaceDraft, Unsaved};
 use browser_core::split::Splits;
 use browser_core::suggest;
-use browser_core::tabs::{Model, TabKey};
+use browser_core::tabs::{Deletion, Model, TabKey};
 use browser_core::{Core, site::site_host};
 use engine::view_policy::{DEFAULT_LEVEL_KEY, zoom_factor};
 use serde_json::{Value, json};
@@ -181,6 +181,8 @@ pub(crate) type IconAsk = ((bool, Id), String);
 
 pub struct Shell<D: Platform> {
     pub core: Core<D>,
+    /// Website data stores no space or profile uses any more, for the UI to delete.
+    pub retired: Vec<String>,
     pub model: Model,
     pub splits: Splits<TabKey>,
     /// Whether the layout is wide enough to show a split's panes; a phone shows one tab.
@@ -238,6 +240,10 @@ pub struct Shell<D: Platform> {
     /// The chat of a Meet call the mini-player shows (S37).
     pub meet: Option<(TabKey, browser_core::page_ops::MeetChat)>,
     pub(crate) auto_pip: browser_core::media::AutoPip,
+    /// The tabs whose page last answered that an audible element of it plays.
+    pub(crate) audible: std::collections::HashSet<TabKey>,
+    /// The tabs WebKit called paused before their page answered whether something in it plays.
+    pub(crate) pip_paused: std::collections::HashSet<TabKey>,
     pub translation: crate::translate::Translation,
     /// Insert Snippet waiting for its answer: the tab and the request.
     pub inserting: Option<(TabKey, u64)>,
@@ -274,7 +280,7 @@ pub struct Shell<D: Platform> {
     pub icons: engine::favicon::Tracker<(bool, Id), String>,
     pub(crate) opened: PathBuf,
     /// The file each tab opened with Open File: a slept tab loads it again as Open File.
-    opened_files: HashMap<TabKey, String>,
+    pub(crate) opened_files: HashMap<TabKey, String>,
     /// Each profile's certificate exceptions and the sites that had one since launch.
     pub(crate) cert_seen: std::cell::RefCell<HashMap<Id, engine::cert::Exceptions>>,
 }
@@ -287,6 +293,7 @@ impl<D: Platform> Shell<D> {
     pub fn open(dir: &Path) -> Self {
         let core = Core::open(dir, false);
         engine::startup::mark("store open");
+        let retired = core.take_retired_stores().into_iter().map(|s| s.uuid).collect();
         if D::private_process()
             && let Ok(file) = std::fs::File::open(dir.join(LOOKS_FILE))
         {
@@ -311,6 +318,7 @@ impl<D: Platform> Shell<D> {
         browser_core::open_file::clear(&opened);
         let mut shell = Shell {
             core,
+            retired,
             model,
             splits: Splits::default(),
             wide: false,
@@ -353,6 +361,8 @@ impl<D: Platform> Shell<D> {
             player: Default::default(),
             meet: None,
             auto_pip: Default::default(),
+            audible: Default::default(),
+            pip_paused: Default::default(),
             translation: crate::translate::Translation::new(crate::platform::translates()),
             inserting: None,
             snippet_page: None,
@@ -426,7 +436,13 @@ impl<D: Platform> Shell<D> {
     }
 
     pub fn store_id(&self, private: bool, profile_id: Id) -> Option<String> {
-        let id = self.core.profiles.borrow().get(&(private, profile_id)).map(|rt| rt.data.store_id())?;
+        self.store_id_of(private, profile_id, None)
+    }
+
+    /// The store of the profile, or the own one of its space; none, so no page loads, while that
+    /// store is not open.
+    pub(crate) fn store_id_of(&self, private: bool, profile_id: Id, space_store: Option<&str>) -> Option<String> {
+        let id = self.core.profiles.borrow().get(&(private, profile_id)).and_then(|rt| rt.data_of(space_store).map(D::store_id))?;
         let burner = private && self.core.burners.borrow().contains(&profile_id);
         Some(match id.strip_prefix("private:") {
             Some(session) if burner => format!("{BURNER_PREFIX}{session}"),
@@ -500,12 +516,17 @@ impl<D: Platform> Shell<D> {
         let mut keys: Vec<TabKey> = self.model.lifecycle.live().filter(|k| self.model.tab(*k).is_some()).collect();
         keys.sort_by_key(|k| k.id);
         let local = browser_core::devtools::LOCAL_PAGES.on(&self.core.disk) && !cfg!(target_os = "android");
+        let store = |key| {
+            let space = self.model.space_of(&self.core, key)?;
+            Some((key, self.store_id_of(space.private, space.space.profile_id, space.space.data_store_uuid.as_deref())?))
+        };
         keys.into_iter()
-            .map(|key| ViewProps {
+            .filter_map(store)
+            .map(|(key, profile)| ViewProps {
                 key,
                 born: self.model.lifecycle.born(key).unwrap_or_default(),
                 tab: format!("{}{}", if key.private { "p" } else { "n" }, key.id),
-                profile: props.profile.clone(),
+                profile,
                 level: props.level,
                 levels: props.levels.clone(),
                 lists: props.lists.clone(),
@@ -535,7 +556,8 @@ impl<D: Platform> Shell<D> {
     fn open_current_profile(&self) {
         if let Some((private, id)) = self.model.profile() {
             self.core.open_profile(private, id, downloads_sink);
-            if let Some(store) = self.core.profiles.borrow().get(&(private, id)).map(|rt| rt.data.store_id()) {
+            let space_store = self.model.current_space().and_then(|s| s.space.data_store_uuid.as_deref());
+            if let Some(store) = self.core.profiles.borrow().get(&(private, id)).and_then(|rt| rt.data_of(space_store).map(D::store_id)) {
                 crate::platform::warm_up(store);
             }
         }
@@ -562,7 +584,10 @@ impl<D: Platform> Shell<D> {
         if self.external.as_ref().is_some_and(|(k, _)| *k != key) {
             self.external = None;
         }
-        let partners = self.splits.of(key).filter(|_| self.wide).map(|s| s.others(key)).unwrap_or_default();
+        let mut partners = self.splits.partners(key, |pane| self.model.tab(pane).is_some());
+        if !self.wide {
+            partners.clear();
+        }
         let (kept, pages) = (&self.kept, &self.pages);
         let gone = self.model.lifecycle.activate_with_sparing(&partners, key, |t| types_in(kept, pages, t));
         for gone in gone {
@@ -971,7 +996,11 @@ impl<D: Platform> Shell<D> {
         if D::private_process() && !draft.private {
             return false;
         }
-        match draft.save(&self.core.disk, self.core.store(draft.private), &self.model.spaces, &self.profiles()) {
+        let saved = self.core.save_space(draft, &self.model.spaces, &self.profiles());
+        if let (Ok(id), Some(_)) = (&saved, draft.separation()) {
+            self.store_changed(*id);
+        }
+        match saved {
             Ok(id) if draft.editing.is_none() => self.show_space(draft.private, id),
             Ok(_) => {
                 self.model.reload_spaces(&self.core);
@@ -983,6 +1012,37 @@ impl<D: Platform> Shell<D> {
                 self.toast_as(browser_core::toast::Tone::Warning, "The space could not be saved.".into());
                 false
             }
+        }
+    }
+
+    /// Loads the tabs of a space again in the store it uses since it was saved.
+    fn store_changed(&mut self, id: Id) {
+        self.model.reload_spaces(&self.core);
+        let Some(profile) = self.model.spaces.iter().find(|s| !s.private && s.space.id == id).map(|s| s.space.profile_id) else { return };
+        self.model.reload_space(&self.core);
+        self.settle_stores();
+        self.push_extensions(profile);
+        self.leave_unlisted();
+    }
+
+    /// Lets go of the panes and the active tab the space does not list any more.
+    fn leave_unlisted(&mut self) {
+        self.model.leave_moved_panes(&self.core, &mut self.splits, self.model.active);
+        if self.model.active.is_some_and(|k| self.model.tab(k).is_none()) {
+            self.model.active = None;
+            match self.model.pick(|_| false) {
+                Some(key) => self.activate(key),
+                None => drop(self.new_tab(None)),
+            }
+        }
+    }
+
+    /// Empties the website data stores no space or profile uses any more and leaves them to the UI
+    /// to delete; each stays listed until it is gone, so a later launch retries.
+    fn settle_stores(&mut self) {
+        for store in self.core.take_retired_stores() {
+            D::wipe_persistent(&store.uuid);
+            self.retired.push(store.uuid);
         }
     }
 
@@ -998,6 +1058,7 @@ impl<D: Platform> Shell<D> {
     /// Deletes a space and its tabs, unless it is its profile's last (`Model::delete_space`).
     pub fn delete_space(&mut self, private: bool, id: Id) {
         let Some((keys, next)) = self.model.delete_space(&self.core, private, id) else { return };
+        self.settle_stores();
         for key in keys {
             self.forget(key);
         }
@@ -1006,16 +1067,15 @@ impl<D: Platform> Shell<D> {
         }
     }
 
-    /// Deletes the space, or with its profile's last space the profile (`Model::profile_deleted_with`),
-    /// only as the user was told (`profile`): nothing when that changed since.
-    pub fn delete_space_or_profile(&mut self, private: bool, id: Id, profile: Option<Id>) {
-        let ix = self.model.spaces.iter().position(|s| (s.private, s.space.id) == (private, id));
-        if ix.map(|ix| self.model.profile_deleted_with(ix)) != Some(profile) {
+    /// Deletes the space, or with its profile's last space the profile, only as the user was told
+    /// (`Model::deletion`): nothing when that changed since.
+    pub fn delete_space_or_profile(&mut self, asked: &Deletion) {
+        if !self.model.still_deletes(asked) {
             return;
         }
-        match profile {
+        match asked.profile {
             Some(profile) => drop(self.delete_profile(profile)),
-            None => self.delete_space(private, id),
+            None => self.delete_space(asked.private, asked.space),
         }
     }
 
@@ -1047,10 +1107,12 @@ impl<D: Platform> Shell<D> {
         }
         self.drop_extensions(id);
         self.close_link_peek_of(|p| p == (false, id));
-        self.core.profiles.borrow_mut().remove(&(false, id));
         if !deleted.still_used {
             D::wipe_persistent(&deleted.store);
+            browser_core::profiles::set_retired(&self.core.disk, &deleted.store, true);
         }
+        self.settle_stores();
+        self.core.profiles.borrow_mut().remove(&(false, id));
         self.model.reload_spaces(&self.core);
         if self.model.current_space().is_none()
             && let Some(ix) = self.model.spaces.iter().position(Self::shows)
@@ -1087,6 +1149,7 @@ impl<D: Platform> Shell<D> {
         if !changed {
             return;
         }
+        self.settle_stores();
         let gone = self.tabs_gone();
         for key in &gone {
             self.forget(*key);
@@ -1102,15 +1165,7 @@ impl<D: Platform> Shell<D> {
             return;
         }
         self.model.reload_space(&self.core);
-        if self.model.active.is_some_and(|k| gone.contains(&k)) {
-            self.model.active = None;
-            match self.model.pick(|_| false) {
-                Some(key) => self.activate(key),
-                None => {
-                    self.new_tab(None);
-                }
-            }
-        }
+        self.leave_unlisted();
     }
 
     /// Tabs live or asleep whose row another change deleted.
@@ -1294,6 +1349,9 @@ impl<D: Platform> Shell<D> {
         let before = self.store_id(private, id);
         if let Some(rt) = self.core.profiles.borrow_mut().remove(&(private, id)) {
             D::wipe_persistent(&rt.own_store);
+            if !private {
+                self.core.disk.space_stores(id).unwrap_or_default().iter().for_each(|uuid| D::wipe_persistent(uuid));
+            }
         }
         self.open_current_profile();
         if !private {
@@ -1405,6 +1463,7 @@ impl<D: Platform> Shell<D> {
             self.notice = Some("A burner tab does not open pop-ups.".into());
             return;
         }
+        let same_store = self.model.same_store(&self.core, opener);
         let fresh = Url::parse(url).ok().filter(|u| link && browser_core::extensions::store_install(u).is_none());
         if let Some(ix) = fresh.and_then(|u| self.routed_space(&u)) {
             self.switch_space(ix);
@@ -1413,6 +1472,9 @@ impl<D: Platform> Shell<D> {
             {
                 self.by_page.insert(key);
             }
+            return;
+        }
+        if !same_store {
             return;
         }
         let beside = split && self.wide && (self.model.active == Some(opener) || self.shown_split().is_some_and(|s| s.panes().contains(&opener)));

@@ -18,6 +18,8 @@ use crate::shell::{Load, Shell, ViewProps};
 pub struct LinkPeek {
     pub opener: TabKey,
     pub profile: (bool, Id),
+    /// The own website data store of the opener's space.
+    pub store: Option<String>,
     pub url: String,
     pub title: String,
     pub load: Load,
@@ -35,14 +37,17 @@ impl<D: Platform> Shell<D> {
             self.notice = Some("Tarn did not peek a link from a page that is still loading.".into());
             return;
         };
-        let Some(profile) = self.model.profile_of(&self.core, opener) else { return };
+        let Some((profile, store)) = self.model.space_of(&self.core, opener).map(|s| (s.space.profile_id, s.space.data_store_uuid.clone())) else { return };
         self.seq += 1;
         let load = Load { url: url.to_owned(), seq: self.seq, opener: Some(from), file: false, adopt: false };
-        self.peek = Some(LinkPeek { opener, profile: (opener.private, profile), url: url.to_owned(), title: String::new(), load, page: None, reading: None });
+        self.peek =
+            Some(LinkPeek { opener, profile: (opener.private, profile), store, url: url.to_owned(), title: String::new(), load, page: None, reading: None });
     }
 
     fn shown_peek(&self) -> Option<&LinkPeek> {
-        self.peek.as_ref().filter(|p| self.model.tab(p.opener).is_some() && self.model.profile_of(&self.core, p.opener) == Some(p.profile.1))
+        let home =
+            |p: &LinkPeek| self.model.space_of(&self.core, p.opener).is_some_and(|s| s.space.profile_id == p.profile.1 && s.space.data_store_uuid == p.store);
+        self.peek.as_ref().filter(|p| self.model.tab(p.opener).is_some() && home(p))
     }
 
     /// The peek's page; `None` once its opener's tab is gone.
@@ -53,7 +58,7 @@ impl<D: Platform> Shell<D> {
             key: TabKey { private: peek.profile.0, id: 0 },
             born: 0,
             tab: "peek".to_owned(),
-            profile: props.profile,
+            profile: self.store_id_of(peek.profile.0, peek.profile.1, peek.store.as_deref())?,
             level: props.level,
             levels: props.levels,
             lists: props.lists,
@@ -190,7 +195,8 @@ impl<D: Platform> Shell<D> {
     /// burner tab it was peeked from, as a link of the page the peek showed.
     pub fn peek_to_tab(&mut self) {
         let Some(peek) = self.peek.take() else { return };
-        if self.model.profile() != Some(peek.profile) {
+        let store = self.model.current_space().and_then(|s| s.space.data_store_uuid.as_ref());
+        if self.model.profile() != Some(peek.profile) || peek.store.as_ref() != store {
             return;
         }
         if let Some(key) = self.new_tab(None) {

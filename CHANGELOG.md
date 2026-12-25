@@ -8,9 +8,18 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Added
 
+- On macOS, Windows and Linux, ⌥⌘I (Ctrl+Shift+I on Windows and Linux) shows or hides Web Inspector
+  where the current page allows inspection. On macOS and Windows, the command also appears in
+  View › Show or Hide Inspector. Change the binding in the Keyboard Shortcuts sheet
+  (⌘/ on macOS, Ctrl+/ on Windows and Linux).
 - macOS, Windows: Hide Toolbar, in the View menu, the command palette and Settings › Appearance,
   hides the bar above the page in the classic layout while the sidebar is shown. It comes back
   while the pointer is at the window's top edge or the address field is open (#246).
+- Keep this space's sign-ins separate, a switch in Edit Space and New Space, and on desktop in the
+  command palette, gives a space cookies and site data of its own, so two spaces of one profile can
+  use different accounts of the same site. History, bookmarks and settings stay with the profile. It
+  is off by default; switching it off asks first and deletes what the space kept. On macOS such a
+  space opens pages in WebKit and runs no Safari extensions (#267).
 - Agent control: Allow All in the agent's bar, after a second confirmation, lets the agent use every
   site, submit forms, act where password or payment fields hold values and upload files without
   asking, until the session ends or you press Ask Again. Private and Lockdown pages stay out of
@@ -34,14 +43,41 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 - Linux, iOS and Android: Tarn is built on Native Shell 0.11.0, up from 0.5.0.
 
+### Security
+
+- macOS, Windows: Chromium tabs no longer send Google the address, name and hash of files you
+  download or a description of the form fields on a page, and no longer ask Google whether you are
+  online when a page fails to load. Google already refused the first two, as Tarn has no Google API
+  key, so no protection is lost: Tarn's block lists and download warnings work as before.
+
 ### Fixed
 
+- A video playing with sound moves into Picture in Picture when you switch tabs also while the page
+  holds another, paused video, on macOS and iOS; on macOS also on YouTube after a preview played in
+  a list, and such a tab no longer goes to sleep while it plays (#244).
+- In WebKit tabs on macOS, Picture in Picture's Back to Tab button shows the video's tab, with Tarn
+  in front, also when you are on another tab, and only that button shows it (#244).
+- On Windows and in Chromium tabs on macOS, the tab of a video that returns from Picture in Picture
+  shows also while another tab plays media or the video is muted. There and on iOS it shows at most
+  once a minute and without bringing Tarn in front (#244).
+- A page that plays other media beside its video in Picture in Picture no longer switches you to its
+  tab while the video stays there or when you close its window, and the sidebar's controls act on
+  that video unless it is muted (#244).
+- Linux: the first page after a restart loads sooner, because Tarn keeps the compiled filter lists
+  instead of compiling them at every start.
 - macOS: Bitwarden's Safari extension no longer keeps WebKit busy while Tarn does not recognise it
   as Bitwarden's own or Bitwarden integration is off (#259).
 - macOS: Tarn recognises Bitwarden's Safari extension from the Mac App Store, so with Bitwarden
   integration on it can copy to the clipboard and unlock with Touch ID through the Bitwarden app.
   Other Mac App Store extensions keep the identifier they have in Safari, so their websites can
   reach them (#259).
+- iOS: deleting a profile deletes its website data store, at a later launch where a page or a
+  download still uses it.
+- A file opened with Open File still shows after you move its tab to another space.
+- Linux: a tab you move to another space before opening it again keeps its address, and one you
+  close then keeps its title under Reopen Closed Tab.
+- A tab moved to another space by sync or in another window no longer stays in the split view it
+  left, and on iOS and Android another tab takes its place on screen.
 
 ## [0.3.0] - 2026-12-08
 

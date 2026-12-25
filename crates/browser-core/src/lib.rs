@@ -204,10 +204,78 @@ pub fn share_store(disk: &Store, profile: &mut Profile) {
 
 pub struct ProfileRuntime<D> {
     pub profile: Profile,
-    pub data: D,
+    data: D,
+    /// The stores of the spaces that keep their own, by `Space::data_store_uuid`.
+    spaces: HashMap<String, D>,
+    downloads: Downloads,
     pub overrides: Overrides,
     pub rules: SiteRules,
     pub own_store: String,
+}
+
+impl<D: WebsiteData> ProfileRuntime<D> {
+    /// The profile's own store, for what belongs to no space: extensions, cookie import and hidden views.
+    pub fn data(&self) -> &D {
+        &self.data
+    }
+
+    /// The store for the pages of a space with this `Space::data_store_uuid`: its own, or the
+    /// profile's. `None` while its own is not open, where a page must not load rather than load in
+    /// the profile's.
+    pub fn data_of(&self, space_store: Option<&str>) -> Option<&D> {
+        space_store.map_or(Some(&self.data), |uuid| self.spaces.get(uuid))
+    }
+
+    /// Every store of the profile, for a setting that must hold in each.
+    pub fn stores(&self) -> impl Iterator<Item = &D> {
+        std::iter::once(&self.data).chain(self.spaces.values())
+    }
+
+    pub fn into_stores(self) -> impl Iterator<Item = D> {
+        std::iter::once(self.data).chain(self.spaces.into_values())
+    }
+
+    /// Lockdown empties the store and keeps the space's data in memory, as for the profile's own.
+    fn open_space(&mut self, uuid: &str) {
+        let downloads = self.downloads.of(uuid);
+        let data = if self.profile.shield_level == ShieldLevel::Lockdown {
+            D::wipe_persistent(uuid);
+            D::ephemeral(downloads)
+        } else {
+            D::persistent(uuid, &self.own_store, downloads)
+        };
+        self.spaces.extend(data.map(|data| (uuid.to_owned(), data)));
+    }
+}
+
+/// A store no space names any more.
+pub struct Retired<D> {
+    pub uuid: String,
+    /// The store where its profile had it open, and whether a download still runs in it.
+    pub open: Option<(D, bool)>,
+}
+
+/// The profile's download events from each of its stores: a store counts only its own active
+/// downloads, and the shell gets the profile's.
+struct Downloads {
+    sink: Rc<dyn Fn(Event)>,
+    active: Rc<RefCell<HashMap<String, usize>>>,
+}
+
+impl Downloads {
+    fn of(&self, store: &str) -> Rc<dyn Fn(Event)> {
+        let (sink, active, store) = (self.sink.clone(), self.active.clone(), store.to_owned());
+        Rc::new(move |event| {
+            let event = match event {
+                Event::DownloadsActive(count) => {
+                    active.borrow_mut().insert(store.clone(), count);
+                    Event::DownloadsActive(active.borrow().values().sum())
+                }
+                event => event,
+            };
+            sink(event);
+        })
+    }
 }
 
 /// App-level state shared by every window. Fields change through `Cell`/`RefCell`, so callers
@@ -221,6 +289,7 @@ pub struct Core<D: WebsiteData> {
     pub profiles: RefCell<HashMap<(bool, Id), ProfileRuntime<D>>>,
     /// Data stores of deleted or wiped profiles, kept alive until the engine has removed them.
     pub retired_stores: RefCell<Vec<D>>,
+    taken_stores: RefCell<HashSet<String>>,
     /// Downloads started before a profile was wiped are not recorded in it again.
     pub wiped_at: RefCell<HashMap<(bool, Id), i64>>,
     pub rule_lists: RefCell<HashMap<&'static str, D::RuleLists>>,
@@ -288,6 +357,7 @@ impl<D: WebsiteData> Core<D> {
             storage_warning,
             profiles: RefCell::default(),
             retired_stores: RefCell::default(),
+            taken_stores: RefCell::default(),
             wiped_at: RefCell::default(),
             rule_lists: RefCell::default(),
             sets: Rc::default(),
@@ -425,20 +495,77 @@ impl<D: WebsiteData> Core<D> {
         }
         let overrides = store.site_overrides(profile_id).unwrap_or_default().into_iter().collect();
         let rules = SiteRules::load(store, profile_id);
+        let downloads = Downloads { sink: downloads(), active: Rc::default() };
+        let sink = downloads.of(&own_store);
         // Lockdown keeps website data in memory only and empties the profile's own persistent
         // store, so nothing a Lockdown session stored survives a quit. A store shared from
         // another profile stays with that profile.
         let data = if private {
-            D::ephemeral(downloads())?
+            D::ephemeral(sink)?
         } else if profile.shield_level == ShieldLevel::Lockdown {
             D::wipe_persistent(&own_store);
-            D::ephemeral(downloads())?
+            D::ephemeral(sink)?
         } else {
-            D::persistent(&profile.data_store_uuid, &own_store, downloads())?
+            D::persistent(&profile.data_store_uuid, &own_store, sink)?
         };
-        let runtime = ProfileRuntime { profile, data, overrides: Rc::new(RefCell::new(overrides)), rules, own_store };
+        let overrides = Rc::new(RefCell::new(overrides));
+        let mut runtime = ProfileRuntime { profile, data, spaces: HashMap::new(), downloads, overrides, rules, own_store };
+        if !private {
+            store.space_stores(profile_id).unwrap_or_default().iter().for_each(|uuid| runtime.open_space(uuid));
+        }
         self.profiles.borrow_mut().insert((private, profile_id), runtime);
         Some(true)
+    }
+
+    /// Gives a saved space a store of its own, opened with its profile, or takes the one `space`
+    /// names, as it was when the user was asked, from every space that names it, a window torn off it
+    /// included; `take_retired_stores` then has that store. A private space already keeps nothing, so
+    /// it is left alone.
+    pub fn set_space_isolated(&self, space: &tabs::SpaceRef, on: bool) -> Result<(), store::Error> {
+        match &space.space.data_store_uuid {
+            None if on && !space.private => {
+                self.disk.set_space_store(space.space.id, &uuid::Uuid::new_v4().to_string())?;
+                self.open_space_stores();
+                Ok(())
+            }
+            Some(uuid) if !on => self.disk.clear_space_store(uuid),
+            _ => Ok(()),
+        }
+    }
+
+    /// Saves a space's draft and opens the store it gave the space; `take_retired_stores` has one it
+    /// took away.
+    pub fn save_space(&self, draft: &space_card::SpaceDraft, spaces: &[tabs::SpaceRef], profiles: &[Profile]) -> Result<Id, space_card::Unsaved> {
+        let id = draft.save(&self.disk, self.store(draft.private), spaces, profiles)?;
+        self.open_space_stores();
+        Ok(id)
+    }
+
+    fn open_space_stores(&self) {
+        for ((_, id), rt) in self.profiles.borrow_mut().iter_mut().filter(|((private, _), _)| !private) {
+            for uuid in self.disk.space_stores(*id).unwrap_or_default() {
+                if !rt.spaces.contains_key(&uuid) {
+                    rt.open_space(&uuid);
+                }
+            }
+        }
+    }
+
+    /// The stores nothing names any more, taken out of the open profiles, each once per run, for the
+    /// shell to empty and delete. One stays listed (`profiles::retired_stores`) until the shell
+    /// unlists it, so the next launch tries again.
+    pub fn take_retired_stores(&self) -> Vec<Retired<D>> {
+        let (mut profiles, mut taken) = (self.profiles.borrow_mut(), self.taken_stores.borrow_mut());
+        let retired = profiles::retired_stores(&self.disk).into_iter().filter(|uuid| taken.insert(uuid.clone()));
+        retired
+            .map(|uuid| {
+                let open = profiles.values_mut().find_map(|rt| {
+                    let downloading = rt.downloads.active.borrow().get(&uuid).is_some_and(|n| *n > 0);
+                    rt.spaces.remove(&uuid).map(|data| (data, downloading))
+                });
+                Retired { uuid, open }
+            })
+            .collect()
     }
 }
 
@@ -610,6 +737,163 @@ mod tests {
         core.open_profile(true, private.id, downloads).unwrap();
         assert!(core.profiles.borrow()[&(true, private.id)].data.persistent.is_none());
         assert_eq!(core.open_profile(true, normal.id + 100, downloads), None, "an unknown profile");
+    }
+
+    fn space(core: &TestCore, id: Id) -> tabs::SpaceRef {
+        let profiles = core.disk.profiles().unwrap();
+        let space = profiles.iter().flat_map(|p| core.disk.every_space(p.id).unwrap()).find(|s| s.id == id).unwrap();
+        tabs::SpaceRef { private: false, space }
+    }
+
+    fn wiped(uuid: &str) -> bool {
+        data::fake::WIPED.with(|w| w.borrow().iter().any(|w| w == uuid))
+    }
+
+    /// Swaps text of the same length in the database's stored schema.
+    fn patch_schema(dir: &Path, from: &str, to: &str) {
+        let path = dir.join("tarn.db");
+        let mut bytes = std::fs::read(&path).unwrap();
+        let at: Vec<usize> = (0..bytes.len() - from.len()).filter(|i| bytes[*i..].starts_with(from.as_bytes())).collect();
+        assert!(from.len() == to.len() && !at.is_empty());
+        at.into_iter().for_each(|i| bytes[i..i + to.len()].copy_from_slice(to.as_bytes()));
+        std::fs::write(path, bytes).unwrap();
+    }
+
+    #[test]
+    fn a_space_whose_sign_ins_cannot_be_set_is_not_saved_at_all() {
+        let dir = tempfile::tempdir().unwrap();
+        drop(TestCore::open(dir.path(), false));
+        // The trigger that a space's new store fires fails from here on, after the rest was written.
+        let (works, fails) = ("SET interaction_state = NULL WHERE space_id", "SET interaction_stat_ = NULL WHERE space_id");
+        patch_schema(dir.path(), works, fails);
+
+        let core = TestCore::open(dir.path(), false);
+        let profiles = core.disk.profiles().unwrap();
+        let mut model = tabs::Model::new(4);
+        model.reload_spaces(&core);
+        let stored = |core: &TestCore| {
+            let profiles = core.disk.profiles().unwrap();
+            let spaces: Vec<_> = profiles.iter().flat_map(|p| core.disk.spaces(p.id).unwrap()).collect();
+            (profiles, spaces)
+        };
+        let before = stored(&core);
+        let new = space_card::SpaceDraft { name: "Work".into(), separate: true, ..space_card::SpaceDraft::new(&model.spaces, None, &profiles) };
+        let edited = space_card::SpaceDraft { name: "Renamed".into(), separate: true, ..space_card::SpaceDraft::edit(&model.spaces[0]) };
+        let with_profile = space_card::SpaceDraft { profile: None, profile_name: "Work".into(), ..new.clone() };
+        for draft in [&new, &edited, &with_profile] {
+            assert!(matches!(core.save_space(draft, &model.spaces, &profiles), Err(space_card::Unsaved::Failed(_))));
+            assert_eq!(stored(&core), before);
+        }
+        drop(core);
+
+        patch_schema(dir.path(), fails, works);
+        let core = TestCore::open(dir.path(), false);
+        core.save_space(&new, &model.spaces, &profiles).unwrap();
+        assert_eq!(stored(&core).1.iter().filter(|s| s.name == "Work").count(), 1, "the next try saves it once");
+    }
+
+    #[test]
+    fn marked_spaces_get_stores_of_their_own_and_the_others_the_profile_s() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = TestCore::open(dir.path(), false);
+        let p = core.disk.profiles().unwrap().remove(0);
+        let [home, a, b] = ["H", "A", "B"].map(|name| core.disk.create_space(p.id, name, "").unwrap().id);
+        core.set_space_isolated(&space(&core, a), true).unwrap();
+        core.open_profile(false, p.id, downloads).unwrap();
+        core.set_space_isolated(&space(&core, b), true).unwrap();
+        let store =
+            |id| core.profiles.borrow()[&(false, p.id)].data_of(space(&core, id).space.data_store_uuid.as_deref()).map(|d| d.persistent.clone().unwrap());
+        assert_eq!(store(home), Some(p.data_store_uuid.clone()));
+        let (sa, sb) = (store(a).unwrap(), store(b).unwrap());
+        assert!(sa != sb && sa != p.data_store_uuid && sb != p.data_store_uuid);
+        assert_eq!(core.profiles.borrow()[&(false, p.id)].stores().count(), 3);
+        core.set_space_isolated(&space(&core, a), true).unwrap();
+        assert_eq!(store(a), Some(sa.clone()), "a space already marked keeps its store");
+        let torn = core.disk.create_temporary_space(p.id, "T", Some(&sa)).unwrap();
+        assert!(core.take_retired_stores().is_empty());
+
+        let asked = space(&core, a);
+        core.set_space_isolated(&asked, false).unwrap();
+        assert_eq!((store(a), store(torn.id)), (store(home), store(home)), "with the window torn off it");
+        assert!(matches!(core.take_retired_stores().as_slice(), [Retired { uuid, open: Some((_, false)) }] if *uuid == sa));
+        assert!(core.take_retired_stores().is_empty(), "taken once");
+        let spaces: Vec<_> = core.disk.spaces(p.id).unwrap().into_iter().map(|space| tabs::SpaceRef { private: false, space }).collect();
+        let draft = space_card::SpaceDraft { separate: true, ..space_card::SpaceDraft::edit(&space(&core, a)) };
+        core.save_space(&draft, &spaces, &core.disk.profiles().unwrap()).unwrap();
+        let since = store(a).unwrap();
+        assert!(since != sa && Some(&since) != store(home).as_ref(), "a saved draft's store is open at once");
+        core.set_space_isolated(&asked, false).unwrap();
+        assert_eq!(store(a), Some(since), "an answer about the old store leaves the new one");
+        assert_eq!(profiles::retired_stores(&core.disk), [sa], "but listed until the shell deleted it");
+        core.disk.delete_space(b).unwrap();
+        assert!(matches!(core.take_retired_stores().as_slice(), [Retired { uuid, open: Some(_) }] if *uuid == sb), "a deleted space's store goes too");
+    }
+
+    #[test]
+    fn a_marked_space_whose_store_is_not_open_gets_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = TestCore::open(dir.path(), false);
+        let p = core.disk.profiles().unwrap().remove(0);
+        let a = core.disk.spaces(p.id).unwrap().remove(0).id;
+        core.open_profile(false, p.id, downloads).unwrap();
+        core.disk.set_space_store(a, data::fake::UNOPENABLE).unwrap();
+        assert!(core.profiles.borrow()[&(false, p.id)].data_of(space(&core, a).space.data_store_uuid.as_deref()).is_none());
+        core.profiles.borrow_mut().clear();
+        core.open_profile(false, p.id, downloads).unwrap();
+        assert!(
+            core.profiles.borrow()[&(false, p.id)].data_of(space(&core, a).space.data_store_uuid.as_deref()).is_none(),
+            "never the profile's store instead"
+        );
+    }
+
+    #[test]
+    fn lockdown_empties_a_marked_space_s_store_and_keeps_it_in_memory() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = TestCore::open(dir.path(), false);
+        let p = core.disk.profiles().unwrap().remove(0);
+        let [a, b] = ["A", "B"].map(|name| core.disk.create_space(p.id, name, "").unwrap().id);
+        core.set_space_isolated(&space(&core, a), true).unwrap();
+        core.disk.set_profile_shield_level(p.id, ShieldLevel::Lockdown).unwrap();
+        core.open_profile(false, p.id, downloads).unwrap();
+        core.set_space_isolated(&space(&core, b), true).unwrap();
+        let profiles = core.profiles.borrow();
+        let rt = &profiles[&(false, p.id)];
+        for id in [a, b] {
+            let space = space(&core, id).space;
+            let data = rt.data_of(space.data_store_uuid.as_deref()).unwrap();
+            assert!(data.persistent.is_none() && !std::ptr::eq(data, rt.data()), "in memory, apart from the profile's");
+            assert!(wiped(space.data_store_uuid.as_deref().unwrap()));
+        }
+    }
+
+    #[test]
+    fn a_private_space_cannot_be_marked() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = TestCore::open(dir.path(), false);
+        let mut model = tabs::Model::new(4);
+        let ix = model.private_space(&core).unwrap();
+        core.set_space_isolated(&model.spaces[ix], true).unwrap();
+        model.reload_spaces(&core);
+        assert!(model.spaces[ix].space.data_store_uuid.is_none());
+    }
+
+    #[test]
+    fn active_downloads_are_counted_over_every_store() {
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let shown = seen.clone();
+        let downloads = Downloads {
+            sink: Rc::new(move |event| {
+                if let Event::DownloadsActive(n) = event {
+                    shown.borrow_mut().push(n);
+                }
+            }),
+            active: Rc::default(),
+        };
+        let (a, b) = (downloads.of("a"), downloads.of("b"));
+        a(Event::DownloadsActive(2));
+        b(Event::DownloadsActive(1));
+        a(Event::DownloadsActive(0));
+        assert_eq!(*seen.borrow(), [2, 3, 1]);
     }
 
     #[test]

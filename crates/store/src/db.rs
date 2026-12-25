@@ -427,6 +427,22 @@ const MIGRATIONS: &[&str] = &[
          feature TEXT NOT NULL,
          PRIMARY KEY (profile_id, feature)
      );",
+    // `retired_stores` is `browser_core::profiles::RETIRED_STORES`: a trigger lists a store with the
+    // delete or change that took its last space, so none is left behind by a crash or a cascade.
+    // A tab's saved page state belongs to the store it was made in and never follows it to another.
+    "ALTER TABLE spaces ADD COLUMN data_store_uuid TEXT;
+     CREATE TRIGGER spaces_store_delete AFTER DELETE ON spaces WHEN old.data_store_uuid IS NOT NULL AND NOT EXISTS (SELECT 1 FROM spaces WHERE data_store_uuid = old.data_store_uuid) BEGIN
+         INSERT INTO settings (key, value) VALUES ('retired_stores', old.data_store_uuid) ON CONFLICT (key) DO UPDATE SET value = value || char(10) || excluded.value;
+     END;
+     CREATE TRIGGER spaces_store_change AFTER UPDATE OF data_store_uuid ON spaces WHEN old.data_store_uuid IS NOT NULL AND new.data_store_uuid IS NOT old.data_store_uuid AND NOT EXISTS (SELECT 1 FROM spaces WHERE data_store_uuid = old.data_store_uuid) BEGIN
+         INSERT INTO settings (key, value) VALUES ('retired_stores', old.data_store_uuid) ON CONFLICT (key) DO UPDATE SET value = value || char(10) || excluded.value;
+     END;
+     CREATE TRIGGER spaces_store_state AFTER UPDATE OF data_store_uuid ON spaces WHEN new.data_store_uuid IS NOT old.data_store_uuid BEGIN
+         UPDATE tabs SET interaction_state = NULL WHERE space_id = new.id;
+     END;
+     CREATE TRIGGER tabs_store_state AFTER UPDATE OF space_id ON tabs WHEN (SELECT data_store_uuid FROM spaces WHERE id = new.space_id) IS NOT (SELECT data_store_uuid FROM spaces WHERE id = old.space_id) BEGIN
+         UPDATE tabs SET interaction_state = NULL WHERE id = new.id;
+     END;",
 ];
 /// Tables that belong to no profile: never exported, reset or synced with one.
 #[cfg(test)]
@@ -550,6 +566,7 @@ const BACKDROP_COLUMNS: &str = "id, source, repo_id, owner_id, tag, name, author
 /// Kept by "Delete everything": the data goes, the installs stay.
 const KEPT_ON_RESET: [&str; 1] = ["extensions"];
 const EXTENSION_COLUMNS: &str = "profile_id, install_id, source, path, name, version, sha256, archive_sha256, permissions, enabled, all_sites, owner_id, asset, release_tag, tarn_runtime, api_switches";
+const SPACE_COLUMNS: &str = "id, profile_id, name, icon, position, color, schedule_days, schedule_start, schedule_end, hidden, theme_id, data_store_uuid";
 /// Leaves out the saved page state, which can be large; `interaction_state` reads it for one tab.
 const TAB_COLUMNS: &str = "id, space_id, folder_id, kind, url, title, position, last_active, group_id, pinned_url, custom_title, web_engine";
 
@@ -863,40 +880,32 @@ impl Store {
              VALUES (?1, ?2, ?3, (SELECT COALESCE(MAX(position) + 1, 0) FROM spaces WHERE profile_id = ?1))",
             params![profile_id, name, icon],
         )?;
-        Ok(self.conn.query_row(
-            "SELECT id, profile_id, name, icon, position, color, schedule_days, schedule_start, schedule_end, hidden, theme_id FROM spaces WHERE id = ?1",
-            [self.conn.last_insert_rowid()],
-            space_row,
-        )?)
+        Ok(self.conn.query_row(&format!("SELECT {SPACE_COLUMNS} FROM spaces WHERE id = ?1"), [self.conn.last_insert_rowid()], space_row)?)
     }
 
     pub fn spaces(&self, profile_id: Id) -> Result<Vec<Space>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT id, profile_id, name, icon, position, color, schedule_days, schedule_start, schedule_end, hidden, theme_id FROM spaces WHERE profile_id = ?1 AND temporary = 0 ORDER BY position",
-        )?;
+        let mut stmt = self.conn.prepare(&format!("SELECT {SPACE_COLUMNS} FROM spaces WHERE profile_id = ?1 AND temporary = 0 ORDER BY position"))?;
         let rows = stmt.query_map([profile_id], space_row)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    pub fn create_temporary_space(&self, profile_id: Id, name: &str) -> Result<Space> {
-        self.conn.execute("INSERT INTO spaces (profile_id, name, position, temporary) VALUES (?1, ?2, 0, 1)", params![profile_id, name])?;
+    /// `data_store` is the store of the space its tabs come from (`Space::data_store_uuid`).
+    pub fn create_temporary_space(&self, profile_id: Id, name: &str, data_store: Option<&str>) -> Result<Space> {
+        self.conn.execute(
+            "INSERT INTO spaces (profile_id, name, position, temporary, data_store_uuid) VALUES (?1, ?2, 0, 1, ?3)",
+            params![profile_id, name, data_store],
+        )?;
         self.temporary_space(self.conn.last_insert_rowid())
     }
 
     pub fn every_space(&self, profile_id: Id) -> Result<Vec<Space>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT id, profile_id, name, icon, position, color, schedule_days, schedule_start, schedule_end, hidden, theme_id FROM spaces WHERE profile_id = ?1 ORDER BY temporary, position",
-        )?;
+        let mut stmt = self.conn.prepare(&format!("SELECT {SPACE_COLUMNS} FROM spaces WHERE profile_id = ?1 ORDER BY temporary, position"))?;
         let rows = stmt.query_map([profile_id], space_row)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     pub fn temporary_space(&self, id: Id) -> Result<Space> {
-        Ok(self.conn.query_row(
-            "SELECT id, profile_id, name, icon, position, color, schedule_days, schedule_start, schedule_end, hidden, theme_id FROM spaces WHERE id = ?1 AND temporary = 1",
-            [id],
-            space_row,
-        )?)
+        Ok(self.conn.query_row(&format!("SELECT {SPACE_COLUMNS} FROM spaces WHERE id = ?1 AND temporary = 1"), [id], space_row)?)
     }
 
     pub fn delete_orphan_temporary_spaces(&self) -> Result<()> {
@@ -1189,6 +1198,26 @@ impl Store {
     pub fn set_space_theme(&self, id: Id, theme_id: Option<&str>) -> Result<()> {
         self.conn.execute("UPDATE spaces SET theme_id = ?2 WHERE id = ?1", params![id, theme_id])?;
         Ok(())
+    }
+
+    /// Leaves a space alone that has a store of its own already.
+    pub fn set_space_store(&self, id: Id, data_store: &str) -> Result<()> {
+        self.conn.execute("UPDATE spaces SET data_store_uuid = ?2 WHERE id = ?1 AND data_store_uuid IS NULL", params![id, data_store])?;
+        Ok(())
+    }
+
+    /// Spaces that kept `data_store` for themselves, torn-off windows included, go back to their profile's.
+    pub fn clear_space_store(&self, data_store: &str) -> Result<()> {
+        self.conn.execute("UPDATE spaces SET data_store_uuid = NULL WHERE data_store_uuid = ?1", [data_store])?;
+        Ok(())
+    }
+
+    /// The stores the profile's spaces keep for themselves, temporary spaces included.
+    pub fn space_stores(&self, profile_id: Id) -> Result<Vec<String>> {
+        let mut stmt =
+            self.conn.prepare("SELECT DISTINCT data_store_uuid FROM spaces WHERE profile_id = ?1 AND data_store_uuid IS NOT NULL ORDER BY data_store_uuid")?;
+        let rows = stmt.query_map([profile_id], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     /// Spaces that showed the theme `theme_id` go back to the theme chosen in Settings.
@@ -2634,6 +2663,7 @@ impl Store {
             schedule: Schedule::default(),
             hidden: false,
             theme_id: None,
+            data_store_uuid: None,
         };
         tx.commit()?;
         self.chats_changed();
@@ -3104,6 +3134,7 @@ fn space_row(r: &Row) -> rusqlite::Result<Space> {
         },
         hidden: r.get(9)?,
         theme_id: r.get(10)?,
+        data_store_uuid: r.get(11)?,
     })
 }
 
@@ -3695,7 +3726,7 @@ mod tests {
         let store = Store::open_in_memory().unwrap();
         let p = store.create_profile("P", "uuid", false).unwrap();
         let space = store.create_space(p.id, "S", "").unwrap();
-        let (shown, orphan) = (store.create_temporary_space(p.id, "T").unwrap(), store.create_temporary_space(p.id, "T").unwrap());
+        let (shown, orphan) = (store.create_temporary_space(p.id, "T", None).unwrap(), store.create_temporary_space(p.id, "T", None).unwrap());
         assert_eq!(store.spaces(p.id).unwrap(), std::slice::from_ref(&space));
         assert_eq!(store.every_space(p.id).unwrap().len(), 3);
         assert_eq!(store.temporary_space(shown.id).unwrap().profile_id, p.id);
@@ -3704,6 +3735,43 @@ mod tests {
         store.delete_orphan_temporary_spaces().unwrap();
         assert!(store.temporary_space(shown.id).is_ok() && store.temporary_space(orphan.id).is_err());
         assert_eq!(store.spaces(p.id).unwrap(), [space]);
+    }
+
+    #[test]
+    fn a_space_s_store_is_retired_with_the_last_space_that_names_it() {
+        let store = Store::open_in_memory().unwrap();
+        let p = store.create_profile("P", "uuid", false).unwrap();
+        let retired = || store.setting("retired_stores").unwrap().unwrap_or_default().lines().map(str::to_owned).collect::<Vec<_>>();
+        let (a, b, c) = (store.create_space(p.id, "A", "").unwrap(), store.create_space(p.id, "B", "").unwrap(), store.create_space(p.id, "C", "").unwrap());
+        assert!(a.data_store_uuid.is_none() && store.space_stores(p.id).unwrap().is_empty(), "off by default");
+        for (space, id) in [(&a, "sa"), (&b, "sb"), (&c, "sc")] {
+            store.set_space_store(space.id, id).unwrap();
+        }
+        let torn = store.create_temporary_space(p.id, "T", Some("sa")).unwrap();
+        assert_eq!(torn.data_store_uuid.as_deref(), Some("sa"));
+        assert_eq!(store.space_stores(p.id).unwrap(), ["sa", "sb", "sc"]);
+        assert!(store.export_profile(p.id).unwrap().contains("\"data_store_uuid\": \"sb\""));
+        store.delete_space(a.id).unwrap();
+        assert!(retired().is_empty(), "the torn-off space still uses it");
+        store.delete_orphan_temporary_spaces().unwrap();
+        assert_eq!(retired(), ["sa"]);
+        store.set_space_store(b.id, "sb").unwrap();
+        assert_eq!(retired(), ["sa"], "an unchanged store stays");
+        let torn = store.create_temporary_space(p.id, "T", Some("sb")).unwrap();
+        let tab = store.create_tab(torn.id, TabKind::Ephemeral, None, "https://a.test/", "").unwrap();
+        store.set_interaction_state(tab.id, Some(b"state")).unwrap();
+        store.clear_space_store("sb").unwrap();
+        assert!(store.temporary_space(torn.id).unwrap().data_store_uuid.is_none());
+        let state = || store.interaction_state(tab.id).unwrap();
+        assert!(state().is_none(), "its page state goes with the store");
+        store.set_interaction_state(tab.id, Some(b"state")).unwrap();
+        store.move_tab_to_space(tab.id, b.id).unwrap();
+        assert!(state().is_some(), "both use the profile's store now");
+        store.move_tab_to_space(tab.id, c.id).unwrap();
+        assert!(state().is_none(), "nor into another store");
+        assert_eq!(retired(), ["sa", "sb"], "listed once");
+        store.delete_profile(p.id).unwrap();
+        assert_eq!(retired(), ["sa", "sb", "sc"], "a cascade retires it too");
     }
 
     #[test]

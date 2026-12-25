@@ -29,6 +29,7 @@ impl Browser {
             Event::AssistantSelection(command) => return self.ask_selection(key, command, cx),
             Event::InsertSnippet if self.model.active == Some(key) => return self.insert_snippet(window, cx),
             Event::InsertSnippet => return,
+            Event::PictureInPictureReturn => return self.show_media_tab(key, window, cx),
             Event::Committed { url, title, can_go_back, can_go_forward, error_page } => {
                 self.link_hovered(key, None, cx);
                 engine::startup::mark("first page commit");
@@ -890,7 +891,9 @@ impl Browser {
         if gate.is_none() && popup.link && popup.url.clone().is_some_and(|url| self.open_routed(&url, window, cx)) {
             return;
         }
-        let Some(space) = self.model.current_space() else { return };
+        // The pop-up shares its opener's store, so it may only become a tab of a space that uses it.
+        let store = self.page(opener).store;
+        let Some(space) = self.model.current_space().filter(|_| self.model.same_store(&self.core, opener)) else { return };
         let (private, space_id) = (space.private, space.space.id);
         let url = popup.url.as_ref().map_or("about:blank".to_owned(), Url::to_string);
         let Ok(tab) = self.store(private).create_tab(space_id, TabKind::Ephemeral, None, &url, "") else {
@@ -914,6 +917,8 @@ impl Browser {
         self.view_prefs(&view);
         crate::agent::gate_view(key, &view, cx);
         self.views.insert(key, Rc::new(view));
+        self.pages.entry(key).or_default().store = store;
+        self.sync_inspectable(key);
         self.link_loads.insert(key, None);
         self.attach_tarn(key);
         self.reload_space();
@@ -1006,9 +1011,12 @@ impl Browser {
     pub(super) fn after_load_devtools(&mut self, key: TabKey, url: &Url) {
         let dev = self.is_dev_tab(key);
         if dev && let Some(rt) = self.profile_of(key).and_then(|p| self.loaded(key.private, p)) {
-            rt.data.clear_cache();
+            let store = self.space_store(key);
+            rt.data_of(store.as_deref()).into_iter().for_each(DataStore::clear_cache);
             #[cfg(feature = "chromium")]
-            engine::chromium::clear_cache(&data_dir().join("Chromium"), &rt.own_store);
+            if store.is_none() {
+                engine::chromium::clear_cache(&data_dir().join("Chromium"), &rt.own_store);
+            }
         }
         if !(self.developer || dev) {
             return;
@@ -1126,17 +1134,20 @@ impl Browser {
         self.devtools_on() || self.model.active.is_some_and(|key| self.inspectable(key))
     }
 
-    fn inspectable(&self, key: TabKey) -> bool {
-        let page = self.tab_url(key).and_then(|u| Url::parse(&u).ok());
-        let level = self.level_for_tab(key, page.as_ref().map_or("", Url::as_str));
-        browser_core::devtools::inspectable(
-            self.developer,
-            self.is_dev_tab(key),
-            self.pref(crate::prefs::Pref::LocalDevtools),
-            key.private,
-            level,
-            page.as_ref(),
-        )
+    pub(crate) fn inspectable(&self, key: TabKey) -> bool {
+        let page = match self.views.get(&key) {
+            Some(view) => view.committed_url(),
+            None => self.model.tab(key).and_then(|t| Url::parse(&t.url).ok()),
+        };
+        self.inspectable_in(key.private, self.profile_of(key), page.as_ref())
+    }
+
+    /// Whether a view of the profile that has committed `page` may be inspected; any view, a peek or
+    /// sign-in window included, is judged again on each page it commits.
+    pub(crate) fn inspectable_in(&self, private: bool, profile: Option<Id>, page: Option<&Url>) -> bool {
+        let level = profile.and_then(|p| self.core.level(private, p, page)).unwrap_or(ShieldLevel::Lockdown);
+        let dev = profile.and_then(|p| self.loaded(private, p)).is_some_and(|rt| rt.profile.is_dev);
+        browser_core::devtools::inspectable(self.developer, dev, self.pref(crate::prefs::Pref::LocalDevtools), private, level, page)
     }
 
     pub(crate) fn sync_inspectable(&self, key: TabKey) {
@@ -1147,6 +1158,8 @@ impl Browser {
 
     pub(crate) fn sync_all_inspectable(&self) {
         self.views.keys().for_each(|key| self.sync_inspectable(*key));
+        self.sync_peek_inspectable();
+        self.sync_auth_inspectable();
     }
 
     /// Every live view is rebuilt so the change reaches it, open inspectors included.
@@ -1232,12 +1245,13 @@ impl Browser {
         self.responsive_preset().is_some()
     }
 
-    /// The first click asks; a second click on the same tab and host clears.
+    /// The first click asks; a second click on the same tab, host and store clears.
     pub fn clear_site_data(&mut self, cx: &mut Context<Self>) {
         let Some(key) = self.model.active else { return };
         let Some(host) = self.active_view().and_then(|v| v.url()).and_then(|u| u.host_str().map(str::to_owned)) else { return };
-        if self.clear_site_armed.take() != Some((key, host.clone())) {
-            self.clear_site_armed = Some((key, host.clone()));
+        let armed = Some((key, host.clone(), self.space_store(key)));
+        if self.clear_site_armed.take() != armed {
+            self.clear_site_armed = armed;
             self.notify_offer(key, format!("Click Clear Site Data again to remove cookies, storage and caches of {host}."), None);
             cx.notify();
             return;
@@ -1245,7 +1259,8 @@ impl Browser {
         self.clear_site(key, host, cx);
     }
 
-    /// Removes every WebKit data type of `host` in the tab's profile, then reloads the tab.
+    /// Removes every data type of `host` in the stores of the tab's profile, then reloads the tab.
+    /// On Windows only in the tab's own store: Chromium clears storage through an open tab of a store.
     pub(crate) fn clear_site(&mut self, key: TabKey, host: String, cx: &mut Context<Self>) {
         let mut kept_certificate = false;
         if let Some(profile_id) = self.profile_of(key).filter(|_| !key.private) {
@@ -1263,20 +1278,26 @@ impl Browser {
         let Some(rt) = self.profile_of(key).and_then(|p| self.loaded(key.private, p)) else { return };
         #[cfg(feature = "chromium")]
         self.clear_chromium_site(&rt.own_store, &host);
+        let stores: Vec<_> = if cfg!(windows) { rt.data_of(self.space_store(key).as_deref()).into_iter().collect() } else { rt.stores().collect() };
+        let limited = stores.len() < rt.stores().count();
+        let space = self.model.stored_space(&self.core, key).filter(|_| limited).map(|s| s.space.name.clone());
         let this = cx.entity().downgrade();
-        let mut async_cx = cx.to_async();
-        rt.data.clear_site_data(&host.clone(), move |count| {
-            this.update(&mut async_cx, |b, cx| {
-                let message = match (kept_certificate, count) {
-                    (true, _) => format!("Cleared stored data for {host}, but the certificate trusted for it is still kept."),
-                    (false, 0) => format!("{host} had no stored data."),
-                    (false, _) => format!("Cleared stored data for {host}."),
-                };
-                b.notify_offer(key, message, None);
-                b.reload_view(key, false);
-                cx.notify();
-            })
-            .ok();
+        let async_cx = cx.to_async();
+        let cleared = host.clone();
+        let done = browser_core::site::summed(stores.len(), move |count| {
+            let notice = async move |cx: &mut gpui::AsyncApp| {
+                this.update(cx, |b, cx| {
+                    let certificate = if kept_certificate { " The certificate trusted for it is still kept." } else { "" };
+                    b.notify_offer(key, browser_core::site::cleared_notice(&host, count, space.as_deref()) + certificate, None);
+                    b.reload_view(key, false);
+                    cx.notify();
+                })
+            };
+            async_cx.spawn(notice).detach();
         });
+        for data in stores {
+            let done = done.clone();
+            data.clear_site_data(&cleared, move |count| done(count));
+        }
     }
 }

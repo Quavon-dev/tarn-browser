@@ -63,7 +63,7 @@ impl Drop for Data {
     }
 }
 
-fn canonical_uuid(uuid: &str) -> Option<String> {
+pub(crate) fn canonical_uuid(uuid: &str) -> Option<String> {
     uuid::Uuid::try_parse(uuid).ok().filter(|u| uuid.len() == 36 && !u.is_nil()).map(|u| u.hyphenated().to_string())
 }
 

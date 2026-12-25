@@ -258,7 +258,7 @@ impl Browser {
     }
 
     /// Redraws after panes moved; a blocking page's guarded button waits for the layout to rest.
-    fn split_moved(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn split_moved(&mut self, cx: &mut Context<Self>) {
         self.layout_changed();
         cx.notify();
     }

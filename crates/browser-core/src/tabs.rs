@@ -14,6 +14,7 @@ use url::Url;
 use crate::assistant::{Origin, ProfileKind};
 use crate::closed::ClosedTabs;
 use crate::layout::TabPlacement;
+use crate::split::Splits;
 use crate::{Core, WebsiteData};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -116,7 +117,7 @@ fn throwaway<D: WebsiteData>(core: &Core<D>, name: &str, temporary: bool) -> Opt
     let profile = store.create_profile(name, &uuid::Uuid::new_v4().to_string(), true).ok()?;
     let space = store
         .set_profile_shield_level(profile.id, ShieldLevel::Strict)
-        .and_then(|_| if temporary { store.create_temporary_space(profile.id, name) } else { store.create_space(profile.id, name, "") });
+        .and_then(|_| if temporary { store.create_temporary_space(profile.id, name, None) } else { store.create_space(profile.id, name, "") });
     let Ok(space) = space else {
         store.delete_profile(profile.id).ok();
         return None;
@@ -216,7 +217,7 @@ impl Model {
     }
 
     pub fn open_agent_in<D: WebsiteData>(&mut self, core: &Core<D>, profile: Id) -> Option<usize> {
-        let space = core.store(false).create_temporary_space(profile, "Agent").ok()?;
+        let space = core.store(false).create_temporary_space(profile, "Agent", None).ok()?;
         self.agent_profile = Some(profile);
         self.agent_throwaway = false;
         Some(self.confine(core, false, space.id))
@@ -332,7 +333,12 @@ impl Model {
             }
         }
         let current = self.current_space().map(|s| (s.private, s.space.id));
-        self.spaces = spaces;
+        for old in std::mem::replace(&mut self.spaces, spaces) {
+            let now = self.spaces.iter().find(|s| (s.private, s.space.id) == (old.private, old.space.id));
+            if now.is_some_and(|s| s.space.data_store_uuid != old.space.data_store_uuid) {
+                self.closed_tabs.forget_space(old.private, old.space.id);
+            }
+        }
         self.space_ix = current.and_then(|c| self.spaces.iter().position(|s| (s.private, s.space.id) == c)).unwrap_or(self.spaces.len());
     }
 
@@ -354,10 +360,13 @@ impl Model {
         let mut tabs = tabs;
         if let Some(s) = self.spaces.get(self.space_ix).filter(|s| !s.private && self.confined.is_none() && crate::prefs::FAVORITES_EVERYWHERE.on(&core.disk)) {
             let mut seen: HashSet<String> = tabs.iter().filter(|t| t.kind == TabKind::Tile).map(|t| t.url.clone()).collect();
-            let others = self.spaces.iter().filter(|o| !o.private && o.space.profile_id == s.space.profile_id && o.space.id != s.space.id);
+            let same = |o: &store::Space| (o.profile_id, &o.data_store_uuid) == (s.space.profile_id, &s.space.data_store_uuid);
+            let others = self.spaces.iter().filter(|o| !o.private && same(&o.space) && o.space.id != s.space.id);
             for other in others {
                 let tiles = core.disk.tabs(other.space.id).unwrap_or_default().into_iter().filter(|t| t.kind == TabKind::Tile);
-                tabs.extend(tiles.filter(|t| seen.insert(t.url.clone())));
+                // One on screen stays when a link in it leads to the address of another.
+                let shown = |k: TabKey| self.active == Some(k) || self.tab(k).is_some() && self.lifecycle.live().any(|l| l == k);
+                tabs.extend(tiles.filter(|t| seen.insert(t.url.clone()) || shown(TabKey { private: false, id: t.id })));
             }
         }
         self.folders = folders;
@@ -421,7 +430,8 @@ impl Model {
             return Some(Torn { key, from, confined: None });
         }
         let store = core.store(key.private);
-        let space = store.create_temporary_space(self.current_space()?.space.profile_id, "Temporary").ok()?;
+        let home = self.space_of(core, key)?.space.clone();
+        let space = store.create_temporary_space(home.profile_id, "Temporary", home.data_store_uuid.as_deref()).ok()?;
         store.update_tab_page(key.id, url, &tab.title).ok();
         let moved = store.move_tab_to_space(key.id, space.id).is_ok() && store.tab(key.id).is_ok_and(|t| t.space_id == space.id);
         if !moved {
@@ -786,11 +796,55 @@ impl Model {
 
     /// The profile of the space holding `key`, which need not be the current one.
     pub fn profile_of<D: WebsiteData>(&self, core: &Core<D>, key: TabKey) -> Option<Id> {
+        self.space_of(core, key).map(|s| s.space.profile_id)
+    }
+
+    /// The space holding `key`, which need not be the current one.
+    pub fn space_of<D: WebsiteData>(&self, core: &Core<D>, key: TabKey) -> Option<&SpaceRef> {
         let space_id = match self.tab(key) {
             Some(t) => t.space_id,
             None => core.store(key.private).tab(key.id).ok()?.space_id,
         };
-        self.spaces.iter().find(|s| s.private == key.private && s.space.id == space_id).map(|s| s.space.profile_id)
+        self.spaces.iter().find(|s| s.private == key.private && s.space.id == space_id)
+    }
+
+    /// As `space_of`, but where the tab is stored now: sync or another window may have moved it since
+    /// this window read its lists. None for a space this window does not list, whose tab is on its way
+    /// to another window.
+    pub fn stored_space<D: WebsiteData>(&self, core: &Core<D>, key: TabKey) -> Option<&SpaceRef> {
+        let space_id = core.store(key.private).tab(key.id).ok()?.space_id;
+        self.spaces.iter().find(|s| s.private == key.private && s.space.id == space_id)
+    }
+
+    /// Whether the tab's space no longer uses `store`, the one `key`'s page was made in.
+    pub fn left_store<D: WebsiteData>(&self, core: &Core<D>, key: TabKey, store: Option<&str>) -> bool {
+        self.stored_space(core, key).is_some_and(|s| s.space.data_store_uuid.as_deref() != store)
+    }
+
+    /// Whether the window has to pick another tab: it shows none, or one the current space does not
+    /// list any more. A tab on its way to another window is picked for by `tear_off`'s caller.
+    pub fn lost_active<D: WebsiteData>(&self, core: &Core<D>) -> bool {
+        self.active.is_none_or(|key| self.moved_away(core, key))
+    }
+
+    fn moved_away<D: WebsiteData>(&self, core: &Core<D>, key: TabKey) -> bool {
+        self.tab(key).is_none() && self.stored_space(core, key).is_some()
+    }
+
+    /// Takes the panes the current space does not list any more out of `shown`'s split; true when
+    /// one left.
+    pub fn leave_moved_panes<D: WebsiteData>(&self, core: &Core<D>, splits: &mut Splits<TabKey>, shown: Option<TabKey>) -> bool {
+        let mut moved = shown.and_then(|key| splits.of(key)).map(|s| s.panes().to_vec()).unwrap_or_default();
+        moved.retain(|pane| self.moved_away(core, *pane));
+        splits.retain(|pane| !moved.contains(&pane));
+        !moved.is_empty()
+    }
+
+    /// Whether the current space uses the website data store of the space holding `key`, so a page
+    /// `key`'s page opens may become a tab here.
+    pub fn same_store<D: WebsiteData>(&self, core: &Core<D>, key: TabKey) -> bool {
+        let store = |s: &SpaceRef| (s.private, s.space.profile_id, s.space.data_store_uuid.clone());
+        self.space_of(core, key).map(store) == self.current_space().map(store)
     }
 
     pub fn active_profile<D: WebsiteData>(&self, core: &Core<D>) -> Option<(bool, Id)> {
@@ -926,6 +980,20 @@ impl Model {
         (!others).then_some(space.space.profile_id)
     }
 
+    /// What deleting the space at `ix` takes with it, for the question before it to name; none while
+    /// it may not be deleted.
+    pub fn deletion(&self, ix: usize) -> Option<Deletion> {
+        let space = self.spaces.get(ix).filter(|_| self.can_delete_space(ix))?;
+        Some(Deletion { private: space.private, space: space.space.id, profile: self.profile_deleted_with(ix), store: space.space.data_store_uuid.clone() })
+    }
+
+    /// Whether deleting the space still takes only what `asked` named: another window may have added
+    /// a space to its profile or given it another store since.
+    pub fn still_deletes(&self, asked: &Deletion) -> bool {
+        let ix = self.spaces.iter().position(|s| (s.private, s.space.id) == (asked.private, asked.space));
+        ix.and_then(|ix| self.deletion(ix)).as_ref() == Some(asked)
+    }
+
     /// Moves the tab's row to the space at `ix` with the page it shows; false when that space
     /// belongs to another profile or the tab is a favorite shown from another space.
     pub fn move_to_space<D: WebsiteData>(&self, core: &Core<D>, key: TabKey, ix: usize, url: &str) -> bool {
@@ -944,6 +1012,16 @@ impl Model {
             .filter(|ix| self.can_delete_space(*ix) && self.profile_deleted_with(*ix).is_none())?;
         Some((ix, core.store(private).tabs(id).unwrap_or_default().into_iter().map(|t| TabKey { private, id: t.id }).collect()))
     }
+}
+
+/// What `Model::deletion` found: the profile that goes with its last space, and the store the space
+/// keeps for itself.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Deletion {
+    pub private: bool,
+    pub space: Id,
+    pub profile: Option<Id>,
+    pub store: Option<String>,
 }
 
 fn holds(space: &SpaceRef, key: TabKey, profile: Option<Id>) -> bool {
@@ -1355,13 +1433,38 @@ mod tests {
         beside.switch_space(&core, 0).unwrap();
         assert_eq!(beside.pick(|k| k != key(&loose)), Some(key(&loose)), "the torn tab is picked first");
 
+        core.set_space_isolated(&model.spaces[0], true).unwrap();
+        model.reload_spaces(&core);
         let torn = model.tear_off(&core, key(&loose), "https://b.test/", true).unwrap();
         let Some((false, temporary)) = torn.confined else { panic!("no temporary space") };
+        let store = core.disk.temporary_space(temporary).unwrap().data_store_uuid;
+        assert!(store.is_some() && store == model.spaces[0].space.data_store_uuid, "it keeps the sign-ins of the space it left");
         assert_eq!(torn.place(&core), (Some(temporary), Some(loose.id)));
         let moved = core.disk.tab(loose.id).unwrap();
         assert_eq!((moved.space_id, moved.url.as_str()), (temporary, "https://b.test/"));
         model.reload_spaces(&core);
         assert_eq!(model.spaces.len(), 1, "other windows do not list it");
+        model.reload_space(&core);
+        assert!(!model.left_store(&core, key(&loose), store.as_deref()), "a torn tab's page moves to its window as it is");
+        assert!(!model.left_store(&core, key(&other), store.as_deref()) && model.left_store(&core, key(&other), None));
+        let elsewhere = core.disk.create_space(model.spaces[0].space.profile_id, "Elsewhere", "").unwrap().id;
+        model.reload_spaces(&core);
+        core.disk.move_tab_to_space(other.id, elsewhere).unwrap();
+        assert!(model.left_store(&core, key(&other), store.as_deref()), "before this window reads its tabs again");
+        let id = |space: Option<&SpaceRef>| space.map(|s| s.space.id);
+        assert_eq!((id(model.space_of(&core, key(&other))), id(model.stored_space(&core, key(&other)))), (Some(space), Some(elsewhere)));
+        model.active = Some(key(&other));
+        assert!(!model.lost_active(&core), "still on the list this window read");
+        model.reload_space(&core);
+        assert!(model.lost_active(&core), "it shows in the other space now");
+        model.active = Some(key(&loose));
+        assert!(model.tab(key(&loose)).is_none() && !model.lost_active(&core), "a torn tab waits for its window");
+        model.active = None;
+        assert!(model.lost_active(&core));
+        core.disk.move_tab_to_space(other.id, space).unwrap();
+        core.disk.delete_space(elsewhere).unwrap();
+        model.reload_spaces(&core);
+        model.reload_space(&core);
         let undone = model.tear_off(&core, key(&other), "https://a.test/", true).unwrap();
         undone.undo(&core);
         assert_eq!(core.disk.tab(other.id).unwrap().space_id, space, "a tab whose window did not open goes back");
@@ -1395,14 +1498,14 @@ mod tests {
     fn a_confined_window_whose_space_went_lists_every_space() {
         let (_dir, core, mut model) = opened();
         let profile = model.current_space().unwrap().space.profile_id;
-        let temporary = core.disk.create_temporary_space(profile, "Temporary").unwrap().id;
+        let temporary = core.disk.create_temporary_space(profile, "Temporary", None).unwrap().id;
         model.confine(&core, false, temporary);
         assert_eq!(model.spaces.len(), 1);
         core.disk.delete_space(temporary).unwrap();
         model.reload_spaces(&core);
         assert!(model.confined.is_none() && model.spaces.len() == 1 && model.spaces[0].space.id != temporary);
 
-        let again = core.disk.create_temporary_space(profile, "Temporary").unwrap().id;
+        let again = core.disk.create_temporary_space(profile, "Temporary", None).unwrap().id;
         model.confine(&core, false, again);
         core.disk.delete_space(again).unwrap();
         let reused = core.disk.create_space(profile, "Home 2", "").unwrap().id;
@@ -1720,6 +1823,42 @@ mod tests {
         assert_eq!(tiles(&model), ["https://a.test/", "https://b.test/"]);
         model.switch_space(&core, ib).unwrap();
         assert_eq!(tiles(&model), ["https://b.test/", "https://a.test/"], "one tile per address, the space's own first");
+        model.switch_space(&core, ia).unwrap();
+        model.active = model.tabs.iter().find(|t| t.space_id == b).map(|t| model.key(t));
+        assert!(model.active.is_some() && !model.lost_active(&core));
+        let shown = model.active.unwrap();
+        model.lifecycle.activate(shown);
+        core.disk.update_tab_page(shown.id, "https://a.test/", "").unwrap();
+        model.reload_space(&core);
+        assert!(model.tab(shown).is_some() && !model.lost_active(&core), "the favorite on screen stays at an address another one has");
+        let own = model.tabs.iter().find(|t| t.space_id == a).map(|t| model.key(t)).unwrap();
+        let mut splits = Splits::default();
+        assert!(splits.join(own, shown));
+        model.active = Some(own);
+        model.lifecycle.activate(own);
+        model.reload_space(&core);
+        assert!(!model.leave_moved_panes(&core, &mut splits, model.active) && splits.contains(shown), "so does one beside the active tab");
+        assert!(model.tab(shown).is_some());
+        model.lifecycle.remove(shown);
+        model.reload_space(&core);
+        assert_eq!(tiles(&model), ["https://a.test/"], "asleep, it is a duplicate like any other");
+        model.lifecycle.activate(shown);
+        model.switch_space(&core, ib).unwrap();
+        assert!(model.tabs.iter().all(|t| t.space_id == b), "another space's awake duplicate is not listed after a switch");
+        model.switch_space(&core, ia).unwrap();
+        model.lifecycle.remove(shown);
+        model.active = Some(shown);
+        model.reload_space(&core);
+        assert!(model.tab(shown).is_some(), "the active favorite stays while it is asleep");
+        core.set_space_isolated(&model.spaces[ib], true).unwrap();
+        model.reload_spaces(&core);
+        model.reload_space(&core);
+        assert!(model.lost_active(&core), "a favorite of a space separated since is not shown on");
+        core.disk.update_tab_page(shown.id, "https://b.test/", "").unwrap();
+        model.switch_space(&core, ib).unwrap();
+        assert_eq!(tiles(&model), ["https://b.test/", "https://a.test/"]);
+        model.switch_space(&core, ia).unwrap();
+        assert_eq!(tiles(&model), ["https://a.test/"], "never into another store");
         model.switch_space(&core, ic).unwrap();
         assert_eq!(tiles(&model), ["https://c.test/"], "never across profiles");
         let private = model.private_space(&core).unwrap();
@@ -1861,6 +2000,17 @@ mod tests {
         assert_eq!(model.profile_deleted_with(ix(mine.id)), None);
         assert!(model.can_delete_space(ix(theirs.id)), "the profile's last space, with its profile");
         assert_eq!(model.profile_deleted_with(ix(theirs.id)), Some(other.id));
+        let asked = model.deletion(ix(mine.id)).unwrap();
+        assert!(model.still_deletes(&asked) && asked.store.is_none());
+        core.set_space_isolated(&model.spaces[ix(mine.id)], true).unwrap();
+        model.reload_spaces(&core);
+        let ix = |id| model.spaces.iter().position(|s| s.space.id == id).unwrap();
+        assert!(!model.still_deletes(&asked), "the space has sign-ins of its own since");
+        let asked = model.deletion(ix(mine.id)).unwrap();
+        assert!(model.still_deletes(&asked) && asked.store.is_some());
+        let last = model.deletion(ix(theirs.id)).unwrap();
+        assert_eq!(last.profile, Some(other.id));
+        assert!(!model.still_deletes(&Deletion { profile: None, ..last }), "never the profile unasked");
         assert_eq!(model.space_to_delete(&core, false, mine.id), Some((ix(mine.id), vec![key])));
         assert_eq!(model.space_to_delete(&core, false, theirs.id), None, "deleting the profile deletes it");
         assert_eq!(model.delete_space(&core, false, theirs.id), None);

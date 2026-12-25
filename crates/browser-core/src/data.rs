@@ -54,6 +54,9 @@ pub(crate) mod fake {
         pub static WIPED: RefCell<Vec<String>> = RefCell::default();
     }
 
+    /// A store that cannot be opened.
+    pub const UNOPENABLE: &str = "unopenable";
+
     /// Website data that lives in memory and accepts every cookie.
     pub struct Memory {
         pub persistent: Option<String>,
@@ -64,7 +67,7 @@ pub(crate) mod fake {
         type RuleLists = ();
 
         fn persistent(uuid: &str, _: &str, _: Rc<dyn Fn(Event)>) -> Option<Self> {
-            Some(Memory { persistent: Some(uuid.to_owned()), cookies: RefCell::default() })
+            (uuid != UNOPENABLE).then(|| Memory { persistent: Some(uuid.to_owned()), cookies: RefCell::default() })
         }
 
         fn ephemeral(_: Rc<dyn Fn(Event)>) -> Option<Self> {

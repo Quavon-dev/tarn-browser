@@ -437,6 +437,7 @@ impl Browser {
             forward: !idle(&crate::Forward),
             quick_links: self.pref(crate::prefs::Pref::QuickLinks),
             calendar: platform::calendar::access() != platform::calendar::Access::Unavailable,
+            separate: self.model.current_space().is_some_and(|s| s.space.data_store_uuid.is_some()),
             ..Default::default()
         }
     }
