@@ -749,6 +749,49 @@ mod tests {
         data::fake::WIPED.with(|w| w.borrow().iter().any(|w| w == uuid))
     }
 
+    /// Swaps text of the same length in the database's stored schema.
+    fn patch_schema(dir: &Path, from: &str, to: &str) {
+        let path = dir.join("tarn.db");
+        let mut bytes = std::fs::read(&path).unwrap();
+        let at: Vec<usize> = (0..bytes.len() - from.len()).filter(|i| bytes[*i..].starts_with(from.as_bytes())).collect();
+        assert!(from.len() == to.len() && !at.is_empty());
+        at.into_iter().for_each(|i| bytes[i..i + to.len()].copy_from_slice(to.as_bytes()));
+        std::fs::write(path, bytes).unwrap();
+    }
+
+    #[test]
+    fn a_space_whose_sign_ins_cannot_be_set_is_not_saved_at_all() {
+        let dir = tempfile::tempdir().unwrap();
+        drop(TestCore::open(dir.path(), false));
+        // The trigger that a space's new store fires fails from here on, after the rest was written.
+        let (works, fails) = ("SET interaction_state = NULL WHERE space_id", "SET interaction_stat_ = NULL WHERE space_id");
+        patch_schema(dir.path(), works, fails);
+
+        let core = TestCore::open(dir.path(), false);
+        let profiles = core.disk.profiles().unwrap();
+        let mut model = tabs::Model::new(4);
+        model.reload_spaces(&core);
+        let stored = |core: &TestCore| {
+            let profiles = core.disk.profiles().unwrap();
+            let spaces: Vec<_> = profiles.iter().flat_map(|p| core.disk.spaces(p.id).unwrap()).collect();
+            (profiles, spaces)
+        };
+        let before = stored(&core);
+        let new = space_card::SpaceDraft { name: "Work".into(), separate: true, ..space_card::SpaceDraft::new(&model.spaces, None, &profiles) };
+        let edited = space_card::SpaceDraft { name: "Renamed".into(), separate: true, ..space_card::SpaceDraft::edit(&model.spaces[0]) };
+        let with_profile = space_card::SpaceDraft { profile: None, profile_name: "Work".into(), ..new.clone() };
+        for draft in [&new, &edited, &with_profile] {
+            assert!(matches!(core.save_space(draft, &model.spaces, &profiles), Err(space_card::Unsaved::Failed(_))));
+            assert_eq!(stored(&core), before);
+        }
+        drop(core);
+
+        patch_schema(dir.path(), fails, works);
+        let core = TestCore::open(dir.path(), false);
+        core.save_space(&new, &model.spaces, &profiles).unwrap();
+        assert_eq!(stored(&core).1.iter().filter(|s| s.name == "Work").count(), 1, "the next try saves it once");
+    }
+
     #[test]
     fn marked_spaces_get_stores_of_their_own_and_the_others_the_profile_s() {
         let dir = tempfile::tempdir().unwrap();
