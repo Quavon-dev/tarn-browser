@@ -48,6 +48,7 @@ All notable changes to Tarn are documented in this file. The format is based on
   integration on it can copy to the clipboard and unlock with Touch ID through the Bitwarden app.
   Other Mac App Store extensions keep the identifier they have in Safari, so their websites can
   reach them (#259).
+- A file opened with Open File still shows after you move its tab to another space.
 
 ## [0.3.0] - 2026-12-08
 

@@ -239,6 +239,14 @@ fn only_open_file_loads_a_file_url_from_the_shell() {
     b.unload(key);
     b.load(key, url.as_str());
     assert!(b.pages[&key].file, "a slept tab loads its opened file again as Open File");
+    let home = b.model.space_ix;
+    b.save_space(&b.new_space_draft());
+    let other = b.model.space_ix;
+    b.switch_space(home);
+    b.move_to_space(key, other);
+    b.switch_space(other);
+    b.activate(key);
+    assert!(b.pages[&key].file, "and so does one moved to another space");
     b.load(key, "https://a.test/");
     assert!(!b.pages[&key].file, "any other load of the tab is a plain one");
 }

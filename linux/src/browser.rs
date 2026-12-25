@@ -889,7 +889,11 @@ impl Browser {
     pub fn move_to_space(&mut self, key: TabKey, ix: usize) {
         let url = self.pages.get(&key).map(|p| p.url.clone()).unwrap_or_default();
         if self.model.move_to_space(&self.core, key, ix, &url) {
+            let opened_file = self.pages.get(&key).and_then(|p| p.opened_file.clone());
             self.forget_tab(key);
+            if opened_file.is_some() {
+                self.pages.entry(key).or_default().opened_file = opened_file;
+            }
             self.model.reload_space(&self.core);
             if self.model.active.is_some_and(|a| a != key && self.model.tab(a).is_some()) {
                 return;

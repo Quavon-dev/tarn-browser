@@ -276,7 +276,7 @@ pub struct Shell<D: Platform> {
     pub icons: engine::favicon::Tracker<(bool, Id), String>,
     pub(crate) opened: PathBuf,
     /// The file each tab opened with Open File: a slept tab loads it again as Open File.
-    opened_files: HashMap<TabKey, String>,
+    pub(crate) opened_files: HashMap<TabKey, String>,
     /// Each profile's certificate exceptions and the sites that had one since launch.
     pub(crate) cert_seen: std::cell::RefCell<HashMap<Id, engine::cert::Exceptions>>,
 }

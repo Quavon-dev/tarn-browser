@@ -831,7 +831,11 @@ impl Browser {
     pub fn move_to_space(&mut self, key: TabKey, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tab) = self.model.tab(key).cloned().filter(|_| self.model.same_profile(&self.core, key, ix)) else { return };
         let url = self.tab_url(key).unwrap_or(tab.url);
+        let opened_file = self.pages.get(&key).and_then(|p| p.opened_file.clone());
         let was_active = self.discard_tab(key, cx);
+        if opened_file.is_some() {
+            self.pages.entry(key).or_default().opened_file = opened_file;
+        }
         self.model.move_to_space(&self.core, key, ix, &url);
         self.reload_space();
         if was_active {

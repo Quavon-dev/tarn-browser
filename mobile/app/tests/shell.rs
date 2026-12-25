@@ -113,8 +113,17 @@ fn a_slept_file_tab_wakes_as_open_file() {
     }
     assert!(shell.views().iter().all(|v| v.key != file), "the file tab sleeps");
     shell.activate(file);
-    let load = shell.views().into_iter().find(|v| v.key == file).and_then(|v| v.load).unwrap();
-    assert_eq!((load.url.as_str(), load.file), (url.as_str(), true));
+    let load = |shell: &TestShell| shell.views().into_iter().find(|v| v.key == file).and_then(|v| v.load).map(|l| (l.url, l.file));
+    assert_eq!(load(&shell), Some((url.to_string(), true)));
+    let home = shell.model.space_ix;
+    let draft = shell.space_draft(None);
+    assert!(shell.save_space(&draft));
+    let other = shell.model.space_ix;
+    shell.switch_space(home);
+    assert!(shell.move_tab(file, other));
+    shell.switch_space(other);
+    shell.activate(file);
+    assert_eq!(load(&shell), Some((url.to_string(), true)), "and so does one moved to another space");
 }
 
 #[test]
