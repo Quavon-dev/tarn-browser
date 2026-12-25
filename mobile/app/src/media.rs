@@ -78,6 +78,7 @@ impl<D: Platform> Shell<D> {
     pub(crate) fn forget_page_media(&mut self, key: TabKey) {
         self.audible.remove(&key);
         self.pip_paused.remove(&key);
+        self.scripts.retain(|_, (k, script)| *k != key || !matches!(script, Script::Media | Script::Meet | Script::Pip));
     }
 
     /// After every action: a playing video of a tab that left the screen floats in Picture in

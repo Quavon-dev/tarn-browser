@@ -543,6 +543,26 @@ fn a_video_floats_beside_a_paused_one_also_when_its_media_is_answered_last() {
 }
 
 #[test]
+fn an_answer_the_last_document_still_owed_says_nothing_of_the_next() {
+    let (_dir, mut shell) = open();
+    let url = "https://video.test/";
+    visit(&mut shell, url, "Video");
+    let key = active(&shell);
+    let (media_seq, pip_seq) = leave(&mut shell, key);
+    shell.event(key, "committed", &json!({ "url": url, "title": "Video" }), 4);
+    shell.event(key, "mediaState", &json!({ "seq": media_seq, "url": url, "text": r#"{"playing":true,"title":""}"# }), 4);
+    shell.event(key, "pictureInPicture", &json!({ "seq": pip_seq, "url": url, "text": "pip" }), 4);
+    assert!(shell.poll_media().is_empty(), "the mini-player shows nothing of it");
+    shell.activate(key);
+    let back = shell.settle_pip().iter().any(|e| matches!(e, Effect::Command(k, "pictureInPicture", args) if *k == key && args["mode"] == "exit"));
+    assert!(!back, "no video of it to take back");
+    shell.new_tab(None);
+    let pip_seq = seq(command(&shell.settle_pip(), "pictureInPicture").unwrap());
+    let again = shell.event(key, "pictureInPicture", &json!({ "seq": pip_seq, "url": url, "text": "paused" }), 5);
+    assert_eq!(command(&again, "pictureInPicture"), None);
+}
+
+#[test]
 fn no_video_floats_beside_a_paused_one_once_the_switch_is_off() {
     let url = "https://video.test/";
     for media_first in [true, false] {
