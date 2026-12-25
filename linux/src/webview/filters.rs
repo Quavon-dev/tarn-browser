@@ -89,11 +89,19 @@ async fn compile(identifier: String, source: String) -> Result<UserContentFilter
     store.save_future(&identifier, &glib::Bytes::from_owned(source.into_bytes())).await.map_err(|e| e.to_string())
 }
 
+async fn load_or_compile(identifier: String, source: String) -> Result<UserContentFilter, String> {
+    let store = STORE.with(Clone::clone);
+    if let Ok(filter) = store.load_future(&identifier).await {
+        return Ok(filter);
+    }
+    compile(identifier, source).await
+}
+
 async fn compile_group(group: Group) -> Result<Vec<UserContentFilter>, String> {
     let mut filters = Vec::new();
     for (n, chunk) in group.chunks.into_iter().enumerate() {
         let id = format!("tarn-{}-{}-{n}", group.name, &group.key[..16.min(group.key.len())]);
-        match compile(id, chunk).await {
+        match load_or_compile(id, chunk).await {
             Ok(filter) => filters.push(filter),
             Err(e) => {
                 drop_unused(filters.iter()).await;
@@ -119,7 +127,7 @@ fn ready_groups() {
         let mut compiled = HashMap::new();
         let rules = youtube_rules();
         let id = format!("tarn-{}-{}-0", bundle::YOUTUBE_GROUP, &bundle::hex(shield::lists::fingerprint(&[&rules]))[..16]);
-        if let Ok(filter) = compile(id, rules).await.inspect_err(|e| eprintln!("tarn: YouTube rules did not compile: {e}")) {
+        if let Ok(filter) = load_or_compile(id, rules).await.inspect_err(|e| eprintln!("tarn: YouTube rules did not compile: {e}")) {
             compiled.insert(bundle::YOUTUBE_GROUP.to_owned(), vec![filter]);
         }
         match loaded {
