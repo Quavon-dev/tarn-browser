@@ -364,8 +364,9 @@ impl Model {
             let others = self.spaces.iter().filter(|o| !o.private && same(&o.space) && o.space.id != s.space.id);
             for other in others {
                 let tiles = core.disk.tabs(other.space.id).unwrap_or_default().into_iter().filter(|t| t.kind == TabKind::Tile);
-                // An awake one stays when a link in it leads to the address of another: it may be on screen.
-                tabs.extend(tiles.filter(|t| seen.insert(t.url.clone()) || self.lifecycle.live().any(|k| k == TabKey { private: false, id: t.id })));
+                // One on screen stays when a link in it leads to the address of another.
+                let shown = |k: TabKey| self.active == Some(k) || self.tab(k).is_some() && self.lifecycle.live().any(|l| l == k);
+                tabs.extend(tiles.filter(|t| seen.insert(t.url.clone()) || shown(TabKey { private: false, id: t.id })));
             }
         }
         self.folders = folders;
@@ -1842,8 +1843,13 @@ mod tests {
         model.reload_space(&core);
         assert_eq!(tiles(&model), ["https://a.test/"], "asleep, it is a duplicate like any other");
         model.lifecycle.activate(shown);
+        model.switch_space(&core, ib).unwrap();
+        assert!(model.tabs.iter().all(|t| t.space_id == b), "another space's awake duplicate is not listed after a switch");
+        model.switch_space(&core, ia).unwrap();
+        model.lifecycle.remove(shown);
         model.active = Some(shown);
         model.reload_space(&core);
+        assert!(model.tab(shown).is_some(), "the active favorite stays while it is asleep");
         core.set_space_isolated(&model.spaces[ib], true).unwrap();
         model.reload_spaces(&core);
         model.reload_space(&core);
