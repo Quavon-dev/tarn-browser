@@ -94,6 +94,8 @@ impl Browser {
                     }
                     if b.mini_player.player.tab() == Some(key) {
                         b.ask_meet(key, cx);
+                    } else {
+                        b.mini_player.chat.take_if(|(k, _)| *k == key);
                     }
                     b.poll_media(cx);
                 }
