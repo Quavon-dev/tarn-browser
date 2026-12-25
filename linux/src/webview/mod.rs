@@ -259,7 +259,7 @@ impl State {
         self.content.replace(None);
         if let Some(old) = self.view.replace(None) {
             old.stop_loading();
-            if let Some(page) = self.container().first_child() {
+            if let Some(page) = old.parent() {
                 self.container().remove(&page);
             }
         }
@@ -398,7 +398,7 @@ fn apply(state: &Rc<State>) {
     let weak = Rc::downgrade(state);
     filters::with_filters(wanted.level, wanted.lists.clone(), move |result| {
         let Some(state) = weak.upgrade() else { return };
-        if state.built.borrow().as_ref() != Some(&wanted) {
+        if state.built.borrow().as_ref() != Some(&wanted) || state.web().is_some() {
             return;
         }
         match result {
