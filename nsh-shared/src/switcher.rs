@@ -40,7 +40,7 @@ pub fn strip(
     cancel: impl Fn() + 'static,
 ) -> View {
     // NSH matches modifiers exactly, and Ctrl is usually still held here.
-    let always = KeyOptions { when: When::Always, ..KeyOptions::default() };
+    let always = KeyOptions { when: When::Always, for_focus: true, ..KeyOptions::default() };
     let (commit, cancel) = (std::rc::Rc::new(commit), std::rc::Rc::new(cancel));
     for held in ["", "ctrl+", "ctrl+shift+"] {
         let (commit, cancel) = (commit.clone(), cancel.clone());
