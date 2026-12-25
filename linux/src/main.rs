@@ -55,6 +55,13 @@ fn main() -> impl std::process::Termination {
     if let Err(e) = webview::session::create_private_dir(&root) {
         eprintln!("tarn: cannot create {}: {e}", root.display());
     }
+    let code = platform::run_app(platform::AppSource::Rust(platform::Root::of::<ui::App>()), app_options());
+    speech::stop();
+    code
+}
+
+fn app_options() -> platform::AppOptions {
+    let root = data::root();
     let components = Components::default();
     components.register(webview::NAME, Rc::new(|context: ComponentContext| -> Box<dyn NativeComponent> { Box::new(webview::TarnWebView::new(context)) }));
     components.register(webview::browse::SLOT, Rc::new(|_: ComponentContext| -> Box<dyn NativeComponent> { Box::<webview::browse::Slot>::default() }));
@@ -62,20 +69,15 @@ fn main() -> impl std::process::Termination {
         extensions::popup::NAME,
         Rc::new(|context: ComponentContext| -> Box<dyn NativeComponent> { Box::new(extensions::popup::Popup::new(context)) }),
     );
-    let code = platform::run_app(
-        platform::AppSource::Rust(platform::Root::of::<ui::App>()),
-        platform::AppOptions {
-            title: "Tarn".to_owned(),
-            app_id: instance_id(browser_core::portable_dir().filter(|_| std::env::var_os("TARN_DATA_DIR").is_none()).as_deref()),
-            size: (1280, 800),
-            components,
-            data_dir: Some(root.join("nsh")),
-            single_instance: std::env::var_os("TARN_DATA_DIR").is_none(),
-            ..Default::default()
-        },
-    );
-    speech::stop();
-    code
+    platform::AppOptions {
+        title: "Tarn".to_owned(),
+        app_id: instance_id(browser_core::portable_dir().filter(|_| std::env::var_os("TARN_DATA_DIR").is_none()).as_deref()),
+        size: (1280, 800),
+        components,
+        data_dir: Some(root.join("nsh")),
+        single_instance: std::env::var_os("TARN_DATA_DIR").is_none(),
+        ..Default::default()
+    }
 }
 
 #[cfg(test)]

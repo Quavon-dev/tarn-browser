@@ -3005,6 +3005,8 @@ pub(super) fn prompt_card(
 fn prompt_bar(ui: Ui) -> AnyElement {
     let shown = computed(move || ui.snap.with(|s| s.prompt.clone()));
     let card_ref = element_ref();
+    #[cfg(test)]
+    key_tests::CARD.set(Some(card_ref));
     let enter = prompt_enter(ui, shown, card_ref);
     let card = dynamic(move || {
         drop(ui.answers.take());
@@ -4027,6 +4029,8 @@ pub fn App() -> impl IntoElement {
     route_downloads();
     extensions::route(core());
     agent::init();
+    #[cfg(test)]
+    key_tests::start();
     let saved = Browser::saved_windows(&core());
     let rows = if saved.is_empty() { vec![SavedWindow::default()] } else { saved };
     LAUNCHING.set(rows.len());
@@ -4120,6 +4124,9 @@ fn deliver_links(ui: Ui, urls: &[String], dropped: usize) {
         here.focus();
     }
 }
+
+#[cfg(test)]
+mod key_tests;
 
 #[cfg(test)]
 mod tests {

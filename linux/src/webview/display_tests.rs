@@ -10,7 +10,7 @@ const PAGE: &str = "<html><head><link rel=\"icon\" href=\"/i.png\" sizes=\"32x32
 
 /// Runs `test` on a thread that never exits, so nothing thread-local on it is ever dropped:
 /// WebKitGTK's run loop cleanup at thread exit can deadlock on a page that is still closing.
-pub(super) fn on_display_thread(test: impl FnOnce() + Send + std::panic::UnwindSafe + 'static) {
+pub(crate) fn on_display_thread(test: impl FnOnce() + Send + std::panic::UnwindSafe + 'static) {
     let (done, result) = std::sync::mpsc::channel();
     let display = std::thread::Builder::new().name("display".into()).spawn(move || {
         let _ = done.send(std::panic::catch_unwind(|| {

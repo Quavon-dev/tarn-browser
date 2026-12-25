@@ -1577,7 +1577,7 @@ fn set_blocking(state: &Rc<State>, value: &JsonValue) {
 }
 
 #[cfg(test)]
-mod display_tests;
+pub(crate) mod display_tests;
 #[cfg(test)]
 mod ext_display_tests;
 
