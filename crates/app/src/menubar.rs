@@ -239,6 +239,7 @@ impl Browser {
             || is(&crate::CloseTab) && no_tab && !self.overlay_open()
             || is(&crate::easel::RefreshLiveClips) && !self.easels.as_ref().is_some_and(|e| e.has_live())
             || no_tab && NEED_A_TAB.iter().any(|a| is(*a))
+            || is(&crate::capture::ToggleInspector) && !self.model.active.is_some_and(|k| self.inspectable(k))
     }
 
     /// Rebuilds the menu bar when what it lists has changed since the last render. GPUI keeps every
@@ -488,6 +489,7 @@ impl Browser {
                 if self.active_dev_page().is_some_and(|(_, p)| p.is_source()) { "Hide Page Source" } else { "View Page Source" },
                 crate::capture::ViewSource,
             ),
+            view.action("Show or Hide Inspector", crate::capture::ToggleInspector),
             view.action("Keyboard Shortcuts", crate::shortcuts::ToggleShortcuts),
         ]);
 

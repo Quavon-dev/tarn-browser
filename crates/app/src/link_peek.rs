@@ -258,6 +258,27 @@ impl Browser {
         Some((generation, view))
     }
 
+    pub(crate) fn sync_peek_inspectable(&self) {
+        if let Some(view) = &self.link_peek.view {
+            let (private, profile) = self.link_peek.profile.map_or((false, None), |(p, id)| (p, Some(id)));
+            view.set_inspectable(self.inspectable_in(private, profile, view.committed_url().as_ref()));
+        }
+    }
+
+    /// The peek may be inspected only from its own window and at its committed page.
+    pub(crate) fn peek_inspector(&self, id: gpui::WindowId) -> Option<Rc<WebView>> {
+        let peek = &self.link_peek;
+        peek.window.filter(|w| w.window_id() == id)?;
+        let (private, profile) = peek.profile?;
+        peek.view.as_ref().filter(|view| self.inspectable_in(private, Some(profile), view.committed_url().as_ref())).cloned()
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn focused_peek_inspector(&self) -> Option<Option<Rc<WebView>>> {
+        self.link_peek.host.as_ref().filter(|host| host.holds_key())?;
+        Some(self.link_peek.window.and_then(|w| self.peek_inspector(w.window_id())))
+    }
+
     pub(crate) fn on_peek_event(&mut self, generation: u64, event: Event, window: &mut Window, cx: &mut Context<Self>) {
         if generation != self.link_peek.generation {
             self.on_auth_event(generation, &event, cx);
@@ -265,6 +286,7 @@ impl Browser {
         }
         match event {
             Event::Committed { url, title, .. } | Event::Finished { url, title, .. } => {
+                self.sync_peek_inspectable();
                 // From here on the peek's own page judges what it loads, also after a rebuild.
                 self.link_peek.opener = Some(url.clone());
                 self.link_peek.url = Some(url);
@@ -425,6 +447,7 @@ impl Browser {
         let view = view.rehost(&host, self.sink(key));
         self.view_prefs(&view);
         self.views.insert(key, Rc::new(view));
+        self.sync_inspectable(key);
         self.attach_tarn(key);
         self.reload_space();
         self.activate(key, window, cx);
@@ -553,7 +576,15 @@ impl LinkPeekWindow {
                 })
                 .ok();
         });
-        let subscriptions = closes.into_iter().chain([resized]).chain(browser.upgrade().map(|b| cx.observe(&b, |_, _, cx| cx.notify()))).collect();
+        #[cfg(target_os = "macos")]
+        let activation = cx.observe_window_activation(window, |_, window, cx| {
+            cx.refresh_windows();
+            cx.on_next_frame(window, |_, _, cx| cx.refresh_windows());
+        });
+        let subscriptions = closes.into_iter().chain([resized]).chain(browser.upgrade().map(|b| cx.observe(&b, |_, _, cx| cx.notify())));
+        #[cfg(target_os = "macos")]
+        let subscriptions = subscriptions.chain([activation]);
+        let subscriptions = subscriptions.collect();
         let host = Host::from_window(window);
         LinkPeekWindow {
             browser,
@@ -685,12 +716,25 @@ impl Render for LinkPeekWindow {
             .text_color(Theme::text())
             .child(header)
             .child(div().flex_1().mx(px(PAD)).mb(px(PAD)).rounded(px(page_corner() as f32)).bg(Theme::page()));
+        let inspector = browser.read(cx).peek_inspector(window.window_handle().window_id()).is_some();
         let card = div()
             .size_full()
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &crate::OpenFile, _, cx| this.move_to_tab(cx)))
             .on_action(cx.listener(|this, _: &OpenInTarn, _, cx| this.move_to_tab(cx)))
             .on_action(cx.listener(|this, _: &crate::CloseTab, _, cx| this.close(cx)))
+            .when(inspector, |d| {
+                d.on_action(cx.listener(|this, _: &crate::capture::ToggleInspector, window, cx| {
+                    let id = window.window_handle().window_id();
+                    this.browser
+                        .read_with(cx, |b, _| {
+                            if let Some(view) = b.peek_inspector(id) {
+                                view.toggle_inspector();
+                            }
+                        })
+                        .ok();
+                }))
+            })
             .on_drag_move(cx.listener(|this, e: &DragMoveEvent<PeekResize>, window, cx| {
                 let PeekResize(right, bottom) = *e.drag(cx);
                 this.resize_to(e.event.position, (right, bottom), window, cx);

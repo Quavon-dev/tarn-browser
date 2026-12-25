@@ -143,9 +143,10 @@ Every shell's web view offers the same operations and reports the same events. T
   has no isolated world and runs those scripts in the page world, so a shell must not send it
   `readIconLinks` or `fetchIcon`, and Android shows letter tiles (`docs/mobile-plan.md`);
 - `interaction_state` and `restore_interaction_state`, where the engine has them;
-- Web Inspector availability, fixed when the view is created (macOS and Windows: `inspectable`
-  at creation; NSH: the `inspectable` prop, which Linux applies outside Lockdown views only), and
-  `clear_cache` on the profile's data store (NSH: the `clearCache` command on a view of that
+- Web Inspector availability on macOS and Windows is set at view creation and refreshed against
+  the committed page on navigation and when Developer Tools settings change. NSH uses the
+  `inspectable` prop, which Linux applies outside Lockdown views only.
+- `clear_cache` on the profile's data store (NSH: the `clearCache` command on a view of that
   store). Linux's component implements `reloadFromOrigin`, `clearCache` and `readJson` (answered
   by `jsonText`); iOS (WebKit's `reloadFromOrigin`) and Android (one reload with
   `WebSettings.LOAD_NO_CACHE`, back to `LOAD_DEFAULT` when the page finishes, fails or stops) have
