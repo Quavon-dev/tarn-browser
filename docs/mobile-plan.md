@@ -794,7 +794,8 @@ of the same profile). A pending "open in another app" choice goes away when anot
 Popups: WebKit refuses ones without a gesture; allowed ones are checked for the private network against the
 opener and emitted as `popup`. `Data` maps a UUID to `dataStoreForIdentifier:` and anything else to one shared
 `nonPersistentDataStore` per session (`ios/src/data.rs` has the unit test of that rule; the disk check is below);
-`wipe_persistent` removes all data types. `nsh.json` raises `MinimumOSVersion` to 17.0 through `ios.infoPlist`,
+`wipe_persistent` removes all data types, and `remove_store` deletes the store of a deleted profile or
+space, which stays listed until WebKit confirms. `nsh.json` raises `MinimumOSVersion` to 17.0 through `ios.infoPlist`,
 which `nsh package` accepts. `.app` (debug runner): 52 MB.
 
 Exit checks, iPhone 17 simulator (iOS 27.0) and iPad Pro 13-inch (iOS 26.2), local server

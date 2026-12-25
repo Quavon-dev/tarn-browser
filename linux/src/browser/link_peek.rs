@@ -20,6 +20,8 @@ pub struct LinkPeek {
     /// The tab a peek opened from; `None` for a mini window.
     pub opener: Option<TabKey>,
     pub profile: (bool, Id),
+    /// The own website data store of the opener's or the mini window's space.
+    pub store: Option<String>,
     /// The space a mini window's page moves to; `None` for a peek.
     pub space: Option<Id>,
     pub url: String,
@@ -44,8 +46,8 @@ impl Browser {
         if self.link_peek.as_ref().is_some_and(|p| p.auth.is_some()) {
             return;
         }
-        let Some(profile) = self.model.profile_of(&self.core, opener) else { return };
-        self.show_peek(Some(opener), (opener.private, profile), None, url, true);
+        let Some((profile, store)) = self.model.space_of(&self.core, opener).map(|s| (s.space.profile_id, s.space.data_store_uuid.clone())) else { return };
+        self.show_peek(Some(opener), (opener.private, profile), store, None, url, true);
     }
 
     /// Shows a link from another app in a mini window, in the space a routing rule names for it or
@@ -56,9 +58,9 @@ impl Browser {
         }
         let ix = self.routed_space(url).unwrap_or(self.model.space_ix);
         let Some(space) = self.model.spaces.get(ix) else { return false };
-        let (profile, space) = ((space.private, space.space.profile_id), space.space.id);
+        let (profile, store, space) = ((space.private, space.space.profile_id), space.space.data_store_uuid.clone(), space.space.id);
         self.core.open_profile(profile.0, profile.1, || std::rc::Rc::new(|_| {}));
-        self.show_peek(None, profile, Some(space), url.as_str(), !typed);
+        self.show_peek(None, profile, store, Some(space), url.as_str(), !typed);
         true
     }
 
@@ -72,7 +74,7 @@ impl Browser {
         if self.mini_window() {
             return false;
         }
-        self.show_peek(None, (false, profile), None, url.as_str(), true);
+        self.show_peek(None, (false, profile), None, None, url.as_str(), true);
         if let Some(peek) = self.link_peek.as_mut() {
             peek.auth = Some((request, redirect.to_owned()));
         }
@@ -86,12 +88,13 @@ impl Browser {
         }
     }
 
-    fn show_peek(&mut self, opener: Option<TabKey>, profile: (bool, Id), space: Option<Id>, url: &str, link: bool) {
+    fn show_peek(&mut self, opener: Option<TabKey>, profile: (bool, Id), store: Option<String>, space: Option<Id>, url: &str, link: bool) {
         let seq = self.next_seq();
         let level = self.core.level(profile.0, profile.1, Url::parse(url).ok().as_ref()).unwrap_or_default();
         self.link_peek = Some(LinkPeek {
             opener,
             profile,
+            store,
             space,
             url: url.to_owned(),
             title: String::new(),
@@ -107,8 +110,8 @@ impl Browser {
     /// Loads `url` in a fresh view of the open peek or mini window: the page it shows would judge
     /// the new link's redirects (S10). `link: None` keeps how the page loaded, for a rebuild.
     fn reload_peek(&mut self, url: &str, link: Option<bool>) {
-        if let Some(LinkPeek { opener, profile, space, link: was, auth, .. }) = self.link_peek.take() {
-            self.show_peek(opener, profile, space, url, link.unwrap_or(was));
+        if let Some(LinkPeek { opener, profile, store, space, link: was, auth, .. }) = self.link_peek.take() {
+            self.show_peek(opener, profile, store, space, url, link.unwrap_or(was));
             if let Some(peek) = self.link_peek.as_mut() {
                 peek.auth = auth;
             }
@@ -252,7 +255,8 @@ impl Browser {
                 None => return None,
             }
         }
-        if Some(peek.profile) != self.model.profile() {
+        let store = self.model.current_space().and_then(|s| s.space.data_store_uuid.as_ref());
+        if Some(peek.profile) != self.model.profile() || peek.store.as_ref() != store {
             return None;
         }
         let key = self.new_tab(&peek.url)?;
@@ -261,11 +265,16 @@ impl Browser {
     }
 
     fn mini_space(&self, peek: &LinkPeek) -> Option<usize> {
-        self.model.spaces.iter().position(|s| Some(s.space.id) == peek.space && (s.private, s.space.profile_id) == peek.profile)
+        self.model
+            .spaces
+            .iter()
+            .position(|s| Some(s.space.id) == peek.space && (s.private, s.space.profile_id) == peek.profile && s.space.data_store_uuid == peek.store)
     }
 
-    pub(super) fn close_orphan_mini_window(&mut self) {
-        if self.link_peek.as_ref().is_some_and(|p| p.space.is_some() && self.mini_space(p).is_none()) {
+    /// Closes a mini window whose space is gone, and a peek whose opener uses another store now.
+    pub(super) fn close_orphan_peek(&mut self) {
+        let moved = |p: &LinkPeek| p.opener.and_then(|o| self.model.space_of(&self.core, o)).is_some_and(|s| s.space.data_store_uuid != p.store);
+        if self.link_peek.as_ref().is_some_and(|p| p.space.is_some() && self.mini_space(p).is_none() || moved(p)) {
             self.link_peek = None;
         }
     }

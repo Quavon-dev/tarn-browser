@@ -12,7 +12,8 @@ Every shell's web view offers the same operations and reports the same events. T
 (`crates/engine/src/events.rs`). The NSH component `tarn.webview` follows the same contract.
 
 **Operations:**
-- create for a profile's data store at a Shield level;
+- create for a profile's data store, or the own one of the tab's space
+  (`ProfileRuntime::data_of`), at a Shield level; none is made where that store is not open;
 - adopt a popup and move to another host (`adopt`, `rehost`);
 - `load`, `back`, `forward`, `reload`, `reload_from_origin`, `stop`;
 - `history_list` and `go_to_history`: the tab's back or forward list, nearest page first, each
@@ -148,7 +149,7 @@ Every shell's web view offers the same operations and reports the same events. T
 - Web Inspector availability on macOS and Windows is set at view creation and refreshed against
   the committed page on navigation and when Developer Tools settings change. NSH uses the
   `inspectable` prop, which Linux applies outside Lockdown views only.
-- `clear_cache` on the profile's data store (NSH: the `clearCache` command on a view of that
+- `clear_cache` on the data store the tab uses (NSH: the `clearCache` command on a view of that
   store). Linux's component implements `reloadFromOrigin`, `clearCache` and `readJson` (answered
   by `jsonText`); iOS (WebKit's `reloadFromOrigin`) and Android (one reload with
   `WebSettings.LOAD_NO_CACHE`, back to `LOAD_DEFAULT` when the page finishes, fails or stops) have

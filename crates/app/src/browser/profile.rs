@@ -203,8 +203,8 @@ impl Browser {
             if let Some(old) = old {
                 // WebKit holds a download's delegate weakly, so the old store outlives its downloads.
                 // shortcut: kept until quit; crossings are rare, prune by active downloads if that changes.
-                old.data.set_extensions(&[], &[], old.profile.shield_level);
-                b.core.retired_stores.borrow_mut().push(old.data);
+                old.data().set_extensions(&[], &[], old.profile.shield_level);
+                b.core.retired_stores.borrow_mut().extend(old.into_stores());
             }
             b.runtime(private, profile_id);
         });
@@ -388,9 +388,9 @@ impl Browser {
             #[cfg(windows)]
             crate::shared::count_chromium_blocks(&self.core);
             if let Some(old) = self.core.profiles.borrow_mut().remove(&(false, profile_id)) {
-                old.data.set_extensions(&[], &[], old.profile.shield_level);
+                old.data().set_extensions(&[], &[], old.profile.shield_level);
                 if self.downloads_popover.active.get(&target).is_some_and(|n| *n > 0) {
-                    self.core.retired_stores.borrow_mut().push(old.data);
+                    self.core.retired_stores.borrow_mut().extend(old.into_stores());
                 }
             }
             self.core.extensions.borrow_mut().forget_running(false, profile_id);
@@ -414,13 +414,13 @@ impl Browser {
         let reached = match self.runtime(private, profile_id) {
             Some(rt) => {
                 rt.overrides.borrow_mut().clear();
-                rt.data.set_site_styles(&crate::themes::page_sheets(&core, private, profile_id));
-                rt.data.set_site_scripts(&[]);
+                rt.data().set_site_styles(&crate::themes::page_sheets(&core, private, profile_id));
+                rt.data().set_site_scripts(&[]);
                 if !private {
                     crate::zaps::forget(&own_store);
-                    rt.data.set_rule_lists("zaps", None, false);
+                    rt.data().set_rule_lists("zaps", None, false);
                     #[cfg(windows)]
-                    rt.data.set_hidden_elements(&[]);
+                    rt.data().set_hidden_elements(&[]);
                 }
                 rt.rules.clear();
                 if !private && rt.profile.shield_level == ShieldLevel::Lockdown {
@@ -429,14 +429,14 @@ impl Browser {
                 }
                 let this = cx.entity().downgrade();
                 let mut async_cx = cx.to_async();
-                rt.data.remove_extension_data(move || {
+                rt.data().remove_extension_data(move || {
                     core.extensions.borrow_mut().forget_running(private, profile_id);
                     if core.apply_extensions(private, profile_id) {
                         core.sync_shield();
                         app_cx.update(|cx| crate::shared::each(cx, |b, window, cx| b.restart_views_here(private, profile_id, None, false, window, cx))).ok();
                     }
                 });
-                rt.data.remove_all_data(move || {
+                rt.data().remove_all_data(move || {
                     this.update(&mut async_cx, |b, cx| {
                         b.privacy_notice = Some((target, "All data of this profile was deleted.".into()));
                         cx.notify();

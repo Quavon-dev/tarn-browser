@@ -237,6 +237,11 @@ final class Host {
         MAIN.post(() -> Stores.wipe(app, uuid));
     }
 
+    /** As {@link #wipeStore}, on the main thread, with the answer. */
+    static boolean deleteStore(String uuid) {
+        return Stores.wipe(app, uuid);
+    }
+
     static int importCookies(String store, String[] urls, String[] cookies) {
         if (Looper.myLooper() == Looper.getMainLooper()) return Stores.importCookies(store, urls, cookies);
         AtomicInteger written = new AtomicInteger();

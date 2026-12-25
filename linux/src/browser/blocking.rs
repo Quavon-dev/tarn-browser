@@ -163,18 +163,20 @@ impl Browser {
     }
 
     /// Forgets the active tab's zapped elements of `host`; its stored data is removed by the
-    /// engine, which `site_cleared` reports.
-    pub fn clear_site(&mut self, host: &str) -> Option<crate::data::StoreKey> {
-        let key = self.model.active?;
-        if let Some(profile) = self.model.profile_of(&self.core, key).filter(|_| !key.private) {
+    /// engine from the stores this names, which `site_cleared` reports.
+    pub fn clear_site(&mut self, host: &str) -> Vec<crate::data::StoreKey> {
+        let Some(key) = self.model.active else { return Vec::new() };
+        if key.private {
+            return crate::data::StoreKey::parse(&self.store_prop(key)).into_iter().collect();
+        }
+        if let Some(profile) = self.model.profile_of(&self.core, key) {
             self.core.disk.unzap_element(profile, host, None).ok();
         }
-        crate::data::StoreKey::parse(&self.store_prop(key))
+        self.store_keys()
     }
 
     pub fn site_cleared(&mut self, host: &str, count: usize) {
-        let message = if count == 0 { format!("{host} had no stored data.") } else { format!("Cleared stored data for {host}.") };
-        self.notice = Some(Notice::Message(message));
+        self.notice = Some(Notice::Message(browser_core::site::cleared_notice(host, count, None)));
         if let Some(key) = self.model.active {
             self.outbox.push((key, "reload", Value::Null));
         }

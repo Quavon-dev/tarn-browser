@@ -64,6 +64,8 @@ final class Native {
 
     static native int levelAction(String url, int site, int view, boolean fromShell);
 
+    static native int remadeLevel(int held, int before, int now);
+
     static native boolean intoPrivateNetwork(String target, String from, boolean userStarted, int level);
 
     static native int verdict(String url, String top, int kind, int level);

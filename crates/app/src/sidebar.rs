@@ -928,6 +928,7 @@ fn title(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
     });
     let renaming = b.rename_input(RenameTarget::Space(space_id)).is_some();
     let private = b.model.current_space().is_some_and(|s| s.private);
+    let separate = b.model.current_space().is_some_and(|s| s.space.data_store_uuid.is_some());
     let at = std::rc::Rc::<std::cell::Cell<_>>::default();
     let menu = move |b: &mut Browser, button: Option<gpui::Bounds<gpui::Pixels>>, w: &mut Window, cx: &mut Context<Browser>| {
         if b.rename_input(RenameTarget::Space(space_id)).is_none() {
@@ -953,6 +954,10 @@ fn title(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
         .px_2()
         .when_some(glyph.filter(|_| private), |d, (glyph, color)| d.child(icon(glyph, ICON_SMALL, color)))
         .child(name(b, RenameTarget::Space(space_id), &space_name, cx))
+        .when(separate, |d| {
+            let mark = div().id("space-separate").flex_none().child(icon(Icon::KeyRound, ICON_SMALL, Theme::muted()));
+            d.child(mark.tooltip(tooltip(browser_core::space_card::SEPARATE_MARK, None)))
+        })
         .when(!renaming, |d| d.child(icon(Icon::ChevronUp, ICON_SMALL, Theme::muted())))
 }
 

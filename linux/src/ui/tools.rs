@@ -56,6 +56,7 @@ pub enum Command {
     CopyTitle,
     SiteSettings,
     EditSpace,
+    SeparateSignIns,
     ShareSpace,
     ShareAllSpaces,
     ImportSpace,
@@ -125,6 +126,7 @@ fn command_for(command: palette::Command) -> Option<Command> {
         C::ManageBookmarks => Command::Key(Action::ManageBookmarks),
         C::NewSpace => Command::Key(Action::NewSpace),
         C::EditSpace => Command::EditSpace,
+        C::SeparateSignIns => Command::SeparateSignIns,
         C::ShareSpace => Command::ShareSpace,
         C::ShareAllSpaces => Command::ShareAllSpaces,
         C::ImportSpace => Command::ImportSpace,
@@ -324,6 +326,7 @@ fn state(ui: Ui) -> Option<(palette::State, Vec<(String, SpaceCommand)>)> {
         no_page: ui.snap.with_untracked(super::no_page),
         muted: tab.muted,
         reader: Some(tab.reader),
+        separate: ui.snap.with_untracked(|s| s.separate),
         custom_title: tab.custom,
         renamable: tab.renamable,
         drifted: tab.drifted,
@@ -381,6 +384,7 @@ pub fn run(ui: Ui, command: Command) {
         Command::SiteSettings => show(ui, Panel::Shield),
         Command::EditSiteScript => edit_site_script(ui),
         Command::EditSpace => show(ui, Panel::Space),
+        Command::SeparateSignIns => super::library::toggle_separate(ui),
         Command::ShareSpace => {
             if let Some(key) = read(ui, |b| b.model.current_space().map(|s| (s.private, s.space.id))).flatten() {
                 super::profiles::share_space(ui, key);

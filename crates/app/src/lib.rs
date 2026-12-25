@@ -154,6 +154,7 @@ pub(crate) fn command_action(command: browser_core::palette::Command) -> Option<
         C::BookmarkAllTabs => &BookmarkAllTabs,
         C::NewSpace => &NewSpace,
         C::EditSpace => &spaces::EditSpace,
+        C::SeparateSignIns => &spaces::SeparateSignIns,
         C::ShareSpace => &space_share::ShareSpace,
         C::ShareAllSpaces => &space_share::ShareAllSpaces,
         C::ImportSpace => &space_share::ImportSpace,
@@ -509,6 +510,7 @@ impl Browser {
             .when(print, |d| d.on_action(cx.listener(|b, _: &Print, _, _| b.print())))
             .on_action(cx.listener(|b, _: &NewSpace, w, cx| b.new_space(w, cx)))
             .on_action(cx.listener(|b, _: &spaces::EditSpace, w, cx| b.open_space_card(Some(b.model.space_ix), w, cx)))
+            .on_action(cx.listener(|b, _: &spaces::SeparateSignIns, w, cx| b.toggle_space_separate(w, cx)))
             .on_action(cx.listener(|b, _: &space_share::ShareSpace, w, cx| b.share_space(b.model.space_ix, w, cx)))
             .on_action(cx.listener(|b, _: &space_share::ShareAllSpaces, w, cx| b.share_all_spaces(w, cx)))
             .on_action(cx.listener(|b, _: &space_share::ImportSpace, w, cx| b.import_space(w, cx)))

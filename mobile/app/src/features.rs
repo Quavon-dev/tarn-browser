@@ -486,7 +486,9 @@ impl<D: Platform> Shell<D> {
         }
         let active = self.model.active == Some(key);
         let next = active.then(|| self.model.close_neighbour(key, &[], false)).flatten();
+        let opened_file = self.opened_files.remove(&key);
         self.forget(key);
+        self.opened_files.extend(opened_file.map(|file| (key, file)));
         self.model.reload_space(&self.core);
         if active {
             self.model.active = None;

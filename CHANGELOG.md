@@ -15,6 +15,11 @@ All notable changes to Tarn are documented in this file. The format is based on
 - macOS, Windows: Hide Toolbar, in the View menu, the command palette and Settings › Appearance,
   hides the bar above the page in the classic layout while the sidebar is shown. It comes back
   while the pointer is at the window's top edge or the address field is open (#246).
+- Keep this space's sign-ins separate, a switch in Edit Space and New Space, and on desktop in the
+  command palette, gives a space cookies and site data of its own, so two spaces of one profile can
+  use different accounts of the same site. History, bookmarks and settings stay with the profile. It
+  is off by default; switching it off asks first and deletes what the space kept. On macOS such a
+  space opens pages in WebKit and runs no Safari extensions (#267).
 - Agent control: Allow All in the agent's bar, after a second confirmation, lets the agent use every
   site, submit forms, act where password or payment fields hold values and upload files without
   asking, until the session ends or you press Ask Again. Private and Lockdown pages stay out of
@@ -62,6 +67,13 @@ All notable changes to Tarn are documented in this file. The format is based on
   integration on it can copy to the clipboard and unlock with Touch ID through the Bitwarden app.
   Other Mac App Store extensions keep the identifier they have in Safari, so their websites can
   reach them (#259).
+- iOS: deleting a profile deletes its website data store, at a later launch where a page or a
+  download still uses it.
+- A file opened with Open File still shows after you move its tab to another space.
+- Linux: a tab you move to another space before opening it again keeps its address, and one you
+  close then keeps its title under Reopen Closed Tab.
+- A tab moved to another space by sync or in another window no longer stays in the split view it
+  left, and on iOS and Android another tab takes its place on screen.
 
 ## [0.3.0] - 2026-12-08
 

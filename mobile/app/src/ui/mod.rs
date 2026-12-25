@@ -57,6 +57,7 @@ pub type AppShell = Shell<Data>;
 type PaneMove = (Shares<TabKey>, Shares<TabKey>);
 
 const DEVICE_POLL: Duration = Duration::from_secs(5);
+const RETIRE_DELAY: Duration = Duration::from_secs(3);
 const SEARCH_ROW: f32 = 48.;
 const SEARCH_WIDTH: f32 = 520.;
 const SEARCH_SIDE: f32 = browser_core::effects::MAX_SIDE + 8.;
@@ -304,6 +305,8 @@ impl Ui {
         if let Some((origin, pill)) = SHELL.with(|s| s.borrow_mut().as_mut().and_then(|s| s.peek_summary.take())) {
             assistant::summarise_peek(self, origin, pill);
         }
+        let retired = SHELL.with(|s| s.borrow_mut().as_mut().map(|s| std::mem::take(&mut s.retired)).unwrap_or_default());
+        retired.into_iter().for_each(delete_store);
         self.rev.update(|r| *r += 1);
         if changed {
             self.changes.update(|r| *r += 1);
@@ -552,6 +555,18 @@ fn open_shell() {
             }
             *s.borrow_mut() = Some(shell);
         }
+    });
+}
+
+/// Deletes a store no space or profile uses any more, once its pages have let go of it.
+fn delete_store(uuid: String) {
+    Owner::detached().run(|| {
+        drop(spawn(async move {
+            timer(RETIRE_DELAY).await;
+            if crate::platform::delete_store(uuid.clone()).await {
+                SHELL.with(|s| s.borrow().as_ref().map(|s| browser_core::profiles::set_retired(&s.core.disk, &uuid, false)));
+            }
+        }))
     });
 }
 

@@ -14,13 +14,14 @@ import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
 
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.util.ArrayList;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.StandardCopyOption;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -98,14 +99,21 @@ final class Stores {
         return profile == null ? null : profile.getCookieManager();
     }
 
-    static void wipe(Context context, String uuid) {
-        if (context == null || uuid == null || !UUID.matcher(uuid).matches() || !multiProfile()) return;
+    /** Whether the store is gone or its deletion is saved for the next launch. */
+    static boolean wipe(Context context, String uuid) {
+        if (context == null || uuid == null || !UUID.matcher(uuid).matches() || !multiProfile()) return false;
         String name = PROFILE + uuid;
-        if (!USERS.containsKey(name) && delete(name)) return;
-        Set<String> pending = pending(context);
-        pending.add(name);
-        savePending(context, pending);
+        if (!USERS.containsKey(name) && delete(name)) return true;
+        try {
+            Set<String> pending = pending(pendingFile(context));
+            pending.add(name);
+            savePending(pendingFile(context), pending);
+        } catch (IOException e) {
+            Log.e(TAG, "pending store wipe not saved", e);
+            return false;
+        }
         Hooks.log("store wipe deferred to the next launch " + name);
+        return true;
     }
 
     static int importCookies(String store, String[] urls, String[] values) {
@@ -121,16 +129,19 @@ final class Stores {
 
     static void cleanUpAtLaunch(Context context) {
         if (!multiProfile()) return;
-        Set<String> pending = pending(context);
         Set<String> left = new LinkedHashSet<>();
-        for (String name : pending) {
-            if (!delete(name)) left.add(name);
-        }
         for (String name : ProfileStore.getInstance().getAllProfileNames()) {
             boolean throwaway = name.startsWith(EPHEMERAL_PROFILE) || name.startsWith(BURNER_PROFILE);
             if (throwaway && !delete(name)) left.add(name);
         }
-        savePending(context, left);
+        try {
+            for (String name : pending(pendingFile(context))) {
+                if (!delete(name)) left.add(name);
+            }
+            savePending(pendingFile(context), left);
+        } catch (IOException e) {
+            Log.e(TAG, "pending store wipes stay as saved", e);
+        }
     }
 
     private static boolean delete(String name) {
@@ -148,29 +159,29 @@ final class Stores {
         return new File(context.getNoBackupFilesDir(), "wipe-pending");
     }
 
-    private static Set<String> pending(Context context) {
+    static Set<String> pending(File file) throws IOException {
         Set<String> names = new LinkedHashSet<>();
         try {
-            for (String line : Files.readAllLines(pendingFile(context).toPath(), StandardCharsets.UTF_8)) {
+            for (String line : Files.readAllLines(file.toPath(), StandardCharsets.UTF_8)) {
                 if (line.startsWith(PROFILE)) names.add(line);
             }
-        } catch (IOException ignored) {
+        } catch (NoSuchFileException none) {
             return names;
         }
         return names;
     }
 
-    private static void savePending(Context context, Set<String> names) {
-        File file = pendingFile(context);
-        try {
-            if (names.isEmpty()) {
-                Files.deleteIfExists(file.toPath());
-            } else {
-                List<String> lines = new ArrayList<>(names);
-                Files.write(file.toPath(), lines, StandardCharsets.UTF_8);
-            }
-        } catch (IOException e) {
-            Log.e(TAG, "pending store wipes not saved", e);
+    /** Replaces the list in one step, so a failure or a crash leaves the one before. */
+    static void savePending(File file, Set<String> names) throws IOException {
+        if (names.isEmpty()) {
+            Files.deleteIfExists(file.toPath());
+            return;
         }
+        File next = new File(file.getPath() + ".new");
+        try (FileOutputStream out = new FileOutputStream(next)) {
+            out.write(String.join("\n", names).getBytes(StandardCharsets.UTF_8));
+            out.getFD().sync();
+        }
+        Files.move(next.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE);
     }
 }

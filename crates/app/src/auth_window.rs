@@ -96,7 +96,7 @@ impl Browser {
     fn auth_view(&mut self, host: &Host, url: &Url, from: Option<&Url>) -> Option<(u64, WebView)> {
         let (profile, redirect, (x, y, w, h)) = self.auth.as_ref().map(|a| (a.profile, a.redirect.clone(), a.page))?;
         let (generation, sink) = self.peek_sink();
-        let view = self.web_view(host, false, profile, url.as_str(), sink)?;
+        let view = self.web_view(host, (false, profile, None), url.as_str(), sink)?;
         view.set_agent_gate(Some(Rc::new(move |u: &Url| !auth_stops(&redirect, u))));
         view.set_corner_radius(page_corner());
         view.set_dark(!Theme::is_light());

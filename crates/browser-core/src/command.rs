@@ -236,6 +236,8 @@ pub const GLYPHS: &[(&str, &str)] = &[
     ("New Window", "app-window"),
     ("New Space", "layout-grid"),
     ("Edit Space", "pencil"),
+    ("Keep This Space's Sign-Ins Separate", "key-round"),
+    ("Share This Space's Sign-Ins with Its Profile", "key-round"),
     ("Hide Space", "eye-off"),
     ("Show Space", "eye"),
     ("Add Quick Link", "plus"),

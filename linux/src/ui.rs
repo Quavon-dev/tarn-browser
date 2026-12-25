@@ -329,8 +329,10 @@ fn act_dyn(ui: Ui, f: &mut dyn FnMut(&mut Browser), rebuild: bool) {
     let find_text = find.then(|| ui.find.get_untracked()).filter(|t| !t.is_empty());
     let done = BROWSERS.with_borrow_mut(|windows| {
         let elsewhere = live_elsewhere(windows, ui.window);
+        let opened = windows.iter().filter(|(window, _)| **window != ui.window).flat_map(|(_, b)| b.opened_files()).collect();
         let b = windows.get_mut(&ui.window)?;
         b.elsewhere = elsewhere;
+        b.opened_elsewhere = opened;
         let backing = b.themes.window;
         let (before, on_screen) = (b.model.active, browser_core::split::on_screen(b.shown_split(), b.model.active));
         let tabs = |b: &Browser| (b.model.current_space().map(|s| (s.private, s.space.id)), b.model.tabs.iter().map(|t| t.id).collect::<Vec<_>>());
@@ -441,7 +443,7 @@ fn act_dyn(ui: Ui, f: &mut dyn FnMut(&mut Browser), rebuild: bool) {
         }));
     }
     if !retired.is_empty() {
-        ui.root.run(|| drop(set_timeout(RETIRE_DELAY, || crate::data::wipe_retired(&crate::data::root(), &core().disk))));
+        Owner::detached().run(|| drop(set_timeout(RETIRE_DELAY, || crate::data::empty_retired(&crate::data::root(), &core().disk))));
     }
     tools::expire_toast(ui);
     send_commands(ui, commands);
@@ -2704,7 +2706,8 @@ fn start_card(ui: Ui) -> AnyElement {
                             chip_content("Space Options")
                                 .child(dot)
                                 .child(icons::icon(icons::FOLDER, 12.))
-                                .child(small(move || ui.snap.with(|s| s.space_name.clone()))),
+                                .child(small(move || ui.snap.with(|s| s.space_name.clone())))
+                                .child(chrome::separate_mark(ui)),
                         ),
                     )
                     .child(

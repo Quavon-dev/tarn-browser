@@ -504,7 +504,7 @@ impl<D: WebsiteData> Core<D> {
                 let cookies = parsed.items.iter_mut().map(engine_cookie).collect();
                 let skipped = parsed.skipped;
                 // The runtime's borrow ends with this statement; WebKit answers later.
-                self.profiles.borrow().get(&(false, profile_id)).ok_or(Refused::NotOpen)?.data.import_cookies(
+                self.profiles.borrow().get(&(false, profile_id)).ok_or(Refused::NotOpen)?.data().import_cookies(
                     cookies,
                     now() / 1000,
                     Box::new(move |imported, refused| {

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: The Tarn contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use browser_core::tabs::TabKey;
+use browser_core::tabs::{Deletion, TabKey};
 use browser_core::toast::Tone;
 use serde_json::{Value, json};
 use store::Schedule;
@@ -263,9 +263,11 @@ fn deleting_a_profiles_last_space_deletes_the_profile() {
     let ix = shell.model.space_ix;
     let profile = shell.model.profile_deleted_with(ix).expect("the profile's last space");
     let store = shell.profile_props().unwrap().profile;
-    shell.delete_space_or_profile(false, space.space.id, None);
+    let asked = shell.model.deletion(ix).unwrap();
+    assert_eq!((asked.space, asked.profile), (space.space.id, Some(profile)));
+    shell.delete_space_or_profile(&Deletion { profile: None, ..asked.clone() });
     assert!(shell.core.disk.profiles().unwrap().iter().any(|p| p.id == profile), "nothing happens unless the user was told");
-    shell.delete_space_or_profile(false, space.space.id, Some(profile));
+    shell.delete_space_or_profile(&asked);
     assert!(shell.core.disk.profiles().unwrap().iter().all(|p| p.id != profile));
     assert!(shell.model.current_space().is_some_and(|s| s.space.profile_id != profile));
     assert!(shell.views().iter().all(|v| v.profile != store), "its pages are gone");
@@ -987,7 +989,7 @@ fn a_burner_tab_has_its_own_store_keeps_no_records_and_is_released_when_burned()
     shell.enter_private();
     let private = shell.views()[0].profile.clone();
     assert!(!shell.in_burner(), "leaving the burner burns it");
-    assert!(shell.core.profiles.borrow().values().all(|rt| !burner.ends_with(rt.data.store_id().trim_start_matches("private:"))), "its store is released");
+    assert!(shell.core.profiles.borrow().values().all(|rt| !burner.ends_with(rt.data().store_id().trim_start_matches("private:"))), "its store is released");
     assert_ne!(burner.trim_start_matches("burner:"), private.trim_start_matches("private:"));
     shell.close_private();
 
@@ -1623,4 +1625,37 @@ fn auto_hide_hides_the_sidebar_and_turning_it_off_brings_it_back() {
     drop(shell);
     let shell = TestShell::open(dir.path());
     assert!(!shell.sidebar_open, "a shown sidebar starts hidden again while it hides automatically");
+}
+
+#[test]
+fn a_space_keeps_its_own_sign_ins_until_that_is_switched_off() {
+    let (dir, mut shell) = open();
+    let store = |shell: &TestShell| shell.views().iter().find(|v| Some(v.key) == shell.model.active).unwrap().profile.clone();
+    let profile = store(&shell);
+    let mut draft = shell.space_draft(Some(shell.model.space_ix));
+    draft.separate = true;
+    assert!(shell.save_space(&draft));
+    let own = store(&shell);
+    assert_ne!(own, profile);
+    let mut second = shell.space_draft(None);
+    second.separate = true;
+    assert!(shell.save_space(&second));
+    let other = store(&shell);
+    assert!(other != own && other != profile);
+    assert!(shell.core.disk.space_stores(shell.profile_id().unwrap()).unwrap().contains(&other));
+    let mut draft = shell.space_draft(Some(0));
+    draft.separate = false;
+    assert!(shell.save_space(&draft));
+    assert_eq!(browser_core::profiles::retired_stores(&shell.core.disk), shell.retired, "its store is listed until it is deleted");
+    assert_eq!(shell.retired, [own]);
+    shell.switch_space(0);
+    assert_eq!(store(&shell), profile);
+    drop(shell);
+    let mut shell = TestShell::open(dir.path());
+    assert_eq!(browser_core::profiles::retired_stores(&shell.core.disk), shell.retired, "a launch retries and keeps it listed");
+    assert!(add_profile(&mut shell, "Banking"));
+    let banking = shell.profile_id().unwrap();
+    let store = shell.core.disk.profile(banking).unwrap().data_store_uuid;
+    assert!(shell.delete_profile(banking) && shell.retired.contains(&store));
+    assert_eq!(browser_core::profiles::retired_stores(&shell.core.disk), shell.retired);
 }

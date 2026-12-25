@@ -155,6 +155,8 @@ pub struct Snapshot {
     pub profile: String,
     pub profile_color: String,
     pub space_name: String,
+    /// Whether the space keeps sign-ins of its own.
+    pub separate: bool,
     pub space_icon: String,
     /// The current space, private or not; the start card's text belongs to it.
     pub space: Option<(bool, Id)>,
@@ -543,11 +545,12 @@ pub fn tab_key(tab: &str) -> Option<TabKey> {
 fn peek_item(b: &Browser) -> Option<PeekItem> {
     let peek = b.link_peek.as_ref()?;
     let (private, profile) = (peek.profile.0, Some(peek.profile.1));
+    let store = b.store_prop_in(private, peek.profile.1, peek.store.as_deref());
     let (host, insecure) = url::Url::parse(&peek.url).ok().map(|u| browser_core::command::address(&u)).unwrap_or_default();
     let view = ViewItem {
         key: peek.opener.unwrap_or(TabKey { private, id: 0 }),
         born: 0,
-        profile: b.store_prop_in(private, profile),
+        profile: store,
         level: peek.level.as_str().to_owned(),
         levels: b.levels_in(private, profile),
         lists: b.lists(),
@@ -627,6 +630,7 @@ pub fn snapshot_with(b: &Browser, web_shown: bool, heavy: &HashSet<TabKey>) -> S
         space_dots: browser_core::sidebar::space_dots(&b.model, browser_core::sidebar::SPACE_DOTS_TARGETS, |_| true),
         profile: b.model.current_space().map(|_| space_label(b, b.model.space_ix)).unwrap_or_default(),
         profile_color: profile_row.map(|p| p.color).unwrap_or_default(),
+        separate: b.model.current_space().is_some_and(|s| s.space.data_store_uuid.is_some()),
         space_name: b.model.current_space().map(|s| if s.private { space_label(b, b.model.space_ix) } else { s.space.name.clone() }).unwrap_or_default(),
         space_icon: b.model.current_space().map(|s| s.space.icon.clone()).unwrap_or_default(),
         space: b.model.current_space().map(|s| (s.private, s.space.id)),

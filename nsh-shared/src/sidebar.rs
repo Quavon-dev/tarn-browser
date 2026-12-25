@@ -237,6 +237,11 @@ pub struct SpaceDot {
     pub current: bool,
 }
 
+/// Beside the name of a space that keeps its own sign-ins.
+pub fn separate_mark() -> View {
+    view().text_color(Theme::muted()).accessible(true).label(browser_core::space_card::SEPARATE_MARK).child(icons::icon(icons::KEY_ROUND, 12.))
+}
+
 /// The spaces as dots beside the space switcher, the current one a pill; `more` spaces left out
 /// show as "+N", which opens the space menu like the switcher.
 pub fn space_dots(dots: Vec<SpaceDot>, more: usize, pick: impl Fn(usize) + Clone + 'static, open: impl Fn() + 'static) -> View {

@@ -619,7 +619,7 @@ fn a_share_id_finds_the_newest_lasting_space_of_its_profile_only() {
     let copy = store.create_space(profile, "Copy", "").unwrap().id;
     store.set_space_share_id(copy, "abc").unwrap();
     assert_eq!(store.space_by_share_id(profile, "abc").unwrap(), Some(copy));
-    let temporary = store.create_temporary_space(profile, "Temporary").unwrap().id;
+    let temporary = store.create_temporary_space(profile, "Temporary", None).unwrap().id;
     store.set_space_share_id(temporary, "abc").unwrap();
     assert_eq!(store.space_by_share_id(profile, "abc").unwrap(), Some(copy));
 }

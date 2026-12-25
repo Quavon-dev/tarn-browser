@@ -325,6 +325,7 @@ mod tests {
         assert!(host().is_none());
         assert_eq!(space(), Space::Normal);
         assert!(!wipe_store("tarn-x"));
+        assert!(!crate::system::delete_store("5d0a1c7e-3b42-4f19-9c55-7a1e2d3c4b0a"));
         assert!(!open_private_space("{}"));
         assert!(fetch("https://api.github.com/", 1, "a", 1, 1).is_err());
     }

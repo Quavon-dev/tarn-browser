@@ -55,13 +55,13 @@ pub(crate) fn apply_site_styles(core: &crate::shared::AppCore, private: bool, pr
     let store = core.store(private);
     let mut styles = crate::themes::page_sheets(core, private, profile_id);
     styles.extend(engine::page_scripts::site_styles(store.site_css(profile_id).unwrap_or_default(), store.dark_sites(profile_id).unwrap_or_default()));
-    core.profiles.borrow().get(&(private, profile_id)).is_some_and(|rt| rt.data.set_site_styles(&styles))
+    core.profiles.borrow().get(&(private, profile_id)).is_some_and(|rt| rt.stores().filter(|data| data.set_site_styles(&styles)).count() > 0)
 }
 
 /// Hands the profile's site scripts that may run to its data store (S34). True when they changed.
 pub(crate) fn apply_site_scripts(core: &crate::shared::AppCore, private: bool, profile_id: store::Id) -> bool {
     let scripts = browser_core::settings::runnable_site_scripts(&core.disk, core.store(private), profile_id, private);
-    core.profiles.borrow().get(&(private, profile_id)).is_some_and(|rt| rt.data.set_site_scripts(&scripts))
+    core.profiles.borrow().get(&(private, profile_id)).is_some_and(|rt| rt.stores().filter(|data| data.set_site_scripts(&scripts)).count() > 0)
 }
 
 #[derive(Default)]

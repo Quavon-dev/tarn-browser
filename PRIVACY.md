@@ -44,6 +44,14 @@ in the same database, per profile, until you delete them; they hold no page stat
 private space cannot save one. Space rules ("Always open in…") store a host and the space it opens
 in; none can be made from or point to the private space or a burner tab.
 
+A space can keep its own sign-ins (Edit Space, off by default). Its cookies, cache and site storage
+then live in a separate store on this device; history, bookmarks and settings stay with the profile.
+Permissions, certificate exceptions, hidden elements and Shield choices stay with the profile too,
+and extensions' own pages and `cookies` calls use the profile's cookies. Switching the setting off,
+deleting the space or deleting everything in the profile deletes that store once no space, page or
+download uses it, on Android at the next launch if a page still does. Neither sync nor a shared
+space file carries it; a profile's JSON export names the store but holds none of its data.
+
 Uninstalling Tarn on Windows keeps `%LOCALAPPDATA%\Tarn` unless you answer Yes when asked (a silent uninstall always keeps it) and removes Tarn's registration as a browser.
 
 On Windows a downloaded update installer waits in `%LOCALAPPDATA%\Tarn\updates` until you choose
