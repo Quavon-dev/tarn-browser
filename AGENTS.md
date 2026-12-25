@@ -653,6 +653,20 @@ Security and privacy
        address a `blob:` page wraps, is HTTPS with a certificate the engine accepted without an
        exception. Plain HTTP, local servers included, is not secure. A page with no site of its
        own (a file, `about:blank`) is neither; its field stays opaque, without the mark.
+   - **Site card on glass** (threat model S5, S7, S29). On every client, the site card, which the
+     shield opens and "Themed security surfaces" calls the site settings card, may be glass over
+     the page, under all of these conditions:
+     - Only the site card. Warnings, prompts, permission and certificate questions, blocking pages
+       and every confirmation the card opens keep the opaque fill of "Themed security surfaces".
+     - The card takes the glass only while all its text, icons and controls, the warning, danger,
+       success and "Not Secure" colours too, also on their own fills and under the hover and
+       pressed tints, reach 4.5:1 over every colour a page can show, not only black and white, and
+       the glass blurs the page so that no text or shape in it can be made out. Otherwise, and
+       wherever the system asks for less transparency, it keeps the opaque fill. One shared
+       function decides, so every client decides alike.
+     - No theme or page loosens that check or reaches the card's fixed colours, and on a page that
+       is not secure the card still says "Not Secure" in words first and why.
+     - It permits no page-to-shell bridge and no new outbound request by the shell.
    - **Downloads from embedded pages** (threat model S11). On every client, a frame inside a page
      may start a download, under all of these conditions:
      - The engine reports that the user clicked in that frame for it; one click starts at most one
