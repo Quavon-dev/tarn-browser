@@ -68,7 +68,10 @@ impl<D: Platform> Shell<D> {
     }
 
     fn float_beside_paused(&mut self, key: TabKey) -> Vec<Effect> {
-        self.ask(key, Script::Pip, "pictureInPicture", json!({ "mode": "enter", "playing": true }))
+        match self.switch_on(browser_core::prefs::AUTO_PICTURE_IN_PICTURE) {
+            true => self.ask(key, Script::Pip, "pictureInPicture", json!({ "mode": "enter", "playing": true })),
+            false => Vec::new(),
+        }
     }
 
     /// A new document committed in `key`: what the last one said of its media says nothing of it.

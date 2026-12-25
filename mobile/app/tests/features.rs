@@ -543,6 +543,28 @@ fn a_video_floats_beside_a_paused_one_also_when_its_media_is_answered_last() {
 }
 
 #[test]
+fn no_video_floats_beside_a_paused_one_once_the_switch_is_off() {
+    let url = "https://video.test/";
+    for media_first in [true, false] {
+        let (_dir, mut shell) = open();
+        visit(&mut shell, url, "Video");
+        let key = active(&shell);
+        let (media_seq, pip_seq) = leave(&mut shell, key);
+        let mut answers = [
+            ("mediaState", json!({ "seq": media_seq, "url": url, "text": r#"{"playing":true,"title":""}"# })),
+            ("pictureInPicture", json!({ "seq": pip_seq, "url": url, "text": "paused" })),
+        ];
+        if !media_first {
+            answers.reverse();
+        }
+        shell.event(key, answers[0].0, &answers[0].1, 3);
+        shell.set_choice(browser_core::prefs::AUTO_PICTURE_IN_PICTURE, false);
+        let effects = shell.event(key, answers[1].0, &answers[1].1, 3);
+        assert_eq!(command(&effects, "pictureInPicture"), None, "media first: {media_first}");
+    }
+}
+
+#[test]
 fn what_a_page_said_of_its_media_ends_with_its_document() {
     let (_dir, mut shell) = open();
     let url = "https://video.test/";
