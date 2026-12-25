@@ -40,6 +40,15 @@ All notable changes to Tarn are documented in this file. The format is based on
 - iOS: deleting a profile deletes its website data store, at a later launch where a page or a
   download still uses it.
 
+### Fixed
+
+- macOS: Bitwarden's Safari extension no longer keeps WebKit busy while Tarn does not recognise it
+  as Bitwarden's own or Bitwarden integration is off (#259).
+- macOS: Tarn recognises Bitwarden's Safari extension from the Mac App Store, so with Bitwarden
+  integration on it can copy to the clipboard and unlock with Touch ID through the Bitwarden app.
+  Other Mac App Store extensions keep the identifier they have in Safari, so their websites can
+  reach them (#259).
+
 ## [0.3.0] - 2026-12-08
 
 ### Added
