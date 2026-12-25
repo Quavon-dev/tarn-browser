@@ -791,7 +791,7 @@ final class TarnWebView implements NshComponent {
         }
         boolean moved = !Objects.equals(store, builtStore);
         if (web != null && (moved || dark != builtDark && !retheme())) {
-            rebuildOnCurrentPage();
+            rebuildOnCurrentPage(false);
         }
         if (web == null) {
             if (!build()) return;
@@ -1213,17 +1213,18 @@ final class TarnWebView implements NshComponent {
         PageView view = web;
         boolean wanted = dark;
         if (javaScriptOn) view.evaluateJavascript("matchMedia('(prefers-color-scheme: dark)').matches", result -> {
-            if (web == view && builtDark == wanted && String.valueOf(!wanted).equals(result)) rebuildOnCurrentPage();
+            if (web == view && builtDark == wanted && String.valueOf(!wanted).equals(result)) rebuildOnCurrentPage(false);
         });
         return true;
     }
 
-    private void rebuildOnCurrentPage() {
+    private void rebuildOnCurrentPage(boolean processEnded) {
         Page current = top;
         if (current != null && Objects.equals(loadSeq, appliedSeq)) {
             loadUrl = current.url();
-            // A router's own name never counts as a local page, so such a page is no opener of itself.
-            boolean opens = isWeb(loadUrl) && !Native.intoPrivateNetwork(loadUrl, loadUrl, false, levelFor(loadUrl));
+            // A router's own name never counts as a local page, so such a page is no opener of itself,
+            // except after its process ended: that reload does not count as the user's (S10).
+            boolean opens = isWeb(loadUrl) && (processEnded || !Native.intoPrivateNetwork(loadUrl, loadUrl, false, levelFor(loadUrl)));
             loadOpener = opens ? loadUrl : null;
             loadFile = isFile(loadUrl) && fileFolder != null;
         }
@@ -2081,7 +2082,7 @@ final class TarnWebView implements NshComponent {
         @Override
         public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
             if (view != web) return true;
-            rebuildOnCurrentPage();
+            rebuildOnCurrentPage(true);
             emit("crashed");
             return true;
         }
