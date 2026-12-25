@@ -67,6 +67,12 @@ pub fn wipe(root: &Path, uuid: &str) {
     }
 }
 
+/// Empties the listed stores and leaves them listed: a download may still run in one, so the next
+/// launch empties it again (`wipe_retired`).
+pub fn empty_retired(root: &Path, disk: &store::Store) {
+    browser_core::profiles::retired_stores(disk).iter().for_each(|uuid| wipe(root, uuid));
+}
+
 pub fn wipe_retired(root: &Path, disk: &store::Store) {
     for uuid in browser_core::profiles::retired_stores(disk) {
         wipe(root, &uuid);
@@ -164,8 +170,11 @@ mod tests {
             std::fs::create_dir_all(d.join("data")).unwrap();
         }
         browser_core::profiles::set_retired(&disk, "gone", true);
-        wipe_retired(dir.path(), &disk);
+        empty_retired(dir.path(), &disk);
         assert!(keep.exists() && !gone.exists());
+        std::fs::create_dir_all(gone.join("data")).unwrap();
+        wipe_retired(dir.path(), &disk);
+        assert!(keep.exists() && !gone.exists(), "what a running download wrote since goes at the next launch");
         assert!(browser_core::profiles::retired_stores(&disk).is_empty());
     }
 }

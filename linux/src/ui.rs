@@ -441,7 +441,7 @@ fn act_dyn(ui: Ui, f: &mut dyn FnMut(&mut Browser), rebuild: bool) {
         }));
     }
     if !retired.is_empty() {
-        ui.root.run(|| drop(set_timeout(RETIRE_DELAY, || crate::data::wipe_retired(&crate::data::root(), &core().disk))));
+        Owner::detached().run(|| drop(set_timeout(RETIRE_DELAY, || crate::data::empty_retired(&crate::data::root(), &core().disk))));
     }
     tools::expire_toast(ui);
     send_commands(ui, commands);
