@@ -281,6 +281,11 @@ struct Tests {
         print("PASS  isolated WKWebView, login, registration, two-step, focus, replay, origin, visibility, OTP")
     }
     @MainActor static func menus() throws {
+        func rowLabels(_ menu: PasswordMenu) -> [String] {
+            let scroll = menu.window.contentView?.subviews.compactMap { $0 as? NSScrollView }.first
+            let rows = scroll?.documentView?.subviews.compactMap { $0 as? NSButton } ?? []
+            return rows.map { $0.accessibilityLabel() ?? "" }
+        }
         let parent = NSWindow(contentRect:NSRect(x:0,y:0,width:650,height:600),styleMask:.borderless,backing:.buffered,defer:true)
         let themes = [
             [0x121820,0xe8eef5,0xa4aebb,0x89b4f8,0x272f3a],
@@ -311,6 +316,7 @@ struct Tests {
             try check(row != nil && choice == nil, "a press right after the menu appears")
             try check(menu.key(125, at: start) && menu.key(36, at: start) && choice == nil, "Return right after the menu appears")
             try check(menu.key(36, at: start + 60) && choice == 0, "keyboard selection")
+            try check(rowLabels(menu) == ["alex@example.test", "work@example.test", "Add a login…"], "accessible login rows")
             let card = menu.window.contentView!
             card.layoutSubtreeIfNeeded()
             try check(card.bounds.width == 330 && card.bounds.height == 140, "compact card")
@@ -321,6 +327,14 @@ struct Tests {
                 try picture.write(to:URL(fileURLWithPath:folder + "/passwords-\(index).png"))
             }
             menu.hide()
+            let fresh = PasswordMenu(parent:parent,field:NSRect(x:120,y:550,width:330,height:42),
+                origin:origin,accounts:logins,fresh:true,colours:palette){choice=$0}
+            try check(rowLabels(fresh) == ["alex@example.test", "work@example.test", "Use a strong password…"], "accessible registration rows")
+            choice = nil
+            let later = ProcessInfo.processInfo.systemUptime + 1
+            try check(fresh.key(126, at: later) && choice == nil, "up moves to the last row without activating it")
+            try check(fresh.key(36, at: later) && choice == 2, "Return chooses the labelled action")
+            fresh.hide()
         }
         print("PASS  dark and light native menus, dimensions and keyboard selection")
     }
