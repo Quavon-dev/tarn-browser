@@ -1139,9 +1139,12 @@ impl Browser {
         if let Some(from) = link {
             self.link_loads.insert(key, from);
         }
-        let Some((view, page)) = taken.filter(|(_, page)| page.store == self.space_store(key)) else {
+        let (taken, mut opened) = match taken {
+            Some((_, page)) if page.store != self.space_store(key) => (None, page.opened_file),
+            taken => (taken, None),
+        };
+        let Some((view, page)) = taken else {
             // A view still held there was hibernated; the tab's opened file comes along all the same.
-            let mut opened = None;
             crate::shared::others(cx, |b, _, _| opened = opened.take().or_else(|| b.pages.get_mut(&key).and_then(|p| p.opened_file.take())));
             if opened.is_some() {
                 self.pages.entry(key).or_default().opened_file = opened;
