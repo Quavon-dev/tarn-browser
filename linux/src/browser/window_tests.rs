@@ -141,6 +141,34 @@ fn closing_a_tab_never_takes_the_neighbour_another_window_shows() {
 }
 
 #[test]
+fn a_sleeping_tab_keeps_its_address_title_and_file_when_it_is_moved_or_closed() {
+    let (dir, mut a, _b) = two_windows();
+    let home = a.model.space_ix;
+    a.save_space(&a.new_space_draft());
+    let (other, elsewhere) = (a.model.space_ix, a.model.current_space().unwrap().space.id);
+    a.switch_space(home);
+    let path = dir.path().join("notes.html");
+    std::fs::write(&path, "<p>notes").unwrap();
+    let url = browser_core::open_file::url_for(&path).unwrap();
+    let file = a.open_file(&url).unwrap();
+    a.core.disk.update_tab_page(file.id, url.as_str(), "Notes").unwrap();
+    a.model.reload_space(&a.core);
+    let saved = |b: &Browser| b.core.disk.tab(file.id).map(|t| (t.url, t.title)).unwrap();
+    let kept = (url.to_string(), "Notes".to_owned());
+    for ix in [other, home, other] {
+        a.move_to_space(file, ix);
+        assert_eq!(saved(&a), kept, "no page was open to read them from");
+        a.model.space_ix = ix;
+        a.model.reload_space(&a.core);
+    }
+    assert_eq!(a.core.disk.tab(file.id).unwrap().space_id, elsewhere);
+
+    a.close_tab(file);
+    let (_, closed) = a.model.closed_tabs.pop(&a.model.spaces).unwrap();
+    assert_eq!((closed.tabs[0].url.clone(), closed.tabs[0].title.clone()), kept);
+}
+
+#[test]
 fn a_pane_moved_to_another_space_leaves_the_split_of_every_window() {
     let (_dir, mut a, mut b) = two_windows();
     let home = a.model.space_ix;

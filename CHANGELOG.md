@@ -49,6 +49,8 @@ All notable changes to Tarn are documented in this file. The format is based on
   Other Mac App Store extensions keep the identifier they have in Safari, so their websites can
   reach them (#259).
 - A file opened with Open File still shows after you move its tab to another space.
+- Linux: a tab you move to another space before opening it again keeps its address, and one you
+  close then keeps its title under Reopen Closed Tab.
 - A tab moved to another space by sync or in another window no longer stays in the split view it
   left, and on iOS and Android another tab takes its place on screen.
 
