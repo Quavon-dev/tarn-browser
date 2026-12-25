@@ -363,7 +363,8 @@ impl Model {
             let others = self.spaces.iter().filter(|o| !o.private && same(&o.space) && o.space.id != s.space.id);
             for other in others {
                 let tiles = core.disk.tabs(other.space.id).unwrap_or_default().into_iter().filter(|t| t.kind == TabKind::Tile);
-                tabs.extend(tiles.filter(|t| seen.insert(t.url.clone())));
+                // The one on screen stays when a link in it leads to the address of another.
+                tabs.extend(tiles.filter(|t| seen.insert(t.url.clone()) || self.active == Some(TabKey { private: false, id: t.id })));
             }
         }
         self.folders = folders;
@@ -1810,10 +1811,15 @@ mod tests {
         model.switch_space(&core, ia).unwrap();
         model.active = model.tabs.iter().find(|t| t.space_id == b).map(|t| model.key(t));
         assert!(model.active.is_some() && !model.lost_active(&core));
+        let shown = model.active.unwrap();
+        core.disk.update_tab_page(shown.id, "https://a.test/", "").unwrap();
+        model.reload_space(&core);
+        assert!(model.tab(shown).is_some() && !model.lost_active(&core), "the favorite on screen stays at an address another one has");
         core.set_space_isolated(&model.spaces[ib], true).unwrap();
         model.reload_spaces(&core);
         model.reload_space(&core);
         assert!(model.lost_active(&core), "a favorite of a space separated since is not shown on");
+        core.disk.update_tab_page(shown.id, "https://b.test/", "").unwrap();
         model.switch_space(&core, ib).unwrap();
         assert_eq!(tiles(&model), ["https://b.test/", "https://a.test/"]);
         model.switch_space(&core, ia).unwrap();
