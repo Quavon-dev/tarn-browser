@@ -364,8 +364,8 @@ impl Model {
             let others = self.spaces.iter().filter(|o| !o.private && same(&o.space) && o.space.id != s.space.id);
             for other in others {
                 let tiles = core.disk.tabs(other.space.id).unwrap_or_default().into_iter().filter(|t| t.kind == TabKind::Tile);
-                // The one on screen stays when a link in it leads to the address of another.
-                tabs.extend(tiles.filter(|t| seen.insert(t.url.clone()) || self.active == Some(TabKey { private: false, id: t.id })));
+                // One listed already stays when a link in it leads to the address of another: it may be on screen.
+                tabs.extend(tiles.filter(|t| seen.insert(t.url.clone()) || self.tabs.iter().any(|listed| listed.id == t.id)));
             }
         }
         self.folders = folders;
@@ -1829,6 +1829,14 @@ mod tests {
         core.disk.update_tab_page(shown.id, "https://a.test/", "").unwrap();
         model.reload_space(&core);
         assert!(model.tab(shown).is_some() && !model.lost_active(&core), "the favorite on screen stays at an address another one has");
+        let own = model.tabs.iter().find(|t| t.space_id == a).map(|t| model.key(t)).unwrap();
+        let mut splits = Splits::default();
+        assert!(splits.join(own, shown));
+        model.active = Some(own);
+        model.reload_space(&core);
+        assert!(!model.leave_moved_panes(&core, &mut splits, model.active) && splits.contains(shown), "so does one beside the active tab");
+        assert!(model.tab(shown).is_some());
+        model.active = Some(shown);
         core.set_space_isolated(&model.spaces[ib], true).unwrap();
         model.reload_spaces(&core);
         model.reload_space(&core);
