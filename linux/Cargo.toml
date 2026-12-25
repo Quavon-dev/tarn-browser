@@ -21,9 +21,9 @@ engine = { path = "../crates/engine" }
 shield = { path = "../crates/shield" }
 store = { path = "../crates/store" }
 tarn-nsh-shared = { path = "../nsh-shared" }
-nsh-core = { version = "=0.5.0", features = ["svg"] }
-nsh-base = "=0.5.0"
-nsh-platform-linux = { version = "=0.5.0", default-features = false }
+nsh-core = { version = "=0.11.0", features = ["svg"] }
+nsh-base = "=0.11.0"
+nsh-platform-linux = { version = "=0.11.0", default-features = false }
 webkit6 = { version = "=0.6.1", features = ["v2_42"] }
 gio = { version = "=0.22.10", features = ["v2_68"] }
 serde = { version = "=1.0.230", features = ["derive"] }

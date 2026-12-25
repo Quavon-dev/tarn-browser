@@ -29484,7 +29484,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 =====
-getrandom 0.4.3
+getrandom 0.4.4
 Licence: MIT OR Apache-2.0
 Source: https://github.com/rust-random/getrandom
 

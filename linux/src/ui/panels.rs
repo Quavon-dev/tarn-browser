@@ -574,7 +574,7 @@ pub(super) fn rename_row(ui: Ui, target: String, current: &str, save: impl Fn(St
 /// Copies `url` from a library row.
 pub(super) fn copy_link(ui: Ui, name: &'static str, url: String) -> nsh_base::ButtonElement {
     pill(name, move || {
-        set_clipboard(url.clone());
+        drop(set_clipboard_text(url.clone()));
         act(ui, |b| b.show_toast_as(browser_core::toast::Tone::Success, "Link copied", None));
     })
 }

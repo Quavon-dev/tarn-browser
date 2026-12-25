@@ -41,7 +41,7 @@ use nsh_base::input;
 use nsh_core::JsonValue;
 use nsh_core::desktop::{WindowAttributes, WindowPlacement};
 use nsh_core::element::IntoProp;
-use nsh_core::element::desktop::{WindowRef, current_window, main_window, open_window, quit, window};
+use nsh_core::element::desktop::{Window, WindowRef, current_window, open_window, quit, window};
 use nsh_core::prelude::*;
 use nsh_core::{LayoutCurve, LayoutTransition};
 use nsh_core::{Points, Size};
@@ -683,11 +683,11 @@ fn open_new_tab(ui: Ui, reuse: bool) {
 }
 
 fn open_file(ui: Ui) {
-    let dialog = nsh_core::file_dialog::OpenDialog::files().button_label("Open");
+    let dialog = nsh_core::file_dialog::FileDialog::new().button_label("Open");
     ui.root.run(|| {
         drop(spawn(async move {
-            let path = match pick_paths(dialog).await {
-                Ok(paths) => paths.and_then(|p| p.into_iter().next()),
+            let path = match dialog.open_file().await {
+                Ok(path) => path,
                 Err(_) => return act(ui, |b| b.show_toast("The file dialog could not open", None)),
             };
             let Some(url) = path.as_deref().and_then(browser_core::open_file::url_for) else { return };
@@ -1737,7 +1737,7 @@ fn go(ui: Ui, text: String) {
 fn address_menu(ui: Ui) {
     ui.pasteable.set(false);
     drop(spawn(async move {
-        let has = nsh_core::prelude::clipboard_has_string().await;
+        let has = nsh_core::prelude::clipboard_has_text().await;
         ui.pasteable.set(has);
     }));
     show(ui, Panel::Address);
@@ -1745,7 +1745,7 @@ fn address_menu(ui: Ui) {
 
 pub(super) fn paste_and_go(ui: Ui) {
     drop(spawn(async move {
-        let text = nsh_core::prelude::clipboard_string().await;
+        let text = nsh_core::prelude::clipboard_text().await;
         let line: String = text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
         if line.trim().is_empty() {
             return;
@@ -2922,13 +2922,12 @@ fn silence_prompt(ui: Ui, id: u64) {
 
 /// Enter, not held, accepts an alert or a confirm only while neither a field nor the page has the
 /// keyboard, so typing cannot answer it; a permission prompt stays pointer-only.
-fn prompt_enter(ui: Ui, prompt: Memo<Option<browser_core::prompts::Prompt>>) -> AnyElement {
+fn prompt_enter(ui: Ui, prompt: Memo<Option<browser_core::prompts::Prompt>>, card: ElementRef) -> AnyElement {
+    let inside = tarn_nsh_shared::confirm::focus_within(card);
     dynamic(move || {
         let id = prompt.with(|p| p.as_ref().filter(|p| browser_core::prompts::return_answers(&p.kind)).map(|p| p.id))?;
-        if !ui.editing.get() && !ui.finding.get() && ui.panel.get() == Panel::None {
-            on_key_with("enter", KeyOptions { when: nsh_core::keymap::When::NotEditing, ..KeyOptions::default() }, move |_| answer_prompt(ui, id, true));
-        }
-        None::<View>
+        (!ui.editing.get() && !ui.finding.get() && ui.panel.get() == Panel::None && !ui.confirmations.showing())
+            .then(|| tarn_nsh_shared::confirm::return_in_card(inside, move || answer_prompt(ui, id, true)))
     })
     .into_element()
 }
@@ -3009,7 +3008,10 @@ pub(super) fn prompt_card(
 
 fn prompt_bar(ui: Ui) -> AnyElement {
     let shown = computed(move || ui.snap.with(|s| s.prompt.clone()));
-    let enter = prompt_enter(ui, shown);
+    let card_ref = element_ref();
+    #[cfg(test)]
+    key_tests::CARD.set(Some(card_ref));
+    let enter = prompt_enter(ui, shown, card_ref);
     let card = dynamic(move || {
         drop(ui.answers.take());
         let prompt = shown.get()?;
@@ -3021,7 +3023,7 @@ fn prompt_bar(ui: Ui) -> AnyElement {
         let always = remember.then_some(move || always_allow(ui, id));
         let card = prompt_card(ui.answers, &prompt, move |accept| answer_prompt(ui, id, accept), move || silence_prompt(ui, id), always);
         let card = if prompt.is_permission() { tarn_nsh_shared::request::pointing_card(ui.pointer, card) } else { card };
-        Some(tarn_nsh_shared::motion::popping_up(view().mb_2().child(card)))
+        Some(tarn_nsh_shared::motion::popping_up(view().element_ref(&card_ref).mb_2().child(card)))
     });
     view().child(enter).child(card).into_element()
 }
@@ -3552,16 +3554,18 @@ pub(crate) fn tear_off(ui: Ui, key: TabKey) {
 }
 
 fn open_browser_window(row: SavedWindow, torn: Option<browser_core::tabs::Torn>) {
+    open_window(browser_window_for(row, torn));
+}
+
+fn browser_window_for(row: SavedWindow, torn: Option<browser_core::tabs::Torn>) -> Window {
     let (width, height) = if row.width > 0. && row.height > 0. { (row.width as f32, row.height as f32) } else { WINDOW_SIZE };
     let mut attributes = WindowAttributes::default();
     attributes.close_on_press = Some(false);
-    open_window(
-        window()
-            .title("Tarn")
-            .default_size(Size { width: Points(width), height: Points(height) })
-            .attributes(attributes)
-            .content(move || browser_window(new_ui(row.clone(), torn))),
-    );
+    window()
+        .title("Tarn")
+        .default_size(Size { width: Points(width), height: Points(height) })
+        .attributes(attributes)
+        .content(move || browser_window(new_ui(row.clone(), torn)))
 }
 
 fn close_window(ui: Ui, here: &WindowRef) {
@@ -3591,15 +3595,9 @@ fn retire_window(ui: Ui, here: &WindowRef) {
     BROWSERS.with_borrow_mut(|windows| windows.remove(&ui.window));
     WINDOWS.with_borrow_mut(|windows| windows.retain(|w| w.window != ui.window));
     crate::memory::forget_critical(ui.window);
-    if !here.is_main() {
-        WINDOW_REFS.with_borrow_mut(|refs| refs.remove(&ui.window));
-    }
+    WINDOW_REFS.with_borrow_mut(|refs| refs.remove(&ui.window));
     ui.open.set(false);
-    if here.is_main() {
-        here.hide();
-    } else {
-        here.close();
-    }
+    here.close();
 }
 
 fn icon_data(ui: Ui, key: TabKey, data: JsonValue) {
@@ -4034,22 +4032,26 @@ fn browser_window(ui: Ui) -> AnyElement {
 
 #[component]
 pub fn App() -> impl IntoElement {
-    let mut attributes = WindowAttributes::default();
-    attributes.close_on_press = Some(false);
-    main_window().set(attributes);
     route_downloads();
     extensions::route(core());
     agent::init();
+    #[cfg(test)]
+    key_tests::start();
     let saved = Browser::saved_windows(&core());
-    LAUNCHING.set(saved.len().max(1));
-    let mut rows = saved.into_iter();
-    let ui = new_ui(rows.next().unwrap_or_default(), None);
+    let rows = if saved.is_empty() { vec![SavedWindow::default()] } else { saved };
+    LAUNCHING.set(rows.len());
+    rows.into_iter().enumerate().for_each(|(i, row)| {
+        let first = browser_window_for(row, None);
+        open_window(if i == 0 { first.id("main") } else { first });
+    });
     drop(spawn(async move {
         if peek::held(webkit6::gdk::ModifierType::SHIFT_MASK).await {
-            act(ui, Browser::enter_safe_mode);
+            match WINDOWS.with_borrow(|w| w.first().copied()) {
+                Some(ui) => act(ui, Browser::enter_safe_mode),
+                None => PENDING_MODE.set(Some(Browser::enter_safe_mode)),
+            }
         }
     }));
-    rows.for_each(|row| open_browser_window(row, None));
     LAUNCH_ARGS.set(std::env::args().skip(1).collect());
     drop(spawn(async move {
         loop {
@@ -4057,7 +4059,7 @@ pub fn App() -> impl IntoElement {
             open_app_links(launch.args);
         }
     }));
-    view().size_full().child(when(move || ui.open.get(), move || browser_window(ui)))
+    view()
 }
 
 fn window_mode(args: &[String]) -> Option<fn(&mut Browser)> {
@@ -4070,7 +4072,6 @@ fn window_mode(args: &[String]) -> Option<fn(&mut Browser)> {
 
 fn open_app_links(args: Vec<String>) {
     let windows = WINDOWS.with_borrow(Vec::clone);
-    hide_closed_main(&windows);
     let now = std::time::Instant::now();
     if let Some(mode) = window_mode(&args) {
         if INCOMING.with_borrow_mut(|seen| browser_core::incoming::admit(seen, now, 1)) == 1 {
@@ -4130,11 +4131,8 @@ fn deliver_links(ui: Ui, urls: &[String], dropped: usize) {
     }
 }
 
-fn hide_closed_main(windows: &[Ui]) {
-    let open: HashSet<u64> = windows.iter().map(|w| w.window).collect();
-    let closed = WINDOW_REFS.with_borrow(|refs| refs.iter().filter(|(id, r)| r.is_main() && !open.contains(id)).map(|(_, r)| r.clone()).collect::<Vec<_>>());
-    closed.iter().for_each(WindowRef::hide);
-}
+#[cfg(test)]
+mod key_tests;
 
 #[cfg(test)]
 mod tests {

@@ -1521,7 +1521,7 @@ fn bubble_actions<H: Host>(host: H, chat: Chat, copy: Option<String>, last: bool
     view()
         .flex_row()
         .gap_1()
-        .children(copy.map(|text| row_action(icons::COPY, "Copy Answer", move || set_clipboard(text.clone())).into_element()))
+        .children(copy.map(|text| row_action(icons::COPY, "Copy Answer", move || drop(set_clipboard_text(text.clone()))).into_element()))
         .when(last, |v| {
             v.child(row_action(icons::RELOAD, "Retry", move || chat.retry(host)))
                 .child(row_action(icons::PENCIL, "Edit Question", move || chat.edit_last(host)))

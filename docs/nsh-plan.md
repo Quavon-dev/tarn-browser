@@ -311,7 +311,7 @@ icons and brand mark are `crates/ui`'s own files. Deviations:
   answer applied, only while the page has no frames; on a page with frames every request asks with
   Allow Once and Deny (`docs/mobile-plan.md` §2, `topOrigin`).
 - Window controls are the desktop's: the window manager's title bar and buttons (openbox in the
-  tests). Without a window manager NSH 0.5.0 drew no title bar of its own under X11.
+  tests). Without a window manager a window has no title bar under X11, as NSH sets none of its own.
 - New Window (Ctrl+N, or "New Window" in the command bar) opens another browser window in the same
   process (`open_window`). As on macOS the windows share one `Rc<Core>` (store, profiles, the private
   session, data stores) and each keeps its own tab model, space, pages, panels, notices and toasts
@@ -321,9 +321,9 @@ icons and brand mark are `crates/ui`'s own files. Deviations:
   a component's WebKit view to another, `docs/port-backlog.md`). A window reloads its
   spaces and tabs when it gains the focus. Download events reach every window and are recorded once.
   Closing a window burns its burner tab and deletes its saved row; closing the last one quits and
-  keeps its row. The main window hides when closed while others stay open (NSH closes a main
-  window's windows with it). Each window's row keeps its space, tab and size and reopens at launch;
-  the first window also keeps its placement (`linux.window_placement`). GTK 4 sets no window
+  keeps its row. Each window's row keeps its space, tab and size and reopens at launch; the
+  window opened first at launch also keeps its placement (`linux.window_placement`) until it is
+  closed. GTK 4 sets no window
   position, so a new window does not open offset from the front one as on macOS. Evidence:
   `linux/evidence/backlog2-new-window.png`.
 - Import Browser Data follows macOS (History panel › Import, Settings › your profile › Import, the
@@ -374,17 +374,14 @@ icons and brand mark are `crates/ui`'s own files. Deviations:
   leaves the screen) has no Linux counterpart. Gap: WebKitGTK has no Picture-in-Picture; WebKit's
   video presentation mode exists only on its Cocoa ports, and the pinned `webkit6` 0.6.1 has no API
   for it.
-- Links from other apps: launches after the first window opens arrive; one that reaches the
-  running Tarn before then is lost, because NSH 0.5's `command-line` handler keeps only links of
-  the app's own schemes until a window shows (`docs/port-backlog.md`).
 - Ctrl+Tab and Ctrl+Shift+Tab show the recent-tab switcher strip with site icons and titles in
   place of snapshots, or step down the tab list when the Keyboard Shortcuts sheet's Ctrl+Tab choice says so.
-  NSH 0.5 reports no key release, so the shell asks GDK whether Ctrl is still held and switches
+  NSH 0.11 reports a key release only to the focused view and its ancestors, so the shell asks GDK whether Ctrl is still held and switches
   once it is not (`linux/src/ui/switcher.rs`); Return or a click switches, Esc cancels.
 - A two-finger horizontal swipe over the sidebar moves the space list with the fingers and, when
   they lift, lands on the previous or next space or springs back, never towards one that does not
   exist (`browser_core::sidebar::WheelPan` over the `Pan` macOS uses; `linux/src/browser/swipe.rs`, through NSH
-  `on_wheel` point deltas; mouse wheel lines are ignored). NSH 0.5 does not pass GDK's scroll-stop
+  `on_wheel` point deltas; mouse wheel lines are ignored). NSH 0.11 does not pass GDK's scroll-stop
   event to `on_wheel`, so a gesture ends after 200 ms without scrolling. The direction follows the
   content, so it matches the fingers with natural scrolling on. Settings › Browsing › Tabs › Touchpad gestures turns it off
   (`browser_core::prefs::GESTURES`, on by default as on macOS).

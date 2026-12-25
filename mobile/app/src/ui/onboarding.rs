@@ -343,7 +343,9 @@ fn slider(name: &'static str, step: f32, value: impl Fn() -> f32 + Copy + 'stati
         .accessible(true)
         .label(name)
         .role(AccessibilityRole::Adjustable)
-        .accessibility_value(move || Some(nsh_core::AccessibilityValue { min: Some(0.), max: Some(100.), now: Some((value() * 100.).round()), text: None }))
+        .accessibility_value(move || {
+            Some(nsh_core::AccessibilityValue { min: Some(0.), max: Some(100.), now: Some((value() * 100.).round()), ..Default::default() })
+        })
         .accessibility_actions(["increment", "decrement"].map(|n| nsh_core::AccessibilityActionDef { name: n.into(), label: None }).to_vec())
         .on_accessibility_action(move |action: &str| match action {
             "increment" => set((value() + step).min(1.)),

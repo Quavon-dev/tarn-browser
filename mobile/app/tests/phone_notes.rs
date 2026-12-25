@@ -8,6 +8,10 @@ use nsh_testing::{Headless, WAIT};
 #[test]
 fn a_note_is_written_edited_and_deleted_from_phone_settings() {
     let dir = tempfile::tempdir().unwrap();
+    let store = store::Store::open(dir.path()).unwrap();
+    store.create_first_profile("Personal", "test", "Home", &browser_core::onboarding::FRESH).unwrap();
+    browser_core::onboarding::finish(&store).unwrap();
+    drop(store);
     // SAFETY: this binary has one test, and it sets the variable before the engine starts.
     unsafe { std::env::set_var("TARN_DATA_DIR", dir.path()) };
     let mut config = EngineConfig::new(Root::of::<tarn_mobile::App>());

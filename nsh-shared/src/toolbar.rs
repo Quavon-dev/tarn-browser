@@ -42,14 +42,14 @@ pub fn small(content: impl IntoReactive<SharedString>) -> Text {
 }
 
 pub fn tool_button(glyph: &str, name: &str, side: Placement, press: impl Fn() + 'static) -> ButtonElement {
-    let shown = view().size_full().items_center().justify_center().tooltip(tip(name, side)).child(icons::icon(glyph, TOOL_GLYPH));
-    glass_icon_button(shown, name.to_owned(), press)
+    let shown = view().size_full().items_center().justify_center().child(icons::icon(glyph, TOOL_GLYPH));
+    glass_icon_button(shown, name.to_owned(), press).tooltip(tip(name, side))
 }
 
 /// `tool_button` that also answers a long press and a secondary click.
 pub fn hold_tool_button(glyph: &str, name: &str, side: Placement, press: impl Fn() + 'static, hold: (&'static str, impl Fn() + Clone + 'static)) -> View {
-    let shown = view().size_full().items_center().justify_center().tooltip(tip(name, side)).child(icons::icon(glyph, TOOL_GLYPH));
-    crate::controls::hold_icon_button(shown, name.to_owned(), true, press, hold)
+    let shown = view().size_full().items_center().justify_center().child(icons::icon(glyph, TOOL_GLYPH));
+    crate::controls::hold_icon_button(shown, name.to_owned(), true, press, hold).tooltip(tip(name, side))
 }
 
 pub fn tools() -> View {
@@ -127,6 +127,7 @@ pub fn chip_button(glyph: &str, name: &str, on: impl Fn() -> bool + 'static, pre
     nsh_base::button()
         .accessibility_label(name.to_owned())
         .on_press(press)
+        .tooltip(tip(name, Placement::Bottom))
         .h(px(CHIP))
         .px(px(6.))
         .items_center()
@@ -136,7 +137,7 @@ pub fn chip_button(glyph: &str, name: &str, on: impl Fn() -> bool + 'static, pre
         .hover(|s| s.bg(Secure::hover()))
         .active(|s| crate::motion::pressed(s.bg(Secure::pressed())))
         .text_color(move || if on() { Theme::accent() } else { Secure::muted() })
-        .child(view().h_full().justify_center().tooltip(tip(name, Placement::Bottom)).child(icons::icon(glyph, CHIP_GLYPH)))
+        .child(view().h_full().justify_center().child(icons::icon(glyph, CHIP_GLYPH)))
 }
 
 pub fn badge_color(color: Option<[u8; 4]>) -> Rgba {
@@ -156,6 +157,7 @@ pub fn extension_button(name: String, icon: Option<String>, badge: Option<(Strin
             .child(text(text_).text_size(px(9.)).text_color(Theme::on_fill(fill)))
     });
     pressable(name.clone(), press)
+        .tooltip(tip(&name, Placement::Bottom))
         .relative()
         .w(px(EXTENSION))
         .h(px(EXTENSION))
@@ -163,7 +165,7 @@ pub fn extension_button(name: String, icon: Option<String>, badge: Option<(Strin
         .justify_center()
         .rounded(px(Theme::radius_small()))
         .child(crate::glass::backdrop(Theme::radius_small(), Theme::surface))
-        .child(view().size_full().items_center().justify_center().tooltip(tip(&name, Placement::Bottom)).child(match icon {
+        .child(view().size_full().items_center().justify_center().child(match icon {
             Some(path) => image(path).w(px(EXTENSION_GLYPH)).h(px(EXTENSION_GLYPH)).into_element(),
             None => site_tile(None, &letter, EXTENSION_GLYPH).into_element(),
         }))

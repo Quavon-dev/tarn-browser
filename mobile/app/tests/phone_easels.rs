@@ -8,6 +8,10 @@ use nsh_testing::{Headless, WAIT};
 #[test]
 fn an_easel_is_made_noted_on_and_deleted_from_the_page_menu() {
     let dir = tempfile::tempdir().unwrap();
+    let store = store::Store::open(dir.path()).unwrap();
+    store.create_first_profile("Personal", "test", "Home", &browser_core::onboarding::FRESH).unwrap();
+    browser_core::onboarding::finish(&store).unwrap();
+    drop(store);
     // SAFETY: this binary has one test, and it sets the variable before the engine starts.
     unsafe { std::env::set_var("TARN_DATA_DIR", dir.path()) };
     let mut config = EngineConfig::new(Root::of::<tarn_mobile::App>());
@@ -31,7 +35,7 @@ fn an_easel_is_made_noted_on_and_deleted_from_the_page_menu() {
         node.map(|n| n.bounds.origin).unwrap()
     };
     let before = at(&app);
-    app.drag("label:Move Note", point(Points(60.), Points(40.))).unwrap();
+    app.drag("label:Move Note", point(Points(60.), Points(40.)), Default::default()).unwrap();
     app.run_for(std::time::Duration::from_millis(300)).unwrap();
     let after = at(&app);
     assert!(after.x.0 > before.x.0 && after.y.0 > before.y.0, "a dragged note moves and stays where it was dropped: {before:?} -> {after:?}");

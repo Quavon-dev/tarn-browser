@@ -76,9 +76,9 @@ Reference: `crates/app/src/downloads.rs` (`row`), `crates/platform/src/file_drag
 
 - [x] macOS
 - [ ] Windows — `platform::file_drag::drag_file` returns `false`; it needs an OLE drag source (`DoDragDrop` with an `IDataObject` of the file's shell item and an `IDropSource`), which `windows-sys` in `crates/platform` does not wrap
-- [ ] Linux — NSH 0.5.0 has file drop events but no drag source and no handle to a view's GTK widget, so a `gtk::DragSource` has nothing to attach to; the downloads list is `linux/src/ui/panels.rs`
-- [ ] iOS — a `UIDragInteraction` on the downloads row in `mobile/ios`, handing the file's `NSItemProvider`; NSH 0.5.0 has no drag source
-- [ ] Android — `View.startDragAndDrop` with a `ClipData` of the file's content URI in `mobile/android/host`; NSH 0.5.0 has no drag source
+- [ ] Linux — NSH 0.11.0 has file drop events and drags inside the app, but no drag out of it and no handle to a view's GTK widget, so a `gtk::DragSource` has nothing to attach to; the downloads list is `linux/src/ui/panels.rs`
+- [ ] iOS — a `UIDragInteraction` on the downloads row in `mobile/ios`, handing the file's `NSItemProvider`; NSH 0.11.0 has no drag out of the app
+- [ ] Android — `View.startDragAndDrop` with a `ClipData` of the file's content URI in `mobile/android/host`; NSH 0.11.0 has no drag out of the app
 
 ### Arrow keys in first-run setup (2026-12-05)
 
@@ -89,7 +89,7 @@ Shared API: `browser_core::focus::arrow_choice`, and `browser_core::onboarding::
 for Left and Right on the looks.
 Reference: `crates/app/src/onboarding.rs` (`arrow_keys`, `setup_tab`), `crates/app/src/onboarding/tour.rs`.
 
-- [ ] Linux — the arrow keys move and pick (`nsh-shared/src/tour.rs`); keeping Tab inside setup needs NSH: nsh-base 0.5 has no inert or focus-scope prop, and `key_focus::is_stop` in `nsh-platform-linux` checks only a view's own `can_target` and visibility
+- [ ] Linux — the arrow keys move and pick (`nsh-shared/src/tour.rs`); keeping Tab inside setup needs NSH: nsh-base 0.11 has no inert or focus-scope prop, and `key_focus::is_stop` in `nsh-platform-linux` checks only a view's own `can_target` and visibility
 
 ### Saving a PDF shown in the page (2026-12-05)
 
@@ -123,22 +123,6 @@ Reference: `crates/app/src/blocking.rs`, `mobile/app/src/cert.rs`, `mobile/app/s
   Tarn quits. Both must be answered before the way through ships (`docs/nsh-plan.md` §4)
 - [x] iOS
 - [x] Android
-
-### Links that arrive before the first window (2026-12-05)
-
-What it does: a link opened from another app while Tarn is still starting opens once its first
-window shows, instead of being lost.
-Shared API: `browser_core::incoming::admit_links`.
-Reference: `crates/app/src/browser.rs` (`open_urls`).
-
-- [x] macOS
-- [x] Windows
-- [ ] Linux — NSH 0.5's `command-line` handler (nsh-platform-linux `app.rs`) keeps only links of
-  the app's own `schemes` while no window is shown and emits no `SecondInstance` for them; Tarn
-  claims no schemes, since NSH would then make itself the default browser with `xdg-mime`. Needs an
-  NSH change upstream (queue every argument for the first window) or Tarn's own handler
-- [x] iOS — no change needed: iOS receives no web links
-- [x] Android — no change needed: `Host.LINKS` holds links until the shell is active
 
 ### Inline completion wherever the caret is (2026-12-05)
 
@@ -182,7 +166,7 @@ Reference: `crates/app/src/sidebar.rs` (`bookmark_drag`, `DraggedBookmark`), `cr
 - [x] macOS
 - [x] Windows — shared code, not yet built or run on Windows
 - [x] Linux — Move Up and Move Down in the Library's Move to Folder editor
-- [ ] iOS — pointer drag and Move Up and Move Down are done; a touch long-press drag needs NSH: nsh 0.5 `PanActivation` has no long-press start
+- [ ] iOS — pointer drag and Move Up and Move Down are done; a touch long-press drag, of bookmarks as of tab rows and tiles, is not built yet: NSH 0.11's `drag_value` starts one by finger after a long press
 - [ ] Android — as iOS
 
 ### Haptics on desktop trackpads (2026-12-03)
@@ -224,7 +208,7 @@ Reference: Android's launcher aliases in `mobile/android/host/src/main/AndroidMa
 from `mobile/android/rust/src/system.rs`.
 
 - [ ] iOS — the bundle must declare the alternate icon (`CFBundleAlternateIcons`, from
-  `mobile/app/assets/brand/icon-original.png`); NSH's packager 0.5.0 refuses `CFBundleIcons` in
+  `mobile/app/assets/brand/icon-original.png`); NSH's packager 0.11.0 refuses `CFBundleIcons` in
   `ios.infoPlist`, so it needs packager support or a step after packaging; then call
   `UIApplication.setAlternateIconName` from `mobile/ios/src/system.rs` and from `set_app_icon`
 
@@ -390,6 +374,6 @@ Reference: `crates/app/src/lib.rs` (`set_dock_menu`), `crates/app/src/shared.rs`
 
 - [x] Windows — same code in `crates/app` (jump list)
 - [x] Linux — desktop entry actions
-- [ ] iOS — NSH 0.5's `SceneDelegate` handles no Home Screen quick action (`windowScene:performActionForShortcutItem:completionHandler:`, `UISceneConnectionOptions.shortcutItem`); needs an NSH change
+- [ ] iOS — NSH 0.11's `SceneDelegate` handles no Home Screen quick action (`windowScene:performActionForShortcutItem:completionHandler:`, `UISceneConnectionOptions.shortcutItem`); needs an NSH change
 - [x] Android — launcher shortcuts
 

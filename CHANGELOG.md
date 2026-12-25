@@ -43,6 +43,10 @@ All notable changes to Tarn are documented in this file. The format is based on
   and `screenshot` takes `small` (640 pixels wide) and `changes`, which sends no picture when the
   page looks as it did.
 
+### Changed
+
+- Linux, iOS and Android: Tarn is built on Native Shell 0.11.0, up from 0.5.0.
+
 ### Security
 
 - macOS, Windows: Chromium tabs no longer send Google the address, name and hash of files you

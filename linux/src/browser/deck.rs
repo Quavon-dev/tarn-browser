@@ -9,7 +9,7 @@ use browser_core::sidebar::SWIPE_GAP;
 
 use super::{Browser, TabKey};
 
-/// A two-finger swipe over the gestures bar. NSH 0.5 passes no touch phases to `on_wheel`, so a
+/// A two-finger swipe over the gestures bar. NSH 0.11 passes no touch phases to `on_wheel`, so a
 /// pause of `SWIPE_GAP` ends it; GDK's deltas follow the content, the reverse of the fingers.
 #[derive(Default)]
 pub struct BarSwipe {

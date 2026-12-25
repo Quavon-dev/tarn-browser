@@ -136,11 +136,9 @@ fn body(ui: Ui, prompt: PromptRequest) -> AnyElement {
 
 /// Esc declines without remembering the answer; Enter, not held, accepts an alert or a confirm
 /// only while neither a field nor the page has the keyboard, so typing cannot answer it.
-fn keys(decline: impl Fn() + 'static, accept: Option<impl Fn() + 'static>) {
+fn keys(decline: impl Fn() + 'static, accept: Option<impl Fn() + Clone + 'static>, inside: Signal<bool>) -> Option<AnyElement> {
     on_key_with("escape", KeyOptions { when: When::Always, ..KeyOptions::default() }, move |_| decline());
-    if let Some(accept) = accept {
-        on_key_with("enter", KeyOptions { when: When::NotEditing, ..KeyOptions::default() }, move |_| accept());
-    }
+    accept.map(|accept| tarn_nsh_shared::confirm::return_in_card(inside, accept))
 }
 
 fn card() -> View {
@@ -162,11 +160,13 @@ pub fn prompt_panel(ui: Ui) -> impl IntoElement {
     let first = signal(None);
     effect(move || external.set(ui.read(|s| s.external.clone())));
     effect(move || first.set(ui.read(|s| s.active_prompt().cloned())));
+    let card_ref = element_ref();
+    let inside = tarn_nsh_shared::confirm::focus_within(card_ref);
     dynamic(move || {
         if let Some((_, url)) = external.get() {
             let from = ui.read(|s| s.external_origin.clone());
             if !ui.editing.get() && ui.screen.get() == Screen::Browse {
-                keys(move || ui.act(|s| s.confirm_external(false)), None::<fn()>);
+                on_key_with("escape", KeyOptions { when: When::Always, ..KeyOptions::default() }, move |_| ui.act(|s| s.confirm_external(false)));
             }
             let asked = if from.is_empty() { "This address opens another app:".to_owned() } else { format!("{from} wants to open:") };
             return Some(
@@ -186,13 +186,16 @@ pub fn prompt_panel(ui: Ui) -> impl IntoElement {
         let prompt: PromptRequest = prompt;
         let simple = return_answers(&prompt.kind);
         // The address field and the sheets keep their own Esc and Enter.
-        if !ui.editing.get() && ui.screen.get() == Screen::Browse {
-            keys(move || answer(ui, false, false, None, None, None), simple.then_some(move || answer(ui, true, false, None, None, None)));
-        }
+        let shortcuts = dynamic(move || {
+            (!ui.editing.get() && ui.screen.get() == Screen::Browse && !ui.confirmations.showing())
+                .then(|| keys(move || answer(ui, false, false, None, None, None), simple.then_some(move || answer(ui, true, false, None, None, None)), inside))
+                .flatten()
+        });
         let tailed = prompt.is_permission();
         let card = card()
             .child(head(&prompt.origin, prompt.ask(), &prompt.kind, prompt.message.clone().or_else(|| meaning(&prompt.kind).map(str::to_owned))))
             .child(body(ui, prompt));
-        Some(placed(if tailed { tarn_nsh_shared::request::pointing_card(ui.pointer, card) } else { card }).into_element())
+        let card = if tailed { tarn_nsh_shared::request::pointing_card(ui.pointer, card) } else { card };
+        Some(placed(card).element_ref(&card_ref).child(shortcuts).into_element())
     })
 }

@@ -6,7 +6,7 @@ use browser_core::profiles::NewProfile;
 use browser_core::space_card::{name_too_long, profile_color_index, profile_color_name};
 use browser_core::space_share;
 use browser_core::tabs::Deletion;
-use nsh_core::file_dialog::{FileFilter, SaveDialog};
+use nsh_core::file_dialog::{FileDialog, FileFilter};
 use nsh_core::prelude::*;
 use shield::ShieldLevel;
 use store::Id;
@@ -318,10 +318,10 @@ fn save_space_file(ui: Ui, json: Result<String, &'static str>, name: String, sav
         Err(e) => return act(ui, |b| b.show_toast(e, None)),
     };
     let dialog =
-        SaveDialog::new().file_name(name).filter(FileFilter::new("Tarn Space", [space_share::EXTENSION])).directory(crate::webview::session::downloads_dir());
+        FileDialog::new().file_name(name).filter(FileFilter::new("Tarn Space", [space_share::EXTENSION])).directory(crate::webview::session::downloads_dir());
     ui.root.run(|| {
         drop(spawn(async move {
-            let said = match pick_save_path(dialog).await {
+            let said = match dialog.save_file().await {
                 Ok(None) => return,
                 Ok(Some(path)) if std::fs::write(&path, json).is_ok() => saved,
                 _ => "The file could not be saved.",

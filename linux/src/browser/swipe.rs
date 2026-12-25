@@ -7,7 +7,7 @@ pub use browser_core::sidebar::{Drag, SWIPE_GAP, Step, WheelPan, follow};
 
 use super::Browser;
 
-/// A two-finger swipe over the sidebar. NSH 0.5 passes GDK's scroll-stop event to no `on_wheel`,
+/// A two-finger swipe over the sidebar. NSH 0.11 passes GDK's scroll-stop event to no `on_wheel`,
 /// so a pause ends it; GDK's deltas follow the content, the reverse of macOS's natural ones.
 pub struct Swipe {
     pan: WheelPan,
