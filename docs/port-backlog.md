@@ -94,22 +94,6 @@ Reference: `crates/app/src/blocking.rs`, `mobile/app/src/cert.rs`, `mobile/app/s
 - [x] iOS
 - [x] Android
 
-### Links that arrive before the first window (2026-12-05)
-
-What it does: a link opened from another app while Tarn is still starting opens once its first
-window shows, instead of being lost.
-Shared API: `browser_core::incoming::admit_links`.
-Reference: `crates/app/src/browser.rs` (`open_urls`).
-
-- [x] macOS
-- [x] Windows
-- [ ] Linux — NSH 0.11's `command-line` handler (nsh-platform-linux `app.rs`) keeps only links of
-  the app's own `schemes` while no window is shown and emits no `SecondInstance` for them; Tarn
-  claims no schemes, since NSH would then make itself the default browser with `xdg-mime`. Needs an
-  NSH change upstream (queue every argument for the first window) or Tarn's own handler
-- [x] iOS — no change needed: iOS receives no web links
-- [x] Android — no change needed: `Host.LINKS` holds links until the shell is active
-
 ### Inline completion wherever the caret is (2026-12-05)
 
 What it does: the address field completes to a visited page after any typed character, a paste

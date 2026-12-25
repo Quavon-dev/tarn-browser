@@ -374,9 +374,6 @@ icons and brand mark are `crates/ui`'s own files. Deviations:
   leaves the screen) has no Linux counterpart. Gap: WebKitGTK has no Picture-in-Picture; WebKit's
   video presentation mode exists only on its Cocoa ports, and the pinned `webkit6` 0.6.1 has no API
   for it.
-- Links from other apps: launches after the first window opens arrive; one that reaches the
-  running Tarn before then is lost, because NSH 0.11's `command-line` handler keeps only links of
-  the app's own schemes until a window shows (`docs/port-backlog.md`).
 - Ctrl+Tab and Ctrl+Shift+Tab show the recent-tab switcher strip with site icons and titles in
   place of snapshots, or step down the tab list when the Keyboard Shortcuts sheet's Ctrl+Tab choice says so.
   NSH 0.11 reports a key release only to the focused view and its ancestors, so the shell asks GDK whether Ctrl is still held and switches
