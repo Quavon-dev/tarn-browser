@@ -11,6 +11,10 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
+mod common;
+
+use common::Stores;
+
 fn serve(listener: TcpListener, body: String, requests: mpsc::Sender<String>) {
     thread::spawn(move || {
         for stream in listener.incoming() {
@@ -59,11 +63,12 @@ fn pages_cannot_open_windows_on_their_own() {
     serve(page, script, loaded);
     serve(target, String::new(), opened);
 
+    let stores = Stores::<1>::fresh();
     let data = tempfile::tempdir().unwrap();
     {
         let store = store::Store::open(data.path()).unwrap();
         store.set_setting("filter_updates", "off").unwrap();
-        let profile = store.create_profile("Personal", "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b", false).unwrap();
+        let profile = store.create_profile("Personal", &stores.0[0], false).unwrap();
         store.create_space(profile.id, "Home", "").unwrap();
     }
     let mut app = Command::new(env!("CARGO_BIN_EXE_tarn"))
@@ -105,9 +110,9 @@ fn install_bundle(data: &std::path::Path, key: &ed25519_dalek::SigningKey) {
 }
 
 /// Requests each server saw while the app ran: the page on `localhost` and the listed host on 127.0.0.1.
-/// With `chromium`, the bundled app at that path runs the page in a Chromium tab; with `space_store`,
-/// the page's space keeps its website data in that store.
-fn run_listed(paused: bool, chromium: Option<&std::path::Path>, space_store: Option<&str>) -> (Vec<String>, Vec<String>) {
+/// With `chromium`, the bundled app at that path runs the page in a Chromium tab; with `separate`,
+/// the page's space keeps its website data in a store of its own.
+fn run_listed(paused: bool, chromium: Option<&std::path::Path>, separate: bool) -> (Vec<String>, Vec<String>) {
     let page = TcpListener::bind("127.0.0.1:0").unwrap();
     let listed = TcpListener::bind("127.0.0.1:0").unwrap();
     let (page_port, listed_port) = (page.local_addr().unwrap().port(), listed.local_addr().unwrap().port());
@@ -136,15 +141,19 @@ fn run_listed(paused: bool, chromium: Option<&std::path::Path>, space_store: Opt
     serve(page, body, page_tx);
     serve(listed, String::new(), listed_tx);
 
+    let stores = Stores::fresh();
+    let [own, space_store] = &stores.0;
     let data = tempfile::tempdir().unwrap();
     let key = ed25519_dalek::SigningKey::from_bytes(&[9; 32]);
     install_bundle(data.path(), &key);
     {
         let store = store::Store::open(data.path()).unwrap();
         store.set_setting("filter_updates", "off").unwrap();
-        let profile = store.create_profile("Personal", "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b", false).unwrap();
+        let profile = store.create_profile("Personal", own, false).unwrap();
         let space = store.create_space(profile.id, "Home", "").unwrap();
-        space_store.into_iter().for_each(|uuid| store.set_space_store(space.id, uuid).unwrap());
+        if separate {
+            store.set_space_store(space.id, space_store).unwrap();
+        }
         store.set_site_paused(profile.id, "localhost", paused).unwrap();
         if chromium.is_some() {
             store.set_setting("default_web_engine", "chromium").unwrap();
@@ -185,17 +194,17 @@ fn run_listed(paused: bool, chromium: Option<&std::path::Path>, space_store: Opt
 #[test]
 #[ignore = "opens a window"]
 fn signed_lists_block_ads_cookie_banners_and_dangerous_sites_and_a_pause_lifts_only_page_lists() {
-    lists_hold(None);
+    lists_hold(false);
 }
 
 #[test]
 #[ignore = "opens a window"]
 fn the_same_lists_hold_in_a_space_with_its_own_website_data() {
-    lists_hold(Some("6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4c"));
+    lists_hold(true);
 }
 
-fn lists_hold(space_store: Option<&str>) {
-    let (page, listed) = run_listed(false, None, space_store);
+fn lists_hold(separate: bool) {
+    let (page, listed) = run_listed(false, None, separate);
     assert!(page.iter().any(|l| l.contains("/done")), "the page never finished: {page:?}");
     assert!(!page.iter().any(|l| l.contains("/ad-banner.png")), "the ad was requested: {page:?}");
     assert!(page.iter().any(|l| l.contains("/cosmetic?none")), "the ad slot was not hidden: {page:?}");
@@ -204,7 +213,7 @@ fn lists_hold(space_store: Option<&str>) {
     assert!(page.iter().any(|l| l.contains("/redirect?to=")), "the redirect was never requested: {page:?}");
     assert!(listed.is_empty(), "the listed host was reached: {listed:?}");
 
-    let (page, listed) = run_listed(true, None, space_store);
+    let (page, listed) = run_listed(true, None, separate);
     assert!(page.iter().any(|l| l.contains("/done")), "the paused page never finished: {page:?}");
     assert!(page.iter().any(|l| l.contains("/ad-banner.png")), "a paused site still blocks ads: {page:?}");
     assert!(page.iter().any(|l| l.contains("/cosmetic?block")), "a paused site still hides ad slots: {page:?}");
@@ -221,14 +230,14 @@ fn lists_hold(space_store: Option<&str>) {
 fn chromium_tabs_block_like_webkit() {
     let Some(app) = std::env::var_os("TARN_TEST_CHROMIUM_APP") else { return };
     let app = std::path::PathBuf::from(app);
-    let (page, listed) = run_listed(false, Some(&app), None);
+    let (page, listed) = run_listed(false, Some(&app), false);
     assert!(page.iter().any(|l| l.contains("/done")), "the page never finished: {page:?}");
     assert!(!page.iter().any(|l| l.contains("/ad-banner.png")), "the ad was requested: {page:?}");
     assert!(!page.iter().any(|l| l.contains("/consent-banner.js")), "the consent script was requested: {page:?}");
     assert!(page.iter().any(|l| l.contains("/redirect?to=")), "the redirect was never requested: {page:?}");
     assert!(listed.is_empty(), "the listed host was reached: {listed:?}");
 
-    let (page, listed) = run_listed(true, Some(&app), None);
+    let (page, listed) = run_listed(true, Some(&app), false);
     assert!(page.iter().any(|l| l.contains("/done")), "the paused page never finished: {page:?}");
     assert!(page.iter().any(|l| l.contains("/ad-banner.png")), "a paused site still blocks ads: {page:?}");
     assert!(page.iter().any(|l| l.contains("/consent-banner.js")), "a paused site still blocks consent scripts: {page:?}");

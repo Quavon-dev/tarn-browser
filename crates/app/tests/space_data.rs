@@ -17,9 +17,9 @@ use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
 use rustls::{ServerConfig, ServerConnection, Stream};
 use store::{Id, SavedWindow, Store};
 
-const PROFILE: &str = "5d0a1c7e-3b42-4f19-9c55-7a1e2d3c4b01";
-const A: &str = "5d0a1c7e-3b42-4f19-9c55-7a1e2d3c4b0a";
-const B: &str = "5d0a1c7e-3b42-4f19-9c55-7a1e2d3c4b0b";
+mod common;
+
+use common::Stores;
 
 /// Answers page requests and reports each; only the first answer sets the cookie, since restored
 /// tabs load again in later launches. With `tls`, over TLS.
@@ -78,23 +78,25 @@ fn visit(data: &Path, space: Id, url: &str, requests: &mpsc::Receiver<String>, t
 }
 
 /// A profile with an unmarked space and the marked spaces A and B.
-fn profile() -> (tempfile::TempDir, Id, [Id; 3]) {
+fn profile() -> (tempfile::TempDir, Id, [Id; 3], Stores<3>) {
+    let stores = Stores::fresh();
+    let [own, a, b] = &stores.0;
     let data = tempfile::tempdir().unwrap();
     let store = Store::open(data.path()).unwrap();
     store.set_setting("filter_updates", "off").unwrap();
-    let profile = store.create_profile("Personal", PROFILE, false).unwrap();
-    let spaces = [("Home", None), ("A", Some(A)), ("B", Some(B))].map(|(name, own)| {
+    let profile = store.create_profile("Personal", own, false).unwrap();
+    let spaces = [("Home", None), ("A", Some(a)), ("B", Some(b))].map(|(name, own)| {
         let id = store.create_space(profile.id, name, "").unwrap().id;
         own.into_iter().for_each(|uuid| store.set_space_store(id, uuid).unwrap());
         id
     });
-    (data, profile.id, spaces)
+    (data, profile.id, spaces, stores)
 }
 
 #[test]
 #[ignore = "opens windows"]
 fn a_cookie_stays_in_the_space_that_got_it() {
-    let (data, _, [home, a, b]) = profile();
+    let (data, _, [home, a, b], _stores) = profile();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
     let requests = serve(listener, None);
@@ -124,7 +126,7 @@ fn an_untrusted_certificate_is_refused_until_the_profile_trusts_it() {
         .unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
-    let (data, profile, [_, a, _]) = profile();
+    let (data, profile, [_, a, _], _stores) = profile();
     let (url, requests) = (format!("https://localhost:{port}"), serve(listener, Some(Arc::new(config))));
     assert_eq!(visit(data.path(), a, &url, &requests, 1), None, "a page behind an untrusted certificate loaded");
     Store::open(data.path()).unwrap().set_cert_exception(profile, "localhost", port, &fingerprint).unwrap();
