@@ -189,6 +189,8 @@ pub struct Browser {
     pub text_found: suggest::TextMatches,
     pub favicons: engine::favicon::Tracker<icons::Profile, std::sync::Arc<str>>,
     pub elsewhere: HashSet<TabKey>,
+    /// The files other windows opened, by tab, for a tab this window shows next.
+    pub opened_elsewhere: HashSet<(TabKey, String)>,
     /// Tabs this window closed or moved between lists; other windows holding them reload theirs.
     pub forgotten: Vec<TabKey>,
     /// Pages, tabs and selections read for the assistant, with the command a selection runs, for
@@ -333,6 +335,7 @@ impl Browser {
             text_found: Default::default(),
             favicons: Default::default(),
             elsewhere,
+            opened_elsewhere: HashSet::new(),
             forgotten: Vec::new(),
             assistant_pages: Vec::new(),
             forgotten_groups: Vec::new(),
@@ -563,6 +566,10 @@ impl Browser {
         Some(key)
     }
 
+    pub fn opened_files(&self) -> impl Iterator<Item = (TabKey, String)> + '_ {
+        self.pages.iter().filter_map(|(key, page)| Some((*key, page.opened_file.clone()?)))
+    }
+
     /// Shows a file the user picked in a new tab; only Open File reaches `file:` URLs (S6).
     pub fn open_file(&mut self, url: &Url) -> Option<TabKey> {
         let key = self.new_tab(url.as_str())?;
@@ -580,7 +587,11 @@ impl Browser {
         let seq = self.next_seq();
         let level = self.level_for(key, url);
         let paused = !self.filtered(key, url);
+        let opened = self.opened_elsewhere.contains(&(key, url.to_owned()));
         let page = self.pages.entry(key).or_default();
+        if opened {
+            page.opened_file = Some(url.to_owned());
+        }
         let was_loading = page.loading;
         page.opening = url != START_URL && (page.url.is_empty() || page.url == START_URL);
         page.load = Some((url.to_owned(), seq));

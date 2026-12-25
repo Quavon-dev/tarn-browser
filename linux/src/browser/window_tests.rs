@@ -142,7 +142,7 @@ fn closing_a_tab_never_takes_the_neighbour_another_window_shows() {
 
 #[test]
 fn a_sleeping_tab_keeps_its_address_title_and_file_when_it_is_moved_or_closed() {
-    let (dir, mut a, _b) = two_windows();
+    let (dir, mut a, mut b) = two_windows();
     let home = a.model.space_ix;
     a.save_space(&a.new_space_draft());
     let (other, elsewhere) = (a.model.space_ix, a.model.current_space().unwrap().space.id);
@@ -162,6 +162,14 @@ fn a_sleeping_tab_keeps_its_address_title_and_file_when_it_is_moved_or_closed() 
         a.model.reload_space(&a.core);
     }
     assert_eq!(a.core.disk.tab(file.id).unwrap().space_id, elsewhere);
+
+    b.sync_shared();
+    b.opened_elsewhere = a.opened_files().collect();
+    b.switch_space(other);
+    b.activate(file);
+    assert!(b.pages[&file].file, "another window opens the file too");
+    b.load(file, "file:///etc/hosts");
+    assert!(!b.pages[&file].file, "and no other one");
 
     a.close_tab(file);
     let (_, closed) = a.model.closed_tabs.pop(&a.model.spaces).unwrap();
