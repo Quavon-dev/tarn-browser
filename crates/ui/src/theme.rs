@@ -568,6 +568,8 @@ mod tests {
     use super::*;
     use browser_core::theme::contrast;
 
+    static ACTIVE_THEME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     fn hex(c: Rgba) -> u32 {
         let b = |v: f32| (v * 255.).round() as u32;
         b(c.r) << 24 | b(c.g) << 16 | b(c.b) << 8 | b(c.a)
@@ -612,6 +614,7 @@ mod tests {
 
     #[test]
     fn a_card_that_turns_opaque_over_the_page_keeps_the_theme_colours_and_no_glass() {
+        let _theme = ACTIVE_THEME.lock().unwrap_or_else(PoisonError::into_inner);
         let theirs = [Theme::text(), Theme::muted(), Theme::accent_text(), Theme::warning(), Secure::shield_raised()].map(hex);
         let ink = GlassInk {
             text: 0x010203ff,
@@ -655,6 +658,7 @@ mod tests {
     /// One test, since the tokens are process-wide.
     #[test]
     fn a_hostile_theme_cannot_reach_security_colours() {
+        let _theme = ACTIVE_THEME.lock().unwrap_or_else(PoisonError::into_inner);
         let dark = [Secure::text(), Secure::chip(), Secure::warning(), Secure::danger(), Secure::shield_raised(), Secure::muted(), Secure::surface()];
         assert_eq!(hex(Theme::text()), Tokens::DARK.text, "the default look is today's");
         assert_eq!(hex(Theme::accent()), Tokens::DARK.accent);
