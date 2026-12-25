@@ -41,7 +41,6 @@ cmp -s "$dir/mnt/.background/background.tiff" "$(dirname "$script")/../packaging
   || { echo "FAIL layout: background missing" >&2; failed=1; }
 [[ -f "$dir/mnt/.VolumeIcon.icns" && "$(GetFileInfo -ac "$dir/mnt")" == 1 ]] || { echo "FAIL layout: no volume icon" >&2; failed=1; }
 if ! grep -q Iloc "$dir/mnt/.DS_Store" || ! grep -q icvp "$dir/mnt/.DS_Store"; then echo "FAIL layout: no window layout" >&2; failed=1; fi
-hdiutil detach -quiet "$dir/mnt"
 
 [[ "$failed" == 0 ]] && echo "dmg: all cases pass"
 exit "$failed"

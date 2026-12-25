@@ -20,19 +20,19 @@ detach() {
   for i in 1 2 3 4 5; do
     hdiutil detach -quiet "$1" && return 0
     sleep "$i"
+    [[ -e "$1" ]] || return 0
   done
   hdiutil detach -force "$1"
 }
-mounted=
-trap '[[ -z "$mounted" ]] || detach "$tmp/rw" 2>/dev/null || true; rm -rf "$tmp"' EXIT
+disk=
+trap '[[ -z "$disk" ]] || detach "$disk" 2>/dev/null || true; rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/stage/.background"
 ditto "$app" "$tmp/stage/Tarn.app"
 ln -s /Applications "$tmp/stage/Applications"
 cp "$packaging/dmg-background.tiff" "$tmp/stage/.background/background.tiff"
 size_mb=$(( $(du -sm "$tmp/stage" | cut -f1) + 32 ))
 hdiutil create -quiet -volname Tarn -srcfolder "$tmp/stage" -size "${size_mb}m" -format UDRW -fs HFS+ "$tmp/rw.dmg"
-hdiutil attach -quiet -noautoopen -mountpoint "$tmp/rw" "$tmp/rw.dmg"
-mounted=1
+disk="$(hdiutil attach -noautoopen -mountpoint "$tmp/rw" "$tmp/rw.dmg" | awk 'NR == 1 { print $1 }')"
 
 layout() {
   osascript - "$tmp/rw" <<'APPLESCRIPT'
@@ -92,7 +92,7 @@ saved || { echo "Finder did not save the window layout" >&2; exit 1; }
 cp "$packaging/Tarn.icns" "$tmp/rw/.VolumeIcon.icns"
 SetFile -a C "$tmp/rw"
 rm -rf "$tmp/rw/.fseventsd" "$tmp/rw/.Trashes"
-detach "$tmp/rw"
-mounted=
+detach "$disk"
+disk=
 rm -f "$out"
 hdiutil convert -quiet "$tmp/rw.dmg" -format UDZO -imagekey zlib-level=9 -o "$out"
