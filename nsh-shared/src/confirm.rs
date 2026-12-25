@@ -121,9 +121,10 @@ fn sheet(at: Confirmations, ask: Ask) -> AnyElement {
     let return_id = return_answers(&ask, density() == Density::Desktop);
     let keyed = return_id.is_some();
     let row_ref = element_ref();
+    let inside = focus_within(row_ref);
     let enter = return_id.map(|id| {
         let answer = answer.clone();
-        return_in_card(row_ref, move || answer(Some(id.clone())))
+        return_in_card(inside, move || answer(Some(id.clone())))
     });
     let buttons = actions.iter().enumerate().map(|(ix, action)| {
         let (answer, id) = (answer.clone(), action.id.clone());
@@ -161,10 +162,14 @@ fn sheet(at: Confirmations, ask: Ask) -> AnyElement {
         .into_element()
 }
 
-pub fn return_in_card(card: ElementRef, accept: impl Fn() + Clone + 'static) -> AnyElement {
+pub fn focus_within(card: ElementRef) -> Signal<bool> {
     let inside = signal(false);
     card.on_focus_in(move || inside.set(true));
     card.on_focus_out(move || inside.set(false));
+    inside
+}
+
+pub fn return_in_card(inside: Signal<bool>, accept: impl Fn() + Clone + 'static) -> AnyElement {
     dynamic(move || {
         let (accept, for_focus) = (accept.clone(), !inside.get());
         on_key_with("enter", KeyOptions { when: When::NotEditing, for_focus, ..KeyOptions::default() }, move |_| {

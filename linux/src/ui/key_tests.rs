@@ -40,6 +40,26 @@ else:
 x.XSync(display, 0)
 ";
 
+const FOCUSED_NAME: &str = "
+import ctypes
+a = ctypes.CDLL('libatspi.so.0')
+a.atspi_get_desktop.restype = a.atspi_accessible_get_child_at_index.restype = a.atspi_accessible_get_state_set.restype = ctypes.c_void_p
+a.atspi_accessible_get_name.restype = ctypes.c_char_p
+a.atspi_accessible_get_child_count.argtypes = a.atspi_accessible_get_name.argtypes = [ctypes.c_void_p] * 2
+a.atspi_accessible_get_state_set.argtypes = [ctypes.c_void_p]
+a.atspi_accessible_get_child_at_index.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p]
+a.atspi_state_set_contains.argtypes = [ctypes.c_void_p, ctypes.c_int]
+def walk(node):
+    for i in range(a.atspi_accessible_get_child_count(node, None)):
+        child = a.atspi_accessible_get_child_at_index(node, i, None)
+        if child:
+            walk(child)
+    if a.atspi_state_set_contains(a.atspi_accessible_get_state_set(node), 12):
+        print((a.atspi_accessible_get_name(node, None) or b'').decode())
+        raise SystemExit
+walk(a.atspi_get_desktop(0))
+";
+
 thread_local! {
     pub(super) static CARD: std::cell::Cell<Option<ElementRef>> = const { std::cell::Cell::new(None) };
 }
@@ -107,6 +127,23 @@ async fn press(key: &'static str) {
     pause(1500).await;
     xtest(key).await;
     pause(400).await;
+}
+
+async fn focused() -> String {
+    let out = blocking(|| Command::new("python3").args(["-c", FOCUSED_NAME]).output()).await.unwrap().expect("python3 ran");
+    String::from_utf8_lossy(&out.stdout).trim().to_owned()
+}
+
+async fn tab_to(key: &'static str, name: &str) {
+    let mut seen = Vec::new();
+    for _ in 0..40 {
+        press(key).await;
+        seen.push(focused().await);
+        if seen.last().is_some_and(|at| at == name) {
+            return;
+        }
+    }
+    fail(&format!("{key} never reached {name}: {seen:?}"));
 }
 
 async fn shift_tab(times: usize) {
@@ -224,17 +261,32 @@ fn page_dialog_scenario(ui: Ui) -> Pin<Box<dyn Future<Output = ()>>> {
         until("yes", move || title() == "yes").await;
         check(read(ui, |b| b.model.active) == shown, "the focused row behind was not pressed");
 
-        load();
-        until("the second question", asked).await;
-        pause(900).await;
-        CARD.get().expect("the question's card").focus_past(None, false);
-        pause(400).await;
-        press("Tab").await;
-        press("Return").await;
-        until("no", move || title() == "no").await;
+        for round in ["focused", "after the downloads panel came and went", "reached from the address field"] {
+            load();
+            until(round, asked).await;
+            pause(900).await;
+            if round == "reached from the address field" {
+                press("Control_L+l").await;
+                tab_to("Shift_L+Tab", "Cancel").await;
+            } else {
+                CARD.get().expect("the question's card").focus_past(None, false);
+                pause(400).await;
+                tab_to("Tab", "Cancel").await;
+            }
+            if round == "after the downloads panel came and went" {
+                press("Control_L+j").await;
+                until("the downloads panel", || ui.panel.get_untracked() == Panel::Downloads).await;
+                press("Control_L+j").await;
+                until("no panel", || ui.panel.get_untracked() == Panel::None).await;
+            }
+            pause(900).await;
+            check(focused().await == "Cancel", &format!("Cancel {round} has the focus"));
+            press("Return").await;
+            until(&format!("Cancel {round} to answer no"), move || title() == "no").await;
+        }
 
         load();
-        until("the third question", asked).await;
+        until("the last question", asked).await;
         focus_page(ui);
         press("Return").await;
         check(asked(), "a key pressed for the page answers nothing");

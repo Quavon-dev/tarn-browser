@@ -136,9 +136,9 @@ fn body(ui: Ui, prompt: PromptRequest) -> AnyElement {
 
 /// Esc declines without remembering the answer; Enter, not held, accepts an alert or a confirm
 /// only while neither a field nor the page has the keyboard, so typing cannot answer it.
-fn keys(decline: impl Fn() + 'static, accept: Option<impl Fn() + Clone + 'static>, card: ElementRef) -> Option<AnyElement> {
+fn keys(decline: impl Fn() + 'static, accept: Option<impl Fn() + Clone + 'static>, inside: Signal<bool>) -> Option<AnyElement> {
     on_key_with("escape", KeyOptions { when: When::Always, ..KeyOptions::default() }, move |_| decline());
-    accept.map(|accept| tarn_nsh_shared::confirm::return_in_card(card, accept))
+    accept.map(|accept| tarn_nsh_shared::confirm::return_in_card(inside, accept))
 }
 
 fn card() -> View {
@@ -160,6 +160,8 @@ pub fn prompt_panel(ui: Ui) -> impl IntoElement {
     let first = signal(None);
     effect(move || external.set(ui.read(|s| s.external.clone())));
     effect(move || first.set(ui.read(|s| s.active_prompt().cloned())));
+    let card_ref = element_ref();
+    let inside = tarn_nsh_shared::confirm::focus_within(card_ref);
     dynamic(move || {
         if let Some((_, url)) = external.get() {
             let from = ui.read(|s| s.external_origin.clone());
@@ -184,9 +186,8 @@ pub fn prompt_panel(ui: Ui) -> impl IntoElement {
         let prompt: PromptRequest = prompt;
         let simple = return_answers(&prompt.kind);
         // The address field and the sheets keep their own Esc and Enter.
-        let card_ref = element_ref();
         let enter = (!ui.editing.get() && ui.screen.get() == Screen::Browse)
-            .then(|| keys(move || answer(ui, false, false, None, None, None), simple.then_some(move || answer(ui, true, false, None, None, None)), card_ref))
+            .then(|| keys(move || answer(ui, false, false, None, None, None), simple.then_some(move || answer(ui, true, false, None, None, None)), inside))
             .flatten();
         let tailed = prompt.is_permission();
         let card = card()

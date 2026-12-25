@@ -2920,10 +2920,11 @@ fn silence_prompt(ui: Ui, id: u64) {
 /// Enter, not held, accepts an alert or a confirm only while neither a field nor the page has the
 /// keyboard, so typing cannot answer it; a permission prompt stays pointer-only.
 fn prompt_enter(ui: Ui, prompt: Memo<Option<browser_core::prompts::Prompt>>, card: ElementRef) -> AnyElement {
+    let inside = tarn_nsh_shared::confirm::focus_within(card);
     dynamic(move || {
         let id = prompt.with(|p| p.as_ref().filter(|p| browser_core::prompts::return_answers(&p.kind)).map(|p| p.id))?;
         (!ui.editing.get() && !ui.finding.get() && ui.panel.get() == Panel::None)
-            .then(|| tarn_nsh_shared::confirm::return_in_card(card, move || answer_prompt(ui, id, true)))
+            .then(|| tarn_nsh_shared::confirm::return_in_card(inside, move || answer_prompt(ui, id, true)))
     })
     .into_element()
 }
