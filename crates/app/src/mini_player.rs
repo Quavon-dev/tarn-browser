@@ -78,7 +78,6 @@ impl Browser {
         let Some(view) = self.views.get(&key) else { return };
         let (weak, (tx, mut rx)) = (Rc::downgrade(view), mpsc::unbounded());
         view.media_state(move |raw| drop(tx.unbounded_send(raw)));
-        self.ask_meet(key, cx);
         cx.spawn(async move |this, cx| {
             let Some(raw) = rx.next().await else { return };
             this.update(cx, |b, cx| {
@@ -92,6 +91,9 @@ impl Browser {
                     }
                     if b.mini_player.player.answer(key, state) {
                         cx.notify();
+                    }
+                    if b.mini_player.player.tab() == Some(key) {
+                        b.ask_meet(key, cx);
                     }
                     b.poll_media(cx);
                 }
@@ -108,7 +110,7 @@ impl Browser {
         browser_core::page_ops::meet_chat_allowed(&url, key.private, self.level_for_tab(key, &url)).then_some(view)
     }
 
-    /// Asks `key`'s Meet call for its chat, with its media; any other page has none.
+    /// Asks `key`'s Meet call for its chat once the card shows its media; any other page has none.
     fn ask_meet(&mut self, key: TabKey, cx: &mut Context<Self>) {
         let Some(view) = self.meet_view(key) else {
             if self.mini_player.chat.take_if(|(k, _)| *k == key).is_some() {
