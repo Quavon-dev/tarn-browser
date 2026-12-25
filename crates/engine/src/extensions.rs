@@ -49,7 +49,7 @@ const MAX_POPOUTS: usize = 4;
 const BITWARDEN_APP: &str = "com.8bit.bitwarden";
 /// Native messages, the user key among them, go only to Bitwarden's own app extension.
 const BITWARDEN_EXTENSION: &str = "com.bitwarden.desktop.safari";
-const BITWARDEN_SIGNATURE: &str = r#"identifier "com.bitwarden.desktop.safari" and anchor apple generic and (certificate leaf[subject.OU] = "LTZ2PFU5D6" or certificate leaf[field.1.2.840.113635.100.6.1.9] and entitlement["com.apple.developer.team-identifier"] = "LTZ2PFU5D6")"#;
+const BITWARDEN_TEAM: &str = "LTZ2PFU5D6";
 const MAX_PORTS: usize = 4;
 /// API permissions an unpacked extension never gets, whatever its manifest asks for.
 const UNPACKED_NEVER: [&str; 2] = ["nativeMessaging", CLIPBOARD_READ];
@@ -298,10 +298,7 @@ fn load_app_extensions(found: Vec<(PathBuf, bool, Option<String>)>, done: impl F
 }
 
 fn signed_by_bitwarden(path: &Path) -> bool {
-    let Ok(requirement) = BITWARDEN_SIGNATURE.parse::<SecRequirement>() else { return false };
-    CFURL::from_path(path, true)
-        .and_then(|url| SecStaticCode::from_path(&url, Flags::NONE).ok())
-        .is_some_and(|code| code.check_validity(Flags::NONE, &requirement).is_ok())
+    signed_team(path, Some(BITWARDEN_EXTENSION)).as_deref() == Some(BITWARDEN_TEAM)
 }
 
 fn safari_extension(path: &Path) -> Option<Retained<NSBundle>> {
@@ -316,9 +313,16 @@ fn safari_extension(path: &Path) -> Option<Retained<NSBundle>> {
 
 /// Safari's identifier for the app extension at `path` with bundle id `bundle`,
 /// `<bundle id> (<team id>)`: pages address it in `runtime.sendMessage` (`externally_connectable`),
-/// and WebKit finds the context by it. The team must be the one Apple certified the signature
-/// for, as for Bitwarden's, so no other developer can take an identifier.
+/// and WebKit finds the context by it.
 fn safari_id(path: &Path, bundle: &str) -> Option<String> {
+    safari_name(bundle, &signed_team(path, None)?)
+}
+
+/// The team the code signature at `path` names, only for a signature that chains to Apple and
+/// whose team Apple certified, so no other developer can take a team's name: in the developer's
+/// certificate, or by signing it for the Mac App Store, where Apple signs an identifier only for
+/// the team that owns it. With `identifier`, only for that bundle id.
+fn signed_team(path: &Path, identifier: Option<&str>) -> Option<String> {
     #[link(name = "Security", kind = "framework")]
     unsafe extern "C" {
         static kSecCodeInfoTeamIdentifier: CFStringRef;
@@ -336,12 +340,16 @@ fn safari_id(path: &Path, bundle: &str) -> Option<String> {
         let info = CFDictionary::<CFString, CFType>::wrap_under_create_rule(info);
         info.find(CFString::wrap_under_get_rule(kSecCodeInfoTeamIdentifier)).and_then(|t| t.downcast::<CFString>())?.to_string()
     };
-    let name = safari_name(bundle, &claimed)?;
-    let requirement = format!(
-        r#"anchor apple generic and (certificate leaf[subject.OU] = "{claimed}" or certificate leaf[field.1.2.840.113635.100.6.1.9] and entitlement["com.apple.developer.team-identifier"] = "{claimed}")"#
-    );
-    code.check_validity(Flags::NONE, &requirement.parse::<SecRequirement>().ok()?).ok()?;
-    Some(name)
+    code.check_validity(Flags::NONE, &team_requirement(&claimed, identifier)?.parse::<SecRequirement>().ok()?).ok()?;
+    Some(claimed)
+}
+
+/// A code requirement for `team`'s signature, as `signed_team` describes, when `team` and
+/// `identifier` have the shape Apple gives them.
+fn team_requirement(team: &str, identifier: Option<&str>) -> Option<String> {
+    safari_name(identifier.unwrap_or("x"), team)?;
+    let only = identifier.map(|id| format!(r#"identifier "{id}" and "#)).unwrap_or_default();
+    Some(format!(r#"{only}anchor apple generic and (certificate leaf[subject.OU] = "{team}" or certificate leaf[field.1.2.840.113635.100.6.1.9])"#))
 }
 
 /// `<bundle id> (<team id>)` when both have the shape Apple gives them; the name is also a folder,
@@ -1322,8 +1330,20 @@ fn present(controller: &WKWebExtensionController, action: &WKWebExtensionAction,
 const MAX_PENDING_SLEEPS: usize = 16;
 
 thread_local! {
-    /// By the context's unique identifier, which a later context never reuses by accident.
+    /// By `sleeper`, which a later context never reuses by accident.
     static PENDING_SLEEPS: RefCell<HashMap<String, usize>> = RefCell::new(HashMap::new());
+}
+
+/// The profile's seed and the context's unique identifier: an app extension keeps Safari's
+/// identifier in every profile, so the identifier alone would share one budget between profiles.
+fn sleeper(context: &WKWebExtensionContext) -> String {
+    let seed = loaded_key(context).map(|(seed, _)| seed).unwrap_or_default();
+    // SAFETY: main-thread read of a loaded context.
+    sleep_key(&seed, &unsafe { context.uniqueIdentifier() }.to_string())
+}
+
+fn sleep_key(seed: &str, id: &str) -> String {
+    format!("{seed}\n{id}")
 }
 
 /// Counts a sleep for `context` if it is under its cap.
@@ -1715,6 +1735,12 @@ fn port_reply(id: Retained<AnyObject>, response: Retained<AnyObject>, user_key: 
     NSDictionary::<NSString, AnyObject>::from_retained_objects(&[&*NSString::from_str("message")], &[reply.into()]).into()
 }
 
+/// Whether a native message is answered only for Bitwarden's own extension. `sleep` waits for every
+/// extension, up to `MAX_PENDING_SLEEPS`: one Tarn does not recognise would otherwise spin.
+fn needs_bitwarden(command: Option<&str>) -> bool {
+    command != Some("sleep")
+}
+
 /// The messages the Safari build of Bitwarden sends to its app; anything else gets no reply value.
 fn native_message(
     controller: &WKWebExtensionController,
@@ -1727,14 +1753,15 @@ fn native_message(
         dict.objectForKey(&NSString::from_str(key))?.downcast::<NSString>().ok()
     };
     let none = || reply.call((std::ptr::null_mut(), std::ptr::null_mut()));
-    if speaks_native(context).is_none() {
+    let command = field("command").map(|c| c.to_string());
+    if needs_bitwarden(command.as_deref()) && speaks_native(context).is_none() {
         return none();
     }
     // SAFETY: main-thread reads of a loaded context and an exported WebKit constant.
     let writes = unsafe { WKWebExtensionPermissionClipboardWrite.is_some_and(|p| context.hasPermission(p)) };
     // SAFETY: main-thread read of a loaded context.
     let reads = writes && reads_clipboard(&*unsafe { context.webExtension() });
-    match field("command").map(|c| c.to_string()).as_deref() {
+    match command.as_deref() {
         Some("copyToClipboard") if writes => {
             if let Some(text) = field("data") {
                 let pasteboard = NSPasteboard::generalPasteboard();
@@ -1750,10 +1777,8 @@ fn native_message(
             let text = text.as_ref().map_or(std::ptr::null_mut(), |t| Retained::as_ptr(t) as *mut AnyObject);
             reply.call((text, std::ptr::null_mut()));
         }
-        // SAFETY: main-thread read of a loaded context.
-        Some("sleep") if start_sleep(&unsafe { context.uniqueIdentifier() }.to_string()) => {
-            // SAFETY: as above.
-            let id = unsafe { context.uniqueIdentifier() }.to_string();
+        Some("sleep") if start_sleep(&sleeper(context)) => {
+            let id = sleeper(context);
             let reply = reply.copy();
             let fire = RcBlock::new(move |_: std::ptr::NonNull<NSTimer>| {
                 end_sleep(&id);
@@ -1774,7 +1799,10 @@ fn native_message(
 
 #[cfg(test)]
 mod tests {
-    use super::{Request, context_id, move_storage, own_page, port_reply, port_request, route, safari_id, safari_name, storage_folders, unique_safari_ids};
+    use super::{
+        Request, context_id, move_storage, needs_bitwarden, own_page, port_reply, port_request, route, safari_id, safari_name, storage_folders,
+        unique_safari_ids,
+    };
     use objc2::rc::Retained;
     use objc2::runtime::AnyObject;
     use objc2_foundation::{NSDictionary, NSNumber, NSString};
@@ -1795,6 +1823,14 @@ mod tests {
     }
 
     #[test]
+    fn only_sleep_is_answered_for_every_extension() {
+        assert!(!needs_bitwarden(Some("sleep")));
+        for command in [Some("readFromClipboard"), Some("copyToClipboard"), Some("showPopover"), Some("biometricUnlock"), None] {
+            assert!(needs_bitwarden(command), "{command:?}");
+        }
+    }
+
+    #[test]
     fn native_port_answers_only_bitwardens_biometrics_questions() {
         let user = || Some("u1".to_owned());
         assert_eq!(route("getBiometricsStatus", user()), Some(Request::Status(None)));
@@ -1807,8 +1843,13 @@ mod tests {
     }
 
     #[test]
-    fn bitwardens_signature_requirement_parses() {
-        assert!(super::BITWARDEN_SIGNATURE.parse::<security_framework::os::macos::code_signing::SecRequirement>().is_ok());
+    fn team_requirements_parse_only_for_apples_shapes() {
+        use security_framework::os::macos::code_signing::SecRequirement;
+        for identifier in [Some(super::BITWARDEN_EXTENSION), None] {
+            assert!(super::team_requirement(super::BITWARDEN_TEAM, identifier).unwrap().parse::<SecRequirement>().is_ok());
+        }
+        assert_eq!(super::team_requirement("LTZ2PFU5D\"", None), None);
+        assert_eq!(super::team_requirement(super::BITWARDEN_TEAM, Some("a\" or anchor apple")), None);
     }
 
     #[test]
@@ -1855,9 +1896,10 @@ mod tests {
 
     #[test]
     fn sleep_budget_is_per_context() {
-        use super::{MAX_PENDING_SLEEPS, end_sleep, start_sleep};
+        use super::{MAX_PENDING_SLEEPS, end_sleep, sleep_key, start_sleep};
+        assert_ne!(sleep_key("one", "id"), sleep_key("two", "id"), "one extension keeps a budget in each profile");
         assert!((0..MAX_PENDING_SLEEPS).all(|_| start_sleep("a")));
-        assert!(!start_sleep("a"), "a full context waits instead of answering at once");
+        assert!(!start_sleep("a"), "a full context is answered at once");
         assert!(start_sleep("b"), "another context keeps its own budget");
         end_sleep("a");
         assert!(start_sleep("a"));
