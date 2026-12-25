@@ -55,4 +55,22 @@ fn return_answers_a_pages_dialog_but_not_through_a_confirmation_over_it() {
         *id == page && matches!(command, Command::Native { name, args } if &**name == "answer" && args["id"] == 1 && args["accept"] == true)
     });
     assert!(accepted, "Return accepted the page's question");
+
+    let prompt = serde_json::json!({ "id": 2, "kind": "text", "origin": "https://example.com", "message": "Name?", "default": "" });
+    app.native_event(&format!("view:{page}"), "prompt", prompt).unwrap();
+    app.wait_for("Name?").unwrap();
+    app.type_text("id:Answer", "Ada").unwrap();
+    app.long_press("label:Work").unwrap();
+    app.press("label:Delete Folder…").unwrap();
+    app.wait_for("Delete this folder?").unwrap();
+    app.wait(Duration::from_millis(900)).unwrap();
+    app.press_key("shift+tab").unwrap();
+    app.press_key("shift+tab").unwrap();
+    app.press_key("enter").unwrap();
+    assert!(!app.screen().matches("Delete this folder?").unwrap(), "Return on Cancel closed the confirmation");
+    app.submit("id:Answer").unwrap();
+    let kept = app.screen().commands().iter().any(|(id, command)| {
+        *id == page && matches!(command, Command::Native { name, args } if &**name == "answer" && args["id"] == 2 && args["text"] == "Ada")
+    });
+    assert!(kept, "the typed answer outlived the confirmation");
 }

@@ -186,14 +186,16 @@ pub fn prompt_panel(ui: Ui) -> impl IntoElement {
         let prompt: PromptRequest = prompt;
         let simple = return_answers(&prompt.kind);
         // The address field and the sheets keep their own Esc and Enter.
-        let enter = (!ui.editing.get() && ui.screen.get() == Screen::Browse && !ui.confirmations.showing())
-            .then(|| keys(move || answer(ui, false, false, None, None, None), simple.then_some(move || answer(ui, true, false, None, None, None)), inside))
-            .flatten();
+        let shortcuts = dynamic(move || {
+            (!ui.editing.get() && ui.screen.get() == Screen::Browse && !ui.confirmations.showing())
+                .then(|| keys(move || answer(ui, false, false, None, None, None), simple.then_some(move || answer(ui, true, false, None, None, None)), inside))
+                .flatten()
+        });
         let tailed = prompt.is_permission();
         let card = card()
             .child(head(&prompt.origin, prompt.ask(), &prompt.kind, prompt.message.clone().or_else(|| meaning(&prompt.kind).map(str::to_owned))))
             .child(body(ui, prompt));
         let card = if tailed { tarn_nsh_shared::request::pointing_card(ui.pointer, card) } else { card };
-        Some(placed(card).element_ref(&card_ref).children(enter).into_element())
+        Some(placed(card).element_ref(&card_ref).child(shortcuts).into_element())
     })
 }
