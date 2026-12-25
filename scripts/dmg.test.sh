@@ -34,7 +34,7 @@ refused layout-not-dmg bash "$layout" "$dir/Tarn.app" "$dir/out.zip"
 
 cp "$(dirname "$script")/../packaging/Tarn.icns" "$dir/Tarn.app/Contents/"
 bash "$layout" "$dir/Tarn.app" "$dir/styled.dmg"
-hdiutil attach -quiet -nobrowse -readonly -mountpoint "$dir/mnt" "$dir/styled.dmg"
+hdiutil attach -nobrowse -readonly -mountpoint "$dir/mnt" "$dir/styled.dmg"
 items=("$dir/mnt"/*)
 [[ "${items[*]##*/}" == "Applications Tarn.app" ]] || { echo "FAIL layout: holds ${items[*]##*/}" >&2; failed=1; }
 cmp -s "$dir/mnt/.background/background.tiff" "$(dirname "$script")/../packaging/dmg-background.tiff" \

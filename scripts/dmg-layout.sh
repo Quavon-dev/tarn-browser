@@ -31,7 +31,7 @@ ditto "$app" "$tmp/stage/Tarn.app"
 ln -s /Applications "$tmp/stage/Applications"
 cp "$packaging/dmg-background.tiff" "$tmp/stage/.background/background.tiff"
 size_mb=$(( $(du -sm "$tmp/stage" | cut -f1) + 32 ))
-hdiutil create -quiet -volname Tarn -srcfolder "$tmp/stage" -size "${size_mb}m" -format UDRW -fs HFS+ "$tmp/rw.dmg"
+hdiutil create -volname Tarn -srcfolder "$tmp/stage" -size "${size_mb}m" -format UDRW -fs HFS+ "$tmp/rw.dmg"
 disk="$(hdiutil attach -noautoopen -mountpoint "$tmp/rw" "$tmp/rw.dmg" | awk 'NR == 1 { print $1 }')"
 
 layout() {
@@ -95,4 +95,4 @@ rm -rf "$tmp/rw/.fseventsd" "$tmp/rw/.Trashes"
 detach "$disk"
 disk=
 rm -f "$out"
-hdiutil convert -quiet "$tmp/rw.dmg" -format UDZO -imagekey zlib-level=9 -o "$out"
+hdiutil convert "$tmp/rw.dmg" -format UDZO -imagekey zlib-level=9 -o "$out"
