@@ -43,6 +43,12 @@ All notable changes to Tarn are documented in this file. The format is based on
 - A page that plays other media beside its video in Picture in Picture no longer switches you to its
   tab while the video stays there or when you close its window, and the sidebar's controls act on
   that video (#244).
+- macOS: Bitwarden's Safari extension no longer keeps WebKit busy while Tarn does not recognise it
+  as Bitwarden's own or Bitwarden integration is off (#259).
+- macOS: Tarn recognises Bitwarden's Safari extension from the Mac App Store, so with Bitwarden
+  integration on it can copy to the clipboard and unlock with Touch ID through the Bitwarden app.
+  Other Mac App Store extensions keep the identifier they have in Safari, so their websites can
+  reach them (#259).
 
 ## [0.3.0] - 2026-12-08
 
