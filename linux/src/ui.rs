@@ -2923,7 +2923,7 @@ fn prompt_enter(ui: Ui, prompt: Memo<Option<browser_core::prompts::Prompt>>, car
     let inside = tarn_nsh_shared::confirm::focus_within(card);
     dynamic(move || {
         let id = prompt.with(|p| p.as_ref().filter(|p| browser_core::prompts::return_answers(&p.kind)).map(|p| p.id))?;
-        (!ui.editing.get() && !ui.finding.get() && ui.panel.get() == Panel::None)
+        (!ui.editing.get() && !ui.finding.get() && ui.panel.get() == Panel::None && !ui.confirmations.showing())
             .then(|| tarn_nsh_shared::confirm::return_in_card(inside, move || answer_prompt(ui, id, true)))
     })
     .into_element()

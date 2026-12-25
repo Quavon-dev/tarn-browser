@@ -57,6 +57,7 @@ def walk(node):
     if a.atspi_state_set_contains(a.atspi_accessible_get_state_set(node), 12):
         print((a.atspi_accessible_get_name(node, None) or b'').decode())
         raise SystemExit
+a.atspi_set_timeout(500, 500)
 walk(a.atspi_get_desktop(0))
 ";
 
@@ -294,6 +295,40 @@ fn page_dialog_scenario(ui: Ui) -> Pin<Box<dyn Future<Output = ()>>> {
         press("Return").await;
         check(asked(), "a key pressed for the page answers nothing");
     })
+}
+
+fn confirmation_over_a_page_dialog_scenario(ui: Ui) -> Pin<Box<dyn Future<Output = ()>>> {
+    Box::pin(async move {
+        let url = serve();
+        let asked = move || ui.snap.with_untracked(|s| s.prompt.is_some());
+        let title = move || read(ui, |b| b.active_page().map(|p| p.title.clone())).flatten().unwrap_or_default();
+        let answers = Arc::new(Mutex::new(0));
+        act(ui, |b| {
+            b.new_tab(&url);
+        });
+        until("the page's question", asked).await;
+
+        for (round, secure, key) in [(1, false, "Return"), (2, true, "Return"), (3, false, "Escape"), (4, true, "Escape")] {
+            let closed = answers.clone();
+            let options = alert_dialog().title("Delete it?").cancel("cancel", "Keep It").action("confirm", "Delete It").close_on_escape(true);
+            tarn_nsh_shared::confirm::ask_in(Some(ui.confirmations), options, secure, move |_| *closed.lock().unwrap() += 1);
+            pause(900).await;
+            tab_to("Shift_L+Tab", "Keep It").await;
+            press(key).await;
+            until(&format!("{key} to close confirmation {round}"), || *answers.lock().unwrap() == round).await;
+            pause(900).await;
+            check(asked(), &format!("{key} on confirmation {round} left the page's question"));
+        }
+
+        press("Return").await;
+        until("Return to answer the page's question again", move || title() == "yes").await;
+    })
+}
+
+#[test]
+#[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
+fn a_confirmation_keeps_return_and_escape_from_the_pages_dialog() {
+    run(confirmation_over_a_page_dialog_scenario);
 }
 
 #[test]

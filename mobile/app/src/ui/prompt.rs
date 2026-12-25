@@ -186,7 +186,7 @@ pub fn prompt_panel(ui: Ui) -> impl IntoElement {
         let prompt: PromptRequest = prompt;
         let simple = return_answers(&prompt.kind);
         // The address field and the sheets keep their own Esc and Enter.
-        let enter = (!ui.editing.get() && ui.screen.get() == Screen::Browse)
+        let enter = (!ui.editing.get() && ui.screen.get() == Screen::Browse && !ui.confirmations.showing())
             .then(|| keys(move || answer(ui, false, false, None, None, None), simple.then_some(move || answer(ui, true, false, None, None, None)), inside))
             .flatten();
         let tailed = prompt.is_permission();

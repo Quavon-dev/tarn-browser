@@ -36,6 +36,12 @@ pub struct Confirmations {
     waiting: Stored<VecDeque<Ask>>,
 }
 
+impl Confirmations {
+    pub fn showing(self) -> bool {
+        self.shown.with(Option::is_some)
+    }
+}
+
 pub fn confirmations() -> Confirmations {
     Confirmations { shown: signal_with(None, SignalEquals::Never), waiting: stored(VecDeque::new()) }
 }
