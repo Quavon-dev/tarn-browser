@@ -98,14 +98,16 @@ final class Stores {
         return profile == null ? null : profile.getCookieManager();
     }
 
-    static void wipe(Context context, String uuid) {
-        if (context == null || uuid == null || !UUID.matcher(uuid).matches() || !multiProfile()) return;
+    /** Whether the store is gone or its deletion is saved for the next launch. */
+    static boolean wipe(Context context, String uuid) {
+        if (context == null || uuid == null || !UUID.matcher(uuid).matches() || !multiProfile()) return false;
         String name = PROFILE + uuid;
-        if (!USERS.containsKey(name) && delete(name)) return;
+        if (!USERS.containsKey(name) && delete(name)) return true;
         Set<String> pending = pending(context);
         pending.add(name);
-        savePending(context, pending);
+        if (!savePending(context, pending)) return false;
         Hooks.log("store wipe deferred to the next launch " + name);
+        return true;
     }
 
     static int importCookies(String store, String[] urls, String[] values) {
@@ -160,7 +162,7 @@ final class Stores {
         return names;
     }
 
-    private static void savePending(Context context, Set<String> names) {
+    private static boolean savePending(Context context, Set<String> names) {
         File file = pendingFile(context);
         try {
             if (names.isEmpty()) {
@@ -169,8 +171,10 @@ final class Stores {
                 List<String> lines = new ArrayList<>(names);
                 Files.write(file.toPath(), lines, StandardCharsets.UTF_8);
             }
+            return true;
         } catch (IOException e) {
             Log.e(TAG, "pending store wipes not saved", e);
+            return false;
         }
     }
 }

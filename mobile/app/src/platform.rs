@@ -335,8 +335,8 @@ pub fn set_see_through(on: bool) {
     let _ = on;
 }
 
-/// Deletes a persistent website data store; whether it is gone. Android keeps a list of its own of
-/// the stores it could not delete yet.
+/// Deletes a persistent website data store; whether it is gone, or on Android on the list the host
+/// saved of the stores it deletes at the next launch.
 pub async fn delete_store(uuid: String) -> bool {
     #[cfg(target_os = "ios")]
     {
@@ -351,7 +351,9 @@ pub async fn delete_store(uuid: String) -> bool {
             }
         }
     }
-    #[cfg(not(target_os = "ios"))]
+    #[cfg(target_os = "android")]
+    return run_on_main_thread(move || system::delete_store(&uuid)).await.unwrap_or(false);
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
     {
         <crate::data::Data as browser_core::WebsiteData>::wipe_persistent(&uuid);
         true
