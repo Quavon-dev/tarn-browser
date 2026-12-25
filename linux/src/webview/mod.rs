@@ -259,8 +259,8 @@ impl State {
         self.content.replace(None);
         if let Some(old) = self.view.replace(None) {
             old.stop_loading();
-            if old.parent().is_some() {
-                self.container().remove(&old);
+            if let Some(page) = old.parent() {
+                self.container().remove(&page);
             }
         }
     }
@@ -398,7 +398,7 @@ fn apply(state: &Rc<State>) {
     let weak = Rc::downgrade(state);
     filters::with_filters(wanted.level, wanted.lists.clone(), move |result| {
         let Some(state) = weak.upgrade() else { return };
-        if state.built.borrow().as_ref() != Some(&wanted) {
+        if state.built.borrow().as_ref() != Some(&wanted) || state.web().is_some() {
             return;
         }
         match result {
@@ -470,7 +470,10 @@ fn attach_when_sized(state: &Rc<State>, web: &WebView) {
             return glib::ControlFlow::Continue;
         }
         if current {
-            container.append(&web);
+            let offload = gtk::GraphicsOffload::new(Some(&web));
+            offload.set_hexpand(true);
+            offload.set_vexpand(true);
+            container.append(&offload);
         }
         glib::ControlFlow::Break
     });

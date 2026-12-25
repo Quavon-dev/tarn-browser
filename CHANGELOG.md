@@ -30,6 +30,11 @@ All notable changes to Tarn are documented in this file. The format is based on
   and `screenshot` takes `small` (640 pixels wide) and `changes`, which sends no picture when the
   page looks as it did.
 
+### Changed
+
+- Linux: a page in fullscreen reaches the window's edges with square corners, so the system can
+  show its video without drawing it again where the graphics driver supports that.
+
 ### Fixed
 
 - macOS: Bitwarden's Safari extension no longer keeps WebKit busy while Tarn does not recognise it

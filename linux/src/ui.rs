@@ -3122,14 +3122,15 @@ fn content(ui: Ui) -> View {
         }) || ui.panel.get() != Panel::None
             || ui.editing.get()
     };
-    let bare = move || covered() || ui.snap.with(|s| s.split.is_some() || s.fullscreen);
+    let full = move || ui.snap.with(|s| s.fullscreen);
+    let bare = move || covered() || full() || ui.snap.with(|s| s.split.is_some());
     view()
         .flex_col()
         .flex_1()
-        .rounded(px(Theme::radius_page()))
+        .rounded(move || px(if full() { 0. } else { Theme::radius_page() }))
         .overflow_hidden()
         .bg(move || if bare() { rgba(0) } else { Theme::page() })
-        .border_1()
+        .border(move || px(if full() { 0. } else { 1. }))
         .border_color(move || if bare() { rgba(0) } else { Theme::surface_edge() })
         .child(themed(move || palette(ui)))
         .child(when(move || !ui.editing.get(), move || panels::panel_view(ui)))
