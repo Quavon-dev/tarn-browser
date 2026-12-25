@@ -120,6 +120,7 @@ final class TarnWebView implements NshComponent {
     private String loadUrl;
     private String loadOpener;
     private boolean loadFile;
+    private int loadLevel;
     private boolean loadAdopt;
     private volatile String fileFolder;
     private Object loadSeq;
@@ -300,6 +301,7 @@ final class TarnWebView implements NshComponent {
                     loadSeq = load.get("seq");
                     loadOpener = load.get("opener") instanceof String opener ? opener : null;
                     loadFile = Boolean.TRUE.equals(load.get("file"));
+                    loadLevel = Native.STANDARD;
                     loadAdopt = Boolean.TRUE.equals(load.get("adopt"));
                 }
             }
@@ -1222,9 +1224,10 @@ final class TarnWebView implements NshComponent {
         Page current = top;
         if (current != null && Objects.equals(loadSeq, appliedSeq)) {
             loadUrl = current.url();
+            loadLevel = Math.max(current.level(), viewLevel);
             // A router's own name never counts as a local page, so such a page is no opener of itself,
             // except after its process ended: that reload does not count as the user's (S10).
-            boolean opens = isWeb(loadUrl) && (processEnded || !Native.intoPrivateNetwork(loadUrl, loadUrl, false, levelFor(loadUrl)));
+            boolean opens = isWeb(loadUrl) && (processEnded || !Native.intoPrivateNetwork(loadUrl, loadUrl, false, Math.max(levelFor(loadUrl), loadLevel)));
             loadOpener = opens ? loadUrl : null;
             loadFile = isFile(loadUrl) && fileFolder != null;
         }
@@ -1261,7 +1264,7 @@ final class TarnWebView implements NshComponent {
         boolean fileLoad = file && opener == null && isFile(target);
         if (!passesNavPolicy(target, fileLoad ? Native.FILE_OPEN : opener == null ? Native.TYPED : Native.POPUP, opener)) return;
         if (listed(target, true, false)) return;
-        int site = levelFor(target);
+        int site = Math.max(levelFor(target), loadLevel);
         if (opener != null && isWeb(target) && Native.intoPrivateNetwork(target, opener, false, site)) {
             blockLocal(target);
             return;
