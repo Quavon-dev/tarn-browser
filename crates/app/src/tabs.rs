@@ -248,9 +248,8 @@ impl Browser {
                 view.drop_back_forward_cache();
             }
         }
-        self.sample_processes();
+        let costs = self.sample_tab_costs();
         if max_idle.is_some() {
-            let costs = self.tab_costs();
             // A tab kept for typed input counts like a playing one, so the budget sleeps others instead.
             let awake = background.into_iter().map(|(k, idle)| (k, share(&costs, k), self.playing.contains(&k) || self.typed_in.contains(&k), idle));
             let windows = crate::shared::browser_windows(cx).max(1) as u64;
@@ -258,7 +257,7 @@ impl Browser {
                 self.sleep_unless_playing(key, cx);
             }
         }
-        self.probe_heavy(cx);
+        self.probe_heavy(&costs, cx);
         if self.heavy != heavy {
             cx.notify();
         }
@@ -267,7 +266,7 @@ impl Browser {
 
     /// Asks each awake background tab, in every space for the memory budget, whether it is playing,
     /// then ranks the space's for the sidebar's heavy marker.
-    fn probe_heavy(&mut self, cx: &mut Context<Self>) {
+    fn probe_heavy(&mut self, costs: &HashMap<TabKey, Cost>, cx: &mut Context<Self>) {
         self.playing.retain(|k| self.views.contains_key(k));
         let keys: Vec<TabKey> = self.views.keys().copied().filter(|k| self.background(*k)).collect();
         for key in keys {
@@ -285,7 +284,7 @@ impl Browser {
                         b.ask_media(key, cx);
                     }
                     if changed {
-                        b.rank_heavy();
+                        b.rank_heavy(&b.tab_costs());
                         cx.notify();
                     }
                 })
@@ -293,19 +292,19 @@ impl Browser {
             })
             .detach();
         }
-        self.rank_heavy();
+        self.rank_heavy(costs);
     }
 
     fn background(&self, key: TabKey) -> bool {
         self.views.contains_key(&key) && self.model.active != Some(key) && !self.in_split(key)
     }
 
-    fn rank_heavy(&mut self) {
-        let (now, costs) = (Instant::now(), self.tab_costs());
+    fn rank_heavy(&mut self, costs: &HashMap<TabKey, Cost>) {
+        let now = Instant::now();
         let awake =
             self.model.tabs.iter().map(|t| (self.model.key(t), t.kind != TabKind::Ephemeral)).filter(|(k, _)| self.background(*k)).map(|(k, pinned)| {
                 let idle = self.seen.get(&k).map_or(Duration::ZERO, |s| now.duration_since(*s));
-                (k, share(&costs, k), self.playing.contains(&k), engine::lifecycle::budget_idle(idle, pinned))
+                (k, share(costs, k), self.playing.contains(&k), engine::lifecycle::budget_idle(idle, pinned))
             });
         self.heavy = engine::lifecycle::heaviest(awake, HEAVY_TABS);
     }
