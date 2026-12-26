@@ -216,8 +216,8 @@ pub fn domain_rules(text: &str) -> Vec<String> {
     rules.chunks(MAX_RULES_PER_LIST).map(|c| Value::Array(c.to_vec()).to_string()).collect()
 }
 
-/// YouTube's ad containers, the anti-adblock notice and the player's ad overlay. Written for Tarn,
-/// on with the YouTube switch beside `youtube::script`.
+/// YouTube's ad slots and player overlays. Hiding the contents of a playback dialog leaves
+/// its backdrop intercepting clicks with no way to dismiss it.
 const YOUTUBE_SELECTORS: &[&str] = &[
     "#masthead-ad",
     "#player-ads",
@@ -230,7 +230,6 @@ const YOUTUBE_SELECTORS: &[&str] = &[
     "ytd-promoted-video-renderer",
     "ytd-player-legacy-desktop-watch-ads-renderer",
     "ytd-engagement-panel-section-list-renderer[target-id=\"engagement-panel-ads\"]",
-    "ytd-enforcement-message-view-model",
     ".ytp-ad-overlay-container",
     ".ytp-ad-image-overlay",
     "ad-slot-renderer",
@@ -269,6 +268,13 @@ mod tests {
         assert_eq!(rules.len(), YOUTUBE_SELECTORS.len());
         assert!(rules.iter().all(|r| r["trigger"]["if-domain"][0] == "*youtube.com" && r["action"]["type"] == "css-display-none"));
         assert!(rules.iter().all(|r| r["trigger"]["resource-type"] == json!(["document"])));
+    }
+
+    #[test]
+    fn youtube_rules_hide_ad_slots_but_leave_the_dialog_visible() {
+        let rules: Vec<Value> = serde_json::from_str(&youtube_rules()).unwrap();
+        assert!(rules.iter().any(|r| r["action"]["selector"] == "#player-ads"));
+        assert!(rules.iter().all(|r| !r["action"]["selector"].as_str().unwrap().contains("ytd-enforcement-message-view-model")));
     }
 
     #[test]

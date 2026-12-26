@@ -56,6 +56,8 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
+- On macOS (WebKit) and Linux, Block YouTube ads leaves YouTube's warning visible so you can
+  respond to it instead of getting stuck on a dimmed page.
 - A video playing with sound moves into Picture in Picture when you switch tabs also while the page
   holds another, paused video, on macOS and iOS; on macOS also on YouTube after a preview played in
   a list, and such a tab no longer goes to sleep while it plays (#244).
