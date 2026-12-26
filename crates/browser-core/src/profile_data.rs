@@ -39,6 +39,28 @@ impl<D: WebsiteData> Core<D> {
         Ok(Reset { space, own_store, fresh_store })
     }
 
+    /// Moves every profile that uses `store` to one empty store, for an engine that cannot reuse a
+    /// store wiped in the same run. Returns the profiles moved.
+    pub fn renew_store(&self, store: &str) -> Vec<Id> {
+        let fresh = uuid::Uuid::new_v4().to_string();
+        let mut moved = Vec::new();
+        for mut profile in self.disk.profiles().unwrap_or_default() {
+            let own = profile.data_store_uuid.clone();
+            crate::share_store(&self.disk, &mut profile);
+            if own == store {
+                self.disk.set_profile_store(profile.id, &fresh).ok();
+            }
+            if profile.data_store_uuid != store {
+                continue;
+            }
+            if self.disk.setting(&shared_key(profile.id)).ok().flatten().is_some_and(|shared| shared == store) {
+                self.disk.set_setting(&shared_key(profile.id), &fresh).ok();
+            }
+            moved.push(profile.id);
+        }
+        moved
+    }
+
     pub fn set_site_override(&self, private: bool, profile_id: Id, host: &str, level: Option<ShieldLevel>) -> Result<(), store::Error> {
         self.store(private).set_site_override(profile_id, host, level)?;
         if let Some(rt) = self.profiles.borrow().get(&(private, profile_id)) {
@@ -92,6 +114,26 @@ mod tests {
         let reset = core.reset_profile_data(true, private.id).unwrap();
         assert!(reset.fresh_store.is_none());
         assert_eq!(reset.space.name, "Private");
+    }
+
+    #[test]
+    fn a_renewed_store_stays_shared_by_the_profiles_that_used_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = TestCore::open(dir.path(), false);
+        let a = core.disk.profiles().unwrap().remove(0);
+        let b = core.disk.create_profile("B", "uuid-b", false).unwrap();
+        let c = core.disk.create_profile("C", "uuid-c", false).unwrap();
+        core.disk.set_setting(&shared_key(b.id), &a.data_store_uuid).unwrap();
+        let used = |id| {
+            let mut profile = core.disk.profile(id).unwrap();
+            crate::share_store(&core.disk, &mut profile);
+            profile.data_store_uuid
+        };
+        assert_eq!(core.renew_store(&a.data_store_uuid), [a.id, b.id]);
+        assert_ne!(used(a.id), a.data_store_uuid);
+        assert_eq!(used(a.id), used(b.id));
+        assert_eq!(used(c.id), "uuid-c");
+        assert_eq!(core.disk.profile(b.id).unwrap().data_store_uuid, "uuid-b");
     }
 
     #[test]

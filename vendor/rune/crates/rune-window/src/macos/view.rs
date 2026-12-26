@@ -17,7 +17,7 @@ use objc2::{
     sel,
 };
 use objc2_app_kit::{
-    NSApplication, NSCursor, NSEvent, NSEventPhase, NSEventType, NSResponder, NSTextInputClient,
+    NSApplication, NSCursor, NSEvent, NSEventModifierFlags, NSEventPhase, NSEventType, NSMenuItem, NSResponder, NSTextInputClient,
     NSTextInputContext, NSTrackingArea, NSTrackingRectTag, NSView,
     NSViewFrameDidChangeNotification,
 };
@@ -36,14 +36,14 @@ use super::gestures::{
 };
 use super::hooks::{
     ActiveDirectKeyDown, KeyMetadataQueue, has_standard_menu_handler,
-    invoke_standard_menu_handler, is_standard_menu_selector,
+    invoke_standard_menu_handler, is_standard_menu_selector, standard_edit_selector,
 };
 use super::keyboard::{ModLocationMask, create_key_event};
 use super::view_ime::{LazyInputContext, MacosIme};
 use super::window::RuneWindow;
 use crate::dpi::{LogicalPosition, LogicalSize};
 use crate::event::{
-    DeviceEvent, ElementState, Modifiers, MouseScrollDelta, WindowEvent,
+    DeviceEvent, ElementState, MenuItemValidation, Modifiers, MouseScrollDelta, WindowEvent,
 };
 use crate::keyboard::Key;
 use crate::platform::macos::{
@@ -170,6 +170,11 @@ define_class!(
 
         #[unsafe(method(performClose:))]
         fn menu_perform_close(&self, _sender: Option<&AnyObject>) { invoke_standard_menu_handler(self, sel!(performClose:)); }
+
+        #[unsafe(method(validateMenuItem:))]
+        fn validate_menu_item(&self, item: &NSMenuItem) -> bool {
+            item.action().is_none_or(|action| self.menu_action_enabled(action))
+        }
 
         #[unsafe(method(draggingEntered:))]
         fn dragging_entered(&self, info: &AnyObject) -> NSUInteger { self.dispatch_dragging_entered(info) }
@@ -697,6 +702,22 @@ impl RuneView {
 
     pub(crate) fn window_opt(&self) -> Option<Retained<objc2_app_kit::NSWindow>> {
         NSView::window(self)
+    }
+
+    /// Whether the menu item sending `action` here can act. A key on its way to the item always
+    /// passes, so it still reaches the window.
+    fn menu_action_enabled(&self, action: Sel) -> bool {
+        let Some(action) = standard_edit_selector(action) else { return true };
+        let app = NSApplication::sharedApplication(MainThreadMarker::from(self));
+        let key = app.currentEvent().is_some_and(|e| {
+            e.r#type() == NSEventType::KeyDown && e.modifierFlags().contains(NSEventModifierFlags::Command)
+        });
+        if key || self.window_opt().is_none() {
+            return true;
+        }
+        let asked = MenuItemValidation::new(action);
+        self.queue_event(WindowEvent::MenuItemValidation(asked.clone()));
+        asked.is_enabled()
     }
 
     pub(crate) fn queue_event(&self, event: WindowEvent) {

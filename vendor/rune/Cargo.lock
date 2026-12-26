@@ -3963,10 +3963,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rune-justify"
-version = "0.1.0"
-
-[[package]]
 name = "rune-kit"
 version = "0.0.1"
 dependencies = [
@@ -4301,7 +4297,6 @@ dependencies = [
  "procwatch",
  "rune-core",
  "rune-image",
- "rune-justify",
  "rune-motion",
  "rune-svg",
  "serde_json",

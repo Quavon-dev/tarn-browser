@@ -10,7 +10,7 @@ use crate::popup_menu::{PopupAnchor, Request};
 use crate::{Key, Label, Mods, PopupItem, PopupMenu};
 
 mod edit_action;
-#[cfg(any(target_os = "ios", target_os = "windows", test))]
+#[cfg(any(target_os = "ios", target_os = "macos", target_os = "windows", test))]
 pub(crate) use edit_action::EditAction;
 
 /// What a field menu's items act on once one is picked.
@@ -120,7 +120,7 @@ impl RuntimeCore {
             .find_map(|j| self.tree.nodes[j].handlers.on_spellcheck.clone());
         let keep = std::iter::successors(Some(i), |&j| self.tree.nodes[j].parent())
             .find_map(|j| self.tree.nodes[j].handlers.on_spellcheck_languages.clone());
-        let (a, b, caret, word, suggestions, has_selection) = {
+        let (a, b, caret, word, suggestions, has_selection, filled) = {
             let e = access(app.states())?;
             let (a, b) = e.range();
             let word = spell
@@ -135,7 +135,7 @@ impl RuntimeCore {
                 .as_ref()
                 .map(|w| crate::spell::suggest(&w.2).into_iter().map(String::into_boxed_str).collect())
                 .unwrap_or_default();
-            (a, b, e.focus, word, suggestions, e.has_any_selection())
+            (a, b, e.focus, word, suggestions, e.has_any_selection(), !e.text.is_empty())
         };
         let mut menu = PopupMenu::new();
         if word.is_some() {
@@ -151,7 +151,7 @@ impl RuntimeCore {
             .item(PopupItem::new("copy", label(Label::Copy)).enabled(selected))
             .item(PopupItem::new("paste", label(Label::Paste)).enabled(!read_only));
         if !cfg!(target_os = "macos") {
-            menu = menu.item(PopupItem::new("select-all", label(Label::SelectAll)));
+            menu = menu.item(PopupItem::new("select-all", label(Label::SelectAll)).enabled(filled));
         }
         let toggle = (!read_only).then_some(toggle).flatten();
         let mut languages = None;

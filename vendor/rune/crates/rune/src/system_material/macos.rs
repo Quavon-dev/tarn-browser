@@ -4,7 +4,7 @@
 //!
 //! winit's content view is layer-backed and Rune draws into a sublayer of the view's layer at
 //! `zPosition = CONTENT_LAYER_Z_POSITION` (`1.0`). Material views live in a flipped host view
-//! added under that layer (`zPosition = 0.0`), which never takes clicks or accessibility focus,
+//! added under that layer (`zPosition = 0.0`, or `GLASS_HOST_Z_POSITION` while it shows only glass), which never takes clicks or accessibility focus,
 //! so winit's view still receives every event. On Metal, `presentsWithTransaction` lets wgpu
 //! present the drawable into the current `CATransaction`; on CPU, `CALayer.setContents:` commits
 //! inside that same `CATransaction` with zero Metal or `wgpu` initialization, so WindowServer

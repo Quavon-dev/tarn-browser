@@ -2,10 +2,12 @@
 //! the connections Tarn makes itself.
 
 use browser_core::onboarding::privacy;
+use browser_core::prefs;
 use browser_core::settings_layout::{self, Connection};
 use browser_core::shield_card::{self, thousands};
 use browser_core::text::bounded_title;
 
+use super::shield_image::Goal;
 use super::*;
 
 pub fn blocks(s: &State, p: &Palette) -> Vec<El> {
@@ -21,18 +23,21 @@ pub fn blocks(s: &State, p: &Palette) -> Vec<El> {
     out
 }
 
-fn note(words: &str, p: &Palette) -> El {
-    text(words.to_owned()).font(type_::LABEL.lh(17.0)).color(p.ink_faint).wrap().w_full().px(space::S2)
+pub fn note(words: &str, p: &Palette) -> El {
+    text(words.to_owned()).font(type_::NOTE.lh(17.0)).color(p.ink_faint).wrap().w_full().px(space::S2)
 }
 
 /// The profile's Shield card: its counters, the last week and the sites most was stopped on.
 fn card(s: &State, p: &Palette) -> Option<El> {
-    let (private, id) = s.model.profile()?;
+    let (private, _) = s.model.profile()?;
     let store = s.core.store(private);
-    let name = bounded_title(&store.profile(id).ok()?.name);
-    let card = shield_card::read(store, id, private, name, browser_core::now())?;
+    let card = s.shield_card()?;
     let (level, motto) = shield_card::motto(card.level);
-    let since = card.days.zip(card.since.as_deref()).map_or_else(|| "Kept until this space closes".to_owned(), |(d, s)| shield_card::protected_text(d, s));
+    let since = match card.days.zip(card.since.as_deref()) {
+        Some((days, since)) => shield_card::protected_text(days, since),
+        None if private => "Kept until this space closes".to_owned(),
+        None => "Counting starts with the first thing Shield stops".to_owned(),
+    };
     let head = row().gap(space::S5).center_y().child(glyph("shield-check", 26.0, p.accent)).child(
         col()
             .grow(1.0)
@@ -60,7 +65,8 @@ fn card(s: &State, p: &Palette) -> Option<El> {
             .child(el().w_full().h(h).radius(2.0).fill(if *n > 0 { p.accent } else { p.line }))
             .child(text(*day).font(TextStyle::new(10.0, 500.0)).color(p.ink_faint))
     }));
-    let mut out = col().key("shield-card").w_full().padding(space::S6).gap(space::S6).radius(radius::CARD).fill(p.hover).child(head).child(numbers);
+    let mut out = col().key("shield-card").w_full().padding(space::S6).gap(space::S6).radius(radius::card()).fill(p.hover);
+    out = out.child(row().w_full().center().child(shield_face::view(s, &card))).child(head).child(numbers);
     if !days.is_empty() {
         out = out.child(week);
     }
@@ -73,7 +79,53 @@ fn card(s: &State, p: &Palette) -> Option<El> {
                 .child(text(thousands((*n).max(0) as u64)).font(type_::LABEL).color(p.ink_faint))
         })));
     }
-    Some(out)
+    let mut acts = row().gap(space::S3).flex_wrap().child(action_button("flip-shield-card", "Flip", p, |s, _| s.flip_shield_card())).child(action_button(
+        "new-shield-design",
+        "Change Design",
+        p,
+        |s, _| s.change_shield_design(),
+    ));
+    if !private {
+        if cfg!(target_os = "macos") {
+            acts = acts.child(action_button("share-shield-card", "Share Card…", p, |s, _| s.send_shield_card(Goal::Share)));
+        }
+        acts = acts.child(action_button("save-shield-card", "Save as Image", p, |s, _| s.send_shield_card(Goal::Save)));
+    }
+    Some(out.child(acts).child(text(counted(private)).font(type_::LABEL).color(p.ink_faint).wrap()))
+}
+
+/// Where the card's counts are kept, and what they leave out.
+fn counted(private: bool) -> String {
+    let kept = if private {
+        "Counts stay in memory and are gone once the private space closes.".to_owned()
+    } else {
+        format!("Counted on {} only and never sent anywhere.", crate::native::DEVICE)
+    };
+    let left_out = if cfg!(target_os = "macos") {
+        "Only what Tarn stops itself counts: ad and tracker blocks in WebKit tabs are not counted, because WebKit does not report what its blocking rules stop."
+    } else {
+        "Only what Tarn stops itself counts."
+    };
+    format!("{kept} {left_out}")
+}
+
+/// How much the installed lists of a blocking switch hold.
+fn listed(s: &State, key: &str) -> Option<String> {
+    let category = key.strip_prefix("block_")?;
+    let count = s.filters.as_ref()?.status.counts.get(category)?;
+    let unit = if matches!(category, "popups" | "malware" | "adult") { "domains" } else { "rules" };
+    Some(format!("{} {unit}.", thousands(*count)))
+}
+
+fn reset_zooms(s: &mut State, tx: &mut Tx) {
+    use crate::menus::{Entry, Item, more, open};
+    use rune::{Align, Side};
+    let entries = vec![Entry::Header("Reset every saved zoom level?".into()), more::danger(Item::new("reset", "Reset All")), more::cancel()];
+    open(s, tx, "zoom-all", Side::Bottom, Align::End, 260.0, entries, |s, picked, _| {
+        if picked == "reset" {
+            s.forget_zoom(None);
+        }
+    });
 }
 
 fn blocking(s: &State, p: &Palette) -> El {
@@ -81,10 +133,11 @@ fn blocking(s: &State, p: &Palette) -> El {
         .iter()
         .map(|b| {
             let on = b.switch.on(&s.core.disk);
-            setting_row(b.name, b.note, switch(b.switch.key.into(), on, p, move |s| s.set_blocking(b.switch, !on)).label(format!("Block {}", b.name)), p)
+            let note = listed(s, b.switch.key).map_or_else(|| b.note.to_owned(), |count| format!("{} {count}", b.note));
+            setting_row(b.name, &note, switch(b.switch.key.into(), on, p, move |s| s.set_blocking(b.switch, !on)).label(format!("Block {}", b.name)), p)
         })
         .collect();
-    if let Some(c) = privacy::choice(browser_core::prefs::SHIELD_SITES) {
+    if let Some(c) = privacy::choice(prefs::SHIELD_SITES) {
         let on = c.switch.on(&s.core.disk);
         rows.push(setting_row(
             c.name,
@@ -108,7 +161,7 @@ fn kept(key: String, site: &str, value: String, undo: &'static str, p: &Palette,
         .focusable(true)
         .h(24.0)
         .px(space::S4)
-        .radius(radius::CONTROL)
+        .radius(radius::BUTTON)
         .center_y()
         .hover_fill(p.press)
         .on_press(move |s: &mut State| act(s))
@@ -153,7 +206,7 @@ fn sites(s: &State, p: &Palette) -> Vec<El> {
         })
         .collect();
     if many {
-        rows.push(kept("zoom-all".into(), "Every saved zoom", String::new(), "Reset All", p, |s| s.forget_zoom(None)));
+        rows.push(setting_row("Every saved zoom", "", action_button("zoom-all", "Reset All…", p, reset_zooms), p));
     }
     lists.push(("Zoom", rows));
 
@@ -177,9 +230,14 @@ fn sites(s: &State, p: &Palette) -> Vec<El> {
         lists.push(("Trusted certificates", rows.collect()));
         let rows = store.zapped_elements(id).unwrap_or_default().into_iter().map(|(host, selector)| {
             let shown = bounded_title(&selector);
-            kept(format!("hidden-{host}-{selector}"), &host.clone(), shown, "Show Again", p, move |s| s.unhide(&host, &selector))
+            kept(format!("hidden-{host}-{selector}"), &host.clone(), shown, "Show Again", p, move |s| s.unhide(&host, Some(&selector)))
         });
         lists.push(("Hidden elements", rows.collect()));
+        let rows = store.site_scripts(id).unwrap_or_default().into_iter().filter(|script| script.enabled).map(|script| {
+            let host = script.host.clone();
+            kept(format!("script-{host}"), &script.host, String::new(), "Turn Off", p, move |s| s.enable_site_script(id, &host, false))
+        });
+        lists.push(("Site scripts turned on", rows.collect()));
         let rows = store.space_rules().unwrap_or_default().into_iter().filter_map(|r| {
             let space = s.model.spaces.iter().find(|sp| !sp.private && sp.space.id == r.space_id && sp.space.profile_id == id)?;
             let value = format!("Opens in {}", bounded_title(&space.space.name));
@@ -188,7 +246,10 @@ fn sites(s: &State, p: &Palette) -> Vec<El> {
         lists.push(("Always open in a space", rows.collect()));
     }
 
-    let mut out = vec![heading("Sites", p)];
+    let scripts = browser_core::settings::site_scripts(&s.core.disk);
+    let flip = switch("site-scripts".into(), scripts, p, move |s| s.set_site_scripts(!scripts)).label("Site scripts");
+    let mut out =
+        vec![heading("Sites", p).key("kept-for-sites"), group(vec![setting_row("Site scripts", browser_core::settings::SITE_SCRIPTS_NOTE, flip, p)], p)];
     lists.retain(|(_, rows)| !rows.is_empty());
     if lists.is_empty() {
         out.push(note("No site has settings of its own yet. Click the lock beside an address to change what a site may do.", p));
@@ -205,7 +266,7 @@ fn connections(s: &State, p: &Palette) -> El {
     let updates = Some((s.updates.available(), privacy::UPDATE_CHECKS.on(&s.core.disk)));
     let translation = cfg!(all(target_os = "macos", feature = "translation"));
     let listed = settings_layout::connections(&settings_layout::Connections { filters: &status, updates, translation });
-    let rows = listed
+    let mut rows: Vec<El> = listed
         .into_iter()
         .map(|mut c| {
             // The shared words name the panes of Tarn's other clients.
@@ -217,8 +278,56 @@ fn connections(s: &State, p: &Palette) -> El {
                 let on = privacy::FILTER_UPDATES.on(&s.core.disk);
                 setting_row(c.name, &c.detail, switch("filter-updates".into(), on, p, move |s| s.set_filter_updates(!on)).label(c.name), p)
             }
-            _ => setting_row(c.name, &c.detail, el(), p),
+            Connection::Downloads => {
+                let on = browser_core::theme_fetch::downloads_on(&s.core.disk);
+                setting_row(c.name, &c.detail, switch("downloads-allowed".into(), on, p, move |s| s.set_extension_downloads(!on)).label(c.name), p)
+            }
+            _ => value_row(c.name, &c.detail, el(), p),
         })
         .collect();
+    let time = prefs::CHROMIUM_NETWORK_TIME;
+    let on = time.on(&s.core.disk);
+    let flip = switch(time.key.into(), on, p, move |s| s.set_switch(time, !on)).label(prefs::NETWORK_TIME_TITLE);
+    rows.push(setting_row(prefs::NETWORK_TIME_TITLE, prefs::NETWORK_TIME_NOTE, flip, p));
     group(rows, p)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::tests::fresh;
+
+    fn settle(rt: &mut rune::Runtime<State>) {
+        rt.invalidate();
+        for _ in 0..60 {
+            rt.frame(1.0 / 60.0);
+        }
+    }
+
+    #[test]
+    fn downloads_are_switched_off_here_and_every_zoom_goes_only_after_a_question() {
+        let mut s = fresh();
+        let (_, profile) = s.model.profile().unwrap();
+        for host in ["a.test", "b.test"] {
+            s.core.disk.set_site_zoom(profile, host, Some(1.5)).unwrap();
+        }
+        s.section = Section::Privacy;
+        let mut rt = rune::Runtime::new(s, crate::settings::view, (900.0, 4000.0), rune::Env::new(true, 1.0));
+        settle(&mut rt);
+        rt.click("downloads-allowed");
+        assert!(!browser_core::theme_fetch::downloads_on(&rt.state.core.disk));
+        settle(&mut rt);
+        rt.click("downloads-allowed");
+        assert!(browser_core::theme_fetch::downloads_on(&rt.state.core.disk));
+        settle(&mut rt);
+        rt.click("zoom-all");
+        settle(&mut rt);
+        assert_eq!(rt.state.core.disk.site_zooms(profile).unwrap().len(), 2, "asked first");
+    }
+
+    #[test]
+    fn the_card_says_where_its_counts_stay() {
+        assert!(counted(false).contains("never sent anywhere"));
+        assert!(counted(true).contains("gone once the private space closes"));
+    }
 }

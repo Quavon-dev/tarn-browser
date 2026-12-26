@@ -3,6 +3,7 @@
 
 use super::*;
 use browser_core::https_page::{Failure, HttpsPage};
+use browser_core::page_ops::{Retry, retry};
 
 impl Browser {
     pub(super) fn on_event(&mut self, key: TabKey, event: Event, window: &mut Window, cx: &mut Context<Self>) {
@@ -25,10 +26,10 @@ impl Browser {
                 }
             }
             Event::LinkHovered(link) => return self.link_hovered(key, link.as_deref(), cx),
-            Event::Scrolled { .. } => return,
+            Event::Scrolled { .. } | Event::EdgeColourChanged(_) => return,
             Event::AssistantSelection(command) => return self.ask_selection(key, command, cx),
             Event::InsertSnippet if self.model.active == Some(key) => return self.insert_snippet(window, cx),
-            Event::InsertSnippet => return,
+            Event::InsertSnippet | Event::SearchSelection(_) => return,
             Event::Committed { url, title, can_go_back, can_go_forward, error_page } => {
                 self.link_hovered(key, None, cx);
                 engine::startup::mark("first page commit");
@@ -47,16 +48,19 @@ impl Browser {
                 self.sync_inspectable(key);
                 let previous = self.store(key.private).tab(key.id).ok().and_then(|t| tab_host(&t.url));
                 self.page_changed(key, &url, &title, can_go_back, can_go_forward, true);
+                self.pages.entry(key).or_default().dark = self.forced_dark(key, &url);
                 if self.model.note_page(&self.core, key, url.as_str()) {
                     self.reload_space();
                 }
                 self.sync_assistant_menu(key);
-                // An Open Anyway offer belongs to the page that was refused, not to the next one; the
-                // blank document a new view starts with is no page.
-                if let Some(page) = self.pages.get_mut(&key).filter(|p| url.as_str() != "about:blank" && matches!(p.offer, Some(Offer::Open(_)))) {
-                    (page.notice, page.offer) = (None, None);
+                // The blank document a new view starts with is no page.
+                if let Some(page) = self.pages.get_mut(&key).filter(|_| url.as_str() != "about:blank") {
+                    page.turn_page();
                 }
                 let left_host = previous.as_deref() != url.host_str();
+                if left_host && self.model.active == Some(key) && self.float == Some(crate::float::Card::Site) {
+                    self.drop_float();
+                }
                 self.apply_site_zoom(key, Some(&url), left_host);
                 self.apply_site_mute(key, &url, left_host);
                 let page = self.pages.entry(key).or_default();
@@ -106,6 +110,8 @@ impl Browser {
                         Some(notice) => self.notify_offer(key, notice, Some(Offer::Open(url))),
                         None => self.notify_offer(key, message, None),
                     },
+                    // The server's own refusal page is still to come, unless only a part of the page was refused.
+                    None if message == engine::view_policy::SIGN_IN_STOPPED && self.loading(key) => self.notify_ahead(key, message),
                     None => self.notify_offer(key, message, None),
                 }
             }
@@ -154,12 +160,12 @@ impl Browser {
                 if let Some(url) = &url {
                     suggest::typed_visit(&mut page.typed, url.as_str());
                 }
-                let https = url.zip(level).and_then(|(u, l)| page.upgrade.failed(&u, l, Failure::from_code(code as i64), &message));
+                let https = url.clone().zip(level).and_then(|(u, l)| page.upgrade.failed(&u, l, Failure::from_code(code as i64), &message));
                 page.upgrade.clear();
                 if !IGNORED_LOAD_ERRORS.contains(&code) {
                     match https {
                         Some(https) => self.show_blocked_page(key, BlockedPage::Https(https)),
-                        None => page.error = Some(message),
+                        None => (page.error, page.failed) = (Some(message), url),
                     }
                 }
                 self.find_loaded(key, cx);
@@ -208,19 +214,9 @@ impl Browser {
                     {
                         t.url = url.to_string();
                     }
-                    // A same-document navigation (pushState) is a visit like a page load, but pages
-                    // rewrite their URL constantly (maps, anchors, search as you type): fragment
-                    // changes, very long URLs and more than one visit per tab per interval are not
-                    // recorded.
-                    let mut previous = Url::parse(&tab.url).ok();
-                    if let Some(p) = previous.as_mut() {
-                        p.set_fragment(None);
-                    }
-                    let mut target = url.clone();
-                    target.set_fragment(None);
                     // A page that rewrites its own address shows another article, or none; it is asked
                     // again once it has had a moment to render, as no load finishes to tell.
-                    if previous.as_ref() != Some(&target) {
+                    if browser_core::page_history::moved(&tab.url, &url) {
                         self.forget_article(key, window, cx);
                         let url = url.clone();
                         cx.spawn(async move |this, cx| {
@@ -235,9 +231,7 @@ impl Browser {
                         .detach();
                     }
                     let page = self.pages.entry(key).or_default();
-                    let due = page.last_visit.is_none_or(|at| at.elapsed() >= SAME_DOCUMENT_VISIT_INTERVAL);
-                    if previous.as_ref() != Some(&target) && url.as_str().len() <= MAX_SAME_DOCUMENT_URL && due {
-                        page.last_visit = Some(Instant::now());
+                    if page.same_document.visit(&tab.url, &url, Instant::now()) {
                         self.record_visit(key, &url, &tab.title, false);
                     } else {
                         page.visit = None;
@@ -266,6 +260,8 @@ impl Browser {
                 }
             }
             // As a pop-up's tab: never in the burner, and its first load is the page's link, so S10 judges every hop.
+            // The burner keeps its one tab, which follows the link itself.
+            Event::OpenTab { url, .. } if self.model.burner_shown() && self.model.agent_profile.is_none() => self.link_tab(key, &url, window, cx),
             Event::OpenTab { url, from, background, split } => {
                 let Some(opener) = self.model.tab(key).filter(|_| !self.model.burner_shown() && self.model.agent_profile.is_none()) else { return cx.notify() };
                 let gate = crate::agent::gated(key, cx);
@@ -371,6 +367,7 @@ impl Browser {
                 if page.crashed {
                     page.loading = false;
                     page.error = Some("The page crashed again and was not reloaded.".into());
+                    page.failed = None;
                 } else if let Some(view) = self.views.get(&key) {
                     page.crashed = true;
                     view.recover();
@@ -379,7 +376,7 @@ impl Browser {
             // A tab of another space is not closed from here; it sleeps, and loads again when shown.
             Event::PageColourChanged if self.model.active != Some(key) => return,
             Event::PageColourChanged => {
-                let colour = self.views.get(&key).and_then(|v| v.page_colour());
+                let colour = self.page_colour(key);
                 if colour.is_some_and(|c| ui::glass::set_page_colour(window.window_handle().window_id(), c)) && !self.page_colour_redraw {
                     self.page_colour_redraw = true;
                     cx.on_next_frame(window, |b, _, cx| {
@@ -388,6 +385,10 @@ impl Browser {
                     });
                 }
             }
+            Event::OnlyDownloaded => {
+                self.close_popup(key, window, cx);
+            }
+            Event::Closed if self.close_popup(key, window, cx) => {}
             Event::Closed if self.model.tab(key).is_none() => self.hibernate(key, cx),
             Event::Closed => self.close_tab(key, window, cx),
         }
@@ -437,7 +438,7 @@ impl Browser {
         browser_core::fullscreen::Shell {
             page: self.active_view().is_some(),
             prompt: self.active_prompt().is_some(),
-            overlay: self.overlay_open(),
+            overlay: self.covered(),
             address: self.command_mode.is_some(),
             find: self.find_open,
             notice: self.model.active.and_then(|k| self.pages.get(&k)).is_some_and(|p| p.notice.is_some() || p.blocked.is_some() || p.cert.is_some()),
@@ -543,7 +544,7 @@ impl Browser {
                     None => view.load(url),
                 }
                 view.set_visible(visible);
-                if visible && active {
+                if visible && active && self.float.is_none() {
                     view.focus();
                 }
             }
@@ -569,13 +570,15 @@ impl Browser {
             if level == ShieldLevel::Lockdown {
                 return;
             }
-            let stored = (level == ShieldLevel::Standard).then(|| self.profile_of(key)).flatten().and_then(|p| {
-                self.store(key.private).permission(p, &permission_origin(&prompt.origin, prompt.top_origin.as_deref()), permission).ok().flatten()
-            });
-            match stored.as_deref() {
-                Some("allow") => return prompt.accept("", None),
-                Some("deny") => return,
-                _ => {}
+            let origin = permission_origin(&prompt.origin, prompt.top_origin.as_deref());
+            let remembered = (level == ShieldLevel::Standard)
+                .then(|| self.profile_of(key))
+                .flatten()
+                .and_then(|p| browser_core::prompts::remembered(permission, |kind| self.store(key.private).permission(p, &origin, kind).ok().flatten()));
+            match remembered {
+                Some(true) => return prompt.accept("", None),
+                Some(false) => return,
+                None => {}
             }
         }
         let queue = self.prompts.entry(key).or_default();
@@ -594,6 +597,7 @@ impl Browser {
         if self.pending_external.as_ref().is_some_and(|p| p.tab == Some(key)) {
             self.pending_external = None;
         }
+        self.signed_in_as.take_if(|(tab, ..)| *tab == key);
         if self.prompts.remove(&key).is_none_or(|q| q.is_empty()) || self.model.active != Some(key) {
             return;
         }
@@ -611,7 +615,7 @@ impl Browser {
     /// The find, prompt or command field has focus while the bar or card holding it is not drawn.
     pub(crate) fn hidden_field_focused(&self, window: &Window, cx: &App) -> bool {
         let focused = |input: &Entity<TextInput>| input.focus_handle(cx).is_focused(window);
-        let card = !self.overlay_open();
+        let card = !self.covered();
         (focused(&self.find_input) && !(card && self.find_open && self.active_dev_page().is_none()))
             || ([&self.prompt_input, &self.auth_user, &self.auth_pass].into_iter().any(focused) && !(card && self.active_prompt().is_some()))
             || (focused(&self.command) && self.command_mode.is_none())
@@ -621,11 +625,11 @@ impl Browser {
         self.prompts.get(&self.model.active?)?.front()
     }
 
-    pub(super) fn prepare_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.overlay_open() {
+    pub(crate) fn prepare_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.covered() {
             return;
         }
-        let Some(kind) = self.active_prompt().map(|p| p.kind.clone()) else { return };
+        let Some((kind, origin)) = self.active_prompt().map(|p| (p.kind.clone(), p.origin.clone())) else { return };
         self.remember_permission = false;
         self.layout_changed();
         if let Some(host) = &self.host {
@@ -636,10 +640,12 @@ impl Browser {
                 self.prompt_input.update(cx, |i, cx| i.set_text(default, cx));
                 self.prompt_input.focus_handle(cx)
             }
-            PromptKind::Credentials { .. } => {
-                self.auth_user.update(cx, |i, cx| i.set_text("", cx));
+            PromptKind::Credentials { failed, .. } => {
+                let sent = self.signed_in_as.clone().filter(|(tab, to, user)| failed && Some(*tab) == self.model.active && *to == origin && !user.is_empty());
+                let focus = if sent.is_some() { &self.auth_pass } else { &self.auth_user }.focus_handle(cx);
+                self.auth_user.update(cx, |i, cx| i.set_text(sent.map(|(.., user)| user).unwrap_or_default(), cx));
                 self.auth_pass.update(cx, |i, cx| i.set_text("", cx));
-                self.auth_user.focus_handle(cx)
+                focus
             }
             _ => self.focus.clone(),
         };
@@ -686,6 +692,9 @@ impl Browser {
                 let user = self.auth_user.read(cx).text().to_owned();
                 let pass = self.auth_pass.read(cx).text().to_owned();
                 let credentials = matches!(prompt.kind, PromptKind::Credentials { .. }).then_some((user.as_str(), pass.as_str()));
+                if credentials.is_some() {
+                    self.signed_in_as = Some((key, prompt.origin.clone(), user.clone()));
+                }
                 prompt.accept(&text, credentials);
             }
             (false, _) => prompt.decline(),
@@ -715,7 +724,7 @@ impl Browser {
     pub(crate) fn prompt_key(&mut self, event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let simple = self.active_prompt().is_some_and(|p| browser_core::prompts::return_answers(crate::content::kind_name(&p.kind)));
         let plain = !event.keystroke.modifiers.modified();
-        if event.keystroke.key == "enter" && !event.is_held && plain && simple && !self.overlay_open() && self.focus.is_focused(window) {
+        if event.keystroke.key == "enter" && !event.is_held && plain && simple && !self.covered() && self.focus.is_focused(window) {
             cx.stop_propagation();
             self.answer_prompt(true, false, window, cx);
         }
@@ -753,8 +762,16 @@ impl Browser {
         }
     }
 
+    /// Whether a tab out of sight has a question open; only that it has one, never what it asks.
+    pub(crate) fn waits_for_answer(&self, key: TabKey) -> bool {
+        self.model.active != Some(key) && self.prompts.get(&key).is_some_and(|q| !q.is_empty())
+    }
+
     /// In the reader, finds on the page it was made from, which the reader then gives way to.
     pub fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.active_dev_page().is_some() && !self.card_open() {
+            return self.show_toast("Find does not search the JSON and source views.", None, cx);
+        }
         self.show_find(true, window, cx);
     }
 
@@ -762,6 +779,9 @@ impl Browser {
     pub(crate) fn show_find(&mut self, search: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.active_view().is_none() || self.card_open() || self.active_dev_page().is_some() {
             return;
+        }
+        if self.float.is_some() {
+            self.close_float(window, cx);
         }
         if self.reader_shown() {
             self.toggle_reader(window, cx);
@@ -910,12 +930,13 @@ impl Browser {
             return;
         };
         view.set_corner_radius(page_corner());
-        view.set_dark(!ui::theme::Theme::is_light());
+        view.set_dark(crate::themes::pages_dark());
         self.view_prefs(&view);
         crate::agent::gate_view(key, &view, cx);
         self.views.insert(key, Rc::new(view));
         self.link_loads.insert(key, None);
         self.attach_tarn(key);
+        self.model.note_opener(key, opener);
         self.reload_space();
         self.activate(key, window, cx);
     }
@@ -975,12 +996,30 @@ impl Browser {
         cx.notify();
     }
 
+    /// The address a view without a page loads again.
+    fn unloaded(&self, key: TabKey) -> Option<Url> {
+        self.pages.get(&key).and_then(|p| p.retry.clone()).or_else(|| self.model.tab(key).and_then(|t| Url::parse(&t.url).ok()))
+    }
+
+    /// Retry on the error banner: loads the address that failed, not the page the tab still shows.
+    pub(crate) fn retry_failed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(key) = self.model.active else { return };
+        let failed = self.pages.get_mut(&key).and_then(|p| p.failed.take());
+        self.dismiss_error(cx);
+        let reloads = self.views.get(&key).and_then(|v| v.url()).or_else(|| self.unloaded(key));
+        // A link the shell loaded for a page stays the page's.
+        let asked = self.pages.get(&key).and_then(|p| p.retry.clone());
+        match retry(failed, reloads.as_ref(), asked.as_ref(), self.link_loads.contains_key(&key)) {
+            Retry::Reload => self.reload(cx),
+            Retry::Typed(url) => self.navigate_tab(key, &url, window, cx),
+            Retry::Link(url) => self.link_tab(key, &url, window, cx),
+        }
+    }
+
     pub(crate) fn reload_view(&self, key: TabKey, from_origin: bool) -> bool {
         let Some(v) = self.views.get(&key) else { return false };
-        let page = self.pages.get(&key);
-        let unloaded = (v.url().is_none() && !page.is_some_and(|p| p.loading))
-            .then(|| page.and_then(|p| p.retry.clone()).or_else(|| self.model.tab(key).and_then(|t| Url::parse(&t.url).ok())))
-            .flatten();
+        let loading = self.pages.get(&key).is_some_and(|p| p.loading);
+        let unloaded = (v.url().is_none() && !loading).then(|| self.unloaded(key)).flatten();
         if let Some(url) = unloaded {
             self.load_tab_url(key, v, url)
         } else if from_origin {
@@ -1272,7 +1311,7 @@ impl Browser {
                     (false, 0) => format!("{host} had no stored data."),
                     (false, _) => format!("Cleared stored data for {host}."),
                 };
-                b.notify_offer(key, message, None);
+                b.notify_ahead(key, message);
                 b.reload_view(key, false);
                 cx.notify();
             })

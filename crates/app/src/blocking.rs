@@ -12,22 +12,27 @@ use browser_core::https_page::HttpsPage;
 use engine::nav_policy::PopupRule;
 use engine::{DataStore, FilterLists};
 use futures::channel::oneshot;
+use gpui::ClipboardItem;
 use gpui::{App, Context, FontWeight, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px};
-use gpui::{ClipboardItem, InteractiveElement};
 use shield::{Category, youtube};
 use store::Id;
-use ui::controls::{secure_button, secure_ghost_button, tab_stop};
+use ui::controls::{secure_ghost_button, tab_stop};
 use ui::icon::Icon;
 use ui::text::OneLine;
-use ui::theme::{Elevation, Secure, TEXT, TEXT_SMALL, TEXT_TITLE, Theme};
+use ui::theme::{Secure, TEXT, TEXT_SMALL, Theme};
 use url::Url;
 
 use crate::browser::{Browser, TabKey};
 use crate::prefs::Pref;
+use crate::question;
 use crate::shared::AppCore;
 
 pub(crate) use browser_core::site::{POPUPS, Sets, SiteRules, popup_origin, site_host, stable};
 
+#[cfg(target_os = "macos")]
+const COMPUTER: &str = "Mac";
+#[cfg(windows)]
+const COMPUTER: &str = "PC";
 #[cfg(target_os = "macos")]
 const OWNER_CHECK_HINT: &str = "Tarn asks for Touch ID or your password next.";
 #[cfg(windows)]
@@ -354,13 +359,6 @@ impl Browser {
         cx.notify();
     }
 
-    pub fn toggle_cert_viewer(&mut self, cx: &mut Context<Self>) {
-        if let Some(page) = self.model.active.and_then(|k| self.pages.get_mut(&k)).and_then(|p| p.cert.as_mut()) {
-            page.toggle_viewer();
-        }
-        cx.notify();
-    }
-
     fn cert_may_continue(&self, key: TabKey) -> bool {
         self.pages.get(&key).and_then(|p| p.cert.as_ref()).is_some_and(|c| c.error.may_continue(key.private, self.level_for_tab(key, c.error.url.as_str())))
     }
@@ -515,166 +513,114 @@ impl Browser {
         let moved = page.notice.as_ref() != Some(&message) || page.offer != offer;
         page.notice = Some(message);
         page.offer = offer;
+        page.notice_ahead = false;
         if moved {
             self.changed_in(key);
         }
     }
+
+    /// A notice about the page `key` is loading, which its commit keeps.
+    pub(crate) fn notify_ahead(&mut self, key: TabKey, message: String) {
+        self.notify_offer(key, message, None);
+        self.pages.entry(key).or_default().notice_ahead = true;
+    }
 }
 
 /// The warning page, drawn by the shell in place of the web view; nothing of the site is loaded.
-pub fn render_blocked(page: &BlockedPage, cx: &mut Context<Browser>) -> gpui::AnyElement {
+pub fn render_blocked(b: &Browser, page: &BlockedPage, cx: &mut Context<Browser>) -> gpui::AnyElement {
     let (url, category) = match page {
         BlockedPage::Listed { url, category } => (url, *category),
-        BlockedPage::Https(https) => return render_https(https, cx),
+        BlockedPage::Https(https) => return render_https(b, https, cx),
     };
     let host = ui::text::bounded_origin(&url.origin().ascii_serialization());
     let malware = category == Category::Malware;
-    let color = if malware { Theme::danger() } else { Theme::warning() };
-    let body = div()
-        .p_6()
-        .flex()
-        .flex_col()
-        .gap_3()
-        .child(warning_head(Icon::Shield, color, browser_core::site::warning_heading(category), host))
-        .child(div().text_color(Secure::muted()).child(browser_core::site::warning_reason(category, if cfg!(windows) { "PC" } else { "Mac" })))
-        .child(div().text_size(px(TEXT_SMALL)).text_color(Secure::faint()).child(browser_core::site::warning_source(category)));
-    let actions = warning_band()
-        .child(secure_button("blocked-back", "Go Back", true).on_click(cx.listener(|b, _, w, cx| b.leave_blocked(w, cx))))
-        .child(div().flex_1())
-        .when(malware, |d| d.child(secure_button("blocked-visit", "Visit Anyway", false).on_click(cx.listener(|b, _, w, cx| b.visit_anyway(w, cx)))));
-    warning_card(body, actions)
+    let mut buttons = vec![question::answer("blocked-back", "Go Back", true).on_click(cx.listener(|b, _, w, cx| b.leave_blocked(w, cx)))];
+    if malware {
+        buttons.insert(0, question::answer("blocked-visit", "Visit Anyway", false).on_click(cx.listener(|b, _, w, cx| b.visit_anyway(w, cx))));
+    }
+    question::page(b, "blocked-page", || {
+        vec![
+            question::head(
+                Icon::TriangleAlert,
+                if malware { Secure::danger() } else { Secure::warning() },
+                browser_core::site::warning_heading(category),
+                host,
+            )
+            .into_any_element(),
+            question::words(browser_core::site::warning_reason(category, COMPUTER)).into_any_element(),
+            question::note(browser_core::site::warning_source(category)).into_any_element(),
+            question::answers(buttons).into_any_element(),
+        ]
+    })
 }
 
 /// The page for a plain-HTTP load a Shield level that allows only HTTPS kept from showing.
-fn render_https(page: &HttpsPage, cx: &mut Context<Browser>) -> gpui::AnyElement {
-    let secure = |id: &'static str, text: &'static str, primary: bool| tab_stop(secure_button(id, text, primary));
-    let body = div()
-        .p_6()
-        .flex()
-        .flex_col()
-        .gap_3()
-        .child(warning_head(Icon::Shield, Theme::warning(), HttpsPage::HEADING, page.site()))
-        .child(div().text_color(Secure::muted()).child(page.reason()))
-        .children(page.detail().map(|d| div().text_size(px(TEXT_SMALL)).text_color(Secure::faint()).child(d)))
-        .child(div().text_size(px(TEXT_SMALL)).text_color(Secure::faint()).child(HttpsPage::SETTINGS_HINT));
-    let actions = warning_band()
-        .child(secure("https-back", HttpsPage::GO_BACK, true).on_click(cx.listener(|b, _, w, cx| b.leave_blocked(w, cx))))
-        .child(div().flex_1())
-        .child(secure("https-try", HttpsPage::TRY_HTTPS, false).on_click(cx.listener(|b, _, w, cx| b.try_https(w, cx))));
-    warning_card(body, actions)
+fn render_https(b: &Browser, page: &HttpsPage, cx: &mut Context<Browser>) -> gpui::AnyElement {
+    let buttons = [
+        question::answer("https-back", HttpsPage::GO_BACK, false).on_click(cx.listener(|b, _, w, cx| b.leave_blocked(w, cx))),
+        question::answer("https-try", HttpsPage::TRY_HTTPS, true).on_click(cx.listener(|b, _, w, cx| b.try_https(w, cx))),
+    ];
+    question::page(b, "https-page", || {
+        let mut rows = vec![
+            question::head(Icon::Shield, Secure::warning(), HttpsPage::HEADING, page.site()).into_any_element(),
+            question::words(page.reason()).into_any_element(),
+        ];
+        rows.extend(page.detail().map(|d| question::note(d).into_any_element()));
+        rows.push(question::note(HttpsPage::SETTINGS_HINT).into_any_element());
+        rows.push(question::answers(buttons).into_any_element());
+        rows
+    })
 }
 
-fn warning_card(body: gpui::Div, actions: gpui::Div) -> gpui::AnyElement {
-    let card = ui::controls::lit_secure_surface(Theme::radius_card(), Elevation::Modal.offset_blur())
-        .w(px(520.))
-        .max_w_full()
-        .flex()
-        .flex_col()
-        .text_size(px(TEXT))
-        .child(body)
-        .child(actions);
-    div().flex_1().flex().flex_col().items_center().pt(gpui::relative(0.18)).px_4().child(card).into_any_element()
-}
-
-fn warning_head(glyph: Icon, color: gpui::Rgba, heading: impl Into<gpui::SharedString>, site: impl Into<gpui::SharedString>) -> gpui::Div {
-    div().flex().items_center().gap_3().child(ui::controls::tinted_tile(glyph, 40., color)).child(
-        div()
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .child(div().text_size(px(TEXT_TITLE)).font_weight(FontWeight::SEMIBOLD).child(heading.into()))
-            .child(div().font_weight(FontWeight::MEDIUM).text_color(Secure::muted()).one_line(site.into())),
-    )
-}
-
-fn warning_band() -> gpui::Div {
-    div().px_6().py_3p5().flex().items_center().gap_2().rounded_b(px(Theme::radius_card() - 1.)).bg(Secure::hover())
-}
-
-/// The certificate error page of `key`'s tab, if it shows one.
+/// The certificate error page of `key`'s tab, if it shows one, drawn as the warning page is.
 pub fn render_cert_page(b: &Browser, key: TabKey, cx: &mut Context<Browser>) -> Option<gpui::AnyElement> {
     let page = b.pages.get(&key)?.cert.as_ref()?;
-    let may_continue = page.error.may_continue(key.private, b.level_for_tab(key, page.error.url.as_str()));
-    Some(render_cert_error(&page.error, page.shown(may_continue), page.viewer, may_continue, cx))
-}
-
-/// Drawn by the shell in place of the web view, as the warning page is; nothing of the site loaded.
-pub fn render_cert_error(cert: &CertError, step: Step, viewer: bool, may_continue: bool, cx: &mut Context<Browser>) -> gpui::AnyElement {
-    let revoked = cert.problem == Problem::Revoked;
-    let color = if revoked { Theme::danger() } else { Theme::warning() };
-    let secure = |id: &'static str, text: &'static str, primary: bool| tab_stop(secure_button(id, text, primary));
-    let actions = if step == Step::Confirm {
-        warning_band()
-            .child(secure("cert-cancel", "Cancel", true).on_click(cx.listener(|b, _, _, cx| b.set_cert_step(Step::Details, cx))))
-            .child(div().flex_1())
-            .child(secure("cert-trust", "Trust Certificate", false).on_click(cx.listener(|b, _, w, cx| b.trust_certificate(w, cx))))
-    } else {
-        let details = if step == Step::Details { "Hide Details" } else { "Details" };
-        let next = if step == Step::Details { Step::Summary } else { Step::Details };
-        warning_band()
-            .child(secure("cert-back", "Go Back", true).on_click(cx.listener(|b, _, w, cx| b.leave_blocked(w, cx))))
-            .child(div().flex_1())
-            .child(
-                secure("cert-show", if viewer { "Hide Certificate" } else { "Show Certificate" }, false)
-                    .on_click(cx.listener(|b, _, _, cx| b.toggle_cert_viewer(cx))),
-            )
-            .when(may_continue, |d| d.child(secure("cert-details", details, false).on_click(cx.listener(move |b, _, _, cx| b.set_cert_step(next, cx)))))
+    let cert = &page.error;
+    let may_continue = cert.may_continue(key.private, b.level_for_tab(key, cert.url.as_str()));
+    let step = page.shown(may_continue);
+    let color = if cert.problem == Problem::Revoked { Secure::danger() } else { Secure::warning() };
+    let go = |id: &'static str, text: &'static str, main: bool, step: Step, cx: &mut Context<Browser>| {
+        question::answer(id, text, main).on_click(cx.listener(move |b, _, _, cx| b.set_cert_step(step, cx)))
     };
-    let way_through = match step {
-        Step::Summary => None,
-        Step::Details => Some(
-            div()
-                .flex()
-                .flex_col()
-                .items_start()
-                .gap_2()
-                .pt_1()
-                .child(div().text_color(Secure::muted()).child(
-                    "If you know this site and its certificate, such as a router, NAS or server on your own network, you can trust this exact certificate in this profile.",
-                ))
-                .child(tab_stop(secure_ghost_button("cert-continue", cert.continue_label())).on_click(cx.listener(|b, _, _, cx| b.set_cert_step(Step::Confirm, cx)))),
-        ),
-        Step::Confirm => Some(
-            div()
-                .p_3()
-                .rounded(px(Theme::radius_card() / 2.))
-                .border_1()
-                .border_color(color)
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(div().font_weight(FontWeight::SEMIBOLD).text_color(color).child(format!("Trust the certificate of {}?", cert.site())))
-                .child(div().child(cert.confirm_message()))
-                .child(div().text_size(px(TEXT_SMALL)).text_color(Secure::faint()).child(OWNER_CHECK_HINT)),
-        ),
-    };
-    let body = div()
-        .p_6()
-        .flex()
-        .flex_col()
-        .gap_3()
-        .child(warning_head(Icon::TriangleAlert, color, cert.heading(), cert.site()))
-        .child(div().text_color(Secure::muted()).child(cert.reason(if cfg!(windows) { "PC" } else { "Mac" })))
-        .when(!revoked, |d| d.child(div().text_size(px(TEXT_SMALL)).text_color(Secure::faint()).child(CertError::WARNING)))
-        .children(way_through)
-        .when(viewer, |d| d.child(cert_viewer(cert)));
-    let card = ui::controls::lit_secure_surface(Theme::radius_card(), Elevation::Modal.offset_blur())
-        .flex_none()
-        .w(px(560.))
-        .max_w_full()
-        .flex()
-        .flex_col()
-        .text_size(px(TEXT))
-        .child(body)
-        .child(actions);
-    div().id("cert-page").flex_1().flex().flex_col().items_center().pt(gpui::relative(0.12)).pb_6().px_4().overflow_y_scroll().child(card).into_any_element()
+    if step == Step::Confirm {
+        let buttons = [
+            question::answer("cert-trust", "Trust Certificate", false).on_click(cx.listener(|b, _, w, cx| b.trust_certificate(w, cx))),
+            go("cert-cancel", "Cancel", true, Step::Details, cx),
+        ];
+        return Some(question::page(b, "cert-page", || {
+            vec![
+                question::head(Icon::KeyRound, color, format!("Trust the certificate of {}?", cert.site()), "In this profile only").into_any_element(),
+                question::words(cert.confirm_message()).into_any_element(),
+                question::note(OWNER_CHECK_HINT).into_any_element(),
+                question::answers(buttons).into_any_element(),
+            ]
+        }));
+    }
+    let open = step == Step::Details;
+    let (details, next) = if open { ("Hide Details", Step::Summary) } else { ("Details", Step::Details) };
+    let buttons = [
+        go("cert-details", details, false, next, cx),
+        question::answer("cert-back", "Go Back", true).on_click(cx.listener(|b, _, w, cx| b.leave_blocked(w, cx))),
+    ];
+    let on = (open && may_continue)
+        .then(|| question::onward("cert-continue", cert.continue_label()).on_click(cx.listener(|b, _, _, cx| b.set_cert_step(Step::Confirm, cx))));
+    Some(question::page(b, "cert-page", || {
+        let mut rows = vec![
+            question::head(Icon::TriangleAlert, color, cert.heading(), cert.site()).into_any_element(),
+            question::words(cert.reason(COMPUTER)).into_any_element(),
+        ];
+        rows.extend((cert.problem != Problem::Revoked).then(|| question::words(CertError::WARNING).into_any_element()));
+        rows.push(question::answers(buttons).into_any_element());
+        rows.extend(open.then(|| cert_viewer(cert).into_any_element()));
+        rows.extend(on.map(IntoElement::into_any_element));
+        rows
+    }))
 }
 
 /// The server's certificates, leaf first, as the viewer lists them.
 fn cert_viewer(cert: &CertError) -> gpui::Div {
     let row = |label: &'static str, value: String| {
-        div().flex().gap_3().child(div().w(px(72.)).flex_none().text_color(Secure::faint()).child(label)).child(div().flex_1().min_w_0().child(value))
+        div().flex().gap_3().child(div().w(px(84.)).flex_none().text_color(Secure::muted()).child(label)).child(div().flex_1().min_w_0().child(value))
     };
     let list = cert.details();
     let count = list.len();

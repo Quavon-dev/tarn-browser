@@ -301,7 +301,11 @@ pub fn import_sidebar(store: &Store, profile_id: Id, browser: &str, sidebar: &Si
                     }
                 };
                 ids.insert(ix, id);
-                Pinned::of(s, id)?.add(s, None, &space.pinned, &mut out)?;
+                let mut pinned = Pinned::of(s, id)?;
+                pinned.add(s, None, &space.pinned, &mut out)?;
+                for tab in pinned.kept_tabs {
+                    s.set_opened_by_link(tab, false)?;
+                }
                 count(&add_pages(s, id, TabKind::Ephemeral, &space.open)?, &mut out);
             }
             if !sidebar.favorites.is_empty() {
@@ -350,7 +354,10 @@ fn add_pages(s: &Store, space: Id, kind: TabKind, pages: &[Bookmark]) -> Result<
         .map(|page| {
             let Bookmark::Url { title, url } = page else { return Ok(false) };
             match Url::parse(url).ok().filter(|u| nav_policy::decide(u, nav_policy::Source::Sync) == Decision::Allow) {
-                Some(u) if have.insert(u.as_str().to_owned()) => s.create_tab(space, kind, None, u.as_str(), &clean_title(title)).map(|_| true),
+                Some(u) if have.insert(u.as_str().to_owned()) => {
+                    let tab = s.create_tab(space, kind, None, u.as_str(), &clean_title(title))?;
+                    s.set_opened_by_link(tab.id, false).map(|_| true)
+                }
                 _ => Ok(false),
             }
         })
@@ -741,6 +748,8 @@ mod tests {
             },
         };
         assert_eq!(import_sidebar(&core.disk, p, "Arc", &sidebar).unwrap(), Outcome { imported: 5, skipped: 14, failed: 0 });
+        let mut tabs = core.disk.spaces(p).unwrap().into_iter().flat_map(|s| core.disk.tabs(s.id).unwrap());
+        assert!(tabs.all(|t| !core.disk.opened_by_link(t.id).unwrap()), "the user brought them");
         let spaces = core.disk.spaces(p).unwrap();
         let id = |name: &str| spaces.iter().find(|s| s.name == name).map(|s| s.id);
         let (work, routed) = (id("Work").unwrap(), id("Routed").expect("a space a route names comes over"));

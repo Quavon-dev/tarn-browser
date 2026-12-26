@@ -271,8 +271,10 @@ impl<S: 'static> Runtime<S> {
         split pub(crate) fn copy_text(&self) -> Option<String>;
         #[cfg(test)]
         split pub(crate) fn copy_content(&self) -> Option<(String, Option<String>)>;
-        #[cfg(any(target_os = "ios", target_os = "windows", test))]
+        #[cfg(any(target_os = "ios", target_os = "macos", target_os = "windows", test))]
         driver pub(crate) fn can_perform_edit_action(&mut self, action: super::super::super::field_menu::EditAction) -> bool;
+        #[cfg(test)]
+        driver pub(crate) fn edit_item_enabled(&mut self, action: super::field_menu::EditAction) -> bool;
         #[cfg(any(target_os = "ios", target_os = "windows", test))]
         driver pub(crate) fn perform_edit_action(&mut self, action: super::field_menu::EditAction) -> bool;
     }

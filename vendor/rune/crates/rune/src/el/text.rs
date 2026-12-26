@@ -377,14 +377,7 @@ impl El {
         /// Spread each wrapped line but the last to fill the width; the last line and unwrapped text
         /// keep [`El::align`].
         [text(t)] justify() => t.justify = true;
-        /// [`El::justify`] with every line break of a paragraph chosen together, as TeX sets
-        /// paragraphs (Knuth and Plass's total fit), and spaces that shrink as well as stretch, so
-        /// lines read evenly instead of one loose line after a tight one. Each paragraph's last
-        /// line keeps natural spacing. Inline boxes stay with the word they touch, and spaces in
-        /// [`El::no_wrap_range`]s never break but stretch with their line.
-        ///
-        /// Proportional, left-to-right text only: monospace, right-to-left, tabbed or block-indented
-        /// text keeps greedy justified lines.
+        /// The same as [`El::justify`]: this copy has no solver that chooses a paragraph's breaks together.
         [text(t)] justify_total_fit() => {
             t.justify = true;
             t.flags.set(crate::el::text_spec::TextFlags::TOTAL_FIT, true);

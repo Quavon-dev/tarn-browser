@@ -10,15 +10,20 @@ impl State {
 
     /// An address the user opens, without the tracking parameters its Shield level strips; what
     /// was taken out counts on the Shield card. Links from pages are left alone.
-    pub(super) fn clean(&self, url: &str) -> String {
+    pub fn clean(&self, url: &str) -> String {
         url::Url::parse(url).map_or_else(|_| url.to_owned(), |u| self.core.clean_counted_url(self.model.profile(), u).into())
     }
 
-    /// Shows the space a rule (“Always open in”) sends new tabs of `url` to. True when it did.
-    pub fn follow_route(&mut self, url: &str) -> bool {
+    /// The space a rule (“Always open in”) sends new tabs of `url` to.
+    pub fn routed_space(&self, url: &str) -> Option<usize> {
         let rules = self.core.disk.space_rules().unwrap_or_default();
         let to = url::Url::parse(url).ok().and_then(|u| browser_core::routing::route(&rules, &u, self.model.private()));
-        let ix = to.and_then(|id| self.model.spaces.iter().position(|s| !s.private && s.space.id == id)).filter(|ix| *ix != self.model.space_ix);
+        to.and_then(|id| self.model.spaces.iter().position(|s| !s.private && s.space.id == id))
+    }
+
+    /// Shows the space a rule sends new tabs of `url` to. True when it did.
+    pub fn follow_route(&mut self, url: &str) -> bool {
+        let ix = self.routed_space(url).filter(|ix| *ix != self.model.space_ix);
         if let Some(ix) = ix {
             self.switch_space(ix);
         }
@@ -81,16 +86,39 @@ impl State {
     }
 
     pub fn mute_site(&mut self) {
-        let Some((key, profile, host)) = self.current_site() else { return };
-        let Some(page) = self.pages.get(&key) else { return };
-        let muted = !page.is_muted();
-        let save = site::saves_mute(muted, self.model.level_for(&self.core, key, &self.model.tab(key).unwrap().url));
+        if let Some(key) = self.model.active {
+            self.mute_site_of(key);
+        }
+    }
+
+    /// Whether the tab's site is muted, also while it sleeps; `None` without a site.
+    pub fn site_muted(&self, key: TabKey) -> Option<bool> {
+        let host = site::mute_host(&self.model.tab(key)?.url)?;
+        if let Some(page) = self.pages.get(&key) {
+            return Some(page.is_muted());
+        }
+        let sites = self.core.store(key.private).muted_sites(self.profile_of(key)?.1).unwrap_or_default();
+        Some(site::site_muted(&host, &sites, self.live.get(&key).and_then(|l| l.unsaved_mute.as_deref())))
+    }
+
+    /// Whether the shown tab's site is muted.
+    pub fn shown_site_muted(&self) -> bool {
+        self.model.active.and_then(|key| self.site_muted(key)) == Some(true)
+    }
+
+    /// Mutes or unmutes the tab's site in its profile, for its open tabs and later visits; Lockdown
+    /// saves nothing.
+    pub fn mute_site_of(&mut self, key: TabKey) {
+        let (Some(muted), Some((_, profile)), Some(t)) = (self.site_muted(key).map(|m| !m), self.profile_of(key), self.model.tab(key)) else { return };
+        let (Some(host), save) = (site::mute_host(&t.url), site::saves_mute(muted, self.model.level_for(&self.core, key, &t.url))) else { return };
         let keys = self.matching_pages(key, profile, &host);
         let tabs = self.live.iter_mut().filter(|(k, _)| keys.contains(k)).map(|(_, l)| &mut l.unsaved_mute);
         site::set_site_muted(self.core.store(key.private), profile, &host, muted, save, tabs);
         for k in keys {
             self.pages[&k].set_muted(muted);
         }
+        let host = browser_core::command::host_tail(host.trim_start_matches("www."), 40);
+        self.show_toast(format!("{} {host}", if muted { "Muted" } else { "Unmuted" }));
         self.sync();
     }
 
@@ -125,7 +153,7 @@ impl State {
     }
 
     /// Makes the open pages of `host` again with its new settings.
-    fn rebuild_site(&mut self, private: bool, profile: Id, host: &str) {
+    pub(super) fn rebuild_site(&mut self, private: bool, profile: Id, host: &str) {
         self.each_window(|s| {
             for key in s.matching_pages(TabKey { private, id: 0 }, profile, host) {
                 s.drop_page(key);
@@ -157,7 +185,11 @@ impl State {
     pub fn route_site(&mut self, host: &str, space: Option<Id>) {
         let disk = &self.core.disk;
         match space {
-            Some(id) => drop(disk.set_space_rule(host, id)),
+            Some(id) => {
+                if disk.set_space_rule(host, id).is_err() {
+                    self.warn("Tarn could not save this rule");
+                }
+            }
             None => {
                 for rule in disk.space_rules().unwrap_or_default().into_iter().filter(|r| r.host_pattern == host) {
                     disk.delete_space_rule(rule.id).ok();
@@ -172,9 +204,10 @@ impl State {
         self.core.disk.zapped_elements(profile).unwrap_or_default().into_iter().filter(|(h, _)| h == host).map(|(_, s)| s).collect()
     }
 
-    pub fn unhide(&mut self, host: &str, selector: &str) {
+    /// Shows an element hidden on `host` again, or all of them.
+    pub fn unhide(&mut self, host: &str, selector: Option<&str>) {
         let Some((false, profile)) = self.model.profile() else { return };
-        if self.core.disk.unzap_element(profile, host, Some(selector)).is_ok() {
+        if self.core.disk.unzap_element(profile, host, selector).is_ok() {
             self.restyle(profile);
         }
     }
@@ -185,7 +218,7 @@ impl State {
         self.each_window(|s| {
             for (key, page) in &s.pages {
                 if let Some(v) = page.osr().filter(|_| s.profile_of(*key) == Some((false, profile))) {
-                    crate::web::style(&s.core, profile, &v);
+                    crate::web::style(&s.core, (false, profile), &v);
                 }
             }
         });
@@ -237,10 +270,34 @@ impl State {
         if self.core.set_site_override(key.private, profile, host.trim_end_matches('.'), level).is_err() {
             return;
         }
-        if !key.private {
-            crate::web::resync_profile(&self.core, profile);
+        crate::web::resync_profile(&self.core, (private, profile));
+        if level == Some(ShieldLevel::Lockdown)
+            && let Some(seat) = crate::web::seat(&self.core, (private, profile))
+        {
+            engine::osr::clear_site(&seat, host, true, || {});
         }
         self.drop_pages_of((private, profile));
         self.save_recent();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_sleeping_tabs_site_can_be_muted_for_later_visits() {
+        let mut s = crate::state::tests::fresh();
+        s.new_tab("https://a.test/");
+        let key = s.model.active.unwrap();
+        s.new_tab("https://a.test/other");
+        let other = s.model.active.unwrap();
+        s.pages.clear();
+        assert_eq!(s.site_muted(key), Some(false));
+        s.mute_site_of(key);
+        assert_eq!((s.site_muted(key), s.site_muted(other)), (Some(true), Some(true)));
+        assert!([key, other].iter().all(|k| s.tab(*k).unwrap().muted), "a sleeping tab shows its speaker too");
+        s.pages.clear();
+        s.mute_site_of(other);
+        assert_eq!(s.site_muted(key), Some(false));
+        assert!([key, other].iter().all(|k| !s.tab(*k).unwrap().muted));
     }
 }

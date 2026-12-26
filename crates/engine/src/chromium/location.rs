@@ -20,9 +20,10 @@ thread_local! {
     static GIVEN: RefCell<Vec<Given>> = const { RefCell::new(Vec::new()) };
 }
 
-/// Whether Chromium asks for the location and nothing else.
+/// Whether Chromium asks for the location and nothing else. Never on Linux, where its only source is
+/// Google's service, which stays off; it ends the browser when a yes finds none.
 pub(crate) fn asked(permissions: u32) -> bool {
-    permissions == PermissionRequestTypes::GEOLOCATION.get_raw()
+    !cfg!(target_os = "linux") && permissions == sys::cef_permission_request_types_t::CEF_PERMISSION_TYPE_GEOLOCATION as u32
 }
 
 /// Passes the user's answer on; a no is dismissed, since a denial would be kept by Chromium.

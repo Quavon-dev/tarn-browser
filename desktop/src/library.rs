@@ -1,22 +1,35 @@
 //! Bookmarks, history, downloads and the import from other browsers: what the shell does with the
 //! core's rules for them. `view` draws them in the card in place of the page.
 
-mod easel;
+mod browsers;
+pub mod downloads;
+pub mod easel;
 pub mod editor;
 pub mod entries;
+pub mod frame;
+mod hands;
+mod history;
 mod import;
+mod map;
+pub mod marks;
 mod memory;
+mod notebook;
 pub mod quick_links;
+mod shots;
 pub mod snippets;
 pub mod view;
+mod wall;
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::Instant;
 
 use browser_core::bookmarks::{self, Place};
-use browser_core::library::{self as core_library, HistoryRange};
-use browser_core::tabs::TabKey;
+use browser_core::history_days::{self, WeekDay};
+use browser_core::library::{self as core_library, HistoryRange, Ring};
+use browser_core::system_screenshots::Shot;
+use browser_core::tabs::{TabKey, holds_address};
 use rune::TextEdit;
 use store::{Bookmark, Id};
 
@@ -70,6 +83,10 @@ pub struct Transfer {
     pub total: Option<u64>,
     pub paused: bool,
     pub started: i64,
+    /// When it last began or went on, and how much was saved then.
+    pub since: (Instant, u64),
+    /// Where it may be tried again from should it fail.
+    pub retry: Option<url::Url>,
 }
 
 /// One line of a shelf, built when what it shows changes.
@@ -78,13 +95,30 @@ pub enum Row {
     Folder {
         id: Id,
         title: String,
-        count: usize,
+        /// The addresses of its first pages, and how many more things it holds.
+        first: Vec<String>,
+        more: usize,
+        note: String,
     },
     Page {
         url: String,
         title: String,
         detail: String,
-        mark: Option<Id>,
+        mark: Id,
+    },
+    /// A day of the history and one of its parts, over their visits.
+    Day {
+        start: i64,
+        name: &'static str,
+        note: String,
+    },
+    Part(i64, &'static str),
+    /// A page visited; without a note it is a further one of the site above it.
+    Visit {
+        url: String,
+        title: String,
+        clock: String,
+        note: Option<String>,
     },
     Transfer(u64),
     Download {
@@ -93,7 +127,10 @@ pub enum Row {
         note: String,
         warns: bool,
         missing: bool,
+        when: String,
     },
+    /// A screenshot the system saved, and when.
+    Shot(Shot, String),
     Source(usize),
     /// A note, snippet, easel or snapshot.
     Entry {
@@ -114,7 +151,6 @@ pub enum Row {
 
 type Stamp = (Shelf, Option<(bool, Id)>, Option<Id>, String, (i64, (i64, i64)), u64, (usize, usize));
 /// The menu bar's bookmarks, and its recent pages by title and address.
-type Listed = (Rc<Vec<Bookmark>>, Vec<(String, String)>);
 type Marks = ((bool, Id), (i64, (i64, i64)), Rc<Vec<Bookmark>>);
 
 #[derive(Default)]
@@ -123,7 +159,15 @@ pub struct Library {
     pub shelf: Option<Shelf>,
     pub query: TextEdit,
     pub folder: Option<Id>,
+    /// The one day of the history shown, by its start; none shows them all.
+    pub day: Option<i64>,
+    /// The last seven days, as the history's page counts them.
+    pub week: Vec<WeekDay>,
     pub renaming: Option<(Id, TextEdit)>,
+    /// How wide the page was drawn last.
+    pub room: Option<f32>,
+    /// The shelf shown last, where Show Library goes back to.
+    last: Option<Shelf>,
     pub rows: Vec<Row>,
     /// The row the arrow keys are on.
     pub picked: Option<usize>,
@@ -132,32 +176,28 @@ pub struct Library {
     pub transfers: Vec<Transfer>,
     /// Counts transfers started and ended; also the newest one's `serial`.
     transfers_changed: u64,
+    /// Whose download was saved last, and when, until its check mark goes.
+    saved: Option<((bool, Id), Instant)>,
+    /// What this window's ring last showed.
+    ring: Option<Ring>,
     pub import: Import,
-    /// What the menu bar's bookmarks and recent pages were last built from, and when that was
-    /// last compared.
-    menu: Option<Listed>,
-    menu_checked: Option<std::time::Instant>,
     archived: Option<std::time::Instant>,
     /// The note, snippet or quick link being written.
     pub editing: Option<editor::Editor>,
+    /// The note open last, which lies beside the list again.
+    note: Option<Id>,
     /// Takes an edit that arrives after its field is gone.
     nowhere: TextEdit,
     easel: Option<easel::Canvas>,
+    wall: wall::Wall,
+    hands: hands::Hands,
     pub memory: memory::Memory,
+    shots: shots::Shots,
     /// The bookmark being dragged in its list.
-    pub drag: Option<MarkDrag>,
-}
-
-/// A bookmark pressed in the list, and once it moved past the slop, the drag it became.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct MarkDrag {
-    id: Id,
-    /// Its row when the press began, that row's height and how far the pointer went.
-    index: usize,
-    height: f32,
-    dy: f32,
-    lifted: bool,
-    target: Option<(usize, Place)>,
+    pub drag: Option<marks::MarkDrag>,
+    /// Failed downloads tried again, by profile, address and entry: each entry goes once its file
+    /// is on its way.
+    retried: Vec<((bool, Id), String, Id)>,
 }
 
 /// A field holding `text`, all of it selected, ready for typing.
@@ -169,16 +209,16 @@ fn selected(text: String) -> TextEdit {
 }
 
 impl Library {
-    /// Keeps in place what every window shares (transfers, a running import, the menu bar's lists)
+    /// Keeps in place what every window shares (transfers, a running import)
     /// when the rest changes hands with `other`.
     pub fn share(&mut self, other: &mut Library) {
         use std::mem::swap;
         swap(&mut self.transfers, &mut other.transfers);
         swap(&mut self.transfers_changed, &mut other.transfers_changed);
+        swap(&mut self.saved, &mut other.saved);
         swap(&mut self.import, &mut other.import);
-        swap(&mut self.menu, &mut other.menu);
-        swap(&mut self.menu_checked, &mut other.menu_checked);
         swap(&mut self.archived, &mut other.archived);
+        swap(&mut self.retried, &mut other.retried);
     }
 }
 
@@ -204,16 +244,22 @@ impl State {
 
     /// Bookmarks the tab's page, or takes its bookmark away.
     pub fn toggle_bookmark(&mut self, key: TabKey) {
-        let (Some((private, profile)), Some(t)) = (self.profile_of(key), self.model.tab(key)) else { return };
-        if t.url.is_empty() {
+        let (Some(profile), Some(t)) = (self.profile_of(key), self.model.tab(key)) else { return };
+        let (url, title) = (t.url.clone(), t.title.clone());
+        self.flip_bookmark(profile, &url, &title);
+    }
+
+    /// Bookmarks a page of the shown profile, or takes its bookmark away.
+    pub fn flip_bookmark(&mut self, (private, profile): (bool, Id), url: &str, title: &str) {
+        if url.is_empty() {
             return;
         }
-        let (url, title, marks) = (t.url.clone(), t.title.clone(), self.bookmarks());
+        let marks = self.bookmarks();
         let store = self.core.store(private);
-        if let Some(found) = bookmarks::find(&marks, &url) {
+        if let Some(found) = bookmarks::find(&marks, url) {
             return self.delete_bookmark(found.id);
         }
-        if let Some(id) = bookmarks::bookmark(store, profile, &marks, &url, &title, now()) {
+        if let Some(id) = bookmarks::bookmark(store, profile, &marks, url, title, now()) {
             self.offer("Bookmarked", "Edit", move |s, _| {
                 s.library.folder = None;
                 s.show_shelf(Shelf::Bookmarks);
@@ -222,10 +268,24 @@ impl State {
         }
     }
 
+    /// Bookmarks the tab's page and leaves one it has alone.
+    pub fn keep_bookmark(&mut self, key: TabKey) {
+        let (Some((private, profile)), Some(t)) = (self.profile_of(key), self.model.tab(key)) else { return };
+        let marks = self.bookmarks();
+        if bookmarks::find(&marks, &t.url).is_some() {
+            return self.show_toast("Already in your bookmarks");
+        }
+        match bookmarks::bookmark(self.core.store(private), profile, &marks, &t.url, &t.title, now()) {
+            Some(id) => self.offer("Bookmarked", "Undo", move |s, _| drop(s.core.store(private).delete_bookmark(id))),
+            None => self.warn("The page could not be bookmarked"),
+        }
+    }
+
     pub fn save_for_later(&mut self, key: TabKey) {
         let (Some((private, profile)), Some(t)) = (self.profile_of(key), self.model.tab(key)) else { return };
         let saved = !t.url.is_empty() && bookmarks::save_for_later(self.core.store(private), profile, &self.bookmarks(), &t.url, &t.title, now());
-        self.show_toast(browser_core::toast::reading_list(saved).1);
+        let (tone, text) = browser_core::toast::reading_list(saved);
+        self.tell(tone, text);
     }
 
     /// Bookmarks every tab of the space in a new folder.
@@ -237,7 +297,7 @@ impl State {
         }
         let store = self.core.store(private);
         if let Some(folder) = bookmarks::bookmark_all(store, profile, pages.iter().map(|(t, u)| (t.as_str(), u.as_str())), now()) {
-            self.offer(format!("{} tabs bookmarked", pages.len()), "Show", move |s, _| {
+            self.offer(format!("{} bookmarked", browser_core::space_share::plural(pages.len(), "tab")), "Show", move |s, _| {
                 s.show_shelf(Shelf::Bookmarks);
                 s.open_folder(Some(folder));
             });
@@ -262,6 +322,19 @@ impl State {
         if !title.is_empty() && !self.rename_entry(id, &title) {
             self.core.store(self.model.private()).rename_bookmark(id, &title).ok();
         }
+    }
+
+    /// The same for Return or Escape in the name: the keyboard stays on what was named, wherever its
+    /// new name or date sorts it.
+    pub(super) fn leave_mark_rename(&mut self, save: bool, tx: &mut rune::Tx) {
+        let Some(id) = self.library.renaming.as_ref().map(|(id, _)| *id) else { return };
+        if save {
+            self.end_mark_rename();
+        }
+        self.library.renaming = None;
+        self.refresh_library();
+        let kind = if self.library.shelf.is_some_and(Shelf::holds_entries) { "entry" } else { "mark" };
+        tx.focus(format!("{kind}-{id}-row"), true);
     }
 
     /// Deletes a bookmark or an empty folder at once, with Undo; a folder with something in it is
@@ -292,7 +365,7 @@ impl State {
 
     pub fn step_mark(&mut self, id: Id, up: bool) {
         let marks = self.bookmarks();
-        if let Some((target, place)) = bookmarks::step(&marks, id, up) {
+        if let Some((target, place)) = bookmarks::step_among_alike(&marks, id, up) {
             self.place_mark(&marks, id, target, place);
         }
     }
@@ -301,51 +374,12 @@ impl State {
         bookmarks::drop_bookmark(self.core.store(self.model.private()), marks, id, target, place);
     }
 
-    /// A press on a bookmark's row: let go in place it opens, dragged it moves in the list or into
-    /// the folder it is let go on. A searched list has no order to change.
-    pub fn drag_mark(&mut self, id: Id, d: &rune::Drag) -> bool {
-        const SLOP: f32 = 4.0;
-        let row_of = |s: &State, id: Id| s.library.rows.iter().position(|r| r.mark() == Some(id));
-        match d.phase {
-            rune::Phase::Down => {
-                self.library.drag = row_of(self, id).map(|index| MarkDrag { id, index, height: d.h, dy: 0.0, lifted: false, target: None });
-            }
-            rune::Phase::Move => {
-                let ordered = self.library.query.text.trim().is_empty();
-                let last = self.library.rows.len().saturating_sub(1);
-                let Some(m) = self.library.drag.as_mut().filter(|m| m.id == id && ordered) else { return false };
-                m.dy = d.dy;
-                m.lifted |= d.dy.abs() > SLOP;
-                // Where the dragged row's middle is, in rows from the top of the list.
-                let at = (m.index as f32 + 0.5 + d.dy / m.height.max(1.0)).clamp(0.0, last as f32 + 0.999);
-                let over = at as usize;
-                let folder = matches!(self.library.rows.get(over), Some(Row::Folder { .. }));
-                m.target = (m.lifted && over != m.index).then(|| (over, bookmarks::drop_place(folder, false, at.fract())));
-            }
-            rune::Phase::Up => {
-                let Some(m) = self.library.drag.take().filter(|m| m.id == id) else { return false };
-                if !m.lifted {
-                    if let Some(ix) = row_of(self, id).filter(|_| !d.cancelled()) {
-                        self.open_row(ix);
-                    }
-                    return false;
-                }
-                let target = m.target.and_then(|(over, place)| Some((self.library.rows.get(over)?.mark()?, place)));
-                if let Some((target, place)) = target.filter(|_| !d.cancelled()) {
-                    let marks = self.bookmarks();
-                    self.place_mark(&marks, id, target, place);
-                    self.refresh_library();
-                }
-            }
-        }
-        true
-    }
-
     pub fn open_folder(&mut self, folder: Option<Id>) {
         self.library.folder = folder;
         self.library.query = TextEdit::new("");
         self.library.query.focused = true;
         self.library.picked = None;
+        self.refresh_library();
     }
 
     /// Shows a shelf in place of the page, its search field ready for typing.
@@ -354,13 +388,29 @@ impl State {
         self.start.focused = false;
         self.leave_editor();
         self.library.easel = None;
-        self.library.shelf = Some(shelf);
+        (self.library.shelf, self.library.last) = (Some(shelf), Some(shelf));
         self.library.renaming = None;
-        if shelf == Shelf::Import {
-            self.library.import.find();
+        match shelf {
+            Shelf::Import => self.library.import.find(),
+            Shelf::Memory => self.library.memory.open(),
+            Shelf::Downloads | Shelf::Snapshots => self.read_shots(),
+            _ => {}
         }
+        self.library.day = None;
         self.open_folder(None);
-        self.refresh_library();
+        self.keep_note_open();
+    }
+
+    /// The library where it was left, or away again.
+    pub fn toggle_library(&mut self) {
+        let last = self.library.last.unwrap_or(Shelf::History);
+        self.toggle_shelf(self.library.shelf.unwrap_or(last));
+    }
+
+    pub fn show_reading_list(&mut self) {
+        let Some(folder) = bookmarks::reading_list(&self.bookmarks()) else { return self.show_toast("The reading list is empty") };
+        self.show_shelf(Shelf::Bookmarks);
+        self.open_folder(Some(folder));
     }
 
     /// The shortcut of the shelf already shown puts the page back.
@@ -398,9 +448,16 @@ impl State {
     }
 
     pub fn remove_visit(&mut self, url: &str) {
-        if let Some((private, profile)) = self.model.profile() {
-            self.core.store(private).delete_history_url(profile, url).ok();
-        }
+        let Some((private, profile)) = self.model.profile() else { return };
+        core_library::remove_visit(self.core.store(private), profile, url).ok();
+        self.each_window(|s| {
+            s.model.closed_tabs.forget_address(private, profile, url);
+            for (key, page) in &s.pages {
+                if s.profile_of(*key) == Some((private, profile)) && page.interaction_state().is_some_and(|state| holds_address(&state, url)) {
+                    page.cleared.set(true);
+                }
+            }
+        });
     }
 
     pub fn clear_history(&mut self, range: HistoryRange) {
@@ -408,9 +465,13 @@ impl State {
         if core_library::clear_history(self.core.store(private), profile, range, now()).is_err() {
             return self.show_toast("The history could not be cleared");
         }
-        // Closed tabs carry no time, so a shorter range forgets them too rather than keep a page
-        // the user meant to clear.
-        self.model.closed_tabs.clear_profile(private, profile);
+        self.each_window(|s| {
+            let of = |key: &TabKey| s.profile_of(*key) == Some((private, profile));
+            s.pages.iter().filter(|(key, _)| of(key)).for_each(|(_, page)| page.cleared.set(true));
+            // Closed tabs carry no time, so a shorter range forgets them too rather than keep a page
+            // the user meant to clear.
+            s.model.closed_tabs.clear_profile(private, profile);
+        });
         self.save_recent();
         self.show_toast("History cleared");
     }
@@ -421,17 +482,49 @@ impl State {
         self.library.transfers.iter().filter(move |t| Some(t.profile) == profile)
     }
 
-    /// The saved share of the transfers with a known size.
-    pub fn saved_share(&self) -> Option<f32> {
-        let (done, total) = self.transfers().filter(|t| !t.paused).filter_map(|t| Some((t.done, t.total?))).fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
-        (total > 0).then(|| (done as f64 / total as f64) as f32)
+    /// The ring around the downloads' button, for the shown profile's downloads.
+    pub fn download_ring(&self) -> Option<Ring> {
+        let saved = self.library.saved.filter(|(profile, _)| Some(*profile) == self.model.profile()).map(|(_, at)| at.elapsed());
+        core_library::ring(self.transfers().filter(|t| !t.paused).map(|t| (t.done, t.total)), saved)
+    }
+
+    /// Follows the downloads with the ring, and takes the check mark away once it was seen; true when
+    /// the ring changed.
+    pub fn poll_ring(&mut self, tx: &mut rune::Tx) -> bool {
+        if let Some((_, at)) = self.library.saved {
+            match core_library::SAVED_FOR.checked_sub(at.elapsed()).filter(|left| !left.is_zero()) {
+                Some(left) => tx.wake_after(left),
+                None => self.library.saved = None,
+            }
+        }
+        let ring = self.download_ring();
+        let changed = std::mem::replace(&mut self.library.ring, ring) != ring;
+        if changed && !self.still() {
+            tx.animated();
+        }
+        changed
+    }
+
+    /// Ends the list of running downloads of the profiles `of` names. Private ones are stopped, as
+    /// nothing reaches them once their profile's runtime is gone; the others run on unseen.
+    pub fn forget_transfers(&mut self, of: impl Fn((bool, Id)) -> bool) {
+        crate::web::settle_downloads(self, &of);
+        self.engine.end_downloads(&of);
+        for t in self.library.transfers.iter().filter(|t| t.profile.0 && of(t.profile)) {
+            self.steer(t.serial, engine::osr::cancel_download, crate::native::DataStore::cancel_download);
+        }
+        let l = &mut self.library;
+        l.transfers.retain(|t| !of(t.profile));
+        l.retried.retain(|(profile, ..)| !of(*profile));
+        l.saved.take_if(|(profile, _)| of(*profile));
+        l.transfers_changed += 1;
     }
 
     pub fn saved_downloads(&self) -> Vec<store::Download> {
         self.model.profile().and_then(|(private, id)| self.core.store(private).downloads(id).ok()).unwrap_or_default()
     }
 
-    fn steer(&self, serial: u64, chromium: fn(u64), webkit: fn(&engine::DataStore, u64)) {
+    fn steer(&self, serial: u64, chromium: fn(u64), webkit: fn(&crate::native::DataStore, u64)) {
         let Some(t) = self.library.transfers.iter().find(|t| t.serial == serial) else { return };
         if t.chromium {
             chromium(t.id);
@@ -442,19 +535,50 @@ impl State {
 
     pub fn pause_or_resume(&mut self, serial: u64) {
         if self.library.transfers.iter().any(|t| t.serial == serial && t.paused) {
-            self.steer(serial, engine::osr::resume_download, engine::DataStore::resume_download);
+            self.steer(serial, engine::osr::resume_download, crate::native::DataStore::resume_download);
         } else {
-            self.steer(serial, engine::osr::pause_download, engine::DataStore::pause_download);
+            self.steer(serial, engine::osr::pause_download, crate::native::DataStore::pause_download);
         }
     }
 
     pub fn cancel_transfer(&mut self, serial: u64) {
-        self.steer(serial, engine::osr::cancel_download, engine::DataStore::cancel_download);
+        self.steer(serial, engine::osr::cancel_download, crate::native::DataStore::cancel_download);
     }
 
     pub fn remove_download(&mut self, id: Id) {
         if let Some((private, profile)) = self.model.profile() {
             self.core.store(private).delete_download(profile, id).ok();
+        }
+    }
+
+    /// The page of this window a download the profile asks for goes through, the one in front first.
+    pub fn saving_page(&self, profile: (bool, Id)) -> Option<&crate::web::Page> {
+        let mut tabs = self.model.active.into_iter().chain(self.pages.keys().copied());
+        let tab = tabs.find(|k| self.profile_of(*k) == Some(profile) && self.agent_gate(*k).is_none() && self.pages.contains_key(k))?;
+        self.pages.get(&tab)
+    }
+
+    /// Downloads a failed entry's file again through the download checks of a tab of this profile.
+    pub fn retry_download(&mut self, failed: &store::Download) {
+        let (Some(url), Some(profile)) = (core_library::retry(failed), self.model.profile()) else { return };
+        let Some(page) = self.saving_page(profile) else {
+            self.show_toast("Open a page in this profile to try the download again.");
+            return self.hold_toast();
+        };
+        if let Err(why) = page.save(&url) {
+            self.show_toast(format!("Download failed: {why}"));
+            return self.hold_toast();
+        }
+        self.library.retried.push((profile, url.into(), failed.id));
+    }
+
+    /// Takes the failed entry `url` was tried again from off the list.
+    fn settle_retry(&mut self, profile: (bool, Id), url: &str) {
+        // HTTPS may have replaced HTTP on the way.
+        let place = |url: &str| url.split_once("://").map(|(_, rest)| rest.to_owned());
+        let tried = self.library.retried.iter().position(|(p, tried, _)| *p == profile && place(tried) == place(url));
+        if let Some((_, _, id)) = tried.map(|i| self.library.retried.swap_remove(i)) {
+            self.core.store(profile.0).delete_download(profile.1, id).ok();
         }
     }
 
@@ -482,15 +606,28 @@ impl State {
             s.library.transfers_changed += 1;
             Some(s.library.transfers.remove(at))
         };
+        self.tell_download(profile, &e);
         match e {
-            E::DownloadProgress { id, path, done, total, paused } => {
+            E::DownloadProgress { id, retry, path, done, total, paused } => {
                 let known = self.library.transfers.iter_mut().find(|t| (t.profile, t.chromium, t.id) == (profile, chromium, id));
                 match known {
-                    Some(t) => (t.path, t.done, t.total, t.paused) = (path, done, total, paused),
+                    Some(t) => {
+                        if t.paused && !paused {
+                            t.since = (Instant::now(), done);
+                        }
+                        (t.path, t.done, t.total, t.paused) = (path, done, total, paused);
+                    }
                     None => {
                         self.library.transfers_changed += 1;
                         let serial = self.library.transfers_changed;
-                        self.library.transfers.insert(0, Transfer { serial, profile, id, chromium, path, done, total, paused, started: now() });
+                        self.library.saved = None;
+                        if let Some(url) = &retry {
+                            self.settle_retry(profile, url.as_str());
+                        }
+                        self.library.transfers.insert(
+                            0,
+                            Transfer { serial, profile, id, chromium, path, done, total, paused, started: now(), since: (Instant::now(), done), retry },
+                        );
                     }
                 }
             }
@@ -503,19 +640,22 @@ impl State {
                         String::from(u)
                     })
                     .unwrap_or_default();
+                self.settle_retry(profile, &url);
                 let started = started.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
                 self.record_download(profile, &url, &path, if quarantined { "finished" } else { "finished-unquarantined" }, started);
                 let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                let mark = if cfg!(windows) { "the mark of the web" } else { "macOS quarantine" };
+                let mark = if cfg!(target_os = "macos") { "macOS quarantine" } else { "the mark of the web" };
                 let (tone, text) = browser_core::toast::finished(&name, quarantined, mark);
-                self.offer(text, "Show", move |_, _| engine::reveal_in_finder(&path));
+                self.offer(text, "Show", move |_, _| crate::native::reveal_in_finder(&path));
                 if tone == browser_core::toast::Tone::Warning {
                     self.hold_toast();
+                } else if !self.library.transfers.iter().any(|t| t.profile == profile && !t.paused) {
+                    self.library.saved = Some((profile, Instant::now()));
                 }
             }
             E::DownloadFailed { id, message } => {
                 if let Some(t) = id.and_then(|id| ended(self, id)) {
-                    self.record_download(profile, "", &t.path, "failed", t.started);
+                    self.record_download(profile, &t.retry.map(String::from).unwrap_or_default(), &t.path, "failed", t.started);
                 }
                 self.show_toast(format!("Download failed: {message}"));
                 self.hold_toast();
@@ -558,16 +698,9 @@ impl State {
             self.library.archived = Some(std::time::Instant::now());
             self.archive_unused();
         }
-        if self.library.menu_checked.is_none_or(|t| t.elapsed() >= std::time::Duration::from_secs(1)) {
-            self.library.menu_checked = Some(std::time::Instant::now());
-            let menu = (self.bookmarks(), self.recent_pages());
-            if self.library.menu.as_ref() != Some(&menu) {
-                self.library.menu = Some(menu);
-                crate::refresh_menu(self);
-            }
-        }
         self.read_memory();
-        import::poll(self) | self.refresh_library()
+        self.library.shots.poll();
+        import::poll(self) | self.refresh_library() | self.poll_wall() | self.poll_hands() | self.keep_note_open() | self.poll_map()
     }
 
     /// Builds the shown shelf's rows again when it, its search or its data changed.
@@ -579,17 +712,33 @@ impl State {
         let stamp = (
             shelf,
             profile,
-            self.library.folder,
+            if shelf == Shelf::History { self.library.day } else { self.library.folder },
             self.library.query.text.trim().to_owned(),
             store.bookmarks_signature(id).unwrap_or_default(),
             self.library.transfers_changed,
-            (self.library.import.sources.len(), if shelf == Shelf::Memory { self.library.memory.readings } else { 0 }),
+            (
+                self.library.import.sources.len(),
+                match shelf {
+                    Shelf::Memory => self.library.memory.readings,
+                    Shelf::Downloads | Shelf::Snapshots => self.library.shots.readings,
+                    _ => 0,
+                },
+            ),
         );
         if self.library.stamp.as_ref() == Some(&stamp) {
             return false;
         }
+        if shelf == Shelf::History {
+            let week = history_days::week(self.core.store(self.model.private()), &self.history(), now());
+            self.library.week = week;
+        }
+        let tab = |row: Option<&Row>| if let Some(Row::Tab { key, .. }) = row { Some(*key) } else { None };
+        let picked = self.library.picked.and_then(|i| tab(self.library.rows.get(i)));
         self.library.rows = self.shelf_rows(shelf, &stamp.3);
         self.library.stamp = Some(stamp);
+        if picked.is_some() {
+            self.library.picked = self.library.rows.iter().position(|row| tab(Some(row)) == picked);
+        }
         self.library.picked = self.library.picked.filter(|i| self.library.rows.get(*i).is_some_and(Row::opens));
         true
     }
@@ -599,17 +748,10 @@ impl State {
         let mut rows = Vec::new();
         match shelf {
             Shelf::History => {
-                let (time, visits) = (now(), core_library::unique_history(self.history().clone()));
-                let starts = core_library::day_starts(store, time);
-                for ix in core_library::history_hits(&visits, query) {
-                    let h = &visits[ix];
-                    let day = core_library::history_day(h.visited_at, starts);
-                    if !rows.iter().rev().any(|r| matches!(r, Row::Heading(d) if *d == day)) {
-                        rows.push(Row::Heading(day));
-                    }
-                    let title = bookmarks::title_or_host(&h.title, &h.url);
-                    rows.push(Row::Page { url: h.url.clone(), title, detail: core_library::ago(store, h.visited_at, time), mark: None });
-                }
+                let visits = self.history();
+                let mut days = history_days::days(store, &visits, core_library::history_hits(&visits, query), now());
+                days.retain(|d| self.library.day.is_none_or(|day| day == d.start));
+                rows = history::rows(days, |ix| (visits[ix].url.clone(), bookmarks::title_or_host(&visits[ix].title, &visits[ix].url)));
             }
             Shelf::Bookmarks => {
                 let marks = self.bookmarks();
@@ -618,21 +760,38 @@ impl State {
                 } else {
                     core_library::bookmarks(&marks, query).collect()
                 };
-                rows.extend(listed.into_iter().map(|b| match &b.url {
+                let (folders, pages): (Vec<_>, Vec<_>) = listed.into_iter().partition(|b| b.url.is_none());
+                rows.extend(folders.into_iter().chain(pages).map(|b| match &b.url {
                     Some(url) => Row::Page {
                         url: url.clone(),
                         title: bookmarks::title_or_host(&b.title, url),
                         detail: browser_core::command::history_detail(url).0,
-                        mark: Some(b.id),
+                        mark: b.id,
                     },
-                    None => Row::Folder { id: b.id, title: b.title.clone(), count: marks.iter().filter(|c| c.parent_id == Some(b.id)).count() },
+                    None => {
+                        let bookmarks::Inside { first, more, note } = bookmarks::inside(&marks, b.id);
+                        Row::Folder { id: b.id, title: b.title.clone(), first: first.into_iter().map(str::to_owned).collect(), more, note }
+                    }
                 }));
             }
             Shelf::Downloads => {
                 rows.extend(self.transfers().filter(|_| query.is_empty()).map(|t| Row::Transfer(t.serial)));
-                rows.extend(core_library::downloads(&self.saved_downloads(), query).map(download_row));
+                let (saved, starts) = (self.saved_downloads(), core_library::day_starts(store, now()));
+                let mut shown = "";
+                for d in core_library::downloads(&saved, query) {
+                    let day = core_library::history_day(d.started_at, starts);
+                    if std::mem::replace(&mut shown, day) != day {
+                        rows.push(Row::Heading(day));
+                    }
+                    rows.push(download_row(d, core_library::when(store, d.started_at, starts)));
+                }
+                rows.extend(self.shot_rows(query));
             }
-            Shelf::Notes | Shelf::Snippets | Shelf::Easels | Shelf::Snapshots => rows = self.entry_rows(shelf, query),
+            Shelf::Notes | Shelf::Snippets | Shelf::Easels => rows = self.entry_rows(shelf, query),
+            Shelf::Snapshots => {
+                rows = self.entry_rows(shelf, query);
+                rows.extend(self.shot_rows(query));
+            }
             Shelf::Memory => rows = self.memory_rows(query),
             Shelf::Import => rows.extend((0..self.library.import.sources.len()).map(Row::Source)),
         }
@@ -641,12 +800,18 @@ impl State {
                 // The words above the list say where they are kept instead.
                 shelf if shelf.holds_entries() && self.model.private() => "Nothing is kept from a private space".into(),
                 _ if !query.is_empty() => format!("Nothing found for “{}”", browser_core::text::bounded_title(query)),
-                Shelf::History => "No history yet".into(),
-                Shelf::Bookmarks if self.library.folder.is_some() => "This folder is empty".into(),
+                Shelf::History if self.library.day.is_some() => "Nothing visited on this day".into(),
+                Shelf::History => "No history yet. Pages you visit are listed here by day.".into(),
+                Shelf::Bookmarks if self.library.folder.is_some() => match marks::icon(self) {
+                    "book-open" => "This folder is empty. Save a page for later from its menu.",
+                    "archive" => "No archived tabs yet. Tabs you have not used for a while move here.",
+                    _ => "This folder is empty",
+                }
+                .into(),
                 Shelf::Bookmarks => "No bookmarks yet. Bookmark a page from its menu.".into(),
-                Shelf::Downloads => "No downloads yet".into(),
+                Shelf::Downloads => "No downloads yet. Files you save from pages are listed here.".into(),
                 Shelf::Notes => browser_core::notes::EMPTY.into(),
-                Shelf::Snippets => "No snippets yet".into(),
+                Shelf::Snippets => "No snippets yet. Save text you type often and insert it by its short name.".into(),
                 Shelf::Easels => browser_core::easel::EMPTY.into(),
                 Shelf::Snapshots => "No snapshots yet".into(),
                 Shelf::Memory => "No open tabs".into(),
@@ -671,7 +836,7 @@ impl State {
     /// Opens a row: a page in a new tab, a folder in place, a download in the file manager.
     pub fn open_row(&mut self, ix: usize) {
         match self.library.rows.get(ix) {
-            Some(Row::Page { url, .. }) => {
+            Some(Row::Page { url, .. } | Row::Visit { url, .. }) => {
                 let url = url.clone();
                 self.new_tab(&url);
             }
@@ -687,7 +852,8 @@ impl State {
                 let key = *key;
                 self.select_key(key);
             }
-            Some(Row::Download { row, missing: false, .. }) => engine::reveal_in_finder(Path::new(&row.path)),
+            Some(Row::Download { row, missing: false, .. }) => crate::native::reveal_in_finder(Path::new(&row.path)),
+            Some(Row::Shot(shot, _)) => crate::native::reveal_in_finder(&shot.path),
             _ => {}
         }
     }
@@ -695,23 +861,32 @@ impl State {
 
 impl Row {
     fn opens(&self) -> bool {
-        matches!(self, Row::Page { .. } | Row::Folder { .. } | Row::Entry { .. } | Row::Tab { .. } | Row::Download { missing: false, .. })
+        matches!(
+            self,
+            Row::Page { .. }
+                | Row::Visit { .. }
+                | Row::Folder { .. }
+                | Row::Entry { .. }
+                | Row::Tab { .. }
+                | Row::Shot(..)
+                | Row::Download { missing: false, .. }
+        )
     }
 
     /// The bookmark or folder it shows.
     fn mark(&self) -> Option<Id> {
         match self {
-            Row::Folder { id, .. } | Row::Page { mark: Some(id), .. } => Some(*id),
+            Row::Folder { id, .. } | Row::Page { mark: id, .. } => Some(*id),
             _ => None,
         }
     }
 }
 
-pub fn download_row(d: &store::Download) -> Row {
+pub fn download_row(d: &store::Download, when: String) -> Row {
     let size = std::fs::metadata(&d.path).ok().filter(|m| m.is_file()).map(|m| m.len());
     let missing = core_library::download_missing(d);
     let (note, warns) = if missing { (core_library::MISSING.to_owned(), false) } else { core_library::download_note(d, size) };
-    Row::Download { name: core_library::download_name(d), note, warns, missing: missing || size.is_none(), row: d.clone() }
+    Row::Download { name: core_library::download_name(d), note, warns, missing: missing || size.is_none(), when, row: d.clone() }
 }
 
 impl State {
@@ -747,6 +922,8 @@ impl State {
                 total: Some(900 << 20),
                 paused,
                 started: at,
+                since: (Instant::now(), 0),
+                retry: None,
             })
             .into();
     }
@@ -763,6 +940,11 @@ impl State {
         }
         for (name, body) in [("sig", "Best,\nAda"), ("addr", "1 Reef Road, 1010 Vienna")] {
             disk.save_snippet(profile, name, body).ok();
+        }
+        for (title, note) in [("Kitchen", "Oak shelf, 90 cm"), ("Record sleeves", "The one with the orange sun")] {
+            if let Ok(easel) = disk.save_easel(profile, None, title) {
+                browser_core::easel::add_note(disk, profile, easel.id, note).ok();
+            }
         }
         if let Ok(easel) = disk.save_easel(profile, None, "Trip ideas") {
             let picture: Vec<u8> = (0..160 * 100).flat_map(|i| [90, 140 + (i / 160) as u8, 170, 255]).collect();
@@ -788,21 +970,19 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn fresh(name: &str) -> State {
-        let dir = std::env::temp_dir().join(format!("tarn-library-{name}-{}", std::process::id()));
-        std::fs::remove_dir_all(&dir).ok();
-        std::fs::create_dir_all(&dir).unwrap();
-        State::open(&dir)
-    }
+    use crate::state::tests::in_new_folder as fresh;
 
     fn titles(s: &State) -> Vec<&str> {
-        s.library.rows.iter().filter_map(|r| if let Row::Page { title, .. } | Row::Folder { title, .. } = r { Some(title.as_str()) } else { None }).collect()
+        s.library
+            .rows
+            .iter()
+            .filter_map(|r| if let Row::Page { title, .. } | Row::Visit { title, .. } | Row::Folder { title, .. } = r { Some(title.as_str()) } else { None })
+            .collect()
     }
 
     #[test]
     fn a_page_is_bookmarked_once_and_leaves_with_its_bookmark() {
-        let mut s = fresh("marks");
+        let mut s = fresh();
         s.new_tab("https://one.test/");
         let key = s.model.active.unwrap();
         s.toggle_bookmark(key);
@@ -817,7 +997,7 @@ mod tests {
 
     #[test]
     fn a_shelf_lists_folders_searches_inside_them_and_any_tab_closes_it() {
-        let mut s = fresh("shelf");
+        let mut s = fresh();
         s.demo_library();
         s.show_shelf(Shelf::Bookmarks);
         assert_eq!(titles(&s), ["Trips", "Rust Programming Language", "Docs.rs"]);
@@ -835,7 +1015,7 @@ mod tests {
 
     #[test]
     fn history_forgets_one_page_or_the_range_asked_for() {
-        let mut s = fresh("visits");
+        let mut s = fresh();
         s.demo_library();
         s.show_shelf(Shelf::History);
         assert_eq!(titles(&s).len(), 3);
@@ -848,22 +1028,64 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_download_keeps_its_address_until_it_is_tried_again() {
+        let mut s = fresh();
+        let profile = s.model.profile().unwrap();
+        let retry = url::Url::parse("http://files.test/report.pdf").ok();
+        let path = PathBuf::from("/tmp/report.pdf");
+        let progress = |id, retry| engine::Event::DownloadProgress { id, retry, path: path.clone(), done: 1, total: Some(4), paused: false };
+        s.download_event(profile, false, progress(1, retry.clone()));
+        s.download_event(profile, false, engine::Event::DownloadFailed { id: Some(1), message: "The connection timed out.".into() });
+        let failed = s.saved_downloads()[0].clone();
+        assert_eq!(core_library::retry(&failed), retry);
+        s.library.retried.push((profile, failed.url.clone(), failed.id));
+        s.download_event(profile, false, progress(2, url::Url::parse("https://other.test/report.pdf").ok()));
+        assert_eq!(s.saved_downloads().len(), 1, "another download");
+        s.download_event(profile, false, progress(3, url::Url::parse("https://files.test/report.pdf").ok()));
+        assert!(s.saved_downloads().is_empty(), "its file is on its way again");
+        s.retry_download(&failed);
+        assert!(s.library.retried.is_empty(), "no page of the profile is open to check it");
+        assert!(s.toast.is_some() && s.expire_toast().is_none(), "the reason stays until dismissed");
+    }
+
+    #[test]
+    fn a_visits_menu_bookmarks_it_and_takes_it_out_of_history() {
+        let mut s = fresh();
+        let (private, profile) = s.model.profile().unwrap();
+        s.core.store(private).add_history(profile, "https://a.test/", "A", now(), false).unwrap();
+        s.show_shelf(Shelf::History);
+        let pick = |s: &mut State, id: &str| {
+            crate::menus::more::page(s, "https://a.test/", "A", None, "row".into(), &mut rune::Tx::default());
+            crate::menus::pick(s, id, &mut rune::Tx::default());
+        };
+        pick(&mut s, "bookmark");
+        assert!(s.is_bookmarked("https://a.test/"));
+        pick(&mut s, "bookmark");
+        assert!(!s.is_bookmarked("https://a.test/"));
+        pick(&mut s, "remove");
+        assert!(s.core.store(private).history(profile, 10).unwrap().is_empty());
+        pick(&mut s, "new-tab");
+        assert_eq!(s.model.active_tab().unwrap().url, "https://a.test/");
+    }
+
+    #[test]
     fn a_download_runs_then_joins_its_own_profiles_list_and_a_warning_stays() {
-        let mut s = fresh("downloads");
+        let mut s = fresh();
         let profile = s.model.profile().unwrap();
         let path = PathBuf::from("/tmp/report.pdf");
-        let progress = |paused| engine::Event::DownloadProgress { id: 7, path: path.clone(), done: 1, total: Some(4), paused };
+        let progress = |paused| engine::Event::DownloadProgress { id: 7, retry: None, path: path.clone(), done: 1, total: Some(4), paused };
         s.download_event(profile, false, progress(false));
         s.download_event((true, 99), false, progress(false));
-        assert_eq!((s.transfers().count(), s.saved_share()), (1, Some(0.25)));
+        assert_eq!((s.transfers().count(), s.download_ring()), (1, Some(Ring::Share(0.25))));
         s.download_event(profile, false, progress(true));
-        assert!(s.transfers().all(|t| t.paused));
+        assert!(s.transfers().all(|t| t.paused) && s.download_ring().is_none());
         let url = url::Url::parse("https://me:secret@files.test/report.pdf").ok();
         let done = engine::Event::DownloadFinished { id: 7, url, path: path.clone(), started: std::time::SystemTime::now(), quarantined: false };
         s.download_event(profile, false, done);
         let saved = s.saved_downloads();
         assert_eq!((s.transfers().count(), saved.len(), saved[0].state.as_str()), (0, 1, "finished-unquarantined"));
         assert_eq!(saved[0].url, "https://files.test/report.pdf", "no password is kept");
+        assert!(s.download_ring().is_none(), "no check mark beside a warning");
         assert!(s.expire_toast().is_none(), "the warning waits for the user");
         s.clear_downloads();
         assert!(s.saved_downloads().is_empty());
@@ -871,7 +1093,7 @@ mod tests {
 
     #[test]
     fn a_private_spaces_bookmarks_never_reach_the_profile_on_disk() {
-        let mut s = fresh("private");
+        let mut s = fresh();
         s.private_space();
         s.new_tab("https://secret.test/");
         s.toggle_bookmark(s.model.active.unwrap());
@@ -882,7 +1104,7 @@ mod tests {
 
     #[test]
     fn a_note_is_saved_when_its_editor_is_left_and_cancel_keeps_the_old_text() {
-        let mut s = fresh("notes");
+        let mut s = fresh();
         s.new_entry(Shelf::Notes);
         s.library.editing.as_mut().unwrap().type_in("Trip", "Day 1");
         s.close_shelf();
@@ -902,7 +1124,7 @@ mod tests {
 
     #[test]
     fn a_snapshot_opens_as_a_space_of_its_own_and_a_snippet_expands_in_the_command_bar() {
-        let mut s = fresh("snapshots");
+        let mut s = fresh();
         s.new_tab("https://one.test/");
         s.new_entry(Shelf::Snapshots);
         assert!(s.library.renaming.is_some(), "it is named in its row");
@@ -922,7 +1144,7 @@ mod tests {
 
     #[test]
     fn a_private_space_keeps_no_notes_easels_or_quick_links() {
-        let mut s = fresh("private-entries");
+        let mut s = fresh();
         s.private_space();
         for shelf in [Shelf::Notes, Shelf::Snippets, Shelf::Easels, Shelf::Snapshots] {
             s.new_entry(shelf);

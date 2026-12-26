@@ -3,6 +3,7 @@
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 
+use browser_core::text::menu_title;
 use engine::menu::{Image, Mark};
 use gpui::{Action, App, Context, Div, InteractiveElement, Menu, MenuItem, actions, prelude::FluentBuilder};
 use store::{Bookmark, Id, TabKind};
@@ -14,7 +15,6 @@ use crate::tabs::state_label;
 
 /// Dynamic lists stay short, like other browsers' menus.
 const MAX_ITEMS: usize = 12;
-const MAX_TITLE: usize = 48;
 
 actions!(tarn, [Minimize, ZoomWindow, BringAllToFront, ShowHistory, ManageBookmarks, ShowMemory, ImportBrowserData, ManageProfiles, ToggleMute, Heading]);
 
@@ -166,14 +166,6 @@ impl Marks {
         let title = menu_title(title);
         self.0.push(Mark { title: title.clone(), image, checked: false });
         MenuItem::submenu(Menu { name: title.into(), items: items(self) })
-    }
-}
-
-fn menu_title(raw: &str) -> String {
-    let title = ui::text::bounded_title(raw);
-    match title.char_indices().nth(MAX_TITLE) {
-        Some((at, _)) => format!("{}…", &title[..at]),
-        None => title,
     }
 }
 

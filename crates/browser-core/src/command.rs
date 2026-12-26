@@ -155,6 +155,21 @@ pub fn search_url(engine: &Engine, query: &str) -> Url {
     url
 }
 
+/// How much of a page's selected text a search for it carries, in characters.
+pub const MAX_SELECTION_SEARCH: usize = 200;
+
+/// The entry of a selection's menu that searches for the text.
+pub fn search_label(engine: &Engine) -> String {
+    format!("Search with {}", engine.name)
+}
+
+/// The search for a page's selected text: never an address or a bang, whatever the text looks like.
+pub fn selection_search(engine: &Engine, selected: &str) -> Option<Url> {
+    let words = selected.split_whitespace().collect::<Vec<_>>().join(" ");
+    let cut: String = words.chars().take(MAX_SELECTION_SEARCH).collect();
+    (!cut.is_empty()).then(|| search_url(engine, cut.trim_end()))
+}
+
 pub fn find_bang(input: &str) -> Option<(&'static Engine, &str)> {
     let input = input.trim();
     let lookup = |word: &str| {
@@ -229,6 +244,7 @@ fn host_like(input: &str) -> Option<Url> {
 
 pub const GLYPHS: &[(&str, &str)] = &[
     ("Settings", "gear"),
+    ("Change Theme", "palette"),
     ("Sync", "reload"),
     ("Site Settings", "shield"),
     ("New Tab Group", "group"),
@@ -365,9 +381,9 @@ pub enum Section {
     Tabs,
     Suggestions,
     History,
-    Now,
+    SwitchTo,
+    Do,
     Favorites,
-    RecentTabs,
     Frequent,
     QuickActions,
 }
@@ -379,9 +395,9 @@ impl Section {
             Section::Tabs => "TABS",
             Section::Suggestions => "SUGGESTIONS",
             Section::History => "HISTORY",
-            Section::Now => "NOW",
+            Section::SwitchTo => "SWITCH TO",
+            Section::Do => "DO",
             Section::Favorites => "FAVORITES",
-            Section::RecentTabs => "RECENT TABS",
             Section::Frequent => "FREQUENT",
             Section::QuickActions => "QUICK ACTIONS",
         }
@@ -445,6 +461,32 @@ pub fn address(url: &Url) -> (String, bool) {
         None => host_tail(page_label(url).trim_start_matches("www."), MAX_HOST),
     };
     (host, url.scheme() == "http" || url.as_str().starts_with("blob:http:"))
+}
+
+/// What the address field says about the page shown.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Connection {
+    /// HTTPS, with a certificate the engine accepted by itself.
+    Secure,
+    NotSecure,
+    /// No site of its own, such as a file, or none committed yet.
+    #[default]
+    Unknown,
+}
+
+impl Connection {
+    /// `shown` is the address the field shows, `committed` the page the view last committed and
+    /// `excepted` whether that page's certificate is one only the user trusted.
+    pub fn of(shown: &Url, committed: Option<&Url>, excepted: impl Fn(&Url) -> bool) -> Connection {
+        let Some(page) = committed.filter(|page| page.origin() == shown.origin()) else { return Connection::Unknown };
+        let inner = (page.scheme() == "blob").then(|| Url::parse(page.path()).ok()).flatten();
+        let page = inner.as_ref().unwrap_or(page);
+        match page.scheme() {
+            "https" if !excepted(page) => Connection::Secure,
+            "https" | "http" => Connection::NotSecure,
+            _ => Connection::Unknown,
+        }
+    }
 }
 
 pub fn history_detail(url: &str) -> (String, String) {
@@ -556,6 +598,27 @@ pub fn rank_commands<'a>(query: &str, commands: impl IntoIterator<Item = (&'a st
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_page_is_secure_only_once_committed_over_https_without_an_exception() {
+        let of = |shown: &str, committed: Option<&str>, excepted: bool| {
+            let committed = committed.map(|u| Url::parse(u).unwrap());
+            Connection::of(&Url::parse(shown).unwrap(), committed.as_ref(), |u| excepted && u.host_str() == Some("a.example"))
+        };
+        assert_eq!(of("https://a.example/x", Some("https://a.example/"), false), Connection::Secure);
+        assert_eq!(of("https://a.example/", Some("https://a.example/"), true), Connection::NotSecure);
+        assert_eq!(of("blob:https://a.example/1", Some("blob:https://a.example/1"), false), Connection::Secure);
+        assert_eq!(of("blob:https://a.example/1", Some("blob:https://a.example/1"), true), Connection::NotSecure);
+        for url in ["http://a.example/", "http://localhost:8000/", "http://127.0.0.1/", "blob:http://a.example/1"] {
+            assert_eq!(of(url, Some(url), false), Connection::NotSecure, "{url}");
+        }
+        for url in ["about:blank", "file:///etc/hosts", "data:text/html,x"] {
+            assert_eq!(of(url, Some(url), false), Connection::Unknown, "{url}");
+        }
+        assert_eq!(of("https://a.example/", None, false), Connection::Unknown);
+        assert_eq!(of("https://a.example/", Some("https://b.example/"), false), Connection::Unknown, "still loading over another page");
+        assert_eq!(of("https://a.example/", Some("http://a.example/"), false), Connection::Unknown);
+    }
+
     #[test]
     fn an_ip_address_keeps_its_start_where_a_name_keeps_its_end() {
         assert!(super::cuts_start("mail.example.com"));
@@ -698,6 +761,24 @@ mod tests {
         ] {
             assert_eq!(kind(s), Some(Input::Rejected), "{s}");
         }
+    }
+
+    #[test]
+    fn selected_text_is_always_searched_with_the_chosen_engine() {
+        let searched = |engine: &Engine, text: &str| selection_search(engine, text).map(|u| u.query_pairs().next().unwrap().1.into_owned());
+        for engine in &ENGINES {
+            assert_eq!(search_label(engine), format!("Search with {}", engine.name));
+            assert_eq!(selection_search(engine, "tea").unwrap(), search_url(engine, "tea"));
+        }
+        let engine = &ENGINES[0];
+        for text in ["https://bank.test/", "example.com", "!g tea", "mailto:a@b.test"] {
+            assert_eq!(selection_search(engine, text).unwrap().host_str(), Some("duckduckgo.com"));
+            assert_eq!(searched(engine, text).as_deref(), Some(text));
+        }
+        assert_eq!(searched(engine, "  green\n\t tea  ").as_deref(), Some("green tea"));
+        assert_eq!(selection_search(engine, " \n "), None);
+        assert_eq!(searched(engine, &"ä".repeat(5000)).unwrap(), "ä".repeat(MAX_SELECTION_SEARCH));
+        assert_eq!(searched(engine, &format!("{} b", "a".repeat(MAX_SELECTION_SEARCH - 1))).unwrap(), "a".repeat(MAX_SELECTION_SEARCH - 1));
     }
 
     #[test]

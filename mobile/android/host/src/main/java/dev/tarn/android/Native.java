@@ -97,6 +97,11 @@ final class Native {
 
     static native int popupBurst();
 
+    static native int promptBurst();
+
+    /** Whether a frame's address of another app is offered as a link's is ({@code nav_policy::frame_external}). */
+    static native boolean frameExternal(String url, boolean gesture);
+
     static native int historyShown();
 
     static native boolean historyMatches(String shown, String current);

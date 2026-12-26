@@ -15,10 +15,15 @@ use crate::state::{State, now};
 /// The engine answers every cookie write; a store closed meanwhile may never do so.
 const TIMEOUT: Duration = Duration::from_secs(120);
 
+/// How often the reading thread and the engine are asked whether they are done.
+const ANSWER_CHECK: Duration = Duration::from_millis(50);
+
 #[derive(Default)]
 pub struct Import {
     /// The browsers found on this device.
     pub sources: Vec<Source>,
+    /// The one picked on the Import page.
+    pub picked: usize,
     job: Option<Job>,
     /// How the last import went, shown above the list.
     pub note: Option<String>,
@@ -42,9 +47,22 @@ impl Import {
         self.sources = std::env::home_dir().map(|h| import::detect::sources(&h)).unwrap_or_default();
     }
 
+    /// When the running import takes its next step; nothing else wakes the window for it.
+    pub fn due(&self) -> Option<Duration> {
+        self.job.as_ref().map(|j| if matches!(j.stage, Stage::History(..)) { data::BATCH_PAUSE } else { ANSWER_CHECK })
+    }
+
     /// The browser being imported from.
     pub fn running(&self) -> Option<&'static str> {
         self.job.as_ref().map(|j| j.name)
+    }
+}
+
+#[cfg(test)]
+impl Import {
+    pub fn pretend(&mut self, runs: bool) {
+        let stage = Stage::Cookies(Rc::default(), Instant::now() + Duration::from_secs(600));
+        self.job = runs.then_some(Job { name: "Firefox", browser: import::Browser::Firefox, profile: 1, stage });
     }
 }
 
@@ -70,11 +88,12 @@ impl State {
     }
 
     fn write_import(&mut self, job: &Job, mut read: Box<Read>) -> Result<Stage, data::Refused> {
-        // Chromium keeps its own jar; the WebKit one is written by `Core::import`.
-        if let Some(seat) = crate::web::seat(&self.core, job.profile)
+        // On the Mac Chromium keeps its own jar; the profile's is written by `Core::import`.
+        if cfg!(target_os = "macos")
+            && let Some(seat) = crate::web::seat(&self.core, (false, job.profile))
             && let Some(Ok(cookies)) = &mut read.cookies
         {
-            engine::osr::import_cookies(&seat, cookies.items.iter().cloned().map(|mut c| data::engine_cookie(&mut c)).collect(), now() / 1000);
+            engine::osr::import_cookies(&seat, cookies.items.iter().cloned().map(|mut c| data::engine_cookie(&mut c)).collect(), now() / 1000, |_, _| {});
         }
         let report = Rc::new(Cell::new(None));
         let done = report.clone();
@@ -90,22 +109,22 @@ pub fn poll(s: &mut State) -> bool {
         Stage::Reading(rx) => match rx.try_recv() {
             Ok(mut read) => match PendingHistory::take(&mut read, &s.core.disk, job.profile) {
                 Some(pending) => Ok(Stage::History(pending, read)),
-                None => s.write_import(&job, read).map_err(|_| None),
+                None => s.write_import(&job, read).map_err(|_| (None, None)),
             },
             Err(TryRecvError::Empty) => Ok(Stage::Reading(rx)),
-            Err(TryRecvError::Disconnected) => Err(Some(data::summary(job.name, None))),
+            Err(TryRecvError::Disconnected) => Err((Some(data::summary(job.name, None)), Some(Report::default()))),
         },
         Stage::History(mut pending, mut read) => {
             if s.core.import_history_batch(job.profile, &mut pending) {
                 Ok(Stage::History(pending, read))
             } else {
                 pending.finish(&mut read);
-                s.write_import(&job, read).map_err(|_| None)
+                s.write_import(&job, read).map_err(|_| (None, None))
             }
         }
         Stage::Cookies(report, since) => match report.take() {
-            Some(r) => Err(Some(data::summary(job.name, Some(&r)))),
-            None if since.elapsed() > TIMEOUT => Err(Some(data::summary(job.name, None))),
+            Some(r) => Err((Some(data::summary(job.name, Some(&r))), Some(r))),
+            None if since.elapsed() > TIMEOUT => Err((Some(data::summary(job.name, None)), Some(Report::default()))),
             None => Ok(Stage::Cookies(report, since)),
         },
     };
@@ -115,7 +134,8 @@ pub fn poll(s: &mut State) -> bool {
             s.library.import.job = Some(job);
             false
         }
-        Err(note) => {
+        Err((note, report)) => {
+            s.setup_imported(report.as_ref());
             let note = note.unwrap_or_else(|| "Nothing was imported: this profile can no longer take imported data.".into());
             s.show_toast(format!("Import from {} finished", job.name));
             s.library.import.note = Some(note);
@@ -125,5 +145,29 @@ pub fn poll(s: &mut State) -> bool {
             s.sync();
             true
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::tests::fresh;
+
+    #[test]
+    fn an_import_wakes_the_window_for_its_next_step_until_it_is_done() {
+        let mut s = fresh();
+        assert_eq!(s.library.import.due(), None);
+        let profile = s.model.profile().unwrap().1;
+        let visits = (0..2500).map(|i| import::Visit { url: format!("https://a.test/{i}"), title: String::new(), visited_at: now() - i }).collect();
+        let mut read = Box::new(Read { history: Some(Ok(import::Parsed { items: visits, skipped: 0 })), ..Read::default() });
+        let pending = PendingHistory::take(&mut read, &s.core.disk, profile).unwrap();
+        s.library.import.job = Some(Job { name: "Firefox", browser: import::Browser::Firefox, profile, stage: Stage::History(pending, read) });
+        assert_eq!(s.library.import.due(), Some(data::BATCH_PAUSE));
+        poll(&mut s);
+        assert_eq!(s.library.import.due(), Some(data::BATCH_PAUSE), "a second part is left");
+        for _ in 0..3 {
+            poll(&mut s);
+        }
+        assert_eq!(s.library.import.due(), None);
     }
 }

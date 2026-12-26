@@ -13,7 +13,6 @@ mod input;
 mod memory;
 mod shortcuts;
 mod snapshot;
-mod speech;
 mod ui;
 mod webview;
 
@@ -74,7 +73,7 @@ fn main() -> impl std::process::Termination {
             ..Default::default()
         },
     );
-    speech::stop();
+    ui::VOICE.stop();
     code
 }
 

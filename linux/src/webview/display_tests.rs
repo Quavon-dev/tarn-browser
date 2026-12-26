@@ -287,6 +287,43 @@ fn a_signed_in_snapshot_shows_only_values_the_agent_set_in_a_view() {
 
 #[test]
 #[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
+fn a_look_waits_for_the_page_and_a_paste_fills_only_a_one_line_field() {
+    on_display_thread(a_look_waits_for_the_page_and_a_paste_fills_only_a_one_line_field_in_a_view);
+}
+
+fn a_look_waits_for_the_page_and_a_paste_fills_only_a_one_line_field_in_a_view() {
+    use engine::agent_scripts::{Act, AgentScript};
+    let state = view(ShieldLevel::Standard, "burner:0123456789abcdef0123456789abcdef");
+    let web = open(&state);
+    let html = "<html><body><p id=\"t\">Hello there</p><label>Key <input id=\"k\"></label><input type=\"password\" id=\"p\"><textarea id=\"a\"></textarea>\
+        <button id=\"b\" onclick=\"setTimeout(() => { this.textContent = 'Saved'; }, 50)\">Save</button></body></html>";
+    state.events.borrow_mut().clear();
+    web.load_html(html, Some("http://page.test/"));
+    assert!(spin_until(|| event(&state, "finished").is_some(), 30), "the page loaded");
+    let run = |seq: u32, body: String| ask(&state, "agent", json!({ "seq": seq, "body": body }), "agentAnswer")["text"].as_str().unwrap_or_default().to_owned();
+    let look = |change, ms| AgentScript::Look { signed_in: false, change, ms }.source();
+    let act = |target, act| AgentScript::Act { target, act, confirmed: false, submits: false, trusted: false }.source();
+    let first = run(1, look(false, 2000));
+    assert!(first.starts_with("Document: ") && first.contains("[1] textbox \"Key\"") && first.contains("button \"Save\""), "{first}");
+    assert_eq!(run(2, look(true, 300)), "same", "a wait for changes on a still page says so");
+    assert_eq!(run(3, act(4, Act::Click)), "ok");
+    let changed = run(4, look(true, 2000));
+    assert!(changed.starts_with("Document: ") && changed.contains("Saved"), "the change a click led to: {changed}");
+    let wait = run(5, AgentScript::Wait { text: Some("Saved") }.source());
+    assert!(wait.starts_with('1') && wait.contains("Saved"), "{wait}");
+    assert_eq!(run(6, act(2, Act::Paste("pw-secret-1"))), "refused:password");
+    assert!(run(7, act(3, Act::Paste("pw-secret-1"))).starts_with("error:not a one-line text field"));
+    let clean = run(8, AgentScript::Sensitive { signed_in: false }.source());
+    assert!(clean.starts_with("0:") && clean.contains("Saved") && clean.contains('\u{3}'), "{clean}");
+    assert_eq!(run(9, act(1, Act::Paste("sk-0123456789abcdef0123"))), "ok");
+    assert_eq!(run(10, "return document.getElementById('k').value;".into()), "sk-0123456789abcdef0123");
+    assert!(run(11, AgentScript::Sensitive { signed_in: false }.source()).starts_with("1:"), "a pasted field counts as a secret field");
+    let backspace = Act::Key { key: "Backspace", ctrl: false, alt: false, shift: false, meta: false };
+    assert!(run(12, act(0, backspace)).contains("pasted secret"), "a pasted secret is not read back key by key");
+}
+
+#[test]
+#[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
 fn fill_hover_and_keys_act_and_allow_all_lifts_only_the_questions() {
     on_display_thread(fill_hover_and_keys_act_and_allow_all_lifts_only_the_questions_in_a_view);
 }
@@ -433,8 +470,7 @@ fn a_point_acts_only_in_its_screenshots_view_and_asks_like_a_click_in_a_view() {
     web.load_html(html, Some("http://page.test/"));
     assert!(spin_until(|| event(&state, "finished").is_some(), 30), "the page loaded");
     let run = |seq: u32, body: String| ask(&state, "agent", json!({ "seq": seq, "body": body }), "agentAnswer")["text"].as_str().unwrap_or_default().to_owned();
-    let shot = run(1, AgentScript::Sensitive { signed_in: false }.source());
-    let doc = shot.strip_prefix("0:").expect("no secret field").to_owned();
+    let doc = doc_of(&run(1, AgentScript::Sensitive { signed_in: false }.source()));
     let width = run(2, "return String(innerWidth);".into()).parse::<u32>().unwrap();
     let point = |y: u32, confirmed: bool| {
         AgentScript::Act { target: 0, act: Act::Point { x: 10, y, to: None, width, doc: &doc }, confirmed, submits: true, trusted: false }.source()
@@ -462,7 +498,7 @@ fn a_point_acts_only_in_its_screenshots_view_and_asks_like_a_click_in_a_view() {
         run(10, point(150, false)).starts_with("error:the page changed, scrolled or resized"),
         "a scroll since the screenshot refuses the point, also back"
     );
-    let again = run(17, AgentScript::Sensitive { signed_in: false }.source()).strip_prefix("0:").expect("no secret field").to_owned();
+    let again = doc_of(&run(17, AgentScript::Sensitive { signed_in: false }.source()));
     let point_again = || {
         AgentScript::Act { target: 0, act: Act::Point { x: 10, y: 150, to: None, width, doc: &again }, confirmed: false, submits: true, trusted: false }
             .source()
@@ -470,7 +506,7 @@ fn a_point_acts_only_in_its_screenshots_view_and_asks_like_a_click_in_a_view() {
     assert_eq!(run(18, point_again()), "ok");
     assert_eq!(run(19, format!("document.querySelector('sh-box').shadowRoot.firstChild.scrollTop = 60; {frames} return 'x';")), "x");
     assert!(run(20, point_again()).starts_with("error:the page changed, scrolled or resized"), "a box scrolled inside a shadow root refuses the point too");
-    let third = run(21, AgentScript::Sensitive { signed_in: false }.source()).strip_prefix("0:").expect("no secret field").to_owned();
+    let third = doc_of(&run(21, AgentScript::Sensitive { signed_in: false }.source()));
     let point_third = || {
         AgentScript::Act { target: 0, act: Act::Point { x: 10, y: 150, to: None, width, doc: &third }, confirmed: false, submits: true, trusted: false }
             .source()
@@ -481,7 +517,7 @@ fn a_point_acts_only_in_its_screenshots_view_and_asks_like_a_click_in_a_view() {
         run(24, point_third()).starts_with("error:the page changed, scrolled or resized"),
         "a shadow root added since the screenshot refuses the point, as its scrolls are not watched yet"
     );
-    let fourth = run(25, AgentScript::Sensitive { signed_in: false }.source()).strip_prefix("0:").expect("no secret field").to_owned();
+    let fourth = doc_of(&run(25, AgentScript::Sensitive { signed_in: false }.source()));
     let point_fourth = || {
         AgentScript::Act { target: 0, act: Act::Point { x: 10, y: 150, to: None, width, doc: &fourth }, confirmed: false, submits: true, trusted: false }
             .source()
@@ -499,6 +535,11 @@ fn a_point_acts_only_in_its_screenshots_view_and_asks_like_a_click_in_a_view() {
 #[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
 fn a_drag_moves_like_a_mouse_through_what_follows_it() {
     on_display_thread(a_drag_moves_like_a_mouse_through_what_follows_it_in_a_view);
+}
+
+/// The document token of a `Sensitive` answer for a page without a filled secret field.
+fn doc_of(answer: &str) -> String {
+    answer.strip_prefix("0:").and_then(|shown| shown.rsplit_once('\u{3}')).expect("no secret field").1.to_owned()
 }
 
 fn a_drag_moves_like_a_mouse_through_what_follows_it_in_a_view() {
@@ -527,7 +568,7 @@ fn a_drag_moves_like_a_mouse_through_what_follows_it_in_a_view() {
     let run = |seq: u32, body: String| ask(&state, "agent", json!({ "seq": seq, "body": body }), "agentAnswer")["text"].as_str().unwrap_or_default().to_owned();
     let width = run(1, "return String(innerWidth);".into()).parse::<u32>().unwrap();
     let drag = |seq: u32, from: (u32, u32), to: (u32, u32)| {
-        let doc = run(seq, AgentScript::Sensitive { signed_in: false }.source()).strip_prefix("0:").expect("no secret field").to_owned();
+        let doc = doc_of(&run(seq, AgentScript::Sensitive { signed_in: false }.source()));
         let act = Act::Point { x: from.0, y: from.1, to: Some(to), width, doc: &doc };
         run(seq + 1, AgentScript::Act { target: 0, act, confirmed: false, submits: true, trusted: false }.source())
     };
@@ -655,6 +696,22 @@ fn an_extension_page_allowed_every_server_gets_rules_webkit_compiles() {
         assert!(spin_until(|| compiled.borrow().is_some(), 20), "the compile answered");
         assert!(compiled.borrow().as_ref().unwrap().is_some(), "WebKitGTK compiles an extension page's rules with every server allowed");
     });
+}
+
+#[test]
+#[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
+fn an_app_question_names_no_page() {
+    on_display_thread(an_app_question_names_no_page_in_a_view);
+}
+
+fn an_app_question_names_no_page_in_a_view() {
+    let state = view(ShieldLevel::Standard, "burner:0123456789abcdef0123456789abcdee");
+    let web = open(&state);
+    web.load_html(PAGE, Some("http://page.test/"));
+    assert!(spin_until(|| event(&state, "finished").is_some() && !web.is_loading(), 30), "the page loaded");
+    page_eval(&web, "location.href = 'mailto:a@b.test'; 1");
+    assert!(spin_until(|| event(&state, "external").is_some(), 20), "{:?}", state.events.borrow());
+    assert_eq!(event(&state, "external").unwrap()["origin"], "", "a frame of the page could have asked");
 }
 
 #[test]
@@ -1028,6 +1085,45 @@ fn an_extension_download_saves_under_its_name_and_never_requests_a_refused_redir
     assert!(seen.lock().unwrap().iter().all(|l| !l.contains("192.168.7.7")), "and is never requested: {:?}", seen.lock().unwrap());
     session::download_for_extension(&state, &json!({ "request": 6, "url": "http://127.0.0.1:1/x" }));
     assert!(ended(6).is_some_and(|d| d["state"] == "failed"), "a private-network address never starts");
+}
+
+#[test]
+#[ignore = "needs a display and WebKitGTK; run scripts/test-display.sh"]
+fn a_frames_download_is_refused_and_said_once() {
+    on_display_thread(a_frames_download_is_refused_and_said_once_in_a_view);
+}
+
+fn a_frames_download_is_refused_and_said_once_in_a_view() {
+    let route = RefCell::new(session::route());
+    let reports: RefCell<Vec<JsonValue>> = RefCell::default();
+    let count = |state: &str| {
+        while let Ok((_, data)) = route.borrow_mut().try_recv() {
+            reports.borrow_mut().push(data);
+        }
+        reports.borrow().iter().filter(|d| d["state"] == state).count()
+    };
+    let profile = "display-frame-download";
+    let (proxy, seen) = proxy_server();
+    let settings = webkit6::NetworkProxySettings::new(Some(&proxy), &[]);
+    session::acquire(&StoreKey::parse(profile).unwrap()).unwrap().set_proxy_settings(webkit6::NetworkProxyMode::Custom, Some(&settings));
+    let state = view(ShieldLevel::Standard, profile);
+    *state.tab.borrow_mut() = "false-12".to_owned();
+    VIEWS.with_borrow_mut(|views| views.push(Rc::downgrade(&state)));
+    let web = open(&state);
+    page_eval(
+        &web,
+        "for (const n of [1, 2]) { const f = document.createElement('iframe'); f.src = 'http://files.test/big.zip?' + n; document.body.append(f); } 1",
+    );
+    let asked = || seen.lock().unwrap().iter().filter(|l| l.contains("big.zip")).count();
+    assert!(spin_until(|| asked() == 2 && count("failed") > 0, 20), "{:?} {:?}", seen.lock().unwrap(), reports.borrow());
+    spin_until(|| false, 1);
+    assert_eq!((count("failed"), count("started")), (1, 0), "{:?}", reports.borrow());
+    assert_eq!(reports.borrow()[0]["message"], nav_policy::FRAME_DOWNLOAD_BLOCKED);
+    web.load_uri("http://files.test/big.zip");
+    assert!(spin_until(|| count("finished") == 1, 30), "{:?}", reports.borrow());
+    let started = reports.borrow().iter().find(|d| d["state"] == "started").cloned().unwrap();
+    assert_eq!(started["only"], false, "the tab showed a page before");
+    std::fs::remove_file(started["path"].as_str().unwrap()).ok();
 }
 
 #[test]
@@ -1436,7 +1532,7 @@ fn a_snapshot_answers_and_a_scripted_shift_click_does_not_peek_in_a_view() {
     window.present();
     let web = open(&state);
     state.events.borrow_mut().clear();
-    snapshot(&state, &web, json!(5));
+    snapshot(&state, &web, &json!({ "seq": 5 }));
     assert!(spin_until(|| event(&state, "snapshot").is_some(), 20), "the snapshot answered");
     assert_eq!(event(&state, "snapshot").unwrap()["seq"], 5, "the answer names its request");
     let png = event(&state, "snapshot").unwrap()["png"].clone();

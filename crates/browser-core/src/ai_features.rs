@@ -11,6 +11,9 @@ use store::{Id, Store};
 
 use crate::assistant::{Origin, Pill, settings};
 
+/// The chat's button that lists today's events.
+pub const ADD_EVENT: &str = "Add Calendar Event";
+
 /// The chat's button that adds matching history, on every client.
 pub const ADD_HISTORY: &str = "Add Matching History";
 
@@ -23,10 +26,11 @@ pub enum AiFeature {
     TidyTitles,
     Summary,
     Browse,
+    Calendar,
 }
 
 impl AiFeature {
-    pub const ALL: [AiFeature; 4] = [AiFeature::History, AiFeature::TidyTitles, AiFeature::Summary, AiFeature::Browse];
+    pub const ALL: [AiFeature; 5] = [AiFeature::History, AiFeature::TidyTitles, AiFeature::Summary, AiFeature::Browse, AiFeature::Calendar];
 
     pub fn key(self) -> &'static str {
         match self {
@@ -34,6 +38,7 @@ impl AiFeature {
             AiFeature::TidyTitles => "tidy_titles",
             AiFeature::Summary => "link_summary",
             AiFeature::Browse => "browse_for_me",
+            AiFeature::Calendar => "calendar_event",
         }
     }
 
@@ -43,6 +48,7 @@ impl AiFeature {
             AiFeature::TidyTitles => "Tidy Tab Titles",
             AiFeature::Summary => "Summarise link previews",
             AiFeature::Browse => crate::browse::BUTTON,
+            AiFeature::Calendar => "Attach calendar events",
         }
     }
 
@@ -61,6 +67,9 @@ impl AiFeature {
             AiFeature::Browse => {
                 "Adds Browse for Me to the chat: when you press it, your question goes to your search engine, and up to 6 result pages load out of sight at this profile's Shield level, without its cookies or site data and without adding to its history. Their addresses without query or fragment, titles and text then go with your question to the assistant's provider. A chat that used it is not saved. Never in a private space, a burner tab, at Lockdown or for a local file or home-network page, not while a CLI runs with all access, and not offered with the OpenAI API."
             }
+            AiFeature::Calendar => {
+                "Adds Add Calendar Event to the chat: Tarn then reads today's events from the system's calendar, after its permission prompt, and lists them for you to pick one. Its title, date, times and place, without links or notes, go with your question to the assistant's provider. You can remove it before sending. A chat that sent one is not saved. Never in a private space, a burner tab or at Lockdown, and not while a CLI runs with all access."
+            }
         }
     }
 
@@ -73,7 +82,7 @@ impl AiFeature {
         let allowed = match self {
             AiFeature::TidyTitles => provider != settings::Provider::OpenAiApi,
             AiFeature::Summary => provider != settings::Provider::OpenAiApi && !settings::all_access(store, provider),
-            AiFeature::History => !settings::all_access(store, provider),
+            AiFeature::History | AiFeature::Calendar => !settings::all_access(store, provider),
             AiFeature::Browse => provider != settings::Provider::OpenAiApi && !settings::all_access(store, provider),
         };
         store.profile(profile).is_ok_and(|p| p.ai_enabled) && store.ai_feature(profile, self.key()) && allowed
@@ -82,6 +91,11 @@ impl AiFeature {
     /// Whether the feature needs a link preview, so a client without one does not offer it.
     pub fn needs_link_preview(self) -> bool {
         self == AiFeature::Summary
+    }
+
+    /// Whether the feature needs a calendar the chat can read, so a client without one does not offer it.
+    pub fn needs_calendar(self) -> bool {
+        self == AiFeature::Calendar
     }
 
     pub fn set(self, store: &Store, profile: Id, on: bool) -> bool {
@@ -99,7 +113,7 @@ pub fn summary_offered(store: &Store, origin: Origin, url: &url::Url) -> bool {
         && AiFeature::Summary.on(store, origin.profile)
 }
 
-/// Takes attached history, and what Summarise gave, out of `session` while their switch is off or
+/// Takes attached history and events, and what Summarise gave, out of `session` while their switch is off or
 /// a CLI has all access, before a send or a retry.
 pub fn before_send(store: &Store, session: &mut crate::assistant::Session) {
     if !AiFeature::History.on(store, session.profile()) {
@@ -110,6 +124,9 @@ pub fn before_send(store: &Store, session: &mut crate::assistant::Session) {
     }
     if !AiFeature::Browse.on(store, session.profile()) {
         session.drop_browsed();
+    }
+    if !AiFeature::Calendar.on(store, session.profile()) {
+        session.drop_events();
     }
 }
 
@@ -183,9 +200,64 @@ mod tests {
         settings::set_all_access(&store, Some(settings::Provider::ClaudeCli));
         assert!(!AiFeature::History.on(&store, p), "never with CLI all access (S17)");
         assert!(!AiFeature::Summary.on(&store, p), "never with CLI all access (S17)");
+        assert!(!AiFeature::Calendar.on(&store, p), "never with CLI all access (S17)");
         assert!(AiFeature::TidyTitles.on(&store, p), "Tidy Tab Titles runs with the CLI's tools off, as grouping does");
         AiFeature::TidyTitles.set(&store, p, false);
         assert!(!AiFeature::TidyTitles.on(&store, p));
+    }
+
+    #[test]
+    fn a_calendar_event_goes_only_while_its_switch_is_on_and_its_chat_is_never_saved() {
+        use crate::assistant::{ASK, Effect, Event, ProfileKind, Session, view};
+        let store = Store::open_in_memory().unwrap();
+        let p = store.create_profile("P", "uuid", false).unwrap().id;
+        store.set_profile_ai(p, true).unwrap();
+        AiFeature::Calendar.set(&store, p, true);
+        let me = Origin { profile: p, kind: ProfileKind::Normal, level: ShieldLevel::Standard };
+        let open = |_: &url::Url| ShieldLevel::Standard;
+        let event = Pill::Event { title: "Review".into(), text: "Title: Review".into() };
+        let asked = |s: &mut Session, question: &str, at: i64| {
+            before_send(&store, s);
+            let effects = s.send(question, ASK, at, me, true, open);
+            let Some(Effect::Start { id, request }) = effects.into_iter().next() else { panic!("sent") };
+            s.apply(Event::Chunk { id, text: "Bring the plan".into() });
+            s.apply(Event::Done { id });
+            request.user_message()
+        };
+        let mut s = Session::new(me, true).unwrap();
+        s.apply(Event::AddPill(Origin { level: ShieldLevel::Lockdown, ..me }, event.clone()));
+        assert!(!s.holds(&event), "never at Lockdown");
+        s.apply(Event::AddPill(me, event.clone()));
+        assert_eq!(view(&s).chips, ["Event 1: Review"]);
+        assert!(asked(&mut s, "Prepare me", 10_000).contains("Title: Review"));
+        assert!(s.save_with(&store, open).is_none() && store.chat_titles(p).unwrap().is_empty(), "events never reach the disk (S36)");
+        s.apply(Event::RemovePill(0));
+        AiFeature::Calendar.set(&store, p, false);
+        let sent = asked(&mut s, "And now?", 20_000);
+        assert!(!sent.contains("Review") && !sent.contains("Bring the plan"), "{sent}");
+        assert!(view(&s).rows.iter().filter(|r| r.text == "Bring the plan").count() == 1, "only the new answer is left");
+    }
+
+    #[test]
+    fn a_retried_question_about_an_event_is_forgotten_too() {
+        use crate::assistant::{ASK, Effect, Event, ProfileKind, Session, view};
+        let store = Store::open_in_memory().unwrap();
+        let p = store.create_profile("P", "uuid", false).unwrap().id;
+        let me = Origin { profile: p, kind: ProfileKind::Normal, level: ShieldLevel::Standard };
+        let open = |_: &url::Url| ShieldLevel::Standard;
+        let mut s = Session::new(me, true).unwrap();
+        let answer = |s: &mut Session, effects: Vec<Effect>| {
+            let Some(Effect::Start { id, .. }) = effects.into_iter().next() else { panic!("sent") };
+            s.apply(Event::Chunk { id, text: "At ten".into() });
+            s.apply(Event::Done { id });
+        };
+        let first = s.send("When?", ASK, 10_000, me, true, open);
+        answer(&mut s, first);
+        s.apply(Event::AddPill(me, Pill::Event { title: "Review".into(), text: "Title: Review".into() }));
+        let again = s.retry(20_000, me, true, open);
+        answer(&mut s, again);
+        before_send(&store, &mut s);
+        assert!(view(&s).rows.iter().all(|r| r.text != "At ten") && view(&s).chips.is_empty());
     }
 
     #[test]

@@ -6,5 +6,6 @@
 pub mod json_view;
 pub mod localhost;
 pub mod responsive;
+pub mod source;
 
 pub const SETTING: &str = "developer_tools";

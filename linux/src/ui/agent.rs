@@ -482,7 +482,7 @@ fn page_op(ui: Ui, run: u64, key: TabKey, op: Op) -> Option<Raw<TabKey>> {
     with(|a| match &op {
         Op::Script(..) => drop(a.scripts.insert(run, Wait::Script)),
         Op::Text(_) => drop(a.scripts.insert(run, Wait::Text)),
-        Op::Screenshot => drop(a.scripts.insert(run, Wait::Shot)),
+        Op::Screenshot(_) => drop(a.scripts.insert(run, Wait::Shot)),
         _ => {}
     });
     let steps = matches!(op, Op::Back | Op::Forward | Op::Reload);
@@ -501,7 +501,7 @@ fn page_op(ui: Ui, run: u64, key: TabKey, op: Op) -> Option<Raw<TabKey>> {
                 let body = engine::page_scripts::page_text_script(&page, MAX_TEXT_CHARS);
                 b.outbox.push((key, "agent", json!({ "seq": run, "body": body })));
             }
-            Op::Screenshot => b.outbox.push((key, "snapshot", json!({ "seq": run }))),
+            Op::Screenshot(width) => b.outbox.push((key, "snapshot", json!({ "seq": run, "width": width }))),
             Op::Open(_) | Op::Load(_) | Op::Follow(_) | Op::Close => {}
         }
     });

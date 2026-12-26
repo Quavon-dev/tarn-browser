@@ -39,6 +39,21 @@ pub(crate) const ITEMS: [Standard; 8] = [
     item(Role::Close, "Window", "Close", "performClose:", 'w', 0x0d),
 ];
 
+/// The editing action the item sending `action` stands for, `None` for a window's own items.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn edit_action(action: &str) -> Option<crate::runtime::EditAction> {
+    use crate::runtime::EditAction;
+    Some(match by_action(action)?.role {
+        Role::Undo => EditAction::Undo,
+        Role::Redo => EditAction::Redo,
+        Role::Cut => EditAction::Cut,
+        Role::Copy => EditAction::Copy,
+        Role::Paste => EditAction::Paste,
+        Role::SelectAll => EditAction::SelectAll,
+        Role::Minimize | Role::Close => return None,
+    })
+}
+
 pub(crate) fn by_action(action: &str) -> Option<&'static Standard> {
     ITEMS.iter().find(|i| i.action == action)
 }
@@ -216,6 +231,9 @@ mod tests {
         assert_eq!(keys.len(), ITEMS.len(), "no two items share an equivalent");
         assert_eq!(ITEMS.iter().filter(|i| i.separator_before).map(|i| i.title).collect::<Vec<_>>(), ["Cut"]);
         assert_eq!(by_action("copy:").map(|i| i.role), Some(Role::Copy));
+        assert_eq!(ITEMS.iter().filter(|i| edit_action(i.action).is_some()).count(), 6);
+        assert_eq!(edit_action("redo:"), Some(crate::runtime::EditAction::Redo));
+        assert_eq!(edit_action("performClose:"), None);
         assert_eq!(by_action("terminate:"), None);
     }
 

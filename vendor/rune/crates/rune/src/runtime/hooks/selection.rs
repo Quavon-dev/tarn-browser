@@ -88,7 +88,7 @@ pub(in crate::runtime) struct SelectionHooks {
         )
     ))]
     pub(in crate::runtime) serve_primary: fn(&mut RuntimeCore, &mut dyn AppDriver),
-    #[cfg(any(target_os = "ios", target_os = "windows", test))]
+    #[cfg(any(target_os = "ios", target_os = "macos", target_os = "windows", test))]
     #[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
     pub(in crate::runtime) can_perform_selection_edit_action:
         fn(&RuntimeCore, crate::runtime::field_menu::EditAction) -> bool,
@@ -99,7 +99,7 @@ pub(in crate::runtime) struct SelectionHooks {
 
 static SELECTION_HOOK: HookSlot<SelectionHooks> = HookSlot::new();
 
-#[cfg(any(target_os = "ios", target_os = "windows", test))]
+#[cfg(any(target_os = "ios", target_os = "macos", target_os = "windows", test))]
 fn can_perform_selection_edit_action_impl(
     rt: &RuntimeCore,
     action: crate::runtime::field_menu::EditAction,
@@ -187,7 +187,7 @@ fn register_selection_cold() {
             )
         ))]
         serve_primary: RuntimeCore::serve_primary_impl,
-        #[cfg(any(target_os = "ios", target_os = "windows", test))]
+        #[cfg(any(target_os = "ios", target_os = "macos", target_os = "windows", test))]
         can_perform_selection_edit_action: can_perform_selection_edit_action_impl,
         #[cfg(any(target_os = "ios", target_os = "windows", test))]
         perform_selection_edit_action: perform_selection_edit_action_impl,
@@ -524,7 +524,7 @@ impl RuntimeCore {
         }
     }
 
-    #[cfg(any(target_os = "ios", target_os = "windows", test))]
+    #[cfg(any(target_os = "ios", target_os = "macos", target_os = "windows", test))]
     #[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
     #[inline]
     pub(super) fn can_perform_selection_edit_action(

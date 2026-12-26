@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use browser_core::backdrop::{Paint, Prim};
 use browser_core::onboarding::import_step::Kind;
 use browser_core::onboarding::tour::{
-    self, Block, Bring, EVERY_DETAIL, Look, LookColours, Proceed, SAMPLE_HOST, SAMPLE_LABEL, SAMPLE_PAGE, SAMPLE_PICTURE, START_FRESH, Scene, WORDMARK,
+    self, ARTICLE as PAGE, Bring, EVERY_DETAIL, Look, LookColours, Proceed, SAMPLE_LABEL, START_FRESH, Scene, WORDMARK, article_svg,
 };
 use browser_core::onboarding::{self as setup, Client, Follow, Source, glide, lake};
 use gpui::{
@@ -33,7 +33,6 @@ const RECOLOUR: Duration = Duration::from_millis(1200);
 const CARD_TURNS: (f32, f32) = (2.6, 5.6);
 /// The sample article: where it sits on the stage, its size and the frames of its blocks leaving.
 const PAGE_AT: (f32, f32) = (560., 130.);
-const PAGE: (u32, u32) = (420, 400);
 const PAGE_MARGIN: u32 = 24;
 const PAGE_FRAMES: usize = 12;
 /// When the blocks start to leave after the scene opens, apart from each other, and how long each takes.
@@ -759,88 +758,6 @@ fn looks(s: &Setup, shown: Look, p: Paints, cx: &mut Context<Browser>) -> AnyEle
         .into_any_element()
 }
 
-/// The sample article as SVG at `gone`, how far each blocked block has left, from 0 to 1.
-fn article_svg(gone: [f32; 2]) -> String {
-    let (w, h) = PAGE;
-    let esc = |t: &str| t.replace('&', "&amp;").replace('<', "&lt;");
-    let mut out = format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}"><defs><clipPath id="page"><rect width="{w}" height="{h}" rx="14"/></clipPath><pattern id="stripes" width="16" height="16" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="8" height="16" fill="#eceae6"/><rect x="8" width="8" height="16" fill="#e6e3de"/></pattern><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">{}</linearGradient></defs><g clip-path="url(#page)"><rect width="{w}" height="{h}" fill="#fbfaf8"/><rect y="33" width="{w}" height="1" fill="#eeeeee"/>"##,
-        SAMPLE_PICTURE.iter().map(|(at, c)| format!(r##"<stop offset="{at}" stop-color="#{c:06x}"/>"##)).collect::<String>()
-    );
-    for ix in 0..3 {
-        out += &format!(r##"<circle cx="{}" cy="17" r="3.5" fill="#e3e1dd"/>"##, 15.5 + ix as f32 * 13.);
-    }
-    let host_w = SAMPLE_HOST.len() as f32 * 5.6 + 20.;
-    out += &format!(
-        r##"<rect x="61" y="7.5" width="{host_w}" height="19" rx="6" fill="#f1efeb"/><text x="71" y="21" font-family="SF Pro Text, Helvetica Neue, sans-serif" font-size="11" fill="#8a93a0">{}</text>"##,
-        SAMPLE_HOST
-    );
-    let wrap = |text: &str, per_line: usize| {
-        let mut lines: Vec<String> = vec![String::new()];
-        for word in text.split(' ') {
-            let line = lines.last_mut().expect("one line at least");
-            if !line.is_empty() && line.len() + 1 + word.len() > per_line {
-                lines.push(word.to_owned());
-            } else {
-                if !line.is_empty() {
-                    line.push(' ');
-                }
-                line.push_str(word);
-            }
-        }
-        lines
-    };
-    let serif = "New York, Georgia, serif";
-    let (mut y, mut gap, mut blocked) = (54., 0., 0);
-    for block in SAMPLE_PAGE {
-        match block {
-            Block::Picture { height } => {
-                out += &format!(r##"<rect x="24" y="{y}" width="372" height="{height}" rx="8" fill="url(#sky)"/>"##);
-                y += f32::from(height);
-                gap = 14.;
-            }
-            Block::Title(text) => {
-                y += gap;
-                for line in wrap(text, 31) {
-                    out += &format!(
-                        r##"<text x="24" y="{}" font-family="{serif}" font-size="22" font-weight="bold" fill="#1d2430">{}</text>"##,
-                        y + 20.,
-                        esc(&line)
-                    );
-                    y += 26.4;
-                }
-                gap = 10.;
-            }
-            Block::Paragraph(text) => {
-                y += gap;
-                for line in wrap(text, 62) {
-                    out += &format!(r##"<text x="24" y="{}" font-family="{serif}" font-size="12.5" fill="#4a5260">{}</text>"##, y + 14.5, esc(&line));
-                    y += 20.;
-                }
-                gap = 9.;
-            }
-            Block::Blocked { marker, height } => {
-                let t = gone[blocked.min(1)];
-                blocked += 1;
-                let eased = ease_in_out(t);
-                let margin = 12. * (1. - eased);
-                y += gap.max(margin);
-                let shown = f32::from(height) * (1. - eased);
-                let opacity = (1. - t / (0.5 / 0.7)).max(0.);
-                if shown > 0.5 {
-                    out += &format!(
-                        r##"<g opacity="{opacity}"><svg x="24" y="{y}" width="372" height="{shown}"><rect width="372" height="{shown}" rx="8" fill="url(#stripes)"/><text x="186" y="{}" text-anchor="middle" font-family="SF Pro Text, Helvetica Neue, sans-serif" font-size="10" font-weight="bold" letter-spacing="1.2" fill="#000000" fill-opacity="0.35">{marker}</text></svg></g>"##,
-                        f32::from(height) / 2. + 3.5 - (f32::from(height) - shown) / 2.
-                    );
-                }
-                y += shown;
-                gap = margin;
-            }
-        }
-    }
-    out + "</g></svg>"
-}
-
 /// When each blocked block leaves, frame `ix` of `PAGE_FRAMES` catches them.
 fn gone_at(ix: usize) -> [f32; 2] {
     let (_, apart, length) = BLOCKS_LEAVE;
@@ -1297,10 +1214,7 @@ mod tests {
 
     #[test]
     fn the_sample_article_draws_and_its_blocks_leave() {
-        let (before, after) = (article_svg([0., 0.]), article_svg([1., 1.]));
-        assert!(before.contains("ADVERTISEMENT") && before.contains("SPONSORED"));
-        assert!(!after.contains("ADVERTISEMENT") && !after.contains("SPONSORED"));
-        assert!(resvg::usvg::Tree::from_str(&before, &resvg::usvg::Options::default()).is_ok());
+        assert!(resvg::usvg::Tree::from_str(&article_svg([0., 0.]), &resvg::usvg::Options::default()).is_ok());
         assert_eq!((gone_at(0), gone_at(PAGE_FRAMES)), ([0., 0.], [1., 1.]));
         let frame = article_frame(PAGE_FRAMES).expect("the article projects");
         assert_eq!(frame.width(), (PAGE.0 + 2 * PAGE_MARGIN) * 2);

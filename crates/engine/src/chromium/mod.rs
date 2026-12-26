@@ -3,7 +3,7 @@
 
 #[cfg(target_os = "macos")]
 pub(crate) mod cookies;
-#[cfg(windows)]
+#[cfg(not(target_os = "macos"))]
 #[path = "cookies_windows.rs"]
 pub(crate) mod cookies;
 #[cfg(target_os = "macos")]
@@ -20,11 +20,18 @@ mod data {
 }
 pub(crate) mod downloads;
 pub(crate) mod filter;
-pub(crate) mod jar;
+pub mod jar;
+pub(crate) mod launch;
 pub(crate) mod location;
+#[cfg(target_os = "linux")]
+mod offscreen;
 #[cfg(windows)]
 mod pump_windows;
+#[cfg(any(target_os = "macos", windows))]
 pub(crate) mod runtime;
+pub(crate) mod shared;
+pub(crate) mod tarn;
+#[cfg(any(target_os = "macos", windows))]
 pub(crate) mod view;
 #[cfg(target_os = "macos")]
 mod zone;
@@ -40,15 +47,25 @@ pub(crate) use filter::{drop_shield, set_shield_for, shield_for, take_blocked_fo
 pub use filter::{set_cert_exceptions, set_extension_rules, set_shield};
 #[cfg(windows)]
 pub(crate) use filter::{set_cert_exceptions_for, set_extension_rules_for};
+pub use launch::{set_google_time_check, set_passkeys_at_start};
+#[cfg(target_os = "linux")]
+pub(crate) use offscreen::{after, offer_from_inspector, refuse_shell_download};
 #[cfg(windows)]
 pub use pump_windows::open_next_window_inactive;
 #[cfg(windows)]
 pub(crate) use pump_windows::{Watch, unwatch, watch};
+#[cfg(windows)]
+pub(crate) use runtime::after;
+#[cfg(target_os = "macos")]
+pub use runtime::after;
 #[cfg(target_os = "macos")]
 pub use runtime::renderer_helper;
+#[cfg(any(target_os = "macos", windows))]
+pub use runtime::shutdown;
 #[cfg(windows)]
 pub use runtime::{prepare_browser_process, set_sandbox_info, subprocess};
-pub use runtime::{set_google_time_check, set_passkeys_at_start, shutdown};
+#[cfg(any(target_os = "macos", windows))]
+pub(crate) use view::{offer_from_inspector, refuse_shell_download};
 #[cfg(target_os = "macos")]
 pub use zone::register_early_malloc_zone;
 
@@ -94,9 +111,11 @@ pub fn set_root(root: &std::path::Path) {
     runtime::set_root(root);
 }
 
+#[cfg(any(target_os = "macos", windows))]
 pub use view::{EditCommand, WebView};
 
 /// Whether Chromium could not start in this run, as without its framework in the bundle.
+#[cfg(any(target_os = "macos", windows))]
 pub fn failed() -> bool {
     runtime::failed()
 }

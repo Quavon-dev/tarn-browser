@@ -8,6 +8,8 @@ impl Browser {
         if self.in_main(window, cx, move |b, window, cx| b.open_command(mode, window, cx)) {
             return;
         }
+        self.float = None;
+        self.layout_changed();
         self.new_tab_group = None;
         self.overlay_exit = None;
         self.shortcuts_open = false;
@@ -88,6 +90,7 @@ impl Browser {
         let covered = field || self.shortcuts_open || self.deck.is_some() || self.easels.is_some();
         self.launcher_from = None;
         self.actions_page = None;
+        self.start_listed = false;
         self.rejected = 0;
         self.close_inline(cx);
         self.overlay_exit = None;
@@ -122,6 +125,11 @@ impl Browser {
         self.card_open() || self.reader_shown()
     }
 
+    /// An overlay, or a card floating over the page, which stays in view.
+    pub(crate) fn covered(&self) -> bool {
+        self.overlay_open() || self.float.is_some()
+    }
+
     /// An overlay other than the reader.
     pub(crate) fn card_open(&self) -> bool {
         (self.command_mode.is_some() && !self.inline_editing())
@@ -135,7 +143,17 @@ impl Browser {
         self.reader.as_ref().is_some_and(|r| self.model.active == Some(r.key))
     }
 
+    /// Lists what the start page's empty field offers, which it does only when asked.
+    pub(crate) fn list_start(&mut self, cx: &mut Context<Self>) {
+        self.start_listed = true;
+        self.update_suggestions(cx);
+        self.select_suggestion_at(0, cx);
+    }
+
     pub(crate) fn select_suggestion(&mut self, forward: bool, cx: &mut Context<Self>) {
+        if forward && self.suggestions.is_empty() && self.model.active.is_none() && crate::themes::floating_start() {
+            return self.list_start(cx);
+        }
         self.select_suggestion_at(suggest::step_selection(self.selected, self.suggestions.len(), forward), cx);
     }
 
@@ -204,7 +222,7 @@ impl Browser {
         ranked.chain(extensions).collect()
     }
 
-    pub(super) fn update_suggestions(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn update_suggestions(&mut self, cx: &mut Context<Self>) {
         self.suggest(None, cx);
     }
 
@@ -332,6 +350,18 @@ impl Browser {
             Some(CommandMode::FindInTabs) => return self.find_in_tabs(query, cx),
             Some(CommandMode::Snippets) => return self.snippet_rows(&query, cx),
             _ => {}
+        }
+        let untouched = self.command_mode == Some(CommandMode::Current)
+            && self.command_floats(cx)
+            && self.active_view().and_then(|v| v.url()).is_some_and(|u| u.as_str() == query);
+        let query = if untouched { String::new() } else { query };
+        self.start_listed &= query.is_empty();
+        if query.is_empty() && self.model.active.is_none() && crate::themes::floating_start() && !self.start_listed {
+            self.suggestions.clear();
+            self.selected = usize::MAX;
+            self.suggested = Some((query, None));
+            cx.notify();
+            return;
         }
         let site = self.site();
         let state = self.palette_state();
@@ -661,6 +691,7 @@ impl Browser {
             Target::Input(Input::Search(u)) => u.clone(),
             Target::Input(Input::External(u)) => {
                 self.pending_external = Some(PendingExternal { tab: None, origin: None, url: u.clone() });
+                self.reader = None;
                 self.layout_changed();
                 self.close_command(window, cx);
                 return;
@@ -731,6 +762,15 @@ impl Browser {
             engine::open_external(&pending.url);
         }
         cx.notify();
+    }
+
+    /// Esc puts away the page's notice and error; false when it shows neither.
+    pub(crate) fn dismiss_notice(&mut self, cx: &mut Context<Self>) -> bool {
+        let shown = self.model.active.and_then(|k| self.pages.get(&k)).is_some_and(|p| p.notice.is_some() || p.error.is_some());
+        if shown {
+            self.dismiss_error(cx);
+        }
+        shown
     }
 
     pub fn dismiss_error(&mut self, cx: &mut Context<Self>) {

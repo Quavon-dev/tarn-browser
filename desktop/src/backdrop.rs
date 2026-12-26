@@ -5,22 +5,83 @@
 //! memory only.
 
 use std::cell::{Cell, RefCell};
+use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
 use browser_core::backdrop::{CELL, Input, Paint, Prim, Rect, Scene, Stage, feather_steps};
 use browser_core::effects::{self, Clock, Effect, Style};
-use rune::{Color, El, Shape, ShapeGradient as Gradient, TextStyle, Tx, el, text};
+use browser_core::floating;
+use browser_core::pages::{self, Ground};
+use browser_core::theme::Tokens;
+use rune::{Color, El, Pixels, Shape, ShapeGradient as Gradient, TextStyle, Tx, el, text};
 
-use crate::design::{Palette, radius};
+use crate::design::{Palette, radius, size};
+use crate::library::Shelf;
 use crate::state::State;
 
 /// The height of the search row, which flames and aurora rise from.
-const SEARCH_ROW: f32 = 48.0;
+const SEARCH_ROW: f32 = size::SEARCH;
+/// Longest side of the lake drawn at once, before the sharp one is there.
+const SKETCH: u32 = 320;
 /// A glyph's width in the system's monospace font, per point of its size.
 const ADVANCE: f32 = if cfg!(target_os = "macos") { 0.618 } else { 0.6 };
 
 /// Where the pointer is, and the last click with when it came.
 type Pointer = (Option<(f32, f32)>, Option<((f32, f32), Instant)>);
+
+/// How the user's backdrop shows: as on the start page, or quietly behind the words of a page.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Shows {
+    Full,
+    Quiet,
+}
+
+/// What a picture was made from: its SVG and its longest side in pixels.
+type PictureKey = (String, u32);
+
+/// A picture as drawn, and the one being drawn on a thread of its own.
+#[derive(Default)]
+struct Drawing {
+    drawn: Option<(PictureKey, Pixels)>,
+    next: Option<(PictureKey, Receiver<Option<Pixels>>)>,
+}
+
+impl Drawing {
+    /// Takes in what was drawn, and has `svg` drawn next; true once there is something new to show.
+    fn poll(&mut self, svg: Option<(String, u32)>, waker: Option<rune::Waker>) -> bool {
+        let mut came = false;
+        if let Some((key, answer)) = self.next.take() {
+            let Ok(pixels) = answer.try_recv() else {
+                self.next = Some((key, answer));
+                return false;
+            };
+            // One that failed is not drawn again; the sketch stays.
+            let sketch = self.drawn.take().map(|(_, p)| p);
+            self.drawn = pixels.or(sketch).map(|p| (key, p));
+            came = true;
+        }
+        let Some(key) = svg.filter(|key| self.drawn.as_ref().is_none_or(|(drawn, _)| drawn != key)) else { return came };
+        let first = self.drawn.is_none();
+        if first {
+            self.drawn = raster(&key.0, SKETCH).map(|p| ((String::new(), 0), p));
+        }
+        let (send, answer) = channel();
+        let (svg, side) = key.clone();
+        std::thread::spawn(move || {
+            send.send(raster(&svg, side)).ok();
+            if let Some(wake) = waker {
+                wake();
+            }
+        });
+        self.next = Some((key, answer));
+        first || came
+    }
+}
+
+pub(crate) fn raster(svg: &str, side: u32) -> Option<Pixels> {
+    let (w, h, rgba) = rune::image::svg_rgba(svg.as_bytes(), side).ok()?;
+    Some(Pixels::from_rgba(w, h, rgba))
+}
 
 #[derive(Default)]
 pub struct Backdrop {
@@ -33,10 +94,14 @@ pub struct Backdrop {
     woke: Option<Instant>,
     held: (usize, bool),
     input: Pointer,
-    /// The backdrop and the search field, in window points.
+    /// The backdrop, in window points.
     area: Cell<[f32; 4]>,
-    card: Cell<[f32; 4]>,
+    pub page: Cell<[f32; 4]>,
+    lake: Drawing,
+    /// The ground of the page that shows in place of a web page, and which one it is.
+    ground: (Option<Ground>, Drawing),
     pub focused: Cell<bool>,
+    pub system_still: Cell<bool>,
 }
 
 /// A filled rectangle; a radial gradient runs to a circle's edge or a rectangle's corner.
@@ -62,7 +127,7 @@ fn cell(px: f32) -> TextStyle {
 }
 
 /// The prims in order: vector shapes together, each line of text as an element of its own.
-fn paint(prims: Vec<Prim>, size: [f32; 2], ground: Color) -> Vec<El> {
+pub(crate) fn paint(prims: Vec<Prim>, size: [f32; 2], ground: Color) -> Vec<El> {
     let layer = |shape: Shape| el().absolute(0.0, 0.0).size(size[0], size[1]).shape(shape);
     let mut out = Vec::new();
     let mut shape = Shape::new();
@@ -91,26 +156,93 @@ fn paint(prims: Vec<Prim>, size: [f32; 2], ground: Color) -> Vec<El> {
 impl State {
     /// Whether nothing may move: the user's choice here or in the system.
     pub fn still(&self) -> bool {
-        self.prefs.reduce_motion || engine::reduce_motion()
+        self.prefs.reduce_motion || self.backdrop.system_still.get()
     }
 
-    /// The backdrop while the start page is what shows.
+    fn start_page_alone(&self) -> bool {
+        self.library.shelf.is_none() && self.tools.deck.is_none() && self.setup_shown().is_none() && self.on_start_page()
+    }
+
+    fn backdrop_shows(&self) -> Option<Shows> {
+        if self.start_page_alone() {
+            return Some(Shows::Full);
+        }
+        let shelf = self.library.shelf.filter(|_| !self.shows_pane());
+        if self.ground().is_some() || shelf.is_none() && !self.shows_pane() {
+            return None;
+        }
+        let quiet = shelf != Some(Shelf::Import) || self.shows_empty_shelf();
+        let plain = self.shown_theme(self.drawn_dark.get()).active.parsed.tokens.outlined();
+        if quiet { (!plain).then_some(Shows::Quiet) } else { Some(Shows::Full) }
+    }
+
+    /// The backdrop while one shows.
     fn scene(&self) -> Option<Scene> {
-        let bare = self.library.shelf.is_some() || self.setup.is_some() || !self.on_start_page();
-        Some(self.shown_theme(self.drawn_dark.get()).scene.clone()).filter(|s| !bare && !s.layers.is_empty())
+        Some(self.shown_theme(self.drawn_dark.get()).scene.clone()).filter(|s| !s.layers.is_empty() && self.backdrop_shows().is_some())
     }
 
-    /// Where the search field lies, which the backdrop dims around.
-    pub fn place_search(&mut self, r: [f32; 4]) {
-        self.backdrop.card.set(r);
+    /// Whether `scene` moves where it shows: not behind a list.
+    fn animates(&self, scene: &Scene) -> bool {
+        !self.still() && scene.moves() && (self.backdrop_shows() == Some(Shows::Full) || self.shows_empty_shelf())
+    }
+
+    pub fn shows_lake(&self) -> bool {
+        self.backdrop_shows() == Some(Shows::Full) && self.shown_theme(self.drawn_dark.get()).lake
+    }
+
+    fn shows_empty_shelf(&self) -> bool {
+        !self.shows_pane()
+            && match self.library.shelf {
+                None => false,
+                Some(Shelf::Notes) if self.shows_notebook() => false,
+                Some(Shelf::Snippets) if self.lists_snippets() => false,
+                Some(Shelf::History) => self.shelf_is_bare(),
+                _ => matches!(&self.library.rows[..], [crate::library::Row::Note(_)]),
+            }
+    }
+
+    /// The ground under what shows in place of a web page, where that is not the backdrop.
+    pub fn ground(&self) -> Option<Ground> {
+        if self.shows_pane() || self.shows_empty_shelf() {
+            return None;
+        }
+        if let Some(shelf) = self.library.shelf {
+            return shelf.ground();
+        }
+        if self.setup_shown().is_some() {
+            return None;
+        }
+        self.reading().then_some(Ground::Page)
+    }
+
+    /// Draws the lake, or the ground of the page shown, for the window's size and theme; true once a
+    /// new one is there to show.
+    pub fn poll_lake(&mut self, scale: f32) -> bool {
+        let (dark, size) = (self.drawn_dark.get(), self.size());
+        let shown = self.shown_theme(dark);
+        let t = &shown.active.parsed.tokens;
+        let of = |draw: &dyn Fn(f32, f32) -> Option<String>| size.and_then(|[w, h]| Some((draw(w, h)?, (w.max(h) * scale).round() as u32)));
+        let lake = (shown.lake && self.backdrop_shows().is_some()).then(|| of(&|w, h| floating::lake(t, !dark, w, h))).flatten();
+        let kind = self.ground();
+        let ground = kind.and_then(|kind| of(&|w, h| pages::ground(kind, t, !dark, shown.plain, w, h)));
+        let (b, waker) = (&mut self.backdrop, &self.engine.waker);
+        if b.ground.0 != kind || ground.is_none() {
+            b.ground = (kind, Drawing::default());
+        }
+        b.lake.poll(lake, waker.clone()) | b.ground.1.poll(ground, waker.clone())
+    }
+
+    #[cfg(test)]
+    pub fn lake_is_due(&self) -> bool {
+        self.backdrop.lake.next.is_some()
     }
 
     pub fn has_backdrop(&self) -> bool {
-        self.scene().is_some()
+        self.backdrop_shows() == Some(Shows::Full) && self.scene().is_some()
     }
 
     fn search_style(&self) -> Option<Style> {
-        let shown = self.command.is_some() || (self.on_start_page() && self.library.shelf.is_none() && self.setup.is_none());
+        let shown = self.command.is_some() || self.start_page_alone();
         Some(self.shown_theme(self.drawn_dark.get()).effect).filter(|e| shown && e.kind != Effect::None)
     }
 
@@ -128,7 +260,7 @@ impl State {
             (b.held, b.woke) = (held, Some(now));
         }
         let awake = b.focused.get() && b.woke.is_some_and(|at| effects::awake(now.duration_since(at)));
-        let period = [self.scene().filter(Scene::moves).map(|s| s.period()), self.search_style().map(|e| Duration::from_secs_f32(1.0 / e.kind.fps()))];
+        let period = [self.scene().filter(|s| self.animates(s)).map(|s| s.period()), self.search_style().map(|e| Duration::from_secs_f32(1.0 / e.kind.fps()))];
         let Some(period) = period.into_iter().flatten().min().filter(|_| awake && !self.still()) else {
             self.backdrop.clock.tick(now, false);
             self.backdrop.drawn = None;
@@ -144,20 +276,65 @@ impl State {
     }
 }
 
-/// The backdrop, to lie behind the start page's other children.
-pub fn view(s: &State, p: &Palette) -> Option<El> {
-    let scene = s.scene()?;
+/// The lake over the whole window, under the sidebar's glass too.
+pub fn lake(s: &State) -> Option<El> {
+    let dark = s.drawn_dark.get();
+    s.backdrop_shows().filter(|_| s.shown_theme(dark).lake)?;
+    let (_, pixels) = s.backdrop.lake.drawn.as_ref()?;
+    let lake = el().key("lake").a11y_hidden().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).pixels_fit(pixels, rune::SurfaceFit::Stretch);
+    Some(lake.children(veil(s, |t| floating::lake_colours(t, !dark))))
+}
+
+/// The page's own colour over a backdrop in `colours`, so that words read on it.
+fn veil(s: &State, colours: impl Fn(&Tokens) -> Vec<u32>) -> Option<El> {
+    s.backdrop_shows().filter(|shows| *shows == Shows::Quiet)?;
+    let dark = s.drawn_dark.get();
+    let shown = s.shown_theme(dark);
+    let t = &shown.active.parsed.tokens;
+    let [top, foot] = pages::behind_words(t, !dark, &colours(t)).map(|shows| Color::srgba(t.page | 0xff).alpha(1.0 - shows));
+    Some(el().key("veil").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).gradient(top, foot))
+}
+
+/// What lies under the whole window: the ground of the page shown, from its top colour to its bottom
+/// one, or a picture of it. A start page's backdrop stands on the theme's own.
+pub fn ground(s: &State, p: &Palette) -> ([Color; 2], Option<El>) {
+    let dark = s.drawn_dark.get();
+    let shown = s.shown_theme(dark);
+    let Some(kind) = s.ground() else {
+        let behind = shown.active.parsed.tokens.backdrop;
+        let own = [behind.from, behind.to].map(|c| Color::srgba(c | 0xff));
+        return (if s.has_backdrop() { own } else { [p.card; 2] }, None);
+    };
+    let pixels = s.backdrop.ground.1.drawn.as_ref().filter(|_| s.backdrop.ground.0 == Some(kind));
+    let picture =
+        pixels.map(|(_, px)| el().key("page-scenery").a11y_hidden().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).pixels_fit(px, rune::SurfaceFit::Stretch));
+    ([Color::srgba(kind.stops(&shown.active.parsed.tokens, !dark, shown.plain)[0].1); 2], picture)
+}
+
+/// How far down the start page its search field, `tall` with what it lists, begins: just below the
+/// lake's shore, or higher where the list would not fit.
+pub fn search_top(s: &State, tall: f32) -> f32 {
+    let [_, y, _, h] = s.backdrop.page.get();
+    let window = y + h;
+    (window * floating::SHORE + size::SEARCH / 2.0).min(window - tall - radius::float()).max(y + radius::float()) - y
+}
+
+/// The backdrop, over the whole `window` and under the sidebar's glass too, or in the page
+/// alone: a picture standing in the middle would be cut at the sidebar.
+pub fn view(s: &State, window: bool) -> Option<El> {
+    let scene = s.scene().filter(|scene| scene.stands() != window)?;
     let b = &s.backdrop;
-    let [x, y, w, h] = b.area.get();
-    let (still, strength, reacts) = (s.still(), scene.strength(), scene.takes_input(s.still()));
-    let [cx, cy, cw, ch] = b.card.get();
-    let card = if cw > 0.0 { Rect::new(cx - x, cy - y, cw, ch) } else { Rect::default() };
+    let [_, _, w, h] = b.area.get();
+    let still = !s.animates(&scene);
+    let reacts = scene.takes_input(still);
+    // The field is glass or solid, so nothing around it is dimmed.
+    let card = Rect::default();
     let mut kept = b.stage.borrow_mut();
     if kept.as_ref().is_none_or(|stage| *stage.scene() != scene) {
         *kept = Some(Stage::new(scene.clone()));
     }
     let prims = match kept.as_mut() {
-        Some(stage) if still || !scene.moves() => stage.still((w, h), card),
+        Some(stage) if still => stage.still((w, h), card),
         Some(stage) => {
             let (pointer, click) = b.input;
             let input = Input { pointer, click: click.map(|(at, when)| (at, when.elapsed().as_secs_f32())) };
@@ -179,7 +356,8 @@ pub fn view(s: &State, p: &Palette) -> Option<El> {
             // The next frame is drawn when it is due, not for every move.
             tx.live_only();
         })
-        .child(whole().opacity(strength).children(paint(prims, [w, h], p.card)));
+        .child(whole().children(paint(prims, [w, h], Color::TRANSPARENT)))
+        .children(veil(s, |t| scene.colours(t)));
     if reacts {
         ground = ground
             .on_hover_change(|s: &mut State, inside: bool, _: &mut Tx| {
@@ -197,9 +375,13 @@ pub fn view(s: &State, p: &Palette) -> Option<El> {
     Some(ground)
 }
 
-/// The search field with the search bar effect around it; the field alone without one.
-pub fn around(s: &State, p: &Palette, card: El) -> El {
+/// The search field with the search bar effect around it; the field alone without one, and in the
+/// same place without the effect while it does not `show`.
+pub fn around(s: &State, p: &Palette, card: El, show: bool) -> El {
     let Some(style) = s.search_style() else { return card };
+    if !show {
+        return rune::col().key("search-around").child(card);
+    }
     let t = if s.still() { effects::STILL } else { style.clock(s.backdrop.elapsed) };
     let (side, rise) = effects::reach(style.kind, SEARCH_ROW);
     let accent = crate::design::packed(p.accent);
@@ -210,7 +392,7 @@ pub fn around(s: &State, p: &Palette, card: El) -> El {
     };
     let dots = el().key("search-effect").a11y_hidden().pin(Some(-side), Some(-rise), Some(-side), Some(-side)).shape_with(move |[w, h], _| {
         let (w, h) = (w - 2.0 * side, if style.kind.around_card() { h - rise - side } else { SEARCH_ROW });
-        let frame = effects::frame(&style, w, h, radius::FLOAT, t);
+        let frame = effects::frame(&style, w, h, radius::SEARCH, t);
         frame.iter().enumerate().filter(|(_, d)| d.alpha > 0.01).fold(Shape::new(), |shape, (i, d)| {
             let [r, g, b] = part(style.color(i).unwrap_or(accent));
             let ((glow, a), glint) = effects::shade(d, (r, g, b));
@@ -230,8 +412,8 @@ pub fn around(s: &State, p: &Palette, card: El) -> El {
     let mut out = rune::col().key("search-around").child(dots);
     if style.kind == Effect::Glow {
         let ring = Color::srgba(style.color(0).unwrap_or(accent)).alpha(0.55 * style.pulse(t));
-        out = out.child(el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).radius(radius::FLOAT).shadow(0.0, 2.0 * effects::GLOW_BLUR, ring));
+        out = out.child(el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).radius(radius::SEARCH).shadow(0.0, 2.0 * effects::GLOW_BLUR, ring));
     }
     // An opaque copy of the ground keeps the effect from showing through behind the text.
-    out.child(el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).radius(radius::FLOAT).fill(p.card)).child(card)
+    out.child(el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).radius(radius::SEARCH).fill(p.card)).child(card)
 }

@@ -1,32 +1,61 @@
 // SPDX-FileCopyrightText: The Tarn contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", windows, feature = "chromium"))]
 use std::cell::RefCell;
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", windows, feature = "chromium"))]
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", windows, feature = "chromium"))]
 use std::sync::atomic::{AtomicU64, Ordering};
+
+/// Why a page's download over `view_policy::DOWNLOAD_BURST` is refused.
+pub const TOO_MANY: &str = "Too many downloads from this page; blocked.";
+
+/// Where a download that failed may be tried again from: a plain GET of a web address, without its
+/// credentials. A form's answer would send the form again.
+pub fn retry_url(method: &str, url: Option<&url::Url>) -> Option<url::Url> {
+    let url = url.filter(|u| method.eq_ignore_ascii_case("GET") && matches!(u.scheme(), "http" | "https"))?;
+    crate::view_policy::without_credentials(url.as_str()).parse().ok()
+}
+
+/// Why a Chromium download stopped, from its `DownloadInterruptReason`.
+pub fn interrupted(reason: i32) -> &'static str {
+    match reason {
+        2 | 11 => "Tarn may not save to the Downloads folder.",
+        3 => "There is not enough space on the disk.",
+        5 => "The file’s name is too long.",
+        6 => "The file is too large for the disk.",
+        7 => "The system found malware in the file.",
+        1..=19 => "The file could not be saved.",
+        21 => "The connection timed out.",
+        20..=29 | 37 => "The connection was lost.",
+        34 | 36 => "The site did not allow this download.",
+        35 => "The site’s certificate is not valid.",
+        33 => "The site does not have this file.",
+        30..=39 => "The site stopped the download.",
+        _ => "The download did not finish.",
+    }
+}
 
 /// Below NAME_MAX (255) so `unique_path` can still add a " (n)" suffix.
 const MAX_NAME_BYTES: usize = 240;
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", windows, feature = "chromium"))]
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
 /// A download the shell started (`WebView::download`): the file name it asked for, and who
 /// learns the download's id once it saves, or why it did not.
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", windows, feature = "chromium"))]
 pub(crate) struct Requested {
     name: Option<String>,
     started: Option<Started>,
 }
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", windows, feature = "chromium"))]
 type Started = Box<dyn FnOnce(Result<u64, String>)>;
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", windows, feature = "chromium"))]
 impl Requested {
     pub(crate) fn new(name: Option<&str>, started: impl FnOnce(Result<u64, String>) + 'static) -> Self {
         Requested { name: name.map(str::to_owned), started: Some(Box::new(started)) }
@@ -43,7 +72,7 @@ impl Requested {
     }
 }
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", windows, feature = "chromium"))]
 impl Drop for Requested {
     fn drop(&mut self) {
         if let Some(started) = self.started.take() {
@@ -53,12 +82,12 @@ impl Drop for Requested {
 }
 
 /// A download id unique in the process, so a WebKit and a Chromium download never share one.
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", windows, feature = "chromium"))]
 pub(crate) fn next_id() -> u64 {
     NEXT_ID.fetch_add(1, Ordering::Relaxed)
 }
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", windows, feature = "chromium"))]
 thread_local! {
     /// Destinations handed to downloads that have not finished, across all profiles and engines.
     static RESERVED: RefCell<HashSet<PathBuf>> = RefCell::new(HashSet::new());
@@ -66,7 +95,7 @@ thread_local! {
 
 /// A free path for `name` in `dir`, held for one download until `release`, so two downloads
 /// that have not created their files yet never get the same one, whichever engine saves them.
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", windows, feature = "chromium"))]
 pub(crate) fn reserve(dir: &Path, name: &str) -> PathBuf {
     RESERVED.with_borrow_mut(|reserved| {
         let path = free_path(dir, name, |p| reserved.contains(p));
@@ -75,7 +104,7 @@ pub(crate) fn reserve(dir: &Path, name: &str) -> PathBuf {
     })
 }
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", windows, feature = "chromium"))]
 pub(crate) fn release(path: &Path) {
     RESERVED.with_borrow_mut(|r| r.remove(path));
 }
@@ -447,6 +476,26 @@ impl<D, R> Transfer<D, R> {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn only_a_plain_web_get_can_be_tried_again() {
+        let retry = |method, url: &str| super::retry_url(method, url::Url::parse(url).ok().as_ref()).map(String::from);
+        assert_eq!(retry("GET", "https://u:p@a.test/f.zip?x=1").as_deref(), Some("https://a.test/f.zip?x=1"));
+        assert_eq!(retry("get", "http://a.test/f").as_deref(), Some("http://a.test/f"));
+        for (method, url) in
+            [("POST", "https://a.test/f"), ("", "https://a.test/f"), ("GET", "blob:https://a.test/x"), ("GET", "data:text/plain,x"), ("GET", "")]
+        {
+            assert_eq!(retry(method, url), None, "{method} {url}");
+        }
+    }
+
+    #[test]
+    fn a_stopped_chromium_download_says_why() {
+        assert_eq!(super::interrupted(3), "There is not enough space on the disk.");
+        assert_eq!(super::interrupted(22), "The connection was lost.");
+        assert_eq!(super::interrupted(34), "The site did not allow this download.");
+        assert_eq!(super::interrupted(0), "The download did not finish.");
+    }
+
+    #[test]
     fn a_run_on_its_own_data_folder_downloads_into_it() {
         let data = tempfile::tempdir().unwrap();
         let platform = Some(std::path::PathBuf::from("home/Downloads"));
@@ -463,14 +512,14 @@ mod tests {
     use super::*;
 
     #[test]
-    #[cfg(any(target_os = "macos", windows))]
+    #[cfg(any(target_os = "macos", windows, feature = "chromium"))]
     fn download_ids_are_never_reused() {
         let first = next_id();
         assert!(next_id() > first);
     }
 
     #[test]
-    #[cfg(any(target_os = "macos", windows))]
+    #[cfg(any(target_os = "macos", windows, feature = "chromium"))]
     fn reserved_paths_are_not_handed_out_twice() {
         let dir = tempfile::tempdir().unwrap();
         let first = reserve(dir.path(), "a.zip");

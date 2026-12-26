@@ -94,7 +94,7 @@ pub struct Page {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Notice {
     Message(String),
-    External { url: String, origin: String },
+    External { url: String, origin: Option<String> },
     Open { key: TabKey, url: String, message: String },
     NewTab { key: TabKey, url: String, message: String },
 }
@@ -239,6 +239,15 @@ pub struct Browser {
     window: SavedWindow,
     seq: u64,
     toast_serial: u64,
+}
+
+fn blocked_message(reason: &str) -> &'static str {
+    match reason {
+        "https_only" => "This site is set to HTTPS only; the insecure address was blocked.",
+        "shield" => "Shield blocked this address.",
+        "local_network" => nav_policy::LOCAL_NETWORK_BLOCKED,
+        _ => "Tarn does not open this kind of address.",
+    }
 }
 
 impl Browser {
@@ -640,7 +649,7 @@ impl Browser {
                     self.pages.entry(key).or_default().typed = Some(url.to_string());
                 }
             }
-            Some(Input::External(url)) => self.notice = Some(Notice::External { url: url.to_string(), origin: String::new() }),
+            Some(Input::External(url)) => self.notice = Some(Notice::External { url: url.to_string(), origin: None }),
             Some(Input::Rejected | Input::Command(_)) | None => {}
         }
     }
@@ -675,7 +684,7 @@ impl Browser {
             let url = self.pages.get(key).map(|p| p.url.clone()).filter(|u| !u.is_empty()).unwrap_or(tab.url.clone());
             let title = self.pages.get(key).map(|p| p.title.clone()).unwrap_or(tab.title.clone());
             let in_group = tab.group_id.and_then(|id| Some((id, self.model.groups.iter().find(|g| g.id == id)?.name.clone())));
-            closed.push(ClosedTab { url, title, state: None, position: tab.position, group: in_group, web_engine: None });
+            closed.push(ClosedTab { url, title, state: None, position: tab.position, group: in_group, web_engine: None, link: None });
             self.core.store(private).delete_tab(key.id).ok();
             self.ext_tab_closed(*key);
             self.forget_tab(*key);
@@ -690,17 +699,38 @@ impl Browser {
             self.show_toast_as(browser_core::toast::Tone::Undo, text, Some(ToastAction::Undo(serial)));
         }
         self.model.reload_space(&self.core);
+        self.show_after_close(next, &keys);
+    }
+
+    fn show_after_close(&mut self, next: Option<TabKey>, closed: &[TabKey]) {
         // A tab still open and still the next one stays active, with its Reader.
         self.model.active = self.model.active.filter(|a| next == Some(*a) && self.model.tab(*a).is_some());
         match next
             .filter(|k| self.model.tab(*k).is_some() && !self.elsewhere.contains(k))
-            .or_else(|| self.model.pick(|k| keys.contains(&k) || self.elsewhere.contains(&k)))
+            .or_else(|| self.model.pick(|k| closed.contains(&k) || self.elsewhere.contains(&k)))
         {
             Some(next) => self.activate(next),
             None => {
                 self.new_tab(START_URL);
             }
         }
+    }
+
+    /// Closes a tab a page opened that has nothing left to show, in this space or another, without
+    /// Undo, and goes back to its opener; `false` for any other tab, which stays.
+    pub fn close_popup(&mut self, key: TabKey) -> bool {
+        let previous_first = prefs::CLOSE_SELECTS_PREVIOUS.on(&self.core.disk);
+        let Some(next) = self.model.after_popup(&self.core, key, previous_first) else { return false };
+        let next = self.splits.heir(key, &[key]).or(next);
+        let shown = self.model.active == Some(key);
+        self.core.store(key.private).delete_tab(key.id).ok();
+        self.ext_tab_closed(key);
+        self.forget_tab(key);
+        self.model.reload_space(&self.core);
+        if shown {
+            self.show_after_close(next, &[key]);
+        }
+        true
     }
 
     fn forget_tab(&mut self, key: TabKey) {
@@ -1293,7 +1323,9 @@ impl Browser {
                 }
                 self.on_blocked(key, &text("url"), &text("reason"), data["user"].as_bool() == Some(true));
             }
-            "external" => self.notice = Some(Notice::External { url: text("url"), origin: text("origin") }),
+            "external" if self.model.active == Some(key) || self.in_split(key) => {
+                self.notice = Some(Notice::External { url: text("url"), origin: Some(text("origin")) })
+            }
             "popup" | link_peek::PEEK_EVENT if self.agent_controls(key) => {}
             "popup" => {
                 let url = text("url");
@@ -1330,6 +1362,7 @@ impl Browser {
                 }
             }
             "pong" => self.hang.answered(key),
+            "closed" if self.close_popup(key) => {}
             "closed" if self.model.tab(key).is_some() => self.close_tab(key),
             "crashed" => {
                 self.hovered_link.set(key, None);
@@ -1442,10 +1475,8 @@ impl Browser {
                     page.https = Some(https);
                     return;
                 }
-                "This site is set to HTTPS only; the insecure address was blocked."
+                blocked_message(reason)
             }
-            "https_only" => "This site is set to HTTPS only; the insecure address was blocked.",
-            "shield" => "Shield blocked this address.",
             "local_network" => {
                 let offer = Url::parse(url).ok().and_then(|u| nav_policy::open_anyway_notice(&u).map(|m| (u, m)));
                 self.notice = Some(match offer {
@@ -1454,7 +1485,7 @@ impl Browser {
                 });
                 return;
             }
-            _ => "Tarn does not open this kind of address.",
+            _ => blocked_message(reason),
         };
         self.notice = Some(Notice::Message(message.to_owned()));
     }

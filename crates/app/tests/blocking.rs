@@ -4,12 +4,20 @@
 //! A page cannot open a window without the user's click. Opens a window, so it runs only when
 //! asked: `cargo test -p app --test blocking -- --ignored`.
 
+mod common;
+
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
+
+/// The app under test: today's, or the Rune shell, whose `desktop/Cargo.toml` runs these tests too.
+const APP: &str = match (option_env!("CARGO_BIN_EXE_tarn"), option_env!("CARGO_BIN_EXE_tarn-desktop")) {
+    (Some(app), _) | (_, Some(app)) => app,
+    _ => panic!("no app to test"),
+};
 
 fn serve(listener: TcpListener, body: String, requests: mpsc::Sender<String>) {
     thread::spawn(move || {
@@ -59,14 +67,14 @@ fn pages_cannot_open_windows_on_their_own() {
     serve(page, script, loaded);
     serve(target, String::new(), opened);
 
-    let data = tempfile::tempdir().unwrap();
+    let data = common::data_dir();
     {
         let store = store::Store::open(data.path()).unwrap();
         store.set_setting("filter_updates", "off").unwrap();
         let profile = store.create_profile("Personal", "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b", false).unwrap();
         store.create_space(profile.id, "Home", "").unwrap();
     }
-    let mut app = Command::new(env!("CARGO_BIN_EXE_tarn"))
+    let mut app = Command::new(APP)
         .arg(format!("http://127.0.0.1:{page_port}/"))
         .env("TARN_DATA_DIR", data.path())
         .stdout(Stdio::null())
@@ -81,13 +89,15 @@ fn pages_cannot_open_windows_on_their_own() {
     assert_eq!(popup, None, "a window opened without a click");
 }
 
+const ADS: &str = "/ad-banner.png\n##.ad-slot\n";
+
 /// Writes a bundle signed with `key` where `filters::load_cached` reads it: an ad and a cookie-banner
 /// filter list and a malware set and rule list naming 127.0.0.1.
-fn install_bundle(data: &std::path::Path, key: &ed25519_dalek::SigningKey) {
+fn install_bundle(data: &std::path::Path, key: &ed25519_dalek::SigningKey, ads: String) {
     use ed25519_dalek::Signer;
     use shield::bundle::{FORMAT, Kind, ListEntry, MANIFEST, Manifest, SIGNATURE, sha256_hex};
     let files: [(&str, &str, Kind, Vec<u8>); 4] = [
-        ("ads.txt", "ads", Kind::Filters, b"/ad-banner.png\n##.ad-slot\n".to_vec()),
+        ("ads.txt", "ads", Kind::Filters, ads.into_bytes()),
         ("cookies.txt", "annoyances", Kind::Filters, b"/consent-banner.js\n##.cookie-notice\n".to_vec()),
         ("malware.set", "malware", Kind::Set, shield::domains::DomainSet::encode(["127.0.0.1"])),
         ("malware-rules.txt", "malware", Kind::Domains, b"127.0.0.1\n".to_vec()),
@@ -102,6 +112,86 @@ fn install_bundle(data: &std::path::Path, key: &ed25519_dalek::SigningKey) {
     let manifest = serde_json::to_vec(&Manifest { format: FORMAT, version: 1, created: "2026-11-13T00:00:00Z".into(), lists }).unwrap();
     std::fs::write(dir.join(SIGNATURE), key.sign(&manifest).to_bytes()).unwrap();
     std::fs::write(dir.join(MANIFEST), manifest).unwrap();
+}
+
+/// A page that asks for listed things as soon as it is read never gets them: the first page of a
+/// start waits until lists that take long to compile are attached, and so does a restored tab.
+#[test]
+#[ignore = "opens a window"]
+fn the_first_pages_of_a_start_wait_for_the_lists() {
+    first_pages(std::path::Path::new(APP), cfg!(windows));
+}
+
+/// The same for Chromium tabs, in the app `chromium_tabs_block_like_webkit` asks for.
+#[test]
+#[ignore = "opens a window and needs the Chromium bundle"]
+fn the_first_chromium_pages_of_a_start_wait_for_the_lists() {
+    first_pages(&chromium_app(), true);
+}
+
+fn chromium_app() -> std::path::PathBuf {
+    std::env::var_os("TARN_TEST_CHROMIUM_APP").expect("set TARN_TEST_CHROMIUM_APP to a debug Chromium bundle's program to run this test").into()
+}
+
+fn first_pages(app: &std::path::Path, chromium: bool) {
+    let page = TcpListener::bind("127.0.0.1:0").unwrap();
+    let listed = TcpListener::bind("127.0.0.1:0").unwrap();
+    let (page_port, listed_port) = (page.local_addr().unwrap().port(), listed.local_addr().unwrap().port());
+    let ((page_tx, page_rx), (listed_tx, listed_rx)) = (mpsc::channel(), mpsc::channel());
+    let body = format!(
+        "<div class=\"ad-slot\">ad</div><img src=\"/ad-banner.png\"><iframe src=\"http://127.0.0.1:{listed_port}/frame\"></iframe><script>
+            fetch('/cosmetic?' + getComputedStyle(document.querySelector('.ad-slot')).display);
+            fetch('/engine?' + (navigator.userAgent.includes('Chrome/') ? 'chromium' : 'webkit'));
+            setTimeout(() => fetch('/done'), 500);
+        </script>"
+    );
+    serve(page, body, page_tx);
+    serve(listed, String::new(), listed_tx);
+
+    let data = common::data_dir();
+    let key = ed25519_dalek::SigningKey::from_bytes(&[9; 32]);
+    let many: String = (0..20_000).map(|n| format!("||ad{n}.example^\n")).collect();
+    install_bundle(data.path(), &key, ADS.to_owned() + &many);
+    {
+        let store = store::Store::open(data.path()).unwrap();
+        store.set_setting("filter_updates", "off").unwrap();
+        // The address on the command line opens in a tab, which the next start restores, not in a mini window.
+        store.set_setting("app_links_mini_window", "off").unwrap();
+        let profile = store.create_profile("Personal", "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4c", false).unwrap();
+        store.create_space(profile.id, "Home", "").unwrap();
+        if chromium {
+            store.set_setting("default_web_engine", "chromium").unwrap();
+        }
+    }
+    let hex: String = key.verifying_key().to_bytes().iter().map(|b| format!("{b:02x}")).collect();
+    let url = format!("http://localhost:{page_port}/");
+    for (start, args) in [("opened", vec![url]), ("restored", Vec::new())] {
+        let mut app = Command::new(app)
+            .args(args)
+            .env("TARN_DATA_DIR", data.path())
+            .env("TARN_TEST_FILTER_KEY", &hex)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut seen = Vec::new();
+        while let Ok(line) = page_rx.recv_timeout(Duration::from_secs(60)) {
+            seen.push(line);
+            if seen.last().is_some_and(|l| l.contains("/done")) {
+                break;
+            }
+        }
+        thread::sleep(Duration::from_secs(1));
+        app.kill().ok();
+        app.wait().ok();
+        let listed: Vec<String> = listed_rx.try_iter().collect();
+        assert!(seen.iter().any(|l| l.contains("/done")), "{start}: the page never finished: {seen:?}");
+        let engine = if chromium { "/engine?chromium" } else { "/engine?webkit" };
+        assert!(seen.iter().any(|l| l.contains(engine)), "{start}: not the engine under test: {seen:?}");
+        assert!(!seen.iter().any(|l| l.contains("/ad-banner.png")), "{start}: the ad was requested: {seen:?}");
+        assert!(seen.iter().any(|l| l.contains("/cosmetic?none")), "{start}: the ad slot was not hidden: {seen:?}");
+        assert!(listed.is_empty(), "{start}: the listed host was reached: {listed:?}");
+    }
 }
 
 /// Requests each server saw while the app ran: the page on `localhost` and the listed host on 127.0.0.1.
@@ -126,6 +216,7 @@ fn run_listed(paused: bool, chromium: Option<&std::path::Path>) -> (Vec<String>,
                 consent.src = '/consent-banner.js';
                 document.body.append(img, frame, consent);
                 fetch('/cosmetic?' + getComputedStyle(document.querySelector('.ad-slot')).display);
+                fetch('/engine?' + (navigator.userAgent.includes('Chrome/') ? 'chromium' : 'webkit'));
                 fetch('/cookie-notice?' + getComputedStyle(document.querySelector('.cookie-notice')).display);
                 setTimeout(() => {{ location = '/redirect?to=http://127.0.0.1:{listed_port}/navigate'; }}, 500);
                 setTimeout(() => fetch('/done'), 1500);
@@ -135,9 +226,9 @@ fn run_listed(paused: bool, chromium: Option<&std::path::Path>) -> (Vec<String>,
     serve(page, body, page_tx);
     serve(listed, String::new(), listed_tx);
 
-    let data = tempfile::tempdir().unwrap();
+    let data = common::data_dir();
     let key = ed25519_dalek::SigningKey::from_bytes(&[9; 32]);
-    install_bundle(data.path(), &key);
+    install_bundle(data.path(), &key, ADS.into());
     {
         let store = store::Store::open(data.path()).unwrap();
         store.set_setting("filter_updates", "off").unwrap();
@@ -158,7 +249,7 @@ fn run_listed(paused: bool, chromium: Option<&std::path::Path>) -> (Vec<String>,
         warm.wait().ok();
         let _ = std::fs::remove_file(data.path().join("Chromium/SingletonLock"));
     }
-    let mut app = Command::new(chromium.unwrap_or(std::path::Path::new(env!("CARGO_BIN_EXE_tarn"))))
+    let mut app = Command::new(chromium.unwrap_or(std::path::Path::new(APP)))
         .arg(format!("http://localhost:{page_port}/"))
         .env("TARN_DATA_DIR", data.path())
         .env("TARN_TEST_FILTER_KEY", hex)
@@ -207,10 +298,10 @@ fn signed_lists_block_ads_cookie_banners_and_dangerous_sites_and_a_pause_lifts_o
 #[test]
 #[ignore = "opens a window and needs the Chromium bundle"]
 fn chromium_tabs_block_like_webkit() {
-    let Some(app) = std::env::var_os("TARN_TEST_CHROMIUM_APP") else { return };
-    let app = std::path::PathBuf::from(app);
+    let app = chromium_app();
     let (page, listed) = run_listed(false, Some(&app));
     assert!(page.iter().any(|l| l.contains("/done")), "the page never finished: {page:?}");
+    assert!(page.iter().any(|l| l.contains("/engine?chromium")), "the page ran in another engine: {page:?}");
     assert!(!page.iter().any(|l| l.contains("/ad-banner.png")), "the ad was requested: {page:?}");
     assert!(!page.iter().any(|l| l.contains("/consent-banner.js")), "the consent script was requested: {page:?}");
     assert!(page.iter().any(|l| l.contains("/redirect?to=")), "the redirect was never requested: {page:?}");

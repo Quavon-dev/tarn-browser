@@ -307,9 +307,9 @@ icons and brand mark are `crates/ui`'s own files. Deviations:
 - Pop-ups (panels, suggestions, popovers, tooltips) are views and NSH overlays inside the main window, and menus are
   GTK popovers of it, so none floats over another app's window when Tarn is behind it (checked with a second GTK
   window over an open panel: `linux/evidence/backlog-popup-*.png`). There is no window level to manage.
-- WebKitGTK does not say which frame asks for a permission, so Always Allow is offered, and a saved
+- WebKitGTK does not say which frame asks for a permission, so Always is offered, and a saved
   answer applied, only while the page has no frames; on a page with frames every request asks with
-  Allow Once and Deny (`docs/mobile-plan.md` §2, `topOrigin`).
+  Allow and Don't Allow for this time (`docs/mobile-plan.md` §2, `topOrigin`).
 - Window controls are the desktop's: the window manager's title bar and buttons (openbox in the
   tests). Without a window manager NSH 0.5.0 drew no title bar of its own under X11.
 - New Window (Ctrl+N, or "New Window" in the command bar) opens another browser window in the same
@@ -452,7 +452,9 @@ icons and brand mark are `crates/ui`'s own files. Deviations:
   choices; threat model S25). Gaps, both from WebKitGTK's API: a navigation action does not say which
   frame it targets (no `isMainFrame`), so only the shell's loads, history steps, clicks and redirects of
   those count as main-frame navigations and get the warning page or the pop-up ad notice; a page's own
-  script navigation to a listed host is cancelled without either. And `create` does not say which frame
+  script navigation to a listed host is cancelled without either. Nor can a frame's own request for
+  another app (`mailto:`, `zoommtg:`) be told from the page's, so it asks without the click the other
+  clients need, within the limit on questions (threat model S6). And `create` does not say which frame
   opened a window, so a site's pop-up rule "Allow" counts as "Default" (macOS lifts it for the main
   frame only); "Block" works as on macOS. WebKitGTK has no fraudulent-website check to go with the
   malware switch.
@@ -552,7 +554,7 @@ frame a navigation targets, so only one the existing gate counts as the main fra
 as a user gesture, the agent's included, or a redirect of the tab's load) is held and asked about; any other
 page-started navigation to a site without a grant (a frame's load, a script's navigation) is cancelled
 without asking, so allowing it cannot load a frame's target into the whole tab. A gesture click on a link
-inside a frame still counts as the main frame's, as it does for the existing gate. Screenshots are the 752 px `snapshot`, matched to the agent's request by
+inside a frame still counts as the main frame's, as it does for the existing gate. Screenshots are the `snapshot`, at most 752 px wide (640 px for a `small` one), matched to the agent's request by
 its seq. Checked by display tests (an agent script answers; a refused navigation does not load; only a known
 main-frame one is reported) and by `browser::tests` (the agent window refuses pop-ups, Ctrl-click tabs,
 peeks, tear-off and permission prompts, and burns its profile on close); the window, bar and switch are not
@@ -569,7 +571,7 @@ against an agent.
 ### Voice question on Linux
 
 Gap (threat model S41): Linux has no on-device speech recogniser to call. Neither the desktops nor
-WebKitGTK offer one through a system API or portal, and Speech Dispatcher, which `linux/src/speech.rs`
+WebKitGTK offer one through a system API or portal, and Speech Dispatcher, which `crates/engine/src/speech_linux.rs`
 uses for Read Aloud, only speaks. Bringing one would mean shipping a recognition engine and its model
 with Tarn, a new dependency of several hundred megabytes. So the assistant shows no microphone button
 on Linux (`tarn_nsh_shared::assistant::Host::listens` stays false) and Ask by Voice is not in the

@@ -29,6 +29,19 @@ pub enum Block {
     Paragraph(String),
 }
 
+impl Article {
+    /// How long it takes to read, in minutes: 230 words each, or 500 characters where words have no
+    /// spaces between them.
+    pub fn minutes(&self) -> usize {
+        let (mut words, mut signs) = (0, 0);
+        for Block::Heading(t) | Block::Paragraph(t) in &self.blocks {
+            words += t.split_whitespace().count();
+            signs += t.chars().filter(|c| matches!(c, '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}' | '\u{f900}'..='\u{faff}')).count();
+        }
+        (words * 500 + signs * 230).div_ceil(230 * 500).max(1)
+    }
+}
+
 /// An async function body for the isolated world. The element whose `<p>` children (and, at half
 /// weight, grandchildren) hold the most text is the article, or its parent when its siblings hold
 /// much more, as in articles split into sections. Text folded away under a heading the page shows
@@ -152,6 +165,15 @@ mod tests {
         assert_eq!(article.blocks[..2], [Block::Heading("Head".into()), Block::Paragraph("a b c".into())]);
         assert_eq!(article.blocks.len(), 3);
         assert_eq!(article.blocks[2], Block::Paragraph("y".repeat(MAX_BLOCK)));
+    }
+
+    #[test]
+    fn an_article_takes_a_minute_for_230_words_or_500_characters_without_spaces() {
+        let minutes =
+            |t: String| Article { title: String::new(), byline: String::new(), blocks: vec![Block::Heading(String::new()), Block::Paragraph(t)] }.minutes();
+        assert_eq!(minutes(String::new()), 1);
+        assert_eq!([230, 231, 1380].map(|n| minutes("word ".repeat(n))), [1, 2, 6]);
+        assert_eq!([400, 2000].map(|n| minutes("山".repeat(n))), [1, 5]);
     }
 
     /// `cargo test -p engine reader -- --ignored`.

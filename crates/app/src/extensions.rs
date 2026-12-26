@@ -1346,7 +1346,7 @@ impl Browser {
         let ext = self.core.extensions.borrow();
         let extension = ext.apps.iter().chain(ext.unpacked.values()).find(|e| e.key == key);
         if let (Some(extension), Some(rt)) = (extension, self.core.profiles.borrow().get(&(space.private, space.space.profile_id))) {
-            rt.data.open_extension_popup(extension);
+            rt.data.open_extension_popup(extension, None);
         }
     }
 }

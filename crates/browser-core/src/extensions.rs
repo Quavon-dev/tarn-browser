@@ -35,6 +35,18 @@ pub fn badge(source: &str) -> String {
     }
 }
 
+/// What the extension list says of an extension only WebKit can run, on a Tarn with both engines.
+pub const WEBKIT_ONLY: &str = "Runs in WebKit tabs only. It does nothing in Chromium tabs.";
+
+/// What a Chromium tab's site card says of the switched-on extensions that do not run in it.
+pub fn not_running_here(names: &[String]) -> Option<String> {
+    match names {
+        [] => None,
+        [name] => Some(format!("The extension {name} does not run here, because this is a Chromium tab.")),
+        names => Some(format!("These extensions do not run here, because this is a Chromium tab: {}.", names.join(", "))),
+    }
+}
+
 pub fn may_use_all_sites(source: &str) -> bool {
     source == "appex" || source.starts_with("official:")
 }
@@ -287,6 +299,14 @@ pub fn fetch_and_unpack(fetch: &dyn Fetch, what: Install, dir: PathBuf, revoked:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_chromium_tab_names_the_extensions_it_does_not_run() {
+        let names = |n: &[&str]| not_running_here(&n.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>());
+        assert_eq!(names(&[]), None);
+        assert!(names(&["Vault"]).is_some_and(|s| s.contains("Vault does not run here")));
+        assert!(names(&["Vault", "Notes"]).is_some_and(|s| s.ends_with(": Vault, Notes.")));
+    }
 
     #[test]
     fn turning_an_install_off_drops_its_site_answers_and_server_grants() {

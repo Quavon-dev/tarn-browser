@@ -620,6 +620,9 @@ impl<D: Platform> Shell<D> {
         let id = text(data, "id");
         let name = text(data, "name");
         let state = text(data, "state");
+        if id.is_empty() && state == "failed" {
+            return self.download_notice(text(data, "message"), browser_core::toast::Tone::Warning);
+        }
         let at = self.transfers.iter().position(|t| !id.is_empty() && t.id == id);
         if let Some(t) = at.and_then(|at| self.transfers.get_mut(at)) {
             t.tab = key;
@@ -685,7 +688,8 @@ impl<D: Platform> Shell<D> {
                         (browser_core::toast::Tone::Warning, warning) => self.download_notice(warning, browser_core::toast::Tone::Warning),
                         (tone, _) => {
                             let shown = browser_core::text::bounded_title(&name);
-                            self.download_notice(format!("Downloaded {shown} to Files › Tarn › Downloads."), tone)
+                            let place = saved_place(cfg!(target_os = "android"), key.private);
+                            self.download_notice(format!("Downloaded {shown}{place}"), tone)
                         }
                     }
                 } else {
@@ -749,5 +753,24 @@ impl<D: Platform> Shell<D> {
             }
         }
         found
+    }
+}
+
+/// Where a finished download went. Android's private space has no Share, and its files go with it.
+fn saved_place(android: bool, private: bool) -> &'static str {
+    match (android, private) {
+        (false, _) => " to Files › Tarn › Downloads.",
+        (true, false) => "; share it from Downloads.",
+        (true, true) => ". It is deleted when the private space closes.",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_private_download_on_android_is_not_offered_to_share() {
+        assert!(super::saved_place(true, false).contains("share"));
+        assert!(!super::saved_place(true, true).contains("share"));
+        assert_eq!(super::saved_place(false, true), super::saved_place(false, false));
     }
 }

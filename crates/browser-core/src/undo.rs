@@ -43,6 +43,39 @@ impl Move {
     }
 }
 
+/// A tab moved from the shown space to another one, with the place it came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Away {
+    place: Move,
+    from: Id,
+    to: Id,
+    pub shown: bool,
+}
+
+impl Away {
+    /// To be asked before `key` moves to the space at `ix`.
+    pub fn of(model: &Model, key: TabKey, ix: usize) -> Option<Away> {
+        let (from, to) = (model.current_space()?.space.id, model.spaces.get(ix)?.space.id);
+        Some(Away { place: Move::of(model, key)?, from, to, shown: model.active == Some(key) })
+    }
+
+    pub fn key(&self) -> TabKey {
+        self.place.key
+    }
+
+    /// Brings the tab back; false when it is no longer where it was moved to or its space is gone.
+    /// Where its folder or group is gone it comes back at the end of its list.
+    pub fn revert<D: WebsiteData>(&self, model: &mut Model, core: &Core<D>) -> bool {
+        let (key, store) = (self.place.key, core.store(self.place.key.private));
+        let there = store.tab(key.id).is_ok_and(|t| t.space_id == self.to) && model.spaces.iter().any(|s| s.private == key.private && s.space.id == self.from);
+        if !there || store.move_tab_to_space(key.id, self.from).is_err() {
+            return false;
+        }
+        self.place.revert(model, core);
+        true
+    }
+}
+
 /// One window's undo steps, newest last, in memory only; nothing of a private space or a burner
 /// tab is kept.
 #[derive(Debug, Default)]

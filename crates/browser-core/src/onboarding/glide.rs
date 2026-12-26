@@ -131,7 +131,7 @@ fn phase(s: f32, from: f32, len: f32) -> f32 {
     clamp((s - from) / len)
 }
 
-fn ease_in_out(p: f32) -> f32 {
+pub(super) fn ease_in_out(p: f32) -> f32 {
     if p < 0.5 { 4. * p * p * p } else { 1. - (-2. * p + 2.).powi(3) / 2. }
 }
 

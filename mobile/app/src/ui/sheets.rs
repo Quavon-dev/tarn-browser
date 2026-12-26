@@ -1133,7 +1133,7 @@ fn share_card(ui: Ui, card: &Card) {
     });
 }
 
-fn read_card(ui: Ui) -> Option<(Card, bool)> {
+pub(super) fn read_card(ui: Ui) -> Option<(Card, bool)> {
     ui.read(|s| {
         let (private, id) = s.model.profile()?;
         let store = s.core.store(private);

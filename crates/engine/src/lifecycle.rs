@@ -6,6 +6,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::Hash;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 /// How long an awake background tab must have gone unused before it counts as heavy.
@@ -150,6 +151,74 @@ pub fn over_budget<T>(awake: impl IntoIterator<Item = (T, u64, bool, Duration)>,
     sleep
 }
 
+/// How long a page off screen may load before that no longer keeps it awake: one that loads for
+/// ever would never sleep.
+pub const LOADS_WITHIN: Duration = Duration::from_secs(60);
+
+/// An awake page that is not on screen.
+pub struct Background<T> {
+    pub tab: T,
+    pub memory: u64,
+    /// It plays or records, holds typed text or is in use by an agent.
+    pub used: bool,
+    pub loading: bool,
+    /// Since it was last on screen or `used`.
+    pub idle: Duration,
+    pub pinned: bool,
+}
+
+/// The pages to put to sleep now: those off screen for `max_idle`, never a pinned one, and the
+/// heaviest of the rest beyond `budget`. Without `max_idle` tabs never sleep.
+pub fn due_to_sleep<T>(pages: impl IntoIterator<Item = Background<T>>, max_idle: Option<Duration>, budget: u64) -> Vec<T> {
+    let Some(max_idle) = max_idle else { return Vec::new() };
+    let (mut due, mut rest) = (Vec::new(), Vec::new());
+    for page in pages {
+        let used = page.used || page.loading && page.idle < LOADS_WITHIN;
+        if !page.pinned && !used && page.idle >= max_idle {
+            due.push(page.tab);
+        } else {
+            rest.push((page.tab, page.memory, used, budget_idle(page.idle, page.pinned)));
+        }
+    }
+    due.extend(over_budget(rest, budget));
+    due
+}
+
+/// Whether a page plays any media, muted media included, or uses the camera or microphone, as it
+/// last answered. Until its first answer it counts as doing so, but one that never answers does not
+/// stay awake for ever.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct MediaUse {
+    used: Option<bool>,
+    asked: Option<Instant>,
+}
+
+impl MediaUse {
+    /// Whether to ask the page now: not while it still has time for an earlier question.
+    pub fn ask(&mut self, now: Instant) -> bool {
+        let ask = self.asked.is_none() || self.silent(now);
+        self.asked.get_or_insert(now);
+        ask
+    }
+
+    fn silent(&self, now: Instant) -> bool {
+        self.asked.is_some_and(|at| now.saturating_duration_since(at) >= HANG_AFTER)
+    }
+
+    pub fn answered(&mut self, used: bool) {
+        *self = MediaUse { used: Some(used), asked: None };
+    }
+
+    /// Whether the page may still answer, so that what it said last may no longer hold.
+    pub fn open(&self, now: Instant) -> bool {
+        self.asked.is_some() && !self.silent(now)
+    }
+
+    pub fn holds(&self, now: Instant) -> bool {
+        !self.silent(now) && self.used.unwrap_or(self.asked.is_some())
+    }
+}
+
 /// How long a tab stays off screen before it drops the processes kept for its earlier pages.
 pub const BACK_FORWARD_IDLE: Duration = Duration::from_secs(60);
 
@@ -200,6 +269,18 @@ pub fn stuck(cpu_before_ns: u64, cpu_after_ns: u64, wait: Duration) -> bool {
     cpu_after_ns.checked_sub(cpu_before_ns).is_some_and(|used| u128::from(used) * 5 >= wait.as_nanos() * 4)
 }
 
+/// Whether a page process that outlived its closed tab is still spinning and may be killed: `stuck`
+/// since the tab went, the same process (not a reused id), one that shows pages (`web_content`, or
+/// the shell's own Chromium renderer), and no view left that could be using it.
+pub fn should_end(cpu_before_ns: u64, cpu_after_ns: u64, waited: Duration, same_start: bool, page_process: bool, in_use: bool) -> bool {
+    !in_use && same_start && page_process && stuck(cpu_before_ns, cpu_after_ns, waited)
+}
+
+/// Whether `executable` is WebKit's process for pages.
+pub fn web_content(executable: &Path) -> bool {
+    executable.file_name().is_some_and(|name| name == "com.apple.WebKit.WebContent")
+}
+
 pub fn release_memory(closed: bool, was_active: bool, active: bool) -> bool {
     closed || (was_active && !active)
 }
@@ -222,7 +303,7 @@ pub fn next_ping_check(input_idle: Duration, active: bool, awaiting: bool) -> Du
 }
 
 /// The hung-page card's words, beside its Wait and Reload buttons.
-pub const HANG_NOTE: &str = "This page is not responding. Wait for it, or reload it in a new view.";
+pub const HANG_NOTE: &str = "This page is not responding. Wait for it, or reload it and lose what you typed in it.";
 
 /// Whether the prompt kinds a tab has waiting include its own alert, confirm or prompt, which hold
 /// its script until answered, so its silence is no hang. A permission or sign-in prompt leaves the
@@ -312,6 +393,23 @@ mod tests {
     }
 
     #[test]
+    fn only_a_spinning_unused_page_process_is_ended() {
+        use super::{STUCK_WAIT, should_end, web_content};
+        let (busy, idle, wait) = (10_000_000_000, 100_000_000, STUCK_WAIT);
+        assert!(should_end(0, busy, wait, true, true, false));
+        assert!(!should_end(0, idle, wait, true, true, false));
+        assert!(!should_end(0, busy, wait, true, true, true));
+        assert!(!should_end(0, busy, wait, false, true, false));
+        assert!(!should_end(busy, 0, wait, true, true, false));
+        assert!(!should_end(0, busy, wait, true, false, false));
+        assert!(!should_end(0, busy, wait * 2, true, true, false), "a late check measures the time it really waited");
+        let page = |path: &str| web_content(std::path::Path::new(path));
+        assert!(page("/S/WebKit.framework/XPCServices/com.apple.WebKit.WebContent.xpc/Contents/MacOS/com.apple.WebKit.WebContent"));
+        assert!(!page("/usr/bin/yes") && !page("/S/com.apple.WebKit.WebContent.CaptivePortal"));
+        assert!(!page("/tmp/x.app/Contents/Frameworks/tarn Helper (Renderer).app/Contents/MacOS/tarn Helper (Renderer)"));
+    }
+
+    #[test]
     fn an_idle_tarn_checks_for_hangs_rarely() {
         use super::{PING_CHECK_WHILE_IDLE, PING_EVERY, PING_WHILE_USED, next_ping_check};
         assert_eq!(next_ping_check(std::time::Duration::ZERO, true, false), PING_EVERY);
@@ -398,6 +496,44 @@ mod tests {
         assert!(heaviest(awake, 0).is_empty());
         let measured = [(1, 100, false, min(5)), (2, 0, true, Duration::ZERO), (3, 500, false, min(2)), (4, 900, false, Duration::from_secs(10))];
         assert_eq!(heaviest(measured, 2), [3, 1]);
+    }
+
+    #[test]
+    fn a_page_that_loads_for_ever_sleeps_and_one_in_use_or_pinned_does_not() {
+        use super::{Background, due_to_sleep};
+        let min = |m: u64| Duration::from_secs(60 * m);
+        let page = |tab, idle| Background { tab, memory: 1, used: false, loading: false, idle, pinned: false };
+        let pages = || {
+            [
+                page(1, min(90)),
+                Background { loading: true, ..page(2, min(90)) },
+                Background { used: true, ..page(3, min(90)) },
+                Background { pinned: true, ..page(4, min(90)) },
+                Background { loading: true, ..page(5, Duration::from_secs(5)) },
+            ]
+        };
+        assert_eq!(due_to_sleep(pages(), Some(min(60)), 9), [1, 2]);
+        assert_eq!(due_to_sleep(pages(), Some(Duration::ZERO), 9), [1, 2], "a load just begun goes on also while memory is short");
+        assert_eq!(due_to_sleep(pages(), Some(min(120)), 0), [1, 2, 4], "over the budget");
+        assert!(due_to_sleep(pages(), None, 0).is_empty(), "tabs never sleep");
+    }
+
+    #[test]
+    fn a_page_counts_as_using_media_until_it_says_no_or_stops_answering() {
+        use super::{HANG_AFTER, MediaUse};
+        let t0 = Instant::now();
+        let mut media = MediaUse::default();
+        assert!(!media.holds(t0) && media.ask(t0) && !media.ask(t0), "one question at a time");
+        assert!(media.holds(t0), "it has not said anything yet");
+        media.answered(false);
+        assert!(!media.holds(t0));
+        media.answered(true);
+        assert!(!media.open(t0) && media.holds(t0) && media.ask(t0));
+        assert!(media.open(t0) && !media.open(t0 + HANG_AFTER));
+        assert!(!media.holds(t0 + HANG_AFTER), "a page that hangs is let go");
+        assert!(media.ask(t0 + HANG_AFTER), "and asked again, for the next page there");
+        media.answered(true);
+        assert!(media.holds(t0 + HANG_AFTER));
     }
 
     #[test]

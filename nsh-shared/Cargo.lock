@@ -543,6 +543,7 @@ dependencies = [
  "uuid",
  "winapi-util",
  "x509-cert",
+ "zeroize",
  "zip",
 ]
 

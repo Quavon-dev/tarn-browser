@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["."]
+members = [".", "dll"]
 
 [package]
 name = "tarn-desktop"
@@ -10,9 +10,41 @@ license = "GPL-3.0-or-later"
 publish = false
 description = "Tarn's desktop shell on Rune (macOS, Windows, Linux)"
 
-[[bin]]
-name = "tarn-desktop"
-path = "src/main.rs"
+[lib]
+doctest = false
+
+# The protections mean the same in both shells, so both run the same tests.
+[[test]]
+name = "blocking"
+path = "../crates/app/tests/blocking.rs"
+
+[[test]]
+name = "egress"
+path = "../crates/app/tests/egress.rs"
+
+[[test]]
+name = "lockdown"
+path = "../crates/app/tests/lockdown.rs"
+
+[[test]]
+name = "redirects"
+path = "../crates/app/tests/redirects.rs"
+
+[[test]]
+name = "referrer"
+path = "../crates/app/tests/referrer.rs"
+
+[[test]]
+name = "same_document"
+path = "../crates/app/tests/same_document.rs"
+
+[[test]]
+name = "tarn_extension"
+path = "../crates/app/tests/tarn_extension.rs"
+
+[[test]]
+name = "tls_policy"
+path = "../crates/app/tests/tls_policy.rs"
 
 [features]
 default = ["translation"]
@@ -22,7 +54,7 @@ translation = ["engine/translation"]
 foundation-models = ["engine/foundation-models"]
 
 [dependencies]
-rune = { path = "../vendor/rune/crates/rune" }
+rune = { path = "../vendor/rune/crates/rune", features = ["native-file-dialog", "svg-text"] }
 engine = { path = "../crates/engine", features = ["chromium"] }
 shield = { path = "../crates/shield" }
 browser-core = { path = "../crates/browser-core" }
@@ -35,6 +67,11 @@ url = "=2.5.9"
 rustls = { version = "=0.23.46", default-features = false, features = ["ring"] }
 ureq = { version = "=3.5.2", default-features = false, features = ["rustls-no-provider", "platform-verifier"] }
 
+[dev-dependencies]
+ed25519-dalek = "=3.0.0"
+ring = "=0.17.14"
+serde_json = "=1.0.157"
+tempfile = "=3.27.0"
 
 # Rune builds on its own patched wgpu and naga; every app that builds Rune patches them too.
 [patch.crates-io]
@@ -48,3 +85,9 @@ unsafe_code = "forbid"
 [profile.dev.package."*"]
 opt-level = 2
 debug = false
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "abort"

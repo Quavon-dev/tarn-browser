@@ -61,6 +61,11 @@ pub(super) fn label(key: u32, modifiers: u32) -> Option<String> {
     }
 }
 
+/// The key that types `c` on the current layout with no modifiers, among those of the main block.
+pub(crate) fn key_code(c: char) -> Option<u16> {
+    (0..=50).find(|&key| label(key as u32, 0).is_some_and(|l| l.chars().eq([c])))
+}
+
 const CMD: u32 = 1 << 8;
 const CONTROL: u32 = 1 << 12;
 

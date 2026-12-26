@@ -8,11 +8,12 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant, SystemTime};
 
 use browser_core::extensions::install::{StoreContext, StoreSheet, StoreToken};
+use browser_core::floating;
 use browser_core::tabs::TabKey;
-use browser_core::theme::{self, Origin, Scheme, Source, ThemeRef};
+use browser_core::theme::{self, Origin, Scheme, Source, ThemeRef, Tokens};
 use browser_core::theme_fetch::{self as fetch, Download, Item, Pending, Release, StoreOffer};
 use browser_core::theme_library::{self as library, Card};
-use rune::{FileDialogOptions, TextEdit, Tx};
+use rune::{FileDialogOptions, Pixels, TextEdit, Tx};
 use shield::catalog::Index;
 use store::Id;
 
@@ -40,9 +41,14 @@ pub enum Kind {
     Backdrop,
 }
 
+/// A theme's colours and the lake drawn in them.
+type Picture = ((Tokens, Scheme), Option<Pixels>);
+
 #[derive(Default)]
 pub struct Pane {
     pub cards: RefCell<Option<Rc<Vec<Card>>>>,
+    /// The lake in each card's colours; none for a theme without it.
+    pictures: RefCell<Vec<Picture>>,
     pub repo: TextEdit,
     pub asking: Option<Asking>,
     answers: Option<Receiver<Answer>>,
@@ -53,6 +59,8 @@ pub struct Pane {
     /// The theme open in the colour editor, and a field per colour.
     pub editing: Option<Id>,
     pub colours: Vec<(&'static str, TextEdit)>,
+    /// Why the colour typed last was refused, and in which field.
+    pub colour_error: Option<(usize, String)>,
     spare: TextEdit,
     /// The user's theme open in a text editor, its file and when that last changed.
     watch: Option<(Id, PathBuf, Option<SystemTime>)>,
@@ -73,7 +81,7 @@ impl Pane {
 const WATCH_EVERY: Duration = Duration::from_secs(1);
 
 fn data_dir() -> PathBuf {
-    browser_core::data_dir(None).unwrap_or_else(std::env::temp_dir)
+    crate::own::data_dir().unwrap_or_else(std::env::temp_dir)
 }
 
 pub fn catalog() -> Option<Index> {
@@ -108,11 +116,25 @@ impl State {
     /// Reads withdrawals again and learns the themes' state at launch; Shift held then starts this
     /// run in Tarn's own theme.
     pub fn load_themes(&mut self) {
-        self.themes.safe = engine::shift_held();
+        self.themes.safe = crate::native::shift_held();
+        self.themes.keys_due = cfg!(target_os = "linux").then_some(0);
         let disk = &self.core.disk;
         fetch::merge_cached_catalog(disk, &data_dir().join("catalog-themes"));
         library::remember_withdrawn_repos(disk);
         self.theme_changed();
+    }
+
+    /// Starts this run in Tarn's own theme when `shift` is held as the first window has the keyboard;
+    /// pages that loaded with the theme's website styles load again without them.
+    pub fn poll_launch_keys(&mut self, shift: bool) -> bool {
+        let Some(left) = self.themes.keys_due.filter(|left| *left > 0) else { return false };
+        self.themes.keys_due = (!shift && left > 1).then_some(left - 1);
+        if shift {
+            self.themes.safe = true;
+            self.theme_changed();
+            self.pages.values().for_each(|page| page.reload());
+        }
+        shift
     }
 
     /// Takes the withdrawn themes of the filter bundle that was just installed.
@@ -124,6 +146,21 @@ impl State {
 
     pub fn theme_cards(&self) -> Rc<Vec<Card>> {
         self.themes.pane.cards.borrow_mut().get_or_insert_with(|| Rc::new(library::cards(&self.core.disk))).clone()
+    }
+
+    /// The lake behind the drawing of a theme's window, `w` by `h`.
+    pub fn theme_picture(&self, c: &Card, w: f32, h: f32) -> Option<Pixels> {
+        let key = (c.tokens, c.scheme);
+        let mut pictures = self.themes.pane.pictures.borrow_mut();
+        if let Some((_, picture)) = pictures.iter().find(|(k, _)| *k == key) {
+            return picture.clone();
+        }
+        let cards = self.theme_cards();
+        pictures.retain(|(k, _)| cards.iter().any(|c| (c.tokens, c.scheme) == *k));
+        let svg = floating::lake(&c.tokens, c.scheme == Scheme::Light, w, h);
+        let picture = svg.and_then(|svg| crate::backdrop::raster(&svg, (w.max(h) * 2.0) as u32));
+        pictures.push((key, picture.clone()));
+        picture
     }
 
     fn report(&mut self, result: Result<(), String>, done: &str) {
@@ -158,7 +195,7 @@ impl State {
         let disk = &self.core.disk;
         let added = css.and_then(|css| match kind {
             // The core puts a new theme in the slot of its appearance only once the two are apart.
-            Kind::Theme => library::set_match_system(disk, true).and_then(|()| library::add(disk, &css, now())).map(Some),
+            Kind::Theme => theme::held(&css).and_then(|()| library::set_match_system(disk, true)).and_then(|()| library::add(disk, &css, now())).map(Some),
             Kind::Effect => library::add_effect(disk, &css, now()).map(|_| None),
             Kind::Backdrop => library::add_backdrop(disk, &css, now()).map(|_| None),
         });
@@ -229,6 +266,7 @@ impl State {
     pub fn edit_colours(&mut self, id: Id) {
         self.themes.pane.colours = self.own_colours(id).into_iter().map(|(name, colour)| (name, TextEdit::new(library::hex(colour)))).collect();
         self.themes.pane.editing = Some(id);
+        self.themes.pane.colour_error = None;
     }
 
     /// Saves the colour typed in field `ix`; the field then shows what the theme holds.
@@ -237,13 +275,16 @@ impl State {
         let (name, typed) = (*name, edit.text.trim().to_owned());
         let stored = self.own_colours(id).into_iter().find(|(n, _)| *n == name).map(|(_, c)| library::hex(c));
         if stored.is_some_and(|c| c.eq_ignore_ascii_case(&typed)) {
+            self.themes.pane.colour_error.take_if(|(at, _)| *at == ix);
             return;
         }
-        let saved = theme::set_color(&self.core.disk, id, name, &typed, now());
-        if saved.is_ok() {
-            self.edit_colours(id);
+        match theme::set_color(&self.core.disk, id, name, &typed, now()) {
+            Ok(()) => {
+                self.edit_colours(id);
+                self.report(Ok(()), "");
+            }
+            Err(why) => self.themes.pane.colour_error = Some((ix, why)),
         }
-        self.report(saved, "");
     }
 
     /// Opens the theme's CSS in the system's text editor and shows what is saved there.
@@ -412,8 +453,7 @@ impl State {
             (self.themes.pane.asking, self.themes.pane.answers) = (None, None);
             self.answered(answer);
         }
-        let open = self.settings_window.as_ref().is_some_and(|w| !w.is_closed());
-        if !open {
+        if !self.settings_open() {
             self.themes.pane.watch = None;
         } else if self.themes.pane.watch.is_some() && self.themes.pane.watched.is_none_or(|at| at.elapsed() >= WATCH_EVERY) {
             self.themes.pane.watched = Some(Instant::now());
@@ -444,7 +484,7 @@ impl State {
     pub fn offer_theme(&mut self, tab: TabKey, id: &str) {
         match self.show_offer(tab, id) {
             Ok(()) => self.open_settings(Section::Themes),
-            Err(why) => self.show_toast(why),
+            Err(why) => self.hold_warning(why),
         }
     }
 
@@ -479,12 +519,11 @@ pub fn space_menu(s: &mut State, tx: &mut Tx) {
     let choices = library::space_choices(&s.core.disk);
     let mut entries = vec![Entry::Header(format!("Theme of {}", space.space.name))];
     entries.extend(choices.iter().enumerate().map(|(i, (id, name))| Entry::Item(Item::new(i.to_string(), name.clone()).checked(*id == pick))));
-    let anchor = if s.layout == crate::state::Layout::TopTabs { "top-space".to_owned() } else { format!("space-dot-{}", s.space()) };
-    let side = if s.layout == crate::state::Layout::TopTabs { rune::Side::Bottom } else { rune::Side::Top };
-    open(s, tx, anchor, side, rune::Align::Start, 240.0, entries, move |s, picked, _| {
+    let (anchor, side, align) = crate::spaces::anchor(s);
+    open(s, tx, anchor, side, align, 240.0, entries, move |s, picked, _| {
         let Some((id, _)) = picked.parse::<usize>().ok().and_then(|i| choices.get(i)) else { return };
         if s.core.disk.set_space_theme(space.space.id, id.as_ref().map(ThemeRef::key).as_deref()).is_err() {
-            return s.show_toast("The theme could not be saved");
+            return s.hold_warning("The theme could not be saved");
         }
         s.each_window(|s| {
             s.model.reload_spaces(&s.core);
@@ -501,6 +540,7 @@ impl State {
         let name = |rows: Vec<library::EffectRow>, id: Id| rows.into_iter().find(|r| r.id == id).map_or_else(|| "Installed".to_owned(), |r| r.name);
         let done = match c {
             Command::NextBackdrop => library::next_backdrop(disk).map(|b| match b {
+                library::BackdropChoice::Lake => "Backdrop: Lake".to_owned(),
                 library::BackdropChoice::Theme => "Backdrop: From theme".to_owned(),
                 library::BackdropChoice::None => "Backdrop: None".to_owned(),
                 library::BackdropChoice::Installed(id) => format!("Backdrop: {}", name(library::backdrop_rows(disk), id)),
@@ -510,12 +550,19 @@ impl State {
                 library::EffectChoice::None => "Search bar effect: None".to_owned(),
                 library::EffectChoice::Installed(id) => format!("Search bar effect: {}", name(library::effect_rows(disk), id)),
             }),
+            Command::LiquidGlass => {
+                let on = !library::glass_on(disk);
+                library::set_glass_on(disk, on).map(|()| if on { "Liquid Glass on" } else { "Liquid Glass off" }.to_owned())
+            }
             _ => {
                 let clear = !library::LIQUID_CLEAR.on(disk);
                 library::set_liquid_clear(disk, clear).map(|()| if clear { "Clear glass" } else { "Frosted glass" }.to_owned())
             }
         };
         self.theme_changed();
-        self.show_toast(done.unwrap_or_else(|e| e));
+        match done {
+            Ok(said) => self.show_toast(said),
+            Err(why) => self.warn(why),
+        }
     }
 }

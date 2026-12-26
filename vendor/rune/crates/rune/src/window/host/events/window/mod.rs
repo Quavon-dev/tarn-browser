@@ -43,6 +43,13 @@ impl Host {
         if self.win.as_ref().is_none_or(|w| w.window.id() != id) {
             return;
         }
+        #[cfg(target_os = "macos")]
+        if let WindowEvent::MenuItemValidation(asked) = &event {
+            if let Some(action) = crate::native_menu::edit_action(asked.action) {
+                asked.set_enabled(self.app.driver(|rt, app| rt.edit_item_enabled(app, action)));
+            }
+            return;
+        }
         if matches!(event, WindowEvent::Destroyed) {
             #[cfg(all(
                 unix,

@@ -10,7 +10,7 @@ use gpui::{
     Styled, Subscription, WeakEntity, Window, WindowHandle, div, point, prelude::FluentBuilder, px, size, svg,
 };
 use store::{Download, Id};
-use ui::controls::{POPOVER_INSET, empty, icon_button, list_row, open_popup, popover, tab_stop, text_lines, tooltip};
+use ui::controls::{CHROME_ICON, POPOVER_INSET, chrome_button, empty, icon_button, list_row, open_popup, popover, tab_stop, text_lines, tooltip};
 use ui::icon::{Icon, icon};
 use ui::motion::hover_fill;
 use ui::motion::{REOPEN_GUARD, popover_motion, progress_to};
@@ -22,7 +22,7 @@ use crate::ToggleDownloads;
 use crate::browser::Browser;
 use crate::peek::remove_after_exit;
 use crate::prefs::Pref;
-use crate::sidebar::{HEADER_HEIGHT, SIDEBAR_MARGIN, TILE_GAP};
+use crate::sidebar::HEADER_HEIGHT;
 
 const WIDTH: f32 = 320.;
 const CARET: f32 = 10.;
@@ -59,6 +59,8 @@ impl Downloads {
 #[derive(Clone)]
 pub(crate) struct Transfer {
     pub path: PathBuf,
+    /// Where Try Again may load it from if it fails.
+    pub retry: Option<url::Url>,
     pub done: u64,
     pub total: Option<u64>,
     pub paused: bool,
@@ -103,7 +105,40 @@ fn rows_fit(window_height: f32) -> usize {
     ((window_height - CARET - POPOVER_INSET - card_height(0) + ROW) / ROW).round() as usize
 }
 
+pub(crate) const TRY_AGAIN: &str = "Try Again";
+
 impl Browser {
+    /// Downloads a failed entry's file again through the download checks of a tab of this profile;
+    /// the entry goes once the new download saves.
+    pub(crate) fn retry_download(&mut self, d: &Download, cx: &mut Context<Self>) {
+        let (Some(url), Some((private, profile_id))) = (browser_core::library::retry(d), self.model.profile()) else { return };
+        let mut tabs = self.model.active.into_iter().chain(self.views.keys().copied());
+        let tab = tabs
+            .find(|k| k.private == private && self.profile_of(*k) == Some(profile_id) && self.views.contains_key(k) && crate::agent::gated(*k, cx).is_none());
+        let Some(view) = tab.and_then(|k| self.views.get(&k).cloned()) else {
+            return self.show_toast_as(browser_core::toast::Tone::Warning, "Open a page in this profile to try the download again.", None, cx);
+        };
+        let (tx, mut rx) = futures::channel::oneshot::channel();
+        view.download(&url, None, move |started| drop(tx.send(started)));
+        // Refused outright; any later failure reports itself as a download does.
+        if let Ok(Some(Err(why))) = rx.try_recv() {
+            let (tone, text) = browser_core::toast::download("", Err(&why), "");
+            return self.show_toast_as(tone, text, None, cx);
+        }
+        let id = d.id;
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(_)) = rx.await {
+                this.update(cx, |b, cx| {
+                    b.store(private).delete_download(profile_id, id).ok();
+                    b.downloads_popover.changed += 1;
+                    cx.notify();
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+
     pub(crate) fn set_active_downloads(&mut self, private: bool, profile_id: Id, count: usize, cx: &mut Context<Self>) {
         self.downloads_popover.active.insert((private, profile_id), count);
         self.downloads_popover.changed += 1;
@@ -175,14 +210,15 @@ impl Browser {
         let Some(main) = window.window_handle().downcast::<Browser>().or(self.peek.main) else { return };
         let top = match (self.peek.is_window(window), self.sidebar_open) {
             (true, _) => HEADER_HEIGHT - 4.,
-            (false, true) => SIDEBAR_MARGIN + HEADER_HEIGHT - 4.,
-            (false, false) => ui::theme::TOOLBAR_HEIGHT,
+            _ if self.top_panel() => crate::float::panel_bottom(),
+            (false, true) => crate::sidebar::inset() + crate::sidebar::header_height() - 4.,
+            (false, false) => crate::toolbar::bar_height(),
         };
         // Under the toolbar there is no button for the caret to point at; over the sidebar's
         // bottom edge the popover opens upwards, where the upward caret cannot point.
         let painted = self.downloads_popover.button.get();
         // The painted button counts only where it is on screen in this window.
-        let shown = self.sidebar_open || self.peek.is_window(window);
+        let shown = self.sidebar_open || self.top_panel() || self.peek.is_window(window);
         let above = shown && painted.size.width > px(0.) && painted.center().y > window.viewport_size().height / 2.;
         let caret = !above && shown;
         self.peek.owns[1] = self.peek.is_window(window);
@@ -195,7 +231,7 @@ impl Browser {
         let button = if painted.size.width > px(0.) && !self.peek.is_window(window) {
             f32::from(painted.center().x)
         } else {
-            SIDEBAR_MARGIN + self.sidebar_width - TILE_GAP - 14.
+            crate::sidebar::inset() + self.sidebar_width - crate::sidebar::gap() - 14.
         };
         let left = (button - CARET_AT - POPOVER_INSET).clamp(0., (f32::from(anchor.size.width) - WIDTH - 2. * POPOVER_INSET).max(0.));
         let caret = caret.then(|| (button - left - POPOVER_INSET).clamp(2. * CARET, WIDTH - 2. * CARET));
@@ -225,14 +261,18 @@ impl Browser {
 /// or a dot when no size is known.
 pub fn header_button(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
     let share = saved_share(b.transfers().iter().map(|(_, t)| t));
-    ui::controls::round_button("downloads", 30.)
-        .child(icon(Icon::Download, 16., Theme::muted()))
+    let glyph = if Theme::floats() { CHROME_ICON } else { 16. };
+    let button = match Theme::floats() {
+        true => chrome_button("downloads", Icon::Download, true),
+        false => ui::controls::round_button("downloads", 30.).child(icon(Icon::Download, glyph, Theme::muted())),
+    };
+    button
         .child(crate::address::measure(b.downloads_popover.button.clone()))
         .when(!b.downloads_popover.is_open(), |d| d.tooltip(crate::shortcuts::tip("Downloads", &crate::ToggleDownloads)))
         .when(b.downloads_popover.is_open(), |d| d.bg(Theme::selected()))
-        .when_some(share, |d, share| {
-            d.child(progress_to("download-ring", share, div().absolute().inset_0(), |d, at| {
-                d.child(ui::controls::arc(at, 16. * 10. / 24., 1.5, Theme::accent()))
+        .when_some(share, move |d, share| {
+            d.child(progress_to("download-ring", share, div().absolute().inset_0(), move |d, at| {
+                d.child(ui::controls::arc(at, glyph * 10. / 24., 1.5, Theme::accent()))
             }))
         })
         .when(share.is_none() && b.active_downloads() > 0, |d| {
@@ -307,14 +347,23 @@ impl DownloadsWindow {
         self.main.update(cx, |b, window, cx| b.open_library(crate::library::Page::Downloads, None, window, cx)).ok();
     }
 
-    fn row(&self, d: &Download, file: Option<Option<u64>>) -> impl IntoElement {
+    fn row(&self, d: &Download, file: Option<Option<u64>>, cx: &mut Context<Self>) -> impl IntoElement {
         let path = d.path.clone();
         let reveal = move || engine::reveal_in_finder(Path::new(&path));
         let button_reveal = reveal.clone();
         let name = Path::new(&d.path).file_name().map(|n| bounded_title(&n.to_string_lossy())).unwrap_or_default();
         let gone = missing(d, file);
         let (detail, warn) = if gone { ("Missing · moved or deleted".into(), true) } else { subtitle(d, file.flatten()) };
-        let trailing = if warn {
+        let trailing = if browser_core::library::retry(d).is_some() {
+            let failed = d.clone();
+            tab_stop(icon_button(("retry", d.id as u64), Icon::Reload, true))
+                .tooltip(tooltip(TRY_AGAIN, None))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.browser.update(cx, |b, cx| b.retry_download(&failed, cx)).ok();
+                }))
+                .into_any_element()
+        } else if warn {
             div().size(px(28.)).flex().flex_none().items_center().justify_center().child(icon(Icon::TriangleAlert, 15., Secure::warning())).into_any_element()
         } else {
             icon_button(("reveal", d.id as u64), Icon::FolderOpen, true)
@@ -459,8 +508,8 @@ impl DownloadsWindow {
             .child(icon(Icon::ArrowUpRight, 14., Theme::muted()))
             .on_click(cx.listener(|this, _, window, cx| this.view_all(window, cx)));
         let finished = fit.saturating_sub(saving.len());
-        let list =
-            div().px_1p5().flex().flex_col().children(saving).children(self.rows.iter().take(finished).map(|(d, size)| self.row(d, *size))).children(empty);
+        let listed: Vec<_> = self.rows.iter().take(finished).map(|(d, size)| self.row(d, *size, cx).into_any_element()).collect();
+        let list = div().px_1p5().flex().flex_col().children(saving).children(listed).children(empty);
         let card = popover(Theme::radius_panel(), CARET).flex().flex_col().child(header).child(list).child(div().flex_1()).child(footer);
         let caret = svg()
             .path(Icon::Caret.path())
@@ -527,7 +576,7 @@ mod tests {
 
     #[test]
     fn transfers_show_size_pause_and_saved_share() {
-        let t = |done, total, paused| Transfer { path: PathBuf::from("/d/a.zip"), done, total, paused, started: 0 };
+        let t = |done, total, paused| Transfer { path: PathBuf::from("/d/a.zip"), retry: None, done, total, paused, started: 0 };
         assert_eq!(transfer_subtitle(&t(512, None, false)), "512 bytes");
         assert_eq!(transfer_subtitle(&t(1_500_000, Some(40_000_000), false)), "1.5 MB of 40.0 MB");
         assert_eq!(transfer_subtitle(&t(2_000, Some(3_000_000_000), true)), "Paused · 2 KB of 3.00 GB");

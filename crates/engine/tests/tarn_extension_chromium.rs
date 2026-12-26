@@ -417,13 +417,13 @@ fn in_bundle() -> bool {
 fn main() {
     if !std::env::args().any(|a| a == "--ignored" || a == "--include-ignored") {
         println!("tarn_extension_chromium: skipped (opens a window and needs a signed bundle; pass --ignored)");
-        return;
-    }
-    #[cfg(target_os = "macos")]
-    {
-        engine::chromium::register_early_malloc_zone();
-        if in_bundle() {
-            window::run();
+    } else {
+        #[cfg(target_os = "macos")]
+        {
+            engine::chromium::register_early_malloc_zone();
+            if in_bundle() {
+                window::run();
+            }
         }
     }
 }

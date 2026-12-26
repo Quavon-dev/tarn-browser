@@ -475,6 +475,14 @@ pub async fn device_state() -> (browser_core::settings::Pressure, bool) {
     run_on_main_thread(system::device_state).await.unwrap_or_default()
 }
 
+/// Whether the system is dark, asked of iOS; elsewhere the chrome never leaves the system's look.
+pub async fn system_dark() -> Option<bool> {
+    #[cfg(target_os = "ios")]
+    return run_on_main_thread(system::is_dark).await.ok().flatten();
+    #[cfg(not(target_os = "ios"))]
+    None
+}
+
 #[cfg(target_os = "android")]
 pub use tarn_mobile_android::tarn_ext as ext;
 #[cfg(target_os = "ios")]

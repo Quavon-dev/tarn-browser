@@ -17,6 +17,13 @@ pub struct WebView {
     filtered: bool,
 }
 
+impl crate::Host {
+    /// Windows has no layer under the shell's drawing.
+    pub fn set_scene(&self, _: &[u8]) {}
+
+    pub fn show_scene(&self, _: bool) {}
+}
+
 impl WebView {
     /// A Lockdown `level` makes a view without JavaScript that loads only Lockdown sites; `site_for`
     /// is enforced through the data store's Shield, which the shell keeps current with
@@ -73,6 +80,18 @@ impl WebView {
     pub fn set_frame(&self, x: f64, y: f64, width: f64, height: f64) {
         self.view.set_frame(x, y, width, height);
     }
+
+    pub fn set_frame_within(&self, x: f64, y: f64, width: f64, height: f64, _: (f64, f64)) {
+        self.set_frame(x, y, width, height);
+    }
+
+    pub fn goes_beneath(&self) -> bool {
+        false
+    }
+
+    pub fn set_frame_beneath(&self, _: (f64, f64), _: f64, _: f64, _: f64) {}
+
+    pub fn set_pane_frame(&self, _: f64, _: f64, _: f64, _: f64, _: f64) {}
 
     pub fn set_corner_radius(&self, radius: f64) {
         self.view.set_corner_radius(radius);
@@ -259,7 +278,7 @@ impl WebView {
         self.view.media_playing(done);
     }
 
-    pub fn page_keep(&self, done: impl Fn(crate::page_scripts::PageKeep) + 'static) {
+    pub fn page_keep(&self, done: impl Fn(Option<crate::page_scripts::PageKeep>) + 'static) {
         self.view.page_keep(done);
     }
 
@@ -285,6 +304,10 @@ impl WebView {
 
     pub fn picture_in_picture(&self, mode: crate::page_scripts::PipMode, done: impl Fn(String) + 'static) {
         self.view.picture_in_picture(mode, done);
+    }
+
+    pub fn is_loading(&self) -> bool {
+        self.view.is_loading()
     }
 
     pub fn title(&self) -> String {
@@ -364,7 +387,7 @@ impl WebView {
     }
 
     /// Windows only ever saved Tarn's own format; anything else is ignored.
-    pub fn restore_interaction_state(&self, bytes: &[u8]) {
+    pub fn restore_interaction_state(&self, bytes: &[u8], _address: Option<&Url>) {
         self.view.restore_history(bytes);
     }
 }

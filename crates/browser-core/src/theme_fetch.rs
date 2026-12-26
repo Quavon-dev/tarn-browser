@@ -299,7 +299,7 @@ fn save_official_theme(
 
 pub const STORE_REFUSED: &str = "Themes, effects and backdrops are not installed from links in private spaces, burner tabs or Lockdown.";
 pub const STORE_NO_CATALOG: &str = "The official theme catalog is not available in this build.";
-pub const STORE_DOWNLOADS_OFF: &str = "Theme, effect and backdrop downloads are off in Protection › Connections Tarn makes.";
+pub const STORE_DOWNLOADS_OFF: &str = "Theme, effect and backdrop downloads are off in Settings, under Connections Tarn makes.";
 pub const STORE_BUSY: &str = "An install is already in progress.";
 pub const STORE_UNKNOWN: &str = "This is not in the official catalog of themes, effects and backdrops.";
 pub const STORE_WITHDRAWN: &str = "This was withdrawn as unsafe and cannot be installed.";
@@ -468,6 +468,9 @@ pub struct OfficialRow {
     pub detail: String,
 }
 
+/// Colours a theme may leave to its other ones (`theme::following`).
+const FOLLOWING: [&str; 8] = ["page", "panel", "panel-nav", "panel-row", "fog-1", "fog-2", "fog-3", "fog-4"];
+
 /// Every official theme, effect and backdrop with what installing it would do, in that order.
 pub fn official_rows(store: &Store, index: &shield::catalog::Index) -> Vec<OfficialRow> {
     let themes: Vec<(String, String, Id)> = store.themes().unwrap_or_default().into_iter().map(|t| (t.source, t.sha256, t.id)).collect();
@@ -526,9 +529,17 @@ pub fn summary(download: &Download, previous: Option<&store::InstalledTheme>) ->
         _ => {}
     }
     if let (Some(before), Some(after)) = (&before, &parsed) {
+        let follows = |p: &crate::theme::Parsed| {
+            let own = editable_colors(&crate::theme::following(p.tokens, p.meta.scheme));
+            move |ix: usize, c: u32| own[ix].1 == c
+        };
+        let (own_before, own_after) = (follows(before), follows(after));
         let mut changed: Vec<&str> = editable_colors(&before.tokens)
             .into_iter()
             .zip(editable_colors(&after.tokens))
+            .enumerate()
+            .filter(|(ix, (a, b))| !FOLLOWING.contains(&a.0) || !own_before(*ix, a.1) || !own_after(*ix, b.1))
+            .map(|(_, pair)| pair)
             .filter(|(a, b)| a.1 != b.1 && (a.0 != "search-color" || before.tokens.search_color != after.tokens.search_color))
             .filter(|(a, _)| {
                 let follows = |t: &crate::theme::Tokens| t.selected == crate::theme::accent_selection(t.accent);

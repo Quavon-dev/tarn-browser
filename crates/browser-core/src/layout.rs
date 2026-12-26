@@ -5,6 +5,7 @@ use store::Store;
 
 pub const SETTING: &str = "layout.tablet";
 pub const SIDEBAR_SETTING: &str = "sidebar_open";
+pub const SIDEBAR_WIDTH_SETTING: &str = "sidebar_width";
 pub const TABLET_SIDE: f32 = 600.;
 pub const MAC_WIDTH: f32 = 700.;
 

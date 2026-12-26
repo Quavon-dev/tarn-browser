@@ -103,6 +103,9 @@ WebKit tabs and Windows).
 
 **Tabs, pinned tabs and spaces**
 
+- ⌘-click (Ctrl on Windows) or a middle-click on a link opens it in a background tab, ⌘⇧-click in a
+  tab in front, ⇧-click in a peek over the page.
+- On macOS, files dropped on the sidebar or the start page open as with Open File….
 - Drag tabs between the tile grid, the pinned section, folders and the tab list.
 - A pinned tab or tile remembers the page it was pinned on. A pinned tab's row shows × while it is
   there and − once it shows another page; − takes it back (Return to &lt;host&gt; in the tab's menu

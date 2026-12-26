@@ -6,6 +6,7 @@ use nsh_core::element::desktop::window;
 use nsh_core::prelude::*;
 use nsh_core::{JsonValue, Points, Size};
 use serde_json::json;
+use tarn_nsh_shared::question::{self, Reply};
 
 use super::{BROWSERS, PALETTE_DIM, Ui, WINDOW_REFS, act, act_quietly};
 use crate::controls::{icon_button, small};
@@ -51,19 +52,19 @@ fn send_commands(ui: Ui) {
     }
 }
 
-fn answer(ui: Ui, accept: bool, silence: bool) {
-    let (text, ..) = ui.peek_answers.take();
-    act(ui, |b| b.answer_peek_prompt(accept, &text, silence));
+fn answer(ui: Ui, reply: Reply, silence: bool) {
+    act(ui, |b| b.answer_peek_prompt(reply.accept, &reply.text, silence));
     send_commands(ui);
 }
 
 /// The page's dialog, asked above the page in the peek.
 fn dialog(ui: Ui, peek: ReadSignal<PeekItem>) -> AnyElement {
     let shown = computed(move || peek.with(|p| p.prompt.clone()));
+    effect(move || shown.with(|prompt| ui.peek_answers.start(prompt.as_ref())));
     dynamic(move || {
-        drop(ui.peek_answers.take());
         let prompt = shown.get()?;
-        let card = super::prompt_card(ui.peek_answers, &prompt, move |accept| answer(ui, accept, false), move || answer(ui, false, true), None::<fn()>);
+        let silence = Some(move || answer(ui, ui.peek_answers.take(false), true));
+        let card = question::card(question::prompt(&prompt, ui.peek_answers, false, move |reply| answer(ui, reply, false), silence));
         Some(view().mx(px(PAD)).mb(px(PAD)).child(tarn_nsh_shared::motion::popping_up(card)))
     })
     .into_element()

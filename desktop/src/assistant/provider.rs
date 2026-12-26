@@ -20,7 +20,7 @@ pub fn provider(store: &store::Store, asked: bool) -> Answer {
         api @ (Provider::ClaudeApi | Provider::OpenAiApi) => {
             let (model, account) = (settings::model_id(store, api), api.key_account().unwrap_or_default());
             Box::new(move |req, on_device, cancel, named, on_text| {
-                let token = ai::secrets::load_token(&ai::secrets::Keyring, account)?.ok_or_else(|| ai::AiError::Unavailable(NOT_CONNECTED.into()))?;
+                let token = ai::secrets::load_token(&crate::own::Keyring, account)?.ok_or_else(|| ai::AiError::Unavailable(NOT_CONNECTED.into()))?;
                 let cloud: Box<dyn ai::Provider> = match api {
                     Provider::OpenAiApi => Box::new(ai::OpenAiApi::new(token, model, transport)),
                     _ => Box::new(ai::ClaudeApi::new(token, model, transport)),

@@ -52,8 +52,9 @@ pub(crate) use self::shell::native_views_hook_registered;
 use self::views::{AUTORESIZE_WIDTH_HEIGHT, HostIvars, HostView, Transaction};
 use self::watch::{DispatchState, FirstResponderWatch};
 
-/// Between `RuneMaterialHost` (`zPosition = 0.0`) and `CAMetalLayer` / CPU `CALayer` (`1.0`).
-const UNDER_HOST_Z_POSITION: f64 = 0.5;
+/// Between `RuneMaterialHost` (`zPosition = 0.0`, raised above this while it shows only glass) and
+/// `CAMetalLayer` / CPU `CALayer` (`1.0`).
+pub(crate) const UNDER_HOST_Z_POSITION: f64 = 0.5;
 /// Above `system_material::macos`'s `CAMetalLayer` (`zPosition = 1.0`).
 const HOST_Z_POSITION: f64 = 2.0;
 

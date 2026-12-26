@@ -91,6 +91,8 @@ pub struct Tokens {
     /// Buttons, segmented controls, tabs in a bar and toasts: `PILL` for a capsule, else 0 to 24.
     pub control_radius: f32,
     pub shadow: f32,
+    /// How clear the chrome that floats over a page is, 0 (solid) to 100 (`crate::floating`).
+    pub glass: u8,
     pub fog_mode: Fog,
     /// The decoration around the search field (`crate::effects`) and its colour; `None` means the
     /// accent. `search_colors` adds up to two more colours.
@@ -139,6 +141,7 @@ impl Tokens {
         radius: [6., 9., 12., 14., 12., 16.],
         control_radius: PILL,
         shadow: 1.,
+        glass: GLASS,
         fog_mode: Fog::On,
         search_effect: Effect::None,
         search_color: None,
@@ -182,6 +185,7 @@ impl Tokens {
         radius: [6., 9., 12., 14., 12., 16.],
         control_radius: PILL,
         shadow: 0.6,
+        glass: GLASS,
         fog_mode: Fog::On,
         search_effect: Effect::None,
         search_color: None,
@@ -203,6 +207,9 @@ impl Tokens {
         }
     }
 }
+
+/// `--tarn-glass` of a theme that sets none.
+const GLASS: u8 = 80;
 
 type Slot = fn(&mut Tokens) -> &mut u32;
 
@@ -447,6 +454,23 @@ pub fn parse_as_written(css: &str, source: Source) -> Result<Parsed, ThemeError>
     parse_inner(css, source, false)
 }
 
+/// Whether `css` holds a theme at all, so that any other text adds none.
+pub fn held(css: &str) -> Result<(), String> {
+    if css.len() > MAX_THEME_BYTES {
+        return Err(ThemeError::TooLarge.to_string());
+    }
+    let mut p = Parser::new(css);
+    p.set_nested_block_limit(MAX_DEPTH);
+    let nodes = tree(&mut p).unwrap_or_default();
+    let token = |node: &Node| matches!(node, Node::Tok(Token::Ident(name)) if name.starts_with("--tarn-"));
+    let found = items(&nodes).into_iter().any(|item| match item {
+        Item::Rule([Node::Tok(Token::AtKeyword(k)), ..], _) => ["tarn-theme", "tarn-site", "tarn-layer"].iter().any(|own| k.eq_ignore_ascii_case(own)),
+        Item::Rule([Node::Tok(Token::Colon), Node::Tok(Token::Ident(r))], body) => r.eq_ignore_ascii_case("root") && body.iter().any(token),
+        _ => false,
+    });
+    if found { Ok(()) } else { Err("This text holds no theme, so nothing was added.".to_owned()) }
+}
+
 fn parse_inner(css: &str, source: Source, readable: bool) -> Result<Parsed, ThemeError> {
     if css.len() > MAX_THEME_BYTES {
         return Err(ThemeError::TooLarge);
@@ -485,7 +509,7 @@ fn parse_inner(css: &str, source: Source, readable: bool) -> Result<Parsed, Them
         }
     }
     let base = Tokens::of(meta.scheme);
-    let mut tokens = Tokens { selected: 0, ..base };
+    let mut tokens = Tokens { selected: 0, page: 0, panel: 0, panel_nav: 0, panel_row: 0, fog: [0; 4], ..base };
     let (mut font, mut named) = (None, EffectNamed::default());
     for body in root {
         read_tokens(body, &mut tokens, &mut font, &mut named, &mut warnings);
@@ -495,6 +519,7 @@ fn parse_inner(css: &str, source: Source, readable: bool) -> Result<Parsed, Them
         0 => accent_selection(tokens.accent),
         s => s & 0xffffff00 | (s & 0xff).min(MAX_SELECTED_ALPHA),
     };
+    follow_own_colours(&mut tokens, &base, meta.scheme);
     let mut adjusted = if readable { enforce_contrast(&mut tokens, meta.scheme) } else { Vec::new() };
     let used = [tokens.on_accent(), tokens.accent_hover(), tokens.accent_pressed()];
     for ((name, slot), used) in ACCENT_COLORS.into_iter().zip(used) {
@@ -533,6 +558,49 @@ fn parse_inner(css: &str, source: Source, readable: bool) -> Result<Parsed, Them
     Ok(Parsed { meta, tokens, font, adjusted, warnings, sites: sheets, backdrop, layers_css })
 }
 
+/// Fills the page, the panels and the backdrop's colours a theme leaves out (0) from the ones it
+/// sets, so a short theme is of one piece; one that sets none of those either keeps the defaults.
+fn follow_own_colours(t: &mut Tokens, base: &Tokens, scheme: Scheme) {
+    let ground = t.backdrop.from | 0xff;
+    let of_scheme = |c: u32| reads_light(c) == reads_light(base.page);
+    let own = |changed: bool, own: u32, default: u32| if changed && of_scheme(own) { own | 0xff } else { default };
+    let raised = toward(ground, t.text, 0.12);
+    let grounded = t.backdrop != base.backdrop && of_scheme(ground);
+    if grounded && contrast(t.text, raised) >= 7. && scheme == Scheme::Dark {
+        if t.sidebar == base.sidebar {
+            t.sidebar = Gradient { angle: base.sidebar.angle, from: toward(ground, t.text, 0.06), to: toward(ground, t.text, 0.03) };
+        }
+        if t.surface == base.surface {
+            t.surface = raised;
+        }
+    }
+    let tinted = t.accent != base.accent || t.backdrop != base.backdrop;
+    let (haze, ridge) = if scheme == Scheme::Light { (0.1, 0.3) } else { (0.18, 0.42) };
+    let crest = if scheme == Scheme::Light { toward(t.accent, t.text, 0.4) } else { toward(t.text, t.accent, 0.08) };
+    let fog =
+        [toward(ground, t.accent, haze), toward(ground, t.accent, ridge), crest, toward(t.accent, t.text, if scheme == Scheme::Light { 0. } else { 0.4 })];
+    for (slot, colour) in [
+        (&mut t.page, own(t.backdrop != base.backdrop, ground, base.page)),
+        (&mut t.panel, own(t.backdrop != base.backdrop, ground, base.panel)),
+        (&mut t.panel_nav, if grounded { toward(ground, t.text, 0.03) } else { own(t.sidebar != base.sidebar, t.sidebar.from, base.panel_nav) }),
+        (&mut t.panel_row, own(t.surface != base.surface, t.surface, base.panel_row)),
+    ]
+    .into_iter()
+    .chain(t.fog.iter_mut().zip(fog).zip(base.fog).map(|((slot, mine), default)| (slot, if tinted { mine } else { default })))
+    {
+        if *slot == 0 {
+            *slot = colour;
+        }
+    }
+}
+
+/// `t` with every colour `follow_own_colours` can fill in filled in.
+pub(crate) fn following(mut t: Tokens, scheme: Scheme) -> Tokens {
+    (t.page, t.panel, t.panel_nav, t.panel_row, t.fog) = (0, 0, 0, 0, [0; 4]);
+    follow_own_colours(&mut t, &Tokens::of(scheme), scheme);
+    t
+}
+
 pub(crate) fn text_value(value: &[Node]) -> Option<String> {
     let [Node::Tok(Token::QuotedString(s) | Token::Ident(s))] = value else { return None };
     let clean: String = s.chars().filter(|c| !c.is_control() && !crate::text::is_bidi(*c)).take(MAX_TEXT).collect();
@@ -565,7 +633,8 @@ fn read_tokens(body: &[Node], tokens: &mut Tokens, font: &mut Option<String>, na
             color(value).is_some_and(|c| {
                 let floor = matches!(key, "text" | "muted") && (c & 0xff) < 153;
                 if !floor {
-                    *slot(tokens) = c;
+                    // 0 marks a colour the theme leaves out.
+                    *slot(tokens) = c.max(1);
                 }
                 !floor
             })
@@ -584,6 +653,8 @@ fn read_tokens(body: &[Node], tokens: &mut Tokens, font: &mut Option<String>, na
             px(value).map(|v| tokens.radius[i] = v.clamp(0., 24.)).is_some()
         } else if key == "shadow" {
             number(value).map(|v| tokens.shadow = v.clamp(0., 1.5)).is_some()
+        } else if key == "glass" {
+            number(value).map(|v| tokens.glass = v.clamp(0., 100.).round() as u8).is_some()
         } else if key == "fog" {
             match text_value(value).as_deref() {
                 Some("on") => Some(Fog::On),
@@ -1091,7 +1162,7 @@ fn channel(v: u32) -> f32 {
     if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
 }
 
-fn luminance(rgb: u32) -> f32 {
+pub(crate) fn luminance(rgb: u32) -> f32 {
     0.2126 * channel(rgb >> 24 & 0xff) + 0.7152 * channel(rgb >> 16 & 0xff) + 0.0722 * channel(rgb >> 8 & 0xff)
 }
 
@@ -1102,10 +1173,19 @@ pub fn over(fg: u32, bg: u32) -> u32 {
     (mix(24) << 24) | (mix(16) << 16) | (mix(8) << 8) | 0xff
 }
 
+/// The colour `share` of the way from `a` to `b`, its opacity included.
+pub fn blend(a: u32, b: u32, share: f32) -> u32 {
+    let mix = |shift: u32| ((a >> shift & 0xff) as f32 * (1. - share) + (b >> shift & 0xff) as f32 * share).round() as u32;
+    (mix(24) << 24) | (mix(16) << 16) | (mix(8) << 8) | mix(0)
+}
+
 /// The fixed colours of security UI in each scheme, which no theme reaches: "Not Secure", danger,
 /// success and the Shield at Strict or Lockdown.
 pub const WARNING_DARK: u32 = 0xffb340ff;
 pub const WARNING_LIGHT: u32 = 0xa05a00ff;
+/// The shield and the host in the address field of a page that is not secure, and nothing else there.
+pub const NOT_SECURE_DARK: u32 = 0xf2c14bff;
+pub const NOT_SECURE_LIGHT: u32 = 0x845d00ff;
 pub const DANGER_DARK: u32 = 0xff9a92ff;
 pub const DANGER_LIGHT: u32 = 0xd70015ff;
 pub const SUCCESS_DARK: u32 = 0x30d158ff;
@@ -1119,14 +1199,20 @@ pub const SHIELD_RAISED_LIGHT: u32 = 0x1567a3ff;
 /// own fill (4.5:1 suffices), so a theme can recolour security UI but never hide what it says
 /// (threat model S29).
 pub fn secure_fill(tokens: &Tokens, light: bool, slot: fn(&Tokens) -> u32) -> u32 {
+    let (fill, own) = (slot(tokens), slot(if light { &Tokens::LIGHT } else { &Tokens::DARK }));
+    if secures(fill, own, light) { fill } else { own }
+}
+
+/// The test of `secure_fill` for a fill made of several of the theme's colours, against `own`, the
+/// one made alike of Tarn's.
+pub fn secures(fill: u32, own: u32, light: bool) -> bool {
     let (base, fixed) = if light {
         (&Tokens::LIGHT, [WARNING_LIGHT, DANGER_LIGHT, SUCCESS_LIGHT, SHIELD_RAISED_LIGHT])
     } else {
         (&Tokens::DARK, [WARNING_DARK, DANGER_DARK, SUCCESS_DARK, SHIELD_RAISED_DARK])
     };
-    let (fill, own) = (slot(tokens), slot(base));
     let inks: Vec<u32> = [base.text, base.muted, base.faint, base.accent].into_iter().chain(fixed).collect();
-    if keeps_readable(fill, own, &inks, &[base.well, base.hover, base.pressed, base.control]) { fill } else { own }
+    keeps_readable(fill, own, &inks, &[base.well, base.hover, base.pressed, base.control])
 }
 
 /// Whether every one of the `inks` drawn on `fill` stays at least as readable as on `own`, or
@@ -1170,6 +1256,16 @@ pub fn switch_off(tokens: &Tokens, light: bool) -> u32 {
             .fold((rgb | 0xff, f32::MIN), |best, next| if next.1 > best.1 { next } else { best })
             .0
     })
+}
+
+/// Whether a page in `colour` (`0xRRGGBBAA`) reads as light, so that light glass fits over it.
+pub fn reads_light(colour: u32) -> bool {
+    luminance(colour) > 0.3
+}
+
+/// The colour a page shows under forced dark mode, which inverts the light ones.
+pub fn forced_dark(colour: u32) -> u32 {
+    if reads_light(colour) { !colour | 0xff } else { colour }
 }
 
 /// WCAG contrast ratio of two colours; `fg`'s alpha is composited over `bg`.
@@ -1262,6 +1358,34 @@ impl Tokens {
         let plain = self.plain_backgrounds(&self.layers());
         let wells: Vec<u32> = plain.iter().map(|bg| over(self.well, *bg)).collect();
         [plain, wells].concat()
+    }
+
+    /// The colours `share` of the way from this theme to `to`, for a swipe from one space to the
+    /// next; everything that is no colour is the nearer one's. Where text would read worse on the
+    /// way than 4.5:1 and than at both ends, the nearer theme shows instead.
+    pub fn blend(&self, to: &Tokens, share: f32) -> Tokens {
+        let share = if share.is_finite() { share.clamp(0., 1.) } else { 0. };
+        let (mut from, mut to) = (*self, *to);
+        let near = if share < 0.5 { from } else { to };
+        if share == 0. || share == 1. {
+            return near;
+        }
+        let mut out = near;
+        for (_, slot) in COLORS {
+            *slot(&mut out) = blend(*slot(&mut from), *slot(&mut to), share);
+        }
+        for (_, slot) in ACCENT_COLORS {
+            *slot(&mut out) = slot(&mut from).zip(*slot(&mut to)).map(|(a, b)| blend(a, b, share));
+        }
+        let gradients: [fn(&mut Tokens) -> &mut Gradient; 2] = [|t| &mut t.backdrop, |t| &mut t.sidebar];
+        for part in gradients {
+            let (a, b) = (*part(&mut from), *part(&mut to));
+            (part(&mut out).from, part(&mut out).to) = (blend(a.from, b.from, share), blend(a.to, b.to, share));
+        }
+        let worst = |t: &Tokens, ink: u32| t.backgrounds_for().iter().map(|bg| contrast(ink, *bg)).fold(f32::INFINITY, f32::min);
+        let inks: [fn(&Tokens) -> u32; 3] = [|t| t.text, |t| t.muted, |t| t.faint];
+        let reads = inks.iter().all(|ink| worst(&out, ink(&out)) >= worst(&from, ink(&from)).min(worst(&to, ink(&to))).min(4.5));
+        if reads { out } else { near }
     }
 
     /// The backgrounds text sits on, also under the selected, hover and pressed fills of the
@@ -1421,6 +1545,16 @@ impl Corners {
             (_, Some(table)) => std::array::from_fn(|i| radius[i].max(table[i]).min(24.)),
         }
     }
+
+    /// One corner of a shell whose own radius there is `own`: a `theme` that sets another than
+    /// Tarn's at this `slot` of `Tokens::radius` goes first, then these corners apply.
+    pub fn shape(self, slot: usize, own: f32, theme: [f32; 6]) -> f32 {
+        let mut radius = theme;
+        if theme[slot] == Tokens::DARK.radius[slot] {
+            radius[slot] = own;
+        }
+        self.apply(radius)[slot]
+    }
 }
 
 /// The Glass design's settings: how see-through the window is (0 to 100), whether the desktop
@@ -1456,7 +1590,7 @@ fn soften(c: u32) -> u32 {
 }
 
 /// `a` moved `k` of the way to `b`, keeping `a`'s alpha; colours are `0xRRGGBBAA`.
-fn toward(a: u32, b: u32, k: f32) -> u32 {
+pub(crate) fn toward(a: u32, b: u32, k: f32) -> u32 {
     let k = k.clamp(0., 1.);
     let mix = |shift: u32| ((a >> shift & 0xff) as f32 * (1. - k) + (b >> shift & 0xff) as f32 * k).round() as u32;
     (mix(24) << 24) | (mix(16) << 16) | (mix(8) << 8) | (a & 0xff)
@@ -1863,6 +1997,9 @@ fn tokens_css(meta: &Meta, tokens: &Tokens, font: Option<&str>) -> String {
         r => out.push_str(&format!("  --tarn-radius-control: {r}px;\n")),
     }
     out.push_str(&format!("  --tarn-shadow: {};\n", tokens.shadow));
+    if tokens.glass != GLASS {
+        out.push_str(&format!("  --tarn-glass: {};\n", tokens.glass));
+    }
     let fog = match tokens.fog_mode {
         Fog::On => "on",
         Fog::Still => "still",
@@ -2208,6 +2345,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn text_reads_all_the_way_between_the_themes_of_two_spaces() {
+        let all: Vec<_> = BUILT_IN.iter().map(|(name, css)| (*name, parse(css, Source::BuiltIn).unwrap())).collect();
+        for (a_name, a) in &all {
+            for (b_name, b) in all.iter().filter(|(_, b)| b.meta.scheme == a.meta.scheme) {
+                let (a, b) = (a.tokens, b.tokens);
+                assert!(a.blend(&b, 0.) == a && a.blend(&b, 1.) == b && a.blend(&b, f32::NAN) == a);
+                let worst = |t: &Tokens, ink: u32| t.backgrounds_for().iter().map(|bg| contrast(ink, *bg)).fold(f32::INFINITY, f32::min);
+                for step in 0..=20 {
+                    let share = step as f32 / 20.;
+                    let mid = a.blend(&b, share);
+                    for (ink, ends) in [(mid.text, [worst(&a, a.text), worst(&b, b.text)]), (mid.muted, [worst(&a, a.muted), worst(&b, b.muted)])] {
+                        assert!(worst(&mid, ink) >= ends[0].min(ends[1]).min(4.5), "{a_name} to {b_name} at {share}");
+                    }
+                }
+            }
+        }
+        assert_eq!(blend(0x000000ff, 0xffffff00, 0.5), 0x80808080);
+    }
+
+    #[test]
+    fn forced_dark_mode_turns_only_light_pages_dark() {
+        assert_eq!(forced_dark(0xffffffff), 0x000000ff);
+        assert_eq!(forced_dark(0x101418ff), 0x101418ff);
+        assert!(!reads_light(forced_dark(0xf4f1eaff)));
+    }
+
+    #[test]
     fn an_off_switch_is_a_light_track_in_a_light_scheme() {
         fn drawn_on(t: &Tokens, light: bool) -> Vec<u32> {
             let surface = t.surface | 0xff;
@@ -2328,6 +2492,7 @@ mod tests {
                     "backdrop",
                     "sidebar",
                     "shadow",
+                    "glass",
                     "fog",
                     "font",
                     "search-effect",
@@ -2373,6 +2538,25 @@ mod tests {
         for (id, _) in BUILT_IN.iter().chain(&RETIRED) {
             assert_glass_readable(&built_in_tokens(id), id);
         }
+    }
+
+    #[test]
+    fn a_theme_that_sets_few_colours_is_of_one_piece() {
+        let read = |css: &str| parse(css, Source::Unverified).unwrap().tokens;
+        let gold = read(":root { --tarn-backdrop: #1a1408; --tarn-sidebar: #2a210d; --tarn-surface: #30260f; --tarn-accent: #d49a1e; --tarn-text: #fff6e0; }");
+        assert_eq!((gold.page, gold.panel, gold.panel_nav, gold.panel_row), (0x1a1408ff, 0x1a1408ff, 0x211b0eff, 0x30260fff));
+        let bare = read(":root { --tarn-backdrop: #0d1b24; --tarn-accent: #2f8fb0; }");
+        assert!(bare.sidebar != Tokens::DARK.sidebar && bare.surface != Tokens::DARK.surface, "the panels take the backdrop's colour");
+        assert_eq!(secure_fill(&bare, false, |t| t.panel_nav), bare.panel_nav, "and the address field does");
+        for c in gold.fog {
+            assert!(c >> 24 > c >> 8 & 0xff, "{c:08x} is a warm colour, as the theme's are");
+        }
+        let named = read(":root { --tarn-backdrop: #1a1408; --tarn-fog-2: #46678c; --tarn-page: #0d1218; }");
+        assert_eq!((named.fog[1], named.page), (0x46678cff, 0x0d1218ff), "what a theme sets stays, a default of Tarn's too");
+        let clear = read(":root { --tarn-backdrop: #1a1408; --tarn-fog-2: #00000000; }");
+        assert_eq!(clear.fog[1] & 0xff, 1, "clear black is a colour a theme sets");
+        let text = read(":root { --tarn-text: #ffffff; }");
+        assert_eq!((text.fog, text.page), (Tokens::DARK.fog, Tokens::DARK.page));
     }
 
     #[test]

@@ -39,6 +39,8 @@ pub struct Asked {
 
 pub enum Answer {
     Article(Asked, String),
+    /// Whether the page at this address has an article.
+    HasArticle(String, bool),
     Pip(String),
     Shot(Shot, Asked, Option<Vec<u8>>),
     /// What the user pointed at: an element's selector or its rectangle, empty for nothing.
@@ -47,8 +49,16 @@ pub enum Answer {
     Cut([f64; 4], Asked, Option<Vec<u8>>),
     /// Whether a snippet went into a field.
     Typed(String),
-    /// Esc while a peek is open.
+    /// Esc while a peek or a mini window is open.
     Leave,
+    /// The user clicked in the page.
+    Pressed,
+    /// A pinch over the page began, or ended with its fingers this much closer together.
+    Pinched(Option<f64>),
+    /// The mouse's back button, or its forward one.
+    Stepped(bool),
+    /// The page was at its smallest zoom as the pinch began.
+    Unzoomed,
     Meet(String),
     LeftForPip(String),
     /// Which way a sideways scroll may leave the page.
@@ -76,13 +86,15 @@ pub struct Tools {
     pub media: crate::media::Media,
     pub translation: crate::translate::Translating,
     pub swipe: crate::swipe::Swiping,
-    /// The card picked in the deck, while it is open.
-    pub deck: Option<usize>,
+    pub deck: Option<crate::swipe::Deck>,
     still: Option<Still>,
+    /// The Shield card being drawn as a picture.
+    pub card: Option<crate::settings::shield_image::Drawn>,
+    pub face: std::cell::RefCell<crate::settings::shield_face::Face>,
     /// A picture on its way to the clipboard, which takes a `Tx`.
     copy: Option<Vec<u8>>,
     /// Files the user picked, by the tab showing them: only these load from disk.
-    files: HashMap<TabKey, Url>,
+    pub files: HashMap<TabKey, Url>,
 }
 
 /// Only a web address means something on another device.
@@ -123,9 +135,14 @@ impl State {
         self.tools.reader.as_ref().is_some_and(|r| self.covers(r.key, &r.url))
     }
 
+    /// Whether Measure, the reader or another view shows in the page's place.
+    pub fn page_replaced(&self) -> bool {
+        self.dev_covers() || self.library.shelf.is_some() || self.reading() || self.tools.still.as_ref().is_some_and(|a| self.covers(a.key, &a.asked.url))
+    }
+
     /// Closes what is over the page or waits for a click in it; whether something did.
     pub fn close_tools(&mut self) -> bool {
-        if self.close_peek() || self.stop_picking().is_some() || self.tools.deck.take().is_some() {
+        if self.dismiss_peek() || self.stop_picking().is_some() || self.tools.deck.take().is_some() {
             return true;
         }
         let open = self.reading() || self.tools.still.as_ref().is_some_and(|a| self.covers(a.key, &a.asked.url));
@@ -140,14 +157,22 @@ impl State {
             return;
         }
         let Some((key, asked)) = self.asked() else { return };
-        let (Some(page), Ok(url)) = (self.pages.get(&key), Url::parse(&asked.url)) else { return };
-        let send = self.engine.sink(key, Msg::Tool);
-        let done = move |json: String| send(Answer::Article(asked.clone(), json));
-        if let Some(v) = page.osr() {
-            v.article(&url, done);
-        } else if let Some(v) = page.webkit() {
-            v.article(&url, false, done);
+        self.ask_article(key, &asked.url.clone(), false, move |json| Answer::Article(asked.clone(), json));
+    }
+
+    /// Asks a page that finished loading whether it has an article, for the toolbar's button; never
+    /// at Lockdown, where the shortcut still works.
+    pub fn probe_article(&mut self, key: TabKey, url: &str) {
+        if web_link(url) && !self.locked_down(key, url) {
+            let page = url.to_owned();
+            self.ask_article(key, url, true, move |found| Answer::HasArticle(page.clone(), found == "1"));
         }
+    }
+
+    fn ask_article(&self, key: TabKey, url: &str, probe: bool, wrap: impl Fn(String) -> Answer + 'static) {
+        let (Some(page), Ok(url)) = (self.pages.get(&key), Url::parse(url)) else { return };
+        let send = self.engine.sink(key, Msg::Tool);
+        on_view!(page, v => v.article(&url, probe, move |answer| send(wrap(answer))));
     }
 
     pub fn picture_in_picture(&mut self) {
@@ -188,14 +213,15 @@ impl State {
                 }
                 None => self.show_toast("No article found on this page"),
             },
+            Answer::HasArticle(url, found) => self.live_mut(key).article = found.then_some(url),
             Answer::Pip(answer) => match answer.as_str() {
-                "none" => self.show_toast("This page has no video"),
-                "pip" | "open" | "exit" => {}
-                _ => self.show_toast("This video cannot play in Picture in Picture"),
+                "none" => self.hold_warning("This page has no video"),
+                "refused" => self.hold_warning("This video cannot play in Picture in Picture"),
+                _ => {}
             },
             Answer::Shot(Shot::Area, asked, bytes) => {
                 let image = bytes.and_then(|b| rune::image::png_rgba_bytes(&b));
-                let Some(image) = image else { return self.show_toast("The page could not be captured") };
+                let Some(image) = image else { return self.hold_warning("The page could not be captured") };
                 if self.covers(key, &asked.url) {
                     self.close_overlays();
                     let pixels = Pixels::from_rgba(image.0, image.1, image.2.clone());
@@ -206,12 +232,17 @@ impl State {
             Answer::Picked(aim, asked, picked) => self.picked(key, aim, asked, picked),
             Answer::Cut(part, asked, bytes) => self.cut_out(key, part, asked, bytes),
             Answer::Typed(answer) if browser_core::snippets::inserted(&answer) => {}
-            Answer::Typed(_) => self.show_toast(browser_core::snippets::NO_FIELD),
-            Answer::Leave => drop(self.close_peek()),
+            Answer::Typed(_) => self.hold_warning(browser_core::snippets::NO_FIELD),
+            Answer::Pressed => self.page_pressed(key),
+            Answer::Pinched(scale) => self.page_pinched(key, scale),
+            Answer::Stepped(back) => self.step_history(back),
+            Answer::Unzoomed => self.pinch_may_summarise(key),
+            Answer::Leave if self.mini.is_some() => self.leave_mini(),
+            Answer::Leave => drop(self.dismiss_peek()),
             Answer::Meet(chat) => self.heard_meet(key, &chat),
             Answer::LeftForPip(answer) => self.left_for_pip(key, &answer),
             Answer::Ways(ways) => self.heard_ways(key, ways),
-            Answer::Language(asked, lang, by_user) => self.heard_language(key, asked, &lang, by_user),
+            Answer::Language(asked, lang, by_user) => self.heard_language(key, asked, &lang, &crate::native::preferred_languages(), by_user),
             Answer::Texts(json) => self.heard_texts(key, &json),
             Answer::Done => {}
         }
@@ -220,12 +251,12 @@ impl State {
     /// Saves a capture to Downloads and lists it there; a picture is also copied, except from a
     /// private space.
     pub fn save_capture(&mut self, private: bool, shot: Shot, asked: Asked, bytes: Option<Vec<u8>>) {
-        let Some(bytes) = bytes else { return self.show_toast("The page could not be captured") };
+        let Some(bytes) = bytes else { return self.hold_warning("The page could not be captured") };
         let name = browser_core::text::capture_name(&asked.title, Url::parse(&asked.url).ok().as_ref(), if shot == Shot::Pdf { "pdf" } else { "png" });
         let saved = engine::downloads::default_folder().ok_or(std::io::ErrorKind::NotFound.into()).and_then(|dir| capture::save_new(&dir, &name, &bytes));
         let path = match saved {
             Ok(path) => path,
-            Err(e) => return self.show_toast(format!("The capture could not be saved: {e}")),
+            Err(e) => return self.hold_warning(format!("The capture could not be saved: {e}")),
         };
         if self.core.keeps_record_since(private, asked.profile, asked.at) {
             self.core.store(private).add_download(asked.profile, &asked.url, &path.to_string_lossy(), "finished", now()).ok();
@@ -235,30 +266,61 @@ impl State {
             self.tools.copy = Some(bytes);
         }
         let note = if shot == Shot::Pdf { "Page saved as PDF" } else { capture::saved_note(copied) };
-        self.offer(note, "Show", move |_, _| engine::reveal_in_finder(&path));
+        self.offer(note, "Show", move |_, _| crate::native::reveal_in_finder(&path));
     }
 
     /// The tools' work of every frame; true when it moved something.
     pub fn poll_tools(&mut self, tx: &mut Tx) -> bool {
         self.poll_peek();
+        self.poll_pinch();
         self.poll_media();
         self.poll_translation();
         self.poll_reader(tx);
+        self.poll_shield_card(tx);
         if let Some(png) = self.tools.copy.take() {
             tx.copy_formats(rune::ClipboardOffer::new().mime("image/png", png));
         }
-        self.poll_swipe(tx)
+        self.poll_shield_face()
+            | self.poll_setup(tx)
+            | self.poll_intro(tx)
+            | self.poll_swipe(tx)
+            | self.poll_command(tx)
+            | self.poll_ring(tx)
+            | crate::views::poll_leaving(self, tx)
+            | crate::views::poll_docking(self, tx)
     }
 
     pub fn open_file(&mut self, tx: &mut Tx) {
         tx.open_file(FileDialogOptions { title: "Open File".into(), ..Default::default() }, |s: &mut State, picked, _| {
-            let Ok(Some(path)) = picked else { return };
-            let Some(url) = browser_core::open_file::url_for(&path) else { return s.show_toast("This file cannot be opened") };
-            s.new_tab(url.as_str());
-            if let Some(key) = s.model.active {
-                s.tools.files.insert(key, url);
+            if let Ok(Some(path)) = picked {
+                s.show_file(&path);
             }
         });
+    }
+
+    fn show_file(&mut self, path: &std::path::Path) {
+        let Some(url) = browser_core::open_file::url_for(path) else { return self.show_toast("This file cannot be opened") };
+        if let Some(key) = self.model.active.filter(|_| self.model.burner_shown()) {
+            // A burner keeps its one tab. A new page, since the old one could go on reading the
+            // folder of the file it showed before.
+            self.drop_page(key);
+            self.tools.files.insert(key, url.clone());
+            return self.load_in(key, url.as_str());
+        }
+        self.new_tab(url.as_str());
+        if let Some(key) = self.model.active {
+            self.tools.files.insert(key, url);
+        }
+    }
+
+    /// Files dropped on the sidebar or the start page open as Open File does.
+    pub fn drop_files(&mut self, dropped: &[std::path::PathBuf]) {
+        const MOST: usize = 10;
+        let files: Vec<_> = dropped.iter().filter(|p| p.is_file()).take(MOST).collect();
+        if files.is_empty() {
+            return self.show_toast("Tarn opens files, not folders.");
+        }
+        files.into_iter().for_each(|path| self.show_file(path));
     }
 
     /// Whether the user picked `url` from disk for this tab; no page or link can put one there.
@@ -292,7 +354,7 @@ pub fn cover(s: &State, p: &Palette) -> Option<El> {
     if let Some(shelf) = s.library.shelf {
         return Some(crate::library::view::view(s, shelf, p));
     }
-    crate::settings::welcome::view(s, p).or_else(|| s.tools.reader.as_ref().filter(|_| s.reading()).map(|r| crate::reader::view(s, r, p)))
+    crate::settings::welcome::view(s).or_else(|| s.tools.reader.as_ref().filter(|_| s.reading()).map(|r| crate::reader::view(s, r, p)))
 }
 
 /// The still, dimmed around the part dragged out; letting go saves that part, a click nothing.
@@ -367,6 +429,46 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Without Rune's `native-file-dialog` this does not compile, and no panel would open.
+    #[test]
+    fn the_systems_file_panels_are_built_in() {
+        let _: rune::FileDialogs = rune::FileDialogs::native();
+    }
+
+    #[test]
+    fn dropped_files_open_in_tabs_and_a_folder_does_not() {
+        let mut s = crate::state::tests::fresh();
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("note.txt");
+        std::fs::write(&file, "x").unwrap();
+        s.drop_files(&[dir.path().to_owned()]);
+        assert!(s.current().tabs.is_empty() && s.toast.is_some());
+        s.drop_files(&[dir.path().to_owned(), file]);
+        assert_eq!(s.current().tabs.len(), 1);
+        let (key, url) = (s.model.active.unwrap(), Url::parse(&s.active_tab().unwrap().url).unwrap());
+        assert!(s.opened_file(key, &url));
+    }
+
+    #[test]
+    fn a_burner_shows_a_file_in_its_one_tab() {
+        let mut s = crate::state::tests::fresh();
+        let dir = tempfile::tempdir().unwrap();
+        s.open_burner();
+        s.new_tab("https://a.test/");
+        let key = s.model.active.unwrap();
+        for name in ["a.txt", "b.txt"] {
+            let file = dir.path().join(name);
+            std::fs::write(&file, "x").unwrap();
+            s.pages.insert(key, crate::web::tests_page());
+            let old = std::rc::Rc::downgrade(&s.pages[&key].here);
+            s.show_file(&file);
+            assert_eq!((s.current().tabs.len(), s.model.active), (1, Some(key)));
+            let url = Url::parse(&s.model.tab(key).unwrap().url).unwrap();
+            assert!(url.path().ends_with(name) && s.opened_file(key, &url));
+            assert!(old.upgrade().is_none(), "the page before keeps no way to read files");
+        }
+    }
 
     #[test]
     fn a_crop_is_the_dragged_part_and_never_leaves_the_picture() {

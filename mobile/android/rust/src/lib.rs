@@ -160,6 +160,17 @@ pub extern "system" fn Java_dev_tarn_android_Native_popupBurst(_: JNIEnv, _: JCl
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_tarn_android_Native_promptBurst(_: JNIEnv, _: JClass) -> jint {
+    jint::try_from(engine::view_policy::PROMPT_BURST).unwrap_or(0)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_tarn_android_Native_frameExternal(mut env: JNIEnv, _: JClass, url: JString, gesture: jboolean) -> jboolean {
+    let url = string(&mut env, &url).and_then(|u| url::Url::parse(&u).ok());
+    jboolean::from(url.is_some_and(|u| engine::nav_policy::frame_external(&u, gesture != 0)))
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_tarn_android_Native_historyShown(_: JNIEnv, _: JClass) -> jint {
     jint::try_from(browser_core::page_history::MAX_SHOWN).unwrap_or(0)
 }

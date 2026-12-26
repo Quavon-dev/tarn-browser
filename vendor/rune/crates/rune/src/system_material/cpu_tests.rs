@@ -335,6 +335,14 @@ mod macos_live {
         }
     }
 
+    fn host_z(materials: &Materials) -> f64 {
+        // SAFETY: reads the live host view's layer on the main thread.
+        unsafe {
+            let layer: *mut AnyObject = msg_send![materials.host_view().expect("host view"), layer];
+            msg_send![layer.as_ref().expect("host layer"), zPosition]
+        }
+    }
+
     #[test]
     fn macos_cpu_materials_attach_update_hide_and_handover_to_metal_without_duplicates() {
         crate::testing::on_main();
@@ -418,6 +426,19 @@ mod macos_live {
         let d_sidebar = [draw_of(1, SystemMaterial::Sidebar, [0.0, 0.0, 120.0, 240.0], 16.0, 1.0)];
         assert!(materials.present(&d_sidebar, 2.0, || true));
         assert_eq!(materials.shown_slot_count(), 1);
+
+        // Glass lies over native views under the canvas; an effect view, alone or beside glass, under them.
+        assert!(materials.present(&d1, 2.0, || true));
+        let glass = AnyClass::get(c"NSGlassEffectView").is_some();
+        let under = crate::native_view::macos::UNDER_HOST_Z_POSITION;
+        let mixed = [d1[0], draw_of(2, SystemMaterial::Sidebar, [0.0, 0.0, 120.0, 240.0], 0.0, 1.0)];
+        assert!(materials.present(&mixed, 2.0, || true));
+        assert!(host_z(&materials) < under);
+        assert!(materials.present(&d1, 2.0, || true));
+        assert_eq!(host_z(&materials) > under, glass);
+        materials.present(&[], 2.0, || true);
+        assert!(host_z(&materials) < under);
+        assert!(materials.present(&d1, 2.0, || true));
 
         // 5. Unmount hides all shown slots without destroying the host view.
         assert!(!materials.update_cpu_for_view(true, false, &view, &cpu_layer));

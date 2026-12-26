@@ -271,9 +271,13 @@ pub(crate) fn assign(views: &[(SystemMaterial, Option<NodeId>)], draws: &[(Syste
 
 /// Core Animation `zPosition` for the drawn UI layer (`CAMetalLayer` on Metal or
 /// `CoreAnimationSink`'s `CALayer` on CPU) so it always composites above `RuneMaterialHost`
-/// (`0.0`) and below `DotCycleLayers` (`1.5`) and `RuneNativeViewHost` (`2.0`).
+/// (`0.0` or `GLASS_HOST_Z_POSITION`) and below `DotCycleLayers` (`1.5`) and `RuneNativeViewHost` (`2.0`).
 #[cfg_attr(not(any(test, target_os = "macos")), allow(dead_code))]
 pub(crate) const CONTENT_LAYER_Z_POSITION: f64 = 1.0;
+/// The material host's `zPosition` while all it shows is glass: above native views placed under
+/// the canvas (`0.5`), which the glass then samples.
+#[cfg(target_os = "macos")]
+pub(crate) const GLASS_HOST_Z_POSITION: f64 = 0.75;
 
 /// Outcome of reconciling macOS native `El::system_material` views on a CPU-rendered (`CALayer`)
 /// window (`CpuFirst::Only` or no-Metal fallback).

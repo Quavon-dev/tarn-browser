@@ -2330,6 +2330,32 @@ fn the_side_panel_opens_from_its_own_files_and_can_take_the_action_click() {
     assert!(w.call("sidePanel.setOptions", json!([{"enabled": true}]), now)["error"].is_string());
 }
 
+#[test]
+fn the_click_that_starts_the_background_opens_the_panel_it_asks_for() {
+    let on = json!({"id": 5, "call": "sidePanel.setPanelBehavior", "args": [{"openPanelOnActionClick": true}]});
+    let opens = |out: &[Out]| out.contains(&Out::OpenSidePanel(ID.into()));
+    let now = Instant::now();
+    let started = |clicks: bool| {
+        let mut w = switched_world();
+        all_on(&mut w);
+        let tabs = w.tabs.clone();
+        if clicks {
+            assert!(!opens(&w.router.clicked(ID, &tabs[0], &env_of(&tabs, now))));
+        }
+        w.ready(now);
+        w
+    };
+    let mut w = started(true);
+    assert!(opens(&w.send(BACKGROUND, on.clone(), now)));
+    assert!(!opens(&w.send(BACKGROUND, on.clone(), now)), "one click opens it once");
+    assert!(!opens(&started(false).send(BACKGROUND, on.clone(), now)), "never without a click");
+    assert!(!opens(&started(true).send(BACKGROUND, on.clone(), now + super::router::GESTURE_WINDOW)), "nor long after it");
+    let mut w = started(false);
+    let tabs = w.tabs.clone();
+    w.router.clicked(ID, &tabs[0], &env_of(&tabs, now));
+    assert!(!opens(&w.send(BACKGROUND, on, now)), "a running background heard the click itself");
+}
+
 fn cookie(name: &str, domain: &str, host_only: bool) -> engine::cookies::Cookie {
     engine::cookies::Cookie {
         name: name.into(),

@@ -65,12 +65,12 @@ pub(crate) fn visit(manager: Option<CookieManager>, delete: HashSet<Key>, done: 
 }
 
 /// The URL CEF sets `c` for.
-pub(crate) fn url(c: &rules::Cookie) -> CefString {
+pub fn url(c: &rules::Cookie) -> CefString {
     let scheme = if c.secure { "https" } else { "http" };
     CefString::from(format!("{scheme}://{}{}", c.domain, c.path).as_str())
 }
 
-pub(crate) fn from_cef(c: &cef::Cookie) -> rules::Cookie {
+pub fn from_cef(c: &cef::Cookie) -> rules::Cookie {
     let domain = c.domain.to_string().to_ascii_lowercase();
     let same_site = if c.same_site == CookieSameSite::STRICT_MODE {
         SameSite::Strict
@@ -94,7 +94,7 @@ pub(crate) fn from_cef(c: &cef::Cookie) -> rules::Cookie {
 }
 
 /// An empty domain makes CEF set a host-only cookie for the URL's host.
-pub(crate) fn to_cef(c: &rules::Cookie) -> cef::Cookie {
+pub fn to_cef(c: &rules::Cookie) -> cef::Cookie {
     cef::Cookie {
         name: CefString::from(c.name.as_str()),
         value: CefString::from(c.value.as_str()),
@@ -111,30 +111,5 @@ pub(crate) fn to_cef(c: &rules::Cookie) -> cef::Cookie {
         },
         priority: CookiePriority::MEDIUM,
         ..Default::default()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_cookie_survives_the_round_trip_through_cef() {
-        let c = rules::Cookie {
-            name: "sid".into(),
-            value: "v".into(),
-            domain: "a.test".into(),
-            host_only: false,
-            path: "/x".into(),
-            secure: true,
-            http_only: true,
-            same_site: SameSite::Strict,
-            expires: Some(1_800_000_000),
-            partitioned: false,
-        };
-        assert_eq!(from_cef(&to_cef(&c)), c);
-        assert_eq!(url(&c).to_string(), "https://a.test/x");
-        let session = rules::Cookie { expires: None, ..c };
-        assert_eq!(from_cef(&to_cef(&session)).expires, None);
     }
 }

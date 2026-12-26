@@ -17,6 +17,10 @@ use url::Url;
 
 use crate::tabs::TabKey;
 
+/// What stands in the page's place while it waits for the filter lists at the start, after `SHIELD_WAIT`.
+pub const SHIELD_WAITS: &str = "Getting Shield ready. Your page opens in a moment.";
+pub const SHIELD_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
 pub type Overrides = Rc<RefCell<HashMap<String, ShieldLevel>>>;
 pub type Hosts = Rc<RefCell<HashSet<String>>>;
 /// Pop-up rules by page origin, as stored in the `permissions` table under kind `popups`.
@@ -25,6 +29,10 @@ pub const POPUPS: &str = "popups";
 /// A site's pop-up choices, as labelled.
 pub const POPUP_RULES: [(PopupRule, &str); 3] = [(PopupRule::Default, "Default"), (PopupRule::Allow, "Allow"), (PopupRule::Block, "Block")];
 pub const DEFAULT_WEB_ENGINE: &str = "default_web_engine";
+/// Set once the user has agreed to `GOOGLE_NOTICE`, which comes the first time they choose Chromium.
+pub const GOOGLE_NOTICE_SEEN: &str = "chromium_notice_seen";
+pub const GOOGLE_NOTICE_TITLE: &str = "Chromium connects to Google";
+pub const GOOGLE_NOTICE: &str = "Chromium makes requests of its own to Google: security data (certificate revocation and the root store) and installing and updating Chrome extensions. Google sees your IP address for these requests.";
 pub use crate::incoming::LOCALHOST_FROM_APPS;
 pub use crate::prompts::{BYPASS_DELAY, stable};
 
@@ -54,7 +62,11 @@ pub const BLOCKING: [Blocking; 7] = [
         "block_malware",
         true,
         "Dangerous sites",
-        "Warns before malware, phishing and scam sites. WebKit also asks Apple's Safe Browsing about hashed addresses.",
+        if cfg!(target_vendor = "apple") {
+            "Warns before malware, phishing and scam sites. WebKit also asks Apple's Safe Browsing about hashed addresses."
+        } else {
+            "Warns before malware, phishing and scam sites."
+        },
     ),
     blocking("block_adult", false, "Adult sites", "Stops adult websites, with no way past the warning page."),
 ];
@@ -89,10 +101,7 @@ pub fn warning_reason(category: Category, computer: &str) -> String {
         Category::Malware => format!(
             "This site is on a list of sites that spread malware, phishing or scams. Visiting it may put your passwords, payments or {computer} at risk."
         ),
-        Category::Adult => {
-            "This site is on a list of adult websites, and adult content blocking is on. Turn it off in Settings › Protection › Blocking to visit such sites."
-                .into()
-        }
+        Category::Adult => "This site is on a list of adult websites, and adult content blocking is on. Turn it off in Settings to visit such sites.".into(),
         _ => "This site is blocked.".into(),
     }
 }
@@ -208,6 +217,47 @@ pub fn site_host(url: &Url) -> Option<&str> {
     url.host_str().map(|h| h.trim_end_matches('.')).filter(|h| !h.is_empty())
 }
 
+impl SiteRules {
+    /// The choices as a web view takes them (the `blocking` prop, `docs/mobile-plan.md` §2).
+    pub fn to_json(&self) -> serde_json::Value {
+        let sorted = |hosts: &Hosts| {
+            let mut list: Vec<String> = hosts.borrow().iter().cloned().collect();
+            list.sort();
+            list
+        };
+        let popups: serde_json::Map<String, serde_json::Value> = self
+            .popups
+            .borrow()
+            .iter()
+            .filter_map(|(origin, rule)| match rule {
+                PopupRule::Allow => Some((origin.clone(), "allow".into())),
+                PopupRule::Block => Some((origin.clone(), "block".into())),
+                PopupRule::Default => None,
+            })
+            .collect();
+        serde_json::json!({ "paused": sorted(&self.paused), "exceptions": sorted(&self.exceptions), "popups": popups })
+    }
+
+    /// Takes the choices of `to_json`; what cannot be read leaves blocking on.
+    pub fn set_from_json(&self, value: &serde_json::Value) {
+        let hosts = |value: &serde_json::Value| -> HashSet<String> {
+            value.as_array().into_iter().flatten().filter_map(|h| h.as_str()).map(|h| h.trim_end_matches('.').to_ascii_lowercase()).collect()
+        };
+        *self.paused.borrow_mut() = hosts(&value["paused"]);
+        *self.exceptions.borrow_mut() = hosts(&value["exceptions"]);
+        *self.popups.borrow_mut() = value["popups"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter_map(|(origin, rule)| match rule.as_str() {
+                Some("allow") => Some((origin.clone(), PopupRule::Allow)),
+                Some("block") => Some((origin.clone(), PopupRule::Block)),
+                _ => None,
+            })
+            .collect();
+    }
+}
+
 /// The page origin pop-up rules are stored under, with the same trailing-dot rule as `site_host`.
 pub fn popup_origin(url: &Url) -> String {
     let mut plain = url.clone();
@@ -319,8 +369,45 @@ pub fn keep_unsaved_mute(unsaved: &mut Option<String>, url: &str) {
     }
 }
 
+/// The page a commit shows, from the address the load was allowed for and the one the engine
+/// names. The engine's counts after an upgrade to https; it already names a load that waits.
+pub fn committed(allowed: Option<Url>, named: Option<Url>) -> Option<Url> {
+    match (allowed, named) {
+        (Some(allowed), Some(named)) if allowed.host() != named.host() => Some(allowed),
+        (allowed, named) => named.or(allowed),
+    }
+}
+
+/// Whether the pausable lists, and the YouTube ad script, apply between the page `shown` and the
+/// one that loads `next`: the lists while either wants them, the script as the next page wants it.
+pub fn filtering(shown: Option<bool>, next: Option<bool>) -> (bool, bool) {
+    (next == Some(true) || shown.or(next).unwrap_or(true), next.or(shown).unwrap_or(true))
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_commit_shows_the_upgraded_address_but_not_one_that_still_waits() {
+        use super::committed;
+        use url::Url;
+        let url = |u: &str| Url::parse(u).ok();
+        assert_eq!(committed(url("http://shop.test/a"), url("https://shop.test/a")), url("https://shop.test/a"));
+        assert_eq!(committed(url("https://shop.test/a"), url("https://next.test/")), url("https://shop.test/a"));
+        assert_eq!(committed(None, url("https://shop.test/")), url("https://shop.test/"));
+        assert_eq!(committed(url("https://shop.test/"), None), url("https://shop.test/"));
+    }
+
+    #[test]
+    fn a_paused_site_never_takes_blocking_from_another_page() {
+        use super::filtering;
+        assert_eq!(filtering(None, None), (true, true));
+        assert_eq!(filtering(Some(true), Some(false)), (true, false), "the page still shown keeps its lists");
+        assert_eq!(filtering(Some(false), Some(true)), (true, true), "the next page has them from its first request");
+        assert_eq!(filtering(None, Some(false)), (false, false));
+        assert_eq!(filtering(Some(false), None), (false, false));
+        assert_eq!(filtering(Some(true), None), (true, true));
+    }
+
     use super::*;
     use store::Store;
 
@@ -418,6 +505,22 @@ mod tests {
         set_site_muted(&store, profile, "a.test", false, true, &mut tabs);
         assert!(store.muted_sites(profile).unwrap().is_empty());
         assert_eq!(tabs, [None, None]);
+    }
+
+    #[test]
+    fn a_web_view_reads_the_choices_it_is_sent_and_nothing_else() {
+        let rules = SiteRules::default();
+        rules.paused.borrow_mut().insert("shop.test".into());
+        rules.exceptions.borrow_mut().insert("evil.test".into());
+        rules.popups.borrow_mut().extend([("https://a.test".to_owned(), PopupRule::Allow), ("https://b.test".to_owned(), PopupRule::Block)]);
+        let read = SiteRules::default();
+        read.set_from_json(&rules.to_json());
+        assert_eq!(
+            (&*read.paused.borrow(), &*read.exceptions.borrow(), &*read.popups.borrow()),
+            (&*rules.paused.borrow(), &*rules.exceptions.borrow(), &*rules.popups.borrow())
+        );
+        read.set_from_json(&serde_json::json!({ "paused": "shop.test", "popups": { "https://a.test": "maybe" } }));
+        assert!(read.paused.borrow().is_empty() && read.exceptions.borrow().is_empty() && read.popups.borrow().is_empty());
     }
 
     #[test]

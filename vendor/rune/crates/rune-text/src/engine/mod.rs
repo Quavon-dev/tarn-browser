@@ -4,7 +4,7 @@
 //!   UAX #14 + Chromium line breaks, OS dictionary word runs), sweep-line span flattening,
 //!   itemization, grapheme font fallback over [`crate::fonts::collection::FontCollection`],
 //!   and `harfrust` / verified-ASCII shaping into immutable, `Send + Sync` flat arrays.
-//! - **Stage 2 (`Rc<BrokenParagraph>`):** width-dependent greedy or `rune-justify` total-fit
+//! - **Stage 2 (`Rc<BrokenParagraph>`):** width-dependent greedy
 //!   line breaking with a 48-byte `Copy` stack cursor, UAX #9 L2 visual reordering, alignment,
 //!   and fractional vertical line quantization — sharing `Arc<ShapedParagraph>` with zero
 //!   copies across width changes.

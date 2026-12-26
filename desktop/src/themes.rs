@@ -5,20 +5,58 @@
 pub mod library;
 
 use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
 use std::rc::Rc;
 
 use browser_core::backdrop::Scene;
+use browser_core::command::Connection;
 use browser_core::effects::Style;
-use browser_core::theme::{self, Active, Backing, Glass, Scheme, ThemeRef, Tokens};
+use browser_core::floating::{self, Floating};
+use browser_core::tabs::TabKey;
+use browser_core::theme::{self, Active, Scheme, ThemeRef, Tokens};
 use browser_core::theme_library as core_library;
-use rune::{Color, El};
+use rune::{Color, ColorScheme, El, Transition};
 
-use crate::design::{self, Palette};
+use crate::design::{self, Palette, radius, size};
 use crate::state::{State, Theme};
 
-/// How see-through the glass is, in the core's percent; it steps down where text would not read.
-const FROSTED: u8 = 35;
-const CLEAR: u8 = 75;
+const SHEET_BLUR: f32 = 22.0;
+const SHEET_SATURATION: f32 = 1.9;
+/// How much of the page frosted and clear glass hide, light and dark, where the text on them reads
+/// at that.
+const FROSTED: [u32; 2] = [0x40, 0x80];
+const CLEAR: [u32; 2] = [0x1f, 0x73];
+/// How much the start page's search field hides at most for its hint, of 255.
+const SEARCH_HIDES: u32 = 0xd8;
+
+/// What a sheet that floats over the window is made of.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Sheet {
+    #[default]
+    Solid,
+    /// macOS's own glass, over a page that lies under what this shell draws.
+    System,
+    /// A blur of what this shell drew itself.
+    Drawn,
+}
+
+impl Sheet {
+    /// `chosen` is the user's Glass style, `system` whether this macOS has glass, `reduced` whether
+    /// the user asked macOS for less transparency.
+    fn of(chosen: bool, system: bool, reduced: bool, over_page: bool) -> Self {
+        match (chosen && system && !reduced, over_page) {
+            (false, _) => Sheet::Solid,
+            (true, true) => Sheet::System,
+            (true, false) => Sheet::Drawn,
+        }
+    }
+}
+
+/// What the glass this shell draws shows of a page that is `edge` there.
+fn under_drawn(edge: u32) -> u32 {
+    let page = [24, 16, 8, 0].map(|n| (edge >> n & 0xff) as f32 / 255.);
+    rune::ColorMatrix::saturate(SHEET_SATURATION).apply_srgb(page).into_iter().fold(0, |colour, part| colour << 8 | (part * 255.).round() as u32)
+}
 
 /// One theme as drawn.
 pub struct Shown {
@@ -26,23 +64,55 @@ pub struct Shown {
     pub scene: Scene,
     pub effect: Style,
     pub effect_notice: Option<String>,
-    /// Tarn's own theme, which this shell draws in its own design tokens.
+    /// Tarn's own theme.
     pub plain: bool,
+    /// The start page is the lake in the theme's colours.
+    pub lake: bool,
 }
 
 type Key = (Scheme, Option<ThemeRef>);
+
+/// How long after one another the polls ask for the keys held at launch.
+pub const LAUNCH_KEYS: std::time::Duration = std::time::Duration::from_millis(50);
 
 #[derive(Default)]
 pub struct Themes {
     /// Shift was held at launch: Tarn's own theme shows, without website styles, until it quits.
     pub safe: bool,
+    /// Linux tells a window the keys held only after it got the keyboard, so Shift is asked for in
+    /// this many polls from then on.
+    pub keys_due: Option<u8>,
     shown: RefCell<Vec<(Key, Rc<Shown>)>>,
     /// The appearance chosen or taken from the system, whatever a space shows, and the one the
     /// profiles' website styles were last read for.
     dark: Cell<bool>,
     styled: Cell<Option<bool>>,
+    sheet: Cell<Sheet>,
+    /// The last colours between two spaces, which one frame asks for many times.
+    blended: Cell<Option<(Blended, Tokens)>>,
+    /// The tokens last given the user's glass colour, which takes several tries to fit: at the glass's
+    /// strength, and at the normal one.
+    tinted: Cell<[Option<(Tinted, Tokens)>; 2]>,
+    sheets: RefCell<VecDeque<(SheetKey, Floating)>>,
+    /// The version of macOS, whose glass the address field's contrast rests on.
+    pub macos: Option<(u32, u32)>,
+    /// The page beside the sidebar has another colour, which the selected tab has yet to take.
+    pub edge_moved: bool,
     pub pane: library::Pane,
 }
+
+/// How many sheets are kept: each floating surface in both appearances, at two strengths.
+const SHEETS: usize = 24;
+
+/// All a sheet's colours come from: the theme's tokens, the user's glass colour, the shorter side,
+/// the appearance with the strength and the clear glass, the material and the version of macOS.
+type SheetKey = (Tokens, Option<u32>, u32, (bool, u8, bool), Sheet, Option<(u32, u32)>);
+
+/// A theme's tokens, the glass colour given to them and whether the look is dark.
+type Tinted = (Tokens, u32, bool);
+
+/// The tokens of two spaces and how far the swipe is from the first to the second.
+type Blended = (Tokens, Tokens, f32);
 
 fn scheme(dark: bool) -> Scheme {
     if dark { Scheme::Dark } else { Scheme::Light }
@@ -58,6 +128,21 @@ pub fn first_appearance(disk: &store::Store) -> Theme {
         Scheme::Dark => Theme::Dark,
         Scheme::Light => Theme::Light,
     }
+}
+
+/// The opaque cover of a sheet that travels (`State::moving_glass`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Cover {
+    /// The sheet stands, and the cover fades from its glass.
+    Open,
+    /// Over the glass, which goes once the cover is on screen.
+    Closing,
+    /// On its way, without glass.
+    Alone,
+}
+
+fn pane(key: &str, corner: f32, fill: u32) -> El {
+    rune::el().key(key.to_owned()).pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).radius(corner).a11y_hidden().fill(Color::srgba(fill))
 }
 
 impl State {
@@ -76,13 +161,41 @@ impl State {
         }
     }
 
+    /// Whether the window is drawn dark in any theme, as a private space is, so that it is told apart
+    /// at once. A theme of the space's own and High Contrast stay as the user chose them.
+    pub fn shows_night(&self) -> bool {
+        self.current().private && !self.model.burner_shown() && self.space_theme().is_none() && !self.outlined(self.themes.dark.get())
+    }
+
+    /// The colour scheme sites see, which a private space does not change.
+    pub fn sites_see_dark(&self) -> bool {
+        if self.shows_night() { self.themes.dark.get() } else { self.drawn_dark.get() }
+    }
+
+    /// The appearance the window itself takes: the drawn one, unless that is the system's anyway.
+    pub fn window_scheme(&self) -> ColorScheme {
+        match (self.theme, self.space_theme(), self.drawn_dark.get()) {
+            (Theme::System, None, _) if !self.shows_night() => ColorScheme::System,
+            (_, _, true) => ColorScheme::Dark,
+            (_, _, false) => ColorScheme::Light,
+        }
+    }
+
     fn space_theme(&self) -> Option<ThemeRef> {
-        core_library::space_pick(self.model.current_space()).filter(|_| !self.themes.safe)
+        self.theme_of(self.model.current_space())
+    }
+
+    fn theme_of(&self, space: Option<&browser_core::tabs::SpaceRef>) -> Option<ThemeRef> {
+        core_library::space_pick(space).filter(|_| !self.themes.safe)
     }
 
     /// The theme for one appearance, read once and kept until `theme_changed`.
     pub fn shown_theme(&self, dark: bool) -> Rc<Shown> {
-        let key = (scheme(dark), self.space_theme());
+        self.shown_with(dark, self.space_theme())
+    }
+
+    fn shown_with(&self, dark: bool, pick: Option<ThemeRef>) -> Rc<Shown> {
+        let key = (scheme(dark), pick);
         if let Some((_, shown)) = self.themes.shown.borrow().iter().find(|(k, _)| *k == key) {
             return shown.clone();
         }
@@ -90,11 +203,11 @@ impl State {
         let active = core_library::for_space(disk, key.1.as_ref(), safe).unwrap_or_else(|| core_library::for_scheme(disk, key.0, safe));
         let effect = core_library::search_effect(disk, &active);
         let plain = [ThemeRef::DARK, ThemeRef::LIGHT].contains(&active.id);
-        // The start page of this shell's own design is bare; the other themes bring theirs.
-        let bare = plain && core_library::backdrop_choice(disk) == core_library::BackdropChoice::Theme;
+        let lake = core_library::draws_lake(disk, &active);
         let shown = Rc::new(Shown {
-            scene: if bare { Scene::default() } else { core_library::scene(disk, &active) },
+            scene: if lake { Scene::default() } else { core_library::scene(disk, &active) },
             plain,
+            lake,
             effect: effect.style,
             effect_notice: effect.notice,
             active,
@@ -103,32 +216,459 @@ impl State {
         shown
     }
 
-    fn tokens(&self, shown: &Shown) -> Tokens {
-        browser_core::prefs::accented(shown.active.parsed.tokens, &self.core.disk)
+    /// The colours in use: the theme's, on the way to those of the space a swipe pulls in. Security
+    /// surfaces keep to the theme of the space shown (`secured`).
+    pub fn tokens(&self, dark: bool) -> Tokens {
+        let own = |shown: &Shown| browser_core::prefs::accented(shown.active.parsed.tokens, &self.core.disk);
+        let from = own(&self.shown_theme(dark));
+        let Some((space, share)) = self.pulled_space() else { return from };
+        let space = &self.model.spaces[space];
+        let pick = self.theme_of(Some(space));
+        let to = self.shown_with(self.themes.dark.get(), pick.clone());
+        let same = if pick.is_some() { to.active.parsed.meta.scheme == scheme(dark) } else { self.themes.dark.get() == dark };
+        // Between dark and light nothing on the way would read, and a private space shows as one at once.
+        if !same || space.private || self.current().private {
+            return from;
+        }
+        let key = (from, own(&to), share);
+        if let Some((_, tokens)) = self.themes.blended.get().filter(|(k, _)| *k == key) {
+            return tokens;
+        }
+        let tokens = key.0.blend(&key.1, share);
+        self.themes.blended.set(Some((key, tokens)));
+        tokens
     }
 
     /// The window's colours in the theme in use, with the user's accent.
     pub fn palette(&self, dark: bool) -> Palette {
-        let shown = self.shown_theme(dark);
-        if shown.plain {
-            return design::palette(dark).accented(browser_core::prefs::accent(&self.core.disk));
-        }
-        design::themed(&self.tokens(&shown), dark)
+        design::themed(&self.tokens(dark), dark)
     }
 
-    /// `palette` for what sits on the window's glass.
-    pub fn glass_palette(&self, dark: bool, glass: bool) -> Palette {
-        self.palette(dark).on_glass(glass && self.shown_theme(dark).plain)
+    /// Whether surfaces are Liquid Glass: the user's switch, where macOS has the material and the
+    /// user has not asked it for less transparency.
+    pub fn liquid(&self) -> bool {
+        self.themes.sheet.get() != Sheet::Solid
+    }
+
+    /// Decides what the window's floating sheets are made of, before it draws them.
+    pub fn choose_sheet(&self, reduced: bool, over_page: bool) {
+        self.themes.sheet.set(Sheet::of(core_library::glass_on(&self.core.disk), core_library::system_glass(), reduced, over_page));
+    }
+
+    /// Sets the corners the window is drawn with: the design's, the theme's or the user's.
+    pub fn choose_corners(&self, dark: bool) {
+        let corners = if self.themes.safe { theme::Corners::Theme } else { core_library::picked_corners(&self.core.disk) };
+        radius::set(corners, self.shown_theme(dark).active.parsed.tokens.radius);
+    }
+
+    fn glass_strength(&self) -> u8 {
+        if self.themes.safe { floating::NORMAL } else { core_library::glass_strength(&self.core.disk) }
+    }
+
+    fn glass_tint(&self) -> Option<u32> {
+        browser_core::prefs::glass_tint(&self.core.disk).filter(|_| !self.themes.safe)
+    }
+
+    fn floating(&self, dark: bool, strength: u8) -> (Tokens, Floating) {
+        let t = floating::see_through(&self.tokens(dark), strength);
+        let t = self.glass_tint().map_or(t, |colour| {
+            let key = (t, colour, dark);
+            let (mut kept, at) = (self.themes.tinted.get(), usize::from(strength == floating::NORMAL));
+            let own = kept[at].filter(|(k, _)| *k == key).map_or_else(|| floating::tinted(&t, colour, !dark), |(_, own)| own);
+            kept[at] = Some((key, own));
+            self.themes.tinted.set(kept);
+            own
+        });
+        (t, Floating::of(&t, !dark, true))
+    }
+
+    /// `palette` for what sits on a `glass` sheet whose shorter side is `side`; `raised` is its
+    /// selected tab.
+    pub fn sheet_palette(&self, side: f32, dark: bool) -> Palette {
+        let p = self.palette(dark);
+        if !self.liquid() {
+            return p;
+        }
+        let f = self.sheet(side, dark);
+        let raised = self.tab_look(side, dark).fill;
+        let quiet = Color::srgba(f.quiet(self.floating(dark, self.glass_strength()).0.muted, self.pages(side, dark), design::packed(p.hover)));
+        Palette { ink: Color::srgba(f.text), ink_muted: Color::srgba(f.muted), ink_faint: Color::srgba(f.label), ink_quiet: quiet, raised, ..p }
+    }
+
+    /// `sheet_palette` for the sidebar. While it is docked, its selected tab has the one colour that
+    /// the address field above it shows over the page beside them, as the glass under the two shows
+    /// different parts of the page.
+    pub fn sidebar_palette(&self, docked: bool, dark: bool) -> Palette {
+        let p = self.sheet_palette(self.sidebar_width, dark);
+        let edge = self.page_beside().filter(|_| docked).and_then(|key| self.pages.get(&key)?.edge);
+        Palette { raised: edge.and_then(|edge| self.tab_beside(edge, dark)).unwrap_or(p.raised), ..p }
+    }
+
+    fn tab_beside(&self, edge: u32, dark: bool) -> Option<Color> {
+        let side = self.sidebar_width;
+        let (glass, sheet) = (self.tab_glass(side, dark, self.shown_connection())?, self.sheet(side, dark).bar);
+        let seen = if self.over_page() { floating::seen_under(edge, self.pages(side, dark))? } else { under_drawn(edge) };
+        floating::tab_beside(seen, design::packed(glass.fill), sheet, &self.tab_inks(side, dark), &self.tints(dark)).map(Color::srgba)
+    }
+
+    /// The page that goes on under the sidebar, while the selected tab and the address field there are
+    /// glass over it.
+    pub fn page_beside(&self) -> Option<TabKey> {
+        let site = self.active_tab().is_some_and(|t| t.connection != Connection::Unknown);
+        let glass = if cfg!(target_os = "macos") { self.over_page() } else { self.liquid() };
+        if !site || !glass || self.page_replaced() || !crate::views::toolbar_in_sidebar(self) {
+            return None;
+        }
+        let alone = crate::split::shown(self).is_none();
+        self.on_screen().into_iter().find(|key| alone || crate::split::is_flush(self, *key))
+    }
+
+    /// The start page's search field: its glass, with the selected tab's pane in it, and the colours
+    /// on it. It may hide more of what is under it than other sheets so that its hint stays softer
+    /// than what is typed.
+    pub fn search_glass(&self, el: El, dark: bool) -> (El, Palette) {
+        let side = size::SEARCH;
+        let under = if self.shows_lake() { floating::lake_shore(&self.shown_theme(dark).active.parsed.tokens, !dark) } else { self.pages(side, dark).to_vec() };
+        let mut p = self.sheet_palette(side, dark);
+        let bar = if self.liquid() {
+            let (bar, hint) = self.search_bar(&under, dark);
+            p.ink_quiet = Color::srgba(hint);
+            bar
+        } else {
+            0
+        };
+        // A tight shadow in place of a sheet's wide one, which would blur the backdrop at the field's edge.
+        let el = el.radius(radius::SEARCH).shadow(2.0, 8.0, p.lift).shadow_outside();
+        let edge = self.outline(dark).or((!dark).then_some(p.shadow));
+        (self.glass_of(None, el, bar, radius::SEARCH, dark, edge), p)
+    }
+
+    /// The see-through colour of that field over any of `under`, and its hint's: soft while the field
+    /// stays glass, else as much stronger as it takes to read.
+    fn search_bar(&self, under: &[u32], dark: bool) -> (u32, u32) {
+        let (side, hover) = (size::SEARCH, design::packed(self.palette(dark).hover));
+        let (sheet, soft) = (self.sheet(side, dark), self.floating(dark, self.glass_strength()).0.muted);
+        let bar = self.tab_glass(side, dark, Connection::Secure).map_or(sheet.bar, |tab| floating::stacked(design::packed(tab.fill), sheet.bar));
+        let wanted = Floating { bar, ..sheet }.for_quiet(soft, under, hover).bar;
+        let bar = bar & !0xff | (wanted & 0xff).min((bar & 0xff).max(SEARCH_HIDES));
+        (bar, Floating { bar, ..sheet }.quiet(soft, under, hover))
+    }
+
+    /// Makes `el` a sheet that floats over the window: Liquid Glass, or the same shape in the
+    /// theme's opaque colour. `side` is the least its shorter side can be. One that has a `blur`, by a
+    /// name of its own, lies on the system's too, as glass that thin leaves a page's letters to be read.
+    pub fn glass(&self, blur: Option<&str>, el: El, side: f32, corner: f32, dark: bool) -> El {
+        let bar = if self.liquid() { self.sheet(side, dark).bar } else { 0 };
+        self.glass_of(blur, self.sheet_shape(el, corner, dark), bar, corner, dark, self.outline(dark))
+    }
+
+    /// `glass` for a sheet that travels, which is opaque on its way: the system's views under it run
+    /// a frame ahead of what this shell draws.
+    pub fn moving_glass(&self, name: &str, el: El, side: f32, corner: f32, dark: bool, cover: Cover) -> El {
+        let system = self.themes.sheet.get() == Sheet::System;
+        let el = if system && cover == Cover::Alone { self.sheet_shape(el, corner, dark) } else { self.glass(Some(name), el, side, corner, dark) };
+        if !system {
+            return el;
+        }
+        let shut = pane("glass-cover", corner, self.glass_now(side, dark));
+        let shut = match self.outline(dark) {
+            Some(edge) => shut.border(1.0, edge),
+            None if dark => design::dark_rim(shut),
+            None => shut,
+        };
+        let shut = shut.transition(Transition::none());
+        el.child(match cover {
+            Cover::Open => shut.opacity(0.0).motion(design::motion::EXIT),
+            Cover::Closing => shut.motion(design::motion::INSTANT),
+            Cover::Alone => shut,
+        })
+    }
+
+    /// The colour a sheet has over the page shown, in one opaque colour.
+    fn glass_now(&self, side: f32, dark: bool) -> u32 {
+        let page = self.model.active.and_then(|key| self.pages.get(&key)).and_then(crate::web::Page::colour).unwrap_or(0xffffffff);
+        // As under a tall sheet, which the system's glass dims a dark theme's page more for.
+        theme::over(self.sheet(side, dark).bar, floating::page_under(page, self.pages(self.sidebar_width, dark)))
+    }
+
+    /// `colour` for a small mark on the sidebar: as it is where it stands out on every page's glass
+    /// or on the window's own ground, else as much darker or lighter as that takes.
+    pub fn mark_ink(&self, colour: Color, dark: bool) -> Color {
+        let ground = [design::packed(self.palette(dark).backdrop)];
+        let pages = if self.over_page() { self.pages(self.sidebar_width, dark) } else { &ground };
+        self.stands_out(colour, self.sidebar_width, pages, 3.0, dark)
+    }
+
+    /// `colour` for words on a `glass` sheet whose shorter side is `side`, as much darker or lighter as
+    /// they need to read over every page.
+    pub fn sheet_ink(&self, colour: Color, side: f32, dark: bool) -> Color {
+        self.stands_out(colour, side, self.pages(side, dark), 4.5, dark)
+    }
+
+    fn least_contrast(&self, ink: Color, side: f32, pages: &[u32], dark: bool) -> f32 {
+        let bar = self.sheet(side, dark).bar;
+        pages.iter().map(|page| theme::contrast(design::packed(ink), theme::over(bar, *page))).fold(f32::MAX, f32::min)
+    }
+
+    #[cfg(test)]
+    pub fn reads_on_sheet(&self, ink: Color, side: f32, dark: bool) -> bool {
+        self.least_contrast(ink, side, self.pages(side, dark), dark) >= 4.5
+    }
+
+    fn stands_out(&self, colour: Color, side: f32, pages: &[u32], least: f32, dark: bool) -> Color {
+        let clear = |c: &Color| self.least_contrast(*c, side, pages, dark) >= least;
+        let end = if dark { Color::WHITE } else { Color::BLACK };
+        (0..=10).map(|n| design::mixed(colour, end, n as f32 / 10.0)).find(clear).unwrap_or(end)
+    }
+
+    fn sheet_shape(&self, el: El, corner: f32, dark: bool) -> El {
+        self.sheet_shadow(el, corner, dark).clip_rounded(corner)
+    }
+
+    /// The shadow of a glass sheet of the shape of `el`, which lies under it: a sheet clips its own.
+    pub fn sheet_shadow(&self, el: El, corner: f32, dark: bool) -> El {
+        let p = self.palette(dark);
+        el.radius(corner).shadow(10.0, 30.0, p.shadow.alpha(p.shadow.a * 0.7)).shadow_outside()
+    }
+
+    /// The edge of a sheet in a theme that promises outlines, such as High Contrast.
+    fn outline(&self, dark: bool) -> Option<Color> {
+        self.outlined(dark).then(|| self.palette(dark).card_edge)
+    }
+
+    pub fn outlined(&self, dark: bool) -> bool {
+        self.shown_theme(dark).active.parsed.tokens.outlined()
+    }
+
+    /// `glass` whose see-through colour is `bar`, with `outline` in place of the light on its edge.
+    fn glass_of(&self, blur: Option<&str>, el: El, bar: u32, corner: f32, dark: bool, outline: Option<Color>) -> El {
+        let p = self.palette(dark);
+        // The system's glass lies under what this shell draws, so it cannot blur that.
+        let drawn = rune::BackdropBlur::new(SHEET_BLUR).saturate(SHEET_SATURATION);
+        let tint = |fill: u32| pane("glass-tint", corner, fill).backdrop_blur(drawn).transition(Transition::none());
+        match self.themes.sheet.get() {
+            Sheet::Solid => el.fill(p.backdrop).border(if outline.is_some() { 1.0 } else { 0.5 }, p.card_edge),
+            Sheet::System => {
+                let tint = match outline {
+                    Some(edge) => tint(bar).border(1.0, edge),
+                    None if dark => design::dark_rim(tint(bar)),
+                    None => tint(bar),
+                };
+                let glass = |el: El| el.system_material(rune::SystemMaterial::Glass);
+                let el = match blur {
+                    Some(name) => el.child(self.blur(name, corner)).child(glass(pane("glass", corner, 0).transition(Transition::none()))),
+                    None => glass(el),
+                };
+                el.child(tint)
+            }
+            Sheet::Drawn => {
+                let lens = design::Lens::of(dark, false);
+                el.child(match outline {
+                    Some(edge) => tint(bar).border(1.0, edge),
+                    None => tint(bar).border_gradient(design::EDGE, lens.top, lens.edge),
+                })
+            }
+        }
+    }
+
+    fn blur(&self, name: &str, corner: f32) -> El {
+        let mut blurs = self.blurs.borrow_mut();
+        let slot = blurs.entry(name.to_owned()).or_insert_with(|| {
+            let slot = rune::NativeView::new();
+            if let Some(host) = crate::native::Host::from_window(&slot) {
+                host.blur_beneath();
+            }
+            slot
+        });
+        pane("glass-blur", corner, 0).inert().transition(Transition::none()).native_view_under(slot)
+    }
+
+    /// The colours on a glass sheet; `bar` is the see-through one it lays over what is under it.
+    fn sheet(&self, side: f32, dark: bool) -> Floating {
+        self.sheet_at(side, dark, self.glass_strength())
+    }
+
+    /// `sheet_of`, kept by all it is made from, as every frame asks for the same few many times.
+    fn sheet_at(&self, side: f32, dark: bool, strength: u8) -> Floating {
+        let clear = core_library::LIQUID_CLEAR.on(&self.core.disk);
+        let key = (self.tokens(dark), self.glass_tint(), side.to_bits(), (dark, strength, clear), self.themes.sheet.get(), self.themes.macos);
+        if let Some((_, sheet)) = self.themes.sheets.borrow().iter().find(|(k, _)| *k == key) {
+            return *sheet;
+        }
+        let sheet = self.sheet_of(side, dark, strength, clear);
+        let mut kept = self.themes.sheets.borrow_mut();
+        if kept.len() == SHEETS {
+            kept.pop_front();
+        }
+        kept.push_back((key, sheet));
+        sheet
+    }
+
+    fn sheet_of(&self, side: f32, dark: bool, strength: u8, clear: bool) -> Floating {
+        let f = self.floating(dark, strength).1;
+        if !self.over_page() || f.bar & 0xff == 0xff {
+            return f;
+        }
+        // The grey in a dark theme's colour would wash out the page's own, which the system's glass
+        // has greyed already.
+        let grey = [24, 16, 8].map(|n| f.bar >> n & 0xff).into_iter().min().unwrap_or(0);
+        let grey = grey * u32::from(strength.min(floating::NORMAL)) / u32::from(floating::NORMAL);
+        let bar = if dark { f.bar - grey * 0x0101_0100 } else { f.bar };
+        let least = if clear { CLEAR } else { FROSTED }[usize::from(dark)];
+        let panes = [false, true].map(|raised| design::packed(design::Lens::of(dark, raised).fill));
+        let design = bar & !0xff | least.min(bar & 0xff);
+        let (sheet, pages, tints) = (floating::at_strength(bar, design, strength), self.pages(side, dark), self.tints(dark));
+        match self.glass_tint() {
+            Some(colour) => f.on_tinted_sheet(sheet, design, colour, pages, &panes, &tints),
+            None => f.on_sheet(sheet, pages, &panes, &tints),
+        }
+    }
+
+    /// What a sheet can have under it.
+    fn pages(&self, side: f32, dark: bool) -> &'static [u32] {
+        if self.over_page() { floating::under_sheet(!dark, self.themes.macos, side) } else { &floating::ANY_PAGE }
+    }
+
+    /// The hover and pressed fills on glass, the theme's and Tarn's own (S29).
+    fn tints(&self, dark: bool) -> [u32; 4] {
+        let (p, own) = (self.palette(dark), design::palette(dark));
+        [p.hover, p.press, own.hover, own.press].map(design::packed)
+    }
+
+    /// What the address field says about the page shown.
+    fn shown_connection(&self) -> Connection {
+        self.active_tab().map_or(Connection::Secure, |t| t.connection)
+    }
+
+    /// The selected tab on glass, and the address field of a page with this `connection`: one pane, so
+    /// the two never differ. The core makes it as opaque as the words on both need, Tarn's own (S29)
+    /// included. `None` where they cannot be read.
+    fn tab_glass(&self, side: f32, dark: bool, connection: Connection) -> Option<design::Lens> {
+        let lens = design::Lens::of(dark, true);
+        let sheet = self.sheet(side, dark).bar;
+        let (inks, tints) = (self.tab_inks(side, dark), self.tints(dark));
+        let fill = floating::address_pane(connection, design::packed(lens.fill), sheet, self.pages(side, dark), &inks, &tints)?;
+        Some(design::Lens { fill: Color::srgba(fill), ..lens })
+    }
+
+    /// What is written on the selected tab and in the address field.
+    fn tab_inks(&self, side: f32, dark: bool) -> Vec<u32> {
+        let lockdown = (self.shield() == shield::ShieldLevel::Lockdown).then(|| design::packed(design::palette(dark).danger));
+        [Self::address_ink(dark).text, self.sheet(side, dark).text].into_iter().chain(lockdown).collect()
+    }
+
+    /// The selected tab in a sheet: `tab_glass`, or the opaque pane of the address field while that
+    /// is opaque, so the two never differ whatever page is under the sheet.
+    fn tab_look(&self, side: f32, dark: bool) -> design::Lens {
+        self.tab_glass(side, dark, self.shown_connection())
+            .or_else(|| self.opaque_tab(side, dark))
+            .or_else(|| self.tab_glass(side, dark, Connection::Secure))
+            .unwrap_or_else(|| self.opaque_pane(side, dark))
+    }
+
+    /// `tab_glass` in one opaque colour where it cannot be glass, which only the theme and the
+    /// scheme decide: that of the glass at its normal strength, as at another the sheet around it
+    /// could come out the same.
+    fn opaque_pane(&self, side: f32, dark: bool) -> design::Lens {
+        let (p, own, sheet) = (design::palette(dark), Self::address_ink(dark), self.sheet(side, dark));
+        let lens = design::Lens::of(dark, true);
+        let inks = [own.text, sheet.text, design::packed(p.ink), design::packed(p.not_secure), design::packed(p.danger)];
+        let bar = self.sheet_at(side, dark, floating::NORMAL).bar;
+        let fill = floating::plain_pane(design::packed(lens.fill), bar, own.bar, !dark, &inks, &[p.hover, p.press].map(design::packed));
+        design::Lens { fill: Color::srgba(fill), ..lens }
+    }
+
+    /// The address field's opaque fill for the selected tab, where the theme's own text reads on it.
+    fn opaque_tab(&self, side: f32, dark: bool) -> Option<design::Lens> {
+        let (fill, text) = if self.liquid() {
+            (self.opaque_pane(side, dark).fill, self.sheet(side, dark).text)
+        } else {
+            (self.address_solid(rune::el(), dark).1.raised, design::packed(self.palette(dark).ink))
+        };
+        let reads = theme::contrast(text, design::packed(fill)) >= 4.5;
+        reads.then(|| design::Lens { fill, ..design::Lens::of(dark, true) })
+    }
+
+    fn address_ink(dark: bool) -> Floating {
+        Floating::of(if dark { &Tokens::DARK } else { &Tokens::LIGHT }, !dark, true)
+    }
+
+    /// The address field and the colours of what is on it, which no theme reaches (S29): the
+    /// selected tab's glass for a page with a site, on the sheet whose shorter side is `aside` or on one of
+    /// its own, else the same pane in one opaque colour.
+    pub fn address_look(&self, name: &str, el: El, connection: Connection, aside: Option<f32>, dark: bool) -> (El, Palette) {
+        if !self.liquid() {
+            return self.address_solid(el, dark);
+        }
+        let side = aside.unwrap_or(size::FIELD);
+        let lens = self.tab_glass(side, dark, connection).unwrap_or_else(|| self.opaque_pane(side, dark));
+        let own = Self::address_ink(dark);
+        let reads = |ink: u32| floating::tab_pane(design::packed(lens.fill), self.sheet(side, dark).bar, self.pages(side, dark), &[ink], &self.tints(dark));
+        let muted = Color::srgba(floating::strengthened(own.muted, own.text, |ink| reads(ink) == Some(design::packed(lens.fill))));
+        let p = Palette { ink: Color::srgba(own.text), ink_muted: muted, ink_faint: muted, raised: lens.fill, ..design::palette(dark) };
+        let el = el.radius(radius::CONTROL);
+        let el = if aside.is_some() {
+            lens.set(el)
+        } else {
+            self.glass_of(Some(name), self.sheet_shape(el, radius::CONTROL, dark), self.sheet(side, dark).bar, radius::CONTROL, dark, None)
+                .child(lens.set(pane("address-pane", radius::CONTROL, 0)))
+        };
+        (el, p)
+    }
+
+    /// Whether glass has a page under it that the system blurs.
+    pub fn over_page(&self) -> bool {
+        self.themes.sheet.get() == Sheet::System
+    }
+
+    /// The address field without glass.
+    fn address_solid(&self, el: El, dark: bool) -> (El, Palette) {
+        let mut p = design::palette(dark);
+        let shown = self.shown_theme(dark);
+        let slot: fn(&Tokens) -> u32 =
+            if dark { |t| design::packed(design::themed(t, true).raised) } else { |t| design::packed(design::themed(t, false).raised) };
+        p.raised = Color::srgba(slot(if dark { &Tokens::DARK } else { &Tokens::LIGHT }));
+        if !shown.plain {
+            p.raised = secure_fill(&shown.active.parsed.tokens, dark, slot, p.raised);
+        }
+        p.ink_faint = p.ink_muted;
+        (design::raised(el, &p), p)
+    }
+
+    /// A lens in a sheet with the colours of `sheet_palette`: the search field, a tile, the selected
+    /// tab (`raised`).
+    pub fn lens(&self, el: El, raised: bool, p: &Palette) -> El {
+        if self.liquid() {
+            let dark = self.drawn_dark.get();
+            let lens = design::Lens::of(dark, raised);
+            return if raised { design::Lens { fill: p.raised, ..lens } } else { lens }.set(el);
+        }
+        if !raised {
+            return el.fill(p.tile);
+        }
+        let fill = self.opaque_tab(size::FIELD, self.drawn_dark.get()).map_or(p.raised, |tab| tab.fill);
+        design::raised(el, &Palette { raised: fill, ..*p })
     }
 
     /// The colours of security UI (S29): Tarn's own for the appearance, which no theme, space or
-    /// accent reaches, on the theme's fill where `browser_core::theme` finds it safe.
+    /// accent reaches, on the theme's fill where `browser_core::theme` finds it safe. Its cards have
+    /// `card_edge` around them, the stronger of two of Tarn's own where the theme promises outlines.
     pub fn secure_palette(&self) -> Palette {
         self.secure_palette_in(self.drawn_dark.get())
     }
 
     pub fn secure_palette_in(&self, dark: bool) -> Palette {
         self.secured(dark, |t| t.surface, |p| p.float)
+    }
+
+    /// `secure_palette` for the site card, whose own fill is a light blue.
+    pub fn site_palette(&self) -> Palette {
+        let dark = self.drawn_dark.get();
+        let mut p = self.secure_palette();
+        if !dark && p.float == design::palette(false).float {
+            p.float = Color::srgba(design::SITE_CARD);
+        }
+        p
     }
 
     /// `secure_palette` for the address field and the chips beside it.
@@ -138,41 +678,18 @@ impl State {
 
     fn secured(&self, dark: bool, slot: fn(&Tokens) -> u32, own: fn(&Palette) -> Color) -> Palette {
         let shown = self.shown_theme(dark);
-        let mut p = design::palette(dark).secured();
+        let mut p = design::palette(dark);
         if !shown.plain {
             p.float = secure_fill(&shown.active.parsed.tokens, dark, slot, own(&p));
         }
+        p.card_edge = if self.outlined(dark) { p.ink_muted } else { p.line };
         p
-    }
-
-    /// Whether the address and its chips need a fill of their own: on Tarn's own theme the card
-    /// they sit on already is theirs.
-    pub fn chips_filled(&self) -> bool {
-        !self.shown_theme(self.drawn_dark.get()).plain
     }
 
     /// What a page Tarn shows in a site's place is drawn on.
     pub fn secure_ground(&self) -> Color {
         let p = self.secure_palette();
-        if self.chips_filled() { p.float } else { p.card }
-    }
-
-    /// Puts the window's ground behind `el`: the glass with its tint, or the theme's own colours.
-    pub fn grounded(&self, el: El, p: &Palette, dark: bool, glass: bool) -> El {
-        if !glass {
-            return el.fill(p.backdrop).gradient(p.backdrop, p.backdrop_to);
-        }
-        let clear = core_library::LIQUID_CLEAR.on(&self.core.disk);
-        let shown = self.shown_theme(dark);
-        let (top, bottom) = if shown.plain {
-            let tint = design::glass_tint(dark, clear);
-            (tint, tint)
-        } else {
-            let glass = Glass { transparency: if clear { CLEAR } else { FROSTED }, ..Glass::default() };
-            let side = theme::glass(&self.tokens(&shown), glass, Backing::Blurred).0.sidebar;
-            (Color::srgba(side.from), Color::srgba(side.to))
-        };
-        el.system_material(design::GLASS_MATERIAL).child(design::glass_layer(top, bottom))
+        if self.shown_theme(self.drawn_dark.get()).plain { p.card } else { p.float }
     }
 
     /// Reads the themes again and hands the profiles their website styles, after a choice, a theme
@@ -212,10 +729,11 @@ pub fn page_sheets(disk: &store::Store, private: bool, profile: store::Id) -> Ve
 /// The theme's fill for a security surface, or `own`. The core judges it for the fixed colours every
 /// client shares; this shell's own fixed colours have to pass the same test on it.
 fn secure_fill(tokens: &Tokens, dark: bool, slot: fn(&Tokens) -> u32, own: Color) -> Color {
-    let (fill, p) = (slot(tokens), design::palette(dark).secured());
+    let (fill, p) = (slot(tokens), design::palette(dark));
     let inks = [p.ink, p.ink_muted, p.ink_faint, p.accent, p.danger].map(design::packed);
     let tints = [p.hover, p.press, p.tile].map(design::packed);
-    let safe = theme::secure_fill(tokens, !dark, slot) == fill && theme::keeps_readable(fill, design::packed(own), &inks, &tints);
+    let tarns = slot(if dark { &Tokens::DARK } else { &Tokens::LIGHT });
+    let safe = fill != tarns && theme::secure_fill(tokens, !dark, slot) == fill && theme::keeps_readable(fill, tarns, &inks, &tints);
     if safe { Color::srgba(fill) } else { own }
 }
 
@@ -223,7 +741,7 @@ impl State {
     /// The accent of the theme itself, for the first swatch.
     pub fn theme_accent(&self, dark: bool) -> Color {
         let shown = self.shown_theme(dark);
-        if shown.plain { design::palette(dark).accent } else { Color::srgba(shown.active.parsed.tokens.accent_text()) }
+        Color::srgba(shown.active.parsed.tokens.accent_text())
     }
 }
 
@@ -262,6 +780,8 @@ mod tests {
     const MINE: &str = "@tarn-theme { name: \"Mine\"; scheme: dark; }\n:root { --tarn-page: #102030; --tarn-surface: #18283a; --tarn-panel-nav: #172739; }";
     const HOSTILE: &str = "@tarn-theme { name: \"Hostile\"; scheme: dark; }\n:root { --tarn-page: #ffb340; --tarn-surface: #ffb340; --tarn-panel-nav: #ff9a92; --tarn-text: #000000; }";
 
+    const WIDE: f32 = 240.0;
+
     fn dark(css: &str) -> State {
         let mut s = fresh();
         s.theme = Theme::Dark;
@@ -274,13 +794,47 @@ mod tests {
     }
 
     #[test]
+    fn pasted_text_without_a_theme_changes_nothing_and_says_so() {
+        let mut s = fresh();
+        let matched = theme::Selection::load(&s.core.disk);
+        s.add_css(library::Kind::Theme, Ok("Buy milk".into()));
+        assert!(s.themes.pane.message.as_ref().is_some_and(|(error, words)| *error && words.contains("no theme")));
+        assert!(s.core.disk.themes().unwrap().is_empty() && theme::Selection::load(&s.core.disk) == matched);
+    }
+
+    #[test]
+    fn a_private_space_is_dark_and_sites_do_not_notice() {
+        let mut s = fresh();
+        s.theme = Theme::Light;
+        s.private_space();
+        let dark = |s: &State| s.draws_dark(false) || s.shows_night();
+        assert!(dark(&s) && !s.draws_dark(false));
+        s.drawn_dark.set(true);
+        assert!(!s.sites_see_dark() && s.window_scheme() == ColorScheme::Dark);
+        s.theme = Theme::System;
+        assert!(!s.draws_dark(false) && s.window_scheme() == ColorScheme::Dark);
+        let mut s = fresh();
+        s.demo_look("high-contrast", false);
+        s.private_space();
+        assert!(s.current().private && s.draws_dark(false) && s.outlined(true) && !s.shows_night(), "High Contrast stays as chosen");
+    }
+
+    #[test]
     fn tarns_own_theme_is_this_shells_design_and_another_recolours_it() {
         let s = dark("");
         assert_eq!(s.palette(true).card, design::palette(true).card);
-        assert!(!s.has_backdrop(), "the start page stays bare");
         let s = dark(MINE);
         assert_eq!(design::packed(s.palette(true).card), 0x102030ff);
         assert_eq!(s.palette(false).card, design::palette(false).card, "the light appearance keeps its own theme");
+    }
+
+    #[test]
+    fn a_themes_card_shows_its_lake_and_high_contrast_none() {
+        let s = fresh();
+        let has = |id| s.theme_cards().iter().find(|c| c.id == ThemeRef::BuiltIn(id)).map(|c| s.theme_picture(c, 138.0, 86.0).is_some());
+        for _ in 0..2 {
+            assert_eq!(["lake", "lake-light", "high-contrast"].map(has), [Some(true), Some(true), Some(false)]);
+        }
     }
 
     #[test]
@@ -294,8 +848,693 @@ mod tests {
             [p.ink, p.ink_muted, p.accent, p.danger, p.hover, p.press, p.line],
             [own.ink, own.ink_muted, own.accent, own.danger, own.hover, own.press, own.line]
         );
+        assert_eq!(p.card_edge, own.line);
+        let mut s = fresh();
+        s.demo_look("high-contrast", false);
+        s.drawn_dark.set(true);
+        let p = s.site_palette();
+        assert_eq!((p.card_edge, p.line), (own.ink_muted, own.line), "a clear edge, but one of Tarn's own");
+        assert!(theme::contrast(design::packed(p.card_edge), design::packed(p.float)) >= 4.5);
+        assert_eq!(s.outline(true), Some(s.palette(true).card_edge));
         let s = dark(HOSTILE);
         assert_eq!((s.secure_palette().float, s.chip_palette().float), (own.float, own.card), "a warning would vanish on its own colour");
+    }
+
+    #[test]
+    fn a_theme_can_only_make_the_edge_of_security_surfaces_stronger() {
+        let sheet = |vars: &str| format!("@tarn-theme {{ name: \"Mine\"; scheme: dark; }}\n:root {{ {vars} }}");
+        let vars = ["--tarn-ring: #ffffff;", "--tarn-ring: #ff0000; --tarn-separator: #ff0000;", "--tarn-ring: #00000000; --tarn-separator: #00000000;"];
+        let mut every: Vec<(State, bool)> = [MINE.to_owned(), HOSTILE.to_owned()].into_iter().chain(vars.map(sheet)).map(|css| (dark(&css), true)).collect();
+        for (theme, css) in &theme::BUILT_IN {
+            let on = theme::parse(css, theme::Source::BuiltIn).unwrap().meta.scheme == Scheme::Dark;
+            let mut s = fresh();
+            s.demo_look(theme, !on);
+            s.drawn_dark.set(on);
+            every.push((s, on));
+        }
+        let mut stronger = 0;
+        for (s, on) in &every {
+            let own = design::palette(*on);
+            for p in [s.secure_palette(), s.site_palette(), s.chip_palette()] {
+                assert!([own.line, own.ink_muted].contains(&p.card_edge), "{} is none of Tarn's own edges", p.card_edge.hex());
+                let fill = design::packed(p.float);
+                let seen = |edge: Color| theme::contrast(theme::over(design::packed(edge), fill), fill);
+                assert!(seen(p.card_edge) >= seen(own.line), "{} on {fill:08x}", p.card_edge.hex());
+                stronger += usize::from(p.card_edge == own.ink_muted);
+            }
+        }
+        assert!(stronger > 0);
+    }
+
+    #[test]
+    fn the_address_field_is_glass_only_for_a_secure_page_and_else_the_selected_tab() {
+        let raised = |s: &State, c| design::packed(s.address_look("field", rune::el(), c, Some(WIDE), true).1.raised);
+        let theme = |sidebar: &str| dark(&format!("@tarn-theme {{ name: \"Mine\"; scheme: dark; }}\n:root {{ --tarn-sidebar: {sidebar}; }}"));
+        let s = theme("#0c181a");
+        assert_ne!(s.palette(true).raised, design::palette(true).raised);
+        assert_eq!(raised(&s, Connection::NotSecure), design::packed(s.palette(true).raised), "one look with the selected tab");
+        let own = design::packed(design::palette(true).raised);
+        assert_eq!(raised(&theme("#ffb340"), Connection::NotSecure), own, "the yellow would vanish on it");
+        for light in [false, true] {
+            let p = design::palette(!light);
+            let reads = |ink: Color, tint: Color| theme::contrast(design::packed(ink), theme::over(design::packed(tint), design::packed(p.raised))) >= 4.5;
+            for ink in [p.ink, p.ink_muted] {
+                assert!([Color::TRANSPARENT, p.hover, p.press].iter().all(|tint| reads(ink, *tint)), "{light}: {}", ink.hex());
+            }
+            // The buttons these two are on have no pressed tint.
+            for ink in [p.not_secure, p.danger] {
+                assert!([Color::TRANSPARENT, p.hover].iter().all(|tint| reads(ink, *tint)), "{light}: {}", ink.hex());
+            }
+        }
+        s.themes.sheet.set(Sheet::System);
+        let glass = |c| raised(&s, c) & 0xff < 0xff;
+        assert_eq!([Connection::Secure, Connection::NotSecure, Connection::Unknown].map(glass), [true, false, false]);
+    }
+
+    #[test]
+    fn a_spaces_mark_stands_out_and_keeps_its_colour() {
+        for on in [true, false] {
+            let mut s = dark("");
+            s.theme = if on { Theme::Dark } else { Theme::Light };
+            s.draws_dark(on);
+            s.themes.macos = Some((27, 0));
+            for sheet in [Sheet::Solid, Sheet::Drawn, Sheet::System] {
+                s.themes.sheet.set(sheet);
+                for hue in [30.0, 90.0, 150.0, 250.0, 330.0] {
+                    let mark = design::packed(s.mark_ink(crate::views::space_colour(hue, on), on));
+                    let parts = [24, 16, 8].map(|n| mark >> n & 0xff);
+                    let spread = parts.iter().max().unwrap() - parts.iter().min().unwrap();
+                    assert!(spread >= 0x30, "{mark:08x} for {hue}, dark {on}, {sheet:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_opaque_address_is_the_secure_glass_over_a_plain_page_in_every_theme() {
+        for (theme, css) in &theme::BUILT_IN {
+            let mut s = fresh();
+            let light = theme::parse(css, theme::Source::BuiltIn).unwrap().meta.scheme == Scheme::Light;
+            s.demo_look(theme, light);
+            let on = !light;
+            s.drawn_dark.set(on);
+            s.themes.macos = Some((27, 0));
+            for sheet in [Sheet::System, Sheet::Drawn] {
+                s.themes.sheet.set(sheet);
+                for side in [WIDE, size::TOP_BAR, size::FIELD] {
+                    let p = s.address_look("field", rune::el(), Connection::Unknown, Some(side), on).1;
+                    let fill = design::packed(p.raised);
+                    assert_eq!(fill & 0xff, 0xff, "{theme}");
+                    assert_eq!(p.raised, s.tab_look(side, on).fill, "{theme}: the search bar and the open tab are one");
+                    if on {
+                        assert!(theme::contrast(0xffffffff, fill) > 7.0, "{theme}: {fill:08x} is no dark pane");
+                    } else {
+                        assert!(theme::contrast(0x000000ff, fill) > 13.0, "{theme}: {fill:08x} is no light pane");
+                    }
+                    for ink in [p.ink, p.ink_muted, p.not_secure, p.danger, Color::srgba(s.sheet(side, on).text)] {
+                        // The buttons the yellow and the red are on have no pressed tint.
+                        let tints = [Some(Color::TRANSPARENT), Some(p.hover), [p.not_secure, p.danger].iter().all(|c| *c != ink).then_some(p.press)];
+                        for tint in tints.into_iter().flatten() {
+                            let contrast = theme::contrast(design::packed(ink), theme::over(design::packed(tint), fill));
+                            assert!(contrast >= 4.5, "{theme}, {side}: {contrast:.2} of {} under {} on {fill:08x}", ink.hex(), tint.hex());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn an_opaque_address_has_the_colour_of_the_selected_tab() {
+        let bright = |scheme: &str, side: &str| format!("@tarn-theme {{ name: \"Bright {scheme}\"; scheme: {scheme}; }}\n:root {{ --tarn-sidebar: {side}; }}");
+        for look in ["Tarn", "Lake", "a bright theme"] {
+            let mut s = fresh();
+            s.demo_tabs();
+            for (scheme, lake, side) in [(Scheme::Dark, "lake", "#5a2a6e"), (Scheme::Light, "lake-light", "#ffd36b")] {
+                let theme = match look {
+                    "Tarn" => continue,
+                    "Lake" => ThemeRef::BuiltIn(lake),
+                    _ => ThemeRef::Stored(core_library::add(&s.core.disk, &bright(if scheme == Scheme::Dark { "dark" } else { "light" }, side), 1).unwrap()),
+                };
+                core_library::choose(&s.core.disk, theme, scheme).unwrap();
+            }
+            s.theme_changed();
+            for on in [true, false] {
+                s.drawn_dark.set(on);
+                for sheet in [Sheet::Solid, Sheet::Drawn, Sheet::System] {
+                    s.themes.sheet.set(sheet);
+                    let field = s.address_look("field", rune::el(), Connection::Unknown, Some(WIDE), on).1;
+                    let tab = s.opaque_tab(WIDE, on).expect("the theme's text reads on it").fill;
+                    assert_eq!(field.raised, tab, "{look}, dark {on}");
+                    if s.liquid() {
+                        assert_eq!(field.raised, s.tab_look(WIDE, on).fill, "{look}, dark {on}");
+                    }
+                    for ink in [field.ink, field.ink_muted, field.not_secure].map(design::packed) {
+                        let ground = theme::over(design::packed(field.hover), design::packed(field.raised));
+                        assert!(
+                            theme::contrast(ink, design::packed(field.raised)).min(theme::contrast(ink, ground)) >= 4.5,
+                            "{look}, dark {on}: {ink:08x} on {ground:08x}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn without_the_systems_glass_the_address_and_the_selected_tab_are_opaque() {
+        let cases = [
+            ("Liquid Glass off", Sheet::of(false, true, false, true)),
+            ("an older macOS", Sheet::of(true, false, false, true)),
+            ("less transparency", Sheet::of(true, true, true, true)),
+        ];
+        let opaque = |c: Color| design::packed(c) & 0xff == 0xff;
+        for (why, sheet) in cases {
+            for css in ["", MINE, HOSTILE] {
+                let s = dark(css);
+                s.themes.sheet.set(sheet);
+                for on in [true, false] {
+                    for connection in [Connection::Secure, Connection::NotSecure, Connection::Unknown] {
+                        let field = s.address_look("field", rune::el(), connection, Some(WIDE), on).1;
+                        assert!(opaque(field.raised) && !s.liquid(), "{why}, {css}, dark {on}: {}", field.raised.hex());
+                        assert_eq!(field.raised, s.address_solid(rune::el(), on).1.raised, "{why}, {css}, dark {on}");
+                    }
+                    assert!(opaque(s.sheet_palette(WIDE, on).raised), "{why}, {css}, dark {on}");
+                }
+            }
+        }
+        assert!(Sheet::of(true, true, false, true) == Sheet::System && Sheet::of(true, true, false, false) == Sheet::Drawn);
+    }
+
+    #[test]
+    fn the_address_in_a_link_preview_reads_on_the_previews_own_bar() {
+        for css in ["", MINE, HOSTILE] {
+            let s = dark(css);
+            for (sheet, on) in [Sheet::System, Sheet::Drawn, Sheet::Solid].into_iter().flat_map(|sheet| [(sheet, true), (sheet, false)]) {
+                s.themes.sheet.set(sheet);
+                let bar = design::packed(s.secure_palette_in(on).raised);
+                assert_eq!(bar & 0xff, 0xff);
+                for connection in [Connection::Secure, Connection::Unknown] {
+                    let p = s.address_look("field", rune::el(), connection, Some(crate::peek::BAR), on).1;
+                    let ground = theme::over(design::packed(p.raised), bar);
+                    for ink in [p.ink, p.ink_muted].into_iter().chain((connection == Connection::Unknown).then_some(p.not_secure)) {
+                        assert!(theme::contrast(design::packed(ink), ground) >= 4.5, "{css}, dark {on}: {} on {ground:08x}", ink.hex());
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_secure_address_hides_more_of_the_page_on_a_macos_whose_glass_was_not_measured() {
+        let mut s = dark("");
+        s.themes.sheet.set(Sheet::System);
+        let shows = |fill: u32| 1.0 - (fill & 0xff) as f32 / 255.0;
+        let through = |s: &State, on| shows(design::packed(s.tab_look(WIDE, on).fill)) * shows(s.sheet(WIDE, on).bar);
+        for on in [true, false] {
+            s.themes.macos = Some((27, 0));
+            let here = through(&s, on);
+            assert_eq!(s.tab_look(WIDE, on).fill, design::Lens::of(on, true).fill, "the look the design has");
+            for other in [None, Some((26, 4)), Some((27, 1))] {
+                s.themes.macos = other;
+                assert!(through(&s, on) < here, "{other:?}, dark {on}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_secure_address_on_glass_is_the_selected_tabs_pane() {
+        for (css, sidebar) in [("", ""), (MINE, ""), (HOSTILE, ""), ("glass", "#0c181a"), ("glass", "#2a1030")] {
+            let theme = format!("@tarn-theme {{ name: \"Mine\"; scheme: dark; }}\n:root {{ --tarn-sidebar: {sidebar}; --tarn-glass: 100; }}");
+            let mut s = dark(if css == "glass" { &theme } else { css });
+            s.themes.macos = Some((27, 0));
+            for sheet in [Sheet::System, Sheet::Drawn] {
+                s.themes.sheet.set(sheet);
+                for on in [true, false] {
+                    for side in [WIDE, size::TOP_BAR, size::FIELD] {
+                        let tab = s.sheet_palette(side, on).raised;
+                        for aside in [Some(side), None].into_iter().filter(|aside| aside.is_some() || side == size::FIELD) {
+                            let field = s.address_look("field", rune::el(), Connection::Secure, aside, on).1.raised;
+                            assert_eq!(field, tab, "{css} {sidebar} dark {on}, aside {aside:?}");
+                        }
+                        let clear = design::Lens::of(on, true).fill;
+                        assert!(!css.is_empty() || !s.over_page() || tab == clear, "Tarn's own themes keep the design's pane over a page: {}", tab.hex());
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn everything_on_glass_reads_over_a_page_of_any_colour() {
+        let grounds = |sheet: u32, page: u32, fills: &[u32]| fills.iter().fold(theme::over(sheet, page), |under, fill| theme::over(*fill, under));
+        for (theme, on) in [("tarn", true), ("lake", true), ("high-contrast", true), ("tarn-light", false), ("lake-light", false)] {
+            for (clear, open) in [(false, false), (true, false), (false, true), (true, true)] {
+                let mut s = fresh();
+                s.demo_look(theme, !on);
+                if !open {
+                    s.model.active = None;
+                }
+                s.drawn_dark.set(on);
+                s.themes.macos = Some((27, 0));
+                s.themes.sheet.set(Sheet::System);
+                core_library::LIQUID_CLEAR.set(&s.core.disk, clear);
+                for side in [WIDE, size::TOP_BAR, size::FIELD] {
+                    let opaque = design::packed(s.sheet_palette(side, on).raised) & 0xff == 0xff;
+                    assert_eq!(opaque, open, "a page with no site of its own has an opaque tab");
+                    let (sheet, p) = (s.sheet(side, on).bar, s.sheet_palette(side, on));
+                    let field = s.address_look("field", rune::el(), Connection::Secure, Some(side), on).1;
+                    let lens = design::Lens::of(on, false).fill;
+                    let words = [p.ink, p.ink_muted, p.ink_faint];
+                    for (tint, page) in [Color::TRANSPARENT, p.hover].into_iter().flat_map(|tint| s.pages(side, on).iter().map(move |page| (tint, *page))) {
+                        let ground = grounds(sheet, page, &[design::packed(tint)]);
+                        let reads = theme::contrast(design::packed(p.ink_quiet), ground);
+                        assert!(reads >= 4.5, "{theme}, clear {clear}, {side}: {reads:.2} of quiet {} on {ground:08x}", p.ink_quiet.hex());
+                    }
+                    for (pane, inks) in
+                        [(Color::TRANSPARENT, &words[..]), (lens, &words), (p.raised, &words), (field.raised, &[field.ink, field.ink_muted, field.ink_faint])]
+                    {
+                        for tint in [Color::TRANSPARENT, p.hover, p.press, field.hover, field.press] {
+                            // Only the close button is tinted on an opaque tab, and an icon needs less than text.
+                            let least = if open && pane == p.raised && tint != Color::TRANSPARENT { 3.0 } else { 4.5 };
+                            for page in s.pages(side, on) {
+                                let ground = grounds(sheet, *page, &[pane, tint].map(design::packed));
+                                for ink in inks {
+                                    let contrast = theme::contrast(design::packed(*ink), ground);
+                                    assert!(
+                                        contrast >= least,
+                                        "{theme}, clear {clear}, open {open}, {side}: {contrast:.2} of {} on {ground:08x} over {page:08x}",
+                                        ink.hex()
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn connect(s: &mut State, connection: Connection) {
+        let key = s.model.active.unwrap();
+        let space = &mut s.spaces[s.model.space_ix];
+        let shown = space.tiles.iter_mut().chain(&mut space.pinned).chain(&mut space.tabs).find(|t| t.key == key);
+        shown.unwrap().connection = connection;
+    }
+
+    #[test]
+    fn the_selected_tab_beside_a_secure_page_has_one_opaque_colour_its_title_reads_on() {
+        for (theme, on) in [("tarn", true), ("lake", true), ("high-contrast", true), ("tarn-light", false), ("lake-light", false)] {
+            let mut s = fresh();
+            s.demo_look(theme, !on);
+            s.drawn_dark.set(on);
+            s.themes.macos = Some((27, 0));
+            s.themes.sheet.set(Sheet::System);
+            connect(&mut s, Connection::Secure);
+            let ink = design::packed(s.sheet_palette(s.sidebar_width, on).ink);
+            for edge in [0xffffffff, 0x000000ff, 0x3060a0ff, 0xff0000ff] {
+                let tab = design::packed(s.tab_beside(edge, on).unwrap());
+                assert_eq!(tab & 0xff, 0xff, "{theme} beside {edge:08x}");
+                assert!(theme::contrast(ink, tab) >= 4.5, "{theme} beside {edge:08x}");
+            }
+            connect(&mut s, Connection::Unknown);
+            let key = s.model.active.unwrap();
+            s.pages.insert(key, crate::web::tests_page());
+            s.pages.get_mut(&key).unwrap().edge = Some(0x3060a0ff);
+            assert_eq!(s.page_beside(), None, "the field of a page with no site is opaque already");
+            assert_eq!(s.sidebar_palette(true, on).raised, s.sheet_palette(s.sidebar_width, on).raised);
+            connect(&mut s, Connection::Secure);
+            s.themes.macos = Some((27, 1));
+            assert_eq!(s.tab_beside(0xffffffff, on), None, "a glass nobody measured");
+        }
+    }
+
+    #[test]
+    fn the_selected_tab_follows_the_page_beside_it_only_while_the_page_shows() {
+        let mut s = fresh();
+        s.demo_look("tarn-light", true);
+        s.drawn_dark.set(false);
+        s.themes.macos = Some((27, 0));
+        s.themes.sheet.set(if cfg!(target_os = "macos") { Sheet::System } else { Sheet::Drawn });
+        connect(&mut s, Connection::Secure);
+        let key = s.model.active.unwrap();
+        s.pages.insert(key, crate::web::tests_page());
+        s.pages.get_mut(&key).unwrap().edge = Some(0x000000ff);
+        let plain = |s: &State| s.sidebar_palette(true, false).raised == s.sheet_palette(s.sidebar_width, false).raised;
+        assert_eq!((s.page_beside(), plain(&s)), (Some(key), false));
+        s.show_shelf(crate::library::Shelf::History);
+        assert_eq!((s.page_beside(), plain(&s)), (None, true));
+        s.close_shelf();
+        assert_eq!((s.page_beside(), plain(&s)), (Some(key), false));
+    }
+
+    #[test]
+    fn beside_a_page_under_drawn_glass_the_selected_tab_has_the_address_fields_colour() {
+        // The field as pictures of a window over an even page show it.
+        for (theme, on, edge, field) in
+            [("tarn-light", false, 0xe03010ff, 0xfdd5d3ff), ("tarn-light", false, 0x181818ff, 0xd6d7d7ff), ("tarn", true, 0x1040ffff, 0x273d71ff_u32)]
+        {
+            let mut s = fresh();
+            s.demo_look(theme, !on);
+            s.drawn_dark.set(on);
+            s.themes.sheet.set(Sheet::Drawn);
+            connect(&mut s, Connection::Secure);
+            let tab = design::packed(s.tab_beside(edge, on).unwrap());
+            for n in [24, 16, 8, 0] {
+                assert!((tab >> n & 0xff).abs_diff(field >> n & 0xff) <= 8, "{theme} beside {edge:08x}: {tab:08x}, not {field:08x}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_site_cards_own_blue_carries_every_colour_drawn_on_it() {
+        let mut s = fresh();
+        s.theme = Theme::Light;
+        s.drawn_dark.set(false);
+        let p = s.site_palette();
+        assert_eq!(design::packed(p.float), design::SITE_CARD);
+        for ink in [p.ink, p.ink_muted, p.accent, p.danger, p.not_secure] {
+            assert!(theme::contrast(design::packed(ink), design::SITE_CARD) >= 4.5, "{}", ink.hex());
+        }
+        s.drawn_dark.set(true);
+        assert_eq!(s.site_palette().float, s.secure_palette().float);
+    }
+
+    #[test]
+    fn the_start_pages_hint_is_softer_than_its_text_and_reads_over_any_backdrop() {
+        for (theme, on) in [("tarn", true), ("lake", true), ("tarn-light", false), ("lake-light", false)] {
+            let mut s = fresh();
+            s.demo_look(theme, !on);
+            s.drawn_dark.set(on);
+            s.themes.sheet.set(Sheet::Drawn);
+            let p = s.search_glass(rune::el(), on).1;
+            let pages = s.pages(size::SEARCH, on);
+            let (bar, hint) = s.search_bar(pages, on);
+            assert_eq!(design::packed(p.ink_quiet), hint);
+            let least = |ink: u32| pages.iter().map(|page| theme::contrast(ink, theme::over(bar, *page))).fold(f32::MAX, f32::min);
+            for (ink, fill) in [p.ink, p.ink_muted].into_iter().flat_map(|ink| [p.hover, p.selected].map(|fill| (design::packed(ink), design::packed(fill)))) {
+                let row = |page: &u32| theme::contrast(ink, theme::over(fill, theme::over(bar, *page)));
+                assert!(pages.iter().all(|page| row(page) >= 4.5), "{theme}: a row of its list {ink:08x} on {fill:08x}");
+            }
+            assert!(
+                least(hint) >= 4.5 && least(design::packed(p.ink)) > least(hint) + 0.5,
+                "{theme}: {:.2} and {:.2}, {bar:08x}",
+                least(hint),
+                least(design::packed(p.ink))
+            );
+            assert!(bar & 0xff < 0xe0, "{theme}: it is still glass, {bar:08x}");
+        }
+    }
+
+    #[test]
+    fn a_new_profile_starts_on_the_themes_backdrop_with_the_search_bar_in_the_sidebar() {
+        let mut s = dark("");
+        s.model.active = None;
+        assert!(crate::views::toolbar_in_sidebar(&s));
+        for glass in [true, false] {
+            s.save_look(|disk| core_library::set_glass_on(disk, glass));
+            for dark in [true, false] {
+                s.drawn_dark.set(dark);
+                assert!(crate::backdrop::view(&s, false).is_some() && crate::backdrop::view(&s, true).is_none(), "the mountain stands in the page");
+                assert!(s.has_backdrop() && !s.shows_lake(), "glass {glass}");
+            }
+        }
+        s.save_look(|disk| core_library::set_backdrop_choice(disk, core_library::BackdropChoice::Lake));
+        for glass in [false, true] {
+            s.save_look(|disk| core_library::set_glass_on(disk, glass));
+            assert!(s.shows_lake() && !s.has_backdrop(), "glass {glass}");
+        }
+        s.window_for_tests([400.0, 250.0]);
+        assert!(s.poll_lake(1.0) && crate::backdrop::lake(&s).is_some(), "a sketch shows at once");
+        s.save_look(|disk| core_library::set_backdrop_choice(disk, core_library::BackdropChoice::None));
+        assert!(!s.shows_lake() && !s.has_backdrop());
+    }
+
+    #[test]
+    fn pages_without_a_ground_of_their_own_lie_on_the_users_backdrop() {
+        use crate::library::{Row, Shelf};
+        let (view, lake) = (crate::backdrop::view, crate::backdrop::lake);
+        let source = || import::Source { browser: import::Browser::Chrome, label: "Default".into(), dir: "/nowhere".into() };
+        for shelf in [Shelf::Bookmarks, Shelf::Downloads, Shelf::Snapshots, Shelf::Import] {
+            let mut s = dark("");
+            s.window_for_tests([400.0, 250.0]);
+            s.show_shelf(shelf);
+            match shelf {
+                Shelf::Import => s.library.import.sources = vec![source()],
+                Shelf::Snapshots => s.library.rows = vec![Row::Note("None yet".into())],
+                _ => {}
+            }
+            assert!(s.ground().is_none() && lake(&s).is_none(), "{shelf:?}");
+            assert!(view(&s, false).is_some() && view(&s, true).is_none(), "{shelf:?}: the theme's stands in the page");
+            s.save_look(|disk| core_library::set_backdrop_choice(disk, core_library::BackdropChoice::Lake));
+            assert!(s.poll_lake(1.0) && lake(&s).is_some() && view(&s, false).is_none(), "{shelf:?}");
+            assert_eq!(s.shows_lake(), shelf == Shelf::Import, "{shelf:?}: in full only where no words lie on it");
+            s.save_look(|disk| core_library::set_backdrop_choice(disk, core_library::BackdropChoice::None));
+            assert!(lake(&s).is_none() && view(&s, false).is_none() && view(&s, true).is_none(), "{shelf:?}: none chosen");
+            assert!(crate::backdrop::ground(&s, &s.palette(true)).1.is_none(), "{shelf:?}: and no picture in its place");
+        }
+        let mut s = dark("");
+        s.show_shelf(Shelf::Easels);
+        s.library.rows.clear();
+        assert!(s.ground().is_some() && view(&s, false).is_none() && lake(&s).is_none(), "a page with content keeps its own");
+    }
+
+    #[test]
+    fn a_lake_drawn_before_the_window_knew_its_look_is_drawn_again() {
+        let mut s = dark("");
+        s.model.active = None;
+        s.save_look(|disk| core_library::set_glass_on(disk, true));
+        s.save_look(|disk| core_library::set_backdrop_choice(disk, core_library::BackdropChoice::Lake));
+        s.window_for_tests([400.0, 250.0]);
+        let drawn = |s: &mut State, look: bool| {
+            s.drawn_dark.set(look);
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            while !s.poll_lake(1.0) && std::time::Instant::now() < until {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        };
+        s.drawn_dark.set(false);
+        assert!(s.poll_lake(1.0), "the sketch");
+        drawn(&mut s, true);
+        assert!(s.lake_is_due(), "nothing wakes the window for it otherwise");
+        drawn(&mut s, true);
+        assert!(!s.lake_is_due());
+    }
+
+    #[test]
+    fn a_travelling_sheet_is_covered_at_once_and_its_glass_shows_when_it_stands() {
+        let view = |s: &State, _: &mut rune::Cx<State>| {
+            s.themes.sheet.set(Sheet::System);
+            let cover = [Cover::Alone, Cover::Open, Cover::Closing][s.picked];
+            s.moving_glass("travels", rune::col().key("travels").size(200.0, 40.0), 40.0, 8.0, true, cover)
+        };
+        let mut s = dark("");
+        s.picked = 0;
+        let mut rt = rune::Runtime::new(s, view, (400.0, 300.0), rune::Env::new(true, 1.0));
+        let look = |rt: &mut rune::Runtime<State>, frames: usize| {
+            (0..frames).for_each(|_| _ = rt.frame(1.0 / 60.0));
+            (rt.presented("glass-cover").unwrap().1, rt.find("glass").is_some())
+        };
+        assert_eq!(look(&mut rt, 1), (1.0, false));
+        rt.update(|s, _| s.picked = 1);
+        let (cover, glass) = look(&mut rt, 1);
+        assert!(cover > 0.0 && glass, "the glass is there before the cover has gone");
+        assert!(look(&mut rt, 60).0 < 0.01);
+        rt.update(|s, _| s.picked = 2);
+        let (cover, glass) = look(&mut rt, 2);
+        assert!(cover > 0.99 && glass, "the glass waits for the cover");
+        rt.update(|s, _| s.picked = 0);
+        assert_eq!(look(&mut rt, 1), (1.0, false));
+    }
+
+    #[test]
+    fn the_cover_of_a_travelling_sheet_has_the_colour_of_its_glass_and_text_reads_on_it() {
+        let mut s = dark("");
+        s.themes.sheet.set(Sheet::System);
+        s.themes.macos = Some((27, 0));
+        for on in [true, false] {
+            let (cover, text) = (s.glass_now(size::FIELD, on), s.sheet(size::FIELD, on).text);
+            assert!(cover & 0xff == 0xff && theme::contrast(text, cover) >= 4.5, "dark {on}: {cover:08x}");
+            let bare = s.floating(on, s.glass_strength()).1.bar | 0xff;
+            assert!(!on || theme::contrast(cover, 0x000000ff) > theme::contrast(bare, 0x000000ff), "a white page lights it up");
+        }
+    }
+
+    #[test]
+    fn text_reads_on_frosted_and_clear_glass_over_any_page() {
+        let mut s = dark("");
+        s.themes.sheet.set(Sheet::System);
+        for (macos, brightest, dimmest) in [(Some((27, 0)), 0x909090ff, 0x707070ff), (Some((27, 1)), 0xffffffff, 0x000000ff), (None, 0xffffffff, 0x000000ff)] {
+            s.themes.macos = macos;
+            for clear in [false, true] {
+                core_library::LIQUID_CLEAR.set(&s.core.disk, clear);
+                for (on, pages) in [(true, [brightest, 0x000000ff]), (false, [0xffffffff, dimmest])] {
+                    let (_, f) = s.floating(on, floating::NORMAL);
+                    for page in pages {
+                        let ground = theme::over(s.sheet(WIDE, on).bar, page);
+                        assert!(theme::contrast(f.text, ground) >= 4.5, "{macos:?}, clear {clear}, dark {on}, over {page:08x}: {ground:08x}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_kept_sheet_is_never_that_of_another_theme_appearance_or_setting() {
+        const CONTRAST: &str = "@tarn-theme { name: \"Contrast\"; scheme: dark; }\n:root { --tarn-page: #000000; --tarn-surface: #000000; --tarn-panel-nav: #000000; --tarn-text: #ffffff; }";
+        let mut s = dark("");
+        s.themes.macos = Some((27, 0));
+        s.themes.sheet.set(Sheet::System);
+        let clear = |s: &State| core_library::LIQUID_CLEAR.on(&s.core.disk);
+        let mut seen = Vec::new();
+        let mut look = |s: &State, what: &str, differs: bool| {
+            let kept = [true, false].map(|on| s.sheet(WIDE, on));
+            assert_eq!(kept, [true, false].map(|on| s.sheet_of(WIDE, on, s.glass_strength(), clear(s))), "{what}");
+            assert_eq!(kept, [true, false].map(|on| s.sheet(WIDE, on)), "{what}");
+            assert!(!differs || seen.last() != Some(&kept), "{what} changes it");
+            seen.push(kept);
+        };
+        look(&s, "the first", true);
+        for (strength, _) in core_library::STRENGTHS {
+            core_library::set_glass_strength(&s.core.disk, strength).unwrap();
+            look(&s, "see-through", false);
+        }
+        core_library::set_glass_strength(&s.core.disk, 0).unwrap();
+        look(&s, "the least see-through", true);
+        assert!(browser_core::prefs::set_glass_tint_choice(&s.core.disk, 3));
+        look(&s, "a glass colour", true);
+        assert!(browser_core::prefs::set_glass_tint_choice(&s.core.disk, 0));
+        core_library::set_glass_strength(&s.core.disk, floating::NORMAL).unwrap();
+        look(&s, "no glass colour", true);
+        core_library::LIQUID_CLEAR.set(&s.core.disk, !clear(&s));
+        look(&s, "clear or frosted", false);
+        s.themes.macos = None;
+        look(&s, "another macOS", true);
+        s.themes.sheet.set(Sheet::Drawn);
+        look(&s, "the drawn glass", true);
+        s.add_css(library::Kind::Theme, Ok(CONTRAST.into()));
+        look(&s, "a theme of more contrast", true);
+        assert_ne!(s.sheet(WIDE, true), s.sheet(WIDE, false), "the two appearances differ");
+        assert!(s.themes.sheets.borrow().len() <= SHEETS);
+    }
+
+    #[test]
+    fn the_address_on_glass_reads_at_every_strength_and_in_every_colour_of_glass() {
+        let mut s = dark("");
+        for (sheet, macos) in [(Sheet::System, Some((27, 0))), (Sheet::System, None), (Sheet::Drawn, None)] {
+            s.themes.macos = macos;
+            s.themes.sheet.set(sheet);
+            for (strength, tint) in core_library::STRENGTHS.into_iter().flat_map(|(v, _)| [0, 1, 4, 9].map(|tint| (v, tint))) {
+                core_library::set_glass_strength(&s.core.disk, strength).unwrap();
+                assert!(browser_core::prefs::set_glass_tint_choice(&s.core.disk, tint));
+                for on in [true, false] {
+                    let field = s.address_look("field", rune::el(), Connection::Secure, Some(WIDE), on).1;
+                    let (tint, pages) = (s.sheet(WIDE, on).bar, s.pages(WIDE, on));
+                    for (ink, page) in [field.ink, field.ink_muted].into_iter().flat_map(|ink| pages.iter().map(move |page| (ink, *page))) {
+                        for on_it in [Color::TRANSPARENT, field.hover, field.press] {
+                            let ground = theme::over(design::packed(field.raised), theme::over(tint, page));
+                            let ground = theme::over(design::packed(on_it), ground);
+                            assert!(theme::contrast(design::packed(ink), ground) >= 4.5, "{strength}, tint {tint}, dark {on}: {} on {ground:08x}", ink.hex());
+                        }
+                    }
+                    let plain = s.address_look("field", rune::el(), Connection::Unknown, Some(WIDE), on).1.raised;
+                    assert_eq!(design::packed(plain) & 0xff, 0xff, "a page with no site of its own keeps the opaque field");
+                }
+            }
+        }
+        assert_eq!(s.secure_palette().float, dark("").secure_palette().float, "questions keep their fill");
+    }
+
+    #[test]
+    fn the_address_field_of_a_page_that_is_not_secure_is_opaque_and_its_yellow_reads() {
+        for (theme, css) in theme::BUILT_IN.iter().chain(&[("mine", MINE), ("hostile", HOSTILE)]) {
+            let mut s = if [MINE, HOSTILE].contains(css) { dark(css) } else { fresh() };
+            if ![MINE, HOSTILE].contains(css) {
+                s.demo_look(theme, theme::parse(css, theme::Source::BuiltIn).unwrap().meta.scheme == Scheme::Light);
+            }
+            s.demo_tabs();
+            connect(&mut s, Connection::NotSecure);
+            for (sheet, macos) in [(Sheet::System, Some((27, 0))), (Sheet::System, None), (Sheet::Drawn, None)] {
+                s.themes.macos = macos;
+                s.themes.sheet.set(sheet);
+                for (strength, tint) in core_library::STRENGTHS.into_iter().flat_map(|(v, _)| [0, 1, 4, 9].map(|tint| (v, tint))) {
+                    core_library::set_glass_strength(&s.core.disk, strength).unwrap();
+                    assert!(browser_core::prefs::set_glass_tint_choice(&s.core.disk, tint));
+                    for (on, side) in [true, false].into_iter().flat_map(|on| [WIDE, size::TOP_BAR, size::FIELD].map(|side| (on, side))) {
+                        let field = s.address_look("field", rune::el(), Connection::NotSecure, Some(side), on).1;
+                        assert_eq!(field.raised, s.tab_look(side, on).fill, "{theme}: the search bar and the open tab are one");
+                        assert_eq!(field.not_secure, design::palette(on).not_secure, "{theme}: no theme reaches the yellow");
+                        let fill = design::packed(field.raised);
+                        assert_eq!((fill & 0xff, field.raised), (0xff, s.opaque_pane(side, on).fill), "{theme}");
+                        for (ink, tint) in
+                            [field.not_secure, field.ink, field.ink_muted].into_iter().flat_map(|ink| [Color::TRANSPARENT, field.hover].map(|tint| (ink, tint)))
+                        {
+                            let contrast = theme::contrast(design::packed(ink), theme::over(design::packed(tint), fill));
+                            assert!(contrast >= 4.5, "{theme}, {strength}, dark {on}: {contrast:.2} of {} under {} on {fill:08x}", ink.hex(), tint.hex());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_selected_tab_and_the_glass_colour_show_at_every_strength() {
+        let mut s = dark("");
+        s.themes.macos = Some((27, 0));
+        s.themes.sheet.set(Sheet::System);
+        for (strength, on) in core_library::STRENGTHS.into_iter().flat_map(|(v, _)| [(v, true), (v, false)]) {
+            core_library::set_glass_strength(&s.core.disk, strength).unwrap();
+            assert!(browser_core::prefs::set_glass_tint_choice(&s.core.disk, 0));
+            let pages = s.pages(WIDE, on);
+            let plain = s.sheet(WIDE, on).bar;
+            for (what, tab) in [("glass", s.tab_glass(WIDE, on, Connection::Secure)), ("opaque", Some(s.opaque_pane(WIDE, on)))] {
+                let Some(tab) = tab else { continue };
+                for page in [pages[0], pages[pages.len() - 1]] {
+                    let sheet = theme::over(plain, page);
+                    let step = theme::contrast(theme::over(design::packed(tab.fill), sheet), sheet);
+                    let least = if on { 1.1 } else { 1.0 };
+                    assert!(step > least, "{strength} dark {on} {what} over {page:08x}: {step:.3}");
+                }
+            }
+            // Graphite, the last, is no colour: dark glass leaves its grey to the page.
+            for tint in 1..=8 {
+                assert!(browser_core::prefs::set_glass_tint_choice(&s.core.disk, tint));
+                let own = s.sheet(WIDE, on).bar;
+                let far = pages.iter().map(|page| {
+                    let [a, b] = [plain, own].map(|bar| theme::over(bar, *page));
+                    [24, 16, 8].map(|n| (a >> n & 0xff).abs_diff(b >> n & 0xff)).into_iter().max().unwrap_or(0)
+                });
+                assert!(far.min() >= Some(3), "{strength} dark {on} tint {tint}");
+            }
+        }
+    }
+
+    #[test]
+    fn corners_follow_the_users_pick_and_reset_brings_the_designs_back() {
+        let mut s = dark("");
+        s.choose_corners(true);
+        let own = [radius::row(), radius::card(), radius::page(), radius::float()];
+        s.save_look(|disk| core_library::pick_corners(disk, theme::Corners::Square));
+        s.choose_corners(true);
+        assert!(radius::float() < own[3] && radius::row() < own[0] && radius::float() >= radius::row());
+        s.save_look(|disk| browser_core::frame::choose(disk, Some(12)));
+        s.reset_look();
+        s.choose_corners(true);
+        assert_eq!([radius::row(), radius::card(), radius::page(), radius::float()], own);
+        assert_eq!(browser_core::frame::chosen(&s.core.disk), None);
+    }
+
+    #[test]
+    fn the_window_takes_the_appearance_that_is_drawn() {
+        let mut s = dark("");
+        for (theme, drawn, want) in
+            [(Theme::Dark, true, ColorScheme::Dark), (Theme::Light, false, ColorScheme::Light), (Theme::System, true, ColorScheme::System)]
+        {
+            s.theme = theme;
+            s.drawn_dark.set(drawn);
+            assert!(s.window_scheme() == want);
+        }
     }
 
     #[test]
@@ -313,6 +1552,19 @@ mod tests {
         s.theme_changed();
         assert_eq!(s.palette(true).card, design::palette(true).card);
         assert!(page_sheets(&s.core.disk, false, 1).is_empty());
+    }
+
+    #[test]
+    fn shift_held_as_the_first_window_gets_the_keyboard_starts_safe_mode_and_later_does_not() {
+        for (held, safe) in [(&[true][..], true), (&[false, true], true), (&[false, false, false], false)] {
+            let mut s = dark(MINE);
+            s.themes.keys_due = Some(0);
+            assert!(!s.poll_launch_keys(true) && !s.themes.safe, "no window has the keyboard yet");
+            crate::state::windows::focused(&mut s, true, &mut rune::Tx::default());
+            assert_eq!((held.iter().any(|shift| s.poll_launch_keys(*shift)), s.themes.safe), (safe, safe), "{held:?}");
+            crate::state::windows::focused(&mut s, true, &mut rune::Tx::default());
+            assert!(!s.poll_launch_keys(true) && s.themes.safe == safe, "asked once");
+        }
     }
 
     #[test]
@@ -339,7 +1591,10 @@ mod tests {
         assert_eq!(s.own_colours(id).iter().find(|(n, _)| *n == "page").unwrap().1, 0x203040ff);
         s.themes.pane.colours[ix].1.text = "url(x)".into();
         s.save_colour(ix);
-        assert!(s.themes.pane.message.as_ref().is_some_and(|(error, _)| *error));
+        assert_eq!(s.themes.pane.colour_error.as_ref().map(|(at, _)| *at), Some(ix), "the reason shows at its field");
+        s.themes.pane.colours[ix].1.text = "#203040".into();
+        s.save_colour(ix);
+        assert!(s.themes.pane.colour_error.is_none());
         s.remove_theme(id);
         assert!(s.shown_theme(true).plain || s.shown_theme(true).active.notice.is_some());
         assert!(s.themes.pane.editing.is_none());

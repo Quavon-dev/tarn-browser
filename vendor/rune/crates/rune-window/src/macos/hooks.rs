@@ -87,6 +87,20 @@ pub(crate) fn invoke_standard_menu_handler(view: &NSView, selector: Sel) {
     }
 }
 
+/// The name of a standard Edit menu selector.
+pub(crate) fn standard_edit_selector(selector: Sel) -> Option<&'static str> {
+    [
+        (sel!(undo:), "undo:"),
+        (sel!(redo:), "redo:"),
+        (sel!(cut:), "cut:"),
+        (sel!(copy:), "copy:"),
+        (sel!(paste:), "paste:"),
+        (sel!(selectAll:), "selectAll:"),
+    ]
+    .into_iter()
+    .find_map(|(s, name)| (s == selector).then_some(name))
+}
+
 pub(crate) fn is_standard_menu_selector(selector: Sel) -> bool {
     selector == sel!(undo:)
         || selector == sel!(redo:)

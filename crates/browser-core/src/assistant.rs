@@ -20,27 +20,27 @@ const TAG: &str = "tarn-block";
 const WAIT: &str = "Wait a moment before sending again.";
 const BROWSED_DROPPED: &str = "What Browse for Me read was removed from this chat: Browse for Me is off or a CLI has all access.";
 const SUMMARY_DROPPED: &str = "The previewed page and its summary were removed from this chat: Summarise is off or a CLI has all access.";
+const EVENTS_DROPPED: &str = "Calendar events and the answers about them were removed from this chat: Attach calendar events is off or a CLI has all access.";
 const NO_HISTORY: &str = "Nothing in your history matches what you typed.";
 const HISTORY_FIRST: &str = "Type what to look for in your history, then press Add Matching History.";
 /// What an answer reads once it used content from a site now in Lockdown.
 pub const FORGOTTEN: &str = "Removed: this answer used content from a site now in Lockdown.";
 /// Why a new chat was not kept.
-pub const CHATS_FULL: &str =
-    "This chat was not saved: the profile holds as many chats as it keeps. Delete some in the chat list or Settings › Extensions & AI.";
+pub const CHATS_FULL: &str = "This chat was not saved: the profile holds as many chats as it keeps. Delete some in the chat list or in Settings.";
 /// Why a chat stopped being kept.
 pub const NOT_SAVED: &str = "This chat could not be saved: it was deleted or reached its size limit. Start a new chat to keep going.";
 
 pub const ASK: &str = "{question}";
 
 /// What a send carries, as every client says it in Settings and the chat.
-pub const SENT: &str = "Nothing is sent until you press Send or a command. A send carries your question, the earlier turns of this chat and only what you attached: a page (its address without query or fragment, its title and text), a note or, with Chat with history on, the history entries you added. Group with Assistant in Clean Up sends the id, site and title of loose tabs, Tidy Tab Titles the site and title of pinned tabs, Browse for Me the pages it read for your question and, on macOS, Windows and Linux, Summarise in a link preview that page, only when you press it.";
+pub const SENT: &str = "Nothing is sent until you press Send or a command. A send carries your question, the earlier turns of this chat and only what you attached: a page (its address without query or fragment, its title and text), a note, a calendar event where Tarn offers that (its title, date, times and place) or, with Chat with history on, the history entries you added. Group with Assistant in Clean Up sends the id, site and title of loose tabs, Tidy Tab Titles the site and title of pinned tabs, Browse for Me the pages it read for your question and, on macOS, Windows and Linux, Summarise in a link preview that page, only when you press it.";
 /// Why the assistant does not open in a private space, a burner tab or on a Lockdown page.
 pub const NOT_HERE: &str = "The assistant is not available in a private space, a burner tab or on a Lockdown page.";
 /// Why Summarise in a link preview waits: an answer streams, or the chat holds pills not yet sent.
 pub const SUMMARY_BUSY: &str = "Wait for the answer to finish, then Summarise again.";
 pub const SUMMARY_ATTACHED: &str = "Send or remove what is attached, then Summarise again.";
 /// Why a send to the Claude or OpenAI API stopped before anything was sent.
-pub const NOT_CONNECTED: &str = "Connect your API key in Settings › Extensions & AI first.";
+pub const NOT_CONNECTED: &str = "Connect your API key in Settings first.";
 
 /// A send through a command rather than a typed question; a local model answers it when one is available.
 pub fn on_device_task(template: &str) -> bool {
@@ -102,6 +102,11 @@ pub enum Pill {
         query: String,
         entries: Vec<(String, String, String)>,
     },
+    /// A calendar event, from `calendar::as_pill` (S36).
+    Event {
+        title: String,
+        text: String,
+    },
 }
 
 impl Pill {
@@ -112,13 +117,14 @@ impl Pill {
             Pill::Selection { .. } => Kind::Selection,
             Pill::Note(..) => Kind::Note,
             Pill::History { .. } => Kind::History,
+            Pill::Event { .. } => Kind::Event,
         }
     }
 
     fn source(&self) -> Option<&str> {
         match self {
             Pill::Page { url, .. } | Pill::Tab { url, .. } | Pill::Selection { url, .. } => Some(url),
-            Pill::Note(..) | Pill::History { .. } => None,
+            Pill::Note(..) | Pill::History { .. } | Pill::Event { .. } => None,
         }
     }
 
@@ -138,6 +144,7 @@ pub enum Kind {
     Selection,
     Note,
     History,
+    Event,
     Question,
     Answer,
 }
@@ -150,6 +157,7 @@ impl Kind {
             Kind::Selection => "Selection",
             Kind::Note => "Note",
             Kind::History => "History",
+            Kind::Event => "Event",
             Kind::Question => "Question",
             Kind::Answer => "Answer",
         }
@@ -271,7 +279,7 @@ pub struct Session {
     /// The saved chat this session continues; none until its first answer is saved.
     chat: Option<Id>,
     pills: Vec<Attached>,
-    added: [usize; 5],
+    added: [usize; 6],
     history: Vec<Turn>,
     streaming: Option<u64>,
     next_id: u64,
@@ -285,6 +293,8 @@ pub struct Session {
     unsaved: bool,
     /// What Browse for Me gave this chat, while the chat holds it.
     browsed: Option<Browsed>,
+    /// Where the first question sent with a calendar event sits in `history`.
+    events: Option<usize>,
     /// While Browse for Me loads pages for the next send.
     browsing: bool,
 }
@@ -296,7 +306,7 @@ impl Session {
             profile: origin.profile,
             chat: None,
             pills: Vec::new(),
-            added: [0; 5],
+            added: [0; 6],
             history: Vec::new(),
             streaming: None,
             next_id: 1,
@@ -307,6 +317,7 @@ impl Session {
             summary: None,
             unsaved: false,
             browsed: None,
+            events: None,
             browsing: false,
         })
     }
@@ -447,6 +458,7 @@ impl Session {
         if effects.iter().any(|e| matches!(e, Effect::Start { .. })) {
             self.history[before].command = command;
             self.history.drain(at..before);
+            self.events = self.events.map(|since| since.min(at));
             self.pills.iter_mut().for_each(|a| a.since = a.since.min(at));
             self.removed.iter_mut().for_each(|(_, since)| *since = (*since).min(at));
         }
@@ -460,6 +472,7 @@ impl Session {
 
     fn cut_at(&mut self, at: usize) {
         self.history.truncate(at);
+        self.events = self.events.map(|since| since.min(at));
         self.pills.iter_mut().for_each(|a| a.since = a.since.min(at));
         self.removed.iter_mut().for_each(|(_, since)| *since = (*since).min(at));
         self.notice = None;
@@ -604,6 +617,19 @@ impl Session {
         }
     }
 
+    /// Takes out attached calendar events, for a send made while their switch is off or a CLI has
+    /// all access (`ai_features::before_send`), with every answer since one was sent.
+    pub fn drop_events(&mut self) {
+        let held = self.pills.len();
+        self.pills.retain(|a| !matches!(a.pill, Pill::Event { .. }));
+        let sent = self.events.take();
+        if sent.is_some() || self.pills.len() < held {
+            self.forget_since(sent.unwrap_or(self.history.len()));
+            self.notice = Some(EVENTS_DROPPED.to_owned());
+            self.refreshed(vec![Effect::Render]);
+        }
+    }
+
     pub fn apply(&mut self, event: Event) -> Vec<Effect> {
         let effects = self.step(event);
         self.refreshed(effects)
@@ -685,6 +711,10 @@ impl Session {
         self.next_id += 1;
         self.last_sent = Some(at_ms);
         self.streaming = Some(id);
+        if self.pills.iter().any(|a| matches!(a.pill, Pill::Event { .. })) {
+            let asked = self.history.len();
+            (self.events, self.unsaved) = (Some(self.events.map_or(asked, |since| since.min(asked))), true);
+        }
         self.notice = None;
         self.history.push(Turn { role: Role::You, text: request.question.clone(), interrupted: false, by: None, command: template != ASK });
         self.history.push(Turn { role: Role::Assistant, text: String::new(), interrupted: false, by: None, command: false });
@@ -836,7 +866,7 @@ pub fn compose(session: &Session, template: &str, question: &str) -> Composed {
     for attached in &session.pills {
         let text = match &attached.pill {
             Pill::Page { url, title, text } | Pill::Tab { url, title, text } => page_text(url, title, text),
-            Pill::Selection { text, .. } | Pill::Note(_, text) => text.clone(),
+            Pill::Selection { text, .. } | Pill::Note(_, text) | Pill::Event { text, .. } => text.clone(),
             Pill::History { query, entries } => history_text(query, entries),
         };
         let text = neutralise(clean(&text, MAX_PILL_BYTES.min(budget)));
@@ -1135,7 +1165,7 @@ pub mod settings {
         store.set_setting(PROVIDER_KEY, provider.key()).is_ok()
     }
 
-    pub const NO_CLI: &str = "Choose your CLI in Settings › Extensions & AI.";
+    pub const NO_CLI: &str = "Choose your CLI in Settings.";
     pub const BAD_CLI_PATH: &str = "Enter the full path of the program.";
     const MAX_PATH_CHARS: usize = 1024;
 
@@ -1377,6 +1407,7 @@ pub fn view(session: &Session) -> ChatView {
         .map(|a| match &a.pill {
             Pill::Page { url, title, .. } | Pill::Tab { url, title, .. } => format!("{}: {}", a.label, title_or_host(title, url)),
             Pill::History { entries, .. } => format!("{}: {} {}", a.label, entries.len(), if entries.len() == 1 { "entry" } else { "entries" }),
+            Pill::Event { title, .. } => format!("{}: {title}", a.label),
             _ => a.label.clone(),
         })
         .collect();

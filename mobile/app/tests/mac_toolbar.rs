@@ -164,7 +164,7 @@ fn the_mac_toolbar_opens_a_command_palette() {
     app.press_key("mod+l").unwrap();
     app.wait_for("id:palette-field").unwrap();
     app.clear("id:palette-field").unwrap();
-    for section in ["Now", "Quick actions"] {
+    for section in ["Do", "Quick actions"] {
         app.wait_for(section).unwrap();
     }
     app.wait_for("label:Copy Link").unwrap();

@@ -8,27 +8,31 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-use browser_core::devtools::{LOCAL_PAGES, inspectable};
+use browser_core::devtools::{LOCAL_PAGES, PRIVATE, inspectable, offers_inspector};
 use browser_core::measure;
 use browser_core::prefs::Switch;
 use browser_core::tabs::TabKey;
 use devkit::json_view::{Kind, MAX_BYTES, Tree};
 use devkit::responsive::{Fit, PRESETS, fit};
+use devkit::source::{self, Part, Place};
 use engine::page_scripts::SOURCE_MAX_CHARS;
-use rune::{Align, Cursor, Drag, El, Family, GrowthSpec, Phase, Pixels, ScrollSpec, Side, TextStyle, Tx, col, el, row, spacer, text};
+use rune::{Align, Color, Cursor, Drag, El, Family, GrowthSpec, Phase, Pixels, ScrollSpec, Side, Span, TextStyle, Tx, col, el, row, spacer, text};
 use url::Url;
 
 use crate::design::{Palette, radius, size, space, text as type_};
 use crate::icons::glyph;
 use crate::library::view::pill;
 use crate::menus::{self, Entry};
+use crate::page_bar;
 use crate::state::{Section, State};
 
-const DEVELOPER: Switch = Switch { key: devkit::SETTING, default: false };
+pub const DEVELOPER: Switch = Switch { key: devkit::SETTING, default: false };
 const MONO: TextStyle = TextStyle::new(12.0, 400.0).lh(18.0).family(Family::Mono);
+const CODE: TextStyle = TextStyle::new(12.5, 400.0).lh(22.0).family(Family::Mono);
 const TINY: TextStyle = TextStyle::new(9.0, 500.0);
 const ROW: f32 = 20.0;
-/// A minified page is one line; a row of the source holds at most this many characters.
+/// A minified page is one line; a row of the source holds at most this many characters, and a
+/// longer line goes on in rows without a number.
 const LINE_MAX: usize = 1000;
 
 /// What a page or a worker answered, for the tab and address it was asked of.
@@ -49,8 +53,19 @@ impl Default for Channel {
     }
 }
 
+#[derive(Clone, Default)]
+struct Line {
+    /// None where the row goes on with the line above.
+    number: Option<usize>,
+    text: String,
+    /// Where in the markup it begins.
+    place: Place,
+}
+
 struct Source {
-    lines: Vec<String>,
+    lines: Vec<Line>,
+    /// How many characters a row had room for when the lines were made.
+    columns: usize,
     text: String,
     cut: bool,
 }
@@ -96,7 +111,20 @@ pub struct Dev {
     found: Channel,
 }
 
-fn lines(source: &str) -> Vec<String> {
+/// Where the last whole row of `line`'s first `LINE_MAX` characters ends, wrapped at `columns`.
+fn whole_rows(line: &[char], columns: usize) -> usize {
+    let (mut row, mut word) = (0, 0);
+    for (ix, c) in line[..LINE_MAX].iter().enumerate() {
+        if *c == ' ' {
+            word = ix + 1;
+        } else if ix - row >= columns {
+            row = if word > row { word } else { ix };
+        }
+    }
+    if row == 0 { LINE_MAX } else { row }
+}
+
+fn lines(source: &str, columns: usize) -> Vec<(Option<usize>, String)> {
     let plain = |c: char| {
         if c == '\t' {
             ' '
@@ -107,12 +135,15 @@ fn lines(source: &str) -> Vec<String> {
         }
     };
     let mut out = Vec::new();
-    for line in source.lines() {
+    for (ix, line) in source.lines().enumerate() {
         let line: Vec<char> = line.chars().map(plain).collect();
-        out.extend(line.chunks(LINE_MAX).map(|c| c.iter().collect::<String>()));
-        if line.is_empty() {
-            out.push(String::new());
+        let (mut rest, mut number) = (&line[..], Some(ix + 1));
+        while rest.len() > LINE_MAX {
+            let at = whole_rows(rest, columns);
+            out.push((number.take(), rest[..at].iter().collect()));
+            rest = &rest[at..];
         }
+        out.push((number, rest.iter().collect()));
     }
     out
 }
@@ -130,7 +161,7 @@ impl State {
 
     /// Whether the tab has the developer tools: by the switch or in the Developer profile, never at
     /// Lockdown.
-    fn tools_on(&self, key: TabKey, local_pages: bool) -> bool {
+    pub fn tools_on(&self, key: TabKey, local_pages: bool) -> bool {
         let Some(url) = self.model.tab(key).map(|t| &t.url) else { return false };
         let Some(profile) = self.profile_of(key) else { return false };
         let dev = self.core.profiles.borrow().get(&profile).is_some_and(|rt| rt.profile.is_dev);
@@ -149,7 +180,13 @@ impl State {
         self.core.level(private, id, url).or_else(stored).unwrap_or(shield::ShieldLevel::Lockdown)
     }
 
-    /// Whether the inspector may open on the tab, for the page's menu too.
+    /// Whether the inspector is offered on the tab, for the page's menu too.
+    pub fn offers_inspector(&self, key: TabKey) -> bool {
+        let webkit = self.tab(key).is_some_and(|t| t.engine == store::WebEngine::WebKit);
+        offers_inspector(self.inspectable(key), webkit, key.private)
+    }
+
+    /// Whether the developer tools may look into the page.
     pub fn inspectable(&self, key: TabKey) -> bool {
         self.tools_on(key, true)
     }
@@ -159,6 +196,9 @@ impl State {
     pub fn inspect(&mut self, key: TabKey, at: Option<(f32, f32)>) {
         if !self.inspectable(key) {
             return self.tools_are_off();
+        }
+        if !self.offers_inspector(key) {
+            return self.show_toast(PRIVATE);
         }
         let Some(page) = self.pages.get(&key) else { return };
         match (page.osr(), page.webkit(), at) {
@@ -172,6 +212,23 @@ impl State {
         }
     }
 
+    /// Moves the shown page's open inspector to the other side; WebKit's is a window of its own.
+    #[cfg(target_os = "macos")]
+    pub fn move_inspector(&mut self) {
+        let Some(key) = self.model.active else { return };
+        if !self.inspectable(key) {
+            return self.tools_are_off();
+        }
+        if !self.offers_inspector(key) {
+            return self.show_toast(PRIVATE);
+        }
+        match self.pages.get(&key) {
+            Some(page) if page.osr().is_some() => page.osr().iter().for_each(|v| v.move_inspector()),
+            Some(_) => self.show_toast("This inspector has a window of its own"),
+            None => {}
+        }
+    }
+
     fn tools_are_off(&mut self) {
         if DEVELOPER.on(&self.core.disk) {
             return self.show_toast("Not available on this page");
@@ -181,6 +238,9 @@ impl State {
 
     pub fn set_developer(&mut self, on: bool) {
         self.set_switch(DEVELOPER, on);
+        if DEVELOPER.on(&self.core.disk) != on {
+            return;
+        }
         self.dev.seen.clear();
         if !on {
             (self.dev.preset, self.dev.measure) = (None, None);
@@ -191,6 +251,9 @@ impl State {
     pub fn toggle_developer(&mut self) {
         let on = !DEVELOPER.on(&self.core.disk);
         self.set_developer(on);
+        if DEVELOPER.on(&self.core.disk) != on {
+            return;
+        }
         self.show_toast(if on { "Developer tools on" } else { "Developer tools off" });
     }
 
@@ -205,8 +268,26 @@ impl State {
         self.dev.panes.get(&key).filter(|p| p.url == url)
     }
 
+    pub fn shows_pane(&self) -> bool {
+        self.pane().is_some_and(|p| p.source.is_some() || p.json.is_some())
+    }
+
+    fn measuring(&self) -> Option<&Measure> {
+        let (key, url) = self.dev_at()?;
+        self.dev.measure.as_ref().filter(|m| m.key == key && m.url == url)
+    }
+
+    /// Whether `cover` shows something.
+    pub fn dev_covers(&self) -> bool {
+        self.measuring().is_some() || self.shows_pane()
+    }
+
+    pub fn shows_source(&self) -> bool {
+        self.pane().is_some_and(|p| p.source.is_some())
+    }
+
     pub fn view_source(&mut self) {
-        if self.pane().is_some_and(|p| p.source.is_some()) {
+        if self.shows_source() {
             self.close_dev();
             return;
         }
@@ -313,7 +394,7 @@ impl State {
             }
             seen.loading = loading;
             if (id, url.as_str()) != (seen.inspected.0, seen.inspected.1.as_str()) {
-                let on = self.inspectable(*key);
+                let on = self.offers_inspector(*key);
                 if let Some(v) = page.webkit() {
                     v.set_inspectable(on);
                 } else if let Some(v) = page.osr().filter(|_| !on) {
@@ -359,11 +440,23 @@ impl State {
             }
         }
         if let Some((key, fit)) = want {
-            let zoom = f64::from(fit.scale).max(engine::MIN_ZOOM);
+            let zoom = f64::from(fit.scale).max(crate::web::MIN_ZOOM);
             if let Some(page) = self.pages.get(&key).filter(|page| (page.zoom() - zoom).abs() > 0.002) {
                 page.set_zoom(zoom);
             }
             self.dev.scaled = Some(key);
+        }
+    }
+
+    /// Cuts the source's long lines to the page's width, so that each row but a line's last is full.
+    fn fit_source(&mut self) {
+        let room = self.library.room.unwrap_or_else(|| self.size().map_or(1000.0, |[w, _]| w)) - 2.0 * sheet_side(self);
+        let Some(source) = self.model.active.and_then(|key| self.dev.panes.get_mut(&key)?.source.as_mut()) else { return };
+        let numbers = numbers_width(source.text.lines().count().max(1));
+        let advance = rune::text::measure("0", &[], CODE, None).0;
+        let columns = ((room - 2.0 * space::S6 - numbers - space::S7) / advance).max(1.0) as usize;
+        if source.columns != columns {
+            (source.columns, source.lines) = (columns, marked(lines(&source.text, columns)));
         }
     }
 
@@ -375,7 +468,8 @@ impl State {
                 let cut = source.encode_utf16().count() >= SOURCE_MAX_CHARS;
                 let pane = self.dev.panes.entry(key).or_default();
                 pane.url = url;
-                pane.source = Some(Source { lines: lines(&source), text: source, cut });
+                pane.source = Some(Source { lines: Vec::new(), columns: 0, text: source, cut });
+                self.fit_source();
                 self.close_overlays();
             }
             Found::JsonText(key, url, found) => {
@@ -412,40 +506,63 @@ impl State {
 
 /// What covers the page: Measure, its source or its JSON document.
 pub fn cover(s: &State, p: &Palette) -> Option<El> {
-    let (key, url) = s.dev_at()?;
-    if let Some(m) = s.dev.measure.as_ref().filter(|m| m.key == key && m.url == url) {
+    if let Some(m) = s.measuring() {
         return Some(measuring(m, p));
     }
     let pane = s.pane()?;
     match (&pane.source, &pane.json) {
-        (Some(source), _) => Some(source_view(source, p)),
-        (None, Some(tree)) => Some(json_view(tree, p)),
+        (Some(source), _) => Some(source_view(s, source, p)),
+        (None, Some(tree)) => Some(json_view(s, tree, p)),
         _ => None,
     }
 }
 
-fn header(icon: &'static str, title: &str, p: &Palette) -> El {
-    row()
-        .h(size::TOOLBAR)
-        .w_full()
-        .pl(space::S6)
-        .pr(space::S4)
-        .gap(space::S1)
-        .center_y()
-        .child(glyph(icon, 14.0, p.ink_muted))
-        .child(text(title.to_owned()).font(type_::STRONG).color(p.ink).ml(space::S3))
-        .child(spacer())
+/// The lines, each with where in the markup it begins.
+fn marked(lines: Vec<(Option<usize>, String)>) -> Vec<Line> {
+    let mut next = Place::default();
+    let place = |(number, text): (Option<usize>, String)| {
+        let place = next;
+        source::parts(&text, &mut next);
+        Line { number, text, place }
+    };
+    lines.into_iter().map(place).collect()
 }
 
-fn sheet(key: &'static str, label: &'static str, header: El, rows: El, note: Option<&str>, p: &Palette) -> El {
-    let body = col().key(format!("{key}-scroll")).grow(1.0).w_full().min_h(0.0).pb(space::S6).scroll(ScrollSpec::default()).child(rows);
-    let note = note.map(|n| row().h(ROW + space::S4).px(space::S6).center_y().child(text(n.to_owned()).font(type_::LABEL).color(p.ink_faint)));
-    let line = el().h(1.0).w_full().fill(p.line);
-    col().key(key).label(label).grow(1.0).w_full().min_h(0.0).fill(p.card).child(header).child(line).children(note).child(body)
+/// The colours of a tag, an attribute and a value in Tarn's own light and dark themes.
+const MARKUP: [[u32; 3]; 2] = [[0x2457c9ff, 0xa3401cff, 0x1f7a4aff], [0x8db4ffff, 0xf0a987ff, 0x83d3a4ff]];
+
+/// `colour` on the sheet, or the ink where it does not read there.
+fn readable(colour: u32, p: &Palette) -> Color {
+    let reads = browser_core::theme::contrast(colour, crate::design::packed(p.card)) >= 4.5;
+    if reads { Color::srgba(colour) } else { p.ink }
 }
 
-fn copy(key: &'static str, p: &Palette, what: impl Fn(&State) -> Option<String> + 'static) -> El {
-    pill(key, "Copy", false, p, move |s, tx| {
+/// What a sheet keeps free on each side.
+fn sheet_side(s: &State) -> f32 {
+    if page_bar::roomy(s) { space::S7 + space::S3 } else { space::S5 }
+}
+
+/// How wide the column with the numbers up to `last` is.
+fn numbers_width(last: usize) -> f32 {
+    (last.to_string().len() as f32 * 7.8).max(26.0)
+}
+
+/// `rows` on a sheet under the bar with `items`.
+fn sheet(s: &State, key: &'static str, label: &'static str, items: Vec<El>, rows: El, note: Option<&str>) -> El {
+    let p = &s.palette(s.drawn_dark.get());
+    let note = note.map(|n| text(n.to_owned()).font(type_::BODY).color(p.ink_muted).wrap().px(space::S2).pb(space::S5));
+    let rows = s.sheet_of_page(rows.w_full().py(space::S6 + space::S1), 20.0);
+    let body =
+        col().key(format!("{key}-scroll")).grow(1.0).w_full().min_h(0.0).px(sheet_side(s)).pt(page_bar::UNDER).pb(space::S7).scroll(ScrollSpec::default());
+    let view = col().key(key).label(label).grow(1.0).w_full().min_h(0.0).on_layout(|s: &mut State, [_, _, w, _]: [f32; 4]| {
+        s.library.room = Some(w);
+        s.fit_source();
+    });
+    view.child(body.children(note).child(rows)).child(page_bar::bar(s, label, items))
+}
+
+fn copy(s: &State, key: &'static str, p: &Palette, what: impl Fn(&State) -> Option<String> + 'static) -> El {
+    page_bar::labelled(s, key, "copy", "Copy", p, move |s, tx| {
         if let Some(words) = what(s) {
             tx.copy(words);
             s.show_toast("Copied");
@@ -453,34 +570,47 @@ fn copy(key: &'static str, p: &Palette, what: impl Fn(&State) -> Option<String> 
     })
 }
 
-fn source_view(source: &Source, p: &Palette) -> El {
-    let ink = *p;
-    let gutter = source.lines.len().to_string().len() as f32 * 7.5;
-    let rows = col().key("source-rows").w_full().px(space::S6).pt(space::S4).selection_group(true).growth(GrowthSpec::default()).virtual_rows(
+fn source_view(s: &State, source: &Source, p: &Palette) -> El {
+    let last = source.lines.iter().rev().find_map(|line| line.number).unwrap_or(1);
+    let (ink, numbers) = (*p, numbers_width(last));
+    let colours = MARKUP[usize::from(s.drawn_dark.get())].map(|colour| readable(colour, p));
+    let rows = col().key("source-rows").pl(space::S6).pr(space::S6).selection_group(true).growth(GrowthSpec::default()).virtual_rows(
         source.lines.len(),
-        18.0,
+        22.0,
         |_: &State, i| format!("line-{i}").into(),
         move |s: &State, i| {
-            let line = s.pane().and_then(|p| p.source.as_ref()?.lines.get(i).cloned()).unwrap_or_default();
-            let number = row().w(gutter).justify_end().child(text((i + 1).to_string()).font(MONO).color(ink.ink_faint));
-            let words = text(line).font(MONO).color(ink.ink).wrap().selectable(true).grow(1.0).shrink().min_w(0.0);
-            row().w_full().min_h(18.0).gap(space::S6).items_start().child(number).child(words)
+            let Line { number, text: line, mut place } = s.pane().and_then(|p| p.source.as_ref()?.lines.get(i).cloned()).unwrap_or_default();
+            let number = row().w(numbers).justify_end().children(number.map(|n| text(n.to_string()).font(CODE).color(ink.ink_muted)));
+            let coloured = source::parts(&line, &mut place).into_iter().filter_map(|(range, part)| {
+                let mut span = Span::new(range.start, range.end);
+                span.color = Some(match part {
+                    Part::Text => return None,
+                    Part::Tag => colours[0],
+                    Part::Attribute => colours[1],
+                    Part::Value => colours[2],
+                    Part::Comment => ink.ink_muted,
+                });
+                Some(span)
+            });
+            let coloured: Vec<Span> = coloured.collect();
+            let words = text(line).font(CODE).color(ink.ink).wrap().spans(coloured).selectable(true).grow(1.0).shrink().min_w(0.0);
+            row().w_full().min_h(22.0).gap(space::S7).items_start().child(number).child(words)
         },
     );
-    let head = header("code", "Page Source", p).child(copy("source-copy", p, |s| Some(s.pane()?.source.as_ref()?.text.clone()))).child(pill(
-        "source-close",
-        "Done",
-        false,
-        p,
-        |s, tx| {
+    let bar_p = &page_bar::palette(s);
+    let items = vec![
+        page_bar::title("code", "Page Source", bar_p),
+        page_bar::line(bar_p),
+        copy(s, "source-copy", bar_p, |s| Some(s.pane()?.source.as_ref()?.text.clone())),
+        page_bar::done(s, "source-close", "Done", bar_p, |s, tx| {
             s.close_dev();
             tx.instant();
-        },
-    ));
-    sheet("page-source", "Page source", head, rows, source.cut.then_some("Only the start of the source is shown."), p)
+        }),
+    ];
+    sheet(s, "page-source", "Page source", items, rows, source.cut.then_some("Only the start of the source is shown."))
 }
 
-fn json_view(tree: &Tree, p: &Palette) -> El {
+fn json_view(s: &State, tree: &Tree, p: &Palette) -> El {
     let raw = |raw: bool| {
         move |s: &mut State, tx: &mut Tx| {
             if let Some(tree) = s.json_mut() {
@@ -489,28 +619,36 @@ fn json_view(tree: &Tree, p: &Palette) -> El {
             tx.instant();
         }
     };
-    let head = header("braces", "JSON", p)
-        .child(pill("json-tree", "Tree", !tree.raw, p, raw(false)))
-        .child(pill("json-raw", "Text", tree.raw, p, raw(true)))
-        .child(copy("json-copy", p, |s| Some(s.pane()?.json.as_ref()?.pretty.clone())))
-        .child(pill("json-page", "Show Page", false, p, |s, tx| {
+    let bar_p = &page_bar::palette(s);
+    let way = |key: &'static str, label: &'static str, on: bool| {
+        let way = page_bar::action(key, label, vec![page_bar::words(label, bar_p)], bar_p, raw(key == "json-raw")).a11y_selected(on);
+        if on { way.fill(bar_p.press) } else { way }
+    };
+    let items = vec![
+        page_bar::title("braces", "JSON", bar_p),
+        page_bar::line(bar_p),
+        way("json-tree", "Tree", !tree.raw),
+        way("json-raw", "Text", tree.raw),
+        copy(s, "json-copy", bar_p, |s| Some(s.pane()?.json.as_ref()?.pretty.clone())),
+        page_bar::done(s, "json-page", "Show Page", bar_p, |s, tx| {
             if let Some(key) = s.model.active {
                 s.dev.panes.remove(&key);
             }
             tx.instant();
-        }));
+        }),
+    ];
     let rows = if tree.raw {
-        col().key("json-text").w_full().px(space::S6).pt(space::S4).child(text(tree.pretty.clone()).font(MONO).color(p.ink).wrap().selectable(true))
+        col().key("json-text").px(space::S6).child(text(tree.pretty.clone()).font(MONO).color(p.ink).wrap().selectable(true))
     } else {
         let ink = *p;
-        col().key("json-rows").w_full().px(space::S4).pt(space::S4).growth(GrowthSpec::default()).virtual_rows(
+        col().key("json-rows").px(space::S4).growth(GrowthSpec::default()).virtual_rows(
             tree.rows.len(),
             ROW,
             |_: &State, i| format!("json-{i}").into(),
             move |s: &State, i| s.pane().and_then(|p| p.json.as_ref()?.rows.get(i)).map_or_else(el, |r| json_row(i, r, &ink)),
         )
     };
-    sheet("json", "JSON document", head, rows, (tree.truncated() && !tree.raw).then_some("Only the first 2,000 rows are shown."), p)
+    sheet(s, "json", "JSON document", items, rows, (tree.truncated() && !tree.raw).then_some("Only the first 2,000 rows are shown."))
 }
 
 fn json_row(i: usize, r: &devkit::json_view::Row, p: &Palette) -> El {
@@ -610,7 +748,7 @@ fn measuring(m: &Measure, p: &Palette) -> El {
 }
 
 fn float_bar(p: &Palette) -> El {
-    row().h(34.0).pl(space::S5).pr(space::S2).gap(space::S4).radius(radius::FLOAT).center_y().fill(p.float).border(1.0, p.line).shadow(6.0, 20.0, p.shadow)
+    row().h(34.0).pl(space::S5).pr(space::S2).gap(space::S4).radius(radius::float()).center_y().fill(p.float).border(1.0, p.line).shadow(6.0, 20.0, p.shadow)
 }
 
 fn ruler(length: f32, zoom: f64, across: bool, p: &Palette) -> El {
@@ -654,7 +792,7 @@ pub fn frame(s: &State, page: El, p: &Palette) -> El {
             s.set_preset(None);
             tx.instant();
         }));
-    let device = col().size(fit.width, fit.height).radius(radius::ROW).clip_rounded(radius::ROW).border(1.0, p.card_edge).fill(p.card).child(page);
+    let device = col().size(fit.width, fit.height).radius(radius::row()).clip_rounded(radius::row()).border(1.0, p.card_edge).fill(p.card).child(page);
     let stage = col().grow(1.0).w_full().min_h(0.0).pb(space::S6).center().child(device);
     col().key("device").grow(1.0).w_full().min_h(0.0).fill(p.backdrop).child(bar).child(stage)
 }
@@ -662,6 +800,7 @@ pub fn frame(s: &State, page: El, p: &Palette) -> El {
 /// The servers that answered on this computer, each a way to open it.
 pub fn servers(s: &State, p: &Palette) -> El {
     let found = s.dev.servers.as_deref();
+    let heading = if found.is_none() && !s.dev.probing.get() { "Local servers, not checked yet" } else { devkit::localhost::heading(found) };
     let ports = found.unwrap_or_default().iter().map(|&port| {
         pill(format!("server-{port}"), &format!("localhost:{port}"), false, p, move |s, tx| {
             s.menu = None;
@@ -679,14 +818,14 @@ pub fn servers(s: &State, p: &Palette) -> El {
         .px(space::S4)
         .py(space::S2)
         .child(glyph("code", 14.0, p.ink_faint))
-        .child(text(devkit::localhost::heading(found)).font(type_::BODY).color(p.ink_muted).ml(space::S2).mr(space::S2))
+        .child(text(heading).font(type_::BODY).color(p.ink_muted).ml(space::S2).mr(space::S2))
         .children(ports)
         .child(pill("servers-refresh", "Refresh", false, p, |s, _| s.find_servers()))
 }
 
 /// The servers on the new tab page, while the developer tools are on.
 pub fn start_servers(s: &State, p: &Palette) -> Option<El> {
-    DEVELOPER.on(&s.core.disk).then(|| col().w(560.0).child(servers(s, p)))
+    DEVELOPER.on(&s.core.disk).then(|| servers(s, p))
 }
 
 pub fn servers_menu(s: &mut State, tx: &mut Tx) {
@@ -695,22 +834,49 @@ pub fn servers_menu(s: &mut State, tx: &mut Tx) {
 }
 
 pub fn settings(s: &State, p: &Palette) -> El {
+    use crate::native::DEVICE;
     use crate::settings::{group, setting_row, switch};
     let disk = &s.core.disk;
     let (on, local) = (DEVELOPER.on(disk), LOCAL_PAGES.on(disk));
+    let profile = disk.profiles().unwrap_or_default().into_iter().find(|p| p.is_dev);
+    let profile = match profile {
+        Some(of) => text(browser_core::text::bounded_title(&of.name)).font(type_::BODY).color(p.ink_muted),
+        None => pill("developer-profile", "Create", false, p, |s, tx| {
+            crate::settings::browsing::in_front(s, crate::keys::Command::DeveloperProfile, tx);
+        })
+        .fill(p.press),
+    };
     let rows = [
-        ("Developer tools", "The inspector, a viewer for JSON pages, Measure, device sizes and the servers running on this Mac. Never on Lockdown pages.", {
-            switch("developer-tools".into(), on, p, move |s| s.set_developer(!on)).label("Developer tools")
-        }),
-        ("Inspect local pages", "The inspector works on pages from this Mac, such as localhost, while the switch above is off. Not in private spaces.", {
-            switch("local-devtools".into(), local, p, move |s| {
-                s.set_switch(LOCAL_PAGES, !local);
-                s.dev.seen.clear();
-            })
-            .label("Inspect local pages")
-        }),
+        (
+            "Developer tools",
+            format!("The inspector, a viewer for JSON pages, Measure, device sizes and the servers running on {DEVICE}. Never on Lockdown pages."),
+            {
+                switch("developer-tools".into(), on, p, move |s| {
+                    s.set_developer(!on);
+                    if !on {
+                        s.find_servers();
+                    }
+                })
+                .label("Developer tools")
+            },
+        ),
+        (
+            "Inspect local pages",
+            format!("The inspector works on pages from {DEVICE}, such as localhost, while the switch above is off. Not in private spaces."),
+            {
+                switch("local-devtools".into(), local, p, move |s| {
+                    s.set_switch(LOCAL_PAGES, !local);
+                    s.dev.seen.clear();
+                })
+                .label("Inspect local pages")
+            },
+        ),
     ];
-    group(rows.into_iter().map(|(title, note, control)| setting_row(title, note, control, p)).collect(), p)
+    let mut rows: Vec<El> = rows.into_iter().map(|(title, note, control)| setting_row(title, &note, control, p)).collect();
+    let note = "The developer tools are always on there, and its caches are cleared after every page load.";
+    rows.push(crate::settings::value_row("Developer profile", note, profile, p));
+    rows.push(servers(s, p));
+    group(rows, p)
 }
 
 impl State {
@@ -755,6 +921,43 @@ mod tests {
     use crate::state::tests::fresh;
 
     #[test]
+    fn settings_offer_the_developer_profile_and_list_the_local_servers() {
+        let mut s = fresh();
+        s.section = Section::General;
+        s.dev.servers = Some(vec![5173]);
+        let mut rt = rune::Runtime::new(s, crate::settings::view, (900.0, 3000.0), rune::Env::new(true, 1.0));
+        let settle = |rt: &mut rune::Runtime<State>| {
+            rt.invalidate();
+            (0..60).for_each(|_| {
+                rt.frame(1.0 / 60.0);
+            });
+        };
+        settle(&mut rt);
+        assert!(rt.find("server-5173").is_some() && rt.find("servers-refresh").is_some());
+        rt.click("developer-profile");
+        assert_eq!(rt.state.asked.len(), 1, "made and shown in the browser window");
+        rt.state.developer_profile();
+        settle(&mut rt);
+        assert!(rt.find("developer-profile").is_none(), "there is only one");
+    }
+
+    #[test]
+    fn the_page_gets_the_keyboard_back_once_measure_or_a_shelf_closes() {
+        let (mut s, mut tx) = (fresh(), Tx::default());
+        s.new_tab("https://a.test/");
+        let (key, url) = s.dev_at().map(|(k, u)| (k, u.to_owned())).unwrap();
+        let pixels = Pixels::from_rgba(1, 1, vec![255; 4]);
+        s.dev.measure = Some(Measure { key, url, pixels, page: (1.0, 1.0), zoom: 1.0, drag: None, held: false, pointer: None });
+        s.poll_page_keys(&mut tx);
+        assert!(!s.page_takes_keys());
+        assert!(s.close_dev() && s.page_takes_keys());
+        s.library.shelf = Some(crate::library::Shelf::Memory);
+        s.poll_page_keys(&mut tx);
+        assert!(!s.page_takes_keys());
+        assert!(s.close_shelf() && s.page_takes_keys());
+    }
+
+    #[test]
     fn the_tools_wait_for_their_switch_and_never_reach_lockdown() {
         let mut s = fresh();
         s.new_tab("https://a.test/");
@@ -788,9 +991,58 @@ mod tests {
     }
 
     #[test]
+    fn markup_goes_on_over_the_lines_of_the_source() {
+        let parts = |mut line: Line| source::parts(&line.text, &mut line.place).into_iter().map(|(_, part)| part).collect::<Vec<_>>();
+        let found: Vec<_> = marked(lines("<!-- a\nb -->\n<p>", 80)).into_iter().map(parts).collect();
+        assert_eq!(found, [vec![Part::Comment], vec![Part::Comment], vec![Part::Tag]]);
+    }
+
+    #[test]
+    fn the_colours_of_the_source_read_on_its_page_or_give_way() {
+        for (dark, colours) in [(false, MARKUP[0]), (true, MARKUP[1])] {
+            let p = crate::design::palette(dark);
+            assert!(colours.iter().all(|c| readable(*c, &p) == Color::srgba(*c)), "dark: {dark}");
+            assert!(colours.iter().all(|c| readable(*c, &crate::design::palette(!dark)) == crate::design::palette(!dark).ink), "dark: {dark}");
+        }
+    }
+
+    #[test]
     fn source_lines_are_cut_and_show_hidden_characters() {
         let long = "x".repeat(LINE_MAX + 1);
-        assert_eq!(lines(&format!("a\n\n{long}")).iter().map(String::len).collect::<Vec<_>>(), [1, 0, LINE_MAX, 1]);
-        assert_eq!(lines("a\u{202E}b"), ["a\u{FFFD}b"]);
+        let rows: Vec<_> = lines(&format!("a\n\n{long}\nb"), 90).iter().map(|(number, row)| (*number, row.len())).collect();
+        assert_eq!(rows, [(Some(1), 1), (Some(2), 0), (Some(3), 990), (None, 11), (Some(4), 1)]);
+        assert_eq!(lines("a\u{202E}b", 80), [(Some(1), "a\u{FFFD}b".to_owned())]);
+    }
+
+    #[test]
+    fn a_long_line_of_the_source_goes_on_at_a_word_and_keeps_its_number() {
+        let long = "one steep part ".repeat(500);
+        let rows = lines(&format!("{long}\nend"), 80);
+        assert_eq!(rows.iter().filter_map(|r| r.0).collect::<Vec<_>>(), [1, 2]);
+        let (end, parts) = rows.split_last().unwrap();
+        assert_eq!((end.1.as_str(), parts.iter().map(|r| r.1.as_str()).collect::<String>()), ("end", long));
+        assert!(parts.iter().all(|r| r.1.len() <= LINE_MAX && r.1.ends_with(' ')));
+    }
+
+    #[test]
+    fn the_rows_of_a_long_line_of_the_source_are_full_at_every_width() {
+        let words = "The water is cold and clear, with one steep side. ".repeat(100);
+        for size in [(1280.0, 800.0), (720.0, 480.0)] {
+            let rt = crate::ui_tests::window_of(size, |s| {
+                s.demo_tabs();
+                let (key, url) = s.dev_at().map(|(k, u)| (k, u.to_owned())).unwrap();
+                s.dev_found(Found::Source(key, url, words.clone()));
+            });
+            let source = rt.state.pane().and_then(|p| p.source.as_ref()).unwrap();
+            let [sheet, row] = ["source-rows", "line-0"].map(|key| rt.presented(key).unwrap().0);
+            let width = sheet[2] - 2.0 * space::S6 - numbers_width(1) - space::S7;
+            let tall = |words: &str| rune::text::measure(words, &[], CODE, Some(width)).1;
+            assert!((row[3] - tall(&source.lines[0].text)).abs() < 1.0, "{size:?}: {row:?}");
+            assert!(source.lines.len() > 2);
+            for next in source.lines.windows(2) {
+                let word = next[1].text.split(' ').next().unwrap();
+                assert!(tall(&format!("{}{word}", next[0].text)) > tall(next[0].text.trim_end()), "{size:?}: {word}");
+            }
+        }
     }
 }

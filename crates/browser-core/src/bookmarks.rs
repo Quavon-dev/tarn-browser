@@ -6,6 +6,7 @@ use std::collections::HashSet;
 use store::{Bookmark, Id, Store};
 
 use crate::command::fuzzy_score;
+use crate::space_share::plural;
 
 pub const READING_LIST: &str = "Reading List";
 pub const NEW_FOLDER: &str = "New Folder";
@@ -47,6 +48,50 @@ pub fn recent(bookmarks: &[Bookmark], limit: usize) -> Vec<&Bookmark> {
     pages.sort_by_key(|b| std::cmp::Reverse(b.created_at));
     pages.truncate(limit);
     pages
+}
+
+/// What a folder's card shows of its contents.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Inside<'a> {
+    /// The addresses of its first pages.
+    pub first: Vec<&'a str>,
+    /// How many more things it holds.
+    pub more: usize,
+    pub note: String,
+}
+
+const FIRST: usize = 3;
+
+pub fn inside(bookmarks: &[Bookmark], folder: Id) -> Inside<'_> {
+    let held: Vec<&Bookmark> = bookmarks.iter().filter(|b| b.parent_id == Some(folder)).collect();
+    let pages = held.iter().filter_map(|b| b.url.as_deref());
+    let note = match (held.len(), pages.clone().count()) {
+        (0, _) => "Empty".into(),
+        (all, pages) => plural(all, if all == pages { "page" } else { "item" }),
+    };
+    let first: Vec<&str> = pages.take(FIRST).collect();
+    Inside { more: held.len() - first.len(), first, note }
+}
+
+/// The line under the bookmarks' title, or under an open `folder`'s name.
+pub fn summary(bookmarks: &[Bookmark], folder: Option<Id>) -> String {
+    let Some(folder) = folder else {
+        let pages = bookmarks.iter().filter(|b| b.url.is_some()).count();
+        return match (pages, bookmarks.len() - pages) {
+            (0, 0) => "Nothing saved yet".into(),
+            (pages, 0) => plural(pages, "page"),
+            (pages, folders) => {
+                let filed = bookmarks.iter().any(|b| b.url.is_some() && b.parent_id.is_some());
+                format!("{} {} {}", plural(pages, "page"), if filed { "in" } else { "and" }, plural(folders, "folder"))
+            }
+        };
+    };
+    let held = inside(bookmarks, folder);
+    let all = held.first.len() + held.more;
+    if all > 0 && top_folder(bookmarks, crate::closed::ARCHIVE_FOLDER) == Some(folder) && held.note == plural(all, "page") {
+        return format!("{} you had not used for a while", plural(all, "tab"));
+    }
+    held.note
 }
 
 pub const SIDEBAR_SHOWN: usize = 50;
@@ -195,8 +240,17 @@ pub fn to_top(store: &Store, bookmarks: &[Bookmark], id: Id) -> bool {
 }
 
 pub fn step(bookmarks: &[Bookmark], id: Id, up: bool) -> Option<(Id, Place)> {
-    let parent = bookmarks.iter().find(|b| b.id == id)?.parent_id;
-    let siblings: Vec<Id> = bookmarks.iter().filter(|b| b.parent_id == parent).map(|b| b.id).collect();
+    step_past(bookmarks, id, up, |_, _| true)
+}
+
+/// `step` where folders and pages are shown apart: past the next one of the same kind.
+pub fn step_among_alike(bookmarks: &[Bookmark], id: Id, up: bool) -> Option<(Id, Place)> {
+    step_past(bookmarks, id, up, |a, b| a.url.is_some() == b.url.is_some())
+}
+
+fn step_past(bookmarks: &[Bookmark], id: Id, up: bool, counts: impl Fn(&Bookmark, &Bookmark) -> bool) -> Option<(Id, Place)> {
+    let moved = bookmarks.iter().find(|b| b.id == id)?;
+    let siblings: Vec<Id> = bookmarks.iter().filter(|b| b.parent_id == moved.parent_id && counts(b, moved)).map(|b| b.id).collect();
     let at = siblings.iter().position(|s| *s == id)?;
     let next = if up { at.checked_sub(1)? } else { at + 1 };
     siblings.get(next).map(|n| (*n, if up { Place::Before } else { Place::After }))
@@ -235,6 +289,36 @@ mod tests {
         assert_eq!(subtree(&marks, 4), HashSet::from([4]));
         assert_eq!(move_targets(&marks, 1).iter().map(|b| b.id).collect::<Vec<_>>(), [4]);
         assert_eq!(move_targets(&marks, 3).iter().map(|b| b.id).collect::<Vec<_>>(), [1, 2, 4]);
+    }
+
+    #[test]
+    fn a_folders_card_shows_its_first_pages_and_counts_the_rest() {
+        let mut marks = vec![mark(1, None, None), mark(2, None, None), mark(3, Some(1), None)];
+        marks.extend((4..9).map(|id| mark(id, Some(1), Some("https://a.test/"))));
+        let held = inside(&marks, 1);
+        assert_eq!((held.first.len(), held.more, held.note.as_str()), (3, 3, "6 items"), "a folder in it counts too");
+        assert_eq!(inside(&marks, 2), Inside { first: vec![], more: 0, note: "Empty".into() });
+        marks.remove(2);
+        assert_eq!(inside(&marks, 1).note, "5 pages");
+        assert_eq!(summary(&marks, None), "5 pages in 2 folders");
+        assert_eq!(summary(&marks, Some(1)), "5 pages");
+        marks[0].title = crate::closed::ARCHIVE_FOLDER.into();
+        assert_eq!(summary(&marks, Some(1)), "5 tabs you had not used for a while");
+        assert_eq!(summary(&marks[..2], Some(1)), "Empty");
+        assert_eq!(summary(&[], None), "Nothing saved yet");
+        assert_eq!(summary(&marks[2..3], None), "1 page");
+        assert_eq!(summary(&[mark(1, None, None), mark(2, None, Some("https://a.test/"))], None), "1 page and 1 folder", "none is in the folder");
+    }
+
+    #[test]
+    fn a_step_among_alike_passes_over_the_other_kind() {
+        let page = Some("https://a.test/");
+        let marks = [mark(1, None, page), mark(2, None, None), mark(3, None, page), mark(4, None, None)];
+        assert_eq!(step(&marks, 3, true), Some((2, Place::Before)));
+        assert_eq!(step_among_alike(&marks, 3, true), Some((1, Place::Before)));
+        assert_eq!(step_among_alike(&marks, 2, false), Some((4, Place::After)));
+        assert_eq!(step_among_alike(&marks, 1, true), None);
+        assert_eq!(step_among_alike(&marks, 3, false), None);
     }
 
     #[test]

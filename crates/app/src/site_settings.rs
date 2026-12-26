@@ -82,7 +82,7 @@ fn card_height(permissions: usize, more: Option<(bool, usize)>) -> f32 {
     HEADER + SHIELD + list + more + FOOTER + PAD
 }
 
-fn setting_id(name: &'static str, scope: String) -> gpui::ElementId {
+pub(crate) fn setting_id(name: &'static str, scope: String) -> gpui::ElementId {
     gpui::ElementId::NamedChild(Box::new(name.into()), SharedString::from(scope))
 }
 
@@ -236,6 +236,17 @@ impl Browser {
         self.model.profile().is_some_and(|(private, profile_id)| self.store(private).site_is_dark(profile_id, host).unwrap_or(false))
     }
 
+    pub(crate) fn forced_dark(&self, key: TabKey, url: &Url) -> bool {
+        self.level_for(url.as_str()) != ShieldLevel::Lockdown
+            && url.host_str().zip(self.profile_of(key)).is_some_and(|(host, profile)| self.store(key.private).site_is_dark(profile, host).unwrap_or(false))
+    }
+
+    /// The colour the page in `key` shows.
+    pub(crate) fn page_colour(&self, key: TabKey) -> Option<u32> {
+        let colour = self.views.get(&key)?.page_colour()?;
+        Some(if self.pages.get(&key).is_some_and(|p| p.dark) { browser_core::theme::forced_dark(colour) } else { colour })
+    }
+
     /// Turns forced dark mode on or off for `host` in the current profile and rebuilds its open pages
     /// (in place on Windows).
     pub fn set_site_dark(&mut self, host: &str, dark: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -290,6 +301,9 @@ impl Browser {
     }
 
     pub fn toggle_site_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.page_beneath() && self.site_popover.window.is_none() && self.site().is_some() {
+            return self.toggle_float(crate::float::Card::Site, window, cx);
+        }
         match self.site_popover.window.take() {
             Some(handle) => {
                 cx.defer(move |cx| drop(handle.update(cx, |popover, window, cx| popover.close(true, window, cx))));
@@ -314,7 +328,7 @@ impl Browser {
         n
     }
 
-    fn show_site_settings(&mut self, again: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn show_site_settings(&mut self, again: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(main) = window.window_handle().downcast::<Browser>() else { return };
         let Some((key, url)) = self.site() else { return };
         self.commit_rename(cx);

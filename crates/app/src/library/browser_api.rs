@@ -234,7 +234,7 @@ impl Browser {
             return;
         }
         let Some(main) = window.window_handle().downcast::<Browser>().or(self.peek.main) else { return };
-        let inset = SIDEBAR_MARGIN;
+        let inset = crate::sidebar::inset();
         self.peek.owns[0] = self.peek.is_window(window);
         if !self.peek.owns[0] {
             self.close_peek(cx);

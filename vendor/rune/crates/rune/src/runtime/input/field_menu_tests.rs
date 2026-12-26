@@ -895,3 +895,37 @@ fn in_window_popup_menus_enables_on_field_menu_on_native_platforms_without_test_
         assert!(rt.popup_menu().is_some());
     }
 }
+
+#[test]
+fn an_edit_item_that_cannot_act_is_off() {
+    use super::EditAction::{Copy, Cut, Paste, Redo, SelectAll, Undo};
+    struct S { edit: TextEdit }
+    fn page(s: &S, _: &mut Cx<S>) -> El {
+        col()
+            .size(300.0, 200.0)
+            .child(text_input(&s.edit, TextStyle::new(14.0, 400.0)).key("field").on_edit(|s: &mut S| &mut s.edit).size(200.0, 32.0))
+            .child(el().key("button").focusable(true).size(20.0, 20.0))
+            .child(el().key("page").focusable(true).on_key(|_: &mut S, _, _| true).size(20.0, 20.0))
+    }
+    let mut rt = Runtime::new(S { edit: TextEdit::new("") }, page, (300.0, 200.0), Env::default());
+    rt.frame(0.0);
+    let on = |rt: &mut Runtime<S>| [Undo, Redo, Cut, Copy, Paste, SelectAll].map(|a| rt.edit_item_enabled(a));
+    let focus = |rt: &mut Runtime<S>, key: &'static str| {
+        rt.update(move |_, tx| tx.focus(key, false));
+        rt.frame(0.0);
+    };
+    assert_eq!(on(&mut rt), [false; 6], "nothing has the keyboard");
+    focus(&mut rt, "button");
+    assert_eq!(on(&mut rt), [false; 6]);
+    focus(&mut rt, "field");
+    assert_eq!(on(&mut rt), [false, false, false, false, true, false], "an empty field");
+    rt.key(KeyEvent::from(Key::Text("a".into())));
+    rt.frame(0.0);
+    assert_eq!(on(&mut rt), [true, false, false, false, true, true]);
+    rt.update(|s, _| s.edit.set_selection(0, 1));
+    assert_eq!(on(&mut rt), [true, false, true, true, true, true]);
+    rt.update(|s, _| s.edit.undo());
+    assert_eq!(on(&mut rt), [false, true, false, false, true, false]);
+    focus(&mut rt, "page");
+    assert_eq!(on(&mut rt), [true; 6], "it takes the keys itself");
+}

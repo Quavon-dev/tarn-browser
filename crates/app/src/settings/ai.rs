@@ -430,7 +430,7 @@ impl SettingsWindow {
         if !on {
             return page.into_any_element();
         }
-        let features = AiFeature::ALL.into_iter().zip(s.ai_features).enumerate().map(|(ix, (feature, on))| {
+        let features = AiFeature::ALL.into_iter().zip(s.ai_features).filter(|(f, _)| !f.needs_calendar()).enumerate().map(|(ix, (feature, on))| {
             let row = switch_row(
                 ("ai-feature", ix),
                 ix == 0,
@@ -453,7 +453,7 @@ impl SettingsWindow {
                 });
                 cx.notify();
             }));
-            if ix + 1 == AiFeature::ALL.len() { last_row(row) } else { row }
+            if feature == AiFeature::Browse { last_row(row) } else { row }
         });
         page = page.child(section("Features")).child(group().children(features));
         let providers = wide_row(

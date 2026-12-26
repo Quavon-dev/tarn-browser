@@ -6,11 +6,13 @@ pub mod provider;
 use std::sync::Arc;
 
 use ai::markdown::{Block, Span};
-use browser_core::ai_features::{ADD_HISTORY, AiFeature};
+use browser_core::ai_features::{ADD_EVENT, ADD_HISTORY, AiFeature};
 use browser_core::assistant::settings::{self, Provider};
 use browser_core::assistant::{self as chat, ChatView, Role, commands, links};
+use browser_core::calendar;
 use browser_core::library::file_size;
-use rune::{Align, Cx, Drag, El, Key, KeyEvent, Link, Phase, ScrollSpec, Side, TextStyle, Tx, col, el, row, spacer, text, text_input};
+use rune::{Align, Drag, El, Key, KeyEvent, Link, Phase, ScrollSpec, Side, TextStyle, Tx, col, el, row, spacer, text, text_input};
+use store::Id;
 use url::Url;
 
 use crate::design::{Palette, motion, radius, size, space, text as type_};
@@ -18,6 +20,7 @@ use crate::icons::glyph;
 use crate::menus::{self, Entry, Item};
 use crate::state::assistant::Proposal;
 use crate::state::{Section, State};
+use crate::tip::Tip;
 use crate::views::button;
 
 pub const WIDTH: f32 = 340.0;
@@ -28,9 +31,11 @@ const CODE: TextStyle = TextStyle::new(12.0, 400.0).lh(17.0);
 /// The most of a longer proposal listed in its question; the rest is counted.
 const LISTED: usize = 12;
 
+const SLASH_KEYS: &str = if cfg!(target_os = "macos") { "Return runs · Tab completes · Esc closes" } else { "Enter runs · Tab completes · Esc closes" };
+
 /// The column's place in the window's row; it stays mounted so its width can animate, and holds
 /// Browse for Me's hidden page.
-pub fn rail(s: &State, p: &Palette, _: &Cx<State>) -> El {
+pub fn rail(s: &State, p: &Palette, trail: f32) -> El {
     let a = &s.assistant;
     let spring = if s.resizing || s.prefs.reduce_motion { motion::INSTANT } else { motion::PANEL };
     el().key("assistant-rail")
@@ -39,10 +44,10 @@ pub fn rail(s: &State, p: &Palette, _: &Cx<State>) -> El {
         .motion(spring)
         .clip_rounded(0.0)
         .child(el().key("assistant-hidden").absolute(0.0, 0.0).size(1.0, 1.0).a11y_hidden().native_view_under(&a.slot))
-        .children(a.drawn().then(|| column(s, p)))
+        .children(a.drawn().then(|| column(s, p, trail)))
 }
 
-fn column(s: &State, p: &Palette) -> El {
+fn column(s: &State, p: &Palette, trail: f32) -> El {
     let a = &s.assistant;
     let allowed = s.page_origin().is_none_or(|(o, _)| chat::allowed(o));
     let view = a.view().filter(|_| allowed);
@@ -50,6 +55,7 @@ fn column(s: &State, p: &Palette) -> El {
     let mut header = row()
         .h(size::HEADER)
         .pl(space::S4)
+        .pr((trail - space::S4).max(0.0))
         .gap(space::S1)
         .center_y()
         .window_drag()
@@ -64,7 +70,9 @@ fn column(s: &State, p: &Palette) -> El {
             .child(if on { chats.fill(p.press) } else { chats })
             .child(button("assistant-new", "square-pen", "New chat", p).on_press(|s: &mut State| s.new_chat()));
     }
-    header = header.child(button("assistant-close", "close", "Close assistant", p).on_press(|s: &mut State| s.show_assistant(false)));
+    header = header.child(
+        button("assistant-close", "close", "Close assistant", p).tip("Close Assistant", Some("Esc".into())).on_press(|s: &mut State| s.show_assistant(false)),
+    );
     let body = match view {
         Some(_) if a.chats => chat_list(s, p),
         Some(view) => conversation(s, &view, p),
@@ -163,7 +171,7 @@ fn turn(s: &State, view: &ChatView, ix: usize, r: &chat::Row, last: bool, p: &Pa
     let turn = col().key(format!("turn-{ix}")).w_full().gap(space::S2).hover_group();
     if r.role == Role::You {
         let words = text(r.text.clone()).font(PROSE).color(p.ink).wrap().selectable(true);
-        let bubble = el().max_w(WIDTH * 0.8).px(space::S5).py(space::S4).radius(radius::FLOAT).fill(p.selected).child(words);
+        let bubble = el().max_w(WIDTH * 0.8).px(space::S5).py(space::S4).radius(radius::float()).fill(p.selected).child(words);
         return turn.items_end().child(bubble).children(actions);
     }
     let mut answer = turn.children(s.assistant.blocks(ix, &r.text).iter().enumerate().map(|(n, b)| block(ix, n, b, p)));
@@ -228,7 +236,7 @@ fn block(turn: usize, n: usize, b: &Block, p: &Palette) -> El {
             col()
                 .key(format!("code-{turn}-{n}"))
                 .w_full()
-                .radius(radius::ROW)
+                .radius(radius::row())
                 .fill(p.tile)
                 .padding(space::S4)
                 .child(text(code.to_string()).font(CODE.mono()).color(p.ink).wrap().selectable(true))
@@ -246,7 +254,7 @@ fn block(turn: usize, n: usize, b: &Block, p: &Palette) -> El {
 
 fn prose(turn: usize, n: usize, spans: &[Span], style: TextStyle, p: &Palette) -> El {
     let mut words = String::new();
-    let (mut styles, mut targets) = (Vec::new(), Vec::new());
+    let (mut styles, mut targets, mut struck) = (Vec::new(), Vec::new(), Vec::new());
     for span in spans {
         let start = words.len();
         match &span.link {
@@ -267,12 +275,15 @@ fn prose(turn: usize, n: usize, spans: &[Span], style: TextStyle, p: &Palette) -
             look = look.mono();
             look.bg = Some(p.tile);
         }
+        if span.style.strike {
+            struck.push((start, words.len(), None));
+        }
         if span.link.is_some() {
             look.color = Some(p.accent);
         }
         styles.push(look);
     }
-    let mut out = text(words).key(format!("prose-{turn}-{n}")).font(style).color(p.ink).wrap().spans(styles).selectable(true);
+    let mut out = text(words).key(format!("prose-{turn}-{n}")).font(style).color(p.ink).wrap().spans(styles).strikes(struck).selectable(true);
     for (range, url) in targets {
         // No menu of Rune's own: its Open would skip the question.
         out = out.link(Link::new(range, url)).link_menu(false);
@@ -284,13 +295,14 @@ fn prose(turn: usize, n: usize, spans: &[Span], style: TextStyle, p: &Palette) -
 
 fn composer(s: &State, view: &ChatView, p: &Palette) -> El {
     let a = &s.assistant;
-    let field = text_input(&a.input, type_::BODY.lh(19.0))
+    let field = crate::views::prose(s, text_input(&a.input, type_::BODY.lh(19.0)))
         .key("assistant-input")
         .label("Ask the assistant")
         .w_full()
         .min_h(20.0)
         .max_h(160.0)
         .color(p.ink)
+        .caret_color(p.accent)
         .placeholder("Ask anything, or / for commands", p.ink_faint)
         .on_edit(|s: &mut State| &mut s.assistant.input)
         .on_input_change(|s: &mut State, _| (s.assistant.slash_ix, s.assistant.slash_closed) = (0, false))
@@ -313,6 +325,7 @@ fn composer(s: &State, view: &ChatView, p: &Palette) -> El {
         .key("assistant-send")
         .role("button")
         .label(if view.can_cancel { "Stop" } else { "Send" })
+        .tip(if view.can_cancel { "Stop" } else { "Send" }, (!view.can_cancel).then(|| crate::keys::label("enter")))
         .focusable(true)
         .size(26.0, 26.0)
         .radius(13.0)
@@ -327,6 +340,9 @@ fn composer(s: &State, view: &ChatView, p: &Palette) -> El {
         .child(button("assistant-tab", "app-window", "Add a tab", p).on_press(tab_menu));
     if s.chat_offers(AiFeature::History) {
         tools = tools.child(button("assistant-history", "history", ADD_HISTORY, p).on_press(|s: &mut State| s.attach_history()));
+    }
+    if s.chat_offers(AiFeature::Calendar) {
+        tools = tools.child(button("assistant-event", "calendar", ADD_EVENT, p).on_press(|s: &mut State| s.choose_event()));
     }
     if view.can_send && s.chat_offers(AiFeature::Browse) {
         tools = tools.child(button("assistant-browse", "globe", browser_core::browse::BUTTON, p).on_press(|s: &mut State| s.browse_for_me()));
@@ -346,7 +362,13 @@ fn composer(s: &State, view: &ChatView, p: &Palette) -> El {
             .gap(space::S2)
             .center_y()
             .child(text(label.clone()).font(type_::LABEL).color(p.ink_muted).truncate().shrink().min_w(0.0))
-            .child(button(format!("detach-{ix}"), "close", "Remove", p).size(22.0, 22.0).on_press(move |s: &mut State| s.remove_pill(ix)))
+            .child(
+                button(format!("detach-{ix}"), "close", "Remove", p)
+                    .label(format!("Remove {label}"))
+                    .tip(format!("Remove {label}"), None)
+                    .size(22.0, 22.0)
+                    .on_press(move |s: &mut State| s.remove_pill(ix)),
+            )
     });
     let mut out = col().w_full().pt(space::S4).gap(space::S4);
     if let Some(notice) = &view.notice {
@@ -385,7 +407,7 @@ fn composer(s: &State, view: &ChatView, p: &Palette) -> El {
         col()
             .key("assistant-composer")
             .w_full()
-            .radius(radius::FLOAT)
+            .radius(radius::float())
             .fill(p.card)
             .border(1.0, p.card_edge)
             .shadow(1.0, 4.0, p.lift)
@@ -424,17 +446,16 @@ fn slash_menu(s: &State, p: &Palette) -> Option<El> {
             .key("assistant-commands")
             .role("listbox")
             .w(WIDTH - space::S6)
-            .max_h(300.0)
             .padding(space::S2)
-            .radius(radius::FLOAT)
+            .radius(radius::float())
             .fill(p.float)
             .border(1.0, p.line)
             .shadow(8.0, 28.0, p.shadow)
-            .scroll(ScrollSpec::default())
             .anchored("assistant-composer", Side::Top, Align::Center, space::S3)
             .anchored_round()
             .transition(menus::pop(Side::Top, Align::Center))
-            .children(rows),
+            .child(col().key("assistant-command-rows").w_full().max_h(280.0).scroll(ScrollSpec::default()).children(rows))
+            .child(text(SLASH_KEYS).font(type_::LABEL).color(p.ink_faint).px(space::S4).py(space::S2)),
     )
 }
 
@@ -447,6 +468,7 @@ fn voice(s: &State, p: &Palette) -> El {
         .key("assistant-voice")
         .role("button")
         .label(browser_core::voice::HOLD)
+        .tip(browser_core::voice::HOLD, None)
         .focusable(true)
         .size(size::BUTTON, size::BUTTON)
         .radius(radius::CONTROL)
@@ -492,6 +514,7 @@ fn model_chip(s: &State, p: &Palette) -> El {
         .key("assistant-model")
         .role("button")
         .label(format!("Answers come from {name}"))
+        .tip("Choose the provider and model", None)
         .focusable(true)
         .h(26.0)
         .shrink()
@@ -547,12 +570,30 @@ fn tab_menu(s: &mut State, tx: &mut Tx) {
     }
     let mut entries = vec![Entry::Header("Add a tab".into())];
     entries.extend(choices.iter().enumerate().map(|(ix, c)| {
-        let title = if c.awake { c.title.clone() } else { format!("{} (asleep)", c.title) };
+        let host = browser_core::command::history_detail(&c.url).0;
+        let title = if c.awake { format!("{} — {host}", c.title) } else { format!("{} (asleep, open it to add it)", c.title) };
         Entry::Item(Item::new(ix.to_string(), title).enabled(c.awake))
     }));
     menus::open(s, tx, "assistant-tab", Side::Top, Align::Start, 280.0, entries, move |s, picked, _| {
         if let Some(c) = picked.parse::<usize>().ok().and_then(|ix| choices.get(ix)) {
             s.attach_tab(c.key);
+        }
+    });
+}
+
+/// The rest of today's events, one of which the user adds to the question.
+pub fn event_menu(s: &mut State, profile: Id, events: &[calendar::Event], tx: &mut Tx) {
+    let now = crate::state::now() / 1000;
+    let events: Vec<calendar::Event> = calendar::left(events, now).into_iter().cloned().collect();
+    if events.is_empty() {
+        return s.show_toast(calendar::NONE_LEFT);
+    }
+    let mut entries = vec![Entry::Header(ADD_EVENT.into())];
+    let rows = calendar::agenda(&events, now, crate::native::calendar::utc_offset);
+    entries.extend(rows.into_iter().enumerate().map(|(ix, row)| Entry::Item(Item::new(ix.to_string(), format!("{}  {}", row.time, row.title)))));
+    menus::open(s, tx, "assistant-event", Side::Top, Align::Start, 300.0, entries, move |s, picked, _| {
+        if let Some(event) = picked.parse::<usize>().ok().and_then(|ix| events.get(ix)) {
+            s.attach_event(profile, event);
         }
     });
 }
@@ -593,7 +634,7 @@ pub fn ask_proposal(s: &mut State, space: (bool, store::Id), proposal: Proposal,
     if more > 0 {
         lines.push(format!("and {more} more"));
     }
-    s.toast = None;
+    *s.toast_slot() = None;
     let entries =
         vec![Entry::Header(heading.into()), menus::more::words(lines.join("\n")), Entry::Item(Item::new("apply", act).icon("check")), menus::more::cancel()];
     menus::open(s, tx, "toolbar", Side::Bottom, Align::Center, 360.0, entries, move |s, picked, _| {
@@ -619,6 +660,7 @@ fn chat_list(s: &State, p: &Palette) -> El {
         .grow(1.0)
         .min_w(0.0)
         .color(p.ink)
+        .caret_color(p.accent)
         .placeholder("Search chats", p.ink_faint)
         .on_edit(|s: &mut State| &mut s.assistant.search);
     let now = crate::state::now();
@@ -634,6 +676,7 @@ fn chat_list(s: &State, p: &Palette) -> El {
                 .grow(1.0)
                 .min_w(0.0)
                 .color(p.ink)
+                .caret_color(p.accent)
                 .on_edit_opt(|s: &mut State| s.assistant.renaming.as_mut().map(|(_, e)| e))
                 .on_input_key(|s: &mut State, ev: &KeyEvent, _: &mut Tx| {
                     let escape = ev.key == Key::Escape;
@@ -643,7 +686,7 @@ fn chat_list(s: &State, p: &Palette) -> El {
                     escape
                 })
                 .on_submit(|s: &mut State, _: &mut Tx| s.rename_chat());
-            return row().h(size::BUTTON + space::S4).px(space::S4).radius(radius::ROW).fill(p.tile).center_y().child(field);
+            return row().h(size::BUTTON + space::S4).px(space::S4).radius(radius::row()).fill(p.tile).center_y().child(field);
         }
         let anchor = format!("chat-more-{id}");
         let (title, at) = (c.title.clone(), anchor.clone());
@@ -656,7 +699,7 @@ fn chat_list(s: &State, p: &Palette) -> El {
             .pl(space::S4)
             .pr(space::S2)
             .py(space::S3)
-            .radius(radius::ROW)
+            .radius(radius::row())
             .center_y()
             .hover_group()
             .on_press(move |s: &mut State, _: &mut Tx| s.open_chat(id))
@@ -681,7 +724,7 @@ fn chat_list(s: &State, p: &Palette) -> El {
         .grow(1.0)
         .min_h(0.0)
         .gap(space::S4)
-        .child(row().h(30.0).px(space::S4).gap(space::S3).radius(radius::ROW).fill(p.tile).center_y().child(glyph("search", 14.0, p.ink_faint)).child(search))
+        .child(row().h(30.0).px(space::S4).gap(space::S3).radius(radius::row()).fill(p.tile).center_y().child(glyph("search", 14.0, p.ink_faint)).child(search))
         .child(col().key("chat-list").grow(1.0).min_h(0.0).gap(space::S1).scroll(ScrollSpec::default()).children(rows).children(none))
 }
 

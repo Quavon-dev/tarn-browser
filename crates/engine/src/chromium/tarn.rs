@@ -10,21 +10,22 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
-use std::sync::{Mutex, PoisonError};
 
 use cef::*;
 use url::Url;
 
-use super::{ADD_SCRIPT, string_at, value_at};
+mod page;
+#[cfg(not(target_os = "macos"))]
+pub(crate) use page::declare_scheme;
+pub(crate) use page::{first, page_allows, page_closed, page_created, register_scheme};
+
+use super::shared::{ADD_SCRIPT, string_at, value_at};
 use crate::Event;
 use crate::handover::js_string;
 use crate::tarn_ext::{
-    Decisions, FrameId, FrameNav, Gate, HELLO, Injection, PageSpec, RunAt, SCHEME, SUBFRAME, ScriptRun, World, WorldScripts, content_injections, gather,
-    injections, run_scripts, subframe_scripts,
+    Decisions, FrameId, FrameNav, Gate, HELLO, Injection, PageSpec, RunAt, SUBFRAME, ScriptRun, World, WorldScripts, content_injections, gather, injections,
+    run_scripts, subframe_scripts,
 };
-
-/// The browsers of extension page views, by CEF's browser id, with the origin each may load.
-static PAGE_BROWSERS: Mutex<BTreeMap<i32, String>> = Mutex::new(BTreeMap::new());
 
 #[derive(Default)]
 pub(crate) struct TarnTab {
@@ -126,18 +127,6 @@ fn setup(world: &World) -> String {
     )
 }
 
-/// The page view's main world, in its top document of its own origin only.
-fn page_setup(spec: &PageSpec) -> String {
-    format!(
-        "(() => {{ const tarnBind = globalThis.{b}; try {{ delete globalThis.{b}; }} catch (e) {{}} \
-         if (typeof tarnBind !== 'function' || window !== window.top || location.origin !== {origin}) return; \
-         globalThis.__tarnExtPost = s => tarnBind(String(s));\n{boot}}})();",
-        b = binding(&spec.world),
-        origin = js_string(&format!("{SCHEME}://{}", spec.origin)),
-        boot = spec.bootstrap,
-    )
-}
-
 type Reply = Box<dyn FnOnce(Option<Value>)>;
 
 /// A page Tarn's extensions run in, whichever view shows it: its extension state, and the DevTools
@@ -148,6 +137,8 @@ pub(crate) trait Channel: 'static {
     fn event(&self, event: Event);
     /// Sends one DevTools method to the target attached as `session` or, without one, the page.
     fn send(&self, host: &BrowserHost, session: Option<&str>, method: &str, params: &str, reply: Reply);
+    /// These sessions ended, so nothing sent to them is answered any more.
+    fn ended(&self, _sessions: &[Target]) {}
 }
 
 impl<T: Channel> Channel for Rc<T> {
@@ -165,6 +156,10 @@ impl<T: Channel> Channel for Rc<T> {
 
     fn send(&self, host: &BrowserHost, session: Option<&str>, method: &str, params: &str, reply: Reply) {
         T::send(self, host, session, method, params, reply);
+    }
+
+    fn ended(&self, sessions: &[Target]) {
+        T::ended(self, sessions);
     }
 }
 
@@ -225,7 +220,7 @@ pub(crate) fn remove(tab: &Rc<impl Channel>, world: &World) {
     for (target, identifier) in state.registered {
         remove_script(tab, &host, target.as_deref(), &identifier);
     }
-    let last = tab.tarn().borrow().worlds.is_empty() && tab.tarn().borrow().page.is_none();
+    let last = idle(tab);
     for target in targets(tab) {
         call_in(tab, &host, target.as_deref(), "Runtime.removeBinding", &format!("{{\"name\":{}}}", js_string(&binding(world))), |_| {});
         if last {
@@ -239,8 +234,28 @@ fn remove_script(tab: &impl Channel, host: &BrowserHost, target: Option<&str>, i
     call_in(tab, host, target, "Page.removeScriptToEvaluateOnNewDocument", &format!("{{\"identifier\":{}}}", js_string(identifier)), |_| {});
 }
 
+/// Attaches the frames in other processes for a moment where no extension keeps them attached, then
+/// calls `done`; `targets` names them until `release_frames`.
+pub(crate) fn reach_frames(tab: &Rc<impl Channel>, done: impl FnOnce() + 'static) {
+    let Some(host) = host_of(tab).filter(|_| idle(tab)) else { return done() };
+    let attach = r#"{"autoAttach":true,"waitForDebuggerOnStart":false,"flatten":true,"filter":[{"type":"iframe"}]}"#;
+    call_in(tab, &host, None, "Target.setAutoAttach", attach, move |_| done());
+}
+
+pub(crate) fn release_frames(tab: &Rc<impl Channel>) {
+    if let Some(host) = host_of(tab).filter(|_| idle(tab)) {
+        call_in(tab, &host, None, "Target.setAutoAttach", r#"{"autoAttach":false,"waitForDebuggerOnStart":false}"#, |_| {});
+    }
+}
+
+/// No extension runs in the tab.
+fn idle(tab: &impl Channel) -> bool {
+    let tarn = tab.tarn().borrow();
+    tarn.worlds.is_empty() && tarn.page.is_none()
+}
+
 /// The page and every attached frame.
-fn targets(tab: &impl Channel) -> Vec<Target> {
+pub(crate) fn targets(tab: &impl Channel) -> Vec<Target> {
     std::iter::once(None).chain(tab.tarn().borrow().sessions.live.keys().cloned().map(Some)).collect()
 }
 
@@ -259,22 +274,6 @@ fn bind_in(tab: &impl Channel, host: &BrowserHost, target: Option<&str>, world: 
     call_in(tab, host, target, "Runtime.addBinding", &params, |_| {});
 }
 
-/// Everything for the tab's first page, sent before the steps its first load waits for.
-pub(crate) fn first(tab: &Rc<impl Channel>, host: &BrowserHost) -> bool {
-    let worlds: Vec<World> = tab.tarn().borrow().worlds.keys().cloned().collect();
-    for world in &worlds {
-        bind(tab, host, world);
-        register(tab, host, world);
-    }
-    let page = tab.tarn().borrow().page.clone();
-    if let Some(spec) = &page {
-        enable(tab, host);
-        call(tab, host, "Runtime.addBinding", &format!("{{\"name\":{}}}", js_string(&binding(&spec.world))), |_| {});
-        call(tab, host, ADD_SCRIPT, &format!("{{\"source\":{}}}", js_string(&page_setup(spec))), |_| {});
-    }
-    !worlds.is_empty() || page.is_some()
-}
-
 /// Turns on the domains whose events say which frame and origin each context belongs to, has
 /// frames in other processes attached before their first document, and learns the main frame's id.
 fn enable(tab: &Rc<impl Channel>, host: &BrowserHost) {
@@ -290,7 +289,8 @@ fn enable(tab: &Rc<impl Channel>, host: &BrowserHost) {
 fn enable_in(tab: &impl Channel, host: &BrowserHost, target: Option<&str>) {
     call_in(tab, host, target, "Page.enable", "{}", |_| {});
     call_in(tab, host, target, "Runtime.enable", "{}", |_| {});
-    let attach = r#"{"autoAttach":true,"waitForDebuggerOnStart":true,"flatten":true,"filter":[{"type":"iframe"}]}"#;
+    // Chromium also pauses workers and worklets at their start, which only an attached session ends.
+    let attach = r#"{"autoAttach":true,"waitForDebuggerOnStart":true,"flatten":true,"filter":[{"type":"iframe"},{"type":"worker"},{"type":"worklet"}]}"#;
     call_in(tab, host, target, "Target.setAutoAttach", attach, |_| {});
 }
 
@@ -346,6 +346,7 @@ fn register_in(tab: &Rc<impl Channel>, host: &BrowserHost, target: Target, world
 /// A frame in another process was attached, paused before its first document: it gets the
 /// worlds' bindings and scripts, and attaches its own such frames, before it goes on. Called
 /// after the event's dispatch: a resume sent from inside it is lost and the frame never loads.
+/// A worker or worklet only goes on.
 fn attach(tab: &Rc<impl Channel>, session: &str, params: Option<Value>) {
     let frame = string_at(params, &["targetInfo", "type"]).as_deref() == Some("iframe");
     if !tab.tarn().borrow_mut().sessions.start(session, frame) {
@@ -373,6 +374,8 @@ fn detach(tab: &impl Channel, params: Option<Value>) {
         state.waiting.retain(|t, _| !gone.contains(t));
         state.contexts.retain(|(t, _), _| !gone.contains(t));
     }
+    drop(tarn);
+    tab.ended(&gone);
 }
 
 /// A frame is about to navigate: the gate decides now, and the world's scripts follow before
@@ -396,13 +399,6 @@ pub(crate) fn before_browse(tab: &Rc<impl Channel>, url: &Url, top: Option<&Url>
             register(tab, &host, &world);
         }
     }
-}
-
-/// Whether an extension page view may load `url`: its own origin only, or a blank frame in it.
-pub(crate) fn page_allows(tab: &impl Channel, url: &Url, main_frame: bool) -> Option<bool> {
-    let tarn = tab.tarn().borrow();
-    let spec = tarn.page.as_ref()?;
-    Some(crate::tarn_ext::page_loads(url, &spec.origin, main_frame))
 }
 
 fn frame_of(main: bool, serial: u64) -> FrameId {
@@ -456,7 +452,7 @@ fn target_event(tab: &Rc<impl Channel>, target: Target, method: &str, params: Op
             let Some(session) = string_at(params.clone(), &["sessionId"]) else { return };
             tab.tarn().borrow_mut().sessions.announce(session.clone(), target);
             let weak = Rc::downgrade(tab);
-            super::super::runtime::after(std::time::Duration::ZERO, move || {
+            super::after(std::time::Duration::ZERO, move || {
                 if let Some(tab) = weak.upgrade() {
                     attach(&tab, &session, params);
                 }
@@ -645,98 +641,6 @@ fn evaluate_all(tab: &impl Channel, host: &BrowserHost, target: Option<&str>, co
     }
     if scripts.is_empty() {
         answer(None);
-    }
-}
-
-/// The browser of an extension page view was made: it alone may load its origin.
-pub(crate) fn page_created(tab: &impl Channel, browser: &Browser) {
-    if let Some(spec) = tab.tarn().borrow().page.as_ref() {
-        PAGE_BROWSERS.lock().unwrap_or_else(PoisonError::into_inner).insert(browser.identifier(), spec.origin.clone());
-    }
-}
-
-pub(crate) fn page_closed(browser: &Browser) {
-    PAGE_BROWSERS.lock().unwrap_or_else(PoisonError::into_inner).remove(&browser.identifier());
-}
-
-/// Serves an extension page view's own origin from its profile's handler, off the UI thread, to
-/// that view's browser only: the request context is the profile's, shared with its web tabs.
-pub(crate) fn register_scheme(context: &mut RequestContext, spec: &PageSpec) {
-    let mut factory = TarnSchemeFactory::new(spec.origin.clone(), spec.resources.clone());
-    context.register_scheme_handler_factory(Some(&CefString::from(SCHEME)), Some(&CefString::from(spec.origin.as_str())), Some(&mut factory));
-}
-
-wrap_scheme_handler_factory! {
-    struct TarnSchemeFactory {
-        origin: String,
-        resources: crate::tarn_ext::Resources,
-    }
-
-    impl SchemeHandlerFactory {
-        fn create(&self, browser: Option<&mut Browser>, _frame: Option<&mut Frame>, _scheme_name: Option<&CefString>, request: Option<&mut Request>) -> Option<ResourceHandler> {
-            let viewer = browser.and_then(|b| PAGE_BROWSERS.lock().unwrap_or_else(PoisonError::into_inner).get(&b.identifier()).cloned());
-            let url = request.and_then(|r| Url::parse(&CefString::from(&r.url()).to_string()).ok());
-            let resource = match url.filter(|u| u.scheme() == SCHEME && u.host_str() == Some(self.origin.as_str()) && viewer.as_deref() == Some(self.origin.as_str())) {
-                Some(url) => (self.resources)(&url),
-                None => crate::tarn_ext::Resource { status: 404, mime: "text/plain", csp: None, body: Vec::new() },
-            };
-            Some(TarnResource::new(resource, std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0))))
-        }
-    }
-}
-
-wrap_resource_handler! {
-    struct TarnResource {
-        resource: crate::tarn_ext::Resource,
-        sent: std::sync::Arc<std::sync::atomic::AtomicUsize>,
-    }
-
-    impl ResourceHandler {
-        fn open(&self, _request: Option<&mut Request>, handle_request: Option<&mut ::std::os::raw::c_int>, _callback: Option<&mut Callback>) -> ::std::os::raw::c_int {
-            if let Some(handle) = handle_request {
-                *handle = 1;
-            }
-            1
-        }
-
-        fn response_headers(&self, response: Option<&mut Response>, response_length: Option<&mut i64>, _redirect_url: Option<&mut CefString>) {
-            if let Some(response) = response {
-                response.set_status(i32::from(self.resource.status));
-                response.set_mime_type(Some(&CefString::from(self.resource.mime)));
-                if self.resource.mime.starts_with("text/") || self.resource.mime == "application/json" {
-                    response.set_charset(Some(&CefString::from("utf-8")));
-                }
-                let mut headers = vec![("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff")];
-                headers.extend(self.resource.csp.map(|csp| ("Content-Security-Policy", csp)));
-                for (name, value) in headers {
-                    response.set_header_by_name(Some(&CefString::from(name)), Some(&CefString::from(value)), 1);
-                }
-            }
-            if let Some(length) = response_length {
-                *length = i64::try_from(self.resource.body.len()).unwrap_or(i64::MAX);
-            }
-        }
-
-        fn read(&self, data_out: *mut u8, bytes_to_read: ::std::os::raw::c_int, bytes_read: Option<&mut ::std::os::raw::c_int>, _callback: Option<&mut ResourceReadCallback>) -> ::std::os::raw::c_int {
-            use std::sync::atomic::Ordering;
-            let start = self.sent.load(Ordering::Relaxed);
-            let rest = self.resource.body.get(start..).unwrap_or_default();
-            let n = rest.len().min(usize::try_from(bytes_to_read).unwrap_or(0));
-            if n == 0 || data_out.is_null() {
-                if let Some(read) = bytes_read {
-                    *read = 0;
-                }
-                return 0;
-            }
-            // SAFETY: CEF hands a buffer of `bytes_to_read` writable bytes; `n` is at most that and
-            // at most what is left of the body, and the two never overlap.
-            unsafe { std::ptr::copy_nonoverlapping(rest.as_ptr(), data_out, n) };
-            self.sent.store(start + n, Ordering::Relaxed);
-            if let Some(read) = bytes_read {
-                *read = i32::try_from(n).unwrap_or(0);
-            }
-            1
-        }
     }
 }
 

@@ -61,7 +61,9 @@ impl State {
         match shelf {
             Shelf::Notes => {
                 let rows = notes::sorted(&disk.notes(profile).unwrap_or_default(), query, notes::Sort::load(disk));
-                rows.into_iter().map(|n| entry(n.id, n.title, n.preview, "file-text")).collect()
+                rows.into_iter()
+                    .map(|n| entry(n.id, n.title, format!("{}, {}", ago(n.updated), n.preview).trim_end_matches(", ").to_owned(), "file-text"))
+                    .collect()
             }
             Shelf::Snippets => {
                 let all = self.core.snippets(Some((false, profile)));
@@ -110,6 +112,7 @@ impl State {
             _ => None,
         });
         if let Some(title) = title {
+            self.library.query.focused = false;
             self.library.renaming = Some((id, super::selected(title)));
         }
     }
@@ -131,6 +134,10 @@ impl State {
             Some(Shelf::Notes) => {
                 if let Some(n) = self.core.disk.notes(profile).unwrap_or_default().into_iter().find(|n| n.id == id) {
                     self.edit(Kind::Note, Some(id), &n.title, &n.body);
+                    self.library.note = Some(id);
+                    if let Some(e) = &mut self.library.editing {
+                        e.updated = Some(n.updated);
+                    }
                 }
             }
             Some(Shelf::Snippets) => {
@@ -175,6 +182,9 @@ impl State {
     /// Deletes it at once; Undo puts it back as it was.
     pub fn delete_entry(&mut self, id: Id) {
         let (Some(profile), Some(shelf)) = (self.saved_profile(), self.library.shelf) else { return };
+        if self.open_note().is_some_and(|e| e.id == Some(id)) {
+            self.leave_editor();
+        }
         let core = self.core.clone();
         let disk = &core.disk;
         type Undo = Box<dyn Fn(&mut State)>;
@@ -222,6 +232,7 @@ impl State {
     /// Saves every note of the profile as one Markdown file where the user says.
     pub fn export_notes(&mut self, tx: &mut Tx) {
         let Some(profile) = self.saved_profile() else { return };
+        self.keep_note();
         let all = notes::markdown(&self.core.disk.notes(profile).unwrap_or_default());
         if all.is_empty() {
             return self.show_toast(notes::EMPTY);
@@ -230,7 +241,7 @@ impl State {
         tx.save_file(options, move |s: &mut State, picked, _| {
             let Ok(Some(path)) = picked else { return };
             match std::fs::write(&path, &all) {
-                Ok(()) => s.offer("Notes exported", "Show", move |_, _| engine::reveal_in_finder(&path)),
+                Ok(()) => s.offer("Notes exported", "Show", move |_, _| crate::native::reveal_in_finder(&path)),
                 Err(e) => s.show_toast(format!("The notes could not be saved: {e}")),
             }
         });
@@ -249,8 +260,13 @@ impl State {
     }
 }
 
+fn note(s: &State, id: Id) -> Option<store::Note> {
+    s.core.disk.notes(s.saved_profile()?).ok()?.into_iter().find(|n| n.id == id)
+}
+
 pub fn menu(s: &mut State, id: Id, anchor: String, tx: &mut Tx) {
     let Some(shelf) = s.library.shelf else { return };
+    s.keep_note();
     let mut entries = match shelf {
         Shelf::Snapshots => {
             vec![Entry::Item(Item::new("open", "Open in New Space").icon("plus")), Entry::Item(Item::new("here", "Open in This Space").icon("layout-grid"))]
@@ -258,6 +274,9 @@ pub fn menu(s: &mut State, id: Id, anchor: String, tx: &mut Tx) {
         Shelf::Easels => vec![Entry::Item(Item::new("open", "Open").icon("palette"))],
         _ => vec![Entry::Item(Item::new("open", "Edit").icon("pencil")), Entry::Item(Item::new("copy", "Copy Text").icon("file-text"))],
     };
+    if shelf == Shelf::Notes && s.assistant_allowed() {
+        entries.push(Entry::Item(Item::new("ask", "Ask Assistant").icon("sparkles")));
+    }
     if matches!(shelf, Shelf::Easels | Shelf::Snapshots) {
         entries.push(Entry::Item(Item::new("rename", "Rename").icon("pencil")));
     }
@@ -267,9 +286,14 @@ pub fn menu(s: &mut State, id: Id, anchor: String, tx: &mut Tx) {
         "here" => s.restore_snapshot(id, false),
         "rename" => s.begin_rename_entry(id),
         "delete" => s.delete_entry(id),
+        "ask" => {
+            if let Some(note) = note(s, id) {
+                s.close_shelf();
+                s.ask_note(&note);
+            }
+        }
         "copy" => {
-            let note = || s.core.disk.notes(s.saved_profile()?).ok()?.into_iter().find(|n| n.id == id).map(|n| n.body);
-            let words = if shelf == Shelf::Snippets { super::snippets::snippet_text(s, id) } else { note() };
+            let words = if shelf == Shelf::Snippets { super::snippets::snippet_text(s, id) } else { note(s, id).map(|n| n.body) };
             if let Some(words) = words {
                 tx.copy(words);
             }

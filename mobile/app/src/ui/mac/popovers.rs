@@ -443,7 +443,7 @@ fn downloads(ui: Ui) -> impl IntoElement {
                 let d = d.get_untracked();
                 let name = std::path::Path::new(&d.path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| d.url.clone());
                 let failed = d.state == "failed";
-                pop::download_row(&name, if failed { "Failed" } else { "Saved" }.to_owned(), failed)
+                pop::download_row(&name, if failed { "Failed" } else { "Saved" }.to_owned(), failed).children(panels::share_download(ui, &d))
             },
         ))))
         .child(dynamic(move || (rows().is_empty() && !saving()).then(|| empty_state("No downloads yet"))))

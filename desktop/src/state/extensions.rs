@@ -7,13 +7,13 @@
 //! WebKit's own support ("classic" below), in WebKit tabs only.
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
-use browser_core::extensions::install::{self, Offer, Pending, Slot};
+use browser_core::extensions::install::{self, Offer, Pending, Replaced, Slot};
 use browser_core::extensions::{EVERY_SITE_SETTING, Install, Step, Unpacked, every_site, every_site_setting, fetch_and_unpack, may_use, may_use_all_sites};
 use browser_core::github::{Asset, Fetch};
 use browser_core::tabs::TabKey;
@@ -24,27 +24,36 @@ use browser_core::tarn_ext::runtime::{self, Call, CookieOp, Effect, Policy, Reas
 use browser_core::tarn_ext::{self as tarn, LoadError, Package, servers};
 use browser_core::theme_fetch::{downloads_on, shown};
 use engine::cookies::Cookie;
-use engine::extensions::{Enabled, Extension};
 use engine::tarn_ext::{ExtensionView, FrameNav, Gate, MenuContext, PageKind, PageSpec, World};
-use engine::{Event, ExtensionPage, FilterLists, Host, Prompt};
+use engine::{Event, Prompt};
 use rune::{NativeView, Pixels, TextEdit, Tx};
 use shield::ShieldLevel;
-use store::{Id, InstalledExtension};
+use store::{Id, InstalledExtension, WebEngine};
 use url::Url;
 
 use super::{Core, State};
+use crate::native::extensions::{Enabled, Extension};
+use crate::native::{ExtensionPage, FilterLists, PageHost};
 
 type Rt = Runtime<ExtensionPage, Pixels>;
 type Effects = Vec<Effect<ExtensionPage>>;
 
+/// Written once by the store for a profile from before extensions had an "every site" switch.
+const EVERY_SITE_NOTICE: &str = "extension_all_sites_notice";
 /// The app extensions' switch for Bitwarden's native side (threat model S18); off by default.
 const BITWARDEN: browser_core::prefs::Switch = browser_core::prefs::Switch { key: "extensions_bitwarden", default: false };
 pub const DOWNLOADS_OFF: &str = "Extension downloads are off. Installing from a file still works.";
+const WITHDRAWN: &str = "was withdrawn from the official catalog and was turned off.";
+const NO_PAGE: &str =
+    if cfg!(target_os = "macos") { "Show the toolbar to see the extension's page." } else { "Extensions are still starting. Try again in a moment." };
 const TICK: Duration = Duration::from_secs(5);
 /// How often open extension pages hear of tab changes.
 const TABS_EVERY: Duration = Duration::from_millis(250);
 /// The press that closes a popup must not open it again when it is let go.
 const POPUP_RECLICK: Duration = Duration::from_millis(400);
+/// Where a page of an extension without a button points: in from the window's right edge and top.
+const OPTIONS_INSET: f64 = 16.0;
+const OPTIONS_TOP: f64 = 48.0;
 
 /// What the engine and the prompts report on the main thread, applied in the next `poll`.
 pub enum Msg {
@@ -75,6 +84,12 @@ pub enum Msg {
         request: u64,
         result: Result<u64, String>,
     },
+    DownloadChanged {
+        profile: Id,
+        download: u64,
+        state: &'static str,
+        filename: Option<String>,
+    },
     MenuPicked {
         key: TabKey,
         install: String,
@@ -99,7 +114,12 @@ pub enum Msg {
         read: Result<Extension, String>,
     },
     Removed(InstalledExtension),
-    HostDecision(engine::extensions::HostDecision),
+    /// What the extensions of an emptied profile stored is gone.
+    Emptied(Id),
+    HostDecision(crate::native::extensions::HostDecision),
+    /// An app's extension opens a web page: the store of its profile, the page and whether the
+    /// window comes to the front.
+    OpenTab(String, Url, bool),
 }
 
 /// What the worker threads report.
@@ -147,6 +167,8 @@ pub struct Row {
     /// Its own "every site" switch, where its source may have one and the global switch is off.
     pub all_sites: Option<bool>,
     pub options: bool,
+    /// Only WebKit runs it.
+    pub webkit_only: bool,
     pub apis: Vec<(&'static str, bool)>,
     /// The servers its own pages may reach, and whether it may be given every server.
     pub servers: Option<(Vec<String>, bool)>,
@@ -168,6 +190,8 @@ pub struct Extensions {
     fresh: HashMap<String, Reason>,
     /// App extensions turned back on by the user, whose changed bundle is accepted once.
     repin: HashSet<String>,
+    /// Updates WebKit has not started yet, by install: the old version comes back if it does not.
+    trials: HashMap<String, Replaced>,
     apps: Option<Vec<Extension>>,
     classic: HashMap<String, Extension>,
     icons: HashMap<String, Pixels>,
@@ -197,6 +221,10 @@ pub struct Extensions {
     pub open: Option<String>,
     pub repo: TextEdit,
     pub server: TextEdit,
+    /// The field for a server takes the keyboard once Settings shows it.
+    pub focus_server: bool,
+    /// Whether an extension can be given servers (`native::PAGE_SERVERS`).
+    pub page_servers: bool,
     pub ask: Option<Ask>,
 }
 
@@ -205,13 +233,51 @@ pub struct Here {
     /// The docked side panel's install, and where its page sits.
     panel: Option<(Id, String)>,
     pub panel_slot: NativeView,
-    /// Popups point at this strip under the toolbar's extension buttons.
+    pub panel_width: f32,
+    /// How wide the window is, which bounds the panel.
+    pub room: f32,
+    /// Holds the window for the extensions' own pages while no web page is shown.
     pub anchor: NativeView,
+    /// The popup or options page a button of this window opened.
+    popup: Option<(Id, String, PageKind)>,
+    /// What the shell draws of the pages it draws itself.
+    pictures: BTreeMap<Place, Picture>,
+    /// Where the toolbar's extension buttons lie in the window, by their keys.
+    pub places: HashMap<String, [f32; 4]>,
+    /// How wide the field with those buttons is.
+    pub field: f32,
+}
+
+/// Where a window shows an extension's own page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Place {
+    Popup,
+    Panel,
+}
+
+/// An extension's page as its window last heard of it: its pixels with their scale, the size its
+/// popup wants and the pointer it asks for.
+#[derive(Default)]
+pub struct Picture {
+    pub pixels: Option<(Pixels, f32)>,
+    pub size: (f32, f32),
+    pub cursor: engine::osr::Cursor,
+    pub told: crate::told::Told,
 }
 
 impl Default for Here {
     fn default() -> Self {
-        Here { panel: None, panel_slot: NativeView::new(), anchor: NativeView::new() }
+        Here {
+            panel: None,
+            panel_slot: NativeView::new(),
+            panel_width: browser_core::layout::SIDE_PANEL_WIDTH,
+            room: f32::INFINITY,
+            anchor: NativeView::new(),
+            popup: None,
+            pictures: BTreeMap::new(),
+            places: HashMap::new(),
+            field: f32::INFINITY,
+        }
     }
 }
 
@@ -229,6 +295,7 @@ impl Default for Extensions {
             checking: HashSet::new(),
             fresh: HashMap::new(),
             repin: HashSet::new(),
+            trials: HashMap::new(),
             apps: None,
             classic: HashMap::new(),
             icons: HashMap::new(),
@@ -254,17 +321,19 @@ impl Default for Extensions {
             open: None,
             repo: TextEdit::new(""),
             server: TextEdit::new(""),
+            focus_server: false,
+            page_servers: crate::native::PAGE_SERVERS,
             ask: None,
         }
     }
 }
 
 pub fn root() -> PathBuf {
-    browser_core::data_dir(None).unwrap_or_else(std::env::temp_dir).join("Extensions")
+    crate::own::data_dir().unwrap_or_else(std::env::temp_dir).join("Extensions")
 }
 
 fn catalog_dir() -> PathBuf {
-    browser_core::data_dir(None).unwrap_or_else(std::env::temp_dir).join("catalog")
+    crate::own::data_dir().unwrap_or_else(std::env::temp_dir).join("catalog")
 }
 
 fn is_tarn(row: &InstalledExtension) -> bool {
@@ -330,7 +399,7 @@ fn fetch(net: &dyn Fetch, what: Install, slot: &Slot, revoked: &std::collections
 }
 
 fn locales() -> Vec<String> {
-    engine::translation::preferred_languages()
+    crate::native::preferred_languages()
 }
 
 impl State {
@@ -410,7 +479,11 @@ impl State {
     }
 
     fn shows_profile(profile: Id) -> impl Fn(&State) -> bool {
-        move |s| s.open && s.extension_profile() == Some(profile)
+        move |s| s.open && s.mini.is_none() && s.extension_profile() == Some(profile)
+    }
+
+    fn profile_with_store(&self, store: &str) -> Option<Id> {
+        self.core.disk.profiles().ok()?.into_iter().find(|p| p.data_store_uuid.eq_ignore_ascii_case(store)).map(|p| p.id)
     }
 
     fn seed(&self, profile: Id) -> String {
@@ -428,9 +501,12 @@ impl State {
     /// After launch: finds the extensions that come with apps, and clears files no install names.
     pub fn start_extensions(&mut self) {
         let send = self.sender();
-        engine::extensions::on_host_decision(move |d| send(Msg::HostDecision(d)));
+        crate::native::extensions::on_host_decision(move |d| send(Msg::HostDecision(d)));
         let send = self.sender();
-        engine::extensions::discover(move |found| send(Msg::Apps(found)));
+        crate::native::extensions::on_open_tab(move |store, url, front| send(Msg::OpenTab(store, url, front)));
+        crate::native::extensions::leave_out_web_search();
+        let send = self.sender();
+        crate::native::extensions::discover(move |found| send(Msg::Apps(found)));
         if let Ok(paths) = self.core.disk.extension_paths() {
             let keep: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
             std::thread::spawn(move || browser_core::ext_package::sweep(&root(), &keep));
@@ -471,15 +547,31 @@ impl State {
         self.settle(profile);
     }
 
+    fn withdrawn(&self, row: &InstalledExtension) -> bool {
+        let id = row.source.strip_prefix("official:");
+        id.is_some_and(|id| install::revoked(&self.core.disk).contains(&(id.to_owned(), row.archive_sha256.clone())))
+    }
+
+    /// Turns off what a newly read catalog withdraws.
+    fn follow_catalog(&mut self) {
+        for profile in self.ext.opened.clone() {
+            let rows: Vec<_> = self.rows(profile).into_iter().filter(|r| r.enabled && self.withdrawn(r)).collect();
+            for row in &rows {
+                self.turn_off(row, WITHDRAWN);
+            }
+            if !rows.is_empty() {
+                self.restart_extensions(profile);
+            }
+        }
+    }
+
     /// Hashes an install and reads it when it is as its row says; a withdrawn package goes off.
     fn verify(&mut self, row: InstalledExtension) {
+        if self.withdrawn(&row) {
+            return self.turn_off(&row, WITHDRAWN);
+        }
         if self.ext.verified.contains(&row.path) || (row.source == "appex" && self.ext.apps.is_none()) || !self.ext.checking.insert(row.path.clone()) {
             return;
-        }
-        if let Some(id) = row.source.strip_prefix("official:")
-            && install::revoked(&self.core.disk).contains(&(id.to_owned(), row.archive_sha256.clone()))
-        {
-            return self.turn_off(&row, "was withdrawn from the official catalog and was turned off.");
         }
         if is_tarn(&row) {
             let seed = self.seed(row.profile_id);
@@ -501,9 +593,12 @@ impl State {
     }
 
     fn turn_off(&mut self, row: &InstalledExtension, why: &str) {
+        if let Some(replaced) = self.ext.trials.remove(&row.install_id) {
+            replaced.finish();
+        }
         self.ext.checking.remove(&row.path);
         self.rt().turn_off(&self.core.disk, row);
-        engine::extensions::forget_session(&self.seed(row.profile_id).to_uppercase(), Some(classic_key(row)));
+        crate::native::extensions::forget_session(&self.seed(row.profile_id).to_uppercase(), Some(classic_key(row)));
         let name = if row.name.is_empty() { browser_core::extensions::badge(&row.source) } else { shown(&row.name) };
         self.ext.notices.push(format!("{name} {why}"));
         self.show_toast(format!("{name} {why}"));
@@ -528,7 +623,7 @@ impl State {
         self.run_extension_effects(effects);
         self.sync_scripts(profile);
         self.settle(profile);
-        crate::refresh_menu(self);
+        crate::menubar::refresh(self);
     }
 
     fn hashed(&mut self, row: InstalledExtension, hash: Option<String>) {
@@ -628,7 +723,7 @@ impl State {
         self.ext.opened.remove(&profile);
         self.drop_pages(profile, false);
         self.open_extensions(profile);
-        crate::refresh_menu(self);
+        crate::menubar::refresh(self);
         self.sync();
     }
 
@@ -713,7 +808,7 @@ impl State {
                 rt.update_rules(profile, &policy, Instant::now()).map(|before| (before, rt.rules(profile).cloned().unwrap_or_default()))
             };
             if let Some((before, lists)) = changed {
-                if let Some(seat) = crate::web::seat(&self.core, profile) {
+                if let Some(seat) = crate::web::seat(&self.core, (false, profile)) {
                     engine::osr::set_extension_rules(&seat, &lists.values().cloned().collect::<Vec<_>>());
                 }
                 for install in before.keys().filter(|id| !lists.contains_key(*id)) {
@@ -740,6 +835,9 @@ impl State {
 
     /// The rules and CORS patterns of an install's own page, from the servers the user granted it.
     fn page_servers(&self, profile: Id, install: &str, kind: PageKind) -> (Option<String>, Vec<String>) {
+        if !self.ext.page_servers {
+            return Default::default();
+        }
         let found = self.rt().page_servers(profile, install, kind, &self.core.disk, &policy_of(&self.core, profile));
         found.map_or_else(Default::default, |s| (s.rules(), s.cors_patterns()))
     }
@@ -763,7 +861,8 @@ impl State {
 
     fn tab_infos(&mut self, profile: Id) -> Vec<TabInfo> {
         let mut tabs = TabInfo::listed(&self.core.disk, profile);
-        let front = self.front.clone();
+        let (front, mini) = (self.front.clone(), self.mini_tab());
+        tabs.retain(|t| mini != Some(TabKey { private: false, id: t.id as Id }));
         self.each_window(|s| {
             if !Self::shows_profile(profile)(s) {
                 return;
@@ -793,6 +892,22 @@ impl State {
         self.run_extension_effects(effects);
     }
 
+    fn sign_in(&mut self, profile: Id, request: u64, url: &Url, redirect: String) {
+        if self.in_window(|s| s.auth().is_some(), |_| {}) {
+            return self.fail(profile, request, "identity.launchWebAuthFlow: another sign-in window is open.");
+        }
+        let mut opened = false;
+        self.in_window(Self::shows_profile(profile), |s| opened = s.open_auth(profile, request, url, redirect));
+        if !opened {
+            self.fail(profile, request, "identity.launchWebAuthFlow: no window shows this profile.");
+        }
+    }
+
+    pub fn auth_done(&mut self, profile: Id, request: u64, redirect: Option<&Url>) {
+        let effects = self.rt().auth_flow_done(profile, request, redirect);
+        self.run_extension_effects(effects);
+    }
+
     fn run_extension_effects(&mut self, effects: Effects) {
         for effect in effects {
             match effect {
@@ -800,7 +915,7 @@ impl State {
                 Effect::StartBackground { profile, install_id } => self.ext.starting.push((profile, install_id, PageKind::Background)),
                 Effect::StartOffscreen { profile, install_id } => self.ext.starting.push((profile, install_id, PageKind::Offscreen)),
                 Effect::Close(page) => drop(page),
-                Effect::OpenTab { profile, url, active } => self.open_for_extension(profile, &url, active),
+                Effect::OpenTab { profile, url, active } => self.open_for_extension(profile, &url, active, false),
                 Effect::UpdateTab { tab, url, active, .. } => self.in_tab_window(tab, |s, key| {
                     if let Some(url) = url {
                         s.load_as_link(key, &url);
@@ -822,19 +937,26 @@ impl State {
                 Effect::RulesChanged(profile) => drop(self.ext.rules_due.insert(profile, Instant::now() + runtime::RULES_DELAY)),
                 Effect::Notify { profile, install_id, id, source, title, message } => {
                     self.in_window(Self::shows_profile(profile), |s| {
+                        let of = (profile, install_id.clone(), id.clone());
                         s.offer(format!("{source}: {title} \u{2014} {message}"), "Open", move |s, _| {
                             let (install, id) = (install_id.clone(), id.clone());
                             s.with_call(profile, |rt, call| rt.notification_event(profile, &install, &id, true, call));
                         });
+                        s.mark_notification(of);
                     });
                 }
-                Effect::Unnotify { .. } => {}
+                Effect::Unnotify { profile, install_id, id } => self.withdraw_notification(&(profile, install_id, id)),
                 Effect::Cookies { profile, request, op } => self.extension_cookies(profile, request, op),
                 Effect::Download { profile, request, url, filename } => self.extension_download(profile, request, &url, filename.as_deref()),
-                Effect::AuthFlow { profile, request, .. } => {
-                    self.fail(profile, request, "identity.launchWebAuthFlow is not available in this version of Tarn.")
+                Effect::AuthFlow { profile, request, url, redirect } => self.sign_in(profile, request, &url, redirect),
+                Effect::EndAuthFlow { profile, request } => {
+                    self.in_window(
+                        |s| s.auth().is_some_and(|a| (a.profile, a.request) == (profile, request)),
+                        |s| {
+                            s.close_peek();
+                        },
+                    );
                 }
-                Effect::EndAuthFlow { .. } => {}
                 Effect::AskServers { profile, request, name, servers, .. } => self.ask_servers(profile, request, &name, &servers),
                 Effect::EndAskServers { profile, request } => {
                     self.ext.ask.take_if(|a| (a.profile, a.request) == (profile, request));
@@ -874,10 +996,15 @@ impl State {
 
     /// Opens a web page an extension asked for, as a page's link: never an address on the local
     /// network, and its redirects are judged as a link's (S10).
-    fn open_for_extension(&mut self, profile: Id, url: &Url, active: bool) {
+    fn open_for_extension(&mut self, profile: Id, url: &Url, active: bool, raise: bool) {
         use engine::nav_policy::{Decision, Source, decide};
         if decide(url, Source::Link) == Decision::Allow && !shield::rules::is_local(url, true) {
-            self.in_window(Self::shows_profile(profile), |s| s.open_link_tab(url, active));
+            self.in_window(Self::shows_profile(profile), |s| {
+                s.open_link_tab(url, active);
+                if raise {
+                    s.asked.push((s.at.clone(), std::sync::Arc::new(|s: &mut State, tx: &mut Tx| tx.focus_window(s.at.clone()))));
+                }
+            });
         }
     }
 
@@ -885,15 +1012,18 @@ impl State {
         let Some(new) = self.model.open_tab(
             &self.core,
             url.as_str(),
-            None,
+            self.window.web_engine,
             self.model.active.map_or(browser_core::tabs::Opened::Typed, browser_core::tabs::Opened::Link),
             browser_core::layout::TabPlacement::Top,
         ) else {
             return;
         };
         self.model.reload_space(&self.core);
-        self.live_mut(new).safety.link = Some(None);
+        self.set_link(new, Some(None));
         if active {
+            if self.drawn_page(Place::Popup).is_some() {
+                self.close_extension_popup();
+            }
             self.select_key(new);
         }
         self.sync();
@@ -903,14 +1033,15 @@ impl State {
         let from = self.pages.get(&key).and_then(crate::web::Page::url);
         self.drop_page(key);
         self.load_in(key, url.as_str());
-        self.live_mut(key).safety.link = Some(from);
+        self.set_link(key, Some(from));
     }
 
     /// A `cookies` call on both of the profile's jars, since a site keeps its own in the engine it
     /// runs in: Chromium's cookie stands for a WebKit one of the same name, and a change reaches both.
+    /// Off the Mac the profile's store is Chromium's already.
     fn extension_cookies(&mut self, profile: Id, request: u64, op: CookieOp) {
         let send = self.sender();
-        let seat = crate::web::seat(&self.core, profile).filter(|_| self.engine.running());
+        let seat = crate::web::seat(&self.core, (false, profile)).filter(|_| cfg!(target_os = "macos") && self.engine.running());
         let profiles = self.core.profiles.borrow();
         let Some(rt) = profiles.get(&(false, profile)) else {
             drop(profiles);
@@ -930,36 +1061,53 @@ impl State {
             }),
             CookieOp::Write(cookie) => {
                 if let Some(seat) = seat {
-                    engine::osr::set_cookie(&seat, cookie.clone());
+                    engine::osr::set_cookie(&seat, cookie.clone(), |_| {});
                 }
                 rt.data.set_cookie(&cookie, move |ok| written(&send, ok));
             }
             CookieOp::Delete(cookie) => {
                 if let Some(seat) = seat {
-                    engine::osr::delete_cookie(&seat, &cookie);
+                    engine::osr::delete_cookie(&seat, &cookie, || {});
                 }
                 rt.data.delete_cookie(&cookie, move || written(&send, true));
             }
         }
     }
 
-    /// Downloads through the WebKit view of the tab in front, with that tab's checks.
+    /// Downloads through a tab of the profile in any window, with that tab's checks.
     fn extension_download(&mut self, profile: Id, request: u64, url: &Url, name: Option<&str>) {
-        let front = self.model.active.filter(|k| self.runs_for(*k) == Some(profile));
-        let Some(view) = front.and_then(|k| self.pages.get(&k)).and_then(|p| p.webkit()) else {
-            return self.fail(profile, request, "downloads.download needs a WebKit tab of this profile in front.");
-        };
         let send = self.sender();
-        view.download(url, name, move |result| send(Msg::DownloadStarted { profile, request, result }));
+        let fits = |s: &State| s.model.agent_profile.is_none() && s.saving_page((false, profile)).is_some();
+        let found = self.in_window(fits, |s| {
+            if let Some(page) = s.saving_page((false, profile)) {
+                page.download(url, name, move |result| send(Msg::DownloadStarted { profile, request, result }));
+            }
+        });
+        if !found {
+            self.fail(profile, request, "downloads.download: no window shows a tab of this profile.");
+        }
     }
 
-    fn host(&self) -> Option<Host> {
-        let page = || self.model.active.and_then(|k| self.pages.get(&k)).and_then(|p| p.slot());
-        [Some(&self.ext_here.anchor), page()].into_iter().flatten().find(|s| s.in_window()).and_then(Host::from_window)
+    /// Tells the extension that started a download how it stands, through the extensions' own queue so
+    /// that it comes behind the answer with the download's id.
+    pub fn tell_download(&self, (private, profile): (bool, Id), event: &Event) {
+        if let Some((download, state, filename)) = runtime::download_change(event).filter(|_| !private) {
+            self.sender()(Msg::DownloadChanged { profile, download, state, filename });
+        }
+    }
+
+    fn host(&self) -> Option<PageHost> {
+        let page = self.model.active.and_then(|k| self.pages.get(&k)).and_then(|p| p.slot());
+        crate::native::page_host([Some(&self.ext_here.anchor), page].into_iter().flatten())
+    }
+
+    /// Whether the profile's own pages must wait for Chromium to open its store.
+    fn pages_wait(&self, profile: Id) -> bool {
+        self.core.profiles.borrow().get(&(false, profile)).is_some_and(|rt| self.hidden_waits(profile, &rt.data))
     }
 
     /// One of the install's own pages, with the built-in rules or those of its servers.
-    fn open_page(&self, profile: Id, install: &str, kind: PageKind, host: &Host) -> Option<ExtensionPage> {
+    fn open_page(&self, profile: Id, install: &str, kind: PageKind, host: &PageHost) -> Option<ExtensionPage> {
         let policy = policy_of(&self.core, profile);
         let url = self.rt().page_url(profile, install, kind, &policy)?;
         let (rules, cors) = self.page_servers(profile, install, kind);
@@ -983,6 +1131,7 @@ impl State {
         let (closing, id) = (self.sender(), install.to_owned());
         let closed: Rc<dyn Fn()> = Rc::new(move || closing(Msg::PageClosed { profile, install: id.clone(), kind }));
         let page = ExtensionPage::new(host, &runtime.data, policy.level, spec, sink, closed)?;
+        page.hide_web_search();
         page.load(&url);
         Some(page)
     }
@@ -1002,21 +1151,93 @@ impl State {
         }
     }
 
-    /// Shows the install's popup or options page under its toolbar button; an open one stays.
-    fn show_page(&mut self, profile: Id, install: &str, kind: PageKind, x: Option<f64>) {
+    /// Shows the install's popup or options page under the toolbar button `button`, else at the
+    /// window's top right; an open one stays.
+    fn show_page(&mut self, profile: Id, install: &str, kind: PageKind, button: Option<&str>) {
         if self.ext.shared.rt.borrow().page(profile, install, kind).is_some() {
             return;
         }
-        let host = Some(&self.ext_here.anchor).filter(|a| a.in_window()).and_then(Host::from_window);
-        let Some(host) = host else { return self.show_toast("Show the toolbar to see the extension's page.") };
+        let Some(host) = self.host().filter(|_| !self.pages_wait(profile)) else { return self.show_toast(NO_PAGE) };
+        self.close_extension_popup();
         if let Some(page) = self.open_page(profile, install, kind, &host) {
-            page.show_popup(&host, x.unwrap_or(0.0), 0.0);
+            let (x, y) = self.popup_place(button);
+            page.show_popup(&host, x, y);
             self.keep_page(profile, install, kind, page);
+            self.ext_here.popup = Some((profile, install.to_owned(), kind));
         }
     }
 
+    /// Closes the popup or options page this window shows; the extension hears it closed.
+    pub fn close_extension_popup(&mut self) {
+        if let Some((profile, install, kind)) = self.ext_here.popup.take() {
+            self.extension_msg(Msg::PageClosed { profile, install, kind });
+        }
+    }
+
+    /// The install whose popup or side panel this window draws itself, and the page.
+    pub fn drawn_page(&self, place: Place) -> Option<(String, Rc<engine::osr::ExtensionPage>)> {
+        let (profile, install, kind) = match place {
+            Place::Popup => self.ext_here.popup.as_ref().map(|(p, i, k)| (*p, i, *k))?,
+            Place::Panel => self.ext_here.panel.as_ref().map(|(p, i)| (*p, i, PageKind::SidePanel))?,
+        };
+        let page = self.ext.shared.rt.borrow().page(profile, install, kind).and_then(crate::native::drawn)?;
+        (self.extension_profile() == Some(profile)).then(|| (install.clone(), page))
+    }
+
+    pub fn picture(&self, place: Place) -> Option<&Picture> {
+        self.ext_here.pictures.get(&place)
+    }
+
+    /// Takes the newest pictures of the pages this window draws itself; whether any changed.
+    fn poll_drawn_pages(&mut self, tx: &mut Tx) -> bool {
+        let popup_left = self.ext_here.popup.as_ref().is_some_and(|(p, ..)| self.extension_profile() != Some(*p));
+        if popup_left {
+            self.close_extension_popup();
+        }
+        let mut changed = popup_left;
+        for place in [Place::Popup, Place::Panel] {
+            let Some((_, page)) = self.drawn_page(place) else {
+                let gone = self.ext_here.pictures.remove(&place).is_some();
+                if let Some(key) = self.model.active.filter(|_| gone && place == Place::Popup) {
+                    crate::views::focus_page(self, key, tx);
+                }
+                changed |= gone;
+                continue;
+            };
+            page.show(true, place == Place::Popup);
+            let new = !self.ext_here.pictures.contains_key(&place);
+            if new && place == Place::Popup {
+                tx.focus(crate::extensions::POPUP, false);
+            }
+            let picture = self.ext_here.pictures.entry(place).or_default();
+            let (size, cursor) = (page.popup_size(), page.cursor());
+            changed |= new || (picture.size, picture.cursor) != (size, cursor);
+            (picture.size, picture.cursor) = (size, cursor);
+            changed |= picture.told.follow(page.view(), self.heard.get());
+            if let Some(f) = page.view().take_frame() {
+                picture.pixels = Some((Pixels::from_rgba(f.width, f.height, f.rgba), tx.scale()));
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// The middle of a toolbar button in the window, or the window's top right without one.
+    pub fn popup_place(&self, button: Option<&str>) -> (f64, f64) {
+        match button.and_then(|key| self.ext_here.places.get(key)) {
+            Some([x, y, w, h]) => (f64::from(x + w / 2.0), f64::from(y + h / 2.0)),
+            None => (self.size().map_or(0.0, |[w, _]| (f64::from(w) - OPTIONS_INSET).max(0.0)), OPTIONS_TOP),
+        }
+    }
+
+    /// Whether what a toolbar button opened still points at it.
+    pub fn extension_popup_shows(&self) -> bool {
+        let own = |kind| matches!(kind, PageKind::Popup | PageKind::Options);
+        crate::native::extensions::popup_showing() || self.ext.shared.rt.borrow().pages().any(|(_, _, kind, _)| own(kind))
+    }
+
     /// The install's toolbar button: its popup opens or closes; without one its background hears it.
-    pub fn click_extension(&mut self, install: &str, x: f64) {
+    pub fn click_extension(&mut self, install: &str) {
         let Some(profile) = self.extension_profile() else { return };
         let open = self.rt().take_page(profile, install, PageKind::Popup);
         if let Some(page) = open {
@@ -1029,7 +1250,8 @@ impl State {
         let Some(tab) = self.tab_infos(profile).into_iter().find(|t| Some(t.id) == front) else { return };
         self.with_call(profile, |rt, call| rt.clicked(profile, install, &tab, call));
         if self.rt().has_popup(profile, install) {
-            self.show_page(profile, install, PageKind::Popup, Some(x));
+            let button = crate::extensions::button_key(self, install);
+            self.show_page(profile, install, PageKind::Popup, Some(&button));
         }
     }
 
@@ -1037,13 +1259,26 @@ impl State {
     pub fn click_classic(&mut self, key: &str) {
         let Some((false, profile)) = self.model.profile() else { return };
         if let Some(tab) = self.model.active.filter(|k| self.pages.get(k).is_some_and(|p| p.osr().is_some())) {
-            return self.offer("This extension runs in WebKit tabs only.", "Reopen in WebKit", move |s, _| s.switch_engine(tab));
+            return self.offer("This extension runs in WebKit tabs only.", "Reload in WebKit", move |s, _| s.switch_engine(tab));
         }
         let Some(extension) = self.classic_extension(key) else { return };
-        engine::extensions::clear_denied_request(&self.seed(profile).to_uppercase(), key);
+        crate::native::extensions::clear_denied_request(&self.seed(profile).to_uppercase(), key);
+        let at = self.popup_place(Some(&crate::extensions::button_key(self, key)));
         if let Some(rt) = self.core.profiles.borrow().get(&(false, profile)) {
-            rt.data.open_extension_popup(&extension);
+            rt.data.open_extension_popup(&extension, Some(at));
         }
+    }
+
+    fn shows_chromium(&self) -> bool {
+        self.model.active.and_then(|k| self.pages.get(&k)).is_some_and(|p| p.engine() == WebEngine::Chromium)
+    }
+
+    /// The switched-on extensions that do not run in the shown tab, because it is Chromium's.
+    pub fn extensions_missing_here(&self) -> Vec<String> {
+        let Some(running) = self.extension_profile().filter(|_| self.shows_chromium()).and_then(|profile| self.ext.running.get(&profile)) else {
+            return Vec::new();
+        };
+        running.iter().filter_map(|key| Some(shown(&self.classic_extension(key)?.name()))).collect()
     }
 
     fn classic_extension(&self, key: &str) -> Option<Extension> {
@@ -1058,12 +1293,27 @@ impl State {
             .rt()
             .actions(profile, tab)
             .into_iter()
-            .map(|a| Button { id: a.install_id, title: a.state.title, badge: a.state.badge_text, colour: a.state.badge_color, icon: a.icon, classic: false })
+            .map(|a| Button {
+                id: a.install_id,
+                title: a.state.title,
+                badge: a.state.badge_text,
+                colour: a.state.badge_color,
+                icon: a.icon,
+                classic: false,
+                denied: false,
+            })
             .collect();
+        let (seed, chromium) = (self.seed(profile), self.shows_chromium());
         for key in self.ext.running.get(&profile).into_iter().flatten() {
             if let Some(e) = self.classic_extension(key) {
-                let icon = self.ext.icons.get(key).cloned();
-                out.push(Button { id: key.clone(), title: shown(&e.name()), badge: String::new(), colour: None, icon, classic: true });
+                let (name, icon) = (shown(&e.name()), self.ext.icons.get(key).cloned());
+                let denied = crate::native::extensions::denied_request(&seed, key);
+                let title = match (chromium, denied) {
+                    (true, _) => format!("{name} \u{2014} runs in WebKit tabs"),
+                    (_, true) => format!("{name} \u{2014} a request was denied"),
+                    _ => name,
+                };
+                out.push(Button { id: key.clone(), title, badge: String::new(), colour: None, icon, classic: true, denied });
             }
         }
         out
@@ -1087,7 +1337,8 @@ impl State {
         self.close_panel();
         // An install has one side panel; another window's gives way.
         self.each_window(|s| drop(s.ext_here.panel.take_if(|(p, i)| *p == profile && i == install)));
-        let Some(page) = self.host().and_then(|host| self.open_page(profile, install, PageKind::SidePanel, &host)) else { return };
+        let Some(host) = self.host().filter(|_| !self.pages_wait(profile)) else { return self.show_toast(NO_PAGE) };
+        let Some(page) = self.open_page(profile, install, PageKind::SidePanel, &host) else { return };
         self.keep_page(profile, install, PageKind::SidePanel, page);
         self.ext_here.panel = Some((profile, install.to_owned()));
     }
@@ -1111,7 +1362,7 @@ impl State {
     /// Puts the side panel's page where the shell laid its slot out.
     pub fn place_panel(&self, width: f32, height: f32) {
         let Some((profile, install)) = &self.ext_here.panel else { return };
-        let Some(host) = Some(&self.ext_here.panel_slot).filter(|s| s.in_window()).and_then(Host::from_window) else { return };
+        let Some(host) = crate::native::page_host(std::iter::once(&self.ext_here.panel_slot)) else { return };
         if let Some(page) = self.ext.shared.rt.borrow().page(*profile, install, PageKind::SidePanel) {
             page.dock(&host, Some((0.0, 0.0, width.into(), height.into())));
         }
@@ -1122,13 +1373,17 @@ impl State {
         if self.ext.ask.is_some() || self.extension_profile() != Some(profile) {
             return self.fail(profile, request, "permissions.request: no window can ask for this profile now.");
         }
+        if !self.ext.page_servers {
+            self.show_toast(format!("\u{201C}{}\u{201D} asked to read other servers, which extensions can\u{2019}t do here yet.", shown(name)));
+            return self.fail(profile, request, "permissions.request: this client cannot ask for servers yet.");
+        }
         let (title, detail) = servers::question(&shown(name), servers);
         self.ext.ask = Some(Ask { profile, request, title, detail, since: Instant::now() });
     }
 
     /// Whether a yes to the server question still waits, so a click meant for the page does not count.
     pub fn servers_guarded(&self) -> bool {
-        self.ext.ask.as_ref().is_some_and(|a| !browser_core::prompts::stable(a.since, Instant::now()))
+        self.ext.ask.as_ref().is_some_and(|a| self.waits(a.since))
     }
 
     pub fn answer_servers(&mut self, allow: bool) {
@@ -1163,9 +1418,9 @@ impl State {
     pub fn extension_event(&mut self, key: TabKey, event: Event) -> Option<Event> {
         let profile = self.runs_for(key);
         match (event, profile) {
-            (Event::Committed { url, title, can_go_back, can_go_forward, error_page }, Some(profile)) => {
-                self.extension_committed(key, profile, &url);
-                return Some(Event::Committed { url, title, can_go_back, can_go_forward, error_page });
+            (event @ Event::Committed { .. }, Some(profile)) => {
+                self.extension_committed(key, profile);
+                return Some(event);
             }
             (Event::ExtensionMessage { world, frame, origin, json }, Some(profile)) => {
                 let from = Caller { install_id: world.install_id().to_owned(), from: From::Tab { tab: key.id as u64, frame }, origin };
@@ -1204,12 +1459,18 @@ impl State {
         self.rt().menu(profile, ctx, &Call { tabs: &[], store: None, policy: &policy, now: Instant::now() })
     }
 
-    /// The page shows: its old ports end, and the hosts the gate asked about are asked for.
-    fn extension_committed(&mut self, key: TabKey, profile: Id, url: &Url) {
-        let tab = key.id as u64;
+    /// The page shows: its old ports end.
+    fn extension_committed(&mut self, key: TabKey, profile: Id) {
         let held = self.model.tab(key).map(|t| (t.title.clone(), t.url.clone())).unwrap_or_default();
-        let effects = self.rt().navigated(profile, tab, &held.0, Some(&held.1));
+        let effects = self.rt().navigated(profile, key.id as u64, &held.0, Some(&held.1));
         self.run_extension_effects(effects);
+    }
+
+    /// Asks for the hosts the gate asked about, once the page's load has dropped the questions of
+    /// the page before it.
+    pub fn ask_extension_sites(&mut self, key: TabKey, url: &Url) {
+        let Some(profile) = self.runs_for(key) else { return };
+        let tab = key.id as u64;
         let host = url.host_str().map(|h| h.trim_end_matches('.').to_ascii_lowercase());
         let asks = self.ext.shared.asks.borrow_mut().remove(&tab).unwrap_or_default();
         for (install, asked) in asks {
@@ -1234,7 +1495,8 @@ impl State {
         let now = Instant::now();
         let msgs = std::mem::take(&mut *self.ext.queue.borrow_mut());
         let work: Vec<Work> = self.ext.work.1.try_iter().collect();
-        let changed = !msgs.is_empty() || !work.is_empty();
+        let mut changed = !msgs.is_empty() || !work.is_empty() || self.poll_drawn_pages(tx);
+        let waiting: Vec<Id> = self.ext.hold_until.iter().map(|(_, p, _)| *p).filter(|p| self.ext.holds.held(p)).collect();
         for msg in msgs {
             self.extension_msg(msg);
         }
@@ -1254,6 +1516,11 @@ impl State {
         self.follow_policies();
         self.start_waiting();
         self.forget_closed_tabs();
+        // Pages that waited for their extensions open at the next poll.
+        changed |= waiting.iter().any(|p| !self.ext.holds.held(p));
+        if let Some(until) = self.ext.hold_until.iter().map(|(at, ..)| *at).min() {
+            tx.wake_after(until.saturating_duration_since(now));
+        }
         if self.ext.shared.rt.borrow().idle() {
             return changed;
         }
@@ -1287,7 +1554,9 @@ impl State {
             if was.as_ref() == Some(&now) {
                 continue;
             }
-            let effects = self.rt().level_changed(profile, &policy_of(&self.core, profile));
+            let policy = policy_of(&self.core, profile);
+            self.each_window(|s| s.end_locked_auth(profile, &policy));
+            let effects = self.rt().level_changed(profile, &policy);
             self.run_extension_effects(effects);
             if level == ShieldLevel::Lockdown {
                 self.each_window(|s| drop(s.ext_here.panel.take_if(|(p, _)| *p == profile)));
@@ -1308,7 +1577,9 @@ impl State {
             return;
         }
         let Some(host) = self.host() else { return };
-        for (profile, install, kind) in std::mem::take(&mut self.ext.starting) {
+        let (later, now) = std::mem::take(&mut self.ext.starting).into_iter().partition(|(profile, ..)| self.pages_wait(*profile));
+        self.ext.starting = later;
+        for (profile, install, kind) in now {
             if let Some(page) = self.open_page(profile, &install, kind, &host) {
                 self.keep_page(profile, &install, kind, page);
             }
@@ -1344,7 +1615,10 @@ impl State {
                 if kind == PageKind::Popup {
                     self.ext.closed_popup = Some((profile, install.clone(), Instant::now()));
                 }
-                self.each_window(|s| drop(s.ext_here.panel.take_if(|(p, i)| kind == PageKind::SidePanel && *p == profile && *i == install)));
+                self.each_window(|s| {
+                    s.ext_here.panel.take_if(|(p, i)| kind == PageKind::SidePanel && *p == profile && *i == install);
+                    s.ext_here.popup.take_if(|(p, i, k)| *k == kind && *p == profile && *i == install);
+                });
                 let effects = self.rt().page_closed(profile, &install, kind);
                 self.run_extension_effects(effects);
             }
@@ -1352,15 +1626,15 @@ impl State {
                 let from = Caller { install_id: install, from: From::Page(kind), origin: None };
                 self.with_call(profile, |rt, call| rt.handle(profile, &from, &json, call));
             }
-            Msg::Page { profile, event: Event::OpenTab { url, .. }, .. } => self.open_for_extension(profile, &url, true),
+            Msg::Page { profile, event: Event::OpenTab { url, .. }, .. } => self.open_for_extension(profile, &url, true, false),
             Msg::Page { .. } => {}
             Msg::Answered(answer) => {
                 self.rt().answer(&answer, &self.core.disk, Instant::now());
                 self.apply_rules(answer.profile);
                 if let Some(tab) = answer.tab.filter(|_| answer.allow) {
                     self.in_tab_window(tab, |s, key| {
-                        if let Some(page) = s.pages.get(&key) {
-                            page.reload();
+                        if s.pages.contains_key(&key) {
+                            s.reload_tab(key);
                         }
                     });
                 }
@@ -1372,6 +1646,10 @@ impl State {
             }
             Msg::DownloadStarted { profile, request, result } => {
                 let effects = self.rt().download_started(profile, request, result);
+                self.run_extension_effects(effects);
+            }
+            Msg::DownloadChanged { profile, download, state, filename } => {
+                let effects = self.rt().download_changed(profile, download, state, filename.as_deref());
                 self.run_extension_effects(effects);
             }
             Msg::MenuPicked { key, install, id, ctx } => {
@@ -1409,7 +1687,9 @@ impl State {
                         self.ext.verified.insert(row.path.clone());
                         self.keep_classic(&row.path, e);
                         self.settle(row.profile_id);
+                        self.trial_ends(&row);
                     }
+                    Err(_) if self.ext.trials.contains_key(&row.install_id) => self.trial_ends(&row),
                     Err(_) => self.turn_off(&row, "could not be loaded and was turned off."),
                 }
             }
@@ -1431,14 +1711,51 @@ impl State {
                 self.offered(generation, slot, offer);
             }
             Msg::Removed(row) => self.removed(&row),
+            Msg::Emptied(profile) => {
+                if let Some(rt) = self.core.profiles.borrow().get(&(false, profile)) {
+                    rt.data.set_extensions(&[], &[], rt.profile.shield_level);
+                }
+                self.restart_extensions(profile);
+            }
             Msg::HostDecision(d) => {
-                let profile =
-                    self.core.profiles.borrow().iter().find(|((private, _), rt)| !private && rt.own_store.eq_ignore_ascii_case(&d.seed)).map(|(k, _)| k.1);
-                let Some(profile) = profile else { return };
+                let Some(profile) = self.profile_with_store(&d.seed) else { return };
                 if let Some(row) = self.rows(profile).iter().find(|r| r.install_id == d.key || r.path == d.key) {
                     self.core.disk.set_extension_host(profile, &row.install_id, &d.host, d.allow).ok();
                 }
             }
+            Msg::OpenTab(store, url, front) => {
+                if let Some(profile) = self.profile_with_store(&store) {
+                    self.open_for_extension(profile, &url, front, front);
+                }
+            }
+        }
+    }
+
+    /// An update WebKit was to start: it runs and the old version's files go, or it does not and
+    /// the old version runs again.
+    fn trial_ends(&mut self, row: &InstalledExtension) {
+        let profile = row.profile_id;
+        let Some(replaced) = self.ext.trials.remove(&row.install_id) else { return };
+        let runs = self.ext.running.get(&profile).is_some_and(|r| r.contains(&row.install_id));
+        // At Lockdown nothing runs, which says nothing about the update.
+        let gone = if runs || policy_of(&self.core, profile).level == ShieldLevel::Lockdown {
+            replaced.finish();
+            replaced.previous().path.clone()
+        } else {
+            if let Err(why) = replaced.restore(&self.core.disk) {
+                return self.ext.notices.push(why);
+            }
+            self.ext.notices.push(format!("{} could not start after the update; the previous version runs again.", shown(&replaced.previous().name)));
+            row.path.clone()
+        };
+        self.ext.classic.remove(&gone);
+        self.ext.verified.remove(&gone);
+        if gone == row.path {
+            let old = &replaced.previous().path;
+            if let Some(icon) = self.ext.classic.get(old).and_then(classic_icon) {
+                self.ext.icons.insert(row.install_id.clone(), icon);
+            }
+            self.restart_extensions(profile);
         }
     }
 
@@ -1481,6 +1798,7 @@ impl State {
                     Ok(index) => {
                         install::catalog_fetched(&self.core.disk, &index);
                         self.ext.catalog = Some(index);
+                        self.follow_catalog();
                         if std::mem::take(&mut self.ext.checking_updates) {
                             self.queue_updates();
                         }
@@ -1555,7 +1873,7 @@ impl State {
     }
 
     pub fn install_guarded(&self) -> bool {
-        self.ext.pending_since.is_some_and(|at| !browser_core::prompts::stable(at, Instant::now()))
+        self.ext.pending_since.is_some_and(|at| self.waits(at))
     }
 
     pub fn confirm_install(&mut self) {
@@ -1569,8 +1887,13 @@ impl State {
             return self.install_ended(Some(install::STORE_REFUSED.to_owned()));
         }
         let (row, update) = (pending.row.clone(), pending.slot.previous.is_some());
-        match install::confirm(&self.core.disk, &pending) {
-            Ok(_) => {
+        match install::accept(&self.core.disk, &pending) {
+            Ok((on, replaced)) => {
+                match replaced {
+                    Some(replaced) if on && classic.is_some() => _ = self.ext.trials.insert(row.install_id.clone(), replaced),
+                    Some(replaced) => replaced.finish(),
+                    None => {}
+                }
                 if let Some(e) = classic {
                     self.keep_classic(&row.path, e);
                 }
@@ -1628,6 +1951,9 @@ impl State {
         if !install::catalog_configured() || self.ext.busy.is_some() {
             return;
         }
+        if !downloads_on(&self.core.disk) {
+            return self.ext.notices.push(DOWNLOADS_OFF.to_owned());
+        }
         self.ext.busy = Some("Loading the official catalog\u{2026}");
         let last = self.core.disk.setting(install::CATALOG_SEEN_SETTING).ok().flatten().and_then(|v| v.parse().ok());
         let now = super::now().unsigned_abs() / 1000;
@@ -1664,7 +1990,7 @@ impl State {
                         self.ext.offer = sheet;
                         self.open_settings(super::Section::Extensions);
                     }
-                    Err(why) => self.show_toast(why),
+                    Err(why) => self.hold_warning(why),
                 }
             }
             None => {}
@@ -1719,19 +2045,33 @@ impl State {
         }
     }
 
-    pub fn choose_package(&mut self, tx: &mut Tx) {
+    /// Asks for a package, or with `folder` for an unpacked one where one dialog cannot offer both.
+    pub fn choose_package(&mut self, folder: bool, tx: &mut Tx) {
         if self.extension_profile().is_none() {
             return self.show_toast(install::STORE_REFUSED);
         }
         let options = rune::FileDialogOptions { title: "Install Extension".into(), allow_directories: true, ..Default::default() };
-        tx.open_file(options, |s: &mut State, picked, _| {
+        let chosen = |s: &mut State, picked: rune::FileDialogResult, _: &mut Tx| {
             let Ok(Some(path)) = picked else { return };
             if path.is_dir() || browser_core::ext_package::is_package_file(&path) {
                 s.install_extension(Install::File(path), None);
             } else {
                 s.show_toast("Choose a folder, or a .zip, .crx or .xpi extension file.");
             }
-        });
+        };
+        if folder { tx.open_folder(options, chosen) } else { tx.open_file(options, chosen) }
+    }
+
+    pub fn catalog_is_old(&self) -> bool {
+        self.ext.catalog.as_ref().is_some_and(|c| shield::catalog::is_old(c, super::now().unsigned_abs() / 1000))
+    }
+
+    pub fn every_site_notice(&self) -> bool {
+        !self.every_site_switch() && self.core.disk.setting(EVERY_SITE_NOTICE).ok().flatten().is_some()
+    }
+
+    pub fn dismiss_every_site_notice(&mut self) {
+        self.core.disk.delete_setting(EVERY_SITE_NOTICE).ok();
     }
 
     pub fn extension_rows(&self) -> Vec<Row> {
@@ -1755,8 +2095,9 @@ impl State {
                     icon: running.and_then(|l| l.icon.clone()).or_else(|| self.ext.icons.get(classic_key(r)).cloned()),
                     all_sites: (may_use_all_sites(&r.source) && !every).then_some(r.all_sites),
                     options: rt.has_options(profile, id) || (r.enabled && classic.is_some_and(Extension::has_options)),
+                    webkit_only: cfg!(target_os = "macos") && !r.tarn_runtime && running.is_none(),
                     apis: if r.tarn_runtime || running.is_some() { tarn::switches(r) } else { Vec::new() },
-                    servers: rt.server_grants(profile, id, &self.core.disk),
+                    servers: rt.server_grants(profile, id, &self.core.disk).filter(|_| self.ext.page_servers),
                 }
             })
             .collect();
@@ -1771,6 +2112,7 @@ impl State {
                 icon: self.ext.icons.get(&app.key).cloned(),
                 all_sites: None,
                 options: false,
+                webkit_only: true,
                 apis: Vec::new(),
                 servers: None,
             });
@@ -1832,7 +2174,9 @@ impl State {
 
     /// `follow_policies` applies it to every open profile.
     pub fn set_every_site(&mut self, on: bool) {
-        self.core.disk.set_setting(EVERY_SITE_SETTING, if on { "on" } else { "off" }).ok();
+        if self.core.disk.set_setting(EVERY_SITE_SETTING, if on { "on" } else { "off" }).is_err() {
+            self.warn(browser_core::prefs::not_saved(EVERY_SITE_SETTING));
+        }
     }
 
     pub fn bitwarden(&self) -> bool {
@@ -1840,7 +2184,9 @@ impl State {
     }
 
     pub fn set_bitwarden(&mut self, on: bool) {
-        self.core.set_switch(BITWARDEN, on);
+        if !self.core.set_switch(BITWARDEN, on) {
+            return self.warn(browser_core::prefs::not_saved(BITWARDEN.key));
+        }
         for profile in self.ext.opened.clone() {
             self.apply_classic(profile);
             self.drop_pages(profile, true);
@@ -1848,14 +2194,17 @@ impl State {
     }
 
     pub fn set_extension_downloads(&mut self, on: bool) {
-        self.core.disk.set_setting(browser_core::theme_fetch::DOWNLOADS_SETTING, if on { "on" } else { "off" }).ok();
+        let key = browser_core::theme_fetch::DOWNLOADS_SETTING;
+        if self.core.disk.set_setting(key, if on { "on" } else { "off" }).is_err() {
+            self.warn(browser_core::prefs::not_saved(key));
+        }
     }
 
     /// Forgets the install's answers for sites, kept and of this session.
     pub fn forget_extension(&mut self, install: &str) {
         let Some(row) = self.row(install) else { return };
         let done = self.rt().forget_answers(&self.core.disk, row.profile_id, install);
-        engine::extensions::forget_session(&self.seed(row.profile_id).to_uppercase(), Some(classic_key(&row)));
+        crate::native::extensions::forget_session(&self.seed(row.profile_id).to_uppercase(), Some(classic_key(&row)));
         match done {
             Ok(()) => {
                 self.settle(row.profile_id);
@@ -1875,6 +2224,24 @@ impl State {
             return rt.data.remove_extension(&key, move || send(Msg::Removed(row)));
         }
         self.removed(&row);
+    }
+
+    /// Stops what runs in a profile being emptied and removes what it stored. `keeps`: the profile
+    /// goes on with the same storage, so nothing starts there before that is gone.
+    pub fn empty_extensions(&mut self, profile: Id, own_store: &str, keeps: bool) {
+        self.ext.running.remove(&profile);
+        let profiles = self.core.profiles.borrow();
+        let rt = profiles.get(&(false, profile));
+        if let Some(rt) = rt.filter(|rt| keeps && rt.profile.shield_level != ShieldLevel::Lockdown) {
+            let send = self.sender();
+            return rt.data.remove_extension_data(move || send(Msg::Emptied(profile)));
+        }
+        if let Some(rt) = rt {
+            rt.data.set_extensions(&[], &[], rt.profile.shield_level);
+        }
+        crate::native::DataStore::wipe_extensions(own_store);
+        drop(profiles);
+        self.ext.opened.remove(&profile);
     }
 
     fn removed(&mut self, row: &InstalledExtension) {
@@ -1912,7 +2279,13 @@ impl State {
     pub fn run_extension(&mut self, pick: ExtensionPick) {
         match pick {
             ExtensionPick::Options(install) => self.open_options(&install),
-            ExtensionPick::Command(install, name) if name == "_execute_action" => self.click_extension(&install, 0.0),
+            ExtensionPick::Servers(install) => {
+                self.ext.open = Some(install);
+                self.ext.server = TextEdit::new("");
+                self.ext.focus_server = true;
+                self.open_settings(super::Section::Extensions);
+            }
+            ExtensionPick::Command(install, name) if name == "_execute_action" => self.click_extension(&install),
             ExtensionPick::Command(install, name) => {
                 let Some(profile) = self.extension_profile() else { return };
                 let front = self.model.active.map(|k| k.id as u64);
@@ -1927,8 +2300,12 @@ impl State {
         if self.extension_profile().is_none() {
             return Vec::new();
         }
-        let options = self.extension_rows().into_iter().filter(|r| r.options);
-        let options = options.filter_map(|r| Some((ExtensionPick::Options(r.install?), format!("Extension Options: {}", r.name))));
+        let options = self.extension_rows().into_iter().flat_map(|r| {
+            let id = r.install.unwrap_or_default();
+            let own = r.options.then(|| (ExtensionPick::Options(id.clone()), format!("Extension Options: {}", r.name)));
+            let servers = r.servers.map(|_| (ExtensionPick::Servers(id), format!("Add Server: {}\u{2026}", r.name)));
+            own.into_iter().chain(servers)
+        });
         let commands = self.extension_commands().into_iter().map(|(install, label, name, _)| (ExtensionPick::Command(install, name), label));
         options.chain(commands).collect()
     }
@@ -1937,6 +2314,8 @@ impl State {
 #[derive(Clone, Debug, PartialEq)]
 pub enum ExtensionPick {
     Options(String),
+    /// The install's servers in Settings, with the field to add one ready.
+    Servers(String),
     /// An install's command, by install and name.
     Command(String, String),
 }
@@ -1949,11 +2328,20 @@ pub struct Button {
     pub colour: Option<[u8; 4]>,
     pub icon: Option<Pixels>,
     pub classic: bool,
+    /// A request of it was refused without a question since its button was last pressed.
+    pub denied: bool,
 }
 
 /// Samples for the headless `--snap` scenes and the tests.
 impl State {
     /// A loaded extension with a popup, options and a server it may be granted.
+    pub fn demo_sign_in(&mut self) {
+        self.demo_tabs();
+        if let (Some(profile), Ok(url)) = (self.extension_profile(), Url::parse("https://accounts.example/login")) {
+            self.sign_in(profile, 1, &url, "https://demo.chromiumapp.org/".into());
+        }
+    }
+
     pub fn demo_extension(&mut self) {
         let Some((false, profile)) = self.model.profile() else { return };
         let id = install::new_id();
@@ -1985,6 +2373,7 @@ impl State {
     }
 
     pub fn demo_ask(&mut self) {
+        self.ext.page_servers = true;
         if let Some(profile) = self.extension_profile() {
             self.ask_servers(profile, 1, "Vault", &["https://vault.example".into(), "http://192.168.1.4:8080".into()]);
         }
@@ -2025,9 +2414,24 @@ mod tests {
 
     fn vault() -> (State, String) {
         let mut s = fresh();
+        s.ext.page_servers = true;
         s.demo_extension();
         let id = s.ext.open.clone().unwrap();
         (s, id)
+    }
+
+    // An open profile answers it, and WebKit's needs the main thread.
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn the_question_about_a_site_outlives_the_load_that_raised_it() {
+        let (mut s, id) = vault();
+        s.new_tab("https://vault.example/");
+        let key = s.model.active.unwrap();
+        s.pages.insert(key, crate::web::tests_page());
+        s.ext.shared.asks.borrow_mut().insert(key.id as u64, vec![(id, "vault.example".into())]);
+        let url = Url::parse("https://vault.example/").unwrap();
+        crate::web::kit_event(&mut s, key, Event::Committed { url, title: String::new(), can_go_back: false, can_go_forward: false, error_page: false });
+        assert!(s.front_prompt().is_some_and(|p| matches!(p.kind, engine::PromptKind::ExtensionAccess { .. })));
     }
 
     #[test]
@@ -2039,6 +2443,207 @@ mod tests {
         assert!(rows[0].apis.iter().any(|(api, _)| *api == "storage"));
         assert!(rows[0].all_sites.is_none(), "an unverified extension is never offered every site");
         assert!(s.extension_picks().iter().any(|(p, _)| *p == ExtensionPick::Options(id.clone())));
+    }
+
+    #[test]
+    fn a_page_an_apps_extension_opens_becomes_a_tab_unless_it_is_on_the_local_network() {
+        let mut s = fresh();
+        let store = s.seed(s.extension_profile().unwrap()).to_uppercase();
+        let open = |s: &mut State, store: &str, url: &str, front| s.extension_msg(Msg::OpenTab(store.into(), Url::parse(url).unwrap(), front));
+        open(&mut s, &store, "https://help.test/", true);
+        assert_eq!((s.active_tab().unwrap().url.as_str(), s.asked.len()), ("https://help.test/", 1), "shown, and its window comes forward");
+        let tabs = s.model.tabs.len();
+        open(&mut s, &store, "http://192.168.0.1/", true);
+        open(&mut s, "another-store", "https://help.test/", true);
+        assert_eq!((s.model.tabs.len(), s.asked.len()), (tabs, 1));
+    }
+
+    #[test]
+    fn a_tab_an_extension_reloads_before_it_shows_stays_a_link() {
+        for chromium in [false, true] {
+            let mut s = fresh();
+            let profile = s.extension_profile().unwrap();
+            s.new_tab("https://a.test/");
+            let key = s.model.active.unwrap();
+            s.set_link(key, Some(None));
+            s.pages.insert(key, if chromium { crate::web::tests_chromium_page() } else { crate::web::tests_page() });
+            s.run_extension_effects(vec![Effect::ReloadTab { profile, tab: key.id as u64 }]);
+            assert!(!s.pages.contains_key(&key) && browser_core::tabs::link_opener(&s.core, key).is_some());
+        }
+    }
+
+    #[test]
+    fn a_downloads_changes_reach_the_extensions_of_a_saved_profile_only() {
+        let mut s = fresh();
+        let profile = s.extension_profile().unwrap();
+        let path = PathBuf::from("/tmp/f.zip");
+        let running = || Event::DownloadProgress { id: 41, retry: None, path: path.clone(), done: 1, total: None, paused: false };
+        s.download_event((true, profile), false, running());
+        s.download_event((false, profile), false, running());
+        s.download_event((false, profile), false, Event::DownloadCancelled(41));
+        let done = Event::DownloadFinished { id: 42, url: None, path: path.clone(), started: std::time::SystemTime::now(), quarantined: true };
+        s.download_event((false, profile), false, done);
+        let said: Vec<_> = s
+            .ext
+            .queue
+            .take()
+            .into_iter()
+            .filter_map(|m| if let Msg::DownloadChanged { download, state, filename, .. } = m { Some((download, state, filename)) } else { None })
+            .collect();
+        assert_eq!(said, [(41, "in_progress", None), (41, "interrupted", None), (42, "complete", Some("f.zip".into()))]);
+    }
+
+    #[test]
+    fn a_notification_an_extension_clears_leaves_every_window() {
+        let mut s = fresh();
+        let profile = s.extension_profile().unwrap();
+        let text = |t: &str| t.to_owned();
+        let clear = |install: &str, id: &str| vec![Effect::Unnotify { profile, install_id: text(install), id: text(id) }];
+        let (source, title, message) = (text("Shop"), text("Hello"), text("World"));
+        s.run_extension_effects(vec![Effect::Notify { profile, install_id: text("shop"), id: text("n1"), source, title, message }]);
+        s.open_window(super::super::windows::Start::New, &mut Tx::default());
+        let (first, second) = (s.at.clone(), s.front.clone());
+        assert_ne!(first, second);
+        s.show(&second);
+        for (install, id) in [("shop", "n2"), ("other", "n1")] {
+            s.run_extension_effects(clear(install, id));
+        }
+        s.show(&first);
+        assert!(s.toast.is_some(), "it is another notification");
+        s.show(&second);
+        s.run_extension_effects(clear("shop", "n1"));
+        s.show(&first);
+        assert!(s.toast.is_none());
+    }
+
+    #[test]
+    fn an_extensions_download_finds_a_tab_of_its_profile_in_any_window_and_engine() {
+        for page in [crate::web::tests_page, crate::web::tests_chromium_page] {
+            let mut s = fresh();
+            let profile = s.extension_profile().unwrap();
+            let url = Url::parse("https://files.test/a.zip").unwrap();
+            let asked = |s: &mut State| {
+                s.extension_download(profile, 7, &url, None);
+                let queue = s.ext.queue.take();
+                queue.iter().filter(|m| matches!(m, Msg::DownloadStarted { profile: p, request: 7, .. } if *p == profile)).count()
+            };
+            s.new_tab("https://a.test/");
+            let key = s.model.active.unwrap();
+            assert_eq!(asked(&mut s), 0, "no page of the profile is open to check it");
+            s.pages.insert(key, page());
+            s.new_tab("https://b.test/");
+            assert_eq!(asked(&mut s), 1, "a tab behind the one in front");
+            s.open_window(super::super::windows::Start::New, &mut Tx::default());
+            let second = s.front.clone();
+            s.show(&second);
+            assert_eq!((asked(&mut s), &s.at), (1, &second), "a tab of another window");
+        }
+    }
+
+    #[test]
+    fn the_end_of_a_wait_for_extensions_asks_for_another_poll() {
+        let mut s = fresh();
+        let profile = s.core.disk.profiles().unwrap()[0].id;
+        let hold = s.ext.holds.open(profile, HashSet::from(["a".to_owned()])).unwrap();
+        s.ext.hold_until.push((Instant::now() + load_hold::LIMIT, profile, hold));
+        assert!(!s.poll_extensions(&mut Tx::default()));
+        s.ext.hold_until[0].0 = Instant::now();
+        assert!(s.poll_extensions(&mut Tx::default()), "the page that waited opens at once");
+        assert!(!s.poll_extensions(&mut Tx::default()));
+    }
+
+    #[test]
+    fn an_extensions_sign_in_opens_over_the_page_and_ends_at_its_redirect() {
+        let mut s = fresh();
+        s.new_tab("https://a.test/");
+        let (shown, profile) = (s.model.active, s.extension_profile().unwrap());
+        let url = |u: &str| Url::parse(u).unwrap();
+        let start = |s: &mut State, request| {
+            let redirect = "https://abc.chromiumapp.org/".to_owned();
+            s.run_extension_effects(vec![Effect::AuthFlow { profile, request, url: url("https://auth.test/login"), redirect }]);
+            s.tools.peek.as_ref().map(|p| p.key)
+        };
+        let waits = |s: &State| s.auth().map(|a| a.request);
+        let key = start(&mut s, 1).unwrap();
+        assert_eq!((s.model.active, browser_core::tabs::link_opener(&s.core, key)), (shown, Some(None)), "the extension's link");
+        let gate = s.auth_gate(key).unwrap();
+        assert!(gate(&url("https://auth.test/next")) && !gate(&url("https://abc.chromiumapp.org/cb?code=1")));
+        start(&mut s, 2);
+        s.keep_peek(false);
+        s.open_peek(None, "https://auth.test/mail", Some(None));
+        assert_eq!(waits(&s), Some(1), "neither a second one, a shortcut nor another app's link ends it");
+        s.new_tab("https://mail.test/");
+        assert_eq!(waits(&s), Some(1), "nor does another tab, where its code may be");
+        assert!(!s.on_screen().contains(&key) && s.tab(key).is_some_and(|t| t.host == "auth.test"), "its page hides and its site stays named");
+        assert!(!s.close_tools() && waits(&s).is_some(), "Esc is the other page's");
+        s.let_sleep([key]);
+        assert!(s.model.lifecycle.live().any(|k| k == key), "its page does not sleep");
+        s.open_peek(s.model.active, "https://mail.test/link", None);
+        assert_eq!(waits(&s), Some(1), "a link peeked at becomes a tab");
+        s.select_key(shown.unwrap());
+        assert!(s.on_screen().contains(&key), "it shows again over the tab it was opened on");
+        let popup = s.auth_event(key, Event::OpenTab { url: url("https://auth.test/help"), from: None, background: false, split: false });
+        assert!(matches!(popup, Some(Event::RebuildForLink(_))), "it stays in its one page");
+        assert!(s.auth_event(key, Event::AgentHeld(url("https://abc.chromiumapp.org/cb?code=1"))).is_none());
+        assert!(waits(&s).is_none() && s.model.tab(key).is_none(), "nothing of it stays");
+        let key = start(&mut s, 3).unwrap();
+        s.close_tab(key);
+        s.poll_peek();
+        assert!(waits(&s).is_none());
+        start(&mut s, 4);
+        s.run_extension_effects(vec![Effect::EndAuthFlow { profile, request: 4 }]);
+        assert!(waits(&s).is_none());
+    }
+
+    /// A sign-in over the first tab, as the user left it for another space.
+    fn left_sign_in() -> (State, TabKey, Id) {
+        let mut s = fresh();
+        s.new_tab("https://a.test/");
+        let profile = s.extension_profile().unwrap();
+        s.sign_in(profile, 1, &Url::parse("https://auth.test/login").unwrap(), "https://abc.chromiumapp.org/".into());
+        let key = s.tools.peek.as_ref().unwrap().key;
+        (s, key, profile)
+    }
+
+    #[test]
+    fn a_sign_in_left_for_another_space_is_named_by_the_site_it_is_on() {
+        let (mut s, key, _) = left_sign_in();
+        s.private_space();
+        crate::web::tests_commit(&mut s, key, "https://other.test/consent");
+        let named = |s: &State| s.tools.peek.as_ref().unwrap().tab.as_ref().unwrap().host.clone();
+        assert_eq!(named(&s), "other.test");
+        assert_eq!(s.core.disk.tab(key.id).unwrap().url, "https://other.test/consent", "so its page is not covered once shown");
+    }
+
+    #[test]
+    fn the_burner_keeps_its_one_tab_while_a_sign_in_waits() {
+        let (mut s, _, _) = left_sign_in();
+        s.open_burner();
+        s.new_tab("https://b.test/");
+        let burner = s.model.active;
+        s.open_peek(burner, "https://c.test/", None);
+        assert_eq!((s.current().tabs.len(), s.model.active, s.tab(burner.unwrap()).unwrap().host.as_str()), (1, burner, "c.test"));
+        s.open_peek(None, "https://d.test/", Some(None));
+        assert_eq!(s.current().tabs.len(), 1);
+        assert!(s.auth().is_some(), "the sign-in still waits");
+    }
+
+    #[test]
+    fn lockdown_ends_a_sign_in_that_waits() {
+        let policy = |level, hosts: &[&str]| Policy { every_site: false, lockdown_hosts: hosts.iter().map(|h| (*h).to_owned()).collect(), level };
+        let (mut s, _, profile) = left_sign_in();
+        s.end_locked_auth(profile, &policy(ShieldLevel::Strict, &["other.test"]));
+        s.end_locked_auth(profile + 1, &policy(ShieldLevel::Lockdown, &[]));
+        assert!(s.auth().is_some());
+        s.end_locked_auth(profile, &policy(ShieldLevel::Standard, &["auth.test"]));
+        assert!(s.auth().is_none(), "the site it is on");
+        let (mut s, _, profile) = left_sign_in();
+        s.ext.opened.insert(profile);
+        s.follow_policies();
+        assert!(s.auth().is_some());
+        s.set_shield(ShieldLevel::Lockdown);
+        s.follow_policies();
+        assert!(s.auth().is_none(), "the profile");
     }
 
     #[test]
@@ -2103,6 +2708,18 @@ mod tests {
     }
 
     #[test]
+    fn where_pages_cannot_read_servers_nobody_is_asked_and_nothing_is_offered() {
+        let (mut s, id) = vault();
+        s.set_server(&id, "https://vault.example", true);
+        s.ext.page_servers = false;
+        let (_, profile) = s.model.profile().unwrap();
+        s.ask_servers(profile, 1, "Vault", &["https://b.example".into()]);
+        assert!(s.ext.ask.is_none() && s.toast.is_some());
+        assert!(s.extension_rows()[0].servers.is_none());
+        assert_eq!(s.page_servers(profile, &id, PageKind::Popup), (None, Vec::new()), "an earlier grant holds nothing");
+    }
+
+    #[test]
     fn a_second_question_is_refused_while_one_is_open() {
         let (mut s, _) = vault();
         let (_, profile) = s.model.profile().unwrap();
@@ -2119,6 +2736,44 @@ mod tests {
         s.remove_extension(&id);
         assert!(s.extension_rows().is_empty() && s.extension_buttons().is_empty());
         assert!(s.core.disk.extension_page_origins(profile, &id).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_catalog_that_withdraws_a_running_extension_turns_it_off_at_once() {
+        let (mut s, id) = vault();
+        let profile = s.extension_profile().unwrap();
+        let mut row = s.row(&id).unwrap();
+        (row.source, row.archive_sha256) = ("official:vault".into(), "ab".into());
+        s.core.disk.put_extension(&row).unwrap();
+        s.ext.opened.insert(profile);
+        s.follow_catalog();
+        assert!(s.row(&id).unwrap().enabled && !s.extension_buttons().is_empty(), "nothing was withdrawn");
+        s.core.disk.set_setting(install::REVOKED_SETTING, "vault ab").unwrap();
+        s.follow_catalog();
+        assert!(!s.row(&id).unwrap().enabled && s.extension_buttons().is_empty());
+        assert!(s.ext.notices[0].ends_with(WITHDRAWN));
+    }
+
+    #[test]
+    fn a_command_opens_the_servers_of_an_extension_that_asks_for_some() {
+        let (mut s, id) = vault();
+        s.ext.open = None;
+        let (pick, title) = s.extension_picks().into_iter().find(|(p, _)| matches!(p, ExtensionPick::Servers(_))).unwrap();
+        assert!(title.starts_with("Add Server: "));
+        s.run_extension(pick);
+        assert_eq!(s.ext.open, Some(id));
+        assert!(s.want_settings && s.ext.focus_server);
+    }
+
+    #[test]
+    fn the_notice_about_every_site_stays_until_it_is_read() {
+        let mut s = fresh();
+        s.core.disk.set_setting(EVERY_SITE_NOTICE, "1").unwrap();
+        assert!(!s.every_site_notice(), "every site is allowed anyway");
+        s.set_every_site(false);
+        assert!(s.every_site_notice());
+        s.dismiss_every_site_notice();
+        assert!(!s.every_site_notice());
     }
 
     #[test]

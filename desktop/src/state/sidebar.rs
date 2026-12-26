@@ -4,11 +4,13 @@
 use super::*;
 use browser_core::closed::ClosedGroup;
 use browser_core::hover::{Hover, Rest};
+use browser_core::prefs::TileShape;
 use browser_core::sidebar::{self as core_sidebar, DropAt};
-use browser_core::sidebar_lines::Line;
-use browser_core::undo::Step;
+use browser_core::sidebar_lines::{Line, Snap};
+use browser_core::undo::{Away, Step};
 
-use crate::drag::{Field, Held, TabDrag, Target, Zone};
+use crate::design::{motion, size};
+use crate::drag::{Field, Held, STRIP_GAP, Spot, TabDrag, Target, Zone};
 
 /// What a name field, an icon picker or a menu in the sidebar is about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -16,6 +18,8 @@ pub enum Subject {
     Folder(Id),
     Group(Id),
     Tab(TabKey),
+    /// The space on screen.
+    Space(Id),
 }
 
 /// The sidebar's own state: its two lists as drawn, and what is open on it.
@@ -31,6 +35,11 @@ pub struct Bar {
     pub card: Option<TabKey>,
     /// The hidden sidebar slid in over the page.
     pub peek: Hover,
+    /// The bar above the page brought back while Hide Toolbar folds it away.
+    pub toolbar: Hover,
+    pub over_toolbar: bool,
+    /// The tab on top under the pointer, which shows its close button.
+    pub over_tab: Option<TabKey>,
     /// The group the tab opened from the command bar goes into.
     pub into_group: Option<Id>,
     /// Where the page, or the split, lies in the window.
@@ -38,17 +47,27 @@ pub struct Bar {
     pub hover_cards: bool,
     pub unread_dots: bool,
     pub dim_sleeping: bool,
+    pub tiles: TileShape,
+    /// A closed folder or group shows its first sites.
+    pub cards: bool,
+    pub contents: crate::sidebar::contents::Contents,
     /// Hover cards show the page as it was last on screen.
     pub previews: bool,
+    /// Where a right click opened the sidebar's or the toolbar's menu.
+    pub menu_at: (f32, f32),
     /// The picture on the open card.
     pub shot: Option<rune::Pixels>,
     /// The folder whose live source is being asked for.
     pub live: Option<Id>,
+    /// The width the tabs on top keep after one was closed with the pointer, and which tabs they are.
+    pub held: Option<(f32, Vec<TabKey>)>,
+    /// Where the spots for a dragged tab lie in the window.
+    pub spots: [[f32; 4]; 2],
 }
 
 impl Bar {
     pub fn load(disk: &store::Store) -> Bar {
-        use browser_core::prefs::{DIM_SLEEPING, HOVER_CARDS, PAGE_PREVIEWS, UNREAD_DOTS};
+        use browser_core::prefs::{DIM_SLEEPING, HOVER_CARDS, PAGE_PREVIEWS, SIDEBAR_CARDS, UNREAD_DOTS};
         Bar {
             pinned: Vec::new(),
             tabs: Vec::new(),
@@ -57,14 +76,23 @@ impl Bar {
             rest: Rest::default(),
             card: None,
             peek: Hover::default(),
+            toolbar: Hover::default(),
+            over_toolbar: false,
+            over_tab: None,
             into_group: None,
             page: [0.0; 4],
+            menu_at: (0.0, 0.0),
             hover_cards: HOVER_CARDS.on(disk),
             unread_dots: UNREAD_DOTS.on(disk),
             dim_sleeping: DIM_SLEEPING.on(disk),
+            tiles: TileShape::chosen(disk).unwrap_or(TileShape::Wide),
+            cards: SIDEBAR_CARDS.on(disk),
+            contents: Default::default(),
             previews: PAGE_PREVIEWS.on(disk),
             shot: None,
             live: None,
+            held: None,
+            spots: [[0.0; 4]; 2],
         }
     }
 }
@@ -78,18 +106,151 @@ impl State {
         }
     }
 
+    pub fn set_layout(&mut self, layout: Layout) {
+        self.layout = layout;
+        self.zones.clear();
+        if layout == Layout::Sidebar {
+            self.sidebar = true;
+        }
+    }
+
+    /// `layout`, or the sidebar again where it shows already.
+    pub fn toggle_layout(&mut self, layout: Layout) {
+        self.set_layout(if self.layout == layout { Layout::Sidebar } else { layout });
+    }
+
+    /// Whether the sidebar stands beside the page.
+    pub fn docked(&self) -> bool {
+        self.layout == Layout::Sidebar && self.sidebar
+    }
+
+    /// Whether Hide Toolbar applies: the address sits above the page and the sidebar is docked.
+    pub fn toolbar_hides(&self) -> bool {
+        use browser_core::prefs::{HIDE_TOOLBAR, SIDEBAR_TOOLBAR};
+        self.docked() && HIDE_TOOLBAR.on(&self.core.disk) && !SIDEBAR_TOOLBAR.on(&self.core.disk)
+    }
+
+    pub fn toolbar_hidden(&self) -> bool {
+        !self.bar.toolbar.open && self.toolbar_hides() && !self.toolbar_held()
+    }
+
+    fn toolbar_held(&self) -> bool {
+        self.address.is_some() || self.menu.is_some() || self.safety.site_card || self.extension_popup_shows()
+    }
+
+    /// The pointer came to the window's top edge or the bar, or left them.
+    pub fn over_toolbar(&mut self, inside: bool) {
+        self.bar.over_toolbar = inside;
+        if inside && !self.bar.toolbar.open && self.toolbar_hides() {
+            self.bar.toolbar.opened();
+        }
+    }
+
+    /// Folds the bar away once nothing has kept it for a moment; true when it moved, and how long until it does.
+    fn settle_toolbar(&mut self, now: std::time::Instant) -> (bool, Option<std::time::Duration>) {
+        let was = self.bar.toolbar.open;
+        if !self.toolbar_hides() {
+            self.bar.toolbar.closed();
+            return (was, None);
+        }
+        let held = self.toolbar_held();
+        if held && !was {
+            self.bar.toolbar.opened();
+        }
+        if self.bar.toolbar.open {
+            self.bar.toolbar.card(held || self.bar.over_toolbar, now);
+        }
+        let wait = self.bar.toolbar.next(now).map(|(_, wait)| wait);
+        if wait.is_some_and(|w| w.is_zero()) {
+            self.bar.toolbar.closed();
+        }
+        (was != self.bar.toolbar.open, wait)
+    }
+
     /// Reads the space again after its tabs, folders or groups changed.
-    fn relist(&mut self) {
+    pub(super) fn relist(&mut self) {
         self.model.reload_space(&self.core);
         self.sync();
     }
 
     pub fn set_tab_look(&mut self, switch: browser_core::prefs::Switch, on: bool) {
-        switch.set(&self.core.disk, on);
-        let rename = self.bar.rename.take();
-        let peek = self.bar.peek;
-        self.bar = Bar { rename, peek, page: self.bar.page, ..Bar::load(&self.core.disk) };
-        self.sync();
+        self.set_tab_looks([(switch, on)]);
+    }
+
+    pub fn set_tab_looks(&mut self, switches: impl IntoIterator<Item = (browser_core::prefs::Switch, bool)>) {
+        for (switch, on) in switches {
+            switch.set(&self.core.disk, on);
+        }
+        self.each_window(|s| {
+            let old = std::mem::replace(&mut s.bar, Bar::load(&s.core.disk));
+            (s.bar.rename, s.bar.peek, s.bar.page, s.bar.contents) = (old.rename, old.peek, old.page, old.contents);
+            s.sync();
+        });
+    }
+
+    /// Closes a tab with the pointer: the next one takes its place under it, and the tabs on top
+    /// share their row anew only once the pointer leaves it.
+    pub fn close_here(&mut self, key: TabKey, tx: &mut rune::Tx) {
+        let on_top = self.layout == Layout::TopTabs;
+        let place = self.top_keys().iter().position(|k| *k == key);
+        let count = self.top_keys().len();
+        let row = self.zones.iter().find(|(z, _)| *z == Zone::Tabs).map(|(_, r)| r[2]);
+        let width = self.top_width().or(row.filter(|_| count > 0).map(|w| (w + STRIP_GAP) / count as f32 - STRIP_GAP));
+        self.close_tab(key);
+        let left = self.top_keys();
+        self.bar.held = place
+            .zip(width)
+            .filter(|_| on_top && !left.is_empty() && !left.contains(&key))
+            .map(|(closed, width)| (browser_core::sidebar_lines::strip_width(closed, left.len(), width, STRIP_GAP, size::TOP_TAB), left));
+        self.slide(if on_top { motion::EXIT } else { motion::POP_IN }, tx);
+    }
+
+    /// Closes the shown tab from the keyboard or a menu; the others close up as after the pointer.
+    pub fn close_shown(&mut self, tx: &mut rune::Tx) {
+        self.close_active();
+        self.slide(if self.layout == Layout::TopTabs { motion::EXIT } else { motion::POP_IN }, tx);
+    }
+
+    /// The pointer left the tabs on top.
+    pub fn leave_top(&mut self, tx: &mut rune::Tx) {
+        if self.bar.held.take().is_some() {
+            self.slide(motion::PANEL, tx);
+        }
+    }
+
+    pub fn over_top_tab(&mut self, key: TabKey, inside: bool) {
+        if inside {
+            self.bar.over_tab = Some(key);
+        } else if self.bar.over_tab == Some(key) {
+            self.bar.over_tab = None;
+        }
+    }
+
+    /// The width the tabs on top keep for now; any other change of the tabs ends that.
+    pub fn top_width(&self) -> Option<f32> {
+        self.bar.held.as_ref().filter(|(_, tabs)| *tabs == self.top_keys()).map(|(width, _)| *width)
+    }
+
+    fn top_keys(&self) -> Vec<TabKey> {
+        self.top_entries().concat()
+    }
+
+    /// The tabs on top in their order; those split with each other stand together, as in the sidebar.
+    pub fn top_entries(&self) -> Vec<Vec<TabKey>> {
+        let space = self.current();
+        let entries = |tabs: &[Tab]| {
+            let keys: Vec<TabKey> = tabs.iter().map(|t| t.key).collect();
+            keys.iter().filter_map(|key| self.splits.entry(*key, &keys)).collect::<Vec<_>>()
+        };
+        [entries(&space.pinned), entries(&space.tabs)].concat()
+    }
+
+    fn slide(&self, spring: rune::Spring, tx: &mut rune::Tx) {
+        if self.still() {
+            return tx.instant();
+        }
+        tx.animated();
+        tx.motion(spring);
     }
 
     // Dragging.
@@ -102,7 +263,47 @@ impl State {
         Field { lists: rect.map(|r| (Zone::Pinned, r, without)).into_iter().collect(), ..Default::default() }
     }
 
-    /// The pointer dragging `held` is at `at`.
+    /// Lifts `drag` once it moves; it does not snap into where it already is.
+    pub fn begin_drag(&mut self, drag: TabDrag) {
+        let snap = match drag.held {
+            Held::Tab(key) => DropAt::before(&self.model, key).and_then(|at| Snap::of(&at)),
+            Held::Folder(id) => self.model.folders.iter().find(|f| f.id == id).and_then(|f| f.parent_id).map(Snap::Folder),
+        };
+        let spots = drag.tab().map_or([None; 2], |key| self.spots(key));
+        self.drag = Some(TabDrag { snap, spots, ..drag });
+    }
+
+    fn spots(&self, key: TabKey) -> [Option<Spot>; 2] {
+        if self.layout != Layout::Sidebar {
+            return [None; 2];
+        }
+        let page = self.model.tab(key).is_some_and(|t| !matches!(&*t.url, "" | "about:blank"));
+        let space = self.model.last_target(&self.core, key).map(|ix| Spot::Space(self.model.spaces[ix].space.id));
+        [page.then_some(Spot::Bookmark), space]
+    }
+
+    fn drop_on(&mut self, key: TabKey, spot: Spot) {
+        let Spot::Space(id) = spot else { return self.keep_bookmark(key) };
+        let Some(ix) = self.model.spaces.iter().position(|s| !s.private && s.space.id == id) else { return };
+        let (Some(away), name) = (Away::of(&self.model, key, ix), self.model.spaces[ix].space.name.clone()) else { return };
+        self.move_to_space(key, ix);
+        if self.model.tab(key).is_some() {
+            return self.warn(format!("The tab could not be moved to {name}"));
+        }
+        self.offer(format!("Moved to {name}"), "Undo", move |s: &mut State, _| s.bring_back(away));
+    }
+
+    fn bring_back(&mut self, away: Away) {
+        if !away.revert(&mut self.model, &self.core) {
+            return self.warn("The tab is no longer there to bring back");
+        }
+        self.sync();
+        if away.shown && self.model.tab(away.key()).is_some() {
+            self.select_key(away.key());
+        }
+    }
+
+    /// The pointer dragging `held` is at `at`; the trackpad taps as that snaps into something.
     pub fn drag_to(&mut self, held: Held, at: [f32; 2]) {
         let field = match held {
             Held::Tab(key) => self.drag_field(key),
@@ -111,6 +312,9 @@ impl State {
         if let Some(d) = self.drag.as_mut().filter(|d| d.held == held) {
             d.move_to(at);
             d.aim(&self.model, &field);
+            if d.snaps() {
+                self.haptic(browser_core::haptics::Event::Snap);
+            }
         }
     }
 
@@ -122,7 +326,29 @@ impl State {
         let lists = [(Zone::Pinned, &self.bar.pinned), (Zone::Tabs, &self.bar.tabs)];
         let page = self.model.active.filter(|a| self.splits.can_join(*a, key)).map(|_| self.bar.page);
         let window = self.size().filter(|_| self.tear_off_label(key).is_some());
-        Field { tiles: rect(Zone::Tiles).map(|r| (r, tiles)), lists: lists.into_iter().filter_map(|(z, l)| Some((z, rect(z)?, without(l)))).collect(), page, window }
+        if self.layout == Layout::TopTabs {
+            let sp = self.current();
+            let tabs = self.top_keys().into_iter().filter(|k| *k != key).collect();
+            let pin = rect(Zone::Pinned).filter(|_| sp.pinned.is_empty()).map(|r| (Zone::Pinned, r, Vec::new()));
+            return Field {
+                shape: self.bar.tiles,
+                tiles: rect(Zone::Tiles).map(|r| (r, tiles)),
+                lists: pin.into_iter().collect(),
+                strip: rect(Zone::Tabs).map(|r| (r, tabs)),
+                spots: Vec::new(),
+                page,
+                window,
+            };
+        }
+        Field {
+            shape: self.bar.tiles,
+            tiles: rect(Zone::Tiles).map(|r| (r, tiles)),
+            lists: lists.into_iter().filter_map(|(z, l)| Some((z, rect(z)?, without(l)))).collect(),
+            strip: None,
+            spots: self.drag.iter().flat_map(|d| d.spots.into_iter().zip(self.bar.spots)).filter_map(|(spot, r)| Some((spot?, r))).collect(),
+            page,
+            window,
+        }
     }
 
     /// Lets go of what is lifted where it aims. A tile another space shows stays as it is.
@@ -136,6 +362,7 @@ impl State {
                     self.select_key(key);
                 }
             }
+            (Held::Tab(key), Target::Spot(spot)) => self.drop_on(key, spot),
             (Held::Tab(key), Target::Window) => self.tear_off(key, Some(drag.at), tx),
             (Held::Folder(id), Target::Folder(aim)) => {
                 let at = aim.at();
@@ -146,8 +373,31 @@ impl State {
         }
     }
 
+    /// Runs `go`, which moves the tab. A link's address becomes its pinned URL only once its page
+    /// is shown (`keep_pinned_page`).
+    pub fn moving<R>(&mut self, key: TabKey, go: impl FnOnce(&mut State) -> R) -> R {
+        let waits =
+            browser_core::tabs::link_opener(&self.core, key).is_some() && self.model.stored_tab(&self.core, key).is_some_and(|t| t.pinned_url.is_none());
+        let done = go(self);
+        if waits {
+            self.core.store(key.private).clear_pinned_url(key.id).ok();
+            self.model.reload_space(&self.core);
+        }
+        done
+    }
+
+    pub fn keep_pinned_page(&mut self, key: TabKey, url: &str) {
+        if self.model.stored_tab(&self.core, key).is_none_or(|t| t.kind == TabKind::Ephemeral || t.pinned_url.is_some()) {
+            return;
+        }
+        self.core.store(key.private).set_pinned_url(key.id, url).ok();
+        if let Some(t) = self.model.tab_mut(key) {
+            t.pinned_url = Some(url.to_owned());
+        }
+    }
+
     pub fn drop_at(&mut self, key: TabKey, at: DropAt) {
-        if core_sidebar::drop_tab(&mut self.model, &self.core, key, at).is_some() {
+        if self.moving(key, |s| core_sidebar::drop_tab(&mut s.model, &s.core, key, at)).is_some() {
             if at.kind != TabKind::Ephemeral || at.group.is_none() {
                 return self.sync();
             }
@@ -165,6 +415,7 @@ impl State {
             Subject::Folder(id) => self.model.folders.iter().find(|f| f.id == id).map(|f| f.name.clone()),
             Subject::Group(id) => self.model.groups.iter().find(|g| g.id == id).map(|g| g.name.clone()),
             Subject::Tab(key) => self.tab(key).filter(|t| t.kind != TabKind::Tile).map(|t| t.title.clone()),
+            Subject::Space(id) => self.model.current_space().filter(|s| s.space.id == id).map(|s| s.space.name.clone()),
         };
         let Some(name) = name else { return };
         // The field is in the sidebar, so the sidebar shows.
@@ -189,6 +440,10 @@ impl State {
                 let collapsed = self.model.groups.iter().any(|g| g.id == id && g.collapsed);
                 drop(store.update_group(id, &name, collapsed));
             }
+            Subject::Space(id) => {
+                store.rename_space(id, &name).ok();
+                self.model.reload_spaces(&self.core);
+            }
         }
         self.relist();
     }
@@ -202,7 +457,7 @@ impl State {
         match subject {
             Subject::Folder(id) => self.model.folders.iter().find(|f| f.id == id).map(|f| f.icon.clone()),
             Subject::Group(id) => self.model.groups.iter().find(|g| g.id == id).map(|g| g.icon.clone()),
-            Subject::Tab(_) => None,
+            Subject::Tab(_) | Subject::Space(_) => None,
         }
     }
 
@@ -212,7 +467,7 @@ impl State {
         let saved = match subject {
             Subject::Folder(id) => browser_core::icon::set_folder(store, id, icon).is_ok(),
             Subject::Group(id) => browser_core::icon::set_group(store, id, icon).is_ok(),
-            Subject::Tab(_) => false,
+            Subject::Tab(_) | Subject::Space(_) => false,
         };
         self.relist();
         saved
@@ -312,7 +567,7 @@ impl State {
             Some((private, undo)) => {
                 self.offer(done.text, "Undo", move |s: &mut State, _| s.take_back(Step::CleanUp(undo.clone()), private));
             }
-            None => self.show_toast(done.text),
+            None => self.tell(done.tone, done.text),
         }
     }
 
@@ -329,11 +584,11 @@ impl State {
             Step::Closed(serial) => self.reopen(Some(serial)),
             Step::CleanUp(undo) => {
                 if !core_sidebar::undo_sort(&mut self.model, &self.core, &(private, undo.clone())) {
-                    self.show_toast(undo.failed());
+                    self.warn(undo.failed());
                 }
             }
             Step::Moved(from) => {
-                from.revert(&mut self.model, &self.core);
+                self.moving(from.key, |s| from.revert(&mut s.model, &s.core));
             }
         }
         self.sync();
@@ -351,20 +606,28 @@ impl State {
             if self.model.active == Some(key) || self.splits.contains(key) {
                 continue;
             }
-            self.drop_page(key);
-            self.model.lifecycle.remove(key);
+            self.ask_to_sleep(key, false);
         }
         self.sync();
     }
 
     // Splits.
 
+    /// Shows the new tab `key`, a link from `opener`, beside it. A full split takes no more panes; the
+    /// link still opens, as a tab of its own.
+    pub fn split_link(&mut self, opener: TabKey, key: TabKey) {
+        if self.model.active == Some(opener) || self.splits.contains(opener) {
+            self.splits.join(opener, key);
+        }
+        self.select_key(key);
+    }
+
     /// The tabs on screen: the shown tab, and those split with it.
     pub fn on_screen(&self) -> Vec<TabKey> {
         browser_core::split::on_screen(self.model.active.and_then(|a| self.splits.of(a)), self.model.active)
             .into_iter()
             .map(|(k, _)| k)
-            .chain(self.tools.peek.as_ref().map(|p| p.key))
+            .chain(self.shown_peek().map(|p| p.key))
             .collect()
     }
 
@@ -428,10 +691,19 @@ impl State {
 
     // The hover card and the sidebar slid in.
 
-    /// The pointer entered or left a tab's row.
-    pub fn rest_on(&mut self, key: TabKey, inside: bool) {
-        let gone = if inside { self.bar.rest.enter(key, std::time::Instant::now()) } else { self.bar.rest.leave(key) };
-        if gone {
+    /// The pointer moved over a tab's row; true when it was not on it before.
+    pub fn rest_on(&mut self, key: TabKey) -> bool {
+        let now = std::time::Instant::now();
+        let new = self.bar.rest.due(now).is_none_or(|(k, _)| k != key);
+        if self.bar.rest.enter(key, now) {
+            (self.bar.card, self.bar.shot) = (None, None);
+        }
+        new
+    }
+
+    /// The pointer left a tab's row, or the row the pointer.
+    pub fn rest_off(&mut self, key: TabKey) {
+        if self.bar.rest.leave(key) {
             (self.bar.card, self.bar.shot) = (None, None);
         }
     }
@@ -453,12 +725,20 @@ impl State {
         }
         let slide = self.bar.peek.next(now).filter(|(open, _)| !self.sidebar && self.layout == Layout::Sidebar && (*open || !busy));
         match slide {
-            Some((true, wait)) if wait.is_zero() => self.bar.peek.opened(),
+            Some((true, wait)) if wait.is_zero() => {
+                self.bar.peek.opened();
+                // The pointer may have gone meanwhile; one still there enters the sheet as it appears.
+                self.bar.peek.card(false, now);
+            }
             Some((false, wait)) if wait.is_zero() => self.bar.peek.closed(),
             _ => {}
         }
         changed |= slide.is_some_and(|(_, wait)| wait.is_zero());
-        let waits = [due.map(|(_, w)| w), slide.map(|(_, w)| w)];
+        let (folded, fold) = self.settle_toolbar(now);
+        changed |= folded;
+        let (told, events) = self.poll_contents();
+        changed |= told;
+        let waits = [due.map(|(_, w)| w), slide.map(|(_, w)| w), fold, events];
         (changed, waits.into_iter().flatten().filter(|w| !w.is_zero()).min())
     }
 }
@@ -515,6 +795,18 @@ mod tests {
     }
 
     #[test]
+    fn favorites_are_short_and_wide_until_another_shape_is_picked() {
+        let s = crate::state::tests::fresh();
+        assert!(s.bar.tiles == TileShape::Wide);
+        for shape in TileShape::ALL {
+            for (switch, on) in shape.switches() {
+                switch.set(&s.core.disk, on);
+            }
+            assert!(Bar::load(&s.core.disk).tiles == shape);
+        }
+    }
+
+    #[test]
     fn a_closed_group_comes_back_whole() {
         let (mut s, keys) = with_tabs(&["a.test", "b.test", "c.test"]);
         s.new_group(Some(keys[0]));
@@ -530,6 +822,29 @@ mod tests {
         assert_eq!((&*g.name, &*g.color, &*g.icon, s.current().tabs.len()), ("Work", "teal", "music", 3));
         s.ungroup(g.id);
         assert_eq!((s.model.groups.len(), s.current().tabs.len()), (0, 3));
+    }
+
+    #[test]
+    fn a_group_keeps_its_colour_when_it_is_renamed() {
+        let (mut s, keys) = with_tabs(&["a.test"]);
+        s.new_group(Some(keys[0]));
+        typed(&mut s, "Trip");
+        let id = s.model.groups[0].id;
+        let hue = |s: &State| group_hue(&s.model.groups[0]);
+        for picked in ["", "teal"] {
+            s.set_group_colour(id, picked);
+            let before = hue(&s);
+            for name in ["Alps", "Trip"] {
+                s.begin_rename(Subject::Group(id));
+                typed(&mut s, name);
+                assert_eq!((s.model.groups[0].name.as_str(), hue(&s)), (name, before));
+            }
+        }
+        assert_eq!(hue(&s), colour_hue("teal", ""));
+        let mut other = s.model.groups[0].clone();
+        other.color.clear();
+        let hues: std::collections::HashSet<u32> = (1..=8).map(|id| group_hue(&store::Group { id, ..other.clone() }) as u32).collect();
+        assert_eq!(hues.len(), 8, "groups next to each other differ");
     }
 
     #[test]
@@ -564,6 +879,21 @@ mod tests {
             undo(&mut s, &mut rune::Tx::default());
             assert_eq!(items(&s.bar.tabs), before);
         }
+    }
+
+    #[test]
+    fn a_link_opened_in_split_view_stands_beside_its_page() {
+        let mut s = crate::state::tests::fresh();
+        s.new_tab("https://a.test/");
+        let opener = s.model.active.unwrap();
+        let link = |split| engine::Event::OpenTab { url: "https://b.test/".parse().unwrap(), from: "https://a.test/".parse().ok(), background: false, split };
+        crate::web::kit_event(&mut s, opener, link(true));
+        let beside = s.model.active.unwrap();
+        assert!(beside != opener && s.splits.of(opener).is_some_and(|split| split.shares().iter().any(|(k, _)| *k == beside)));
+        s.close_split(opener);
+        s.select_key(opener);
+        crate::web::kit_event(&mut s, opener, link(false));
+        assert!(!s.splits.contains(opener));
     }
 
     #[test]
@@ -641,6 +971,9 @@ mod tests {
         assert!(s.model.burner_shown() && s.shield() == ShieldLevel::Strict);
         s.new_tab("https://b.test/");
         let burnt = s.model.active.unwrap();
+        s.new_tab("https://c.test/");
+        assert_eq!((s.model.active, s.model.tabs.len()), (Some(burnt), 1), "a burner keeps its one tab");
+        assert_eq!(s.model.tabs[0].url, "https://c.test/");
         s.new_folder(None);
         assert!(s.model.folders.is_empty());
         s.close_active();
@@ -656,12 +989,21 @@ mod tests {
 
     #[test]
     fn a_stored_old_default_does_not_take_the_switchers_keys() {
-        let dir = std::env::temp_dir().join(format!("tarn-desktop-keys-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let s = State::open(&dir);
-        s.core.disk.set_setting("desktop.keys.tarn.next-space", "ctrl+tab").unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let s = State::open(dir.path());
+        for (id, keys) in [("next-space", "ctrl+tab"), ("bookmark", "mod+d"), ("copy-link", "")] {
+            s.core.disk.set_setting(&format!("desktop.keys.tarn.{id}"), keys).unwrap();
+        }
         drop(s);
-        let s = State::open(&dir);
-        assert_eq!((s.bindings.get(Command::RecentTab), s.bindings.get(Command::NextSpace)), (Some("ctrl+tab"), Some("mod+alt+right")));
+        let mut s = State::open(dir.path());
+        assert_eq!((s.bindings.get(Command::RecentTab), s.bindings.get(Command::NextSpace)), (Some("ctrl+tab"), Some("mod+alt+down")));
+        assert_eq!((s.bindings.get(Command::PinTab), s.bindings.get(Command::CopyLink)), (Some("mod+d"), Some("mod+shift+c")));
+        s.bindings.set(Command::BookmarkPage, "mod+d");
+        s.bindings.unbind(Command::CopyLink);
+        s.save_changes();
+        drop(s);
+        let s = State::open(dir.path());
+        let kept = [Command::BookmarkPage, Command::PinTab, Command::CopyLink].map(|c| s.bindings.get(c));
+        assert_eq!(kept, [Some("mod+d"), None, None], "what the user chose since stays");
     }
 }

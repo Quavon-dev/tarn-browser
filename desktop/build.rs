@@ -3,7 +3,16 @@
 /// missing on the macOS that runs this.
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
-    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
+    let system = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    if system == "windows" {
+        // As crates/app/build.rs: Chromium's processes need this manifest and an 8 MiB stack.
+        let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../packaging/windows/tarn.manifest");
+        println!("cargo::rerun-if-changed={}", manifest.display());
+        println!("cargo::rustc-link-arg-bins=/STACK:0x800000");
+        println!("cargo::rustc-link-arg-bins=/MANIFEST:EMBED");
+        println!("cargo::rustc-link-arg-bins=/MANIFESTINPUT:{}", manifest.display());
+    }
+    if system != "macos" {
         return;
     }
     println!("cargo:rustc-link-arg=-Wl,-rpath,/usr/lib/swift");

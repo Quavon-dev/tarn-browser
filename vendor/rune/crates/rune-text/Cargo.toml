@@ -67,7 +67,6 @@ icu_segmenter = { version = "2.3", default-features = false, features = ["compil
 procwatch = { workspace = true }
 rune-core = { workspace = true }
 rune-image = { workspace = true }
-rune-justify = { workspace = true }
 rune-motion = { workspace = true }
 rune-svg = { workspace = true }
 skrifa = { workspace = true }

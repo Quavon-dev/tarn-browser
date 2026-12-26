@@ -202,14 +202,14 @@ pub const FOLDS: [FoldInfo; 19] = [
         pane: Pane::Appearance,
         title: "Search bar effect and backdrop",
         summary: "The glow around the search field and the scene behind the start page.",
-        words: "search bar effect effects backdrop backdrops background start page glow",
+        words: "search bar effect effects backdrop backdrops background start page glow lake",
     },
     FoldInfo {
         fold: Fold::Window,
         pane: Pane::Appearance,
         title: "Window and sidebar",
         summary: "Density, frame, pinned sites, groups and tab previews.",
-        words: "density compact hide sidebar automatically toolbar address bar top window frame margin edge thickness glass liquid solid style see-through transparency translucent tint blur corners round square pinned sites tiles wide favorites groups folders cards chats bookmarks unread dots sleeping dim hover preview snapshot",
+        words: "density compact hide sidebar automatically toolbar address bar top window frame margin edge thickness glass liquid solid style see-through transparency translucent tint blur corners round square pinned sites tiles wide favorites groups folders cards chats bookmarks unread dots sleeping dim hover preview snapshot plus overview shrink left-handed",
     },
     FoldInfo {
         fold: Fold::Motion,

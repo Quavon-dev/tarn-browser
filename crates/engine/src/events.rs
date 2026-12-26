@@ -26,6 +26,8 @@ pub enum Event {
     /// The user chose Ask Assistant about Selection (`None`) or a command of the selection menu
     /// `WebView::set_assistant_menu` set; the shell reads the selection with `selected_text`.
     AssistantSelection(Option<String>),
+    /// The user chose the search entry `WebView::set_search_menu` named, with this text selected.
+    SearchSelection(String),
     /// The user chose Insert Snippet… in an editable field's menu.
     InsertSnippet,
     /// The page started (`true`) or stopped (`false`) loading, before it commits or after it ends;
@@ -96,12 +98,12 @@ pub enum Event {
     /// old (`chromium::close_in`); the shell closes its Chromium views.
     WebEngineOutdated,
     /// A dialog, permission or credentials request; dropping it answers "no".
-    #[cfg(any(target_os = "macos", windows))]
+    #[cfg(any(target_os = "macos", windows, feature = "chromium"))]
     Prompt(crate::Prompt),
     /// A ⇧-click on a link, already checked by `nav_policy`, and the origin it was judged from; the
     /// page stays where it is.
     PeekLink(Url, Option<Url>),
-    /// A Chromium link the user opened in a new tab (Ctrl- or middle-click, the page's menu),
+    /// A link the user opened in a new tab (⌘-, Ctrl- or middle-click, Chromium's page menu),
     /// already checked by `nav_policy` as a pop-up, and the page it was opened from; `background`
     /// keeps the opener in front, and `split` puts the tab beside it in split view.
     OpenTab {
@@ -128,6 +130,8 @@ pub enum Event {
     /// The page closed its window (`window.close()`), which the engine allows only a window a
     /// script opened or one with a single page in its history.
     Closed,
+    /// The first load of a view that never showed a page became a download, saved or refused.
+    OnlyDownloaded,
     LinkHovered(Option<String>),
     /// The user scrolled the page: its top's offset in points and whether it reached the end, at
     /// most every `browser_core::gesture::SCROLL_EVERY_MS`, read from the native scroll view, never
@@ -139,6 +143,9 @@ pub enum Event {
     },
     /// The page's background colour changed (`WebView::page_colour`).
     PageColourChanged,
+    /// The page's colour at its left edge beside the address field is another one, for the selected
+    /// tab in the sidebar. Sent while it changes, a few times a second at most.
+    EdgeColourChanged(u32),
     /// A page entered (`true`) or left full screen for an element (a video). A Chromium page on
     /// Windows fills the shell's window, which the shell shows alone, filling the screen; WebKit
     /// shows it in a window of its own (`WebView::owns_fullscreen_window`).
@@ -160,9 +167,10 @@ pub enum Event {
         message: String,
     },
     /// A download saving or paused: sent when it starts, while it saves, and when it pauses or
-    /// resumes. `total` is `None` while the size is unknown.
+    /// resumes. `total` is `None` while the size is unknown, `retry` where Try Again has nothing to load.
     DownloadProgress {
         id: u64,
+        retry: Option<Url>,
         path: PathBuf,
         done: u64,
         total: Option<u64>,
@@ -208,7 +216,63 @@ pub enum HiddenStep {
     Keep,
 }
 
+/// What an event of an extension's sign-in page (`identity.launchWebAuthFlow`) means for it.
+#[derive(Debug, PartialEq, Eq)]
+pub enum AuthStep {
+    /// The page's own: its address, title, load, certificate or address refused.
+    Pass,
+    /// The sign-in stays in its one page, which goes on at this address.
+    Load(Url),
+    /// Over: the extension hears where its page was headed, or that the user did not approve.
+    End(Option<Url>),
+    /// Refused, and the user hears why.
+    Notice(String),
+    /// Not for a sign-in; dropping it declines what it asks.
+    Ignore,
+}
+
 impl Event {
+    /// `stops` says which addresses end the sign-in and never load.
+    pub fn auth_step(&self, stops: impl Fn(&Url) -> bool) -> AuthStep {
+        use crate::nav_policy::popup_blocked_notice;
+        match self {
+            Event::AgentHeld(url) | Event::ShieldLevelChanged(url) | Event::RebuildForLink(url) | Event::OpenTab { url, .. } | Event::PeekLink(url, _) => {
+                if stops(url) {
+                    AuthStep::End(Some(url.clone()))
+                } else {
+                    AuthStep::Load(url.clone())
+                }
+            }
+            Event::Closed => AuthStep::End(None),
+            Event::Blocked { category: Some(category), .. } if category.warns() => AuthStep::End(None),
+            Event::Blocked { message, .. } | Event::DownloadFailed { id: None, message } if !message.is_empty() => AuthStep::Notice(message.clone()),
+            Event::PopupBlocked(url) => AuthStep::Notice(popup_blocked_notice(url.as_ref())),
+            Event::PopupOffered(url) => AuthStep::Notice(popup_blocked_notice(Some(url))),
+            Event::Loading(_)
+            | Event::Committed { .. }
+            | Event::Finished { .. }
+            | Event::TitleChanged(_)
+            | Event::UrlChanged { .. }
+            | Event::Failed { .. }
+            | Event::CertificateError { .. }
+            | Event::HttpsRefused(_)
+            | Event::WebEngineOutdated
+            | Event::Protected(..)
+            | Event::ContentProcessTerminated
+            | Event::LinkHovered(_) => AuthStep::Pass,
+            _ => AuthStep::Ignore,
+        }
+    }
+
+    /// Whether the shell answers it with a card over the page.
+    pub fn covers(&self) -> bool {
+        match self {
+            Event::Failed { code, .. } => !matches!(code, -999 | 102),
+            Event::Blocked { category, .. } => category.is_some(),
+            _ => matches!(self, Event::CertificateError { .. } | Event::HttpsRefused(_)),
+        }
+    }
+
     /// Whether this follows a download, which outlives the page and window it began in.
     pub fn is_download(&self) -> bool {
         matches!(self, Event::DownloadProgress { .. } | Event::DownloadFinished { .. } | Event::DownloadFailed { .. } | Event::DownloadCancelled(_))
@@ -227,5 +291,26 @@ impl Event {
             Event::Blocked { .. } | Event::AgentHeld(_) | Event::HttpsRefused(_) | Event::WebEngineRequired(_) if !committed => HiddenStep::Skip,
             _ => HiddenStep::Keep,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sign_in_stays_in_its_page_and_ends_at_its_redirect_or_a_warned_site() {
+        let url = |u: &str| Url::parse(u).unwrap();
+        let step = |e: Event| e.auth_step(|u| u.host_str() == Some("abc.chromiumapp.org"));
+        let back = url("https://abc.chromiumapp.org/cb?code=1");
+        for event in [Event::AgentHeld(back.clone()), Event::PeekLink(back.clone(), None), Event::RebuildForLink(back.clone())] {
+            assert_eq!(step(event), AuthStep::End(Some(back.clone())));
+        }
+        let next = url("https://auth.test/next");
+        assert_eq!(step(Event::OpenTab { url: next.clone(), from: None, background: false, split: false }), AuthStep::Load(next.clone()));
+        assert_eq!(step(Event::Closed), AuthStep::End(None));
+        assert!(matches!(step(Event::PopupBlocked(None)), AuthStep::Notice(_)));
+        assert_eq!(step(Event::TitleChanged("Sign in".into())), AuthStep::Pass);
+        assert_eq!(step(Event::DownloadCancelled(1)), AuthStep::Ignore, "it asks for nothing beside its page");
     }
 }

@@ -175,7 +175,7 @@ impl RuntimeCore {
         }
     }
 
-    #[cfg(any(target_os = "ios", target_os = "windows", test))]
+    #[cfg(any(target_os = "ios", target_os = "macos", target_os = "windows", test))]
     #[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
     #[inline]
     pub(crate) fn can_perform_edit_action(
@@ -195,6 +195,15 @@ impl RuntimeCore {
             | field_menu::EditAction::Undo
             | field_menu::EditAction::Redo => false,
         }
+    }
+
+    /// Whether the menu bar's Edit item for `action` can act. An element with keys of its own
+    /// (`El::on_key`) knows that itself, so its items stay on.
+    #[cfg(any(target_os = "macos", test))]
+    pub(crate) fn edit_item_enabled(&self, app: &mut dyn AppDriver, action: field_menu::EditAction) -> bool {
+        let own_keys = self.focused_input().is_none()
+            && self.focused_index().is_some_and(|i| self.tree.nodes[i].focus.key.is_some());
+        own_keys || self.can_perform_edit_action(app, action)
     }
 
     #[cfg(any(target_os = "ios", target_os = "windows", test))]

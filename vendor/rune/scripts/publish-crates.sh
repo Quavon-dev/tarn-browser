@@ -162,7 +162,6 @@ export CARGO_TARGET_DIR="$CARGO_TARGET_HOST"
 #   folder|repo_package|published_name|lib_name|license
 CRATES=(
   "crates/rune-motion|rune-motion|rune-ui-motion|rune_ui_motion|MIT"
-  "crates/rune-justify|rune-justify|rune-ui-justify|rune_ui_justify|MIT"
   "crates/procwatch|procwatch|rune-ui-procwatch|rune_ui_procwatch|MIT"
   "crates/rune-taffy|rune-taffy|rune-ui-taffy|rune_ui_taffy|MIT"
   "crates/rune-core|rune-core|rune-ui-core|rune_ui_core|MIT"

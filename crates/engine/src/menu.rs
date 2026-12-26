@@ -5,12 +5,13 @@ use std::cell::RefCell;
 use std::ptr::NonNull;
 
 use block2::RcBlock;
-use objc2::rc::Retained;
-use objc2::runtime::{AnyObject, NSObjectProtocol};
-use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+use objc2::ffi;
+use objc2::rc::{Retained, Weak};
+use objc2::runtime::{AnyObject, Imp, NSObjectProtocol, Sel};
+use objc2::{AnyThread, ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSApplication, NSColor, NSControlStateValueOn, NSEvent, NSEventMask, NSEventModifierFlags, NSFloatingWindowLevel, NSImage, NSImageSymbolConfiguration,
-    NSMenu, NSMenuItem,
+    NSApplication, NSColor, NSControlStateValueOn, NSEvent, NSEventMask, NSEventModifierFlags, NSEventType, NSFloatingWindowLevel, NSImage,
+    NSImageSymbolConfiguration, NSMenu, NSMenuItem, NSView,
 };
 use objc2_foundation::{NSArray, NSData, NSObject, NSPoint, NSSize, NSString, NSUserDefaults};
 
@@ -37,6 +38,20 @@ define_class!(
         }
     }
 );
+
+/// macOS 27.0 leaves an empty view in the menu bar and asks it for its `menuItem` once the pointer
+/// is over the bar, which ends the app. Every view answers "none" instead.
+pub fn keep_menu_bar_from_crashing() {
+    extern "C-unwind" fn none(_: &AnyObject, _: Sel) -> *mut AnyObject {
+        std::ptr::null_mut()
+    }
+    // SAFETY: `none` has the signature `@@:` states, and a class that defines `menuItem` itself
+    // keeps its own.
+    unsafe {
+        let none = std::mem::transmute::<extern "C-unwind" fn(&AnyObject, Sel) -> *mut AnyObject, Imp>(none);
+        ffi::class_addMethod(std::ptr::from_ref(NSView::class()).cast_mut(), sel!(menuItem), none, c"@@:".as_ptr());
+    }
+}
 
 /// Pops up `items` as a native menu in `host` at `at` (points from the top left, such as a
 /// button's lower left corner) or else at the mouse location, and calls `chosen` with the value
@@ -107,6 +122,12 @@ pub fn decorate(menu: &str, marks: &[Mark]) {
     };
     if let Some(submenu) = top.submenu() {
         mark_items(&submenu, &mut marks.iter().peekable());
+    }
+}
+
+pub fn bring_all_to_front() {
+    if let Some(mtm) = MainThreadMarker::new() {
+        NSApplication::sharedApplication(mtm).arrangeInFront(None);
     }
 }
 
@@ -282,7 +303,6 @@ pub struct EventMonitor(Retained<AnyObject>);
 
 impl EventMonitor {
     /// Shows `seen` each of the app's own events of `mask`, which go on unchanged.
-    #[cfg(feature = "chromium")]
     pub(crate) fn watching(mask: NSEventMask, seen: impl Fn(&NSEvent) + 'static) -> Option<Self> {
         let handler = RcBlock::new(move |event: NonNull<NSEvent>| -> *mut NSEvent {
             // SAFETY: AppKit passes a valid event for the duration of the handler.
@@ -299,6 +319,81 @@ impl Drop for EventMonitor {
         // SAFETY: the object was returned by `addLocalMonitorForEventsMatchingMask:handler:`.
         unsafe { NSEvent::removeMonitor(&self.0) };
     }
+}
+
+/// Calls `used` when the user clicks in `page` or types into it. A key with ⌘ is the shell's.
+pub(crate) fn on_page_use(page: &NSView, mask: NSEventMask, used: impl Fn() + 'static) -> Option<EventMonitor> {
+    let page = Weak::new(page);
+    let handler = RcBlock::new(move |event: NonNull<NSEvent>| -> *mut NSEvent {
+        // SAFETY: AppKit passes a valid event for the duration of the handler.
+        let e = unsafe { event.as_ref() };
+        if let Some(page) = page.load()
+            && let Some(window) = page.window().filter(|w| w.windowNumber() == e.windowNumber())
+        {
+            let target = if e.r#type() == NSEventType::KeyDown {
+                let typed = !e.modifierFlags().contains(NSEventModifierFlags::Command);
+                window.firstResponder().filter(|_| typed).and_then(|r| r.downcast::<NSView>().ok())
+            } else {
+                window.contentView().and_then(|v| v.hitTest(e.locationInWindow()))
+            };
+            if target.is_some_and(|t| t.isDescendantOf(&page)) {
+                used();
+            }
+        }
+        event.as_ptr()
+    });
+    // SAFETY: as in `Host::on_navigation_buttons`.
+    let monitor = unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(mask, &handler) }?;
+    Some(EventMonitor(monitor))
+}
+
+/// Whether an entry of `menu` that `reserved` names, or Quit, has the keys of `event`.
+fn has_keys(menu: &NSMenu, event: &NSEvent, reserved: &impl Fn(&str) -> bool) -> bool {
+    let chord = NSEventModifierFlags::Command | NSEventModifierFlags::Control | NSEventModifierFlags::Option | NSEventModifierFlags::Shift;
+    let held = event.modifierFlags() & chord;
+    // As the layout types it with ⌘, and by itself: ⌘⇧= is "+" and "=".
+    let typed = [event.characters(), event.charactersIgnoringModifiers(), event.charactersByApplyingModifiers(NSEventModifierFlags::empty())];
+    let typed = typed.map(|c| c.map(|c| c.to_string().to_lowercase()).unwrap_or_default());
+    (0..menu.numberOfItems()).filter_map(|i| menu.itemAtIndex(i)).any(|item| match item.submenu() {
+        Some(menu) => has_keys(&menu, event, reserved),
+        None => {
+            let key = item.keyEquivalent().to_string().to_lowercase();
+            !key.is_empty()
+                && item.keyEquivalentModifierMask() & chord == held
+                && typed.contains(&key)
+                && (item.action() == Some(sel!(terminate:)) || reserved(&item.title().to_string()))
+        }
+    })
+}
+
+/// Gives Quit, the menu entries `reserved` names, and ⌘ or ⌃ with a digit, their key presses before the
+/// page that has the keyboard, which could otherwise keep them. `has_keyboard` says whether the
+/// focused view is in a page. Every other key press, and each while an input method composes, goes
+/// to the page first.
+pub fn shortcuts_before(has_keyboard: impl Fn(&NSView) -> bool + 'static, reserved: impl Fn(&str) -> bool + 'static) -> Option<EventMonitor> {
+    let handler = RcBlock::new(move |event: NonNull<NSEvent>| -> *mut NSEvent {
+        // SAFETY: AppKit passes a valid event for the duration of the handler.
+        let e = unsafe { event.as_ref() };
+        let (command, control) = (NSEventModifierFlags::Command, NSEventModifierFlags::Control);
+        let held = e.modifierFlags() & (command | control | NSEventModifierFlags::Option | NSEventModifierFlags::Shift);
+        let Some(mtm) = MainThreadMarker::new().filter(|_| held.intersects(command | control)) else { return event.as_ptr() };
+        let window = e.window(mtm);
+        let focused = window.as_ref().and_then(|w| w.firstResponder()).and_then(|r| r.downcast::<NSView>().ok());
+        if !focused.is_some_and(|view| has_keyboard(&view) && !crate::page_view::composing(&view)) {
+            return event.as_ptr();
+        }
+        let digit = e.charactersIgnoringModifiers().is_some_and(|c| matches!(c.to_string().as_bytes(), [b'1'..=b'9']));
+        if digit && (held == command || held == control) {
+            if let Some(view) = window.and_then(|w| w.contentView()) {
+                view.keyDown(e);
+            }
+            return std::ptr::null_mut();
+        }
+        let menu = NSApplication::sharedApplication(mtm).mainMenu();
+        if menu.is_some_and(|menu| has_keys(&menu, e, &reserved) && menu.performKeyEquivalent(e)) { std::ptr::null_mut() } else { event.as_ptr() }
+    });
+    // SAFETY: as in `Host::on_navigation_buttons`.
+    unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::KeyDown, &handler) }.map(EventMonitor)
 }
 
 /// The character and flags the built-in keyboard sends for a caret or delete key, by key code.
@@ -567,4 +662,15 @@ fn a_rebuilt_caret_key_passes_through_unchanged_when_resent() {
         let resent = standard_caret_event(NonNull::new(rebuilt).expect("rebuilt event"));
         assert_eq!(resent, rebuilt, "WebKit resends an unhandled key by identity; rebuilding it again would send it to the page again");
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn any_view_can_be_asked_for_its_menu_item() {
+        keep_menu_bar_from_crashing();
+        assert!(NSView::class().instance_method(sel!(menuItem)).is_some());
+    }
 }

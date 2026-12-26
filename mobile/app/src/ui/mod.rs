@@ -21,6 +21,7 @@ mod menu;
 mod onboarding;
 mod page_history;
 mod panels;
+mod phone;
 mod prompt;
 mod quick_links;
 mod share;
@@ -119,6 +120,8 @@ pub struct Ui {
     changes: Signal<u64>,
     /// The page area's frame in the window.
     pub area: Signal<Bounds<Points>>,
+    /// The height of the bar under the page area, which the page runs beneath on glass.
+    pub bar: Signal<f32>,
     /// A pane header being dragged, and the pane it would swap with.
     pub dragging: Signal<Option<(TabKey, Option<TabKey>)>>,
     /// Over the page outside a split, whether a tab swiped out of the sidebar would join it on the left.
@@ -180,6 +183,15 @@ pub struct Ui {
     pub settings_folds: Signal<Vec<tarn_nsh_shared::panes::Fold>>,
     pub opener: Signal<Screen>,
     pub menu_page: Signal<MenuPage>,
+    /// The full sheet of the menu, the site card or Settings, opened from the phone's short one.
+    pub full: Signal<bool>,
+    /// Whether the phone's menu shows its themes.
+    pub theming: Signal<bool>,
+    /// The colour of each page's own background, as WebKit reports it.
+    pub tones: Signal<HashMap<TabKey, [f32; 3]>>,
+    /// Whether the system is dark, which pages follow while the chrome follows the page.
+    pub system_dark: Signal<bool>,
+    pub touches: tarn_nsh_shared::backdrop::Touches,
     pub settings_query: Signal<String>,
     pub setup: Signal<Option<onboarding::State>>,
     /// Moves when sync's state changes: a round ended, or sync was turned on or off.
@@ -191,6 +203,12 @@ impl Ui {
     pub fn read<T>(self, f: impl FnOnce(&AppShell) -> T) -> T {
         self.rev.get();
         SHELL.with(|s| f(s.borrow().as_ref().expect("the shell opens with the app")))
+    }
+
+    /// The scheme pages are told: the system's while the chrome follows the page in front.
+    pub fn pages_dark(self) -> bool {
+        let follows = phone::on(self) && self.read_data(|s| s.themes.appearance) == nsh_core::platform::Appearance::System;
+        if follows { self.system_dark.get() } else { self.read_data(|s| s.themes.dark) }
     }
 
     /// Reads what only the actions change, such as the profile's stored data, and not the pages' events.
@@ -222,6 +240,16 @@ impl Ui {
             if let Some(y) = e.data["y"].as_f64() {
                 gesture::scrolled(self, key, y as f32, e.data["end"].as_bool().unwrap_or(false));
                 gesture::scrolling(self, key);
+            }
+            return;
+        }
+        if &*e.name == "tone" {
+            let rgb = serde_json::from_value::<[f32; 3]>(e.data["rgb"].clone()).ok();
+            if self.tones.with_untracked(|t| t.get(&key) != rgb.as_ref()) {
+                self.tones.update(|t| {
+                    t.remove(&key);
+                    t.extend(rgb.map(|rgb| (key, rgb)));
+                });
             }
             return;
         }
@@ -338,6 +366,10 @@ impl Ui {
         }
         self.editing.set(false);
         self.new_tab.set(false);
+        if screen != self.screen.get_untracked() {
+            self.full.set(false);
+            self.theming.set(false);
+        }
         if screen != Screen::Tabs && self.renaming.with_untracked(Option::is_some) {
             self.renaming.set(None);
         }
@@ -501,16 +533,25 @@ impl Ui {
         if self.wide() { self.read(|s| s.pane_share(key)) } else { None }
     }
 
-    fn under_card(self) -> bool {
-        let screen = self.screen.get();
-        let prompted = screen == Screen::Browse && !self.editing.get() && self.read(|s| s.active_prompt().is_some() || s.external.is_some());
-        prompted || screen == Screen::Menu && menu::carded(self)
+    /// Whether the page in front waits on a question.
+    fn asked(self) -> bool {
+        self.page_screen() && self.read(|s| s.active_prompt().is_some() || s.external.is_some())
     }
 
-    fn browsing(self) -> bool {
+    fn under_card(self) -> bool {
+        let screen = self.screen.get();
+        self.asked() || screen == Screen::Menu && menu::carded(self) || phone::over_page(self)
+    }
+
+    /// Whether the screen in front leaves the page in view.
+    fn page_screen(self) -> bool {
         let screen = self.screen.get();
         (matches!(screen, Screen::Browse | Screen::Find | Screen::Share | Screen::PageHistory) || self.mac.get() && mac::owns(screen))
             && (!self.editing.get() || self.mac.get())
+    }
+
+    fn browsing(self) -> bool {
+        self.page_screen()
             && (!self.mac.get() || !self.switcher.with(|s| s.as_ref().is_some_and(|s| s.shown)))
             && self.read(|s| s.active_prompt().is_none() && s.external.is_none())
     }
@@ -605,13 +646,24 @@ fn dispatch(ui: Ui, effects: Vec<Effect>) {
     }
 }
 
+/// Whether the page fills the screen under the gestures bar's glass, as the system draws it.
+fn page_beneath(ui: Ui) -> bool {
+    ui.gesture.get() && Theme::liquid().is_some() && tarn_nsh_shared::glass::available()
+}
+
+fn page_top(ui: Ui) -> Points {
+    if phone::on(ui) { px(-safe_area().top.0) } else { px(0.) }
+}
+
 fn web_view(ui: Ui, item: ReadSignal<ViewProps>) -> impl IntoElement {
     let key = item.get_untracked().key;
     let handle = element_ref();
     VIEWS.with(|v| v.borrow_mut().insert(key, handle));
+    let beneath = move || page_beneath(ui) && ui.pane(key).is_none() && ui.page_drop.get().is_none() && devtools::fit(ui, key).is_none();
     let page = page_props(native("tarn.webview"), ui, move || item.get())
         .element_ref(&handle)
         .prop("pageScale", move || json!(devtools::fit(ui, key).map_or(1.0, |f| f.scale)))
+        .prop("covered", move || json!(if beneath() { ui.bar.get() } else { 0. }))
         .prop("active", move || {
             let shown = ui.pane(key).is_some();
             json!(ui.read(|s| (shown || s.model.active == Some(key)) && s.active_prompt().is_none() && s.external.is_none()))
@@ -640,6 +692,7 @@ fn web_view(ui: Ui, item: ReadSignal<ViewProps>) -> impl IntoElement {
                 Some(before) => s.absolute().left(relative(if before { 0.5 } else { 0. })).top(px(0.)).w(relative(0.5)).h(relative(1.)),
                 None => match devtools::fit(ui, key) {
                     Some(f) => s.absolute().left(px(f.x)).top(px(f.y)).w(px(f.width)).h(px(f.height)),
+                    None if beneath() => s.absolute().left(px(0.)).right(px(0.)).top(page_top(ui)).bottom(px(-ui.bar.get())),
                     None => s.flex_1(),
                 },
             },
@@ -647,7 +700,9 @@ fn web_view(ui: Ui, item: ReadSignal<ViewProps>) -> impl IntoElement {
         .style_when(
             move || {
                 !((ui.browsing() || ui.under_card()) && (ui.pane(key).is_some() || ui.read(|s| s.model.active == Some(key) && !s.active_url().is_empty())))
-                    || ui.read(|s| s.model.active == Some(key) && s.pages.get(&key).is_some_and(|p| p.cert.is_some() || p.https.is_some()))
+                    || ui.read(|s| {
+                        s.model.active == Some(key) && s.pages.get(&key).is_some_and(|p| p.cert.is_some() || p.https.is_some() || p.blocked.is_some())
+                    })
             },
             |s| s.hidden(),
         )
@@ -678,7 +733,8 @@ fn page_props(page: NativeView, ui: Ui, item: impl Fn() -> ViewProps + Copy + 's
         .prop("youtube", move || json!(item().youtube))
         .prop("certExceptions", move || engine::cert::Exception::list_to_json(&item().cert_exceptions))
         .prop("siteExceptions", move || json!(item().site_exceptions))
-        .prop("dark", move || json!(!Theme::is_light()))
+        .prop("blocking", move || item().blocking)
+        .prop("dark", move || json!(ui.pages_dark()))
         .prop("accent", move || {
             let accent = Theme::accent();
             json!([accent.r, accent.g, accent.b, accent.a])
@@ -974,7 +1030,7 @@ fn notice(ui: Ui) -> impl IntoElement {
 }
 
 fn start_shown(ui: Ui) -> bool {
-    ui.read(|s| s.active_url().is_empty()) && ui.read(|s| s.model.active).and_then(|a| ui.pane(a)).is_none() && ui.browsing()
+    ui.read(|s| s.active_url().is_empty()) && ui.read(|s| s.model.active).and_then(|a| ui.pane(a)).is_none() && (ui.browsing() || phone::over_page(ui))
 }
 
 fn logo(ui: Ui) -> impl Fn() -> ImageAsset {
@@ -995,7 +1051,7 @@ fn gesture_start(ui: Ui) -> impl IntoElement {
                 .flex_1()
                 .rises(rise)
                 .pointer_events(move || if start_shown(ui) { PointerEvents::Auto } else { PointerEvents::None })
-                .child(gesture::start(ui))
+                .child(dynamic(move || Some(if phone::on(ui) { phone::start(ui).into_element() } else { gesture::start(ui).into_element() })))
         },
     )
 }
@@ -1088,7 +1144,7 @@ fn search_card(ui: Ui) -> impl IntoElement {
 }
 
 fn back(ui: Ui) -> bool {
-    if ui.read(|s| s.active_prompt().is_some() || s.external.is_some()) {
+    if untracked(|| ui.asked()) {
         return true;
     }
     if ui.editing.get_untracked() {
@@ -1130,13 +1186,16 @@ fn back(ui: Ui) -> bool {
 pub fn App() -> impl IntoElement {
     engine::startup::mark("main");
     // Before the shell opens, so its first theme already knows whether glass can be drawn.
-    tarn_nsh_shared::glass::set_available(cfg!(target_os = "ios") && os_version().0 >= 26);
+    let glass = cfg!(target_os = "ios") && os_version().0 >= 26;
+    tarn_nsh_shared::glass::set_available(glass);
+    browser_core::theme_library::set_lake(glass && idiom() == nsh_core::platform::Idiom::Phone);
     tarn_nsh_shared::motion::set_from_origin(true);
     open_shell();
     let ui = Ui {
         rev: signal(0),
         changes: signal(0),
         area: signal(Bounds::default()),
+        bar: signal(0.),
         dragging: signal(None),
         page_drop: signal(None),
         picked: signal(None),
@@ -1172,7 +1231,7 @@ pub fn App() -> impl IntoElement {
         root: Owner::current(),
         page_overlay: signal(None),
         popovers: mac::popovers::Anchors::default(),
-        pointer: tarn_nsh_shared::request::pointer(prompt::RADIUS),
+        pointer: tarn_nsh_shared::request::pointer(),
         confirmations: tarn_nsh_shared::confirm::confirmations(),
         switcher: signal(None),
         chat: tarn_nsh_shared::assistant::Chat::new(),
@@ -1183,6 +1242,11 @@ pub fn App() -> impl IntoElement {
         settings_folds: signal(Vec::new()),
         opener: signal(Screen::Browse),
         menu_page: signal(MenuPage::Main),
+        full: signal(false),
+        theming: signal(false),
+        tones: signal(HashMap::new()),
+        system_dark: signal(untracked(dark)),
+        touches: tarn_nsh_shared::backdrop::Touches::new(),
         settings_query: signal(String::new()),
         setup: signal(None),
         synced: signal(0),
@@ -1197,6 +1261,33 @@ pub fn App() -> impl IntoElement {
             untracked(tarn_nsh_shared::extensions::close_store_sheet);
         }
     });
+    let tone = computed(move || phone::tone(ui));
+    let starts = computed(move || phone::starts(ui));
+    let start_tone = computed(move || phone::start_tone(ui));
+    let look = move || {
+        spawn(async move {
+            let Some(on) = crate::platform::system_dark().await else { return };
+            if on != ui.system_dark.get_untracked() {
+                ui.system_dark.set(on);
+            }
+        });
+    };
+    if glass {
+        effect(move || {
+            dark();
+            look();
+        });
+        set_interval(Duration::from_secs(1), move || {
+            if untracked(|| phone::on(ui) && lifecycle() == nsh_core::platform::Lifecycle::Active) {
+                look();
+            }
+        });
+    }
+    effect(move || {
+        let page = start_tone.get().or(tone.get());
+        let light = Theme::is_light();
+        untracked(|| Theme::set_matched(page.is_none_or(|t| (t == nsh_core::platform::Appearance::Light) == light)));
+    });
     let settings_open = std::cell::Cell::new(false);
     effect(move || {
         let open = ui.screen.get() == Screen::Settings && ui.settings_pane.get() == tarn_nsh_shared::panes::Pane::Appearance;
@@ -1205,7 +1296,10 @@ pub fn App() -> impl IntoElement {
         }
     });
     effect(move || {
-        let appearance = ui.read_data(|s| s.themes.appearance);
+        let chosen = ui.read_data(|s| s.themes.appearance);
+        let theme = if Theme::is_light() { nsh_core::platform::Appearance::Light } else { nsh_core::platform::Appearance::Dark };
+        let beneath = start_tone.get().or(tone.get());
+        let appearance = beneath.map_or(chosen, |seen| if ui.screen.get() == Screen::Tabs { theme } else { seen });
         let shown = if dark() { nsh_core::platform::Appearance::Dark } else { nsh_core::platform::Appearance::Light };
         untracked(|| {
             // NSH restyles Android's status bar only when this appearance changes, so a system switch passes through the shown one.
@@ -1216,10 +1310,12 @@ pub fn App() -> impl IntoElement {
         });
     });
     effect(move || {
-        let light = !dark();
+        let system = if phone::on(ui) { ui.system_dark.get() } else { dark() };
+        let light = tone.get().map_or(!system, |seen| seen == nsh_core::platform::Appearance::Light);
+        let start = starts.get();
         untracked(|| {
             ui.act(|s| {
-                s.follow_appearance(light);
+                s.follow_appearance(light, start);
                 Vec::new()
             })
         });
@@ -1381,6 +1477,7 @@ pub fn App() -> impl IntoElement {
         .font_family(Theme::font_family)
         .child(themed(|| view().absolute().inset_0().paint(Theme::backdrop())))
         .child(gesture::backdrop(ui))
+        .child(phone::ground(ui))
         .child(mac::frame(
             ui,
             move || when(move || !ui.gesture.get(), move || bars::top_bar(ui)),
@@ -1421,21 +1518,28 @@ pub fn App() -> impl IntoElement {
                 .child(gesture_start(ui))
                 .child(gesture::following(ui))
                 .child(devtools::json_page(ui))
-                .child(cert::page(ui))
+                .child(cert::error_page(ui))
                 .child(cert::https_page(ui))
                 .child(cert::warning_page(ui))
-                .child(bars::suggestions(ui))
+                .child(when(move || !phone::on(ui), move || bars::suggestions(ui)))
                 .child(prompt::prompt_panel(ui))
                 .child(panels::panel(ui))
                 .child(extensions::popup(ui))
                 .child(panels::sheets(ui))
+                .child(phone::cards(ui))
                 .child(menu::card(ui)),
             move || {
                 view()
+                    .on_layout(move |b: &Bounds<Points>| {
+                        if !ui.editing.get_untracked() {
+                            ui.bar.set(b.size.height.0);
+                        }
+                    })
                     .style_when(move || panels::typing_in_sheet(ui), |s| s.hidden())
                     .child(when(move || ui.gesture.get(), move || gesture::bottom(ui)).otherwise(move || bars::bottom_bar(ui)))
             },
         ))
+        .child(phone::layer(ui))
         .child(onboarding::tour_layer(ui))
         .child(share::share_sheet(ui))
         .child(page_history::sheet(ui))

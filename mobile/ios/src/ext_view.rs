@@ -138,7 +138,7 @@ pub(crate) fn install_scripts(built: &Built, mtm: MainThreadMarker) {
     // WebKit and run only in the shell's or the install's isolated world.
     unsafe {
         built.controller.removeAllUserScripts();
-        for script in tarn_scripts(built.youtube.as_deref(), built.level, &built.levels, mtm) {
+        for script in tarn_scripts(built.youtube.as_deref().filter(|_| built.filtered), built.level, &built.levels, mtm) {
             built.controller.addUserScript(&script);
         }
         if let Some(site) = &built.site_script {

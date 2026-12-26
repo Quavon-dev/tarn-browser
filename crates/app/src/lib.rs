@@ -23,6 +23,7 @@ mod ext_sources;
 mod extensions;
 mod filters;
 mod find_tabs;
+mod float;
 mod gestures;
 mod groups;
 mod haptics;
@@ -40,6 +41,7 @@ mod peek;
 mod prefs;
 mod profiles;
 mod qr;
+mod question;
 mod quick_links;
 mod reader;
 mod settings;
@@ -132,6 +134,7 @@ actions!(
         ToggleGlassDesign,
         NextSearchEffect,
         NextBackdrop,
+        ChangeTheme,
         OpenAppMenu
     ]
 );
@@ -174,6 +177,7 @@ pub(crate) fn command_action(command: browser_core::palette::Command) -> Option<
         C::SidebarChats => &ToggleSidebarChats,
         C::SidebarBookmarks => &ToggleSidebarBookmarks,
         C::FavoritesEverywhere => &ToggleFavoritesEverywhere,
+        C::ChangeTheme => &ChangeTheme,
         C::GlassDesign => &ToggleGlassDesign,
         C::NextSearchEffect => &NextSearchEffect,
         C::NextBackdrop => &NextBackdrop,
@@ -291,11 +295,24 @@ impl Browser {
         self.keep_spinning(window, cx);
         // A field that is dropped or no longer drawn keeps no focus path, and with it no action reaches the browser.
         let stranded = window.focused(cx).is_none();
-        if self.hidden_field_focused(window, cx) || (std::mem::take(&mut self.refocus) || stranded) && !self.overlay_open() && self.active_prompt().is_none() {
+        if self.hidden_field_focused(window, cx) || (std::mem::take(&mut self.refocus) || stranded) && !self.covered() && self.active_prompt().is_none() {
             window.focus(&self.focus_handle(cx));
         }
         let start = (self.command_mode.is_some() && !self.inline_editing()) || self.model.active.is_none();
-        let page = self.active_view().filter(|_| !start).and_then(|v| v.page_colour());
+        let warned = !start && self.shown_split().is_none() && self.active_page_warns();
+        let page = self.model.active.filter(|_| !start && !warned).and_then(|key| self.page_colour(key));
+        let tone = page.filter(|_| self.page_beneath() && self.shown_split().is_none()).map(browser_core::theme::reads_light);
+        let drawn = self.drawn_start();
+        let tone = if drawn { themes::backdrop_tone() } else { tone };
+        if self.in_front(window) {
+            themes::follow_page(tone, drawn, cx);
+        }
+        Theme::set_matched(tone.is_none_or(|light| light == Theme::is_light()));
+        if self.float.is_some_and(|card| !self.card_fits(card)) {
+            self.drop_float();
+        }
+        self.settle_float(window, cx);
+        let lake = float::show_lake(self, (start || warned) && themes::lake(), window, cx);
         let content = self.address.content.get();
         let on_screen = gpui::Bounds::new(window.bounds().origin + content.origin, content.size);
         ui::glass::set_page(window.window_handle().window_id(), page.map(|colour| (on_screen, colour)));
@@ -317,13 +334,16 @@ impl Browser {
                 .flex_none()
                 .flex()
                 .justify_end()
-                .child(timed(engine::startup::SIDEBAR_FRAME, || sidebar::render(self, window, cx)))
-                .when(shown < 1., |d| d.w(px((self.sidebar_width + sidebar::SIDEBAR_MARGIN) * shown)).overflow_hidden().opacity(shown))
+                .child(timed(engine::startup::SIDEBAR_FRAME, || match Theme::floats() {
+                    true => ui::glass::on_sheet(false, || sidebar::render(self, window, cx)).into_any_element(),
+                    false => sidebar::render(self, window, cx),
+                }))
+                .when(shown < 1., |d| d.w(px((self.sidebar_width + crate::sidebar::inset()) * shown)).overflow_hidden().opacity(shown))
         });
         if !self.page_fullscreen_holds() {
             self.leave_page_fullscreen(window);
         }
-        let side_panel = tarn_ext::side_panel(self, window, cx);
+        let side_panel = ui::glass::over_page_layer(!start && self.page_beneath(), || tarn_ext::side_panel(self, window, cx));
         if let Some(view) = self.active_view().filter(|v| self.page_fullscreen.is_on() && !v.owns_fullscreen_window()) {
             self.dock_side_panel(None);
             let page = canvas(
@@ -341,7 +361,12 @@ impl Browser {
             self.strip_width = gpui::px(0.);
             return root.bg(gpui::black()).child(page.size_full()).into_any_element();
         }
-        root.children(sidebar)
+        let beneath = !start && self.page_beneath();
+        let assistant = ui::glass::over_page_layer(beneath, || assistant::render(self, window, cx));
+        let above = beneath || drawn || (start || warned) && themes::lake();
+        root.children(lake)
+            .children(drawn.then(|| div().absolute().inset_0().child(self.start_backdrop.clone())))
+            .children(sidebar)
             .children(side_panel)
             .child(
                 div()
@@ -350,21 +375,33 @@ impl Browser {
                     .h_full()
                     .flex()
                     .flex_col()
-                    .child(timed("toolbar", || toolbar::render(self, cx)))
                     .map(|d| {
-                        if self.tab_placement == TabPlacement::Top {
-                            d.child(tab_strip::render(self, window, cx))
-                        } else {
+                        let bar = |b: &Browser, cx: &mut Context<Self>| timed("toolbar", || toolbar::render(b, cx));
+                        if self.tab_placement != TabPlacement::Top {
                             self.strip_revealed = None;
                             self.strip_width = gpui::px(0.);
-                            d
+                            return d.child(ui::glass::over_page_layer(above, || bar(self, cx)));
                         }
+                        if self.top_panel() {
+                            return d.child(ui::glass::on_sheet(false, || {
+                                let tabs = tab_strip::render(self, window, cx);
+                                let bar = bar(self, cx);
+                                float::top_panel(self, tabs, bar)
+                            }));
+                        }
+                        d.child(bar(self, cx)).child(tab_strip::render(self, window, cx))
                     })
-                    .child(timed("content", || content::render(self, window, cx)))
-                    .when(self.tab_placement == TabPlacement::Gestures, |d| d.child(tab_deck::render_bar(self, cx))),
+                    .child(timed("content", || ui::glass::over_page_layer(beneath && !self.overlay_open(), || content::render(self, window, cx))))
+                    .when(self.tab_placement == TabPlacement::Gestures, |d| {
+                        let floats = beneath || Theme::floats_drawn() || start && themes::floating_start();
+                        d.child(float::strip(floats, || tab_deck::render_bar(self, cx)))
+                    }),
             )
-            .children(assistant::render(self, window, cx))
+            .children(assistant)
             .child(watch)
+            .children(float::command(self, window, cx))
+            .children(question::over_page(self, window, cx))
+            .children(float::card(self, cx))
             .children(onboarding::tour_overlay(self, window, cx))
             .children(onboarding::intro_overlay(self, window, cx))
             .into_any_element()
@@ -398,13 +435,15 @@ impl Browser {
             }))
             .on_action(cx.listener(|b, _: &CloseOverlay, w, cx| {
                 if b.close_capture_overlay(cx) {
-                } else if b.overlay_open() {
+                } else if b.covered() {
                     b.dismiss_overlay(w, cx);
                 } else if b.active_prompt().is_some() {
                     b.dismiss_prompt(w, cx);
+                } else if question::asked(b).is_some() {
+                    b.resolve_external(false, cx);
                 } else if b.find_open {
                     b.close_find(w, cx);
-                } else {
+                } else if !b.dismiss_notice(cx) {
                     b.setup_escape(w, cx);
                 }
             }))
@@ -471,7 +510,7 @@ impl Browser {
             .on_action(cx.listener(|b, _: &OpenFile, w, cx| b.choose_file(w, cx)))
             .when(close_tab, |d| {
                 d.on_action(cx.listener(|b, _: &CloseTab, w, cx| {
-                    if b.card_open() {
+                    if b.card_open() || b.float.is_some() {
                         b.dismiss_overlay(w, cx);
                     } else if let Some(key) = b.model.active {
                         b.close_tab(key, w, cx);
@@ -604,6 +643,7 @@ impl Browser {
                 }
                 cx.defer(themes::changed);
             }))
+            .on_action(cx.listener(|b, _: &ChangeTheme, w, cx| b.change_theme(w, cx)))
             .on_action(cx.listener(|b, _: &NextBackdrop, _, cx| {
                 if let Err(e) = browser_core::theme_library::next_backdrop(&b.core.disk) {
                     b.show_toast_as(browser_core::toast::Tone::Warning, e, None, cx);
@@ -791,24 +831,12 @@ pub(crate) fn menus(dynamic: menubar::Dynamic) -> (Vec<Menu>, MenuMarks) {
     (all, dynamic.marks)
 }
 
-/// Panics abort (release builds and GPUI's AppKit callbacks), and an app started from Finder has
-/// no stderr, so the last panic is kept in the data folder (PRIVACY.md: crash reports stay local).
-/// Release backtraces are unsymbolized; the message and location still name the cause. The folder
-/// is never created here: one made before the container move would block that move for good.
-/// Only a literal message is kept: a formatted one may carry a page address (S8).
-fn record_panics(dir: std::path::PathBuf) {
-    let previous = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |info| {
-        let location = info.location().map(|l| l.to_string()).unwrap_or_default();
-        let message = info.payload().downcast_ref::<&'static str>().copied().unwrap_or("<formatted message left out>");
-        let report = format!("{}\npanicked at {location}:\n{message}\n{}", browser::now(), std::backtrace::Backtrace::force_capture());
-        std::fs::write(dir.join("last-panic.txt"), report).ok();
-        previous(info);
-    }));
-}
-
 /// Runs Tarn: a Chromium child process when CEF started this process as one, else the browser.
 pub fn run() {
+    if let Some(why) = browser_core::data_dir_refused() {
+        eprintln!("tarn: {why}");
+        std::process::exit(2);
+    }
     let args: Vec<String> = std::env::args().collect();
     if let Some(code) = browser_core::agent::cli::main(&args, &browser::data_dir()) {
         std::process::exit(code);
@@ -830,7 +858,7 @@ pub fn run() {
     #[cfg(windows)]
     let data_dir = browser::data_dir().to_string_lossy().into_owned();
     #[cfg(windows)]
-    if !engine::instance::claim(&data_dir, &browser::launch_urls(std::env::args().skip(1))) {
+    if !engine::instance::claim(&data_dir, &browser_core::incoming::launch_links(std::env::args().skip(1)).0) {
         return;
     }
     #[cfg(windows)]
@@ -838,7 +866,7 @@ pub fn run() {
     #[cfg(windows)]
     engine::refresh_browser_registration();
     engine::startup::mark("main");
-    record_panics(browser::data_dir());
+    browser_core::crash::record_panics(browser::data_dir());
     #[cfg(feature = "chromium")]
     engine::chromium::register_early_malloc_zone();
     engine::prepare_builtin_rules();
@@ -933,32 +961,4 @@ pub fn run() {
             bind_keys(cx, &shortcuts::keymap(&Default::default()));
         }
     });
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn panics_are_kept_in_the_data_folder() {
-        let dir = tempfile::tempdir().unwrap();
-        super::record_panics(dir.path().to_owned());
-        let caught = std::panic::catch_unwind(|| panic!("tab click went wrong"));
-        drop(std::panic::take_hook());
-        assert!(caught.is_err());
-        let report = std::fs::read_to_string(dir.path().join("last-panic.txt")).unwrap();
-        assert!(report.contains("tab click went wrong") && report.contains("lib.rs"), "{report}");
-        let url = url::Url::parse("https://bank.test/a?x=1").unwrap();
-        super::record_panics(dir.path().to_owned());
-        for message in [format!("{url} failed"), format!("no tab for {url:?}")] {
-            std::panic::catch_unwind(|| panic!("{message}")).ok();
-            let report = std::fs::read_to_string(dir.path().join("last-panic.txt")).unwrap();
-            assert!(!report.contains("bank.test") && report.contains("lib.rs"), "{report}");
-        }
-        drop(std::panic::take_hook());
-
-        let missing = dir.path().join("missing");
-        super::record_panics(missing.clone());
-        std::panic::catch_unwind(|| panic!("before the data folder exists")).ok();
-        drop(std::panic::take_hook());
-        assert!(!missing.exists(), "the hook created the data folder");
-    }
 }

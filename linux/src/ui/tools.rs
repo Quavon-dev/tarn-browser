@@ -4,25 +4,22 @@
 use std::time::{Duration, Instant};
 
 use browser_core::palette;
-use browser_core::toast::Countdown;
+use browser_core::toast::{ACTION_TIME, Countdown, TOAST_TIME};
 use nsh_core::file_dialog::{FileFilter, SaveDialog};
 use nsh_core::prelude::*;
 
-use super::{Panel, Ui, act, read, show};
+use super::{Panel, Ui, VOICE, act, read, show};
 use crate::browser::spaces::SpaceCommand;
 use crate::browser::{Browser, ToastAction};
 use crate::controls::{body, icon_button, label, pill, small};
 use crate::icons;
 use crate::shortcuts::Action;
-use crate::speech::{self, SPEEDS};
 use crate::theme::{ROW_HEIGHT, Theme};
 use nsh_core::{RevealOptions, ScrollAlignment};
 use store::TabKind;
 use tarn_nsh_shared::motion::Smooth;
 
-const TOAST_TIME: Duration = Duration::from_secs(5);
-/// A toast with a button stays longer, so there is time to reach it.
-const ACTION_TIME: Duration = Duration::from_secs(10);
+const SPEEDS: [f32; 5] = [1., 1.25, 1.5, 2., 0.75];
 /// How often a toast under the pointer checks whether the pointer left.
 const HOVER_CHECK: Duration = Duration::from_secs(1);
 /// How many command rows the field lists before a `>` list scrolls.
@@ -89,6 +86,7 @@ pub enum Command {
     SetPinnedUrl,
     SleepOthers,
     StopLoading,
+    ChangeTheme,
     GlassDesign,
     NextSearchEffect,
     NextBackdrop,
@@ -190,6 +188,7 @@ fn command_for(command: palette::Command) -> Option<Command> {
         C::NewWindow => Command::NewWindow,
         C::FullScreen => Command::FullScreen,
         C::StopLoading => Command::StopLoading,
+        C::ChangeTheme => Command::ChangeTheme,
         C::GlassDesign => Command::GlassDesign,
         C::NextSearchEffect => Command::NextSearchEffect,
         C::NextBackdrop => Command::NextBackdrop,
@@ -426,6 +425,10 @@ pub fn run(ui: Ui, command: Command) {
         Command::NewWindow => super::new_window(ui),
         Command::FullScreen => act(ui, Browser::toggle_full_screen),
         Command::StopLoading => act(ui, Browser::stop),
+        Command::ChangeTheme => {
+            ui.settings_pane.set(tarn_nsh_shared::panes::Pane::Appearance);
+            show(ui, Panel::Settings);
+        }
         Command::GlassDesign => {
             act(ui, Browser::toggle_glass_design);
             super::themes_changed();
@@ -943,7 +946,7 @@ pub fn reader_view(ui: Ui) -> AnyElement {
                         width,
                         move |ix| ui.reader_width.set(ix),
                     ));
-                if speech::available() {
+                if engine::speech::available() {
                     let (full, key) = (reader.text(), reader.key);
                     let label = match (speaking, paused) {
                         (false, _) => "Read Aloud",
@@ -954,13 +957,13 @@ pub fn reader_view(ui: Ui) -> AnyElement {
                         .child(pill(label, move || {
                             let from = match (ui.speaking.get_untracked(), ui.speech_paused.get_untracked()) {
                                 (true, None) => {
-                                    ui.speech_paused.set(Some((key, speech::heard())));
-                                    return speech::stop();
+                                    ui.speech_paused.set(Some((key, VOICE.heard())));
+                                    return VOICE.stop();
                                 }
                                 (_, paused) => paused.filter(|(k, _)| *k == key).map_or(0, |(_, at)| at),
                             };
                             ui.speech_paused.set(None);
-                            if speech::speak(&full, from, SPEEDS[ui.reader_speed.get_untracked()]) {
+                            if VOICE.speak_from(&full, from, SPEEDS[ui.reader_speed.get_untracked()]) {
                                 ui.speaking.set(true);
                             } else {
                                 ui.speaking.set(false);
@@ -1007,7 +1010,7 @@ pub fn reader_view(ui: Ui) -> AnyElement {
 }
 
 fn stop_reading(ui: Ui) {
-    speech::stop();
+    VOICE.stop();
     ui.speaking.set(false);
     ui.speech_paused.set(None);
 }

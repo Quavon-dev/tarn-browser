@@ -85,6 +85,7 @@ final class TarnWebView implements NshComponent {
     private static final int MAX_ZOOM = 300;
     private static final long POPUP_WAIT_MS = 5_000;
     private static final int POPUP_BURST = Native.popupBurst();
+    private static final int PROMPT_BURST = Native.promptBurst();
     private static final int DOWNLOAD_BURST = Native.downloadBurst();
     private static final int HISTORY_SHOWN = Native.historyShown();
     private static final long BURST_WINDOW_MS = Native.burstWindowMs();
@@ -100,6 +101,8 @@ final class TarnWebView implements NshComponent {
     private static final List<Map<String, Object>> UNSENT = new ArrayList<>();
 
     private final ArrayDeque<Long> popups = new ArrayDeque<>();
+    private final ArrayDeque<Long> popupNotices = new ArrayDeque<>();
+    private final ArrayDeque<Long> framePrompts = new ArrayDeque<>();
     private final ArrayDeque<Long> downloads = new ArrayDeque<>();
     private final Map<String, Integer> authAttempts = new HashMap<>();
 
@@ -1080,7 +1083,7 @@ final class TarnWebView implements NshComponent {
     /** A pop-up or a link the user opened in a new tab, beside the page with {@code split} or in a peek, after the pop-up checks. */
     private void openPopup(String url, boolean link, boolean split, boolean byPage, boolean peek) {
         Page from = top;
-        if (url == null || destroyed || !passesNavPolicy(url, Native.POPUP, from == null ? null : from.url())) return;
+        if (url == null || destroyed || !passesNavPolicy(url, Native.POPUP)) return;
         if (isWeb(url) && Native.intoPrivateNetwork(url, from == null ? null : from.url(), false,
                 Math.max(levelFor(url), viewLevel))) {
             refusedUrl = url;
@@ -1255,7 +1258,7 @@ final class TarnWebView implements NshComponent {
         refusedUrl = null;
         if (opener == null && storeLink(target)) return;
         boolean fileLoad = file && opener == null && isFile(target);
-        if (!passesNavPolicy(target, fileLoad ? Native.FILE_OPEN : opener == null ? Native.TYPED : Native.POPUP, opener)) return;
+        if (!passesNavPolicy(target, fileLoad ? Native.FILE_OPEN : opener == null ? Native.TYPED : Native.POPUP)) return;
         if (listed(target, true, false)) return;
         int site = levelFor(target);
         if (opener != null && isWeb(target) && Native.intoPrivateNetwork(target, opener, false, site)) {
@@ -1335,10 +1338,11 @@ final class TarnWebView implements NshComponent {
         }
     }
 
-    private boolean passesNavPolicy(String target, int source, String from) {
+    private boolean passesNavPolicy(String target, int source) {
         int decision = Native.decide(target, source);
         if (decision == Native.PROMPT) {
-            emit("external", "url", target, "origin", origin(from));
+            // WebView does not say which frame or window started it, so the question names none.
+            emit("external", "url", target, "origin", "");
             return false;
         }
         if (decision != Native.ALLOW) {
@@ -1377,7 +1381,7 @@ final class TarnWebView implements NshComponent {
     private boolean pageNavigation(String target, boolean redirect) {
         Page current = top;
         String from = redirect ? origin() : current == null ? null : current.url();
-        if (!passesNavPolicy(target, Native.LINK, from)) return false;
+        if (!passesNavPolicy(target, Native.LINK)) return false;
         if (listed(target, false, false)) return false;
         int site = levelFor(target);
         int action = Native.levelAction(target, site, viewLevel, false);
@@ -1597,13 +1601,15 @@ final class TarnWebView implements NshComponent {
         if (next != null && url.equals(next.url())) endNavigation();
         if (authRedirect != null || browse) return;
         Page page = top;
+        // A pop-up's download comes before its first page, so its opener's page stands in.
+        String from = page != null ? page.url() : next == null ? null : next.from();
         String cookies = null;
         CookieManager manager = profileName == null ? null : Stores.cookies(profileName);
         String host = Uri.parse(url).getHost();
-        boolean sameHost = page != null && host != null && host.equalsIgnoreCase(Uri.parse(page.url()).getHost());
+        boolean sameHost = from != null && host != null && host.equalsIgnoreCase(Uri.parse(from).getHost());
         if (manager != null && isWeb(url) && sameHost) cookies = manager.getCookie(url);
         Downloads.Request request = new Downloads.Request(url, userAgent, disposition, mime,
-                page == null ? null : page.url(), page == null ? level : page.level(), cookies, null, 0, null);
+                from, page == null ? level : page.level(), cookies, null, 0, null);
         // Refused non-web downloads fail in Downloads.start without using the tab's budget.
         boolean admitted = !isWeb(url) || admit(downloads, DOWNLOAD_BURST, SystemClock.elapsedRealtime());
         Downloads.start(context.getContext(), admitted, request, sortDownloads, data -> {
@@ -1612,6 +1618,7 @@ final class TarnWebView implements NshComponent {
                 data.put("quarantined", false);
             }
             deliver(this, data);
+            if (page == null && Set.of("started", "failed").contains(data.get("state"))) emit("onlyDownloaded");
         });
     }
 
@@ -1821,6 +1828,11 @@ final class TarnWebView implements NshComponent {
             String target = request.getUrl().toString();
             if (authStopped(target, request.isForMainFrame())) return true;
             if (request.isForMainFrame() && browseRefuses(target)) return true;
+            if (!request.isForMainFrame() && Native.frameExternal(target, request.hasGesture())) {
+                // WebView does not name the frame that started it, so the question names none.
+                if (!browse && admit(framePrompts, PROMPT_BURST, SystemClock.elapsedRealtime())) emit("external", "url", target, "origin", "");
+                return true;
+            }
             if (!request.isForMainFrame()) return isWeb(target) && Native.listed(target, false, siteExceptions) != null;
             if (!request.isRedirect() && request.hasGesture() && storeLink(target)) return true;
             return !pageNavigation(target, request.isRedirect());
@@ -2207,6 +2219,7 @@ final class TarnWebView implements NshComponent {
             if (!admitPopup(SystemClock.elapsedRealtime())) {
                 Page page = top;
                 if (page != null) emit("shielded", "kind", "popup", "url", page.url());
+                if (admit(popupNotices, 1, SystemClock.elapsedRealtime())) emit("blocked", "url", "", "reason", "popup_limit", "popup", true);
                 Hooks.log("popup over the burst limit refused");
                 return false;
             }

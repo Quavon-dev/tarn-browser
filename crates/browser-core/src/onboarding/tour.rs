@@ -10,9 +10,8 @@ use store::Store;
 
 use super::glide;
 use super::import_step::{self, Kind};
-use super::{Choices, Client, Flow, Follow, Source, Step, Target};
+use super::{Choices, Client, Flow, Follow, Source, Step, TabKeys, Target};
 use crate::layout::TabPlacement;
-use crate::shortcuts::Keystrokes;
 use crate::theme::{Scheme, Selection, ThemeRef};
 use crate::theme_library::{self, Tint};
 
@@ -351,6 +350,91 @@ pub const SAMPLE_PAGE: [Block; 8] = [
     Block::Paragraph("Scientists credit stricter rules on run-off, and a decade of quieter summers."),
 ];
 
+/// The sample page's sides, as `article_svg` draws it.
+pub const ARTICLE: (u32, u32) = (420, 400);
+
+/// The sample article as SVG at `gone`, how far each blocked block has left, from 0 to 1.
+pub fn article_svg(gone: [f32; 2]) -> String {
+    let (w, h) = ARTICLE;
+    let esc = |t: &str| t.replace('&', "&amp;").replace('<', "&lt;");
+    let mut out = format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}"><defs><clipPath id="page"><rect width="{w}" height="{h}" rx="14"/></clipPath><pattern id="stripes" width="16" height="16" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="8" height="16" fill="#eceae6"/><rect x="8" width="8" height="16" fill="#e6e3de"/></pattern><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">{}</linearGradient></defs><g clip-path="url(#page)"><rect width="{w}" height="{h}" fill="#fbfaf8"/><rect y="33" width="{w}" height="1" fill="#eeeeee"/>"##,
+        SAMPLE_PICTURE.iter().map(|(at, c)| format!(r##"<stop offset="{at}" stop-color="#{c:06x}"/>"##)).collect::<String>()
+    );
+    for ix in 0..3 {
+        out += &format!(r##"<circle cx="{}" cy="17" r="3.5" fill="#e3e1dd"/>"##, 15.5 + ix as f32 * 13.);
+    }
+    let host_w = SAMPLE_HOST.len() as f32 * 5.6 + 20.;
+    out += &format!(
+        r##"<rect x="61" y="7.5" width="{host_w}" height="19" rx="6" fill="#f1efeb"/><text x="71" y="21" font-family="SF Pro Text, Helvetica Neue, sans-serif" font-size="11" fill="#8a93a0">{}</text>"##,
+        SAMPLE_HOST
+    );
+    let wrap = |text: &str, per_line: usize| {
+        let mut lines: Vec<String> = vec![String::new()];
+        for word in text.split(' ') {
+            let line = lines.last_mut().expect("one line at least");
+            if !line.is_empty() && line.len() + 1 + word.len() > per_line {
+                lines.push(word.to_owned());
+            } else {
+                if !line.is_empty() {
+                    line.push(' ');
+                }
+                line.push_str(word);
+            }
+        }
+        lines
+    };
+    let serif = "New York, Georgia, serif";
+    let (mut y, mut gap, mut blocked) = (54., 0., 0);
+    for block in SAMPLE_PAGE {
+        match block {
+            Block::Picture { height } => {
+                out += &format!(r##"<rect x="24" y="{y}" width="372" height="{height}" rx="8" fill="url(#sky)"/>"##);
+                y += f32::from(height);
+                gap = 14.;
+            }
+            Block::Title(text) => {
+                y += gap;
+                for line in wrap(text, 31) {
+                    out += &format!(
+                        r##"<text x="24" y="{}" font-family="{serif}" font-size="22" font-weight="bold" fill="#1d2430">{}</text>"##,
+                        y + 20.,
+                        esc(&line)
+                    );
+                    y += 26.4;
+                }
+                gap = 10.;
+            }
+            Block::Paragraph(text) => {
+                y += gap;
+                for line in wrap(text, 62) {
+                    out += &format!(r##"<text x="24" y="{}" font-family="{serif}" font-size="12.5" fill="#4a5260">{}</text>"##, y + 14.5, esc(&line));
+                    y += 20.;
+                }
+                gap = 9.;
+            }
+            Block::Blocked { marker, height } => {
+                let t = gone[blocked.min(1)];
+                blocked += 1;
+                let eased = glide::ease_in_out(t);
+                let margin = 12. * (1. - eased);
+                y += gap.max(margin);
+                let shown = f32::from(height) * (1. - eased);
+                let opacity = (1. - t / (0.5 / 0.7)).max(0.);
+                if shown > 0.5 {
+                    out += &format!(
+                        r##"<g opacity="{opacity}"><svg x="24" y="{y}" width="372" height="{shown}"><rect width="372" height="{shown}" rx="8" fill="url(#stripes)"/><text x="186" y="{}" text-anchor="middle" font-family="SF Pro Text, Helvetica Neue, sans-serif" font-size="10" font-weight="bold" letter-spacing="1.2" fill="#000000" fill-opacity="0.35">{marker}</text></svg></g>"##,
+                        f32::from(height) / 2. + 3.5 - (f32::from(height) - shown) / 2.
+                    );
+                }
+                y += shown;
+                gap = margin;
+            }
+        }
+    }
+    out + "</g></svg>"
+}
+
 impl Flow {
     /// The tour scene showing; `None` once setup shows every detail.
     pub fn scene(&self) -> Option<Scene> {
@@ -364,7 +448,7 @@ impl Flow {
     }
 
     /// Jumps to `scene`, as a progress dot does.
-    pub fn go<K: Keystrokes>(&mut self, t: &Target<K>, scene: Scene) {
+    pub fn go<K: TabKeys>(&mut self, t: &Target<K>, scene: Scene) {
         self.sync_shield(t);
         self.scene = Some(scene);
         self.moved(t, 0);
@@ -372,7 +456,7 @@ impl Flow {
 
     /// Picks the browser to come from; another one asks again. While an import runs the pick
     /// stays, so the counts shown are the picked browser's.
-    pub fn pick_source<K: Keystrokes>(&mut self, t: &Target<K>, source: Source) -> Follow {
+    pub fn pick_source<K: TabKeys>(&mut self, t: &Target<K>, source: Source) -> Follow {
         if !self.can_pick_source() {
             return Follow::default();
         }
@@ -380,6 +464,18 @@ impl Flow {
             self.bring = Bring::Unasked;
         }
         self.choose(t, |c| c.pick_source(source))
+    }
+
+    /// "Match system" beside the looks: the themes chosen before the scene, taking turns with the
+    /// system's appearance.
+    pub fn match_system<K: TabKeys>(&mut self, t: &Target<K>) -> Follow {
+        let tint = self.entered.tint.clone();
+        let mut follow = self.choose(t, |c| (c.look, c.tint) = (None, tint));
+        if follow.error.is_none() && !Selection::load(t.store).match_system {
+            follow.theme = true;
+            follow.error = theme_library::set_match_system(t.store, true).err();
+        }
+        follow
     }
 
     fn can_pick_source(&self) -> bool {
@@ -410,7 +506,7 @@ impl Flow {
     }
 
     /// "Start fresh instead": Tarn's own layout, nothing imported, on to the looks.
-    pub fn start_fresh<K: Keystrokes>(&mut self, t: &Target<K>) -> Follow {
+    pub fn start_fresh<K: TabKeys>(&mut self, t: &Target<K>) -> Follow {
         if !self.can_pick_source() {
             return Follow::default();
         }
@@ -455,20 +551,20 @@ impl Flow {
     }
 
     /// Ends setup with every choice kept; each scene wrote its own as it was picked.
-    pub fn start_browsing<K: Keystrokes>(&mut self, t: &Target<K>) -> Follow {
+    pub fn start_browsing<K: TabKeys>(&mut self, t: &Target<K>) -> Follow {
         self.sync_shield(t);
         self.close(t)
     }
 
     /// Leaves the tour for the step setup, which asks only what the tour did not.
-    pub fn every_detail<K: Keystrokes>(&mut self, t: &Target<K>) {
+    pub fn every_detail<K: TabKeys>(&mut self, t: &Target<K>) {
         self.sync_shield(t);
         self.scene = None;
         self.rebuild_steps();
         self.moved(t, 0);
     }
 
-    pub(super) fn next_scene<K: Keystrokes>(&mut self, t: &Target<K>, scene: Scene) -> Follow {
+    pub(super) fn next_scene<K: TabKeys>(&mut self, t: &Target<K>, scene: Scene) -> Follow {
         match Scene::ALL.get(scene.index() + 1) {
             Some(next) => {
                 self.go(t, *next);
@@ -480,7 +576,7 @@ impl Flow {
 
     /// Writes what the scene changed since `before`. Shield is left to the shell, whose path asks
     /// before Lockdown wipes site data.
-    fn write_scene<K: Keystrokes>(&self, t: &Target<K>, before: &Choices) -> Follow {
+    fn write_scene<K: TabKeys>(&self, t: &Target<K>, before: &Choices) -> Follow {
         let mut follow = Follow::default();
         let c = &self.choices;
         let mut written = Ok(());
@@ -500,6 +596,9 @@ impl Flow {
                 }
             });
         }
+        if c.engine != before.engine {
+            written = written.and(c.write(t, Step::Search, self.client, &mut follow));
+        }
         if c.shield != before.shield {
             written = written.and(c.write(t, Step::Shield, self.client, &mut follow));
         }
@@ -509,7 +608,7 @@ impl Flow {
         follow
     }
 
-    pub(super) fn choose_in_scene<K: Keystrokes>(&mut self, t: &Target<K>, before: &Choices) -> Follow {
+    pub(super) fn choose_in_scene<K: TabKeys>(&mut self, t: &Target<K>, before: &Choices) -> Follow {
         let follow = self.write_scene(t, before);
         if follow.error.is_some() {
             self.reload(t);
@@ -519,11 +618,11 @@ impl Flow {
     }
 
     /// Skip (Esc): the scene goes back to how it was when it opened, then setup ends.
-    pub(super) fn skip_tour<K: Keystrokes>(&mut self, t: &Target<K>) -> Follow {
+    pub(super) fn skip_tour<K: TabKeys>(&mut self, t: &Target<K>) -> Follow {
         self.sync_shield(t);
         self.entered.shield = self.choices.shield;
         let staged = std::mem::replace(&mut self.choices, self.entered.clone());
-        let picked = staged.look != self.entered.look;
+        let picked = staged.look != self.entered.look || Selection::load(t.store) != self.colours_before.0;
         self.choices.look = staged.look;
         let mut follow = self.write_scene(t, &staged);
         self.choices.look = self.entered.look;
@@ -770,10 +869,47 @@ mod tests {
     }
 
     #[test]
+    fn the_sample_article_loses_its_blocks() {
+        let (before, after) = (article_svg([0.; 2]), article_svg([1.; 2]));
+        assert!(before.contains("ADVERTISEMENT") && before.contains("SPONSORED"));
+        assert!(!after.contains("ADVERTISEMENT") && !after.contains("SPONSORED"));
+        assert!(after.contains(SAMPLE_HOST));
+    }
+
+    #[test]
     fn the_sample_page_stops_a_fixed_count_per_level() {
         assert_eq!([ShieldLevel::Standard, ShieldLevel::Strict, ShieldLevel::Lockdown].map(sample_stopped), [47, 61, 74]);
         assert_eq!(SAMPLE_PAGE.iter().filter(|b| matches!(b, Block::Blocked { .. })).count(), 2);
         assert_eq!(SAMPLE_LABEL, "trackers stopped on this sample page");
+    }
+
+    #[test]
+    fn match_system_follows_it_again_and_skip_undoes_that_and_the_engine() {
+        let store = Store::open_in_memory().unwrap();
+        let (t, mut f) = tour(&store, Client::Desktop);
+        f.go(&t, Scene::Look);
+        f.choose(&t, |c| c.pick_look(Look::Dusk));
+        assert!(!Selection::load(&store).match_system && theme_library::your_colours_active(&store));
+        assert!(f.match_system(&t).theme);
+        assert_eq!(Selection::load(&store), Selection { dark: ThemeRef::DARK, light: ThemeRef::LIGHT, match_system: true });
+        assert_eq!((f.choices.look, f.choices.tint.clone()), (None, None));
+
+        f.choose(&t, |c| c.pick_look(Look::Daylight));
+        f.go(&t, Scene::Look);
+        assert!(f.match_system(&t).theme);
+        assert_eq!(Selection::load(&store), Selection { dark: ThemeRef::DARK, light: ThemeRef::LIGHT, match_system: true });
+        f.go(&t, Scene::Shield);
+        assert_eq!(f.choose(&t, |c| c.engine = 3), Follow::default());
+        let engine = || store.setting(&crate::command::engine_key(false, t.profile)).unwrap();
+        assert_eq!(engine().as_deref(), Some(crate::command::ENGINES[3].name));
+        f.skip(&t);
+        assert_eq!(engine().as_deref(), Some(crate::command::ENGINES[0].name));
+
+        theme_library::set_match_system(&store, false).unwrap();
+        let mut f = Flow::new(&t, Client::Desktop, Vec::new(), false);
+        f.go(&t, Scene::Look);
+        f.match_system(&t);
+        assert!(f.skip(&t).theme && !Selection::load(&store).match_system);
     }
 
     #[test]

@@ -164,10 +164,10 @@ fn a_hand_off_names_the_page_that_asked_and_none_for_a_typed_one() {
     finish(&mut shell, "https://news.test/", "News");
     let key = active(&shell);
     shell.event(key, "external", &json!({ "url": "mailto:a@example.com", "origin": "https://news.test" }), 1);
-    assert_eq!(shell.external_origin, "https://news.test");
+    assert_eq!(shell.external_origin.as_deref(), Some("https://news.test"));
     shell.confirm_external(false);
     shell.navigate("mailto:b@example.com");
-    assert_eq!(shell.external_origin, "", "the user typed it");
+    assert_eq!(shell.external_origin, None, "the user typed it");
 }
 
 #[test]
@@ -342,6 +342,33 @@ fn space_drafts_create_edit_and_add_a_profile_only_when_saved() {
     let names: Vec<(String, String)> = shell.spaces().into_iter().map(|s| (s.name, s.profile)).collect();
     assert_eq!(names, [("Home".into(), "Personal".into()), ("Code".into(), "Personal".into()), ("Space 3".into(), "Banking".into())]);
     assert_eq!(shell.model.current_space().map(|s| s.space.name.as_str()), Some("Space 3"));
+}
+
+#[test]
+fn a_paused_site_and_its_pop_up_rule_reach_the_component_and_can_be_taken_back() {
+    use engine::nav_policy::PopupRule;
+    let (_dir, mut shell) = open();
+    let none = json!({ "paused": [], "exceptions": [], "popups": {} });
+    shell.set_site_paused(true);
+    assert_eq!(shell.views()[0].blocking, none, "a start page has no site to pause");
+    shell.navigate("https://news.test/");
+    finish(&mut shell, "https://news.test/a", "News");
+    shell.set_site_paused(true);
+    shell.set_site_popups(PopupRule::Allow);
+    assert!(shell.site_paused());
+    assert_eq!(shell.paused_sites(), ["news.test"]);
+    assert_eq!(shell.site_popups(), PopupRule::Allow);
+    assert_eq!(shell.views()[0].blocking, json!({ "paused": ["news.test"], "exceptions": [], "popups": { "https://news.test": "allow" } }));
+    shell.set_site_paused(false);
+    shell.set_site_popups(PopupRule::Default);
+    assert_eq!(shell.views()[0].blocking, none);
+}
+
+#[test]
+fn typed_words_are_searched_and_addresses_opened() {
+    let (_dir, shell) = open();
+    assert!(shell.searches("mountain lake") && shell.searches("tarn"));
+    assert!(!shell.searches("news.test/a") && !shell.searches("https://news.test") && !shell.searches(" "));
 }
 
 #[test]
@@ -1036,6 +1063,26 @@ fn a_page_that_has_not_committed_opens_no_popup() {
     let key = active(&shell);
     shell.event(key, "popup", &json!({ "url": "https://public.test/redirect" }), 1);
     assert_eq!(shell.tab_count(), 1);
+}
+
+#[test]
+fn only_a_page_that_loaded_over_https_is_called_secure() {
+    let (_dir, mut shell) = open();
+    shell.navigate("http://plain.test/");
+    finish(&mut shell, "http://plain.test/", "");
+    assert!(!shell.page_secure());
+    shell.navigate("https://down.test/");
+    let key = active(&shell);
+    assert!(!shell.page_secure(), "still loading over the page before it");
+    shell.event(key, "failed", &json!({ "url": "https://down.test/", "message": "offline" }), 3);
+    assert!(!shell.page_secure());
+    shell.pages.get_mut(&key).unwrap().error = None;
+    assert!(!shell.page_secure(), "a dismissed error leaves the page before it");
+    shell.navigate("https://up.test/");
+    finish(&mut shell, "https://up.test/", "");
+    assert!(shell.page_secure());
+    shell.event(key, "finished", &json!({ "url": "https://up.test/#a", "title": "" }), 4);
+    assert!(shell.page_secure());
 }
 
 #[test]
@@ -1929,6 +1976,9 @@ fn a_peeked_link_shows_in_the_openers_profile_and_open_in_tab_loads_it_as_a_link
     assert_eq!(shell.peek_event("pullReload", &Value::Null), vec![("reload", Value::Null)]);
     shell.peek_event("popup", &json!({ "url": "https://ads.test/", "link": false, "page": true }));
     assert_eq!((shell.tab_count(), shell.peek.is_some()), (1, true), "a window the peeked page opens on its own does not open");
+    shell.notice = None;
+    shell.peek_event("blocked", &json!({ "url": "", "reason": "popup_limit", "popup": true }));
+    assert_eq!(shell.notice.take(), Some(engine::nav_policy::popup_blocked_notice(None)), "a refused pop-up says so");
     shell.peek_event("popup", &json!({ "url": "https://docs.test/c", "link": true, "peek": true }));
     let load = shell.peek_view().and_then(|v| v.load).unwrap();
     assert_eq!((load.url.as_str(), load.opener.as_deref()), ("https://docs.test/c", Some("https://docs.test/b")), "a peek from the peek loads in it");

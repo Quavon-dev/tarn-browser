@@ -24,21 +24,47 @@ pub fn rect(b: &Bounds<Points>) -> Rect {
     Rect::new(b.origin.x.0, b.origin.y.0, b.size.width.0, b.size.height.0)
 }
 
+/// The pointer and the last tap a backdrop reacts to, in its own coordinates.
+#[derive(Clone, Copy)]
+pub struct Touches {
+    pointer: Signal<Option<(f32, f32)>>,
+    click: Signal<Option<((f32, f32), Instant)>>,
+}
+
+impl Touches {
+    pub fn new() -> Self {
+        Touches { pointer: signal(None), click: signal(None) }
+    }
+}
+
+impl Default for Touches {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+pub fn takes_input() -> bool {
+    Theme::scene().takes_input(crate::motion::reduced())
+}
+
 /// The theme's backdrop over the whole parent, with the start card at `card` in the same coordinates.
 pub fn backdrop(card: impl Fn() -> Rect + Copy + 'static) -> View {
+    let touches = Touches::new();
+    behind(card, touches).child(themed(move || takes_input().then(|| catcher(touches))))
+}
+
+/// `backdrop` where other views cover it: `catcher`, laid over them, passes it its touches.
+pub fn behind(card: impl Fn() -> Rect + Copy + 'static, touches: Touches) -> View {
     let kept = Rc::new(RefCell::new(None::<Rc<RefCell<Stage>>>));
     view().absolute().inset_0().pointer_events(PointerEvents::BoxNone).child(themed(move || {
         let scene = Theme::scene();
-        let reacts = scene.takes_input(crate::motion::reduced());
-        (!scene.layers.is_empty()).then(|| layer(scene, reacts, card, &kept))
+        (!scene.layers.is_empty()).then(|| layer(scene, touches, card, &kept))
     }))
 }
 
-fn layer(scene: Scene, reacts: bool, card: impl Fn() -> Rect + 'static, kept: &RefCell<Option<Rc<RefCell<Stage>>>>) -> View {
+fn layer(scene: Scene, Touches { pointer, click }: Touches, card: impl Fn() -> Rect + 'static, kept: &RefCell<Option<Rc<RefCell<Stage>>>>) -> View {
     let size = signal((0f32, 0f32));
     let elapsed = signal(Duration::ZERO);
-    let pointer = signal(None::<(f32, f32)>);
-    let click = signal(None::<((f32, f32), Instant)>);
     let moving = scene.moves();
     let strength = scene.strength();
     crate::motion::while_active(scene.period(), move || moving, move |held| elapsed.set(held));
@@ -56,15 +82,15 @@ fn layer(scene: Scene, reacts: bool, card: impl Fn() -> Rect + 'static, kept: &R
             let input = Input { pointer: pointer.get(), click: click.get().map(|(at, when)| (at, when.elapsed().as_secs_f32())) };
             stage.frame(size, card, elapsed.get().as_secs_f32(), &input)
         };
-        let page = Theme::page();
-        prims.iter().fold(Painter::new().text_baseline(CanvasTextBaseline::Top), |p, prim| paint(p, prim, page))
+        let ground = rgba(stage.scene().ground(&Theme::tokens()));
+        prims.iter().fold(Painter::new().text_baseline(CanvasTextBaseline::Top), |p, prim| paint(p, prim, ground))
     };
-    let view = view()
+    view()
         .absolute()
         .inset_0()
         .overflow_hidden()
         .opacity(strength)
-        .pointer_events(if reacts { PointerEvents::Auto } else { PointerEvents::None })
+        .pointer_events(PointerEvents::None)
         .accessibility_elements_hidden(true)
         .on_layout(move |b: &Bounds<Points>| {
             let next = (b.size.width.0, b.size.height.0);
@@ -72,12 +98,19 @@ fn layer(scene: Scene, reacts: bool, card: impl Fn() -> Rect + 'static, kept: &R
                 size.set(next);
             }
         })
-        .child(canvas(painter).size_full());
-    if !reacts {
-        return view;
-    }
+        .child(canvas(painter).size_full())
+}
+
+pub fn catcher(Touches { pointer, click }: Touches) -> View {
     let tap = Cell::new(Tap::default());
-    view.on_mouse_move(move |e: &MouseEvent| pointer.set(Some((e.position.x.0, e.position.y.0))))
+    cleanup(move || {
+        pointer.try_set(None);
+    });
+    view()
+        .absolute()
+        .inset_0()
+        .accessibility_elements_hidden(true)
+        .on_mouse_move(move |e: &MouseEvent| pointer.set(Some((e.position.x.0, e.position.y.0))))
         .on_mouse_leave(move |_: &MouseEvent| pointer.set(None))
         .on_touch(move |e: &TouchEvent| {
             let Some(p) = e.points.iter().find(|p| p.changed) else { return };
@@ -143,7 +176,7 @@ fn fill(paint: Paint, r: Rect, reach: f32) -> CanvasPaint {
     }
 }
 
-pub(crate) fn paint(p: Painter, prim: &Prim, page: Rgba) -> Painter {
+pub(crate) fn paint(p: Painter, prim: &Prim, ground: Rgba) -> Painter {
     match *prim {
         Prim::Rect { rect, radius, paint } => {
             p.fill_style(fill(paint, rect, rect.w.hypot(rect.h) / 2.)).begin_path().round_rect(bounds(rect), Points(radius)).fill()
@@ -157,7 +190,7 @@ pub(crate) fn paint(p: Painter, prim: &Prim, page: Rgba) -> Painter {
         }
         Prim::Text { origin, ref text, size, color } => p.font(&format!("{size}px {FONT}")).fill_style(rgba(color)).fill_text(text, origin.0, origin.1),
         Prim::Scrim { rect, radius, alpha, feather } => feather_steps(rect, radius, alpha, feather)
-            .fold(p, |p, (rect, radius, alpha)| p.fill_style(Rgba { a: alpha, ..page }).begin_path().round_rect(bounds(rect), Points(radius)).fill()),
+            .fold(p, |p, (rect, radius, alpha)| p.fill_style(Rgba { a: alpha, ..ground }).begin_path().round_rect(bounds(rect), Points(radius)).fill()),
     }
 }
 

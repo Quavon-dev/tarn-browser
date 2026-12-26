@@ -252,6 +252,15 @@ unsafe fn build_classes() {
                 );
 
                 decl.add_method(
+                    sel!(hitTest:),
+                    hit_test as extern "C" fn(&Object, Sel, NSPoint) -> id,
+                );
+                decl.add_method(
+                    sel!(pageLayerView),
+                    page_layer_view as extern "C" fn(&Object, Sel) -> id,
+                );
+
+                decl.add_method(
                     sel!(characterIndexForPoint:),
                     character_index_for_point as extern "C" fn(&Object, Sel, NSPoint) -> u64,
                 );
@@ -401,8 +410,11 @@ struct MacWindowState {
     glass_container: Option<id>,
     glass_regions: Vec<crate::GlassRegion>,
     glass_height: f64,
+    page_layer: id,
+    page_area: Option<Bounds<Pixels>>,
     display_link: Option<DisplayLink>,
     renderer: renderer::Renderer,
+    beneath: Option<renderer::Renderer>,
     request_frame_callback: Option<Box<dyn FnMut(RequestFrameOptions)>>,
     event_callback: Option<Box<dyn FnMut(PlatformInput) -> crate::DispatchEventResult>>,
     activate_callback: Option<Box<dyn FnMut(bool)>>,
@@ -730,6 +742,11 @@ impl MacWindow {
             let native_view: id = msg_send![VIEW_CLASS, alloc];
             let native_view = NSView::initWithFrame_(native_view, NSView::bounds(content_view));
             assert!(!native_view.is_null());
+            let page_layer: id = msg_send![class!(NSView), alloc];
+            let page_layer = NSView::initWithFrame_(page_layer, NSView::bounds(content_view));
+            page_layer.setAutoresizingMask_(NSViewWidthSizable | NSViewHeightSizable);
+            page_layer.setWantsLayer(YES);
+            content_view.addSubview_(page_layer);
 
             let mut window = Self(Arc::new(Mutex::new(MacWindowState {
                 handle,
@@ -741,6 +758,8 @@ impl MacWindow {
                 glass_container: None,
                 glass_regions: Vec::new(),
                 glass_height: 0.,
+                page_layer,
+                page_area: None,
                 display_link: None,
                 renderer: renderer::new_renderer(
                     renderer_context,
@@ -749,6 +768,7 @@ impl MacWindow {
                     bounds.size.map(|pixels| pixels.0),
                     false,
                 ),
+                beneath: None,
                 request_frame_callback: None,
                 event_callback: None,
                 activate_callback: None,
@@ -999,6 +1019,7 @@ impl Drop for MacWindow {
                 NSView::removeFromSuperview(view);
                 let _: () = msg_send![view, release];
             }
+            let _: () = msg_send![std::mem::replace(&mut this.page_layer, nil), release];
         }
         this.input_handler.take();
         this.executor
@@ -1645,7 +1666,7 @@ impl PlatformWindow for MacWindow {
                         let _: () = msg_send![glass_parent, addSubview: clip];
                     }
                     0 => {
-                        let _: () = msg_send![content_view, addSubview: clip positioned: NSWindowOrderingMode::NSWindowBelow relativeTo: container];
+                        let _: () = msg_send![content_view, addSubview: clip positioned: NSWindowOrderingMode::NSWindowBelow relativeTo: this.page_layer];
                     }
                     _ => {
                         let _: () = msg_send![
@@ -1660,6 +1681,47 @@ impl PlatformWindow for MacWindow {
             }
         }
         this.glass_regions = regions.to_vec();
+    }
+
+    fn set_page_area(&self, area: Option<Bounds<Pixels>>) {
+        self.0.lock().page_area = area;
+    }
+
+    #[cfg(not(feature = "macos-blade"))]
+    fn draw_beneath(&self, scene: &crate::Scene) {
+        let mut this = self.0.lock();
+        let this = &mut *this;
+        if scene.len() == 0 {
+            if let Some(beneath) = this.beneath.take() {
+                unsafe {
+                    let _: () = msg_send![class!(CATransaction), begin];
+                    let _: () = msg_send![class!(CATransaction), setDisableActions: YES];
+                    let _: () = msg_send![beneath.layer(), removeFromSuperlayer];
+                    let _: () = msg_send![class!(CATransaction), commit];
+                }
+            }
+            return;
+        }
+        let parent: id = unsafe { msg_send![this.page_layer, layer] };
+        let beneath = this.beneath.get_or_insert_with(|| {
+            let beneath = this.renderer.beneath();
+            unsafe {
+                let _: () = msg_send![beneath.layer(), setZPosition: -1f64];
+                let _: () = msg_send![parent, insertSublayer: beneath.layer_ptr() as id atIndex: 0u32];
+            }
+            beneath
+        });
+        unsafe {
+            let bounds: NSRect = msg_send![parent, bounds];
+            let scale: f64 = msg_send![this.renderer.layer(), contentsScale];
+            let _: () = msg_send![class!(CATransaction), begin];
+            let _: () = msg_send![class!(CATransaction), setDisableActions: YES];
+            let _: () = msg_send![beneath.layer(), setFrame: bounds];
+            let _: () = msg_send![beneath.layer(), setContentsScale: scale];
+            let _: () = msg_send![class!(CATransaction), commit];
+        }
+        beneath.follow(&this.renderer);
+        beneath.draw(scene);
     }
 
     fn draw(&self, scene: &crate::Scene) {
@@ -2570,6 +2632,34 @@ extern "C" fn view_did_change_effective_appearance(this: &Object, _: Sel) {
     }
 }
 
+extern "C" fn page_layer_view(this: &Object, _: Sel) -> id {
+    // SAFETY: the ivar is set when the view is created and lives as long as it; the window keeps the layer until it is dropped, and clears it then.
+    unsafe { get_window_state(this) }.lock().page_layer
+}
+
+/// The page layer lies under this view, so it gets what lands on a page and not on glass over it.
+extern "C" fn hit_test(this: &Object, _: Sel, position: NSPoint) -> id {
+    // SAFETY: AppKit calls this on the main thread with a live view; the page layer is its sibling,
+    // so `position` is in the coordinates both views' `hitTest:` take.
+    unsafe {
+        let page = {
+            let state = get_window_state(this);
+            let state = state.lock();
+            let height = NSView::bounds(state.native_window.contentView()).size.height;
+            let at = point(px(position.x as f32), px((height - position.y) as f32));
+            let covered = state.glass_regions.iter().any(|r| r.fill.is_none() && r.bounds.contains(&at));
+            state.page_area.filter(|area| area.contains(&at) && !covered).map(|_| state.page_layer)
+        };
+        if let Some(page) = page {
+            let hit: id = msg_send![page, hitTest: position];
+            if !hit.is_null() && hit != page {
+                return hit;
+            }
+        }
+        msg_send![super(this, class!(NSView)), hitTest: position]
+    }
+}
+
 extern "C" fn accepts_first_mouse(this: &Object, _: Sel, _: id) -> BOOL {
     let window_state = unsafe { get_window_state(this) };
     let mut lock = window_state.as_ref().lock();
@@ -2610,6 +2700,9 @@ extern "C" fn dragging_entered(this: &Object, _: Sel, dragging_info: id) -> NSDr
 }
 
 extern "C" fn dragging_updated(this: &Object, _: Sel, dragging_info: id) -> NSDragOperation {
+    if is_own_drag(dragging_info) {
+        return NSDragOperationNone;
+    }
     let window_state = unsafe { get_window_state(this) };
     let position = drag_event_position(&window_state, dragging_info);
     if send_new_event(
@@ -2641,7 +2734,16 @@ extern "C" fn perform_drag_operation(this: &Object, _: Sel, dragging_info: id) -
     .to_objc()
 }
 
+/// The drag started in this app, as from a web page, which chooses the paths it carries.
+fn is_own_drag(dragging_info: id) -> bool {
+    let source: id = unsafe { msg_send![dragging_info, draggingSource] };
+    source != nil
+}
+
 fn external_paths_from_event(dragging_info: *mut Object) -> Option<ExternalPaths> {
+    if is_own_drag(dragging_info) {
+        return None;
+    }
     let mut paths = SmallVec::new();
     let pasteboard: id = unsafe { msg_send![dragging_info, draggingPasteboard] };
     let filenames = unsafe { NSPasteboard::propertyListForType(pasteboard, NSFilenamesPboardType) };

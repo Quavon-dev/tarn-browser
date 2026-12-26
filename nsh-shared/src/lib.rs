@@ -27,6 +27,7 @@ pub mod panes;
 pub mod popover;
 pub mod progress;
 pub mod qr;
+pub mod question;
 pub mod request;
 pub mod search_fx;
 pub mod sidebar;

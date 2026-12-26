@@ -12,6 +12,8 @@ pub const RETIRED_STORES: &str = "retired_stores";
 pub const LOCKDOWN_WIPE: &str =
     "Lockdown deletes the cookies and site data this profile has stored, except data it shares with another profile. Open pages reload.";
 
+pub const SHARE_NOTE: &str = "Both profiles use the same logins, cookies and site data, so sites can link them. Deleting data in either, or choosing Lockdown in the one whose data is shared, clears it for both.";
+
 pub fn lockdown_question(profile: &str) -> String {
     format!("Use Lockdown for the profile \u{201C}{profile}\u{201D}?")
 }

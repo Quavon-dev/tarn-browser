@@ -754,7 +754,7 @@ pub(crate) fn side_panel(b: &mut Browser, window: &gpui::Window, cx: &mut gpui::
         return None;
     }
     let width = browser_core::layout::side_panel_width(b.side_panel_width, f32::from(window.viewport_size().width));
-    let margin = crate::sidebar::SIDEBAR_MARGIN;
+    let margin = crate::sidebar::inset();
     let header = div()
         .h(px(crate::sidebar::HEADER_HEIGHT))
         .flex_none()
@@ -771,7 +771,7 @@ pub(crate) fn side_panel(b: &mut Browser, window: &gpui::Window, cx: &mut gpui::
                     cx.notify();
                 })),
         );
-    let (core, host, covered) = (b.core.clone(), b.host.clone()?, b.card_open());
+    let (core, host, covered) = (b.core.clone(), b.host.clone()?, b.card_open() || b.float.is_some());
     let page = gpui::canvas(
         move |bounds, _, _| {
             let frame = (

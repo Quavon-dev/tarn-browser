@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Instant;
 
-use ai::secrets::{Keyring, SERVICE, Secrets};
+use ai::secrets::{SERVICE, Secrets};
 use browser_core::sync::{self, FsDir, Report, SyncKey};
 use browser_core::text::bounded_title;
 use rune::{El, FileDialogOptions, TextEdit, Tx, row, text, text_input};
@@ -15,7 +15,8 @@ use store::{Id, Store};
 use crate::design::{Palette, radius, size, space, text as type_};
 use crate::library::view::pill;
 use crate::menus::{Entry, Item, open};
-use crate::settings::{group, setting_row};
+use crate::own::Keyring;
+use crate::settings::{group, setting_row, value_row};
 use crate::state::State;
 
 type Seen = (u64, i64);
@@ -43,7 +44,7 @@ pub struct Sync {
 }
 
 fn data_dir() -> PathBuf {
-    browser_core::data_dir(None).unwrap_or_else(std::env::temp_dir)
+    crate::own::data_dir().unwrap_or_else(std::env::temp_dir)
 }
 
 /// Makes the key, keeps it in the system's secret store and joins or starts the set.
@@ -214,9 +215,12 @@ impl State {
     }
 }
 
+const OFF: &str = "Everything synced so far stays on this computer, and the key is deleted from it. Other devices keep syncing with each other.";
+
 fn ask_off(s: &mut State, tx: &mut Tx) {
     let entries = vec![
-        Entry::Header("Turn off sync? What is synced stays here.".into()),
+        Entry::Header("Turn off sync?".into()),
+        crate::menus::more::words(OFF.into()),
         Entry::Item(Item::new("off", "Turn Off").destructive()),
         Entry::Item(Item::new("cancel", "Cancel")),
     ];
@@ -236,14 +240,12 @@ pub fn settings(s: &State, p: &Palette) -> Vec<El> {
     if let Some(config) = sync::config(&s.core.disk) {
         let name = s.core.disk.profile(config.profile).map(|p| bounded_title(&p.name)).unwrap_or_default();
         let status = if state.running { "Syncing…".to_owned() } else { sync::status_line(&s.core.disk, browser_core::now()) };
-        let ways = row()
-            .gap(space::S3)
-            .child(pill("sync-now", "Sync Now", true, p, |s, _| s.sync_now()))
-            .child(pill("sync-off", "Turn Off…", true, p, ask_off));
+        let ways =
+            row().gap(space::S3).child(pill("sync-now", "Sync Now", true, p, |s, _| s.sync_now())).child(pill("sync-off", "Turn Off…", true, p, ask_off));
         let folder = text(config.folder).font(type_::LABEL).color(p.ink_faint).truncate().max_w(320.0);
         let rows = vec![
-            setting_row("Profile", "", text(name).font(type_::BODY).color(p.ink_faint), p),
-            setting_row("Folder", "", folder, p),
+            value_row("Profile", "", text(name).font(type_::BODY).color(p.ink_faint), p),
+            value_row("Folder", "", folder, p),
             setting_row("This device", &status, ways, p),
         ];
         return std::iter::once(group(rows, p)).chain(wrong).chain(about).collect();
@@ -261,6 +263,7 @@ pub fn settings(s: &State, p: &Palette) -> Vec<El> {
             .grow(1.0)
             .min_w(0.0)
             .color(p.ink)
+            .caret_color(p.accent)
             .placeholder(label, p.ink_faint)
             .on_edit(of);
         row().w(260.0).h(size::BUTTON).px(space::S4).radius(radius::CONTROL).fill(p.hover).center_y().child(input)
@@ -279,10 +282,13 @@ pub fn settings(s: &State, p: &Palette) -> Vec<El> {
         });
     }));
     let folder = state.folder.as_ref().map_or_else(|| "No folder chosen".to_owned(), |f| f.display().to_string());
-    let start = row()
-        .gap(space::S3)
-        .child(pill("sync-join", "Join", false, p, move |s, _| s.turn_sync_on(profile, true)))
-        .child(pill("sync-new", "Start New", true, p, move |s, _| s.turn_sync_on(profile, false)));
+    let start = row().gap(space::S3).child(pill("sync-join", "Join", false, p, move |s, _| s.turn_sync_on(profile, true))).child(pill(
+        "sync-new",
+        "Start New",
+        true,
+        p,
+        move |s, _| s.turn_sync_on(profile, false),
+    ));
     let rows = vec![
         setting_row("Folder", &folder, folders, p),
         setting_row("Passphrase", "", field(&state.passphrase, "sync-passphrase", "Passphrase", |s| &mut s.folder_sync.passphrase), p),

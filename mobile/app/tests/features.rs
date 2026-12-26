@@ -861,6 +861,40 @@ fn downloads_outlive_their_tab_and_reach_history() {
     let unknown = TabKey { private: false, id: 9_999 };
     shell.event(unknown, "download", &json!({ "id": "2", "state": "failed", "name": "b.zip", "message": "gone" }), 6);
     assert_eq!(shell.downloads().len(), 2, "an event from a view the shell no longer knows is still kept");
+    let refused = engine::nav_policy::FRAME_DOWNLOAD_BLOCKED;
+    shell.event(unknown, "download", &json!({ "id": "", "state": "failed", "message": refused }), 7);
+    assert!(shell.notices_behind().iter().any(|(text, _)| text == refused), "a refused one is told as it is");
+    assert_eq!(shell.downloads().len(), 2, "and not listed");
+}
+
+#[test]
+fn a_popup_that_only_downloaded_or_closed_itself_goes_back_to_its_opener() {
+    let (_dir, mut shell) = open();
+    visit(&mut shell, "https://a.test/", "A");
+    let opener = active(&shell);
+    shell.new_tab(Some("https://b.test/")).unwrap();
+    shell.activate(opener);
+    for event in ["onlyDownloaded", "closed"] {
+        shell.event(opener, "popup", &json!({ "url": "https://a.test/a.zip", "page": true }), 3);
+        let popup = active(&shell);
+        assert_ne!(popup, opener);
+        shell.event(popup, "download", &json!({ "id": event, "state": "started", "name": "a.zip" }), 3);
+        shell.event(popup, event, &Value::Null, 3);
+        assert!(shell.model.tab(popup).is_none(), "{event}");
+        assert_eq!(shell.model.active, Some(opener), "{event}");
+        assert!(shell.notice.as_deref().is_some_and(|n| n.contains("a.zip")), "{event}: the download is still announced");
+    }
+    assert_eq!(shell.transfers.len(), 2);
+    shell.event(opener, "onlyDownloaded", &Value::Null, 4);
+    assert!(shell.model.tab(opener).is_some(), "a tab the user opened stays");
+}
+
+#[test]
+fn a_popup_over_the_limit_says_so() {
+    let (_dir, mut shell) = open();
+    visit(&mut shell, "https://a.test/", "A");
+    shell.event(active(&shell), "blocked", &json!({ "url": "", "reason": "popup_limit", "popup": true }), 3);
+    assert_eq!(shell.notice, Some(engine::nav_policy::popup_blocked_notice(None)));
 }
 
 #[test]

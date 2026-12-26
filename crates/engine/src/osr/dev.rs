@@ -13,7 +13,7 @@ thread_local! {
     static INSPECTORS: RefCell<Vec<(u64, Browser)>> = RefCell::default();
 }
 
-// DevTools shows its own pages only and sends no request to the web (`view::InspectorRequests`); a
+// DevTools shows its own pages only and sends no request to the web (`shared::InspectorRequests`); a
 // link it opens is offered in the inspected page's tab, and nothing downloads.
 wrap_client! {
     struct InspectorClient {
@@ -22,7 +22,7 @@ wrap_client! {
 
     impl Client {
         fn request_handler(&self) -> Option<RequestHandler> {
-            Some(view::InspectorRequests::new(0))
+            Some(shared::InspectorRequests::new(0))
         }
 
         fn life_span_handler(&self) -> Option<LifeSpanHandler> {
@@ -30,7 +30,7 @@ wrap_client! {
         }
 
         fn download_handler(&self) -> Option<DownloadHandler> {
-            Some(view::NoDownloads::new())
+            Some(shared::NoDownloads::new())
         }
 
         fn command_handler(&self) -> Option<CommandHandler> {
@@ -46,7 +46,7 @@ wrap_life_span_handler! {
 
     impl LifeSpanHandler {
         fn on_before_popup(&self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>, _popup_id: i32, target_url: Option<&CefString>, _target_frame_name: Option<&CefString>, _target_disposition: WindowOpenDisposition, user_gesture: i32, _popup_features: Option<&PopupFeatures>, _window_info: Option<&mut WindowInfo>, _client: Option<&mut Option<Client>>, _settings: Option<&mut BrowserSettings>, _extra_info: Option<&mut Option<DictionaryValue>>, _no_javascript_access: Option<&mut i32>) -> i32 {
-            if let (Some(page), Ok(url)) = (page(self.id), Url::parse(&view::string(target_url)))
+            if let (Some(page), Ok(url)) = (page(self.id), Url::parse(&shared::string(target_url)))
                 && user_gesture == 1
                 && nav_policy::decide_chromium(&url, Source::Popup) == Decision::Allow
                 && within_burst(&page.recent_popups, POPUP_BURST)
@@ -75,22 +75,11 @@ pub(super) fn inspectors() -> Vec<Browser> {
 
 /// Closes the DevTools window that has the keyboard; false when none does.
 pub fn close_key_inspector() -> bool {
-    #[cfg(target_os = "macos")]
-    {
-        let host = INSPECTORS.with_borrow(|all| {
-            all.iter().filter_map(|(_, browser)| browser.host()).find(|host| {
-                let view = host.window_handle().cast::<objc2_app_kit::NSView>();
-                // SAFETY: CEF gives DevTools' own `NSView`, or null, on the main thread; it lives
-                // while its browser is listed, which ends in `on_before_close`.
-                unsafe { view.as_ref() }.and_then(|v| v.window()).is_some_and(|w| w.isKeyWindow())
-            })
-        });
-        if let Some(host) = host {
-            host.close_browser(1);
-            return true;
-        }
+    let host = INSPECTORS.with_borrow(|all| all.iter().filter_map(|(_, browser)| browser.host()).find(platform::has_keyboard));
+    if let Some(host) = &host {
+        host.close_browser(1);
     }
-    false
+    host.is_some()
 }
 
 impl OsrView {
@@ -114,8 +103,15 @@ impl OsrView {
         }
     }
 
+    /// Moves the page's DevTools window to the other side of its screen.
+    #[cfg(target_os = "macos")]
+    pub fn move_inspector(&self) {
+        let host = INSPECTORS.with_borrow(|all| all.iter().find(|(id, _)| *id == self.id).and_then(|(_, browser)| browser.host()));
+        host.iter().for_each(platform::change_side);
+    }
+
     fn open_inspector(&self, at: Option<Point>) {
-        let Some(host) = self.host() else { return };
+        let Some(host) = self.host().filter(|_| !self.page.lockdown) else { return };
         let info = WindowInfo {
             runtime_style: if cfg!(target_os = "macos") { RuntimeStyle::ALLOY } else { RuntimeStyle::CHROME },
             window_name: CefString::from("Developer Tools"),

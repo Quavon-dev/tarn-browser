@@ -29,6 +29,17 @@ pub fn file_glyph(name: &str) -> &'static str {
     }
 }
 
+/// The tile of a file's glyph, `0xRRGGBB`, with the glyph in white on it.
+pub fn file_colour(name: &str) -> u32 {
+    match file_glyph(name) {
+        "file-text" => 0xc4453a,
+        "file-archive" => 0xad7615,
+        "file-image" => 0x33679c,
+        "file-video" => 0x6b568f,
+        _ => 0x737b85,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -40,5 +51,8 @@ mod tests {
         assert_eq!(file_glyph("threat-model.pdf"), "file-text");
         assert_eq!(file_glyph("photo.HEIC"), "file-image");
         assert_eq!(file_glyph("README"), "file");
+        for name in ["a.pdf", "a.zip", "a.png", "a.mp4", "a"] {
+            assert!(crate::theme::contrast(0xffffffff, file_colour(name) << 8 | 0xff) >= 3., "{name}");
+        }
     }
 }

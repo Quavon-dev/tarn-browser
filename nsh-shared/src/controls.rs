@@ -279,23 +279,6 @@ pub fn lit_secure_surface(radius: f32, lift: (f32, f32)) -> View {
     view().rounded(px(radius)).bg(Secure::surface()).shadow(secure_lit(lift)).text_color(Secure::text()).font_family(SYSTEM_FONT).overflow_hidden()
 }
 
-pub fn warning_head(glyph: &str, color: Rgba, heading: String, site: String) -> View {
-    view().flex_row().items_center().gap_3().child(tinted_tile(glyph, 40., color)).child(
-        view()
-            .flex_col()
-            .flex_1()
-            .min_w(px(0.))
-            .gap(px(2.))
-            .child(typeset(heading, type_scale::TITLE).font_weight(FontWeight::SEMIBOLD).font_family(SYSTEM_FONT).text_color(Secure::text()))
-            .child(typeset(site, type_scale::BODY).font_weight(FontWeight::MEDIUM).font_family(SYSTEM_FONT).text_color(Secure::muted()).truncate()),
-    )
-}
-
-pub fn warning_band(row: bool) -> View {
-    let band = view().gap_2().px_6().py_3().rounded_bl(px(Theme::radius_card())).rounded_br(px(Theme::radius_card())).bg(Secure::hover());
-    if row { band.flex_row().flex_wrap().items_center() } else { band }
-}
-
 pub fn stopped_chip(count: String) -> View {
     let tint = Secure::success();
     view()
@@ -706,7 +689,7 @@ pub fn start_pins(pins: Vec<Pin>) -> Option<View> {
                 .pb(px(8.))
                 .rounded(px(Theme::radius_group()))
                 .child(view().rounded(px(PIN_TILE * 0.28)).raised().child(site_tile(icon, &host, PIN_TILE)))
-                .child(typeset(name, type_scale::DETAIL).text_color(Theme::muted).number_of_lines(1_u32))
+                .child(typeset(name, type_scale::DETAIL).text_color(Theme::on_backdrop).number_of_lines(1_u32))
                 .into_element()
         })
         .collect();
@@ -735,7 +718,7 @@ pub fn quick_links(frame: impl Fn(View) -> View + 'static, read: impl Fn() -> Op
             .pb(px(8.))
             .rounded(px(Theme::radius_group()))
             .child(tile)
-            .child(typeset(name, type_scale::DETAIL).text_color(Theme::muted).number_of_lines(1_u32))
+            .child(typeset(name, type_scale::DETAIL).text_color(Theme::on_backdrop).number_of_lines(1_u32))
     };
     dynamic(move || {
         let (tiles, add) = read()?;

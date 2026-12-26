@@ -24,6 +24,16 @@ pub fn bounded_title(raw: &str) -> String {
     out
 }
 
+/// `bounded_title` cut to what fits an entry of a menu.
+pub fn menu_title(raw: &str) -> String {
+    const MOST: usize = 48;
+    let title = bounded_title(raw);
+    match title.char_indices().nth(MOST) {
+        Some((at, _)) => format!("{}…", &title[..at]),
+        None => title,
+    }
+}
+
 /// A title as stored: `bounded_title` without the display cut, kept to the engine's title limit.
 pub fn clean_title(raw: &str) -> String {
     let mut out = String::new();
@@ -39,6 +49,17 @@ pub fn clean_title(raw: &str) -> String {
         Some((end, _)) => out[..end].to_string(),
         None => out,
     }
+}
+
+/// A page's own words in a dialog, with its line breaks.
+pub fn bounded_message(raw: &str) -> String {
+    const MAX_MESSAGE_CHARS: usize = 600;
+    let mut clean = raw.chars().filter(|c| *c == '\n' || (!c.is_control() && !is_bidi(*c)));
+    let mut out: String = clean.by_ref().take(MAX_MESSAGE_CHARS).collect();
+    if clean.next().is_some() {
+        out.push('…');
+    }
+    out
 }
 
 pub fn bounded_url(raw: &str) -> String {
@@ -97,6 +118,13 @@ mod tests {
         assert!(shown.starts_with("ms-officecmd:") && shown.ends_with("&tail=run") && shown.contains('…'));
         assert!(shown.chars().count() <= 200);
         assert_eq!(bounded_url("zoommtg://x\u{202E}y"), "zoommtg://xy");
+    }
+
+    #[test]
+    fn a_dialogs_words_keep_their_lines_and_are_cut() {
+        assert_eq!(bounded_message("a\u{202E}b\r\nc\u{7}"), "ab\nc");
+        assert_eq!(bounded_message(&"x".repeat(600)).chars().count(), 600);
+        assert!(bounded_message(&"x".repeat(601)).ends_with("x…"));
     }
 
     #[test]

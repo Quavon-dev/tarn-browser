@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use browser_core::{incoming, prefs, space_share};
+use browser_core::{incoming, prefs, space_share, tabs};
 use rune::Tx;
 
 use super::windows::Start;
@@ -13,8 +13,17 @@ use super::*;
 /// How often Settings asks macOS again who opens web links.
 const ASK_EVERY: Duration = Duration::from_secs(2);
 
+/// How long after the launch macOS may still hand over the links Tarn was started with.
+const LAUNCH_LINKS: Duration = Duration::from_secs(30);
+
 /// A link another app opened with Tarn.
 pub fn open_url(s: &mut State, url: &str, tx: &mut Tx) {
+    s.launched.retain(|(_, at)| at.elapsed() < LAUNCH_LINKS);
+    let same = |(launched, _): &(String, Instant)| url::Url::parse(launched).ok() == url::Url::parse(url).ok();
+    if let Some(ix) = s.launched.iter().position(same) {
+        s.launched.remove(ix);
+        return;
+    }
     let (links, dropped) = incoming::admit_links(&mut s.incoming, Instant::now(), vec![url.to_owned()]);
     if dropped > 0 {
         return s.show_toast(incoming::dropped_notice(dropped));
@@ -24,25 +33,26 @@ pub fn open_url(s: &mut State, url: &str, tx: &mut Tx) {
         return open_files(s, &files, tx);
     }
     let localhost = prefs::LOCALHOST_FROM_APPS.on(&s.core.disk);
-    let peeks = incoming::in_mini_window(prefs::MINI_WINDOW.on(&s.core.disk), links.len());
+    let mini = incoming::in_mini_window(prefs::MINI_WINDOW.on(&s.core.disk), links.len());
     for (url, typed) in links.iter().filter_map(|l| incoming::app_link(l, localhost)) {
-        s.show_link_window(tx);
-        if peeks {
-            s.peek_from_app(url.as_str(), typed);
+        s.place_link_window(tx);
+        if mini && s.open_mini(url.as_str(), typed, tx) {
             continue;
         }
+        tx.focus_window(s.at.clone());
         s.new_tab(url.as_str());
-        if let Some(key) = s.model.active.filter(|_| !typed) {
-            // Judged as a link of no page: Shield refuses it, or any hop of it, into the local network.
-            let live = s.live_mut(key);
-            (live.typed, live.safety.link) = (None, Some(None));
+        let Some(key) = s.model.active else { continue };
+        s.app_linked(key, typed);
+        if !typed {
+            s.live_mut(key).typed = None;
         }
     }
 }
 
 /// Space files opened from Finder or dropped on the Dock icon.
 pub fn open_files(s: &mut State, paths: &[PathBuf], tx: &mut Tx) {
-    s.show_link_window(tx);
+    s.place_link_window(tx);
+    tx.focus_window(s.at.clone());
     match space_share::single(paths) {
         Ok(Some(path)) => s.open_space_file(path, tx),
         Ok(None) => {}
@@ -51,9 +61,15 @@ pub fn open_files(s: &mut State, paths: &[PathBuf], tx: &mut Tx) {
 }
 
 impl State {
-    /// Puts the browser window used last in place and in front; one that shows a burner tab or a
-    /// temporary space takes no links, so another or a new one does.
-    fn show_link_window(&mut self, tx: &mut Tx) {
+    /// Judges the tab's load as a link of no page: Shield refuses it, or any hop of it, into the local
+    /// network, except to this computer where `loopback` says the setting allows it.
+    pub(super) fn app_linked(&self, key: TabKey, loopback: bool) {
+        if loopback { tabs::set_app_link(&self.core, key) } else { self.set_link(key, Some(None)) }
+    }
+
+    /// Puts the browser window used last in place; one that shows a burner tab or a temporary space
+    /// takes no links, so another or a new one does.
+    fn place_link_window(&mut self, tx: &mut Tx) {
         let front = self.front.clone();
         self.show(&front);
         if !self.takes_links() {
@@ -64,7 +80,6 @@ impl State {
             let front = self.front.clone();
             self.show(&front);
         }
-        tx.focus_window(self.at.clone());
     }
 
     /// Whether macOS opens web links in this app; asked anew every few seconds, since the answer
@@ -73,16 +88,16 @@ impl State {
         if self.default_browser.is_some_and(|(_, at)| at.elapsed() < ASK_EVERY) {
             return false;
         }
-        let is = engine::is_default_browser();
+        let is = crate::native::is_default_browser();
         self.default_browser.replace((is, Instant::now())).is_none_or(|(was, _)| was != is)
     }
 
     /// Asks macOS to open web links here; macOS asks the user before it changes anything.
     pub fn become_default_browser(&mut self) {
-        if engine::is_default_browser() {
+        if crate::native::is_default_browser() {
             return self.show_toast("Tarn is your default browser");
         }
-        engine::make_default_browser();
+        crate::native::make_default_browser();
     }
 }
 
@@ -92,18 +107,93 @@ mod tests {
     use crate::state::tests::fresh;
 
     #[test]
-    fn a_link_from_another_app_opens_as_a_link_and_loopback_as_typed() {
+    fn a_link_from_another_app_opens_as_a_link_and_loopback_on_this_computer() {
         let mut s = fresh();
         s.set_switch(prefs::MINI_WINDOW, false);
         open_url(&mut s, "https://a.test/", &mut Tx::default());
         let key = s.model.active.unwrap();
-        assert_eq!((s.tab(key).unwrap().host.as_str(), s.live[&key].safety.link.clone()), ("a.test", Some(None)));
+        assert_eq!((s.tab(key).unwrap().host.as_str(), browser_core::tabs::link_opener(&s.core, key)), ("a.test", Some(None)));
         open_url(&mut s, "http://localhost:3000/", &mut Tx::default());
-        assert!(s.live[&s.model.active.unwrap()].safety.link.is_none());
+        let (key, address) = (s.model.active.unwrap(), url::Url::parse("http://localhost:3000/").unwrap());
+        assert!(s.word(key, &address) == Some(OpenedAnyway::this_computer()) && s.live[&key].typed.is_some());
         for refused in ["file:///etc/passwd", "javascript:alert(1)"] {
             open_url(&mut s, refused, &mut Tx::default());
         }
         assert_eq!(s.current().tabs.len(), 2);
+    }
+
+    #[test]
+    fn a_mini_window_opens_a_loopback_link_only_as_the_setting_allows() {
+        for (address, allowed, opens) in [
+            ("http://127.0.0.1:3000/", true, true),
+            ("http://localhost:3000/", true, true),
+            ("http://127.0.0.1:3000/", false, false),
+            ("http://192.168.1.1/", true, false),
+            ("https://a.test/", true, false),
+        ] {
+            let mut s = fresh();
+            s.set_switch(prefs::MINI_WINDOW, true);
+            s.set_switch(prefs::LOCALHOST_FROM_APPS, allowed);
+            open_url(&mut s, address, &mut Tx::default());
+            let (key, url) = (s.mini_tab().unwrap(), url::Url::parse(address).unwrap());
+            assert_eq!(s.word(key, &url), opens.then(OpenedAnyway::this_computer), "{address} allowed {allowed}");
+            assert!(tabs::link_opener(&s.core, key) == Some(None), "its hops are a link's");
+        }
+    }
+
+    #[test]
+    fn a_loopback_link_opens_on_this_computer_until_its_page_shows() {
+        let address = url::Url::parse("http://localhost:3000/").unwrap();
+        let word = Some(OpenedAnyway::this_computer());
+        for mini in [false, true] {
+            let mut s = fresh();
+            s.set_switch(prefs::MINI_WINDOW, mini);
+            open_url(&mut s, address.as_str(), &mut Tx::default());
+            if let Some(window) = s.mini_window().map(str::to_owned) {
+                s.show(&window);
+            }
+            let key = s.model.active.unwrap();
+            crate::web::kit_event(&mut s, key, engine::Event::Failed { url: Some(address.clone()), code: -1004, message: "No answer".into() });
+            assert_eq!(s.word(key, &address), word, "nothing answered yet");
+            s.reload_tab(key);
+            s.drop_page(key);
+            assert_eq!(s.word(key, &address), word, "reloaded, or its page gone");
+            s.load_past(key, &address);
+            s.live.remove(&key);
+            assert_eq!(s.word(key, &address), word, "past a card");
+            assert!(s.word(key, &url::Url::parse("http://192.168.1.1/").unwrap()).is_none());
+            s.set_switch(prefs::LOCALHOST_FROM_APPS, false);
+            assert!(s.word(key, &address).is_none(), "the setting goes for it too");
+            s.set_switch(prefs::LOCALHOST_FROM_APPS, true);
+            crate::web::tests_commit(&mut s, key, address.as_str());
+            assert!(s.word(key, &address).is_none() && tabs::link_opener(&s.core, key).is_none(), "shown, it is a page of its own");
+        }
+    }
+
+    #[test]
+    fn an_address_of_the_command_line_does_not_open_again_as_a_link() {
+        let mut s = fresh();
+        let launched = |at| vec![("http://localhost:3000/".to_owned(), at)];
+        s.launched = launched(Instant::now());
+        s.new_tab("http://localhost:3000/");
+        open_url(&mut s, "http://localhost:3000", &mut Tx::default());
+        assert!(s.current().tabs.len() == 1 && s.mini_window().is_none());
+        open_url(&mut s, "http://localhost:3000", &mut Tx::default());
+        assert!(s.mini_window().is_some(), "a later one is another app's");
+        let mut s = fresh();
+        s.launched = launched(Instant::now().checked_sub(LAUNCH_LINKS).unwrap());
+        open_url(&mut s, "http://localhost:3000", &mut Tx::default());
+        assert!(s.mini_window().is_some(), "also when the launch handed none over");
+    }
+
+    #[test]
+    fn a_second_link_opens_as_a_tab_while_a_mini_window_shows() {
+        let mut s = fresh();
+        for host in ["a.test", "b.test"] {
+            open_url(&mut s, &format!("https://{host}/"), &mut Tx::default());
+        }
+        assert!(s.mini_window().is_some());
+        assert_eq!(s.current().tabs.iter().map(|t| t.host.as_str()).collect::<Vec<_>>(), ["b.test"]);
     }
 
     #[test]

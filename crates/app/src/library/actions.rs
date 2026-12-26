@@ -280,6 +280,7 @@ impl LibraryWindow {
                     .ok();
             }
             Cmd::CopyLink(url) => cx.write_to_clipboard(ClipboardItem::new_string(url)),
+            Cmd::RetryDownload(d) => drop(self.browser.update(cx, |b, cx| b.retry_download(&d, cx))),
             Cmd::RemoveDownload(id) => self.remove_download(Some(id), cx),
             Cmd::RemoveHistory(url) => self.remove_history(url, cx),
         }
@@ -304,6 +305,7 @@ impl LibraryWindow {
         let mut items = match &item {
             Item::Download(d) => {
                 let mut items = vec![MenuItem::action(ui::controls::REVEAL, Cmd::Open(item.clone()))];
+                items.extend(library::retry(d).map(|_| MenuItem::action(crate::downloads::TRY_AGAIN, Cmd::RetryDownload(d.clone()))));
                 items.extend((!d.url.is_empty()).then(|| MenuItem::action("Copy Download Link", Cmd::CopyLink(d.url.clone()))));
                 items.extend([MenuItem::Separator, MenuItem::action("Remove from List", Cmd::RemoveDownload(d.id))]);
                 items

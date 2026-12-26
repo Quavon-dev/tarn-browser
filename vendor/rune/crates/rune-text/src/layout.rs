@@ -15,8 +15,6 @@ pub(crate) mod indent;
 mod inline_box_tests;
 pub(crate) mod inline_fit;
 pub(crate) mod justify;
-#[cfg(test)]
-mod justify_tests;
 pub(crate) mod line_break;
 #[cfg(test)]
 mod line_height_mode_tests;

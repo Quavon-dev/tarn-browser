@@ -533,7 +533,11 @@ impl XimManager {
             unsafe { (self.inner.xlib.XNextEvent)(self.inner.display, &mut xev) };
             // SAFETY: Reading `xev.type_` is always valid for any `XEvent` union variant.
             let ty = unsafe { xev.type_ };
-            if ty == ffi::KeyPress || ty == ffi::KeyRelease {
+            // Keys the input method hands back go through the filter too: Xlib marks them and
+            // otherwise takes the next real key for one of them.
+            // SAFETY: `xev` was just read from this live display.
+            let filtered = unsafe { (self.inner.xlib.XFilterEvent)(&mut xev, 0) } != 0;
+            if !filtered && (ty == ffi::KeyPress || ty == ffi::KeyRelease) {
                 // SAFETY: `ty` is `KeyPress` or `KeyRelease`, so `xev.key` is active.
                 let mut key = unsafe { xev.key };
                 let win = key.window as u32;
@@ -553,9 +557,6 @@ impl XimManager {
                         pressed: ty == ffi::KeyPress,
                     });
                 }
-            } else {
-                // SAFETY: Passing non-key XIM protocol events to `XFilterEvent`.
-                unsafe { (self.inner.xlib.XFilterEvent)(&mut xev, 0) };
             }
             self.inner.sync_im_lifecycle();
         }

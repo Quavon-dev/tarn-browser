@@ -17,6 +17,9 @@ pub enum Preset {
     Edge,
 }
 
+/// What the frame does where a page lies beneath the glass.
+pub const GLASS_NOTE: &str = "With Liquid Glass a page on its own fills the window; the frame shows around split pages";
+
 impl Preset {
     pub const ALL: [Preset; 3] = [Preset::Framed, Preset::Thin, Preset::Edge];
 
@@ -54,7 +57,16 @@ impl Preset {
 }
 
 pub fn margin(store: &Store) -> u8 {
-    store.setting(SETTING).ok().flatten().and_then(|v| v.parse::<u8>().ok()).map_or(DEFAULT, |m| m.min(MAX))
+    chosen(store).unwrap_or(DEFAULT)
+}
+
+/// The margin the user picked, for a shell whose own design has another one than `DEFAULT`.
+pub fn chosen(store: &Store) -> Option<u8> {
+    store.setting(SETTING).ok().flatten().and_then(|v| v.parse::<u8>().ok()).map(|m| m.min(MAX))
+}
+
+pub fn choose(store: &Store, margin: Option<u8>) -> Result<(), String> {
+    margin.map_or_else(|| store.delete_setting(SETTING).map_err(|e| e.to_string()), |m| set_margin(store, m))
 }
 
 pub fn set_margin(store: &Store, margin: u8) -> Result<(), String> {
@@ -85,6 +97,16 @@ mod tests {
         assert_eq!(margin(&store), 8);
         assert_eq!(page_radius(margin(&store), 14.), 14.);
         assert_eq!(Preset::of(margin(&store)), Preset::Framed);
+    }
+
+    #[test]
+    fn a_shell_can_tell_a_picked_margin_from_the_default() {
+        let store = Store::open_in_memory().unwrap();
+        assert_eq!(chosen(&store), None);
+        choose(&store, Some(DEFAULT)).unwrap();
+        assert_eq!((chosen(&store), margin(&store)), (Some(DEFAULT), DEFAULT));
+        choose(&store, None).unwrap();
+        assert_eq!((chosen(&store), margin(&store)), (None, DEFAULT));
     }
 
     #[test]

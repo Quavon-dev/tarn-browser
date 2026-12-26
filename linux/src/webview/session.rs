@@ -37,15 +37,16 @@ thread_local! {
     pub(super) static DOWNLOADS: RefCell<HashMap<String, Tracked>> = RefCell::default();
     static NEXT_DOWNLOAD: Cell<u64> = const { Cell::new(0) };
     /// The shell's request of each download an extension started, which its events carry.
-    static ASKED: RefCell<HashMap<String, u64>> = RefCell::default();
+    static ASKED: RefCell<HashMap<String, serde_json::Value>> = RefCell::default();
     /// The hidden views following an extension's download address, until it becomes a download.
     static FETCHES: RefCell<Vec<Fetch>> = RefCell::default();
 }
 
-/// An extension's download the shell asked for: its request and the name it asked for.
+/// A download the shell asked for: the extension's request or the failed entry it tries again,
+/// which every report of it carries, and the name it asked for.
 #[derive(Clone)]
 pub struct Asked {
-    request: u64,
+    marks: serde_json::Value,
     name: Option<String>,
 }
 
@@ -342,6 +343,7 @@ pub fn mark_origin(path: &Path, url: &str) -> bool {
 pub trait DownloadSink {
     fn tab(&self) -> String;
     fn admit_download(&self, now: Instant) -> bool;
+    fn showed_page(&self) -> bool;
     fn sort_downloads(&self) -> bool;
     fn page(&self) -> Option<Url>;
     fn malware(&self) -> Option<Arc<DomainSet>>;
@@ -375,12 +377,32 @@ pub fn route() -> UnboundedReceiver<(String, serde_json::Value)> {
 fn report(tab: &str, mut data: serde_json::Value) {
     let id = data["id"].as_str().unwrap_or_default().to_owned();
     let ended = matches!(data["state"].as_str(), Some("finished" | "failed"));
-    if let Some(request) = ASKED.with_borrow_mut(|a| if ended { a.remove(&id) } else { a.get(&id).copied() }) {
-        data["request"] = request.into();
+    let marks = ASKED.with_borrow_mut(|a| {
+        let marks = if ended { a.remove(&id) } else { a.get(&id).cloned() };
+        // Only the first report may close the tab: the store gives a later tab the same id.
+        if let Some(kept) = a.get_mut(&id).and_then(|m| m.as_object_mut()) {
+            kept.remove("only");
+        }
+        marks
+    });
+    if let Some(marks) = marks {
+        mark(&mut data, &marks);
     }
     if let Some(route) = ROUTE.lock().unwrap_or_else(PoisonError::into_inner).as_ref() {
         route.unbounded_send((tab.to_owned(), data)).ok();
     }
+}
+
+fn mark(data: &mut serde_json::Value, marks: &serde_json::Value) {
+    for (key, value) in marks.as_object().into_iter().flatten() {
+        data[key] = value.clone();
+    }
+}
+
+/// Reports a page's download that was refused before it had an id, which no list shows.
+/// `only`: the load of a tab that never showed a page.
+pub fn refuse(tab: &str, message: &str, only: bool) {
+    report(tab, json!({ "id": "", "state": "failed", "message": message, "only": only }));
 }
 
 fn next_id() -> String {
@@ -404,17 +426,17 @@ pub fn report_saved(tab: &str, url: &str, path: &Path, saved: Result<(), String>
 pub fn track(download: &Download, sink: &dyn DownloadSink, asked: Option<Asked>, name: Option<String>) {
     if !sink.admit_download(Instant::now()) {
         download.cancel();
-        if let Some(asked) = asked {
-            fail_asked(&sink.tab(), &asked, "Too many downloads at once.");
+        match asked {
+            Some(asked) => fail_asked(&sink.tab(), &asked, "Too many downloads at once."),
+            None => refuse(&sink.tab(), engine::downloads::TOO_MANY, !sink.showed_page()),
         }
         return;
     }
     download.set_allow_overwrite(false);
     let id = next_id();
     let name = name.or_else(|| asked.as_ref().and_then(|a| a.name.clone()));
-    if let Some(asked) = asked {
-        ASKED.with_borrow_mut(|a| a.insert(id.clone(), asked.request));
-    }
+    let marks = asked.map_or_else(|| json!({ "only": !sink.showed_page() }), |a| a.marks);
+    ASKED.with_borrow_mut(|a| a.insert(id.clone(), marks));
     let reported = Rc::new(Cell::new(false));
     DOWNLOADS
         .with_borrow_mut(|d| d.insert(id.clone(), Tracked { download: download.clone(), reported: reported.clone(), cancelling: Cell::default(), held: None }));
@@ -472,24 +494,33 @@ pub fn track(download: &Download, sink: &dyn DownloadSink, asked: Option<Asked>,
             return;
         }
         let name = download.destination().and_then(|d| Path::new(d.as_str()).file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_default();
-        report(&tab, json!({ "id": id, "state": "failed", "name": name, "message": error.message() }));
+        let request = download.request();
+        let (method, url) = (request.as_ref().and_then(|r| r.http_method()), request.and_then(|r| r.uri()).and_then(|u| Url::parse(&u).ok()));
+        let retry = engine::downloads::retry_url(method.as_deref().unwrap_or_default(), url.as_ref());
+        report(&tab, json!({ "id": id, "state": "failed", "name": name, "message": error.message(), "url": retry.map(String::from).unwrap_or_default() }));
     });
 }
 
 fn fail_asked(tab: &str, asked: &Asked, message: &str) {
-    report(tab, json!({ "id": next_id(), "state": "failed", "name": asked.name.clone().unwrap_or_default(), "message": message, "request": asked.request }));
+    let mut data = json!({ "id": next_id(), "state": "failed", "name": asked.name.clone().unwrap_or_default(), "message": message });
+    mark(&mut data, &asked.marks);
+    report(tab, data);
 }
 
-/// `downloads.download` of an extension in `state`'s data store, with the download checks of a
-/// link the user saved there: a hidden view follows the address and each redirect only where
+/// `downloads.download` of an extension, or Try Again, in `state`'s data store, with the download
+/// checks of a link the user saved there: a hidden view follows the address and each redirect only where
 /// `download_hop_allowed` lets it, so a refused one is never requested, and its response
 /// becomes a download `track` takes up under the asked name. Every event before the transfer has
-/// its own id carries the shell's `request`, a `failed` one when it never started.
+/// its own id carries the shell's `request` or `replaces`, a `failed` one when it never started.
 pub(super) fn download_for_extension(state: &Rc<super::State>, args: &serde_json::Value) {
     let tab = state.tab.borrow().clone();
     let name = args["name"].as_str().map(sanitize_filename).filter(|n| !n.is_empty());
-    let Some(request) = args["request"].as_u64() else { return };
-    let asked = Asked { request, name };
+    let marks = match (args["request"].as_u64(), args["replaces"].as_i64()) {
+        (Some(request), _) => json!({ "request": request }),
+        (None, Some(entry)) => json!({ "replaces": entry }),
+        (None, None) => return,
+    };
+    let asked = Asked { marks, name };
     let url = args["url"].as_str().and_then(|u| Url::parse(u).ok());
     let session = StoreKey::parse(&state.profile.borrow()).and_then(|key| acquire(&key));
     let (Some(mut url), Some(session)) = (url, session) else { return fail_asked(&tab, &asked, "the tab cannot download now.") };
@@ -635,6 +666,19 @@ mod tests {
         if mark_origin(&first, "https://a.test/f") {
             assert_eq!(xattr::get(&first, ORIGIN_XATTR).unwrap().as_deref(), Some(&b"https://a.test/f"[..]));
         }
+    }
+
+    #[test]
+    fn only_the_first_report_of_a_download_may_close_its_tab() {
+        let mut route = route();
+        for (id, states) in [("only-1", ["started", "progress", "started", "finished"].as_slice()), ("only-2", &["failed"])] {
+            ASKED.with_borrow_mut(|a| a.insert(id.into(), json!({ "only": true })));
+            for state in states {
+                report("false-1", json!({ "id": id, "state": state }));
+            }
+        }
+        let only: Vec<bool> = std::iter::from_fn(|| route.try_recv().ok()).map(|(_, data)| data["only"] == true).collect();
+        assert_eq!(only, [true, false, false, false, true]);
     }
 
     #[test]

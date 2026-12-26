@@ -13,7 +13,7 @@ use store::{Id, InstalledExtension, Store};
 
 use super::{Install, Step, Unpacked, badge, fetch_and_unpack, grew, may_use_all_sites, older, pattern_covers};
 use crate::ext_package;
-use crate::github::{Asset, Fetch, github_source};
+use crate::github::{Asset, Fetch, github_source, provenance};
 use crate::tarn_ext::{self, LoadError};
 use crate::theme_fetch::shown;
 
@@ -21,13 +21,13 @@ pub const MAX_INSTALLS: usize = 32;
 pub const REVOKED_SETTING: &str = "extension_revoked";
 pub const CATALOG_SEEN_SETTING: &str = "extension_catalog_version";
 pub const UNREVIEWED: &str = "Nobody reviewed this extension's code. It can read and change the sites you allow and send what it reads anywhere.";
+pub const ACTIVE_TAB: &str = "Clicking its toolbar button gives it the page you are on, in that tab.";
 pub const STORE_LINK_INTERVAL: std::time::Duration = std::time::Duration::from_secs(10);
 pub const STORE_CONFIRM_DELAY: std::time::Duration = std::time::Duration::from_millis(700);
 pub const STORE_REFUSED: &str = "Extensions are not installed in private spaces, burner tabs or Lockdown.";
 pub const STORE_NO_CATALOG: &str = "The official catalog is not available in this build.";
-pub const STORE_DOWNLOADS_OFF: &str = "Extension downloads are off in Protection › Connections Tarn makes.";
-pub const STORE_NEEDS_CATALOG: &str =
-    "Tarn has no current official catalog. Load it with Show Official Extensions in Settings › Extensions & AI, then open the link again.";
+pub const STORE_DOWNLOADS_OFF: &str = "Extension downloads are off in Settings, under Connections Tarn makes.";
+pub const STORE_NEEDS_CATALOG: &str = "Tarn has no current official catalog. Load it with Show Official Extensions in Settings, then open the link again.";
 pub const STORE_BUSY: &str = "An extension install is already in progress.";
 pub const STORE_CHANGED: &str = "The official catalog changed since you opened the link; open it again.";
 pub const STORE_FETCH_NOTE: &str = "Tarn downloads it from GitHub only when you press Install.";
@@ -191,9 +191,30 @@ impl Pending {
         !may_use_all_sites(&self.row.source)
     }
 
+    /// What an update asks for or comes from that the installed version did not.
+    pub fn changes(&self) -> Vec<String> {
+        // The two network-rule permissions let it do the same.
+        fn same(p: &str) -> &str {
+            if p == "declarativeNetRequestWithHostAccess" { "declarativeNetRequest" } else { p }
+        }
+        let Some(prev) = &self.slot.previous else { return Vec::new() };
+        let before: BTreeSet<&str> = prev.permissions.lines().map(same).collect();
+        let new = self.apis.iter().chain(&self.sites).filter(|p| !before.contains(same(p)));
+        let mut out: Vec<String> = new.map(|p| format!("New: {}", shown(p))).collect();
+        out.extend(provenance(
+            (&prev.source, prev.owner_id as u64, &prev.version, &prev.archive_sha256),
+            (&self.row.source, self.row.owner_id as u64, &self.row.version, &self.row.archive_sha256),
+            shown,
+        ));
+        if prev.all_sites && grew(prev, &self.sites, &[]) {
+            out.push("Its \"Allow on every site\" switch turns off, since it asks for more sites.".to_owned());
+        }
+        out
+    }
+
     /// The lines of the consent sheet: what it may use and where.
     pub fn lines(&self) -> Vec<String> {
-        let mut out = Vec::new();
+        let mut out = self.changes();
         if !self.description.is_empty() {
             out.push(self.description.clone());
         }
@@ -210,6 +231,9 @@ impl Pending {
             out.push(format!("Lists as optional, which Tarn never grants: {}", self.optional.join(", ")));
         }
         out.push(if self.sites.is_empty() { "Asks for no sites.".to_owned() } else { format!("Wants to read and change: {}", self.sites.join(", ")) });
+        if self.apis.iter().any(|a| a == "activeTab") {
+            out.push(ACTIVE_TAB.to_owned());
+        }
         out.push(if self.unverified() {
             "It asks you on every site before it runs there.".to_owned()
         } else {
@@ -301,14 +325,65 @@ pub fn pending(slot: Slot, offer: Offer) -> Result<Pending, String> {
     Ok(Pending { slot, row, description: offer.description, apis: offer.apis, optional: offer.optional, sites: offer.sites, servers: offer.servers })
 }
 
-/// The tree must still hash as it did when it was offered; then the row is stored, an update keeps
-/// the switches and the site answers still covered, and the old version's files go. Returns whether
-/// the stored install is on.
+/// The version an update took the place of, until the new one is known to run.
+pub struct Replaced {
+    previous: InstalledExtension,
+    hosts: Vec<(String, bool)>,
+    servers: Vec<String>,
+    new: Slot,
+}
+
+impl Replaced {
+    pub fn previous(&self) -> &InstalledExtension {
+        &self.previous
+    }
+
+    /// The new version stays: the old one's files go.
+    pub fn finish(&self) {
+        if let Some(root) = self.new.dir.parent().and_then(Path::parent).and_then(Path::parent) {
+            ext_package::remove_tree(&installed_dir(root, &self.previous)).ok();
+        }
+    }
+
+    /// The old version comes back with its answers, and the new one's files go.
+    pub fn restore(&self, store: &Store) -> Result<(), String> {
+        store.put_extension(&self.previous).map_err(|e| e.to_string())?;
+        let (profile, id) = (self.previous.profile_id, &self.previous.install_id);
+        for (host, allow) in &self.hosts {
+            store.set_extension_host(profile, id, host, *allow).ok();
+        }
+        for origin in &self.servers {
+            store.set_extension_page_origin(profile, id, origin, true).ok();
+        }
+        self.new.discard();
+        Ok(())
+    }
+}
+
+/// `accept` where nothing has to show first that the new version runs. Returns whether the stored
+/// install is on.
 pub fn confirm(store: &Store, p: &Pending) -> Result<bool, String> {
+    let (on, replaced) = accept(store, p)?;
+    if let Some(replaced) = replaced {
+        replaced.finish();
+    }
+    Ok(on)
+}
+
+/// The tree must still hash as it did when it was offered; then the row is stored, and an update
+/// keeps the switches and the site answers still covered. Returns whether the stored install is
+/// on, and the version it replaced, whose files stay until `Replaced::finish`.
+pub fn accept(store: &Store, p: &Pending) -> Result<(bool, Option<Replaced>), String> {
     if ext_package::tree_sha256(&p.slot.dir).ok().as_deref() != Some(p.row.sha256.as_str()) {
         p.slot.discard();
         return Err("The extension changed while you were deciding and was not installed.".to_owned());
     }
+    let replaced = p.slot.previous.as_ref().map(|prev| Replaced {
+        previous: prev.clone(),
+        hosts: store.extension_hosts(prev.profile_id, &prev.install_id).unwrap_or_default(),
+        servers: store.extension_page_origins(prev.profile_id, &prev.install_id).unwrap_or_default(),
+        new: p.slot.clone(),
+    });
     let row = match &p.slot.previous {
         Some(prev) => carry_over(store, p.row.clone(), prev, &p.sites, &[], &p.servers),
         None => p.row.clone(),
@@ -317,12 +392,7 @@ pub fn confirm(store: &Store, p: &Pending) -> Result<bool, String> {
         p.slot.discard();
         return Err(e.to_string());
     }
-    if let Some(prev) = &p.slot.previous
-        && let Some(root) = p.slot.dir.parent().and_then(Path::parent).and_then(Path::parent)
-    {
-        ext_package::remove_tree(&installed_dir(root, prev)).ok();
-    }
-    Ok(row.enabled)
+    Ok((row.enabled, replaced))
 }
 
 /// Removes the install, its site answers, its storage and its files.
@@ -539,8 +609,8 @@ pub fn store_confirmed(confirmed: &str, source: &str) -> bool {
 }
 
 /// The title of the per-site prompt every client shows.
-pub fn access_title(name: &str, badge: &str, host: &str) -> String {
-    format!("The extension \u{201C}{}\u{201D} ({}) wants to read and change {}", shown(name), shown(badge), shown(host))
+pub fn access_title(name: &str, badge: &str) -> String {
+    format!("Let \u{201C}{}\u{201D} ({}) read and change this site?", shown(name), shown(badge))
 }
 
 #[cfg(test)]
@@ -640,6 +710,44 @@ mod tests {
         let row = store.extensions(profile).unwrap().remove(0);
         set_enabled(&store, &row, false).unwrap();
         assert!(!install(&TARN.replace("\"1.0\"", "\"1.1\""), Some(&row.install_id)));
+    }
+
+    #[test]
+    fn an_update_says_what_is_new_and_can_be_taken_back_with_its_answers() {
+        let root = tempfile::tempdir().unwrap();
+        let (store, dir) = (Store::open(root.path()).unwrap(), root.path().join("Extensions"));
+        let profile = store.create_profile("P", "2fda0aba-1c3e-4e0b-9c51-4f7f1b2d3e4a", false).unwrap().id;
+        let offer = |manifest: &str, update_of: Option<&str>| {
+            let file = root.path().join("helper.zip");
+            std::fs::write(&file, zip(manifest)).unwrap();
+            let slot = slot(&store, profile, &dir, update_of, || "0123456789abcdef0123456789abcdef".to_owned()).unwrap();
+            let Fetched::Offer(offer) = fetch(&NoNet, Install::File(file), &slot, &BTreeSet::new(), "seed", &[]).unwrap() else { panic!("no offer") };
+            pending(slot, offer).unwrap()
+        };
+        let first = offer(TARN, None);
+        assert!(first.changes().is_empty());
+        confirm(&store, &first).unwrap();
+        let mut old = store.extensions(profile).unwrap().remove(0);
+        old.all_sites = true;
+        store.put_extension(&old).unwrap();
+        store.set_extension_host(profile, &old.install_id, "shop.test", true).unwrap();
+
+        let next = offer(&TARN.replace("\"1.0\"", "\"1.1\"").replace("*://*.shop.test/*", "https://other.test/*"), Some(&old.install_id));
+        let changes = next.changes();
+        assert_eq!(changes[0], "New: https://other.test/*");
+        assert!(changes.iter().any(|c| c.contains("switch turns off")) && next.lines().starts_with(&changes));
+        assert!(!changes.iter().any(|c| c.contains("storage")), "it had that before");
+
+        let (on, replaced) = accept(&store, &next).unwrap();
+        assert!(on && first.slot.dir.exists() && store.extension_hosts(profile, &old.install_id).unwrap().is_empty());
+        replaced.unwrap().restore(&store).unwrap();
+        assert_eq!(store.extensions(profile).unwrap(), [old.clone()]);
+        assert_eq!(store.extension_hosts(profile, &old.install_id).unwrap(), [("shop.test".to_owned(), true)]);
+        assert!(first.slot.dir.exists() && !next.slot.dir.exists());
+
+        let next = offer(&TARN.replace("\"1.0\"", "\"1.2\""), Some(&old.install_id));
+        accept(&store, &next).unwrap().1.unwrap().finish();
+        assert!(!first.slot.dir.exists() && next.slot.dir.exists());
     }
 
     #[test]
@@ -746,7 +854,7 @@ mod tests {
 
     #[test]
     fn the_prompt_names_extension_source_and_host() {
-        assert_eq!(access_title("Helper", "Official", "shop.test"), "The extension \u{201C}Helper\u{201D} (Official) wants to read and change shop.test");
+        assert_eq!(access_title("Helper", "Official"), "Let \u{201C}Helper\u{201D} (Official) read and change this site?");
     }
 
     fn store_index(now: u64) -> Index {

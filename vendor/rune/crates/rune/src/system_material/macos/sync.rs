@@ -6,8 +6,8 @@ use super::{Materials, Slot, host_class};
 #[cfg(feature = "macos-backdrop")]
 use crate::system_material::{BackdropConfig, backdrop_mask_digest, compute_backdrop_mask};
 use crate::system_material::{
-    CONTENT_LAYER_Z_POSITION, MAX_NATIVE_MATERIALS_CAP, MaterialDraw, SystemMaterial, assign,
-    visual_effect_config,
+    CONTENT_LAYER_Z_POSITION, GLASS_HOST_Z_POSITION, MAX_NATIVE_MATERIALS_CAP, MaterialDraw,
+    SystemMaterial, assign, visual_effect_config,
 };
 use objc2::msg_send;
 use objc2::rc::Retained;
@@ -219,9 +219,10 @@ impl Materials {
                 unsafe { let _: () = msg_send![&*self.slots.remove(k).view, removeFromSuperview]; }
             }
         }
+        self.ensure_content_layer_order();
     }
 
-    /// Ensures `host`'s backing layer stays at `zPosition = 0.0` and the active content layer
+    /// Ensures `host`'s backing layer stays at [`Self::host_z`] and the active content layer
     /// (`CAMetalLayer` on Metal or `CoreAnimationSink`'s `CALayer` on CPU) stays attached above it
     /// at `CONTENT_LAYER_Z_POSITION` (`1.0`).
     pub(super) fn ensure_content_layer_order(&self) {
@@ -232,7 +233,7 @@ impl Materials {
             let root: *mut AnyObject = msg_send![view, layer];
             let host_layer: *mut AnyObject = msg_send![host, layer];
             if let Some(host_layer) = host_layer.as_ref() {
-                let _: () = msg_send![host_layer, setZPosition: 0.0f64];
+                let _: () = msg_send![host_layer, setZPosition: self.host_z()];
             }
             if let (Some(root), Some(layer)) = (root.as_ref(), self.content_layer.as_deref()) {
                 let root_ptr: *const AnyObject = root;
@@ -259,6 +260,13 @@ impl Materials {
                 let _: () = msg_send![layer, setZPosition: CONTENT_LAYER_Z_POSITION];
             }
         }
+    }
+
+    /// Glass samples the window's own content, so it goes over native views placed under the
+    /// canvas. The effect views show what is behind the window and would hide those views.
+    fn host_z(&self) -> f64 {
+        let mut shown = self.slots.iter().filter(|s| s.shown.is_some()).peekable();
+        if shown.peek().is_some() && shown.all(|s| s.glass) { GLASS_HOST_Z_POSITION } else { 0.0 }
     }
 
     /// The host view, added under the content layer on first use and kept there.

@@ -532,6 +532,7 @@ dependencies = [
  "uuid",
  "winapi-util",
  "x509-cert",
+ "zeroize",
  "zip",
 ]
 
@@ -727,9 +728,9 @@ checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 
 [[package]]
 name = "clipboard-win"
-version = "5.4.1"
+version = "5.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bde03770d3df201d4fb868f2c9c59e66a3e4e2bd06692a0fe701e7103c7e84d4"
+checksum = "39ed3668f121a65e4ce95efeba22ad1f8ad6c6628397a5dd773118514a5e1804"
 dependencies = [
  "error-code",
 ]
@@ -2665,9 +2666,9 @@ dependencies = [
 
 [[package]]
 name = "pin-project-lite"
-version = "0.2.17"
+version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
+checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "piper"
@@ -3032,6 +3033,29 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "19b30a45b0cd0bcca8037f3d0dc3421eaf95327a17cad11964fb8179b4fc4832"
 
 [[package]]
+name = "rfd"
+version = "0.17.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "20dafead71c16a34e1ff357ddefc8afc11e7d51d6d2b9fbd07eaa48e3e540220"
+dependencies = [
+ "block2",
+ "dispatch2",
+ "js-sys",
+ "libc",
+ "log",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-core-foundation",
+ "objc2-foundation",
+ "percent-encoding",
+ "raw-window-handle",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "ring"
 version = "0.17.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3080,6 +3104,7 @@ dependencies = [
  "png",
  "procwatch",
  "raw-window-handle",
+ "rfd",
  "rune-a11y",
  "rune-core",
  "rune-edit",
@@ -3218,10 +3243,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rune-justify"
-version = "0.1.0"
-
-[[package]]
 name = "rune-media"
 version = "0.0.1"
 dependencies = [
@@ -3336,7 +3357,9 @@ dependencies = [
 name = "rune-svg"
 version = "0.0.1"
 dependencies = [
+ "harfrust",
  "rune-core",
+ "skrifa",
  "zeno",
 ]
 
@@ -3368,7 +3391,6 @@ dependencies = [
  "procwatch",
  "rune-core",
  "rune-image",
- "rune-justify",
  "rune-motion",
  "rune-svg",
  "skrifa",
@@ -3963,15 +3985,27 @@ dependencies = [
  "ai",
  "browser-core",
  "devkit",
+ "ed25519-dalek",
  "engine",
  "import",
  "platform",
+ "ring",
  "rune",
  "rustls",
+ "serde_json",
  "shield",
  "store",
+ "tempfile",
  "ureq",
  "url",
+]
+
+[[package]]
+name = "tarn-desktop-dll"
+version = "0.0.1"
+dependencies = [
+ "engine",
+ "tarn-desktop",
 ]
 
 [[package]]

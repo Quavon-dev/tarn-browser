@@ -12,6 +12,7 @@ use store::Id;
 
 use super::*;
 use crate::menus::{Entry, Item, more, open};
+use crate::views::prose;
 
 /// What the pane's fields hold, and which API keys the secret store has.
 pub struct Pane {
@@ -59,7 +60,7 @@ impl State {
             let (tell, found) = channel();
             std::thread::spawn(move || {
                 for account in Provider::ALL.iter().filter_map(|p| p.key_account()) {
-                    let has = ::ai::secrets::load_token(&::ai::secrets::Keyring, account).ok().flatten().is_some();
+                    let has = ::ai::secrets::load_token(&crate::own::Keyring, account).ok().flatten().is_some();
                     tell.send((account, has)).ok();
                 }
             });
@@ -75,7 +76,7 @@ impl State {
     fn connect_key(&mut self, api: Provider) {
         let key = std::mem::replace(&mut self.ai.token, TextEdit::new("")).text.trim().to_owned();
         let Some(account) = api.key_account().filter(|_| !key.is_empty() && self.ai.token_for == Some(api)) else { return };
-        let stored = ::ai::secrets::store_token(&::ai::secrets::Keyring, account, &::ai::ApiToken::new(key));
+        let stored = ::ai::secrets::store_token(&crate::own::Keyring, account, &::ai::ApiToken::new(key));
         self.ai.message = stored.as_ref().err().map(|e| format!("The key could not be stored: {e}."));
         self.ai.connected.insert(account, stored.is_ok());
         self.assistant.connect = None;
@@ -83,7 +84,7 @@ impl State {
 
     fn disconnect_key(&mut self, api: Provider) {
         let Some(account) = api.key_account() else { return };
-        let deleted = ::ai::secrets::delete_token(&::ai::secrets::Keyring, account);
+        let deleted = ::ai::secrets::delete_token(&crate::own::Keyring, account);
         self.ai.message = deleted.as_ref().err().map(|e| format!("The key could not be deleted: {e}."));
         self.ai.connected.insert(account, deleted.is_err());
     }
@@ -95,6 +96,22 @@ impl State {
             self.assistant.connect = None;
         }
         self.ai.message = (!saved).then(|| core_ai::BAD_CLI_PATH.to_owned());
+    }
+
+    /// The profile whose assistant the switch for everything turns on, and whether it is on.
+    fn assistant_here(&self) -> Option<(Id, bool)> {
+        self.chat_origin().filter(|(o, _)| chat::allowed(*o)).map(|(o, on)| (o.profile, on))
+    }
+
+    fn full_access(&self) -> bool {
+        self.agent.on && self.assistant_here().is_none_or(|(_, on)| on)
+    }
+
+    fn set_full_access(&mut self, on: bool) {
+        if let Some((profile, _)) = self.assistant_here() {
+            self.set_profile_ai(profile, on);
+        }
+        self.set_agent_switch(browser_core::agent::SETTING, on);
     }
 
     fn save_ollama(&mut self) {
@@ -136,6 +153,7 @@ fn input(edit: &TextEdit, key: &'static str, label: &'static str, hint: &str, p:
         .grow(1.0)
         .min_w(0.0)
         .color(p.ink)
+        .caret_color(p.accent)
         .placeholder(hint.to_owned(), p.ink_faint)
         .on_edit(of)
         .on_submit(move |s: &mut State, _: &mut Tx| done(s))
@@ -146,7 +164,7 @@ fn boxed(input: El, p: &Palette) -> El {
 }
 
 fn note(words: impl Into<String>, p: &Palette) -> El {
-    text(words.into()).font(type_::LABEL.lh(17.0)).color(p.ink_faint).wrap().px(space::S2)
+    text(words.into()).font(type_::NOTE.lh(17.0)).color(p.ink_faint).wrap().px(space::S2)
 }
 
 /// A button whose action needs more than a plain function, such as the provider it is for.
@@ -158,7 +176,7 @@ fn act(key: impl Into<String>, label: &str, p: &Palette, act: impl Fn(&mut State
         .focusable(true)
         .h(24.0)
         .px(space::S5)
-        .radius(radius::CONTROL)
+        .radius(radius::BUTTON)
         .center_y()
         .fill(p.press)
         .hover_fill(p.line)
@@ -167,13 +185,20 @@ fn act(key: impl Into<String>, label: &str, p: &Palette, act: impl Fn(&mut State
 }
 
 pub fn pane(s: &State, p: &Palette) -> Vec<El> {
-    let mut out = Vec::new();
-    match s.model.assistant_origin(&s.core, None).filter(|o| chat::allowed(*o)) {
-        Some(origin) => out.extend(assistant(s, origin.profile, p)),
-        None => out.push(group(vec![setting_row("Assistant", chat::NOT_HERE, el(), p)], p)),
+    let mut out = vec![group(vec![full_access(s, p)], p)];
+    match s.assistant_here() {
+        Some((profile, _)) => out.extend(assistant(s, profile, p)),
+        None => out.push(group(vec![value_row("Assistant", chat::NOT_HERE, el(), p)], p)),
     }
     out.extend(crate::agent::settings(s, p));
     out
+}
+
+/// One switch for the assistant and agent control; the questions Tarn asks stay.
+fn full_access(s: &State, p: &Palette) -> El {
+    use browser_core::agent::{DETAIL_FULL_ACCESS, FULL_ACCESS};
+    let on = s.full_access();
+    setting_row(FULL_ACCESS, DETAIL_FULL_ACCESS, switch("ai-full-access".into(), on, p, move |s| s.set_full_access(!on)), p)
 }
 
 fn assistant(s: &State, profile: Id, p: &Palette) -> Vec<El> {
@@ -185,8 +210,8 @@ fn assistant(s: &State, profile: Id, p: &Palette) -> Vec<El> {
     let mut out = vec![group(vec![setting_row(&title, "Each profile has its own switch; it starts off.", flip, p)], p), note(chat::SENT, p)];
     if on {
         out.extend(provider(s, p));
-        // This shell has no link previews yet, so it offers nothing that needs one.
-        let features = AiFeature::ALL.into_iter().filter(|f| !f.needs_link_preview()).map(|f| {
+        let calendar = platform::calendar::available();
+        let features = AiFeature::ALL.into_iter().filter(|f| calendar || !f.needs_calendar()).map(|f| {
             let on = disk.ai_feature(profile, f.key());
             let flip = switch(format!("ai-{}", f.key()), on, p, move |s| {
                 f.set(&s.core.disk, profile, !on);
@@ -247,7 +272,11 @@ fn provider(s: &State, p: &Palette) -> Vec<El> {
                     .child(boxed(field.secure(), p))
                     .child(act("ai-connect", "Connect", p, move |s, _| s.connect_key(current)))
             });
-            let kept = if cfg!(windows) { "Windows Credential Manager" } else { "the Keychain" };
+            let kept = match () {
+                () if cfg!(windows) => "Windows Credential Manager",
+                () if cfg!(target_os = "linux") => "the Secret Service keyring",
+                () => "the Keychain",
+            };
             after.push(note(
                 format!(
                     "The key is kept in {kept}, never in Tarn's settings or database. {} Disconnect deletes the key.",
@@ -257,7 +286,12 @@ fn provider(s: &State, p: &Palette) -> Vec<El> {
             ));
         }
         Provider::ClaudeCli | Provider::CodexCli => {
-            let hint = if current == Provider::CodexCli { "Full path, such as /opt/homebrew/bin/codex" } else { "Full path, such as /opt/homebrew/bin/claude" };
+            let hint = match (current == Provider::CodexCli, cfg!(windows)) {
+                (true, false) => "Full path, such as /opt/homebrew/bin/codex",
+                (false, false) => "Full path, such as /opt/homebrew/bin/claude",
+                (true, true) => r"Full path, such as C:\Users\you\.local\bin\codex.exe",
+                (false, true) => r"Full path, such as C:\Users\you\.local\bin\claude.exe",
+            };
             let field = input(&s.ai.cli, "ai-cli-path", "Path of the CLI", hint, p, |s| &mut s.ai.cli, |s| s.save_cli(core_ai::provider(&s.core.disk)));
             rows.push(
                 row().min_h(ROW_H).gap(space::S4).center_y().child(boxed(field, p)).child(act("ai-cli-save", "Save", p, move |s, _| s.save_cli(current))),
@@ -272,7 +306,10 @@ fn provider(s: &State, p: &Palette) -> Vec<El> {
                 after.push(note(::ai::cli::NO_HELPER, p).color(p.danger));
             }
             let using = path.map_or_else(
-                || "No CLI chosen yet: enter its full path, as `which claude` or `which codex` prints it.".to_owned(),
+                || {
+                    let find = if cfg!(windows) { "where" } else { "which" };
+                    format!("No CLI chosen yet: enter its full path, as `{find} claude` or `{find} codex` prints it.")
+                },
                 |path| format!("Using {path}."),
             );
             after.push(note(using, p));
@@ -304,7 +341,7 @@ fn picker(key: &'static str, label: &str, p: &Palette, menu: fn(&mut State, &mut
         .pl(space::S4)
         .pr(space::S2)
         .gap(space::S2)
-        .radius(radius::CONTROL)
+        .radius(radius::BUTTON)
         .center_y()
         .hover_fill(p.hover)
         .on_press(menu)
@@ -349,7 +386,7 @@ fn all_access(s: &mut State, cli: Provider, on: bool, tx: &mut Tx) {
         // The second question opens where the first was: a double click must not answer both.
         let asked = std::time::Instant::now();
         open(s, tx, "ai-all-access", Side::Bottom, Align::End, 380.0, entries, move |s, picked, tx| {
-            if picked == "yes" && browser_core::prompts::stable(asked, std::time::Instant::now()) {
+            if picked == "yes" && !s.waits(asked) {
                 then(s, tx);
             }
         });
@@ -381,7 +418,7 @@ fn all_access(s: &mut State, cli: Provider, on: bool, tx: &mut Tx) {
 }
 
 fn custom_commands(s: &State, profile: Id, p: &Palette) -> Vec<El> {
-    let built_in = commands::BUILT_IN.iter().map(|(name, template)| setting_row(name, template, text("Built in").font(type_::LABEL).color(p.ink_faint), p));
+    let built_in = commands::BUILT_IN.iter().map(|(name, template)| value_row(name, template, text("Built in").font(type_::LABEL).color(p.ink_faint), p));
     let own = s.core.disk.ai_commands(profile).unwrap_or_default().into_iter().map(|c| {
         let (id, name, template) = (c.id, c.name.clone(), c.template.clone());
         let anchor = format!("ai-command-{id}");
@@ -389,12 +426,12 @@ fn custom_commands(s: &State, profile: Id, p: &Palette) -> Vec<El> {
             let c = c.clone();
             let entries =
                 vec![Entry::Item(Item::new("edit", "Edit").icon("pencil")), Entry::Item(Item::new("delete", "Delete Command").icon("trash").destructive())];
-            open(s, tx, anchor.clone(), Side::Bottom, Align::End, 200.0, entries, move |s, picked, _| {
+            let at = anchor.clone();
+            open(s, tx, anchor.clone(), Side::Bottom, Align::End, 200.0, entries, move |s, picked, tx| {
                 if picked == "edit" {
                     s.write_ai_command(Some(&c), profile);
-                } else if s.core.disk.delete_ai_command(profile, id).is_ok() {
-                    s.ai.command = s.ai.command.filter(|(editing, _)| *editing != Some(id));
-                    s.each_window(|s| s.sync_page_menus());
+                } else {
+                    delete_command(s, at.clone(), profile, &c, tx);
                 }
             });
         });
@@ -406,13 +443,14 @@ fn custom_commands(s: &State, profile: Id, p: &Palette) -> Vec<El> {
         return out;
     };
     let name = input(&s.ai.name, "ai-command-name", "Name", "Name", p, |s| &mut s.ai.name, State::save_ai_command);
-    let template = text_input(&s.ai.template, TITLE.lh(18.0))
+    let template = prose(s, text_input(&s.ai.template, TITLE.lh(18.0)))
         .key("ai-command-text")
         .label("Text")
         .w_full()
         .min_h(56.0)
         .max_h(180.0)
         .color(p.ink)
+        .caret_color(p.accent)
         .placeholder("Rewrite {selection} as a haiku. {question}", p.ink_faint)
         .on_edit(|s: &mut State| &mut s.ai.template)
         .on_input_key(|s: &mut State, ev: &KeyEvent, _: &mut Tx| {
@@ -428,7 +466,7 @@ fn custom_commands(s: &State, profile: Id, p: &Palette) -> Vec<El> {
             .w_full()
             .padding(space::S5)
             .gap(space::S4)
-            .radius(radius::CARD)
+            .radius(radius::card())
             .fill(p.hover)
             .child(text(if editing.is_some() { "Edit command" } else { "New command" }).font(STRONG).color(p.ink))
             .child(row().child(boxed(name, p)))
@@ -451,9 +489,26 @@ fn custom_commands(s: &State, profile: Id, p: &Palette) -> Vec<El> {
     out
 }
 
+fn delete_command(s: &mut State, anchor: String, profile: Id, command: &store::AiCommand, tx: &mut Tx) {
+    let id = command.id;
+    let entries = vec![
+        Entry::Header(format!("Delete {}?", command.name)),
+        more::words("The command is removed from this profile.".into()),
+        more::danger(Item::new("delete", "Delete Command")),
+        more::cancel(),
+    ];
+    open(s, tx, anchor, Side::Bottom, Align::End, 280.0, entries, move |s, picked, _| {
+        if picked == "delete" && s.core.disk.delete_ai_command(profile, id).is_ok() {
+            s.ai.command = s.ai.command.filter(|(editing, _)| *editing != Some(id));
+            s.each_window(|s| s.sync_page_menus());
+        }
+    });
+}
+
 fn delete_chats(s: &mut State, profile: Id, tx: &mut Tx) {
     let entries = vec![
-        more::words("Delete every chat saved for this profile from this computer? This cannot be undone.".into()),
+        Entry::Header("Delete all chats?".into()),
+        more::words("Every chat saved for this profile is deleted from this computer. This cannot be undone.".into()),
         more::danger(Item::new("delete", "Delete All Chats")),
         more::cancel(),
     ];
@@ -476,7 +531,7 @@ mod tests {
         let wait = || std::thread::sleep(browser_core::prompts::BYPASS_DELAY);
         let on = |s: &State| core_ai::all_access(&s.core.disk, Provider::ClaudeCli);
         core_ai::set_provider(&s.core.disk, Provider::ClaudeCli);
-        assert!(core_ai::set_cli_path(&s.core.disk, Provider::ClaudeCli, "/bin/ls") && !on(&s));
+        assert!(core_ai::set_cli_path(&s.core.disk, Provider::ClaudeCli, if cfg!(windows) { "C:/bin/ls" } else { "/bin/ls" }) && !on(&s));
         all_access(&mut s, Provider::ClaudeCli, true, tx);
         wait();
         crate::menus::pick(&mut s, "yes", tx);
@@ -491,5 +546,38 @@ mod tests {
         assert!(on(&s));
         all_access(&mut s, Provider::ClaudeCli, false, tx);
         assert!(!on(&s), "off at once");
+    }
+
+    #[test]
+    fn full_access_turns_on_the_assistant_and_agent_control_and_nothing_more() {
+        let mut s = fresh();
+        let (_, profile) = s.model.profile().unwrap();
+        let ai = |s: &State| s.core.disk.profile(profile).unwrap().ai_enabled;
+        assert!(!s.full_access());
+        s.set_full_access(true);
+        assert!(s.full_access() && s.agent.on && ai(&s));
+        assert!(!s.agent.profile_on && !s.agent.tabs_on, "the user's own profile and tabs have switches of their own");
+        s.set_profile_ai(profile, false);
+        assert!(!s.full_access());
+        s.set_full_access(false);
+        assert!(!s.agent.on && !ai(&s));
+        s.private_space();
+        s.set_full_access(true);
+        assert!(s.agent.on && !ai(&s), "a private space has no assistant to turn on");
+    }
+
+    #[test]
+    fn a_command_is_deleted_only_after_a_question() {
+        let mut s = fresh();
+        let (_, profile) = s.model.profile().unwrap();
+        s.core.disk.create_ai_command(profile, "Haiku", "Write {page} as a haiku").unwrap();
+        let commands = |s: &State| s.core.disk.ai_commands(profile).unwrap();
+        let tx = &mut Tx::default();
+        let command = commands(&s).remove(0);
+        for (answer, left) in [("cancel", 1), ("delete", 0)] {
+            delete_command(&mut s, "ai-command-1".into(), profile, &command, tx);
+            crate::menus::pick(&mut s, answer, tx);
+            assert_eq!(commands(&s).len(), left);
+        }
     }
 }

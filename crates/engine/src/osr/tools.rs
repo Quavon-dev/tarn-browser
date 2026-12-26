@@ -6,17 +6,40 @@
 use serde_json::{Value, json};
 
 use super::*;
-use crate::page_scripts::{PipMode, SELECTED_TEXT, insert_text_script, page_text_script, picture_in_picture_script, split_address, with_address};
+use crate::page_scripts::{
+    PipMode, SELECTED_TEXT, fetch_icon_script, icon_links_script, insert_text_script, page_text_script, picture_in_picture_script, split_address, with_address,
+};
 use crate::view_policy::{SNAPSHOT_MAX_SIDE, snapshot_height};
 
 fn bytes(answer: Option<Value>) -> Option<Vec<u8>> {
-    view::decode(answer?["data"].as_str().map(str::to_owned))
+    shared::decode(answer?["data"].as_str().map(str::to_owned))
 }
 
 impl OsrView {
-    /// The page's article for `reader::Article::parse`; empty when it has none.
-    pub fn article(&self, origin: &Url, done: impl FnOnce(String) + 'static) {
-        self.run_isolated(&crate::reader::script(&origin.origin().ascii_serialization(), false), false, done);
+    /// The page's article for `reader::Article::parse`, or "1" with `probe` when it has one; empty
+    /// when it has none.
+    pub fn article(&self, origin: &Url, probe: bool, done: impl FnOnce(String) + 'static) {
+        self.run_isolated(&crate::reader::script(&origin.origin().ascii_serialization(), probe), false, done);
+    }
+
+    /// The page's pinch zoom, 1 while it is not zoomed in.
+    pub fn page_scale(&self, done: impl FnOnce(f64) + 'static) {
+        self.run_isolated(crate::page_scripts::PAGE_SCALE, false, move |answer| done(crate::page_scripts::page_scale(&answer)));
+    }
+
+    /// The icons the page names, as `favicon::candidates` reads them.
+    pub fn icon_links(&self, origin: &Url, done: impl Fn(String) + 'static) {
+        match icon_links_script(origin) {
+            Some(script) => self.run_isolated(&script, false, done),
+            None => done(String::new()),
+        }
+    }
+
+    pub fn fetch_icon(&self, origin: &Url, urls: &[Url], max_bytes: usize, done: impl Fn(String) + 'static) {
+        match fetch_icon_script(origin, urls, max_bytes) {
+            Some(script) => self.run_isolated(&script, false, done),
+            None => done(String::new()),
+        }
     }
 
     /// The page's visible text with the address it was read from, while it shows `origin`'s origin;
@@ -31,6 +54,11 @@ impl OsrView {
     /// The selected text with the address it was read from.
     pub fn selected_text(&self, done: impl Fn(String, String) + 'static) {
         self.run_isolated(&with_address(SELECTED_TEXT), false, split_address(done));
+    }
+
+    /// Runs an agent's snapshot, action or wait (`agent_scripts`).
+    pub fn agent(&self, source: &str, done: impl FnOnce(String) + 'static) {
+        self.run_isolated(source, false, done);
     }
 
     /// Types `text` into the page's focused field; "1" when it did.

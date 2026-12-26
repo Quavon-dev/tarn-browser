@@ -7,22 +7,20 @@ use std::rc::Rc;
 use tarn_nsh_shared::motion::Smooth;
 
 use browser_core::Core;
-use browser_core::prompts::Prompt;
 use browser_core::tabs::TabKey;
 use engine::tarn_ext::PageKind;
 use futures_util::StreamExt;
 use nsh_core::JsonValue;
 use nsh_core::prelude::*;
-use tarn_nsh_shared::controls::{secure_button, secure_surface};
 use tarn_nsh_shared::extensions::CommandRow;
 
 use super::{Panel, Ui, WINDOWS, act, read};
 use crate::browser::Notice;
-use crate::controls::{body, card, icon_button, pill, small};
+use crate::controls::{body, card, icon_button, pill};
 use crate::data::Data;
 use crate::extensions::{self, Note, popup};
 use crate::icons;
-use crate::theme::{Secure, Theme};
+use crate::theme::Theme;
 use store::{Id, Store};
 
 const TICK: std::time::Duration = std::time::Duration::from_secs(5);
@@ -203,39 +201,6 @@ pub(super) fn side_pane(ui: Ui) -> AnyElement {
         let page = native(popup::NAME).prop("page", JsonValue::from(page)).flex_1();
         Some(card().flex_col().flex_none().w(px(browser_core::layout::SIDE_PANEL_WIDTH)).gap_2().p_2().child(header).child(page))
     })
-}
-
-pub(super) fn site_prompt(ui: Ui, prompt: &Prompt) -> View {
-    let id = prompt.id;
-    let name = prompt.message.clone().unwrap_or_default();
-    let badge = prompt.realm.clone().unwrap_or_default();
-    let reply = move |accept: bool| {
-        let remember = ui.remember.get_untracked();
-        ui.remember.set(false);
-        act(ui, |b| b.answer_site_prompt(id, accept, remember));
-    };
-    let remember = ui.remember.get();
-    let toggle = crate::controls::switch(remember, "Remember for this site", move || ui.remember.update(|r| *r = !*r));
-    secure_surface(Theme::radius_panel())
-        .flex_col()
-        .gap_2()
-        .px_4()
-        .py_3()
-        .mb_2()
-        .shadow(Theme::elevation(4., 14.))
-        .role(AccessibilityRole::Alert)
-        .child(
-            body(format!("The extension \u{201C}{name}\u{201D} ({badge}) wants to read and change {}", prompt.origin))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(Secure::text()),
-        )
-        .child(small("Without Remember, Allow lasts an hour or until the tab closes.").text_color(Secure::muted()))
-        .child(toggle)
-        .child(view().flex_row().items_center().gap_2().child(secure_button("Allow", move || reply(true), true)).child(secure_button(
-            "Deny",
-            move || reply(false),
-            false,
-        )))
 }
 
 #[derive(Clone, Copy)]

@@ -135,6 +135,29 @@ impl Aim {
     }
 }
 
+/// What a dragged tab or folder snaps into, felt as one tap on the trackpad.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Snap {
+    Favorites,
+    Folder(Id),
+    Group(Id),
+    Split,
+}
+
+impl Snap {
+    /// What a tab let go at `at` is in; the bare rows of a list are nothing to snap into.
+    pub fn of(at: &DropAt) -> Option<Snap> {
+        let holder = at.group.map(Snap::Group).or(at.folder.map(Snap::Folder));
+        holder.or((at.kind == TabKind::Tile).then_some(Snap::Favorites))
+    }
+
+    /// Whether a drag that was over `before` and is over `now` taps: on the way in, not for the rows
+    /// it passes inside.
+    pub fn taps(before: Option<Snap>, now: Option<Snap>) -> bool {
+        now.is_some() && now != before
+    }
+}
+
 /// Where a tab over `lines` (the list without it) is aimed: `y` is its centre in lines from the
 /// list's top, `depth` how far it is indented, in levels. The nearest legal place wins, and where
 /// two containers meet the indent decides.
@@ -154,6 +177,34 @@ pub fn aim(model: &Model, lines: &[Line], kind: TabKind, y: f32, depth: f32) -> 
             a.0.cmp(&b.0).then(a.1.total_cmp(&b.1))
         })
         .map(Aim::Between)
+}
+
+/// How wide each tab on top stays while the pointer rests there after closing the one at `closed`
+/// of tabs `width` wide with `gap` between them, so that the next close button lands under the
+/// pointer: the following tab takes the place at the same width, and once the last one is closed
+/// the `left` others widen up to where it ended, to at most `most` each.
+pub fn strip_width(closed: usize, left: usize, width: f32, gap: f32, most: f32) -> f32 {
+    if closed < left || left == 0 { width } else { ((left + 1) as f32 / left as f32 * (width + gap) - gap).min(most) }
+}
+
+/// Where a tab over the tabs on top lands: `strip` lists them without it, the pinned ones first, and
+/// `x` is its centre in tabs from the first. Folders and groups have no header there. Between two
+/// lists or folders the tab keeps to its own, and it stays in its group.
+pub fn aim_strip(model: &Model, strip: &[TabKey], dragged: TabKey, x: f32) -> Option<Aim> {
+    let own = model.tab(dragged)?;
+    let slot = (x.max(0.) as usize).min(strip.len());
+    let next = strip.get(slot).map(|k| (*k, false));
+    let last = slot.checked_sub(1).and_then(|ix| strip.get(ix)).map(|k| (*k, true));
+    let rank = |t: &store::Tab| if t.kind != own.kind { 2 } else { u8::from(t.folder_id != own.folder_id) };
+    let beside = next.into_iter().chain(last).filter_map(|(k, below)| Some((k, below, model.tab(k)?))).min_by_key(|(.., t)| rank(t));
+    let group = own.group_id;
+    let at = match beside {
+        // Behind the last pinned tab the unpinned ones begin.
+        Some((_, true, t)) if t.kind != own.kind && t.kind != TabKind::Ephemeral => DropAt::zone(TabKind::Ephemeral, None, None),
+        Some((key, below, t)) => DropAt { before: Some(key), below, ..DropAt::zone(t.kind, t.folder_id, group.filter(|_| t.kind == TabKind::Ephemeral)) },
+        None => DropAt::zone(TabKind::Ephemeral, None, None),
+    };
+    Some(Aim::Between(Landing { slot, depth: 0, at }))
 }
 
 /// Where a dragged folder goes: `index` among the folders of `parent`, itself not counted.
@@ -269,6 +320,33 @@ mod tests {
     }
 
     #[test]
+    fn the_next_close_button_on_top_lands_where_the_last_one_was() {
+        let end = |ix: usize, w: f32| (ix + 1) as f32 * (w + 8.) - 8.;
+        for (count, closed) in [(6usize, 0usize), (6, 3), (6, 4), (6, 5), (2, 1)] {
+            let left = count - 1;
+            let w = strip_width(closed, left, 60., 8., 1000.);
+            assert!((end(closed.min(left - 1), w) - end(closed, 60.)).abs() < 0.001, "{closed} of {count}");
+        }
+        assert_eq!(strip_width(2, 2, 200., 8., 210.), 210., "never wider than a tab may be");
+        assert_eq!(strip_width(0, 0, 200., 8., 210.), 200.);
+    }
+
+    #[test]
+    fn a_drag_taps_once_for_each_place_it_snaps_into() {
+        let row = DropAt::zone(TabKind::Ephemeral, None, None);
+        let inside = |folder, group, id| DropAt { before: Some(TabKey { private: false, id }), ..DropAt::zone(TabKind::Pinned, folder, group) };
+        let tile = DropAt::zone(TabKind::Tile, None, None);
+        let way = [row, inside(Some(1), None, 5), inside(Some(1), None, 6), inside(Some(2), None, 7), row, inside(None, Some(1), 8), tile, tile, row, tile];
+        let mut last = None;
+        let taps = way.map(|at| {
+            let now = Snap::of(&at);
+            Snap::taps(std::mem::replace(&mut last, now), now)
+        });
+        assert_eq!(taps, [false, true, false, true, false, true, true, false, false, true]);
+        assert!(Snap::taps(None, Some(Snap::Split)) && !Snap::taps(Some(Snap::Split), Some(Snap::Split)) && !Snap::taps(Some(Snap::Split), None));
+    }
+
+    #[test]
     fn folders_and_groups_list_as_headers_above_their_tabs() {
         let f = fixture();
         let (pinned, tabs) = lists(&f);
@@ -301,6 +379,44 @@ mod tests {
         let aimed = |depth| aim(&f.model, &tabs, TabKind::Ephemeral, 2.4, depth).unwrap().at();
         assert_eq!((aimed(0.).group, aimed(0.).before), (None, Some(f.tabs[3])));
         assert_eq!((aimed(1.).group, aimed(1.).before, aimed(1.).below), (Some(f.group), Some(f.tabs[2]), true));
+    }
+
+    #[test]
+    fn a_tab_on_top_lands_where_its_gap_is_and_keeps_its_list_and_group_at_a_border() {
+        let mut f = fixture();
+        let strip = |f: &Fixture| {
+            let mut tabs: Vec<_> = f.model.tabs.iter().filter(|t| t.kind != TabKind::Tile).collect();
+            tabs.sort_by_key(|t| (t.kind == TabKind::Ephemeral, t.folder_id, t.position));
+            tabs.into_iter().map(|t| f.model.key(t)).collect::<Vec<_>>()
+        };
+        let [p, inside, grouped, a, b] = f.tabs[..] else { panic!() };
+        let (folder, group) = (Some(f.folder), Some(f.group));
+        let mut land = |dragged: TabKey, x: f32| {
+            let rest: Vec<TabKey> = strip(&f).into_iter().filter(|k| *k != dragged).collect();
+            let at = aim_strip(&f.model, &rest, dragged, x).unwrap().at();
+            drop_tab(&mut f.model, &f.core, dragged, at);
+            let t = f.model.tab(dragged).unwrap();
+            (strip(&f), t.kind, t.folder_id, t.group_id)
+        };
+        assert_eq!(land(b, 3.5), (vec![p, inside, grouped, b, a], TabKind::Ephemeral, None, None));
+        assert_eq!(land(b, 2.5), (vec![p, inside, b, grouped, a], TabKind::Ephemeral, None, None), "first of its list, not pinned");
+        assert_eq!(land(grouped, 9.), (vec![p, inside, b, a, grouped], TabKind::Ephemeral, None, group), "past the end, still in its group");
+        assert_eq!(land(a, 0.1), (vec![a, p, inside, b, grouped], TabKind::Pinned, None, None));
+        assert_eq!(land(a, 1.5), (vec![p, a, inside, b, grouped], TabKind::Pinned, None, None));
+        assert_eq!(land(p, 1.5), (vec![a, p, inside, b, grouped], TabKind::Pinned, None, None));
+        assert_eq!(land(p, 2.5), (vec![a, inside, p, b, grouped], TabKind::Pinned, folder, None), "after a tab of a folder, in it");
+        assert_eq!(land(p, 0.5), (vec![p, a, inside, b, grouped], TabKind::Pinned, None, None));
+        assert_eq!(land(a, 3.5), (vec![p, inside, b, a, grouped], TabKind::Ephemeral, None, None));
+    }
+
+    #[test]
+    fn a_favorite_brought_back_among_the_tabs_on_top_is_a_tab_again() {
+        let mut f = fixture();
+        let [p, _, grouped, a, b] = f.tabs[..] else { panic!() };
+        drop_tab(&mut f.model, &f.core, a, DropAt::zone(TabKind::Tile, None, None));
+        let at = |f: &Fixture, strip: &[TabKey]| aim_strip(&f.model, strip, a, 9.).unwrap().at();
+        assert_eq!(at(&f, &[p, grouped, b]), DropAt { before: Some(b), below: true, ..DropAt::zone(TabKind::Ephemeral, None, None) });
+        assert_eq!([at(&f, &[p]), at(&f, &[])], [DropAt::zone(TabKind::Ephemeral, None, None); 2]);
     }
 
     #[test]

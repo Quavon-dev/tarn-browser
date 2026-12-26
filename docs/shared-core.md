@@ -48,6 +48,19 @@ Every shell's web view offers the same operations and reports the same events. T
   over the page (`browser_core::theme::glass_ink`). Not done yet with Chromium (port backlog).
   NSH components do not take it: no system glass of theirs lies over the page (`docs/nsh-plan.md`,
   `docs/mobile-plan.md`);
+- `tell`, `take_told`, `press_told`, `focus_told` and `show_told`: only for a shell that draws the
+  page itself (offscreen Chromium), where the system finds no web view to read. While an assistive
+  program reads the window, Chromium reports the trees of the pages on screen,
+  `engine::page_tree` joins the frames of each into one, and the shell lays it over the picture as
+  elements without a look. The reports come from the page's process, so their size, depth and texts
+  are bounded, and a password is told only by its length. What the reader presses arrives as a click
+  on that place, under the same rules as the user's own;
+- `drop_files`, with the events `Carries` and `FilesLeft`: only for a shell that draws the page
+  itself, where Chromium leaves dragging to it. What a page drags of its own stays inside that page,
+  without the files or file contents it may carry; the shell draws its picture under the pointer.
+  Files the user drops go to the page at that place. One the page leaves alone Chromium would open:
+  that load stays refused as every other of a `file:` address, and the shell gets the files back and
+  opens them as if they had been dropped on the start page;
 - `clear_find`: removes the marks a `find` left, when the find bar closes or its text is
   emptied, and keeps the last match selected, as in Safari (macOS WebKit with WKWebView's private
   `_hideFindUI`, called only where the view responds to it; iOS `clearAllDecoratedFoundText`, where
@@ -181,8 +194,9 @@ Every shell's web view offers the same operations and reports the same events. T
 - `Prompt`, `PeekLink`, `ExternalScheme`, `ContentProcessTerminated`; `PeekLink` is `peek {url}`
   on Linux, sent only for the user's own Shift-click under the pop-up rules; iOS and Android have
   no Shift-click and send none;
-- `OpenTab`: Chromium views only, for a link the user opens in a new tab (Ctrl- or middle-click,
-  the page menu); WebKit views report it as a `Popup`. Open Link in Split View in a link's menu
+- `OpenTab`: macOS and Windows, for a link the user opens in a new tab (⌘-, Ctrl- or middle-click,
+  the page menu; which click opens what is `engine::nav_policy::link_open`); WebKit's page menu
+  reports it as a `Popup`. Open Link in Split View in a link's menu
   sets `split`, which puts the tab beside its opener (macOS WebKit also as `OpenTab`; NSH
   components as `popup` with `split: true`: Linux from WebKitGTK's link menu, iOS and Android from
   the long-press menu while the `splitLinks` prop is set); each takes the pop-up checks;
@@ -205,11 +219,20 @@ Every shell's web view offers the same operations and reports the same events. T
   gesture and send none;
 - `Closed`: the page closed its window (`window.close()`), which the engine allows only for a
   window a script opened or one with a single page in its history; the shell closes its tab, peek
-  or window. macOS and Windows only so far; NSH components are to send `closed`
-  (`docs/port-backlog.md`);
+  or window. A tab a page opened goes back to its opener (`browser_core::tabs::Model::after_popup`),
+  without a "Tab closed" notice. Linux, iOS and Android send `closed`;
+- `OnlyDownloaded`: the first load of a view that never showed a page became a download; the shell
+  closes the tab when a page opened it, as for `Closed`. macOS WebKit; Linux and mobile as
+  `docs/mobile-plan.md` §2 says, Chromium not yet (`docs/port-backlog.md`);
 - `pressed`: Linux, iOS and Android, a pointer or touch press on the page, which still reaches the
   page, so a split pane takes the focus. macOS and Windows see the same press through the shell's
   mouse monitor (`engine::menu::EventMonitor::on_mouse_down`);
+- `EdgeColourChanged`: another colour at the page's left edge beside the address field, averaged over
+  that height, for `floating::tab_beside`, which gives the selected tab in the sidebar the address
+  field's colour. Sent after a load and while the page is used, at most once a second while it moves,
+  only for a change the eye can see, and never at rest (macOS WebKit, from the picture of the edge
+  that goes on under the sidebar). A shell that draws the page itself reads its frames under the same
+  rule, as wide as the page shows through the field (`page_edge::Beside`). Not done yet elsewhere; a tab without it keeps its see-through pane;
 - `PageColourChanged`: `page_colour` changed (macOS WebKit, observing `underPageBackgroundColor`);
 - `LinkHovered`: the link under the pointer as the page wrote it, `None` once the pointer leaves it,
   shown through `browser_core::link_status` at the page's bottom-left corner (macOS WebKit:
@@ -604,11 +627,11 @@ table. Nothing is fetched, so there is no currency conversion.
 
 **Command bar sections:** while nothing is typed (`palette::sectioned`), every client lists
 `palette::sections(state, offered, data)` instead of ranked rows, under `command::Section` headers:
-Now (commands for the current tab), Favorites (pinned tabs, then top-level bookmarks), Recent Tabs
-(the `SECTION_ROWS` most recently used other tabs), Frequent (history by `suggest::frecency`) and
+Switch To (the `SECTION_ROWS` most recently used other tabs), Do (commands for the current tab),
+Favorites (pinned tabs, then top-level bookmarks), Frequent (history by `suggest::frecency`) and
 Quick Actions; empty sections are left out and a page shows once. `palette::Data` carries the
 space's tabs, the active tab, the profile's bookmarks and the history the bar already loaded. A
-private space lists no Recent Tabs and no Frequent rows. Nothing is highlighted until the user
+private space lists only its pinned tabs under Switch To and no Frequent rows. Nothing is highlighted until the user
 moves, so Enter on the empty field opens nothing.
 
 **Command bar actions:** `palette::actions(item, spaces)` is the actions page of a row

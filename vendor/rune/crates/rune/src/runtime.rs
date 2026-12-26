@@ -84,7 +84,7 @@ mod input;
 pub use input::arena as gesture_arena;
 #[cfg(any(target_os = "ios", test))]
 pub(crate) use input::app_ime::{KeyboardEdit, KeyboardTarget};
-#[cfg(any(target_os = "ios", target_os = "windows", test))]
+#[cfg(any(target_os = "ios", target_os = "macos", target_os = "windows", test))]
 pub(crate) use input::field_menu::EditAction;
 pub use input::LargeContentItem;
 #[cfg(target_os = "windows")]

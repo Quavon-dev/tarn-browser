@@ -9,6 +9,8 @@
 //! bundle from `TARN_PROFILE=debug TARN_LOCAL_CHROMIUM=1 scripts/bundle.sh`, the same runs in
 //! Chromium tabs of that bundle.
 
+mod common;
+
 use std::collections::BTreeSet;
 use std::io::{Read, Write};
 use std::net::TcpListener;
@@ -23,6 +25,12 @@ use browser_core::extensions::{Install, Step, fetch_and_unpack};
 use browser_core::github::{Fetch, FetchError};
 use shield::ShieldLevel;
 use store::Store;
+
+/// The app under test: today's, or the Rune shell, whose `desktop/Cargo.toml` runs these tests too.
+const APP: &str = match (option_env!("CARGO_BIN_EXE_tarn"), option_env!("CARGO_BIN_EXE_tarn-desktop")) {
+    (Some(app), _) | (_, Some(app)) => app,
+    _ => panic!("no app to test"),
+};
 
 const INSTALL_ID: &str = "0a1b2c3d4e5f";
 
@@ -122,7 +130,7 @@ fn uuid_for(path: &Path) -> String {
 /// A profile with the extension installed from a file through `browser_core`'s install path and
 /// 127.0.0.1 granted, as the consent sheet and the site prompt leave it.
 fn profile_with_extension(chromium: bool) -> tempfile::TempDir {
-    let data = tempfile::tempdir().unwrap();
+    let data = common::data_dir();
     let store = Store::open(data.path()).unwrap();
     store.set_setting("filter_updates", "off").unwrap();
     if chromium {
@@ -236,7 +244,12 @@ fn runs_in(app: &Path, chromium: bool) {
 
     set_level(data.path(), ShieldLevel::Lockdown);
     let got = visit(app, data.path(), port, &seen, |s| s.iter().any(|x| x.contains(" /granted")));
-    assert!(got.contains(&format!("127.0.0.1:{port} /granted")), "{engine}: the Lockdown profile shows the page in WebKit: {got:?}");
+    if cfg!(windows) {
+        assert!(got.contains(&format!("127.0.0.1:{port} /granted from Chrome")), "{engine}: the Lockdown profile shows the page in Chromium: {got:?}");
+        assert!(!got.contains(&format!("localhost:{port} /inner")), "{engine}: and runs no script of the page: {got:?}");
+    } else {
+        assert!(got.contains(&format!("127.0.0.1:{port} /granted")), "{engine}: the Lockdown profile shows the page in WebKit: {got:?}");
+    }
     assert!(!got.iter().any(|s| s.contains("/beacon?")), "{engine}: and runs no extension: {got:?}");
 }
 
@@ -298,7 +311,7 @@ fn signed_crx(zip: &[u8]) -> Vec<u8> {
 /// 127.0.0.1 granted. `before` writes the row as an install from before Tarn's runtime took plain
 /// packages there: it stays a WebKit extension.
 fn profile_with_plain_package(kind: Archive, before: bool, chromium: bool) -> tempfile::TempDir {
-    let data = tempfile::tempdir().unwrap();
+    let data = common::data_dir();
     let store = Store::open(data.path()).unwrap();
     store.set_setting("filter_updates", "off").unwrap();
     if chromium {
@@ -337,7 +350,7 @@ fn plain_package_runs(app: &Path, kind: Archive, before: bool, chromium: bool) {
     assert!(b.iter().any(|x| x.starts_with("reply ") && x.contains("\"pong\":1")), "chrome.runtime.sendMessage reaches the worker: {b:?}");
     assert!(b.contains(&"storage 7".to_owned()), "chrome.storage.local keeps what the script set: {b:?}");
     assert!(b.contains(&"i18n hello".to_owned()), "chrome.i18n reads _locales: {b:?}");
-    let main = if before { "main undefined,object," } else { "main undefined,undefined," };
+    let main = if before && !cfg!(windows) { "main undefined,object," } else { "main undefined,undefined," };
     assert!(b.contains(&main.to_owned()), "WebKit's extensions give the main world a browser object, Tarn's runtime nothing: {b:?}");
 }
 
@@ -357,19 +370,19 @@ fn a_plain_zip_and_crx_unpack_to_the_same_tree_and_run_on_tarns_runtime() {
 #[test]
 #[ignore = "opens windows"]
 fn a_plain_zip_runs_in_webkit_tabs() {
-    plain_package_runs(Path::new(env!("CARGO_BIN_EXE_tarn")), Archive::Zip, false, false);
+    plain_package_runs(Path::new(APP), Archive::Zip, false, cfg!(windows));
 }
 
 #[test]
 #[ignore = "opens windows"]
 fn a_plain_crx_runs_in_webkit_tabs() {
-    plain_package_runs(Path::new(env!("CARGO_BIN_EXE_tarn")), Archive::Crx, false, false);
+    plain_package_runs(Path::new(APP), Archive::Crx, false, cfg!(windows));
 }
 
 #[test]
 #[ignore = "opens windows"]
 fn a_plain_install_from_before_stays_a_webkit_extension() {
-    plain_package_runs(Path::new(env!("CARGO_BIN_EXE_tarn")), Archive::Zip, true, false);
+    plain_package_runs(Path::new(APP), Archive::Zip, true, cfg!(windows));
 }
 
 #[test]
@@ -380,6 +393,16 @@ fn a_plain_zip_runs_in_chromium_tabs() {
         return;
     };
     plain_package_runs(&bundle.join("Contents/MacOS/tarn"), Archive::Zip, false, true);
+}
+
+#[test]
+#[ignore = "opens windows and needs a signed bundle (TARN_CHROMIUM_BUNDLE)"]
+fn a_plain_crx_runs_in_chromium_tabs() {
+    let Some(bundle) = std::env::var_os("TARN_CHROMIUM_BUNDLE").map(PathBuf::from) else {
+        eprintln!("a_plain_crx_runs_in_chromium_tabs: skipped (set TARN_CHROMIUM_BUNDLE)");
+        return;
+    };
+    plain_package_runs(&bundle.join("Contents/MacOS/tarn"), Archive::Crx, false, true);
 }
 
 /// The opted-in package of the app tests without the `tarn` key still loads on Tarn's runtime.
@@ -399,7 +422,7 @@ fn the_same_package_without_the_tarn_key_loads_on_tarns_runtime() {
 #[test]
 #[ignore = "opens windows"]
 fn tarn_extension_runs_in_webkit_tabs() {
-    runs_in(Path::new(env!("CARGO_BIN_EXE_tarn")), false);
+    runs_in(Path::new(APP), cfg!(windows));
 }
 
 #[test]

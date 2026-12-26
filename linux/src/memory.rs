@@ -21,8 +21,6 @@ const WEB_PROCESS: &str = "WebKitWebProces";
 const HEAVY_TABS: usize = 3;
 const KEEP_WAIT: Duration = Duration::from_secs(5);
 const EXPLICIT_KEEP_WAIT: Duration = Duration::from_secs(2);
-const WARNING_SHARE: u64 = 10;
-const CRITICAL_SHARE: u64 = 20;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Usage {
@@ -125,15 +123,6 @@ pub fn usage(root: &Path, pid: i32, ancestor: i32) -> Option<Usage> {
     let dir = root.join(pid.to_string());
     let smaps = std::fs::read_to_string(dir.join("smaps_rollup")).ok();
     parse_usage(&stat, &std::fs::read_to_string(dir.join("status")).ok()?, smaps.as_deref())
-}
-
-pub fn pressure(meminfo: &str) -> Pressure {
-    let field = |name: &str| meminfo.lines().find_map(|l| l.strip_prefix(name)?.split_whitespace().next()?.parse::<u64>().ok());
-    match field("MemAvailable:").zip(field("MemTotal:")) {
-        Some((available, total)) if available * CRITICAL_SHARE < total => Pressure::Critical,
-        Some((available, total)) if available * WARNING_SHARE < total => Pressure::Warning,
-        _ => Pressure::Normal,
-    }
 }
 
 pub fn warning_level(level: gio::MemoryMonitorWarningLevel) -> Pressure {
@@ -324,7 +313,7 @@ impl Browser {
     }
 
     pub fn idle_tick(&mut self, windows: usize, reported: Pressure) {
-        let measured = std::fs::read_to_string("/proc/meminfo").map_or(Pressure::Normal, |m| pressure(&m));
+        let measured = std::fs::read_to_string("/proc/meminfo").map_or(Pressure::Normal, |m| settings::linux_pressure(&m));
         let now = Instant::now();
         self.sleep_idle_tabs(now, measured.max(reported), saving_power());
         if settings::sleep_after(&self.core.disk).is_some() {
@@ -461,15 +450,6 @@ mod tests {
         assert_eq!(detail(Some(costs[&'a']), false), "0 MB · 10.0% CPU · Process shared by 2 tabs");
         assert_eq!(detail(None, true), "Sleeping");
         assert_eq!(size(3 << 30), "3.0 GB");
-    }
-
-    #[test]
-    fn memory_is_short_below_a_tenth_available_and_critical_below_a_twentieth() {
-        let meminfo = |available: u64| format!("MemTotal:       16000000 kB\nMemFree: 1 kB\nMemAvailable:    {available} kB\n");
-        assert_eq!(pressure(&meminfo(1_700_000)), Pressure::Normal);
-        assert_eq!(pressure(&meminfo(1_500_000)), Pressure::Warning);
-        assert_eq!(pressure(&meminfo(700_000)), Pressure::Critical);
-        assert_eq!(pressure("MemTotal: 16000000 kB\n"), Pressure::Normal, "an old kernel without MemAvailable");
     }
 
     #[test]

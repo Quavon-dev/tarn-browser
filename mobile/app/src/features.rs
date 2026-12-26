@@ -833,15 +833,18 @@ impl<D: Platform> Shell<D> {
 
     pub fn save_site_script(&mut self, js: &str) -> bool {
         let (Some(id), Some(host)) = (self.profile_id().filter(|_| !self.model.private()), self.active_host()) else { return false };
-        let was_on = self.site_script().is_some_and(|s| s.enabled);
-        if js.len() > store::MAX_SITE_SCRIPT || self.store().set_site_script(id, &host, js).is_err() {
-            self.toast_as(browser_core::toast::Tone::Warning, "Tarn could not save this script.".into());
-            return false;
+        match browser_core::settings::save_site_script(self.store(), id, &host, js) {
+            Ok(changes) => {
+                if changes {
+                    self.reload_host(&host);
+                }
+                true
+            }
+            Err(why) => {
+                self.toast_as(browser_core::toast::Tone::Warning, why);
+                false
+            }
         }
-        if was_on {
-            self.reload_host(&host);
-        }
-        true
     }
 
     pub fn set_site_script_enabled(&mut self, host: &str, on: bool) {

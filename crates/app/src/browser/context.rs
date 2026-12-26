@@ -582,7 +582,7 @@ impl Browser {
         let live = self.views.get(&key).and_then(|v| v.interaction_state());
         let state = live.or_else(|| self.store(key.private).interaction_state(tab.id).ok().flatten()).filter(|_| restorable);
         let group = tab.group_id.and_then(|id| Some((id, self.model.groups.iter().find(|g| g.id == id)?.name.clone())));
-        ClosedTab { url, title: tab.title.clone(), state, position: tab.position, group, web_engine: tab.web_engine }
+        ClosedTab { url, title: tab.title.clone(), state, position: tab.position, group, web_engine: tab.web_engine, link: None }
     }
 
     pub fn reopen_closed_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -635,11 +635,7 @@ impl Browser {
             let host = Url::parse(&url).ok().and_then(|u| u.host_str().map(str::to_owned));
             self.count_shield(key.private, profile_id, Counter::TrackingParams, removed, host.as_deref(), cx);
         }
-        let text = match removed {
-            0 => "Link copied".to_owned(),
-            1 => "Link copied, 1 tracking parameter removed".to_owned(),
-            n => format!("Link copied, {n} tracking parameters removed"),
-        };
+        let text = browser_core::toast::link_copied(removed);
         self.show_toast_as(browser_core::toast::Tone::Success, text, None, cx);
     }
 
@@ -674,18 +670,7 @@ impl Browser {
         if burner && !tabs.is_empty() {
             self.leave_burner(window, cx);
         } else if active.is_some() && self.model.active.is_none() {
-            // An unloaded pinned tab stays listed and must not be picked straight back.
-            let next = next.filter(|k| self.model.tab(*k).is_some() && !crate::shared::live_elsewhere(*k, cx));
-            match next.or_else(|| self.model.pick(|k| keys.contains(&k) || crate::shared::live_elsewhere(k, cx))) {
-                Some(next) => self.activate(next, window, cx),
-                None => {
-                    self.model.active = None;
-                    if let Some(host) = &self.host {
-                        host.focus();
-                    }
-                    self.refocus = true;
-                }
-            }
+            self.show_after_close(next, &keys, window, cx);
         }
         // SQLite reuses a deleted tab's id, so no other window may keep a view under it.
         Self::sync_other_windows(cx);
@@ -698,6 +683,37 @@ impl Browser {
         let text = browser_core::toast::closed(group.is_some(), tabs.len());
         let serial = self.model.push_closed(Closed { private, profile_id, space_id, tabs, group });
         self.show_toast_as(browser_core::toast::Tone::Undo, text, Some(crate::toast::Action::Undo(serial)), cx);
+    }
+
+    fn show_after_close(&mut self, next: Option<TabKey>, closed: &[TabKey], window: &mut Window, cx: &mut Context<Self>) {
+        // An unloaded pinned tab stays listed and must not be picked straight back.
+        let next = next.filter(|k| self.model.tab(*k).is_some() && !crate::shared::live_elsewhere(*k, cx));
+        match next.or_else(|| self.model.pick(|k| closed.contains(&k) || crate::shared::live_elsewhere(k, cx))) {
+            Some(next) => self.activate(next, window, cx),
+            None => {
+                self.model.active = None;
+                if let Some(host) = &self.host {
+                    host.focus();
+                }
+                self.refocus = true;
+            }
+        }
+    }
+
+    /// Closes a tab a page opened that has nothing left to show, in this space or another, without
+    /// Undo, and goes back to its opener; `false` for any other tab, which stays.
+    pub(super) fn close_popup(&mut self, key: TabKey, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(next) = self.model.after_popup(&self.core, key, self.pref(crate::prefs::Pref::ClosePrevious)) else { return false };
+        let next = self.splits.heir(key, &[key]).or(next);
+        let shown = self.model.active == Some(key);
+        self.close_one(key, cx);
+        self.reload_space();
+        if shown {
+            self.show_after_close(next, &[key], window, cx);
+        }
+        Self::sync_other_windows(cx);
+        cx.notify();
+        true
     }
 
     /// Archives the tabs unused for longer than Settings › Browsing › Tabs allows; the number archived.

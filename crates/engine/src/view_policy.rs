@@ -14,6 +14,8 @@ pub const POPUP_BURST: usize = 3;
 /// at most `POPUP_BURST` of them per window.
 pub const DOWNLOAD_BURST: usize = 10;
 pub const MAX_AUTH_ATTEMPTS: u32 = 3;
+/// The notice once a server refused `MAX_AUTH_ATTEMPTS` sign-ins.
+pub const SIGN_IN_STOPPED: &str = "Tarn stopped asking after three sign-in attempts. Reload the page to try again.";
 pub const MAX_TITLE: usize = 1024;
 pub const MAX_HOVERED_LINK: usize = 4096;
 pub const BURST_WINDOW: Duration = Duration::from_secs(10);
@@ -36,6 +38,11 @@ pub fn menu_commands(value: &serde_json::Value) -> Option<Vec<String>> {
     Some(names.map(str::to_owned).collect())
 }
 
+/// The address the page reports under the pointer, as the shell shows it; `None` without one.
+pub fn hovered_link(value: &str) -> Option<String> {
+    (!value.is_empty()).then(|| value.chars().take(MAX_HOVERED_LINK).collect())
+}
+
 /// The narrowest a docked inspector or the page beside it gets, in points.
 const DOCK_MIN: f64 = 280.;
 
@@ -49,6 +56,14 @@ pub fn dock(x: f64, width: f64, docked: bool, left: bool) -> ((f64, f64), Option
     let tools = (width * 0.4).max(DOCK_MIN.min(width / 2.)).min((width - DOCK_MIN).max(width / 2.));
     let page = width - tools;
     if left { ((x + tools, page), Some((x, tools))) } else { ((x, page), Some((x + page, tools))) }
+}
+
+/// Where a DevTools window at `left` goes on its screen, which starts at `x` and is `width` wide: the
+/// right side, or from there the left one, as `(x, width)`.
+pub fn other_side(x: f64, width: f64, left: f64) -> (f64, f64) {
+    let at = |to_left| dock(x, width, true, to_left).1.unwrap_or((x, width));
+    let right = at(false);
+    if (left - right.0).abs() < 1. { at(true) } else { right }
 }
 
 /// The longest side of a snapshot, in CSS pixels, so a page cannot ask for an unbounded bitmap.
@@ -96,6 +111,32 @@ pub fn zoom_factor(factor: f64) -> f64 {
     if factor.is_finite() { factor.clamp(MIN_PAGE_ZOOM, MAX_PAGE_ZOOM) } else { 1.0 }
 }
 
+/// The first main-frame load of a view: a pop-up whose first load became a download has nothing to
+/// show, while one its opener wrote a page into, or that went on to another address, has.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FirstLoad {
+    #[default]
+    Waiting,
+    Running,
+    Over,
+}
+
+impl FirstLoad {
+    /// A pop-up opened without an address, or with `about:blank`, has its document already.
+    pub fn of_popup(url: Option<&Url>) -> Self {
+        if url.is_none_or(|u| u.scheme() == "about") { FirstLoad::Over } else { FirstLoad::Waiting }
+    }
+
+    /// The state once a navigation that is no redirect hop starts.
+    pub fn started(self, from_shell: bool) -> Self {
+        match self {
+            FirstLoad::Waiting => FirstLoad::Running,
+            FirstLoad::Running if from_shell => FirstLoad::Running,
+            FirstLoad::Running | FirstLoad::Over => FirstLoad::Over,
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Burst(VecDeque<Instant>);
 
@@ -112,6 +153,35 @@ pub fn admit(recent: &mut VecDeque<Instant>, max: usize, now: Instant) -> bool {
         recent.push_back(now);
     }
     ok
+}
+
+/// What the user last did in a page that may still open one pop-up (AGENTS.md hard rule 7, "One
+/// pop-up per click"). A key is kept to `POPUP_BURST` as well, since the engine does not say whether
+/// it pressed a link or button.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PopupTurn {
+    #[default]
+    Spent,
+    Click,
+    Key,
+}
+
+impl PopupTurn {
+    /// Enter or Space pressed where no field has the keyboard; the repeat of a held one opens nothing.
+    pub fn of_key(repeat: bool) -> Self {
+        if repeat { PopupTurn::Spent } else { PopupTurn::Key }
+    }
+
+    /// Whether a pop-up may open now, which uses the turn up. `burst_only` is for pages where one
+    /// click is not told from the next, sites at Lockdown and an agent's tabs.
+    pub fn admit(&mut self, burst_only: bool, recent: &mut VecDeque<Instant>, now: Instant) -> bool {
+        match std::mem::take(self) {
+            _ if burst_only => admit(recent, POPUP_BURST, now),
+            PopupTurn::Spent => false,
+            PopupTurn::Click => true,
+            PopupTurn::Key => admit(recent, POPUP_BURST, now),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -376,6 +446,13 @@ mod tests {
     }
 
     #[test]
+    fn a_devtools_window_goes_right_first_and_then_changes_sides() {
+        assert_eq!(other_side(100., 1000., 120.), (700., 400.));
+        assert_eq!(other_side(100., 1000., 700.), (100., 400.));
+        assert_eq!(other_side(100., 1000., 100.), (700., 400.));
+    }
+
+    #[test]
     fn the_assistant_menu_prop_takes_names_only_from_a_list() {
         use serde_json::json;
         assert_eq!(menu_commands(&serde_json::Value::Null), None);
@@ -590,6 +667,32 @@ mod tests {
     }
 
     #[test]
+    fn a_click_opens_one_pop_up_and_lockdown_keeps_the_limit() {
+        let (mut recent, t) = (VecDeque::new(), Instant::now());
+        for _ in 0..5 {
+            let mut turn = PopupTurn::Click;
+            assert!(turn.admit(false, &mut recent, t));
+            assert!(!turn.admit(false, &mut recent, t), "a second one from the same click");
+        }
+        assert!((0..5).all(|_| !PopupTurn::of_key(true).admit(false, &mut recent, t)), "a held key");
+        let keys = (0..5).filter(|_| PopupTurn::of_key(false).admit(false, &mut recent, t)).count();
+        assert_eq!(keys, POPUP_BURST, "several presses");
+        assert!(!PopupTurn::Click.admit(true, &mut recent, t), "Lockdown counts them all");
+        assert!(PopupTurn::Spent.admit(true, &mut recent, t + BURST_WINDOW));
+    }
+
+    #[test]
+    fn only_a_popups_own_first_load_can_leave_it_empty() {
+        let waiting = FirstLoad::of_popup(Some(&u("https://a.test/file.zip")));
+        assert_eq!(waiting.started(false), FirstLoad::Running);
+        assert_eq!(waiting.started(false).started(true), FirstLoad::Running, "the shell loads it again in a stricter view");
+        assert_eq!(waiting.started(false).started(false), FirstLoad::Over, "a link in what the opener wrote");
+        for blank in [None, Some(&u("about:blank"))] {
+            assert_eq!(FirstLoad::of_popup(blank).started(false), FirstLoad::Over);
+        }
+    }
+
+    #[test]
     fn credentials_are_asked_only_by_the_page_origin() {
         let page = u("https://a.test/x");
         assert!(same_origin(&u("https://a.test/login"), Some(&page)));
@@ -614,5 +717,12 @@ mod tests {
         assert_eq!(origin("[::1]", 8443).as_deref(), Some("https://[::1]:8443"));
         assert!(may_ask_credentials(&tls_challenge("a.test", 443).unwrap(), Some(&u("https://a.test/x")), 0));
         assert!(tls_challenge("a test", 443).is_none());
+    }
+
+    #[test]
+    fn a_hovered_link_is_cut_and_none_when_empty() {
+        assert_eq!(hovered_link(""), None);
+        assert_eq!(hovered_link("https://a.test/").as_deref(), Some("https://a.test/"));
+        assert_eq!(hovered_link(&"ü".repeat(MAX_HOVERED_LINK + 1)).unwrap().chars().count(), MAX_HOVERED_LINK);
     }
 }

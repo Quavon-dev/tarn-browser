@@ -127,7 +127,7 @@ jobs:
           export PATH="$RUNNER_TEMP/ninja:$PATH"
           cef="$(scripts/fetch-cef.sh)"
           CEF_PATH="$cef" cargo clippy -p app -p engine -p chromium-helper --features app/chromium,chromium-helper/chromium --all-targets --locked -- -D warnings
-          CEF_PATH="$cef" cargo test -p engine --features chromium --test early_malloc_zone --locked
+          CEF_PATH="$cef" cargo test -p engine --features chromium --locked
 
   windows:
     needs: changes

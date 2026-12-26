@@ -4,12 +4,20 @@
 //! WebKit's default sends only the origin to another origin; Strict sends no referrer at all.
 //! Opens a window, so it runs only when asked: `cargo test -p app --test referrer -- --ignored`.
 
+mod common;
+
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
+
+/// The app under test: today's, or the Rune shell, whose `desktop/Cargo.toml` runs these tests too.
+const APP: &str = match (option_env!("CARGO_BIN_EXE_tarn"), option_env!("CARGO_BIN_EXE_tarn-desktop")) {
+    (Some(app), _) | (_, Some(app)) => app,
+    _ => panic!("no app to test"),
+};
 
 fn serve(listener: TcpListener, body: String, requests: mpsc::Sender<String>) {
     thread::spawn(move || {
@@ -32,7 +40,7 @@ fn referer(level: &str) -> Option<String> {
     serve(page, format!("<img src=\"http://localhost:{image_port}/pixel\">"), mpsc::channel().0);
     serve(image, String::new(), tx);
 
-    let data = tempfile::tempdir().unwrap();
+    let data = common::data_dir();
     {
         let store = store::Store::open(data.path()).unwrap();
         store.set_setting("filter_updates", "off").unwrap();
@@ -40,7 +48,7 @@ fn referer(level: &str) -> Option<String> {
         store.create_space(profile.id, "Home", "").unwrap();
         store.set_profile_shield_level(profile.id, shield::ShieldLevel::parse(level).unwrap()).unwrap();
     }
-    let mut app = Command::new(env!("CARGO_BIN_EXE_tarn"))
+    let mut app = Command::new(APP)
         .arg(format!("http://127.0.0.1:{page_port}/secret/path?token=1"))
         .env("TARN_DATA_DIR", data.path())
         .stdout(Stdio::null())

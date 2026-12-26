@@ -3,9 +3,10 @@
 //! opaque surface, names the site it is about, and has a way out.
 
 use browser_core::cert_error::{CertError, CertPage, Problem, Step};
+use browser_core::command::Connection;
 use browser_core::https_page::HttpsPage;
 use browser_core::permissions::DECISIONS;
-use browser_core::shield_card::site_shield_line;
+use browser_core::shield_card::{site_level_line, stopped_chip};
 use browser_core::site::{POPUP_RULES, popup_origin, site_host};
 use browser_core::text::{bounded_origin, bounded_title, bounded_url};
 use engine::nav_policy::PopupRule;
@@ -19,11 +20,15 @@ use crate::icons::glyph;
 use crate::keys::Command;
 use crate::state::State;
 use crate::state::safety::{Offer, Stopped, kind_name};
+use crate::tip::{self, Tip};
 
-const COMPUTER: &str = "Mac";
+const COMPUTER: &str = if cfg!(target_os = "macos") { "Mac" } else { "computer" };
 const PROMPT_W: f32 = 440.0;
+const EXTENSION_W: f32 = 500.0;
+const NOTICE_W: f32 = 640.0;
 const MAX_MESSAGE: usize = 600;
 const STRONG: rune::TextStyle = rune::TextStyle::new(13.0, 600.0);
+const CODE: rune::TextStyle = rune::TextStyle::new(12.0, 400.0).lh(18.0).family(rune::Family::Mono);
 const TITLE: rune::TextStyle = rune::TextStyle::new(17.0, 600.0);
 
 #[derive(Clone, Copy, PartialEq)]
@@ -52,6 +57,8 @@ pub fn action(key: &str, label: &str, look: Look, waiting: bool, p: &Palette, ac
         .radius(radius::CONTROL)
         .center()
         .opacity(if waiting { 0.5 } else { 1.0 })
+        .aria_disabled(waiting)
+        .description_static(if waiting { browser_core::prompts::WAITS_NOTE } else { "" })
         .on_press(move |s: &mut State, tx: &mut Tx| {
             act(s, tx);
             tx.animated();
@@ -89,8 +96,18 @@ pub fn layers(s: &State) -> Vec<El> {
                 .child(card.w_full().max_w(560.0).px(space::S7).pt(96.0).pb(space::S7)),
         );
     }
-    let mut stack = col().key("page-asks").pin(Some(0.0), Some(space::S5), Some(0.0), None).items_center().gap(space::S4);
-    let asks = [t.notice.is_some().then(|| notice(s, p)).flatten(), external(s, p), s.front_prompt().map(|q| prompt(s, q, p))];
+    let mut stack = col()
+        .key("page-asks")
+        .pin(Some(0.0), Some(crate::views::below_buttons(s, space::S5, NOTICE_W)), Some(0.0), None)
+        .items_center()
+        .px(space::S5)
+        .gap(space::S4);
+    let asks = [
+        s.page_hangs().then(|| hangs(s.guarded(), p)),
+        (t.notice.is_some() && !s.covered_by_page()).then(|| notice(s, p)).flatten(),
+        external(s, p),
+        s.front_prompt().map(|q| prompt(s, q, p)),
+    ];
     if asks.iter().any(Option::is_some) {
         stack = stack.children(asks.into_iter().flatten());
         out.push(stack);
@@ -103,16 +120,16 @@ fn float(key: &str, p: &Palette) -> El {
         .key(key.to_owned())
         .w_full()
         .max_w(PROMPT_W)
-        .radius(radius::FLOAT)
+        .radius(radius::float())
         .fill(p.float)
-        .border(1.0, p.line)
+        .border(1.0, p.card_edge)
         .shadow(10.0, 32.0, p.shadow)
         .transition(crate::menus::pop(Side::Bottom, Align::Center))
 }
 
 /// A one-line message with its choices, under the toolbar.
 fn bar(key: &str, icon: &'static str, message: String, p: &Palette) -> El {
-    float(key, p).max_w(640.0).child(
+    float(key, p).max_w(NOTICE_W).label(message.clone()).child(
         row()
             .min_h(40.0)
             .pl(space::S5)
@@ -131,11 +148,12 @@ fn notice(s: &State, p: &Palette) -> Option<El> {
     let mut buttons = row().px(space::S3).pb(space::S3).gap(space::S2).center_y().child(spacer());
     if let Some(offer) = &n.offer {
         let label = match offer {
-            Offer::Open(_) => "Open Anyway",
+            Offer::Open(_) | Offer::Link(_) => "Open Anyway",
             Offer::Popup { .. } => "Open",
             Offer::WebKit(_) => "Open in WebKit",
             Offer::Translate(..) => "Translate",
             Offer::ShowOriginal => "Show Original",
+            Offer::Filter => "Turn On",
         };
         if matches!(offer, Offer::Popup { origin: Some(_), .. }) {
             buttons = buttons.child(action("notice-always", "Always Allow for This Site", Look::Quiet, waiting, p, |s, _| s.take_offer(true)));
@@ -144,6 +162,20 @@ fn notice(s: &State, p: &Palette) -> Option<El> {
     }
     buttons = buttons.child(action("notice-dismiss", "Dismiss", Look::Quiet, false, p, |s, _| s.dismiss_notice()));
     Some(bar("notice", "shield", bounded_title(&n.text), p).role("status").child(buttons))
+}
+
+fn hangs(waiting: bool, p: &Palette) -> El {
+    let buttons = row().px(space::S3).pb(space::S3).gap(space::S2).center_y().child(spacer());
+    bar("page-hangs", "triangle-alert", engine::lifecycle::HANG_NOTE.to_owned(), p).role("status").child(
+        buttons.child(action("hang-wait", "Wait", Look::Quiet, false, p, |s, _| s.wait_for_page())).child(action(
+            "hang-reload",
+            "Reload",
+            Look::Plain,
+            waiting,
+            p,
+            |s, _| s.reload_hung(),
+        )),
+    )
 }
 
 fn external(s: &State, p: &Palette) -> Option<El> {
@@ -181,6 +213,7 @@ fn field(edit: &rune::TextEdit, key: &'static str, label: &'static str, p: &Pale
         .grow(1.0)
         .min_w(0.0)
         .color(p.ink)
+        .caret_color(p.accent)
         .placeholder(label, p.ink_faint)
         .on_edit(of)
         .on_input_key(|s: &mut State, ev: &KeyEvent, _: &mut Tx| {
@@ -193,7 +226,7 @@ fn field(edit: &rune::TextEdit, key: &'static str, label: &'static str, p: &Pale
         .on_submit(move |s: &mut State, tx: &mut Tx| {
             if key == "prompt-user" {
                 tx.focus("prompt-password", false);
-            } else {
+            } else if !tx.key_repeat() {
                 s.answer_prompt(true, false);
             }
         });
@@ -215,16 +248,18 @@ fn prompt(s: &State, q: &Prompt, p: &Palette) -> El {
         PromptKind::Microphone => (origin, "wants to use your microphone".into()),
         PromptKind::CameraAndMicrophone => (origin, "wants to use your camera and microphone".into()),
         PromptKind::Location => (origin, "wants to know where you are".into()),
-        PromptKind::Credentials { realm } if realm.is_empty() => (origin, "asks you to sign in".into()),
-        PromptKind::Credentials { realm } => (origin, format!("asks you to sign in ({})", bounded_title(realm))),
+        PromptKind::Credentials { realm, .. } if realm.is_empty() => (origin, "asks you to sign in".into()),
+        PromptKind::Credentials { realm, .. } => (origin, format!("asks you to sign in ({})", bounded_title(realm))),
         PromptKind::ClientCertificate { .. } => (origin, "asks for a certificate to identify you".into()),
         PromptKind::ExtensionAccess { extension, .. } => {
             (format!("The extension “{}”", bounded_title(extension)), format!("wants to read and change {origin}"))
         }
         PromptKind::MaliciousDownload { file } => (format!("Keep “{}”", bounded_title(file)), format!("from {origin}?")),
-        PromptKind::ResendForm => (origin, browser_core::prompts::RESEND_ASK.to_owned()),
+        PromptKind::ResendForm => (browser_core::prompts::title(kind).to_owned(), origin),
     };
+    let wrong = matches!(q.kind, PromptKind::Credentials { failed: true, .. });
     let detail = match q.message.is_empty() {
+        true if wrong => Some(browser_core::prompts::WRONG_SIGN_IN.to_owned()),
         true => browser_core::prompts::meaning(kind).map(str::to_owned),
         false => Some(page_text(&q.message)),
     };
@@ -250,6 +285,7 @@ fn prompt(s: &State, q: &Prompt, p: &Palette) -> El {
     let mut card = float("prompt", p)
         .role("alertdialog")
         .label(format!("{lead} {ask}"))
+        .max_w(if matches!(q.kind, PromptKind::ExtensionAccess { .. }) { EXTENSION_W } else { PROMPT_W })
         .focusable(true)
         .padding(space::S6)
         .gap(space::S5)
@@ -257,7 +293,7 @@ fn prompt(s: &State, q: &Prompt, p: &Palette) -> El {
             let simple = s.front_prompt().is_some_and(|q| matches!(q.kind, PromptKind::Alert | PromptKind::Confirm));
             match ev.key {
                 Key::Escape => s.answer_prompt(false, false),
-                Key::Enter if simple && ev.mods == rune::Mods::default() => s.answer_prompt(true, false),
+                Key::Enter if simple && ev.mods == rune::Mods::default() && !tx.key_repeat() => s.answer_prompt(true, false),
                 _ => return false,
             }
             tx.animated();
@@ -295,7 +331,7 @@ fn prompt_buttons(s: &State, q: &Prompt, p: &Palette) -> El {
     let waiting = s.prompt_guarded();
     let yes = |label: &str, look| action("prompt-yes", label, look, waiting, p, |s, _| s.answer_prompt(true, false));
     let no = |label: &str, look| action("prompt-no", label, look, false, p, |s, _| s.answer_prompt(false, false));
-    let mut buttons = row().gap(space::S2).center_y();
+    let mut buttons = row().flex_wrap().justify_end().gap(space::S2).center_y();
     // A warning about one download or form says nothing about the page's other questions.
     if !matches!(q.kind, PromptKind::MaliciousDownload { .. } | PromptKind::ResendForm) {
         buttons = buttons.child(action("prompt-silence", "Block Requests", Look::Quiet, false, p, |s, _| s.silence_page()));
@@ -397,11 +433,13 @@ fn certificate(s: &State, page: &CertPage, p: &Palette) -> El {
                 .key("cert-confirm")
                 .padding(space::S6)
                 .gap(space::S4)
-                .radius(radius::CARD)
+                .radius(radius::card())
                 .border(1.0, p.danger)
                 .child(text(format!("Trust the certificate of {}?", error.site())).font(STRONG).color(p.ink).wrap())
-                .child(body(format!("{} The connection may be intercepted.", error.confirm_message()), p))
-                .child(small("Tarn asks for Touch ID or your password next.", p))
+                .child(body(error.confirm_message(), p))
+                .children(crate::native::ASKS_OWNER.then(|| {
+                    small(if cfg!(windows) { "Tarn asks for Windows Hello or your password next." } else { "Tarn asks for Touch ID or your password next." }, p)
+                }))
                 .child(
                     row()
                         .gap(space::S4)
@@ -413,20 +451,10 @@ fn certificate(s: &State, page: &CertPage, p: &Palette) -> El {
         );
     }
     let details = step == Step::Details;
-    let mut actions = row().pt(space::S4).gap(space::S4).center_y().child(go_back(p)).child(spacer()).child(action(
-        "cert-show",
-        if page.viewer { "Hide Certificate" } else { "Show Certificate" },
-        Look::Quiet,
-        false,
-        p,
-        |s, _| s.toggle_cert_viewer(),
-    ));
-    if may {
-        let next = if details { Step::Summary } else { Step::Details };
-        actions = actions.child(action("cert-details", if details { "Hide Details" } else { "Details" }, Look::Quiet, false, p, move |s, _| s.cert_step(next)));
-    }
-    card = card.child(actions);
-    if details {
+    let next = if details { Step::Summary } else { Step::Details };
+    let toggle = action("cert-details", if details { "Hide Details" } else { "Details" }, Look::Quiet, false, p, move |s, _| s.cert_step(next));
+    card = card.child(row().pt(space::S4).gap(space::S4).center_y().child(go_back(p)).child(spacer()).child(toggle));
+    if details && may {
         card = card
             .child(el().h(1.0).w_full().fill(p.line))
             .child(body(
@@ -435,7 +463,7 @@ fn certificate(s: &State, page: &CertPage, p: &Palette) -> El {
             ))
             .child(row().child(action("cert-continue", &error.continue_label(), Look::Quiet, false, p, |s, _| s.cert_step(Step::Confirm))));
     }
-    if page.viewer {
+    if details {
         card = card.child(viewer(error, p));
     }
     card
@@ -449,9 +477,9 @@ fn viewer(error: &CertError, p: &Palette) -> El {
             .gap(space::S5)
             .items_start()
             .child(text(label.to_owned()).font(type_::LABEL).color(p.ink_faint).w(84.0))
-            .child(text(value).font(type_::LABEL.lh(17.0)).color(p.ink).wrap().grow(1.0).shrink().min_w(0.0))
+            .child(text(value).font(type_::LABEL.lh(17.0)).color(p.ink).wrap_anywhere().grow(1.0).shrink().min_w(0.0))
     };
-    let mut out = col().key("cert-viewer").padding(space::S6).gap(space::S5).radius(radius::CARD).fill(p.hover);
+    let mut out = col().key("cert-viewer").padding(space::S6).gap(space::S5).radius(radius::card()).fill(p.hover);
     let list = error.details();
     if list.is_empty() {
         return out.child(small("The site sent no certificate Tarn could read.", p));
@@ -474,14 +502,14 @@ fn viewer(error: &CertError, p: &Palette) -> El {
 }
 
 /// One of a few choices, side by side.
-fn segments<T: Copy + PartialEq + 'static>(
+pub fn segments<T: Copy + PartialEq + 'static>(
     key: &str,
     choices: &[(T, &str)],
     current: T,
     p: &Palette,
     set: impl Fn(&mut State, T, &mut Tx) + Clone + 'static,
 ) -> El {
-    let mut r = row().key(key.to_owned()).role("radiogroup").padding(2.0).gap(2.0).radius(radius::ROW).fill(p.hover);
+    let mut r = row().key(key.to_owned()).role("radiogroup").padding(2.0).gap(2.0).radius(radius::row()).fill(p.hover);
     for (i, (value, label)) in choices.iter().enumerate() {
         let (value, on, set) = (*value, *value == current, set.clone());
         let c = row()
@@ -500,7 +528,7 @@ fn segments<T: Copy + PartialEq + 'static>(
                 tx.instant();
             })
             .child(text((*label).to_owned()).font(type_::LABEL).color(if on { p.ink } else { p.ink_muted }));
-        r = r.child(if on { c.fill(p.float).shadow(1.0, 2.0, p.lift) } else { c.hover_fill(p.hover) });
+        r = r.child(if on { c.fill(if p.ink.r > 0.5 { p.press } else { p.raised }).shadow(1.0, 2.0, p.lift) } else { c.hover_fill(p.hover) });
     }
     r
 }
@@ -515,30 +543,120 @@ fn site_row(icon: &'static str, label: String, control: El, p: &Palette) -> El {
         .child(control)
 }
 
+/// Frames a field for code; Escape gives up what was typed.
+fn code_box(field: El, p: &Palette, give_up: fn(&mut State)) -> El {
+    let field = field.w_full().min_h(90.0).max_h(180.0).color(p.ink).on_input_key(move |s: &mut State, ev: &KeyEvent, _: &mut Tx| {
+        let escape = ev.key == Key::Escape;
+        if escape {
+            give_up(s);
+        }
+        escape
+    });
+    el().w_full().padding(space::S4).radius(radius::CONTROL).fill(p.hover).child(field)
+}
+
+/// The user's own style sheet for the site.
+fn site_css(s: &State, host: &str, p: &Palette) -> El {
+    let styles = &s.safety.styles;
+    if !s.edits_site_css() {
+        let edit = action("site-css-edit", "Edit…", Look::Plain, false, p, |s, tx| s.edit_site_css(tx));
+        return site_row("palette", "Site CSS".into(), edit, p);
+    }
+    let save = action("site-css-save", "Save", Look::Main, false, p, |s, _| s.save_site_css());
+    let field = text_input(&styles.text, CODE)
+        .key("site-css")
+        .label(format!("CSS for {host}"))
+        .placeholder("body { font-size: 18px }", p.ink_faint)
+        .on_edit(|s: &mut State| &mut s.safety.styles.text);
+    col()
+        .gap(space::S3)
+        .child(site_row("palette", "Site CSS".into(), save, p))
+        .child(code_box(field, p, |s| s.safety.styles = Default::default()))
+        .children(styles.error.clone().map(|why| text(why).role("status").font(type_::LABEL.lh(17.0)).color(p.danger).wrap()))
+}
+
+/// The user's own script for the site (S34): its switch, its editor, and what it can do.
+fn site_script(s: &State, profile: store::Id, host: &str, script: Option<store::SiteScript>, p: &Palette) -> El {
+    let scripts = &s.safety.scripts;
+    let setting = browser_core::settings::site_scripts(&s.core.disk);
+    let editing = scripts.editing.as_ref().is_some_and(|(id, h)| (*id, h.as_str()) == (profile, host));
+    let elsewhere = s.unsaved_script().filter(|_| !editing);
+    let armed = scripts.armed.as_ref().is_some_and(|(h, _)| h == host);
+    let flip = script.as_ref().map(|x| {
+        crate::settings::switch("site-script-on".into(), x.enabled, p, State::toggle_site_script)
+            .label("Run this site's script")
+            .tip(if x.enabled { "Turn off this site's script" } else { "Turn on this site's script" }, None)
+    });
+    let save = || action("site-script-save", "Save", Look::Main, false, p, |s, _| s.save_site_script());
+    let edit =
+        elsewhere.is_none().then(|| if editing { save() } else { action("site-script-edit", "Edit…", Look::Plain, false, p, |s, tx| s.edit_site_script(tx)) });
+    let control = row().gap(space::S4).center_y().children(flip).children(edit);
+    let mut out = col().gap(space::S3).child(site_row("code", "Site script".into(), control, p));
+    if editing {
+        let field = text_input(&scripts.text, CODE)
+            .key("site-script")
+            .label(format!("JavaScript for {host}"))
+            .placeholder("document.body.style.fontSize = '18px'", p.ink_faint)
+            .on_edit(|s: &mut State| &mut s.safety.scripts.text);
+        out = out.child(code_box(field, p, |s| s.safety.scripts = Default::default()));
+    }
+    let words = if armed {
+        Some(format!("{} Click the switch again to turn it on.", browser_core::settings::site_script_warning(host)))
+    } else {
+        (editing || script.is_some()).then(|| {
+            if setting {
+                browser_core::settings::site_script_note(setting, script.as_ref(), host)
+            } else {
+                browser_core::settings::site_scripts_off("Settings › Privacy & Shield")
+            }
+        })
+    };
+    if let Some(other) = elsewhere {
+        let discard = action("site-script-discard", "Discard", Look::Plain, false, p, |s, _| s.safety.scripts = Default::default());
+        let said = scripts.error.clone().unwrap_or_else(|| browser_core::settings::site_script_unsaved(other));
+        out = out.child(text(said).role("status").font(type_::LABEL.lh(17.0)).color(p.ink).wrap()).child(row().gap(space::S3).child(save()).child(discard));
+    }
+    if let Some(words) = scripts.error.clone().filter(|_| editing).or(words) {
+        let ink = if armed || editing && scripts.error.is_some() { p.danger } else { p.ink_faint };
+        let words = text(words).font(type_::LABEL.lh(17.0)).color(ink).wrap();
+        out = out.child(if ink == p.danger { words.role("status") } else { words });
+    }
+    out
+}
+
+/// What the toolbar above the site card and the margin below it take of the window.
+const TOOLBAR_ROOM: f32 = 96.0;
+
 /// The site card: what the lock says about the connection, and every choice kept for this site in
 /// this profile. A private space keeps its choices in memory only.
-pub fn site_card(s: &State, dark: bool) -> Option<El> {
+pub fn site_card(s: &State, dark: bool, height: f32) -> Option<El> {
     if !s.safety.site_card {
         return None;
     }
-    let p = &s.secure_palette();
+    let p = &s.site_palette();
     let (key, profile, host) = s.current_site()?;
     let t = s.active_tab()?;
     let url = Url::parse(&t.url).ok()?;
     let store = s.core.store(key.private);
     let site = site_host(&url)?.to_owned();
     let excepted = s.cert_excepted((key.private, profile), &url);
-    let (icon, ink, connection) = if excepted {
-        ("triangle-alert", p.danger, "Not secure: you trusted this site's certificate")
-    } else if t.secure {
-        ("lock", p.ink_faint, "Connection is secure")
-    } else {
-        ("triangle-alert", p.danger, "Not secure: this page is not encrypted")
+    let (icon, ink, _) = crate::views::connection_mark(t.connection, p);
+    let connection = match t.connection {
+        Connection::Secure => "Connection is secure",
+        Connection::NotSecure if excepted => "Not Secure: you trusted this site's certificate yourself",
+        Connection::NotSecure => "Not Secure: this page is not encrypted",
+        Connection::Unknown => "No page of this site is open yet",
     };
     let paused = s.site_paused(&site);
+    let stopped = s.core.site_stopped(key.private, profile, &url);
     let block = {
         let site = site.clone();
-        crate::settings::switch("site-blocking".into(), !paused, p, move |s| s.pause_site(&site, !paused)).label("Block ads, trackers and cookie banners")
+        let flip = crate::settings::switch("site-blocking".into(), !paused, p, move |s| s.pause_site(&site, !paused))
+            .label("Block ads, trackers and cookie banners")
+            .tip("Block ads, trackers and cookie banners", None);
+        let count =
+            stopped_chip(stopped).map(|n| text(n.clone()).font(type_::LABEL).color(p.ink_muted).role("text").label(format!("{n} blocked on this site")));
+        row().gap(space::S4).center_y().children(count).child(flip)
     };
     let header = row().gap(space::S5).center_y().child(crate::views::favicon(t, 24.0, p, dark)).child(
         col().grow(1.0).shrink().min_w(0.0).gap(space::S1).child(text(host.clone()).font(STRONG).color(p.ink).truncate()).child(
@@ -549,8 +667,7 @@ pub fn site_card(s: &State, dark: bool) -> Option<El> {
     let level = store.site_override(profile, &site).ok().flatten();
     let levels =
         [(None, "Default"), (Some(ShieldLevel::Standard), "Standard"), (Some(ShieldLevel::Strict), "Strict"), (Some(ShieldLevel::Lockdown), "Lockdown")];
-    let stopped = s.core.site_stopped(key.private, profile, &url);
-    let line = if paused { "Ads, trackers and cookie banners are not blocked here.".to_owned() } else { site_shield_line(level, s.shield(), stopped) };
+    let line = if paused { "Ads, trackers and cookie banners are not blocked here.".to_owned() } else { site_level_line(level, s.shield()) };
     let shield = col().gap(space::S3).child(segments("site-shield", &levels, level, p, |s, level, _| s.site_shield(level))).child(small(line, p));
 
     let origin = popup_origin(&url);
@@ -571,19 +688,25 @@ pub fn site_card(s: &State, dark: bool) -> Option<El> {
         el().key(k.to_owned())
             .role("button")
             .label(label.to_owned())
+            .tip(label, tip::keys(s, command))
             .focusable(true)
             .size(24.0, 22.0)
             .radius(radius::CONTROL)
             .center()
             .hover_fill(p.press)
             .on_press(move |s: &mut State, tx: &mut Tx| crate::views::run_command(s, command, tx))
-            .child(glyph(icon, 12.0, p.ink_muted))
+            .child(glyph(icon, 12.0, p.ink))
     };
     let zoom = row()
         .gap(space::S1)
         .center_y()
         .child(step("site-zoom-out", "minus", "Zoom out", Command::ZoomOut))
-        .child(action("site-zoom", &format!("{:.0}%", zoom * 100.0), Look::Quiet, false, p, |s, tx| crate::views::run_command(s, Command::ZoomReset, tx)))
+        .child(
+            action("site-zoom", &format!("{:.0}%", zoom * 100.0), Look::Quiet, false, &Palette { ink_muted: p.ink, ..*p }, |s, tx| {
+                crate::views::run_command(s, Command::ZoomReset, tx)
+            })
+            .tip("Actual Size", tip::keys(s, Command::ZoomReset)),
+        )
         .child(step("site-zoom-in", "plus", "Zoom in", Command::ZoomIn));
     let mut rows = col()
         .child(site_row("shield-check", "Block ads and trackers".into(), block, p))
@@ -621,8 +744,17 @@ pub fn site_card(s: &State, dark: bool) -> Option<El> {
     for (i, selector) in s.hidden_elements(&host).into_iter().enumerate() {
         let host = host.clone();
         let label = format!("Hidden: {}", bounded_title(&selector));
-        let show = action(&format!("site-unhide-{i}"), "Show Again", Look::Plain, false, p, move |s, _| s.unhide(&host, &selector));
+        let show = action(&format!("site-unhide-{i}"), "Show Again", Look::Plain, false, p, move |s, _| s.unhide(&host, Some(&selector)));
         rows = rows.child(site_row("eye-off", label, show, p));
+    }
+
+    if let Some(missing) = browser_core::extensions::not_running_here(&s.extensions_missing_here()) {
+        let reopen = action("site-extensions", "Reload in WebKit", Look::Plain, false, p, move |s, _| s.switch_engine(key));
+        rows = rows.child(col().py(space::S3).gap(space::S3).child(small(missing, p)).child(row().child(reopen)));
+    }
+    rows = rows.child(site_css(s, &host, p));
+    if let Some((profile, host, script)) = s.site_script() {
+        rows = rows.child(site_script(s, profile, &host, script, p));
     }
 
     let mut body = col().padding(space::S6).gap(space::S6).child(header).child(shield).child(rows);
@@ -643,26 +775,31 @@ pub fn site_card(s: &State, dark: bool) -> Option<El> {
             crate::menus::clear_site(s, tx);
         }))
         .child(spacer())
-        .child(action("site-privacy", "Privacy Settings…", Look::Quiet, false, p, |s, tx| {
+        .child(action("site-privacy", "Privacy Settings…", Look::Plain, false, p, |s, tx| {
             s.safety.site_card = false;
             crate::settings::show(s, crate::state::Section::Privacy, tx);
         }));
+    let beside = crate::views::toolbar_in_sidebar(s);
+    let (anchor, side, gap, margin) =
+        if beside { ("sidebar-rail", Side::Right, space::S6, size::SITE_CARD_TOP) } else { ("lock", Side::Bottom, space::S2, space::S4) };
     Some(
         col()
             .key("site-card")
             .role("dialog")
             .label(format!("Settings for {host}"))
             .focusable(true)
-            .w(380.0)
-            .max_h(620.0)
-            .radius(radius::FLOAT)
+            .w(size::SITE_CARD)
+            .max_h((height - if beside { 2.0 * margin } else { TOOLBAR_ROOM }).min(620.0))
+            .radius(radius::float())
             .fill(p.float)
-            .border(1.0, p.line)
+            .border(1.0, p.card_edge)
             .shadow(10.0, 32.0, p.shadow)
             .scroll(ScrollSpec::default())
-            .anchored("lock", Side::Bottom, Align::Start, space::S2)
+            .anchored(anchor, side, Align::Start, gap)
+            .anchored_margin(margin)
             .anchored_round()
-            .transition(crate::menus::pop(Side::Bottom, Align::Start))
+            .transition(crate::menus::pop(side, Align::Start))
+            .on_key_preview(crate::views::tab_in_card)
             .on_escape(|s: &mut State, tx: &mut Tx| {
                 s.safety.site_card = false;
                 tx.instant();

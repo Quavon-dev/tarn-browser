@@ -130,6 +130,7 @@ struct State {
     next_prompt: Cell<u64>,
     bursts: RefCell<Rc<Bursts>>,
     download_burst: RefCell<Burst>,
+    download_notices: RefCell<Burst>,
     auth_failures: RefCell<HashMap<String, u32>>,
     find_text: RefCell<String>,
     zoom: Cell<f64>,
@@ -169,6 +170,7 @@ struct State {
 struct Bursts {
     prompts: RefCell<Burst>,
     popups: RefCell<Burst>,
+    popup_notices: RefCell<Burst>,
 }
 
 impl State {
@@ -231,6 +233,10 @@ impl State {
         self.bursts.borrow().popups.borrow_mut().admit(policy::POPUP_BURST, Instant::now())
     }
 
+    fn admit_popup_notice(&self) -> bool {
+        self.bursts.borrow().popup_notices.borrow_mut().admit(1, Instant::now())
+    }
+
     fn site(&self, url: &Url) -> Site {
         filters::site(self.levels.borrow().level(url), &self.rules, url)
     }
@@ -273,6 +279,10 @@ impl session::DownloadSink for State {
 
     fn admit_download(&self, now: Instant) -> bool {
         self.download_burst.borrow_mut().admit(policy::DOWNLOAD_BURST, now)
+    }
+
+    fn showed_page(&self) -> bool {
+        self.commits.get() > 0
     }
 
     fn sort_downloads(&self) -> bool {
@@ -606,6 +616,8 @@ fn decide_response(state: &State, decision: &webkit6::PolicyDecision) -> bool {
             if main && state.opener.borrow().is_some() {
                 let url = response.request().and_then(|r| r.uri()).unwrap_or_default();
                 state.emit("blocked", json!({ "url": url.as_str(), "reason": "download" }));
+            } else if !main && state.opener.borrow().is_none() && state.download_notices.borrow_mut().admit(1, Instant::now()) {
+                session::refuse(&state.tab.borrow(), nav_policy::FRAME_DOWNLOAD_BLOCKED, false);
             }
             decision.ignore();
             true
@@ -754,7 +766,11 @@ fn open_popup(state: &Rc<State>, uri: &str, gesture: bool, link: bool, by_page: 
         Verdict::Allow { .. } if gesture && state.admit_popup() => {
             state.emit(if peek { "peek" } else { "popup" }, json!({ "url": url.as_str(), "link": link, "split": split }))
         }
-        Verdict::External if gesture && state.admit_prompt() => state.emit("external", json!({ "url": url.as_str(), "origin": state.origin() })),
+        Verdict::Allow { .. } if gesture && state.admit_popup_notice() => {
+            state.emit("blocked", json!({ "url": url.as_str(), "reason": "popup_limit", "popup": true }))
+        }
+        // WebKitGTK does not say which frame opened a window, so the question names none.
+        Verdict::External if gesture && state.admit_prompt() => state.emit("external", json!({ "url": url.as_str(), "origin": "" })),
         Verdict::Blocked(reason) => state.emit("blocked", json!({ "url": url.as_str(), "reason": reason, "popup": true })),
         Verdict::Allow { .. } if !gesture => state.shielded("popup", url.as_str()),
         _ => {}
@@ -879,8 +895,8 @@ fn apply_verdict(
         Verdict::Rebuild => state.emit("blocked", json!({ "url": uri, "reason": "rebuild" })),
         Verdict::External => {
             if nav.from_shell || state.admit_prompt() {
-                let origin = if nav.from_shell { String::new() } else { state.origin() };
-                state.emit("external", json!({ "url": uri, "origin": origin }));
+                // WebKitGTK does not say which frame or window started it, so the question names none.
+                state.emit("external", json!({ "url": uri, "origin": "" }));
             }
         }
         Verdict::Upgrade(target) => upgrade_navigation(state, web, target, nav),
@@ -1192,11 +1208,13 @@ fn mute(state: &State, muted: bool) {
     }
 }
 
-fn snapshot(state: &Rc<State>, web: &WebView, seq: JsonValue) {
+fn snapshot(state: &Rc<State>, web: &WebView, args: &JsonValue) {
+    let seq = args["seq"].clone();
+    let width = args["width"].as_i64().and_then(|w| i32::try_from(w).ok()).map_or(SNAPSHOT_WIDTH, |w| w.clamp(1, SNAPSHOT_WIDTH));
     let weak = Rc::downgrade(state);
     web.snapshot(webkit6::SnapshotRegion::Visible, webkit6::SnapshotOptions::NONE, None::<&webkit6::gio::Cancellable>, move |result| {
         let Some(state) = weak.upgrade() else { return };
-        let png = result.ok().and_then(|texture| scaled_png(&texture, SNAPSHOT_WIDTH));
+        let png = result.ok().and_then(|texture| scaled_png(&texture, width));
         state.emit("snapshot", json!({ "seq": seq, "png": png.map(|b| format!("data:image/png;base64,{}", glib::base64_encode(&b))) }));
     });
 }
@@ -1550,23 +1568,8 @@ fn connect(state: &Rc<State>, web: &WebView) {
     }
 }
 
-fn hosts(value: &JsonValue) -> HashSet<String> {
-    value.as_array().into_iter().flatten().filter_map(|h| h.as_str()).map(|h| h.trim_end_matches('.').to_ascii_lowercase()).collect()
-}
-
 fn set_blocking(state: &Rc<State>, value: &JsonValue) {
-    *state.rules.paused.borrow_mut() = hosts(&value["paused"]);
-    *state.rules.exceptions.borrow_mut() = hosts(&value["exceptions"]);
-    *state.rules.popups.borrow_mut() = value["popups"]
-        .as_object()
-        .into_iter()
-        .flatten()
-        .filter_map(|(origin, rule)| match rule.as_str() {
-            Some("allow") => Some((origin.clone(), PopupRule::Allow)),
-            Some("block") => Some((origin.clone(), PopupRule::Block)),
-            _ => None,
-        })
-        .collect();
+    state.rules.set_from_json(value);
     let mut categories: Vec<Category> = value["sets"].as_array().into_iter().flatten().filter_map(|c| c.as_str().and_then(Category::parse)).collect();
     categories.retain(|c| browser_core::site::SET_SWITCHES.iter().any(|(s, ..)| s == c));
     categories.sort();
@@ -1939,7 +1942,7 @@ impl NativeComponent for TarnWebView {
                 });
             }
             "pdf" => save_pdf(state, &web, args),
-            "snapshot" => snapshot(state, &web, args["seq"].clone()),
+            "snapshot" => snapshot(state, &web, args),
             "screenshot" => screenshot(state, &web, args),
             "snapshotRect" => snapshot_rect(state, &web, args),
             "zoom" => {

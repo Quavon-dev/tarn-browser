@@ -12,7 +12,6 @@ All workspace members live in the root [`Cargo.toml`](Cargo.toml). Apps depend o
 
 - `crates/rune-motion`: analytic springs, tweens, decay, presence transitions, and `Scene`.
 - `crates/rune-taffy`: compact retained layout store (`CompactStyle`, `LayoutStore`) driving Taffy's Flexbox, Grid, and Block solvers.
-- `crates/rune-justify`: total-fit (Knuth–Plass style) paragraph line breaking and word spacing from measured widths.
 - `crates/procwatch`: process footprint, per-thread CPU, counting allocator, byte gauges, and loopback JSON (depends on `libc` only).
 - `crates/rune-highlights`: build-time-translated syntax highlighters (80 languages).
 - `crates/rune-notify`: OS notifications (macOS and iOS `UNUserNotificationCenter`, Android `NotificationManager` over JNI, Windows toast notifications, and Linux XDG portal / `org.freedesktop.Notifications`; excluded from default workspace members).
@@ -22,16 +21,16 @@ All workspace members live in the root [`Cargo.toml`](Cargo.toml). Apps depend o
 ### Core stack beneath `rune`
 
 ```text
-rune-motion   rune-justify   rune-taffy   rune-preview   procwatch
-    │              │             │             │            │
-    ▼              │             │             │            │
-rune-core ─────────┼─────────────┼──► rune-gpu ──► rune-staging
-  │   │   │        │             │       │                  │
-  │   │   ▼        │              │       │                    │            │
-  │   │ rune-image │              │       │                    │            │
-  │   │     │      │              │       │                    │            │
-  │   ▼     ▼      │              │       │                    │            │
-  │  rune-text ◄───┘ (also depends on procwatch, rune-motion)  │            │
+rune-motion                  rune-taffy   rune-preview   procwatch
+    │                            │             │            │
+    ▼                            │             │            │
+rune-core ───────────────────────┼──► rune-gpu ──► rune-staging
+  │   │   │                      │       │                  │
+  │   │   ▼                       │       │                    │            │
+  │   │ rune-image                │       │                    │            │
+  │   │     │                     │       │                    │            │
+  │   ▼     ▼                     │       │                    │            │
+  │  rune-text       (also depends on procwatch, rune-motion)  │            │
   │     │                                                      │            │
   ├──► rune-edit (depends on rune-core, rune-text)             │            │
   │       │                                                    │            │

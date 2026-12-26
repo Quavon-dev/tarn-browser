@@ -12,6 +12,7 @@ use windows_sys::Win32::Graphics::Gdi::{
 use windows_sys::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoTaskMemFree};
 use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ, RegGetValueW, RegSetKeyValueW};
 use windows_sys::Win32::System::SystemInformation::GetTickCount;
+use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetKeyState, GetLastInputInfo, LASTINPUTINFO, SetFocus, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
@@ -311,6 +312,15 @@ pub fn app_active() -> bool {
     // SAFETY: `pid` is a valid out-parameter; a null window yields no process.
     unsafe { GetWindowThreadProcessId(GetForegroundWindow(), &mut pid) };
     pid == std::process::id()
+}
+
+/// The foreground window, if this thread made it.
+pub fn own_foreground_window() -> Option<windows::Win32::Foundation::HWND> {
+    // SAFETY: reads the foreground window, which may be null.
+    let window = unsafe { GetForegroundWindow() };
+    // SAFETY: a null process id pointer is allowed; a null window yields thread 0, never this one.
+    let own = unsafe { GetWindowThreadProcessId(window, std::ptr::null_mut()) == GetCurrentThreadId() };
+    own.then_some(windows::Win32::Foundation::HWND(window as *mut _))
 }
 
 /// Whether Alt, which Windows calls the Option key's counterpart, is down now.

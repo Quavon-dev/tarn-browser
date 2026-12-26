@@ -31,11 +31,13 @@ pub mod closed;
 pub mod command;
 #[cfg(target_os = "macos")]
 pub mod container;
+pub mod crash;
 pub mod creature;
 pub mod creature_file;
 pub mod creature_flock;
 pub mod creature_paint;
 pub mod data;
+pub mod deck;
 pub mod devtools;
 pub mod easel;
 pub mod effect_file;
@@ -43,6 +45,7 @@ pub mod effects;
 pub mod ext_package;
 pub mod extensions;
 pub mod find;
+pub mod floating;
 pub mod focus;
 pub mod fog;
 pub mod formula;
@@ -53,6 +56,7 @@ pub mod github;
 pub mod glyphs;
 pub mod haptics;
 pub mod hints;
+pub mod history_days;
 pub mod hover;
 pub mod https_page;
 pub mod icon;
@@ -73,6 +77,7 @@ pub mod onboarding;
 pub mod open_file;
 pub mod page_history;
 pub mod page_ops;
+pub mod pages;
 pub mod palette;
 pub mod permissions;
 pub mod prefs;
@@ -94,7 +99,7 @@ pub mod snippets;
 pub mod space_card;
 pub mod space_share;
 pub mod split;
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub mod staleness;
 pub mod suggest;
 pub mod switcher;
@@ -137,11 +142,26 @@ pub fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
 }
 
+/// Whether this build is for release, as the release workflow marks it.
+pub fn release_build() -> bool {
+    option_env!("TARN_RELEASE_BUILD").is_some_and(|v| !v.is_empty())
+}
+
 /// Where Tarn keeps its data: `TARN_DATA_DIR`, else `base`, else a portable Tarn's folder, else
 /// the platform's default. iOS and Android have none, so their host passes `base`.
 pub fn data_dir(base: Option<&Path>) -> Option<PathBuf> {
     let platform = if cfg!(windows) { "LOCALAPPDATA" } else { "XDG_DATA_HOME" };
     resolve_data_dir(std::env::var_os("TARN_DATA_DIR"), base.map(Path::to_owned).or_else(portable_dir), std::env::home_dir(), std::env::var_os(platform))
+}
+
+/// Why Tarn must not start: `TARN_DATA_DIR` is set but empty, which would put the data into whatever
+/// folder Tarn was started from.
+pub fn data_dir_refused() -> Option<&'static str> {
+    refused_data_dir(std::env::var_os("TARN_DATA_DIR").as_deref())
+}
+
+fn refused_data_dir(tarn: Option<&std::ffi::OsStr>) -> Option<&'static str> {
+    tarn.is_some_and(|dir| dir.is_empty()).then_some("TARN_DATA_DIR is set but empty. Name a folder or unset it.")
 }
 
 /// Marks a portable Tarn: a file of this name beside the executable keeps its data in `Data` there.
@@ -152,6 +172,18 @@ const PORTABLE_MARKER: &str = "tarn-portable";
 pub fn portable_dir() -> Option<PathBuf> {
     static DIR: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
     DIR.get_or_init(|| if cfg!(any(windows, target_os = "linux")) { portable_dir_beside(&std::env::current_exe().ok()?) } else { None }).clone()
+}
+
+/// Limits a portable Tarn's data folder to the user with `restrict`, before anything is written into
+/// it. The warning to show when that fails; Tarn still starts.
+pub fn keep_portable_private(restrict: impl FnOnce(&Path) -> std::io::Result<()>) -> Option<String> {
+    limit_portable(portable_dir(), data_dir(None), restrict)
+}
+
+fn limit_portable(portable: Option<PathBuf>, data: Option<PathBuf>, restrict: impl FnOnce(&Path) -> std::io::Result<()>) -> Option<String> {
+    let dir = portable.filter(|dir| data.as_ref() == Some(dir))?;
+    let e = restrict(&dir).err()?;
+    Some(format!("Other accounts on this computer may read the portable data in {}: its permissions could not be limited to you ({e}).", dir.display()))
 }
 
 fn portable_dir_beside(exe: &Path) -> Option<PathBuf> {
@@ -235,19 +267,21 @@ pub struct Core<D: WebsiteData> {
     pub chromium_profile: Cell<Option<Id>>,
     /// The `default_web_engine` setting.
     pub default_web_engine: Cell<WebEngine>,
-    #[cfg(any(target_os = "macos", windows))]
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     pub updates: Cell<staleness::Updates>,
     /// The result of the last `check_chromium`.
-    #[cfg(any(target_os = "macos", windows))]
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     pub chromium_staleness: Cell<staleness::Staleness>,
     /// The last judged time and the monotonic instant it was judged at.
-    #[cfg(any(target_os = "macos", windows))]
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     judged: Cell<Option<(i64, std::time::Instant)>>,
     /// Profiles of the private store that each hold one window's burner tab.
     pub burners: RefCell<HashSet<Id>>,
     snippets: RefCell<Option<(Id, Rc<Vec<store::Snippet>>)>>,
     quick_links: RefCell<Option<quick_links::Cached>>,
     store_link_at: Cell<Option<std::time::Instant>>,
+    /// The page behind each `tabs::link_opener`; only the fact that there is one is stored.
+    link_openers: RefCell<HashMap<tabs::TabKey, Option<Url>>>,
 }
 
 impl<D: WebsiteData> Core<D> {
@@ -267,12 +301,12 @@ impl<D: WebsiteData> Core<D> {
             Ok(store) => (store, None),
             Err(e) => (Store::open_in_memory().expect("in-memory store"), Some(format!("Profile data could not be opened ({e}); nothing will be saved."))),
         };
-        disk.delete_orphan_temporary_spaces().ok();
+        disk.settle_temporary_spaces().ok();
         if disk.profiles().map(|p| p.is_empty()).unwrap_or(false) {
             let uuid = uuid::Uuid::new_v4().to_string();
             disk.create_first_profile("Personal", &uuid, "Home", &onboarding::FRESH).ok();
         }
-        #[cfg(any(target_os = "macos", windows))]
+        #[cfg(any(target_os = "macos", target_os = "linux", windows))]
         let updates = staleness::Updates::at_launch(
             now(),
             disk.setting(staleness::FEED_VERIFIED).ok().flatten().and_then(|v| v.parse().ok()),
@@ -297,16 +331,17 @@ impl<D: WebsiteData> Core<D> {
             matcher: RefCell::default(),
             chromium_profile: Cell::new(None),
             default_web_engine: Cell::new(default_web_engine),
-            #[cfg(any(target_os = "macos", windows))]
+            #[cfg(any(target_os = "macos", target_os = "linux", windows))]
             updates: Cell::new(updates),
-            #[cfg(any(target_os = "macos", windows))]
+            #[cfg(any(target_os = "macos", target_os = "linux", windows))]
             chromium_staleness: Cell::new(staleness::Staleness::Unavailable(staleness::Reason::FeedNeverVerified)),
-            #[cfg(any(target_os = "macos", windows))]
+            #[cfg(any(target_os = "macos", target_os = "linux", windows))]
             judged: Cell::new(None),
             burners: RefCell::default(),
             snippets: RefCell::default(),
             quick_links: RefCell::default(),
             store_link_at: Cell::default(),
+            link_openers: RefCell::default(),
         }
     }
 
@@ -543,6 +578,13 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_data_dir_is_refused() {
+        assert_eq!(refused_data_dir(None), None);
+        assert_eq!(refused_data_dir(Some("/t".as_ref())), None);
+        assert!(refused_data_dir(Some("".as_ref())).is_some());
+    }
+
+    #[test]
     fn portable_dir_needs_the_marker_beside_the_executable() {
         let dir = tempfile::tempdir().unwrap();
         let exe = dir.path().join("tarn.exe");
@@ -561,6 +603,23 @@ mod tests {
                 assert_eq!(portable_dir_beside(&exe).is_some(), portable, "mode {mode:o}");
             }
         }
+    }
+
+    #[test]
+    fn only_the_portable_folder_in_use_is_limited_and_a_failure_is_told() {
+        let portable = PathBuf::from("/usb/tarn/Data");
+        let limited = std::cell::RefCell::new(Vec::new());
+        let ok = |dir: &Path| {
+            limited.borrow_mut().push(dir.to_owned());
+            Ok(())
+        };
+        assert_eq!(limit_portable(None, Some("/home/a/tarn".into()), ok), None);
+        assert_eq!(limit_portable(Some(portable.clone()), Some("/elsewhere".into()), ok), None, "a folder the user named is theirs to keep");
+        assert!(limited.borrow().is_empty());
+        assert_eq!(limit_portable(Some(portable.clone()), Some(portable.clone()), ok), None);
+        assert_eq!(*limited.borrow(), std::slice::from_ref(&portable));
+        let refused = limit_portable(Some(portable.clone()), Some(portable), |_| Err(std::io::ErrorKind::PermissionDenied.into())).unwrap();
+        assert!(refused.contains("tarn/Data") && refused.contains("could not be limited to you"), "{refused}");
     }
 
     fn downloads() -> Rc<dyn Fn(Event)> {

@@ -108,7 +108,9 @@ fn rows(model: &Model, splits: &Splits<TabKey>, open_all: bool) -> Sidebar {
 /// icons, then the other tabs, in the sidebar's order, also those of collapsed folders and groups.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Strip {
+    /// The favourites, then the pinned tabs.
     pub pinned: Vec<TabKey>,
+    pub favourites: usize,
     pub tabs: Vec<TabKey>,
 }
 
@@ -125,7 +127,7 @@ pub fn strip(model: &Model) -> Strip {
     };
     let pinned = bar.tiles.iter().copied().chain(bar.pinned.iter().flat_map(|block| keys(block))).collect();
     let tabs = bar.top.iter().chain(&bar.groups).flat_map(|(_, rows)| keys(rows)).chain(keys(&bar.loose)).collect();
-    Strip { pinned, tabs }
+    Strip { pinned, favourites: bar.tiles.len(), tabs }
 }
 
 /// Every tab in the strip's order, the desktop tab deck's cards.
@@ -146,6 +148,20 @@ impl Strip {
 
 pub fn start_pins(model: &Model) -> Vec<TabKey> {
     strip(model).start_pins().to_vec()
+}
+
+/// `start_pins` for a start page with room for one short row: the favourites, or without any the pinned tabs.
+pub fn start_favourites(model: &Model) -> Vec<TabKey> {
+    let strip = strip(model);
+    let pins = strip.start_pins();
+    pins[..if strip.favourites > 0 { strip.favourites.min(pins.len()) } else { pins.len() }].to_vec()
+}
+
+/// `start_pins` for a start page that scrolls: every favourite, and pinned tabs up to `START_PINS`.
+pub fn all_start_favourites(model: &Model) -> Vec<TabKey> {
+    let mut strip = strip(model);
+    strip.pinned.truncate(strip.favourites.max(START_PINS));
+    strip.pinned
 }
 
 pub fn space_empty(model: &Model) -> bool {
@@ -1086,6 +1102,18 @@ mod tests {
         assert!(pinned.iter().all(|k| shown.contains(k)));
         assert!(shown.contains(&filed[0]), "a pinned tab in a closed folder counts");
         assert!(!shown.contains(&filed[1]), "the seventh and later stay off");
+        assert_eq!(start_favourites(&model), [tile], "favourites stand alone");
+        assert_eq!(all_start_favourites(&model), shown, "pinned tabs fill up a page that scrolls");
+        let tiles: Vec<_> = (0..START_PINS + 1).map(|_| tab(&core, &mut model, TabKind::Tile, None)).collect();
+        let all = all_start_favourites(&model);
+        assert!(all.len() == tiles.len() + 1 && tiles.iter().all(|t| all.contains(t)), "no favourite stays off");
+    }
+
+    #[test]
+    fn pinned_tabs_stand_in_for_missing_favourites() {
+        let (_dir, core, mut model) = opened();
+        let pinned = tab(&core, &mut model, TabKind::Pinned, None);
+        assert_eq!(start_favourites(&model), [pinned]);
     }
 
     #[test]

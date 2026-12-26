@@ -1,41 +1,115 @@
 //! Draws the extensions that run in the shown profile: their toolbar buttons, the side panel, the
 //! question about servers and their entries in a page's menu.
 
+use std::rc::Rc;
+
+use browser_core::command::Connection;
+use browser_core::layout::side_panel_width;
 use browser_core::tabs::TabKey;
+use engine::osr::{Button as Press, Mods, OsrView};
 use engine::tarn_ext::{MenuContext, MenuKind, has_children};
-use rune::{Align, Color, El, MenuItem, Shortcut, Side, SurfaceFit, TextStyle, Tx, col, el, row, spacer, text};
+use rune::{
+    Align, Color, Cursor, Drag, El, Key, KeyEvent, MenuItem, Phase, PointerEvent, Shortcut, Side, SurfaceFit, TextStyle, Tx, WheelEvent, col, el, row, spacer,
+    text,
+};
 
 use crate::design::{Palette, radius, size, space, text as type_};
 use crate::icons::glyph;
 use crate::menus::{Entry, Item};
 use crate::state::State;
-use crate::state::extensions::ExtensionPick;
+use crate::state::extensions::{ExtensionPick, Place};
+use crate::tip::{self, Tip};
+use crate::views::osr_mods;
 
-const PANEL_W: f32 = 340.0;
+const PANEL_PAGE: &str = "side-panel-page";
+pub const POPUP: &str = "extension-popup";
 const BADGE: TextStyle = TextStyle::new(9.0, 600.0);
 
-/// One button per running extension; the strip under them is what their popups point at.
+/// The button that lists the extensions without room for their own.
+const MORE: &str = "extension-more";
+/// What the site's name keeps of the field beside the buttons.
+const HOST: f32 = 48.0;
+
+/// How many extension buttons the field has room for beside its other buttons and the site's name.
+fn room(s: &State) -> usize {
+    let tab = s.active_tab();
+    let step = size::BUTTON + space::S1;
+    let shield = tab.is_none_or(|t| t.connection != Connection::NotSecure);
+    let others =
+        2 + usize::from(shield) + usize::from(crate::reader::offered(s)) + usize::from(s.shown_site_muted()) + usize::from(crate::split::shown(s).is_some());
+    let count = tab.filter(|t| shield && t.blocked > 0).map_or(0.0, |t| t.blocked.to_string().len() as f32 * 8.0 + space::S3);
+    let zoomed = tab.and_then(|t| s.pages.get(&t.key)).is_some_and(|p| (p.zoom() - 1.0).abs() > 0.01) && !s.responsive();
+    let zoom = if zoomed { 48.0 } else { 0.0 };
+    let left = s.ext_here.field - 2.0 * space::S2 - HOST - others as f32 * step - count - zoom;
+    (left / step).max(0.0) as usize
+}
+
+/// How many of `count` extensions show a button of their own; one place goes to the list of the rest.
+fn shown(count: usize, room: usize) -> usize {
+    if count <= room { count } else { room.saturating_sub(1) }
+}
+
+/// How many buttons `buttons` draws.
+pub fn button_count(s: &State) -> usize {
+    let count = s.extension_buttons().len();
+    let own = shown(count, room(s));
+    own + usize::from(own < count)
+}
+
+/// The key of the button an extension's popup points at: its own, or the one that lists it.
+pub fn button_key(s: &State, id: &str) -> String {
+    let all = s.extension_buttons();
+    match all.iter().position(|b| b.id == id) {
+        Some(at) if at >= shown(all.len(), room(s)) => MORE.to_owned(),
+        _ => format!("extension-{id}"),
+    }
+}
+
+fn press(s: &mut State, id: &str, classic: bool) {
+    if classic { s.click_classic(id) } else { s.click_extension(id) }
+}
+
+fn frame(key: String, title: String, p: &Palette) -> El {
+    let place = key.clone();
+    el().key(key)
+        .role("button")
+        .label(title.clone())
+        .tip(title, None)
+        .focusable(true)
+        .size(size::BUTTON, size::BUTTON)
+        .radius(radius::CONTROL)
+        .center()
+        .hover_fill(p.hover)
+        .press_fill(p.press)
+        .on_layout(move |s: &mut State, r: [f32; 4]| _ = s.ext_here.places.insert(place.clone(), r))
+}
+
+/// The extensions the field has no room for, by name.
+fn more(s: &mut State, tx: &mut Tx) {
+    let all = s.extension_buttons();
+    let own = shown(all.len(), room(s));
+    let rest: Vec<_> = all.into_iter().skip(own).map(|b| (b.id, b.title, b.badge, b.classic)).collect();
+    let name = |title: &str, badge: &str| if badge.is_empty() { title.to_owned() } else { format!("{title} ({badge})") };
+    let entries = rest.iter().map(|(id, title, badge, _)| Entry::Item(Item::new(id.clone(), name(title, badge)))).collect();
+    crate::menus::open(s, tx, MORE, Side::Bottom, Align::End, 250.0, entries, move |s, picked, _| {
+        if let Some((id, .., classic)) = rest.iter().find(|(id, ..)| id == picked) {
+            press(s, id, *classic);
+        }
+    });
+}
+
+/// One button per running extension, as many as there is room for, and one that lists the rest.
 pub fn buttons(s: &State, p: &Palette) -> El {
     let mut r = row().key("extension-buttons").gap(space::S1).center_y().min_w(1.0).h(size::BUTTON);
-    for (i, b) in s.extension_buttons().into_iter().enumerate() {
-        let x = f64::from(i as f32 * (size::BUTTON + space::S1) + size::BUTTON / 2.0);
+    let all = s.extension_buttons();
+    let (count, own) = (all.len(), shown(all.len(), room(s)));
+    for b in all.into_iter().take(own) {
         let face = match &b.icon {
             Some(icon) => el().size(size::ICON, size::ICON).pixels_fit(icon, SurfaceFit::Fit),
             None => glyph("braces", size::ICON, p.ink_muted),
         };
         let (id, classic) = (b.id, b.classic);
-        let mut button = el()
-            .key(format!("extension-{id}"))
-            .role("button")
-            .label(b.title)
-            .focusable(true)
-            .size(size::BUTTON, size::BUTTON)
-            .radius(radius::CONTROL)
-            .center()
-            .hover_fill(p.hover)
-            .press_fill(p.press)
-            .on_press(move |s: &mut State| if classic { s.click_classic(&id) } else { s.click_extension(&id, x) })
-            .child(face);
+        let mut button = frame(format!("extension-{id}"), b.title, p).on_press(move |s: &mut State| press(s, &id, classic)).child(face);
         if !b.badge.is_empty() {
             let fill = b.colour.map_or(p.accent, |[r, g, b, a]| Color::srgb(u32::from_be_bytes([0, r, g, b])).alpha(f32::from(a) / 255.0));
             // Black or white, whichever reads better on the extension's own colour.
@@ -44,7 +118,13 @@ pub fn buttons(s: &State, p: &Palette) -> El {
             let mark = row().pin(None, Some(0.0), None, Some(1.0)).h(11.0).px(space::S1).radius(3.0).center().fill(fill);
             button = button.child(mark.child(text(badge).font(BADGE).color(ink)));
         }
+        if b.denied {
+            button = button.child(el().pin(Some(3.0), Some(3.0), None, None).size(6.0, 6.0).radius(3.0).fill(p.danger));
+        }
         r = r.child(button);
+    }
+    if own < count {
+        r = r.child(frame(MORE.into(), "More extensions".into(), p).on_press(more).child(glyph("chevron-down", size::ICON, p.ink_muted)));
     }
     r.child(el().key("extension-anchor").pin(None, Some(0.0), Some(0.0), Some(0.0)).h(1.0).native_view(&s.ext_here.anchor))
 }
@@ -52,31 +132,149 @@ pub fn buttons(s: &State, p: &Palette) -> El {
 /// The page with the side panel docked beside it.
 pub fn beside(s: &State, p: &Palette, page: El) -> El {
     match panel(s, p) {
-        Some(panel) => row().w_full().grow(1.0).min_h(0.0).child(col().grow(1.0).h_full().min_w(0.0).min_h(0.0).child(page)).child(panel),
+        Some(panel) => row()
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .on_layout(|s: &mut State, r: [f32; 4]| s.ext_here.room = r[0] + r[2])
+            .child(col().grow(1.0).h_full().min_w(0.0).min_h(0.0).child(page))
+            .child(panel),
         None => page,
     }
 }
 
-/// The docked side panel: the extension's name, a way out and its page.
+/// The docked side panel: the extension's name, a way out and its page. A drag on its edge resizes it.
 fn panel(s: &State, p: &Palette) -> Option<El> {
     let name = s.panel_name()?;
-    let head = row()
-        .h(size::TOOLBAR)
-        .pl(space::S5)
-        .pr(space::S3)
-        .center_y()
-        .child(text(name).font(type_::STRONG).color(p.ink).truncate().grow(1.0).min_w(0.0))
-        .child(crate::views::button("side-panel-close", "close", "Close side panel", p).on_press(|s: &mut State| _ = s.close_panel()));
-    let page = el()
-        .key("side-panel-page")
-        .grow(1.0)
-        .w_full()
-        .min_h(0.0)
-        .native_view(&s.ext_here.panel_slot)
-        .on_layout(|s: &mut State, r: [f32; 4]| s.place_panel(r[2], r[3]));
-    let edge = el().w(1.0).h_full().fill(p.line);
+    let head =
+        row().h(size::TOOLBAR).pl(space::S5).pr(space::S3).center_y().child(text(name).font(type_::STRONG).color(p.ink).truncate().grow(1.0).min_w(0.0)).child(
+            crate::views::button("side-panel-close", "close", "Close side panel", p)
+                .tip("Close Side Panel", tip::keys(s, crate::keys::Command::CloseSidePanel))
+                .on_press(|s: &mut State| _ = s.close_panel()),
+        );
+    let page = el().key(PANEL_PAGE).grow(1.0).w_full().min_h(0.0);
+    let page = match drawn(s, Place::Panel) {
+        Some(_) => page_input(s, Place::Panel, page),
+        None => page.native_view(&s.ext_here.panel_slot).on_layout(|s: &mut State, r: [f32; 4]| s.place_panel(r[2], r[3])),
+    };
+    let width = side_panel_width(s.ext_here.panel_width, s.ext_here.room);
+    let edge = row()
+        .key("side-panel-resize")
+        .role("separator")
+        .label("Resize side panel")
+        .w(size::RESIZE_HANDLE)
+        .h_full()
+        .cursor(Cursor::ResizeColumn)
+        .on_drag(move |s: &mut State, d: &mut Drag, tx: &mut Tx| {
+            if d.phase == Phase::Down {
+                d.data = width;
+            }
+            s.resizing = d.phase != Phase::Up;
+            s.ext_here.panel_width = side_panel_width(d.data - d.dx, s.ext_here.room);
+            tx.instant();
+        })
+        .child(el().w(1.0).h_full().fill(p.line));
     let body = col().grow(1.0).h_full().min_h(0.0).child(head).child(page);
-    Some(row().key("side-panel").role("complementary").label("Extension side panel").w(PANEL_W).h_full().fill(p.card).child(edge).child(body))
+    Some(row().key("side-panel").role("complementary").label("Extension side panel").w(width).h_full().fill(p.card).child(edge).child(body))
+}
+
+fn drawn(s: &State, place: Place) -> Option<Rc<OsrView>> {
+    s.drawn_page(place).map(|(_, page)| page.view().clone())
+}
+
+/// The extension's page that has the keyboard.
+pub fn focused(s: &State, tx: &Tx) -> Option<Rc<OsrView>> {
+    let place = match tx.focused()? {
+        POPUP => Place::Popup,
+        PANEL_PAGE => Place::Panel,
+        _ => return None,
+    };
+    drawn(s, place)
+}
+
+/// A popup or options page the shell draws itself, under the button that opened it.
+pub fn popup(s: &State, p: &Palette, height: f32) -> Option<El> {
+    let (install, _) = s.drawn_page(Place::Popup)?;
+    let (w, h) = s.picture(Place::Popup)?.size;
+    let card = el()
+        .key(POPUP)
+        .role("dialog")
+        .label("Extension")
+        .size(w, h.min(height - 2.0 * size::TOOLBAR))
+        .radius(radius::float())
+        .border(1.0, p.card_edge)
+        .shadow(10.0, 32.0, p.shadow)
+        .anchored(button_key(s, &install), Side::Bottom, Align::Center, space::S2)
+        .anchored_margin(space::S4)
+        .anchored_round()
+        .transition(crate::menus::pop(Side::Bottom, Align::Center));
+    Some(page_input(s, Place::Popup, card).child(crate::views::outside(State::close_extension_popup)))
+}
+
+/// Draws the newest picture of an extension's page on `page` and hands it the user's input.
+fn page_input(s: &State, place: Place, page: El) -> El {
+    let picture = s.picture(place);
+    let mut page = page.focusable(true).no_focus_ring().fill(Color::WHITE).cursor(crate::views::rune_cursor(picture.map_or(Default::default(), |i| i.cursor)));
+    if let Some((px, scale)) = picture.and_then(|i| i.pixels.as_ref()) {
+        let (w, h) = px.size();
+        page = page.child(el().absolute(0.0, 0.0).size(w as f32 / scale, h as f32 / scale).pixels_fit(px, SurfaceFit::Fill));
+    }
+    if let Some([x, y, w, h]) = drawn(s, place).and_then(|v| v.ime_caret()) {
+        page = page.child(el().absolute(x, y).size(w, h).ime_cursor());
+    }
+    let told = picture.and_then(|i| i.told.over(if place == Place::Popup { "popup" } else { "panel" }, move |s| drawn(s, place)));
+    page = page.children(told);
+    page.on_layout_tx(move |s: &mut State, r: [f32; 4], tx: &mut Tx| {
+        if let Some(v) = drawn(s, place) {
+            v.resize(r[2], r[3], tx.scale());
+        }
+    })
+    .on_pointer_move_local(move |s: &mut State, e: PointerEvent, tx: &mut Tx| {
+        if let Some(v) = drawn(s, place) {
+            v.mouse_move(e.x, e.y, osr_mods(tx.mods()), false);
+        }
+    })
+    .on_hover_change(move |s: &mut State, inside: bool, _: &mut Tx| {
+        if let Some(v) = drawn(s, place).filter(|_| !inside) {
+            v.mouse_move(-1.0, -1.0, Mods::default(), true);
+        }
+    })
+    .on_drag(move |s: &mut State, d: &mut Drag, tx: &mut Tx| {
+        let Some(v) = drawn(s, place) else { return };
+        let (x, y, mods) = (d.start_x + d.dx, d.start_y + d.dy, osr_mods(tx.mods()));
+        match d.phase {
+            Phase::Down => {
+                v.set_focus(true);
+                v.mouse_button(x, y, Press::Left, false, d.clicks, mods);
+            }
+            Phase::Move => v.mouse_move(x, y, mods, false),
+            Phase::Up => v.mouse_button(x, y, Press::Left, true, d.clicks, mods),
+        }
+    })
+    .on_drop_files(move |s: &mut State, files, tx: &mut Tx| {
+        if let Some((v, at)) = drawn(s, place).zip(tx.drop_point()) {
+            v.drop_files(files, at.x, at.y, osr_mods(tx.mods()));
+        }
+    })
+    .on_wheel(move |s: &mut State, w: WheelEvent, _: &mut Tx| {
+        if let Some(v) = drawn(s, place) {
+            v.wheel(w.x, w.y, w.dx, w.dy, osr_mods(w.mods));
+        }
+        true
+    })
+    .on_focus_change(move |s: &mut State, focused: bool, _: &mut Tx| {
+        if let Some(v) = drawn(s, place) {
+            v.set_focus(focused);
+        }
+    })
+    .on_key(move |s: &mut State, ev: &KeyEvent, tx: &mut Tx| {
+        if ev.key == Key::Escape && place == Place::Popup {
+            s.close_extension_popup();
+            tx.instant();
+            return true;
+        }
+        focused(s, tx).is_some_and(|v| crate::views::give_key(&v, ev, tx))
+    })
 }
 
 /// An extension asks to reach servers from its own pages: only a yes here or in Settings lets it.
@@ -109,7 +307,7 @@ pub fn ask(s: &State, p: &Palette) -> Option<El> {
             .w(440.0)
             .padding(space::S6)
             .gap(space::S5)
-            .radius(radius::FLOAT)
+            .radius(radius::float())
             .fill(p.float)
             .border(1.0, p.line)
             .shadow(10.0, 32.0, p.shadow)
@@ -161,8 +359,7 @@ pub fn menu_bar(s: &State) -> Vec<MenuItem<State>> {
         .into_iter()
         .map(|(install, label, name, keys)| {
             let id = format!("extension-{install}-{name}");
-            let item = MenuItem::with_action(label, move |s: &mut State, _| s.run_extension(ExtensionPick::Command(install.clone(), name.clone())));
-            let item = item.id(id).menu("Extensions");
+            let item = crate::menubar::entry(&label, id, move |s, _| s.run_extension(ExtensionPick::Command(install.clone(), name.clone())));
             match keys.filter(|k| !taken(k)).and_then(|k| k.parse::<Shortcut>().ok()) {
                 Some(k) => item.key_equivalent(k),
                 None => item,
@@ -174,6 +371,11 @@ pub fn menu_bar(s: &State) -> Vec<MenuItem<State>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn extensions_without_room_for_a_button_leave_one_place_to_their_list() {
+        assert_eq!([(0, 0), (2, 2), (3, 2), (2, 1), (2, 0)].map(|(count, room)| shown(count, room)), [0, 2, 1, 0, 0]);
+    }
 
     #[test]
     fn only_an_extension_entry_is_picked_as_one() {

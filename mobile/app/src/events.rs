@@ -54,6 +54,9 @@ impl<D: Platform> Shell<D> {
             self.download(key, profile, data, now);
             return effects;
         }
+        if matches!(name, "closed" | "onlyDownloaded") && (self.close_site_popup(key) || name == "onlyDownloaded") {
+            return Vec::new();
+        }
         // Answers an extension waits for, also from a tab of a space no longer on screen.
         match name {
             crate::extensions::RUN_DONE => return self.extension_script_done(key, data, std::time::Instant::now()),
@@ -132,12 +135,13 @@ impl<D: Platform> Shell<D> {
                         self.open_offer = Some((key, u.to_string(), message.clone()));
                         message
                     }
+                    None if reason == "popup_limit" => engine::nav_policy::popup_blocked_notice(Url::parse(&url).ok().as_ref()),
                     None => blocked_message(&reason).into(),
                 });
             }
             "external" if self.model.active == Some(key) && self.external.is_none() => {
                 self.external = text(data, "url").map(|u| (key, u));
-                self.external_origin = text(data, "origin").unwrap_or_default();
+                self.external_origin = Some(text(data, "origin").unwrap_or_default());
             }
             "popup" => {
                 if let Some(url) = text(data, "url") {

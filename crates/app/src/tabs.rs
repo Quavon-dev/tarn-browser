@@ -25,10 +25,6 @@ actions!(tarn, [RenameTab, ResetTabTitle, ReturnToPinnedUrl, SetPinnedUrl, Sleep
 pub(crate) const PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 const HEAVY_TABS: usize = 3;
 
-/// Set once the user has read `GOOGLE_NOTICE`.
-const GOOGLE_NOTICE_SEEN: &str = "chromium_notice_seen";
-const GOOGLE_NOTICE: &str = "Chromium makes requests of its own to Google: security data (certificate revocation and the root store) and installing and updating Chrome extensions. Google sees your IP address for these requests.";
-
 /// The label of a tab command named by the tab's state, alike in the tab menu, the menu bar and
 /// the command bar: `on` is whether the tab is pinned, its site muted or the tab in a split.
 pub(crate) fn state_label(action: &dyn gpui::Action, on: bool) -> Option<&'static str> {
@@ -149,7 +145,7 @@ impl Browser {
     fn sleep_keeping_scroll(&mut self, key: TabKey, spare_input: bool, cx: &mut Context<Self>) {
         let Some(view) = self.views.get(&key) else { return };
         let (weak, (tx, mut rx)) = (Rc::downgrade(view), mpsc::unbounded());
-        view.page_keep(move |keep| drop(tx.unbounded_send(keep)));
+        view.page_keep(move |keep| drop(tx.unbounded_send(keep.unwrap_or_default())));
         cx.spawn(async move |this, cx| {
             // Sleep Tab waits less on a page that does not answer, the one most worth sleeping.
             let wait = if spare_input { PROBE_TIMEOUT } else { Duration::from_secs(2) };
@@ -238,10 +234,9 @@ impl Browser {
                 continue;
             }
             let idle = now.duration_since(*seen);
-            background.push((key, engine::lifecycle::budget_idle(idle, pinned)));
-            if !pinned && !self.typed_in.contains(&key) && max_idle.is_some_and(|max| idle >= max) {
-                self.sleep_unless_playing(key, cx);
-            }
+            // A tab kept for typed input counts like a playing one, so the budget sleeps others instead.
+            let used = self.playing.contains(&key) || self.typed_in.contains(&key);
+            background.push(engine::lifecycle::Background { tab: key, memory: 0, used, loading: false, idle, pinned });
         }
         for key in self.back_forward.due(live, now) {
             if let Some(view) = self.views.get(&key) {
@@ -251,10 +246,9 @@ impl Browser {
         self.sample_processes();
         if max_idle.is_some() {
             let costs = self.tab_costs();
-            // A tab kept for typed input counts like a playing one, so the budget sleeps others instead.
-            let awake = background.into_iter().map(|(k, idle)| (k, share(&costs, k), self.playing.contains(&k) || self.typed_in.contains(&k), idle));
+            background.iter_mut().for_each(|page| page.memory = share(&costs, page.tab));
             let windows = crate::shared::browser_windows(cx).max(1) as u64;
-            for key in engine::lifecycle::over_budget(awake, engine::lifecycle::BACKGROUND_BUDGET / windows) {
+            for key in engine::lifecycle::due_to_sleep(background, max_idle, engine::lifecycle::BACKGROUND_BUDGET / windows) {
                 self.sleep_unless_playing(key, cx);
             }
         }
@@ -499,17 +493,18 @@ impl Browser {
     }
 
     fn google_notice_seen(&self) -> bool {
-        self.core.disk.setting(GOOGLE_NOTICE_SEEN).ok().flatten().is_some()
+        self.core.disk.setting(browser_core::site::GOOGLE_NOTICE_SEEN).ok().flatten().is_some()
     }
 
     /// Shown the first time Chromium is chosen anywhere; `then` runs once the user accepts it.
     fn show_google_notice(&mut self, window: &mut Window, cx: &mut Context<Self>, then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static) {
         window.activate_window();
-        let answer = window.prompt(PromptLevel::Info, "Chromium connects to Google", Some(GOOGLE_NOTICE), &["Use Chromium", "Cancel"], cx);
+        let answer =
+            window.prompt(PromptLevel::Info, browser_core::site::GOOGLE_NOTICE_TITLE, Some(browser_core::site::GOOGLE_NOTICE), &["Use Chromium", "Cancel"], cx);
         cx.spawn_in(window, async move |this, cx| {
             if answer.await == Ok(0) {
                 this.update_in(cx, |b, window, cx| {
-                    if b.core.disk.set_setting(GOOGLE_NOTICE_SEEN, "1").is_ok() {
+                    if b.core.disk.set_setting(browser_core::site::GOOGLE_NOTICE_SEEN, "1").is_ok() {
                         then(b, window, cx);
                     }
                 })
@@ -696,7 +691,7 @@ mod tests {
             PromptKind::Microphone,
             PromptKind::CameraAndMicrophone,
             PromptKind::Location,
-            PromptKind::Credentials { realm: String::new() },
+            PromptKind::Credentials { realm: String::new(), failed: false },
             PromptKind::ClientCertificate { names: Vec::new() },
             PromptKind::ExtensionAccess { extension: String::new(), key: String::new() },
             PromptKind::MaliciousDownload { file: String::new() },

@@ -35,7 +35,7 @@ mod tests {
 
     #[test]
     fn headings_given_in_capitals_read_in_sentence_case() {
-        assert_eq!(sentence_case(crate::command::Section::RecentTabs.title()), "Recent tabs");
+        assert_eq!(sentence_case(crate::command::Section::SwitchTo.title()), "Switch to");
         assert_eq!(sentence_case("RECENT TABS"), "Recent tabs");
         assert_eq!(sentence_case("Commands"), "Commands");
         assert_eq!(sentence_case(""), "");

@@ -198,6 +198,11 @@ pub(crate) mod tests {
     const OPENAI: &str = "openai-api-key";
 
     #[test]
+    fn the_installed_tarn_finds_its_secrets_under_the_name_they_were_stored_with() {
+        assert_eq!(SERVICE, "de.quavon.tarn");
+    }
+
+    #[test]
     fn each_api_keeps_its_own_key() {
         let secrets = Memory::default();
         assert!(load_token(&secrets, ANTHROPIC).unwrap().is_none());

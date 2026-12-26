@@ -10,7 +10,7 @@ use rune::{FileDialogOptions, Tx};
 use super::*;
 
 pub const ICONS: &[&str] = &browser_core::icon::SYMBOLS;
-pub const COLOURS: &[&str] = &["blue", "purple", "pink", "red", "orange", "yellow", "green", "teal"];
+pub const COLOURS: &[&str] = &["red", "vermilion", "orange", "yellow", "green", "teal", "blue", "indigo", "purple", "pink", "graphite"];
 /// What a temporary window answers to anything about other spaces.
 const ONE_SPACE: &str = "A temporary window keeps to its one space";
 
@@ -67,11 +67,18 @@ impl State {
     /// Opens the card for New Space, Edit Space, New Profile or Edit Profile, or asks for the name
     /// of what Delete Space or Delete Profile deletes.
     pub fn edit_space(&mut self, c: Command) {
+        self.edit_space_at(c, self.space());
+    }
+
+    /// `edit_space` for the space at `ix`, or its profile.
+    pub fn edit_space_at(&mut self, c: Command, ix: usize) {
         if self.model.confined.is_some() {
             return self.show_toast(ONE_SPACE);
         }
-        let Some(space) = self.model.current_space() else { return };
+        let Some(space) = self.model.spaces.get(ix) else { return };
         let (private, profile_id) = (space.private, space.space.profile_id);
+        // A profile goes with its last space.
+        let c = if c == Command::DeleteSpace && self.model.profile_deleted_with(ix).is_some() { Command::DeleteProfile } else { c };
         let disk = &self.core.disk;
         let mut draft = match c {
             Command::NewSpace | Command::NewProfile => SpaceDraft::new(&self.model.spaces, Some(space), &disk.profiles().unwrap_or_default()),
@@ -89,10 +96,10 @@ impl State {
                 }
                 (draft.profile_name, draft.profile_color) = (profile.name, profile.color);
             }
-            Command::DeleteSpace if private || self.model.space_to_delete(&self.core, private, space.space.id).is_none() => {
-                return self.show_toast("Keep at least one space in this profile");
+            Command::DeleteSpace if self.model.space_to_delete(&self.core, private, space.space.id).is_none() => {
+                return self.show_toast("This space cannot be deleted");
             }
-            Command::EditSpace if self.model.burner_shown() => return self.show_toast("A burner tab has no settings to keep"),
+            Command::EditSpace if private && self.model.burner == Some(space.space.id) => return self.show_toast("A burner tab has no settings to keep"),
             _ => {}
         }
         if matches!(c, Command::DeleteSpace | Command::DeleteProfile) {
@@ -129,11 +136,12 @@ impl State {
             return;
         }
         let Some(e) = self.editor.take() else { return };
+        self.leave_card(super::Overlay::Space);
         let core = self.core.clone();
         if e.edits_profile() {
             let Some((id, name)) = e.draft.profile.and_then(|id| Some((id, profiles::profile_name(&core.disk, &e.profile.text, Some(id))?))) else { return };
             if core.disk.set_profile(id, &name, &e.draft.profile_color).is_err() {
-                return self.show_toast("The profile could not be saved");
+                return self.hold_warning("The profile could not be saved");
             }
             if let Some(rt) = core.profiles.borrow_mut().get_mut(&(false, id)) {
                 (rt.profile.name, rt.profile.color) = (name, e.draft.profile_color);
@@ -142,8 +150,12 @@ impl State {
         }
         let draft = e.draft();
         match draft.save(&core.disk, core.store(draft.private), &self.model.spaces, &core.disk.profiles().unwrap_or_default()) {
+            Ok(_) if draft.editing.is_some() => {
+                self.model.reload_spaces(&self.core);
+                self.relist();
+            }
             Ok(id) => self.show_space(draft.private, id),
-            Err(_) => self.show_toast("The space could not be saved"),
+            Err(_) => self.hold_warning("The space could not be saved"),
         }
     }
 
@@ -163,8 +175,8 @@ impl State {
     /// Acts on what was typed in the command bar for `c`; false when it does not fit.
     pub fn save_space(&mut self, c: Command, value: &str) -> bool {
         let Some(draft) = self.draft.clone() else { return false };
-        let current = self.model.current_space().map(|s| (s.private, s.space.id, s.space.profile_id));
-        let Some((private, space, profile)) = current.filter(|(p, s, id)| (*p, Some(*s), Some(*id)) == (draft.private, draft.editing, draft.profile)) else {
+        let mut spaces = self.model.spaces.iter().map(|s| (s.private, s.space.id, s.space.profile_id));
+        let Some((private, space, profile)) = spaces.find(|(p, s, id)| (*p, Some(*s), Some(*id)) == (draft.private, draft.editing, draft.profile)) else {
             return false;
         };
         match c {
@@ -173,8 +185,10 @@ impl State {
                 let Some((keys, next)) = self.model.delete_space(&self.core, private, space) else { return false };
                 self.each_window(|s| keys.iter().for_each(|k| s.forget_tab(*k)));
                 self.save_recent();
-                self.switch_space(next.unwrap_or(0));
-                self.sync();
+                if let Some(next) = next {
+                    self.switch_space(next);
+                }
+                self.relist();
                 true
             }
             _ => false,
@@ -183,7 +197,7 @@ impl State {
 
     pub(super) fn remove_store(&self, uuid: String) {
         let core = self.core.clone();
-        engine::DataStore::delete_persistent(&uuid.clone(), move |gone| {
+        crate::native::DataStore::delete_persistent(&uuid.clone(), move |gone| {
             if gone {
                 profiles::set_retired(&core.disk, &uuid, false);
             }
@@ -203,6 +217,7 @@ impl State {
         });
         self.icons.retain(|(p, _), _| *p != profile);
         self.icons_loaded.retain(|p| *p != profile);
+        crate::web::settle_downloads(self, |p| p == profile);
         self.history.take();
     }
 
@@ -216,6 +231,7 @@ impl State {
         self.forget_profile((false, id));
         let chromium = crate::web::chromium_data(&core, id);
         let Some(deleted) = profiles::delete(&core.disk, id) else { return false };
+        self.forget_transfers(|p| p == (false, id));
         self.each_window(|s| s.forget_chat(id));
         core.profiles.borrow_mut().remove(&(false, id));
         core.wiped_at.borrow_mut().remove(&(false, id));
@@ -223,24 +239,34 @@ impl State {
         core.quick_links_changed();
         self.model.reload_spaces(&core);
         self.save_recent();
-        engine::DataStore::wipe_extensions(&deleted.own_store);
-        engine::FilterLists::remove(&format!("zap.{}", deleted.own_store));
-        if let Some(data) = &chromium {
-            crate::web::forget_chromium(&core, data);
-        }
+        crate::native::DataStore::wipe_extensions(&deleted.own_store);
+        crate::native::FilterLists::remove(&format!("zap.{}", deleted.own_store));
+        let left = chromium.as_ref().is_some_and(|data| !crate::web::forget_chromium(&core, data));
         if !deleted.still_used {
             self.retire(&deleted.store);
         }
         self.switch_space(0);
         self.sync();
+        if left {
+            self.hold_warning(crate::web::DATA_LEFT);
+        }
         true
     }
 
     /// Empties a website data store and deletes it, now or at the next launch.
     fn retire(&self, store: &str) {
-        engine::DataStore::wipe_persistent(store);
+        crate::native::DataStore::wipe_persistent(store);
         profiles::set_retired(&self.core.disk, store, true);
         self.remove_store(store.to_owned());
+    }
+
+    /// Deletes a store profiles share, in Chromium, and moves them to an empty one together.
+    fn empty_shared(&mut self, store: &str) {
+        for id in self.core.renew_store(store) {
+            self.drop_pages_of((false, id));
+            self.core.profiles.borrow_mut().remove(&(false, id));
+        }
+        self.retire(store);
     }
 
     /// Deletes everything in the shown space's profile: spaces, tabs, history, cookies, site data
@@ -252,14 +278,19 @@ impl State {
         let chromium = if private { None } else { crate::web::chromium_data(&core, id) };
         let reset = match core.reset_profile_data(private, id) {
             Ok(reset) => reset,
-            Err(e) => return self.show_toast(format!("Deleting failed ({e})")),
+            Err(e) => return self.hold_warning(format!("Deleting failed ({e})")),
         };
+        self.forget_transfers(|p| p == profile);
         if !private {
-            engine::DataStore::wipe_extensions(&reset.own_store);
-            engine::FilterLists::remove(&format!("zap.{}", reset.own_store));
+            self.empty_extensions(id, &reset.own_store, reset.fresh_store.is_none());
+            crate::native::FilterLists::remove(&format!("zap.{}", reset.own_store));
         }
-        if let Some(data) = &chromium {
-            crate::web::forget_chromium(&core, data);
+        let left = chromium.as_ref().is_some_and(|data| !crate::web::forget_chromium(&core, data));
+        if !cfg!(target_os = "macos")
+            && reset.fresh_store.is_none()
+            && let Some(data) = &chromium
+        {
+            self.empty_shared(data.store());
         }
         match core.profiles.borrow_mut().remove(&profile) {
             // The profile moved to a store of its own; the old one goes as a whole.
@@ -267,17 +298,21 @@ impl State {
             Some(rt) => {
                 // Shared with another profile, or private: emptied in place.
                 rt.data.cert_exceptions().set(Vec::new());
+                // At Lockdown it runs in memory, beside what its store kept from before.
+                if !private && rt.profile.shield_level == shield::ShieldLevel::Lockdown {
+                    crate::native::DataStore::wipe_persistent(&rt.profile.data_store_uuid);
+                }
                 let held = rt.data;
                 let keep = std::rc::Rc::new(std::cell::RefCell::new(None));
                 let done = keep.clone();
                 held.remove_all_data(move || drop(done.take()));
                 keep.replace(Some(held));
             }
-            None if !private => {
+            None if !private && cfg!(target_os = "macos") => {
                 let mut shared = core.disk.profile(id).ok();
                 if let Some(p) = &mut shared {
                     browser_core::share_store(&core.disk, p);
-                    engine::DataStore::wipe_persistent(&p.data_store_uuid);
+                    crate::native::DataStore::wipe_persistent(&p.data_store_uuid);
                 }
             }
             None => {}
@@ -285,6 +320,9 @@ impl State {
         self.save_recent();
         self.show_space(private, reset.space.id);
         self.focus_start();
+        if left {
+            return self.hold_warning(crate::web::DATA_LEFT);
+        }
         self.show_toast("Everything in this profile was deleted");
     }
 
@@ -295,8 +333,8 @@ impl State {
             return self.show_toast("Private data is never saved");
         }
         match self.write_export(id) {
-            Ok(path) => self.offer("Profile exported to Downloads", "Show", move |_, _| engine::reveal_in_finder(&path)),
-            Err(e) => self.show_toast(format!("Export failed: {e}")),
+            Ok(path) => self.offer("Profile exported to Downloads", "Show", move |_, _| crate::native::reveal_in_finder(&path)),
+            Err(e) => self.hold_warning(format!("Export failed: {e}")),
         }
     }
 
@@ -325,9 +363,8 @@ impl State {
         }
     }
 
-    pub fn toggle_space_hidden(&mut self) {
-        let ix = self.space();
-        let hidden = self.model.spaces[ix].space.hidden;
+    pub fn toggle_space_hidden(&mut self, ix: usize) {
+        let Some(hidden) = self.model.spaces.get(ix).map(|s| s.space.hidden) else { return };
         match self.model.set_space_hidden(&self.core, ix, !hidden) {
             Some(Some(next)) => self.switch_space(next),
             Some(None) => self.sync(),
@@ -361,12 +398,12 @@ impl State {
 
     // Space files.
 
-    /// Saves this space, or every space of the profile, as a file where the user picks. Nothing
+    /// Saves the space at `ix`, or every space of the profile, as a file where the user picks. Nothing
     /// leaves this computer unless they pass the file on.
-    pub fn share_space(&mut self, all: bool, tx: &mut Tx) {
-        let Some(space) = self.model.current_space() else { return };
+    pub fn share_space(&mut self, ix: Option<usize>, tx: &mut Tx) {
+        let Some(space) = self.model.spaces.get(ix.unwrap_or(self.space())) else { return };
         let disk = &self.core.disk;
-        let file = match (all, space_share::target(&self.model, disk)) {
+        let file = match (ix.is_none(), space_share::target(&self.model, disk)) {
             (false, _) => space_share::export(self.core.store(space.private), space).map(|json| (json, space_share::file_name(&space.space.name))),
             (true, Some((profile, name))) => space_share::export_all(disk, &self.model.spaces, profile).map(|json| (json, space_share::file_name_all(&name))),
             (true, None) => Err("Switch to a space of the profile to share its spaces."),
@@ -375,12 +412,17 @@ impl State {
             Ok(file) => file,
             Err(e) => return self.show_toast(e),
         };
+        let saved = if ix.is_some() {
+            "Space saved. Whoever opens the file in Tarn can add it, and a newer file updates it."
+        } else {
+            "Spaces saved. Whoever opens the file in Tarn can add them, and a newer file updates them."
+        };
         let options =
             FileDialogOptions { title: "Share Space".into(), file_name: Some(name), directory: engine::downloads::default_folder(), ..Default::default() };
         tx.save_file(options, move |s: &mut State, picked, _| {
             let Ok(Some(path)) = picked else { return };
             match std::fs::write(&path, json) {
-                Ok(()) => s.offer("Space saved. Whoever opens the file in Tarn can add it.", "Show", move |_, _| engine::reveal_in_finder(&path)),
+                Ok(()) => s.offer(saved, "Show", move |_, _| crate::native::reveal_in_finder(&path)),
                 Err(_) => s.show_toast("The file could not be saved"),
             }
         });

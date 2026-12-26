@@ -10,8 +10,9 @@ use rune::{Align, El, Side, TextEdit, Tx, col, row, text, text_input};
 use crate::design::{Palette, radius, size, space, text as type_};
 use crate::icons::glyph;
 use crate::state::State;
+use crate::tip::Tip;
 use crate::tools::Answer;
-use crate::views::{button, favicon};
+use crate::views::{button, favicon, prose};
 use crate::web::{Msg, on_view};
 
 /// The chat lines the card shows under a call.
@@ -27,6 +28,12 @@ pub struct Media {
 }
 
 impl State {
+    /// Whether a page that plays nothing says so again, which changes nothing this shell draws.
+    pub fn stays_silent(&self, key: TabKey, answer: &str) -> bool {
+        let silent = MediaState::parse(answer).is_none_or(|m| !m.playing && !m.pip);
+        silent && self.live.get(&key).is_none_or(|l| !l.playing) && self.tools.media.player.tab() != Some(key)
+    }
+
     /// A page answered what it plays.
     pub fn heard_media(&mut self, key: TabKey, state: Option<MediaState>) {
         let playing = state.as_ref().is_some_and(|m| m.playing);
@@ -36,6 +43,7 @@ impl State {
         }
         if self.tools.media.pip.returned(key, state.as_ref()) {
             self.show_media(key);
+            self.asked.push((self.at.clone(), std::sync::Arc::new(|s: &mut State, tx: &mut Tx| tx.focus_window(s.at.clone()))));
         }
         self.tools.media.player.answer(key, state);
         if self.tools.media.player.tab() == Some(key) {
@@ -43,13 +51,14 @@ impl State {
         }
     }
 
-    /// Reads the chat of a Meet call, after sending `line` when there is one (S37).
-    fn ask_meet(&mut self, key: TabKey, line: Option<String>) {
+    /// Reads the chat of a Meet call, after sending `line` when there is one (S37). Whether the
+    /// page is one that can take it.
+    fn ask_meet(&mut self, key: TabKey, line: Option<String>) -> bool {
         let url = self.pages.get(&key).and_then(|p| p.url());
         let allowed = url.is_some_and(|u| meet_chat_allowed(u.as_str(), key.private, self.stored_level(key, u.as_str())));
         let Some(page) = self.pages.get(&key).filter(|_| allowed) else {
             self.tools.media.chat.take_if(|(k, _)| *k == key);
-            return;
+            return false;
         };
         let send = self.engine.sink(key, Msg::Tool);
         let done = move |chat: String| send(Answer::Meet(chat));
@@ -57,6 +66,7 @@ impl State {
             Some(line) => v.meet_send(line, done),
             None => v.meet_chat(done),
         });
+        true
     }
 
     pub fn heard_meet(&mut self, key: TabKey, raw: &str) {
@@ -69,8 +79,9 @@ impl State {
 
     fn send_meet(&mut self) {
         let (Some(key), Some(line)) = (self.tools.media.line.0, meet_line(&self.tools.media.line.1.text)) else { return };
-        self.tools.media.line.1 = TextEdit::new("");
-        self.ask_meet(key, Some(line));
+        if self.ask_meet(key, Some(line)) {
+            self.tools.media.line.1 = TextEdit::new("");
+        }
     }
 
     /// The media the card shows: none of a tab on screen, whose page has its controls, and a
@@ -90,8 +101,13 @@ impl State {
     }
 
     /// Shows the tab that plays, in its space.
+    /// The tab whose sound or video the controls act on; a private one only from a private space.
+    pub fn playing_tab(&self) -> Option<TabKey> {
+        self.tools.media.player.tab().filter(|k| !k.private || self.model.private())
+    }
+
     pub fn show_playing(&mut self) {
-        match self.tools.media.player.tab().filter(|k| !k.private || self.model.private()) {
+        match self.playing_tab() {
             Some(key) => self.show_media(key),
             None => self.show_toast("Nothing is playing"),
         }
@@ -160,6 +176,8 @@ pub fn card(s: &State, p: &Palette, dark: bool) -> Option<El> {
         .key("media-open")
         .role("button")
         .label(format!("Show {title}"))
+        .tip(&title, None)
+        .description("")
         .focusable(true)
         .grow(1.0)
         .shrink()
@@ -188,7 +206,7 @@ pub fn card(s: &State, p: &Palette, dark: bool) -> Option<El> {
         .mb(space::S2)
         .padding(space::S2)
         .gap(space::S2)
-        .radius(radius::TAB)
+        .radius(radius::row())
         .fill(p.tile)
         .transition(crate::menus::pop(Side::Top, Align::Center))
         .child(row().gap(space::S1).center_y().child(open).children(controls));
@@ -197,13 +215,14 @@ pub fn card(s: &State, p: &Palette, dark: bool) -> Option<El> {
             let line = if who.is_empty() { said.clone() } else { format!("{who}: {said}") };
             text(line).font(type_::LABEL).color(p.ink_muted).truncate().px(space::S3)
         });
-        let field = text_input(&s.tools.media.line.1, type_::LABEL.lh(16.0))
+        let field = prose(s, text_input(&s.tools.media.line.1, type_::LABEL.lh(16.0)))
             .key("meet-field")
             .label("Message the call")
             .single_line()
             .grow(1.0)
             .min_w(0.0)
             .color(p.ink)
+            .caret_color(p.accent)
             .placeholder("Message the call", p.ink_faint)
             .on_edit(|s: &mut State| &mut s.tools.media.line.1)
             .on_submit(|s: &mut State, _: &mut Tx| s.send_meet());
@@ -232,6 +251,32 @@ mod tests {
     }
 
     #[test]
+    fn a_video_back_from_picture_in_picture_brings_its_tab_and_window_forward() {
+        let mut s = fresh();
+        s.new_tab("https://a.test/");
+        let key = s.model.active.unwrap();
+        s.new_tab("https://b.test/");
+        let state = |pip| Some(MediaState { playing: true, title: "Film".into(), duration: None, position: None, pip });
+        s.heard_media(key, state(true));
+        assert!(s.model.active != Some(key) && s.asked.is_empty());
+        s.heard_media(key, state(false));
+        assert_eq!((s.model.active, s.asked.len()), (Some(key), 1));
+    }
+
+    #[test]
+    fn only_an_answer_that_changes_something_counts_as_news() {
+        let mut s = fresh();
+        s.new_tab("https://a.test/");
+        let key = s.model.active.unwrap();
+        s.pages.insert(key, crate::web::tests_page());
+        let [silent, plays] = [false, true].map(|on| format!(r#"{{"playing":{on},"title":"Song","duration":null,"position":null,"pip":false}}"#));
+        assert!(s.stays_silent(key, &silent) && s.stays_silent(key, "") && !s.stays_silent(key, &plays));
+        s.heard_media(key, MediaState::parse(&plays));
+        assert!(!s.stays_silent(key, &silent), "it stopped, which the tab shows");
+        assert!(!s.stays_silent(key, &silent.replace(r#""pip":false"#, r#""pip":true"#)));
+    }
+
+    #[test]
     fn a_line_typed_for_one_call_never_goes_to_another() {
         let mut s = fresh();
         let (a, b) = (TabKey { private: false, id: 1 }, TabKey { private: false, id: 2 });
@@ -239,6 +284,8 @@ mod tests {
         s.tools.media.line.1 = TextEdit::new("only for a");
         s.heard_meet(a, r#"[["Ana","hi"]]"#);
         assert_eq!(&*s.tools.media.line.1.text, "only for a");
+        s.send_meet();
+        assert_eq!(&*s.tools.media.line.1.text, "only for a", "a page that cannot take it leaves it in the field");
         s.heard_meet(b, "[]");
         assert_eq!(&*s.tools.media.line.1.text, "");
     }

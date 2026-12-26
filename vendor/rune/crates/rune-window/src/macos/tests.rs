@@ -380,7 +380,7 @@ fn direct_commit_rules_distinguish_ime_substitution_from_raw_keys() {
 #[test]
 fn standard_menu_selector_table_matches_eight_edit_and_window_actions() {
     use objc2::sel;
-    use super::hooks::is_standard_menu_selector;
+    use super::hooks::{is_standard_menu_selector, standard_edit_selector};
 
     for s in [
         sel!(undo:),
@@ -394,6 +394,11 @@ fn standard_menu_selector_table_matches_eight_edit_and_window_actions() {
     ] {
         assert!(is_standard_menu_selector(s));
     }
+    for name in ["undo:", "redo:", "cut:", "copy:", "paste:", "selectAll:"] {
+        let selector = objc2::runtime::Sel::register(&std::ffi::CString::new(name).unwrap());
+        assert_eq!(standard_edit_selector(selector), Some(name));
+    }
+    assert_eq!(standard_edit_selector(sel!(performClose:)), None);
     assert!(!is_standard_menu_selector(sel!(performZoom:)));
     assert!(!is_standard_menu_selector(sel!(keyDown:)));
 }

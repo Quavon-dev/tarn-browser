@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: The Tarn contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::ptr::NonNull;
@@ -17,18 +17,19 @@ use objc2::rc::{Retained, Weak};
 use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send};
 use objc2_app_kit::{
-    NSAutoresizingMaskOptions, NSBackingStoreType, NSBitmapImageFileType, NSBitmapImageRep, NSPasteboard, NSPasteboardTypeString, NSPopover, NSPopoverBehavior,
-    NSWindow, NSWindowDelegate, NSWindowStyleMask,
+    NSAutoresizingMaskOptions, NSBackingStoreType, NSBitmapImageFileType, NSBitmapImageRep, NSMenu, NSPasteboard, NSPasteboardTypeString, NSPopover,
+    NSPopoverBehavior, NSWindow, NSWindowDelegate, NSWindowStyleMask,
 };
 use objc2_foundation::{
     NSArray, NSBundle, NSDate, NSDictionary, NSError, NSNotification, NSNumber, NSObject, NSPoint, NSRect, NSRectEdge, NSSet, NSSize, NSString, NSTimer, NSURL,
     NSURLRequest, NSUUID,
 };
 use objc2_web_kit::{
-    WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKUserContentController, WKWebExtension, WKWebExtensionAction, WKWebExtensionContext,
-    WKWebExtensionContextPermissionStatus, WKWebExtensionController, WKWebExtensionControllerConfiguration, WKWebExtensionControllerDelegate,
-    WKWebExtensionDataRecord, WKWebExtensionMatchPattern, WKWebExtensionMessagePort, WKWebExtensionPermissionClipboardWrite, WKWebExtensionTab,
-    WKWebExtensionTabConfiguration, WKWebExtensionWindow, WKWebExtensionWindowConfiguration, WKWebExtensionWindowState, WKWebExtensionWindowType, WKWebView,
+    WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKUIDelegate, WKUserContentController, WKWebExtension, WKWebExtensionAction,
+    WKWebExtensionContext, WKWebExtensionContextPermissionStatus, WKWebExtensionController, WKWebExtensionControllerConfiguration,
+    WKWebExtensionControllerDelegate, WKWebExtensionDataRecord, WKWebExtensionMatchPattern, WKWebExtensionMessagePort, WKWebExtensionPermissionClipboardWrite,
+    WKWebExtensionTab, WKWebExtensionTabConfiguration, WKWebExtensionWindow, WKWebExtensionWindowConfiguration, WKWebExtensionWindowState,
+    WKWebExtensionWindowType, WKWebView,
 };
 use security_framework::os::macos::code_signing::{Flags, SecRequirement, SecStaticCode};
 use sha2::{Digest, Sha256};
@@ -623,11 +624,12 @@ impl Profile {
         }
     }
 
-    /// Opens the popup of a toolbar click; only this lets an unpacked extension show one.
-    pub(crate) fn open_popup(&self, extension: &Extension) {
+    /// Opens the popup of a toolbar click, under the button at `at` where the shell says it; only this
+    /// lets an unpacked extension show one.
+    pub(crate) fn open_popup(&self, extension: &Extension, at: Option<(f64, f64)>) {
         let Some(context) = self.contexts.get(&extension.key) else { return };
         let tab = clicked_tab(&self.controller);
-        CLICKED.with_borrow_mut(|clicked| *clicked = Some((context.clone(), std::time::Instant::now())));
+        CLICKED.with_borrow_mut(|clicked| *clicked = Some((context.clone(), std::time::Instant::now(), at)));
         // SAFETY: main thread; WebKit calls the delegate to present the popup.
         unsafe { context.performActionForTab(tab.as_deref().map(ProtocolObject::from_ref)) };
     }
@@ -847,6 +849,16 @@ define_class!(
 
     unsafe impl NSObjectProtocol for Window {}
 
+    unsafe impl WKUIDelegate for Window {}
+
+    impl Window {
+        #[unsafe(method_id(_webView:contextMenu:forElement:))]
+        fn context_menu(&self, _web_view: &WKWebView, menu: &NSMenu, _element: &AnyObject) -> Retained<NSMenu> {
+            crate::delegates::remove_web_search(menu);
+            menu.retain()
+        }
+    }
+
     unsafe impl WKWebExtensionWindow for Window {
         #[unsafe(method_id(tabsForWebExtensionContext:))]
         fn tabs(&self, context: &WKWebExtensionContext) -> Retained<NSArray<ProtocolObject<dyn WKWebExtensionTab>>> {
@@ -971,6 +983,7 @@ impl Window {
 thread_local! {
     static WINDOW: RefCell<Option<Retained<Window>>> = const { RefCell::new(None) };
     static POPOUTS: RefCell<Vec<Retained<Window>>> = const { RefCell::new(Vec::new()) };
+    static NO_WEB_SEARCH: Cell<bool> = const { Cell::new(false) };
 }
 
 /// The shell has one window, shared by every profile; each extension sees only its own profile's tabs.
@@ -1120,9 +1133,9 @@ define_class!(
             done: &DynBlock<dyn Fn(*mut NSError)>,
         ) {
             let clicked =
-                CLICKED.with_borrow_mut(Option::take).is_some_and(|(c, at)| std::ptr::eq(&*c, context) && at.elapsed() < std::time::Duration::from_secs(2));
-            let error =
-                (!((clicked || trusted(context)) && present(controller, action, context))).then(|| NSError::new(1, &NSString::from_str("TarnExtensionPopup")));
+                CLICKED.with_borrow_mut(Option::take).filter(|(c, when, _)| std::ptr::eq(&**c, context) && when.elapsed() < std::time::Duration::from_secs(2));
+            let error = (!((clicked.is_some() || trusted(context)) && present(controller, action, context, clicked.and_then(|(.., at)| at))))
+                .then(|| NSError::new(1, &NSString::from_str("TarnExtensionPopup")));
             done.call((error.as_ref().map_or(std::ptr::null_mut(), |e| Retained::as_ptr(e).cast_mut()),));
         }
 
@@ -1281,6 +1294,9 @@ fn open_popout(
         let tab = Tab::new(&view, controller.retain(), &window);
         panel.setDelegate(Some(ProtocolObject::from_ref(&*window)));
         view.setNavigationDelegate(Some(ProtocolObject::from_ref(&*window)));
+        if NO_WEB_SEARCH.get() {
+            view.setUIDelegate(Some(ProtocolObject::from_ref(&*window)));
+        }
         view.loadRequest(&NSURLRequest::requestWithURL(url));
         if frame.origin.x.is_finite() && frame.origin.y.is_finite() {
             panel.setFrameOrigin(frame.origin);
@@ -1298,14 +1314,18 @@ fn open_popout(
     }
 }
 
-/// Shows the popup under the toolbar, at the top right of the active page; false without one on screen.
-fn present(controller: &WKWebExtensionController, action: &WKWebExtensionAction, context: &WKWebExtensionContext) -> bool {
+/// Shows the popup at the button clicked, else at the top right of the active page; false without one on screen.
+fn present(controller: &WKWebExtensionController, action: &WKWebExtensionAction, context: &WKWebExtensionContext, at: Option<(f64, f64)>) -> bool {
     let Some(view) = active_tab(controller).and_then(|t| t.ivars().view.load()) else { return false };
     // SAFETY: main thread; the anchor view is on screen (checked by `active_tab`), as AppKit requires.
     unsafe {
         let Some(popover) = action.popupPopover() else { return false };
         popover.setBehavior(NSPopoverBehavior::Transient);
         SHOWN.with_borrow_mut(|shown| *shown = Some((context.retain(), popover.clone())));
+        if let Some(((x, y), window)) = at.zip(view.window().and_then(|w| w.contentView())) {
+            crate::tarn_webkit::point_at(&popover, crate::Host { view: window }, x, y);
+            return true;
+        }
         let bounds = view.bounds();
         let flipped = view.isFlipped();
         let x = (bounds.size.width - 40.0).max(0.0);
@@ -1347,6 +1367,8 @@ fn end_sleep(context: &str) {
     });
 }
 
+/// The extension clicked in the toolbar, when, and the middle of its button in the window.
+type Click = (Retained<WKWebExtensionContext>, std::time::Instant, Option<(f64, f64)>);
 type OpenPort = (Retained<WKWebExtensionMessagePort>, Retained<WKWebExtensionContext>);
 
 struct Loaded {
@@ -1390,7 +1412,7 @@ thread_local! {
     /// The popup an extension shows now, whose page may open the extension's options page.
     static SHOWN: RefCell<Option<(Retained<WKWebExtensionContext>, Retained<NSPopover>)>> = const { RefCell::new(None) };
     /// The context of the last toolbar click, honoured for a popup for a moment only.
-    static CLICKED: RefCell<Option<(Retained<WKWebExtensionContext>, std::time::Instant)>> = const { RefCell::new(None) };
+    static CLICKED: RefCell<Option<Click>> = const { RefCell::new(None) };
     static DECISIONS: RefCell<Option<DecisionHandler>> = const { RefCell::new(None) };
     static OPEN_TAB: RefCell<Option<OpenTabHandler>> = const { RefCell::new(None) };
     static OPTIONS_OPENED: RefCell<std::collections::VecDeque<std::time::Instant>> = const { RefCell::new(std::collections::VecDeque::new()) };
@@ -1407,6 +1429,11 @@ fn mark(context: &WKWebExtensionContext) {
 /// since its toolbar button was last clicked.
 pub fn denied_request(seed: &str, key: &str) -> bool {
     MARKED.with_borrow(|m| m.iter().any(|(s, k)| s.eq_ignore_ascii_case(seed) && k == key))
+}
+
+/// Whether an extension's popup is on screen.
+pub fn popup_showing() -> bool {
+    SHOWN.with_borrow(|shown| shown.as_ref().is_some_and(|(_, popover)| popover.isShown()))
 }
 
 pub fn clear_denied_request(seed: &str, key: &str) {
@@ -1444,6 +1471,12 @@ fn end_once(view: &WKWebView) {
 /// Receives Always and Never answers to host prompts, for the shell to store.
 pub fn on_host_decision(handler: impl Fn(HostDecision) + 'static) {
     DECISIONS.with_borrow_mut(|h| *h = Some(Rc::new(handler)));
+}
+
+/// Leaves macOS's search for a selection, which asks the system's engine, out of the menus of the
+/// windows extensions open from now on. An extension's popup keeps it: WebKit is its UI delegate.
+pub fn leave_out_web_search() {
+    NO_WEB_SEARCH.set(true);
 }
 
 /// Receives the web pages app extensions open with `tabs.create`: the seed of their profile's

@@ -7,8 +7,32 @@
 use engine::page_scripts::{MEDIA_SEEK_MAX, MEET_HOST, MEET_LINES, MediaCommand};
 use engine::view_policy::SnapshotArea;
 use serde_json::Value;
+use url::Url;
 
 use crate::text;
+
+/// What Retry on a failed load does.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Retry {
+    /// Reloads what the tab shows.
+    Reload,
+    /// Loads the address again as the user's own.
+    Typed(Url),
+    /// Loads it again as the page's link, so the checks on what a page may open still apply.
+    Link(Url),
+}
+
+/// `failed` is the address that did not load, `reloads` what a reload of the tab would load and
+/// `asked` the address the shell last loaded there, if no page has come since; `link` when it was a
+/// page's or an agent's link and not the user's own load.
+pub fn retry(failed: Option<Url>, reloads: Option<&Url>, asked: Option<&Url>, link: bool) -> Retry {
+    match failed {
+        Some(url) if reloads == Some(&url) => Retry::Reload,
+        Some(url) if asked == Some(&url) && !link => Retry::Typed(url),
+        Some(url) => Retry::Link(url),
+        None => Retry::Reload,
+    }
+}
 
 pub const SELECTION_MAX_BYTES: usize = 64 * 1024;
 
@@ -138,6 +162,19 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn retry_loads_the_address_that_failed_as_whoever_asked_for_it() {
+        let u = |s: &str| Url::parse(s).unwrap();
+        let (a, b) = (u("https://a.test/"), u("https://b.test/"));
+        assert_eq!(retry(Some(b.clone()), Some(&a), Some(&b), false), Retry::Typed(b.clone()));
+        assert_eq!(retry(Some(b.clone()), Some(&a), Some(&b), true), Retry::Link(b.clone()), "an agent's link stays one");
+        assert_eq!(retry(Some(b.clone()), Some(&a), None, false), Retry::Link(b.clone()), "the page's own link");
+        assert_eq!(retry(Some(b.clone()), Some(&a), Some(&a), false), Retry::Link(b.clone()), "a redirect the user did not type");
+        assert_eq!(retry(Some(a.clone()), Some(&a), None, false), Retry::Reload);
+        assert_eq!(retry(Some(b.clone()), None, None, false), Retry::Link(b));
+        assert_eq!(retry(None, Some(&a), None, false), Retry::Reload, "a crash names no address");
+    }
 
     #[test]
     fn a_selection_is_trimmed_capped_on_a_char_boundary_and_never_blank() {

@@ -1,25 +1,43 @@
 //! A shelf of the library, in the card in place of the page: its shelves and a search field on
 //! top, one list below. Esc, the cross and picking any tab put the page back.
 
-use rune::{Color, El, GrowthSpec, Key, KeyEvent, ScrollSpec, TextEdit, TextStyle, Tx, col, el, row, spacer, text, text_input};
+use browser_core::tabs::TabKey;
+use rune::{Color, El, GrowthSpec, Key, KeyEvent, TextEdit, TextStyle, Tx, col, el, row, text, text_input};
 
 use super::editor::{self, Kind};
-use super::{Row, Shelf, Transfer, easel, entries};
-use crate::design::{Palette, motion, radius, size, space, text as type_};
+use super::{Row, Shelf, Transfer, browsers, downloads, easel, entries, frame, hands, history, map, marks, notebook, snippets, wall};
+use crate::design::{Palette, radius, size, space, text as type_};
 use crate::icons::glyph;
-use crate::menus::more;
+use crate::menus::{more, shared::opens_here};
+use crate::settings::setting_row;
 use crate::state::State;
+use crate::tip::Tip;
 
 pub const WIDTH: f32 = 760.0;
-const ROW: f32 = 44.0;
+pub const ROW: f32 = 52.0;
+pub const TILE: f32 = 32.0;
+/// Where the line between two rows begins.
+const WORDS: f32 = 55.0;
+pub const NAME: TextStyle = TextStyle::new(13.5, 500.0);
 
 /// A quiet square button of a row; `on` keeps it in sight without the pointer.
 pub fn tool(key: String, icon: &'static str, label: &'static str, p: &Palette, act: impl Fn(&mut State, &mut Tx) + 'static) -> El {
-    el().key(key).role("button").label(label).focusable(true).size(24.0, 24.0).radius(radius::CONTROL).center().hover_fill(p.press).on_press(act).child(glyph(
-        icon,
-        14.0,
-        p.ink_faint,
-    ))
+    el().key(key)
+        .role("button")
+        .label(label)
+        .tip(label, None)
+        .focusable(true)
+        .size(24.0, 24.0)
+        .radius(radius::CONTROL)
+        .center()
+        .hover_fill(p.press)
+        .on_press(act)
+        .child(glyph(icon, 14.0, p.ink_faint))
+}
+
+/// `tool` as large as the rows of a page have it.
+pub fn row_tool(key: String, icon: &'static str, label: &'static str, p: &Palette, act: impl Fn(&mut State, &mut Tx) + 'static) -> El {
+    tool(key, icon, label, p, act).size(28.0, 28.0).radius(14.0)
 }
 
 pub fn pill(key: impl Into<String>, label: &str, on: bool, p: &Palette, act: impl Fn(&mut State, &mut Tx) + 'static) -> El {
@@ -38,63 +56,21 @@ pub fn pill(key: impl Into<String>, label: &str, on: bool, p: &Palette, act: imp
         .child(text(label.to_owned()).font(type_::BODY).color(if on { p.ink } else { p.ink_muted }))
 }
 
-fn header(s: &State, shelf: Shelf, p: &Palette) -> El {
-    let mut top = row().min_h(40.0).gap(space::S1).center_y().flex_wrap();
-    for each in Shelf::ALL {
-        top = top.child(
-            pill(format!("shelf-{}", each.label()), each.label(), each == shelf, p, move |s, tx| {
-                s.show_shelf(each);
-                tx.instant();
-            })
-            .px(space::S4),
-        );
-    }
-    let private = s.model.private();
-    let make = |label: &'static str| {
-        (!private).then(|| {
-            pill("new-entry", label, false, p, move |s, tx| {
-                s.new_entry(shelf);
-                tx.instant();
-            })
-        })
-    };
-    let mut acts: Vec<El> = Vec::new();
-    match shelf {
-        Shelf::Bookmarks => acts.push(pill("new-mark-folder", "New Folder", false, p, |s, _| s.new_mark_folder())),
-        Shelf::History => acts.push(pill("clear-visits", "Clear…", false, p, |s, tx| more::clear_history(s, "clear-visits", tx))),
-        Shelf::Downloads => acts.push(pill("clear-downloads", "Clear List", false, p, |s, _| s.clear_downloads())),
-        Shelf::Notes => {
-            if !private {
-                let sort = browser_core::notes::Sort::load(&s.core.disk).name();
-                acts.push(pill("sort-notes", sort, false, p, |s, _| s.flip_note_sort()).label(format!("Sorted by {sort}")));
-                acts.push(pill("export-notes", "Export…", false, p, |s, tx| s.export_notes(tx)));
-            }
-            acts.extend(make("New Note"));
-        }
-        Shelf::Snippets => acts.extend(make("New Snippet")),
-        Shelf::Easels => acts.extend(make("New Easel")),
-        Shelf::Snapshots => acts.extend(make("Save This Space")),
-        Shelf::Memory => acts.push(pill("sleep-idle", "Sleep Other Tabs", false, p, |s, tx| {
-            let shown = s.model.active;
-            s.sleep(s.pages.keys().copied().filter(|k| Some(*k) != shown && s.model.tab(*k).is_some()).collect());
-            tx.instant();
-        })),
-        Shelf::Import => {}
-    }
-    top = top.child(spacer()).child(tool("shelf-close".into(), "close", "Close library", p, |s, tx| {
-        s.close_shelf();
-        tx.instant();
-    }));
+/// The field a page is searched with; ↑ and ↓ pick a row, Return opens it.
+pub(super) fn search(s: &State, shelf: Shelf, p: &Palette) -> El {
     let field = text_input(&s.library.query, type_::BODY.lh(18.0))
         .key("shelf-search")
         .label("Search")
         .single_line()
-        .grow(1.0)
         .color(p.ink)
-        .placeholder(format!("Search {}", if shelf == Shelf::Memory { "tabs".into() } else { shelf.label().to_lowercase() }), p.ink_faint)
+        .caret_color(p.accent)
+        .placeholder(format!("Search {}", if shelf == Shelf::Memory { "tabs".into() } else { shelf.label().to_lowercase() }), p.ink_muted)
         .on_edit(|s: &mut State| &mut s.library.query)
         .on_input_change(|s: &mut State, _| {
             s.library.picked = None;
+            if !s.library.query.text.trim().is_empty() {
+                s.library.day = None;
+            }
             s.refresh_library();
         })
         .on_input_key(|s: &mut State, ev: &KeyEvent, tx: &mut Tx| {
@@ -115,57 +91,96 @@ fn header(s: &State, shelf: Shelf, p: &Palette) -> El {
             }
             tx.instant();
         });
-    let search = row()
-        .h(34.0)
-        .grow(1.0)
-        .min_w(0.0)
-        .px(space::S5)
-        .gap(space::S4)
-        .radius(radius::ROW)
-        .fill(p.hover)
-        .center_y()
-        .child(glyph("search", 14.0, p.ink_faint))
-        .child(field);
-    let mut out = col().w_full().max_w(WIDTH).px(space::S6).pt(space::S5).pb(space::S4).gap(space::S4).child(top);
-    // What is being written takes the shelf's place, and its own buttons leave it.
-    if s.library.editing.is_some() || s.library.easel.is_some() {
-        return out;
-    }
-    if shelf != Shelf::Import {
-        out = out.child(row().w_full().gap(space::S2).center_y().child(search).children(acts));
-    }
-    let marks = s.bookmarks();
-    if let Some(folder) = s.library.folder.and_then(|id| marks.iter().find(|b| b.id == id)).filter(|_| shelf == Shelf::Bookmarks) {
-        let up = folder.parent_id;
-        out = out.child(
-            row()
-                .key("folder-up")
-                .role("button")
-                .label("Back to the folder above")
-                .focusable(true)
-                .h(size::BUTTON)
-                .gap(space::S3)
-                .center_y()
-                .on_press(move |s: &mut State, tx: &mut Tx| {
-                    s.open_folder(up);
-                    tx.instant();
-                })
-                .child(glyph("chevron-left", 14.0, p.ink_faint))
-                .child(text(folder.title.clone()).font(TextStyle::new(13.0, 600.0)).color(p.ink)),
-        );
-    }
-    out
+    frame::search(s, field, p)
 }
 
-fn row_key(s: &State, i: usize) -> String {
+impl State {
+    /// Whether the shown shelf has nothing at all, rather than nothing a search finds.
+    pub fn shelf_is_bare(&self) -> bool {
+        matches!(&self.library.rows[..], [Row::Note(_)]) && self.library.query.text.trim().is_empty() && self.library.day.is_none()
+    }
+}
+
+/// The buttons beside a page's title.
+pub(super) fn acts(s: &State, shelf: Shelf, p: &Palette) -> Vec<El> {
+    let (private, bare) = (s.model.private(), s.shelf_is_bare());
+    let make = |label: &'static str| {
+        (!private).then(|| {
+            frame::main_button(s, "new-entry", Some("plus"), label, move |s, tx| {
+                s.new_entry(shelf);
+                tx.instant();
+            })
+        })
+    };
+    let mut acts: Vec<El> = Vec::new();
+    match shelf {
+        Shelf::Bookmarks => acts.push(frame::button(s, "new-mark-folder", Some("folder-plus"), "New Folder", p, |s, _| s.new_mark_folder())),
+        Shelf::History | Shelf::Downloads | Shelf::Memory if bare => {}
+        Shelf::History => acts.push(frame::button(s, "clear-visits", Some("trash"), "Clear…", p, |s, tx| more::clear_history(s, "clear-visits", tx))),
+        Shelf::Downloads => acts.push(frame::button(s, "clear-downloads", None, "Clear List", p, |s, _| s.clear_downloads())),
+        Shelf::Notes => {
+            if !private && !bare {
+                let sort = browser_core::notes::Sort::load(&s.core.disk).name();
+                acts.push(frame::button(s, "sort-notes", None, sort, p, |s, _| s.flip_note_sort()).label(format!("Sorted by {sort}")));
+                acts.push(frame::button(s, "export-notes", None, "Export…", p, |s, tx| s.export_notes(tx)));
+            }
+            acts.extend(make("New Note"));
+        }
+        Shelf::Snippets => acts.extend(make("New Snippet")),
+        Shelf::Easels => acts.extend(make("New Easel")),
+        Shelf::Snapshots => acts.extend(make("Save This Space")),
+        Shelf::Memory => acts.push(frame::button(s, "sleep-idle", Some("moon"), "Sleep Other Tabs", p, |s, tx| {
+            let shown = s.model.active;
+            s.sleep(s.pages.keys().copied().filter(|k| Some(*k) != shown && s.model.tab(*k).is_some()).collect());
+            tx.instant();
+        })),
+        Shelf::Import => {}
+    }
+    acts
+}
+
+/// The way back from an open bookmark folder, and its name.
+fn open_folder(s: &State, p: &Palette) -> Option<(El, String)> {
+    let marks = s.bookmarks();
+    let folder = s.library.folder.and_then(|id| marks.iter().find(|b| b.id == id)).filter(|_| s.library.shelf == Some(Shelf::Bookmarks))?;
+    let up = folder.parent_id;
+    let above = up.and_then(|up| marks.iter().find(|b| b.id == up)).map_or_else(|| Shelf::Bookmarks.label().to_owned(), |b| b.title.clone());
+    let back = frame::back("folder-up", above, "Back to the folder above", p, move |s, tx| {
+        s.open_folder(up);
+        tx.instant();
+    });
+    Some((back, folder.title.clone()))
+}
+
+/// The line under a page's title.
+fn sub(s: &State, shelf: Shelf) -> Option<String> {
+    match shelf {
+        Shelf::Downloads => Some(downloads::summary(s)),
+        Shelf::History => Some("Nothing visited yet".into()),
+        Shelf::Bookmarks => Some(browser_core::bookmarks::summary(&s.bookmarks(), s.library.folder)),
+        Shelf::Notes if s.shelf_is_bare() && !s.model.private() => Some("Kept in this profile on this device".into()),
+        _ => shelf.intro(s.model.private()).map(str::to_owned),
+    }
+}
+
+/// Whether names of snippets are expanded in the address field, on the empty Snippets page.
+fn expansion(s: &State, p: &Palette) -> El {
+    let row = setting_row(snippets::EXPAND, browser_core::snippets::EXPAND_NOTE, snippets::expand_switch(s, p), p);
+    s.sheet_of_page(col().w_full().px(space::S6), 20.0).mb(space::S5).child(row)
+}
+
+pub fn row_key(s: &State, i: usize) -> String {
     let Some(item) = s.library.rows.get(i) else { return format!("gone-{i}") };
     match item {
         Row::Heading(day) => format!("day-{day}"),
         Row::Folder { id, .. } => format!("mark-{id}"),
-        Row::Page { mark: Some(id), .. } => format!("mark-{id}"),
-        Row::Page { url, .. } => format!("visit-{url}"),
+        Row::Page { mark, .. } => format!("mark-{mark}"),
+        Row::Day { start, .. } => format!("day-{start}"),
+        Row::Part(start, words) => format!("day-{start}-{words}"),
+        Row::Visit { url, .. } => format!("visit-{url}"),
         Row::Transfer(serial) => format!("transfer-{serial}"),
         Row::Download { row, .. } => format!("download-{}", row.id),
+        Row::Shot(shot, _) => format!("shot-{}", shot.name),
         Row::Source(ix) => format!("source-{ix}"),
         Row::Entry { id, .. } => format!("entry-{id}"),
         Row::Tab { key, .. } => format!("cost-{}", crate::views::key_id(*key)),
@@ -183,63 +198,83 @@ pub fn mark_icon(s: &State, url: &str, fallback: &'static str, p: &Palette) -> E
     }
 }
 
-/// A bookmark's row: a click opens it, a drag moves it. The others step aside on springs; a folder
-/// it would go into lights up.
-fn drag_row(s: &State, r: El, id: store::Id, i: usize, p: &Palette) -> El {
-    use browser_core::bookmarks::Place;
-    let r = r.on_drag(move |s: &mut State, d: &mut rune::Drag, tx: &mut Tx| if s.drag_mark(id, d) { tx.animated() } else { tx.instant() }).on_key(
-        move |s: &mut State, ev: &KeyEvent, tx: &mut Tx| {
-            let open = ev.key == Key::Enter;
-            if open {
-                s.open_row(i);
-                tx.instant();
-            }
-            open
-        },
-    );
-    let Some(m) = s.library.drag.filter(|m| m.lifted) else { return r };
-    if m.id == id {
-        return r.offset(0.0, m.dy).offset_motion(rune::Anim::INSTANT).fill(p.float).shadow(6.0, 18.0, p.shadow);
-    }
-    let Some((over, place)) = m.target else { return r };
-    if place == Place::Into {
-        return if over == i { r.fill(p.press) } else { r };
-    }
-    // The gap opens after `last` rows of the list without the dragged one.
-    let slot = over + usize::from(place == Place::After) - usize::from(over > m.index);
-    let mine = i - usize::from(i > m.index);
-    let at = mine + usize::from(mine >= slot);
-    r.offset(0.0, (at as f32 - i as f32) * m.height)
+/// A row's sign on a quiet tile.
+pub fn glyph_tile(icon: &'static str, side: f32, p: &Palette) -> El {
+    el().size(side, side).radius(side * 0.3).fill(p.hover).center().child(glyph(icon, side / 2.0, p.ink_muted))
 }
 
-/// A row with an icon, a title, a quiet line beside it and buttons shown under the pointer.
-fn line(key: String, lead: El, title: String, detail: String, on: bool, p: &Palette, tools: Vec<El>) -> El {
-    let mut r = row()
+/// A site as a tile: its stored icon, else its letter on a colour of its own.
+pub fn site_tile(s: &State, url: &str, fallback: &'static str, side: f32, p: &Palette) -> El {
+    let host = browser_core::command::host_of(url).unwrap_or_default();
+    let tile = el().size(side, side).radius(side * 0.3).center();
+    if let Some(px) = s.host_icon(&host) {
+        let inner = (side * 0.62).round();
+        return tile.fill(Color::WHITE).border(0.5, p.line).child(el().size(inner, inner).radius(3.0).pixels_fit(px, rune::SurfaceFit::Fit));
+    }
+    match browser_core::pages::letter_tile(&host) {
+        Some((letter, fill)) => {
+            let letter = text(letter.to_string()).font(TextStyle::new(side * 0.44, 700.0)).color(Color::WHITE);
+            tile.fill(Color::srgba(fill << 8 | 0xff)).child(letter)
+        }
+        None => glyph_tile(fallback, side, p),
+    }
+}
+
+/// A row of a page's list: a tile, a title over a quiet line, and buttons shown under the pointer
+/// and with the keyboard in the row.
+pub fn line(key: String, lead: El, title: String, (detail, ink): (String, Color), on: bool, p: &Palette, tools: Vec<El>) -> El {
+    let words = col()
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .child(text(title.clone()).font(NAME.lh(18.0)).color(p.ink).truncate())
+        .children((!detail.is_empty()).then(|| text(detail).font(type_::NOTE.lh(16.0)).color(ink).truncate()));
+    let r = row()
         .key(format!("{key}-row"))
         .role("listitem")
-        .label(title.clone())
+        .label(title)
         .focusable(true)
         .hover_group()
         .w_full()
-        .h(ROW - 6.0)
-        .pl(space::S5)
-        .pr(space::S3)
-        .gap(space::S5)
-        .radius(radius::ROW)
+        .h(ROW)
+        .pl(10.0)
+        .pr(space::S5)
+        .gap(13.0)
+        .radius(15.0)
         .center_y()
         .fill(if on { p.press } else { Color::TRANSPARENT })
         .hover_fill(p.hover)
         .child(lead)
-        .child(text(title).font(type_::BODY).color(p.ink).truncate().shrink().min_w(0.0))
-        .child(spacer())
-        .child(text(detail).font(type_::LABEL).color(p.ink_faint).truncate().max_w(240.0));
-    if !tools.is_empty() {
-        r = r.child(row().center_y().group_opacity(0.0, 1.0).children(tools));
-    }
-    r
+        .child(words);
+    if tools.is_empty() { r } else { r.child(row().center_y().gap(space::S1).group_opacity(0.0, 1.0).children(tools)) }
 }
 
-fn draw_row(s: &State, i: usize, p: &Palette) -> El {
+/// Words at the end of a row that make room for its buttons under the pointer and with the keyboard
+/// in the row.
+pub fn unless_used(words: String, tools: Vec<El>, p: &Palette) -> El {
+    let words = text(words).font(type_::NOTE).color(p.ink_muted);
+    let words = row().pin(None, Some(0.0), Some(0.0), Some(0.0)).center_y().group_opacity(1.0, 0.0).child(words);
+    row().h(28.0).min_w(112.0).center_y().justify_end().gap(space::S1).child(words).children(tools.into_iter().map(|t| t.group_opacity(0.0, 1.0)))
+}
+
+/// The rows `range` of the page in one pane, only those in sight built.
+pub fn listed(s: &State, key: impl Into<String>, range: std::ops::Range<usize>, p: &Palette) -> El {
+    let (from, ink) = (range.start, *p);
+    let rows = col().key(key.into()).w_full().growth(GrowthSpec::default()).virtual_rows(
+        range.len(),
+        ROW,
+        move |s: &State, i| row_key(s, from + i).into(),
+        // The list gives what it draws the row's own key, which would take the one a menu hangs from.
+        move |s: &State, i| {
+            let at = from + i;
+            let line = (i > 0).then(|| el().pin(Some(WORDS), Some(0.0), Some(space::S5), None).h(0.5).fill(ink.line));
+            col().w_full().children(line).child(draw_row(s, at, &ink))
+        },
+    );
+    s.sheet_of_page(col().w_full().padding(frame::PAD).child(rows), 20.0)
+}
+
+pub fn draw_row(s: &State, i: usize, p: &Palette) -> El {
     let Some(item) = s.library.rows.get(i) else { return el() };
     let on = s.library.picked == Some(i);
     let key = row_key(s, i);
@@ -254,73 +289,60 @@ fn draw_row(s: &State, i: usize, p: &Palette) -> El {
         }
     };
     match item {
-        Row::Heading(day) => row().h(34.0).px(space::S5).pt(space::S5).child(text(*day).font(type_::LABEL).color(p.ink_faint)),
-        Row::Note(note) => row().w_full().h(120.0).center().child(text(note.clone()).font(type_::BODY).color(p.ink_faint)),
-        Row::Folder { id, .. } | Row::Page { mark: Some(id), .. } | Row::Entry { id, .. } if s.library.renaming.as_ref().is_some_and(|(r, _)| r == id) => {
+        Row::Heading(_) | Row::Day { .. } | Row::Note(_) => el(),
+        Row::Part(_, words) => history::part(s, words, p),
+        Row::Visit { .. } => history::visit(s, key, item, on, p, open),
+        Row::Folder { id, .. } | Row::Page { mark: id, .. } | Row::Entry { id, .. } if s.library.renaming.as_ref().is_some_and(|(r, _)| r == id) => {
             rename_field(s, p)
         }
-        Row::Folder { id, title, count } => {
-            let (id, anchor) = (*id, format!("{key}-row"));
-            let more_at = anchor.clone();
-            let tools = vec![tool(format!("{key}-more"), "ellipsis", "Folder options", p, move |s, tx| more::bookmark(s, id, more_at.clone(), tx))];
-            let detail = if *count == 1 { "1 item".into() } else { format!("{count} items") };
-            let r = line(key, glyph("folder", size::ICON, p.ink_muted), title.clone(), detail, on, p, tools);
-            drag_row(s, r, id, i, p).on_secondary_press(move |s: &mut State, _, tx: &mut Tx| more::bookmark(s, id, anchor.clone(), tx))
-        }
-        Row::Page { url, title, detail, mark: Some(id) } => {
-            let (id, anchor) = (*id, format!("{key}-row"));
-            let more_at = anchor.clone();
-            let tools = vec![tool(format!("{key}-more"), "ellipsis", "Bookmark options", p, move |s, tx| more::bookmark(s, id, more_at.clone(), tx))];
-            let r = line(key, mark_icon(s, url, "bookmark", p), title.clone(), detail.clone(), on, p, tools);
-            drag_row(s, r, id, i, p).on_secondary_press(move |s: &mut State, _, tx: &mut Tx| more::bookmark(s, id, anchor.clone(), tx))
-        }
-        Row::Page { url, title, detail, mark: None } => {
-            let gone = url.clone();
-            let tools = vec![tool(format!("{key}-remove"), "close", "Remove from history", p, move |s, tx| {
-                s.remove_visit(&gone);
-                s.refresh_library();
-                tx.instant();
-            })];
-            line(key, mark_icon(s, url, "globe", p), title.clone(), detail.clone(), on, p, tools).on_press(open)
+        Row::Folder { .. } => marks::card(s, i, on, p),
+        Row::Page { url, title, detail, mark: id } => {
+            let id = *id;
+            let more_at = format!("{key}-row");
+            let body = |tools| line(key.clone(), site_tile(s, url, "bookmark", TILE, p), title.clone(), (detail.clone(), p.ink_muted), on, p, tools);
+            let options = row_tool(format!("{key}-more"), "ellipsis", "Bookmark options", p, move |s, tx| more::bookmark(s, id, more_at.clone(), tx));
+            marks::drag_pose(s, body(vec![options]), id, i, p, || body(vec![]))
         }
         Row::Entry { id, title, detail, icon } => {
             let (id, anchor) = (*id, format!("{key}-row"));
             let more_at = anchor.clone();
-            let tools = vec![tool(format!("{key}-more"), "ellipsis", "Options", p, move |s, tx| entries::menu(s, id, more_at.clone(), tx))];
-            line(key, glyph(icon, size::ICON, p.ink_muted), title.clone(), detail.clone(), on, p, tools)
-                .on_press(open)
-                .on_secondary_press(move |s: &mut State, _, tx: &mut Tx| entries::menu(s, id, anchor.clone(), tx))
+            let tools = vec![row_tool(format!("{key}-more"), "ellipsis", "Options", p, move |s, tx| entries::menu(s, id, more_at.clone(), tx))];
+            let r = line(key, glyph_tile(icon, TILE, p), title.clone(), (detail.clone(), p.ink_muted), on, p, tools).on_press(open);
+            opens_here(s, r, &anchor, move |s, at, tx| entries::menu(s, id, at, tx))
         }
-        Row::Tab { key: tab, url, title, detail } => {
-            let tab = *tab;
-            let awake = s.pages.contains_key(&tab) && s.model.active != Some(tab);
-            let sleep = awake.then(|| {
-                tool(format!("{key}-sleep"), "moon", "Put tab to sleep", p, move |s, tx| {
-                    s.sleep(vec![tab]);
-                    tx.instant();
-                })
-            });
-            line(key, mark_icon(s, url, "globe", p), title.clone(), detail.clone(), on, p, sleep.into_iter().collect()).on_press(open)
-        }
-        Row::Transfer(serial) => match s.transfers().find(|t| t.serial == *serial) {
-            Some(t) => transfer(t, p),
-            None => el(),
-        },
-        Row::Download { .. } => download(item, on, p).on_press(open),
-        Row::Source(ix) => source(s, *ix, on, p),
+        Row::Transfer(serial) => s.transfers().find(|t| t.serial == *serial).map_or_else(el, |t| downloads::running(s, t, p)),
+        Row::Download { .. } => downloads::saved(s, item, on, p).on_press(open),
+        Row::Shot(shot, when) => line(key, downloads::file_tile(&shot.name), shot.name.clone(), (when.clone(), p.ink_muted), on, p, vec![]).on_press(open),
+        Row::Tab { .. } | Row::Source(_) => el(),
     }
 }
 
-/// A browser found on this device; a click says what it brings and asks.
-pub fn source(s: &State, ix: usize, on: bool, p: &Palette) -> El {
-    let Some(source) = s.library.import.sources.get(ix) else { return el() };
-    let key = format!("source-{ix}");
-    let anchor = format!("{key}-row");
-    line(key, glyph("globe", size::ICON, p.ink_muted), source.browser.name().to_owned(), browser_core::text::bounded_title(&source.label), on, p, vec![])
-        .on_press(move |s: &mut State, tx: &mut Tx| more::import(s, ix, anchor.clone(), tx))
+/// The page's rows from `from` on, those under each heading in a pane of their own.
+pub fn sections(s: &State, from: usize, p: &Palette) -> Vec<El> {
+    let rows = &s.library.rows;
+    let mut out = Vec::new();
+    let mut at = from;
+    while at < rows.len() {
+        let mut key = "shelf-rows".to_owned();
+        if let Row::Heading(words) = rows[at] {
+            out.push(frame::label(words, None, p));
+            key = format!("shelf-rows-{words}");
+            at += 1;
+        }
+        let end = (at..rows.len()).find(|i| matches!(rows[*i], Row::Heading(_))).unwrap_or(rows.len());
+        out.push(listed(s, key, at..end, p));
+        at = end;
+    }
+    out
 }
 
-fn rename_field(s: &State, p: &Palette) -> El {
+/// Opens the menu of a page's row from its button or a second click.
+pub(super) fn page_menu(anchor: String, url: &str, title: &str, tab: Option<TabKey>) -> impl Fn(&mut State, &mut Tx) + Clone + 'static {
+    let (url, title) = (url.to_owned(), title.to_owned());
+    move |s, tx| more::page(s, &url, &title, tab, anchor.clone(), tx)
+}
+
+pub(super) fn rename_field(s: &State, p: &Palette) -> El {
     let Some((_, edit)) = &s.library.renaming else { return el() };
     let field = text_input(edit, type_::BODY.lh(18.0))
         .key("mark-name")
@@ -328,10 +350,11 @@ fn rename_field(s: &State, p: &Palette) -> El {
         .single_line()
         .grow(1.0)
         .color(p.ink)
+        .caret_color(p.accent)
         .on_edit(|s: &mut State| &mut s.library.renaming.get_or_insert_with(|| (0, TextEdit::new(""))).1)
-        .on_input_key(|s: &mut State, ev: &KeyEvent, _: &mut Tx| {
+        .on_input_key(|s: &mut State, ev: &KeyEvent, tx: &mut Tx| {
             if ev.key == Key::Escape {
-                s.library.renaming = None;
+                s.leave_mark_rename(false, tx);
                 return true;
             }
             false
@@ -341,17 +364,8 @@ fn rename_field(s: &State, p: &Palette) -> El {
                 s.end_mark_rename();
             }
         })
-        .on_submit(|s: &mut State, _: &mut Tx| s.end_mark_rename());
-    row()
-        .w_full()
-        .h(ROW - 6.0)
-        .px(space::S5)
-        .gap(space::S5)
-        .radius(radius::ROW)
-        .center_y()
-        .border(1.0, p.accent)
-        .child(glyph("pencil", 14.0, p.accent))
-        .child(field)
+        .on_submit(|s: &mut State, tx: &mut Tx| s.leave_mark_rename(true, tx));
+    row().w_full().h(ROW).px(space::S5).gap(space::S5).radius(15.0).center_y().border(1.0, p.accent).child(glyph("pencil", 14.0, p.accent)).child(field)
 }
 
 /// Two lines beside a file's icon, and buttons at the end: a download in the shelf and its popover.
@@ -367,22 +381,17 @@ fn file_row(key: String, icon: &'static str, name: String, (note, warns): (Strin
         .pl(space::S4)
         .pr(space::S3)
         .gap(space::S5)
-        .radius(radius::ROW)
+        .radius(radius::row())
         .center_y()
         .hover_fill(p.hover)
-        .child(el().size(30.0, 30.0).radius(radius::ROW).fill(p.hover).center().child(glyph(icon, size::ICON, p.ink_muted)))
+        .child(el().size(30.0, 30.0).radius(radius::row()).fill(p.hover).center().child(glyph(icon, size::ICON, p.ink_muted)))
         .child(words)
         .children(tools)
 }
 
-pub fn transfer(t: &Transfer, p: &Palette) -> El {
+fn transfer(t: &Transfer, p: &Palette) -> El {
     let serial = t.serial;
-    let name = t.path.file_name().map(|n| browser_core::text::bounded_title(&n.to_string_lossy())).unwrap_or_default();
-    let share = t.total.filter(|n| *n > 0).map(|n| (t.done as f32 / n as f32).clamp(0.0, 1.0));
-    let bar = share.map(|share| {
-        let saved = el().key(format!("saved-{serial}")).grow(share).h(3.0).radius(1.5).fill(if t.paused { p.ink_faint } else { p.accent });
-        row().w_full().h(3.0).radius(1.5).fill(p.press).child(saved.motion(motion::PANEL)).child(el().grow(1.0 - share))
-    });
+    let bar = downloads::bar(t, "saved", 3.0, p);
     let tools = vec![
         tool(format!("pause-{serial}"), if t.paused { "play" } else { "pause" }, if t.paused { "Resume" } else { "Pause" }, p, move |s, _| {
             s.pause_or_resume(serial)
@@ -390,61 +399,83 @@ pub fn transfer(t: &Transfer, p: &Palette) -> El {
         tool(format!("cancel-{serial}"), "close", "Cancel download", p, move |s, _| s.cancel_transfer(serial)),
     ];
     let note = browser_core::library::transfer_note(t.done, t.total, t.paused);
-    file_row(format!("transfer-{serial}-row"), "file-down", name, (note, false), bar, p, tools)
+    file_row(format!("transfer-{serial}-row"), "file-down", t.name(), (note, false), bar, p, tools)
 }
 
-pub fn download(item: &Row, on: bool, p: &Palette) -> El {
-    let Row::Download { row, name, note, warns, missing } = item else { return el() };
+fn download(item: &Row, p: &Palette) -> El {
+    let Row::Download { row, name, note, warns, missing, .. } = item else { return el() };
     let (id, path) = (row.id, std::path::PathBuf::from(&row.path));
     let mut tools = Vec::new();
     if !missing {
-        tools.push(tool(format!("reveal-{id}"), "folder-open", "Show in Finder", p, move |_, _| engine::reveal_in_finder(&path)));
+        tools.push(tool(format!("reveal-{id}"), "folder-open", crate::native::SHOW_FILE, p, move |_, _| crate::native::reveal_in_finder(&path)));
+    }
+    if browser_core::library::retry(row).is_some() {
+        let failed = row.clone();
+        tools.push(tool(format!("retry-{id}"), "reload", "Try Again", p, move |s, _| s.retry_download(&failed)));
     }
     tools.push(tool(format!("forget-{id}"), "close", "Remove from list", p, move |s, _| s.remove_download(id)));
     let icon = crate::icons::known(browser_core::glyphs::file_glyph(name)).unwrap_or("file");
     let r = file_row(format!("download-{id}-row"), icon, name.clone(), (note.clone(), *warns), None, p, tools);
-    let r = if *missing { r.opacity(0.6) } else { r.focusable(true) };
-    if on { r.fill(p.press) } else { r }
+    let r = if *missing { r } else { r.focusable(true) };
+    let r = if downloads::gone(item) { r.opacity(0.6) } else { r };
+    downloads::drags_out(r, row)
 }
 
 pub fn view(s: &State, shelf: Shelf, p: &Palette) -> El {
-    let ink = *p;
-    let list = col().key("shelf-rows").w_full().max_w(WIDTH).px(space::S6).growth(GrowthSpec::default()).virtual_rows(
-        s.library.rows.len(),
-        ROW,
-        |s: &State, i| row_key(s, i).into(),
-        // The list gives what it draws the row's own key, which would take the one a menu hangs from.
-        move |s: &State, i| col().w_full().child(draw_row(s, i, &ink)),
-    );
-    let mut page = col().key("library").grow(1.0).w_full().min_h(0.0).items_center().fill(p.card).child(header(s, shelf, p));
+    if s.shows_notebook() {
+        return notebook::page(s, p);
+    }
+    // What is being written takes the shelf's place, and its own buttons leave it.
     if let Some(e) = s.library.editing.as_ref().filter(|e| e.kind != Kind::Link) {
-        return page.child(editor::page(e, p));
+        return frame::shell(s, shelf, frame::below_bar(editor::page(s, e, p)));
     }
     if let Some(canvas) = s.library.easel.as_ref() {
-        return page.child(easel::page(s, canvas, p));
+        return easel::page(s, canvas, p);
     }
-    let intro = match shelf {
-        Shelf::Memory => Some(match s.library.memory.total {
-            Some(used) => format!("This window's pages use {} together.", browser_core::library::memory_size(used)),
-            None => "What each open tab's page uses, read every few seconds while you look.".into(),
-        }),
-        _ => shelf.intro(s.model.private()).map(str::to_owned),
-    };
-    if let Some(says) = intro {
-        page = page
-            .child(col().w_full().max_w(WIDTH).px(space::S6 + space::S5).pb(space::S4).child(text(says).font(type_::LABEL.lh(17.0)).color(p.ink_faint).wrap()));
+    if shelf == Shelf::Easels {
+        return wall::page(s, p);
+    }
+    if shelf == Shelf::Snapshots {
+        return hands::page(s, p);
+    }
+    if shelf == Shelf::History && !s.shelf_is_bare() {
+        return history::page(s, p);
+    }
+    if shelf == Shelf::Memory {
+        return map::page(s, p);
     }
     if shelf == Shelf::Import {
-        let says = match s.library.import.running() {
-            Some(name) => Some(format!("Importing from {name}… You can keep browsing meanwhile.")),
-            None => s.import_refused().map(str::to_owned).or_else(|| s.library.import.note.clone()),
-        };
-        let says = says.unwrap_or_else(|| "Choose a browser to bring its data into this profile. Everything is copied on this device and sent nowhere.".into());
-        page = page.child(col().w_full().max_w(WIDTH).px(space::S6 + space::S5).pb(space::S4).child(text(says).font(type_::BODY).color(p.ink_muted).wrap()));
+        return browsers::page(s, p);
     }
-    page.child(
-        col().key(format!("shelf-list-{}", shelf.label())).grow(1.0).w_full().min_h(0.0).items_center().pb(space::S6).scroll(ScrollSpec::default()).child(list),
-    )
+    if shelf == Shelf::Snippets && s.lists_snippets() {
+        return snippets::page(s, p);
+    }
+    let (back, title) = open_folder(s, p).map_or_else(|| (None, shelf.label().to_owned()), |(back, title)| (Some(back), title));
+    let mut beside = acts(s, shelf, p);
+    beside.insert(0, search(s, shelf, p));
+    let mut content = vec![frame::head(s, &title, sub(s, shelf), back, beside, p)];
+    if shelf == Shelf::Snippets && !s.model.private() {
+        content.push(expansion(s, p));
+    }
+    if let [Row::Note(note)] = &s.library.rows[..] {
+        let (title, says) = note.split_once(". ").map_or((note.trim_end_matches('.'), None), |(title, says)| (title, Some(says)));
+        let says = says.or_else(|| shelf.intro(false).filter(|_| shelf == Shelf::Notes && s.shelf_is_bare() && !s.model.private()));
+        let icon = match shelf {
+            _ if !s.library.query.text.trim().is_empty() => "search",
+            Shelf::Bookmarks => marks::icon(s),
+            _ => shelf.icon(),
+        };
+        content.push(frame::empty(s, icon, title, says, p));
+    } else if shelf == Shelf::Bookmarks {
+        content.extend(marks::content(s, p));
+    } else {
+        let running = s.library.rows.iter().take_while(|r| matches!(r, Row::Transfer(_))).count();
+        if running > 0 {
+            content.push(col().w_full().gap(14.0).children((0..running).map(|i| draw_row(s, i, p))));
+        }
+        content.extend(sections(s, running, p));
+    }
+    frame::page(s, shelf, frame::WIDTH, content)
 }
 
 /// The Downloads button's popover: what is running, live, over the newest that ended.
@@ -453,11 +484,11 @@ pub fn downloads_popover(s: &State, p: &Palette) -> El {
     let mut list = col().w_full().children(s.transfers().map(|t| transfer(t, p)));
     let saved = s.saved_downloads();
     list = list.children(saved.iter().take(SHOWN).map(|d| {
-        let item = super::download_row(d);
+        let item = super::download_row(d, String::new());
         let path = std::path::PathBuf::from(&d.path);
         let missing = matches!(item, Row::Download { missing: true, .. });
-        let r = download(&item, false, p);
-        if missing { r } else { r.on_press(move |_: &mut State| engine::reveal_in_finder(&path)) }
+        let r = download(&item, p);
+        if missing { r } else { r.on_press(move |_: &mut State| crate::native::reveal_in_finder(&path)) }
     }));
     if saved.is_empty() && s.transfers().next().is_none() {
         list = list.child(row().w_full().h(64.0).center().child(text("No downloads yet").font(type_::BODY).color(p.ink_faint)));

@@ -119,3 +119,15 @@ fn dvorak_moves_keycaps_but_not_menu_equivalents() {
     }
     crate::shortcuts::force_layout(None);
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_clicked_item_presses_the_key_that_types_its_letter() {
+    fn azerty(key: u32, _modifiers: u32) -> Option<String> {
+        Some(match key { 0 => "q", 6 => "w", 12 => "a", 13 => "z", _ => return None }.into())
+    }
+    crate::shortcuts::force_layout(Some(azerty));
+    assert_eq!([crate::shortcuts::key_code('z'), crate::shortcuts::key_code('a')], [Some(13), Some(12)]);
+    assert_eq!(crate::shortcuts::key_code('v'), None);
+    crate::shortcuts::force_layout(None);
+}

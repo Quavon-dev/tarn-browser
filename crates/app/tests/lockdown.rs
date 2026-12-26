@@ -5,6 +5,8 @@
 //! after a Lockdown session. Opens windows, so it runs only when asked:
 //! `cargo test -p app --test lockdown -- --ignored`.
 
+mod common;
+
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::Path;
@@ -15,6 +17,12 @@ use std::time::Duration;
 
 use shield::ShieldLevel;
 use store::Store;
+
+/// The app under test: today's, or the Rune shell, whose `desktop/Cargo.toml` runs these tests too.
+const APP: &str = match (option_env!("CARGO_BIN_EXE_tarn"), option_env!("CARGO_BIN_EXE_tarn-desktop")) {
+    (Some(app), _) | (_, Some(app)) => app,
+    _ => panic!("no app to test"),
+};
 
 struct Server {
     port: u16,
@@ -55,7 +63,7 @@ fn visit(data: &Path, server: &Server, level: ShieldLevel, tag: u32) -> String {
     let profile = store.profiles().unwrap()[0].id;
     store.set_profile_shield_level(profile, level).unwrap();
     drop(store);
-    let mut app = Command::new(env!("CARGO_BIN_EXE_tarn"))
+    let mut app = Command::new(APP)
         .arg(format!("http://127.0.0.1:{}/?visit={tag}", server.port))
         .env("TARN_DATA_DIR", data)
         .stdout(Stdio::null())
@@ -70,15 +78,41 @@ fn visit(data: &Path, server: &Server, level: ShieldLevel, tag: u32) -> String {
     };
     // Give WebKit time to store the cookie and, under Lockdown, to empty the persistent store.
     thread::sleep(Duration::from_secs(3));
-    Command::new("kill").arg(app.id().to_string()).status().ok();
+    quit(app.id());
     thread::sleep(Duration::from_secs(2));
     app.kill().ok();
     app.wait().ok();
     request.lines().find_map(|l| l.strip_prefix("Cookie: ")).unwrap_or("").to_owned()
 }
 
+#[cfg(not(windows))]
+fn quit(pid: u32) {
+    Command::new("kill").arg(pid.to_string()).status().ok();
+}
+
+#[cfg(windows)]
+fn quit(pid: u32) {
+    let script = r#"
+        $ErrorActionPreference = 'Stop'
+        $user = Add-Type -PassThru -Name User -MemberDefinition '
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string type, string title);
+            [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+            [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint message, IntPtr w, IntPtr l);'
+        foreach ($type in 'RuneWindow', 'Zed::Window') {
+            $window = [IntPtr]::Zero
+            while (($window = $user::FindWindowEx([IntPtr]::Zero, $window, $type, [NullString]::Value)) -ne [IntPtr]::Zero) {
+                $owner = 0
+                [void]$user::GetWindowThreadProcessId($window, [ref]$owner)
+                if ($owner -eq PID) { [void]$user::PostMessage($window, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) }
+            }
+        }
+        Wait-Process -Id PID -Timeout 10"#;
+    let ended = Command::new("powershell").args(["-NoProfile", "-Command", &script.replace("PID", &pid.to_string())]).status().unwrap();
+    assert!(ended.success(), "the app did not quit when its window closed");
+}
+
 fn fresh_profile() -> tempfile::TempDir {
-    let data = tempfile::tempdir().unwrap();
+    let data = common::data_dir();
     let store = Store::open(data.path()).unwrap();
     store.set_setting("filter_updates", "off").unwrap();
     let profile = store.create_profile("Personal", &uuid_for(data.path()), false).unwrap();

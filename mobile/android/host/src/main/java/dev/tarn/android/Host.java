@@ -272,11 +272,15 @@ final class Host {
         File source = new File(path);
         File parent = source.getParentFile();
         if (parent == null) return false;
-        File card = new File(new File(new File(app.getCacheDir(), CARD_DIR), parent.getName()), source.getName());
+        // A saved download can be large and is offered from where it is; the provider serves that folder.
+        boolean saved = source.toPath().normalize().startsWith(new File(app.getFilesDir(), "Downloads").toPath());
+        File card = saved ? source : new File(new File(new File(app.getCacheDir(), CARD_DIR), parent.getName()), source.getName());
         Uri uri;
         try {
-            Files.createDirectories(card.getParentFile().toPath());
-            Files.copy(Paths.get(path), card.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            if (!saved) {
+                Files.createDirectories(card.getParentFile().toPath());
+                Files.copy(Paths.get(path), card.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            }
             uri = FileProvider.getUriForFile(app, app.getPackageName() + "." + CARD_DIR, card);
         } catch (IOException | RuntimeException e) {
             return false;

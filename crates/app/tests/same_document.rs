@@ -5,12 +5,20 @@
 //! sets afterwards, while fragment changes and URL rewrite floods are not. Opens a window, so it
 //! runs only when asked: `cargo test -p app --test same_document -- --ignored`.
 
+mod common;
+
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
+
+/// The app under test: today's, or the Rune shell, whose `desktop/Cargo.toml` runs these tests too.
+const APP: &str = match (option_env!("CARGO_BIN_EXE_tarn"), option_env!("CARGO_BIN_EXE_tarn-desktop")) {
+    (Some(app), _) | (_, Some(app)) => app,
+    _ => panic!("no app to test"),
+};
 
 #[test]
 #[ignore = "opens a window"]
@@ -39,15 +47,17 @@ fn push_state_reaches_tab_and_history() {
             stream.write_all(response.as_bytes()).ok();
         }
     });
-    let data = tempfile::tempdir().unwrap();
+    let data = common::data_dir();
     let profile = {
         let store = store::Store::open(data.path()).unwrap();
         store.set_setting("filter_updates", "off").unwrap();
+        // The address on the command line opens in a tab, where history is kept, not in a mini window.
+        store.set_setting("app_links_mini_window", "off").unwrap();
         let profile = store.create_profile("Personal", "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b", false).unwrap();
         store.create_space(profile.id, "Home", "").unwrap();
         profile.id
     };
-    let mut app = Command::new(env!("CARGO_BIN_EXE_tarn"))
+    let mut app = Command::new(APP)
         .arg(format!("http://127.0.0.1:{port}/start"))
         .env("TARN_DATA_DIR", data.path())
         .stdout(Stdio::null())

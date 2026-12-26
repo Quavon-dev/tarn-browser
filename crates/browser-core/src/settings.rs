@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: The Tarn contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use store::Store;
 
@@ -67,10 +67,56 @@ pub fn site_script_warning(host: &str) -> String {
     format!("This script can read and change everything on {host}'s pages, including what you type into them.")
 }
 
+/// Where the setting every site script needs is found, on settings page `page`.
+pub fn site_scripts_off(page: &str) -> String {
+    format!("Site scripts are off. Turn them on in {page}.")
+}
+
+pub fn site_script_unsaved(host: &str) -> String {
+    format!("Your changes to the script for {host} are not saved yet.")
+}
+
+/// Saves `host`'s script and answers whether its open pages change with it, or tells the user why
+/// it was not saved.
+pub fn save_site_script(disk: &Store, profile_id: store::Id, host: &str, js: &str) -> Result<bool, String> {
+    if js.len() > store::MAX_SITE_SCRIPT {
+        return Err(format!("The script for {host} was not saved because it is longer than {} KiB.", store::MAX_SITE_SCRIPT / 1024));
+    }
+    let on = disk.site_script_for(profile_id, host).ok().flatten().is_some_and(|s| s.enabled);
+    disk.set_site_script(profile_id, host, js).map_err(|_| format!("The script for {host} could not be saved."))?;
+    Ok(on)
+}
+
+/// Saves `host`'s own style sheet, or tells the user why it was not saved.
+pub fn save_site_css(store: &Store, profile_id: store::Id, host: &str, css: &str) -> Result<(), String> {
+    if css.len() > store::MAX_SITE_CSS {
+        return Err(format!("The CSS for {host} was not saved because it is longer than {} KiB.", store::MAX_SITE_CSS / 1024));
+    }
+    store.set_site_css(profile_id, host, css).map_err(|_| format!("The CSS for {host} could not be saved."))
+}
+
+/// Whether this click is the second one on `target`, made once the warning after the first was
+/// `settled` for as long as guarded buttons wait.
+pub fn second_click<T: PartialEq>(armed: &mut Option<(T, Instant)>, target: T, settled: impl FnOnce(Instant) -> bool) -> bool {
+    match armed {
+        Some((first, since)) if *first == target => {
+            let confirmed = settled(*since);
+            if confirmed {
+                *armed = None;
+            }
+            confirmed
+        }
+        _ => {
+            *armed = Some((target, Instant::now()));
+            false
+        }
+    }
+}
+
 /// The line under a site's script editor: whether it runs, and what turning it on allows.
 pub fn site_script_note(setting: bool, script: Option<&store::SiteScript>, host: &str) -> String {
     match script {
-        _ if !setting => "Site scripts are off. Turn them on in Settings › Protection › Sites.".to_owned(),
+        _ if !setting => site_scripts_off("Settings › Protection › Sites"),
         Some(s) if s.enabled => "Runs on this site's pages, apart from the page's own scripts.".to_owned(),
         Some(_) => format!("Off. {}", site_script_warning(host)),
         None => "JavaScript for this site only, run once each page has loaded.".to_owned(),
@@ -125,6 +171,16 @@ pub fn suggestions(store: &Store) -> bool {
 pub fn sleep_after(store: &Store) -> Option<Duration> {
     let stored = store.setting(SLEEP_AFTER_KEY).ok().flatten();
     SLEEP_AFTER[SLEEP_AFTER.iter().position(|(name, _)| Some(*name) == stored.as_deref()).unwrap_or(SLEEP_AFTER_DEFAULT)].1
+}
+
+/// How short of memory a Linux system is, by the text of `/proc/meminfo`.
+pub fn linux_pressure(meminfo: &str) -> Pressure {
+    let field = |name: &str| meminfo.lines().find_map(|l| l.strip_prefix(name)?.split_whitespace().next()?.parse::<u64>().ok());
+    match field("MemAvailable:").zip(field("MemTotal:")) {
+        Some((available, total)) if available * 20 < total => Pressure::Critical,
+        Some((available, total)) if available * 10 < total => Pressure::Warning,
+        _ => Pressure::Normal,
+    }
 }
 
 /// The idle time after which a background tab sleeps: saving power at most `SAVING_POWER_IDLE`, short
@@ -228,6 +284,48 @@ mod tests {
         assert_eq!(enabled_site_script_hosts(&store), ["b.test"]);
         store.set_site_override(p, "b.test", Some(shield::ShieldLevel::Lockdown)).unwrap();
         assert!(runnable_site_scripts(&store, &store, p, false).is_empty(), "never at Lockdown");
+    }
+
+    #[test]
+    fn a_site_script_is_saved_or_the_user_hears_why() {
+        let store = Store::open_in_memory().unwrap();
+        let p = store.create_profile("P", "uuid", false).unwrap().id;
+        assert_eq!(save_site_script(&store, p, "a.test", "1"), Ok(false));
+        store.set_site_script_enabled(p, "a.test", true).unwrap();
+        assert_eq!(save_site_script(&store, p, "a.test", "2"), Ok(true));
+        let long = "x".repeat(store::MAX_SITE_SCRIPT + 1);
+        assert!(save_site_script(&store, p, "a.test", &long).is_err_and(|e| e.contains("a.test") && e.contains("64 KiB")));
+        assert_eq!(store.site_script_for(p, "a.test").unwrap().unwrap().js, "2");
+    }
+
+    #[test]
+    fn a_sites_css_that_is_too_long_leaves_the_saved_one() {
+        let store = Store::open_in_memory().unwrap();
+        let p = store.create_profile("P", "uuid", false).unwrap().id;
+        assert_eq!(save_site_css(&store, p, "a.test", "p{}"), Ok(()));
+        let long = "x".repeat(store::MAX_SITE_CSS + 1);
+        assert!(save_site_css(&store, p, "a.test", &long).is_err_and(|e| e.contains("a.test") && e.contains("64 KiB")));
+        assert_eq!(store.site_css_for(p, "a.test").unwrap(), "p{}");
+        assert_eq!(save_site_css(&store, p, "a.test", ""), Ok(()));
+        assert!(store.site_css(p).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_warning_is_confirmed_by_a_later_click_on_the_same_thing() {
+        let mut armed = None;
+        assert!(!second_click(&mut armed, "a", |_| true));
+        assert!(!second_click(&mut armed, "a", |_| false), "a double click");
+        assert!(!second_click(&mut armed, "b", |_| true), "another one");
+        assert!(second_click(&mut armed, "b", |_| true) && armed.is_none());
+    }
+
+    #[test]
+    fn memory_is_short_below_a_tenth_available_and_critical_below_a_twentieth() {
+        let meminfo = |available: u64| format!("MemTotal:       16000000 kB\nMemFree: 1 kB\nMemAvailable:    {available} kB\n");
+        assert_eq!(linux_pressure(&meminfo(1_700_000)), Pressure::Normal);
+        assert_eq!(linux_pressure(&meminfo(1_500_000)), Pressure::Warning);
+        assert_eq!(linux_pressure(&meminfo(700_000)), Pressure::Critical);
+        assert_eq!(linux_pressure("MemTotal: 16000000 kB\n"), Pressure::Normal, "an old kernel without MemAvailable");
     }
 
     #[test]

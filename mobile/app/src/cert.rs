@@ -76,12 +76,6 @@ impl<D: Platform> Shell<D> {
         Vec::new()
     }
 
-    pub fn toggle_cert_viewer(&mut self) {
-        if let Some(page) = self.model.active.and_then(|k| self.pages.get_mut(&k)).and_then(|p| p.cert.as_mut()) {
-            page.toggle_viewer();
-        }
-    }
-
     /// "Trust Certificate": the active tab's page once it may keep its certificate, marked as
     /// waiting for the owner check so a second press does not ask again.
     pub fn begin_cert_trust(&mut self) -> Option<(TabKey, CertPage)> {

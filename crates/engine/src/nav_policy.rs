@@ -146,6 +146,37 @@ pub fn decide(url: &Url, source: Source) -> Decision {
     }
 }
 
+/// The notice for an address of a kind Tarn never opens from a page or a saved tab.
+pub fn scheme_blocked_notice(url: &Url) -> String {
+    let scheme: String = url.scheme().chars().take(20).collect();
+    format!("Tarn does not open “{scheme}:” addresses from a page or a saved tab.")
+}
+
+/// Why the address a tab holds is not loaded; `None` when it is. `opened_file`: the user chose it
+/// with Open File.
+pub fn tab_refused(url: &Url, opened_file: bool) -> Option<String> {
+    match url.scheme() {
+        "file" => (!opened_file).then(|| FILE_NOT_OPENED.to_owned()),
+        _ => (decide(url, Source::Sync) != Decision::Allow).then(|| scheme_blocked_notice(url)),
+    }
+}
+
+/// Where a link clicked with a modifier or the middle button opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkOpen {
+    Peek,
+    NewTab { background: bool },
+}
+
+/// `None` follows the link in place. `new_tab` is ⌘ on macOS.
+pub fn link_open(new_tab: bool, shift: bool, middle: bool) -> Option<LinkOpen> {
+    match (new_tab || middle, shift) {
+        (true, shift) => Some(LinkOpen::NewTab { background: !shift }),
+        (false, true) => Some(LinkOpen::Peek),
+        (false, false) => None,
+    }
+}
+
 /// Whether a main-frame navigation is an Open File the user chose: `vouched` when the view
 /// showed `url` through its own `load_file` and this is that load or the user's Back, Forward or
 /// Reload onto it. Such a navigation is decided with `Source::FileOpen`; no other way, a typed
@@ -222,6 +253,96 @@ pub fn user_started(shell_load: bool, link: bool, history_step: bool, redirect: 
     (shell_load && !link) || history_step || (redirect && pending_user_load)
 }
 
+/// A main-frame load that asks to go on, as the engine reports it, never as the page does.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Next {
+    /// The load the user waits for itself, or a server redirect of it.
+    pub own: bool,
+    /// A click or key press in the page brought it about.
+    pub gesture: bool,
+}
+
+/// The main-frame load the user waits for. A page may not replace it with one of its own; what the
+/// page asks for while it waits is refused without a notice.
+#[derive(Debug, Default)]
+pub struct UserLoad {
+    waits: Option<(Url, u8)>,
+    /// It has a view of its own already, without the page it replaces.
+    apart: bool,
+    /// The shell's card about a load that ended stands over the page, which starts nothing until it is gone.
+    covered: bool,
+}
+
+impl UserLoad {
+    /// The shell starts to load `url` for the user.
+    pub fn begin(&mut self, url: Url) {
+        *self = UserLoad { waits: Some((url, 0)), ..UserLoad::default() };
+    }
+
+    /// As `begin`, in the view the shell made after `leaves`.
+    pub fn begin_apart(&mut self, url: Url) {
+        *self = UserLoad { waits: Some((url, 0)), apart: true, covered: false };
+    }
+
+    /// The page still keeps the load back after a second try: the address to load in a new view, once for each load.
+    /// It goes on waiting, so the page starts nothing until its view is gone.
+    pub fn leaves(&mut self) -> Option<Url> {
+        let (url, _) = self.waits.as_ref().filter(|(url, tried)| !self.apart && *tried > 0 && matches!(url.scheme(), "http" | "https"))?;
+        self.apart = true;
+        Some(url.clone())
+    }
+
+    /// Whether `leaves` gave `url` and nothing else was loaded since.
+    pub fn left_for(&self, url: &Url) -> bool {
+        self.apart && self.waits.as_ref().is_some_and(|(waits, _)| waits == url)
+    }
+
+    /// It committed, failed or became a download, or the user stopped it, went back or forward or reloaded.
+    pub fn end(&mut self) -> Option<Url> {
+        self.waits.take().map(|(url, _)| url)
+    }
+
+    pub fn cover(&mut self, covered: bool) {
+        self.covered = covered;
+    }
+
+    pub fn waits(&self) -> bool {
+        self.waits.is_some()
+    }
+
+    /// Whether `url` is the load the shell marked: the user's own as long as it waits, or a page's link.
+    pub fn marked(&self, (marked, link): &(Url, bool), url: &Url) -> bool {
+        marked == url && (*link || self.waits())
+    }
+
+    /// After how many seconds to look whether the load began. A view of its own has no page that could
+    /// keep it from beginning.
+    pub fn starts_within(&self) -> Option<f64> {
+        let (_, tried) = self.waits.as_ref().filter(|_| !self.apart)?;
+        Some(STARTS_WITHIN * f64::from(1 << tried.min(&2)))
+    }
+
+    /// Whether `next` is refused. One the user clicked for takes the place of the load that waits.
+    pub fn refuses(&mut self, next: Next) -> bool {
+        if next.gesture && !next.own && !self.covered {
+            self.end();
+        }
+        (self.waits() || self.covered) && !next.own
+    }
+
+    /// The engine cancelled the load though the user did nothing: what to load again, and which
+    /// attempt that is, from 1. `None` once it was tried `RESTARTS` times; `end` then gives the address the failure is about.
+    pub fn again(&mut self) -> Option<(Url, u8)> {
+        let (_, tried) = self.waits.as_mut().filter(|(_, tried)| *tried < RESTARTS)?;
+        *tried += 1;
+        self.waits.clone()
+    }
+}
+
+/// How often the user's load starts again after the engine cancelled it.
+const RESTARTS: u8 = 5;
+const STARTS_WITHIN: f64 = 0.5;
+
 #[derive(Debug, Clone, Copy, Default)]
 pub struct StoreNav {
     pub redirect: bool,
@@ -245,6 +366,53 @@ pub fn chromium_store_link(redirect: bool, shell_load: bool, link_load: bool, us
 /// as public, so callers pass the opener's origin for a popup that has not committed one.
 pub fn into_private_network(target: &Url, from: Option<&Url>, user_started: bool, block_private_network: bool) -> bool {
     !user_started && block_private_network && shield::rules::local_target(target) && !from.is_some_and(local_page)
+}
+
+/// A load the user allowed with Open Anyway: it goes to that address's host, by any scheme, port or
+/// path. A localhost link from another app goes to this computer in the same way, by any of its
+/// names. From the first redirect to another host on, it is a page's link again (S10).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenedAnyway {
+    /// `None` for this computer.
+    allowed: Option<Url>,
+    left: bool,
+}
+
+impl OpenedAnyway {
+    pub fn new(allowed: Url) -> Self {
+        OpenedAnyway { allowed: Some(allowed), left: false }
+    }
+
+    /// For a link `app_link_typed` lets through.
+    pub fn this_computer() -> Self {
+        OpenedAnyway { allowed: None, left: false }
+    }
+
+    pub fn covers(&self, url: &Url) -> bool {
+        let covered = self.allowed.as_ref().map_or_else(|| shield::rules::is_loopback(url), |allowed| same_host(allowed, url));
+        !self.left && matches!(url.scheme(), "http" | "https") && covered
+    }
+
+    /// Whether the user's word still holds at `hop`, the load's next redirect; once it does not, it
+    /// never does again.
+    pub fn follow(&mut self, hop: &Url) -> bool {
+        self.left = !self.covers(hop);
+        !self.left
+    }
+}
+
+/// Whether both addresses name one host in any spelling: a final dot or IPv4 mapped into IPv6 makes
+/// no difference, and `Url` settles the rest.
+fn same_host(a: &Url, b: &Url) -> bool {
+    use url::Host;
+    let host = |u: &Url| {
+        Some(match u.host()? {
+            Host::Domain(d) => Host::Domain(d.strip_suffix('.').unwrap_or(d).to_ascii_lowercase()),
+            Host::Ipv4(ip) => Host::Ipv4(ip),
+            Host::Ipv6(ip) => ip.to_ipv4_mapped().map_or(Host::Ipv6(ip), Host::Ipv4),
+        })
+    };
+    host(a).is_some_and(|a| Some(a) == host(b))
 }
 
 /// The notice when a form would be sent again without the user's own Back, Forward or Reload; a
@@ -293,6 +461,48 @@ pub fn popup_blocked_notice(url: Option<&Url>) -> String {
     }
 }
 
+/// Why a file loaded by a frame inside the page is not saved (S11).
+pub const FRAME_DOWNLOAD_BLOCKED: &str = "A frame inside this page loaded this file, so its download was blocked.";
+
+/// Why a file at an address Tarn does not load, such as `data:`, is not saved (S6).
+pub const DOWNLOAD_ADDRESS_BLOCKED: &str = "Tarn does not open this kind of address.";
+
+/// Why a download picked in WebKit's own menu is not made for where it was picked. `main` is whether
+/// that was the page itself. WebKit does not say whether a frame's sandbox forbids downloads, so
+/// none is made for a frame (S11).
+pub fn menu_frame_refusal(main: Option<bool>) -> Option<&'static str> {
+    match main {
+        Some(true) => None,
+        Some(false) => Some("Tarn does not save files from a frame inside a page. Open the file in a new tab to save it there."),
+        None => Some("WebKit does not say which frame of the page this file is in, so it was not saved."),
+    }
+}
+
+/// Why a download picked in WebKit's own menu on `page`, or a redirect of it, is not made: WebKit
+/// asks no navigation decision for one, so the rules of a page's own download are applied here.
+pub fn menu_download_refusal(url: &Url, page: Option<&Url>, view: ShieldLevel, site_for: &SiteFor) -> Option<String> {
+    if decide(url, Source::Link) != Decision::Allow {
+        return Some(DOWNLOAD_ADDRESS_BLOCKED.to_owned());
+    }
+    let site = site_for(url);
+    if let Some(category) = site.blocked {
+        return Some(blocked_message(category, url));
+    }
+    let private_network = page.map_or(view, |p| site_for(p).level).policy().block_private_network;
+    if into_private_network(url, page, false, private_network) {
+        return Some(LOCAL_NETWORK_BLOCKED.to_owned());
+    }
+    let insecure = level_action(site, view, site.filtered, false, url) == LevelAction::BlockInsecure || upgrades_to_https(url, view.policy().https_only);
+    insecure.then(|| HTTPS_ONLY_BLOCKED.to_owned())
+}
+
+/// Whether another app's scheme a frame inside the page went to is offered as a link's is (S6): only
+/// after the user's gesture, and never a scheme the engine or its extensions use themselves.
+pub fn frame_external(url: &Url, gesture: bool) -> bool {
+    let internal = ["tarn-extension", "safari-web-extension", "webkit-extension", "webkit-pdfjs-viewer"];
+    gesture && !internal.contains(&url.scheme()) && chromium_external(url, Source::Link)
+}
+
 /// Whether a link another app hands over loads as if the user typed it: only a loopback address
 /// (this computer's own services), and only while the user allows it. Other local addresses stay
 /// links, so S10 still refuses them.
@@ -338,6 +548,22 @@ pub fn decide_chromium(url: &Url, source: Source) -> Decision {
     }
 }
 
+/// Judges a main-frame navigation of a Chromium tab, `shell` when the shell asked for it and
+/// `vouched` as `file_open` takes it, and names the source it was judged as.
+pub fn decide_chromium_tab(url: &Url, shell: bool, vouched: bool) -> (Source, Decision) {
+    if file_open(url, vouched) {
+        return (Source::FileOpen, decide(url, Source::FileOpen));
+    }
+    let source = if shell { Source::Typed } else { Source::Link };
+    (source, decide_chromium(url, source))
+}
+
+/// Whether a frame inside the Chromium page `page` may load `url`: what `chromium_subframe_allowed`
+/// lets in, and for an opened file the files beside it.
+pub fn chromium_frame_allowed(url: &Url, page: Option<&Url>) -> bool {
+    chromium_subframe_allowed(url) || (url.scheme() == "file" && file_subresource_allowed(url, page))
+}
+
 /// A link from a Chromium page to another app's scheme (`mailto:`, `tel:`), which the shell
 /// offers to hand off as WebKit tabs do; Chromium's own schemes are never one.
 pub fn chromium_external(url: &Url, source: Source) -> bool {
@@ -379,6 +605,28 @@ mod tests {
     }
 
     #[test]
+    fn a_modified_click_opens_a_peek_or_a_tab_behind_the_page() {
+        use super::{LinkOpen::*, link_open};
+        assert_eq!(link_open(false, false, false), None);
+        assert_eq!(link_open(false, true, false), Some(Peek));
+        assert_eq!(link_open(true, false, false), Some(NewTab { background: true }));
+        assert_eq!(link_open(false, false, true), Some(NewTab { background: true }));
+        assert_eq!(link_open(true, true, false), Some(NewTab { background: false }));
+        assert_eq!(link_open(false, true, true), Some(NewTab { background: false }));
+    }
+
+    #[test]
+    fn a_blocked_scheme_is_named_without_the_rest_of_the_address() {
+        let notice = |s: &str| super::scheme_blocked_notice(&url::Url::parse(s).unwrap());
+        assert_eq!(notice("data:text/html,bank.test"), "Tarn does not open “data:” addresses from a page or a saved tab.");
+        assert!(notice(&format!("{}:x", "a".repeat(5000))).len() < 100);
+        let refused = |s: &str, opened| super::tab_refused(&url::Url::parse(s).unwrap(), opened);
+        assert_eq!(refused("data:text/html,bank.test", false), Some(notice("data:text/html,bank.test")));
+        assert_eq!(refused("file:///a.html", false).as_deref(), Some(super::FILE_NOT_OPENED));
+        assert_eq!([refused("file:///a.html", true), refused("https://a.test/", false), refused("about:blank", false)], [None, None, None]);
+    }
+
+    #[test]
     fn chromium_hands_off_only_app_schemes() {
         use super::Source::*;
         let external = |s: &str, source| super::chromium_external(&url::Url::parse(s).unwrap(), source);
@@ -401,6 +649,62 @@ mod tests {
         ] {
             assert!(!external(blocked, Link), "{blocked}");
         }
+    }
+
+    #[test]
+    fn a_frame_offers_app_links_only_after_a_gesture() {
+        let external = |s: &str, gesture| super::frame_external(&url::Url::parse(s).unwrap(), gesture);
+        for app in ["mailto:a@b.test", "zoommtg://zoom.us/join", "msteams:/l/meetup"] {
+            assert!(external(app, true) && !external(app, false), "{app}");
+        }
+        for own in ["https://a.test/", "about:srcdoc", "blob:https://a.test/x", "data:text/html,x", "javascript:1", "tarn://start", "tarn-extension://a/x"] {
+            assert!(!external(own, true), "{own}");
+        }
+        for engine in ["webkit-extension://a/x", "safari-web-extension://a/x", "webkit-pdfjs-viewer://x/", "chrome-extension://a/x"] {
+            assert!(!external(engine, true), "{engine}");
+        }
+    }
+
+    #[test]
+    fn a_download_from_the_menu_is_made_only_for_the_page_itself() {
+        assert_eq!(super::menu_frame_refusal(Some(true)), None);
+        assert!(super::menu_frame_refusal(Some(false)).is_some_and(|why| why.contains("frame inside a page")));
+        assert!(super::menu_frame_refusal(None).is_some_and(|why| why.contains("does not say which frame")));
+    }
+
+    #[test]
+    fn a_download_from_the_menu_is_held_to_the_rules_of_the_pages_own() {
+        use super::*;
+        let u = |s: &str| Url::parse(s).unwrap();
+        let site_for: SiteFor = Rc::new(|u: &Url| {
+            let level = if u.host_str() == Some("strict.test") { ShieldLevel::Strict } else { ShieldLevel::Standard };
+            let (bad, kept) = (u.host_str() == Some("bad.test"), u.host_str() == Some("let-through.test"));
+            Site { blocked: bad.then_some(Category::Malware), malware: bad || kept, ..Site::new(level) }
+        });
+        let refusal = |url: &str, page: &str, view| menu_download_refusal(&u(url), Some(&u(page)), view, &site_for);
+        let (public, standard) = ("https://a.test/", ShieldLevel::Standard);
+        for (url, page) in [
+            ("https://b.test/a.png", public),
+            ("http://b.test/a.png", public),
+            ("blob:https://a.test/1", public),
+            ("http://127.0.0.1:8080/a.png", "http://127.0.0.1:8080/"),
+        ] {
+            assert_eq!(refusal(url, page, standard), None, "{url}");
+        }
+        for url in ["http://192.168.1.1/a.png", "http://localhost:3000/a", "https://fritz.box/a"] {
+            assert_eq!(refusal(url, public, standard).as_deref(), Some(LOCAL_NETWORK_BLOCKED), "{url}");
+        }
+        assert_eq!(menu_download_refusal(&u("http://192.168.1.1/"), None, standard, &site_for).as_deref(), Some(LOCAL_NETWORK_BLOCKED));
+        for url in ["data:image/png,x", "file:///etc/hosts", "javascript:1", "mailto:a@b.test"] {
+            assert_eq!(refusal(url, public, standard).as_deref(), Some(DOWNLOAD_ADDRESS_BLOCKED), "{url}");
+        }
+        assert_eq!(refusal("https://bad.test/a", public, standard).as_deref(), Some("bad.test is listed as malicious."));
+        let kept = u("https://let-through.test/a");
+        assert_eq!(refusal(kept.as_str(), public, standard), None);
+        assert_eq!(crate::downloads::flagged_source([Some(kept.clone())], &*site_for), Some(kept), "it waits for Keep Anyway");
+        assert_eq!(refusal("http://strict.test/a", public, standard).as_deref(), Some(HTTPS_ONLY_BLOCKED));
+        assert_eq!(refusal("http://b.test/a", "https://strict.test/", ShieldLevel::Strict).as_deref(), Some(HTTPS_ONLY_BLOCKED));
+        assert_eq!(refusal("https://b.test/a", "https://strict.test/", ShieldLevel::Strict), None);
     }
 
     #[test]
@@ -514,13 +818,164 @@ mod tests {
     }
 
     #[test]
+    fn only_the_user_replaces_the_load_the_user_waits_for() {
+        let url = Url::parse("https://a.test/").unwrap();
+        let mut load = UserLoad::default();
+        assert!(!load.refuses(Next::default()), "a page goes where it likes while no load of the user's waits");
+        load.begin(url.clone());
+        assert!(load.refuses(Next::default()) && load.refuses(Next::default()), "a script's own, however often");
+        assert!(!load.refuses(Next { own: true, ..Next::default() }) && load.waits(), "it goes on itself and still waits");
+        assert!(!load.refuses(Next { gesture: true, own: false }) && !load.waits(), "a click in the page");
+        load.begin(url.clone());
+        load.end();
+        assert!(!load.refuses(Next::default()), "once it ended the page is free again");
+        load.cover(true);
+        assert!(load.refuses(Next::default()) && load.refuses(Next { gesture: true, own: false }), "but not under the card that says why");
+        assert!(!load.refuses(Next { own: true, ..Next::default() }) && !load.waits());
+        load.cover(false);
+        assert!(!load.refuses(Next::default()));
+        load.cover(true);
+        load.begin(url);
+        load.end();
+        assert!(!load.refuses(Next::default()), "the next load takes the card away");
+    }
+
+    #[test]
+    fn a_users_load_is_told_by_its_mark_only_while_it_waits() {
+        let (url, other) = (Url::parse("https://a.test/").unwrap(), Url::parse("https://b.test/").unwrap());
+        let (typed, link) = ((url.clone(), false), (url.clone(), true));
+        let mut load = UserLoad::default();
+        assert!(load.marked(&link, &url) && !load.marked(&link, &other));
+        load.begin(url.clone());
+        assert!(load.marked(&typed, &url) && !load.marked(&typed, &other));
+        assert!(!load.refuses(Next { gesture: true, own: false }));
+        assert!(!load.marked(&typed, &url), "a click took its place");
+        load.begin(url.clone());
+        load.end();
+        assert!(!load.marked(&typed, &url), "it ended");
+    }
+
+    #[test]
+    fn a_cancelled_user_load_starts_again_a_few_times() {
+        let url = Url::parse("https://a.test/").unwrap();
+        let mut load = UserLoad::default();
+        assert_eq!(load.again(), None);
+        load.begin(url.clone());
+        for attempt in 1..=RESTARTS {
+            assert_eq!(load.again(), Some((url.clone(), attempt)));
+            assert!(load.refuses(Next::default()), "it still waits");
+        }
+        assert_eq!(load.again(), None);
+        load.begin(url.clone());
+        assert_eq!(load.again(), Some((url, 1)), "another load counts anew");
+    }
+
+    #[test]
+    fn a_users_load_is_looked_after_later_each_time_and_not_in_a_view_of_its_own() {
+        let url = Url::parse("https://a.test/").unwrap();
+        let mut load = UserLoad::default();
+        assert_eq!(load.starts_within(), None);
+        load.begin(url.clone());
+        assert_eq!(load.starts_within(), Some(0.5));
+        load.again();
+        load.again();
+        assert_eq!(load.starts_within(), Some(2.));
+        load.again();
+        assert_eq!(load.starts_within(), Some(2.));
+        load.begin_apart(url);
+        assert_eq!(load.starts_within(), None);
+    }
+
+    #[test]
+    fn a_page_that_keeps_the_users_load_back_is_left_once() {
+        let (url, other) = (Url::parse("https://a.test/").unwrap(), Url::parse("https://b.test/").unwrap());
+        let mut load = UserLoad::default();
+        assert_eq!(load.leaves(), None);
+        load.begin(url.clone());
+        assert_eq!(load.leaves(), None, "a page that goes elsewhere once is only refused");
+        load.again();
+        assert!(!load.left_for(&url));
+        assert_eq!(load.leaves(), Some(url.clone()));
+        assert!(load.left_for(&url) && !load.left_for(&other) && load.refuses(Next::default()), "the page is still refused");
+        assert_eq!(load.leaves(), None);
+        load.begin_apart(url.clone());
+        load.again();
+        assert_eq!(load.leaves(), None, "not from the new view");
+        load.begin(other.clone());
+        assert!(!load.left_for(&url), "the user loads something else");
+        load.again();
+        assert_eq!(load.leaves(), Some(other));
+        load.begin(Url::parse("file:///a.html").unwrap());
+        load.again();
+        assert_eq!(load.leaves(), None);
+    }
+
+    #[test]
     fn only_shell_loads_history_steps_and_their_redirects_are_the_users() {
         assert!(user_started(true, false, false, false, false), "a typed URL");
         assert!(user_started(false, false, true, false, false), "a history step");
         assert!(user_started(false, false, false, true, true), "a redirect of the typed URL");
         assert!(!user_started(true, true, false, false, false), "a peeked link");
+        assert!(!user_started(false, false, false, false, false), "a reload an extension asked for");
         assert!(!user_started(false, false, false, true, false), "a redirect of the page's own navigation");
         assert!(!user_started(false, false, false, false, true), "a script navigation while the user's load is pending");
+    }
+
+    #[test]
+    fn open_anyway_holds_for_one_host_and_ends_at_the_first_other() {
+        let u = |s: &str| Url::parse(s).unwrap();
+        let opened = |s: &str| OpenedAnyway::new(u(s));
+        for (allowed, hop) in [
+            ("http://192.168.1.1/", "https://192.168.1.1/"),
+            ("http://192.168.1.1/", "http://192.168.1.1:8443/login?x"),
+            ("http://192.168.1.1/", "http://3232235777/"),
+            ("http://192.168.1.1/", "http://0xc0.0xa8.1.1/"),
+            ("http://192.168.1.1/", "http://192.168.1.1./"),
+            ("http://192.168.1.1/", "http://[::ffff:192.168.1.1]/"),
+            ("http://[fd00::1]/", "http://[fd00:0:0::0:1]:81/"),
+            ("http://nas.local/", "https://NAS.local./a"),
+        ] {
+            assert!(opened(allowed).follow(&u(hop)), "{allowed} to {hop}");
+        }
+        for (allowed, hop) in [
+            ("http://192.168.1.1/", "http://192.168.1.10/"),
+            ("http://192.168.1.1/", "http://192.168.1.1.nip.io/"),
+            ("http://192.168.1.1/", "http://localhost/"),
+            ("http://nas.local/", "http://a.nas.local/"),
+            ("http://nas.local/", "http://192.168.1.1/"),
+            ("http://localhost/", "http://127.0.0.1/"),
+            ("http://192.168.1.1/", "file:///etc/hosts"),
+        ] {
+            assert!(!opened(allowed).follow(&u(hop)), "{allowed} to {hop}");
+        }
+        let mut load = opened("http://192.168.1.1/");
+        assert!(load.follow(&u("https://192.168.1.1/")) && !load.follow(&u("https://a.test/")));
+        assert!(!load.follow(&u("http://192.168.1.1/")), "nor back to the first from elsewhere");
+    }
+
+    #[test]
+    fn an_apps_localhost_link_goes_nowhere_but_this_computer() {
+        let u = |s: &str| Url::parse(s).unwrap();
+        for hop in ["http://localhost:8080/a", "https://localhost/", "http://127.0.0.1:3000/", "http://127.9.9.9/", "http://[::1]:5173/"] {
+            assert!(OpenedAnyway::this_computer().follow(&u(hop)), "{hop}");
+        }
+        for hop in [
+            "http://192.168.1.1/",
+            "http://10.0.0.2/",
+            "http://169.254.169.254/latest/",
+            "http://[fe80::1]/",
+            "http://[fd00::1]/",
+            "http://nas.local/",
+            "http://app.localhost/",
+            "http://user@localhost/",
+            "https://a.test/",
+            "file:///etc/hosts",
+        ] {
+            assert!(!OpenedAnyway::this_computer().follow(&u(hop)), "{hop}");
+        }
+        let mut load = OpenedAnyway::this_computer();
+        assert!(load.follow(&u("http://127.0.0.1/")) && !load.follow(&u("https://a.test/")));
+        assert!(!load.follow(&u("http://localhost/")), "nor back from elsewhere");
     }
 
     #[test]
@@ -695,5 +1150,24 @@ mod tests {
         for (input, source, expected) in cases {
             assert_eq!(Url::parse(input).map_or(Block, |url| decide_chromium(&url, source)), expected, "{input} {source:?}");
         }
+    }
+
+    #[test]
+    fn a_chromium_tab_shows_only_the_file_the_user_picked_and_what_lies_beside_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let [page, beside, other] = ["a/page.html", "a/frame.html", "other.html"].map(|name| {
+            let file = dir.path().join(name);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, "").unwrap();
+            Url::from_file_path(file).unwrap()
+        });
+        let web = Url::parse("https://a.test/").unwrap();
+        assert_eq!(decide_chromium_tab(&page, true, true), (FileOpen, Allow));
+        assert_eq!(decide_chromium_tab(&page, true, false), (Typed, Block));
+        assert_eq!(decide_chromium_tab(&page, false, false), (Link, Block));
+        assert_eq!(decide_chromium_tab(&web, true, true), (Typed, Allow));
+        assert!(chromium_frame_allowed(&web, Some(&page)) && chromium_frame_allowed(&web, None));
+        assert!(chromium_frame_allowed(&beside, Some(&page)));
+        assert!(!chromium_frame_allowed(&other, Some(&page)) && !chromium_frame_allowed(&beside, Some(&web)) && !chromium_frame_allowed(&beside, None));
     }
 }

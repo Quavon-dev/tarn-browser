@@ -344,12 +344,11 @@ impl TextSystem {
     pub(super) fn layout_mode_flags(
         spec: &TextInput<'_>,
         max_width: Option<f32>,
-        align: Alignment,
+        _align: Alignment,
     ) -> (bool, bool, bool) {
         let has_indented_blocks = spec.blocks.iter().any(|&b| b != crate::Block::Paragraph);
-        let fit = spec.total_fit
-            && align == Alignment::Justify
-            && justify::eligible(spec.content, spec.blocks, spec.style, spec.base());
+        // No total-fit solver is built in: such text justifies with greedy breaks.
+        let fit = false;
         let pretty = spec.pretty
             && max_width.is_some()
             && !matches!(spec.style.family, Family::Mono | Family::SystemMono);

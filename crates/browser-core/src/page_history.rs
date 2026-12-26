@@ -4,11 +4,73 @@
 //! A tab's back and forward lists as a long press on Back or Forward shows them: read from the
 //! web view when the user asks, shown once and never stored, in a private space too.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use engine::view_policy::HistoryItem;
 use serde_json::{Value, json};
 use url::Url;
+
+const SAME_DOCUMENT_VISIT_INTERVAL: Duration = Duration::from_secs(2);
+const MAX_SAME_DOCUMENT_URL: usize = 2048;
+
+/// Whether two addresses differ in more than their fragment.
+pub fn moved(from: &str, to: &Url) -> bool {
+    let bare = |mut url: Url| {
+        url.set_fragment(None);
+        url
+    };
+    Url::parse(from).ok().map(bare).as_ref() != Some(&bare(to.clone()))
+}
+
+/// Whether two addresses are of one site: the same scheme, host and port.
+pub fn same_site(a: &Url, b: &Url) -> bool {
+    (a.scheme(), a.host(), a.port_or_known_default()) == (b.scheme(), b.host(), b.port_or_known_default())
+}
+
+/// Whether the page at `shown`, the address last committed, is what a tab at `address` names, so
+/// the user may use it. A window a page opened empty has neither.
+pub fn in_place(shown: Option<&Url>, address: &str) -> bool {
+    match (shown, Url::parse(address).ok()) {
+        (Some(shown), Some(address)) => same_site(shown, &address),
+        (_, address) => address.is_none(),
+    }
+}
+
+/// The web address a tab waits for while its page still shows another one. A reload is meant for it,
+/// but an engine reloads the page it shows.
+pub fn awaited(shown: Option<&Url>, address: &str) -> Option<Url> {
+    let address = Url::parse(address).ok().filter(|u| matches!(u.scheme(), "http" | "https"))?;
+    shown.is_some_and(|shown| *shown != address).then_some(address)
+}
+
+/// Whether a title the page at `shown` gives itself names the tab at `address`. While the tab is
+/// `leaving` for another address, the page it leaves may still change its own title.
+pub fn names_tab(shown: Option<&Url>, leaving: bool, address: &str) -> bool {
+    !leaving || shown.is_none_or(|shown| !moved(address, shown))
+}
+
+/// The title of a tab at `was` whose page at `now` calls itself `title`; `None` keeps the one it
+/// has. Another page never keeps the title of the one before.
+pub fn committed_title<'a>(was: &str, now: &Url, title: &'a str) -> Option<&'a str> {
+    (!title.is_empty() || moved(was, now)).then_some(title)
+}
+
+/// Which addresses a tab's page gives itself without loading (`pushState`) count as visits. Pages
+/// rewrite their address constantly (maps, anchors, search as you type): fragment changes, very
+/// long addresses and more than one visit per tab and interval do not.
+#[derive(Default, Clone)]
+pub struct SameDocument(Option<Instant>);
+
+impl SameDocument {
+    pub fn visit(&mut self, from: &str, to: &Url, now: Instant) -> bool {
+        let due = self.0.is_none_or(|at| now.saturating_duration_since(at) >= SAME_DOCUMENT_VISIT_INTERVAL);
+        let visit = due && to.as_str().len() <= MAX_SAME_DOCUMENT_URL && moved(from, to);
+        if visit {
+            self.0 = Some(now);
+        }
+        visit
+    }
+}
 
 /// The most pages a list shows, nearest first.
 pub const MAX_SHOWN: usize = 15;
@@ -165,6 +227,47 @@ mod tests {
 
     fn item(url: &str, title: &str) -> HistoryItem {
         HistoryItem { url: Url::parse(url).unwrap(), title: title.to_owned() }
+    }
+
+    #[test]
+    fn a_page_the_tab_leaves_does_not_name_the_next_one() {
+        let url = |u: &str| Url::parse(u).unwrap();
+        let shown = url("https://a.test/");
+        assert!(!names_tab(Some(&shown), true, "https://b.test/"));
+        assert!(!names_tab(Some(&shown), true, "https://a.test/next"));
+        assert!(names_tab(Some(&shown), true, "https://a.test/#part") && names_tab(Some(&shown), false, "https://a.test/next"));
+        assert!(names_tab(None, true, "https://b.test/"), "the tab's first page");
+        assert_eq!(committed_title("https://a.test/", &url("https://b.test/"), ""), Some(""));
+        assert_eq!(committed_title("https://a.test/", &url("https://a.test/#b"), ""), None);
+        assert_eq!(committed_title("https://a.test/", &url("https://b.test/"), "B"), Some("B"));
+    }
+
+    #[test]
+    fn a_page_is_in_place_only_on_the_site_the_tab_names() {
+        let shown = Url::parse("https://a.test/x").unwrap();
+        assert!(in_place(Some(&shown), "https://a.test:443/y") && in_place(None, ""));
+        assert!(!in_place(Some(&shown), "http://a.test/x") && !in_place(None, "https://a.test/") && !in_place(Some(&shown), "https://b.a.test/x"));
+    }
+
+    #[test]
+    fn a_reload_is_meant_for_the_address_the_tab_waits_for() {
+        let shown = Url::parse("https://a.test/x").unwrap();
+        assert_eq!(awaited(Some(&shown), "https://b.test/"), Url::parse("https://b.test/").ok());
+        assert!(awaited(Some(&shown), "https://a.test:443/x").is_none(), "the page it shows");
+        assert!(awaited(None, "https://b.test/").is_none(), "no page yet");
+        assert!(awaited(Some(&shown), "file:///tmp/a.html").is_none() && awaited(Some(&shown), "").is_none());
+    }
+
+    #[test]
+    fn addresses_a_page_gives_itself_are_visits_within_limits() {
+        let (mut page, now) = (SameDocument::default(), Instant::now());
+        let url = |path: &str| Url::parse(&format!("https://a.test/{path}")).unwrap();
+        assert!(!page.visit("https://a.test/#top", &url("#h1"), now), "a fragment");
+        assert!(!page.visit("https://a.test/", &url(&"x".repeat(MAX_SAME_DOCUMENT_URL)), now), "a long address");
+        assert!(page.visit("https://a.test/", &url("pushed"), now));
+        assert!(!page.visit("https://a.test/pushed", &url("flood"), now + Duration::from_secs(1)));
+        assert!(page.visit("https://a.test/flood", &url("later"), now + SAME_DOCUMENT_VISIT_INTERVAL));
+        assert!(moved("not an address", &url("")));
     }
 
     #[test]

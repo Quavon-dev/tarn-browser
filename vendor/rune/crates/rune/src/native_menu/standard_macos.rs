@@ -169,8 +169,9 @@ fn press(view: &NSView, item: &Standard, window: Option<&NSWindow>) {
     let key = if item.shift { item.key.to_ascii_uppercase() } else { item.key };
     let chars = NSString::from_str(&key.to_string());
     let time = NSProcessInfo::processInfo().systemUptime();
+    let key_code = crate::shortcuts::key_code(item.key).unwrap_or(item.key_code);
     let event = |kind, flags| NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
-        kind, NSPoint::new(0.0, 0.0), flags, time, number, None, &chars, &chars, false, item.key_code);
+        kind, NSPoint::new(0.0, 0.0), flags, time, number, None, &chars, &chars, false, key_code);
     let mut flags = NSEventModifierFlags::Command;
     if item.shift { flags |= NSEventModifierFlags::Shift; }
     if let Some(down) = event(NSEventType::KeyDown, flags) { view.keyDown(&down); }

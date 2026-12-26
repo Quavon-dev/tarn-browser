@@ -33,7 +33,7 @@ use crate::browser::{Browser, CommandMode, TabKey, now, tab_host};
 use crate::peek::{popup_options, remove_after_exit};
 use crate::prefs::Pref;
 use crate::settings::thousands;
-use crate::sidebar::{SIDEBAR_MARGIN, site_icon};
+use crate::sidebar::site_icon;
 
 const CARD_WIDTH: f32 = 380.;
 const SEARCH_HEIGHT: f32 = 44.;
@@ -156,6 +156,7 @@ enum Cmd {
     NewFolder,
     ToggleBookmark(TabKey),
     CopyLink(String),
+    RetryDownload(Download),
     RemoveDownload(Id),
     RemoveHistory(String),
 }

@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use engine::Event;
 use engine::tarn_ext::{FrameId, FrameNav, PageKind, World, WorldScripts};
 use shield::ShieldLevel;
 use store::{Id, InstalledExtension, Store};
@@ -957,6 +958,17 @@ impl<P, I: Clone> Runtime<P, I> {
                 icon: l.icon.clone(),
             })
             .collect()
+    }
+}
+
+/// What an event of the shell's download manager says of a download, for `Runtime::download_changed`:
+/// its id, its state and, once complete, its file's name.
+pub fn download_change(event: &Event) -> Option<(u64, &'static str, Option<String>)> {
+    match event {
+        Event::DownloadProgress { id, .. } => Some((*id, "in_progress", None)),
+        Event::DownloadFinished { id, path, .. } => Some((*id, "complete", path.file_name().map(|n| n.to_string_lossy().into_owned()))),
+        Event::DownloadFailed { id: Some(id), .. } | Event::DownloadCancelled(id) => Some((*id, "interrupted", None)),
+        _ => None,
     }
 }
 

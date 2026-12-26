@@ -6,6 +6,7 @@ use std::sync::{Arc, PoisonError, RwLock};
 
 use browser_core::backdrop::Scene;
 use browser_core::effects::Style;
+use browser_core::floating::{self, Floating};
 use browser_core::theme::{self, Behind, DrawnGlass, GlassInk, GlassPopup, Scheme, SystemGlass, Tokens};
 pub use browser_core::type_scale;
 use gpui::{Background, BoxShadow, FontWeight, Rgba, SharedString, linear_color_stop, linear_gradient, point, px, rgb, rgba};
@@ -40,17 +41,7 @@ pub const SYSTEM_FONT: &str = ".SystemUIFont";
 
 pub use browser_core::prefs::ACCENTS;
 
-/// Profile colours, stored by name in `Profile.color`.
-pub const PROFILE_COLORS: [(&str, u32); 8] = [
-    ("graphite", 0x8e8e93),
-    ("green", 0x30d158),
-    ("blue", 0x0a84ff),
-    ("indigo", 0x5e5ce6),
-    ("orange", 0xff9f0a),
-    ("pink", 0xff375f),
-    ("red", 0xff453a),
-    ("vermilion", 0xff6a3d),
-];
+pub use browser_core::space_card::PROFILE_COLORS;
 
 /// The active theme's tokens, shared by every window on the main thread.
 static TOKENS: RwLock<Tokens> = RwLock::new(Tokens::DARK);
@@ -69,13 +60,15 @@ const MONOGRAM: [u32; 10] = [0xff453a, 0xff9f0a, 0xe6b800, 0x30d158, 0x40c8e0, 0
 
 static LIQUID: AtomicU32 = AtomicU32::new(u32::MAX);
 static LIQUID_CLEAR: AtomicBool = AtomicBool::new(false);
+static FLOATING: RwLock<Option<[Floating; 2]>> = RwLock::new(None);
+static MATCHED: AtomicBool = AtomicBool::new(true);
 static DRAWN: RwLock<Option<(u8, [DrawnGlass; 2])>> = RwLock::new(None);
 
 thread_local! {
     static INK: std::cell::Cell<Option<GlassInk>> = const { std::cell::Cell::new(None) };
 }
 
-fn glass_ink() -> Option<GlassInk> {
+pub(crate) fn glass_ink() -> Option<GlassInk> {
     INK.get().filter(|ink| !ink.opaque)
 }
 
@@ -109,6 +102,7 @@ impl Theme {
         ACCENT_TEXT.store(tokens.accent_text(), Ordering::Relaxed);
         CHIP_FILL.store(browser_core::theme::secure_fill(&tokens, scheme == Scheme::Light, |t| t.panel_nav), Ordering::Relaxed);
         SURFACE_FILL.store(browser_core::theme::secure_fill(&tokens, scheme == Scheme::Light, |t| t.surface), Ordering::Relaxed);
+        *FLOATING.write().unwrap_or_else(PoisonError::into_inner) = Some([true, false].map(|m| Floating::of(&tokens, scheme == Scheme::Light, m)));
         *FONT.write().unwrap_or_else(PoisonError::into_inner) = font.map(SharedString::from);
         LIGHT.store(scheme == Scheme::Light, Ordering::Relaxed);
         Theme::set_drawn_glass(Theme::drawn_clearness());
@@ -135,7 +129,8 @@ impl Theme {
         COMPACT.store(on, Ordering::Relaxed);
     }
     pub fn tab_row() -> f32 {
-        TAB_ROW[usize::from(COMPACT.load(Ordering::Relaxed))]
+        let row = TAB_ROW[usize::from(COMPACT.load(Ordering::Relaxed))];
+        if Theme::floats() { row + 6. } else { row }
     }
     pub fn row_gap() -> f32 {
         ROW_GAP[usize::from(COMPACT.load(Ordering::Relaxed))]
@@ -150,6 +145,71 @@ impl Theme {
     /// Liquid Glass's clearness, 0 to 100, while it is on.
     pub fn liquid() -> Option<u8> {
         u8::try_from(LIQUID.load(Ordering::Relaxed)).ok().filter(|v| *v <= 100)
+    }
+    /// Whether the chrome floats as rounded cards: on the system's glass, and on Windows on Tarn's own.
+    pub fn floats() -> bool {
+        Self::liquid().is_some() || cfg!(windows) && Self::drawn_clearness().is_some()
+    }
+    /// `floats` on glass Tarn draws itself.
+    pub fn floats_drawn() -> bool {
+        Self::floats() && Self::liquid().is_none()
+    }
+    /// The colours of the chrome that floats over a page (`browser_core::floating`).
+    pub fn floating() -> Floating {
+        let matched = MATCHED.load(Ordering::Relaxed);
+        FLOATING.read().unwrap_or_else(PoisonError::into_inner).map_or_else(|| Floating::of(&Tokens::DARK, false, matched), |f| f[usize::from(!matched)])
+    }
+    /// `fill` of the floating chrome as thin as the system's glass beneath it allows.
+    pub fn over_system_glass(fill: Rgba) -> Rgba {
+        match Theme::liquid_clear() {
+            true => fill,
+            false => {
+                #[cfg(target_os = "macos")]
+                let macos = Some(engine::macos_version());
+                #[cfg(not(target_os = "macos"))]
+                let macos = None;
+                let light = Self::is_light();
+                rgba(Self::floating().over_system_glass(pack(fill), &Self::tokens(), floating::system_glass_over(light, macos), light))
+            }
+        }
+    }
+    /// Whether the page beneath the floating chrome is as light or as dark as the theme.
+    pub fn set_matched(on: bool) {
+        MATCHED.store(on, Ordering::Relaxed);
+    }
+    /// `fill` over a page as clear as the theme's glass while the fixed colours `inks` read on it.
+    pub fn hiding(fill: Rgba, inks: &[Rgba]) -> Rgba {
+        let inks: Vec<u32> = inks.iter().map(|c| pack(*c)).collect();
+        rgba(floating::hiding(pack(fill), floating::wanted(&Self::tokens(), MATCHED.load(Ordering::Relaxed)), &inks))
+    }
+    /// `hiding` that keeps `inks` readable under each of `tints` too, and takes Tarn's `own`
+    /// where they cannot read on `fill`.
+    pub fn guarded(fill: Rgba, own: fn(&Tokens) -> u32, inks: &[Rgba], tints: &[Rgba]) -> Rgba {
+        let [inks, tints] = [inks, tints].map(|all| all.iter().map(|c| pack(*c)).collect::<Vec<u32>>());
+        rgba(floating::guarded(pack(fill), own(Secure::base()), floating::wanted(&Self::tokens(), MATCHED.load(Ordering::Relaxed)), &inks, &tints))
+    }
+    /// The text colours on `floating`'s glass, or Tarn's own for `secure` UI. Security colours stay
+    /// the scheme's own.
+    pub fn floating_ink(secure: bool) -> GlassInk {
+        let f = Self::floating();
+        let (text, muted) = if secure { (pack(Secure::text()), pack(Secure::muted())) } else { (f.text, f.muted) };
+        GlassInk {
+            text,
+            muted,
+            faint: muted,
+            accent_text: pack(Self::accent_text()),
+            hairline: pack(if secure { Secure::hairline() } else { Self::hairline() }),
+            ring: pack(if secure { Secure::ring() } else { Self::ring() }),
+            warning: pack(Secure::warning()),
+            danger: pack(Secure::danger()),
+            success: pack(Secure::success()),
+            shield_raised: pack(Secure::shield_raised()),
+            opaque: false,
+        }
+    }
+    /// A flat fill on glass, as strong as `share` of the text over it.
+    pub fn flat(share: f32) -> Rgba {
+        Rgba { a: share, ..Theme::text() }
     }
     /// Liquid Glass in the system's clear style.
     pub fn liquid_clear() -> bool {
@@ -251,7 +311,7 @@ impl Theme {
         get(|t| rgba(t.sidebar_edge))
     }
     pub fn space_label() -> Rgba {
-        get(|t| rgba(t.space_label))
+        if glass_ink().is_some() { Self::muted() } else { get(|t| rgba(t.space_label)) }
     }
     pub fn surface() -> Rgba {
         get(|t| rgba(t.surface))
@@ -290,7 +350,7 @@ impl Theme {
         get(|t| rgba(t.hover))
     }
     pub fn selected() -> Rgba {
-        get(|t| rgba(t.selected))
+        if glass_ink().is_some() { rgba(Self::floating().selected) } else { get(|t| rgba(t.selected)) }
     }
     pub fn lifted() -> Rgba {
         rgba(browser_core::theme::lifted(&Self::tokens(), Self::is_light()))
@@ -390,7 +450,8 @@ impl Theme {
         get(|t| t.radius[0])
     }
     pub fn radius_row() -> f32 {
-        get(|t| t.radius[1])
+        let radius = get(|t| t.radius[1]);
+        if Theme::floats() { radius * 1.12 } else { radius }
     }
     pub fn radius_group() -> f32 {
         get(|t| t.radius[2])
@@ -406,6 +467,10 @@ impl Theme {
     }
     pub fn radius_card() -> f32 {
         get(|t| t.radius[5])
+    }
+    /// A floating sheet's corner, `radius` in Tarn's own themes, as round as this theme's cards.
+    pub fn radius_sheet(radius: f32) -> f32 {
+        radius * Theme::radius_card() / browser_core::theme::Tokens::DARK.radius[5]
     }
     /// A control's corner at `height`: the theme's `control_radius`, so `PILL` gives a capsule.
     pub fn radius_control(height: f32) -> f32 {
@@ -479,8 +544,21 @@ impl Elevation {
 
     pub fn shadow(self) -> Vec<BoxShadow> {
         let (y, blur) = self.offset_blur();
-        Theme::elevation(y, blur)
+        if Theme::floats_drawn() { halo(blur) } else { Theme::elevation(y, blur) }
     }
+}
+
+/// `Theme::elevation` as rings outside a see-through card, under which a soft shadow would show as a grey stain.
+pub(crate) fn halo(blur: f32) -> Vec<BoxShadow> {
+    const RINGS: usize = 12;
+    let (reach, strength) = (4. + 1.5 * blur, 0.2 * Theme::tokens().shadow);
+    let ring = |n: usize| BoxShadow {
+        color: Rgba { a: strength * (2 * (RINGS - n) + 1) as f32 / (RINGS * RINGS) as f32, ..Theme::scrim(0.) }.into(),
+        offset: Default::default(),
+        blur_radius: px(0.),
+        spread_radius: px(reach * n as f32 / RINGS as f32),
+    };
+    (1..=RINGS).map(ring).collect()
 }
 
 /// Colours of security UI: the origin chip, "Not Secure", the private chip, the Shield level,
@@ -526,6 +604,9 @@ impl Secure {
     /// Tarn's own accent, for the default button of a prompt.
     pub fn accent() -> Rgba {
         rgba(Self::base().accent)
+    }
+    pub fn accent_text() -> Rgba {
+        rgba(Self::base().accent_text())
     }
     pub fn hover() -> Rgba {
         rgba(Self::base().hover)

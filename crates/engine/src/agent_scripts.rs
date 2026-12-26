@@ -14,6 +14,14 @@ use base64::Engine as _;
 use crate::handover::js_string;
 
 pub const MAX_ELEMENTS: usize = 400;
+/// How long a page must stay unchanged before what an action did is read.
+const QUIET_MS: u32 = 150;
+/// A page that never stays quiet, such as one with an animation, is read this long after it loaded.
+const RESTLESS_MS: u32 = 1000;
+const MAX_SHOWN_CHARS: usize = 1_000_000;
+/// The most of one name, title or address a snapshot hands over; the core cuts it to its own limit
+/// once secrets in it are hidden (`browser_core::agent::snapshot::clip`).
+const MAX_PIECE_CHARS: usize = 8192;
 
 /// Whether a page-started main-frame navigation of an agent's tab may go to a URL; a refused one
 /// is cancelled before any request and reported as `Event::AgentHeld`.
@@ -49,6 +57,8 @@ pub enum Act<'a> {
     },
     /// Submit the form of a field the agent already typed into, after the user allowed it.
     Submit,
+    /// Put a secret the agent cannot read into a text field, which then counts as a secret field.
+    Paste(&'a str),
     /// Click at, or with `to` drag from, a point of the tab's latest screenshot, `width` pixels
     /// wide and taken of the document `doc`.
     Point {
@@ -71,6 +81,13 @@ pub enum AgentScript<'a> {
     Snapshot {
         signed_in: bool,
     },
+    /// A `Snapshot` once the page has loaded and stayed unchanged for a moment, at most `ms` later;
+    /// with `change`, once it changed since the last snapshot, or "same" when it did not.
+    Look {
+        signed_in: bool,
+        change: bool,
+        ms: u32,
+    },
     /// `target` 0 is the focused element, or the page for `Scroll`.
     Act {
         target: u32,
@@ -80,12 +97,14 @@ pub enum AgentScript<'a> {
         /// The user chose Allow All for the session: nothing asks.
         trusted: bool,
     },
-    /// Answers "1" once the document has loaded and, when given, shows `text`.
+    /// Answers "1" once the document has loaded and, when given, shows `text`, then followed by the
+    /// page's text around it, so the core can tell a match inside a secret.
     Wait {
         text: Option<&'a str>,
     },
-    /// Answers "1:" while a password, payment or one-time-code field holds a value, else "0:",
-    /// followed by a token of the document, which a new document does not share, and of its
+    /// Answers "1:" while a password, payment or one-time-code field holds a value, "2:" when the
+    /// page shows more text than `MAX_SHOWN_CHARS`, else "0:", followed by the text the page shows,
+    /// `\u{3}` and a token of the document, which a new document does not share, and of its
     /// viewport size and scroll position.
     Sensitive {
         signed_in: bool,
@@ -96,15 +115,22 @@ const COMMON: &str = r"const st = window.__tarnAgent || (window.__tarnAgent = { 
 st.secret = st.secret || new WeakSet();
 st.password = st.password || new WeakSet();
 st.filled = st.filled || new WeakMap();
+st.pasted = st.pasted || new WeakSet();
 if (!st.hiding) { st.hiding = true; addEventListener('pagehide', () => { st.doc = Math.random().toString(36).slice(2) + Date.now().toString(36); }, true); }
 if (st.moves === undefined) { st.moves = 0; st.moved = () => { st.moves++; }; st.watched = new WeakSet(); st.seen = 0; addEventListener('resize', st.moved); }
+if (!st.observer) {
+    st.count = st.changed = 0;
+    st.observer = new MutationObserver(() => { st.count++; st.changed = performance.now(); });
+    addEventListener('beforeunload', () => { st.leaving = performance.now(); });
+}
 const shadowRoots = [];
-const watch = root => { if (!st.watched.has(root)) { st.watched.add(root); st.seen++; root.addEventListener('scroll', st.moved, true); } for (const host of root.querySelectorAll('*')) if (host.shadowRoot) { shadowRoots.push(host.shadowRoot); watch(host.shadowRoot); } };
+const watch = root => { if (!st.watched.has(root)) { st.watched.add(root); st.seen++; st.observer.observe(root, { subtree: true, childList: true, characterData: true, attributeFilter: ['aria-expanded', 'aria-hidden', 'class', 'disabled', 'hidden', 'open'] }); root.addEventListener('scroll', st.moved, true); } for (const host of root.querySelectorAll('*')) if (host.shadowRoot) { shadowRoots.push(host.shadowRoot); watch(host.shadowRoot); } };
 watch(document);
 const sensitive = el => {
-    if (!el || !/^(input|select)$/.test(el.localName)) return false;
+    if (!el) return false;
     if (el.type === 'password') st.password.add(el);
     if (st.secret.has(el)) return true;
+    if (!/^(input|select)$/.test(el.localName)) return false;
     const auto = el.getAttribute('autocomplete') || '', named = (el.getAttribute('name') || '') + ' ' + el.id;
     const password = el.type === 'password' || /(^|\s)(current|new)-password/i.test(auto) || /pass|pwd/i.test(named);
     const hit = password || /(^|\s)(cc-|one-time-code)/i.test(auto) || /cvc|cvv|otp/i.test(named);
@@ -129,22 +155,41 @@ const filledSensitive = (also) => {
     return seen;
 };";
 
+const LOOK: &str = r"const since = performance.now(), looked = st.looked;
+let first;
+await new Promise(done => {
+    const step = () => {
+        const now = performance.now(), waited = now - since, leaving = st.leaving !== undefined && now - st.leaving < 1500;
+        if (document.readyState === 'complete' && st.loaded === undefined) st.loaded = now;
+        const ready = st.loaded !== undefined && !leaving && (!change || st.count !== looked);
+        if (ready && first === undefined) first = now;
+        if (waited >= MS || (ready && (now - Math.max(since, st.changed) >= QUIET || now - first >= RESTLESS))) done();
+        else setTimeout(step, 50);
+    };
+    step();
+});
+if (change && st.count === looked) return 'same';
+const unloading = st.leaving !== undefined && performance.now() - st.leaving < 10000 ? '\u0005' : '';";
+
 const SNAPSHOT: &str = r"st.map = new Map();
+st.looked = st.count;
 st.ids = st.ids || new WeakMap();
 const SEL = 'a[href],button,input:not([type=hidden]),select,textarea,summary,[contenteditable=true],[contenteditable=\x22\x22],[role=button],[role=link],[role=checkbox],[role=radio],[role=tab],[role=menuitem],[role=option],[role=switch],[role=combobox],[role=textbox],[role=searchbox],[onclick],[tabindex]:not([tabindex=\x22-1\x22])';
 const found = [];
 const walk = root => { for (const el of root.querySelectorAll(SEL)) found.push(el); for (const host of root.querySelectorAll('*')) if (host.shadowRoot) walk(host.shadowRoot); };
 walk(document);
 const onScreen = el => { const r = el.getBoundingClientRect(); return r.bottom >= 0 && r.top <= innerHeight && r.right >= 0 && r.left <= innerWidth; };
-found.sort((a, b) => onScreen(b) - onScreen(a));
-const clean = (s, n) => (s || '').replace(/[\u0000-\u001f\u007f\u200b-\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n);
+const near = [], far = [];
+for (const el of found) (onScreen(el) ? near : far).push(el);
+const tidy = s => (s || '').replace(/[\u0000-\u001f\u007f\u200b-\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, ' ').replace(/\s+/g, ' ').trim();
+const clean = (s, n) => { const t = tidy(s); return t.length <= n ? t : '\u0002' + n + '\u0003' + t.slice(0, PIECE) + '\u0004'; };
 const roles = { a: 'link', button: 'button', select: 'combobox', textarea: 'textbox', summary: 'button' };
 const inputRoles = { checkbox: 'checkbox', radio: 'radio', submit: 'button', button: 'button', reset: 'button', image: 'button', range: 'slider', file: 'file' };
 const roleOf = el => el.getAttribute('role') || roles[el.localName] || (el.localName === 'input' ? (inputRoles[el.type] || 'textbox') : (el.isContentEditable ? 'textbox' : 'clickable'));
 const nameOf = el => clean(el.getAttribute('aria-label') || (el.labels && el.labels[0] && el.labels[0].innerText) || el.getAttribute('placeholder') || el.getAttribute('title') || el.getAttribute('alt') || (el.localName === 'input' && /^(submit|button|reset)$/.test(el.type) && !sensitive(el) ? el.value : '') || (signedIn && (el.isContentEditable || el.localName === 'textarea' || /^(textbox|searchbox|combobox)$/.test(el.getAttribute('role') || '')) ? '' : el.innerText || el.textContent), 120);
 const lines = ['Document: ' + st.doc, 'Address: ' + location.href, 'Title: ' + clean(document.title, 200), 'Scrolled: ' + Math.round(scrollY) + ' of ' + Math.max(0, document.documentElement.scrollHeight - innerHeight), 'Elements:'];
 let n = 0;
-for (const el of found) {
+for (const el of near.concat(far)) {
     if (n >= MAX) { lines.push('[more elements not listed; scroll and snapshot again]'); break; }
     const r = el.getBoundingClientRect();
     if (r.width <= 0 || r.height <= 0 || (el.checkVisibility && !el.checkVisibility({ visibilityProperty: true }))) continue;
@@ -168,6 +213,22 @@ for (const el of found) {
 if (filledSensitive()) lines.push('Note: a password or payment field holds a value; Tarn asks the user before any click, submit or Enter here.');
 return lines.join('\n');";
 
+/// `shown`: the text a screenshot would show, with each field's label next to its value, or null
+/// when it is too long to check.
+const SHOWN: &str = r"const parts = [];
+const read = root => {
+    for (const el of root.body ? [root.body] : root.children) if (!/^(style|script|template)$/.test(el.localName)) parts.push(typeof el.innerText === 'string' ? el.innerText : el.textContent || '');
+    for (const el of root.querySelectorAll('input:not([type=hidden]),textarea,svg')) {
+        if (el.localName === 'svg') parts.push(el.textContent || '');
+        else parts.push([el.labels && el.labels[0] ? el.labels[0].innerText : '', el.getAttribute('aria-label') || '', el.placeholder || '', el.value || ''].join(' '));
+    }
+    for (const host of root.querySelectorAll('*')) if (host.shadowRoot) read(host.shadowRoot);
+    for (const frame of root.querySelectorAll('iframe,frame')) { try { if (frame.contentDocument) read(frame.contentDocument); } catch (e) {} }
+};
+read(document);
+const joined = parts.join('\n');
+const shown = joined.length > LIMIT ? null : joined;";
+
 const ACT: &str = r"const asked = st.typed && st.typed.deref();
 const el = act.kind === 'point' || act.kind === 'fill' ? document.documentElement : target === 0 ? (confirmed ? asked : (document.activeElement || document.body)) : (st.map.get(target) && st.map.get(target).deref());
 if (!el || !el.isConnected || (act.kind !== 'point' && act.kind !== 'fill' && target === 0 && confirmed && el !== document.activeElement)) return 'stale';
@@ -182,7 +243,7 @@ const setValue = (el, value, ours) => {
     const proto = el.localName === 'textarea' ? HTMLTextAreaElement.prototype : el.localName === 'select' ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
     Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, value);
     const set = el.value;
-    if (ours) st.filled.set(el, set);
+    if (ours) { st.filled.set(el, set); st.pasted.delete(el); }
     el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
     el.dispatchEvent(new Event('change', { bubbles: true }));
 };
@@ -254,6 +315,18 @@ const run = () => { switch (act.kind) {
         if (act.submit && !submit(el)) { fire(el, 'keydown', { key: 'Enter', code: 'Enter' }); fire(el, 'keyup', { key: 'Enter', code: 'Enter' }); }
         return 'ok';
     }
+    case 'paste': {
+        if (sensitive(el) && st.password.has(el)) return 'refused:password';
+        if (!editable(el) || el.isContentEditable || el.localName === 'textarea' || el.readOnly || el.disabled) return 'error:not a one-line text field, the only kind Tarn pastes a secret into';
+        el.scrollIntoView({ block: 'center' });
+        flash(el);
+        el.focus();
+        if (sensitive(el) && st.password.has(el)) return 'refused:password';
+        st.secret.add(el);
+        st.pasted.add(el);
+        setValue(el, act.text, false);
+        return 'ok';
+    }
     case 'submit': {
         const typed = st.typed && st.typed.deref();
         if (!typed || !typed.isConnected || typed !== el) return 'stale';
@@ -279,6 +352,7 @@ const run = () => { switch (act.kind) {
         if (toggles && guard(submitter(el))) return ask();
         if ((!plain || (ch && !editable(el))) && guard(false)) return ask();
         if (sensitive(el) && st.password.has(el) && (key === 'Backspace' || key === 'Delete' || ch)) return 'refused:password';
+        if (st.pasted.has(el) && (key === 'Backspace' || key === 'Delete' || ch)) return 'error:the field holds a pasted secret, which can only be replaced as a whole; use type or paste';
         const code = ch === ' ' ? 'Space' : ch ? (/^[a-z]$/i.test(ch) ? 'Key' + ch.toUpperCase() : /^\d$/.test(ch) ? 'Digit' + ch : '') : key;
         const init = { key: ch || key, code, ctrlKey: act.ctrl, altKey: act.alt, shiftKey: act.shift, metaKey: act.meta };
         const splice = (text, step) => {
@@ -384,7 +458,13 @@ return out;";
 impl AgentScript<'_> {
     pub fn source(&self) -> String {
         match self {
-            AgentScript::Snapshot { signed_in } => format!("const MAX = {MAX_ELEMENTS}, signedIn = {signed_in};\n{COMMON}\n{SNAPSHOT}"),
+            AgentScript::Snapshot { signed_in } => {
+                format!("const MAX = {MAX_ELEMENTS}, signedIn = {signed_in};\nconst PIECE = {MAX_PIECE_CHARS};\n{COMMON}\n{SNAPSHOT}")
+            }
+            AgentScript::Look { signed_in, change, ms } => format!(
+                "const MAX = {MAX_ELEMENTS}, signedIn = {signed_in}, change = {change};\nconst PIECE = {MAX_PIECE_CHARS}, MS = {ms}, QUIET = {QUIET_MS}, RESTLESS = {RESTLESS_MS};\n{COMMON}\n{LOOK}\n{}",
+                SNAPSHOT.replacen("return lines", "return unloading + lines", 1)
+            ),
             AgentScript::Act { target, act, confirmed, submits, trusted } => {
                 let act = match act {
                     Act::Click => "{ kind: 'click' }".to_string(),
@@ -399,6 +479,7 @@ impl AgentScript<'_> {
                         format!("{{ kind: 'fill', fields: [{}], submit: {submit} }}", fields.join(", "))
                     }
                     Act::Scroll { down } => format!("{{ kind: 'scroll', down: {down} }}"),
+                    Act::Paste(text) => format!("{{ kind: 'paste', text: {} }}", js_string(text)),
                     Act::Submit => "{ kind: 'submit' }".to_string(),
                     Act::Point { x, y, to, width, doc } => {
                         let to = to.map_or("null".to_string(), |(x, y)| format!("[{x}, {y}]"));
@@ -411,10 +492,10 @@ impl AgentScript<'_> {
                 format!("const target = {target}, confirmed = {confirmed}, submits = {submits}, trusted = {trusted}, act = {act};\n{COMMON}\n{ACT}")
             }
             AgentScript::Sensitive { signed_in } => format!(
-                "const signedIn = {signed_in};\n{COMMON}\nreturn (filledSensitive(signedIn && userField) || (signedIn && foreignFrame()) ? '1:' : '0:') + st.doc + '|' + VIEW();"
+                "const signedIn = {signed_in}, LIMIT = {MAX_SHOWN_CHARS};\n{COMMON}\n{SHOWN}\nreturn (filledSensitive(signedIn && userField) || (signedIn && foreignFrame()) ? '1:' : shown === null ? '2:' : '0:' + shown + '\\u0003') + st.doc + '|' + VIEW();"
             ),
             AgentScript::Wait { text } => format!(
-                "const want = {};\nreturn document.readyState === 'complete' && (!want || (document.body && document.body.innerText.includes(want))) ? '1' : '';",
+                "const want = {};\nif (document.readyState !== 'complete') return '';\nif (!want) return '1';\nconst text = document.body ? document.body.innerText : '', at = text.indexOf(want);\nreturn at < 0 ? '' : '1' + text.slice(Math.max(0, at - 100000), at + 100000);",
                 text.map_or("null".to_string(), js_string)
             ),
         }

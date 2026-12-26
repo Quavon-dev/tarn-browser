@@ -14,6 +14,7 @@ use browser_core::ai_features::{self, AiFeature};
 use browser_core::assistant::links::{self, LinkAction};
 use browser_core::assistant::{self as chat, ChatView, Effect, Event, Origin, Pill, Session, commands};
 use browser_core::browse::{self, Browse};
+use browser_core::calendar::{self, Access};
 use browser_core::voice::{Act, Heard, Voice};
 use engine::HiddenStep;
 use rune::{NativeView, Tx};
@@ -21,15 +22,13 @@ use url::Url;
 
 use super::*;
 use crate::assistant::provider::{Answer, provider, setup_notice};
+use crate::hidden::Hidden;
 use crate::web::Msg;
 
 /// How long the closing column stays drawn while it slides away.
 const CLOSING: Duration = Duration::from_millis(260);
 /// Streamed text reaches the chat about once a frame.
 const FRAME: Duration = Duration::from_millis(16);
-/// A hidden page's size, so it lays out as in a window.
-const HIDDEN: (f64, f64) = (1280.0, 800.0);
-
 /// What a page answered for the assistant.
 pub enum Read {
     Pill {
@@ -42,6 +41,11 @@ pub enum Read {
         url: String,
         text: String,
         command: Option<String>,
+    },
+    /// The page of a link preview, for Summarise (S39).
+    Summary {
+        origin: Origin,
+        pill: Pill,
     },
     Inserted(bool),
     /// From Browse for Me's hidden page, with the number of the page it is about.
@@ -80,8 +84,10 @@ struct Browsing {
     deadline: Instant,
     committed: bool,
     reading: bool,
-    view: Option<engine::WebView>,
-    data: Rc<engine::DataStore>,
+    view: Option<Hidden>,
+    data: Rc<crate::native::DataStore>,
+    /// The page to load once Chromium has the run's store open.
+    waits: Option<Url>,
 }
 
 pub enum Proposal {
@@ -106,6 +112,8 @@ pub struct Assistant {
     /// What to set up in Settings before a question can be sent.
     pub connect: Option<&'static str>,
     asking: Option<Asking>,
+    /// Today's events of the profile that asked for them, until the user picks one (S36).
+    events: Option<(Id, Receiver<Vec<calendar::Event>>)>,
     parsed: RefCell<HashMap<usize, Parsed>>,
     /// The saved chats show in place of the chat.
     pub chats: bool,
@@ -133,6 +141,7 @@ impl Default for Assistant {
             run: None,
             connect: None,
             asking: None,
+            events: None,
             parsed: RefCell::default(),
             chats: false,
             search: TextEdit::new(""),
@@ -199,7 +208,7 @@ impl State {
     }
 
     /// The profile shown as the assistant sees it, and whether its AI switch is on.
-    fn chat_origin(&self) -> Option<(Origin, bool)> {
+    pub fn chat_origin(&self) -> Option<(Origin, bool)> {
         let origin = self.origin_of(None)?;
         Some((origin, self.ai_on(origin.profile)))
     }
@@ -215,11 +224,6 @@ impl State {
     }
 
     /// The Shield level each address has in `profile`; Lockdown when it is not open.
-    fn level_in(&self, profile: Id) -> impl Fn(&Url) -> ShieldLevel + use<> {
-        let core = self.core.clone();
-        move |u: &Url| core.level(false, profile, Some(u)).unwrap_or(ShieldLevel::Lockdown)
-    }
-
     /// Turns a profile's assistant on or off; off ends its chat.
     pub fn set_profile_ai(&mut self, profile: Id, on: bool) {
         if self.core.disk.set_profile_ai(profile, on).is_err() {
@@ -263,9 +267,11 @@ impl State {
             }
             self.sync_session();
             self.assistant.focus = Some("assistant-input");
+            self.keys_go_beside();
         } else if self.assistant.open {
             self.assistant.closed_at = Some(Instant::now());
             self.voice_release();
+            self.give_keys_back();
         }
         self.assistant.open = open;
     }
@@ -290,14 +296,15 @@ impl State {
             self.assistant.closed_at = None;
             changed = true;
         }
-        changed |= self.poll_voice() | self.poll_proposal(tx);
+        changed |= self.poll_voice() | self.poll_proposal(tx) | self.poll_events(tx);
         if self.assistant.browsing.as_ref().is_some_and(|b| Instant::now() >= b.deadline) {
             self.browse_skipped();
             changed = true;
         }
+        self.browse_open();
         let a = &self.assistant;
         let busy = a.run.is_some() || a.closed_at.is_some();
-        let waits = a.voice.active() || a.asking.is_some() || a.browsing.is_some();
+        let waits = a.voice.active() || a.asking.is_some() || a.events.is_some() || a.browsing.is_some();
         (changed, busy.then_some(FRAME).or(waits.then_some(Duration::from_millis(100))))
     }
 
@@ -324,7 +331,7 @@ impl State {
     /// Attaches another tab of the space from its awake page; a sleeping one is never woken.
     pub fn attach_tab(&mut self, key: TabKey) {
         if !self.model.assistant_offered(&self.core, self.model.tab(key).map(|t| t.url.as_str())) {
-            return self.show_toast("This tab cannot be shared with the assistant");
+            return self.warn("This tab cannot be shared with the assistant");
         }
         self.attach(key, None, |url, title, text| Pill::Tab { url, title, text });
     }
@@ -363,10 +370,9 @@ impl State {
     }
 
     /// Opens the chat with a note attached, for the notes' Ask.
-    #[allow(dead_code)]
     pub fn ask_note(&mut self, note: &store::Note) {
         self.show_assistant(true);
-        if let Some((origin, true)) = self.chat_origin()
+        if let Some((origin, true)) = self.page_origin()
             && let Some(pill) = browser_core::notes::as_pill(note, origin.profile)
         {
             self.add_pill(origin, pill);
@@ -389,26 +395,128 @@ impl State {
         }
     }
 
+    /// Reads today's events for the user to pick one, after the system's own prompt.
+    pub fn choose_event(&mut self) {
+        let Some(profile) = self.assistant.session.as_ref().map(Session::profile).filter(|_| self.chat_offers(AiFeature::Calendar)) else { return };
+        let (send, events) = channel();
+        let wake = self.engine.waker.clone();
+        let answer = move |granted: bool| {
+            std::thread::spawn(move || {
+                match granted {
+                    true => drop(send.send(crate::native::calendar::events(now() / 1000))),
+                    false => drop(send),
+                }
+                if let Some(wake) = wake {
+                    wake();
+                }
+            });
+        };
+        match crate::native::calendar::access() {
+            Access::Granted => answer(true),
+            Access::Unasked => crate::native::calendar::request(answer),
+            Access::Denied => return self.show_toast(calendar::DENIED),
+            Access::Unavailable => return self.show_toast(calendar::UNAVAILABLE),
+        }
+        self.assistant.events = Some((profile, events));
+    }
+
+    fn poll_events(&mut self, tx: &mut Tx) -> bool {
+        let Some((profile, events)) = &self.assistant.events else { return false };
+        let (profile, found) = (*profile, events.try_recv());
+        if matches!(found, Err(std::sync::mpsc::TryRecvError::Empty)) {
+            return false;
+        }
+        self.assistant.events = None;
+        match found {
+            Ok(events) if self.takes_events(profile) => crate::assistant::event_menu(self, profile, &events, tx),
+            Ok(_) => {}
+            Err(_) => self.show_toast(calendar::DENIED),
+        }
+        true
+    }
+
+    fn takes_events(&self, profile: Id) -> bool {
+        self.chat_offers(AiFeature::Calendar) && self.assistant.session.as_ref().is_some_and(|s| s.profile() == profile)
+    }
+
+    /// Attaches an event the user picked, while the chat is still the one of `profile`.
+    pub fn attach_event(&mut self, profile: Id, event: &calendar::Event) {
+        if let Some((origin, true)) = self.page_origin().filter(|_| self.takes_events(profile)) {
+            self.add_pill(origin, calendar::as_pill(event, crate::native::calendar::utc_offset));
+        }
+    }
+
+    /// The link preview in sight and its page, where Summarise is offered for it (S39).
+    pub fn peek_summary(&self) -> Option<(TabKey, Origin, Url)> {
+        let peek = self.shown_peek().filter(|p| self.auth().is_none() && !p.key.private && self.assistant_allowed())?;
+        let tab = self.model.stored_tab(&self.core, peek.key)?;
+        let url = Url::parse(&tab.url).ok()?;
+        let origin = self.origin_of(Some(url.as_str()))?;
+        let own = self.model.spaces.iter().any(|s| !s.private && s.space.id == tab.space_id && s.space.profile_id == origin.profile);
+        (own && ai_features::summary_offered(&self.core.disk, origin, &url)).then_some((peek.key, origin, url))
+    }
+
+    /// Summarise in a link preview: reads the page it shows, only on this click.
+    pub fn summarise_peek(&mut self) {
+        let Some((key, origin, url)) = self.peek_summary() else { return };
+        let title = self.model.stored_tab(&self.core, key).map(|t| t.title).unwrap_or_default();
+        let (send, page) = (self.engine.sink(key, Msg::Assistant), url.to_string());
+        self.read_page(key, &url, move |read, text| {
+            if chat::read_here(&read, Some(&page)) {
+                send(Read::Summary { origin, pill: Pill::Page { url: page.clone(), title: title.clone(), text } });
+            }
+        });
+    }
+
+    /// Asks for a summary in a chat holding only the previewed page. A chat already asked in stays
+    /// saved and the question typed stays; one with only attachments is left alone.
+    fn summarise(&mut self, origin: Origin, pill: Pill) {
+        let view = self.assistant.view();
+        if view.as_ref().is_some_and(|v| v.can_cancel) {
+            return self.show_toast(chat::SUMMARY_BUSY);
+        }
+        self.show_assistant(true);
+        if view.as_ref().is_some_and(|v| v.rows.is_empty() && !v.chips.is_empty()) {
+            return self.show_toast(chat::SUMMARY_ATTACHED);
+        }
+        if view.is_none_or(|v| !v.rows.is_empty()) {
+            let typed = self.assistant.input.text.to_string();
+            self.new_chat();
+            self.assistant.write(typed);
+        }
+        if !self.assistant.session.as_mut().is_some_and(|s| s.summarise(origin, pill)) {
+            return self.warn(chat::NOT_HERE);
+        }
+        let on = self.ai_on(origin.profile);
+        self.send_from(Some((origin, on)), String::new(), commands::SUMMARY_PROMPT, false);
+    }
+
     /// What `url`'s selection menu offers the assistant for: its commands' names, or nothing
     /// where the assistant may not see the page.
     pub fn selection_commands(&self, key: TabKey) -> Option<Vec<String>> {
         self.model.assistant_menu(&self.core, &self.model.tab(key)?.url)
     }
 
-    /// Gives WebKit's own page menus their assistant entries; Chromium's are the shell's.
+    /// Gives WebKit's own page menus their search and assistant entries; Chromium's are the shell's.
     pub fn sync_page_menus(&self) {
         for (key, page) in &self.pages {
             if let Some(v) = page.webkit() {
-                v.set_assistant_menu(self.selection_commands(*key));
+                self.name_page_menu(*key, &v);
             }
         }
+    }
+
+    /// Set again with each page, as the next one's site may be at Lockdown.
+    pub fn name_page_menu(&self, key: TabKey, v: &crate::native::WebView) {
+        v.set_search_menu(self.search_label(key));
+        v.set_assistant_menu(self.selection_commands(key));
     }
 
     /// Reads the selection of `key`'s page for a question, or for `command` to run on it.
     pub fn ask_selection(&mut self, key: TabKey, command: Option<String>) {
         let Some(url) = self.model.tab(key).map(|t| t.url.clone()) else { return };
         let origin = self.model.assistant_origin(&self.core, Some(&url)).filter(|_| self.selection_commands(key).is_some());
-        let (Some(origin), Some(page)) = (origin, self.pages.get(&key)) else { return self.show_toast("This page cannot be shared with the assistant") };
+        let (Some(origin), Some(page)) = (origin, self.pages.get(&key)) else { return self.warn("This page cannot be shared with the assistant") };
         let send = self.engine.sink(key, Msg::Assistant);
         let done = move |read: String, text: String| {
             if chat::read_here(&read, Some(&url)) {
@@ -426,6 +534,13 @@ impl State {
     pub fn assistant_read(&mut self, key: TabKey, read: Read) {
         let shown = self.model.tab(key).map(|t| t.url.clone());
         match read {
+            Read::Summary { origin, pill } => {
+                let Pill::Page { url, .. } = &pill else { return };
+                let offered = self.peek_summary().filter(|(k, now, _)| *k == key && *now == origin).map(|(.., u)| u.to_string());
+                if chat::read_here(url, offered.as_deref()) {
+                    self.summarise(origin, pill);
+                }
+            }
             Read::Pill { origin, pill, command } => {
                 let (Pill::Page { url, .. } | Pill::Tab { url, .. }) = &pill else { return };
                 if !chat::read_here(url, shown.as_deref()) {
@@ -455,7 +570,7 @@ impl State {
             }
             Read::Inserted(done) => {
                 if !done {
-                    self.show_toast("Click into a text field on the page first");
+                    self.hold_warning("Click into a text field on the page first");
                 }
             }
             Read::Browse(page, event) => self.browse_event(page, event),
@@ -502,11 +617,15 @@ impl State {
     }
 
     fn send(&mut self, question: String, template: &str, from_input: bool) {
+        self.send_from(self.page_origin(), question, template, from_input);
+    }
+
+    fn send_from(&mut self, from: Option<(Origin, bool)>, question: String, template: &str, from_input: bool) {
         self.sync_session();
         if !self.assistant.view().is_some_and(|v| v.can_send) {
             return;
         }
-        let Some((origin, on)) = self.page_origin() else { return };
+        let Some((origin, on)) = from else { return };
         let answer = provider(&self.core.disk, true);
         self.assistant.connect = None;
         let Some(session) = self.assistant.session.as_mut() else { return };
@@ -646,7 +765,7 @@ impl State {
         self.cancel_answer();
         let saved = self.core.disk.chat(origin.profile, id).ok().flatten();
         let Some(session) = saved.and_then(|c| Session::restore(origin, on, &c, self.level_in(origin.profile))) else {
-            return self.show_toast("This chat could not be opened");
+            return self.warn("This chat could not be opened");
         };
         self.assistant.end_run();
         self.assistant.session = Some(session);
@@ -665,14 +784,14 @@ impl State {
     pub fn rename_chat(&mut self) {
         let (Some((id, title)), Some(session)) = (self.assistant.renaming.take(), &self.assistant.session) else { return };
         if let Err(e) = self.core.disk.rename_chat(session.profile(), id, &title.text) {
-            self.show_toast(chat::rename_problem(&e));
+            self.warn(chat::rename_problem(&e));
         }
     }
 
     /// Deletes every chat saved for `profile`, the shown one included.
     pub fn delete_chats(&mut self, profile: Id) {
         match self.core.disk.delete_chats(profile) {
-            Ok(()) => self.forget_chat(profile),
+            Ok(()) => self.each_window(|s| s.forget_chat(profile)),
             Err(e) => self.show_toast(format!("The chats could not be deleted: {e}")),
         }
     }
@@ -683,14 +802,8 @@ impl State {
     pub fn insert_answer(&mut self) {
         let text = self.assistant.session.as_ref().and_then(|s| s.last_answer().map(str::to_owned));
         let (Some(text), Some(key), true) = (text, self.model.active, self.assistant_allowed()) else { return };
-        let Some(page) = self.pages.get(&key) else { return };
         let send = self.engine.sink(key, Msg::Assistant);
-        let done = move |typed: String| send(Read::Inserted(typed == "1"));
-        if let Some(v) = page.osr() {
-            v.insert_text(&text, done);
-        } else if let Some(v) = page.webkit() {
-            v.insert_text(&text, done);
-        }
+        self.type_in_page(key, text, move |typed: String| send(Read::Inserted(typed == "1")));
     }
 
     /// A link in an answer opens only after a question that shows its whole address (S2).
@@ -698,7 +811,7 @@ impl State {
         match links::classify(raw) {
             LinkAction::ConfirmOpen(url) => crate::assistant::ask_link(self, url, tx),
             LinkAction::ConfirmMailto(url) => self.offer_external(url),
-            LinkAction::Refuse => self.show_toast("Tarn does not open this link"),
+            LinkAction::Refuse => self.warn("Tarn does not open this link"),
         }
     }
 
@@ -707,11 +820,11 @@ impl State {
         use engine::nav_policy::{Decision, Source, decide};
         let here = self.assistant.session.as_ref().zip(self.chat_origin()).is_some_and(|(s, (o, _))| s.profile() == o.profile && chat::allowed(o));
         if !here || decide(url, Source::Link) != Decision::Allow {
-            return self.show_toast("Tarn does not open this link");
+            return self.warn("Tarn does not open this link");
         }
-        if let Some(new) = self.model.new_tab(&self.core, url.as_str(), None, TabPlacement::Top) {
+        if let Some(new) = self.model.new_tab(&self.core, url.as_str(), self.window.web_engine, TabPlacement::Top) {
             self.model.reload_space(&self.core);
-            self.live_mut(new).safety.link = Some(None);
+            self.set_link(new, Some(None));
             self.select_key(new);
         }
     }
@@ -773,7 +886,7 @@ impl State {
         let Some(result) = self.assistant.asking.as_ref().and_then(|a| a.answer.try_recv().ok()) else { return false };
         let Some(space) = self.assistant.asking.take().map(|a| a.space) else { return false };
         match result {
-            Err(e) => self.show_toast(format!("The assistant could not help with the tabs ({e})")),
+            Err(e) => self.warn(format!("The assistant could not help with the tabs ({e})")),
             Ok(proposal) if browser_core::sidebar::grouping_here(&self.model, &self.core, space) => crate::assistant::ask_proposal(self, space, proposal, tx),
             Ok(_) => {}
         }
@@ -793,7 +906,7 @@ impl State {
         self.sync();
         match done.undo {
             Some(_) => self.offer(done.text, "Undo", |s: &mut State, _| s.undo_step()),
-            None => self.show_toast(done.text),
+            None => self.tell(done.tone, done.text),
         }
     }
 
@@ -807,7 +920,7 @@ impl State {
         let draft = self.assistant.input.text.to_string();
         if self.assistant.voice.press(self.voice_origin(), &draft, Instant::now()) != Act::Start {
             if !self.assistant.voice.active() {
-                self.show_toast(chat::NOT_HERE);
+                self.warn(chat::NOT_HERE);
             }
             return;
         }
@@ -838,7 +951,7 @@ impl State {
                 self.assistant.focus = None;
             }
             if let Some(notice) = notice {
-                self.show_toast(notice);
+                self.warn(notice);
             }
         }
         true
@@ -859,11 +972,20 @@ impl State {
             Err(why) => return self.chat_status(Err(why)),
         };
         // Its pages refuse every download, so the store never reports one.
-        let Some(data) = engine::DataStore::ephemeral(Rc::new(|_| {})).map(Rc::new) else { return };
+        let Some(data) = crate::native::DataStore::ephemeral(Rc::new(|_| {})).map(Rc::new) else { return };
         crate::filters::apply_to(&self.core, &data);
         let status = browse.status();
-        self.assistant.browsing =
-            Some(Browsing { browse, profile: origin.profile, page: 0, deadline: Instant::now(), committed: false, reading: false, view: None, data });
+        self.assistant.browsing = Some(Browsing {
+            browse,
+            profile: origin.profile,
+            page: 0,
+            deadline: Instant::now(),
+            committed: false,
+            reading: false,
+            view: None,
+            data,
+            waits: None,
+        });
         self.assistant.input = TextEdit::new("");
         self.chat_status(Ok(Some(status)));
         self.browse_load(&search, true);
@@ -889,31 +1011,31 @@ impl State {
         if next_page {
             run.deadline = Instant::now() + Duration::from_millis(browse::PAGE_TIMEOUT_MS);
         }
-        run.view = self.hidden_page(&run, url);
-        let made = run.view.is_some();
+        run.waits = Some(url.clone());
         self.assistant.browsing = Some(run);
+        self.browse_open();
+    }
+
+    /// Makes the hidden page, or comes back later while Chromium opens its store.
+    fn browse_open(&mut self) {
+        let Some(run) = self.assistant.browsing.as_ref().filter(|r| r.waits.is_some()) else { return };
+        if self.hidden_waits(run.profile, &run.data) {
+            return;
+        }
+        let ai = self.core.profiles.borrow().get(&(false, run.profile)).is_some_and(|rt| rt.profile.ai_enabled);
+        let view = run.waits.as_ref().filter(|_| ai).and_then(|url| {
+            let (page, send) = (run.page, self.engine.sink(TabKey { private: false, id: 0 }, Msg::Assistant));
+            let level_of = self.level_in(run.profile);
+            let gate = Rc::new(move |u: &Url| Browse::may_load(u, &level_of));
+            self.hidden_page(run.profile, &run.data, &self.assistant.slot, url, gate, move |e| send(Read::Browse(page, e)))
+        });
+        let made = view.is_some();
+        if let Some(run) = self.assistant.browsing.as_mut() {
+            (run.view, run.waits) = (view, None);
+        }
         if !made {
             self.browse_skipped();
         }
-    }
-
-    fn hidden_page(&self, run: &Browsing, url: &Url) -> Option<engine::WebView> {
-        let host = engine::Host::from_window(&self.assistant.slot)?;
-        let profiles = self.core.profiles.borrow();
-        let rt = profiles.get(&(false, run.profile)).filter(|rt| rt.profile.ai_enabled)?;
-        let site_for = browser_core::site::site_for(rt.profile.clone(), rt.overrides.clone(), rt.rules.clone(), self.core.sets.clone());
-        let site = site_for(url);
-        let features = engine::Features { filtered: site.filtered, extensions: false };
-        let (page, send) = (run.page, self.engine.sink(TabKey { private: false, id: 0 }, Msg::Assistant));
-        let view = engine::WebView::new(&host, &run.data, site.level, features, false, site_for, Rc::new(move |e| send(Read::Browse(page, e))));
-        let level_of = self.level_in(run.profile);
-        view.set_agent_gate(Some(Rc::new(move |u: &Url| Browse::may_load(u, &level_of))));
-        view.refuse_downloads();
-        view.set_passkeys(false);
-        view.set_frame(0.0, 0.0, HIDDEN.0, HIDDEN.1);
-        view.set_visible(false);
-        view.load_link(url, None);
-        Some(view)
     }
 
     fn browse_event(&mut self, page: u64, event: engine::Event) {
@@ -1051,6 +1173,45 @@ mod tests {
     }
 
     #[test]
+    fn a_note_goes_into_the_chat_only_where_the_assistant_is_allowed() {
+        use crate::library::Shelf;
+        let (mut s, profile) = chatting();
+        let note = s.core.disk.save_note(profile, None, "Reef", "Day 1").unwrap();
+        s.show_shelf(Shelf::Notes);
+        crate::library::entries::menu(&mut s, note.id, "note".into(), &mut Tx::default());
+        crate::menus::pick(&mut s, "ask", &mut Tx::default());
+        assert!(s.library.shelf.is_none());
+        assert_eq!(s.assistant.view().unwrap().chips.len(), 1);
+        s.site_shield(Some(ShieldLevel::Lockdown));
+        s.remove_pill(0);
+        s.ask_note(&note);
+        assert!(s.assistant.view().unwrap().chips.is_empty());
+    }
+
+    #[test]
+    fn a_pinch_summarises_only_a_page_that_was_not_zoomed_in() {
+        use crate::tools::Answer::{Pinched, Unzoomed};
+        let (mut s, profile) = chatting();
+        s.show_assistant(false);
+        let key = s.model.active.unwrap();
+        s.tool_answer(key, Pinched(None));
+        s.tool_answer(key, Pinched(Some(0.4)));
+        assert!(!s.assistant.open, "zoomed in, or not known yet");
+        s.tool_answer(key, Unzoomed);
+        s.tool_answer(key, Pinched(Some(0.9)));
+        s.tool_answer(key, Pinched(Some(0.4)));
+        assert!(!s.assistant.open, "one pinch, and it was too small");
+        s.tool_answer(key, Unzoomed);
+        s.tool_answer(key, Pinched(Some(0.4)));
+        assert!(s.assistant.open);
+        s.set_profile_ai(profile, false);
+        s.show_assistant(false);
+        s.tool_answer(key, Unzoomed);
+        s.tool_answer(key, Pinched(Some(0.4)));
+        assert!(!s.assistant.open, "off");
+    }
+
+    #[test]
     fn a_lockdown_page_is_neither_attached_nor_asked_about() {
         let (mut s, _) = chatting();
         s.site_shield(Some(ShieldLevel::Lockdown));
@@ -1092,7 +1253,7 @@ mod tests {
         s.open_answer_link(&url);
         let key = s.model.active.unwrap();
         assert_eq!(s.active_tab().unwrap().host, "link.test");
-        assert_eq!(s.live[&key].safety.link, Some(None), "it loads as a page's link, not as the user's own");
+        assert_eq!(browser_core::tabs::link_opener(&s.core, key), Some(None), "it loads as a page's link, not as the user's own");
         s.private_space();
         s.open_answer_link(&url);
         assert!(s.current().tabs.is_empty());
@@ -1107,6 +1268,49 @@ mod tests {
         s.poll_assistant(&mut Tx::default());
         assert!(s.core.disk.chat_titles(profile).unwrap().is_empty());
         assert!(s.assistant.session.as_ref().unwrap().chat().is_none());
+    }
+
+    #[test]
+    fn a_link_preview_is_summarised_only_with_its_switch_on_and_while_it_shows_the_page() {
+        let (mut s, profile) = chatting();
+        s.open_peek(s.model.active, "https://news.test/a", None);
+        let peek = s.tools.peek.as_ref().unwrap().key;
+        assert!(s.peek_summary().is_none(), "off by default");
+        AiFeature::Summary.set(&s.core.disk, profile, true);
+        let (key, origin, url) = s.peek_summary().unwrap();
+        assert_eq!((key, url.as_str()), (peek, "https://news.test/a"));
+        s.assistant_read(peek, Read::Summary { origin, pill: page("https://other.test/") });
+        assert!(s.assistant.view().unwrap().rows.is_empty(), "a page the preview left");
+        AiFeature::Summary.set(&s.core.disk, profile, false);
+        s.assistant_read(peek, Read::Summary { origin, pill: page("https://news.test/a") });
+        assert!(s.assistant.view().unwrap().rows.is_empty() && s.assistant.run.is_none(), "switched off meanwhile");
+        AiFeature::Summary.set(&s.core.disk, profile, true);
+        for local in ["http://192.168.1.1/", "http://localhost:3000/"] {
+            s.close_peek();
+            s.open_peek(None, local, None);
+            assert!(s.tools.peek.is_some() && s.peek_summary().is_none(), "{local}");
+        }
+        s.close_peek();
+        s.private_space();
+        s.open_peek(None, "https://news.test/a", None);
+        assert!(s.peek_summary().is_none(), "never in a private space");
+    }
+
+    #[test]
+    fn an_event_is_attached_only_with_its_switch_on_and_for_its_own_profile() {
+        let (mut s, profile) = chatting();
+        let event = calendar::Event { title: "Review".into(), start: 1, end: 2, ..calendar::Event::default() };
+        s.attach_event(profile, &event);
+        assert!(s.assistant.view().unwrap().chips.is_empty(), "off by default");
+        AiFeature::Calendar.set(&s.core.disk, profile, true);
+        s.attach_event(profile + 1, &event);
+        assert!(s.assistant.view().unwrap().chips.is_empty(), "another profile's");
+        s.attach_event(profile, &event);
+        assert_eq!(s.assistant.view().unwrap().chips, ["Event 1: Review"]);
+        s.site_shield(Some(ShieldLevel::Lockdown));
+        s.remove_pill(0);
+        s.attach_event(profile, &event);
+        assert!(s.assistant.view().unwrap().chips.is_empty(), "never on a Lockdown page");
     }
 
     #[test]

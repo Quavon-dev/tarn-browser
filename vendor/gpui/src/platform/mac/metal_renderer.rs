@@ -7,7 +7,7 @@ use crate::{
 use anyhow::Result;
 use block::ConcreteBlock;
 use cocoa::{
-    base::{NO, YES},
+    base::{BOOL, NO, YES},
     foundation::{NSSize, NSUInteger},
     quartzcore::AutoresizingMask,
 };
@@ -96,6 +96,24 @@ impl InstanceBufferPool {
     }
 }
 
+fn new_layer(device: &metal::Device) -> metal::MetalLayer {
+    let layer = metal::MetalLayer::new();
+    layer.set_device(device);
+    layer.set_pixel_format(MTLPixelFormat::BGRA8Unorm);
+    layer.set_opaque(false);
+    layer.set_maximum_drawable_count(3);
+    unsafe {
+        let _: () = msg_send![&*layer, setAllowsNextDrawableTimeout: NO];
+        let _: () = msg_send![&*layer, setNeedsDisplayOnBoundsChange: YES];
+        let _: () = msg_send![
+            &*layer,
+            setAutoresizingMask: AutoresizingMask::WIDTH_SIZABLE
+                | AutoresizingMask::HEIGHT_SIZABLE
+        ];
+    }
+    layer
+}
+
 pub(crate) struct MetalRenderer {
     device: metal::Device,
     layer: metal::MetalLayer,
@@ -139,20 +157,7 @@ impl MetalRenderer {
             std::process::exit(1);
         };
 
-        let layer = metal::MetalLayer::new();
-        layer.set_device(&device);
-        layer.set_pixel_format(MTLPixelFormat::BGRA8Unorm);
-        layer.set_opaque(false);
-        layer.set_maximum_drawable_count(3);
-        unsafe {
-            let _: () = msg_send![&*layer, setAllowsNextDrawableTimeout: NO];
-            let _: () = msg_send![&*layer, setNeedsDisplayOnBoundsChange: YES];
-            let _: () = msg_send![
-                &*layer,
-                setAutoresizingMask: AutoresizingMask::WIDTH_SIZABLE
-                    | AutoresizingMask::HEIGHT_SIZABLE
-            ];
-        }
+        let layer = new_layer(&device);
         #[cfg(feature = "runtime_shaders")]
         let library = device
             .new_library_with_source(&SHADERS_SOURCE_FILE, &metal::CompileOptions::new())
@@ -274,6 +279,48 @@ impl MetalRenderer {
             path_intermediate_texture: None,
             path_intermediate_msaa_texture: None,
             path_sample_count: PATH_SAMPLE_COUNT,
+        }
+    }
+
+    /// A renderer with a layer of its own that shares this one's device and glyphs.
+    pub fn beneath(&self) -> Self {
+        let layer = new_layer(&self.device);
+        layer.set_maximum_drawable_count(self.layer.maximum_drawable_count());
+        unsafe {
+            let timeout: BOOL = msg_send![&*self.layer, allowsNextDrawableTimeout];
+            let _: () = msg_send![&*layer, setAllowsNextDrawableTimeout: timeout];
+        }
+        Self {
+            device: self.device.clone(),
+            layer,
+            presents_with_transaction: false,
+            command_queue: self.command_queue.clone(),
+            paths_rasterization_pipeline_state: self.paths_rasterization_pipeline_state.clone(),
+            path_sprites_pipeline_state: self.path_sprites_pipeline_state.clone(),
+            shadows_pipeline_state: self.shadows_pipeline_state.clone(),
+            quads_pipeline_state: self.quads_pipeline_state.clone(),
+            underlines_pipeline_state: self.underlines_pipeline_state.clone(),
+            monochrome_sprites_pipeline_state: self.monochrome_sprites_pipeline_state.clone(),
+            polychrome_sprites_pipeline_state: self.polychrome_sprites_pipeline_state.clone(),
+            surfaces_pipeline_state: self.surfaces_pipeline_state.clone(),
+            unit_vertices: self.unit_vertices.clone(),
+            instance_buffer_pool: self.instance_buffer_pool.clone(),
+            sprite_atlas: self.sprite_atlas.clone(),
+            core_video_texture_cache: CVMetalTextureCache::new(None, self.device.clone(), None).unwrap(),
+            path_intermediate_texture: None,
+            path_intermediate_msaa_texture: None,
+            path_sample_count: self.path_sample_count,
+        }
+    }
+
+    /// Takes on the size and the way of presenting of `other`, the window's own renderer.
+    pub fn follow(&mut self, other: &Self) {
+        let (own, wanted) = (self.layer.drawable_size(), other.layer.drawable_size());
+        if (own.width, own.height) != (wanted.width, wanted.height) {
+            self.update_drawable_size(size(DevicePixels(wanted.width as i32), DevicePixels(wanted.height as i32)));
+        }
+        if self.presents_with_transaction != other.presents_with_transaction {
+            self.set_presents_with_transaction(other.presents_with_transaction);
         }
     }
 

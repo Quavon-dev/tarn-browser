@@ -10,7 +10,7 @@ use std::time::Instant;
 use url::Url;
 
 pub(crate) use crate::nav_policy::blocked_message;
-pub(crate) use crate::view_policy::{DOWNLOAD_BURST, POPUP_BURST, PROMPT_BURST, site_matches};
+pub(crate) use crate::view_policy::{DOWNLOAD_BURST, POPUP_BURST, PROMPT_BURST};
 
 /// True if another event fits into the burst limit; records it when it does.
 pub(crate) fn within_burst(recent: &RefCell<VecDeque<Instant>>, max: usize) -> bool {

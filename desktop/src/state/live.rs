@@ -10,10 +10,27 @@ use crate::web::Msg;
 /// How wide a hover card's picture is drawn, in points.
 pub const SHOT_WIDTH: f32 = 276.0;
 
+/// The Developer profile keeps no page in the cache, so every load shows what the server has now.
+fn clear_developer_cache(core: &super::Core, profile: (bool, Id)) {
+    let profiles = core.profiles.borrow();
+    let Some(rt) = profiles.get(&profile).filter(|rt| rt.profile.is_dev) else { return };
+    rt.data.clear_cache();
+    if cfg!(target_os = "macos")
+        && let Some(seat) = crate::web::seat(core, profile)
+    {
+        engine::osr::clear_cache(&seat);
+    }
+}
+
 impl State {
     /// A tab's page finished loading.
     pub fn page_loaded(&mut self, key: TabKey, url: &str) {
+        self.scroll_back(key);
+        self.probe_article(key, url);
         let core = self.core.clone();
+        if let Some(profile) = self.profile_of(key) {
+            clear_developer_cache(&core, profile);
+        }
         if self.model.note_page(&core, key, url) {
             self.model.reload_space(&core);
         }

@@ -1,6 +1,7 @@
 //! Agent control (S22, S31): listens for agents while the user has it on, runs the core's
 //! `agent::control` effects on the agent's own window or on the user's tabs, and draws its bar.
-//! Agents only ever act on WebKit pages, whose gate and passkey switch Chromium's view lacks.
+//! On the Mac agents act on WebKit pages only. Elsewhere they have a window of their own, whose
+//! Chromium pages are made with the agent's gate and without passkeys (`web::rules`).
 
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -16,23 +17,26 @@ use browser_core::layout::TabPlacement;
 use browser_core::tabs::TabKey;
 use engine::agent_scripts::Gate;
 use engine::agent_socket::{Server, Stream};
+use engine::osr::OsrView;
 use rune::{El, Tx, Waker, WindowHandle, col, el, row, spacer, text};
 use shield::ShieldLevel;
 use store::{Id, WebEngine};
 use url::Url;
 
-use crate::design::{Palette, space, text as type_};
+use crate::design::{Palette, radius, size, space, text as type_};
 use crate::icons::glyph;
+use crate::native::WebView;
 use crate::safety::Look;
-use crate::settings::{group, setting_row, switch};
+use crate::settings::{group, setting_row, switch, value_row};
 use crate::state::State;
 use crate::state::windows::Start;
+use crate::tip::Tip;
 
 const TICK: Duration = Duration::from_millis(100);
 /// How long an action waits for the page of a tab that was just opened or woken.
 const WAKING: Duration = Duration::from_secs(8);
-/// Whether an agent may use the user's profile or tabs here: not on Windows, whose pages cannot
-/// turn passkeys off yet (`docs/port-backlog.md`).
+/// Whether an agent may use the user's profile or tabs here: only where a page that is open already
+/// can have its passkeys turned off (`docs/port-backlog.md`).
 const SIGNED_IN: bool = cfg!(target_os = "macos");
 const NO_WINDOW: &str = "Tarn could not open a window for the agent.";
 
@@ -59,9 +63,9 @@ pub struct Agent {
     send: Sender<Msg>,
     inbox: Receiver<Msg>,
     /// The three switches, as stored.
-    on: bool,
-    profile_on: bool,
-    tabs_on: bool,
+    pub on: bool,
+    pub profile_on: bool,
+    pub tabs_on: bool,
     /// The socket, which exists only while agent control is on.
     listening: Option<Server>,
     refused: bool,
@@ -110,7 +114,7 @@ impl Agent {
 /// window, and leaves with the code returned.
 pub fn command_line() -> Option<i32> {
     let args: Vec<String> = std::env::args().collect();
-    let dir = browser_core::data_dir(None)?;
+    let dir = crate::own::data_dir()?;
     if let Some(code) = core_agent::cli::main(&args, &dir) {
         return Some(code);
     }
@@ -146,7 +150,7 @@ fn serve(conn: u64, stream: &Stream, send: &Sender<Msg>, wake: &Waker) {
 
 impl State {
     /// One of the three switches in Settings; the socket and a running session follow at once.
-    fn set_agent_switch(&mut self, key: &'static str, on: bool) {
+    pub fn set_agent_switch(&mut self, key: &'static str, on: bool) {
         if self.core.disk.set_setting(key, if on { "on" } else { "off" }).is_err() {
             return;
         }
@@ -169,11 +173,11 @@ impl State {
 
     /// Holds a WebKit page an agent uses to its sites, before it loads, and keeps passkeys from it;
     /// the user's own pages follow their passkey switch.
-    pub fn gate_page(&self, key: TabKey, view: &engine::WebView) {
+    pub fn gate_page(&self, key: TabKey, view: &WebView) {
         let gate = self.agent_gate(key);
         view.set_passkeys(gate.is_none() && self.model.agent_profile.is_none() && browser_core::settings::passkeys(&self.core.disk));
-        if gate.is_some() {
-            view.set_agent_gate(gate);
+        if let Some(gate) = gate.or_else(|| self.auth_gate(key)) {
+            view.set_agent_gate(Some(gate));
         }
     }
 
@@ -256,7 +260,7 @@ impl State {
         if self.agent.listening.is_some() || self.agent.refused {
             return;
         }
-        let (Some(dir), Some(wake)) = (browser_core::data_dir(None), self.engine.waker.clone()) else { return };
+        let (Some(dir), Some(wake)) = (crate::own::data_dir(), self.engine.waker.clone()) else { return };
         let send = self.agent.send.clone();
         match Server::start(&dir, core_agent::FULL, move |conn, stream| serve(conn, &stream, &send, &wake)) {
             Ok(server) => self.agent.listening = Some(server),
@@ -271,7 +275,7 @@ impl State {
     fn users_windows(&self) -> Vec<String> {
         let shown = |s: &State, key: &str| match s.parked.get(key) {
             Some(own) => own.users(),
-            None => key == s.at && s.open && s.model.agent_profile.is_none() && !s.model.burner_shown(),
+            None => key == s.at && s.open && s.model.agent_profile.is_none() && !s.model.burner_shown() && s.mini.is_none(),
         };
         let mut keys: Vec<String> = std::iter::once(self.at.clone()).chain(self.parked.keys().cloned()).filter(|k| shown(self, k)).collect();
         keys.sort_by_key(|k| (*k != self.front, k.clone()));
@@ -461,11 +465,13 @@ impl State {
     fn agent_op_here(&mut self, run: u64, tab: Option<TabKey>, op: Op, since: Instant) -> Option<Raw<TabKey>> {
         let typed = |s: &State, url: &Url| engine::nav_policy::app_link_typed(url, s.agent_localhost());
         if let Op::Open(url) = &op {
-            let Some(key) = self.model.new_tab(&self.core, url.as_str(), Some(WebEngine::WebKit), TabPlacement::Top) else { return Some(Raw::Opened(None)) };
+            let Some(key) = self.model.new_tab(&self.core, url.as_str(), cfg!(target_os = "macos").then_some(WebEngine::WebKit), TabPlacement::Top) else {
+                return Some(Raw::Opened(None));
+            };
             self.agent.touched.insert(key);
             self.model.reload_space(&self.core);
             if !typed(self, url) {
-                self.live_mut(key).safety.link = Some(None);
+                self.set_link(key, Some(None));
             }
             self.select_key(key);
             return Some(Raw::Opened(Some(key)));
@@ -473,7 +479,9 @@ impl State {
         let Some(key) = tab else { return Some(Raw::Unavailable) };
         let url = self.model.tab(key).map(|t| t.url.clone()).unwrap_or_default();
         let engine = self.pages.get(&key).map_or_else(|| self.engine_for(key, &url), |p| p.engine());
-        if engine != WebEngine::WebKit {
+        // A Chromium page has what holds an agent only if it was made in the agent's window.
+        let chromium = !cfg!(target_os = "macos") && self.model.agent_profile.is_some();
+        if engine != WebEngine::WebKit && !chromium {
             return Some(Raw::Unavailable);
         }
         self.agent.touched.insert(key);
@@ -484,14 +492,17 @@ impl State {
         if self.model.active != Some(key) {
             self.select_key(key);
         }
-        let Some(view) = self.pages.get(&key).and_then(|p| p.webkit()) else {
+        let page = self.pages.get(&key).map(|p| (p.webkit(), p.osr()));
+        let Some((kit, osr)) = page.filter(|(kit, osr)| kit.is_some() || osr.is_some()) else {
             if since.elapsed() >= WAKING {
                 return Some(Raw::Unavailable);
             }
             self.agent.waking.push((run, key, op, since));
             return None;
         };
-        self.gate_page(key, &view);
+        if let Some(view) = &kit {
+            self.gate_page(key, view);
+        }
         let send = self.agent.send.clone();
         let wake = self.engine.waker.clone();
         let answer = move |raw: Raw<TabKey>| {
@@ -500,36 +511,58 @@ impl State {
                 wake();
             }
         };
+        if op == Op::Reload {
+            self.reload_tab(key);
+            return Some(Raw::Done);
+        }
+        let (Op::Load(ref url) | Op::Follow(ref url)) = op else { return self.agent_acts(op, kit, osr, answer) };
+        let own = matches!(op, Op::Load(_)) && typed(self, url);
+        self.live_mut(key).safety.new_load();
+        self.set_link(key, (!own).then_some(None));
+        match (kit, osr) {
+            (Some(view), _) if own => view.load(url),
+            (Some(view), _) => view.load_link(url, None),
+            (_, Some(view)) if own => view.load(url.as_str()),
+            (_, Some(view)) => view.load_link(url),
+            _ => {}
+        }
+        Some(Raw::Done)
+    }
+
+    /// Everything an agent does to a page but loading an address.
+    fn agent_acts(&self, op: Op, kit: Option<Rc<WebView>>, osr: Option<Rc<OsrView>>, answer: impl Fn(Raw<TabKey>) + 'static) -> Option<Raw<TabKey>> {
+        macro_rules! act {
+            ($v:ident => $call:expr) => {
+                match (kit, osr) {
+                    (Some($v), _) => $call,
+                    (_, Some($v)) => $call,
+                    _ => {}
+                }
+            };
+        }
         match op {
-            Op::Load(url) if typed(self, &url) => {
-                self.live_mut(key).safety.new_load();
-                view.load(&url);
-            }
-            Op::Load(url) | Op::Follow(url) => {
-                let safety = &mut self.live_mut(key).safety;
-                safety.new_load();
-                safety.link = Some(None);
-                view.load_link(&url, None);
-            }
-            Op::Back => view.back(),
-            Op::Forward => view.forward(),
-            Op::Reload => view.reload(),
+            Op::Back => act!(v => v.back()),
+            Op::Forward => act!(v => v.forward()),
             Op::Script(source) => {
-                view.agent(&source, move |raw| answer(Raw::Script(raw)));
+                act!(v => v.agent(&source, move |raw| answer(Raw::Script(raw))));
                 return None;
             }
             Op::Text(page) => {
-                view.page_text(&page, MAX_TEXT_CHARS, move |_, words| answer(Raw::Text(words)));
+                act!(v => v.page_text(&page, MAX_TEXT_CHARS, move |_, words| answer(Raw::Text(words))));
                 return None;
             }
-            Op::Screenshot => {
-                // WebKit takes the width in points; the agent gets pixels, not a Retina double.
-                let scale = if cfg!(target_os = "macos") { f64::from(self.engine.size.2).max(1.0) } else { 1.0 };
+            Op::Screenshot(width) => {
+                // Both engines take the width in points; the agent gets pixels, not a Retina double.
+                let width = f64::from(width) / f64::from(self.engine.size.2).max(1.0);
                 let done = move |png: Option<Vec<u8>>| answer(Raw::Png(png.map(|p| engine::agent_scripts::base64(&p))));
-                view.snapshot_png(Some(core_agent::SCREENSHOT_WIDTH / scale), done);
+                match (kit, osr) {
+                    (Some(view), _) => view.snapshot_png(Some(width), done),
+                    (_, Some(view)) => view.thumbnail(width, done),
+                    _ => {}
+                }
                 return None;
             }
-            Op::Open(_) | Op::Close => {}
+            Op::Load(_) | Op::Follow(_) | Op::Reload | Op::Open(_) | Op::Close => {}
         }
         Some(Raw::Done)
     }
@@ -541,7 +574,7 @@ impl State {
     }
 
     fn agent_settled(&self) -> bool {
-        browser_core::prompts::stable(self.agent.asked.1, Instant::now())
+        !self.waits(self.agent.asked.1)
     }
 
     pub fn answer_agent(&mut self, choice: Choice, prompt: u64, tx: &mut Tx) {
@@ -554,6 +587,10 @@ impl State {
     }
 
     /// Stop, from the palette or a shortcut.
+    pub fn agent_active(&self) -> bool {
+        self.agent.ctl.active()
+    }
+
     pub fn stop_agent(&mut self, tx: &mut Tx) {
         if self.agent.ctl.active() {
             self.answer_agent(Choice::Stop, 0, tx);
@@ -600,6 +637,32 @@ pub fn bar(s: &State) -> Option<El> {
     )
 }
 
+/// The sidebar's note of an agent: at work in this window, or waiting for an answer in any.
+pub fn pill(s: &State) -> Option<El> {
+    let banner = s.agent.ctl.banner().filter(|b| b.asking || s.agent_banner().is_some())?;
+    let p = &s.secure_palette();
+    let (words, role, ink, mark) =
+        if banner.asking { ("Agent needs you", "alert", p.danger, p.danger) } else { ("Agent at work", "status", p.ink, p.ink_muted) };
+    Some(
+        row()
+            .key("agent-pill")
+            .role(role)
+            .label(format!("{words}: {}", browser_core::text::bounded_title(&banner.text)))
+            .tip(&banner.text, None)
+            .description("")
+            .mx(space::S4)
+            .mb(space::S2)
+            .px(space::S5)
+            .py(space::S4)
+            .gap(space::S4)
+            .radius(radius::row())
+            .fill(p.float)
+            .center_y()
+            .child(glyph("sparkles", size::ICON, mark))
+            .child(text(words).font(type_::BODY).color(ink).truncate().grow(1.0).min_w(0.0)),
+    )
+}
+
 /// Settings › AI's part about agents: the switches, how to connect one and what it did.
 pub fn settings(s: &State, p: &Palette) -> Vec<El> {
     use crate::settings::heading;
@@ -639,7 +702,7 @@ pub fn settings(s: &State, p: &Palette) -> Vec<El> {
     if !log.is_empty() {
         let lines = log.into_iter().take(20).map(|e| {
             let site = e.site.map(|s| format!(" · {}", browser_core::text::bounded_origin(&s))).unwrap_or_default();
-            setting_row(&format!("{}{site}", e.tool), "", text(e.outcome).font(type_::LABEL).color(p.ink_faint).truncate(), p)
+            value_row(&format!("{}{site}", e.tool), "", text(e.outcome).font(type_::LABEL).color(p.ink_faint).truncate(), p)
         });
         out.extend([heading("This session", p), group(lines.collect(), p)]);
     }
@@ -672,7 +735,9 @@ impl State {
 mod tests {
     use super::*;
     use crate::state::tests::fresh;
-    use crate::state::windows::{MAIN, enter};
+    #[cfg(target_os = "macos")]
+    use crate::state::windows::MAIN;
+    use crate::state::windows::enter;
 
     fn on(tabs: bool) -> State {
         let mut s = fresh();
@@ -762,6 +827,52 @@ mod tests {
         assert!(offers(&s, Choice::AllowAll));
     }
 
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn an_agent_is_never_offered_the_users_profile_or_tabs() {
+        let mut s = on(true);
+        s.set_agent_switch(SETTING_PROFILE, true);
+        s.poll_agent(&mut Tx::default());
+        call(&mut s, Tool::TabsList);
+        let key = window(&s);
+        enter(&mut s, Some(&key));
+        assert!(!s.agent.ctl.banner().unwrap().buttons.iter().any(|(_, c, _)| matches!(c, Choice::Tabs | Choice::Profile)));
+        choose(&mut s, Choice::Act);
+        assert_eq!(s.agent.ctl.mode(), Some(Mode::Throwaway));
+    }
+
+    #[test]
+    fn the_sidebar_says_that_an_agent_needs_the_user_in_a_window_without_its_bar() {
+        let mut s = on(false);
+        assert!(pill(&s).is_none());
+        call(&mut s, Tool::TabsList);
+        let shown = |s: &State| pill(s).and_then(|e| e.label_ref().map(str::to_owned));
+        assert!(!s.agents_window() && s.agent_banner().is_none());
+        assert!(shown(&s).is_some_and(|l| l.starts_with("Agent needs you: ")));
+        let key = window(&s);
+        enter(&mut s, Some(&key));
+        choose(&mut s, Choice::Act);
+        assert!(shown(&s).is_some_and(|l| l.starts_with("Agent at work: ")));
+        enter(&mut s, Some(crate::state::windows::MAIN));
+        assert!(pill(&s).is_none(), "at work in another window");
+    }
+
+    #[test]
+    fn a_link_in_a_tab_an_agent_uses_opens_no_peek() {
+        let mut s = on(true);
+        let key = s.model.active.unwrap();
+        let peek = |s: &mut State| crate::web::kit_event(s, key, engine::Event::PeekLink(Url::parse("https://mine.test/b").unwrap(), None));
+        s.agent.gate = Some(Rc::new(|_: &Url| true));
+        s.agent.touched.insert(key);
+        peek(&mut s);
+        assert!(s.tools.peek.is_none());
+        s.agent.touched.clear();
+        peek(&mut s);
+        assert!(s.tools.peek.is_some());
+    }
+
+    // Elsewhere agents have no such mode.
+    #[cfg(target_os = "macos")]
     #[test]
     fn in_the_users_tabs_private_ones_stay_out_of_reach_and_every_window_shows_the_bar() {
         let mut s = on(true);

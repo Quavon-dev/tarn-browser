@@ -4,7 +4,7 @@
 use std::rc::Rc;
 
 use browser_core::tarn_ext::router::auth_stops;
-use engine::{Event, Host, WebView};
+use engine::{AuthStep, Event, Host, WebView};
 use futures::StreamExt;
 use futures::channel::mpsc;
 use gpui::{
@@ -35,6 +35,8 @@ pub(crate) struct AuthFlow {
     generation: u64,
     url: Url,
     title: String,
+    /// Why the page's last request was refused, shown in place of its title until a page commits.
+    notice: Option<String>,
     _escape: Option<engine::menu::EventMonitor>,
 }
 
@@ -44,8 +46,20 @@ impl Browser {
         let Some(display) = window.display(cx) else { return false };
         let (bounds, page) = mini_layout(crate::shared::usable_bounds(&*display));
         let display = Some(display.id());
-        self.auth =
-            Some(AuthFlow { profile, request, redirect, window: None, view: None, host: None, page, generation: 0, url, title: String::new(), _escape: None });
+        self.auth = Some(AuthFlow {
+            profile,
+            request,
+            redirect,
+            window: None,
+            view: None,
+            host: None,
+            page,
+            generation: 0,
+            url,
+            title: String::new(),
+            notice: None,
+            _escape: None,
+        });
         let browser = cx.entity().downgrade();
         cx.defer(move |cx| {
             let inset = [SHADOW / 2., SHADOW, SHADOW, SHADOW];
@@ -99,7 +113,7 @@ impl Browser {
         let view = self.web_view(host, false, profile, url.as_str(), sink)?;
         view.set_agent_gate(Some(Rc::new(move |u: &Url| !auth_stops(&redirect, u))));
         view.set_corner_radius(page_corner());
-        view.set_dark(!Theme::is_light());
+        view.set_dark(crate::themes::pages_dark());
         view.set_passkeys(self.pref(Pref::Passkeys) && self.model.agent_profile.is_none());
         view.set_frame(x, y, w, h);
         view.set_visible(true);
@@ -111,26 +125,32 @@ impl Browser {
     /// Handles an event of the sign-in window's view; others are dropped.
     pub(crate) fn on_auth_event(&mut self, generation: u64, event: &Event, cx: &mut Context<Self>) {
         let Some(auth) = self.auth.as_mut().filter(|a| a.generation == generation && a.view.is_some()) else { return };
-        match event {
-            Event::Committed { url, title, .. } | Event::Finished { url, title, .. } => {
-                auth.url = url.clone();
-                auth.title = title.clone();
+        if matches!(event, Event::Committed { .. }) {
+            auth.notice = None;
+        }
+        match event.auth_step(|url| auth_stops(&auth.redirect, url)) {
+            AuthStep::End(redirect) => self.finish_auth(redirect, cx),
+            AuthStep::Notice(message) => auth.notice = Some(message),
+            AuthStep::Load(url) if matches!(event, Event::OpenTab { .. } | Event::PeekLink(..)) => {
+                auth.view.iter().for_each(|view| view.load_link(&url, None));
             }
-            Event::UrlChanged { url, .. } => auth.url = url.clone(),
-            Event::TitleChanged(title) => auth.title = title.clone(),
-            Event::AgentHeld(url) => self.finish_auth(Some(url.clone()), cx),
-            Event::Closed => self.finish_auth(None, cx),
-            Event::Blocked { category: Some(category), .. } if category.warns() => self.finish_auth(None, cx),
-            Event::ShieldLevelChanged(url) | Event::RebuildForLink(url) if auth_stops(&auth.redirect, url) => self.finish_auth(Some(url.clone()), cx),
-            Event::ShieldLevelChanged(url) | Event::RebuildForLink(url) => {
+            AuthStep::Load(url) => {
                 let (host, from) = (auth.host.clone(), auth.url.clone());
-                if let Some((generation, view)) = host.and_then(|host| self.auth_view(&host, url, Some(&from))) {
+                if let Some((generation, view)) = host.and_then(|host| self.auth_view(&host, &url, Some(&from))) {
                     let auth = self.auth.as_mut().expect("checked above");
                     auth.view = Some(Rc::new(view));
                     auth.generation = generation;
                 }
             }
-            _ => {}
+            AuthStep::Pass | AuthStep::Ignore => match event {
+                Event::Committed { url, title, .. } | Event::Finished { url, title, .. } => {
+                    auth.url = url.clone();
+                    auth.title = title.clone();
+                }
+                Event::UrlChanged { url, .. } => auth.url = url.clone(),
+                Event::TitleChanged(title) => auth.title = title.clone(),
+                _ => {}
+            },
         }
         cx.notify();
     }
@@ -210,7 +230,7 @@ impl Render for AuthWindow {
             .flex()
             .items_center()
             .gap_2()
-            .child(drag_title(auth.host.clone(), host, insecure, bounded_title(&auth.title)))
+            .child(drag_title(auth.host.clone(), host, insecure, bounded_title(auth.notice.as_ref().unwrap_or(&auth.title))))
             .child(
                 button("auth-cancel", "Cancel", true)
                     .tooltip(crate::shortcuts::tip("Cancel", &crate::CloseTab))

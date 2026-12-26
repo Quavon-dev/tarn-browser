@@ -67,6 +67,7 @@ impl<D: Platform> Shell<D> {
             youtube: props.youtube,
             cert_exceptions: props.cert_exceptions,
             site_exceptions: props.site_exceptions,
+            blocking: props.blocking,
             load: (!self.filters_held).then(|| peek.load.clone()),
             assistant: None,
             extension_menu: Value::Null,
@@ -143,7 +144,7 @@ impl<D: Platform> Shell<D> {
                     self.peek = None;
                 }
             }
-            "blocked" if flag("popup") => {}
+            "blocked" if flag("popup") => self.notice = Some(engine::nav_policy::popup_blocked_notice(Url::parse(&text("url")).ok().as_ref())),
             // The sheet shows no warning, certificate or HTTPS page, so a tab that does opens the
             // address as the link it was.
             "blocked" | "certificate_error" | "crashed" if name != "blocked" || self.peek_warns(data) => {
@@ -167,7 +168,7 @@ impl<D: Platform> Shell<D> {
             "pageText" => self.peek_text(data),
             "pullReload" => return vec![("reload", Value::Null)],
             "prompt" => return data["id"].as_u64().map(|id| ("answer", json!({ "id": id, "accept": false }))).into_iter().collect(),
-            "closed" => self.peek = None,
+            "closed" | "onlyDownloaded" => self.peek = None,
             "committed" | "finished" if !text("url").is_empty() => {
                 if let Some(peek) = self.peek.as_mut() {
                     (peek.url, peek.title) = (text("url"), text("title"));

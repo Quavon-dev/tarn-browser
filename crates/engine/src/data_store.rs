@@ -327,9 +327,11 @@ impl DataStore {
         self.extensions.borrow().as_ref().map(extensions::Profile::running).unwrap_or_default()
     }
 
-    pub fn open_extension_popup(&self, extension: &extensions::Extension) {
+    /// `at` is the middle of its toolbar button in the window, origin top left; without one the popup
+    /// opens at the top right of the page.
+    pub fn open_extension_popup(&self, extension: &extensions::Extension, at: Option<(f64, f64)>) {
         if let Some(profile) = &*self.extensions.borrow() {
-            profile.open_popup(extension);
+            profile.open_popup(extension, at);
         }
     }
 
@@ -672,7 +674,7 @@ pub(crate) fn extension_folders(uuid: &str) -> Vec<PathBuf> {
 }
 
 /// WebKit names a record after its registrable domain, so a host matches that name or a subdomain of it.
-pub(crate) use crate::page::site_matches;
+pub(crate) use crate::view_policy::site_matches;
 
 /// The completion block keeps `store` alive until WebKit is done with it.
 fn remove_all(store: Retained<WKWebsiteDataStore>, types: Retained<NSSet<NSString>>, done: impl FnOnce() + 'static) {

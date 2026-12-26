@@ -743,6 +743,8 @@ pub(crate) struct Frame {
     pub(crate) inspector_hitboxes: FxHashMap<HitboxId, crate::InspectorElementId>,
     pub(crate) tab_stops: TabStopMap,
     pub(crate) glass: Vec<GlassRegion>,
+    pub(crate) beneath: Scene,
+    pub(crate) page_area: Option<Bounds<Pixels>>,
 }
 
 #[derive(Clone, Default)]
@@ -793,11 +795,15 @@ impl Frame {
             inspector_hitboxes: FxHashMap::default(),
             tab_stops: TabStopMap::default(),
             glass: Vec::new(),
+            beneath: Scene::default(),
+            page_area: None,
         }
     }
 
     pub(crate) fn clear(&mut self) {
         self.glass.clear();
+        self.beneath.clear();
+        self.page_area = None;
         self.element_states.clear();
         self.accessed_element_states.clear();
         self.mouse_listeners.clear();
@@ -872,6 +878,7 @@ impl Frame {
         }
 
         self.scene.finish();
+        self.beneath.finish();
     }
 }
 
@@ -2106,6 +2113,10 @@ impl Window {
     #[profiling::function]
     fn present(&self) {
         self.platform_window.set_glass_regions(&self.rendered_frame.glass);
+        self.platform_window.set_page_area(self.rendered_frame.page_area);
+        if self.needs_present.get() {
+            self.platform_window.draw_beneath(&self.rendered_frame.beneath);
+        }
         self.platform_window.draw(&self.rendered_frame.scene);
         self.needs_present.set(false);
         profiling::finish_frame!();
@@ -2941,6 +2952,21 @@ impl Window {
                 color: shadow.color.opacity(opacity),
             });
         }
+    }
+
+    /// Leaves `bounds` to the native views in the platform's page layer, which lies under the glass
+    /// and all of GPUI's drawing: the pointer reaches them wherever no glass covers them.
+    pub fn show_page_layer(&mut self, bounds: Bounds<Pixels>) {
+        self.next_frame.page_area = Some(self.next_frame.page_area.map_or(bounds, |area| area.union(&bounds)));
+    }
+
+    /// Paints `f` into the page layer, under every native view there, so glass shows and blurs it.
+    /// Platforms without a page layer draw nothing.
+    pub fn paint_beneath<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        mem::swap(&mut self.next_frame.scene, &mut self.next_frame.beneath);
+        let result = f(self);
+        mem::swap(&mut self.next_frame.scene, &mut self.next_frame.beneath);
+        result
     }
 
     /// Places the platform's own glass material behind `bounds`, where the window supports it.

@@ -102,6 +102,7 @@ pub fn render_deck(b: &mut Browser, window: &mut Window, cx: &mut Context<Browse
                         .gap_2()
                         .child(tab_icon(b, &t.url, ICON_MEDIUM, false))
                         .child(div().flex_1().min_w_0().font_weight(FontWeight::MEDIUM).one_line(SharedString::from(bounded_title(&display_title(t)))))
+                        .children(crate::sidebar::waiting_badge(b, key))
                         .child(
                             icon_button(("deck-close", key.id as u64), Icon::Close, true)
                                 .tab_stop(false)

@@ -1,36 +1,25 @@
 //! Horizontal line alignment (`Start`, `End`, `Left`, `Center`, `Right`, `Justify`),
-//! line-local UAX #9 Rule L1, CSS Text 4 hanging trailing whitespace, and `rune-justify`
-//! total-fit planning over [`ShapedParagraph`].
+//! line-local UAX #9 Rule L1 and CSS Text 4 hanging trailing whitespace over [`ShapedParagraph`].
 
 #![forbid(unsafe_code)]
 
 use rune_core::fx::FxHashMap;
 
-use super::super::shaped::{L1Class, LogicalItem, ShapedParagraph};
+use super::super::shaped::{L1Class, ShapedParagraph};
 use super::super::unicode::Whitespace;
 use super::super::{Alignment, AlignmentOptions, BidiLevel, BreakReason};
 use super::{LineExtra, LineRecord, PendingItem};
 
-/// Configuration for `rune-justify` total-fit paragraph justification.
+/// What a total-fit justification needs; no solver is built in, so text that asks for one breaks greedily.
 #[derive(Clone, Copy, Debug)]
 pub struct TotalFitConfig<'a> {
     pub base_narrowing: f32,
     pub no_wrap_ranges: &'a [(usize, usize)],
-    pub options: rune_justify::Options,
 }
 
 impl<'a> TotalFitConfig<'a> {
     pub fn default_with(base_narrowing: f32, no_wrap_ranges: &'a [(usize, usize)]) -> Self {
-        Self {
-            base_narrowing,
-            no_wrap_ranges,
-            options: rune_justify::Options {
-                stretch: 0.6, shrink: 0.25, mode: rune_justify::Mode::Balanced, tracking: 0.0,
-                compression_penalty: 2.0, emergency_stretch: 0.15, hanging: 0.0, opening: 0.0,
-                protrusion: 0.0, adjacent_penalty: 100.0, last_line: 0.33,
-                ending: rune_justify::Ending::Soft, widow_penalty: 300.0, lines: None,
-            },
-        }
+        Self { base_narrowing, no_wrap_ranges }
     }
 }
 
@@ -41,123 +30,14 @@ pub struct FitLine {
     pub width: f32,
 }
 
-/// Solves total-fit line breaks directly over [`ShapedParagraph`] using `rune_justify::solve`.
+/// No solver, no plan.
 pub fn plan_total_fit(
-    shaped: &ShapedParagraph,
-    text: &str,
-    cfg: &TotalFitConfig<'_>,
-    room_for: impl Fn(usize, bool) -> Option<f32>,
+    _shaped: &ShapedParagraph,
+    _text: &str,
+    _cfg: &TotalFitConfig<'_>,
+    _room_for: impl Fn(usize, bool) -> Option<f32>,
 ) -> FxHashMap<(usize, usize), FitLine> {
-    let mut out = FxHashMap::default();
-    let mut para = FitBuilder::new(cfg.base_narrowing, cfg.options);
-    let mut para_idx = 0_usize;
-
-    for &item in &shaped.logical_items {
-        match item {
-            LogicalItem::InlineBox(bi) => para.ink(shaped.inline_boxes[bi as usize].inline_box.width),
-            LogicalItem::TextRun(ri) => {
-                let run = &shaped.runs[ri as usize];
-                let (mut ci, end) = (run.cluster_start as usize, run.cluster_end as usize);
-                while ci < end {
-                    let mut atom_end = ci + 1;
-                    while atom_end < end && shaped.clusters[atom_end].is_ligature_cont() { atom_end += 1; }
-                    let c = shaped.clusters[ci];
-                    let adv = shaped.atom_raw_advance(ci, atom_end);
-                    if c.is_hard_line_break() {
-                        para.finish(para_idx, &room_for, &mut out);
-                        para = FitBuilder::new(cfg.base_narrowing, cfg.options);
-                        para_idx += 1;
-                    } else if c.is_space_or_nbsp() {
-                        let at = c.byte_start as usize;
-                        let breaks = text.as_bytes().get(at) == Some(&b' ')
-                            && !cfg.no_wrap_ranges.iter().any(|&(s, e)| s <= at && at + 1 < e);
-                        para.space(adv, breaks);
-                    } else {
-                        para.ink(adv);
-                    }
-                    ci = atom_end;
-                }
-            }
-        }
-    }
-    para.finish(para_idx, &room_for, &mut out);
-    out
-}
-
-struct FitBuilder {
-    base: f32,
-    options: rune_justify::Options,
-    p: rune_justify::Paragraph,
-    word: Option<(f64, f64, usize)>,
-    gap: (f64, usize),
-    space: Option<f64>,
-}
-
-impl FitBuilder {
-    fn new(base: f32, options: rune_justify::Options) -> Self {
-        Self { base, options, p: rune_justify::Paragraph::new(1.0), word: None, gap: (0.0, 0), space: None }
-    }
-    fn ink(&mut self, advance: f32) {
-        self.flush_gap();
-        let w = self.word.get_or_insert((0.0, 0.0, 0));
-        w.0 += f64::from(advance);
-        w.1 += 1.0;
-    }
-    fn space(&mut self, advance: f32, breaks: bool) {
-        let natural = f64::from(advance - self.base);
-        if breaks && self.word.is_some() {
-            self.flush_word();
-            self.space.get_or_insert(natural);
-            self.gap.0 += natural;
-            self.gap.1 += 1;
-        } else if !breaks || self.gap.1 == 0 {
-            self.flush_gap();
-            let w = self.word.get_or_insert((0.0, 0.0, 0));
-            w.0 += natural;
-            w.1 += 1.0;
-            w.2 += 1;
-        } else {
-            self.gap.0 += natural;
-            self.gap.1 += 1;
-        }
-    }
-    fn flush_word(&mut self) {
-        if let Some((w, chars, inner)) = self.word.take() { self.p.push_word(w, chars, inner); }
-    }
-    fn flush_gap(&mut self) {
-        if self.gap.1 > 0 { self.p.push_gap(self.gap.0, self.gap.1); self.gap = (0.0, 0); }
-    }
-    fn finish(mut self, para_idx: usize, room_for: &impl Fn(usize, bool) -> Option<f32>, out: &mut FxHashMap<(usize, usize), FitLine>) {
-        // Only attach trailing spaces to a word if no words were pushed yet (all-space paragraph);
-        // after a real word ("word " / "hello   "), trailing spaces hang and must NOT emit an
-        // ungapped trailing word without a preceding `push_gap`.
-        if self.gap.1 > 0 {
-            if self.word.is_some() || self.p.is_empty() {
-                let (w, count) = std::mem::take(&mut self.gap);
-                let word = self.word.get_or_insert((0.0, 0.0, 0));
-                word.0 += w;
-                word.2 += count;
-            } else {
-                self.gap = (0.0, 0);
-            }
-        }
-        self.flush_word();
-        if self.p.is_empty() { return; }
-        self.p.set_space(self.space.unwrap_or(1.0).max(0.01));
-        let base = f64::from(self.base);
-        let mut push = |k: usize, start: usize, end: usize, spacing: f64| {
-            let (nat, sp) = (self.p.natural(start, end), self.p.opportunities(start, end));
-            out.insert((para_idx, k), FitLine { cap: (nat + sp * base) as f32 + 0.5, width: (nat + sp * spacing) as f32 });
-        };
-        let (Some(first), Some(rest)) = (room_for(para_idx, true), room_for(para_idx, false)) else {
-            push(0, 0, self.p.len(), 0.0);
-            return;
-        };
-        match rune_justify::solve(&self.p, &[f64::from(first.max(1.0)), f64::from(rest.max(1.0))], &self.options) {
-            Ok(sol) => for (k, l) in sol.lines.iter().enumerate() { push(k, l.start, l.end, l.word_spacing); },
-            Err(_) => push(0, 0, self.p.len(), 0.0),
-        }
-    }
+    FxHashMap::default()
 }
 
 /// Monotonic forward cursor over [`ShapedParagraph::isolate_events`] scoped to one Stage-2

@@ -285,6 +285,14 @@ fn refuse(download: &WKDownload, origin: Weak<Inner>, name: &str, message: &str,
         })
     });
     emit(&origin, json!({ "id": id, "state": "failed", "name": name, "message": message, "request": request }));
+    left_blank(&origin, request);
+}
+
+/// Told after the download's own event, so the shell has recorded it before it closes the tab.
+fn left_blank(origin: &Weak<Inner>, asked: Option<u64>) {
+    if let Some(view) = live(origin).filter(|v| asked.is_none() && !v.showed_page.get()) {
+        view.emit("onlyDownloaded", json!({}));
+    }
 }
 
 fn destination(download: &WKDownload, response: Option<Url>, suggested: &str, handler: &DestinationHandler) {
@@ -339,6 +347,7 @@ fn destination(download: &WKDownload, response: Option<Url>, suggested: &str, ha
             watch_progress();
         }
     }
+    left_blank(&origin, ext_request);
 }
 
 fn saving(path: &Path) -> bool {

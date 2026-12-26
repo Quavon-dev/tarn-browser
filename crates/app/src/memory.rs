@@ -5,34 +5,20 @@
 //! that outlived its tab.
 
 use std::collections::HashMap;
-#[cfg(any(target_os = "macos", test))]
+#[cfg(target_os = "macos")]
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use browser_core::memory::{Cost, Usage, costs};
 
 use crate::browser::{Browser, TabKey};
-
-#[cfg(any(target_os = "macos", test))]
-const WEB_CONTENT: &str = "com.apple.WebKit.WebContent";
-
-/// Whether a page process that outlived its closed tab is still spinning and may be killed: `stuck`
-/// since the tab went, the same process (not a reused id), a WebKit page process or this bundle's
-/// Chromium renderer, and no view left that could be using it.
-#[cfg(any(target_os = "macos", test))]
-fn should_end(cpu_before_ns: u64, cpu_after_ns: u64, waited: Duration, same_start: bool, executable: Option<&Path>, in_use: bool) -> bool {
-    !in_use
-        && same_start
-        && engine::lifecycle::stuck(cpu_before_ns, cpu_after_ns, waited)
-        && executable.is_some_and(|e| e.file_name().is_some_and(|name| name == WEB_CONTENT) || chromium_renderer(e))
-}
 
 #[cfg(all(target_os = "macos", feature = "chromium"))]
 fn chromium_renderer(executable: &Path) -> bool {
     engine::chromium::renderer_helper(executable)
 }
 
-#[cfg(all(any(target_os = "macos", test), not(all(target_os = "macos", feature = "chromium"))))]
+#[cfg(all(target_os = "macos", not(feature = "chromium")))]
 fn chromium_renderer(_executable: &Path) -> bool {
     false
 }
@@ -60,7 +46,8 @@ pub(crate) fn end_stray_process(view: std::rc::Rc<engine::WebView>, cx: &mut gpu
             let after = platform::memory::usage(pid);
             let executable = platform::memory::executable(pid);
             let same_start = platform::memory::started(pid) == Some(started);
-            if after.is_some_and(|after| should_end(before.cpu_ns, after.cpu_ns, since.elapsed(), same_start, executable.as_deref(), in_use)) {
+            let page = executable.is_some_and(|e| engine::lifecycle::web_content(&e) || chromium_renderer(&e));
+            if after.is_some_and(|after| engine::lifecycle::should_end(before.cpu_ns, after.cpu_ns, since.elapsed(), same_start, page, in_use)) {
                 platform::memory::kill(pid);
             }
         })
@@ -108,33 +95,11 @@ impl Browser {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos"))]
 mod tests {
-    use super::*;
-
     #[test]
-    fn only_a_spinning_unused_web_content_process_is_ended() {
-        let web = Some(Path::new("/S/WebKit.framework/XPCServices/com.apple.WebKit.WebContent.xpc/Contents/MacOS/com.apple.WebKit.WebContent"));
-        let (busy, idle, wait) = (10_000_000_000, 100_000_000, engine::lifecycle::STUCK_WAIT);
-        assert!(should_end(0, busy, wait, true, web, false));
-        assert!(!should_end(0, idle, wait, true, web, false));
-        assert!(!should_end(0, busy, wait, true, web, true));
-        assert!(!should_end(0, busy, wait, false, web, false));
-        assert!(!should_end(busy, 0, wait, true, web, false));
-        assert!(!should_end(0, busy, wait, true, Some(Path::new("/usr/bin/yes")), false));
-        assert!(!should_end(0, busy, wait, true, Some(Path::new("/S/com.apple.WebKit.WebContent.CaptivePortal")), false));
-        assert!(!should_end(0, busy, wait, true, None, false));
-        assert!(
-            !should_end(
-                0,
-                busy,
-                wait,
-                true,
-                Some(Path::new("/tmp/x.app/Contents/Frameworks/tarn Helper (Renderer).app/Contents/MacOS/tarn Helper (Renderer)")),
-                false
-            ),
-            "only this bundle's renderer"
-        );
-        assert!(!should_end(0, busy, wait * 2, true, web, false), "a late check measures the time it really waited");
+    fn only_this_bundles_renderer_counts_as_a_page_process() {
+        let other = "/tmp/x.app/Contents/Frameworks/tarn Helper (Renderer).app/Contents/MacOS/tarn Helper (Renderer)";
+        assert!(!super::chromium_renderer(std::path::Path::new(other)));
     }
 }

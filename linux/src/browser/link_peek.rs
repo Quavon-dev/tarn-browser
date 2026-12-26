@@ -10,7 +10,7 @@ use shield::{Category, ShieldLevel};
 use store::Id;
 use url::Url;
 
-use super::Browser;
+use super::{Browser, Notice};
 
 pub const PEEK_EVENT: &str = "peek";
 pub use engine::tarn_ext::AUTH_STOP_EVENT;
@@ -129,6 +129,18 @@ impl Browser {
         }
     }
 
+    /// The first load of view `tab` became a download, so it has nothing to show: closes the peek or
+    /// mini window that view belongs to, or the tab if a page opened it.
+    pub fn only_downloaded(&mut self, tab: &str) {
+        if crate::snapshot::peek_tab(self).as_deref() == Some(tab) {
+            if self.link_peek.as_ref().is_some_and(|p| p.auth.is_none()) {
+                self.close_link_peek();
+            }
+        } else if let Some(key) = crate::snapshot::tab_key(tab).filter(|key| crate::snapshot::view_tab(*key) == tab) {
+            self.close_popup(key);
+        }
+    }
+
     pub fn close_link_peek(&mut self) {
         self.finish_auth(None);
         self.link_peek = None;
@@ -169,6 +181,13 @@ impl Browser {
         }
     }
 
+    /// Says why the peeked page was refused something, unless a question of the page beneath still waits.
+    fn peek_notice(&mut self, message: String) {
+        if matches!(self.notice, None | Some(Notice::Message(_))) {
+            self.notice = Some(Notice::Message(message));
+        }
+    }
+
     pub fn on_peek_event(&mut self, name: &str, data: &Value) {
         if name == "pageText" {
             return self.peek_text(data);
@@ -179,6 +198,9 @@ impl Browser {
             AUTH_STOP_EVENT => return self.finish_auth(Some(&text("url"))),
             "blocked" if auth && text("reason") == "listed" && Category::parse(&text("category")).is_some_and(Category::warns) => {
                 return self.finish_auth(None);
+            }
+            "blocked" if data["popup"] == true => {
+                return self.peek_notice(engine::nav_policy::popup_blocked_notice(Url::parse(&text("url")).ok().as_ref()));
             }
             PEEK_EVENT => self.reload_peek(&text("url"), Some(true)),
             "blocked" if text("reason") == "rebuild" => self.reload_peek(&text("url"), None),
@@ -191,6 +213,13 @@ impl Browser {
                     peek.link = true;
                 }
                 self.link_peek_to_tab();
+            }
+            "blocked" => {
+                let listed = Category::parse(&text("category")).zip(Url::parse(&text("url")).ok()).filter(|_| text("reason") == "listed");
+                self.peek_notice(match listed {
+                    Some((category, url)) => engine::nav_policy::blocked_message(category, &url),
+                    None => super::blocked_message(&text("reason")).to_owned(),
+                });
             }
             // A mini window or a burner tab declines, so a page never raises a window or replaces a tab.
             "prompt" => {

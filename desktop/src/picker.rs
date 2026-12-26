@@ -54,7 +54,10 @@ impl State {
             return self.show_toast("Open a web page first");
         };
         if self.locked_down(key, &asked.url) {
-            return self.show_toast(if aim == Aim::Capture { capture::NO_PICKER } else { "Elements cannot be hidden on a Lockdown page" });
+            return match aim {
+                Aim::Capture => self.hold_warning(capture::NO_PICKER),
+                Aim::Hide => self.show_toast("Elements cannot be hidden on a Lockdown page"),
+            };
         }
         if aim == Aim::Hide && key.private {
             return self.show_toast("A private space keeps no hidden elements");
@@ -96,7 +99,7 @@ impl State {
     /// picker's own shape is stored.
     fn hide_element(&mut self, key: TabKey, asked: &Asked, selector: &str) {
         let Some(host) = Url::parse(&asked.url).ok().and_then(|u| u.host_str().map(str::to_owned)) else { return };
-        if key.private || !lists::valid_zap(selector) || self.locked_down(key, &asked.url) {
+        if key.private || lists::kept_zaps([(&*host, selector)]).next().is_none() || self.locked_down(key, &asked.url) {
             return self.show_toast("This element cannot be hidden");
         }
         if self.hidden_elements(&host).len() >= lists::MAX_ZAPS_PER_SITE {
@@ -105,7 +108,10 @@ impl State {
         if self.core.disk.zap_element(asked.profile, &host, selector).is_ok() {
             self.restyle(asked.profile);
             let selector = selector.to_owned();
-            self.offer("Element hidden on this site", "Undo", move |s, _| s.unhide(&host, &selector));
+            // WebKit applies a new rule list with the page's next load.
+            let later = self.pages.get(&key).is_some_and(|p| p.webkit().is_some());
+            let said = if later { "Element hidden from the next load on. Reload to hide it now." } else { "Element hidden on this site" };
+            self.offer(said, "Undo", move |s, _| s.unhide(&host, Some(&selector)));
         }
     }
 
@@ -135,13 +141,11 @@ impl State {
     pub fn insert_snippet(&mut self, key: TabKey, id: store::Id) {
         let (Some(text), Some(t)) = (crate::library::snippets::snippet_text(self, id), self.model.tab(key)) else { return };
         if self.locked_down(key, &t.url) {
-            return self.show_toast(snippets::NO_INSERT);
+            return self.hold_warning(snippets::NO_INSERT);
         }
         let send = self.engine.sink(key, Msg::Tool);
         let done = move |answer: String| send(Answer::Typed(answer));
-        if let Some(page) = self.pages.get(&key) {
-            on_view!(page, v => v.insert_text(&text, done));
-        }
+        self.type_in_page(key, text, done);
     }
 }
 
@@ -168,7 +172,7 @@ pub fn banner(key: &'static str, icon: &'static str, words: &'static str, p: &Pa
             .pl(space::S5)
             .pr(space::S2)
             .gap(space::S4)
-            .radius(radius::FLOAT)
+            .radius(radius::float())
             .center_y()
             .fill(p.float)
             .border(1.0, p.line)
@@ -196,8 +200,18 @@ mod tests {
         assert!(s.hidden_elements("a.test").is_empty(), "only the picker's own shape");
         s.picked(key, Aim::Hide, asked.clone(), "#top > p".into());
         assert_eq!(s.hidden_elements("a.test"), ["#top > p"]);
-        s.unhide("a.test", "#top > p");
+        s.unhide("a.test", Some("#top > p"));
         assert!(s.hidden_elements("a.test").is_empty());
+        for (host, selector) in [("a.test", "#top > p"), ("a.test", "#side"), ("b.test", "#top")] {
+            s.core.disk.zap_element(asked.profile, host, selector).unwrap();
+        }
+        s.unhide("a.test", None);
+        assert!(s.hidden_elements("a.test").is_empty());
+        assert_eq!(s.hidden_elements("b.test"), ["#top"], "another site keeps its own");
+        s.load_in(key, "http://[::1]/");
+        let (_, there) = s.asked().unwrap();
+        s.picked(key, Aim::Hide, there, "#top > p".into());
+        assert!(s.hidden_elements("[::1]").is_empty(), "no rule can name this host, so nothing says it is hidden");
         s.load_in(key, "https://b.test/");
         s.picked(key, Aim::Hide, asked, "#top > p".into());
         assert!(s.hidden_elements("a.test").is_empty(), "the tab moved on since");

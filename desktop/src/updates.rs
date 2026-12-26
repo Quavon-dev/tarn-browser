@@ -10,9 +10,9 @@ use browser_core::staleness::LOCAL_BUILD;
 use platform::updater::{Report, Updater, VERSION};
 use rune::{El, Tx, text};
 
-use crate::design::Palette;
+use crate::design::{Palette, radius};
 use crate::library::view::pill;
-use crate::settings::{group, setting_row, switch};
+use crate::settings::{group, setting_row, switch, value_row};
 use crate::state::{Core, State, check_chromium, now};
 
 const NIGHTLY: Switch = Switch { key: "nightly_updates", default: false };
@@ -22,6 +22,8 @@ pub struct Updates {
     updater: Option<Updater>,
     reports: Option<Receiver<Report>>,
     checking: bool,
+    /// Settings asked for the check that runs.
+    from_settings: bool,
 }
 
 /// Chromium counts as looked after only while updates are checked for, which local builds need not.
@@ -42,7 +44,7 @@ impl State {
         let wake = self.engine.waker.clone();
         let disk = &self.core.disk;
         let automatic = UPDATE_CHECKS.on(disk);
-        let dir = browser_core::data_dir(None).unwrap_or_else(std::env::temp_dir).join("updates");
+        let dir = crate::own::data_dir().unwrap_or_else(std::env::temp_dir).join("updates");
         self.updates.updater = Updater::start(automatic, NIGHTLY.on(disk), browser_core::portable_dir().is_some(), &dir, move |report| {
             send.send(report).ok();
             if let Some(wake) = &wake {
@@ -58,9 +60,18 @@ impl State {
             Some(updater) => {
                 updater.check_now();
                 self.updates.checking = true;
+                self.updates.from_settings = self.in_settings;
             }
             None => self.show_toast("This build of Tarn does not update itself"),
         }
+    }
+
+    pub fn ready_version(&self) -> Option<String> {
+        self.updates.updater.as_ref()?.ready_version()
+    }
+
+    pub fn update_ready(&self) -> bool {
+        self.ready_version().is_some()
     }
 
     /// Quits the usual way; the updater then starts the verified installer, which opens Tarn again.
@@ -68,11 +79,7 @@ impl State {
         if self.updates.updater.as_ref().is_some_and(Updater::install_on_quit) {
             tx.request_quit();
         } else {
-            self.show_toast(if self.updates.updater.is_some() {
-                "No update is ready; check for updates first"
-            } else {
-                "This build of Tarn does not update itself"
-            });
+            self.warn(if self.updates.updater.is_some() { "No update is ready; check for updates first" } else { "This build of Tarn does not update itself" });
         }
     }
 
@@ -90,11 +97,14 @@ impl State {
         }
     }
 
-    fn check_automatically(&mut self, on: bool) {
+    pub fn check_automatically(&mut self, on: bool) {
         UPDATE_CHECKS.set(&self.core.disk, on);
         if let Some(updater) = &self.updates.updater {
             updater.set_automatic(on);
             note_checks(&self.core, on);
+            if cfg!(target_os = "macos") && self.chromium_closed() && !on {
+                self.set_default_engine(store::WebEngine::WebKit);
+            }
             self.sync();
         }
     }
@@ -109,9 +119,15 @@ impl State {
         any
     }
 
+    pub fn checking_updates(&self) -> bool {
+        self.updates.checking
+    }
+
     fn update_reported(&mut self, report: Report) {
+        let turn = self.in_settings;
         if !matches!(report, Report::FeedVerified | Report::CriticalFound) {
             self.updates.checking = false;
+            self.in_settings = std::mem::take(&mut self.updates.from_settings) && self.settings_open();
         }
         match report {
             Report::FeedVerified => self.core.feed_verified(now()),
@@ -121,9 +137,10 @@ impl State {
                 self.hold_toast();
             }
             Report::UpToDate => self.show_toast("Tarn is up to date"),
-            Report::CheckFailed => self.show_toast("Tarn could not check for updates"),
+            Report::CheckFailed => self.warn("Tarn could not check for updates"),
             Report::NightlyUnavailable => {
                 self.offer("The Nightly channel is unavailable right now", "Use Release", |s, _| s.use_nightly(false));
+                self.tint_toast(browser_core::toast::Tone::Warning);
             }
             Report::UpdateAvailable { version, page } => match page {
                 Some(page) => self.offer(format!("Tarn {version} is available"), "Download", move |s, _| s.new_tab(page.as_str())),
@@ -132,16 +149,17 @@ impl State {
             // Sparkle showed the result itself.
             Report::CheckEnded(_) => {}
         }
+        self.in_settings = turn;
         check_chromium(&self.core);
     }
 }
 
 /// The Updates card of Settings › About.
 pub fn settings(s: &State, p: &Palette) -> El {
-    let version = setting_row("Version", "", text(VERSION).font(crate::design::text::BODY).color(p.ink_faint), p);
+    let version = value_row("Version", "", text(VERSION).font(crate::design::text::BODY).color(p.ink_faint), p);
     let Some(updater) = &s.updates.updater else {
         let off = text("Not set up in this build").font(crate::design::text::BODY).color(p.ink_faint);
-        return group(vec![version, setting_row("Updates", "", off, p)], p);
+        return group(vec![version, value_row("Updates", "", off, p)], p);
     };
     let (automatic, nightly) = (UPDATE_CHECKS.on(&s.core.disk), NIGHTLY.on(&s.core.disk));
     let how = if cfg!(windows) {
@@ -151,9 +169,9 @@ pub fn settings(s: &State, p: &Palette) -> El {
     };
     let ready = updater.ready_version();
     let act = match &ready {
-        Some(_) => pill("restart-to-update", "Restart to Update", true, p, State::restart_to_update),
-        None if s.updates.checking => text("Checking…").font(crate::design::text::BODY).color(p.ink_faint),
-        None => pill("check-for-updates", "Check Now", true, p, |s, _| s.check_for_updates()),
+        Some(_) => pill("restart-to-update", "Restart to Update", true, p, State::restart_to_update).radius(radius::BUTTON),
+        None if s.updates.checking => text("Checking…").label("Checking…").font(crate::design::text::BODY).color(p.ink_faint),
+        None => pill("check-for-updates", "Check Now", true, p, |s, _| s.check_for_updates()).radius(radius::BUTTON),
     };
     let state = ready.map_or_else(String::new, |v| format!("Tarn {v} is ready to install."));
     group(

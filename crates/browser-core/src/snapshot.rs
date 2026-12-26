@@ -20,6 +20,9 @@ pub struct SnapshotTab {
     /// An index into the snapshot's groups.
     pub group: Option<usize>,
     pub position: i64,
+    /// Whether a link opened it and it had shown no page; `None` where that is not known.
+    #[serde(default)]
+    pub link: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -68,7 +71,13 @@ impl SpaceSnapshot {
         tabs.sort_by_key(|t| t.position);
         let tabs = tabs
             .into_iter()
-            .map(|t| SnapshotTab { group: t.group_id.and_then(|id| groups.iter().position(|g| g.id == id)), url: t.url, title: t.title, position: t.position })
+            .map(|t| SnapshotTab {
+                link: store.opened_by_link(t.id).ok(),
+                group: t.group_id.and_then(|id| groups.iter().position(|g| g.id == id)),
+                url: t.url,
+                title: t.title,
+                position: t.position,
+            })
             .collect();
         let groups = groups.into_iter().map(|g| SnapshotGroup { name: g.name, color: g.color, icon: g.icon }).collect();
         Ok(SpaceSnapshot { version: VERSION, tabs, groups })
@@ -97,6 +106,18 @@ impl SpaceSnapshot {
         Self::decode(&store.snapshot_data(profile_id, id).map_err(|_| LoadError::Missing)?)
     }
 
+    /// The addresses of the first tabs of `most` different sites, for a picture of the snapshot.
+    pub fn sites(&self, most: usize) -> Vec<&str> {
+        let mut found: Vec<(String, &str)> = Vec::new();
+        for tab in &self.tabs {
+            let Some(host) = crate::command::host_of(&tab.url).filter(|_| found.len() < most) else { continue };
+            if !found.iter().any(|(other, _)| *other == host) {
+                found.push((host, &tab.url));
+            }
+        }
+        found.into_iter().map(|(_, url)| url).collect()
+    }
+
     /// Appends the tabs to the space in their saved order, each saved group as a new group holding
     /// its tabs, and returns the last tab. Addresses pass the same gate as other restored tabs, so
     /// a snapshot never opens what sync could not.
@@ -111,6 +132,9 @@ impl SpaceSnapshot {
         let mut last = None;
         for (saved, url) in tabs {
             let Ok(tab) = store.create_tab(space_id, TabKind::Ephemeral, None, url.as_str(), &saved.title) else { continue };
+            if let Some(link) = saved.link {
+                store.set_opened_by_link(tab.id, link).ok();
+            }
             if let Some(ix) = saved.group {
                 let (made, group) = (&mut groups[ix], &self.groups[ix]);
                 if made.is_none()
@@ -139,6 +163,18 @@ pub fn save(store: &Store, space: &SpaceRef, name: &str, now: i64) -> Option<sto
     store.create_snapshot(space.space.profile_id, name, now, &snapshot.encode()).ok()
 }
 
+/// The colour of a site's icon as a whole, opaque; a strong colour counts for more than the white or
+/// grey around it. `None` for an icon with nothing to see.
+pub fn tone(rgba: &[u8]) -> Option<u32> {
+    let (sum, all) = rgba.as_chunks::<4>().0.iter().fold(([0u64; 3], 0u64), |(mut sum, all), [r, g, b, a]| {
+        let share = u64::from(*a) * (8 + u64::from(r.max(g).max(b) - r.min(g).min(b)));
+        sum.iter_mut().zip([r, g, b]).for_each(|(sum, part)| *sum += share * u64::from(*part));
+        (sum, all + share)
+    });
+    let [r, g, b] = sum.map(|part| part.checked_div(all).map(|part| part as u32));
+    Some(r? << 24 | g? << 16 | b? << 8 | 0xff)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -160,6 +196,24 @@ mod tests {
     }
 
     #[test]
+    fn a_picture_of_a_snapshot_has_each_site_once() {
+        let tab = |url: &str| SnapshotTab { url: url.into(), title: String::new(), group: None, position: 0, link: None };
+        let tabs = ["https://a.test/1", "https://a.test/2", "about:blank", "https://b.test/", "https://c.test/"].map(tab).to_vec();
+        let all = SpaceSnapshot { version: VERSION, tabs, groups: Vec::new() };
+        assert_eq!(all.sites(2), ["https://a.test/1", "https://b.test/"]);
+        assert_eq!(all.sites(9).len(), 3);
+    }
+
+    #[test]
+    fn an_icons_tone_is_its_colour_and_not_the_white_around_it() {
+        let icon = [[255, 255, 255, 255]; 3].into_iter().chain([[200, 40, 20, 255]]).chain([[0, 0, 255, 0]; 20]).flatten().collect::<Vec<u8>>();
+        let [r, g, b, a] = tone(&icon).unwrap().to_be_bytes();
+        assert!(r > 200 && g < 90 && b < 75 && a == 255, "{r} {g} {b}");
+        assert_eq!(tone(&[9, 9, 9, 0]), None);
+        assert_eq!(tone(&[]), None);
+    }
+
+    #[test]
     fn a_saved_space_comes_back_with_the_same_tabs_order_and_groups() {
         let (store, space) = setup();
         let id = space.space.id;
@@ -171,6 +225,8 @@ mod tests {
             store.create_tab(id, TabKind::Ephemeral, None, url, "T").unwrap();
         }
         let tabs = store.tabs(id).unwrap();
+        store.set_opened_by_link(tabs[0].id, false).unwrap();
+        store.set_opened_by_link(tabs[1].id, true).unwrap();
         store.set_tab_group(tabs[0].id, Some(work.id)).unwrap();
         store.set_tab_group(tabs[2].id, Some(work.id)).unwrap();
         store.move_tab(tabs[2].id, TabKind::Ephemeral, None, 0).unwrap();
@@ -187,6 +243,8 @@ mod tests {
         let last = snapshot.restore(&store, copy).unwrap();
         assert_eq!(listing(&store, copy), listing(&store, id));
         assert_eq!(store.tab(last).unwrap().url, "https://b.test/");
+        let links = |space| store.tabs(space).unwrap().into_iter().filter(|t| store.opened_by_link(t.id).unwrap()).map(|t| t.url).collect::<Vec<_>>();
+        assert_eq!(links(copy), ["https://c.test/", "https://b.test/"], "how a tab was opened comes back with it");
         assert_eq!(store.groups(copy).unwrap().len(), 1, "a group no saved tab is in is not recreated");
         assert!(store.tabs(copy).unwrap().iter().all(|t| store.interaction_state(t.id).unwrap().is_none()));
 
@@ -197,7 +255,7 @@ mod tests {
     #[test]
     fn restored_addresses_pass_the_navigation_gate() {
         let (store, space) = setup();
-        let tab = |url: &str| SnapshotTab { url: url.into(), title: String::new(), group: None, position: 0 };
+        let tab = |url: &str| SnapshotTab { url: url.into(), title: String::new(), group: None, position: 0, link: None };
         let snapshot = SpaceSnapshot {
             version: VERSION,
             tabs: vec![tab("javascript:alert(1)"), tab("file:///etc/passwd"), tab("not a url"), tab("https://ok.test/"), tab("tarn://settings")],

@@ -173,6 +173,10 @@ const LINUX: [(Action, &str); 5] = [
 
 pub const SELECTABLE_TABS: u8 = 8;
 pub const SWITCHABLE_SPACES: u8 = 9;
+/// The commands whose keys no page gets first, whatever they are bound to, so that none can keep the
+/// user from leaving it. ⌘ or Ctrl with a digit for a tab, and ⌃ or Alt with one for a space, are the
+/// same. A page may use every other shortcut for itself.
+pub const BEFORE_PAGE: [&str; 7] = ["edit-address", "new-tab", "close-tab", "new-window", "close-window", "private-space", "quit"];
 pub const PREFIX: &str = "keymap.";
 
 impl Action {
@@ -358,10 +362,74 @@ pub fn stored(disk: &store::Store) -> HashMap<String, String> {
     disk.settings_with_prefix(PREFIX).unwrap_or_default().into_iter().collect()
 }
 
+/// Stored keys, such as `shift-cmd-t` or `ctrl+shift+t`, in the form `mod+shift+t`.
+pub fn portable(raw: &str, keyboard: Keyboard) -> Option<String> {
+    const SHIFTED: (&str, &str) = ("~!@#$%^&*()_+{}|:\"<>?", "`1234567890-=[]\\;',./");
+    let (mods, key) = match raw.strip_suffix("--").or(raw.strip_suffix("+-")) {
+        Some(mods) => (mods, "-"),
+        None => raw.rsplit_once(if raw.contains('+') && !raw.contains('-') { '+' } else { '-' })?,
+    };
+    let mods: Vec<&str> = mods.split(['-', '+']).collect();
+    if key.is_empty() || !mods.iter().all(|m| ["cmd", "secondary", "mod", "ctrl", "alt", "shift"].contains(m)) {
+        return None;
+    }
+    let has = |m: &str| mods.contains(&m);
+    let (mut cmd, mut ctrl, mut alt) = (has("cmd") || has("secondary") || has("mod"), has("ctrl"), has("alt"));
+    let (mut shift, mut key) = (has("shift"), key.to_lowercase());
+    if let Some(at) = SHIFTED.0.find(&key) {
+        (shift, key) = (true, SHIFTED.1[at..=at].to_owned());
+    }
+    match (keyboard, cmd, ctrl) {
+        (Keyboard::Other, true, true) if key == "f" => return Some("f11".to_owned()),
+        (Keyboard::Other, true, true) => (cmd, ctrl, alt, shift) = (false, false, true, true),
+        (Keyboard::Other, false, true) if key.chars().all(|c| c.is_ascii_digit()) => (ctrl, alt) = (false, true),
+        (Keyboard::Other | Keyboard::Linux, false, true) => (cmd, ctrl) = (true, false),
+        _ => {}
+    }
+    let mods = [(cmd, "mod+"), (ctrl, "ctrl+"), (alt, "alt+"), (shift, "shift+")];
+    Some(mods.iter().filter(|(on, _)| *on).map(|(_, m)| *m).collect::<String>() + &key)
+}
+
+/// What the system does with `keys` itself, so that Tarn would never hear them; none on Apple's, where
+/// each shell knows. `keys` name their modifiers in the order `mod+alt+shift`, `super` before them.
+pub fn system_use(keys: &str, keyboard: Keyboard) -> Option<&'static str> {
+    if keyboard.apple() {
+        return None;
+    }
+    let linux = keyboard == Keyboard::Linux;
+    Some(match keys {
+        "alt+f4" => "it closes the window",
+        "alt+tab" | "alt+shift+tab" | "mod+alt+tab" | "alt+escape" | "alt+shift+escape" => "it switches between windows",
+        "alt+space" => "it opens the window's own menu",
+        "mod+alt+delete" => "it locks the computer or signs out",
+        "mod+escape" if !linux => "it opens the Start menu",
+        "mod+shift+escape" if !linux => "it opens Task Manager",
+        "alt+f2" if linux => "it runs a command",
+        _ if keys.starts_with("super+") => "its own shortcuts use that key",
+        _ if linux && keys.strip_prefix("mod+alt+f").is_some_and(|n| n.parse::<u8>().is_ok()) => "it switches to a text console",
+        _ => return None,
+    })
+}
+
+/// What a shell says when the system has the keys a command was to get.
+pub fn kept_by_system(keys: &str, does: &str) -> String {
+    format!("The system keeps {keys}: {does}.")
+}
+
+/// What a shell says when `user` has the keys a command was to get.
+pub fn already_used(keys: &str, user: &str) -> String {
+    format!("{keys} is already used by {user}.")
+}
+
+/// What it says when a reset would take back keys `user` got since.
+pub fn now_used(keys: &str, user: &str) -> String {
+    format!("{keys} is now used by {user}; change that first.")
+}
+
 pub fn save(k: &impl Keystrokes, disk: &store::Store, action: Action, raw: &str) -> Result<(), String> {
     let keys = k.parse(raw).map_err(str::to_owned)?;
     if let Some(user) = conflict(k, &keys, action, &keymap(k, &stored(disk))) {
-        return Err(format!("{} is already used by {user}.", k.display(&keys)));
+        return Err(already_used(&k.display(&keys), user));
     }
     let saved = if keys == default(k, action) { disk.delete_setting(&action.setting_key()) } else { disk.set_setting(&action.setting_key(), &keys) };
     saved.map_err(|e| format!("The shortcut could not be saved ({e})."))
@@ -371,7 +439,7 @@ pub fn reset(k: &impl Keystrokes, disk: &store::Store, action: Option<Action>) -
     if let Some(action) = action
         && let Some(user) = conflict(k, &default(k, action), action, &keymap(k, &stored(disk)))
     {
-        return Err(format!("{} is now used by {user}; change that first.", k.display(&default(k, action))));
+        return Err(now_used(&k.display(&default(k, action)), user));
     }
     for (_, a) in rebindable(k).filter(|(_, a)| action.is_none_or(|x| x == *a)) {
         disk.delete_setting(&a.setting_key()).map_err(|e| format!("The shortcut could not be reset ({e})."))?;
@@ -421,7 +489,7 @@ pub fn set_ctrl_tab(k: &impl Keystrokes, disk: &store::Store, mode: CtrlTab) -> 
     for (recent, step) in CTRL_TAB_PAIRS {
         for action in [recent, step] {
             if let Some(other) = conflict(k, &default(k, action), action, &map).filter(|other| !swapped.contains(other)) {
-                return Err(format!("{} is already used by {other}.", k.display(&default(k, action))));
+                return Err(already_used(&k.display(&default(k, action)), other));
             }
         }
     }
@@ -509,6 +577,24 @@ mod tests {
         keys.sort_unstable();
         keys.dedup();
         assert_eq!(keys.len(), all.len(), "{keyboard:?}");
+    }
+
+    #[test]
+    fn stored_keys_of_every_client_read_alike() {
+        let apple = [
+            ("cmd-t", "mod+t"),
+            ("shift-cmd-t", "mod+shift+t"),
+            ("ctrl-cmd-n", "mod+ctrl+n"),
+            ("cmd--", "mod+-"),
+            ("cmd-{", "mod+shift+["),
+            ("ctrl-tab", "ctrl+tab"),
+        ];
+        apple.iter().for_each(|(raw, keys)| assert_eq!(portable(raw, Keyboard::Apple).as_deref(), Some(*keys)));
+        let windows = [("cmd-t", "mod+t"), ("ctrl-cmd-f", "f11"), ("ctrl-cmd-n", "alt+shift+n"), ("ctrl-1", "alt+1"), ("ctrl-tab", "mod+tab")];
+        windows.iter().for_each(|(raw, keys)| assert_eq!(portable(raw, Keyboard::Other).as_deref(), Some(*keys)));
+        assert_eq!(portable("ctrl+shift+t", Keyboard::Linux).as_deref(), Some("mod+shift+t"));
+        assert_eq!(portable("ctrl+-", Keyboard::Linux).as_deref(), Some("mod+-"));
+        assert!(["", "nonsense", "nonsense-", "foo-t"].iter().all(|raw| portable(raw, Keyboard::Apple).is_none()));
     }
 
     #[test]
@@ -656,6 +742,23 @@ mod tests {
         let of = |a: Action| map.iter().find(|(_, x)| *x == a).unwrap().0.clone();
         assert_eq!((of(Action::NewTab), of(Action::OpenLocation), of(Action::Reload)), ("ctrl+t".into(), "ctrl+l".into(), "ctrl+r".into()));
         assert!(map.iter().all(|(keys, a)| conflict(&k, keys, *a, &map).is_none()));
+    }
+
+    #[test]
+    fn the_systems_own_keys_are_named_and_no_default_is_one() {
+        use Keyboard::{Apple, Linux, Other};
+        assert_eq!(system_use("alt+f4", Linux), Some("it closes the window"));
+        assert_eq!(system_use("alt+f4", Other), Some("it closes the window"));
+        assert_eq!(system_use("alt+f4", Apple), None);
+        assert!(system_use("mod+shift+escape", Other).is_some() && system_use("mod+shift+escape", Linux).is_none());
+        assert!(system_use("mod+alt+f3", Linux).is_some() && system_use("mod+alt+f3", Other).is_none());
+        assert!(system_use("mod+alt+f", Linux).is_none() && system_use("super+e", Other).is_some());
+        for keyboard in [Linux, Other] {
+            for (_, action, _) in SECTIONS.iter().flat_map(|(_, rows)| rows.iter()) {
+                let keys = default_keys(*action, keyboard).unwrap_or_default();
+                assert_eq!(system_use(&keys, keyboard), None, "{keys}");
+            }
+        }
     }
 
     #[test]

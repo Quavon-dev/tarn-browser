@@ -1,6 +1,8 @@
 //! Lifecycle, window, pointer, touch, IME, and raw device events.
 
 use std::path::PathBuf;
+#[cfg(target_os = "macos")]
+use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
 use std::sync::{Mutex, Weak};
 
 use rune_core::time::Instant;
@@ -164,6 +166,37 @@ impl PartialEq for InnerSizeWriter {
     }
 }
 
+/// Asks whether the standard menu item sending `action` can act, supplied with
+/// [`WindowEvent::MenuItemValidation`]. It can until told otherwise.
+#[cfg(target_os = "macos")]
+#[derive(Debug, Clone)]
+pub struct MenuItemValidation {
+    pub action: &'static str,
+    enabled: Arc<AtomicBool>,
+}
+
+#[cfg(target_os = "macos")]
+impl MenuItemValidation {
+    pub fn new(action: &'static str) -> Self {
+        Self { action, enabled: Arc::new(AtomicBool::new(true)) }
+    }
+
+    pub fn set_enabled(&self, enabled: bool) {
+        self.enabled.store(enabled, Ordering::Relaxed);
+    }
+
+    pub fn is_enabled(&self) -> bool {
+        self.enabled.load(Ordering::Relaxed)
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl PartialEq for MenuItemValidation {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.enabled, &other.enabled)
+    }
+}
+
 /// Raw physical key transition delivered as a [`DeviceEvent::Key`].
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
 pub struct RawKeyEvent {
@@ -255,6 +288,9 @@ pub enum WindowEvent {
     Occluded(bool),
     /// Window contents should be redrawn.
     RedrawRequested,
+    /// A standard Edit menu item asks whether it can act, answered before this returns.
+    #[cfg(target_os = "macos")]
+    MenuItemValidation(MenuItemValidation),
 }
 
 /// Raw hardware device event not bound to a specific window.

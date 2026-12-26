@@ -1,0 +1,20 @@
+[package]
+name = "tarn-desktop-dll"
+version = "0.0.1"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+description = "The Rune shell as the DLL CEF's sandbox launcher loads on Windows, from the source of crates/app-dll."
+build = "../../crates/app-dll/build.rs"
+
+[lib]
+crate-type = ["cdylib"]
+path = "../../crates/app-dll/src/lib.rs"
+doctest = false
+
+[target.'cfg(windows)'.dependencies]
+app = { package = "tarn-desktop", path = ".." }
+engine = { path = "../../crates/engine", features = ["chromium"] }
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"

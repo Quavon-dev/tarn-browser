@@ -25,7 +25,7 @@ use url::Url;
 use super::super::{Screen, Ui, bars};
 use crate::theme::{TEXT_TITLE, TOOLBAR_HEIGHT, Theme, themed};
 
-const OFFERED: [Command; 62] = [
+const OFFERED: [Command; 63] = [
     Command::ReturnToPinned,
     Command::OpenFile,
     Command::ReopenClosedTab,
@@ -60,6 +60,7 @@ const OFFERED: [Command; 62] = [
     Command::AutoHideSidebar,
     Command::SidebarToolbar,
     Command::CompactToolbar,
+    Command::ChangeTheme,
     Command::GlassDesign,
     Command::NextSearchEffect,
     Command::NextBackdrop,
@@ -608,6 +609,7 @@ fn run(ui: Ui, command: Command) {
             }
             Vec::new()
         }),
+        Command::ChangeTheme => super::sidebar::open_settings(ui, tarn_nsh_shared::panes::Pane::Appearance),
         Command::GlassDesign => ui.act(|s| {
             s.toggle_glass_design();
             Vec::new()

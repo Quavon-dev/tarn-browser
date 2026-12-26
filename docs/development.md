@@ -51,7 +51,9 @@ Linux packages.
 ## Development
 
 Profile data lives in `~/Library/Application Support/Tarn` on macOS; `TARN_DATA_DIR` points Tarn at
-another directory, which then also receives downloads in its `Downloads` folder. Debug builds also
+another directory, which then also receives downloads in its `Downloads` folder. Without it, the Rune
+shell (`desktop/`) uses the installed Tarn's folder, secrets and app id only in a build made with
+`TARN_RELEASE_BUILD`; any other build keeps its own beside them (`desktop/src/own.rs`). Debug builds also
 read `TARN_TEST_FILTER_KEY`, a 64-digit hex Ed25519 public key that replaces the filter-list signing
 key so tests can install bundles they signed themselves, and `TARN_TEST_CATALOG_KEY`, which replaces
 the extension catalog's signing key in the same way; release builds ignore both.
@@ -112,7 +114,9 @@ and `TARN_LINUX_IMAGE` picks the image.
 since the previous one (`interval`), the whole render and its `sidebar`, `toolbar` and `content`
 parts, and `tarn-frame resize` or `tarn-frame move` each time a web view's native frame changes size
 or only position. Render times cover
-building the element tree; GPUI's layout and paint show in `interval`. Every client also prints
+building the element tree; GPUI's layout and paint show in `interval`. The shell in `desktop/` prints
+the same, with Rune's layout and paint in `interval`, and `palette-query` each time it builds the
+rows, which is more than once for a query. Every client also prints
 `tab-switch`, `space-switch` and `palette-query` for each switch and each query typed into the
 address or command field. Linux prints the startup steps without the built-in and YouTube rule
 steps, which it attaches with the filter lists, and in place of render times an `update` for each
@@ -135,7 +139,7 @@ repository. Setup and rotation: [`docs/filter-lists.md`](filter-lists.md).
 ```sh
 TARN_SIGN_IDENTITY=<team identity> scripts/bundle.sh   # target/release/Tarn.app with CEF, helpers and pinned Sparkle
 scripts/check-entitlements.sh   # fails if the signed entitlements differ from the expected set
-scripts/third-party-licenses.sh # regenerates the licence lists of all five clients in packaging/ after a dependency change
+scripts/third-party-licenses.sh # regenerates the licence lists of every client in packaging/ after a dependency change
 linux/packaging/build-all.sh deb-debian|deb-ubuntu|rpm|arch    # .deb, .rpm, AUR package
 ```
 

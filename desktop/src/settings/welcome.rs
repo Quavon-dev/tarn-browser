@@ -1,134 +1,111 @@
-//! Setup on a fresh install: three questions on the start page, each answered in place and each a
-//! setting that stays in Settings. Browsing past it is fine; it waits there until finished or
-//! skipped.
+//! Setup on a fresh install (`browser_core::onboarding`): five scenes over the whole window, then,
+//! for who wants them, every detail beside the sidebar. Browsing past it is fine; it waits on the
+//! start page until finished or skipped.
 
-use browser_core::onboarding::{self, Step};
-use rune::Transition;
+mod details;
+mod flow;
+pub mod intro;
+mod preview;
+pub mod scenes;
+
+use browser_core::focus::arrow_choice;
+use browser_core::onboarding::tour::{self, Bring, Look, SAMPLE_LABEL, START_FRESH, Scene};
+use browser_core::onboarding::{Client, Source, Step, lake, pin_label, shield_note};
+use browser_core::shield_card::thousands;
+use rune::{Anim, Key, KeyEvent, Pixels, Shape, SurfaceFit, Transition};
 
 use super::*;
-use crate::library::view::pill;
+use crate::icons::brand as brand_glyph;
+pub use flow::Setup;
 
-const STEPS: [Step; 3] = [Step::Tabs, Step::Import, Step::Shield];
+/// Below this room for the questions, choices beside each other wrap.
+const NARROW: f32 = 300.0;
 
-impl State {
-    /// Starts setup when this install has not been through it.
-    pub fn offer_setup(&mut self) {
-        if onboarding::needed(&self.core.disk) {
-            self.begin_setup();
+/// Setup's detail steps in place of the start page, while they show.
+pub fn view(s: &State) -> Option<El> {
+    let setup = s.setup_shown().filter(|setup| setup.flow.scene().is_none())?;
+    let dark = s.drawn_dark.get();
+    let shown = s.shown_theme(dark);
+    let age = if s.still() { f32::MAX } else { setup.since.elapsed().as_secs_f32() };
+    let d = details::Draw { s, setup, t: &shown.active.parsed.tokens, light: !dark, age };
+    let below = if s.layout == Layout::Gestures { size::HEADER } else { 0.0 };
+    let left = if s.docked() { 0.0 } else { size::INSET };
+    let (w, h) = setup.room.unwrap_or_else(|| {
+        let [_, _, w, h] = s.bar.page;
+        ((w - left - size::INSET).max(0.0), (h - 2.0 * size::INSET - below).max(0.0))
+    });
+    let page = el().key("setup").on_key_preview(flow::stage_key).label("Set up Tarn").grow(1.0).w_full().min_h(0.0);
+    let page = page.on_layout(|s: &mut State, [_, _, w, h]: [f32; 4]| {
+        s.library.room = Some(w);
+        if let Some(setup) = &mut s.setup {
+            setup.room = Some((w, h));
         }
-    }
-
-    pub fn begin_setup(&mut self) {
-        onboarding::begin(&self.core.disk).ok();
-        self.close_overlays();
-        self.model.active = None;
-        self.sync();
-        self.focus_start();
-        self.start.focused = false;
-        self.library.import.find();
-        self.setup = Some(0);
-    }
-
-    fn end_setup(&mut self) {
-        onboarding::finish(&self.core.disk).ok();
-        self.setup = None;
-        self.focus_start();
-    }
+    });
+    let place = col().grow(1.0).w_full().min_h(0.0).pl(left).pr(size::INSET).pt(size::INSET).pb(below + size::INSET);
+    Some(place.child(page.child(details::page(&d, w, h))))
 }
 
-/// Setup in place of the start page, while it runs.
-pub fn view(s: &State, p: &Palette) -> Option<El> {
-    let at = s.setup.filter(|_| s.on_start_page())?;
-    let step = STEPS[at];
-    let mut dots = row().gap(space::S3).center_y();
-    for i in 0..STEPS.len() {
-        dots = dots.child(
-            el().key(format!("setup-dot-{i}"))
-                .h(6.0)
-                .w(if i == at { 18.0 } else { 6.0 })
-                .radius(3.0)
-                .fill(if i == at { p.accent } else { p.press })
-                .motion(crate::design::motion::PANEL),
-        );
+/// `items` in rows of `most`, each as wide as the others.
+fn grid(items: Vec<El>, most: usize) -> El {
+    let mut rows = Vec::new();
+    let mut items = items.into_iter().peekable();
+    while items.peek().is_some() {
+        let line: Vec<El> = items.by_ref().take(most).collect();
+        let left = most - line.len();
+        rows.push(row().w_full().gap(12.0).children(line).children((0..left).map(|_| el().grow(1.0).w(0.0))));
     }
-    let last = at + 1 == STEPS.len();
-    let next = row()
-        .key("setup-next")
-        .role("button")
-        .label(if last { "Start browsing" } else { "Continue" })
-        .focusable(true)
-        .h(34.0)
-        .px(space::S6)
-        .radius(radius::ROW)
-        .center()
-        .fill(p.accent)
-        .on_press(move |s: &mut State| if last { s.end_setup() } else { s.setup = Some(at + 1) })
-        .child(text(if last { "Start browsing" } else { "Continue" }).font(STRONG).color(p.card));
-    let mut ways = row().w_full().gap(space::S2).center_y();
-    if at > 0 {
-        ways = ways.child(pill("setup-back", "Back", false, p, move |s, _| s.setup = Some(at - 1)));
-    }
-    let ways = ways.child(pill("setup-skip", "Skip setup", false, p, |s, _| s.end_setup())).child(spacer()).child(dots).child(spacer()).child(next);
-    let ask = match step {
-        Step::Tabs => looks(s, p),
-        Step::Import => sources(s, p),
-        _ => protection_step(s, p),
+    col().w_full().gap(12.0).children(rows)
+}
+
+/// Arrow keys on the `at`th of `len` choices pick its neighbour and move the keyboard to it, as in
+/// a radio group.
+pub fn arrows(el: El, group: &'static str, at: usize, len: usize, pick: impl Fn(&mut State, usize) + 'static) -> El {
+    el.on_key(move |s: &mut State, ev: &KeyEvent, tx: &mut Tx| {
+        let name = match ev.key {
+            Key::Left => "left",
+            Key::Right => "right",
+            Key::Up => "up",
+            Key::Down => "down",
+            _ => return false,
+        };
+        let Some(to) = arrow_choice(name, at, len).filter(|_| ev.mods == Mods::default()) else { return false };
+        pick(s, to);
+        tx.focus(format!("{group}-{to}"), true);
+        true
+    })
+}
+
+/// The first letter of a browser on its colour.
+pub fn browser_tile(browser: import::Browser, side: f32) -> El {
+    use import::Browser;
+    let of = |source: Source| source.monogram().1;
+    let colour = match browser {
+        Browser::Chrome => of(Source::Chrome),
+        Browser::Brave => of(Source::BraveOrEdge),
+        Browser::Arc => of(Source::Arc),
+        Browser::Dia => of(Source::Dia),
+        Browser::Firefox => of(Source::Firefox),
+        Browser::Edge => 0x2a8fd6,
+        Browser::Chromium => 0x4a78d8,
     };
-    let card = col()
-        .key(format!("setup-{at}"))
-        .w_full()
-        .max_w(560.0)
-        .px(space::S6)
-        .gap(space::S6)
-        .transition(Transition::opacity())
-        .child(
-            col().gap(space::S3).child(text(step.title()).font(type_::HERO).color(p.ink)).child(text(step.note()).font(type_::BODY).color(p.ink_muted).wrap()),
-        )
-        .child(ask)
-        .child(ways);
-    Some(col().key("setup").label("Set up Tarn").grow(1.0).w_full().min_h(0.0).items_center().pt(72.0).pb(space::S7).scroll(ScrollSpec::default()).child(card))
+    letter_tile(browser.name().chars().next().unwrap_or_default(), Color::srgb(colour), side)
 }
 
-fn looks(s: &State, p: &Palette) -> El {
-    group(
-        vec![
-            setting_row("Tabs", "", layout_picker(s.layout, p), p),
-            setting_row("Theme", "", dropdown("setup-theme", THEMES, s.theme, p, |s, v| s.theme = v), p),
-        ],
-        p,
-    )
+fn letter_tile(letter: char, fill: Color, side: f32) -> El {
+    let letter = text(letter.to_string()).font(TextStyle::new(side * 0.45, 700.0)).color(crate::sidebar::letter_ink(fill));
+    el().size(side, side).radius(side * 0.32).fill(fill).center().a11y_hidden().child(letter)
 }
 
-fn sources(s: &State, p: &Palette) -> El {
-    let import = &s.library.import;
-    let mut out = col().w_full().gap(space::S4);
-    if let Some(name) = import.running() {
-        return out.child(text(format!("Importing from {name}… You can go on meanwhile.")).font(type_::BODY).color(p.ink_muted));
+/// The app's own icon where the device has it, else its mark on its colour, else its letter.
+fn logo(icon: Option<&Pixels>, brand: Option<&'static str>, (letter, colour): (char, u32), side: f32) -> El {
+    if let Some(icon) = icon {
+        return el().size(side, side).radius(side * 0.22).a11y_hidden().pixels_fit(icon, SurfaceFit::Fit);
     }
-    if let Some(note) = &import.note {
-        out = out.child(text(note.clone()).font(type_::BODY).color(p.ink_muted).wrap());
-    }
-    if import.sources.is_empty() {
-        return out.child(text("No supported browser found on this device.").font(type_::BODY).color(p.ink_faint));
-    }
-    let rows = (0..import.sources.len()).map(|i| crate::library::view::source(s, i, false, p)).collect();
-    out.child(group(rows, p))
+    let letter = || text(letter.to_string()).font(TextStyle::new(side * 0.5, 700.0)).color(Color::WHITE);
+    let mark = brand.and_then(|name| brand_glyph(name, side * 0.58, Color::WHITE)).unwrap_or_else(letter);
+    el().size(side, side).radius(side * 0.28).fill(Color::srgb(colour)).center().a11y_hidden().child(mark)
 }
 
-fn protection_step(s: &State, p: &Palette) -> El {
-    let mut levels: Vec<El> = LEVELS
-        .iter()
-        .map(|&(level, name)| {
-            let on = s.shield() == level;
-            setting_row(name, onboarding::shield_note(level), if on { glyph("check", size::ICON, p.accent) } else { el().size(size::ICON, size::ICON) }, p)
-                .key(format!("setup-{name}"))
-                .role("radio")
-                .label(name)
-                .checked(on)
-                .focusable(true)
-                .on_press(move |s: &mut State| s.choose_shield(level))
-        })
-        .collect();
-    levels.push(setting_row(Step::Search.title(), "", dropdown("setup-engine", ENGINE_CHOICES, s.search_engine(), p, |s, v| s.set_search_engine(v)), p));
-    group(levels, p)
+fn source_tile(setup: &Setup, source: Source, side: f32) -> El {
+    logo(setup.browser_icon(source), source.brand(), source.monogram(), side)
 }

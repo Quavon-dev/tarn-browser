@@ -77,6 +77,8 @@ use guard::{bar_state, ensure_default_menu};
 #[cfg(target_os = "macos")]
 pub(crate) use hooks::{adopt_standard_view, promote_default_menu};
 #[cfg(target_os = "macos")]
+pub(crate) use standard::edit_action;
+#[cfg(target_os = "macos")]
 pub(crate) use default_macos::set_layout_direction;
 #[cfg(target_os = "macos")]
 pub(crate) use key_equivalent::set_key_equivalent;

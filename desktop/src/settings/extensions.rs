@@ -15,7 +15,7 @@ const NOTE: &str =
     "Extensions run in this profile's tabs only, never in a private space, at Lockdown or on sites set to Lockdown. Turning one on or off reloads open pages.";
 
 fn note(words: impl Into<String>, p: &Palette) -> El {
-    text(words.into()).font(type_::LABEL).color(p.ink_faint).wrap()
+    text(words.into()).font(type_::NOTE).color(p.ink_faint).wrap()
 }
 
 fn plain(key: String, label: &str, danger: bool, p: &Palette, act: impl Fn(&mut State, &mut Tx) + 'static) -> El {
@@ -26,7 +26,7 @@ fn plain(key: String, label: &str, danger: bool, p: &Palette, act: impl Fn(&mut 
         .focusable(true)
         .h(24.0)
         .px(space::S5)
-        .radius(radius::CONTROL)
+        .radius(radius::BUTTON)
         .center_y()
         .fill(p.press)
         .hover_fill(p.line)
@@ -42,6 +42,7 @@ fn field(edit: &TextEdit, key: &'static str, hint: &'static str, p: &Palette, of
         .grow(1.0)
         .min_w(0.0)
         .color(p.ink)
+        .caret_color(p.accent)
         .placeholder(hint, p.ink_faint)
         .on_edit(of)
         .on_input_key(|_: &mut State, _: &KeyEvent, _: &mut Tx| false)
@@ -62,9 +63,17 @@ fn confirm(s: &mut State, tx: &mut Tx, anchor: String, words: String, yes: &'sta
 
 pub fn blocks(s: &State, dark: bool, p: &Palette) -> Vec<El> {
     if s.extension_profile().is_none() {
-        return vec![group(vec![setting_row("Extensions are off here", "They never run in a private space or in a profile at Lockdown.", el(), p)], p)];
+        return vec![group(vec![value_row("Extensions are off here", "They never run in a private space or in a profile at Lockdown.", el(), p)], p)];
     }
     let mut out = Vec::new();
+    if s.every_site_notice() {
+        let ok = plain("every-site-notice".into(), "OK", false, p, |s, _| s.dismiss_every_site_notice());
+        let (title, detail) = (
+            "Extensions you had turned on keep access to every site they list",
+            "Their \u{201C}Every site it lists, without asking\u{201D} switch is on. Turn it off to be asked per site instead.",
+        );
+        out.push(group(vec![setting_row(title, detail, ok, p)], p));
+    }
     if !s.ext.notices.is_empty() {
         let lines = s.ext.notices.iter().map(|n| row().min_h(ROW_H).py(space::S3).center_y().child(text(n.clone()).font(TITLE).color(p.ink).wrap()));
         let dismiss = row().min_h(ROW_H).center_y().child(spacer()).child(plain("extension-notices".into(), "Dismiss", false, p, |s, _| s.ext.notices.clear()));
@@ -77,7 +86,12 @@ pub fn blocks(s: &State, dark: bool, p: &Palette) -> Vec<El> {
     out.extend(progress(s, p));
     let rows = s.extension_rows();
     if rows.is_empty() {
-        out.push(group(vec![setting_row("No extensions yet", "Apps with a Safari extension, such as Bitwarden, also appear here.", el(), p)], p));
+        let where_ = if cfg!(target_os = "macos") {
+            "Apps with a Safari extension, such as Bitwarden, also appear here."
+        } else {
+            "Add one below from GitHub, the Chrome Web Store, a file or the official list."
+        };
+        out.push(group(vec![value_row("No extensions yet", where_, el(), p)], p));
     } else {
         out.push(group(rows.iter().map(|r| installed(s, r, p)).collect(), p));
     }
@@ -91,7 +105,7 @@ pub fn blocks(s: &State, dark: bool, p: &Palette) -> Vec<El> {
 
 /// A question about security, in Tarn's own colours on a fill they read on (S29).
 fn question(card: El, p: &Palette) -> El {
-    card.w_full().px(space::S5).radius(radius::CARD).fill(p.float).border(1.0, p.line)
+    card.w_full().px(space::S5).radius(radius::card()).fill(p.float).border(1.0, p.line)
 }
 
 /// What an Install in Tarn link would install; the download starts with a yes here.
@@ -166,12 +180,14 @@ fn installed(s: &State, r: &Row, p: &Palette) -> El {
         .min_w(0.0)
         .gap(space::S1)
         .child(text(r.name.clone()).font(TITLE).color(p.ink).truncate())
-        .child(text(below).font(type_::LABEL).color(p.ink_faint).wrap());
+        .child(text(below).font(type_::NOTE).color(p.ink_faint).wrap())
+        .children(r.webkit_only.then(|| text(browser_core::extensions::WEBKIT_ONLY).font(type_::NOTE).color(p.ink_faint).wrap()));
     let mut name = row().key(format!("extension-row-{key}")).grow(1.0).min_w(0.0).gap(space::S5).center_y().child(face).child(names);
     if id.is_some() {
         name = name
             .role("button")
             .label(format!("Details of {}", r.name))
+            .expanded(open)
             .focusable(true)
             .child(glyph(if open { "chevron-down" } else { "chevron-right" }, 14.0, p.ink_faint))
             .on_press(move |s: &mut State| {
@@ -180,6 +196,7 @@ fn installed(s: &State, r: &Row, p: &Palette) -> El {
             });
     }
     let head = row().min_h(52.0).gap(space::S5).center_y().child(name).child(toggle);
+    let head = if r.webkit_only { head.py(space::S3) } else { head };
     let mut out = col().w_full().child(head);
     if open && let Some(id) = &r.install {
         out = out.child(details(s, r, id, p));
@@ -188,8 +205,9 @@ fn installed(s: &State, r: &Row, p: &Palette) -> El {
 }
 
 fn details(s: &State, r: &Row, id: &str, p: &Palette) -> El {
-    let line =
-        |label: &str, control: El| row().min_h(32.0).gap(space::S5).center_y().child(text(label.to_owned()).font(TITLE).color(p.ink).grow(1.0)).child(control);
+    let line = |label: &str, control: El| {
+        row().min_h(32.0).gap(space::S5).center_y().child(text(label.to_owned()).font(TITLE).color(p.ink).grow(1.0)).child(control.label(label.to_owned()))
+    };
     let mut out = col().pl(36.0).pb(space::S5).gap(space::S2);
     if !r.permissions.is_empty() {
         out = out.child(note(format!("Asks for: {}", r.permissions.join(", ")), p));
@@ -214,7 +232,7 @@ fn details(s: &State, r: &Row, id: &str, p: &Palette) -> El {
     let (forget, remove, name) = (id.to_owned(), id.to_owned(), r.name.clone());
     let ask = move |s: &mut State, tx: &mut Tx| {
         let id = remove.clone();
-        let words = format!("Remove \u{201C}{name}\u{201D}? Its files and the data it stored are deleted.");
+        let words = format!("Remove the extension \u{201C}{name}\u{201D}? Its files and the data it stored are deleted.");
         confirm(s, tx, "extension-remove".into(), words, "Remove", move |s| s.remove_extension(&id));
     };
     out.child(
@@ -266,7 +284,18 @@ fn add(s: &State, p: &Palette) -> El {
     let mut rows = vec![setting_row(
         "From a file",
         "A folder, or a .zip, .crx or .xpi file.",
-        plain("install-file".into(), "Choose\u{2026}", false, p, |s, tx| s.choose_package(tx)),
+        // The Mac's dialog offers files and folders together.
+        if cfg!(target_os = "macos") {
+            plain("install-file".into(), "Choose\u{2026}", false, p, |s, tx| s.choose_package(false, tx))
+        } else {
+            row().gap(space::S3).child(plain("install-file".into(), "Choose File\u{2026}", false, p, |s, tx| s.choose_package(false, tx))).child(plain(
+                "install-folder".into(),
+                "Choose Folder\u{2026}",
+                false,
+                p,
+                |s, tx| s.choose_package(true, tx),
+            ))
+        },
         p,
     )];
     if on {
@@ -275,17 +304,29 @@ fn add(s: &State, p: &Palette) -> El {
         let check = plain("extension-updates".into(), "Check for Updates", false, p, |s, _| s.check_extension_updates());
         rows.push(setting_row("Updates", "Asks GitHub about the extensions installed from it, only when you press this.", check, p));
     } else {
-        rows.push(setting_row(DOWNLOADS_OFF, "", el(), p));
+        rows.push(value_row(DOWNLOADS_OFF, "", el(), p));
     }
     group(rows, p)
 }
 
 fn official(s: &State, p: &Palette) -> El {
+    let downloads = downloads_on(&s.core.disk);
     let load = plain("catalog".into(), "Show Official Extensions", false, p, |s, _| s.fetch_catalog());
-    let mut rows = vec![setting_row("Reviewed and signed by Tarn", "", load, p)];
+    let old = if s.catalog_is_old() { "This list is more than 30 days old. Show official extensions to get the current one." } else { "" };
+    let mut rows = vec![
+        setting_row(
+            "Tarn's extension store",
+            "Official extensions with screenshots and search; Install in Tarn asks here first.",
+            plain("extension-store".into(), "Open", false, p, |s, _| s.new_tab(browser_core::extensions::STORE_URL)),
+            p,
+        ),
+        if downloads { setting_row("Reviewed and signed by Tarn", old, load, p) } else { value_row("Reviewed and signed by Tarn", DOWNLOADS_OFF, el(), p) },
+    ];
     for (id, name, description, version, have) in s.catalog_rows() {
         let control = if have {
             text("Installed").font(TITLE).color(p.ink_faint)
+        } else if !downloads {
+            el()
         } else {
             plain(format!("official-{id}"), "Install", false, p, move |s, _| s.install_official(&id))
         };
