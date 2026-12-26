@@ -399,7 +399,11 @@ impl LibraryWindow {
 
     fn sample_memory(&self, cx: &mut Context<Self>) {
         if matches!(self.page, Page::Memory | Page::Home) {
-            self.browser.update(cx, |b, _| b.sample_processes()).ok();
+            self.browser
+                .update(cx, |b, _| {
+                    b.sample_processes();
+                })
+                .ok();
             cx.notify();
         }
     }

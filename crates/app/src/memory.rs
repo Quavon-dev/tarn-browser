@@ -55,6 +55,15 @@ pub(crate) struct Cost {
     pub sharing: usize,
 }
 
+/// WebKit can share one process across several tabs. Read each process at most once.
+fn process_usage<K>(tabs: &[(K, i32)], mut read: impl FnMut(i32) -> Option<Usage>) -> HashMap<i32, Usage> {
+    let mut by_pid = HashMap::with_capacity(tabs.len());
+    for &(_, pid) in tabs {
+        by_pid.entry(pid).or_insert_with(|| read(pid));
+    }
+    by_pid.into_iter().filter_map(|(pid, usage)| Some((pid, usage?))).collect()
+}
+
 /// Each tab's cost from its process's latest sample.
 fn costs<K: Copy + Eq + Hash>(tabs: &[(K, i32)], samples: &Samples) -> HashMap<K, Cost> {
     let mut sharing: HashMap<i32, usize> = HashMap::new();
@@ -153,9 +162,15 @@ impl Browser {
     }
 
     /// Samples every tab's process; the CPU figures come from the change between samples.
-    pub(crate) fn sample_processes(&mut self) {
-        let live = self.tab_processes().into_iter().filter_map(|(_, pid)| Some((pid, platform::memory::usage(pid)?))).collect();
-        self.samples.record(live, Instant::now());
+    pub(crate) fn sample_processes(&mut self) -> Vec<(TabKey, i32)> {
+        let tabs = self.tab_processes();
+        self.samples.record(process_usage(&tabs, platform::memory::usage), Instant::now());
+        tabs
+    }
+
+    pub(crate) fn sample_tab_costs(&mut self) -> HashMap<TabKey, Cost> {
+        let tabs = self.sample_processes();
+        costs(&tabs, &self.samples)
     }
 
     pub(crate) fn tab_costs(&self) -> HashMap<TabKey, Cost> {
@@ -200,6 +215,18 @@ mod tests {
 
     fn usage(footprint: u64, cpu_ns: u64) -> Usage {
         Usage { footprint, cpu_ns }
+    }
+
+    #[test]
+    fn one_process_read_even_when_tabs_share_or_a_process_has_gone() {
+        let mut read = Vec::new();
+        let samples = process_usage(&[('a', 7), ('b', 7), ('c', 9), ('d', 9)], |pid| {
+            read.push(pid);
+            (pid == 7).then(|| usage(100, 0))
+        });
+        assert_eq!(read, [7, 9]);
+        assert_eq!(samples.len(), 1);
+        assert_eq!(samples[&7].footprint, 100);
     }
 
     #[test]
