@@ -667,6 +667,18 @@ Security and privacy
      - No theme or page loosens that check or reaches the card's fixed colours, and on a page that
        is not secure the card still says "Not Secure" in words first and why.
      - It permits no page-to-shell bridge and no new outbound request by the shell.
+   - **Slim notices on glass** (threat model S5, S7, S29). On every client, a slim notice, the
+     one-line bar that tells the user a pop-up was refused, that a page does not answer or that a
+     link opens another app, may be glass over the page, under all of these conditions:
+     - Only these three. Permission, sign-in, password, passkey, extension, certificate and agent
+       questions, download warnings and blocking pages keep the opaque fill of "Themed security
+       surfaces".
+     - The notice takes the glass only while the page is secure, as "Address field on glass"
+       defines it, and under every condition of "Site card on glass" for its text, icons and
+       buttons, decided by the same shared function. Otherwise, and while it moves or changes its
+       size, it is opaque.
+     - It names the site as before, and its buttons keep their wait and their limits.
+     - It permits no page-to-shell bridge and no new outbound request by the shell.
    - **Downloads from embedded pages** (threat model S11). On every client, a frame inside a page
      may start a download, under all of these conditions:
      - The engine reports that the user clicked in that frame for it; one click starts at most one
