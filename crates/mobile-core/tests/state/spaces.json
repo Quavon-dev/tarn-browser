@@ -1,0 +1,83 @@
+{
+  "canAdd": true,
+  "leave": null,
+  "menu": {
+    "acts": [
+      {
+        "label": "Edit Space…",
+        "opens": "space:1"
+      },
+      {
+        "call": {
+          "act": "shareSpace",
+          "do": "setting",
+          "id": 1
+        },
+        "label": "Share Space…"
+      },
+      {
+        "call": {
+          "act": "shareSpaces",
+          "do": "setting"
+        },
+        "label": "Share All Spaces…"
+      },
+      {
+        "call": {
+          "do": "importSpace"
+        },
+        "label": "Import Space…"
+      }
+    ],
+    "profiles": {
+      "items": [
+        {
+          "call": {
+            "act": "profile",
+            "do": "setting",
+            "id": 1
+          },
+          "checked": true,
+          "label": "Personal"
+        },
+        {
+          "label": "Manage Profiles…",
+          "opens": "settings:profile"
+        }
+      ],
+      "label": "Profiles"
+    }
+  },
+  "new": {
+    "glyph": "plus",
+    "label": "New Space",
+    "opens": "space:new"
+  },
+  "note": "A profile keeps its own cookies and website data; its spaces share them unless you keep their sign-ins separate.",
+  "private": {
+    "call": {
+      "do": "private",
+      "on": true
+    },
+    "label": "Private Space",
+    "note": "Kept apart from your other spaces. Closing it deletes its tabs, history and website data."
+  },
+  "spaces": [
+    {
+      "burner": false,
+      "color": "",
+      "fill": null,
+      "hidden": false,
+      "icon": "",
+      "ix": 0,
+      "label": "Home — Personal",
+      "name": "Home",
+      "opens": "space:1",
+      "private": false,
+      "profile": "Personal",
+      "shown": true,
+      "spoken": "Space Home — Personal",
+      "tint": null
+    }
+  ]
+}

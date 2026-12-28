@@ -156,11 +156,19 @@ pub(super) fn private_label(ui: Ui) -> impl IntoElement {
     dynamic(move || mode_name(ui).map(|name| small(name).text_color(Secure::warning).font_family(SYSTEM_FONT).font_weight(FontWeight::SEMIBOLD)))
 }
 
+pub(super) fn reload_page(ui: Ui) {
+    tarn_nsh_shared::haptics::play(browser_core::haptics::Event::Refresh);
+    ui.act(|s| s.reload_active("reload"));
+}
+
+pub(super) fn loading(ui: Ui) -> bool {
+    ui.read(|s| s.active_page().is_some_and(|p| p.loading))
+}
+
 pub(super) fn reload(ui: Ui) -> impl IntoElement {
     let reloaded = signal(0u64);
     let again = move || {
-        tarn_nsh_shared::haptics::play(browser_core::haptics::Event::Refresh);
-        ui.act(|s| s.active_command("reload", Value::Null));
+        reload_page(ui);
         reloaded.update(|n| *n += 1);
         let serial = reloaded.get_untracked();
         set_timeout(tarn_nsh_shared::motion::RELOAD_SPIN, move || {
@@ -169,7 +177,7 @@ pub(super) fn reload(ui: Ui) -> impl IntoElement {
             }
         });
     };
-    let state = computed(move || (ui.read(|s| s.active_page().is_some_and(|p| p.loading)), reloaded.get() > 0));
+    let state = computed(move || (loading(ui), reloaded.get() > 0));
     dynamic(move || {
         let (loading, again_spinning) = state.get();
         if !loading && !again_spinning {
@@ -179,7 +187,7 @@ pub(super) fn reload(ui: Ui) -> impl IntoElement {
                 .into_element();
         }
         let press = move || {
-            if untracked(|| ui.read(|s| s.active_page().is_some_and(|p| p.loading))) {
+            if untracked(|| super::bars::loading(ui)) {
                 ui.act(|s| s.active_command("stop", Value::Null));
             } else {
                 again();
@@ -194,14 +202,14 @@ pub(super) fn reload(ui: Ui) -> impl IntoElement {
 }
 
 pub(super) fn resting(ui: Ui) -> impl Fn() -> String + Copy + 'static {
-    let excepted = super::cert::excepted(ui);
+    let warned = super::cert::warned(ui);
     move || {
-        let host = ui.read(|s| browser_core::command::display_host(&s.active_url()));
-        if excepted() { format!("Not Secure — {host}") } else { host }
+        let host = ui.read(|s| url::Url::parse(&s.active_url()).map(|url| browser_core::command::address(&url).0).unwrap_or_default());
+        if warned() { format!("Not Secure — {host}") } else { host }
     }
 }
 
-fn address_input(ui: Ui) -> nsh_base::Input {
+pub(super) fn address_input(ui: Ui) -> nsh_base::Input {
     let field = ui.field;
     let typed = signal(String::new());
     let completed = signal(None::<(String, String)>);
@@ -212,7 +220,7 @@ fn address_input(ui: Ui) -> nsh_base::Input {
         .element_ref(&field)
         .value(move || if ui.editing.get() { ui.address.get() } else { resting() })
         .on_focus(move || {
-            let current = if ui.new_tab.get_untracked() { String::new() } else { ui.read(|s| s.active_url()) };
+            let current = if ui.new_tab.get_untracked() || untracked(|| super::phone::on(ui)) { String::new() } else { ui.read(|s| s.active_url()) };
             let end = current.encode_utf16().count() as u32;
             ui.address.set(current);
             typed.set(String::new());
@@ -269,11 +277,16 @@ fn address_input(ui: Ui) -> nsh_base::Input {
         .px_2()
         .text_size(px(TEXT_TITLE))
         .style_when(move || !ui.editing.get() && !ui.wide(), |s| s.text_center())
+        .caret_color(move || Hsla::from(typed_ink(ui)))
         .text_color(move || match (ui.editing.get(), resting().starts_with("Not Secure")) {
-            (true, _) => Theme::text(),
+            (true, _) => typed_ink(ui),
             (false, false) => Secure::text(),
             (false, true) => Secure::warning(),
         })
+}
+
+fn typed_ink(ui: Ui) -> Rgba {
+    if super::phone::on(ui) { Secure::text() } else { Theme::text() }
 }
 
 pub(super) fn cancel_button(ui: Ui) -> impl IntoElement {
@@ -366,7 +379,7 @@ pub fn page_error(ui: Ui) -> impl IntoElement {
                 .py_2()
                 .shadow(Theme::elevation(4., 14.))
                 .child(label(format!("This page could not be loaded: {e}")).flex_1().test_id("page-error").text_color(Theme::danger))
-                .child(accent_pill("Retry", move || ui.act(|s| s.active_command("reload", Value::Null))))
+                .child(accent_pill("Retry", move || ui.act(|s| s.reload_active("reload"))))
                 .child(pill("Dismiss", move || ui.act(|s| s.dismiss_error())))
         })
     })
@@ -374,7 +387,7 @@ pub fn page_error(ui: Ui) -> impl IntoElement {
 
 pub fn page_hang(ui: Ui) -> impl IntoElement {
     dynamic(move || {
-        let hung = ui.read(|s| s.hung() && s.active_page().is_none_or(|p| p.error.is_none()));
+        let hung = ui.read(|s| s.hung(nsh_core::time::now()) && s.active_page().is_none_or(|p| p.error.is_none()));
         (hung && ui.screen.get() == Screen::Browse && !ui.editing.get()).then(|| {
             surface(Theme::radius_control(TOUCH_TARGET + 16.))
                 .flex_row()
@@ -387,21 +400,21 @@ pub fn page_hang(ui: Ui) -> impl IntoElement {
                 .py_2()
                 .shadow(Theme::elevation(4., 14.))
                 .child(label(engine::lifecycle::HANG_NOTE).flex_1().test_id("page-hang").text_color(Theme::warning))
-                .child(pill("Wait", move || ui.act(|s| s.wait_for_page())))
+                .child(pill("Wait", move || ui.act(|s| s.wait_for_page(nsh_core::time::now()))))
                 .child(accent_pill("Reload", move || ui.act(|s| s.reload_hung())))
         })
     })
 }
 
-pub(super) fn shield_glyph(burner: bool, level: Option<ShieldLevel>, private: bool) -> (&'static str, fn() -> Rgba) {
+pub(super) fn shield_glyph(burner: bool, level: Option<ShieldLevel>, private: bool) -> (&'static str, fn() -> nsh_core::Rgba) {
     match (burner, level) {
         (true, _) => (glyphs::FLAME, Secure::warning),
-        (false, Some(ShieldLevel::Strict | ShieldLevel::Lockdown)) => (glyphs::SHIELD_CHECK, if private { Secure::warning } else { Secure::accent }),
+        (false, Some(ShieldLevel::Strict | ShieldLevel::Lockdown)) => (glyphs::SHIELD_CHECK, if private { Secure::warning } else { Secure::shield_raised }),
         (false, _) => (glyphs::SHIELD, if private { Secure::warning } else { Secure::muted }),
     }
 }
 
-pub(super) fn shield_look(ui: Ui) -> (&'static str, fn() -> Rgba, SharedString) {
+pub(super) fn shield_look(ui: Ui) -> (&'static str, fn() -> nsh_core::Rgba, SharedString) {
     let (level, n, private, burner) = ui.read(|s| (s.site_level(), s.site_shield_total(), s.model.private(), s.in_burner()));
     let (glyph, tint) = shield_glyph(burner, level, private);
     let kind = if burner {
@@ -546,7 +559,7 @@ pub fn bottom_bar(ui: Ui) -> impl IntoElement {
 
 /// While the address field is edited, Up and Down step through the rows and wrap at the ends; Page
 /// Up and Page Down jump to the first and last. Elsewhere the keys stay with the page.
-fn suggestion_keys(ui: Ui) -> impl IntoElement {
+pub(super) fn suggestion_keys(ui: Ui) -> impl IntoElement {
     dynamic(move || {
         (ui.editing.get() && !ui.mac.get()).then(|| {
             bind_suggestion_keys(ui);
@@ -558,14 +571,15 @@ fn suggestion_keys(ui: Ui) -> impl IntoElement {
 fn bind_suggestion_keys(ui: Ui) {
     for key in ["up", "down", "pageup", "pagedown"] {
         on_key_with(key, KeyOptions { when: When::Always, repeat: true, ..KeyOptions::default() }, move |_| {
-            let len = ui.suggest.with_untracked(Vec::len);
+            let rises = super::phone::on(ui);
+            let len = ui.suggest.with_untracked(Vec::len).min(if rises { super::phone::FOUND } else { usize::MAX });
             if len == 0 {
                 return;
             }
-            let forward = matches!(key, "down" | "pagedown");
+            let forward = matches!(key, "down" | "pagedown") != rises;
             let next = match (key, ui.picked.get_untracked()) {
-                ("pageup", _) => 0,
-                ("pagedown", _) => len - 1,
+                ("pageup" | "pagedown", _) if forward => len - 1,
+                ("pageup" | "pagedown", _) => 0,
                 (_, Some(at)) => step_selection(at, len, forward),
                 (_, None) => step_selection(if forward { len - 1 } else { 0 }, len, forward),
             };
@@ -588,12 +602,18 @@ fn with_more(ui: Ui, row: impl IntoElement, item: browser_core::palette::Item, n
             ui.picked.set(None);
             ui.actions.set(Some((item.clone(), name.clone(), None)));
         })
-        .child(view().text_color(Theme::muted).child(glyphs::icon(glyphs::ELLIPSIS, ICON)));
+        .child(view().text_color(row_inks(ui)[1]).child(glyphs::icon(glyphs::ELLIPSIS, ICON)));
     view().flex_row().items_center().child(view().flex_1().child(row)).child(more)
 }
 
+/// What a list's words and icons are written in: the phone's glass keeps the fixed ones readable.
+fn row_inks(ui: Ui) -> [fn() -> nsh_core::Rgba; 2] {
+    if super::phone::on(ui) { [Secure::text, Secure::muted] } else { [Theme::text, Theme::muted] }
+}
+
 /// The actions page of the row the More button was pressed on, with Back to the list.
-fn action_rows(ui: Ui, item: browser_core::palette::Item, name: String) -> View {
+pub(super) fn action_rows(ui: Ui, item: browser_core::palette::Item, name: String) -> View {
+    let [text, muted] = row_inks(ui);
     let back = button()
         .accessibility_label("Back to List")
         .flex_row()
@@ -604,7 +624,7 @@ fn action_rows(ui: Ui, item: browser_core::palette::Item, name: String) -> View 
         .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Theme::pressed)))
         .on_press(move || ui.actions.set(None))
         .child(view().text_color(Theme::accent_text).child(glyphs::icon(glyphs::CHEVRON_LEFT, ICON)))
-        .child(label(name).number_of_lines(1).flex_1());
+        .child(label(name).number_of_lines(1).flex_1().text_color(text));
     let rows_ = super::mac::item_actions(ui, &item).into_iter().map(move |(name, action)| {
         let item = item.clone();
         let glyph = glyphs::glyph(browser_core::command::glyph(&name));
@@ -618,20 +638,26 @@ fn action_rows(ui: Ui, item: browser_core::palette::Item, name: String) -> View 
             .rounded(px(Theme::radius_row()))
             .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Theme::pressed)))
             .on_press(move || super::mac::run_action(ui, item.clone(), action))
-            .child(view().text_color(Theme::muted).child(glyphs::icon(glyph, ICON)))
-            .child(label(name).number_of_lines(1).flex_1())
+            .child(view().text_color(muted).child(glyphs::icon(glyph, ICON)))
+            .child(label(name).number_of_lines(1).flex_1().text_color(text))
             .into_element()
     });
     view().flex_col().child(back).children(rows_.collect::<Vec<_>>())
 }
 
 /// The empty field's sections on a phone: a caps header per section and a touch-sized row per entry.
-fn section_rows(ui: Ui, sectioned: &super::mac::Sectioned, rise: impl Fn(usize) -> Motion) -> View {
+pub(super) fn section_rows(ui: Ui, sectioned: &super::mac::Sectioned, rise: impl Fn(usize) -> Motion) -> View {
+    let [text, muted] = row_inks(ui);
     let mut list = view().flex_col();
     for (ix, (section, entry)) in sectioned.iter().enumerate() {
         if ix == 0 || sectioned[ix - 1].0 != *section {
-            list = list
-                .child(view().px_3().pt_2().pb_1().child(tarn_nsh_shared::controls::small_label(&browser_core::type_scale::sentence_case(section.title()))));
+            list = list.child(
+                view()
+                    .px_3()
+                    .pt_2()
+                    .pb_1()
+                    .child(tarn_nsh_shared::controls::small_label(&browser_core::type_scale::sentence_case(section.title())).text_color(muted)),
+            );
         }
         let glyph = match &entry.item {
             browser_core::palette::Item::Command(_) => glyphs::glyph(browser_core::command::glyph(&entry.label)),
@@ -650,12 +676,12 @@ fn section_rows(ui: Ui, sectioned: &super::mac::Sectioned, rise: impl Fn(usize) 
             .rounded(px(Theme::radius_row()))
             .active(|s| tarn_nsh_shared::motion::pressed(s.bg(Theme::pressed)))
             .on_press(move || super::mac::open_entry(ui, item.clone()))
-            .child(view().text_color(Theme::muted).child(glyphs::icon(glyph, ICON)))
+            .child(view().text_color(muted).child(glyphs::icon(glyph, ICON)))
             .child(
                 view()
                     .flex_1()
-                    .child(label(entry.label.clone()).number_of_lines(1))
-                    .children((!entry.detail.is_empty()).then(|| small(entry.detail.clone()).number_of_lines(1))),
+                    .child(label(entry.label.clone()).number_of_lines(1).text_color(text))
+                    .children((!entry.detail.is_empty()).then(|| small(entry.detail.clone()).number_of_lines(1).text_color(muted))),
             );
         list = list.child(with_more(ui, row_, entry.item.clone(), entry.label.clone()).bind_motion(&rise(ix)));
     }

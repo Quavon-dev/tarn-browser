@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: The Tarn contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use browser_core::assistant::commands::SUMMARIZE;
 use nsh_base::button;
 use nsh_core::prelude::*;
 use serde_json::json;
@@ -100,12 +101,12 @@ fn peek(ui: Ui, props: Memo<Option<crate::shell::ViewProps>>) -> impl IntoElemen
                             move || summary.get(),
                             move || {
                                 button()
-                                    .accessibility_label("Summarise")
+                                    .accessibility_label(SUMMARIZE)
                                     .h(px(TOUCH_TARGET))
                                     .px_3()
                                     .justify_center()
                                     .on_press(summarise)
-                                    .child(text("Summarise").text_size(px(TEXT_TITLE)).text_color(Theme::accent_text))
+                                    .child(text(SUMMARIZE).text_size(px(TEXT_TITLE)).text_color(Theme::accent_text))
                             },
                         ))
                         .child(

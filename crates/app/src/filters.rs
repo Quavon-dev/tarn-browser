@@ -86,8 +86,8 @@ fn set_error(core: &AppCore, cx: &mut AsyncApp, error: Option<String>) {
 
 /// Installs every group of `bundle` and its sets. Groups that fail keep their previous lists; the
 /// first failure is returned after the others are installed.
-/// `attached` runs once every group's rule lists are attached, before the matcher is installed.
-async fn install(core: &AppCore, state: &mut State, bundle: VerifiedBundle, attached: impl FnOnce(), cx: &mut AsyncApp) -> Result<(), String> {
+/// `hold` is dropped once every group's rule lists are attached, before the matcher is installed.
+async fn install(core: &AppCore, state: &mut State, bundle: VerifiedBundle, hold: Option<engine::FilterHold>, cx: &mut AsyncApp) -> Result<(), String> {
     let categories = core.set_categories();
     let version = bundle.version;
     let (inputs, keys, sets, config, counts, created, revocations) = cx
@@ -130,7 +130,7 @@ async fn install(core: &AppCore, state: &mut State, bundle: VerifiedBundle, atta
             }
         }
     }
-    attached();
+    drop(hold);
     #[cfg(any(feature = "chromium", windows))]
     {
         *core.matcher.borrow_mut() = matcher.await;
@@ -164,38 +164,27 @@ async fn install_builtin(core: &AppCore, stored: Option<Stored>, mut cx: AsyncAp
 /// updates are on. A failure keeps the installed lists and the version floor in `state.json`.
 /// Web views load nothing until the cached lists are attached, compiled again if they must be.
 pub fn spawn(dir: PathBuf, core: Rc<AppCore>, cx: &mut App) -> Task<()> {
-    engine::hold_for_filter_lists();
+    // WebKit views wait for the YouTube rules and the filter lists, not for Chromium's matcher.
+    let hold = engine::hold_for_filter_lists();
     cx.spawn(async move |cx| {
         let mut state = cache::load_state(&dir);
         let cached = configured().then(|| read_cached(&dir, cx));
-        // WebKit views wait for the YouTube rules and the filter lists, not for Chromium's matcher.
-        let pending = Rc::new(std::cell::Cell::new(2));
-        let attached = {
-            let pending = pending.clone();
-            move || {
-                pending.set(pending.get() - 1);
-                if pending.get() == 0 {
-                    engine::release_filter_lists();
-                }
-            }
-        };
         let youtube = {
-            let attached = attached.clone();
+            let hold = hold.clone();
             let youtube = install_builtin(&core, state.compiled.get(YOUTUBE_GROUP).cloned(), cx.clone());
             async move {
                 let youtube = youtube.await;
-                attached();
+                drop(hold);
                 youtube
             }
         };
         let lists = async {
             match cached {
-                Some(read) => Some(load_cached(&core, &dir, read, attached, &mut state, cx).await),
+                Some(read) => Some(load_cached(&core, &dir, read, hold, &mut state, cx).await),
                 None => None,
             }
         };
         let (youtube, loaded) = futures::join!(youtube, lists);
-        engine::release_filter_lists();
         engine::release_filter_matcher();
         if let Some(youtube) = youtube {
             state.compiled.insert(YOUTUBE_GROUP.into(), youtube);
@@ -233,13 +222,13 @@ async fn load_cached(
     core: &AppCore,
     dir: &Path,
     read: Task<Result<VerifiedBundle, String>>,
-    attached: impl FnOnce(),
+    hold: engine::FilterHold,
     state: &mut State,
     cx: &mut AsyncApp,
 ) -> Result<(), String> {
     let bundle = read.await?;
     state.version = state.version.max(Some(bundle.version));
-    let result = install(core, state, bundle, attached, cx).await;
+    let result = install(core, state, bundle, Some(hold), cx).await;
     cache::save_state(dir, state).ok();
     result
 }
@@ -268,7 +257,7 @@ async fn update(core: &AppCore, dir: &Path, state: &mut State, installed: bool, 
     let version = bundle.version;
     let lists = bundle.lists.clone();
     let created = bundle.created.clone();
-    install(core, state, bundle, || {}, cx).await?;
+    install(core, state, bundle, None, cx).await?;
     let write_dir = dir.to_owned();
     cx.background_executor()
         .spawn(async move { cache::write(&write_dir, &manifest, &signature, &VerifiedBundle { version, created, lists }) })

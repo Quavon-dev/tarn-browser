@@ -1,0 +1,570 @@
+{
+  "blocks": [
+    {
+      "note": "A space keeps its own tabs, pinned tabs and folders; spaces of one profile share its history and, unless you keep them separate, its logins and cookies.",
+      "rows": [
+        {
+          "key": "profile",
+          "kind": "choice",
+          "label": "Profile",
+          "menu": true,
+          "note": null,
+          "options": [
+            {
+              "call": {
+                "act": "draft",
+                "do": "setting",
+                "key": "space",
+                "name": "profile",
+                "text": "1"
+              },
+              "chosen": true,
+              "color": null,
+              "label": "Personal"
+            },
+            {
+              "call": {
+                "act": "draft",
+                "do": "setting",
+                "key": "space",
+                "name": "profile",
+                "text": "new"
+              },
+              "chosen": false,
+              "label": "New Profile…"
+            }
+          ]
+        }
+      ],
+      "title": null
+    },
+    {
+      "note": null,
+      "rows": [
+        {
+          "acts": [],
+          "draft": "space",
+          "fields": [
+            {
+              "hint": "",
+              "label": "Space Name",
+              "live": true,
+              "name": "name",
+              "value": "Space 2"
+            }
+          ],
+          "key": "space:name",
+          "kind": "form",
+          "label": null,
+          "note": null
+        },
+        {
+          "key": "color",
+          "kind": "swatches",
+          "label": "Colour",
+          "note": null,
+          "options": [
+            {
+              "call": {
+                "act": "draft",
+                "do": "setting",
+                "key": "space",
+                "name": "color",
+                "text": ""
+              },
+              "chosen": true,
+              "color": null,
+              "label": "No Colour"
+            },
+            {
+              "call": {
+                "act": "draft",
+                "do": "setting",
+                "key": "space",
+                "name": "color",
+                "text": "graphite"
+              },
+              "chosen": false,
+              "color": "#8e8e93ff",
+              "label": "Graphite"
+            },
+            {
+              "call": {
+                "act": "draft",
+                "do": "setting",
+                "key": "space",
+                "name": "color",
+                "text": "green"
+              },
+              "chosen": false,
+              "color": "#30d158ff",
+              "label": "Green"
+            },
+            {
+              "call": {
+                "act": "draft",
+                "do": "setting",
+                "key": "space",
+                "name": "color",
+                "text": "blue"
+              },
+              "chosen": false,
+              "color": "#0a84ffff",
+              "label": "Blue"
+            },
+            {
+              "call": {
+                "act": "draft",
+                "do": "setting",
+                "key": "space",
+                "name": "color",
+                "text": "indigo"
+              },
+              "chosen": false,
+              "color": "#5e5ce6ff",
+              "label": "Indigo"
+            },
+            {
+              "call": {
+                "act": "draft",
+                "do": "setting",
+                "key": "space",
+                "name": "color",
+                "text": "orange"
+              },
+              "chosen": false,
+              "color": "#ff9f0aff",
+              "label": "Orange"
+            },
+            {
+              "call": {
+                "act": "draft",
+                "do": "setting",
+                "key": "space",
+                "name": "color",
+                "text": "pink"
+              },
+              "chosen": false,
+              "color": "#ff375fff",
+              "label": "Pink"
+            },
+            {
+              "call": {
+                "act": "draft",
+                "do": "setting",
+                "key": "space",
+                "name": "color",
+                "text": "red"
+              },
+              "chosen": false,
+              "color": "#ff453aff",
+              "label": "Red"
+            },
+            {
+              "call": {
+                "act": "draft",
+                "do": "setting",
+                "key": "space",
+                "name": "color",
+                "text": "vermilion"
+              },
+              "chosen": false,
+              "color": "#ff6a3dff",
+              "label": "Vermilion"
+            },
+            {
+              "call": {
+                "act": "draft",
+                "do": "setting",
+                "key": "space",
+                "name": "color",
+                "text": "#"
+              },
+              "chosen": false,
+              "color": null,
+              "id": "custom",
+              "label": "Custom Colour"
+            }
+          ]
+        },
+        {
+          "key": "icon",
+          "kind": "icons",
+          "label": "Icon",
+          "note": null,
+          "options": [
+            {
+              "call": {
+                "act": "draft",
+                "do": "setting",
+                "key": "space",
+                "name": "icon",
+                "text": "house"
+              },
+              "chosen": true,
+              "glyph": "house",
+              "label": "House"
+            },
+            {
+              "call": {
+                "act": "draft",
+                "do": "setting",
+                "key": "space",
+                "name": "icon",
+                "text": "briefcase"
+              },
+              "chosen": false,
+              "glyph": "briefcase",
+              "label": "Briefcase"
+            },
+            {
+              "call": {
+                "act": "draft",
+                "do": "setting",
+                "key": "space",
+                "name": "icon",
+                "text": "code"
+              },
+              "chosen": false,
+              "glyph": "code",
+              "label": "Code"
+            },
+            {
+              "call": {
+                "act": "draft",
+                "do": "setting",
+                "key": "space",
+                "name": "icon",
+                "text": "book-open"
+              },
+              "chosen": false,
+              "glyph": "book-open",
+              "label": "Book"
+            },
+            {
+              "call": {
+                "act": "draft",
+                "do": "setting",
+                "key": "space",
+                "name": "icon",
+                "text": "graduation-cap"
+              },
+              "chosen": false,
+              "glyph": "graduation-cap",
+              "label": "Graduation Cap"
+            },
+            {
+              "call": {
+                "act": "draft",
+                "do": "setting",
+                "key": "space",
+                "name": "icon",
+                "text": "flask-conical"
+              },
+              "chosen": false,
+              "glyph": "flask-conical",
+              "label": "Flask"
+            },
+            {
+              "call": {
+                "act": "draft",
+                "do": "setting",
+                "key": "space",
+                "name": "icon",
+                "text": "palette"
+              },
+              "chosen": false,
+              "glyph": "palette",
+              "label": "Palette"
+            },
+            {
+              "call": {
+                "act": "draft",
+                "do": "setting",
+                "key": "space",
+                "name": "icon",
+                "text": "music"
+              },
+              "chosen": false,
+              "glyph": "music",
+              "label": "Music"
+            },
+            {
+              "call": {
+                "act": "draft",
+                "do": "setting",
+                "key": "space",
+                "name": "icon",
+                "text": "gamepad-2"
+              },
+              "chosen": false,
+              "glyph": "gamepad-2",
+              "label": "Gamepad"
+            },
+            {
+              "call": {
+                "act": "draft",
+                "do": "setting",
+                "key": "space",
+                "name": "icon",
+                "text": "shopping-cart"
+              },
+              "chosen": false,
+              "glyph": "shopping-cart",
+              "label": "Shopping Cart"
+            },
+            {
+              "call": {
+                "act": "draft",
+                "do": "setting",
+                "key": "space",
+                "name": "icon",
+                "text": "plane"
+              },
+              "chosen": false,
+              "glyph": "plane",
+              "label": "Plane"
+            },
+            {
+              "call": {
+                "act": "draft",
+                "do": "setting",
+                "key": "space",
+                "name": "icon",
+                "text": "heart"
+              },
+              "chosen": false,
+              "glyph": "heart",
+              "label": "Heart"
+            },
+            {
+              "call": {
+                "act": "draft",
+                "do": "setting",
+                "key": "space",
+                "name": "icon",
+                "text": "star"
+              },
+              "chosen": false,
+              "glyph": "star",
+              "label": "Star"
+            },
+            {
+              "call": {
+                "act": "draft",
+                "do": "setting",
+                "key": "space",
+                "name": "icon",
+                "text": "coffee"
+              },
+              "chosen": false,
+              "glyph": "coffee",
+              "label": "Coffee"
+            },
+            {
+              "call": {
+                "act": "draft",
+                "do": "setting",
+                "key": "space",
+                "name": "icon",
+                "text": "camera"
+              },
+              "chosen": false,
+              "glyph": "camera",
+              "label": "Camera"
+            },
+            {
+              "call": {
+                "act": "draft",
+                "do": "setting",
+                "key": "space",
+                "name": "icon",
+                "text": "globe"
+              },
+              "chosen": false,
+              "glyph": "globe",
+              "label": "Globe"
+            },
+            {
+              "call": {
+                "act": "draft",
+                "do": "setting",
+                "key": "space",
+                "name": "icon",
+                "text": "wallet"
+              },
+              "chosen": false,
+              "glyph": "wallet",
+              "label": "Wallet"
+            },
+            {
+              "call": {
+                "act": "draft",
+                "do": "setting",
+                "key": "space",
+                "name": "icon",
+                "text": "dumbbell"
+              },
+              "chosen": false,
+              "glyph": "dumbbell",
+              "label": "Dumbbell"
+            },
+            {
+              "call": {
+                "act": "draft",
+                "do": "setting",
+                "key": "space",
+                "name": "icon",
+                "text": "sparkles"
+              },
+              "chosen": false,
+              "glyph": "sparkles",
+              "label": "Sparkles"
+            },
+            {
+              "call": {
+                "act": "draft",
+                "do": "setting",
+                "key": "space",
+                "name": "icon",
+                "text": "user"
+              },
+              "chosen": false,
+              "glyph": "person",
+              "label": "User"
+            }
+          ]
+        }
+      ],
+      "title": null
+    },
+    {
+      "note": null,
+      "rows": [
+        {
+          "key": "theme",
+          "kind": "choice",
+          "label": "Theme",
+          "menu": true,
+          "note": null,
+          "options": [
+            {
+              "call": {
+                "act": "draft",
+                "do": "setting",
+                "key": "space",
+                "name": "theme",
+                "text": ""
+              },
+              "chosen": true,
+              "label": "Default"
+            },
+            {
+              "call": {
+                "act": "draft",
+                "do": "setting",
+                "key": "space",
+                "name": "theme",
+                "text": "builtin:tarn"
+              },
+              "chosen": false,
+              "label": "Tarn"
+            },
+            {
+              "call": {
+                "act": "draft",
+                "do": "setting",
+                "key": "space",
+                "name": "theme",
+                "text": "builtin:tarn-light"
+              },
+              "chosen": false,
+              "label": "Tarn Light"
+            },
+            {
+              "call": {
+                "act": "draft",
+                "do": "setting",
+                "key": "space",
+                "name": "theme",
+                "text": "builtin:high-contrast"
+              },
+              "chosen": false,
+              "label": "High Contrast"
+            },
+            {
+              "call": {
+                "act": "draft",
+                "do": "setting",
+                "key": "space",
+                "name": "theme",
+                "text": "builtin:lake"
+              },
+              "chosen": false,
+              "label": "Lake"
+            },
+            {
+              "call": {
+                "act": "draft",
+                "do": "setting",
+                "key": "space",
+                "name": "theme",
+                "text": "builtin:lake-light"
+              },
+              "chosen": false,
+              "label": "Lake Light"
+            }
+          ]
+        }
+      ],
+      "title": null
+    },
+    {
+      "note": null,
+      "rows": [
+        {
+          "call": {
+            "act": "draft",
+            "do": "setting",
+            "key": "space",
+            "name": "separate",
+            "text": "1"
+          },
+          "key": "separate",
+          "kind": "switch",
+          "label": "Keep this space's sign-ins separate",
+          "note": "Sites here start signed out and keep cookies and site data of their own, so you can use another account. Permissions, certificate exceptions, hidden elements and Shield choices stay the profile's, and extensions use the profile's sign-ins.",
+          "on": false
+        }
+      ],
+      "title": null
+    },
+    {
+      "note": null,
+      "rows": [
+        {
+          "acts": [
+            {
+              "call": {
+                "act": "saveSpace",
+                "do": "setting",
+                "space": "new"
+              },
+              "enabled": true,
+              "label": "Create Space",
+              "main": true
+            }
+          ],
+          "key": "save",
+          "kind": "acts",
+          "label": null,
+          "note": null
+        }
+      ],
+      "title": null
+    }
+  ],
+  "id": "space:new",
+  "message": null,
+  "title": "New Space"
+}

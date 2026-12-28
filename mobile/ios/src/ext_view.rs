@@ -108,14 +108,28 @@ fn web_origin(frame: &WKFrameInfo) -> Option<String> {
     crate::handler::security_origin(&origin).filter(|u| matches!(u.scheme(), "http" | "https")).map(|u| u.origin().ascii_serialization())
 }
 
-/// Tarn's page-world scripts (Netflix's always-visible page, the YouTube ad script) for a view at `level`.
-pub(crate) fn tarn_scripts(youtube: Option<&str>, level: ShieldLevel, levels: &Levels, mtm: MainThreadMarker) -> Vec<Retained<WKUserScript>> {
+/// Tarn's page-world scripts (Netflix's always-visible page, the YouTube ad script) and its own of the last field for a view at `level`.
+pub(crate) fn tarn_scripts(youtube: Option<&str>, last: bool, level: ShieldLevel, levels: &Levels, mtm: MainThreadMarker) -> Vec<Retained<WKUserScript>> {
     [Some(engine::page_scripts::ALWAYS_VISIBLE), youtube]
         .into_iter()
         .flatten()
         .filter_map(|source| engine::page_scripts::tarn_page_script(source.to_owned(), level, levels))
         .map(|source| page_world(&source, mtm))
+        .chain((last && level != ShieldLevel::Lockdown).then(|| last_field(mtm)))
         .collect()
+}
+
+fn last_field(mtm: MainThreadMarker) -> Retained<WKUserScript> {
+    // SAFETY: main-thread creation of a fresh script in the shell's isolated world, main frame only.
+    unsafe {
+        WKUserScript::initWithSource_injectionTime_forMainFrameOnly_inContentWorld(
+            WKUserScript::alloc(mtm),
+            &NSString::from_str(engine::page_scripts::LAST_FIELD),
+            WKUserScriptInjectionTime::AtDocumentStart,
+            true,
+            &WKContentWorld::defaultClientWorld(mtm),
+        )
+    }
 }
 
 /// A document-start script in the page world for every frame; `source` checks the host itself.
@@ -138,7 +152,7 @@ pub(crate) fn install_scripts(built: &Built, mtm: MainThreadMarker) {
     // WebKit and run only in the shell's or the install's isolated world.
     unsafe {
         built.controller.removeAllUserScripts();
-        for script in tarn_scripts(built.youtube.as_deref(), built.level, &built.levels, mtm) {
+        for script in tarn_scripts(built.youtube.as_deref().filter(|_| built.filtered), built.last_field, built.level, &built.levels, mtm) {
             built.controller.addUserScript(&script);
         }
         if let Some(site) = &built.site_script {
@@ -282,7 +296,7 @@ impl Inner {
         // SAFETY: WebKit hands over a live navigation action on the main thread.
         let (main, raw) = unsafe { (action.targetFrame().is_none_or(|f| f.isMainFrame()), action.request().URL().and_then(|u| u.absoluteString())) };
         let url = raw.and_then(|s| Url::parse(&s.to_string()).ok()).filter(|u| matches!(u.scheme(), "http" | "https"));
-        let top = if main { url.clone() } else { web.current_url() };
+        let top = if main { url.clone() } else { self.page_shown(web) };
         let (tab, profile) = {
             let props = self.props.borrow();
             (props.tab.clone(), props.profile.clone())
@@ -394,7 +408,7 @@ impl Inner {
         let built = world.as_ref().and_then(|world| {
             let built = self.built.borrow();
             let built =
-                built.as_ref().filter(|b| self.extensions_allowed(b) && b.ext.worlds.iter().any(|w| w.world == *world) && b.web.current_url().is_some())?;
+                built.as_ref().filter(|b| self.extensions_allowed(b) && b.ext.worlds.iter().any(|w| w.world == *world) && self.page_shown(&b.web).is_some())?;
             let frames: Vec<(u64, Retained<WKFrameInfo>, String)> = built
                 .ext
                 .frames

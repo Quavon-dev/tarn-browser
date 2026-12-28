@@ -243,10 +243,13 @@ pub fn mini_windows() -> bool {
     MainThreadMarker::new().is_some_and(crate::mini_window::supported)
 }
 
+/// Set by the native app, whose own code reaches the system's translator.
+pub(crate) static TRANSLATOR: AtomicBool = AtomicBool::new(cfg!(feature = "translation"));
+
 /// `TranslationSession(installedSource:target:)` exists from iOS 26, in builds with the `translation` feature.
 pub fn translates() -> bool {
     use objc2_foundation::{NSOperatingSystemVersion, NSProcessInfo};
-    cfg!(feature = "translation")
+    TRANSLATOR.load(Ordering::Relaxed)
         && NSProcessInfo::processInfo().isOperatingSystemAtLeastVersion(NSOperatingSystemVersion { majorVersion: 26, minorVersion: 0, patchVersion: 0 })
 }
 
@@ -301,4 +304,21 @@ pub fn stop_listening() {
 
 pub fn take_heard() -> Vec<engine::listen::Heard> {
     HEARD.lock().map(|mut h| std::mem::take(&mut h.1)).unwrap_or_default()
+}
+
+/// Whether the system itself is dark, whatever appearance Tarn shows over the page; `None` before
+/// the window is up.
+pub fn is_dark() -> Option<bool> {
+    MainThreadMarker::new()?;
+    let class = AnyClass::get(c"UIApplication")?;
+    // SAFETY: main thread (marker); plain UIKit getters that return retained objects or nil, and the
+    // style is an NSInteger.
+    unsafe {
+        let app: Option<Retained<AnyObject>> = msg_send![class, sharedApplication];
+        let window: Option<Retained<AnyObject>> = msg_send![&*app?, keyWindow];
+        let scene: Option<Retained<AnyObject>> = msg_send![&*window?, windowScene];
+        let traits: Retained<AnyObject> = msg_send![&*scene?, traitCollection];
+        let style: isize = msg_send![&*traits, userInterfaceStyle];
+        Some(style == 2)
+    }
 }

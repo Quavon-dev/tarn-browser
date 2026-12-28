@@ -1617,7 +1617,7 @@ fn space_tint(color: &str, private: bool) -> Option<Rgba> {
 fn downloads_button(ui: Ui) -> View {
     let saving = computed(move || {
         ui.read(|s| {
-            let saving: Vec<_> = s.transfers.iter().filter(|t| t.state == crate::scripts::TransferState::Saving).map(|t| (t.done, t.total)).collect();
+            let saving: Vec<_> = s.listed_transfers().filter(|t| t.state == crate::scripts::TransferState::Saving).map(|t| (t.done, t.total)).collect();
             (!saving.is_empty()).then(|| bar::saved_share(saving))
         })
     });

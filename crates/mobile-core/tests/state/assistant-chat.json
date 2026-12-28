@@ -1,0 +1,350 @@
+{
+  "answer": {
+    "blocks": []
+  },
+  "assistant": {
+    "attach": [
+      {
+        "call": {
+          "act": "attachPage",
+          "do": "assistant"
+        },
+        "glyph": "file-text",
+        "label": "Attach Page"
+      },
+      {
+        "call": {
+          "act": "pane",
+          "do": "assistant",
+          "id": "tabs"
+        },
+        "glyph": "app-window",
+        "label": "Attach Tab",
+        "on": false
+      },
+      {
+        "call": {
+          "act": "pane",
+          "do": "assistant",
+          "id": "notes"
+        },
+        "glyph": "pencil",
+        "label": "Attach Note",
+        "on": false
+      }
+    ],
+    "chips": [],
+    "close": {
+      "call": {
+        "act": "close",
+        "do": "assistant"
+      },
+      "glyph": "close",
+      "label": "Close Assistant"
+    },
+    "commands": {
+      "empty": null,
+      "rows": [
+        {
+          "call": {
+            "act": "slash",
+            "do": "assistant",
+            "ix": 0
+          },
+          "detail": "Summarize {page} in a few short paragraphs. {question}",
+          "label": "/Summarize"
+        }
+      ]
+    },
+    "empty": null,
+    "head": [
+      {
+        "call": {
+          "act": "pane",
+          "do": "assistant",
+          "id": "chats"
+        },
+        "glyph": "history",
+        "label": "Saved Chats",
+        "on": true
+      },
+      {
+        "call": {
+          "act": "new",
+          "do": "assistant"
+        },
+        "glyph": "square-pen",
+        "label": "New Chat"
+      }
+    ],
+    "last": [
+      {
+        "call": {
+          "act": "retry",
+          "do": "assistant"
+        },
+        "glyph": "reload",
+        "label": "Retry"
+      },
+      {
+        "call": {
+          "act": "edit",
+          "do": "assistant"
+        },
+        "glyph": "pencil",
+        "label": "Edit Question"
+      },
+      {
+        "call": {
+          "act": "insert",
+          "do": "assistant"
+        },
+        "glyph": "file-down",
+        "label": "Insert into Page"
+      }
+    ],
+    "model": {
+      "call": {
+        "act": "pane",
+        "do": "assistant",
+        "id": "model"
+      },
+      "label": "Model: Opus 5.5",
+      "name": "Opus 5.5",
+      "on": false
+    },
+    "notice": null,
+    "open": true,
+    "pane": {
+      "empty": null,
+      "id": "chats",
+      "rename": null,
+      "rows": [
+        {
+          "acts": [
+            {
+              "call": {
+                "act": "rename",
+                "do": "assistant",
+                "id": 1
+              },
+              "glyph": "pencil",
+              "label": "Rename Why tides?"
+            },
+            {
+              "call": {
+                "act": "deleteChat",
+                "do": "assistant",
+                "id": 1
+              },
+              "glyph": "trash",
+              "label": "Delete Why tides?"
+            }
+          ],
+          "call": {
+            "act": "chat",
+            "do": "assistant",
+            "id": 1
+          },
+          "chosen": true,
+          "detail": "Just now",
+          "label": "Why tides?"
+        }
+      ],
+      "search": {
+        "call": {
+          "act": "chatsText",
+          "do": "assistant"
+        },
+        "hint": "Search chats",
+        "text": ""
+      }
+    },
+    "question": {
+      "call": {
+        "act": "text",
+        "do": "assistant"
+      },
+      "hint": "Ask anything, or type / for commands",
+      "placed": 1,
+      "text": "/sum",
+      "typing": false
+    },
+    "ready": true,
+    "send": {
+      "call": {
+        "act": "send",
+        "do": "assistant"
+      },
+      "glyph": "arrow-up",
+      "label": "Send"
+    },
+    "title": "Why tides?",
+    "voice": {
+      "glyph": "mic",
+      "label": "Hold to Ask by Voice",
+      "left": null,
+      "lift": {
+        "act": "lift",
+        "do": "assistant"
+      },
+      "on": false,
+      "press": {
+        "act": "press",
+        "do": "assistant"
+      },
+      "text": null,
+      "toggle": {
+        "act": "listen",
+        "do": "assistant"
+      }
+    },
+    "willSend": "Will send with your question (123 bytes): Question 1 · 10 bytes, Answer 1 · 113 bytes"
+  },
+  "chat": {
+    "rows": [
+      {
+        "text": "Why tides?",
+        "you": true
+      },
+      {
+        "blocks": [
+          {
+            "kind": "heading",
+            "level": 1,
+            "spans": [
+              {
+                "bold": false,
+                "code": false,
+                "italic": false,
+                "link": null,
+                "strike": false,
+                "text": "Tides"
+              }
+            ]
+          },
+          {
+            "kind": "text",
+            "spans": [
+              {
+                "bold": false,
+                "code": false,
+                "italic": false,
+                "link": null,
+                "strike": false,
+                "text": "The "
+              },
+              {
+                "bold": false,
+                "code": false,
+                "italic": true,
+                "link": null,
+                "strike": false,
+                "text": "moon"
+              },
+              {
+                "bold": false,
+                "code": false,
+                "italic": false,
+                "link": null,
+                "strike": false,
+                "text": " pulls, see "
+              },
+              {
+                "bold": false,
+                "code": false,
+                "italic": false,
+                "link": {
+                  "act": "link",
+                  "do": "assistant",
+                  "url": "https://sea.test/guide"
+                },
+                "strike": false,
+                "text": "the guide"
+              },
+              {
+                "bold": false,
+                "code": false,
+                "italic": false,
+                "link": null,
+                "strike": false,
+                "text": "."
+              }
+            ]
+          },
+          {
+            "depth": 1,
+            "kind": "item",
+            "number": 1,
+            "spans": [
+              {
+                "bold": false,
+                "code": false,
+                "italic": false,
+                "link": null,
+                "strike": false,
+                "text": "High"
+              }
+            ]
+          },
+          {
+            "depth": 1,
+            "kind": "item",
+            "number": 2,
+            "spans": [
+              {
+                "bold": false,
+                "code": false,
+                "italic": false,
+                "link": null,
+                "strike": false,
+                "text": "Low"
+              }
+            ]
+          },
+          {
+            "kind": "quote",
+            "spans": [
+              {
+                "bold": false,
+                "code": false,
+                "italic": false,
+                "link": null,
+                "strike": false,
+                "text": "twice a day"
+              }
+            ]
+          },
+          {
+            "kind": "code",
+            "text": "h = 2\n"
+          }
+        ],
+        "by": "Answered by Claude API",
+        "copy": {
+          "call": {
+            "act": "copy",
+            "do": "assistant",
+            "ix": 1
+          },
+          "glyph": "copy",
+          "label": "Copy Answer"
+        },
+        "faded": false,
+        "links": [
+          {
+            "call": {
+              "act": "link",
+              "do": "assistant",
+              "url": "https://sea.test/guide"
+            },
+            "label": "the guide (https://sea.test/guide)"
+          }
+        ],
+        "note": null,
+        "streaming": false,
+        "you": false
+      }
+    ]
+  }
+}

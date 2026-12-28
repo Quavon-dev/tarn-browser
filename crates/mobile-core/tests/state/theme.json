@@ -1,0 +1,111 @@
+{
+  "backdrop": {
+    "angle": 160.0,
+    "from": "#0f141bff",
+    "to": "#0c1117ff"
+  },
+  "clearGlass": false,
+  "colors": {
+    "accent": "#336ccdff",
+    "accentText": "#7098dcff",
+    "banner": [
+      "#336ccdff",
+      "#1a3667ff"
+    ],
+    "control": "#b4cdeb17",
+    "faint": "#c8d3e0c2",
+    "group": "#b4cdeb0d",
+    "hairline": "#b4cdeb17",
+    "muted": "#c8d3e0cc",
+    "onAccent": "#f4f9fdff",
+    "page": "#0d1218ff",
+    "panel": "#121820ff",
+    "panelRow": "#1a222dff",
+    "pressed": "#b4cdeb24",
+    "raised": "#b4cdeb0f",
+    "ring": "#00000059",
+    "selected": "#b4cdeb21",
+    "surface": "#262e39ff",
+    "surfaceEdge": "#b4cdeb1a",
+    "text": "#e8eef5ff",
+    "well": "#0000003d"
+  },
+  "compact": false,
+  "floating": {
+    "bar": "#131a24a7",
+    "card": "#262e39b6",
+    "field": "#ffffff0b",
+    "label": "#f6f8fbff",
+    "lifted": "#262e39ff",
+    "muted": "#f1f4f8ff",
+    "raised": "#262e39ff",
+    "selected": "#b4cdeb17",
+    "text": "#f6f8fbff",
+    "tile": "#ffffff0f"
+  },
+  "font": null,
+  "glass": false,
+  "haptics": true,
+  "light": false,
+  "onGlass": {
+    "address": "#262e39ff",
+    "bar": "#131a24a6",
+    "card": "#131a24a6",
+    "field": "#ffffff17",
+    "tile": "#ffffff17"
+  },
+  "over": null,
+  "panels": {
+    "address": "#262e39ff",
+    "addressSolid": "#262e39ff",
+    "bar": "#131a24ff",
+    "menu": "#262e39ff",
+    "question": "#262e39ff",
+    "site": "#262e39ff",
+    "warning": "#262e39ff"
+  },
+  "radius": {
+    "card": 16.0,
+    "control": null,
+    "group": 12.0,
+    "panel": 12.0,
+    "row": 9.0,
+    "share": 1.0,
+    "small": 6.0,
+    "tile": 14.0
+  },
+  "reduceMotion": false,
+  "searchEffect": null,
+  "secure": {
+    "accent": "#336ccdff",
+    "accentText": "#7098dcff",
+    "chip": "#212833ff",
+    "control": "#b4cdeb17",
+    "danger": "#ff9a92ff",
+    "faint": "#c8d3e0c2",
+    "hairline": "#b4cdeb17",
+    "muted": "#c8d3e0cc",
+    "notSecure": "#f2c14bff",
+    "onAccent": "#f4f9fdff",
+    "pressed": "#b4cdeb24",
+    "shield": "#5aaee0ff",
+    "success": "#30d158ff",
+    "surface": "#262e39ff",
+    "text": "#e8eef5ff",
+    "warning": "#ffb340ff"
+  },
+  "seeThrough": false,
+  "shadow": 1.0,
+  "wash": {
+    "angle": 155.0,
+    "colors": [
+      "#336ccd61",
+      "#336ccd33",
+      "#336ccd1a",
+      "#336ccd12",
+      "#336ccd1a",
+      "#336ccd2e",
+      "#336ccd47"
+    ]
+  }
+}

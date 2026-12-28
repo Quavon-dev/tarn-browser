@@ -17,9 +17,10 @@ use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
 use rustls::{ServerConfig, ServerConnection, Stream};
 use store::{Id, SavedWindow, Store};
 
-mod common;
+#[path = "common/stores.rs"]
+mod stores;
 
-use common::Stores;
+use stores::Stores;
 
 /// Answers page requests and reports each; only the first answer sets the cookie, since restored
 /// tabs load again in later launches. With `tls`, over TLS.

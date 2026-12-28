@@ -53,6 +53,11 @@ impl Speech {
         unsafe { msg_send![&*self.0, isSpeaking] }
     }
 
+    /// Never: `new` already says whether the system can speak.
+    pub fn failed(&self) -> bool {
+        false
+    }
+
     pub fn pause(&self) {
         // SAFETY: `AVSpeechBoundaryImmediate` is 0 in the NSInteger enum the method takes.
         let _: bool = unsafe { msg_send![&*self.0, pauseSpeakingAtBoundary: 0isize] };

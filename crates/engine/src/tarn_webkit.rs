@@ -5,15 +5,15 @@
 //! of its own, let through per frame navigation, a message handler that only that world sees, and
 //! the install's own pages served from `tarn-extension://`.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::rc::{Rc, Weak};
 
 use block2::{DynBlock, RcBlock};
 use objc2::rc::{Retained, Weak as ObjcWeak};
 use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject};
-use objc2::{AllocAnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
-use objc2_app_kit::{NSPopover, NSPopoverBehavior, NSPopoverDelegate, NSViewController};
+use objc2::{AllocAnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
+use objc2_app_kit::{NSMenu, NSPopover, NSPopoverBehavior, NSPopoverDelegate, NSViewController};
 use objc2_foundation::{
     NSArray, NSData, NSDictionary, NSError, NSHTTPURLResponse, NSNotification, NSObject, NSPoint, NSRect, NSRectEdge, NSSize, NSString, NSURL,
 };
@@ -470,6 +470,7 @@ pub(crate) struct PageState {
     /// Messages for the page held until the latest change's rules are attached, in order; they
     /// belong to the document that is showing, so a new document drops them when it commits.
     held: Rc<RefCell<Vec<Retained<NSString>>>>,
+    no_web_search: Cell<bool>,
 }
 
 fn respond(task: &ProtocolObject<dyn WKURLSchemeTask>, url: &NSURL, resource: crate::tarn_ext::Resource) {
@@ -511,6 +512,16 @@ define_class!(
     pub(crate) struct PageDelegate;
 
     unsafe impl NSObjectProtocol for PageDelegate {}
+
+    impl PageDelegate {
+        #[unsafe(method_id(_webView:contextMenu:forElement:))]
+        fn context_menu(&self, _web_view: &WKWebView, menu: &NSMenu, _element: &AnyObject) -> Retained<NSMenu> {
+            if let Some(item) = crate::delegates::web_search(menu).filter(|_| self.ivars().no_web_search.get()) {
+                menu.removeItem(&item);
+            }
+            menu.retain()
+        }
+    }
 
     unsafe impl WKScriptMessageHandler for PageDelegate {
         #[unsafe(method(userContentController:didReceiveScriptMessage:))]
@@ -678,7 +689,7 @@ impl ExtensionPage {
         let servers = RefCell::new((rules.clone(), cors.clone()));
         let (builtin, list) = page_rules(data, level, &origin, rules);
         let held = Rc::default();
-        let state = PageState { world, origin, resources, sink: RefCell::new(sink), closed, held: Rc::clone(&held) };
+        let state = PageState { world, origin, resources, sink: RefCell::new(sink), closed, held: Rc::clone(&held), no_web_search: Cell::new(false) };
         let this = PageDelegate::alloc(mtm).set_ivars(state);
         // SAFETY: NSObject's designated initialiser on a freshly allocated instance.
         let delegate: Retained<PageDelegate> = unsafe { msg_send![super(this), init] };
@@ -713,6 +724,11 @@ impl ExtensionPage {
             page.attach(&builtin, list, Some(cors));
             Some(page)
         }
+    }
+
+    /// Leaves WebKit's search with the system's engine out of the page's menu.
+    pub fn hide_web_search(&self) {
+        self.delegate.ivars().no_web_search.set(true);
     }
 
     /// Gives the open page new rules and CORS patterns (`PageSpec::rules`, `cors`). Until its new
@@ -807,8 +823,10 @@ impl ExtensionPage {
         *self.delegate.ivars().sink.borrow_mut() = sink;
     }
 
-    /// Shows the page in a popover pointing at `x, y` (shell points, origin top-left) of `host`.
+    /// Shows the page in a popover pointing at `x, y` (shell points, origin top-left) of the window
+    /// `host` is in, wherever in it `host` lies.
     pub fn show_popup(&self, host: &Host, x: f64, y: f64) {
+        crate::page_view::leave_keyboard(&self.view, false);
         let mtm = self.view.mtm();
         let controller = NSViewController::new(mtm);
         controller.setView(&self.view);
@@ -817,8 +835,8 @@ impl ExtensionPage {
         popover.setContentViewController(Some(&controller));
         popover.setContentSize(NSSize::new(POPUP_SIZE.0, POPUP_SIZE.1));
         popover.setDelegate(Some(ProtocolObject::from_ref(&*self.delegate)));
-        let edge = if host.view.isFlipped() { NSRectEdge::MaxY } else { NSRectEdge::MinY };
-        popover.showRelativeToRect_ofView_preferredEdge(host.rect(x, y, 1.0, 1.0), &host.view, edge);
+        let window = Host { view: host.view.window().and_then(|w| w.contentView()).unwrap_or_else(|| host.view.clone()) };
+        point_at(&popover, window, x, y);
         POPOVERS.with_borrow_mut(|p| p.insert(address(&*self.view), popover));
         fit_popover(&self.view);
     }
@@ -830,6 +848,7 @@ impl ExtensionPage {
         // SAFETY: main-thread read of the live page view's superview.
         let parent = unsafe { self.view.superview() };
         if parent.is_none_or(|s| !std::ptr::eq(&*s, &*host.view)) {
+            crate::page_view::leave_keyboard(&self.view, true);
             host.view.addSubview(&self.view);
         }
         let rect = host.rect(x, y, width, height);
@@ -845,6 +864,12 @@ impl ExtensionPage {
             unsafe { popover.performClose(None) };
         }
     }
+}
+
+/// Opens `popover` below `x, y` (shell points, origin top-left) of the window whose content is `window`.
+pub(crate) fn point_at(popover: &NSPopover, window: Host, x: f64, y: f64) {
+    let edge = if window.view.isFlipped() { NSRectEdge::MaxY } else { NSRectEdge::MinY };
+    popover.showRelativeToRect_ofView_preferredEdge(window.rect(x, y, 1.0, 1.0), &window.view, edge);
 }
 
 impl Drop for ExtensionPage {

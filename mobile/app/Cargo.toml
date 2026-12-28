@@ -11,6 +11,7 @@ ai.workspace = true
 browser-core.workspace = true
 devkit.workspace = true
 engine.workspace = true
+mobile-core.workspace = true
 shield.workspace = true
 store.workspace = true
 nsh-core = { workspace = true, features = ["svg"] }
@@ -26,10 +27,8 @@ translation = ["tarn-mobile-ios/translation"]
 
 [target.'cfg(target_os = "ios")'.dependencies]
 nsh-platform-ios.workspace = true
+objc2-ui-kit = { version = "0.3.2", default-features = false, features = ["UIView"] }
 tarn-mobile-ios.workspace = true
-
-[target.'cfg(target_os = "android")'.dependencies]
-tarn-mobile-android.workspace = true
 
 [dev-dependencies]
 nsh-engine.workspace = true

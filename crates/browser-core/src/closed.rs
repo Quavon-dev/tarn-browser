@@ -41,6 +41,22 @@ pub struct ClosedTab {
     /// The group's id and name; it goes back into the group only while both match.
     pub group: Option<(Id, String)>,
     pub web_engine: Option<WebEngine>,
+    /// What its next load counts as; `None` where the shell did not keep that.
+    pub link: Option<Opener>,
+}
+
+/// Who opened a tab, as `tabs::link_opener` tells it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Opener {
+    User,
+    /// A link of the page at this address, where it is known, in a tab that has shown no page.
+    Link(Option<url::Url>),
+}
+
+impl From<Option<Option<url::Url>>> for Opener {
+    fn from(link: Option<Option<url::Url>>) -> Opener {
+        link.map_or(Opener::User, Opener::Link)
+    }
 }
 
 #[derive(Debug)]
@@ -96,6 +112,11 @@ impl Closed {
             if closed.web_engine.is_some() {
                 store.set_tab_web_engine(tab.id, closed.web_engine).ok();
             }
+            // Unmarked, the new row counts as a link's until it shows a page.
+            if let Some(opener) = closed.link.clone() {
+                let from = if let Opener::Link(from) = opener { Some(from) } else { None };
+                crate::tabs::set_link_opener(core, TabKey { private: self.private, id: tab.id }, from);
+            }
             let old = closed.group.as_ref().filter(|(id, name)| groups.iter().any(|g| g.id == *id && g.name == *name)).map(|(id, _)| *id);
             if let Some(group) = group.or(old) {
                 store.set_tab_group(tab.id, Some(group)).ok();
@@ -111,6 +132,110 @@ impl Closed {
 pub struct ClosedTabs {
     entries: Vec<(u64, Closed)>,
     serial: u64,
+    memory_only_through: u64,
+}
+
+const RECENT: &str = "desktop.recently_closed";
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SavedClose {
+    profile_id: Id,
+    space_id: Id,
+    store_uuid: String,
+    tabs: Vec<SavedTab>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SavedTab {
+    url: String,
+    title: String,
+    position: i64,
+    engine: Option<String>,
+    #[serde(default = "unknown_link")]
+    link: bool,
+}
+
+/// An entry saved without the mark may have been a link that never showed a page.
+fn unknown_link() -> bool {
+    true
+}
+
+fn may_keep(disk: &Store, profile: &store::Profile, raw: &str) -> bool {
+    let Ok(url) = url::Url::parse(raw) else { return false };
+    let Some(host) = crate::site::site_host(&url) else { return false };
+    if !matches!(url.scheme(), "http" | "https") || !url.username().is_empty() || url.password().is_some() {
+        return false;
+    }
+    let Ok(site) = disk.site_override(profile.id, host) else { return false };
+    shield::ShieldLevel::effective(profile.shield_level, site).policy().save_interaction_state
+}
+
+impl Model {
+    /// Only web addresses and display metadata survive a restart, never page state or private tabs.
+    pub fn save_recent(&mut self, disk: &Store, enabled: bool) {
+        if !enabled {
+            self.closed_tabs.memory_only_through = self.closed_tabs.serial;
+            if disk.setting(RECENT).ok().flatten().is_some() {
+                disk.delete_setting(RECENT).ok();
+            }
+            return;
+        }
+        let entries: Vec<_> = self
+            .closed_tabs
+            .entries
+            .iter()
+            .filter(|(serial, c)| !c.private && *serial > self.closed_tabs.memory_only_through)
+            .filter_map(|(_, c)| {
+                c.space_ix(&self.spaces)?;
+                let profile = disk.profile(c.profile_id).ok()?;
+                let tabs: Vec<_> = c
+                    .tabs
+                    .iter()
+                    .filter(|t| may_keep(disk, &profile, &t.url))
+                    .map(|t| SavedTab {
+                        url: t.url.clone(),
+                        title: crate::text::bounded_title(&t.title),
+                        position: t.position,
+                        engine: t.web_engine.map(|e| e.as_str().to_owned()),
+                        link: t.link != Some(Opener::User),
+                    })
+                    .collect();
+                (!tabs.is_empty()).then_some(SavedClose { profile_id: c.profile_id, space_id: c.space_id, store_uuid: profile.data_store_uuid, tabs })
+            })
+            .collect();
+        if let Ok(value) = serde_json::to_string(&entries) {
+            disk.set_setting(RECENT, &value).ok();
+        }
+    }
+
+    pub fn load_recent(&mut self, disk: &Store) {
+        let Ok(Some(value)) = disk.setting(RECENT) else { return };
+        let Ok(entries) = serde_json::from_str::<Vec<SavedClose>>(&value) else { return };
+        for entry in entries.into_iter().take(MAX_CLOSED_TABS) {
+            let Ok(profile) = disk.profile(entry.profile_id) else { continue };
+            if profile.data_store_uuid != entry.store_uuid {
+                continue;
+            }
+            let tabs: Vec<_> = entry
+                .tabs
+                .into_iter()
+                .filter(|t| may_keep(disk, &profile, &t.url))
+                .map(|t| ClosedTab {
+                    url: t.url,
+                    title: t.title,
+                    position: t.position,
+                    web_engine: t.engine.as_deref().and_then(WebEngine::parse),
+                    group: None,
+                    state: None,
+                    link: Some(if t.link { Opener::Link(None) } else { Opener::User }),
+                })
+                .collect();
+            let closed = Closed { private: false, profile_id: entry.profile_id, space_id: entry.space_id, tabs, group: None };
+            if !closed.tabs.is_empty() && closed.space_ix(&self.spaces).is_some() {
+                self.push_closed(closed);
+            }
+        }
+    }
 }
 
 impl ClosedTabs {
@@ -187,6 +312,14 @@ impl ClosedTabs {
 
     pub fn clear_profile(&mut self, private: bool, profile_id: Id) {
         self.entries.retain(|(_, c)| (c.private, c.profile_id) != (private, profile_id));
+    }
+
+    /// Drops the page states of closed tabs whose Back list `url` is in.
+    pub fn forget_address(&mut self, private: bool, profile_id: Id, url: &str) {
+        let of_profile = self.entries.iter_mut().filter(|(_, c)| (c.private, c.profile_id) == (private, profile_id));
+        for tab in of_profile.flat_map(|(_, c)| &mut c.tabs) {
+            tab.state.take_if(|state| crate::tabs::holds_address(state, url));
+        }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -370,7 +503,7 @@ mod tests {
     }
 
     fn tab(url: &str) -> ClosedTab {
-        ClosedTab { url: url.into(), title: String::new(), state: None, position: 0, group: None, web_engine: None }
+        ClosedTab { url: url.into(), title: String::new(), state: None, position: 0, group: None, web_engine: None, link: None }
     }
 
     fn closed(private: bool, profile_id: Id, space_id: Id, url: &str) -> Closed {
@@ -379,6 +512,85 @@ mod tests {
 
     fn url(closed: &Closed) -> &str {
         &closed.tabs[0].url
+    }
+
+    #[test]
+    fn persisted_closes_exclude_private_and_lockdown_pages_and_can_be_erased() {
+        let disk = Store::open_in_memory().unwrap();
+        let profile = disk.create_profile("Main", "uuid", false).unwrap();
+        let id = disk.create_space(profile.id, "Home", "").unwrap().id;
+        disk.set_site_override(profile.id, "locked.test", Some(shield::ShieldLevel::Lockdown)).unwrap();
+        let mut model = Model::new(4);
+        model.spaces = vec![space(false, profile.id, id), space(true, profile.id, id)];
+        for (private, url) in [(false, "https://kept.test/"), (true, "https://private.test/"), (false, "https://locked.test/"), (false, "file:///tmp/test")] {
+            model.push_closed(closed(private, profile.id, id, url));
+        }
+        model.save_recent(&disk, true);
+        let value = disk.setting(RECENT).unwrap().unwrap();
+        assert!(value.contains("kept.test"));
+        assert!(!value.contains("private.test") && !value.contains("locked.test") && !value.contains("file:"));
+        model.closed_tabs = ClosedTabs::default();
+        model.load_recent(&disk);
+        assert_eq!(model.closed_tabs.recent(false, profile.id).len(), 1);
+        model.save_recent(&disk, false);
+        assert_eq!(disk.setting(RECENT).unwrap(), None);
+        model.push_closed(closed(false, profile.id, id, "https://after.test/"));
+        model.save_recent(&disk, true);
+        let value = disk.setting(RECENT).unwrap().unwrap();
+        assert!(value.contains("after.test") && !value.contains("kept.test"));
+    }
+
+    #[test]
+    fn a_link_closed_before_it_loaded_is_still_a_link_after_a_restart() {
+        let saved = r#"{"url":"https://a.test/","title":"","position":0,"engine":null"#;
+        let link = |json: String| serde_json::from_str::<SavedTab>(&json).unwrap().link;
+        assert!(link(format!("{saved}}}")), "saved before links were marked, so not known");
+        assert!(!link(format!("{saved},\"link\":false}}")));
+
+        let dir = tempfile::tempdir().unwrap();
+        let core = TestCore::open(dir.path(), false);
+        let profile = core.disk.profiles().unwrap().remove(0);
+        let id = core.disk.spaces(profile.id).unwrap()[0].id;
+        let mut model = Model::new(4);
+        model.spaces = vec![space(false, profile.id, id)];
+        let from = url::Url::parse("https://secret.test/").ok();
+        model.push_closed(Closed {
+            tabs: vec![ClosedTab { link: Some(Opener::Link(from.clone())), ..tab("https://a.test/") }],
+            ..closed(false, profile.id, id, "")
+        });
+        model.save_recent(&core.disk, true);
+        assert!(!core.disk.setting(RECENT).unwrap().unwrap().contains("secret.test"), "only that it was a link is kept");
+        let (_, now) = model.closed_tabs.pop(&model.spaces).unwrap();
+        model.load_recent(&core.disk);
+        let (_, later) = model.closed_tabs.pop(&model.spaces).unwrap();
+        for (entry, link) in [(now, Some(from)), (later, Some(None))] {
+            let key = TabKey { private: false, id: entry.restore(&core).unwrap() };
+            assert_eq!(crate::tabs::link_opener(&core, key), link);
+        }
+    }
+
+    #[test]
+    fn a_reopened_tab_is_the_users_own_only_where_the_shell_said_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = TestCore::open(dir.path(), false);
+        let profile = core.disk.profiles().unwrap().remove(0);
+        let id = core.disk.spaces(profile.id).unwrap()[0].id;
+        let mut model = Model::new(4);
+        model.spaces = vec![space(false, profile.id, id)];
+        for (link, expected) in [(None, Some(None)), (Some(Opener::User), None)] {
+            model.push_closed(Closed { tabs: vec![ClosedTab { link, ..tab("https://a.test/") }], ..closed(false, profile.id, id, "") });
+            model.save_recent(&core.disk, true);
+            let (_, now) = model.closed_tabs.pop(&model.spaces).unwrap();
+            model.load_recent(&core.disk);
+            let (_, later) = model.closed_tabs.pop(&model.spaces).unwrap();
+            for entry in [now, later] {
+                let key = TabKey { private: false, id: entry.restore(&core).unwrap() };
+                assert_eq!(crate::tabs::link_opener(&core, key), expected);
+            }
+        }
+        let key = TabKey { private: false, id: closed(false, profile.id, id, "https://a.test/").restore(&core).unwrap() };
+        core.disk.mark_tab_page_seen(key.id).unwrap();
+        assert_eq!(crate::tabs::link_opener(&core, key), None, "a page it showed in a shell that keeps no mark is its own");
     }
 
     #[test]
@@ -545,7 +757,8 @@ mod tests {
         let gone: Vec<_> = [3, 1].map(|ix| core.disk.tab(made[ix].id).unwrap()).into();
         let mut closed = closed(false, profile, space_id, &gone[0].url);
         closed.tabs[0].position = gone[0].position;
-        let second = ClosedTab { url: gone[1].url.clone(), title: String::new(), state: None, position: gone[1].position, group: None, web_engine: None };
+        let second =
+            ClosedTab { url: gone[1].url.clone(), title: String::new(), state: None, position: gone[1].position, group: None, web_engine: None, link: None };
         closed.tabs.push(second);
         gone.iter().for_each(|t| core.disk.delete_tab(t.id).unwrap());
         closed.restore(&core).unwrap();

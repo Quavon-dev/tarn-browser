@@ -153,6 +153,27 @@ mod window {
             _ => None,
         });
         assert_eq!(chosen, Some(("abc".to_owned(), "dark".to_owned(), ctx.unread())), "the choice, its selection left for the shell to read");
+        let offered = || {
+            let (proposed, search) = (NSMenu::new(mtm), NSMenuItem::new(mtm));
+            search.setIdentifier(Some(&NSString::from_str("WKMenuItemIdentifierSearchWeb")));
+            search.setTitle(&NSString::from_str("Search with Google"));
+            proposed.addItem(&search);
+            // SAFETY: as above.
+            let _: Retained<NSMenu> = unsafe { msg_send![&*delegate, _webView: &*wk, contextMenu: &*proposed, forElement: &*element] };
+            (search.title().to_string(), proposed)
+        };
+        assert_eq!(offered().0, "Search with Google", "until the shell names its own");
+        view.set_search_menu(None);
+        assert!(!offered().1.itemArray().iter().any(|i| i.title().to_string().starts_with("Search with")), "where the shell offers no search");
+        view.set_search_menu(Some("Search with Ecosia".into()));
+        let (title, menu) = offered();
+        assert_eq!(title, "Search with Ecosia");
+        events.borrow_mut().clear();
+        menu.performActionForItemAtIndex(0);
+        assert!(events.borrow().iter().any(|e| matches!(e, Event::SearchSelection(text) if text == "green tea")), "{:?}", events.borrow());
+        view.set_plain_menu();
+        let (_, menu) = offered();
+        assert_eq!(menu.numberOfItems(), 0, "no entry the shell would drop, the extensions' included");
         drop(view);
         window.close();
         println!("extension_menu: ok");

@@ -1,0 +1,294 @@
+{
+  "accents": [
+    {
+      "chosen": true,
+      "color": "#336ccdff",
+      "name": "Theme"
+    },
+    {
+      "chosen": false,
+      "color": "#1f75b0ff",
+      "name": "Tarn"
+    },
+    {
+      "chosen": false,
+      "color": "#0a7affff",
+      "name": "Blue"
+    },
+    {
+      "chosen": false,
+      "color": "#a550a7ff",
+      "name": "Purple"
+    },
+    {
+      "chosen": false,
+      "color": "#f74f9eff",
+      "name": "Pink"
+    },
+    {
+      "chosen": false,
+      "color": "#ff5257ff",
+      "name": "Red"
+    },
+    {
+      "chosen": false,
+      "color": "#f7821bff",
+      "name": "Orange"
+    },
+    {
+      "chosen": false,
+      "color": "#d9a400ff",
+      "name": "Yellow"
+    },
+    {
+      "chosen": false,
+      "color": "#62ba46ff",
+      "name": "Green"
+    },
+    {
+      "chosen": false,
+      "color": "#8c8c8cff",
+      "name": "Graphite"
+    }
+  ],
+  "engine": 0,
+  "engines": [
+    "DuckDuckGo",
+    "Startpage",
+    "Brave Search",
+    "Ecosia",
+    "Google",
+    "Bing"
+  ],
+  "filterUpdates": {
+    "key": "filter_updates",
+    "note": "No filter lists are installed on this device yet; they download with the next filter-list update, and these switches apply once they are. Cookie banners then uses EasyList Cookie and uBlock Cookie Notices.",
+    "on": true,
+    "status": "GitHub, once a day. No lists installed yet."
+  },
+  "filters": [
+    {
+      "key": "block_ads",
+      "name": "Ads",
+      "on": true
+    },
+    {
+      "key": "block_trackers",
+      "name": "Trackers",
+      "on": true
+    },
+    {
+      "key": "block_annoyances",
+      "name": "Cookie banners",
+      "on": true
+    },
+    {
+      "key": "block_malware",
+      "name": "Malware",
+      "on": true
+    },
+    {
+      "key": "block_popups",
+      "name": "Pop-ups and ad redirects",
+      "on": true
+    },
+    {
+      "key": "block_adult",
+      "name": "Adult content",
+      "on": false
+    },
+    {
+      "key": "block_youtube_ads",
+      "name": "YouTube ads",
+      "on": true
+    }
+  ],
+  "glass": false,
+  "level": "standard",
+  "levels": [
+    {
+      "id": "standard",
+      "name": "Standard"
+    },
+    {
+      "id": "strict",
+      "name": "Strict"
+    },
+    {
+      "id": "lockdown",
+      "name": "Lockdown"
+    }
+  ],
+  "levelsNote": "Standard removes tracking parameters from addresses you open and blocks requests to your private network. Strict adds HTTPS-only. Lockdown also turns JavaScript off and keeps website data in memory.",
+  "profile": {
+    "name": "Personal",
+    "note": "trackers and ads stopped this week",
+    "stopped": "0"
+  },
+  "sections": [
+    {
+      "color": "#8b8f95ff",
+      "glyph": "gear",
+      "name": "General",
+      "opens": "general"
+    },
+    {
+      "color": "#ff3b63ff",
+      "glyph": "palette",
+      "name": "Themes",
+      "opens": "appearance"
+    },
+    {
+      "color": "#0a84ffff",
+      "glyph": "shield",
+      "name": "Privacy & Shield",
+      "opens": "privacy"
+    },
+    {
+      "color": "#ff9500ff",
+      "glyph": "layout-grid",
+      "name": "Tabs",
+      "opens": "tabs"
+    },
+    {
+      "color": "#28a745ff",
+      "glyph": "search",
+      "name": "Search",
+      "opens": "search"
+    },
+    {
+      "color": "#5ac8faff",
+      "glyph": "reload",
+      "name": "Sync",
+      "opens": "sync"
+    },
+    {
+      "color": "#5e5ce6ff",
+      "glyph": "braces",
+      "name": "Extensions",
+      "opens": "extensions"
+    },
+    {
+      "color": "#af52deff",
+      "glyph": "command",
+      "name": "Shortcuts",
+      "opens": "shortcuts"
+    },
+    {
+      "color": "#ff2d78ff",
+      "glyph": "sparkles",
+      "name": "AI",
+      "opens": "ai"
+    },
+    {
+      "color": "#0fa3a3ff",
+      "glyph": "code",
+      "name": "Developer",
+      "opens": "developer"
+    },
+    {
+      "color": "#636366ff",
+      "glyph": "info",
+      "name": "About Tarn",
+      "opens": "about"
+    }
+  ],
+  "spaceTheme": false,
+  "switches": [
+    {
+      "key": "compact_density",
+      "name": "Compact",
+      "on": false
+    },
+    {
+      "key": "haptics",
+      "name": "Haptics",
+      "on": true
+    },
+    {
+      "key": "reduce_motion",
+      "name": "Reduce motion",
+      "on": false
+    },
+    {
+      "key": "phone_plus_bar",
+      "name": "New Tab button in the bar",
+      "on": true
+    },
+    {
+      "key": "phone_left_handed",
+      "name": "Left-handed bar",
+      "on": false
+    },
+    {
+      "key": "phone_shrink_bar",
+      "name": "Bar shrinks while scrolling",
+      "on": true
+    },
+    {
+      "key": "new_tab_start_page",
+      "name": "New tabs open the start page",
+      "on": true
+    },
+    {
+      "key": "original_logo",
+      "name": "Original logo",
+      "on": false
+    },
+    {
+      "key": "start_quick_links",
+      "name": "Show quick links on the start page",
+      "on": true
+    },
+    {
+      "key": "design.liquid.clear",
+      "name": "Clearer glass",
+      "on": false
+    }
+  ],
+  "themes": [
+    {
+      "chosen": true,
+      "dark": [
+        "#0f141bff",
+        "#262e39ff",
+        "#336ccdff",
+        "#e8eef5ff"
+      ],
+      "light": [
+        "#f1f4f7ff",
+        "#ffffffff",
+        "#2563c4ff",
+        "#0f1b28ff"
+      ],
+      "name": "Tarn"
+    },
+    {
+      "chosen": false,
+      "dark": [
+        "#000000ff",
+        "#000000ff",
+        "#0060dfff",
+        "#ffffffff"
+      ],
+      "light": null,
+      "name": "High Contrast"
+    },
+    {
+      "chosen": false,
+      "dark": [
+        "#10243aff",
+        "#152e48ff",
+        "#1f75b0ff",
+        "#f4f9fdff"
+      ],
+      "light": [
+        "#eef3f8ff",
+        "#ffffffff",
+        "#1f75b0ff",
+        "#0f2236ff"
+      ],
+      "name": "Lake"
+    }
+  ]
+}

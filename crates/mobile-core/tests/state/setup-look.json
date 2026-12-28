@@ -1,0 +1,243 @@
+{
+  "close": {
+    "call": {
+      "act": "close",
+      "do": "setup"
+    },
+    "label": "Close Setup"
+  },
+  "error": null,
+  "intro": null,
+  "scene": {
+    "brand": "Tarn",
+    "colors": {
+      "button": [
+        "#f3f7fcff",
+        "#0b1a2eff"
+      ],
+      "dots": "#ffffff38",
+      "glass": "#ffffff0e",
+      "glow": [
+        "#2f7fd6ff",
+        "#5aa8f0ff"
+      ],
+      "lights": [
+        0.550000011920929,
+        0.2800000011920929,
+        0.6000000238418579
+      ],
+      "line": "#ffffff1a",
+      "lowGlow": "#0e3a6eff",
+      "muted": "#f0f6fdcf",
+      "side": "#162a44ff",
+      "stage": [
+        "#0b1a2eff",
+        "#050b16ff"
+      ],
+      "stars": true,
+      "text": "#f3f7fcff",
+      "vignette": "#00000059",
+      "window": [
+        "#0f1f35ff",
+        "#0a1626ff"
+      ],
+      "windowText": "#e6eef8ff"
+    },
+    "dots": [
+      {
+        "call": {
+          "act": "scene",
+          "do": "setup",
+          "ix": 0
+        },
+        "chosen": false,
+        "label": "1 of 5"
+      },
+      {
+        "call": {
+          "act": "scene",
+          "do": "setup",
+          "ix": 1
+        },
+        "chosen": false,
+        "label": "2 of 5"
+      },
+      {
+        "call": {
+          "act": "scene",
+          "do": "setup",
+          "ix": 2
+        },
+        "chosen": true,
+        "label": "3 of 5"
+      },
+      {
+        "call": {
+          "act": "scene",
+          "do": "setup",
+          "ix": 3
+        },
+        "chosen": false,
+        "label": "4 of 5"
+      },
+      {
+        "call": {
+          "act": "scene",
+          "do": "setup",
+          "ix": 4
+        },
+        "chosen": false,
+        "label": "5 of 5"
+      }
+    ],
+    "glided": true,
+    "id": "look",
+    "looks": [
+      {
+        "call": {
+          "act": "look",
+          "do": "setup",
+          "ix": 0
+        },
+        "chosen": true,
+        "colors": {
+          "button": [
+            "#f3f7fcff",
+            "#0b1a2eff"
+          ],
+          "dots": "#ffffff38",
+          "glass": "#ffffff0e",
+          "glow": [
+            "#2f7fd6ff",
+            "#5aa8f0ff"
+          ],
+          "lights": [
+            0.550000011920929,
+            0.2800000011920929,
+            0.6000000238418579
+          ],
+          "line": "#ffffff1a",
+          "lowGlow": "#0e3a6eff",
+          "muted": "#f0f6fdcf",
+          "side": "#162a44ff",
+          "stage": [
+            "#0b1a2eff",
+            "#050b16ff"
+          ],
+          "stars": true,
+          "text": "#f3f7fcff",
+          "vignette": "#00000059",
+          "window": [
+            "#0f1f35ff",
+            "#0a1626ff"
+          ],
+          "windowText": "#e6eef8ff"
+        },
+        "label": "Night"
+      },
+      {
+        "call": {
+          "act": "look",
+          "do": "setup",
+          "ix": 1
+        },
+        "chosen": false,
+        "colors": {
+          "button": [
+            "#14233aff",
+            "#f6f8fbff"
+          ],
+          "dots": "#14233a2e",
+          "glass": "#ffffff99",
+          "glow": [
+            "#9cc4eeff",
+            "#c9ddf3ff"
+          ],
+          "lights": [
+            0.44999998807907104,
+            0.44999998807907104,
+            0.44999998807907104
+          ],
+          "line": "#14233a1a",
+          "lowGlow": "#b9d3efff",
+          "muted": "#111e31a8",
+          "side": "#efe9e3ff",
+          "stage": [
+            "#f4f6f9ff",
+            "#e6ecf3ff"
+          ],
+          "stars": false,
+          "text": "#14233aff",
+          "vignette": "#28466e1a",
+          "window": [
+            "#f6f1ecff",
+            "#e9eef4ff"
+          ],
+          "windowText": "#1d2a3aff"
+        },
+        "label": "Daylight"
+      },
+      {
+        "call": {
+          "act": "look",
+          "do": "setup",
+          "ix": 2
+        },
+        "chosen": false,
+        "colors": {
+          "button": [
+            "#f7f1faff",
+            "#0b1a2eff"
+          ],
+          "dots": "#ffffff38",
+          "glass": "#ffffff0e",
+          "glow": [
+            "#7a4fd6ff",
+            "#f08a6aff"
+          ],
+          "lights": [
+            0.550000011920929,
+            0.2800000011920929,
+            0.6000000238418579
+          ],
+          "line": "#ffffff1a",
+          "lowGlow": "#0e3a6eff",
+          "muted": "#ecf3fcc0",
+          "side": "#2c2440ff",
+          "stage": [
+            "#1d1530ff",
+            "#0c0816ff"
+          ],
+          "stars": true,
+          "text": "#f7f1faff",
+          "vignette": "#00000059",
+          "window": [
+            "#2a2244ff",
+            "#4a2f4fff"
+          ],
+          "windowText": "#f2e9f3ff"
+        },
+        "label": "Dusk"
+      }
+    ],
+    "primary": {
+      "call": {
+        "act": "next",
+        "do": "setup"
+      },
+      "label": "Continue"
+    },
+    "secondary": null,
+    "skip": {
+      "call": {
+        "act": "skip",
+        "do": "setup"
+      },
+      "label": "Skip"
+    },
+    "tabs": null,
+    "text": "You can change it any time, along with everything else, in Settings.",
+    "title": "Pick a look."
+  },
+  "step": null
+}

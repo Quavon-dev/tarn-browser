@@ -2,22 +2,25 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use gpui::{
-    AnyElement, Context, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window,
-    div, prelude::FluentBuilder, px,
+    AnyElement, Context, InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div,
+    prelude::FluentBuilder, px,
 };
-use ui::controls::{icon_button, tab_stop, tooltip};
+use ui::controls::{chrome_button, icon_button, tab_stop, tooltip};
 use ui::glide::spot;
 use ui::icon::Icon;
 use ui::motion::{TAB_IN, TAB_OUT, animate_linear, phase, spring};
 use ui::text::{OneLine, bounded_title};
-use ui::theme::{TEXT, Theme};
+use ui::theme::Theme;
 
 use crate::address::{hover_key, hover_watch};
 use crate::browser::{Browser, TabKey};
-use crate::sidebar::{SIDEBAR_MARGIN, keyboard_row, tab_icon};
+use crate::sidebar::{SIDEBAR_MARGIN, active_weight, keyboard_row, tab_glyph, tab_icon, text_size, waiting_badge};
 use crate::tabs::display_title;
 
-const TAB_WIDTH: f32 = 200.;
+/// The width a tab grows to.
+fn tab_width() -> f32 {
+    if Theme::floats() { 210. } else { 200. }
+}
 const MIN_TAB_WIDTH: f32 = 148.;
 const GAP: f32 = 8.;
 
@@ -51,7 +54,8 @@ pub fn render(b: &mut Browser, window: &mut Window, cx: &mut Context<Browser>) -
         tabs.push((slot, None, leaving_chip(b, t)));
     }
     tabs.sort_by_key(|(slot, _, _)| *slot);
-    let separator = !strip.pinned.is_empty() && !strip.tabs.is_empty();
+    let flat = b.top_panel();
+    let separator = !flat && !strip.pinned.is_empty() && !strip.tabs.is_empty();
     let growing = b.model.active.is_some_and(|k| b.motion.entering.iter().any(|(id, at)| *id == k.id && at.elapsed() < TAB_IN));
     let width = b.strip_scroll.bounds().size.width;
     if b.strip_revealed != b.model.active || growing || b.strip_width != width {
@@ -70,49 +74,63 @@ pub fn render(b: &mut Browser, window: &mut Window, cx: &mut Context<Browser>) -
     }
     let pinned = pinned.into_iter().map(|(_, chip)| chip);
     let tabs = tabs.into_iter().map(|(_, _, tab)| tab);
+    let plus = tab_stop(if flat { chrome_button("strip-new-tab", Icon::Plus, true) } else { icon_button("strip-new-tab", Icon::Plus, true) })
+        .tooltip(crate::shortcuts::tip("New Tab", &crate::NewTab))
+        .on_click(cx.listener(|b, _, window, cx| b.new_tab_page(window, cx)));
     let strip = tab_track(
         "strip-glide",
         div()
             .id("tab-strip")
             .track_scroll(&b.strip_scroll)
-            .flex_none()
+            .map(|d| if flat { d.flex_1().min_w_0() } else { d.flex_none().px(px(SIDEBAR_MARGIN)).pb(px(SIDEBAR_MARGIN)) })
             .flex()
             .items_center()
             .gap_1()
-            .px(px(SIDEBAR_MARGIN))
-            .pb(px(SIDEBAR_MARGIN))
             .overflow_x_scroll()
-            .text_size(px(TEXT)),
+            .text_size(px(text_size())),
     )
     .children(pinned)
     .when(separator, |d| d.child(div().flex_none().w(px(1.)).h(px(Theme::tab_row() - 10.)).mx_1().bg(Theme::separator())))
-    .children(tabs)
-    .child(
-        tab_stop(icon_button("strip-new-tab", Icon::Plus, true))
-            .tooltip(crate::shortcuts::tip("New Tab", &crate::NewTab))
-            .on_click(cx.listener(|b, _, window, cx| b.new_tab_page(window, cx))),
-    );
-    strip.into_any_element()
+    .children(tabs);
+    match flat {
+        true => div().flex_none().px(px(SIDEBAR_MARGIN)).flex().items_center().gap_1().child(strip).child(plus).into_any_element(),
+        false => strip.child(plus).into_any_element(),
+    }
+}
+
+pub(crate) fn pill() -> gpui::Div {
+    let radius = Theme::radius_row();
+    let shape = div().rounded(px(radius));
+    if Theme::floats() && Theme::tokens().glass > 0 {
+        return shape.bg(Theme::selected());
+    }
+    ui::glass::control(ui::controls::Depth::raised(shape.bg(Theme::lifted()).shadow(Theme::lifted_shadow()), radius), radius)
 }
 
 /// Tabs in a row or a list: the active tab's pill and the pointer's highlight glide from tab to tab.
 pub(crate) fn tab_track<E: IntoElement + 'static>(id: &'static str, tabs: E) -> ui::glide::Track<E> {
     let radius = Theme::radius_row();
-    ui::glide::track(id, tabs)
-        .pill(move || {
-            ui::glass::control(ui::controls::Depth::raised(div().rounded(px(radius)).bg(Theme::lifted()).shadow(Theme::lifted_shadow()), radius), radius)
-        })
-        .hover(move || div().rounded(px(radius)).bg(Theme::hover()))
+    ui::glide::track(id, tabs).pill(pill).hover(move || div().rounded(px(radius)).bg(Theme::hover()))
+}
+
+/// The height of a tab in the strip and its width without a title.
+pub(crate) fn chip_size(flat: bool) -> (f32, f32) {
+    if flat { (Theme::tab_row() - 2., 30.) } else { (Theme::tab_row(), Theme::tab_row() + 6.) }
 }
 
 fn chip(b: &Browser, key: TabKey, pinned: bool, cx: &mut Context<Browser>) -> Option<AnyElement> {
     let t = b.model.tab(key)?;
+    let flat = b.top_panel();
+    // The panel has the room to name a pinned tab.
+    let bare = pinned && (!flat || t.kind == store::TabKind::Tile);
+    let (height, square) = chip_size(flat);
     let active = b.model.active == Some(key);
     let title: SharedString = display_title(t).into();
     let asleep = b.sleeping(key) && !active;
+    let faded = asleep && (!Theme::floats() || b.pref(crate::prefs::Pref::DimSleeping));
     let hovered = b.strip_hovered == Some(key);
     let row = keyboard_row(div().id(("strip-tab", key.id as u64)), move |b, w, cx| b.tab_menu(key, w, cx), cx)
-        .h(px(Theme::tab_row()))
+        .h(px(height))
         .flex()
         .items_center()
         .gap(px(GAP))
@@ -120,25 +138,30 @@ fn chip(b: &Browser, key: TabKey, pinned: bool, cx: &mut Context<Browser>) -> Op
         .cursor_pointer()
         .relative()
         .child(spot(active, Theme::radius_row()))
-        .when(!pinned, |d| d.child(hover_watch(b, hovered, move |b, on| hover_key(&mut b.strip_hovered, key, on), cx)))
-        .child(tab_icon(b, &t.url, ui::icon::ICON_MEDIUM, asleep))
+        .when(!bare, |d| d.child(hover_watch(b, hovered, move |b, on| hover_key(&mut b.strip_hovered, key, on), cx)))
+        .child(tab_icon(b, &t.url, tab_glyph(), faded))
         .on_click(cx.listener(move |b, _, window, cx| b.switch_to(key, window, cx)))
         .on_mouse_down(MouseButton::Right, cx.listener(move |b, _, window, cx| b.tab_menu(key, window, cx)));
-    let row = if pinned {
-        row.flex_none().w(px(Theme::tab_row() + 6.)).justify_center().tooltip(tooltip(title, None))
+    let row = if bare {
+        row.flex_none()
+            .w(px(square))
+            .justify_center()
+            .tooltip(tooltip(title, None))
+            .children(waiting_badge(b, key).map(|badge| badge.absolute().top(px(2.)).right(px(2.))))
     } else {
         row.flex_1()
             .min_w(px(MIN_TAB_WIDTH))
-            .max_w(px(TAB_WIDTH))
+            .max_w(px(tab_width()))
             .pl_2p5()
             .pr_1()
             .child(
                 div()
                     .flex_1()
                     .text_color(if asleep { Theme::asleep() } else { Theme::text() })
-                    .when(active, |d| d.font_weight(FontWeight::MEDIUM))
+                    .when(active, |d| d.font_weight(active_weight()))
                     .one_line(SharedString::from(bounded_title(&title))),
             )
+            .children(waiting_badge(b, key))
             .child(
                 icon_button(("strip-close", key.id as u64), Icon::Close, true)
                     .tab_stop(false)
@@ -164,7 +187,7 @@ fn chip(b: &Browser, key: TabKey, pinned: bool, cx: &mut Context<Browser>) -> Op
         return Some(row.into_any_element());
     }
     // A new tab opens out from nothing beside its neighbours, then its title fades in.
-    let (min, max) = if pinned { (Theme::tab_row() + 6., Theme::tab_row() + 6.) } else { (MIN_TAB_WIDTH, TAB_WIDTH) };
+    let (min, max) = if bare { (square, square) } else { (MIN_TAB_WIDTH, tab_width()) };
     Some(animate_linear(row, ("strip-in", key.id as u64), TAB_IN, reduce, move |el, p| {
         let open = spring(phase(p, 0., 0.6));
         el.min_w(px(min * open)).max_w(px(max * open)).overflow_hidden().opacity(spring(phase(p, 0.2, 1.)))
@@ -174,7 +197,7 @@ fn chip(b: &Browser, key: TabKey, pinned: bool, cx: &mut Context<Browser>) -> Op
 /// A closed tab's chip folding shut where it was.
 fn leaving_chip(b: &Browser, t: &store::Tab) -> AnyElement {
     let chip = div()
-        .h(px(Theme::tab_row()))
+        .h(px(chip_size(b.top_panel()).0))
         .flex()
         .flex_none()
         .items_center()
@@ -182,7 +205,7 @@ fn leaving_chip(b: &Browser, t: &store::Tab) -> AnyElement {
         .pl_2p5()
         .overflow_hidden()
         .text_color(Theme::muted())
-        .child(tab_icon(b, &t.url, ui::icon::ICON_MEDIUM, false))
+        .child(tab_icon(b, &t.url, tab_glyph(), false))
         .child(div().flex_1().one_line(SharedString::from(bounded_title(&display_title(t)))));
     animate_linear(chip, ("strip-out", t.id as u64), TAB_OUT, false, |el, p| {
         let (gone, close) = (spring(phase(p, 0., 0.6)), spring(phase(p, 0.3, 1.)));

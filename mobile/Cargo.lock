@@ -2872,6 +2872,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "mobile-core"
+version = "0.3.0"
+dependencies = [
+ "ai",
+ "browser-core",
+ "devkit",
+ "engine",
+ "serde_json",
+ "shield",
+ "store",
+ "url",
+ "uuid",
+]
+
+[[package]]
 name = "moxcms"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5340,15 +5355,16 @@ dependencies = [
  "browser-core",
  "devkit",
  "engine",
+ "mobile-core",
  "nsh-base",
  "nsh-core",
  "nsh-engine",
  "nsh-platform-ios",
  "nsh-testing",
+ "objc2-ui-kit",
  "serde_json",
  "shield",
  "store",
- "tarn-mobile-android",
  "tarn-mobile-ios",
  "tarn-nsh-shared",
  "tempfile",
@@ -5365,6 +5381,7 @@ dependencies = [
  "devkit",
  "engine",
  "jni 0.21.1",
+ "mobile-core",
  "serde_json",
  "shield",
  "url",
@@ -5375,11 +5392,12 @@ dependencies = [
 name = "tarn-mobile-ios"
 version = "0.3.0"
 dependencies = [
+ "ai",
  "block2",
  "browser-core",
  "devkit",
  "engine",
- "nsh-platform-ios",
+ "mobile-core",
  "objc2",
  "objc2-core-foundation",
  "objc2-foundation",

@@ -24,11 +24,11 @@ fn opening_an_easel_takes_its_live_clips_again_in_a_hidden_view_of_the_profile()
             }
         }
     });
-    app.wait_for("label:Get started").unwrap();
+    app.wait_for("label:Get Started").unwrap();
     if app.screen().matches("label:Skip Intro").unwrap() {
         app.press("label:Skip Intro").unwrap();
     }
-    app.press("label:Get started").unwrap();
+    app.press("label:Get Started").unwrap();
     app.wait_for("label:Skip").unwrap();
     app.press("label:Skip").unwrap();
 

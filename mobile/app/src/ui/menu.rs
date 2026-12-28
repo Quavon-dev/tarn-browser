@@ -100,14 +100,14 @@ fn main(ui: Ui) -> View {
         .child(super::extensions::actions(ui))
         .child(framed(
             panels::group()
-                .child(command_row("Reading List", glyphs::BOOKMARK, move || ui.show(Screen::ReadingList)).child(dynamic(move || {
+                .child(command_row("Reading List", glyphs::BOOK_OPEN, move || ui.show(Screen::ReadingList)).child(dynamic(move || {
                     let marks = ui.read_data(|s| s.bookmarks());
                     menu_count(Counts::new(&marks, [], 0, None), Shelf::ReadingList)
                 })))
                 .child(command_row("Bookmarks", glyphs::BOOKMARK, move || ui.show(Screen::Bookmarks(None))))
                 .child(command_row("History", glyphs::HISTORY, move || ui.show(Screen::History)))
                 .child(command_row("Downloads", glyphs::CIRCLE_ARROW_DOWN, move || ui.show(Screen::Downloads)).child(dynamic(move || {
-                    let stages = ui.read(|s| s.transfers.iter().map(|t| t.state.stage()).collect::<Vec<_>>());
+                    let stages = ui.read(|s| s.listed_transfers().map(|t| t.state.stage()).collect::<Vec<_>>());
                     menu_count(Counts::new(&[], stages, 0, None), Shelf::Downloads)
                 })))
                 .child(when(move || !ui.read(|s| s.model.private()), move || command_row("Notes", glyphs::PENCIL, move || ui.show(Screen::Notes))))

@@ -27,9 +27,13 @@ pub enum PromptKind {
     Camera,
     Microphone,
     CameraAndMicrophone,
+    /// Where the user is, from the system's location service.
+    Location,
     /// HTTP Basic or Digest authentication.
+    /// `failed` once the server refused the name and password sent before.
     Credentials {
         realm: String,
+        failed: bool,
     },
     /// The server asks for a TLS client certificate; `names` are the Keychain identities to pick from.
     ClientCertificate {
@@ -60,6 +64,7 @@ impl PromptKind {
             PromptKind::Camera => Some("camera"),
             PromptKind::Microphone => Some("microphone"),
             PromptKind::CameraAndMicrophone => Some("camera+microphone"),
+            PromptKind::Location => Some("location"),
             PromptKind::ExtensionAccess { .. } => Some("extension"),
             _ => None,
         }
@@ -67,8 +72,8 @@ impl PromptKind {
 }
 
 /// Chromium's answer: `None` declines, otherwise the text and, for authentication, the credentials.
-#[cfg(any(windows, feature = "chromium"))]
-pub(crate) type Answer = Box<dyn FnOnce(Option<(String, Option<(String, String)>)>)>;
+#[cfg(any(windows, target_os = "linux", feature = "chromium"))]
+pub type Answer = Box<dyn FnOnce(Option<(String, Option<(String, String)>)>)>;
 
 pub(crate) enum Reply {
     #[cfg(target_os = "macos")]
@@ -85,7 +90,7 @@ pub(crate) enum Reply {
     Certificate(AuthBlock, CertificateAsk),
     /// Whether to allow (`None` dismisses) and whether to remember it.
     Access(Box<dyn FnOnce(Option<bool>, bool)>),
-    #[cfg(any(windows, feature = "chromium"))]
+    #[cfg(any(windows, target_os = "linux", feature = "chromium"))]
     Answer(Answer),
 }
 
@@ -218,9 +223,9 @@ impl Prompt {
                     );
                     done.call((NSURLSessionAuthChallengeDisposition::UseCredential, Retained::as_ptr(&credential).cast_mut()));
                 }
-                None => done.call((NSURLSessionAuthChallengeDisposition::CancelAuthenticationChallenge, std::ptr::null_mut())),
+                None => done.call((NSURLSessionAuthChallengeDisposition::RejectProtectionSpace, std::ptr::null_mut())),
             },
-            #[cfg(any(windows, feature = "chromium"))]
+            #[cfg(any(windows, target_os = "linux", feature = "chromium"))]
             Some(Reply::Answer(done)) => done(Some((text.to_owned(), credentials.map(|(u, p)| (u.to_owned(), p.to_owned()))))),
             #[cfg(target_os = "macos")]
             other @ Some(Reply::Certificate(..)) => decline(other),
@@ -234,7 +239,7 @@ impl Prompt {
         match self.reply.take() {
             #[cfg(target_os = "macos")]
             Some(Reply::Certificate(done, ask)) => ask.settle(&done, Some(index)),
-            #[cfg(any(windows, feature = "chromium"))]
+            #[cfg(any(windows, target_os = "linux", feature = "chromium"))]
             Some(Reply::Answer(done)) => done(Some((index.to_string(), None))),
             other => {
                 let _ = index;
@@ -243,8 +248,9 @@ impl Prompt {
         }
     }
 
-    #[cfg(any(windows, feature = "chromium"))]
-    pub(crate) fn answered(
+    /// A question whose answer goes to `reply`, as Chromium's do.
+    #[cfg(any(windows, target_os = "linux", feature = "chromium"))]
+    pub fn answered(
         origin: String,
         top_origin: Option<String>,
         insecure: bool,
@@ -296,7 +302,7 @@ impl Drop for Prompt {
     }
 }
 
-#[cfg(all(test, any(windows, feature = "chromium")))]
+#[cfg(all(test, any(windows, target_os = "linux", feature = "chromium")))]
 mod tests {
     use super::*;
 
@@ -339,11 +345,12 @@ pub(crate) fn decline(reply: Option<Reply>) {
         #[cfg(target_os = "macos")]
         Some(Reply::Permission(done)) => done.call((WKPermissionDecision::Deny,)),
         #[cfg(target_os = "macos")]
-        Some(Reply::Credentials(done)) => done.call((NSURLSessionAuthChallengeDisposition::CancelAuthenticationChallenge, std::ptr::null_mut())),
+        // Goes on without credentials, so the server's own refusal page shows.
+        Some(Reply::Credentials(done)) => done.call((NSURLSessionAuthChallengeDisposition::RejectProtectionSpace, std::ptr::null_mut())),
         #[cfg(target_os = "macos")]
         Some(Reply::Certificate(done, ask)) => ask.settle(&done, None),
         Some(Reply::Access(done)) => done(None, false),
-        #[cfg(any(windows, feature = "chromium"))]
+        #[cfg(any(windows, target_os = "linux", feature = "chromium"))]
         Some(Reply::Answer(done)) => done(None),
         None => {}
     }
@@ -393,6 +400,24 @@ mod certificate_tests {
             reply: Some(Reply::Certificate(done, ask)),
             suppress: Rc::default(),
         }
+    }
+
+    #[test]
+    fn a_declined_sign_in_goes_on_without_credentials() {
+        let got: Got = Rc::default();
+        let answered: [fn(Prompt); 4] = [drop, Prompt::decline, |p| p.accept("", None), Prompt::decline_and_silence_page];
+        for answer in answered {
+            answer(Prompt {
+                origin: "https://a.test".into(),
+                top_origin: None,
+                insecure: false,
+                message: String::new(),
+                kind: PromptKind::Credentials { realm: String::new(), failed: false },
+                reply: Some(Reply::Credentials(recorder(&got))),
+                suppress: Rc::default(),
+            });
+        }
+        assert_eq!(*got.borrow(), [NSURLSessionAuthChallengeDisposition::RejectProtectionSpace; 4]);
     }
 
     #[test]

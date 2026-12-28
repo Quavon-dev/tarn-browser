@@ -6,25 +6,10 @@ use super::*;
 /// A hidden view's size, so pages lay out as in a window.
 const FRAME: (f64, f64) = (1280., 800.);
 
-/// What an event of a hidden view asks for. Prompts, pop-ups and everything else are dropped,
-/// which declines and refuses them.
-#[derive(Debug, PartialEq)]
-pub(crate) enum Step {
-    Read(Url, String),
-    Rebuild(Url),
-    Skip,
-    Keep,
-}
+pub(crate) use engine::HiddenStep as Step;
 
 pub(crate) fn step(event: Event, committed: bool) -> Step {
-    match event {
-        Event::Finished { url, title, .. } => Step::Read(url, title),
-        Event::RebuildForLink(url) | Event::ShieldLevelChanged(url) => Step::Rebuild(url),
-        Event::Failed { code, .. } if IGNORED_LOAD_ERRORS.contains(&code) => Step::Keep,
-        Event::Failed { .. } | Event::CertificateError { .. } | Event::WebEngineOutdated | Event::ContentProcessTerminated | Event::Closed => Step::Skip,
-        Event::Blocked { .. } | Event::AgentHeld(_) | Event::HttpsRefused(_) | Event::WebEngineRequired(_) if !committed => Step::Skip,
-        _ => Step::Keep,
-    }
+    event.hidden_step(committed)
 }
 
 impl Browser {

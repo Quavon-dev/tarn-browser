@@ -12,6 +12,14 @@ pub fn bounded_origin(raw: &str) -> String {
     std::iter::once('…').chain(clean[clean.len() - (MAX_ORIGIN_CHARS - 1)..].iter().copied()).collect()
 }
 
+/// An origin as a question names it: `bounded_origin` without `https://`, so a scheme that shows is one to notice.
+pub fn bounded_site(origin: &str) -> String {
+    match bounded_origin(origin.strip_prefix("https://").unwrap_or(origin)) {
+        site if site.is_empty() => "A page".to_owned(),
+        site => site,
+    }
+}
+
 pub const MAX_TITLE_CHARS: usize = 120;
 
 /// Page titles are attacker-controlled: drop control and bidi characters, collapse whitespace
@@ -22,6 +30,16 @@ pub fn bounded_title(raw: &str) -> String {
         out = out.chars().take(MAX_TITLE_CHARS - 1).collect::<String>() + "…";
     }
     out
+}
+
+/// `bounded_title` cut to what fits an entry of a menu.
+pub fn menu_title(raw: &str) -> String {
+    const MOST: usize = 48;
+    let title = bounded_title(raw);
+    match title.char_indices().nth(MOST) {
+        Some((at, _)) => format!("{}…", &title[..at]),
+        None => title,
+    }
 }
 
 /// A title as stored: `bounded_title` without the display cut, kept to the engine's title limit.
@@ -39,6 +57,17 @@ pub fn clean_title(raw: &str) -> String {
         Some((end, _)) => out[..end].to_string(),
         None => out,
     }
+}
+
+/// A page's own words in a dialog, with its line breaks.
+pub fn bounded_message(raw: &str) -> String {
+    const MAX_MESSAGE_CHARS: usize = 600;
+    let mut clean = raw.chars().filter(|c| *c == '\n' || (!c.is_control() && !is_bidi(*c)));
+    let mut out: String = clean.by_ref().take(MAX_MESSAGE_CHARS).collect();
+    if clean.next().is_some() {
+        out.push('…');
+    }
+    out
 }
 
 pub fn bounded_url(raw: &str) -> String {
@@ -91,12 +120,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_question_names_the_scheme_of_a_site_only_when_it_is_not_secure() {
+        assert_eq!(bounded_site("https://a.test:8443"), "a.test:8443");
+        assert_eq!(bounded_site("http://a.test"), "http://a.test");
+        assert_eq!(bounded_site("htt\u{202E}ps://a.test"), "https://a.test");
+        assert_eq!(bounded_site(""), "A page");
+        let long = bounded_site(&format!("https://{}.a.test", "b".repeat(200)));
+        assert!(long.starts_with('…') && long.ends_with(".a.test"));
+    }
+
+    #[test]
     fn long_urls_keep_their_start_and_end() {
         let url = format!("ms-officecmd:{}&tail=run", "a".repeat(400));
         let shown = bounded_url(&url);
         assert!(shown.starts_with("ms-officecmd:") && shown.ends_with("&tail=run") && shown.contains('…'));
         assert!(shown.chars().count() <= 200);
         assert_eq!(bounded_url("zoommtg://x\u{202E}y"), "zoommtg://xy");
+    }
+
+    #[test]
+    fn a_dialogs_words_keep_their_lines_and_are_cut() {
+        assert_eq!(bounded_message("a\u{202E}b\r\nc\u{7}"), "ab\nc");
+        assert_eq!(bounded_message(&"x".repeat(600)).chars().count(), 600);
+        assert!(bounded_message(&"x".repeat(601)).ends_with("x…"));
     }
 
     #[test]

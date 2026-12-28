@@ -8,6 +8,8 @@
 use store::{Id, Store};
 use url::Url;
 
+use crate::assistant::Pill;
+
 pub mod ical;
 
 pub const LABEL: &str = "Calendar in sidebar";
@@ -85,6 +87,11 @@ impl Reads {
         }
     }
 
+    /// The agenda's time line once `profile`'s events have been read.
+    pub fn time_line(&self, profile: Id, now: i64, offset: impl Fn(i64) -> i64) -> Option<TimeLine> {
+        (self.profile == Some(profile)).then(|| time_line(&self.events, now, offset))
+    }
+
     /// The agenda once `profile`'s events have been read.
     pub fn rows(&self, profile: Id, now: i64, offset: impl Fn(i64) -> i64) -> Option<Vec<Row>> {
         (self.profile == Some(profile)).then(|| agenda(&self.events, now, offset))
@@ -105,13 +112,31 @@ pub fn today(now: i64, offset: impl Fn(i64) -> i64) -> (i64, i64) {
     (at(midnight), at(midnight + DAY))
 }
 
+/// The events of `agenda`, in its order.
+pub fn left(events: &[Event], now: i64) -> Vec<&Event> {
+    let mut left: Vec<&Event> = events.iter().filter(|e| e.end > now).collect();
+    left.sort_by_key(|e| (!e.all_day, e.start));
+    left.truncate(MAX_EVENTS);
+    left
+}
+
+/// What the assistant gets of an event the user attaches: its title, date, times and place. Notes
+/// and links stay here, since they often hold a meeting's password.
+pub fn as_pill(event: &Event, offset: impl Fn(i64) -> i64) -> Pill {
+    let title = title(&event.title);
+    let day = crate::shield_card::date((event.start + offset(event.start)) * 1000);
+    let time = if event.all_day { "all day".to_owned() } else { format!("{}–{}", clock(event.start, &offset), clock(event.end, &offset)) };
+    let link = |word: &str| word.contains("://") || word.contains('/') && word.contains('.');
+    let place = line(&event.location.split_whitespace().filter(|word| !link(word)).collect::<Vec<_>>().join(" "));
+    let place = if place.is_empty() { String::new() } else { format!("\nWhere: {place}") };
+    Pill::Event { text: format!("Title: {title}\nWhen: {day}, {time}{place}"), title }
+}
+
 /// The rest of today: events not yet over, all-day ones first, then by start, at most
 /// `MAX_EVENTS`, with times on a clock `offset(t)` seconds east of UTC at `t`.
 pub fn agenda(events: &[Event], now: i64, offset: impl Fn(i64) -> i64) -> Vec<Row> {
-    let mut left: Vec<&Event> = events.iter().filter(|e| e.end > now).collect();
-    left.sort_by_key(|e| (!e.all_day, e.start));
-    left.into_iter()
-        .take(MAX_EVENTS)
+    left(events, now)
+        .into_iter()
         .map(|e| Row {
             title: title(&e.title),
             time: if e.all_day { "All day".into() } else { format!("{}–{}", clock(e.start, &offset), clock(e.end, &offset)) },
@@ -121,9 +146,89 @@ pub fn agenda(events: &[Event], now: i64, offset: impl Fn(i64) -> i64) -> Vec<Ro
         .collect()
 }
 
-fn title(text: &str) -> String {
+/// How soon an event has to begin to come before the one that runs.
+const SOON: i64 = 15 * 60;
+const HOUR: i64 = 60 * 60;
+/// The fewest hours a time line shows while the day has them.
+const SHORTEST: i64 = 4;
+/// The most hours it names, and the most events it shows over one another.
+const NAMED: i64 = 5;
+const LANES: usize = 3;
+
+/// The rest of today as a line, its places shares of its length.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TimeLine {
+    pub now: f32,
+    /// The hours named along it, as "14".
+    pub hours: Vec<(f32, String)>,
+    pub blocks: Vec<Block>,
+    pub lanes: usize,
+    /// The agenda's row that runs or comes next, and when it does: "now", "in 12 min", "at 14:45".
+    pub next: Option<(usize, String)>,
+}
+
+/// An event on the line; those at the same time lie in lanes over one another.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Block {
+    /// The agenda's row it stands for.
+    pub row: usize,
+    pub from: f32,
+    pub to: f32,
+    pub lane: usize,
+}
+
+/// From this hour, or the one the event that runs began in, to the end of the last event.
+fn time_line(events: &[Event], now: i64, offset: impl Fn(i64) -> i64) -> TimeLine {
+    let left = left(events, now);
+    let timed = || left.iter().enumerate().filter(|(_, e)| !e.all_day);
+    let (midnight, end) = today(now, &offset);
+    let hour = |at: i64| at - (at + offset(at)).rem_euclid(HOUR);
+    let from = hour(timed().map(|(_, e)| e.start).fold(now, i64::min).max(now - 2 * HOUR)).max(midnight);
+    let last = timed().map(|(_, e)| e.end.min(end)).fold(from, i64::max);
+    let to = hour(last + HOUR - 1).max(from + SHORTEST * HOUR).min(end).max(from + HOUR);
+    let place = |at: i64| ((at - from) as f32 / (to - from) as f32).clamp(0.0, 1.0);
+    let hours = (to - from) / HOUR;
+    let step = [1, 2, 3, 6].into_iter().find(|step| (hours + step - 1) / step <= NAMED).unwrap_or(6);
+    let named = (0..hours).step_by(step as usize).map(|h| from + h * HOUR);
+    let mut free = [i64::MIN; LANES];
+    let blocks: Vec<Block> = timed()
+        .map(|(row, e)| {
+            let lane = (0..LANES).find(|lane| free[*lane] <= e.start).unwrap_or(LANES - 1);
+            free[lane] = free[lane].max(e.end);
+            Block { row, from: place(e.start), to: place(e.end), lane }
+        })
+        .collect();
+    let coming = timed().find(|(_, e)| e.start > now);
+    let running = timed().rfind(|(_, e)| e.start <= now);
+    let next = coming.filter(|(_, e)| running.is_none() || e.start - now <= SOON).or(running).map(|(row, e)| {
+        let minutes = (e.start - now + 59).div_euclid(60);
+        (
+            row,
+            if e.start <= now {
+                "now".into()
+            } else if minutes < 60 {
+                format!("in {minutes} min")
+            } else {
+                format!("at {}", clock(e.start, &offset))
+            },
+        )
+    });
+    TimeLine {
+        now: place(now),
+        hours: named.map(|at| (place(at), clock(at, &offset)[..2].to_owned())).collect(),
+        lanes: blocks.iter().map(|b| b.lane + 1).max().unwrap_or(1),
+        blocks,
+        next,
+    }
+}
+
+fn line(text: &str) -> String {
     let line: String = text.chars().filter(|c| !store::is_invisible(*c)).map(|c| if c.is_control() { ' ' } else { c }).take(MAX_TITLE).collect();
-    let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
+    line.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn title(text: &str) -> String {
+    let line = line(text);
     if line.is_empty() { UNTITLED.into() } else { line }
 }
 
@@ -217,6 +322,65 @@ mod tests {
         assert_eq!(rows.iter().map(|r| r.title.as_str()).collect::<Vec<_>>(), ["Holiday", "Standup", "Later", UNTITLED, "Team sync"]);
         assert_eq!(rows.iter().map(|r| r.time.as_str()).collect::<Vec<_>>(), ["All day", "10:30–11:15", "16:00–17:00", "19:00–20:00", "21:00–22:00"]);
         assert_eq!(rows.iter().map(|r| r.now).collect::<Vec<_>>(), [false, true, false, false, false]);
+    }
+
+    fn read(events: &[Event], now: i64) -> TimeLine {
+        time_line(events, now, |_| 3600)
+    }
+
+    #[test]
+    fn the_next_event_is_the_one_that_runs_unless_another_begins_soon() {
+        let at = |hours: f32| 20 * DAY + (hours * 3600.0) as i64;
+        let events = [event("Review", at(9.5), at(10.5)), event("Call", at(10.7), at(11.0)), event("Dinner", at(17.75), at(19.0))];
+        let next = |hours| read(&events, at(hours)).next;
+        assert_eq!(next(9.3), Some((0, "in 12 min".into())));
+        assert_eq!(next(10.0), Some((0, "now".into())));
+        assert_eq!(next(10.49), Some((1, "in 13 min".into())), "the call begins before the review has long ended");
+        assert_eq!(next(11.0), Some((0, "at 18:45".into())), "on the user's clock");
+        assert_eq!(next(17.74), Some((0, "in 1 min".into())), "never in 0 minutes");
+        assert_eq!(next(19.0), None);
+        assert_eq!(read(&[Event { all_day: true, ..event("Holiday", at(0.0), at(24.0)) }], at(9.0)).next, None);
+    }
+
+    #[test]
+    fn the_time_line_runs_from_this_hour_to_the_last_event() {
+        let at = |hours: f32| 20 * DAY + (hours * 3600.0) as i64;
+        let holiday = Event { all_day: true, ..event("Holiday", at(0.0), at(24.0)) };
+        let line = read(&[event("Call", at(11.0), at(12.0)), event("Late", at(14.0), at(17.5)), holiday], at(10.5));
+        assert_eq!((line.now, line.lanes), (0.0625, 1));
+        assert_eq!(line.hours, [(0.0, "11".into()), (0.25, "13".into()), (0.5, "15".into()), (0.75, "17".into())]);
+        assert_eq!(line.blocks, [Block { row: 1, from: 0.125, to: 0.25, lane: 0 }, Block { row: 2, from: 0.5, to: 0.9375, lane: 0 }]);
+        let late = read(&[event("Party", at(22.0), at(26.0))], at(21.5));
+        assert_eq!(late.hours.iter().map(|(_, h)| h.as_str()).collect::<Vec<_>>(), ["22", "23"], "the day ends at midnight");
+        assert_eq!(late.blocks[0].to, 1.0);
+        let long = read(&[event("Trip", at(1.0), at(23.0))], at(12.0));
+        assert_eq!((long.blocks[0].from, long.hours[0].1.as_str()), (0.0, "11"), "what began long ago does not stretch it");
+        assert!((read(&[], at(22.9)).now - 0.9).abs() < 0.001 && read(&[], at(9.0)).hours.len() == 4);
+    }
+
+    #[test]
+    fn events_at_the_same_time_lie_over_one_another() {
+        let at = |hours: f32| 20 * DAY + (hours * 3600.0) as i64;
+        let line =
+            read(&[event("A", at(10.0), at(12.0)), event("B", at(11.0), at(13.0)), event("C", at(12.0), at(13.0)), event("D", at(12.0), at(13.0))], at(9.0));
+        assert_eq!((line.blocks.iter().map(|b| b.lane).collect::<Vec<_>>(), line.lanes), (vec![0, 1, 0, 2], 3));
+    }
+
+    #[test]
+    fn an_attached_event_holds_no_notes_and_no_links() {
+        let at = 20 * DAY + 10 * 3600;
+        let call = Event {
+            location: "Room 4 https://call.test/x?pwd=1 zoom.test/j/2?pwd=3".into(),
+            url: "https://meet.test/abc".into(),
+            notes: "Pin 1234".into(),
+            ..event("Re\nview", at, at + 1800)
+        };
+        assert_eq!(
+            as_pill(&call, |_| 3600),
+            Pill::Event { title: "Re view".into(), text: "Title: Re view\nWhen: 1970-01-21, 11:00–11:30\nWhere: Room 4".into() }
+        );
+        let Pill::Event { text, .. } = as_pill(&Event { all_day: true, location: "https://a.test/".into(), ..call }, |_| 0) else { panic!("an event") };
+        assert_eq!(text, "Title: Re view\nWhen: 1970-01-21, all day");
     }
 
     #[test]

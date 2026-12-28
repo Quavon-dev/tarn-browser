@@ -17,7 +17,9 @@ use browser_core::ai_features::AiFeature;
 use browser_core::assistant::links::{self, LinkAction};
 use browser_core::assistant::settings::{self, Provider};
 use browser_core::assistant::view as chat_view;
-use browser_core::assistant::{ASK, ChatView, Effect, Event, Origin, Pill, ProfileKind, Role, Session, allowed, commands, on_device_task};
+use browser_core::assistant::{
+    ASK, ChatView, Effect, Event, Origin, Pill, ProfileKind, Role, Session, allowed, commands, heading, on_device_task, will_send_line,
+};
 use browser_core::browse::{self, Browse};
 use browser_core::cleanup;
 use browser_core::command::Engine;
@@ -42,8 +44,8 @@ use crate::icons;
 use crate::panes::{Fold, Folds};
 use crate::theme::{Paint, TEXT, TEXT_SMALL, TEXT_TITLE, Theme, faded, glow};
 
-pub const ABOUT: &str = "Answers questions in a chat beside the page. Never in a private space, a burner tab or on a Lockdown page.";
-pub use browser_core::assistant::{NOT_CONNECTED, NOT_HERE, SENT};
+pub use browser_core::assistant::commands::{CommandDraft, PLACEHOLDERS};
+pub use browser_core::assistant::{ABOUT, NOT_CONNECTED, NOT_HERE, SENT};
 pub const OLLAMA: &str = "Ollama answers on this computer: requests go to 127.0.0.1 and never leave the device. Models that run in Ollama's cloud are refused.";
 pub const OFF: &str = "Turn on the assistant for this profile in Settings › Extensions & AI.";
 const FRAME: Duration = Duration::from_millis(33);
@@ -931,30 +933,6 @@ fn toggle_all_access<H: Host>(host: H, cli: Provider, changed: impl Fn() + 'stat
     );
 }
 
-pub const PLACEHOLDERS: &str =
-    "In a template, {page} stands for the page or note attached, {selection} for the text selected on the page and {question} for what you type.";
-
-/// A custom command being added (`was` none) or edited.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct CommandDraft {
-    pub was: Option<Id>,
-    pub name: String,
-    pub template: String,
-}
-
-impl CommandDraft {
-    /// Saves the draft for `profile` among its `custom` commands; the message to show when it cannot.
-    pub fn save(&self, store: &Store, profile: Id, custom: &[store::AiCommand]) -> Result<(), String> {
-        commands::check(&self.name, &self.template, custom, self.was)?;
-        let name = self.name.trim();
-        let saved = match self.was {
-            None => store.create_ai_command(profile, name, &self.template).map(drop),
-            Some(id) => store.update_ai_command(profile, id, name, &self.template),
-        };
-        saved.map_err(|_| "The command could not be saved.".to_owned())
-    }
-}
-
 /// Settings › Extensions & AI › Commands: the built-in commands, and the profile's own to add, edit and delete.
 fn commands_section<H: Host>(host: H, profile: Id) -> AnyElement {
     let rev = signal(0u64);
@@ -1091,10 +1069,6 @@ fn saved_chats(count: usize) -> String {
         1 => "1 saved chat".to_owned(),
         n => format!("{n} saved chats"),
     }
-}
-
-fn size(bytes: usize) -> String {
-    if bytes < 1024 { format!("{bytes} bytes") } else { format!("{} KB", bytes.div_ceil(1024)) }
 }
 
 /// Settings › Extensions & AI for the current profile: the switch, the provider, Connect and Disconnect, and
@@ -1261,17 +1235,19 @@ pub fn settings_pane<H: Host>(host: H, chat: Chat, folds: Signal<Vec<Fold>>, mor
                         .child(section_with("What is sent", ""))
                         .child(group().p_3().child(hint(SENT)))
                         .child(section_with("Features", "Each sends more than your question; off until you turn it on."))
-                        .child(group().children(AiFeature::ALL.into_iter().filter(|f| host.platform().link_preview || !f.needs_link_preview()).map(
-                            |feature| {
-                                let on = host.with_store(|s| s.ai_feature(profile, feature.key()));
-                                let flip = move || {
-                                    host.with_store(|s| feature.set(s, profile, !on));
-                                    host.changed();
-                                    bump();
-                                };
-                                described(switch_row(feature.label(), move || on, flip), feature.detail())
-                            },
-                        )))
+                        .child(group().children(
+                            AiFeature::ALL.into_iter().filter(|f| !f.needs_calendar() && (host.platform().link_preview || !f.needs_link_preview())).map(
+                                |feature| {
+                                    let on = host.with_store(|s| s.ai_feature(profile, feature.key()));
+                                    let flip = move || {
+                                        host.with_store(|s| feature.set(s, profile, !on));
+                                        host.changed();
+                                        bump();
+                                    };
+                                    described(switch_row(feature.label(), move || on, flip), feature.detail())
+                                },
+                            ),
+                        ))
                 })
                 .child(section_with("More", ""))
                 .child({
@@ -1527,20 +1503,6 @@ fn bubble_actions<H: Host>(host: H, chat: Chat, copy: Option<String>, last: bool
                 .child(row_action(icons::PENCIL, "Edit Question", move || chat.edit_last(host)))
         })
         .when(insert, |v| v.child(row_action(icons::FILE_DOWN, "Insert into Page", move || chat.insert_last(host))))
-}
-
-/// The chat's heading: its saved title, else its first question's first line, else "New Chat".
-fn heading(saved: Option<&str>, first_question: Option<&str>) -> String {
-    saved
-        .or_else(|| first_question.and_then(|q| q.lines().map(str::trim).find(|l| !l.is_empty())))
-        .filter(|t| !t.trim().is_empty())
-        .map_or_else(|| "New Chat".to_owned(), str::to_owned)
-}
-
-/// What a send carries besides the question, on one line.
-fn will_send_line(items: &[(String, usize)], total: usize) -> String {
-    let each = items.iter().map(|(name, bytes)| format!("{name} · {}", size(*bytes))).collect::<Vec<_>>().join(", ");
-    format!("Will send with your question ({}): {each}", size(total))
 }
 
 fn chip<H: Host>(host: H, chat: Chat, ix: usize, name: String) -> AnyElement {
@@ -2513,27 +2475,5 @@ mod tests {
         forget_chats();
         forget_chats_of(9);
         assert!(forgotten(later, 8), "a forget of every chat came between");
-    }
-
-    #[test]
-    fn the_heading_is_the_saved_title_then_the_first_question_then_new_chat() {
-        assert_eq!(heading(Some("Trip"), Some("Where to?")), "Trip");
-        assert_eq!(heading(None, Some("\n  Where to?\nmore")), "Where to?");
-        assert_eq!(heading(Some(" "), None), "New Chat");
-        assert_eq!(heading(None, Some("   ")), "New Chat");
-    }
-
-    #[test]
-    fn what_a_send_carries_reads_on_one_line() {
-        assert_eq!(
-            will_send_line(&[("Page 1: News".into(), 2048), ("Note".into(), 12)], 2060),
-            "Will send with your question (3 KB): Page 1: News · 2 KB, Note · 12 bytes"
-        );
-    }
-
-    #[test]
-    fn sizes_read_as_bytes_or_kilobytes() {
-        assert_eq!(size(512), "512 bytes");
-        assert_eq!(size(1025), "2 KB");
     }
 }

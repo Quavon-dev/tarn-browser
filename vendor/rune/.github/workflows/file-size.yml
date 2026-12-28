@@ -1,0 +1,33 @@
+name: file size
+
+# Fast repository hygiene checks on pull requests and pushes to dev (seconds on Linux, no Rust
+# toolchain): Rust file-size and folder-shape (scripts/file-size.sh) and the generated API index
+# (scripts/gen-api-index.py).
+on:
+  push:
+    branches: [dev]
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: file-size-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  size:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: bash scripts/file-size.sh
+  api-index:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - name: Verify docs/api-index.md generator and drift check
+        run: |
+          python3 scripts/gen-api-index.test.py -v
+          python3 scripts/gen-api-index.py --check

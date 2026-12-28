@@ -1,0 +1,79 @@
+{
+  "answers": [],
+  "blank": true,
+  "canEditUrl": true,
+  "go": null,
+  "hint": "Search or enter address",
+  "new": false,
+  "open": true,
+  "rejected": 0,
+  "rejectedNote": "Can’t open this address",
+  "rows": [],
+  "sections": [
+    {
+      "rows": [
+        {
+          "detail": "",
+          "glyph": "sparkles",
+          "icon": null,
+          "id": "s0",
+          "label": "Copy Link"
+        },
+        {
+          "detail": "",
+          "glyph": "sparkles",
+          "icon": null,
+          "id": "s1",
+          "label": "Pin Tab"
+        },
+        {
+          "detail": "",
+          "glyph": "sparkles",
+          "icon": null,
+          "id": "s2",
+          "label": "Reader"
+        }
+      ],
+      "title": "DO"
+    },
+    {
+      "rows": [
+        {
+          "detail": "",
+          "glyph": "sparkles",
+          "icon": null,
+          "id": "s3",
+          "label": "Show History"
+        },
+        {
+          "detail": "",
+          "glyph": "sparkles",
+          "icon": null,
+          "id": "s4",
+          "label": "Show Downloads"
+        },
+        {
+          "detail": "",
+          "glyph": "sparkles",
+          "icon": null,
+          "id": "s5",
+          "label": "Manage Bookmarks"
+        },
+        {
+          "detail": "",
+          "glyph": "sparkles",
+          "icon": null,
+          "id": "s6",
+          "label": "Settings"
+        }
+      ],
+      "title": "QUICK ACTIONS"
+    }
+  ],
+  "select": [
+    0,
+    0
+  ],
+  "text": "",
+  "tiles": []
+}

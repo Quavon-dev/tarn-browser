@@ -35,11 +35,21 @@ const LOCAL_MACHINE: [u16; 2] = [b'.' as u16, 0];
 /// `reason` completes "Tarn is trying to …". Called on the UI thread that owns `window`, which the
 /// prompt sits over.
 pub fn confirm_owner(window: &impl HasWindowHandle, reason: &str, done: impl FnOnce(bool) + Send + 'static) {
+    confirm_over(hwnd(window), reason, done);
+}
+
+/// As `confirm_owner`, over the window of Tarn's that the user works in, for a shell without a
+/// handle to it; without one the answer is no.
+pub fn confirm_owner_in_front(reason: &str, done: impl FnOnce(bool) + Send + 'static) {
+    confirm_over(crate::host_windows::own_foreground_window(), reason, done);
+}
+
+fn confirm_over(window: Option<HWND>, reason: &str, done: impl FnOnce(bool) + Send + 'static) {
     if PROMPTING.swap(true, Ordering::SeqCst) {
         done(false);
         return;
     }
-    let Some(window) = hwnd(window) else {
+    let Some(window) = window else {
         PROMPTING.store(false, Ordering::SeqCst);
         done(false);
         return;

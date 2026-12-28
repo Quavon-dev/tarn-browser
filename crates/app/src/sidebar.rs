@@ -14,7 +14,7 @@ use gpui::{
 };
 use store::{Folder, Group, Id, Tab, TabKind};
 use ui::controls::{Depth, Type};
-use ui::controls::{button, favicon, field, focus_ring, icon_button, spinner, tab_stop, tooltip};
+use ui::controls::{button, chrome_button, favicon, field, focus_ring, icon_button, spinner, tab_stop, tooltip};
 use ui::glass::GlassExt;
 use ui::icon::{ICON, ICON_SMALL, Icon, icon};
 use ui::motion::{
@@ -32,6 +32,7 @@ use crate::prefs::Pref;
 
 /// The default; the live width is `Browser::sidebar_width`.
 pub const SIDEBAR_WIDTH: f32 = 256.;
+const FLOATING_WIDTH: f32 = 244.;
 pub const SIDEBAR_MARGIN: f32 = 6.;
 pub(crate) const HEADER_HEIGHT: f32 = TOOLBAR_HEIGHT - SIDEBAR_MARGIN;
 /// Where the header starts, clear of the window's traffic lights.
@@ -39,6 +40,44 @@ const NOTCH_WIDTH: f32 = TRAFFIC_LIGHT_INSET - SIDEBAR_MARGIN - 4.;
 pub(crate) const TILE_GAP: f32 = 8.;
 /// The room between pinned sites, tighter than the sidebar's margins.
 const TILE_SPACING: f32 = 5.;
+fn floating_radius() -> f32 {
+    Theme::radius_sheet(20.)
+}
+
+/// The width a sidebar takes until the user sets one.
+pub(crate) fn default_width() -> f32 {
+    if Theme::floats() { FLOATING_WIDTH } else { SIDEBAR_WIDTH }
+}
+
+/// The open tab's title, which on glass needs more than medium to stand out.
+pub(crate) fn active_weight() -> FontWeight {
+    if Theme::floats() { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM }
+}
+
+/// Tab titles and the address on glass, a touch larger than body text.
+pub(crate) fn text_size() -> f32 {
+    if Theme::floats() { 13.5 } else { TEXT }
+}
+
+/// A tab's icon in the sidebar and the tab strip.
+pub(crate) fn tab_glyph() -> f32 {
+    if Theme::floats() { 18. } else { 16. }
+}
+
+/// The sidebar's distance from the window's edges, its own margins and its header's height, wider
+/// while it floats over the page as glass.
+pub(crate) fn inset() -> f32 {
+    if Theme::floats() { 10. } else { SIDEBAR_MARGIN }
+}
+
+pub(crate) fn gap() -> f32 {
+    if Theme::floats() { 10. } else { TILE_GAP }
+}
+
+pub(crate) fn header_height() -> f32 {
+    if Theme::floats() { TOOLBAR_HEIGHT } else { HEADER_HEIGHT }
+}
+
 pub(crate) const CLOSE_WIDTH: f32 = 28.;
 /// The row's `gap_2p5`.
 const CLOSE_GAP: f32 = 10.;
@@ -229,6 +268,14 @@ pub(crate) fn tab_site_icon(b: &Browser, key: crate::browser::TabKey, url: &str,
     }
 }
 
+/// Marks a tab out of sight that waits for an answer; it says nothing of what the page asks.
+pub(crate) fn waiting_badge(b: &Browser, key: TabKey) -> Option<Stateful<Div>> {
+    b.waits_for_answer(key).then(|| {
+        let id = ("waiting", key.id as u64);
+        div().id(id).flex_none().child(icon(Icon::Bell, 12., Theme::accent_text())).tooltip(tooltip("Waiting for your answer", None))
+    })
+}
+
 /// A sleeping tab's icon is greyed and faded, so awake tabs stand out at a glance.
 pub(crate) fn tab_icon(b: &Browser, url: &str, size: f32, asleep: bool) -> AnyElement {
     let dim = if asleep { 0.4 } else { 1. };
@@ -242,7 +289,7 @@ pub(crate) fn tab_icon(b: &Browser, url: &str, size: f32, asleep: bool) -> AnyEl
 /// of a full row's tiles.
 fn tile_grid(sidebar: f32, count: usize, shape: TileShape) -> (u16, f32) {
     use browser_core::tabs::tile_row_sized;
-    let width = sidebar - 2. - 2. * TILE_GAP;
+    let width = sidebar - 2. - 2. * gap();
     let min = shape.min_width();
     let columns = tile_row_sized(width, TILE_SPACING, count, min).0;
     (u16::try_from(columns).unwrap_or(u16::MAX), tile_row_sized(width, TILE_SPACING, usize::MAX, min).1)
@@ -300,8 +347,8 @@ impl Browser {
         self.motion.note(loading, ui::motion::reduced(), Instant::now());
     }
 
-    /// Slides from the space at `from`, whose lists are given, to the current one, picking up
-    /// wherever the old list was, mid-drag or mid-slide.
+    /// Slides from the space at `from`, whose lists are given, to the current one when a swipe or
+    /// its slide is under way; otherwise the switch shows at once.
     pub(crate) fn slide_from(&mut self, from: usize, (tabs, folders, groups): (Vec<Tab>, Vec<Folder>, Vec<Group>)) {
         let start = browser_core::sidebar::slide_start(self.slide_offset(), from, self.model.space_ix, self.sidebar_width, self.pref(Pref::ReduceMotion));
         self.slide = start.filter(|_| from < self.model.spaces.len()).map(|offset| Slide {
@@ -411,16 +458,25 @@ impl Browser {
 
 pub fn render(b: &mut Browser, window: &Window, cx: &mut Context<Browser>) -> AnyElement {
     let bg = background(b, false);
-    content(b, if b.lights_hidden() { TILE_GAP + 4. } else { NOTCH_WIDTH + 10. }, Some(window), cx)
+    content(b, if b.lights_hidden() { gap() + 4. } else { NOTCH_WIDTH + 10. }, Some(window), cx)
         .relative()
         .w(px(b.sidebar_width))
         .flex_none()
-        .m(px(SIDEBAR_MARGIN))
+        .m(px(inset()))
         .mr_0()
-        .rounded(px(Theme::radius_tile()))
-        .panel_fill(Theme::radius_tile(), bg, Some(Elevation::Page.offset_blur()), Theme::sidebar_tinted_gradient(current_tint(b), false))
+        .rounded(px(if Theme::floats() { floating_radius() } else { Theme::radius_tile() }))
+        .map(|d| match Theme::floats() {
+            true => ui::glass::sheet(d, floating_radius(), floating_fill(b), Theme::ring(), Elevation::Floating.offset_blur()),
+            false => d.panel_fill(Theme::radius_tile(), bg, Some(Elevation::Page.offset_blur()), Theme::sidebar_tinted_gradient(current_tint(b), false)),
+        })
         .child(resize_handle(cx))
         .into_any_element()
+}
+
+/// The floating sidebar's colour with a breath of the space's own.
+fn floating_fill(b: &Browser) -> Rgba {
+    let bar = gpui::rgba(Theme::floating().bar);
+    current_tint(b).map_or(bar, |tint| Rgba { a: bar.a, ..mix(Some(bar), Some(tint), 0.1 * tint.a).unwrap_or(bar) })
 }
 
 fn resize_handle(cx: &mut Context<Browser>) -> impl IntoElement {
@@ -434,19 +490,19 @@ fn resize_handle(cx: &mut Context<Browser>) -> impl IntoElement {
         .absolute()
         .top(px(Theme::radius_tile()))
         .bottom(px(Theme::radius_tile()))
-        .right(px(-SIDEBAR_MARGIN))
-        .w(px(SIDEBAR_MARGIN + 3.))
+        .right(px(-inset()))
+        .w(px(inset() + 3.))
         .cursor_col_resize()
         .on_drag(SidebarResize, |d, _, _, cx| cx.new(|_| d.clone()))
         .on_drag_move(cx.listener(|b, e: &DragMoveEvent<SidebarResize>, _, cx| {
             b.motion.resizing = true;
-            b.set_sidebar_width(f32::from(e.event.position.x) - SIDEBAR_MARGIN, false, cx);
+            b.set_sidebar_width(f32::from(e.event.position.x) - inset(), false, cx);
         }))
         .on_mouse_up(MouseButton::Left, cx.listener(move |b, _, _, cx| save(b, cx)))
         .on_mouse_up_out(MouseButton::Left, cx.listener(move |b, _, _, cx| save(b, cx)))
         .on_click(cx.listener(|b, e: &ClickEvent, _, cx| {
             if e.click_count() == 2 {
-                b.set_sidebar_width(SIDEBAR_WIDTH, true, cx);
+                b.set_sidebar_width(default_width(), true, cx);
             }
         }))
 }
@@ -507,25 +563,28 @@ fn content(b: &mut Browser, inset: f32, window: Option<&Window>, cx: &mut Contex
     // The floating card shows while the toolbar is back above the page, so it leaves out its buttons.
     let docked = b.sidebar_shown() > 0.;
     let nav = b.nav_in_sidebar();
+    let flat = Theme::floats();
     let address = b.sidebar_chrome() && docked;
-    let header = div().h(px(HEADER_HEIGHT)).flex_none().pl(px(inset)).pr(px(TILE_GAP)).flex().items_center().gap_1();
+    let header = div().h(px(header_height())).flex_none().pl(px(inset)).pr(px(gap())).flex().items_center().gap_1();
     let header = if nav {
         let page = b.model.active.map(|k| b.page(k)).unwrap_or_default();
         header
-            .child(crate::toolbar::sidebar_toggle(b, cx))
+            .when(!flat, |d| d.child(crate::toolbar::sidebar_toggle(b, cx)))
             .child(div().flex_1().h_full().window_control_area(gpui::WindowControlArea::Drag))
+            .when(flat, |d| d.child(crate::toolbar::sidebar_toggle(b, cx)))
             .child(crate::toolbar::history(b, &page, cx))
     } else {
-        div().h(px(TILE_GAP)).flex_none()
+        div().h(px(gap())).flex_none()
     };
     div()
         .flex()
         .flex_col()
         .on_mouse_down(MouseButton::Right, cx.listener(|b, _, w, cx| b.sidebar_menu(w, cx)))
+        .on_drop(cx.listener(Browser::drop_files))
         .text_color(Theme::text())
-        .text_size(px(TEXT))
+        .text_size(px(text_size()))
         .child(header)
-        .when(address, |d| d.child(div().flex_none().px(px(TILE_GAP)).pb(px(TILE_GAP)).child(crate::toolbar::sidebar_address(b, cx))))
+        .when(address, |d| d.child(div().flex_none().px(px(gap())).pb(px(gap())).child(crate::toolbar::sidebar_address(b, cx))))
         .child(
             div()
                 .flex_1()
@@ -546,7 +605,7 @@ fn pills(b: &Browser, window: &Window, cx: &mut Context<Browser>) -> Vec<Statefu
     let pill = |id: &'static str| {
         div()
             .id(id)
-            .mx(px(TILE_GAP))
+            .mx(px(gap()))
             .mb_1()
             .h(px(40.))
             .px_3()
@@ -580,27 +639,44 @@ fn pills(b: &Browser, window: &Window, cx: &mut Context<Browser>) -> Vec<Statefu
     agent.into_iter().chain(update).collect()
 }
 
-/// Downloads, the space switcher and the profile, under the list.
-fn footer(b: &Browser, titles: Div, cx: &mut Context<Browser>) -> Div {
+fn profile_button(b: &Browser, cx: &mut Context<Browser>) -> Stateful<Div> {
     // A private space's profile lives in the private store, so it is not edited from here.
     let private = b.model.current_space().is_some_and(|s| s.private);
     // Shown even without a loaded profile, as it is the way to Settings and the Library.
     let profile = b.current_loaded().map(|rt| ((!private).then_some(rt.profile.id), rt.profile.name.clone(), rt.profile.color.clone()));
+    let flat = Theme::floats();
+    let mut used = b.model.spaces.iter().filter(|s| !s.private).map(|s| s.space.profile_id);
+    let first = used.next();
+    let plain = flat && used.all(|p| Some(p) == first);
     let at = std::rc::Rc::<std::cell::Cell<_>>::default();
-    let avatar_button = {
-        let (id, name, color) = profile.unwrap_or_default();
-        let color = Theme::profile_color(&color).unwrap_or(Theme::faint());
-        let initial = SharedString::from(name.trim().chars().next().map(|c| c.to_uppercase().collect::<String>()).unwrap_or_default());
-        let at = at.clone();
-        ui::controls::round_button("profile-menu", 30.)
-            .child(crate::address::measure(at.clone()))
-            .tooltip(tooltip(SharedString::from(if name.is_empty() { "Profile".to_owned() } else { bounded_title(&name) }), None))
-            .child(avatar(color, 22., initial))
-            .on_click(cx.listener(move |b, _, w, cx| {
-                b.menu_at = Some(at.get());
-                b.profile_menu(id, w, cx);
-            }))
-    };
+    let (id, name, color) = profile.unwrap_or_default();
+    let color = Theme::profile_color(&color).unwrap_or(Theme::faint());
+    let initial = SharedString::from(name.trim().chars().next().map(|c| c.to_uppercase().collect::<String>()).unwrap_or_default());
+    if plain { chrome_button("profile-menu", Icon::Person, true) } else { ui::controls::round_button("profile-menu", 30.).child(avatar(color, 22., initial)) }
+        .child(crate::address::measure(at.clone()))
+        .tooltip(tooltip(SharedString::from(if name.is_empty() { "Profile".to_owned() } else { bounded_title(&name) }), None))
+        .on_click(cx.listener(move |b, _, w, cx| {
+            b.menu_at = Some(at.get());
+            b.profile_menu(id, w, cx);
+        }))
+}
+
+/// Downloads, the profile and the spaces, at the end of the panel over the page.
+pub(crate) fn panel_tools(b: &Browser, cx: &mut Context<Browser>) -> Div {
+    div()
+        .occlude()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_1()
+        .child(crate::downloads::header_button(b, cx))
+        .child(profile_button(b, cx))
+        .children(space_dots(b, cx))
+}
+
+/// Downloads, the space switcher and the profile, under the list.
+fn footer(b: &Browser, titles: Div, cx: &mut Context<Browser>) -> Div {
+    let flat = Theme::floats();
     div()
         .h(px(44.))
         .flex_none()
@@ -609,8 +685,8 @@ fn footer(b: &Browser, titles: Div, cx: &mut Context<Browser>) -> Div {
         .items_center()
         .gap_1()
         .child(div().w(px(30.)).flex_none().child(crate::downloads::header_button(b, cx)))
-        .child(div().flex_1().min_w_0().h_full().flex().items_center().justify_center().gap_1().children(space_dots(b, cx)).child(titles))
-        .child(div().w(px(30.)).flex_none().child(avatar_button))
+        .child(div().flex_1().min_w_0().h_full().flex().items_center().justify_center().gap_1().children(space_dots(b, cx)).when(!flat, |d| d.child(titles)))
+        .child(div().w(px(30.)).flex_none().child(profile_button(b, cx)))
 }
 
 /// One dot per space to switch to, the current one a pill, and "+N" for those left out.
@@ -619,10 +695,22 @@ fn space_dots(b: &Browser, cx: &mut Context<Browser>) -> Option<Div> {
     if shown.dots.is_empty() {
         return None;
     }
+    let flat = Theme::floats();
+    let dim = if flat { Theme::flat(0.15) } else { Theme::faint() };
     let dots = shown.dots.iter().enumerate().map(|(at, &ix)| {
         let space = &b.model.spaces[ix];
         let current = shown.current == Some(at);
-        let color = if current || space.private { Theme::space_mark(&space.space.color, space.private) } else { Theme::faint() };
+        let color = match current || space.private {
+            true if flat && !space.private && space.space.color.is_empty() => Theme::accent_text(),
+            true => Theme::space_mark(&space.space.color, space.private),
+            false => dim,
+        };
+        let (width, height) = match (flat, current) {
+            (true, true) => (10., 9.),
+            (true, false) => (7., 7.),
+            (false, true) => (16., 6.),
+            (false, false) => (6., 6.),
+        };
         keyboard_row(div().id(("space-dot", ix)), move |b, w, cx| b.space_menu(ix, w, cx), cx)
             .h(px(20.))
             .px(px(3.))
@@ -634,7 +722,7 @@ fn space_dots(b: &Browser, cx: &mut Context<Browser>) -> Option<Div> {
             .child(hover_fill(Theme::radius_row()))
             .tooltip(tooltip(SharedString::from(browser_core::sidebar::space_dot_label(&space.space.name, current)), None))
             .on_click(cx.listener(move |b, _, w, cx| b.switch_space(ix, w, cx)))
-            .child(div().w(px(if current { 16. } else { 6. })).h(px(6.)).rounded(px(3.)).bg(color))
+            .child(div().w(px(width)).h(px(height)).rounded(px(height / 2.)).bg(color))
     });
     let dots: Vec<_> = dots.collect();
     let more = (shown.more > 0).then(|| {
@@ -669,15 +757,27 @@ fn list(b: &Browser, cx: &mut Context<Browser>) -> Stateful<Div> {
         .overflow_y_scroll()
         .track_scroll(&scroll)
         .on_scroll_wheel(cx.listener(|b, _, _, _| b.motion.forget_pointer()))
-        .px(px(TILE_GAP))
+        .px(px(gap()))
         .pb_2();
+    let calendar = crate::calendar::section(b, cx);
+    let chats = b.pref(Pref::SidebarChats).then(|| chats(b, cx)).flatten();
+    let bookmarks = b.pref(Pref::SidebarBookmarks).then(|| bookmarks(b, cx)).flatten();
+    let joined = Theme::floats()
+        && calendar.is_none()
+        && chats.is_none()
+        && bookmarks.is_none()
+        && b.model.folders.is_empty()
+        && b.model.top_group().is_none()
+        && !b.model.tabs.is_empty()
+        && b.model.tabs.iter().all(|t| t.kind != TabKind::Pinned);
     let rows = crate::tab_strip::tab_track("sidebar-glide", rows)
-        .children(crate::calendar::section(b, cx))
-        .when(b.pref(Pref::SidebarChats), |d| d.children(chats(b, cx)))
-        .when(b.pref(Pref::SidebarBookmarks), |d| d.children(bookmarks(b, cx)))
+        .when(Theme::floats() && !joined, |d| d.child(heading(b, cx)))
+        .children(calendar)
+        .children(chats)
+        .children(bookmarks)
         .child(pinned(b, cx))
         .children(b.model.top_group().and_then(|id| b.model.groups.iter().enumerate().find(|(_, g)| g.id == id)).map(|(ix, g)| group_card(b, ix, g, cx)))
-        .when(!browser_core::sidebar::space_empty(&b.model), |d| d.child(tidy(b, cx)))
+        .when(!browser_core::sidebar::space_empty(&b.model), |d| d.child(tidy(b, joined, cx)))
         .child(ephemeral(b, &scroll, cx));
     div()
         .id(("space-list", b.model.space_ix))
@@ -695,7 +795,7 @@ fn list(b: &Browser, cx: &mut Context<Browser>) -> Stateful<Div> {
                 b.motion.rested = None;
             }
         }))
-        .child(div().flex_none().px(px(TILE_GAP)).child(tiles(b, cx)))
+        .child(div().flex_none().px(px(gap())).child(tiles(b, cx)))
         .child(rows)
 }
 
@@ -895,7 +995,7 @@ enum BookmarkOpen {
 }
 
 /// A rule across the list, with Tidy, which sorts the loose tabs into groups.
-fn tidy(b: &Browser, cx: &mut Context<Browser>) -> Div {
+fn tidy(b: &Browser, named: bool, cx: &mut Context<Browser>) -> Div {
     let enabled = browser_core::sidebar::cleanable(&b.model);
     let rest = if enabled { Theme::muted() } else { Theme::faint() };
     let button = keyboard_row(div().id("tidy"), |b, w, cx| b.organize_menu(w, cx), cx)
@@ -906,8 +1006,9 @@ fn tidy(b: &Browser, cx: &mut Context<Browser>) -> Div {
         .gap_1()
         .rounded(px(Theme::radius_row()))
         .type_style(type_scale::LABEL)
+        .when(Theme::floats(), |d| d.text_size(px(TEXT_SMALL)).font_weight(FontWeight::NORMAL))
         .when(enabled, |d| d.cursor_pointer().relative().child(hover_fill(Theme::radius_row())))
-        .child(icon(Icon::BroomSparkles, 13., rest))
+        .when(!Theme::floats(), |d| d.child(icon(Icon::BroomSparkles, 13., rest)))
         .child("Tidy")
         .tooltip(tooltip("Tidy: sort loose tabs into groups — right-click or ⇧F10 for more", None))
         .on_click(cx.listener(move |b, _, _, cx| {
@@ -917,7 +1018,44 @@ fn tidy(b: &Browser, cx: &mut Context<Browser>) -> Div {
         }))
         .on_mouse_down(MouseButton::Right, cx.listener(|b, _, w, cx| b.organize_menu(w, cx)));
     let button = ui::motion::hover_text("tidy", button, rest, if enabled { Theme::text() } else { rest });
-    div().mx_2().my_1().h(px(24.)).flex().items_center().gap_2().child(div().flex_1().h(px(1.)).bg(Theme::hairline())).child(button)
+    let clear = (Theme::floats() && !b.model.ephemeral_keys().is_empty()).then(|| {
+        let clear = keyboard_row(div().id("clear-tabs"), |b, w, cx| b.organize_menu(w, cx), cx)
+            .h(px(22.))
+            .px_1p5()
+            .flex()
+            .items_center()
+            .rounded(px(Theme::radius_row()))
+            .text_size(px(TEXT_SMALL))
+            .cursor_pointer()
+            .relative()
+            .child(hover_fill(Theme::radius_row()))
+            .child("Clear")
+            .tooltip(crate::shortcuts::tip("Close All Tabs", &crate::CloseAllTabs))
+            .on_click(cx.listener(|b, _, w, cx| b.close_all_tabs(w, cx)));
+        ui::motion::hover_text("clear-tabs", clear, Theme::muted(), Theme::text())
+    });
+    div()
+        .mx_2()
+        .my_1()
+        .h(px(24.))
+        .flex()
+        .items_center()
+        .gap_2()
+        .when(named, |d| d.mx_0().child(heading(b, cx)))
+        .child(div().flex_1().h(px(1.)).bg(Theme::hairline()))
+        .child(div().flex().children([Some(button), clear].into_iter().flatten()))
+}
+
+/// The space's name above its tabs, where the floating sidebar's footer leaves it out.
+fn heading(b: &Browser, cx: &mut Context<Browser>) -> Div {
+    div()
+        .h(px(24.))
+        .flex()
+        .items_center()
+        .type_style(type_scale::LABEL)
+        .when(Theme::floats(), |d| d.text_size(px(TEXT_SMALL)))
+        .text_color(Theme::muted())
+        .child(title(b, cx))
 }
 
 fn title(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
@@ -926,6 +1064,7 @@ fn title(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
         (true, _) => (if b.model.burner_shown() { Icon::Flame } else { ui::icon::space_icon(&s.space.icon) }, Theme::warning()),
         (false, tint) => (ui::icon::space_icon(&s.space.icon), tint.unwrap_or(Theme::space_label())),
     });
+    let heading = Theme::floats();
     let renaming = b.rename_input(RenameTarget::Space(space_id)).is_some();
     let private = b.model.current_space().is_some_and(|s| s.private);
     let separate = b.model.current_space().is_some_and(|s| s.space.data_store_uuid.is_some());
@@ -950,7 +1089,7 @@ fn title(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
         .child(crate::address::measure(at.clone()))
         .on_click(cx.listener(move |b, _, w, cx| menu(b, Some(at.get()), w, cx)))
         .on_mouse_down(MouseButton::Right, cx.listener(move |b, _, w, cx| menu(b, None, w, cx)))
-        .text_size(px(TEXT))
+        .when(!heading, |d| d.text_size(px(TEXT)))
         .px_2()
         .when_some(glyph.filter(|_| private), |d, (glyph, color)| d.child(icon(glyph, ICON_SMALL, color)))
         .child(name(b, RenameTarget::Space(space_id), &space_name, cx))
@@ -958,7 +1097,7 @@ fn title(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
             let mark = div().id("space-separate").flex_none().child(icon(Icon::KeyRound, ICON_SMALL, Theme::muted()));
             d.child(mark.tooltip(tooltip(browser_core::space_card::SEPARATE_MARK, None)))
         })
-        .when(!renaming, |d| d.child(icon(Icon::ChevronUp, ICON_SMALL, Theme::muted())))
+        .when(!renaming && !heading, |d| d.child(icon(Icon::ChevronUp, ICON_SMALL, Theme::muted())))
 }
 
 fn tab_drop(
@@ -1040,13 +1179,14 @@ fn tiles(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
     let shape = TileShape::new(b.pref(Pref::SmallTiles), b.pref(Pref::WideTiles));
     let dim = b.pref(Pref::DimSleeping);
     let (columns, side) = tile_grid(b.sidebar_width, tiles.len(), shape);
-    let (height, glyph) = (shape.height(side), shape.glyph());
+    let flat = Theme::floats();
+    let (height, glyph) = if flat && shape == TileShape::Square { (42., 20.) } else { (shape.height(side), shape.glyph()) };
     div()
         .id("tiles")
         .grid()
         .grid_cols(columns)
-        .gap(px(TILE_SPACING))
-        .when(!tiles.is_empty(), |d| d.pb_1())
+        .gap(px(if flat { 6. } else { TILE_SPACING }))
+        .when(!tiles.is_empty(), |d| if flat { d.pb(px(10.)) } else { d.pb_1() })
         .min_h(px(if tiles.is_empty() && dragging_tabs(cx) { 46. } else { 6. }))
         .rounded(px(Theme::radius_tile()))
         .drag_over::<DraggedTab>(|s, _, _, _| s.bg(Theme::accent_soft()))
@@ -1055,7 +1195,7 @@ fn tiles(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
             let key = b.model.key(t);
             let active = b.model.active == Some(key);
             let title: SharedString = label(t).into();
-            let radius = if shape == TileShape::Compact { Theme::radius_row() } else { Theme::radius_tile() };
+            let radius = if flat || shape == TileShape::Compact { Theme::radius_row() } else { Theme::radius_tile() };
             let tile = keyboard_row(div().id(("tile", t.id as u64)), move |b, w, cx| b.tab_menu(key, w, cx), cx)
                 .w_full()
                 .h(px(height))
@@ -1064,10 +1204,10 @@ fn tiles(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
                 .justify_center()
                 .relative()
                 .rounded(px(radius))
-                .map(|d| ui::glass::control(d, radius))
+                .map(|d| if flat { d.bg(Theme::flat(0.07)) } else { ui::glass::control(d, radius) })
                 // The raised fill gives way to the lifted one as the tile opens; on Liquid Glass the
                 // glass is the rest state and the lifted fill marks the open tile without its shadow.
-                .when(Theme::liquid().is_none(), |d| {
+                .when(!Theme::floats(), |d| {
                     d.child(transition(
                         "tile-rest",
                         (!active) as u8 as f32,
@@ -1085,7 +1225,7 @@ fn tiles(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
                         .inset_0()
                         .rounded(px(radius))
                         .bg(Theme::lifted())
-                        .when(Theme::liquid().is_none(), |d| d.raised(radius).shadow(Theme::lifted_shadow())),
+                        .when(!Theme::floats(), |d| d.raised(radius).shadow(Theme::lifted_shadow())),
                     |d, t| d.opacity(t),
                 ))
                 .border_1()
@@ -1100,6 +1240,7 @@ fn tiles(b: &Browser, cx: &mut Context<Browser>) -> impl IntoElement {
                     (true, false) => spinner(18., Theme::space_label()).into_any_element(),
                     _ => tab_icon(b, &t.url, glyph, b.sleeping(key) && dim),
                 })
+                .children(waiting_badge(b, key).map(|badge| badge.absolute().top(px(4.)).right(px(4.))))
                 .on_click(cx.listener(move |b, _, window, cx| b.switch_to(key, window, cx)))
                 .on_hover(cx.listener(move |b, hovered: &bool, window, cx| b.hover_tab(key, *hovered, window, cx)))
                 .on_mouse_down(MouseButton::Left, cx.listener(|b, _, _, cx| b.hide_hover_card(cx)))
@@ -1131,6 +1272,7 @@ fn tab_row_in_place(b: &Browser, t: &Tab, indent: f32, cx: &mut Context<Browser>
     let active = b.model.active == Some(key);
     let title: SharedString = label(t).into();
     let closable = t.kind != TabKind::Tile;
+    let open_close = active && !Theme::floats();
     let loading = b.loading(key);
     let asleep = b.sleeping(key);
     let dim = b.pref(Pref::DimSleeping);
@@ -1164,7 +1306,7 @@ fn tab_row_in_place(b: &Browser, t: &Tab, indent: f32, cx: &mut Context<Browser>
         .rounded(px(Theme::radius_row()))
         .child(ui::glide::spot(active, Theme::radius_row()).opacity(lit))
         // The other tabs of a split carry the edge too: in the accent for the split on screen.
-        .when(!active && b.splits.contains(key), |d| d.child(edge(if b.in_split(key) { Theme::accent() } else { Theme::faint() })))
+        .when(!active && b.splits.contains(key) && !Theme::floats(), |d| d.child(edge(if b.in_split(key) { Theme::accent() } else { Theme::faint() })))
         .opacity(lit)
         .when(closable && b.motion.rested.is_some() && b.motion.hovered.is_none(), |d| {
             let this = cx.entity().downgrade();
@@ -1189,10 +1331,10 @@ fn tab_row_in_place(b: &Browser, t: &Tab, indent: f32, cx: &mut Context<Browser>
         })
         .cursor_pointer()
         .child({
-            let glyph = div().flex_none().size(px(16.)).flex().items_center().justify_center().child(match (loading, b.still()) {
-                (true, false) => spinner(14., Theme::space_label()).into_any_element(),
-                (true, true) => div().opacity(0.5).child(tab_icon(b, &t.url, 16., asleep && dim)).into_any_element(),
-                _ => tab_icon(b, &t.url, 16., asleep && dim),
+            let glyph = div().flex_none().size(px(tab_glyph())).flex().items_center().justify_center().child(match (loading, b.still()) {
+                (true, false) => spinner(tab_glyph() - 2., Theme::space_label()).into_any_element(),
+                (true, true) => div().opacity(0.5).child(tab_icon(b, &t.url, tab_glyph(), asleep && dim)).into_any_element(),
+                _ => tab_icon(b, &t.url, tab_glyph(), asleep && dim),
             });
             let flipped = b.motion.load_flips.iter().any(|(k, _)| *k == key);
             animate_linear(glyph, ("tab-icon", t.id as u64 * 2 + u64::from(loading)), TAB_IN, !flipped, |el, p| {
@@ -1214,12 +1356,13 @@ fn tab_row_in_place(b: &Browser, t: &Tab, indent: f32, cx: &mut Context<Browser>
                 .min_w_0()
                 .overflow_hidden()
                 .text_color(if asleep && !active { Theme::asleep() } else { Theme::text() })
-                .when(active, |d| d.font_weight(FontWeight::MEDIUM))
+                .when(active, |d| d.font_weight(active_weight()))
                 .child(name(b, RenameTarget::Tab(t.id), &title, cx)),
         )
         .when(engine != b.core.default_web_engine.get() && !renaming, |d| {
             d.child(div().flex_none().text_size(px(TEXT_SMALL)).text_color(Theme::faint()).child(crate::tabs::web_engine_name(engine)))
         })
+        .children(waiting_badge(b, key).filter(|_| !renaming).map(|badge| badge.w(px(CLOSE_WIDTH)).flex().justify_center()))
         .when(b.pref(Pref::UnreadDots) && b.model.unread(key) && !renaming, |d| {
             d.child(
                 div()
@@ -1246,7 +1389,7 @@ fn tab_row_in_place(b: &Browser, t: &Tab, indent: f32, cx: &mut Context<Browser>
             state_glyph(
                 t,
                 asleep && dim,
-                active && closable || renaming || closable && b.motion.grown(key) > 0.,
+                open_close && closable || renaming || closable && b.motion.grown(key) > 0.,
                 if asleep { None } else { b.sound(key) },
                 !b.pref(Pref::SidebarCards),
             )
@@ -1264,7 +1407,7 @@ fn tab_row_in_place(b: &Browser, t: &Tab, indent: f32, cx: &mut Context<Browser>
             // The row itself is the keyboard stop; ⌘W closes it from there.
             let button = shown(
                 icon_button(("close", t.id as u64), if drifted { Icon::Minus } else { Icon::Close }, true).overflow_hidden(),
-                if hovered.is_some() || active { 1. } else { 0. },
+                if hovered.is_some() || open_close { 1. } else { 0. },
             )
             .tab_stop(false)
             .map(|d| match &drift {
@@ -1281,7 +1424,7 @@ fn tab_row_in_place(b: &Browser, t: &Tab, indent: f32, cx: &mut Context<Browser>
             }));
             let reduce = ui::motion::reduced();
             d.child(match (hovered, leaving) {
-                _ if active => button.into_any_element(),
+                _ if open_close => button.into_any_element(),
                 (Some((at, from)), _) if at.elapsed() < FADE => {
                     animate(button, ("close-in", t.id as u64), FADE, reduce, move |el, p| shown(el, from + (1. - from) * p))
                 }
@@ -1439,7 +1582,10 @@ fn tab_rows(b: &Browser, tabs: &[(&Tab, bool)], indent: f32, near: Option<&dyn F
                 (t, Some(panes)) if panes.len() == 1 => tab_row(b, t, indent, cx),
                 (_, Some(panes)) => div()
                     .flex()
-                    .gap(px(SPLIT_CHIP_GAP))
+                    .map(|d| match Theme::floats() {
+                        true => d.rounded(px(Theme::radius_row())).bg(Theme::flat(0.07)),
+                        false => d.gap(px(SPLIT_CHIP_GAP)),
+                    })
                     .children(panes.iter().filter_map(|k| b.model.tab(*k)).map(|t| div().flex_1().min_w_0().child(tab_row(b, t, indent, cx))))
                     .into_any_element(),
             },
@@ -1618,8 +1764,9 @@ fn ephemeral(b: &Browser, scroll: &ScrollHandle, cx: &mut Context<Browser>) -> i
                 .rounded(px(Theme::radius_row()))
                 .cursor_pointer()
                 .relative()
+                .when(Theme::floats() && b.model.active.is_none(), |d| d.child(crate::tab_strip::pill().absolute().inset_0()))
                 .child(hover_fill(Theme::radius_row()))
-                .child(div().size(px(16.)).flex().flex_none().items_center().justify_center().child(icon(Icon::Plus, ICON, Theme::muted())))
+                .child(div().size(px(tab_glyph())).flex().flex_none().items_center().justify_center().child(icon(Icon::Plus, tab_glyph() - 2., Theme::muted())))
                 .child(div().flex_1().child("New tab"))
                 .on_click(cx.listener(|b, _, window, cx| b.new_tab_page(window, cx))),
             Theme::muted(),

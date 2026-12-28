@@ -1,6 +1,6 @@
 # Linux and mobile on Native Shell (NSH)
 
-Status: P0 embedding checks done for items 1–3. P2 (Linux app) built, checked in Docker only (see P2). Still open: a real Linux desktop and HiDPI, an iOS device, IME, screen readers and the tab-list performance. GPUI stays the shell on macOS and Windows. Linux, iOS and
+Status: Android has left this plan for a native Kotlin shell (`docs/mobile-plan.md` §1); what is said about it here records how it began. P0 embedding checks done for items 1–3. P2 (Linux app) built, checked in Docker only (see P2). Still open: a real Linux desktop and HiDPI, an iOS device, IME, screen readers and the tab-list performance. GPUI stays the shell on macOS and Windows. Linux, iOS and
 Android get one shared shell built on [Native Shell](https://nsh.dev/) (`longbridge/nsh`, Apache-2.0,
 pre-1.0). Each platform uses the system web engine, so the vendor or the distribution patches it,
 never us. This plan covers Linux and mobile only; macOS and Windows are out of scope except for the
@@ -87,7 +87,7 @@ added, with the key named.
 
 - **Install, consent, enable, every-site, remove:** Settings › Extensions & AI, the shared pane
   `tarn_nsh_shared::extensions` (file, GitHub repository, official catalog). A changed install
-  reloads the profile's runtime (`linux/src/extensions`).
+  reloads the profile's runtime (`linux/webkit/src/extensions`).
 - **Content scripts and CSS:** `webkit_user_script_new_for_world` and
   `webkit_user_style_sheet_new_for_world` in the world `tarn-ext-<install id>`. WebKitGTK user
   content is pattern based: a view holds each frame's document at its response decision
@@ -99,12 +99,12 @@ added, with the key named.
   it waits ignores the held document, and a document whose question cannot reach the shell loads
   with nothing allowed at its address. The site prompt is raised for the main frame only.
 - **Threads:** NSH runs the shell on its `nsh-engine` thread and WebKitGTK on the GTK main
-  thread. The runtime lives on the shell thread (`linux/src/extensions`); it hands owned copies
+  thread. The runtime lives on the shell thread (`linux/webkit/src/extensions`); it hands owned copies
   to the GTK thread through the default main context (`glib::MainContext::spawn`): each
   persistent store's worlds and rule lists, replies, and extension pages to make, post to or
   close. The views send frame questions and page messages back over a channel the shell thread
   drains; a tab's messages arrive as the view's `extensionMessage` event. Tested with the runtime
-  on its own thread in `linux/src/webview/ext_display_tests.rs`.
+  on its own thread in `linux/webkit/src/ext_display_tests.rs`.
 - **Messages:** a script message handler registered for that world only
   (`webkit_user_content_manager_register_script_message_handler(name, world)`), so the page's
   main world cannot post; replies are evaluated in the same world.
@@ -141,7 +141,7 @@ Gaps, with their reason:
   `webkit6` 0.6.1 `NavigationAction` has only `frame_name`, the target name a page may give, and
   no main-frame flag. So the user's own click (with a gesture) on an install link inside a frame
   also opens the consent for that catalog id, from either store. Frames a page loads and script navigations without
-  a gesture never do (`linux/src/webview/display_tests.rs`), and the consent still shows only
+  a gesture never do (`linux/webkit/src/display_tests.rs`), and the consent still shows only
   Tarn's verified catalog entry and waits for the user.
 
 - **Messaging from subframes.** WebKitGTK gives the UI process no frame for a script message:
@@ -156,7 +156,7 @@ Gaps, with their reason:
   in the top frame: content scripts with `all_frames` run (JS and CSS) in a subframe only when
   the gate grants that frame's own host, but their `chrome.runtime` and `chrome.storage` calls
   reject with "The message could not be sent." and `tabs.sendMessage` reaches only the main
-  frame (`linux/src/webview/ext_display_tests.rs`, cross-site frame test). For the same reason
+  frame (`linux/webkit/src/ext_display_tests.rs`, cross-site frame test). For the same reason
   `scripting.executeScript`, `insertCSS` and `removeCSS` run only in the top frame: a call that
   names only subframes runs nothing and fails, and `allFrames` reaches the top frame alone. The world's message
   handler itself is registered for the whole view, so the main frame's transport makes a random
@@ -307,9 +307,9 @@ icons and brand mark are `crates/ui`'s own files. Deviations:
 - Pop-ups (panels, suggestions, popovers, tooltips) are views and NSH overlays inside the main window, and menus are
   GTK popovers of it, so none floats over another app's window when Tarn is behind it (checked with a second GTK
   window over an open panel: `linux/evidence/backlog-popup-*.png`). There is no window level to manage.
-- WebKitGTK does not say which frame asks for a permission, so Always Allow is offered, and a saved
+- WebKitGTK does not say which frame asks for a permission, so Always is offered, and a saved
   answer applied, only while the page has no frames; on a page with frames every request asks with
-  Allow Once and Deny (`docs/mobile-plan.md` §2, `topOrigin`).
+  Allow and Don't Allow for this time (`docs/mobile-plan.md` §2, `topOrigin`).
 - Window controls are the desktop's: the window manager's title bar and buttons (openbox in the
   tests). Without a window manager a window has no title bar under X11, as NSH sets none of its own.
 - New Window (Ctrl+N, or "New Window" in the command bar) opens another browser window in the same
@@ -335,7 +335,7 @@ icons and brand mark are `crates/ui`'s own files. Deviations:
   Service collection (Edge stores Chromium's), read with `oo7`. Without a Secret Service or that
   item, or when the unlock prompt is dismissed, `v11` cookies are skipped and counted. Cookies are
   written into the profile's WebKitGTK jar after `cookies::admit_imported`, and each one must
-  round-trip through libsoup with every attribute (`linux/src/webview/session.rs`). Not supported:
+  round-trip through libsoup with every attribute (`linux/webkit/src/session.rs`). Not supported:
   KWallet without its Secret Service interface, as `oo7` speaks only the Secret Service API; a
   profile that keeps its key there imports only its `v10` cookies.
 - Tab sleeping follows macOS: a tab sleeps beyond the live-tab limit (ten by default), or after
@@ -449,7 +449,9 @@ icons and brand mark are `crates/ui`'s own files. Deviations:
   choices; threat model S25). Gaps, both from WebKitGTK's API: a navigation action does not say which
   frame it targets (no `isMainFrame`), so only the shell's loads, history steps, clicks and redirects of
   those count as main-frame navigations and get the warning page or the pop-up ad notice; a page's own
-  script navigation to a listed host is cancelled without either. And `create` does not say which frame
+  script navigation to a listed host is cancelled without either. Nor can a frame's own request for
+  another app (`mailto:`, `zoommtg:`) be told from the page's, so it asks without the click the other
+  clients need, within the limit on questions (threat model S6). And `create` does not say which frame
   opened a window, so a site's pop-up rule "Allow" counts as "Default" (macOS lifts it for the main
   frame only); "Block" works as on macOS. WebKitGTK has no fraudulent-website check to go with the
   malware switch.
@@ -549,7 +551,7 @@ frame a navigation targets, so only one the existing gate counts as the main fra
 as a user gesture, the agent's included, or a redirect of the tab's load) is held and asked about; any other
 page-started navigation to a site without a grant (a frame's load, a script's navigation) is cancelled
 without asking, so allowing it cannot load a frame's target into the whole tab. A gesture click on a link
-inside a frame still counts as the main frame's, as it does for the existing gate. Screenshots are the `snapshot`, at most 752 px wide (640 px for a `small` one), matched to the agent's request by
+inside a frame still counts as the main frame's, as it does for the existing gate. Screenshots are the `snapshot`, at most 1280 px wide (640 px for a `small` one), matched to the agent's request by
 its seq. Checked by display tests (an agent script answers; a refused navigation does not load; only a known
 main-frame one is reported) and by `browser::tests` (the agent window refuses pop-ups, Ctrl-click tabs,
 peeks, tear-off and permission prompts, and burns its profile on close); the window, bar and switch are not
@@ -563,10 +565,82 @@ WebAuthn, checked by a display test), and Linux keeps no saved passwords or auto
 `browser::feature_tests` and that display test; the switches and the bar in the user's windows are not run
 against an agent.
 
+### The Rune desktop shell on Linux
+
+`desktop/` shows pages through the same WebKitGTK view as this app: `linux/webkit` (`tarn-webkit`) holds
+the view, its policy and its sessions, and both shells pass it the same props and commands. Rune draws
+its own window and has no place for a GTK widget, so GTK runs on a thread of its own against a Wayland
+display inside Tarn (`desktop/display`): one GTK window per page, whose finished pictures Rune draws and
+whose input Rune forwards (threat model S44). The page therefore looks the same on X11 and Wayland.
+
+- WebKitGTK is the default build and the one to ship; it neither builds nor links Chromium. The
+  `chromium-pages` feature shows pages in Chromium instead, for development only; CI does not build it.
+- Gap: the certificate error page offers no way through, only Go Back and the certificate's details. The
+  view stops at every certificate error, for the reason given for this app under "Certificate
+  exceptions": WebKitGTK's call names no port and cannot be withdrawn, so an exception would hold on
+  every port of the host and outlast its removal.
+- A page's right-click menu and drop-down lists are GTK's own, drawn over the page.
+- Gap: a download cannot be paused, for the reason given for this app above, so only Cancel is offered.
+- Printing goes through the desktop's print portal, since GTK's dialog would open on the display inside
+  Tarn: the page is written as a PDF to a file that is removed as soon as it is open. Without a portal
+  Tarn says so and names Save Page as PDF. A page that has changed since it was to be printed is not
+  printed. Such files stand only in a folder of this run in `XDG_RUNTIME_DIR`, open to the user alone,
+  which goes when Tarn quits or, after a crash, at the next start; without that folder there is neither
+  printing nor a page as PDF.
+- A page's file field opens the shell's own file dialog, the desktop's portal or else `zenity`, with Tarn's
+  window as the portal's parent; GTK's would open on the display inside Tarn. Without either Tarn says so, and
+  files can still be dragged onto the field. Gap: WebKitGTK leaves out the file endings a page accepts and
+  names only the MIME types, so the dialog also offers all files.
+- Gap: a colour field asks for a colour code (`#3366CC`) in the card of a page's own question, without a
+  palette: the shell has no colour picker, its theme editor takes codes too, and there is no portal for
+  picking from a palette. An extension's own page has no such card, so its colour fields only get a notice.
+- An extension's own page cannot print: there is no dialog and the page goes on.
+- The Web Inspector stays docked in the page: a window of its own would open on the display inside Tarn. A
+  page smaller than WebKitGTK needs for docking gets a notice instead.
+- Gap: a file dropped on a page's own drop area does not reach the page's script, since WebKitGTK gives
+  scripts no file from a drag. Upload fields take dropped files; elsewhere Tarn says that the page
+  cannot read them.
+- Gap: on X11, text or a link dragged from another app does not reach a page, since Rune takes only files
+  there; on Wayland it does.
+- Agent control works as in this app, in all three modes, with the gap named above for navigations whose
+  frame WebKitGTK does not name. A tab the agent used may open pop-ups, which take its gate and count
+  against the limit by time; one no tab shows yet ends with the session. When a site is taken back, the
+  agent is answered only once GTK's thread follows the shorter list, for which Tarn waits at most 0.2
+  seconds, and the page's load on its way there stops. Gap: a frame's load that WebKit had already let
+  through goes on, since WebKitGTK names no frame's load and cannot take back a decision.
+- Extensions run their scripts and rules and answer the messages of those scripts. Every document asks the
+  shell before a script runs in it, as in this app. Their own pages (popup, options and background) are
+  views of `linux/webkit` with nothing but the extension's own channel; none is made in a private space, a
+  burner tab or at Lockdown, and a web page reaches none. Their entries stand in a page's menu under the
+  extension's name. Gap: an extension's sign-in window ends by itself when a redirect or a click leads back
+  to the extension. When a script does, WebKitGTK does not say whether the page or a frame navigates: the
+  load is stopped, and the user ends the window with Cancel.
+- Gap: a window a script opens (`window.open`) keeps the scripts, styles and rules of the page that opened
+  it for as long as it stands, since WebKitGTK gives both one set and ignores the window's own. It starts
+  under its opener's Shield level and rules; another level gives it a view of its own. An extension's
+  script runs there only at its opener's own address, and its messages go nowhere; a later change of a site's
+  style or of the lists reaches it only through a new tab. A link to `_blank` opens an ordinary tab, which has
+  no opener, also where the link asks for one (`rel=opener`).
+- A page's web process publishes its tree on the user's accessibility bus itself, as in every WebKitGTK
+  browser. Tarn's window names that tree as the child of the page in sight, so a screen reader goes from the
+  window into the page. A page Tarn covers has none there. Gap: WebKitGTK gives positions from the page's
+  corner, not from the window's or the screen's, so a reader's highlight stands too far up and left, and
+  asking what lies under a point of the page answers with the page as a whole. GTK also
+  lists its own windows, one for each page, as a second program named Tarn. An extension's own page is found
+  only there.
+- Known limit: this app and the one in `linux/` keep each other from opening the same data through the session
+  bus, so both can run without one, or when `linux/` starts before this app has its name there; a portable
+  `linux/` started from the same folder does not notice this app either. Two at once can overwrite each other's
+  tabs and settings. The bus names no data, so a Flatpak Tarn, with data of its own, stops a packaged one too.
+- Not built yet: a tab's back and forward list after a restart, and packages of this app.
+- Checked in Docker with software drawing only. Open: a real Linux desktop, a real Wayland session,
+  WebKitGTK's own sandbox (off in the container), speed on a graphics chip and a screen reader itself (Orca
+  has not been run; only the tree on the accessibility bus was read, and a link pressed through it).
+
 ### Voice question on Linux
 
 Gap (threat model S41): Linux has no on-device speech recogniser to call. Neither the desktops nor
-WebKitGTK offer one through a system API or portal, and Speech Dispatcher, which `linux/src/speech.rs`
+WebKitGTK offer one through a system API or portal, and Speech Dispatcher, which `crates/engine/src/speech_linux.rs`
 uses for Read Aloud, only speaks. Bringing one would mean shipping a recognition engine and its model
 with Tarn, a new dependency of several hundred megabytes. So the assistant shows no microphone button
 on Linux (`tarn_nsh_shared::assistant::Host::listens` stays false) and Ask by Voice is not in the

@@ -1,0 +1,29 @@
+[
+  {
+    "buttons": [
+      {
+        "call": {
+          "act": "delete",
+          "do": "transfer",
+          "id": "7"
+        },
+        "label": "Delete",
+        "main": true,
+        "waits": 0
+      },
+      {
+        "call": {
+          "act": "keep",
+          "do": "transfer",
+          "id": "7"
+        },
+        "label": "Keep",
+        "main": false,
+        "waits": 700
+      }
+    ],
+    "id": "7",
+    "name": "a.zip",
+    "note": "From bad.test, a site on the malware list. Not saved until you keep it."
+  }
+]

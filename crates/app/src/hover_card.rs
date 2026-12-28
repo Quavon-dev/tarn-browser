@@ -21,7 +21,6 @@ use browser_core::hover::Rest;
 
 use crate::browser::{Browser, TabKey};
 use crate::prefs::Pref;
-use crate::sidebar::SIDEBAR_MARGIN;
 
 const WIDTH: f32 = 300.;
 /// Line heights are set, so the card's height does not hang on the font's own.
@@ -113,7 +112,7 @@ impl Browser {
             return;
         }
         let origin = window.bounds().origin;
-        let x = origin.x + px(SIDEBAR_MARGIN + self.sidebar_width + GAP);
+        let x = origin.x + px(crate::sidebar::inset() + self.sidebar_width + GAP);
         let y = origin.y + window.mouse_position().y - px(LIFT);
         self.hover_card.anchor = Some((Bounds::new(point(x, y), size(px(WIDTH), px(HEIGHT))), window.display(cx).map(|d| d.id()), window.bounds()));
         if self.hover_card.rest.enter(key, Instant::now())
@@ -281,7 +280,7 @@ impl Browser {
 
     /// A row that disappears under the pointer never reports leaving, so a pointer past the sidebar closes the card too.
     pub(crate) fn hover_card_pointer(&mut self, x: f32, cx: &mut Context<Self>) {
-        if let Some((key, _)) = self.hover_card.rest.due(Instant::now()).filter(|_| x > SIDEBAR_MARGIN + self.sidebar_width) {
+        if let Some((key, _)) = self.hover_card.rest.due(Instant::now()).filter(|_| x > crate::sidebar::inset() + self.sidebar_width) {
             self.dismiss_hover_card(key, cx);
         }
     }

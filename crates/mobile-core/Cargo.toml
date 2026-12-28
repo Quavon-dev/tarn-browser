@@ -1,0 +1,25 @@
+[package]
+name = "mobile-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The phone and tablet browser without its UI, shared by every mobile shell."
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+ai = { path = "../ai" }
+browser-core.workspace = true
+devkit.workspace = true
+engine.workspace = true
+serde_json = "=1.0.157"
+shield.workspace = true
+store.workspace = true
+url.workspace = true
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

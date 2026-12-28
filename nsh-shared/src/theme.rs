@@ -6,6 +6,7 @@ use std::sync::{PoisonError, RwLock};
 
 use browser_core::backdrop::Scene;
 use browser_core::effects::Style;
+use browser_core::floating::{self, Floating};
 use browser_core::theme::{self, GlassInk, Scheme, Tokens};
 use browser_core::type_scale;
 use nsh_core::element::{BoxShadow, Color};
@@ -30,18 +31,7 @@ pub const TEXT_TITLE: f32 = type_scale::TITLE.size;
 
 pub use browser_core::prefs::ACCENTS;
 
-pub const PROFILE_COLORS: [(&str, u32); 8] = [
-    ("graphite", 0x8e8e93),
-    ("green", 0x30d158),
-    ("blue", 0x0a84ff),
-    ("indigo", 0x5e5ce6),
-    ("orange", 0xff9f0a),
-    ("pink", 0xff375f),
-    ("red", 0xff453a),
-    ("vermilion", 0xff6a3d),
-];
-
-const MONOGRAM: [u32; 10] = [0xff453a, 0xff9f0a, 0xe6b800, 0x30d158, 0x40c8e0, 0x0a84ff, 0x5e5ce6, 0xbf5af2, 0xff375f, 0x8e8e93];
+pub use browser_core::space_card::PROFILE_COLORS;
 
 static TOKENS: RwLock<Tokens> = RwLock::new(Tokens::DARK);
 static SEARCH: RwLock<Option<Style>> = RwLock::new(None);
@@ -53,6 +43,8 @@ static CHIP_FILL: AtomicU32 = AtomicU32::new(browser_core::theme::Tokens::DARK.p
 static SURFACE_FILL: AtomicU32 = AtomicU32::new(browser_core::theme::Tokens::DARK.surface);
 static COMPACT: AtomicBool = AtomicBool::new(false);
 static FRAME: AtomicU8 = AtomicU8::new(browser_core::frame::DEFAULT);
+static FLOATING: RwLock<Option<[Floating; 2]>> = RwLock::new(None);
+static MATCHED: AtomicBool = AtomicBool::new(true);
 static LIQUID: AtomicU32 = AtomicU32::new(u32::MAX);
 static LIQUID_CLEAR: AtomicBool = AtomicBool::new(false);
 
@@ -111,6 +103,7 @@ impl Theme {
         let light_changed = LIGHT.swap(scheme == Scheme::Light, Ordering::Relaxed) != (scheme == Scheme::Light);
         CHIP_FILL.store(browser_core::theme::secure_fill(&tokens, scheme == Scheme::Light, |t| t.panel_nav), Ordering::Relaxed);
         SURFACE_FILL.store(browser_core::theme::secure_fill(&tokens, scheme == Scheme::Light, |t| t.surface), Ordering::Relaxed);
+        *FLOATING.write().unwrap_or_else(PoisonError::into_inner) = Some([true, false].map(|m| Floating::of(&tokens, scheme == Scheme::Light, m)));
         if update(|t| *t = tokens) | font_changed | light_changed {
             changed();
         }
@@ -121,6 +114,34 @@ impl Theme {
     pub fn is_light() -> bool {
         track();
         LIGHT.load(Ordering::Relaxed)
+    }
+    /// The colours of the chrome that floats over a page (`browser_core::floating`).
+    pub fn floating() -> Floating {
+        track();
+        let found = *FLOATING.read().unwrap_or_else(PoisonError::into_inner);
+        let matched = MATCHED.load(Ordering::Relaxed);
+        found.map_or_else(|| Floating::of(&Tokens::DARK, false, matched), |f| f[usize::from(!matched)])
+    }
+    /// Whether the page beneath the floating chrome is as light or as dark as the theme.
+    pub fn set_matched(on: bool) {
+        if MATCHED.swap(on, Ordering::Relaxed) != on {
+            changed();
+        }
+    }
+    /// `fill` over a page as clear as the theme's glass while the fixed colours `inks` read on it.
+    pub fn hiding(fill: Rgba, inks: &[Rgba]) -> Rgba {
+        let packed = |c: &Rgba| [c.r, c.g, c.b, c.a].iter().fold(0, |all, v| all << 8 | (v * 255.).round() as u32);
+        let inks: Vec<u32> = inks.iter().map(packed).collect();
+        rgba(floating::hiding(packed(&fill), floating::wanted(&Self::tokens(), MATCHED.load(Ordering::Relaxed)), &inks))
+    }
+    /// `fill` over a page as clear as the theme's glass, or `fill`'s own alpha, allows while
+    /// Tarn's fixed `inks` read on it; Tarn's own surface where they cannot.
+    pub fn guarded(fill: Rgba, inks: &[Rgba]) -> Rgba {
+        let packed = |c: &Rgba| [c.r, c.g, c.b, c.a].iter().fold(0, |all, v| all << 8 | (v * 255.).round() as u32);
+        let inks: Vec<u32> = inks.iter().map(packed).collect();
+        let clear = floating::wanted(&Self::tokens(), MATCHED.load(Ordering::Relaxed));
+        let wanted = if fill.a < 1. { fill.a.max(clear) } else { clear };
+        rgba(floating::guarded(packed(&fill), packed(&Secure::surface()), wanted, &inks, &[packed(&Secure::control())]))
     }
     /// Liquid Glass's clearness, 0 to 100, while it is on.
     pub fn liquid() -> Option<u8> {
@@ -294,6 +315,13 @@ impl Theme {
     pub fn muted() -> Rgba {
         get(|t| rgba(t.muted))
     }
+    /// Names on the start page's backdrop: muted while that reads on it.
+    pub fn on_backdrop() -> Rgba {
+        let (scene, tokens) = (Self::scene(), Self::tokens());
+        let ground = scene.ground(&tokens);
+        let kept = theme::reads_light(ground) == Self::is_light() || theme::contrast(tokens.muted, ground) >= 4.5;
+        rgba(if kept { tokens.muted } else { scene.ink(&tokens) })
+    }
     pub fn faint() -> Rgba {
         get(|t| rgba(t.faint))
     }
@@ -400,8 +428,7 @@ impl Theme {
         get(|t| rgba(t.space_mark(color, private, light)))
     }
     pub fn monogram(host: &str) -> Rgba {
-        let hash = host.bytes().fold(0u32, |h, b| h.wrapping_mul(31).wrapping_add(b as u32));
-        rgb(MONOGRAM[hash as usize % MONOGRAM.len()])
+        rgb(browser_core::theme::monogram(host))
     }
 }
 
@@ -505,6 +532,9 @@ impl Secure {
     pub fn accent() -> Rgba {
         rgba(Self::base().accent)
     }
+    pub fn accent_text() -> Rgba {
+        rgba(Self::base().accent_text())
+    }
     pub fn hover() -> Rgba {
         rgba(Self::base().hover)
     }
@@ -575,16 +605,13 @@ mod tests {
     #[test]
     fn the_palette_matches_the_gpui_theme() {
         let gpui = include_str!("../../crates/ui/src/theme.rs");
-        let accents = "pub use browser_core::prefs::ACCENTS;";
-        assert!(gpui.contains(accents) && include_str!("theme.rs").split("#[cfg(test)]").next().unwrap().contains(accents), "one accent list for every client");
-        for (name, hex) in PROFILE_COLORS.iter() {
-            assert!(gpui.contains(&format!("(\"{name}\", {hex:#08x})")), "{name}");
+        let shared = include_str!("theme.rs").split("#[cfg(test)]").next().unwrap();
+        for list in ["pub use browser_core::prefs::ACCENTS;", "pub use browser_core::space_card::PROFILE_COLORS;"] {
+            assert!(gpui.contains(list) && shared.contains(list), "one list for every client: {list}");
         }
         for line in [format!("pub const TAB_ROW: [f32; 2] = {TAB_ROW:?};"), format!("pub const ROW_GAP: [f32; 2] = {ROW_GAP:?};")] {
             assert!(gpui.contains(&line.replace(".0", ".")), "{line}");
         }
-        let monogram = MONOGRAM.iter().map(|c| format!("{c:#08x}")).collect::<Vec<_>>().join(", ");
-        assert!(gpui.contains(&format!("const MONOGRAM: [u32; 10] = [{monogram}];")));
         let source = include_str!("theme.rs").split("#[cfg(test)]").next().unwrap();
         let secure = |src: &str| -> Vec<String> {
             src[src.find("impl Secure {").unwrap()..]

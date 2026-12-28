@@ -8,20 +8,22 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use block2::RcBlock;
-use engine::nav_policy::{self, Decision, GateAction, LevelAction, Source};
+use engine::nav_policy::{self, Decision, GateAction, LevelAction, Next, PopupRule, Source, UserLoad};
 use engine::view_policy::{self, Levels};
-use nsh_platform_ios::{ComponentContext, Components, NativeComponent};
 use objc2::rc::Retained;
-use objc2::runtime::{Bool, NSObjectProtocol, ProtocolObject};
+use objc2::runtime::{AnyObject, Bool, NSObjectProtocol, ProtocolObject};
 use objc2::{MainThreadMarker, MainThreadOnly, msg_send, sel};
 use objc2_foundation::{
-    NSInteger, NSKeyValueObservingOptions, NSObjectNSKeyValueObserverRegistration, NSOperationQueue, NSString, NSTimer, NSURL, NSURLCredential,
-    NSURLCredentialPersistence, NSURLRequest,
+    NSError, NSInteger, NSKeyValueObservingOptions, NSObjectNSKeyValueObserverRegistration, NSOperationQueue, NSString, NSTimer, NSURL, NSURLCredential,
+    NSURLCredentialPersistence, NSURLRequest, NSURLRequestCachePolicy,
 };
-use objc2_ui_kit::{UIColor, UIControlEvents, UIPinchGestureRecognizer, UIRefreshControl, UIUserInterfaceStyle, UIView, UIViewAutoresizing};
+use objc2_ui_kit::{
+    UIColor, UIControlEvents, UIGestureRecognizer, UIPinchGestureRecognizer, UIRectEdge, UIRefreshControl, UIScreenEdgePanGestureRecognizer,
+    UIUserInterfaceStyle, UIView, UIViewAutoresizing,
+};
 use objc2_web_kit::{
-    WKContentRuleList, WKContentWorld, WKNavigationAction, WKNavigationActionPolicy, WKNavigationType, WKPermissionDecision, WKUserContentController,
-    WKWebViewConfiguration, WKWebpagePreferences,
+    WKContentRuleList, WKContentWorld, WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationType, WKPermissionDecision,
+    WKUserContentController, WKWebViewConfiguration, WKWebpagePreferences,
 };
 use serde_json::{Value, json};
 use shield::ShieldLevel;
@@ -29,15 +31,25 @@ use url::Url;
 
 use crate::find;
 use crate::handler::Handler;
+use crate::host::{PageContext, PageHost};
+use crate::loads::{Loads, Step};
+use crate::rebuild::{self, Asked};
 use crate::stores;
 use crate::webkit::WebView;
 use crate::zoom;
 
 const MAX_DIALOGS: u32 = 10;
+/// Marks the request of an Open Anyway load: WebKit keeps a request's timeout through the server's
+/// redirects, and gives none of a page's own requests this one.
+const ANYWAY_SECONDS: f64 = 61.;
 /// The web view's properties the handler reports: the title, and the history a same-document
 /// navigation (`pushState`, a fragment) changes without a `committed`.
-const OBSERVED: [&str; 3] = ["title", "canGoBack", "canGoForward"];
+const OBSERVED: [&str; 4] = ["title", "canGoBack", "canGoForward", "underPageBackgroundColor"];
 const SCROLLED: &str = "contentOffset";
+/// How long WebKit has to start a load of the user's before the shell starts it again.
+const RESTART_SECONDS: f64 = 0.02;
+/// How long a process for the next page may take to start.
+const LAUNCH_SECONDS: f64 = 2.;
 
 thread_local! {
     static NEXT_PROMPT: Cell<u64> = const { Cell::new(1) };
@@ -77,6 +89,7 @@ pub(crate) struct Props {
     opener: Option<String>,
     file: bool,
     adopt: bool,
+    anyway: bool,
     active: bool,
     dark: bool,
     accent: Option<[f64; 4]>,
@@ -84,14 +97,20 @@ pub(crate) struct Props {
     inspectable: bool,
     /// The page zoom Responsive Size draws the page at; `None` is the page's own size.
     page_scale: Option<f64>,
+    /// How much of the page's bottom lies under Tarn's glass.
+    pub(crate) covered: f64,
     /// The YouTube ad script (`shield::youtube::script`), or `None` while Block YouTube ads is off.
     youtube: Option<String>,
     /// The certificates the user confirmed in this profile (threat model S7).
     pub(crate) cert_exceptions: engine::cert::Exceptions,
-    /// The malware hosts the user chose Visit Anyway for in this profile.
+    /// The user's choices for sites in this profile: blocking paused, pop-ups, Visit Anyway.
     site_rules: browser_core::site::SiteRules,
     /// The commands a selection's edit menu offers after Ask Assistant about Selection; none hides both.
     pub(crate) assistant_menu: Option<Vec<String>>,
+    /// The entry of a selection's edit menu that searches for it in Tarn, or `None` without one.
+    pub(crate) search_menu: Option<String>,
+    /// Whether text may be inserted into the field the user last left (`page_scripts::LAST_FIELD`).
+    last_field: bool,
     /// What the tab's extensions add to its long-press and selection menus.
     pub(crate) extension_menu: browser_core::tarn_ext::router::PageMenu,
     /// The redirect an extension's sign-in sheet stops at; `None` outside one.
@@ -103,6 +122,15 @@ pub(crate) struct Props {
 impl Props {
     pub(crate) fn site(&self, url: &Url) -> ShieldLevel {
         self.levels().level(url)
+    }
+
+    pub(crate) fn forced_dark(&self, url: Option<&Url>) -> bool {
+        let Some((url, host)) = url.and_then(|u| Some((u, u.host_str()?))) else { return false };
+        self.site(url) != ShieldLevel::Lockdown && self.styles.iter().any(|(site, css)| site == host && css.starts_with(engine::page_scripts::DARK_CSS))
+    }
+
+    fn asked(&self, url: &Url) -> Asked {
+        Asked::given(url, self.opener.as_deref().and_then(|o| Url::parse(o).ok()), self.anyway)
     }
 
     pub(crate) fn browse_refuses(&self, url: &Url) -> bool {
@@ -121,7 +149,7 @@ impl Props {
 pub(crate) struct Built {
     pub(crate) web: Retained<WebView>,
     pub(crate) handler: Retained<Handler>,
-    pinch: Retained<UIPinchGestureRecognizer>,
+    gestures: Vec<Retained<UIGestureRecognizer>>,
     pub(crate) controller: Retained<WKUserContentController>,
     pub(crate) styles: Option<Vec<(String, String)>>,
     pub(crate) zaps: Option<String>,
@@ -133,22 +161,37 @@ pub(crate) struct Built {
     lists: Vec<Retained<WKContentRuleList>>,
     pub(crate) ext: crate::ext_view::ExtView,
     pub(crate) youtube: Option<String>,
+    /// Whether the page's scripts include `youtube`: not on a site with blocking paused.
+    pub(crate) filtered: bool,
+    pub(crate) last_field: bool,
     pub(crate) levels: Levels,
     profile: String,
     pub(crate) level: ShieldLevel,
     safe_browsing_off: bool,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub enum Frame {
+    Main,
+    Embedded,
+}
+
 pub struct Inner {
     pub(crate) mtm: MainThreadMarker,
-    context: RefCell<ComponentContext>,
+    context: RefCell<PageContext>,
     pub(crate) root: Retained<UIView>,
     pub(crate) props: RefCell<Props>,
     pub(crate) built: RefCell<Option<Built>>,
+    /// The page shown; the web view's own URL already names the target of a pending load.
+    shown: RefCell<Option<Url>>,
+    /// The page being loaded.
+    next: RefCell<Option<Url>>,
+    pub(crate) settling: Cell<bool>,
     /// The levels before the first change to them or the store that the view does not show yet.
     old_levels: RefCell<Option<Levels>>,
     /// The next load keeps the level of its view, which may be above its site's own.
     keeps_level: Cell<bool>,
+    pub(crate) forced_dark: Cell<bool>,
     safe_browsing_dirty: Cell<bool>,
     loaded_seq: Cell<u64>,
     scheduled: Cell<bool>,
@@ -156,13 +199,30 @@ pub struct Inner {
     shell_load: RefCell<Option<Url>>,
     shell_file: Cell<bool>,
     opened_files: RefCell<std::collections::HashSet<Url>>,
-    opener: RefCell<Option<Url>>,
+    /// Who asked for each load, in the native app.
+    pub(crate) loads: RefCell<Loads<Retained<WKNavigation>>>,
+    /// The load the user waits for, in the native app, and who asked for it and whether it is an opened file.
+    waiting: RefCell<UserLoad>,
+    wanted: RefCell<Option<(Url, Asked, bool)>>,
+    /// The number of the shell's load whose answer becomes a download.
+    pub(crate) downloads_load: Cell<Option<u64>>,
+    /// When the user last swiped from the edge.
+    pub(crate) swiped: Cell<Option<Instant>>,
+    /// The same in the app on NSH: for the load under way, until the view shows a page.
+    asked: RefCell<Option<Asked>>,
     shell_history: Cell<bool>,
     /// The shell's own Back or Forward just went through, so WebKit's following `FormResubmitted` is
     /// the user's too; a Reload of a form's page arrives as `FormResubmitted` with `shell_history` set.
     resend_credit: Cell<bool>,
     find: Rc<find::Find>,
     popups: RefCell<view_policy::Burst>,
+    popup_notices: RefCell<view_policy::Burst>,
+    download_notices: RefCell<view_policy::Burst>,
+    /// The main-frame load in flight; a request for another app then may come from a server
+    /// redirect, so its question names no site.
+    pub(crate) main_load: Cell<Option<usize>>,
+    /// The view showed a page: one that never did and whose load became a download has nothing to show.
+    pub(crate) showed_page: Cell<bool>,
     downloads: RefCell<view_policy::Burst>,
     zoom: Cell<f64>,
     pending: RefCell<HashMap<u64, Pending>>,
@@ -174,10 +234,6 @@ fn origin_of(url: &Url) -> String {
     url.origin().ascii_serialization()
 }
 
-fn page_origin(web: &WebView) -> String {
-    web.current_url().and_then(|u| view_policy::origin(&u)).unwrap_or_default()
-}
-
 impl Inner {
     pub fn emit(&self, name: &str, data: Value) {
         if matches!(name, "finished" | "failed" | "stopped" | "certificate_error" | "crashed") {
@@ -187,7 +243,7 @@ impl Inner {
     }
 
     /// The element the page reports to; a page moved from the mini window reports to its new tab's.
-    pub fn context(&self) -> ComponentContext {
+    pub fn context(&self) -> PageContext {
         self.context.borrow().clone()
     }
 
@@ -195,6 +251,17 @@ impl Inner {
         let Ok(built) = self.built.try_borrow() else { return };
         if let Some(pull) = built.as_ref().and_then(|b| b.web.scroll_view().refreshControl()).filter(|p| p.isRefreshing()) {
             pull.endRefreshing();
+        }
+    }
+
+    fn asking_origin(&self, web: &WebView) -> String {
+        self.page_shown(web).filter(|_| self.main_load.get().is_none()).and_then(|u| view_policy::origin(&u)).unwrap_or_default()
+    }
+
+    /// Tells the user why a frame's download was refused, at most once per burst.
+    pub(crate) fn frame_download_refused(&self) {
+        if !self.props.borrow().browse && self.download_notices.borrow_mut().admit(1, Instant::now()) {
+            self.emit("download", json!({ "id": "", "state": "failed", "message": nav_policy::FRAME_DOWNLOAD_BLOCKED }));
         }
     }
 
@@ -209,6 +276,11 @@ impl Inner {
 
     pub fn web(&self) -> Option<Retained<WebView>> {
         self.built.borrow().as_ref().map(|b| b.web.clone())
+    }
+
+    /// The page `web` shows, whatever waits to load (`rebuild::page_shown`).
+    pub(crate) fn page_shown(&self, web: &WebView) -> Option<Url> {
+        rebuild::page_shown(rebuild::by_page(), self.shown.borrow().clone(), web.current_url())
     }
 
     pub(crate) fn schedule(self: &Rc<Self>) {
@@ -271,6 +343,10 @@ impl Inner {
         if level != ShieldLevel::Lockdown && crate::tarn_ext::loads_held(&props.profile) {
             return;
         }
+        let on_the_way = load.is_none().then(|| {
+            let shown = self.shown.borrow().clone();
+            if rebuild::by_page() { self.loads.borrow().carried(&url, shown) } else { rebuild::carried(&url, shown, self.asked.borrow().clone()) }
+        });
         let same =
             self.built.borrow().as_ref().is_some_and(|b| {
                 b.profile == props.profile && b.level == level && b.safe_browsing_off == props.safe_browsing_off && b.youtube == props.youtube
@@ -285,13 +361,13 @@ impl Inner {
         }
         self.old_levels.take();
         self.safe_browsing_dirty.set(false);
-        let opener = load.as_ref().and(props.opener.as_deref()).and_then(|o| Url::parse(o).ok());
+        let asked = on_the_way.unwrap_or_else(|| props.asked(&url));
         let file = if load.is_none() { self.opened_files.borrow().contains(&url) } else { props.file };
         if let Some((_, seq)) = load {
             self.loaded_seq.set(seq);
         }
         self.keeps_level.set(kept.is_some());
-        self.load(&url, opener, file);
+        self.load(&url, asked, file);
     }
 
     fn levels_change(&self, props: &Props) {
@@ -326,18 +402,26 @@ impl Inner {
     }
 
     fn build(self: &Rc<Self>, profile: &str, level: ShieldLevel, list: &WKContentRuleList, safe_browsing_off: bool) {
+        let replaces = self.built.borrow().is_some() && rebuild::by_page();
         self.teardown();
+        if replaces {
+            self.decline();
+        }
+        self.shown.take();
+        self.next.take();
+        self.loads.borrow_mut().reset();
+        self.let_go();
         let mtm = self.mtm;
-        let (youtube, levels) = {
+        let (youtube, last_field, levels) = {
             let props = self.props.borrow();
-            (props.youtube.clone(), props.levels())
+            (props.youtube.clone(), props.last_field, props.levels())
         };
         let store = stores::store_for(profile, mtm);
         // SAFETY: plain allocations and setters on the main thread; the web view copies the configuration.
         let configuration = unsafe {
             let controller = WKUserContentController::new(mtm);
             controller.addContentRuleList(list);
-            for script in crate::ext_view::tarn_scripts(youtube.as_deref(), level, &levels, mtm) {
+            for script in crate::ext_view::tarn_scripts(youtube.as_deref(), last_field, level, &levels, mtm) {
                 controller.addUserScript(&script);
             }
             let preferences = WKWebpagePreferences::new(mtm);
@@ -366,12 +450,27 @@ impl Inner {
         let scroll = web.scroll_view();
         scroll.setAlwaysBounceVertical(true);
         scroll.setRefreshControl(Some(&pull));
-        // SAFETY: `Handler` implements `pinched:`; the recognizer holds its target unretained, and
-        // `teardown` takes it off the view before the built view drops the handler.
-        let pinch = unsafe { UIPinchGestureRecognizer::initWithTarget_action(UIPinchGestureRecognizer::alloc(mtm), Some(&handler), Some(sel!(pinched:))) };
-        pinch.setCancelsTouchesInView(false);
-        pinch.setDelegate(Some(ProtocolObject::from_ref(&*handler)));
-        web.addGestureRecognizer(&pinch);
+        // SAFETY: `Handler` implements `pinched:` and `swiped:`; each recognizer holds its target
+        // unretained, and `teardown` takes them off the view before the built view drops the handler.
+        let gestures: Vec<Retained<UIGestureRecognizer>> = unsafe {
+            let swipe = |edge| {
+                let swipe =
+                    UIScreenEdgePanGestureRecognizer::initWithTarget_action(UIScreenEdgePanGestureRecognizer::alloc(mtm), Some(&handler), Some(sel!(swiped:)));
+                swipe.setEdges(edge);
+                Retained::into_super(Retained::into_super(swipe))
+            };
+            let pinch = UIPinchGestureRecognizer::initWithTarget_action(UIPinchGestureRecognizer::alloc(mtm), Some(&handler), Some(sel!(pinched:)));
+            let mut gestures = vec![Retained::into_super(pinch)];
+            if rebuild::by_page() {
+                gestures.extend([swipe(UIRectEdge::Left), swipe(UIRectEdge::Right)]);
+            }
+            gestures
+        };
+        for gesture in &gestures {
+            gesture.setCancelsTouchesInView(false);
+            gesture.setDelegate(Some(ProtocolObject::from_ref(&*handler)));
+            web.addGestureRecognizer(gesture);
+        }
         web.set_navigation_delegate(Some(ProtocolObject::from_ref(&*handler)));
         web.set_ui_delegate(Some(ProtocolObject::from_ref(&*handler)));
         for path in OBSERVED {
@@ -384,10 +483,11 @@ impl Inner {
         web.set_inspectable(self.props.borrow().inspectable && level != ShieldLevel::Lockdown);
         web.set_page_zoom(self.props.borrow().page_scale.unwrap_or(1.0));
         self.root.addSubview(&web);
+        web.set_covered(self.props.borrow().covered);
         *self.built.borrow_mut() = Some(Built {
             web,
             handler,
-            pinch,
+            gestures,
             controller,
             styles: None,
             zaps: None,
@@ -398,6 +498,8 @@ impl Inner {
             lists: Vec::new(),
             ext: crate::ext_view::ExtView::default(),
             youtube,
+            filtered: true,
+            last_field,
             levels,
             profile: profile.to_owned(),
             level,
@@ -406,12 +508,56 @@ impl Inner {
         self.apply_content();
         self.apply_lists();
         self.apply_extensions();
+        if replaces {
+            self.loads.borrow_mut().emptied();
+            self.emit("emptied", json!({}));
+        }
     }
 
+    /// The lists and scripts for the page shown and the one that loads next. A site with blocking
+    /// paused keeps only the lists that cannot be (`shield::groups::pausable`), and only once its
+    /// page is the one shown.
     pub(crate) fn apply_lists(&self) {
+        let (groups, scripts) = {
+            let props = self.props.borrow();
+            let judged = |page: &RefCell<Option<Url>>| page.borrow().as_ref().map(|url| props.verdict(url).filtered);
+            let (filtered, scripts) = browser_core::site::filtering(judged(&self.shown), judged(&self.next));
+            (props.lists.iter().filter(|g| filtered || !shield::groups::pausable(g)).cloned().collect::<Vec<_>>(), scripts)
+        };
         if let Some(built) = self.built.borrow_mut().as_mut() {
-            crate::filter_lists::attach(&built.controller, &mut built.lists, &self.props.borrow().lists);
+            crate::filter_lists::attach(&built.controller, &mut built.lists, &groups);
+            if std::mem::replace(&mut built.filtered, scripts) != scripts && built.youtube.is_some() {
+                crate::ext_view::install_scripts(built, self.mtm);
+            }
         }
+    }
+
+    /// What the web view shows, under the address of the page that committed.
+    pub(crate) fn page(&self, web: &WebView) -> Value {
+        let mut page = web.page();
+        if let Some(shown) = self.shown.borrow().as_ref().filter(|shown| web.current_url().as_ref() != Some(shown)) {
+            page["url"] = json!(shown.as_str());
+        }
+        page
+    }
+
+    /// A load ended without a page. One that a newer load replaced ends after that one began.
+    pub(crate) fn not_committed(&self, web: &WebView) {
+        if !web.is_loading() {
+            if let Some(url) = web.current_url().filter(|_| !rebuild::by_page()) {
+                *self.shown.borrow_mut() = Some(url);
+            }
+            self.cancelled();
+        }
+    }
+
+    pub(crate) fn shows_dark(&self) -> bool {
+        self.props.borrow().forced_dark(self.shown.borrow().as_ref())
+    }
+
+    pub(crate) fn cancelled(&self) {
+        self.next.take();
+        self.apply_lists();
     }
 
     fn listed(&self, url: &Url, main: bool, from_shell: bool, download: bool) -> bool {
@@ -439,14 +585,18 @@ impl Inner {
             // SAFETY: the handler was added as this observer when the view was built.
             unsafe { old.web.scroll_view().removeObserver_forKeyPath(&old.handler, &NSString::from_str(SCROLLED)) };
             old.web.scroll_view().setRefreshControl(None);
-            old.web.removeGestureRecognizer(&old.pinch);
+            for gesture in &old.gestures {
+                old.web.removeGestureRecognizer(gesture);
+            }
             old.web.stop_loading();
             old.web.removeFromSuperview();
         }
     }
 
-    fn load(&self, url: &Url, opener: Option<Url>, file: bool) {
+    fn load(&self, url: &Url, asked: Asked, file: bool) {
+        self.let_go();
         let Some(web) = self.web() else { return };
+        let opener = asked.page();
         let file = file && opener.is_none() && url.scheme() == "file";
         let source = if file {
             Source::FileOpen
@@ -458,18 +608,29 @@ impl Inner {
         match nav_policy::decide(url, source) {
             Decision::Allow => {}
             Decision::Prompt => {
-                return self.emit("external", json!({ "url": url.as_str(), "origin": opener.as_ref().and_then(view_policy::origin).unwrap_or_default() }));
+                return self.emit("external", json!({ "url": url.as_str(), "origin": opener.and_then(view_policy::origin).unwrap_or_default() }));
             }
             Decision::Block => return self.emit("blocked", json!({ "url": url.as_str(), "reason": "nav_policy" })),
         }
         let block_private_network = self.props.borrow().site(url).policy().block_private_network;
-        if opener.as_ref().is_some_and(|from| nav_policy::into_private_network(url, Some(from), false, block_private_network)) {
+        if opener.is_some_and(|from| nav_policy::into_private_network(url, Some(from), false, block_private_network)) {
             self.emit("blocked", json!({ "url": url.as_str(), "reason": "local_network" }));
             return self.emit("shielded", json!({ "kind": "local_network", "url": url.as_str() }));
         }
-        let Some(ns_url) = NSURL::URLWithString(&NSString::from_str(url.as_str())) else { return };
+        let same_page = self.main_load.get().is_none() && web.current_url().is_some_and(|shown| rebuild::within(&shown, url));
+        if rebuild::by_page() && matches!(asked, Asked::User(_)) && !same_page {
+            self.swiped.take();
+            self.waiting.borrow_mut().begin(url.clone());
+            *self.wanted.borrow_mut() = Some((url.clone(), asked.clone(), file));
+        }
+        self.request(&web, url, asked, file);
+    }
+
+    fn request(&self, web: &WebView, url: &Url, asked: Asked, file: bool) {
+        let Some(ns_url) = NSURL::URLWithString(&NSString::from_str(url.as_str())) else { return self.let_go() };
         let read_access = file.then(|| nav_policy::file_read_access(url)).flatten();
         if file && read_access.is_none() {
+            self.let_go();
             return self.emit("blocked", json!({ "url": url.as_str(), "reason": "nav_policy" }));
         }
         *self.shell_load.borrow_mut() = Some(url.clone());
@@ -477,19 +638,175 @@ impl Inner {
         if file {
             self.opened_files.borrow_mut().insert(url.clone());
         }
-        *self.opener.borrow_mut() = opener;
-        match read_access {
-            Some(dir) => drop(web.load_file_url(&ns_url, &NSURL::fileURLWithPath(&NSString::from_str(&dir.to_string_lossy())))),
-            None => drop(web.load_request(&NSURLRequest::requestWithURL(&ns_url))),
+        let within = |seconds| NSURLRequest::requestWithURL_cachePolicy_timeoutInterval(&ns_url, NSURLRequestCachePolicy::UseProtocolCachePolicy, seconds);
+        let folder = read_access.map(|dir| NSURL::fileURLWithPath(&NSString::from_str(&dir.to_string_lossy())));
+        if rebuild::by_page() {
+            let request = within(self.loads.borrow_mut().set(url.clone(), asked));
+            let id = match folder {
+                Some(folder) => web.load_file_url(&ns_url, &folder),
+                None => web.load_request(&request),
+            };
+            return self.loads.borrow_mut().named(id);
         }
+        let request = if asked.opened().is_some() { within(ANYWAY_SECONDS) } else { NSURLRequest::requestWithURL(&ns_url) };
+        *self.asked.borrow_mut() = Some(asked);
+        match folder {
+            Some(folder) => drop(web.load_file_url(&ns_url, &folder)),
+            None => drop(web.load_request(&request)),
+        }
+    }
+
+    /// The user does not wait for a load any more.
+    pub(crate) fn let_go(&self) {
+        self.waiting.borrow_mut().end();
+        self.wanted.take();
+    }
+
+    /// The number of the shell's load that `id` is, `None` for any other.
+    pub(crate) fn load_of(&self, id: Option<&Retained<WKNavigation>>) -> Option<u64> {
+        self.loads.borrow().of_shell(id).then(|| self.loaded_seq.get())
+    }
+
+    /// The answer to what runs is there: the view `shows` it, or it becomes a `download`, or neither.
+    pub(crate) fn answered(&self, shows: bool, download: bool) {
+        let loads = self.loads.borrow();
+        self.downloads_load.set((download && loads.runs_of_shell()).then(|| self.loaded_seq.get()));
+        if loads.ends(shows) {
+            drop(loads);
+            self.let_go();
+        }
+    }
+
+    /// Declines what the page still asks, which has gone.
+    pub(crate) fn decline(&self) {
+        for (_, pending) in self.pending.take() {
+            settle(pending, false, &Value::Null);
+        }
+    }
+
+    /// `id` ended without its page. Whether it is the load the user waits for, which WebKit `cancelled`
+    /// although the user did nothing, and which the shell now starts again.
+    pub(crate) fn restarts(self: &Rc<Self>, id: Option<&Retained<WKNavigation>>, cancelled: bool) -> bool {
+        if !self.waiting.borrow().waits() || !self.loads.borrow().is(id) {
+            return false;
+        }
+        match cancelled {
+            true => self.start_again(),
+            false => self.let_go(),
+        }
+        cancelled
+    }
+
+    /// Whether the user brought `action` about: a tap that WebKit itself saw on a link or a button, which
+    /// a script's click never is, or a swipe from the edge.
+    fn by_user(&self, web: &WebView, action: &WKNavigationAction, kind: WKNavigationType, url: Option<&Url>) -> bool {
+        match kind {
+            WKNavigationType::LinkActivated | WKNavigationType::FormSubmitted => {
+                let button: Option<NSInteger> = action.respondsToSelector(sel!(buttonNumber)).then(|| {
+                    // SAFETY: a main-thread read of the live action; the getter (iOS 18.4, checked) returns an integer mask.
+                    unsafe { msg_send![action, buttonNumber] }
+                });
+                rebuild::pressed(button)
+            }
+            WKNavigationType::BackForward => rebuild::swiped(self.swiped.take().map(|at| at.elapsed()), web.current_url().as_ref() == url),
+            _ => false,
+        }
+    }
+
+    fn after(self: &Rc<Self>, seconds: f64, then: impl Fn(&Rc<Inner>) + 'static) {
+        let (this, tag) = (Rc::downgrade(self), self.loads.borrow().tag());
+        let block = RcBlock::new(move |_: NonNull<NSTimer>| {
+            if let Some(this) = this.upgrade().filter(|this| this.waits_for(tag)) {
+                then(&this);
+            }
+        });
+        // SAFETY: main thread; the run loop keeps the one-shot timer and its block until it fires.
+        unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(seconds, false, &block) };
+    }
+
+    /// Whether the user still waits for the load with `tag`, which does not run.
+    fn waits_for(&self, tag: f64) -> bool {
+        let loads = self.loads.borrow();
+        !self.closed.get() && self.waiting.borrow().waits() && loads.tag() == tag && !loads.runs()
+    }
+
+    /// The page asked for a load of its own, at which WebKit may drop the user's.
+    pub(crate) fn page_refused(self: &Rc<Self>) {
+        if self.loads.borrow().due() && self.waiting.borrow().starts_within().is_some() {
+            self.start_again();
+        }
+    }
+
+    fn start_again(self: &Rc<Self>) {
+        self.after(RESTART_SECONDS, |this| {
+            let url = this.waiting.borrow_mut().leaves();
+            if url.is_some_and(|url| this.leave(&url)) {
+                return;
+            }
+            let (next, wanted, web) = (this.waiting.borrow_mut().again(), this.wanted.borrow().clone(), this.web());
+            if let (Some((url, _)), Some((_, asked, file)), Some(web)) = (next, wanted, web) {
+                return this.request(&web, &url, asked, file);
+            }
+            let url = this.waiting.borrow_mut().end();
+            this.let_go();
+            this.cancelled();
+            this.emit("failed", json!({ "url": url.map(String::from), "message": "This address did not load." }));
+        });
+    }
+
+    /// Loads `url` in a new view with the history of this one, whose page keeps it from loading.
+    fn leave(self: &Rc<Self>, url: &Url) -> bool {
+        let old = self.built.borrow().as_ref().map(|b| (b.profile.clone(), b.level, b.safe_browsing_off, b.web.interaction_state()));
+        let (Some((profile, level, safe_browsing_off, history)), Some((_, asked, file))) = (old, self.wanted.borrow().clone()) else { return false };
+        let Some(list) = stores::rule_list(level) else { return false };
+        self.build(&profile, level, &list, safe_browsing_off);
+        self.waiting.borrow_mut().begin_apart(url.clone());
+        let Some(web) = self.web() else { return false };
+        self.swiped.take();
+        web.set_interaction_state(history.as_deref());
+        *self.wanted.borrow_mut() = Some((url.clone(), asked.clone(), file));
+        self.request(&web, url, asked, file);
+        true
+    }
+
+    /// Looks whether the user's load, which may go on, began: a page that stops its loads just then has
+    /// WebKit drop it without a word.
+    pub(crate) fn expect_start(self: &Rc<Self>) {
+        self.look_for_start(0.);
+    }
+
+    fn look_for_start(self: &Rc<Self>, waited: f64) {
+        let Some(seconds) = self.waiting.borrow().starts_within().filter(|_| self.loads.borrow().due() && self.shown.borrow().is_some()) else { return };
+        self.after(seconds, move |this| {
+            let Some(web) = this.web() else { return };
+            // The view says so while a new process starts for the page, but also after WebKit dropped the load.
+            if web.is_loading() && waited + seconds < LAUNCH_SECONDS {
+                return this.look_for_start(waited + seconds);
+            }
+            let (weak, tag) = (Rc::downgrade(this), this.loads.borrow().tag());
+            // The page's process answers in order, so a load it still had to begin has begun by its answer.
+            let answered = RcBlock::new(move |at: *mut AnyObject, _: *mut NSError| {
+                let Some(this) = weak.upgrade().filter(|this| this.waits_for(tag)) else { return };
+                // SAFETY: WebKit passes the script's result, a live object or nil, for the length of the call.
+                let at = unsafe { at.as_ref() }.and_then(|at| at.downcast_ref::<NSString>()).and_then(|at| Url::parse(&at.to_string()).ok());
+                let there = at.is_some_and(|at| at.fragment().is_some() && this.wanted.borrow().as_ref().is_some_and(|(url, ..)| *url == at));
+                if there { this.let_go() } else { this.start_again() }
+            });
+            // SAFETY: main thread (marker); the script runs in the shell's isolated world, not the page's.
+            let world = unsafe { WKContentWorld::defaultClientWorld(this.mtm) };
+            web.evaluate(&NSString::from_str("location.href"), None, &world, Some(&answered));
+        });
     }
 
     pub fn decide(&self, web: &WebView, action: &WKNavigationAction, preferences: &WKWebpagePreferences, view: ShieldLevel) -> WKNavigationActionPolicy {
         // SAFETY: WebKit hands over a live navigation action on the main thread; its frames are valid during the call.
-        let (main, raw, kind, download) = unsafe {
-            let main = action.targetFrame().is_none_or(|frame| frame.isMainFrame());
-            let raw = action.request().URL().and_then(|url| url.absoluteString()).map(|s| s.to_string());
-            (main, raw, action.navigationType(), action.shouldPerformDownload())
+        let (main, here, raw, kind, download, tag) = unsafe {
+            let target = action.targetFrame();
+            let here = target.is_some();
+            let main = target.is_none_or(|frame| frame.isMainFrame());
+            let request = action.request();
+            let raw = request.URL().and_then(|url| url.absoluteString()).map(|s| s.to_string());
+            (main, here, raw, action.navigationType(), action.shouldPerformDownload(), request.timeoutInterval())
         };
         if raw.as_deref().and_then(|s| Url::parse(s).ok()).is_some_and(|url| self.auth_stopped(&url, main)) {
             return WKNavigationActionPolicy::Cancel;
@@ -497,9 +814,20 @@ impl Inner {
         if !main {
             let frame = raw.as_deref().and_then(|s| Url::parse(s).ok());
             let listed = frame.is_some_and(|url| matches!(url.scheme(), "http" | "https") && self.listed(&url, false, false, download));
-            return if listed { WKNavigationActionPolicy::Cancel } else { WKNavigationActionPolicy::Allow };
+            if download && !listed {
+                self.frame_download_refused();
+            }
+            return if listed || download { WKNavigationActionPolicy::Cancel } else { WKNavigationActionPolicy::Allow };
         }
-        let resend = kind == WKNavigationType::FormResubmitted;
+        let by_page = rebuild::by_page();
+        if !download && self.waiting.borrow().waits() {
+            let url = raw.as_deref().and_then(|s| Url::parse(s).ok());
+            let own = self.loads.borrow().is_own(tag, url.as_ref());
+            if self.waiting.borrow_mut().refuses(Next { own, gesture: !own && self.by_user(web, action, kind, url.as_ref()) }) {
+                return WKNavigationActionPolicy::Cancel;
+            }
+        }
+        let resend = crate::handler::resends(action);
         let stepped = if resend { self.resend_credit.take() | self.shell_history.take() } else { self.shell_history.take() };
         self.resend_credit.set(stepped && kind == WKNavigationType::BackForward);
         let history = stepped && (kind == WKNavigationType::BackForward || resend);
@@ -512,13 +840,19 @@ impl Inner {
             self.emit("blocked", json!({ "url": url.as_str(), "reason": "nav_policy" }));
             return WKNavigationActionPolicy::Cancel;
         }
-        let shell_file = shell_file && self.shell_load.borrow().as_ref() == Some(&url);
+        // Only a new load: Back and Reload bring the tag back that the page was loaded with.
+        if by_page && kind == WKNavigationType::Other && self.loads.borrow().replaced(tag) {
+            return WKNavigationActionPolicy::Cancel;
+        }
+        let first = self.loads.borrow().first(tag, &url).map(|page| page.cloned());
+        let shell_file = if by_page { first == Some(None) } else { shell_file && self.shell_load.borrow().as_ref() == Some(&url) };
         let step = stepped && matches!(kind, WKNavigationType::BackForward | WKNavigationType::Reload) && self.opened_files.borrow().contains(&url);
         let source = if nav_policy::file_open(&url, shell_file || step) { Source::FileOpen } else { Source::Link };
         match nav_policy::decide(&url, source) {
             Decision::Allow => {}
+            Decision::Prompt if crate::handler::from_frame(action) => return WKNavigationActionPolicy::Cancel,
             Decision::Prompt => {
-                self.emit("external", json!({ "url": url.as_str(), "origin": page_origin(web) }));
+                self.emit("external", json!({ "url": url.as_str(), "origin": self.asking_origin(web) }));
                 return WKNavigationActionPolicy::Cancel;
             }
             Decision::Block => {
@@ -526,8 +860,9 @@ impl Inner {
                 return WKNavigationActionPolicy::Cancel;
             }
         }
-        let from_shell = self.shell_load.take().is_some_and(|expected| expected == url);
-        let opener = self.opener.borrow().clone();
+        let expected = self.shell_load.take().is_some_and(|expected| expected == url);
+        let (from_shell, opener) =
+            if by_page { (first.is_some(), first.flatten()) } else { (expected, self.asked.borrow().as_ref().and_then(Asked::page).cloned()) };
         if crate::store_link::asks(from_shell && opener.is_none(), kind == WKNavigationType::LinkActivated)
             && let Some(id) = engine::tarn_ext::store_install(&url)
         {
@@ -548,7 +883,29 @@ impl Inner {
             self.emit("blocked", json!({ "url": url.as_str(), "reason": "resend" }));
             return WKNavigationActionPolicy::Cancel;
         }
-        if nav_policy::into_private_network(&url, opener.or_else(|| web.current_url()).as_ref(), user_started, policy.block_private_network) {
+        let private = |url: &Url, from: Option<&Url>| nav_policy::into_private_network(url, from, false, policy.block_private_network);
+        let mut asked = None;
+        let refused = if by_page {
+            let step = Step {
+                tag,
+                url: url.clone(),
+                back: kind == WKNavigationType::BackForward,
+                history,
+                named: web.current_url().as_ref() == Some(&url),
+                loading: web.is_loading(),
+            };
+            let shown = self.shown.borrow().clone().or_else(|| (kind == WKNavigationType::Reload).then(|| url.clone()));
+            let (by, refused) = self.loads.borrow().judge(&step, crate::handler::page_of(action, shown.unwrap_or_else(rebuild::blank)), private);
+            asked = Some((step, by));
+            refused
+        } else {
+            let hop = tag == ANYWAY_SECONDS && !from_shell && kind == WKNavigationType::Other;
+            let mut now = self.asked.borrow_mut();
+            let opened = if let Some(Asked::User(opened)) = now.as_mut() { opened.as_mut() } else { None };
+            let (holds, from) = rebuild::hop(hop, opened, &url, opener.or_else(|| web.current_url()));
+            !user_started && !holds && private(&url, from.as_ref())
+        };
+        if refused {
             self.emit("blocked", json!({ "url": url.as_str(), "reason": "local_network" }));
             self.emit("shielded", json!({ "kind": "local_network", "url": url.as_str() }));
             return WKNavigationActionPolicy::Cancel;
@@ -556,8 +913,15 @@ impl Inner {
         if nav_policy::upgrades_to_https(&url, policy.https_only) && !history {
             self.emit("shielded", json!({ "kind": "https_upgrade", "url": url.as_str() }));
         }
-        match nav_policy::level_action(site, view, true, from_shell, &url) {
+        match nav_policy::level_action(site, view, site.filtered, from_shell, &url) {
             LevelAction::Continue { javascript } => {
+                if here && !download {
+                    if let Some((step, by)) = asked {
+                        self.loads.borrow_mut().allowed(step, by);
+                    }
+                    *self.next.borrow_mut() = Some(url.clone());
+                    self.apply_lists();
+                }
                 // SAFETY: the preferences belong to this pending navigation and stay mutable until the handler is called.
                 unsafe { preferences.setAllowsContentJavaScript(javascript) };
                 if download { WKNavigationActionPolicy::Download } else { WKNavigationActionPolicy::Allow }
@@ -585,49 +949,77 @@ impl Inner {
     }
 
     pub fn committed(&self) {
+        self.showed_page.set(true);
         self.dialogs.set(0);
         if let Some(web) = self.web()
             && self.find.clear(&web)
         {
             self.context().emit("found", json!({}));
         }
+        let page = browser_core::site::committed(self.next.take(), self.web().and_then(|w| w.current_url()));
+        *self.shown.borrow_mut() = page;
+        self.apply_lists();
         self.ext_committed();
         self.end_popup();
     }
 
     pub fn end_popup(&self) {
-        self.opener.borrow_mut().take();
+        self.asked.borrow_mut().take();
     }
 
-    pub fn popup(&self, web: &WebView, url: Option<Url>, link: bool, split: bool, by_page: bool, peek: bool) {
+    pub fn shown(&self) -> Option<Url> {
+        self.shown.borrow().clone()
+    }
+
+    /// `asked`: the page's frame that opens the window and the address of one inside the page, unless the user does.
+    pub fn popup(&self, web: &WebView, url: Option<Url>, link: bool, split: bool, asked: Option<(Frame, Option<Url>)>, peek: bool) {
+        let (frame, address) = asked.unzip();
         let Some(url) = url else { return };
         if !self.popups.borrow_mut().admit(view_policy::POPUP_BURST, Instant::now()) {
-            if let Some(page) = web.current_url() {
+            if let Some(page) = self.page_shown(web) {
                 self.emit("shielded", json!({ "kind": "popup", "url": page.as_str() }));
+            }
+            if nav_policy::decide(&url, Source::Popup) == Decision::Allow && self.popup_notices.borrow_mut().admit(1, Instant::now()) {
+                self.emit("blocked", json!({ "url": url.as_str(), "reason": "popup_limit", "popup": true }));
             }
             return;
         }
         match nav_policy::decide(&url, Source::Popup) {
             Decision::Allow => {}
-            Decision::Prompt => return self.emit("external", json!({ "url": url.as_str(), "origin": page_origin(web) })),
+            Decision::Prompt => {
+                // A link's menu does not say which frame holds the link.
+                let origin = if frame.is_some() { self.asking_origin(web) } else { String::new() };
+                return self.emit("external", json!({ "url": url.as_str(), "origin": origin }));
+            }
             Decision::Block => return self.emit("blocked", json!({ "url": url.as_str(), "reason": "nav_policy" })),
         }
+        let shown = self.shown();
         let (target, opener) = {
             let props = self.props.borrow();
             let target = props.verdict(&url);
-            (target, web.current_url().map_or(nav_policy::Site::new(target.level), |page| props.verdict(&page)))
+            let mut page = shown.as_ref().map_or(nav_policy::Site::new(target.level), |page| props.verdict(page));
+            // A site's "Allow" covers its own pages, not the ad frames it embeds.
+            if frame == Some(Frame::Embedded) && page.popups == PopupRule::Allow {
+                page.popups = PopupRule::Default;
+            }
+            (target, page)
         };
-        if by_page && !nav_policy::popup_allowed(opener, Some(target)) {
-            let category = target.blocked.map(shield::Category::as_str).unwrap_or_default();
-            self.emit("blocked", json!({ "url": url.as_str(), "reason": "listed", "category": category, "popup": true }));
+        if frame.is_some() && !nav_policy::popup_allowed(opener, Some(target)) {
+            let Some(category) = target.blocked else {
+                return self.emit("blocked", json!({ "url": url.as_str(), "reason": "shield", "popup": true }));
+            };
+            self.emit("blocked", json!({ "url": url.as_str(), "reason": "listed", "category": category.as_str(), "popup": true }));
             return self.emit("shielded", json!({ "kind": "listed", "url": url.as_str() }));
         }
         let policy = target.level.policy();
-        if nav_policy::into_private_network(&url, web.current_url().as_ref(), false, policy.block_private_network) {
+        let Some(mut window) = crate::loads::window(&url, address.flatten(), shown, policy.block_private_network) else {
             self.emit("blocked", json!({ "url": url.as_str(), "reason": "shield", "popup": true }));
             return self.emit("shielded", json!({ "kind": "local_network", "url": url.as_str() }));
+        };
+        for (name, on) in [("link", link), ("split", split), ("page", frame.is_some()), ("peek", peek)] {
+            window[name] = on.into();
         }
-        self.emit("popup", json!({ "url": url.as_str(), "link": link, "split": split, "page": by_page, "peek": peek }));
+        self.emit("popup", window);
     }
 
     pub fn ask(&self, kind: &str, origin: Option<Url>, fields: Value, pending: Pending, dialog: bool) {
@@ -636,7 +1028,9 @@ impl Inner {
         }
         let id = NEXT_PROMPT.with(|n| n.replace(n.get() + 1));
         let mut data = json!({ "id": id, "kind": kind, "origin": origin.as_ref().map(origin_of).unwrap_or_default() });
-        let top = self.web().and_then(|w| w.current_url()).map(|u| origin_of(&u));
+        // A sign-in and a form sent again belong to the load that waits, the rest to the page shown.
+        let waits = matches!(kind, "credentials" | "resend form");
+        let top = self.web().and_then(|w| if waits { w.current_url() } else { self.page_shown(&w) }).map(|u| origin_of(&u));
         if let (Some(top), Some(origin)) = (top, origin.as_ref().map(origin_of))
             && top != origin
         {
@@ -668,14 +1062,19 @@ impl Inner {
             return;
         }
         let Some(web) = self.web() else { return };
+        if matches!(name, "back" | "forward" | browser_core::page_history::GO | "reload" | "reloadFromOrigin" | "stop") {
+            self.let_go();
+        }
         match name {
             "back" if web.can_go_back() => {
                 self.shell_history.set(true);
-                web.go_back();
+                let step = web.go_back();
+                self.loads.borrow_mut().steps(step);
             }
             "forward" if web.can_go_forward() => {
                 self.shell_history.set(true);
-                web.go_forward();
+                let step = web.go_forward();
+                self.loads.borrow_mut().steps(step);
             }
             browser_core::page_history::READ => {
                 if let Some(back) = browser_core::page_history::read_args(args) {
@@ -686,17 +1085,20 @@ impl Inner {
                 let target = browser_core::page_history::go_args(args).and_then(|(offset, url)| Some((web.back_forward_list().item_at(offset as isize)?, url)));
                 if let Some((item, _)) = target.filter(|(item, url)| item.page_url().as_ref() == Some(url)) {
                     self.shell_history.set(true);
-                    if web.go_to_item(&item).is_none() {
+                    let step = web.go_to_item(&item);
+                    if step.is_none() {
                         self.shell_history.set(false);
                     }
+                    self.loads.borrow_mut().steps(step);
                 }
             }
             "reload" | "reloadFromOrigin" => match web.current_url().filter(|u| self.opened_files.borrow().contains(u)) {
                 // A new content process needs the opened file's read grant again.
-                Some(url) => self.load(&url, None, true),
+                Some(url) => self.load(&url, Asked::User(None), true),
                 None => {
                     self.shell_history.set(true);
                     let started = if name == "reload" { web.reload() } else { web.reload_from_origin() };
+                    self.loads.borrow_mut().steps(started.clone());
                     if started.is_none() {
                         self.shell_history.set(false);
                         self.end_pull();
@@ -704,10 +1106,10 @@ impl Inner {
                             let props = self.props.borrow();
                             let url = props.load.as_ref().and_then(|(u, _)| Url::parse(u).ok());
                             let held = |u: &Url| props.site(u) != ShieldLevel::Lockdown && crate::tarn_ext::loads_held(&props.profile);
-                            url.filter(|u| !held(u)).map(|u| (u, props.opener.as_deref().and_then(|o| Url::parse(o).ok()), props.file))
+                            url.filter(|u| !held(u)).map(|u| (props.asked(&u), u, props.file))
                         };
-                        if let Some((url, opener, file)) = wanted.filter(|_| web.current_url().is_none()) {
-                            self.load(&url, opener, file);
+                        if let Some((asked, url, file)) = wanted.filter(|_| web.current_url().is_none()) {
+                            self.load(&url, asked, file);
                         }
                     }
                 }
@@ -754,10 +1156,9 @@ impl Inner {
 
     fn close(&self) {
         self.closed.set(true);
+        self.let_go();
         self.teardown();
-        for (_, pending) in self.pending.borrow_mut().drain() {
-            settle(pending, false, &Value::Null);
-        }
+        self.decline();
     }
 }
 
@@ -806,7 +1207,7 @@ pub fn settle(pending: Pending, accept: bool, args: &Value) {
 
 pub(crate) struct TarnWebView(pub(crate) Rc<Inner>);
 
-impl NativeComponent for TarnWebView {
+impl PageHost for TarnWebView {
     fn view(&self) -> &UIView {
         &self.0.root
     }
@@ -846,6 +1247,7 @@ impl NativeComponent for TarnWebView {
                     props.opener = value.and_then(|v| v.get("opener")?.as_str().map(str::to_owned));
                     props.file = value.and_then(|v| v.get("file")?.as_bool()).unwrap_or(false);
                     props.adopt = value.and_then(|v| v.get("adopt")?.as_bool()).unwrap_or(false);
+                    props.anyway = value.and_then(|v| v.get("anyway")?.as_bool()).unwrap_or(false);
                 }
                 "tab" => props.tab = text(),
                 "active" => props.active = value.and_then(Value::as_bool).unwrap_or(false),
@@ -870,6 +1272,13 @@ impl NativeComponent for TarnWebView {
                     }
                     return;
                 }
+                "covered" => {
+                    props.covered = value.and_then(Value::as_f64).filter(|c| c.is_finite()).map_or(0., |c| c.max(0.));
+                    if let Some(built) = self.0.built.borrow().as_ref() {
+                        built.web.set_covered(props.covered);
+                    }
+                    return;
+                }
                 "pageScale" => {
                     props.page_scale = value.and_then(Value::as_f64).filter(|s| s.is_finite() && *s > 0.0 && *s < 1.0);
                     if let Some(built) = self.0.built.borrow().as_ref() {
@@ -880,6 +1289,16 @@ impl NativeComponent for TarnWebView {
                 "assistantMenu" => {
                     props.assistant_menu = value.and_then(engine::view_policy::menu_commands);
                     return;
+                }
+                "searchMenu" => {
+                    props.search_menu = value.and_then(Value::as_str).map(str::to_owned);
+                    return;
+                }
+                "lastField" => {
+                    let on = value.and_then(Value::as_bool).unwrap_or(false);
+                    props.last_field = on;
+                    drop(props);
+                    return self.0.set_last_field(on);
                 }
                 "extensionMenu" => {
                     props.extension_menu = value.map(browser_core::tarn_ext::router::PageMenu::from_json).unwrap_or_default();
@@ -907,10 +1326,9 @@ impl NativeComponent for TarnWebView {
                     props.cert_exceptions.set(engine::cert::Exception::list_from_json(value.unwrap_or(&Value::Null)));
                     return;
                 }
-                "siteExceptions" => {
-                    let hosts = value.and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect();
-                    props.site_rules = browser_core::site::SiteRules { exceptions: std::rc::Rc::new(std::cell::RefCell::new(hosts)), ..Default::default() };
-                    return;
+                "blocking" => {
+                    props.site_rules = browser_core::site::SiteRules::default();
+                    props.site_rules.set_from_json(value.unwrap_or(&Value::Null));
                 }
                 "sortDownloads" => props.sort_downloads = value.and_then(Value::as_bool).unwrap_or(false),
                 "safeBrowsing" => {
@@ -999,23 +1417,12 @@ fn adopt(fresh: &Rc<Inner>) -> Option<Rc<Inner>> {
     if let Some(web) = parked.web() {
         parked.emit("committed", web.page());
         parked.emit("finished", web.page());
+        parked.emit("tone", json!({ "rgb": web.page_color() }));
     }
     Some(parked)
 }
 
-pub fn register(components: &Components) {
-    if let Some(mtm) = MainThreadMarker::new() {
-        stores::prepare_builtin_rules(mtm);
-    }
-    crate::extpage::register(components);
-    components.register("tarn.webview", Rc::new(|context: ComponentContext| -> Box<dyn NativeComponent> { Box::new(TarnWebView(inner(context))) }));
-    components.register(
-        "tarn.miniwebview",
-        Rc::new(|context: ComponentContext| -> Box<dyn NativeComponent> { Box::new(crate::mini_window::MiniWebView::new(context)) }),
-    );
-}
-
-pub(crate) fn inner(context: ComponentContext) -> Rc<Inner> {
+pub(crate) fn inner(context: PageContext) -> Rc<Inner> {
     let mtm = MainThreadMarker::new().expect("components are made on the main thread");
     let inner = Rc::new_cyclic(|weak| Inner {
         mtm,
@@ -1023,8 +1430,12 @@ pub(crate) fn inner(context: ComponentContext) -> Rc<Inner> {
         root: crate::page_root::PageRoot::view(mtm, weak.clone()),
         props: RefCell::new(Props::default()),
         built: RefCell::new(None),
+        shown: RefCell::default(),
+        next: RefCell::default(),
+        settling: Cell::default(),
         old_levels: RefCell::new(None),
         keeps_level: Cell::new(false),
+        forced_dark: Cell::default(),
         safe_browsing_dirty: Cell::new(false),
         loaded_seq: Cell::new(0),
         scheduled: Cell::new(false),
@@ -1032,11 +1443,20 @@ pub(crate) fn inner(context: ComponentContext) -> Rc<Inner> {
         shell_load: RefCell::new(None),
         shell_file: Cell::new(false),
         opened_files: RefCell::default(),
-        opener: RefCell::new(None),
+        loads: RefCell::default(),
+        waiting: RefCell::default(),
+        wanted: RefCell::default(),
+        swiped: Cell::default(),
+        downloads_load: Cell::default(),
+        asked: RefCell::new(None),
         shell_history: Cell::new(false),
         resend_credit: Cell::new(false),
         find: Rc::default(),
         popups: RefCell::default(),
+        popup_notices: RefCell::default(),
+        download_notices: RefCell::default(),
+        main_load: Cell::new(None),
+        showed_page: Cell::new(false),
         downloads: RefCell::default(),
         zoom: Cell::new(1.0),
         pending: RefCell::new(HashMap::new()),

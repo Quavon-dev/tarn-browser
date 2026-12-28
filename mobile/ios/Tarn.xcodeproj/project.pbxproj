@@ -1,0 +1,88 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+		7A0000000000000000000001 = {isa = PBXProject; buildConfigurationList = 7A0000000000000000000002; developmentRegion = en; hasScannedForEncodings = 0; knownRegions = (en, Base); mainGroup = 7A0000000000000000000003; minimizedProjectReferenceProxies = 1; preferredProjectObjectVersion = 77; productRefGroup = 7A0000000000000000000004; projectDirPath = ""; projectRoot = ""; targets = (7A0000000000000000000005); };
+		7A0000000000000000000003 = {isa = PBXGroup; children = (7A0000000000000000000006, 7A0000000000000000000007, 7A0000000000000000000018, 7A0000000000000000000008, 7A0000000000000000000009, 7A0000000000000000000016, 7A000000000000000000001A, 7A0000000000000000000004); sourceTree = "<group>"; };
+		7A0000000000000000000004 = {isa = PBXGroup; children = (7A000000000000000000000A); name = Products; sourceTree = "<group>"; };
+		7A0000000000000000000006 = {isa = PBXFileSystemSynchronizedRootGroup; path = Tarn; sourceTree = "<group>"; };
+		7A0000000000000000000007 = {isa = PBXFileReference; lastKnownFileType = folder; name = icons; path = ../../crates/ui/icons; sourceTree = "<group>"; };
+		7A0000000000000000000018 = {isa = PBXFileReference; lastKnownFileType = folder; name = brands; path = ../../crates/ui/brands; sourceTree = "<group>"; };
+		7A0000000000000000000008 = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		7A0000000000000000000009 = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		7A0000000000000000000016 = {isa = PBXFileReference; lastKnownFileType = image.png; name = icon.png; path = ../app/assets/brand/icon.png; sourceTree = "<group>"; };
+		7A000000000000000000001A = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; name = AppIcon.icon; path = ../../packaging/AppIcon.icon; sourceTree = "<group>"; };
+		7A000000000000000000000A = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Tarn.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		7A0000000000000000000005 = {isa = PBXNativeTarget; buildConfigurationList = 7A000000000000000000000B; buildPhases = (7A000000000000000000000C, 7A000000000000000000000D, 7A000000000000000000000E, 7A000000000000000000000F); buildRules = (); dependencies = (); fileSystemSynchronizedGroups = (7A0000000000000000000006); name = Tarn; productName = Tarn; productReference = 7A000000000000000000000A; productType = "com.apple.product-type.application"; };
+		7A000000000000000000000C = {isa = PBXShellScriptBuildPhase; alwaysOutOfDate = 1; buildActionMask = 2147483647; files = (); inputPaths = (); name = "Build the shared core"; outputPaths = ("$(BUILT_PRODUCTS_DIR)/libtarn_mobile_ios.a"); runOnlyForDeploymentPostprocessing = 0; shellPath = /bin/sh; shellScript = "\"$SRCROOT/rust.sh\"\n"; };
+		7A000000000000000000000D = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		7A000000000000000000000E = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		7A000000000000000000000F = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (7A0000000000000000000010, 7A0000000000000000000019, 7A0000000000000000000011, 7A0000000000000000000017, 7A000000000000000000001B); runOnlyForDeploymentPostprocessing = 0; };
+		7A0000000000000000000010 = {isa = PBXBuildFile; fileRef = 7A0000000000000000000007; };
+		7A0000000000000000000019 = {isa = PBXBuildFile; fileRef = 7A0000000000000000000018; };
+		7A0000000000000000000011 = {isa = PBXBuildFile; fileRef = 7A0000000000000000000008; };
+		7A0000000000000000000017 = {isa = PBXBuildFile; fileRef = 7A0000000000000000000016; };
+		7A000000000000000000001B = {isa = PBXBuildFile; fileRef = 7A000000000000000000001A; };
+		7A0000000000000000000002 = {isa = XCConfigurationList; buildConfigurations = (7A0000000000000000000012, 7A0000000000000000000013); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		7A000000000000000000000B = {isa = XCConfigurationList; buildConfigurations = (7A0000000000000000000014, 7A0000000000000000000015); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		7A0000000000000000000012 = {isa = XCBuildConfiguration; name = Debug; buildSettings = {
+			ALWAYS_SEARCH_USER_PATHS = NO;
+			ARCHS = arm64;
+			CLANG_ENABLE_MODULES = YES;
+			DEBUG_INFORMATION_FORMAT = dwarf;
+			ENABLE_USER_SCRIPT_SANDBOXING = NO;
+			GCC_OPTIMIZATION_LEVEL = 0;
+			IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+			ONLY_ACTIVE_ARCH = YES;
+			SDKROOT = iphoneos;
+			SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			SWIFT_VERSION = 6.0;
+		}; };
+		7A0000000000000000000013 = {isa = XCBuildConfiguration; name = Release; buildSettings = {
+			ALWAYS_SEARCH_USER_PATHS = NO;
+			ARCHS = arm64;
+			CLANG_ENABLE_MODULES = YES;
+			DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+			ENABLE_USER_SCRIPT_SANDBOXING = NO;
+			IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+			SDKROOT = iphoneos;
+			SWIFT_COMPILATION_MODE = wholemodule;
+			SWIFT_VERSION = 6.0;
+			VALIDATE_PRODUCT = YES;
+		}; };
+		7A0000000000000000000014 = {isa = XCBuildConfiguration; name = Debug; buildSettings = {
+			CODE_SIGN_STYLE = Automatic;
+			CURRENT_PROJECT_VERSION = 12;
+			GENERATE_INFOPLIST_FILE = NO;
+			INFOPLIST_FILE = Info.plist;
+			MARKETING_VERSION = 0.3.0;
+			OTHER_LDFLAGS = ("-ltarn_mobile_ios", "-framework", WebKit, "-framework", EventKit, "-framework", CoreImage, "-framework", AVFoundation, "-framework", UniformTypeIdentifiers);
+			ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+			PRODUCT_BUNDLE_IDENTIFIER = de.quavon.tarn;
+			PRODUCT_NAME = "$(TARGET_NAME)";
+			SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+			SWIFT_OBJC_BRIDGING_HEADER = Tarn/Core/tarn.h;
+			SWIFT_TREAT_WARNINGS_AS_ERRORS = YES;
+			TARGETED_DEVICE_FAMILY = "1,2";
+		}; };
+		7A0000000000000000000015 = {isa = XCBuildConfiguration; name = Release; buildSettings = {
+			CODE_SIGN_STYLE = Automatic;
+			CURRENT_PROJECT_VERSION = 12;
+			GENERATE_INFOPLIST_FILE = NO;
+			INFOPLIST_FILE = Info.plist;
+			MARKETING_VERSION = 0.3.0;
+			OTHER_LDFLAGS = ("-ltarn_mobile_ios", "-framework", WebKit, "-framework", EventKit, "-framework", CoreImage, "-framework", AVFoundation, "-framework", UniformTypeIdentifiers);
+			ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+			PRODUCT_BUNDLE_IDENTIFIER = de.quavon.tarn;
+			PRODUCT_NAME = "$(TARGET_NAME)";
+			SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+			SWIFT_OBJC_BRIDGING_HEADER = Tarn/Core/tarn.h;
+			SWIFT_TREAT_WARNINGS_AS_ERRORS = YES;
+			TARGETED_DEVICE_FAMILY = "1,2";
+		}; };
+	};
+	rootObject = 7A0000000000000000000001;
+}

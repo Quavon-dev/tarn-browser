@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: The Tarn contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Instant;
 
@@ -32,6 +32,14 @@ const HEADER: f32 = 30.;
 const BUTTONS: f32 = 56.;
 const BUTTONS_GAP: f32 = 8.;
 const REST_INSET: f32 = 8.;
+fn pane_radius() -> f32 {
+    Theme::radius_sheet(16.)
+}
+const PILL: f32 = 32.;
+/// The room a floating pane's page keeps clear for the pill with its origin.
+const PILL_ROOM: f32 = 44.;
+/// How much further floating panes stand in from the window's edges and the sidebar.
+const FLOAT_INSET: f32 = 4.;
 /// The narrowest pane whose header names the host beside the title.
 const HOST_ROOM: f32 = 380.;
 
@@ -41,6 +49,10 @@ const HOST_ROOM: f32 = 380.;
 pub struct Shown {
     panes: Vec<TabKey>,
     rects: Rc<RefCell<Vec<split::Rect>>>,
+    /// The floating panes' pills and then a question's card, whose clicks are the shell's own.
+    pills: Rc<RefCell<Vec<split::Rect>>>,
+    /// A card over floating panes takes the clicks.
+    carded: Rc<Cell<bool>>,
     _clicks: Option<(engine::menu::EventMonitor, Task<()>)>,
     /// Where the panes on screen belong, a page outside a split filling the whole area.
     target: Vec<(TabKey, split::Share)>,
@@ -267,10 +279,14 @@ impl Browser {
     /// sees it.
     pub(crate) fn watch_split_clicks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (tx, mut rx) = mpsc::unbounded();
-        let rects = self.split_shown.rects.clone();
+        let (rects, pills, carded) = (self.split_shown.rects.clone(), self.split_shown.pills.clone(), self.split_shown.carded.clone());
         let Some(clicks) = self.host.as_ref().and_then(|h| {
             h.on_mouse_down(move |x, y| {
-                if let Some(ix) = split::pane_at(&rects.borrow(), x as f32, y as f32) {
+                let (x, y) = (x as f32, y as f32);
+                if carded.get() || split::pane_at(&pills.borrow(), x, y).is_some() {
+                    return;
+                }
+                if let Some(ix) = split::pane_at(&rects.borrow(), x, y) {
                     tx.unbounded_send(ix).ok();
                 }
             })
@@ -304,6 +320,9 @@ impl Browser {
                 view.set_visible(false);
             }
         }
+        self.split_shown.carded.set(self.panes_float() && (self.float.is_some() || self.inline_editing()));
+        self.split_shown.pills.borrow_mut().clear();
+        self.split_shown.pills.borrow_mut().resize(shown.len() + 1, (0., 0., 0., 0.));
         if shown.is_empty() || self.overlay_open() {
             self.split_shown.rects.borrow_mut().clear();
             for key in shown.iter().filter(|k| Some(**k) != focus) {
@@ -320,6 +339,11 @@ impl Browser {
         if !self.split_shown.moving() {
             self.split_shown.moving = None;
         }
+    }
+
+    /// Whether the split's pages lie under the shell's drawing, each with its origin on a pill over it.
+    pub(crate) fn panes_float(&self) -> bool {
+        Theme::liquid().is_some() && self.shown_split().is_some_and(|s| s.panes().iter().all(|k| self.views.get(k).is_none_or(|v| v.goes_beneath())))
     }
 
     /// Where the active page outside a split is drawn while it moves out of one.
@@ -349,6 +373,7 @@ pub fn render(b: &Browser, window: &Window, cx: &mut Context<Browser>) -> Option
         .collect();
     let grips: Vec<AnyElement> = if moving { Vec::new() } else { split.dividers().into_iter().map(|(divider, line)| grip(divider, line, cx)).collect() };
     let area = area()
+        .when(b.panes_float(), |d| d.m(px(FLOAT_INSET - GAP / 2.)))
         .id("split")
         .on_drag_move(cx.listener(|b, e: &DragMoveEvent<DividerDrag>, _, cx| {
             let (at, size) = (e.event.position - e.bounds.origin, e.bounds.size);
@@ -406,14 +431,54 @@ fn grip(divider: Divider, (x, y, w, h): split::Share, cx: &mut Context<Browser>)
         .into_any_element()
 }
 
+/// A pane's origin, which the floating chrome shows on every pane, in the fixed security colours.
+fn origin_label(b: &Browser, ix: usize, key: TabKey, url: Url) -> Div {
+    let excepted = b.cert_excepted(key, &url);
+    let mut site = crate::toolbar::site_of(Some(url));
+    site.insecure |= excepted;
+    let room = b.split_shown.rects.borrow().get(ix).map_or(0., |r| r.2 - 60.);
+    let (lead, host, color) = crate::toolbar::address_parts(&site, Some(room));
+    let host = crate::toolbar::tail_first(div(), host, color);
+    div().flex_auto().min_w_0().flex().items_center().gap_1p5().font_family(ui::theme::SYSTEM_FONT).children(lead).child(host)
+}
+
+/// A tab dropped on `el` joins the pane `key`.
+fn drops<E: InteractiveElement>(el: E, splits: &Rc<split::Splits<TabKey>>, key: TabKey, cx: &mut Context<Browser>) -> E {
+    let splits = splits.clone();
+    el.drag_over::<DraggedTab>(move |s, dragged, _, _| if splits.drop_label(key, dragged.key).is_some() { s.border_color(Theme::accent()) } else { s })
+        .on_drop(cx.listener(move |b, dragged: &DraggedTab, window, cx| b.drop_on_pane(key, dragged.key, window, cx)))
+}
+
+/// Keeps a click on the question's card from focusing the pane beneath it.
+pub(crate) fn card_area(b: &Browser) -> impl IntoElement {
+    pill_area(b.split_shown.pills.clone(), b.split_shown.panes.len())
+}
+
+fn pill_area(pills: Rc<RefCell<Vec<split::Rect>>>, ix: usize) -> impl IntoElement {
+    canvas(
+        move |bounds, _, _| {
+            if let Some(pill) = pills.borrow_mut().get_mut(ix) {
+                *pill = (bounds.origin.x.into(), bounds.origin.y.into(), bounds.size.width.into(), bounds.size.height.into());
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .inset_0()
+}
+
 /// One pane's card: its header, then the page. A web view is a native view above GPUI, so the
 /// header has a height of its own and the page starts below it.
 /// `share`: the pane's fraction of the split's width, when it may keep its width during a slide.
 fn pane(b: &Browser, splits: &Rc<split::Splits<TabKey>>, ix: usize, key: TabKey, roomy: bool, share: Option<f32>, cx: &mut Context<Browser>) -> Div {
     let focused = b.model.active == Some(key);
+    let glass = Theme::floats();
+    let floats = b.panes_float();
     let tab = b.model.tab(key);
     let title: SharedString = tab.map(crate::tabs::display_title).unwrap_or_default().into();
-    let host = b.tab_url(key).and_then(|u| Url::parse(&u).ok()).map(|u| browser_core::command::address(&u).0).filter(|_| roomy);
+    let url = b.tab_url(key).and_then(|u| Url::parse(&u).ok());
+    let host = url.as_ref().map(|u| browser_core::command::address(u).0).filter(|_| roomy && !glass);
+    let origin = url.filter(|_| glass).map(|u| origin_label(b, ix, key, u));
     let keys = |action: &dyn gpui::Action| focused.then(|| SharedString::from(crate::shortcuts::keys(action, cx)));
     // Hidden at rest so the title and host keep the width; on hover they slide aside for the buttons.
     let shown = b.pane_hovered == Some(key);
@@ -437,21 +502,33 @@ fn pane(b: &Browser, splits: &Rc<split::Splits<TabKey>>, ix: usize, key: TabKey,
     let header = div()
         .id(("pane-header", ix))
         .relative()
-        .h(px(HEADER))
         .flex_none()
-        .pl_2p5()
-        .pr_0p5()
         .flex()
         .items_center()
         .gap_2()
-        .rounded_t(px((Theme::radius_page() - 1.).max(0.)))
-        .border_b_1()
-        .border_color(Theme::hairline())
-        .text_color(if focused { Theme::text() } else { Theme::muted() })
-        .when(focused, |d| d.bg(Theme::accent_soft()).font_weight(FontWeight::MEDIUM))
+        .map(|d| match floats {
+            true => ui::glass::over_page_layer(true, || {
+                crate::toolbar::secure_field(d.h(px(PILL)).max_w_full().occlude().pl_3().pr_1p5().rounded(px(PILL / 2.)), PILL / 2.)
+            })
+            .child(pill_area(b.split_shown.pills.clone(), ix))
+            .font_weight(FontWeight::MEDIUM)
+            .child(icon(Icon::Shield, 14., ui::theme::Secure::text())),
+            false => d
+                .h(px(HEADER))
+                .pl_2p5()
+                .pr_0p5()
+                .rounded_t(px((Theme::radius_page() - 1.).max(0.)))
+                .border_b_1()
+                .border_color(Theme::hairline())
+                .text_color(if focused { Theme::text() } else { Theme::muted() })
+                .when(focused, |d| d.bg(Theme::accent_soft()).font_weight(FontWeight::MEDIUM))
+                .children(tab.map(|t| crate::sidebar::site_icon(b, &t.url, 14.))),
+        })
         .cursor_pointer()
-        .children(tab.map(|t| crate::sidebar::site_icon(b, &t.url, 14.)))
-        .child(div().flex_1().one_line(title.clone()))
+        .map(|d| match origin {
+            Some(origin) => d.child(origin),
+            None => d.child(div().flex_1().one_line(title.clone())),
+        })
         .children(host.map(|host| crate::toolbar::tail_first(div().flex_none().max_w(relative(0.4)).text_size(px(TEXT_SMALL)), host, Theme::faint())))
         .child(transition(("pane-buttons", ix), shown as u8 as f32, SLIDE_TO, buttons, |d, t| {
             d.w(px(BUTTONS * t)).ml(px(-BUTTONS_GAP * (1. - t))).mr(px(REST_INSET * (1. - t))).opacity(t)
@@ -473,6 +550,7 @@ fn pane(b: &Browser, splits: &Rc<split::Splits<TabKey>>, ix: usize, key: TabKey,
     let slide = share.and_then(|share| b.sidebar_slide().map(|(shown, full)| (shown, full * share)));
     let held = b.sidebar_held.clone();
     let alpha = b.split_shown.shown(key);
+    let open = floats && !covered && !b.inline_editing() && b.float.is_none();
     let page = canvas(
         move |bounds, window, _| {
             let (x, y) = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
@@ -486,15 +564,25 @@ fn pane(b: &Browser, splits: &Rc<split::Splits<TabKey>>, ix: usize, key: TabKey,
             }
             let Some(view) = &view else { return };
             view.set_alpha(alpha.into());
+            view.set_corner_radius(if floats { pane_radius().into() } else { crate::browser::page_corner() });
             // The pane draws a page the gate stopped, and JSON, itself; the web view stays out of sight.
             if covered {
                 view.set_frame(0., 0., 0., 0.);
             } else {
                 let w = crate::content::held_width(&held, view, w, slide);
-                view.set_frame(x.into(), y.into(), w.into(), h.into());
+                match floats {
+                    true => view.set_pane_frame(x.into(), y.into(), w.into(), h.into(), PILL_ROOM.into()),
+                    false => view.set_frame(x.into(), y.into(), w.into(), h.into()),
+                }
             }
         },
-        |_, _, _, _| {},
+        move |mut bounds, _, window, _| {
+            if open {
+                bounds.origin.y += px(PILL_ROOM);
+                bounds.size.height -= px(PILL_ROOM);
+                window.show_page_layer(bounds);
+            }
+        },
     )
     .absolute()
     .size_full();
@@ -504,9 +592,10 @@ fn pane(b: &Browser, splits: &Rc<split::Splits<TabKey>>, ix: usize, key: TabKey,
         .min_h_0()
         .flex()
         .flex_col()
+        .when(floats && covered, |d| d.pt(px(PILL_ROOM)))
         .child(page)
         .children(match (blocked, json) {
-            (Some(blocked), _) => Some(crate::blocking::render_blocked(blocked, cx)),
+            (Some(blocked), _) => Some(crate::blocking::render_blocked(b, blocked, cx)),
             _ if cert.is_some() => cert,
             (None, Some(json)) => Some(crate::devtools::render(key, json, cx)),
             (None, None) => None,
@@ -516,17 +605,27 @@ fn pane(b: &Browser, splits: &Rc<split::Splits<TabKey>>, ix: usize, key: TabKey,
         .when(warned && !focused, |d| {
             d.child(div().id(("pane-cover", ix)).absolute().inset_0().occlude().on_click(cx.listener(move |b, _, window, cx| b.switch_to(key, window, cx))))
         });
-    div()
-        .size_full()
-        .flex()
-        .flex_col()
+    let card = div().size_full().flex().flex_col();
+    if floats {
+        let ring = drops(div().absolute().inset_0().rounded(px(pane_radius())), &splits, key, cx);
+        return card
+            .relative()
+            .rounded(px(pane_radius()))
+            .when(covered || !b.views.contains_key(&key), |d| d.bg(Theme::page()))
+            .child(body)
+            .child(if focused {
+                ring.inset(px(-2.5)).rounded(px(pane_radius() + 2.5)).border(px(2.5)).border_color(Theme::accent())
+            } else {
+                ring.border_1().border_color(Theme::hairline())
+            })
+            .child(div().absolute().top(px(10.)).left(px(12.)).right(px(12.)).flex().justify_center().child(drops(header, &splits, key, cx)));
+    }
+    drops(card, &splits, key, cx)
         .rounded(px(Theme::radius_page()))
         .bg(Theme::page())
         .border_1()
         .border_color(if focused { Theme::accent() } else { Theme::hairline() })
         .shadow(Elevation::Page.shadow())
-        .drag_over::<DraggedTab>(move |s, dragged, _, _| if splits.drop_label(key, dragged.key).is_some() { s.border_color(Theme::accent()) } else { s })
-        .on_drop(cx.listener(move |b, dragged: &DraggedTab, window, cx| b.drop_on_pane(key, dragged.key, window, cx)))
         .child(header)
         .child(body)
 }

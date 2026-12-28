@@ -11,6 +11,17 @@ use crate::text::is_bidi;
 use crate::theme::ThemeRef;
 
 pub const MAX_NAME: usize = 48;
+/// Profile colours, stored by name in `Profile.color`.
+pub const PROFILE_COLORS: [(&str, u32); 8] = [
+    ("graphite", 0x8e8e93),
+    ("green", 0x30d158),
+    ("blue", 0x0a84ff),
+    ("indigo", 0x5e5ce6),
+    ("orange", 0xff9f0a),
+    ("pink", 0xff375f),
+    ("red", 0xff453a),
+    ("vermilion", 0xff6a3d),
+];
 pub const DEFAULT_PROFILE_COLOR: &str = "blue";
 pub const DEFAULT_SPACE_ICON: &str = "house";
 /// The switch that gives a space cookies and site data of its own, and what it says under itself.
@@ -18,8 +29,10 @@ pub const SEPARATE: &str = "Keep this space's sign-ins separate";
 pub const SEPARATE_NOTE: &str = if cfg!(target_os = "macos") {
     "Sites here start signed out and keep cookies and site data of their own, so you can use another account. Permissions, certificate exceptions, hidden elements and Shield choices stay the profile's, and extensions use the profile's sign-ins; pages open in WebKit and Safari extensions do not run."
 } else {
-    "Sites here start signed out and keep cookies and site data of their own, so you can use another account. Permissions, certificate exceptions, hidden elements and Shield choices stay the profile's, and extensions use the profile's sign-ins."
+    SEPARATE_ONE_ENGINE
 };
+/// The same on a client with one engine.
+pub const SEPARATE_ONE_ENGINE: &str = "Sites here start signed out and keep cookies and site data of their own, so you can use another account. Permissions, certificate exceptions, hidden elements and Shield choices stay the profile's, and extensions use the profile's sign-ins.";
 pub const NEW_SPACE_NOTE: &str =
     "A space keeps its own tabs, pinned tabs and folders; spaces of one profile share its history and, unless you keep them separate, its logins and cookies.";
 /// What the mark beside such a space's name says.
@@ -126,6 +139,11 @@ pub struct SpaceDraft {
     pub store: Option<String>,
     pub profile_name: String,
     pub profile_color: String,
+    /// What a new profile starts with: its Shield level, its search engine as an index into
+    /// `ENGINES`, and the profile whose website data it uses, `None` for its own.
+    pub level: ShieldLevel,
+    pub engine: usize,
+    pub share: Option<Id>,
 }
 
 #[derive(Debug)]
@@ -150,6 +168,9 @@ impl SpaceDraft {
             store: None,
             profile_name: String::new(),
             profile_color: DEFAULT_PROFILE_COLOR.into(),
+            level: ShieldLevel::Standard,
+            engine: 0,
+            share: None,
         }
     }
 
@@ -167,6 +188,9 @@ impl SpaceDraft {
             store: space.space.data_store_uuid.clone(),
             profile_name: String::new(),
             profile_color: String::new(),
+            level: ShieldLevel::Standard,
+            engine: 0,
+            share: None,
         }
     }
 
@@ -254,9 +278,9 @@ impl SpaceDraft {
                 let profile = NewProfile {
                     name: &profile_name,
                     color: &self.profile_color,
-                    level: ShieldLevel::Standard,
-                    engine: crate::command::ENGINES[0].name,
-                    share: None,
+                    level: self.level,
+                    engine: crate::command::ENGINES.get(self.engine).unwrap_or(&crate::command::ENGINES[0]).name,
+                    share: self.share,
                     space: [&name, &color, &self.icon],
                 };
                 disk.batch(|disk| {
@@ -530,6 +554,16 @@ mod tests {
         assert_eq!(work.shield_level, shield::ShieldLevel::Standard);
         assert_eq!(disk.setting(&crate::command::engine_key(false, work.id)).unwrap().as_deref(), Some(crate::command::ENGINES[0].name));
         assert_eq!(disk.setting(&crate::shared_key(work.id)).unwrap().as_deref(), Some(""), "a new profile keeps its own website data, as on macOS");
+
+        let profiles = disk.profiles().unwrap();
+        let mut both = SpaceDraft { profile: None, profile_name: "Both".into(), name: "Both".into(), ..SpaceDraft::new(&refs(&disk), None, &profiles) };
+        (both.level, both.engine, both.share) = (shield::ShieldLevel::Strict, 2, Some(home.id));
+        both.save(&disk, &disk, &refs(&disk), &profiles).unwrap();
+        let mut both = disk.profiles().unwrap().into_iter().find(|p| p.name == "Both").unwrap();
+        assert_eq!(both.shield_level, shield::ShieldLevel::Strict);
+        assert_eq!(disk.setting(&crate::command::engine_key(false, both.id)).unwrap().as_deref(), Some(crate::command::ENGINES[2].name));
+        crate::share_store(&disk, &mut both);
+        assert_eq!(both.data_store_uuid, "uuid", "it uses the website data of the profile picked");
     }
 
     #[test]

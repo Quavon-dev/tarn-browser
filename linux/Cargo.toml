@@ -8,6 +8,8 @@ rust-version = "1.97"
 description = "Tarn web browser for Linux (Native Shell and WebKitGTK 6.0)"
 
 [workspace]
+members = ["webkit"]
+default-members = [".", "webkit"]
 
 [[bin]]
 name = "tarn"
@@ -20,6 +22,7 @@ devkit = { path = "../crates/devkit" }
 engine = { path = "../crates/engine" }
 shield = { path = "../crates/shield" }
 store = { path = "../crates/store" }
+tarn-webkit = { path = "webkit" }
 tarn-nsh-shared = { path = "../nsh-shared" }
 nsh-core = { version = "=0.11.0", features = ["svg"] }
 nsh-base = "=0.11.0"
@@ -30,7 +33,6 @@ serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
 url = "=2.5.9"
 uuid = { version = "1", features = ["v4"] }
-xattr = "=1.7.0"
 futures-channel = "=0.3.34"
 futures-util = { version = "=0.3.34", default-features = false }
 

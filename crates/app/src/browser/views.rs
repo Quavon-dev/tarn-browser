@@ -192,13 +192,19 @@ impl Browser {
         (generation, Rc::new(move |event| drop(events.unbounded_send(Msg::Peek(generation, event)))))
     }
 
+    /// The profile `key`'s view belongs to, also for a tab of a space the window does not show.
+    #[cfg(feature = "chromium")]
+    fn view_profile(&self, key: TabKey) -> Option<(bool, Id)> {
+        self.profile_of(key).map(|profile| (key.private, profile)).or_else(|| self.model.profile())
+    }
+
     #[cfg(feature = "chromium")]
     pub(crate) fn web_engine_for(&mut self, key: TabKey, url: &str) -> WebEngine {
         if self.space_store(key).is_some() {
             return WebEngine::WebKit;
         }
-        let tab = self.model.tab(key).and_then(|t| t.web_engine);
-        let Some((private, profile_id)) = self.model.profile().filter(|_| self.model.agent_profile.is_none()) else { return WebEngine::WebKit };
+        let tab = self.model.tab(key).cloned().or_else(|| self.store(key.private).tab(key.id).ok()).and_then(|t| t.web_engine);
+        let Some((private, profile_id)) = self.view_profile(key).filter(|_| self.model.agent_profile.is_none()) else { return WebEngine::WebKit };
         self.web_engine_in(private, profile_id, tab, Url::parse(url).ok().as_ref())
     }
 
@@ -265,7 +271,7 @@ impl Browser {
             .and_then(|rt| WebView::chromium(&host, rt.data(), &data_dir().join("Chromium"), &rt.own_store, developer || rt.profile.is_dev, sink.clone()));
         #[cfg(feature = "chromium")]
         if wants_chromium && chromium.is_none() && engine::chromium::failed() && !CHROMIUM_FAILURE_SHOWN.swap(true, std::sync::atomic::Ordering::Relaxed) {
-            self.notify_offer(key, "Chromium could not start, so this tab is open in WebKit.".to_owned(), None);
+            self.notify_ahead(key, "Chromium could not start, so this tab is open in WebKit.".to_owned());
         }
         #[cfg(not(feature = "chromium"))]
         let chromium = None;
@@ -281,7 +287,7 @@ impl Browser {
             }
             let ageing = browser_core::staleness::Staleness::Ageing;
             if self.core.chromium_staleness.get() == ageing && self.pages.get(&key).is_none_or(|p| p.notice.is_none()) {
-                self.notify_offer(key, ageing.message().to_owned(), None);
+                self.notify_ahead(key, ageing.message().to_owned());
             }
         }
         let view = Rc::new(match chromium {
@@ -289,7 +295,7 @@ impl Browser {
             None => self.web_view(&host, (private, profile_id, store.as_deref()), url, sink)?,
         });
         view.set_corner_radius(page_corner());
-        view.set_dark(!ui::theme::Theme::is_light());
+        view.set_dark(crate::themes::pages_dark());
         self.view_prefs(key, &view, cx);
         crate::agent::gate_view(key, &view, cx);
         self.views.insert(key, view.clone());
@@ -344,7 +350,7 @@ impl Browser {
         front: bool,
         cx: &mut Context<Self>,
     ) {
-        let here = self.model.current_space().is_some_and(|s| (s.private, s.space.profile_id) == (private, profile_id));
+        let here = self.model.profile() == Some((private, profile_id));
         let mark = if cfg!(windows) { "the mark of the web" } else { "macOS quarantine" };
         let (tone, text) = match result {
             Ok((path, quarantined)) => {
@@ -358,6 +364,15 @@ impl Browser {
         } else if here && front {
             let reveal = result.as_ref().ok().map(|(path, _)| crate::toast::Action::Reveal(path.clone()));
             self.show_tab_toast(tone, text, reveal, (private, profile_id), cx);
+        }
+    }
+
+    /// Tells the window in front that a download started saving.
+    pub(crate) fn notify_download_started(&mut self, owner: (bool, Id), path: &std::path::Path, front: bool, cx: &mut Context<Self>) {
+        if front && self.model.profile() == Some(owner) {
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let (tone, text) = browser_core::toast::started(&name);
+            self.show_tab_toast(tone, text, None, owner, cx);
         }
     }
 
@@ -378,7 +393,7 @@ impl Browser {
         if self.model.tab(key).is_none() {
             return;
         }
-        self.forget_setup_resume();
+        self.leave_setup();
         let switched = self.model.active != Some(key);
         let _span = switched.then(|| engine::startup::span(engine::startup::TAB_SWITCH)).flatten();
         if switched {
@@ -431,6 +446,9 @@ impl Browser {
             self.find_after_load = None;
         }
         let view = self.wake(key, cx);
+        if self.model.active != Some(key) {
+            self.float = None;
+        }
         self.model.active = Some(key);
         if switched && self.find_open && self.active_dev_page().is_none() && !self.reader_shown() {
             if loads || self.pages.get(&key).is_some_and(|p| p.loading) {
@@ -461,7 +479,7 @@ impl Browser {
             }
         }
         self.model.touch(&self.core, key, now());
-        if !self.overlay_open() {
+        if !self.covered() {
             self.focus_content(window, cx);
         }
         if switched {
@@ -481,15 +499,14 @@ impl Browser {
         }
         let tab = self.model.tab(key).cloned()?;
         self.create_view(key, &tab.url, cx).inspect(|view| {
-            let restorable = self.level_for(&tab.url).policy().save_interaction_state;
-            let saved = self.store(key.private).interaction_state(key.id).ok().flatten();
+            let saved = browser_core::tabs::kept_page_state(&self.core, key, self.level_for(&tab.url));
             // Windows saves Tarn's own format; anything else loads the tab's page instead.
             let ours = |state: &&[u8]| !cfg!(windows) || engine::view_policy::SavedHistory::from_bytes(state).is_some();
             let url = Url::parse(&tab.url).ok();
             // A restored history is never an Open File (S6), so an opened file loads afresh.
             let opened = url.as_ref().is_some_and(|u| self.opened_file(key, u));
-            match saved.as_deref().filter(|state| !opened && restorable && !view.is_chromium() && ours(state)) {
-                Some(state) => view.restore_interaction_state(state),
+            match saved.as_deref().filter(|state| !opened && !view.is_chromium() && ours(state)) {
+                Some(state) => view.restore_interaction_state(state, url.as_ref()),
                 None => {
                     if let Some(url) = url {
                         self.load_tab_url(key, view, url);
@@ -504,11 +521,14 @@ impl Browser {
     }
 
     pub(super) fn load_tab_url(&self, key: TabKey, view: &WebView, url: Url) {
+        let opened = self.opened_file(key, &url);
+        if let Some(message) = nav_policy::tab_refused(&url, opened) {
+            let Some(generation) = self.view_generation.get(&key) else { return };
+            self.events.unbounded_send(Msg::Tab(key, *generation, Event::Blocked { message, url, category: None })).ok();
+            return;
+        }
         match self.link_loads.get(&key) {
-            _ if self.opened_file(key, &url) => view.load_file(&url),
-            // Says why a file tab no Open File vouches for stays empty.
-            _ if url.scheme() == "file" => view.load(&url),
-            _ if nav_policy::decide(&url, Source::Sync) != Decision::Allow => {}
+            _ if opened => view.load_file(&url),
             Some(from) => view.load_link(&url, from.as_ref()),
             None => view.load(&url),
         }
@@ -518,9 +538,8 @@ impl Browser {
     pub(super) fn save_state(&self, key: TabKey) {
         let Some(view) = self.views.get(&key) else { return };
         let url = view.url().map(String::from).unwrap_or_default();
-        let kept = self.level_for_tab(key, &url).policy().save_interaction_state && !self.left_store(key);
-        let state = kept.then(|| view.interaction_state()).flatten();
-        self.store(key.private).set_interaction_state(key.id, state.as_deref()).ok();
+        let state = || (!self.left_store(key)).then(|| view.interaction_state()).flatten();
+        browser_core::tabs::keep_page_state(&self.core, key, self.level_for_tab(key, &url), state);
     }
 
     /// Whether `key` still shows the view a request was sent to; tab ids are reused after a close.
@@ -649,14 +668,18 @@ impl Browser {
     /// Unloads a pinned tab, or closes an unpinned one and returns what reopening it needs. The
     /// caller reloads the space and picks the next active tab.
     pub(super) fn close_one(&mut self, key: TabKey, cx: &mut Context<Self>) -> Option<ClosedTab> {
-        let tab = self.model.tab(key).cloned()?;
+        let listed = self.model.tab(key).cloned();
+        let here = listed.is_some();
+        let tab = listed.or_else(|| self.store(key.private).tab(key.id).ok())?;
         self.splits.leave(key);
         if tab.kind != TabKind::Ephemeral {
             self.hibernate(key, cx);
             return None;
         }
         let closed = self.closed_tab(&tab, key);
-        self.tab_leaving(&tab, cx);
+        if here {
+            self.tab_leaving(&tab, cx);
+        }
         if !key.private {
             self.core.tarn.borrow().send(crate::tarn_ext::Msg::TabClosed(key.id as u64));
         }
@@ -754,6 +777,9 @@ impl Browser {
             return;
         }
         let _span = (ix != self.model.space_ix).then(|| engine::startup::span(engine::startup::SPACE_SWITCH)).flatten();
+        if ix != self.model.space_ix {
+            self.leave_setup();
+        }
         self.commit_rename(cx);
         self.hide_hover_card(cx);
         self.tab_switcher = None;

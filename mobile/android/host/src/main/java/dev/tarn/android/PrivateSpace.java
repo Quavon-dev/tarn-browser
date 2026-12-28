@@ -7,11 +7,6 @@ import android.app.ActivityManager;
 import android.content.Context;
 import android.content.Intent;
 import android.util.Log;
-import android.view.View;
-import android.view.ViewGroup;
-import android.view.inputmethod.EditorInfo;
-import android.view.inputmethod.InputMethodManager;
-import android.widget.EditText;
 
 import java.io.File;
 import java.io.IOException;
@@ -21,13 +16,16 @@ import java.security.SecureRandom;
 import java.util.List;
 import java.util.regex.Pattern;
 
-final class PrivateSpace {
+public final class PrivateSpace {
     static final String EXTRA_SESSION = "dev.tarn.android.session";
     private static final String LOOKS_FILE = "looks.json";
     private static final String TAG = "tarn";
     private static final Pattern SESSION = Pattern.compile("^[0-9a-f]{32}$");
     private static final String PROCESS_SUFFIX = ":private";
     private static final String ORIGIN_VISITS = "shared_prefs/AwOriginVisitLoggerPrefs.xml";
+
+    private static final String PICKED = "picked";
+    private static final String PICKED_PRIVATELY = PICKED + "-private-";
 
     private PrivateSpace() {}
 
@@ -104,15 +102,34 @@ final class PrivateSpace {
     }
 
     static int sweep(Context context, boolean originVisits) {
-        int count = deleteTree(root(context)) + deleteTree(tokens(context));
+        int count = deleteTree(root(context)) + deleteTree(tokens(context)) + sweepCopies(context, PICKED_PRIVATELY);
         if (originVisits && new File(context.getDataDir(), ORIGIN_VISITS).delete()) count++;
         Hooks.log("private sweep removed " + count + " files");
         return count;
     }
 
+    /** Copies of files the user picked or opened that the core never got to read and delete. */
+    static void sweepCopies(Context context) {
+        sweepCopies(context, PICKED);
+        deleteTree(new File(context.getCacheDir(), BrowserActivity.OPENED));
+    }
+
+    private static int sweepCopies(Context context, String prefix) {
+        File[] left = context.getCacheDir().listFiles((dir, name) -> name.startsWith(prefix));
+        int count = 0;
+        if (left != null) for (File copy : left) count += deleteTree(copy);
+        return count;
+    }
+
+    /** An empty file for a copy of one the user picks; one of a private session goes with it if the core never deletes it. */
+    public static File pickedCopy(Context context) throws IOException {
+        String session = Host.privateSession;
+        return File.createTempFile(session == null ? PICKED : PICKED_PRIVATELY + session, null, context.getCacheDir());
+    }
+
     static int sweepSession(Context context, String session) {
         if (!valid(session)) return 0;
-        int count = deleteTree(sessionDir(context, session)) + deleteTree(new File(tokens(context), session));
+        int count = deleteTree(sessionDir(context, session)) + deleteTree(new File(tokens(context), session)) + sweepCopies(context, PICKED_PRIVATELY + session);
         Hooks.log("private session swept, " + count + " files");
         return count;
     }
@@ -126,19 +143,5 @@ final class PrivateSpace {
         }
         if (file.exists() && file.delete()) count++;
         return count;
-    }
-
-    static void noPersonalizedLearning(View view) {
-        if (view instanceof EditText edit) {
-            int options = edit.getImeOptions();
-            if ((options & EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) == 0) {
-                edit.setImeOptions(options | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
-                if (edit.hasFocus()) {
-                    edit.getContext().getSystemService(InputMethodManager.class).restartInput(edit);
-                }
-            }
-        } else if (view instanceof ViewGroup group) {
-            for (int i = 0; i < group.getChildCount(); i++) noPersonalizedLearning(group.getChildAt(i));
-        }
     }
 }

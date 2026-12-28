@@ -15,7 +15,7 @@ struct Looks(Ui);
 impl Host for Looks {
     type Transport = crate::platform::Transport;
     fn transport() -> crate::platform::Transport {
-        crate::platform::Transport
+        Default::default()
     }
     fn catalog_dir(self) -> PathBuf {
         SHELL.with(|s| s.borrow().as_ref().map(|s| s.themes.catalog_dir.clone())).unwrap_or_else(|| std::env::temp_dir().join("tarn-catalog-themes"))

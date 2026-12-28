@@ -284,6 +284,19 @@ pub(crate) fn reconcile(profile: Id, cx: &mut App) {
     rebind_commands(&core, cx);
 }
 
+/// Stops the installs of a profile that is emptied or deleted and closes their pages;
+/// `extensions::verify` reads them again where the profile goes on.
+pub(crate) fn stop_all(core: &Rc<AppCore>, profile: Id, cx: &mut App) {
+    let (effects, paths) = core.tarn.borrow_mut().rt.stop_all(profile, &core.disk);
+    core.extensions.borrow_mut().unverify(&paths);
+    let core = core.clone();
+    cx.defer(move |cx| {
+        run(&core, effects, cx);
+        sync_views(&core, profile, cx);
+        rebind_commands(&core, cx);
+    });
+}
+
 /// Every view of the profile in every window gets the running installs' scripts and loses the others.
 fn sync_views(core: &Rc<AppCore>, profile: Id, cx: &mut App) {
     let (scripts, dropped) = {
@@ -587,13 +600,14 @@ pub(crate) fn on_msg(msg: Msg, cx: &mut App) {
     }
 }
 
-/// The profile's Shield level changed: at Lockdown its extension pages and sign-in window close.
+/// The profile's or a site's Shield level changed: at Lockdown the profile's extension pages and
+/// sign-in window close, at any level the pages that lose a server they could reach.
 pub(crate) fn level_changed(core: &Rc<AppCore>, profile: Id, cx: &mut App) {
     let policy = policy(core, profile);
     if policy.level == ShieldLevel::Lockdown {
         crate::shared::each(cx, |b, _, cx| b.close_auth_of(profile, cx));
     }
-    let effects = core.tarn.borrow_mut().rt.level_changed(profile, &policy);
+    let effects = core.tarn.borrow_mut().rt.level_changed(profile, &policy, &core.disk);
     run(core, effects, cx);
     refresh_servers(core, profile, None);
 }
@@ -754,7 +768,7 @@ pub(crate) fn side_panel(b: &mut Browser, window: &gpui::Window, cx: &mut gpui::
         return None;
     }
     let width = browser_core::layout::side_panel_width(b.side_panel_width, f32::from(window.viewport_size().width));
-    let margin = crate::sidebar::SIDEBAR_MARGIN;
+    let margin = crate::sidebar::inset();
     let header = div()
         .h(px(crate::sidebar::HEADER_HEIGHT))
         .flex_none()
@@ -771,7 +785,7 @@ pub(crate) fn side_panel(b: &mut Browser, window: &gpui::Window, cx: &mut gpui::
                     cx.notify();
                 })),
         );
-    let (core, host, covered) = (b.core.clone(), b.host.clone()?, b.card_open());
+    let (core, host, covered) = (b.core.clone(), b.host.clone()?, b.card_open() || b.float.is_some());
     let page = gpui::canvas(
         move |bounds, _, _| {
             let frame = (

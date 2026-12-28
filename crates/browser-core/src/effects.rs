@@ -357,14 +357,14 @@ fn particles(effect: Effect, width: f32, height: f32, corner: f32, t: f32) -> Ve
                     (0..n).map(move |j| {
                         let along = (j as f32 + 0.5) / n as f32;
                         let wave = (along * TAU * (1.1 + 0.35 * b) + t * (0.45 + 0.15 * b) + b * 2.1).sin();
-                        let ray = 0.5 + 0.5 * (along * 23. - t * (1.1 + 0.3 * b) + b).sin();
+                        let ray = 0.7 + 0.3 * (along * 23. - t * (1.1 + 0.3 * b) + b).sin();
                         let ends = (along * std::f32::consts::PI).sin().sqrt();
                         Particle {
                             x: along * width,
-                            y: -rise * (0.2 + 0.26 * b + 0.16 * wave),
-                            radius: height * (0.26 + 0.12 * ray),
-                            alpha: (0.08 + 0.14 * ray) * ends,
-                            heat: (0.3 * b + 0.25 * ray).min(1.),
+                            y: -rise * (0.12 + 0.2 * b + 0.1 * wave),
+                            radius: height * (0.3 + 0.08 * ray),
+                            alpha: (0.06 + 0.16 * ray) * ends * (1. - 0.25 * b),
+                            heat: 0.1 * b + 0.1 * ray,
                             glint: 0.,
                         }
                     })
@@ -510,6 +510,7 @@ mod tests {
         assert_eq!(a.len() % AURORA_BANDS, 0);
         let band = &a[..a.len() / AURORA_BANDS];
         let brightest = band.iter().map(|p| p.alpha).fold(0., f32::max);
+        assert!(a.iter().all(|p| p.heat < 0.35), "the curtains keep the effect's colour");
         assert!(band[0].alpha < brightest * 0.3 && band[band.len() - 1].alpha < brightest * 0.3, "ends fade");
         let b = particles(Effect::Aurora, 600., 50., 16., 3.);
         assert!(a.iter().zip(&b).filter(|(a, b)| (a.y - b.y).abs() > 0.5).count() > a.len() / 2, "the curtains wave");

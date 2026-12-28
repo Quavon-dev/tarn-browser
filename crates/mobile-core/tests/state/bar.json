@@ -1,0 +1,31 @@
+{
+  "atEnd": false,
+  "back": true,
+  "beside": {
+    "next": null,
+    "previous": null
+  },
+  "burner": true,
+  "folded": false,
+  "forward": false,
+  "glass": false,
+  "host": "news.a.test",
+  "label": "Address: news.a.test",
+  "leftHanded": false,
+  "loading": false,
+  "mode": null,
+  "plus": true,
+  "share": true,
+  "shield": {
+    "glyph": "shield",
+    "label": "Shield: Standard",
+    "tint": "muted"
+  },
+  "shortHost": "news.a.test",
+  "shrinks": true,
+  "swipes": true,
+  "tabs": 1,
+  "tabsLabel": "Tabs, 1 open",
+  "tip": null,
+  "warning": null
+}

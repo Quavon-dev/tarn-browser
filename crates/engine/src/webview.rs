@@ -1,21 +1,23 @@
 // SPDX-FileCopyrightText: The Tarn contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use std::cell::Cell;
+use std::cell::{Cell, OnceCell};
 use std::rc::Rc;
 
 use block2::RcBlock;
 use objc2::rc::{Retained, Weak};
-use objc2::runtime::NSObjectProtocol;
-use objc2::{AllocAnyThread, ClassType, MainThreadMarker, MainThreadOnly, msg_send, sel};
+use objc2::runtime::{AnyClass, AnyObject, NSObjectProtocol};
+use objc2::{AllocAnyThread, ClassType, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSAlert, NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSBitmapImageFileType, NSBitmapImageRep, NSImage,
-    NSPanel, NSPrintInfo, NSView, NSWindowButton, NSWindowOrderingMode, NSWindowStyleMask, NSWorkspace,
+    NSAlert, NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSAutoresizingMaskOptions, NSBackgroundExtensionView,
+    NSBezierPath, NSBitmapImageFileType, NSBitmapImageRep, NSColor, NSImage, NSPanel, NSPrintInfo, NSPrintOperation, NSView, NSVisualEffectBlendingMode,
+    NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView, NSWindow, NSWindowButton, NSWindowOrderingMode, NSWindowStyleMask, NSWorkspace,
 };
 use objc2_foundation::{
     NSArray, NSBundle, NSData, NSDictionary, NSError, NSKeyValueObservingOptions, NSNumber, NSObject, NSObjectNSKeyValueObserverRegistration, NSPoint, NSRect,
     NSSize, NSString, NSURL, NSURLRequest, NSUserDefaults,
 };
+use objc2_quartz_core::{CAShapeLayer, kCAFillRuleEvenOdd};
 use objc2_web_kit::{
     WKBackForwardListItem, WKContentWorld, WKFindConfiguration, WKFindResult, WKNavigation, WKPreferences, WKSnapshotConfiguration, WKUserContentController,
     WKUserScript, WKUserScriptInjectionTime, WKWebView, WKWebViewConfiguration,
@@ -24,7 +26,7 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use shield::ShieldLevel;
 use url::Url;
 
-use crate::delegates::{Delegate, DelegateState, Found, serialized_origin, to_url};
+use crate::delegates::{Delegate, DelegateState, Found, PrintDone, serialized_origin, to_url};
 use crate::extensions::Tab;
 use crate::handover::{self, Storage};
 use crate::load_gate::LoadGate;
@@ -76,6 +78,67 @@ impl Host {
         let view = unsafe { Retained::retain(handle.ns_view.as_ptr().cast::<NSView>()) }?;
         crate::menu::keep_caret_keys_standard();
         Some(Host { view })
+    }
+
+    /// The layer under the shell's drawing and its glass, on windows that have one.
+    fn page_layer(&self) -> Option<Retained<NSView>> {
+        if !self.view.respondsToSelector(sel!(pageLayerView)) {
+            return None;
+        }
+        // SAFETY: main thread; the shell's view answers the selector with a live NSView of its window.
+        unsafe { msg_send![&*self.view, pageLayerView] }
+    }
+
+    /// Fills this view with the system's blur of what the window shows beneath it. Under a sheet of
+    /// glass too thin to hide a page's letters it does so, and leaves their colour.
+    pub fn blur_beneath(&self) {
+        let blur = blur(self.view.mtm());
+        blur.setFrame(self.view.bounds());
+        blur.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable);
+        self.view.addSubview(&blur);
+    }
+
+    /// Blurs what lies beneath this view in the shell's page layer, `sigma` points wide and cut to
+    /// `corner`; false where the system cannot. `blur_beneath` is too narrow for letters as tall as a card.
+    pub fn blur_widely(&self, sigma: f64, corner: f64) -> bool {
+        // SAFETY: main thread; CIFilter's documented key-value interface, and layer and view properties of
+        // the view the shell made for this one alone, beside those of its pages.
+        unsafe {
+            let Some(clip) = self.view.superview() else { return false };
+            let (Some(layer), Some(class)) = (clip.layer(), AnyClass::get(c"CIFilter")) else { return false };
+            let filter: Option<Retained<AnyObject>> = msg_send![class, filterWithName: &*NSString::from_str("CIGaussianBlur")];
+            let Some(filter) = filter else { return false };
+            let _: () = msg_send![&filter, setValue: &*NSNumber::new_f64(sigma), forKey: &*NSString::from_str("inputRadius")];
+            clip.setLayerUsesCoreImageFilters(true);
+            layer.setCornerRadius(corner);
+            layer.setMasksToBounds(true);
+            let _: () = msg_send![&layer, setBackgroundFilters: &*NSArray::from_retained_slice(&[filter])];
+        }
+        true
+    }
+
+    fn scene(&self) -> Option<Retained<objc2_app_kit::NSImageView>> {
+        self.page_layer()?.subviews().iter().find_map(|v| v.downcast::<objc2_app_kit::NSImageView>().ok())
+    }
+
+    /// Puts a picture under every page of the window, filling it.
+    pub fn set_scene(&self, picture: &[u8]) {
+        let (Some(layer), Some(image)) = (self.page_layer(), NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(picture))) else { return };
+        let view = self.scene().unwrap_or_else(|| {
+            let view = objc2_app_kit::NSImageView::new(self.view.mtm());
+            view.setImageScaling(objc2_app_kit::NSImageScaling::ScaleAxesIndependently);
+            view.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable);
+            layer.addSubview_positioned_relativeTo(&view, NSWindowOrderingMode::Below, None);
+            view
+        });
+        view.setFrame(layer.bounds());
+        view.setImage(Some(&image));
+    }
+
+    pub fn show_scene(&self, shown: bool) {
+        if let Some(view) = self.scene() {
+            view.setHidden(!shown);
+        }
     }
 
     pub fn double_buffer(&self) {
@@ -229,8 +292,81 @@ impl Host {
 
 pub const MIN_ZOOM: f64 = 0.3;
 
+define_class!(
+    // SAFETY: the superclass allows subclassing, and the overrides of `isFlipped` and `setFrameSize:` keep its contracts.
+    /// It counts from the top as WebKit's view does; in one that counts from the bottom, AppKit
+    /// continues a page taller than its view at the wrong height.
+    #[unsafe(super(NSBackgroundExtensionView))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "TarnPageExtension"]
+    struct PageExtension;
+
+    impl PageExtension {
+        #[unsafe(method(isFlipped))]
+        fn is_flipped(&self) -> bool {
+            true
+        }
+
+        /// AppKit continues the page's edges anew only when the page itself moves.
+        #[unsafe(method(setFrameSize:))]
+        fn set_frame_size(&self, size: NSSize) {
+            // SAFETY: the superclass's own method, on the main thread.
+            let _: () = unsafe { msg_send![super(self), setFrameSize: size] };
+            if let Some(page) = self.contentView() {
+                let origin = page.frame().origin;
+                page.setFrameOrigin(NSPoint::new(origin.x + 1., origin.y));
+                page.setFrameOrigin(origin);
+            }
+        }
+    }
+);
+
+impl PageExtension {
+    fn new(mtm: MainThreadMarker) -> Retained<Self> {
+        // SAFETY: NSView's plain initializer, on the main thread (marker); the class adds no ivars.
+        unsafe { msg_send![Self::alloc(mtm), init] }
+    }
+}
+
+define_class!(
+    // SAFETY: the superclass allows subclassing, and the override of `isFlipped` keeps its contract.
+    /// Holds the page's extension and what lies over it.
+    #[unsafe(super(NSView))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "TarnPageBed"]
+    struct PageBed;
+
+    impl PageBed {
+        #[unsafe(method(isFlipped))]
+        fn is_flipped(&self) -> bool {
+            true
+        }
+    }
+);
+
+impl PageBed {
+    fn new(mtm: MainThreadMarker) -> Retained<Self> {
+        // SAFETY: NSView's plain initializer, on the main thread (marker); the class adds no ivars.
+        unsafe { msg_send![Self::alloc(mtm), init] }
+    }
+}
+
+/// Whether macOS has `NSBackgroundExtensionView` (26 and later).
+pub fn extends_background() -> bool {
+    AnyClass::get(c"NSBackgroundExtensionView").is_some()
+}
+
+/// The major and minor version of macOS.
+pub fn macos_version() -> (u32, u32) {
+    let v = objc2_foundation::NSProcessInfo::processInfo().operatingSystemVersion();
+    (u32::try_from(v.majorVersion).unwrap_or(0), u32::try_from(v.minorVersion).unwrap_or(0))
+}
+
 pub struct WebView {
     view: Retained<WKWebView>,
+    extension: OnceCell<Retained<PageExtension>>,
+    bed: OnceCell<Retained<PageBed>>,
+    _undocked: Option<Retained<NSView>>,
     host: Host,
     muted: Cell<bool>,
     _delegate: Retained<Delegate>,
@@ -246,6 +382,38 @@ pub struct WebView {
 struct Queued {
     latest: Cell<u64>,
     restore: std::cell::RefCell<Option<Vec<u8>>>,
+}
+
+/// Prints the page, or only the page's `frame` where WebKit offers that, into a sheet on `window`.
+/// `done` runs once the sheet closes; `false` when WebKit has nothing to print and it never will.
+pub(crate) fn print(view: &WKWebView, window: &NSWindow, frame: Option<&AnyObject>, done: Option<PrintDone>) -> bool {
+    let info = NSPrintInfo::sharedPrintInfo();
+    let frame = frame.filter(|_| view.respondsToSelector(sel!(_printOperationWithPrintInfo:forFrame:)));
+    // SAFETY: main thread and a live view; the private getter exists (checked above), takes WebKit's own
+    // frame handle and returns an autoreleased operation or nil.
+    let operation: Option<Retained<NSPrintOperation>> = unsafe {
+        match frame {
+            Some(frame) => msg_send![view, _printOperationWithPrintInfo: &*info, forFrame: frame],
+            None => Some(view.printOperationWithPrintInfo(&info)),
+        }
+    };
+    let Some(operation) = operation else { return false };
+    if let Some(shown) = operation.view() {
+        shown.setFrame(view.bounds());
+    }
+    let done = done.map(|done| (done.0.clone(), Box::into_raw(Box::new(done)).cast()));
+    let (delegate, context) = done.unzip();
+    // SAFETY: `did_print` has the signature AppKit documents for this selector and takes the boxed
+    // context back; the box keeps the delegate alive until then, and leaks if AppKit never calls it.
+    unsafe {
+        operation.runOperationModalForWindow_delegate_didRunSelector_contextInfo(
+            window,
+            delegate.as_deref().map(|d| d as &AnyObject),
+            delegate.as_deref().map(|_| sel!(printOperationDidRun:success:contextInfo:)),
+            context.unwrap_or(std::ptr::null_mut()),
+        );
+    }
+    true
 }
 
 impl WebView {
@@ -276,11 +444,10 @@ impl WebView {
             let prefs = config.defaultWebpagePreferences();
             prefs.setAllowsContentJavaScript(level.policy().javascript);
             configure_page_preferences(&config.preferences(), data.safe_browsing());
-            let inspectable = inspectable && level != ShieldLevel::Lockdown;
-            set_local_inspector(&config.preferences(), inspectable);
+            sample_top_colour(&config);
 
             share_process_pool(&config);
-            let view = WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), NSRect::ZERO, &config);
+            let view = crate::page_view::new(mtm, &config);
             let delegate = Delegate::new(
                 mtm,
                 DelegateState {
@@ -289,12 +456,16 @@ impl WebView {
                 },
             );
             delegate.attach(&view);
-            view.setInspectable(inspectable);
+            let undocked = undock_inspector(&view);
+            allow_inspector(&view, inspectable && level != ShieldLevel::Lockdown);
             host.view.addSubview(&view);
             observe(&view, &delegate);
             let tab = Tab::track(&view);
             WebView {
                 view,
+                extension: OnceCell::new(),
+                bed: OnceCell::new(),
+                _undocked: undocked,
                 host: host.clone(),
                 muted: Cell::new(false),
                 _delegate: delegate,
@@ -309,12 +480,8 @@ impl WebView {
     /// Takes over a popup WebKit created, routing its events to `sink`.
     pub fn adopt(mut popup: Popup, host: &Host, inspectable: bool, sink: Rc<dyn Fn(Event)>) -> Option<Self> {
         let (view, delegate) = popup.parts.take()?;
-        let inspectable = inspectable && delegate.level() != ShieldLevel::Lockdown;
-        // SAFETY: main-thread calls on a live web view, whose preferences are its own copy.
-        unsafe {
-            view.setInspectable(inspectable);
-            set_local_inspector(&view.configuration().preferences(), inspectable);
-        }
+        let undocked = undock_inspector(&view);
+        allow_inspector(&view, inspectable && delegate.level() != ShieldLevel::Lockdown);
         delegate.set_sink(sink.clone());
         let title = crate::delegates::page_title(&view);
         objc2::DefinedClass::ivars(&*delegate).last_title.replace(title.clone());
@@ -326,6 +493,9 @@ impl WebView {
         let tab = Tab::track(&view);
         Some(WebView {
             view,
+            extension: OnceCell::new(),
+            bed: OnceCell::new(),
+            _undocked: undocked,
             host: host.clone(),
             muted: Cell::new(false),
             _delegate: delegate,
@@ -338,6 +508,7 @@ impl WebView {
 
     /// Moves the view, with its page and history, into another shell window; its events go to `sink`.
     pub fn rehost(mut self, host: &Host, sink: Rc<dyn Fn(Event)>) -> Self {
+        self.above_shell();
         host.view.addSubview(&self.view);
         self.host = host.clone();
         self._delegate.set_sink(sink);
@@ -352,25 +523,60 @@ impl WebView {
         let url = url.clone();
         self.when_protected(Some(url.clone()), move |view, delegate| {
             delegate.mark_shell_load(&url);
-            delegate.set_user_load(load_url(view, &url));
+            delegate.set_user_load(load_url(view, &url), &url);
+        });
+    }
+
+    /// Loads `url`, which `word` lets through.
+    pub fn load_anyway(&self, url: &Url, word: &nav_policy::OpenedAnyway) {
+        let (url, word) = (url.clone(), word.clone());
+        self.when_protected(Some(url.clone()), move |view, delegate| {
+            delegate.mark_opened_anyway(&url, word);
+            delegate.set_user_load(load_url(view, &url), &url);
+        });
+    }
+
+    pub fn on_kept_back(&self, leave: impl Fn(Url) + 'static) {
+        objc2::DefinedClass::ivars(&*self._delegate).leave.replace(Some(Rc::new(leave)));
+    }
+
+    pub fn kept_back(&self, url: &Url) -> bool {
+        objc2::DefinedClass::ivars(&*self._delegate).waiting.borrow().left_for(url)
+    }
+
+    pub fn cover(&self, covered: bool) {
+        objc2::DefinedClass::ivars(&*self._delegate).waiting.borrow_mut().cover(covered);
+    }
+
+    /// WebKit asks to load the page `history` was at too, which is refused like any load while the user's waits.
+    pub fn load_apart(&self, url: &Url, history: Option<&[u8]>, word: Option<&nav_policy::OpenedAnyway>) {
+        let (url, word, data) = (url.clone(), word.cloned(), history.map(NSData::with_bytes));
+        *self.queued.restore.borrow_mut() = history.map(<[u8]>::to_vec);
+        self.when_protected(Some(url.clone()), move |view, delegate| {
+            if let Some(data) = &data {
+                // SAFETY: main-thread call; WebKit validates the archive and ignores invalid data.
+                unsafe { view.setInteractionState(Some(data)) };
+            }
+            match word {
+                Some(word) => delegate.mark_opened_anyway(&url, word),
+                None => delegate.mark_shell_load(&url),
+            }
+            delegate.wait_for_load(load_url(view, &url), |waiting| waiting.begin_apart(url));
+            objc2::DefinedClass::ivars(delegate).restored.set(data.is_some());
         });
     }
 
     /// Shows a file the user picked with Open File (`nav_policy::Source::FileOpen`); the page may
     /// read its own folder.
     pub fn load_file(&self, url: &Url) {
-        let Some(folder) = nav_policy::file_read_access(url) else { return };
+        if nav_policy::file_read_access(url).is_none() {
+            return;
+        }
         let url = url.clone();
         self.when_protected(Some(url.clone()), move |view, delegate| {
-            let (Some(file), Some(folder)) =
-                (NSURL::URLWithString(&NSString::from_str(url.as_str())), folder.to_str().map(|f| NSURL::fileURLWithPath(&NSString::from_str(f))))
-            else {
-                return;
-            };
             delegate.mark_shell_load(&url);
             objc2::DefinedClass::ivars(delegate).opened_files.borrow_mut().insert(url.clone());
-            // SAFETY: main-thread call with valid file URLs.
-            delegate.set_user_load(unsafe { view.loadFileURL_allowingReadAccessToURL(&file, &folder) });
+            delegate.set_user_load(load_url(view, &url), &url);
         });
     }
 
@@ -382,7 +588,7 @@ impl WebView {
         self.when_protected(Some(url.clone()), move |view, delegate| {
             delegate.mark_link_load(&url, opener.as_ref());
             load_url(view, &url);
-            delegate.set_user_load(None);
+            delegate.set_user_load(None, &url);
         });
     }
 
@@ -450,10 +656,20 @@ impl WebView {
     /// A frame that is already in place is not set again: AppKit would lay the page out anew.
     /// WebKit's full-screen window lays the view out itself until it hands it back.
     pub fn set_frame(&self, x: f64, y: f64, width: f64, height: f64) {
+        if !self.in_fullscreen() {
+            self.above_shell();
+        }
+        self.place(x, y, width, height);
+    }
+
+    fn place(&self, x: f64, y: f64, width: f64, height: f64) {
         if self.in_fullscreen() {
             return;
         }
-        let rect = self.host.rect(x, y, width, height);
+        self.place_in(self.host.rect(x, y, width, height));
+    }
+
+    fn place_in(&self, rect: NSRect) {
         let current = self.view.frame();
         if current != rect {
             crate::startup::frame_set(current.size != rect.size);
@@ -461,12 +677,150 @@ impl WebView {
         }
     }
 
+    /// `set_frame` under the shell's drawing and its glass, `top` and `bottom` points short of the
+    /// window's height, with the page's edges continued over the rest of the window, so glass
+    /// beside the page shows it.
+    pub fn set_frame_beneath(&self, (x, width): (f64, f64), height: f64, top: f64, bottom: f64) {
+        let Some(layer) = self.page_layer() else { return self.set_frame(x, top, width, height - top - bottom) };
+        self.place_extended(&layer, layer.bounds(), x, top, width, height - top - bottom);
+        self.extended(|e| e.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable));
+    }
+
+    /// `set_frame` under the shell's drawing, for one of several pages side by side. The page
+    /// starts `top` points down its pane and its edge continues up to the pane's.
+    pub fn set_pane_frame(&self, x: f64, y: f64, width: f64, height: f64, top: f64) {
+        let Some(layer) = self.page_layer() else { return self.set_frame(x, y + top, width, height - top) };
+        let flipped = layer.bounds().size.height - y - height;
+        let pane = NSRect::new(NSPoint::new(x, flipped), NSSize::new(width.max(0.), height.max(0.)));
+        self.place_extended(&layer, pane, 0., top, width, height - top);
+        self.extended(|e| e.setAutoresizingMask(NSAutoresizingMaskOptions::empty()));
+    }
+
+    /// `set_frame` for a page alone in a host view that lies under the shell's drawing, with the
+    /// page's edges continued over the rest of the host, so glass beside the page shows it.
+    /// `sheet` is the inset and the corner radius of the sheets beside the page.
+    pub fn set_frame_within(&self, x: f64, y: f64, width: f64, height: f64, sheet: (f64, f64)) {
+        if !extends_background() {
+            return self.set_frame(x, y, width, height);
+        }
+        if y > 0. && !objc2::DefinedClass::ivars(&*self._delegate).samples_top.replace(true) {
+            self._delegate.sample_top(&self.view);
+        }
+        let bed = self.bed();
+        self.place_extended(bed, bed.bounds(), x, y, width, height);
+        self.extended(|e| {
+            let page = NSRect::new(NSPoint::new(x, y), NSSize::new(width, height));
+            let [margin, foot, after] = self._delegate.margins(&self.view, page, bed.bounds().size.width, sheet);
+            let mut added = false;
+            let band = self._delegate.band(&self.view);
+            band.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable);
+            // The extension draws the page's continued edges over its own subviews.
+            for over in [&**band, &**margin, &**foot, &**after] {
+                // SAFETY: main-thread read of a live view.
+                if !unsafe { over.superview() }.is_some_and(|s| std::ptr::eq(&*s, bed)) {
+                    bed.addSubview_positioned_relativeTo(over, NSWindowOrderingMode::Above, Some(e));
+                    added = true;
+                }
+            }
+            // The page may have finished loading before there was anything here to colour.
+            if added {
+                self._delegate.follow_edge(&self.view);
+            }
+        });
+        // The host may still be growing to its size: the page already has its own.
+        self.view.setAutoresizingMask(NSAutoresizingMaskOptions::empty());
+        self.extended(|e| e.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable));
+    }
+
+    /// Fills the host, which stretches everything put straight into it.
+    fn bed(&self) -> &NSView {
+        let host: &NSView = &self.host.view;
+        let bed = self.bed.get_or_init(|| {
+            let bed = PageBed::new(self.view.mtm());
+            bed.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable);
+            bed
+        });
+        // SAFETY: main-thread read of a live view.
+        if unsafe { bed.superview() }.is_none() {
+            bed.setFrame(host.bounds());
+            host.addSubview(bed);
+        }
+        bed
+    }
+
+    fn page_layer(&self) -> Option<Retained<NSView>> {
+        self.host.page_layer().filter(|_| extends_background())
+    }
+
+    /// Lays the page at `x, y, width, height` of `frame`, a part of `layer`, and continues its edges over the rest of it.
+    fn place_extended(&self, layer: &NSView, frame: NSRect, x: f64, y: f64, width: f64, height: f64) {
+        if self.in_fullscreen() {
+            return;
+        }
+        let extension = self.extension.get_or_init(|| {
+            let extension = PageExtension::new(self.view.mtm());
+            extension.setAutomaticallyPlacesContentView(false);
+            extension
+        });
+        // SAFETY: main-thread read of a live view.
+        let placed = unsafe { extension.superview() }.is_some_and(|s| std::ptr::eq(&*s, layer));
+        if extension.frame() != frame {
+            extension.setFrame(frame);
+        }
+        if !placed {
+            extension.setContentView(Some(&self.view));
+            extension.setHidden(self.view.isHidden());
+            extension.setAlphaValue(self.view.alphaValue());
+            self.view.setAlphaValue(1.);
+            layer.addSubview(extension);
+            self.round();
+        }
+        let band = self._delegate.band(&self.view);
+        // SAFETY: main-thread read of a live view.
+        if unsafe { band.superview() }.is_none() {
+            extension.addSubview(band);
+        }
+        band.setFrame(NSRect::new(NSPoint::ZERO, NSSize::new(frame.size.width, y)));
+        self.place_in(NSRect::new(NSPoint::new(x, y), NSSize::new(width.max(0.), height.max(0.))));
+    }
+
+    /// Runs `f` on the page's extension while the page lies in it.
+    fn extended(&self, f: impl FnOnce(&PageExtension)) -> bool {
+        // SAFETY: main-thread read of a live view.
+        let extension = self.extension.get().filter(|e| unsafe { e.superview() }.is_some());
+        extension.map(|e| f(e)).is_some()
+    }
+
+    fn above_shell(&self) {
+        let extended = self.extended(|extension| {
+            extension.setContentView(None);
+            self.view.setAlphaValue(extension.alphaValue());
+            extension.removeFromSuperview();
+        });
+        if extended {
+            self.bed.get().into_iter().for_each(|bed| bed.removeFromSuperview());
+            // Out of sight until it is placed, as it would cover the toolbar for a frame.
+            self.view.setFrameOrigin(NSPoint::new(-2. * self.view.frame().size.width, 0.));
+            self.view.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable);
+            self.host.view.addSubview(&self.view);
+            self.round();
+        }
+    }
+
     /// In WebKit's full-screen window the page keeps square corners until it is handed back.
     pub fn set_corner_radius(&self, radius: f64) {
         objc2::DefinedClass::ivars(&*self._delegate).corner.set(radius);
-        if !self.in_fullscreen() {
-            round_corners(&self.view, radius);
+        self.round();
+    }
+
+    /// The corners are the pane's: a page inside its extension has none of its own.
+    fn round(&self) {
+        if self.in_fullscreen() {
+            return;
         }
+        let radius = objc2::DefinedClass::ivars(&*self._delegate).corner.get();
+        let extended = self.extended(|extension| round_corners(extension, radius));
+        round_corners(&self.view, if extended { 0. } else { radius });
     }
 
     /// The colour scheme pages see (`prefers-color-scheme`) and form controls take: the shell's
@@ -484,6 +838,18 @@ impl WebView {
             self.view.setAllowsBackForwardNavigationGestures(on);
             self.view.setAllowsMagnification(on);
         }
+    }
+
+    pub fn set_search_menu(&self, label: Option<String>) {
+        self._delegate.set_search_menu(label);
+    }
+
+    pub fn set_plain_menu(&self) {
+        self._delegate.set_plain_menu();
+    }
+
+    pub fn set_page_entries(&self, on: bool) {
+        self._delegate.set_page_entries(on);
     }
 
     pub fn set_assistant_menu(&self, commands: Option<Vec<String>>) {
@@ -513,15 +879,21 @@ impl WebView {
             self.exit_fullscreen();
         }
         self.view.setHidden(!visible);
+        if let Some(extension) = self.extension.get() {
+            extension.setHidden(!visible);
+        }
         if let Some(tab) = self.tab.as_ref().filter(|_| visible) {
             tab.activate();
+        }
+        if visible {
+            self._delegate.sample_top(&self.view);
+            self._delegate.follow_edge(&self.view);
         }
     }
 
     pub fn set_alpha(&self, alpha: f64) {
-        if self.view.alphaValue() != alpha {
-            self.view.setAlphaValue(alpha);
-        }
+        let extended = self.extended(|extension| extension.setAlphaValue(alpha));
+        self.view.setAlphaValue(if extended { 1. } else { alpha });
     }
 
     /// Orders the view above the other web views in the window.
@@ -529,19 +901,32 @@ impl WebView {
         if self.in_fullscreen() {
             return;
         }
-        self.host.view.addSubview_positioned_relativeTo(&self.view, NSWindowOrderingMode::Above, None);
+        // SAFETY: main-thread read of a live view.
+        match self.extension.get().and_then(|e| Some((e, unsafe { e.superview() }?))) {
+            Some((extension, layer)) => layer.addSubview_positioned_relativeTo(extension, NSWindowOrderingMode::Above, None),
+            None => self.host.view.addSubview_positioned_relativeTo(&self.view, NSWindowOrderingMode::Above, None),
+        }
     }
 
     fn in_fullscreen(&self) -> bool {
         crate::delegates::holds_view(crate::delegates::fullscreen_state(&self.view))
     }
 
-    /// Ends an element's full screen, and with it any other out-of-window presentation of the page;
-    /// nothing once WebKit is already leaving it.
+    /// Ends an element's full screen as Esc does; nothing once WebKit is already leaving it. Before
+    /// WebKit's window has the view there is nothing to end yet: `Event::FullScreen` comes again then.
     pub fn exit_fullscreen(&self) {
-        if crate::delegates::shows_fullscreen(crate::delegates::fullscreen_state(&self.view)) {
-            // SAFETY: main-thread call on a live web view; no completion handler.
-            unsafe { self.view.closeAllMediaPresentationsWithCompletionHandler(None) };
+        if !crate::delegates::shows_fullscreen(crate::delegates::fullscreen_state(&self.view)) {
+            return;
+        }
+        let window = self.view.window().filter(|window| self.host.view.window().as_ref() != Some(window));
+        // `closeAllMediaPresentations` forgets the view before it is back in its place, which leaves
+        // the tab without a page.
+        // SAFETY: main-thread reads of a live window and its controller, which answers the action
+        // (checked) with any sender.
+        unsafe {
+            if let Some(controller) = window.and_then(|w| w.windowController()).filter(|c| c.respondsToSelector(sel!(cancelOperation:))) {
+                let () = msg_send![&*controller, cancelOperation: None::<&AnyObject>];
+            }
         }
     }
 
@@ -551,14 +936,10 @@ impl WebView {
         if !on {
             self.toggle_inspector_if(true);
         }
-        // SAFETY: main-thread call on a live web view.
-        unsafe {
-            self.view.setInspectable(on);
-            set_local_inspector(&self.view.configuration().preferences(), on);
-        }
+        allow_inspector(&self.view, on);
     }
 
-    /// Opens Web Inspector, docked by WebKit itself, or closes it; opening only where it is on.
+    /// Opens Web Inspector in a window of its own, or closes it; opening only where it is on.
     pub fn toggle_inspector(&self) {
         self.toggle_inspector_if(false);
     }
@@ -590,6 +971,48 @@ impl WebView {
         }
     }
 
+    /// Whether no view of the window has the keyboard: a page that had it was taken out of the window
+    /// or put elsewhere in it.
+    pub fn keys_adrift(&self) -> bool {
+        self.view.window().is_some_and(|w| w.firstResponder().is_none_or(|r| r.downcast::<objc2_app_kit::NSWindow>().is_ok()))
+    }
+
+    /// Hands the keyboard back to the window's own view, when this page or no view has it.
+    pub fn unfocus(&self) {
+        if (self.focused() || self.keys_adrift())
+            && let Some(window) = self.view.window()
+        {
+            let shell = window.contentView();
+            window.makeFirstResponder(shell.as_deref().map(|view| -> &objc2_app_kit::NSResponder { view }));
+        }
+    }
+
+    /// Whether this page has its window's keyboard.
+    pub fn focused(&self) -> bool {
+        let responder = self.view.window().and_then(|w| w.firstResponder());
+        responder.and_then(|r| r.downcast::<NSView>().ok()).is_some_and(|view| self.holds(&view))
+    }
+
+    /// Undoes typing if a field of this page has the keyboard; false when none has.
+    pub fn undo_typing(&self) -> bool {
+        let typing = self.focused() && crate::page_view::in_field(&self.view);
+        if let Some(manager) = self.view.undoManager().filter(|m| typing && m.canUndo()) {
+            manager.undo();
+        }
+        typing
+    }
+
+    /// Calls `pressed` for each click of the left or right button in the page, which still gets it.
+    pub fn on_press(&self, pressed: impl Fn() + 'static) -> Option<crate::menu::EventMonitor> {
+        use objc2_app_kit::NSEventMask;
+        crate::menu::on_page_use(&self.view, NSEventMask::LeftMouseDown | NSEventMask::RightMouseDown, pressed)
+    }
+
+    /// Whether `focused`, the view with the keyboard, is in this page.
+    pub fn holds(&self, focused: &NSView) -> bool {
+        focused.isDescendantOf(&self.view)
+    }
+
     /// Whether ad, tracker and cookie-banner rules apply in this view; a page-initiated navigation away from a
     /// paused site keeps them off until the shell loads a page again.
     pub fn filtered(&self) -> bool {
@@ -604,6 +1027,12 @@ impl WebView {
     /// The page the view last committed, never one still loading or refused.
     pub fn committed_url(&self) -> Option<Url> {
         self._delegate.committed_url()
+    }
+
+    /// Whether the pop-up just refused was a link into the local network the user clicked for a new
+    /// tab or peek; says so once.
+    pub fn take_refused_link(&self, url: &Url) -> bool {
+        self._delegate.take_refused_link(url)
     }
 
     /// Marks every match and moves to the next (or previous) one; `found` receives how many
@@ -708,6 +1137,11 @@ impl WebView {
         self.read_isolated(&crate::page_scripts::pick_rect_script(), done);
     }
 
+    /// Ends a pick that still waits, as Escape in the page does.
+    pub fn stop_picking(&self) {
+        self.read_isolated(crate::page_scripts::STOP_PICKING, |_| {});
+    }
+
     /// Types `text` into the page's focused field (`page_scripts::insert_text_script`); "1" when
     /// it did, empty otherwise and under Lockdown.
     pub fn insert_text(&self, text: &str, done: impl Fn(String) + 'static) {
@@ -767,8 +1201,12 @@ impl WebView {
         self.run_isolated(body, done);
     }
 
+    /// Under Lockdown, where no script of Tarn's runs on the page, its process answers a question about its media.
     pub fn ping(&self, done: impl Fn() + 'static) {
-        self.read_isolated(crate::page_scripts::PING, move |_| done());
+        if self._delegate.level() == ShieldLevel::Lockdown {
+            return self.media_playing(move |_| done());
+        }
+        self.run_isolated(crate::page_scripts::PING, move |_| done());
     }
 
     pub fn selected_text(&self, done: impl Fn(String, String) + 'static) {
@@ -874,12 +1312,13 @@ impl WebView {
         self.muted.get()
     }
 
-    /// What sleeping would lose; nothing to read under Lockdown, where no script of Tarn's runs on the page.
-    pub fn page_keep(&self, done: impl Fn(crate::page_scripts::PageKeep) + 'static) {
+    /// What sleeping would lose; nothing to read under Lockdown, where no script of Tarn's runs on the page,
+    /// and `None` when the page could not say.
+    pub fn page_keep(&self, done: impl Fn(Option<crate::page_scripts::PageKeep>) + 'static) {
         if self._delegate.level() == ShieldLevel::Lockdown {
-            return done(Default::default());
+            return done(Some(Default::default()));
         }
-        self.run_isolated(crate::page_scripts::PAGE_KEEP, move |answer| done(crate::page_scripts::page_keep(&answer)));
+        self.run_isolated(crate::page_scripts::PAGE_KEEP, move |answer| done(crate::page_scripts::kept(&answer)));
     }
 
     pub fn scroll_to(&self, offset: (f64, f64)) {
@@ -947,14 +1386,8 @@ impl WebView {
     }
 
     pub fn print(&self) {
-        let Some(window) = self.view.window() else { return };
-        // SAFETY: main thread; the operation prints this live view into a sheet on its window.
-        unsafe {
-            let operation = self.view.printOperationWithPrintInfo(&NSPrintInfo::sharedPrintInfo());
-            if let Some(view) = operation.view() {
-                view.setFrame(self.view.bounds());
-            }
-            operation.runOperationModalForWindow_delegate_didRunSelector_contextInfo(&window, None, None, std::ptr::null_mut());
+        if let Some(window) = self.view.window() {
+            print(&self.view, &window, None, None);
         }
     }
 
@@ -1029,6 +1462,11 @@ impl WebView {
         self.run_isolated(&picture_in_picture_script(mode), done);
     }
 
+    pub fn is_loading(&self) -> bool {
+        // SAFETY: main-thread read of a live web view.
+        unsafe { self.view.isLoading() }
+    }
+
     pub fn title(&self) -> String {
         crate::delegates::page_title(&self.view)
     }
@@ -1088,6 +1526,7 @@ impl WebView {
     /// Counts the step as the user's only if WebKit starts a navigation for it, and only for a
     /// navigation to one of `urls`.
     fn history_step(&self, urls: Vec<Url>, step: impl FnOnce(&WKWebView) -> Option<Retained<WKNavigation>>) {
+        self._delegate.let_go();
         self._delegate.set_history_step(urls);
         if step(&self.view).is_none() {
             self._delegate.set_history_step(Vec::new());
@@ -1108,6 +1547,7 @@ impl WebView {
     /// Also drops a load still waiting in `when_protected`, so the gate opening cannot start it.
     pub fn stop(&self) {
         self.queued.latest.set(self.queued.latest.get() + 1);
+        self._delegate.let_go();
         // SAFETY: main-thread call on a live web view.
         unsafe { self.view.stopLoading() };
     }
@@ -1145,16 +1585,23 @@ impl WebView {
         Some(state.downcast::<NSData>().ok()?.to_vec())
     }
 
-    pub fn restore_interaction_state(&self, bytes: &[u8]) {
+    /// Brings back the history `interaction_state` gave, or loads `address` where that history is
+    /// damaged or stands at another page.
+    pub fn restore_interaction_state(&self, bytes: &[u8], address: Option<&Url>) {
+        let address = address.cloned();
         let data = NSData::with_bytes(bytes);
         *self.queued.restore.borrow_mut() = Some(bytes.to_vec());
         self.when_protected(None, move |view, delegate| {
             // SAFETY: main-thread calls; WebKit validates the archive and ignores invalid data.
-            let url = unsafe {
+            let url = to_url(unsafe {
                 view.setInteractionState(Some(&data));
                 view.URL()
-            };
-            delegate.set_history_step(to_url(url).into_iter().collect());
+            });
+            if let Some(address) = address.filter(|a| url.as_ref() != Some(a)) {
+                delegate.mark_shell_load(&address);
+                return delegate.set_user_load(load_url(view, &address), &address);
+            }
+            delegate.set_history_step(url.into_iter().collect());
         });
     }
 }
@@ -1162,7 +1609,7 @@ impl WebView {
 impl Drop for WebView {
     fn drop(&mut self) {
         self.set_passwords(None, &[]);
-        for key in OBSERVED {
+        for key in observed(&self.view) {
             // SAFETY: removes the observations added in `new`/`adopt` while both objects are alive.
             unsafe { self.view.removeObserver_forKeyPath(&self._delegate, &NSString::from_str(key)) };
         }
@@ -1171,13 +1618,14 @@ impl Drop for WebView {
         }
         crate::tarn_webkit::forget_view(&self.view);
         self._delegate.run_after_commit();
+        self.above_shell();
         detach(&self.view);
     }
 }
 
 /// Without a radius nothing is clipped: a mask makes Core Animation composite the page, its video
 /// included, off screen.
-pub(crate) fn round_corners(view: &WKWebView, radius: f64) {
+pub(crate) fn round_corners(view: &NSView, radius: f64) {
     view.setWantsLayer(true);
     if let Some(layer) = view.layer() {
         layer.setCornerRadius(radius);
@@ -1220,11 +1668,126 @@ fn prewarming_pool() -> Option<Retained<objc2::runtime::AnyObject>> {
 }
 
 /// `canGoBack`/`canGoForward` too, since `pushState` to the current URL changes only those;
+/// `loading` for a Back or Forward within one document, which is only over when it ends;
 /// `fullscreenState` tells the shell when WebKit takes the view into its own window.
-const OBSERVED: [&str; 6] = ["title", "URL", "canGoBack", "canGoForward", "fullscreenState", "underPageBackgroundColor"];
+const OBSERVED: [&str; 7] = ["title", "URL", "canGoBack", "canGoForward", "loading", "fullscreenState", "underPageBackgroundColor"];
+
+/// WebKit's private name for the colour of the page's top row of pixels, `nil` unless the row is even.
+pub(crate) const TOP_COLOUR: &str = "_sampledPageTopColor";
+/// How far the row's colours may lie apart, as Safari sets it.
+const EVEN: f64 = 5.;
+
+fn observed(view: &WKWebView) -> impl Iterator<Item = &'static str> {
+    OBSERVED.into_iter().chain(view.respondsToSelector(sel!(_sampledPageTopColor)).then_some(TOP_COLOUR))
+}
+
+fn sample_top_colour(config: &WKWebViewConfiguration) {
+    if config.respondsToSelector(sel!(_setSampledPageTopColorMaxDifference:)) {
+        // SAFETY: the configuration answers the selector (checked above), which takes a CGFloat.
+        let () = unsafe { msg_send![config, _setSampledPageTopColorMaxDifference: EVEN] };
+    }
+}
+
+pub(crate) fn top_colour(view: &WKWebView) -> Option<Retained<NSColor>> {
+    if !view.respondsToSelector(sel!(_sampledPageTopColor)) {
+        return None;
+    }
+    // SAFETY: the view answers the selector (checked above) with an NSColor or nil.
+    unsafe { msg_send![view, _sampledPageTopColor] }
+}
+
+/// The colour of a view that has just grown where the page has not drawn yet; WebKit's own is the
+/// system's, dark beside a light page.
+pub(crate) fn fill_ahead(view: &WKWebView, colour: &NSColor) {
+    if view.respondsToSelector(sel!(_setBackgroundColor:)) {
+        // SAFETY: the view answers the selector (checked above), which takes an NSColor.
+        let () = unsafe { msg_send![view, _setBackgroundColor: colour] };
+    }
+}
+
+/// `colorAtX:y:` gives a picture's numbers as calibrated ones, whatever the picture's own space is.
+fn in_space(colour: Retained<NSColor>, space: &objc2_app_kit::NSColorSpace) -> Retained<NSColor> {
+    let mut parts = [0.; 4];
+    if colour.numberOfComponents() != 4 || space.numberOfColorComponents() != 3 {
+        return colour;
+    }
+    // SAFETY: the colour has the four components `parts` has room for, and the new one reads as many.
+    unsafe {
+        colour.getComponents(std::ptr::NonNull::from(&mut parts).cast());
+        NSColor::colorWithColorSpace_components_count(space, std::ptr::NonNull::from(&parts).cast(), 4)
+    }
+}
+
+/// The most frequent colour of the page's top row of pixels.
+pub(crate) fn top_row(view: &WKWebView, done: impl Fn(Option<Retained<NSColor>>) + 'static) {
+    const SAMPLES: isize = 128;
+    let handler = RcBlock::new(move |image: *mut NSImage, _: *mut NSError| {
+        // SAFETY: WebKit passes an image or null, read only for the duration of the call.
+        let Some(rep) = (unsafe { image.as_ref() }).and_then(bitmap) else { return done(None) };
+        let step = (rep.pixelsWide() / SAMPLES).max(1);
+        let row: Vec<_> = (0..SAMPLES).filter_map(|n| rep.colorAtX_y(n * step, 0)).collect();
+        done(crate::page_edge::usual(&row).cloned().map(|colour| in_space(colour, &rep.colorSpace())));
+    });
+    // SAFETY: main-thread calls on a live web view and a fresh configuration; WebKit copies the block.
+    unsafe {
+        let config = WKSnapshotConfiguration::new(view.mtm());
+        config.setRect(NSRect::new(NSPoint::ZERO, NSSize::new(view.frame().size.width, 1.)));
+        config.setAfterScreenUpdates(false);
+        view.takeSnapshotWithConfiguration_completionHandler(Some(&config), &handler);
+    }
+}
+
+pub(crate) fn blur(mtm: MainThreadMarker) -> Retained<NSVisualEffectView> {
+    let blur = NSVisualEffectView::new(mtm);
+    blur.setMaterial(NSVisualEffectMaterial::HUDWindow);
+    blur.setBlendingMode(NSVisualEffectBlendingMode::WithinWindow);
+    blur.setState(NSVisualEffectState::Active);
+    blur
+}
+
+/// `size` but for a sheet that lies `inset` from three edges and reaches to the right one.
+/// All of `size` but the sheet in it, which has `insets` at its left, top, right and bottom.
+pub(crate) fn around_sheet(size: NSSize, [left, top, right, bottom]: [f64; 4], radius: f64) -> Retained<CAShapeLayer> {
+    let path = NSBezierPath::bezierPathWithRect(NSRect::new(NSPoint::ZERO, size));
+    let sheet = NSRect::new(NSPoint::new(left, bottom), NSSize::new((size.width - left - right).max(0.), (size.height - top - bottom).max(0.)));
+    path.appendBezierPathWithRoundedRect_xRadius_yRadius(sheet, radius, radius);
+    let shape = CAShapeLayer::new();
+    shape.setPath(Some(&path.CGPath()));
+    // SAFETY: a constant exported by Core Animation.
+    shape.setFillRule(unsafe { kCAFillRuleEvenOdd });
+    shape
+}
+
+/// The colours at the page's left edge, or at its right one, a row each, without the marks a text or a thin line leaves among them.
+pub(crate) fn side_edge(view: &WKWebView, right: bool, done: impl Fn(Option<(Retained<NSBitmapImageRep>, Vec<crate::page_edge::Pixel>)>) + 'static) {
+    const WIDTH: f64 = 12.;
+    let handler = RcBlock::new(move |image: *mut NSImage, _: *mut NSError| {
+        // SAFETY: WebKit passes an image or null, read only for the duration of the call.
+        let rep = unsafe { image.as_ref() }.and_then(bitmap);
+        done(rep.filter(|r| r.bitsPerPixel() == 32 && !r.isPlanar()).and_then(|rep| {
+            let (rows, stride) = (rep.pixelsHigh() as usize, rep.bytesPerRow() as usize);
+            // SAFETY: a meshed bitmap of 32-bit pixels owns `rows * stride` bytes, which nothing else uses meanwhile.
+            let pixels = (!rep.bitmapData().is_null()).then(|| unsafe { std::slice::from_raw_parts_mut(rep.bitmapData(), rows * stride) })?;
+            let edge = crate::page_edge::down_the_left(pixels, stride, rep.pixelsWide() as usize);
+            for (row, colour) in pixels.chunks_exact_mut(stride).zip(&edge) {
+                row.as_chunks_mut().0.fill(*colour);
+            }
+            Some((rep, edge))
+        }));
+    });
+    // SAFETY: main-thread calls on a live web view and a fresh configuration; WebKit copies the block.
+    unsafe {
+        let config = WKSnapshotConfiguration::new(view.mtm());
+        let page = view.frame().size;
+        let from = if right { (page.width - WIDTH).max(0.) } else { 0. };
+        config.setRect(NSRect::new(NSPoint::new(from, 0.), NSSize::new(WIDTH, page.height)));
+        config.setAfterScreenUpdates(false);
+        view.takeSnapshotWithConfiguration_completionHandler(Some(&config), &handler);
+    }
+}
 
 fn observe(view: &WKWebView, delegate: &Delegate) {
-    for key in OBSERVED {
+    for key in observed(view) {
         // SAFETY: the WebView owns both objects and removes the observation in `Drop` before
         // either is released.
         unsafe {
@@ -1241,6 +1804,11 @@ fn detach(view: &WKWebView) {
         view.setUIDelegate(None);
     }
     view.removeFromSuperview();
+    // After an app's last window WebKit can hold the view on, and its page would run on with it.
+    if view.respondsToSelector(sel!(_close)) {
+        // SAFETY: a main-thread call without arguments or result, checked above.
+        let () = unsafe { msg_send![view, _close] };
+    }
 }
 
 fn item_url(item: Option<Retained<WKBackForwardListItem>>) -> Vec<Url> {
@@ -1248,8 +1816,13 @@ fn item_url(item: Option<Retained<WKBackForwardListItem>>) -> Vec<Url> {
     item.and_then(|item| to_url(Some(unsafe { item.URL() }))).into_iter().collect()
 }
 
-fn load_url(view: &WKWebView, url: &Url) -> Option<Retained<objc2_web_kit::WKNavigation>> {
+pub(crate) fn load_url(view: &WKWebView, url: &Url) -> Option<Retained<objc2_web_kit::WKNavigation>> {
     let ns_url = NSURL::URLWithString(&NSString::from_str(url.as_str()))?;
+    if url.scheme() == "file" {
+        let folder = NSURL::fileURLWithPath(&NSString::from_str(nav_policy::file_read_access(url)?.to_str()?));
+        // SAFETY: main-thread call with valid file URLs.
+        return unsafe { view.loadFileURL_allowingReadAccessToURL(&ns_url, &folder) };
+    }
     let request = NSURLRequest::requestWithURL(&ns_url);
     // SAFETY: main-thread call with a valid request.
     unsafe { view.loadRequest(&request) }
@@ -1306,10 +1879,37 @@ fn allow_picture_in_picture(prefs: &objc2_web_kit::WKPreferences) {
     }
 }
 
-fn png(image: &NSImage) -> Option<Vec<u8>> {
+/// `setInspectable:` alone only lets Safari inspect the page; Web Inspector in the app also needs
+/// WebKit's private preference, of which every page has its own copy. Never on a page whose data
+/// store is not permanent: the inspector's is.
+fn allow_inspector(view: &WKWebView, on: bool) {
+    // SAFETY: main-thread calls on a live web view, whose preferences are its own copy.
+    unsafe {
+        let on = on && view.configuration().websiteDataStore().isPersistent();
+        view.setInspectable(on);
+        set_local_inspector(&view.configuration().preferences(), on);
+    }
+}
+
+/// Docked, WebKit's inspector would lay the page out itself, against the shell. It docks only
+/// beside a view with room for it, which this one never has; WebKit holds it weakly.
+fn undock_inspector(view: &WKWebView) -> Option<Retained<NSView>> {
+    view.respondsToSelector(sel!(_setInspectorAttachmentView:)).then(|| {
+        let undocked = NSView::new(view.mtm());
+        // SAFETY: the setter exists on this view (checked above) and takes an NSView.
+        let _: () = unsafe { msg_send![view, _setInspectorAttachmentView: &*undocked] };
+        undocked
+    })
+}
+
+fn bitmap(image: &NSImage) -> Option<Retained<NSBitmapImageRep>> {
     // SAFETY: a null rect and context ask for the image's best representation at its own size.
     let cg = unsafe { image.CGImageForProposedRect_context_hints(std::ptr::null_mut(), None, None) }?;
-    let rep = NSBitmapImageRep::initWithCGImage(MainThreadMarker::new()?.alloc(), &cg);
+    Some(NSBitmapImageRep::initWithCGImage(MainThreadMarker::new()?.alloc(), &cg))
+}
+
+fn png(image: &NSImage) -> Option<Vec<u8>> {
+    let rep = bitmap(image)?;
     rep.setSize(image.size());
     // SAFETY: an empty dictionary is a valid property list for PNG.
     let data = unsafe { rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new()) }?;
@@ -1450,6 +2050,18 @@ pub fn reduce_motion() -> bool {
 /// The running app bundle's identifier; `None` for a binary run outside a bundle.
 pub fn bundle_identifier() -> Option<String> {
     NSBundle::mainBundle().bundleIdentifier().map(|id| id.to_string())
+}
+
+/// Whether another process of this app bundle runs.
+pub fn runs_twice() -> bool {
+    let Some(id) = NSBundle::mainBundle().bundleIdentifier() else { return false };
+    // SAFETY: the class method takes a string and returns an array of `NSRunningApplication`.
+    let running: Retained<NSArray<AnyObject>> = unsafe { msg_send![objc2::class!(NSRunningApplication), runningApplicationsWithBundleIdentifier: &*id] };
+    running.iter().any(|app| {
+        // SAFETY: `processIdentifier` is an `NSRunningApplication` property of type `pid_t`.
+        let pid: i32 = unsafe { msg_send![&*app, processIdentifier] };
+        u32::try_from(pid) != Ok(std::process::id())
+    })
 }
 
 /// Whether macOS opens web links from other apps in this app bundle; false outside a bundle.

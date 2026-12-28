@@ -13,9 +13,10 @@ pub struct Switch {
 
 pub const GESTURES: Switch = Switch { key: "gestures", default: true };
 pub const REDUCE_MOTION: Switch = Switch { key: "reduce_motion", default: false };
-/// Touch clients play a haptic for taps, toggles, closed tabs, copies and rejected addresses.
+/// Touch clients and haptic trackpads play a haptic for taps, toggles, closed tabs, copies and rejected addresses.
 pub const HAPTICS: Switch = Switch { key: "haptics", default: true };
-pub const NEW_TAB_START_PAGE: Switch = Switch { key: "new_tab_start_page", default: true };
+/// Off on phones and tablets: + opens the address field over the page there.
+pub const NEW_TAB_START_PAGE: Switch = Switch { key: "new_tab_start_page", default: !cfg!(any(target_os = "ios", target_os = "android")) };
 pub const CLOSE_SELECTS_PREVIOUS: Switch = Switch { key: "close_selects_previous", default: false };
 pub const TEAR_OFF_TEMPORARY: Switch = Switch { key: "tear_off_temporary", default: true };
 /// A playing video moves into Picture in Picture when its tab leaves the screen, and back after.
@@ -24,12 +25,27 @@ pub const AUTO_PICTURE_IN_PICTURE: Switch = Switch { key: "auto_picture_in_pictu
 pub const FEATURE_HINTS: Switch = Switch { key: "feature_hints", default: true };
 /// Settings' Appearance switch for compact density: tighter sidebar and tab strip rows on every client.
 pub const COMPACT: Switch = Switch { key: "compact_density", default: false };
+/// On a phone: the tab overview shows one wide card per row instead of a grid.
+pub const TAB_CARDS: Switch = Switch { key: "phone_tab_cards", default: false };
+/// On a phone: a wide New Tab button takes the address's place in the bar, the address sits above it.
+pub const PLUS_BAR: Switch = Switch { key: "phone_plus_bar", default: false };
+/// On a phone: the bar's menu and tabs buttons change sides.
+pub const LEFT_HANDED: Switch = Switch { key: "phone_left_handed", default: false };
+/// On a phone: the bar shrinks to the address while a page scrolls down.
+pub const SHRINK_BAR: Switch = Switch { key: "phone_shrink_bar", default: true };
 /// A card with the tab's title while the pointer rests on a tab, on every client.
 pub const HOVER_CARDS: Switch = Switch { key: "tab_hover_cards", default: true };
 /// The card also shows a snapshot of an awake tab's page, kept in memory while the pointer rests.
 pub const PAGE_PREVIEWS: Switch = Switch { key: "tab_page_previews", default: true };
 /// Chromium may check the time with Google (`clients2.google.com`) when it starts; off by default.
 pub const CHROMIUM_NETWORK_TIME: Switch = Switch { key: "chromium_network_time", default: false };
+pub const NETWORK_TIME_TITLE: &str = "Let Chromium check the time with Google";
+pub const NETWORK_TIME_NOTE: &str = "Off: Tarn blocks this request. When on, Chromium asks Google's time server (clients2.google.com) for the current time when it starts; Google sees the request and your IP address. Turn it on only if your computer's clock is often wrong. Applies to every profile, the next time Tarn starts.";
+/// Suggestions also match what visited pages said: the start of each page's text is kept with its
+/// visit on this device, never for private spaces or Lockdown pages.
+pub const HISTORY_TEXT: Switch = Switch { key: "history_text", default: false };
+/// Finished files go into subfolders of Downloads by type.
+pub const SORT_DOWNLOADS: Switch = Switch { key: "sort_downloads", default: false };
 /// A link from another app opens in a small window of its own, from which Open in Tarn moves it
 /// into a tab; off opens it in a new tab, as before.
 pub const MINI_WINDOW: Switch = Switch { key: "app_links_mini_window", default: true };
@@ -142,6 +158,12 @@ impl TileShape {
         }
     }
 
+    /// The shape the user picked; `None` leaves it to the client's own look.
+    pub fn chosen(store: &Store) -> Option<TileShape> {
+        let stored = |s: Switch| store.setting(s.key).ok().flatten().is_some();
+        (stored(SMALL_TILES) || stored(WIDE_TILES)).then(|| TileShape::new(SMALL_TILES.on(store), WIDE_TILES.on(store)))
+    }
+
     pub fn from_index(ix: usize) -> TileShape {
         TileShape::ALL.get(ix).copied().unwrap_or_default()
     }
@@ -170,6 +192,41 @@ impl TileShape {
 
     pub fn glyph(self) -> f32 {
         if self == TileShape::Compact { 16. } else { 20. }
+    }
+}
+
+/// How a phone shows the open tabs. It is kept as `TAB_CARDS`, whose on and off are cards and grid.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TabView {
+    #[default]
+    Cards,
+    Grid,
+    List,
+}
+
+impl TabView {
+    pub const ALL: [TabView; 3] = [TabView::Cards, TabView::Grid, TabView::List];
+    pub const NOTE: &'static str = "One wide card per row, small pages side by side, or one line per tab.";
+
+    pub fn name(self) -> &'static str {
+        ["Cards", "Grid", "List"][self as usize]
+    }
+
+    pub fn key(self) -> &'static str {
+        ["cards", "grid", "list"][self as usize]
+    }
+
+    fn stored(self) -> &'static str {
+        ["on", "off", "list"][self as usize]
+    }
+
+    pub fn load(store: &Store) -> TabView {
+        let stored = store.setting(TAB_CARDS.key).ok().flatten();
+        TabView::ALL.into_iter().find(|view| Some(view.stored()) == stored.as_deref()).unwrap_or_default()
+    }
+
+    pub fn save(self, store: &Store) -> bool {
+        store.set_setting(TAB_CARDS.key, self.stored()).is_ok()
     }
 }
 
@@ -227,12 +284,35 @@ pub const ACCENTS: [(&str, u32); 9] = [
     ("Graphite", 0x8c8c8c),
 ];
 
-pub fn accent_choice(store: &Store) -> usize {
-    let stored = store.setting(ACCENT).ok().flatten();
+fn colour_choice(store: &Store, key: &str) -> usize {
+    let stored = store.setting(key).ok().flatten();
     ACCENTS.iter().position(|(name, _)| Some(*name) == stored.as_deref()).map_or(0, |ix| ix + 1)
 }
 
+pub fn accent_choice(store: &Store) -> usize {
+    colour_choice(store, ACCENT)
+}
+
 pub fn set_accent_choice(store: &Store, choice: usize) -> bool {
+    set_colour_choice(store, ACCENT, choice)
+}
+
+/// The colour of the user's own for glass, apart from the accent; 0 is the theme's.
+pub const GLASS_TINT: &str = "design.glass.tint";
+
+pub fn glass_tint_choice(store: &Store) -> usize {
+    colour_choice(store, GLASS_TINT)
+}
+
+pub fn set_glass_tint_choice(store: &Store, choice: usize) -> bool {
+    set_colour_choice(store, GLASS_TINT, choice)
+}
+
+pub fn glass_tint(store: &Store) -> Option<u32> {
+    glass_tint_choice(store).checked_sub(1).map(|ix| ACCENTS[ix].1)
+}
+
+fn set_colour_choice(store: &Store, key: &str, choice: usize) -> bool {
     let name = match choice.checked_sub(1) {
         None => THEME_ACCENT,
         Some(ix) => match ACCENTS.get(ix) {
@@ -240,7 +320,7 @@ pub fn set_accent_choice(store: &Store, choice: usize) -> bool {
             None => return false,
         },
     };
-    store.set_setting(ACCENT, name).is_ok()
+    store.set_setting(key, name).is_ok()
 }
 
 pub fn accent(store: &Store) -> Option<u32> {
@@ -256,7 +336,7 @@ pub fn accented(tokens: Tokens, store: &Store) -> Tokens {
 
 /// The settings that say only how Tarn looks. Android's private space runs in a process with a
 /// store of its own, which takes these from the main store when it opens (`looks`, `take_looks`).
-pub const LOOKS: [&str; 23] = [
+pub const LOOKS: [&str; 25] = [
     crate::layout::SETTING,
     crate::layout::TABS_SETTING,
     ORIGINAL_LOGO.key,
@@ -276,6 +356,8 @@ pub const LOOKS: [&str; 23] = [
     crate::theme_library::DESIGN_SETTING,
     crate::theme_library::CORNERS_SETTING,
     crate::theme_library::CLASSIC_CORNERS_SETTING,
+    crate::theme_library::STRENGTH_SETTING,
+    GLASS_TINT,
     crate::theme_library::SEE_THROUGH.key,
     crate::theme_library::LIQUID_CLEAR.key,
     crate::theme_library::YOUR_COLOURS_SETTING,
@@ -333,6 +415,18 @@ mod tests {
         assert!(!SIDEBAR_TOOLBAR.on(&store), "someone who picked a toolbar before keeps it");
         assert!(SIDEBAR_CARDS.on(&store) && SIDEBAR_CHATS.on(&store), "the sidebar is the same with every toolbar");
         assert_eq!(stored_default(&store, GESTURES), GESTURES.default);
+    }
+
+    #[test]
+    fn a_tile_shape_is_the_users_only_once_picked() {
+        let store = Store::open_in_memory().unwrap();
+        assert_eq!(TileShape::chosen(&store), None);
+        for shape in TileShape::ALL {
+            for (switch, on) in shape.switches() {
+                switch.set(&store, on);
+            }
+            assert_eq!(TileShape::chosen(&store), Some(shape));
+        }
     }
 
     #[test]
@@ -447,6 +541,7 @@ mod tests {
         assert!(GESTURES.on(&store) && !REDUCE_MOTION.on(&store) && NEW_TAB_START_PAGE.on(&store) && !CLOSE_SELECTS_PREVIOUS.on(&store));
         assert!(TEAR_OFF_TEMPORARY.on(&store) && !COMPACT.on(&store) && HAPTICS.on(&store));
         assert!(HAPTICS.set(&store, false) && !HAPTICS.on(&store));
+        assert!(!SORT_DOWNLOADS.on(&store) && !HISTORY_TEXT.on(&store));
         assert!(!ORIGINAL_LOGO.on(&store), "Tarn's own mark until the user picks the original");
         assert!(GESTURES.set(&store, false) && CLOSE_SELECTS_PREVIOUS.set(&store, true));
         assert!(!GESTURES.on(&store) && CLOSE_SELECTS_PREVIOUS.on(&store));
@@ -469,6 +564,20 @@ mod tests {
         }
         assert_eq!((TileShape::Wide.height(53.), TileShape::Compact.height(53.)), (38., 34.));
         assert_eq!(TileShape::new(true, true), TileShape::Compact, "compact, the older switch, wins");
+    }
+
+    #[test]
+    fn the_tab_overview_starts_as_cards_and_reads_the_older_switch() {
+        let store = Store::open_in_memory().unwrap();
+        assert_eq!(TabView::load(&store), TabView::Cards);
+        for (on, view) in [(true, TabView::Cards), (false, TabView::Grid)] {
+            TAB_CARDS.set(&store, on);
+            assert_eq!(TabView::load(&store), view);
+        }
+        for view in TabView::ALL {
+            assert!(view.save(&store));
+            assert_eq!((TabView::load(&store), TAB_CARDS.on(&store)), (view, view == TabView::Cards));
+        }
     }
 
     #[test]

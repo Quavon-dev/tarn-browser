@@ -10,18 +10,14 @@ use url::Url;
 use crate::content_rules::{self, ResourceKind, RuleList, Verdict};
 use crate::request_filter::{self, RequestAction, Shield};
 
-#[cfg(target_os = "macos")]
-static SHIELD: RwLock<Option<Arc<Shield>>> = RwLock::new(None);
-/// Each profile's choices on Windows, by `DataStore::shield_key`.
-#[cfg(windows)]
+/// Each profile's choices, by Shield key: `DataStore::shield_key` on Windows, `osr::Seat` in the
+/// Rune shell, and one empty key in the macOS GPUI app, where one profile owns Chromium.
 static SHIELDS: RwLock<BTreeMap<String, Arc<Shield>>> = RwLock::new(BTreeMap::new());
 
-/// Each profile's Tarn extension rules (`DataStore::set_extension_rules`), by Shield key; one set
-/// on macOS, where one profile owns Chromium.
+/// Each profile's Tarn extension rules (`DataStore::set_extension_rules`), by Shield key.
 static EXTENSION_RULES: RwLock<BTreeMap<String, Arc<Vec<RuleList>>>> = RwLock::new(BTreeMap::new());
 
-/// Each profile's certificate exceptions (S7), by Shield key; one on macOS, where one profile owns
-/// Chromium.
+/// Each profile's certificate exceptions (S7), by Shield key.
 static CERT_EXCEPTIONS: RwLock<BTreeMap<String, crate::cert::Exceptions>> = RwLock::new(BTreeMap::new());
 
 pub(crate) fn set_cert_exceptions_for(key: &str, exceptions: Option<crate::cert::Exceptions>) {
@@ -79,18 +75,22 @@ fn extension_verdict(profile: &str, url: &Url, kind: &str, top: Option<&Url>) ->
     content_rules::evaluate(lists.iter(), &content_rules::Request::new(url, top, kind))
 }
 
-/// Requests other than page loads the filter cancelled, by Shield key (empty on macOS, where one
-/// profile owns Chromium) and host of the page shown.
+/// Requests other than page loads the filter cancelled, by Shield key and host of the page shown.
 static BLOCKED: Mutex<BTreeMap<(String, String), i64>> = Mutex::new(BTreeMap::new());
 
 /// Requests other than page loads the filter cancelled since the last call, per host of the page shown.
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 pub fn take_blocked() -> BTreeMap<String, i64> {
     let mut hosts = BTreeMap::new();
-    for ((_, host), n) in std::mem::take(&mut *BLOCKED.lock().unwrap_or_else(PoisonError::into_inner)) {
+    for ((_, host), n) in take_blocked_by_profile() {
         *hosts.entry(host).or_default() += n;
     }
     hosts
+}
+
+/// As `take_blocked`, by Shield key and host.
+pub(crate) fn take_blocked_by_profile() -> BTreeMap<(String, String), i64> {
+    std::mem::take(&mut *BLOCKED.lock().unwrap_or_else(PoisonError::into_inner))
 }
 
 /// As `take_blocked`, for the profile with this Shield key.
@@ -102,7 +102,6 @@ pub(crate) fn take_blocked_for(key: &str) -> BTreeMap<String, i64> {
 }
 
 /// Drops the counts of a profile whose Shield key is gone.
-#[cfg(windows)]
 pub(crate) fn forget_blocked(key: &str) {
     BLOCKED.lock().unwrap_or_else(PoisonError::into_inner).retain(|(k, _), _| k != key);
 }
@@ -111,29 +110,20 @@ pub(crate) fn forget_blocked(key: &str) {
 /// every request is cancelled.
 #[cfg(target_os = "macos")]
 pub fn set_shield(shield: Shield) {
-    *SHIELD.write().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(shield));
+    set_shield_for("", shield);
 }
 
-/// As `set_shield`, for the requests of one data store.
-#[cfg(windows)]
+/// As `set_shield`, for the requests of the profile with this Shield key.
 pub(crate) fn set_shield_for(key: &str, shield: Shield) {
     SHIELDS.write().unwrap_or_else(PoisonError::into_inner).insert(key.to_owned(), Arc::new(shield));
 }
 
-#[cfg(windows)]
 pub(crate) fn drop_shield(key: &str) {
     SHIELDS.write().unwrap_or_else(PoisonError::into_inner).remove(key);
     forget_blocked(key);
 }
 
-/// The choices for the requests of `profile`'s data store; one set for all on macOS, where one
-/// profile owns Chromium.
-#[cfg(target_os = "macos")]
-pub(crate) fn shield_for(_profile: &str) -> Option<Arc<Shield>> {
-    SHIELD.read().unwrap_or_else(PoisonError::into_inner).clone()
-}
-
-#[cfg(windows)]
+/// The choices for the requests of the profile with this Shield key; `None` refuses them all.
 pub(crate) fn shield_for(profile: &str) -> Option<Arc<Shield>> {
     SHIELDS.read().unwrap_or_else(PoisonError::into_inner).get(profile).cloned()
 }
@@ -147,7 +137,7 @@ pub(crate) fn frame_hiding_of(profile: &str, top: &Url, frame: &Url) -> Option<S
     (!css.is_empty()).then(|| crate::page_scripts::frame_hiding_script(host, &css))
 }
 
-const KINDS: [(ResourceType, &str); 20] = [
+const KINDS: [(ResourceType, &str); 19] = [
     (ResourceType::MAIN_FRAME, "main_frame"),
     (ResourceType::NAVIGATION_PRELOAD_MAIN_FRAME, "main_frame"),
     (ResourceType::SUB_FRAME, "sub_frame"),
@@ -158,7 +148,6 @@ const KINDS: [(ResourceType, &str); 20] = [
     (ResourceType::SHARED_WORKER, "script"),
     (ResourceType::SERVICE_WORKER, "script"),
     (ResourceType::IMAGE, "image"),
-    (ResourceType::FAVICON, "image"),
     (ResourceType::FONT_RESOURCE, "font"),
     (ResourceType::OBJECT, "object"),
     (ResourceType::PLUGIN_RESOURCE, "object"),
@@ -175,7 +164,7 @@ fn parse(s: &CefStringUserfree) -> Option<Url> {
 }
 
 wrap_resource_request_handler! {
-    pub(crate) struct TarnFilter {
+    pub struct TarnFilter {
         hold: Option<String>,
         profile: String,
         store: String,
@@ -204,7 +193,8 @@ wrap_resource_request_handler! {
             }
             let (Some(request), Some(shield)) = (request, shield_for(&self.profile)) else { return ReturnValue::CANCEL };
             let Some(url) = parse(&request.url()) else { return ReturnValue::CANCEL };
-            if self.refused {
+            // The shell fetches a site's icon by its own rules (`favicon`); Chromium asks for it as well.
+            if self.refused || request.resource_type() == ResourceType::FAVICON {
                 return ReturnValue::CANCEL;
             }
             // Runs again for each redirect, and for a URL `on_resource_redirect` replaced, so every
@@ -214,7 +204,7 @@ wrap_resource_request_handler! {
                 && !super::downloads::shell_hop_allowed(*tab, *https_only, first, &spelled, &url, Some((shield.site_for)(&url)))
             {
                 if *waiting {
-                    super::view::refuse_shell_download(*tab, first);
+                    super::refuse_shell_download(*tab, first);
                 }
                 return ReturnValue::CANCEL;
             }
@@ -229,7 +219,7 @@ wrap_resource_request_handler! {
             if kind != "main_frame" && !crate::nav_policy::file_subresource_allowed(&url, top.as_ref()) {
                 return ReturnValue::CANCEL;
             }
-            if !matches!(kind, "main_frame" | "sub_frame") && super::view::refused_elsewhere(&self.store, &self.profile, &url) {
+            if !matches!(kind, "main_frame" | "sub_frame") && super::shared::refused_elsewhere(&self.store, &self.profile, &url) {
                 return ReturnValue::CANCEL;
             }
             let referrer = parse(&request.referrer_url());
@@ -304,6 +294,25 @@ impl TarnFilter {
     }
 }
 
+/// The profile whose Shield the service workers of each Rune-shell store follow, by store: a worker
+/// has no page to say which of the profiles sharing the store it runs for.
+static WORKERS: RwLock<BTreeMap<String, String>> = RwLock::new(BTreeMap::new());
+
+/// The store's workers follow `profile` unless another profile was there first.
+pub(crate) fn claim_workers(store: &str, profile: &str) {
+    WORKERS.write().unwrap_or_else(PoisonError::into_inner).entry(store.to_owned()).or_insert_with(|| profile.to_owned());
+}
+
+/// Workers that followed `profile` are refused until another profile of their store claims them.
+pub(crate) fn release_workers(profile: &str) {
+    WORKERS.write().unwrap_or_else(PoisonError::into_inner).retain(|_, p| p != profile);
+}
+
+/// The Shield key the workers of `store` follow; one no profile has when nobody claimed them.
+pub(crate) fn workers_of(store: &str) -> String {
+    WORKERS.read().unwrap_or_else(PoisonError::into_inner).get(store).cloned().unwrap_or_else(|| "unclaimed".to_owned())
+}
+
 /// Requests of service workers have no browser, so CEF hands them to a handler of any request
 /// context sharing the profile's storage; this context exists only to be that handler.
 #[cfg(target_os = "macos")]
@@ -311,9 +320,31 @@ pub(crate) fn worker_filter(global: &mut RequestContext) -> Option<RequestContex
     request_context_cef_create_context_shared(Some(global), Some(&mut TarnContextFilter::new(String::new(), String::new())))
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(test)]
 mod tests {
     use crate::nav_policy::{PopupRule, Site};
+
+    #[test]
+    fn each_profile_has_its_own_choices_and_none_until_they_are_set() {
+        let at = |level| crate::request_filter::Shield { site_for: Box::new(move |_| Site::new(level)), matcher: Default::default() };
+        let level = |key: &str| super::shield_for(key).map(|s| (s.site_for)(&url::Url::parse("https://a.test/").unwrap()).level);
+        super::set_shield_for("filter-a", at(shield::ShieldLevel::Strict));
+        super::set_shield_for("filter-b", at(shield::ShieldLevel::Standard));
+        assert_eq!((level("filter-a"), level("filter-b")), (Some(shield::ShieldLevel::Strict), Some(shield::ShieldLevel::Standard)));
+        super::drop_shield("filter-a");
+        assert_eq!((level("filter-a"), level("filter-b")), (None, Some(shield::ShieldLevel::Standard)), "its requests are refused again");
+    }
+
+    #[test]
+    fn a_stores_workers_follow_the_profile_that_came_first_until_it_goes() {
+        super::claim_workers("filter-store", "first");
+        super::claim_workers("filter-store", "second");
+        assert_eq!(super::workers_of("filter-store"), "first");
+        super::release_workers("first");
+        assert!(super::shield_for(&super::workers_of("filter-store")).is_none(), "refused while nobody has them");
+        super::claim_workers("filter-store", "second");
+        assert_eq!(super::workers_of("filter-store"), "second");
+    }
 
     #[test]
     fn every_frame_gets_its_host_hiding_unless_the_top_page_is_paused() {
@@ -325,7 +356,7 @@ mod tests {
             popups: PopupRule::Default,
         };
         let matcher = shield::matcher::Matcher::new(&["##.ad\nnews.test##.promo\n"], &[], &[]);
-        super::set_shield(crate::request_filter::Shield { site_for: Box::new(site_for), matcher });
+        super::set_shield_for("", crate::request_filter::Shield { site_for: Box::new(site_for), matcher });
         let page = |u: &str| url::Url::parse(u).unwrap();
         let news = page("https://news.test/a");
         let top = super::frame_hiding_of("", &news, &news).unwrap();

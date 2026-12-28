@@ -16,12 +16,10 @@ pub struct Pointer {
     mark: ElementRef,
     card: ElementRef,
     tail: Signal<Option<Tail>>,
-    radius: f32,
 }
 
-/// A pointer for a card with `radius` corners.
-pub fn pointer(radius: f32) -> Pointer {
-    Pointer { mark: element_ref(), card: element_ref(), tail: signal(None), radius }
+pub fn pointer() -> Pointer {
+    Pointer { mark: element_ref(), card: element_ref(), tail: signal(None) }
 }
 
 /// The glyph of the permission a site asks for (`kind`), in the address field while it asks.
@@ -64,7 +62,7 @@ pub fn remeasure(pointer: Pointer) {
                 tail(
                     (centre, m.page.y.0, m.page.y.0 + m.frame.size.height.0),
                     (left, left + c.frame.size.width.0, top, top + c.frame.size.height.0),
-                    pointer.radius,
+                    crate::question::radius(),
                 )
             }
             _ => None,

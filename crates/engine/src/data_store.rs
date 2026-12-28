@@ -254,6 +254,12 @@ impl DataStore {
         true
     }
 
+    /// The script that applies the site styles, for a Chromium view of the Rune shell (`osr`).
+    #[cfg(feature = "chromium")]
+    pub fn styles_script(&self) -> Option<String> {
+        self.site_styles()
+    }
+
     #[cfg(feature = "chromium")]
     pub(crate) fn site_styles(&self) -> Option<String> {
         self.site_styles.borrow().clone()
@@ -321,9 +327,11 @@ impl DataStore {
         self.extensions.borrow().as_ref().map(extensions::Profile::running).unwrap_or_default()
     }
 
-    pub fn open_extension_popup(&self, extension: &extensions::Extension) {
+    /// `at` is the middle of its toolbar button in the window, origin top left; without one the popup
+    /// opens at the top right of the page.
+    pub fn open_extension_popup(&self, extension: &extensions::Extension, at: Option<(f64, f64)>) {
         if let Some(profile) = &*self.extensions.borrow() {
-            profile.open_popup(extension);
+            profile.open_popup(extension, at);
         }
     }
 
@@ -666,7 +674,7 @@ pub(crate) fn extension_folders(uuid: &str) -> Vec<PathBuf> {
 }
 
 /// WebKit names a record after its registrable domain, so a host matches that name or a subdomain of it.
-pub(crate) use crate::page::site_matches;
+pub(crate) use crate::view_policy::site_matches;
 
 /// The completion block keeps `store` alive until WebKit is done with it.
 fn remove_all(store: Retained<WKWebsiteDataStore>, types: Retained<NSSet<NSString>>, done: impl FnOnce() + 'static) {
@@ -793,14 +801,23 @@ impl FilterLists {
 
     /// Compiles `chunks` and, once all succeed, deletes the group's stored lists of every other key.
     pub fn compile(group: &str, key: &str, chunks: Vec<String>, done: impl FnOnce(Result<FilterLists, String>) + 'static) {
-        let ids: Vec<_> = (0..chunks.len()).map(|i| NSString::from_str(&format!("{FILTER_PREFIX}{group}.{key}.{i}"))).collect();
-        let (prefix, keep) = (format!("{FILTER_PREFIX}{group}."), format!("{FILTER_PREFIX}{group}.{key}."));
-        let done = move |result: Result<FilterLists, String>| {
+        let (own, k) = (group.to_owned(), key.to_owned());
+        Self::compile_beside(group, key, chunks, move |result| {
             if result.is_ok() {
-                remove_filter_lists_except(&prefix, Some(&keep));
+                Self::keep_only(&own, &k);
             }
             done(result);
-        };
+        });
+    }
+
+    /// Deletes the group's stored lists of every key but `key`.
+    pub fn keep_only(group: &str, key: &str) {
+        remove_filter_lists_except(&format!("{FILTER_PREFIX}{group}."), Some(&format!("{FILTER_PREFIX}{group}.{key}.")));
+    }
+
+    /// Compiles `chunks` and leaves the group's lists of other keys in WebKit's store.
+    pub fn compile_beside(group: &str, key: &str, chunks: Vec<String>, done: impl FnOnce(Result<FilterLists, String>) + 'static) {
+        let ids: Vec<_> = (0..chunks.len()).map(|i| NSString::from_str(&format!("{FILTER_PREFIX}{group}.{key}.{i}"))).collect();
         gather(chunks.len(), done, move |store, i, handler| {
             let json = NSString::from_str(&chunks[i]);
             // SAFETY: main thread; arguments are valid and WebKit copies the block.

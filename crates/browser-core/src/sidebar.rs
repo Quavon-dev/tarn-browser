@@ -108,7 +108,9 @@ fn rows(model: &Model, splits: &Splits<TabKey>, open_all: bool) -> Sidebar {
 /// icons, then the other tabs, in the sidebar's order, also those of collapsed folders and groups.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Strip {
+    /// The favourites, then the pinned tabs.
     pub pinned: Vec<TabKey>,
+    pub favourites: usize,
     pub tabs: Vec<TabKey>,
 }
 
@@ -125,7 +127,7 @@ pub fn strip(model: &Model) -> Strip {
     };
     let pinned = bar.tiles.iter().copied().chain(bar.pinned.iter().flat_map(|block| keys(block))).collect();
     let tabs = bar.top.iter().chain(&bar.groups).flat_map(|(_, rows)| keys(rows)).chain(keys(&bar.loose)).collect();
-    Strip { pinned, tabs }
+    Strip { pinned, favourites: bar.tiles.len(), tabs }
 }
 
 /// Every tab in the strip's order, the desktop tab deck's cards.
@@ -146,6 +148,20 @@ impl Strip {
 
 pub fn start_pins(model: &Model) -> Vec<TabKey> {
     strip(model).start_pins().to_vec()
+}
+
+/// `start_pins` for a start page with room for one short row: the favourites, or without any the pinned tabs.
+pub fn start_favourites(model: &Model) -> Vec<TabKey> {
+    let strip = strip(model);
+    let pins = strip.start_pins();
+    pins[..if strip.favourites > 0 { strip.favourites.min(pins.len()) } else { pins.len() }].to_vec()
+}
+
+/// `start_pins` for a start page that scrolls: every favourite, and pinned tabs up to `START_PINS`.
+pub fn all_start_favourites(model: &Model) -> Vec<TabKey> {
+    let mut strip = strip(model);
+    strip.pinned.truncate(strip.favourites.max(START_PINS));
+    strip.pinned
 }
 
 pub fn space_empty(model: &Model) -> bool {
@@ -194,6 +210,11 @@ fn takes(model: &Model, kind: TabKind) -> bool {
     !model.burner_shown() || kind == TabKind::Ephemeral
 }
 
+/// Whether `drop_tab` puts the tab among those of `kind`.
+pub fn droppable(model: &Model, key: TabKey, kind: TabKind) -> bool {
+    model.tab(key).is_some() && !model.foreign(key) && takes(model, kind)
+}
+
 pub fn move_tab<D: WebsiteData>(model: &mut Model, core: &Core<D>, key: TabKey, kind: TabKind, folder: Option<Id>, index: usize) -> bool {
     if !takes(model, kind) {
         return false;
@@ -217,6 +238,16 @@ pub fn new_folder<D: WebsiteData>(model: &mut Model, core: &Core<D>, parent: Opt
     let folder = model.new_folder(core, parent)?;
     model.reload_space(core);
     Some(folder.id)
+}
+
+/// Puts a folder, with all in it, at `index` among the folders of `parent`; true when it moved.
+pub fn move_folder<D: WebsiteData>(model: &mut Model, core: &Core<D>, id: Id, parent: Option<Id>, index: usize) -> bool {
+    let moved = core.store(model.private()).move_folder_to(id, parent, index).is_ok();
+    if moved {
+        model.expanded.extend(parent);
+        model.reload_space(core);
+    }
+    moved
 }
 
 pub fn delete_folder<D: WebsiteData>(model: &mut Model, core: &Core<D>, id: Id) -> bool {
@@ -299,6 +330,29 @@ impl DropAt {
     }
 }
 
+/// What a dragged tab or folder snaps into, felt as one tap.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Snap {
+    Favorites,
+    Folder(Id),
+    Group(Id),
+    Split,
+}
+
+impl Snap {
+    /// What a tab let go at `at` is in; the bare rows of a list are nothing to snap into.
+    pub fn of(at: &DropAt) -> Option<Snap> {
+        let holder = at.group.map(Snap::Group).or(at.folder.map(Snap::Folder));
+        holder.or((at.kind == TabKind::Tile).then_some(Snap::Favorites))
+    }
+
+    /// Whether a drag that was over `before` and is over `now` taps: on the way in, not for the rows
+    /// it passes inside.
+    pub fn taps(before: Option<Snap>, now: Option<Snap>) -> bool {
+        now.is_some() && now != before
+    }
+}
+
 pub fn drop_tab<D: WebsiteData>(model: &mut Model, core: &Core<D>, dragged: TabKey, at: DropAt) -> Option<Vec<Tab>> {
     let before = at.before.and_then(|k| model.tab(k).filter(|_| k.private == dragged.private && !model.foreign(k)));
     if at.before.is_some() && before.is_none() {
@@ -315,7 +369,7 @@ pub fn land_on<D: WebsiteData>(model: &mut Model, core: &Core<D>, dragged: TabKe
 }
 
 fn place<D: WebsiteData>(model: &mut Model, core: &Core<D>, dragged: TabKey, at: DropAt, index: usize) -> Option<Vec<Tab>> {
-    if at.before == Some(dragged) || model.tab(dragged).is_none() || model.foreign(dragged) || !takes(model, at.kind) {
+    if at.before == Some(dragged) || !droppable(model, dragged, at.kind) {
         return None;
     }
     let group = (at.kind == TabKind::Ephemeral).then_some(at.group);
@@ -631,7 +685,8 @@ impl WheelPan {
     }
 }
 
-fn release(dx: f32, speed: f32, width: f32) -> Option<Step> {
+/// Where a drag let go after `dx` points at `speed` points a step leads.
+pub fn release(dx: f32, speed: f32, width: f32) -> Option<Step> {
     let commit = dx.abs() > COMMIT * width || (speed * dx > 0. && speed.abs() > FLING);
     commit.then_some(if dx < 0. { Step::Next } else { Step::Previous })
 }
@@ -642,11 +697,11 @@ pub fn follow(offset: f32, width: f32, neighbour: bool) -> f32 {
 }
 
 /// Where the list of the space switched to starts its spring, `width` away on the side it comes
-/// from: a switch made mid-slide or mid-drag picks up where the old list stood (`shown`), so a
-/// second press retargets the spring instead of jumping. `None` with Reduce Motion: no slide.
+/// from. Only a switch that ends a swipe or interrupts its slide moves, picking up where the old
+/// list stood (`shown`); a click or shortcut (`None`) switches at once, as does Reduce Motion.
 pub fn slide_start(shown: Option<f32>, from: usize, to: usize, width: f32, reduce: bool) -> Option<f32> {
     let dir = if to > from { 1. } else { -1. };
-    (from != to && !reduce).then(|| shown.unwrap_or(0.) + dir * width)
+    shown.filter(|_| from != to && !reduce).map(|shown| shown + dir * width)
 }
 
 pub fn neighbour_space(model: &Model, step: Step, allowed: impl Fn(&SpaceRef) -> bool) -> Option<usize> {
@@ -894,11 +949,12 @@ mod tests {
 
     #[test]
     fn a_second_switch_retargets_the_slide_from_where_it_stands() {
-        assert_eq!(slide_start(None, 0, 1, 250., false), Some(250.));
-        assert_eq!(slide_start(None, 2, 1, 250., false), Some(-250.));
+        assert_eq!(slide_start(Some(0.), 0, 1, 250., false), Some(250.));
+        assert_eq!(slide_start(Some(0.), 2, 1, 250., false), Some(-250.));
         assert_eq!(slide_start(Some(100.), 1, 2, 250., false), Some(350.), "mid-slide, it starts where the list stands");
-        assert_eq!(slide_start(None, 1, 1, 250., false), None);
-        assert_eq!(slide_start(None, 0, 1, 250., true), None, "Reduce Motion switches at once");
+        assert_eq!(slide_start(None, 0, 1, 250., false), None, "a click or shortcut switches at once");
+        assert_eq!(slide_start(Some(0.), 1, 1, 250., false), None);
+        assert_eq!(slide_start(Some(0.), 0, 1, 250., true), None, "Reduce Motion switches at once");
     }
 
     use super::*;
@@ -1075,6 +1131,18 @@ mod tests {
         assert!(pinned.iter().all(|k| shown.contains(k)));
         assert!(shown.contains(&filed[0]), "a pinned tab in a closed folder counts");
         assert!(!shown.contains(&filed[1]), "the seventh and later stay off");
+        assert_eq!(start_favourites(&model), [tile], "favourites stand alone");
+        assert_eq!(all_start_favourites(&model), shown, "pinned tabs fill up a page that scrolls");
+        let tiles: Vec<_> = (0..START_PINS + 1).map(|_| tab(&core, &mut model, TabKind::Tile, None)).collect();
+        let all = all_start_favourites(&model);
+        assert!(all.len() == tiles.len() + 1 && tiles.iter().all(|t| all.contains(t)), "no favourite stays off");
+    }
+
+    #[test]
+    fn pinned_tabs_stand_in_for_missing_favourites() {
+        let (_dir, core, mut model) = opened();
+        let pinned = tab(&core, &mut model, TabKind::Pinned, None);
+        assert_eq!(start_favourites(&model), [pinned]);
     }
 
     #[test]
@@ -1414,6 +1482,21 @@ mod tests {
         assert_eq!((model.tab(a).unwrap().kind, model.tab(a).unwrap().group_id), (TabKind::Ephemeral, Some(group)));
         assert!(drop_tab(&mut model, &core, a, DropAt::zone(TabKind::Ephemeral, None, None)).is_some());
         assert_eq!(model.tab(a).unwrap().group_id, None, "the loose tabs take it out of its group");
+    }
+
+    #[test]
+    fn a_drag_taps_once_for_each_place_it_snaps_into() {
+        let row = DropAt::zone(TabKind::Ephemeral, None, None);
+        let inside = |folder, group, id| DropAt { before: Some(TabKey { private: false, id }), ..DropAt::zone(TabKind::Pinned, folder, group) };
+        let tile = DropAt::zone(TabKind::Tile, None, None);
+        let way = [row, inside(Some(1), None, 5), inside(Some(1), None, 6), inside(Some(2), None, 7), row, inside(None, Some(1), 8), tile, tile, row, tile];
+        let mut last = None;
+        let taps = way.map(|at| {
+            let now = Snap::of(&at);
+            Snap::taps(std::mem::replace(&mut last, now), now)
+        });
+        assert_eq!(taps, [false, true, false, true, false, true, true, false, false, true]);
+        assert!(Snap::taps(None, Some(Snap::Split)) && !Snap::taps(Some(Snap::Split), Some(Snap::Split)) && !Snap::taps(Some(Snap::Split), None));
     }
 
     #[test]

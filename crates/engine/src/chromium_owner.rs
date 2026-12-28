@@ -143,6 +143,16 @@ pub fn prepare(root: &Path, live: &[String]) {
     }
 }
 
+/// Deletes the folder of an app whose Chromium runs no more, with its disk cache; a link goes without
+/// what it points to. The folder goes last, so a caller that finds it again knows to retry.
+pub fn remove(root: &Path) -> std::io::Result<()> {
+    let twin = std::env::home_dir().and_then(|home| cache_twin(root, &home));
+    for dir in twin.iter().map(std::path::PathBuf::as_path).chain([root]) {
+        fs::remove_dir_all(dir).or_else(|e| if e.kind() == ErrorKind::NotFound { Ok(()) } else { Err(e) })?;
+    }
+    Ok(())
+}
+
 fn cache_twin(root: &Path, home: &Path) -> Option<std::path::PathBuf> {
     let relative = root.strip_prefix(home.join("Library/Application Support")).ok()?;
     let plain = relative.components().all(|c| matches!(c, std::path::Component::Normal(_)));
@@ -246,6 +256,26 @@ mod tests {
         prepare(dir.path(), &[B.to_owned()]);
         assert!(!dir.path().join("Default").exists() && !dir.path().join("PURGE").exists());
         assert!(claim(dir.path(), B));
+    }
+
+    #[test]
+    fn removing_the_folder_follows_no_link_and_says_what_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let (root, other) = (dir.path().join("Chromium"), dir.path().join("Chromium-OSR"));
+        fs::create_dir_all(root.join("Default/IndexedDB")).unwrap();
+        fs::create_dir_all(&other).unwrap();
+        fs::write(other.join("Cookies"), "x").unwrap();
+        std::os::unix::fs::symlink(&other, root.join("Default/link")).unwrap();
+        remove(&root).unwrap();
+        assert!(!root.exists() && other.join("Cookies").exists());
+        remove(&root).unwrap();
+
+        std::os::unix::fs::symlink(&other, &root).unwrap();
+        remove(&root).unwrap();
+        assert!(root.symlink_metadata().is_err() && other.join("Cookies").exists());
+
+        fs::write(&root, "x").unwrap();
+        assert!(remove(&root).is_err() && root.exists());
     }
 
     #[test]

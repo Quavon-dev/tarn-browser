@@ -432,18 +432,24 @@ impl<E: IntoElement + ParentElement + 'static> Element for Track<E> {
 /// `relative()`. Outside a track it fills the parent itself: the selection fades in and out, and
 /// an unselected parent lights up under the pointer, as `list_row` did on its own.
 pub fn spot(selected: bool, radius: f32) -> Spot {
-    Spot { selected, radius, opacity: 1., inside: false, element: None }
+    Spot { selected, radius, pressed: Theme::pressed(), opacity: 1., inside: false, element: None }
 }
 
 pub struct Spot {
     selected: bool,
     radius: f32,
+    pressed: Rgba,
     opacity: f32,
     inside: bool,
     element: Option<AnyElement>,
 }
 
 impl Spot {
+    pub fn pressed(mut self, fill: Rgba) -> Self {
+        self.pressed = fill;
+        self
+    }
+
     /// The opacity its parent is drawn at, such as a dragged row's, which the pill under it takes.
     pub fn opacity(mut self, opacity: f32) -> Self {
         self.opacity = opacity;
@@ -460,8 +466,8 @@ impl IntoElement for Spot {
 }
 
 /// A fill that only shows a press, for a control whose hover the track draws.
-fn press_only(radius: f32) -> impl IntoElement {
-    let (pressed, clear) = (Theme::pressed(), Rgba { a: 0., ..Theme::pressed() });
+fn press_only(radius: f32, pressed: Rgba) -> impl IntoElement {
+    let clear = Rgba { a: 0., ..pressed };
     on_pointer("hover-fill", div().rounded(px(radius)).absolute().inset_0(), move |d, _, held| d.bg(mix(clear, pressed, held)))
 }
 
@@ -481,7 +487,7 @@ impl Element for Spot {
         self.inside = current().is_some();
         let fill = div().absolute().inset_0();
         let fill = if self.inside {
-            fill.when_some((!self.selected).then(|| press_only(self.radius)), |d, p| d.child(p))
+            fill.when_some((!self.selected).then(|| press_only(self.radius, self.pressed)), |d, p| d.child(p))
         } else {
             fill.child(state_fill(self.selected, Theme::selected(), self.radius))
                 .when_some((!self.selected).then(|| crate::motion::press_fill(self.radius)), |d, p| d.child(p))

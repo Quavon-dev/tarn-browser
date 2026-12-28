@@ -44,6 +44,7 @@ pub const ELEMENT_HINT: &str = "Click the element to capture. Esc cancels.";
 /// The hints on a touch screen, which cancels with the overlay's Cancel button.
 pub const AREA_HINT_TOUCH: &str = "Drag over the area to capture.";
 pub const ELEMENT_HINT_TOUCH: &str = "Tap the element to capture.";
+pub const ZAP_HINT_TOUCH: &str = "Tap an element to hide it on this site.";
 
 /// `area` as the NSH component's `screenshot` and `snapshotRect` arguments, which
 /// `page_ops::snapshot_area` reads back.

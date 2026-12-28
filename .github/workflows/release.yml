@@ -170,7 +170,7 @@ jobs:
       contents: read
     strategy:
       matrix:
-        manifest: [Cargo.toml, linux/Cargo.toml, mobile/Cargo.toml, nsh-shared/Cargo.toml, fuzz/Cargo.toml]
+        manifest: [Cargo.toml, linux/Cargo.toml, mobile/Cargo.toml, nsh-shared/Cargo.toml, fuzz/Cargo.toml, desktop/Cargo.toml]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -214,7 +214,10 @@ jobs:
           [[ "$VERSION" =~ ^[0-9]+(\.[0-9]+){3}$ ]] || { echo "nightly version '$VERSION' is not 1.2.3.4" >&2; exit 1; }
           echo "TARN_BUILD_VERSION=$VERSION" >> "$GITHUB_ENV"
       - run: echo "CEF_PATH=$(cygpath -w "$(scripts/fetch-cef.sh windows64)")" >> "$GITHUB_ENV"
-      - run: cargo build --release --locked -p app-dll -p cli-bridge
+      - run: |
+          cargo build --release --locked -p cli-bridge
+          cd "$(tr -d '\r' < packaging/windows/app.conf | sed -n 's/^dll_crate=//p')"
+          cargo build --release --locked
         env:
           TARN_RELEASE_BUILD: "1"
       - run: |
@@ -350,10 +353,6 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
-    env:
-      NSH_RELEASE: https://github.com/longbridge/nsh/releases/download/v0.11.0
-      NSH_LINUX_SHA256: 518c8536ce9c4bbcf47b5827af70404027a2bb7d287c05f1537d0dbbdd4dc287
-      NSH_ANDROID_SHA256: 4684cd0e68c5d2620d7906829942a6c2854c7e9c6095bf5af72810ef7eb69fec
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -365,14 +364,6 @@ jobs:
           targets: aarch64-linux-android
       - if: ${{ !inputs.nightly }}
         run: scripts/check-version.sh "$TAG"
-      - run: |
-          curl -fsSL -o "$RUNNER_TEMP/nsh.tar.gz" "$NSH_RELEASE/nsh-linux-x86_64.tar.gz"
-          curl -fsSL -o "$RUNNER_TEMP/nsh-android.tar.gz" "$NSH_RELEASE/nsh-android.tar.gz"
-          echo "$NSH_LINUX_SHA256  $RUNNER_TEMP/nsh.tar.gz" | shasum -a 256 -c -
-          echo "$NSH_ANDROID_SHA256  $RUNNER_TEMP/nsh-android.tar.gz" | shasum -a 256 -c -
-          tar -xzf "$RUNNER_TEMP/nsh.tar.gz" -C "$RUNNER_TEMP"
-          tar -xzf "$RUNNER_TEMP/nsh-android.tar.gz" -C "$RUNNER_TEMP"
-          echo "$RUNNER_TEMP/nsh/bin" >> "$GITHUB_PATH"
       - name: Android (unsigned)
         env:
           NIGHTLY_VERSION: ${{ inputs.nightly && inputs.version || '' }}
@@ -409,13 +400,8 @@ jobs:
       - name: Android Java SBOM
         run: |
           mobile/android/gradle.sh --quiet -Psbom cyclonedxDirectBom
-          embed="$(sed -n 's/^EMBED_URL=.*\/download\/v\([^/]*\)\/.*/\1/p' mobile/android/build.sh)"
-          hash="$(sed -n 's/^EMBED_SHA256=//p' mobile/android/build.sh)"
-          [[ -n "$embed" && -n "$hash" ]] || { echo "EMBED_URL or EMBED_SHA256 not found in mobile/android/build.sh" >&2; exit 1; }
           mkdir "$RUNNER_TEMP/out-android-sbom"
-          jq --arg v "$embed" --arg h "$hash" \
-            '.components += [{type: "library", name: "nsh-embed-android", version: $v, purl: "pkg:github/longbridge/nsh@v\($v)", hashes: [{alg: "SHA-256", content: $h}]}]' \
-            mobile/android/host/build/reports/cyclonedx-direct/bom.json > "$RUNNER_TEMP/out-android-sbom/Tarn-${TAG}-android-java.cdx.json"
+          cp mobile/android/host/build/reports/cyclonedx-direct/bom.json "$RUNNER_TEMP/out-android-sbom/Tarn-${TAG}-android-java.cdx.json"
       - id: android-sbom
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -664,14 +650,16 @@ jobs:
           [[ "$WINDOWS" == true ]] || exit 0
           mkdir "$RUNNER_TEMP/sbom-clients"
           sbom tarn-windows.cdx --target x86_64-pc-windows-msvc
-          with_bridge crates/app-dll/tarn-windows.cdx.json crates/cli-bridge/tarn-windows.cdx.json | with_cef > "$RUNNER_TEMP/sbom-clients/Tarn-${TAG}-windows-x64.cdx.json"
+          dll_crate="$(sed -n 's/^dll_crate=//p' packaging/windows/app.conf)"
+          (cd "$dll_crate" && sbom tarn-windows.cdx --target x86_64-pc-windows-msvc)
+          with_bridge "$dll_crate/tarn-windows.cdx.json" crates/cli-bridge/tarn-windows.cdx.json | with_cef > "$RUNNER_TEMP/sbom-clients/Tarn-${TAG}-windows-x64.cdx.json"
           [[ "$CLIENTS" == true ]] || exit 0
           sbom tarn-bridge-linux.cdx --target x86_64-unknown-linux-gnu
           (cd linux && sbom tarn-linux.cdx --target x86_64-unknown-linux-gnu)
           (cd mobile && sbom tarn-ios.cdx --target aarch64-apple-ios && sbom tarn-android.cdx --target aarch64-linux-android)
           with_bridge linux/tarn-linux.cdx.json crates/cli-bridge/tarn-bridge-linux.cdx.json > "$RUNNER_TEMP/sbom-clients/Tarn-${TAG}-linux.cdx.json"
           cp mobile/app/tarn-ios.cdx.json "$RUNNER_TEMP/sbom-clients/Tarn-${TAG}-ios.cdx.json"
-          cp mobile/app/tarn-android.cdx.json "$RUNNER_TEMP/sbom-clients/Tarn-${TAG}-android.cdx.json"
+          cp mobile/android/rust/tarn-android.cdx.json "$RUNNER_TEMP/sbom-clients/Tarn-${TAG}-android.cdx.json"
       - id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

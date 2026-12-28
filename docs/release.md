@@ -16,8 +16,8 @@ feeds ("Signing in CI") and publishes a GitHub release with:
   signed Sparkle feed.
 - `Tarn-<tag>-unsigned.zip`: the same app as `scripts/bundle.sh` built it, before signing.
 - `Tarn-<tag>-windows-x64-unsigned.zip`: `tarn.exe` (CEF's sandbox launcher), `tarn.dll` (Tarn,
-  `crates/app-dll`) and `tarn-cli-bridge.exe` with the CEF runtime and the licence texts (`scripts/package-windows.sh`,
-  `packaging/third-party-licenses-windows.txt`); `tarn.exe` and `tarn.dll` must carry the same
+  the crate `packaging/windows/app.conf` names: `desktop/dll`, or `crates/app-dll` for the GPUI app) and `tarn-cli-bridge.exe` with the CEF runtime and the licence texts (`scripts/package-windows.sh`,
+  with the licence list of that app); `tarn.exe` and `tarn.dll` must carry the same
   certificate, or the launcher refuses the DLL; and
   `Tarn-<tag>-windows-x64-setup-unsigned.exe`, the Inno Setup installer of the same folder
   (`scripts/installer-windows.sh`, Inno Setup pinned by version and SHA-256 in the workflow), which
@@ -39,13 +39,14 @@ feeds ("Signing in CI") and publishes a GitHub release with:
   (haftungsbeschränkt) may submit them to the app stores (`LICENSE-APP-STORE.md`).
 - CycloneDX SBOMs, one per client, each listing the crates built into it for that client's target
   (`cargo cyclonedx`): `Tarn-<tag>.cdx.json` (macOS app and `tarn-cli-bridge`, plus the embedded
-  Sparkle framework and CEF), `Tarn-<tag>-windows-x64.cdx.json` (`crates/app-dll` and
+  Sparkle framework and CEF), `Tarn-<tag>-windows-x64.cdx.json` (the DLL crate and
   `tarn-cli-bridge`, plus CEF), `Tarn-<tag>-linux.cdx.json` (the `linux/` workspace and
   `tarn-cli-bridge`; WebKitGTK and the other system libraries come from the distribution or
-  runtime), `Tarn-<tag>-ios.cdx.json` and `Tarn-<tag>-android.cdx.json` (`mobile/app`; NSH's own
-  platform crates, which `nsh package` adds in its generated workspace, are not listed), and
+  runtime), `Tarn-<tag>-ios.cdx.json` (`mobile/app`; NSH's own platform crates, which
+  `nsh package` adds in its generated workspace, are not listed), `Tarn-<tag>-android.cdx.json`
+  (`mobile/android/rust`), and
   `Tarn-<tag>-android-java.cdx.json`, the APK's and AAB's Java dependencies from Gradle's
-  `releaseRuntimeClasspath` plus the pinned `nsh-embed-android` classes, written by the CycloneDX
+  `releaseRuntimeClasspath`, written by the CycloneDX
   Gradle plugin (`-Psbom`) only after the APK and AAB are uploaded; the plugin is resolved but not
   applied in their build. A macOS-only release carries the macOS SBOM alone, an engine update the
   macOS and Windows SBOMs.
@@ -338,7 +339,8 @@ The installer (`packaging/windows/tarn.iss`) installs per user (no administrator
 `%LOCALAPPDATA%\Programs\Tarn` with a Start menu entry and an uninstaller. It packages whatever
 folder `scripts/package-windows.sh` made, first deleting the old version's DLLs, `.pak`, `.bin`,
 `.json` files and `locales`. Before it replaces files it waits up to 30 seconds for any `tarn.exe`
-running from that folder to quit, then lets Restart Manager close what is left. With `/TARNUPDATE`
+running from that folder to quit, and stops without changing a file if one still runs. An agent's
+`tarn.exe --mcp` relay does not count: it is ended just before. With `/TARNUPDATE`
 (the updater runs `<setup>.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /TARNUPDATE` after Tarn
 quit) it starts Tarn again when done. The uninstaller refuses while Tarn runs and keeps the data
 folder `%LOCALAPPDATA%\Tarn` unless the user answers Yes to deleting it (a silent uninstall keeps
@@ -750,8 +752,8 @@ runs again when a merge to `main` changes `packaging/cef.lock`:
 
 1. `watch` reads `https://cef-builds.spotifycdn.com/index.json` and the crates.io index of `cef`
    and `cef-dll-sys`. It takes the newest `cef` crate (released with the same `cef-dll-sys`, not
-   yanked, not older than the pinned one) that has a stable CEF build for macOS arm64, macOS x64
-   and Windows that `cef-dll-sys` builds against, its own CEF version or an older build of its
+   yanked, not older than the pinned one) that has a stable CEF build for macOS arm64, macOS x64,
+   Windows and Linux (the Rune shell builds against it) that `cef-dll-sys` builds against, its own CEF version or an older build of its
    major.minor, and the newest such build. The build must be newer than the pinned CEF build and
    not proposed before (a branch `chromium-update/<CEF version>` exists); if it was, an older
    crate's newer-than-pinned build is taken, so a crate update waiting for code changes or

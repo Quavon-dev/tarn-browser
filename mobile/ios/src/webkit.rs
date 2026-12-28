@@ -1,15 +1,18 @@
 // SPDX-FileCopyrightText: The Tarn contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use std::cell::Cell;
 use std::ptr::NonNull;
 
 use block2::DynBlock;
 use objc2::rc::{Allocated, Retained};
-use objc2::runtime::{AnyObject, ProtocolObject};
-use objc2::{MainThreadMarker, MainThreadOnly, extern_class, extern_methods};
-use objc2_core_foundation::CGRect;
+use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject};
+use objc2::{MainThreadMarker, MainThreadOnly, extern_class, extern_methods, sel};
+use objc2_core_foundation::{CGPoint, CGRect};
 use objc2_foundation::{NSData, NSError, NSObject, NSString, NSURL, NSURLRequest};
-use objc2_ui_kit::{UIDevice, UIImage, UIResponder, UIScrollView, UIUserInterfaceIdiom, UIView};
+use objc2_ui_kit::{
+    UIColor, UIDevice, UIEdgeInsets, UIImage, UIResponder, UIScrollView, UIScrollViewContentInsetAdjustmentBehavior, UIUserInterfaceIdiom, UIView,
+};
 use objc2_web_kit::{
     WKContentWorld, WKDownload, WKFrameInfo, WKNavigation, WKNavigationDelegate, WKSnapshotConfiguration, WKUIDelegate, WKWebViewConfiguration,
 };
@@ -37,6 +40,10 @@ impl WebView {
         pub fn load_request(&self, request: &NSURLRequest) -> Option<Retained<WKNavigation>>;
         #[unsafe(method(loadFileURL:allowingReadAccessToURL:))]
         pub fn load_file_url(&self, url: &NSURL, read_access: &NSURL) -> Option<Retained<WKNavigation>>;
+        #[unsafe(method(interactionState))]
+        pub fn interaction_state(&self) -> Option<Retained<AnyObject>>;
+        #[unsafe(method(setInteractionState:))]
+        pub fn set_interaction_state(&self, state: Option<&AnyObject>);
         #[unsafe(method(goBack))]
         pub fn go_back(&self) -> Option<Retained<WKNavigation>>;
         #[unsafe(method(goForward))]
@@ -90,6 +97,14 @@ impl WebView {
         pub fn page_zoom(&self) -> f64;
         #[unsafe(method(setPageZoom:))]
         pub fn set_page_zoom(&self, zoom: f64);
+        #[unsafe(method(underPageBackgroundColor))]
+        fn under_page_color(&self) -> Option<Retained<UIColor>>;
+        #[unsafe(method(setUnderPageBackgroundColor:))]
+        fn set_under_page_color(&self, color: Option<&UIColor>);
+        #[unsafe(method(setObscuredContentInsets:))]
+        fn set_obscured_insets(&self, insets: UIEdgeInsets);
+        #[unsafe(method(setMinimumViewportInset:maximumViewportInset:))]
+        fn set_viewport_insets(&self, least: UIEdgeInsets, most: UIEdgeInsets);
         #[unsafe(method(requestMediaPlaybackStateWithCompletionHandler:))]
         pub fn request_playback_state(&self, done: &DynBlock<dyn Fn(isize)>);
         #[unsafe(method(pauseAllMediaPlaybackWithCompletionHandler:))]
@@ -145,6 +160,60 @@ impl BackForwardItem {
 }
 
 impl WebView {
+    /// Keeps the page's content clear of the `bottom` points something covers and, unless the page
+    /// asks for the whole screen (`viewport-fit=cover`), of the status bar, while the page itself
+    /// runs on beneath both (`obscuredContentInsets`, iOS 26 and later).
+    pub fn set_covered(&self, bottom: f64) {
+        if !self.respondsToSelector(sel!(setObscuredContentInsets:)) {
+            return;
+        }
+        let (scroll, own) = (self.scroll_view(), self.safeAreaInsets());
+        let kept = scroll.contentInset().top;
+        let whole = scroll.contentInsetAdjustmentBehavior() == UIScrollViewContentInsetAdjustmentBehavior::Never;
+        let top = match self.window().filter(|_| self.bounds().size.height > 0.) {
+            Some(_) if whole => 0.,
+            Some(window) => (window.safeAreaInsets().top - self.convertRect_toView(self.bounds(), None).origin.y - own.top).max(0.),
+            None => kept,
+        };
+        let insets = UIEdgeInsets { top, left: 0., bottom: (bottom - own.bottom).max(0.), right: 0. };
+        if scroll.contentInset() != insets {
+            let resting = scroll.contentOffset().y <= -kept - own.top;
+            scroll.setContentInset(insets);
+            if resting && top != kept {
+                scroll.setContentOffset(CGPoint::new(scroll.contentOffset().x, -top - own.top));
+            }
+        }
+        let hidden = UIEdgeInsets { top: top + own.top, left: 0., bottom, right: 0. };
+        self.set_obscured_insets(hidden);
+        // For `svh` and `lvh`, alike as folding the bar moves neither inset; `vh` stays the whole view,
+        // which only a private call of WebKit changes. WebKit throws where they leave no room.
+        if self.frame().size.height > hidden.top + hidden.bottom {
+            self.set_viewport_insets(hidden, hidden);
+        }
+    }
+
+    /// The colour WebKit shows behind the page, from the page's own background, over white.
+    pub fn page_color(&self) -> Option<[f64; 3]> {
+        let (mut r, mut g, mut b, mut a) = (0., 0., 0., 0.);
+        let color = self.under_page_color()?;
+        // SAFETY: the four pointers are live locals UIKit writes the components to.
+        unsafe { color.getRed_green_blue_alpha(&mut r, &mut g, &mut b, &mut a) }.then(|| [r, g, b].map(|c| c * a + 1. - a))
+    }
+
+    /// Forced dark mode inverts the document only, so the space around it is turned black here;
+    /// otherwise WebKit's own colour comes back. `forced` is what the last call left.
+    pub fn force_dark(&self, dark: bool, forced: &Cell<bool>) {
+        let light = self
+            .page_color()
+            .is_some_and(|c| browser_core::theme::reads_light(c.iter().fold(0, |all, v| all << 8 | (v.clamp(0., 1.) * 255.) as u32) << 8 | 0xff));
+        if dark && light {
+            forced.set(true);
+            self.set_under_page_color(Some(&UIColor::blackColor()));
+        } else if !dark && forced.replace(false) {
+            self.set_under_page_color(None);
+        }
+    }
+
     pub fn page(&self) -> serde_json::Value {
         let url = self.url().and_then(|u| u.absoluteString()).map(|s| s.to_string());
         let title = self.title().map(|t| t.to_string()).unwrap_or_default();

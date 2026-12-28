@@ -34,7 +34,9 @@ starts with a digit, as in `"www.163.com"`; public suffixes such as `*.com` are 
 @tarn-site github.com, *.example.org { body { font-family: "Inter"; } }
 ```
 
-Tokens (defaults are Tarn's dark theme; a missing or invalid one keeps its default):
+Tokens (defaults are Tarn's dark theme; a missing or invalid one keeps its default, except that a
+theme with its own backdrop, sidebar, surface or accent takes the page, panel and fog colours it
+leaves out from those):
 
 | Token | Value |
 |---|---|
@@ -45,6 +47,7 @@ Tokens (defaults are Tarn's dark theme; a missing or invalid one keeps its defau
 | `--tarn-radius-small`, `--tarn-radius-row`, `--tarn-radius-group`, `--tarn-radius-tile`, `--tarn-radius-panel`, `--tarn-radius-card` | `0` to `24px` |
 | `--tarn-radius-control` | `pill` (the default) or `0` to `24px`: buttons, segmented controls, tabs in a bar and toasts |
 | `--tarn-shadow` | `0` to `1.5` |
+| `--tarn-glass` | `0` (solid) to `100`, default `80`: how much of a page shows through the chrome that floats over it (*Glass over a page*, below) |
 | `--tarn-fog` | `on`, `still` or `off` |
 | `--tarn-search-effect` | `none`, `glow`, `flames`, `aurora` or `sparkle`: drawn around the search field on the start page and in the command bar (one still frame with Reduce Motion); Settings › Appearance › Search Bar Effect overrides it |
 | `--tarn-search-color` | a colour for the effect (its alpha is ignored); unset means the accent |
@@ -125,6 +128,33 @@ colour's wash slides.
 - **Withdrawn themes:** a theme on the revocation list is switched to the default and cannot be
   selected again.
 
+## Glass over a page
+
+Where the chrome floats over the page on the system's Liquid Glass (on iPhone, and on macOS 26 over
+a WebKit page), its colours come from the theme through `browser_core::floating::Floating`, so a
+theme needs no tokens of its own for it. `--tarn-glass` is only a wish: the fill is made denser until the text on it keeps 4.5:1 over a
+white and over a black page, and `0` draws it solid with the theme's outline, as High Contrast does.
+On macOS 26 the system's regular glass evens out the page first, so the fill there is thinner and
+keeps 4.5:1 over the lightest and darkest that glass becomes.
+The new Mac app reckons with that glass over eight extreme page colours and with the size of the
+sheet, as a small dark one lets more of a bright page through (`floating::under_sheet`).
+Text, icons and warnings on it keep Tarn's fixed colours (`docs/threat-model.md` S29).
+
+Those values hold only for the macOS versions in `MEASURED_ON`. On any other version the page counts
+as it is, so the glass is denser until someone measures it, which takes about a minute:
+
+1. On a Mac with that version, without "Reduce transparency", run `swift scripts/measure-glass.swift`
+   in a terminal that may record the screen. It opens small windows of its own behind the others and
+   prints a table.
+2. Where a value lets text read worse than the tables in `crates/browser-core/src/floating.rs` say,
+   brighter under a dark sheet or darker under a light one, take it over there. Then add the version
+   to `MEASURED_ON`.
+3. Run `cargo test -p browser-core floating` and the `themes` tests in `desktop/`: they fail where
+   text no longer keeps 4.5:1.
+
+Two themes of one source named "X" and "X Light" are one choice in the theme picker, which then
+follows the system's appearance; over a page the chrome follows the page's own light or dark.
+
 ## Search bar effects
 
 An effect is one UTF-8 `.css` file of at most 16 KiB, never code: it picks one of the effects drawn
@@ -158,6 +188,13 @@ catalog's, so catalog updates and withdrawals reach it as long as those ids stay
 notice; Reduce Motion draws every effect as one still frame.
 
 ## Backdrops
+
+The start page draws the theme's own backdrop (the ASCII lake in Tarn's own themes) until the user chooses another: an installed one, none,
+or a mountain lake in the theme's colours (`browser_core::floating::lake`) with the Glass style on an
+iPhone, macOS 26 or Windows; a theme with `--tarn-glass: 0` keeps its own backdrop instead of the lake.
+A client that draws the lake says so with `theme_library::set_lake`; the others do not offer it.
+In the Rune desktop app the library's pages without a ground of their own lie on the same backdrop, as
+much of it as their words can be read on (`browser_core::pages::behind_words`).
 
 A backdrop is what the start page draws behind its card, where the ASCII fog has always been, and
 never behind web content, settings or security UI. It is one UTF-8 `.css` file of at most 256 KiB,
@@ -198,7 +235,10 @@ is read only while it is over the start page, kept in memory for the next frame 
 or sent. Reduce Motion draws one still frame without reactions, and the backdrop stops animating
 while the window is inactive or idle, as the fog does.
 
-Whatever a backdrop file draws, what overlaps the start card is dimmed and a scrim, which fades out at its edge, is drawn
+Where the start page floats its search field and sites over the backdrop (iPhone, macOS 26 and Windows with the Glass
+style), glass whose fill keeps its text readable lies between them, site names take the ink that reads best on the
+backdrop's gradients, and the chrome turns to a theme as dark or light as an installed backdrop. Elsewhere, whatever a
+backdrop file draws, what overlaps the start card is dimmed and a scrim, which fades out at its edge, is drawn
 behind the card, so the card stays readable (today's fog thins around the card by itself and is left as it is). Every
 client draws today's fog at half strength and any other backdrop in full; a frame has at most 6 000 primitives, the
 deepest dropped first.

@@ -8,6 +8,315 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Added
 
+- The Rune desktop preview fills saved passwords in WebKit tabs on the Mac, as Tarn does today. Turn on
+  AutoFill passwords in Settings › Privacy & Shield, then click a login field or use Fill Password in
+  the command palette or the Edit menu. Each fill asks for Touch ID or your login password.
+- The small windows and bars of the Rune desktop preview share one look of floating glass: find on page,
+  device sizes, local servers and the hints for picking on a page. A new space asks for its name first
+  and keeps colour, icon and theme one click away, and the question before an extension is installed
+  is set out line by line. Editing an address starts at the site's name.
+  With tabs on top, New Tab Group takes the open tab, a group's tabs wear its colour, and tabs and
+  groups can be renamed there too. The card of a tab pointed at and the icons for a folder or group are
+  glass as well, and the message that an update is ready no longer looks like a warning.
+- A page that does not load in the Rune desktop preview says in plain words whether the site was not found,
+  you are offline, the site does not answer or the connection is not secure, and what to do about it.
+  Return tries again, and a page that failed while you were offline loads once you are back online.
+- The private space in the Rune desktop preview has a clear label with a ✕, in every layout. Closing it, there,
+  from the menu or with Close Private Space, clears everything in it at once and takes you back to where
+  you were; it asks first only while a download runs. It fades in and out, says in two lines what it does
+  and does not hide. The start page of a burner tab looks the same under its own name.
+- The reader in the Rune desktop preview keeps the bullets, numbers, quotes and code of an article, names
+  its author and date once, and fades in and out. Its bar slides away as you read down and comes back
+  on the way up; one Aa button holds the text size, the width and the paper: White, Sepia, Dark or
+  Tarn's own, which the sidebar takes on too.
+- A link preview in the Rune desktop preview grows out of the link you clicked and goes back to it, over a
+  softly dimmed page. It has one floating bar of glass, and Open as Tab lets it grow into the tab.
+  An extension's sign-in page that cannot open says so, and why, with Cancel right below.
+- The first start of the Rune desktop preview opens with a longer flight over the lake: two lights draw
+  the mark on the peak and its glyphs fly into the icon. The lake stays behind every step of setup.
+- The assistant in the Rune desktop preview floats beside the page as a second sidebar of the same glass.
+  It can be turned on right there, its commands say in plain words what they do, long questions no
+  longer run out of their bubble, and saved chats are grouped by day.
+- Settings › Appearance in the Rune desktop preview shows every theme and tab layout as a small Tarn
+  window with the theme's own backdrop. The theme store, adding a theme and editing one are right
+  under the themes, and the colour editor names what each colour is for. High Contrast draws a clear
+  outline around the open tab and the address field.
+- The look step of setup in the Rune desktop preview shows one live window as Tarn will look, with your
+  tabs on the side or on top, and has a button to the theme store.
+- Settings in the Rune desktop preview open with your Shield card. Explanations are one line, with the rest
+  behind an ⓘ, and what you seldom change waits under More. Themes, tab layout and colours are together
+  under Appearance.
+- In the Rune desktop preview the downloads open inside the sidebar, growing up from their button, with
+  progress, pause and cancel, and a button that shows a finished file in its folder. With tabs on top
+  or the sidebar hidden they open as a menu.
+- The calendar in the Rune desktop preview is one row, Today, that says what comes next and when. A
+  click opens the rest of your day as a line of time, with the next event and Join below it.
+- While you drag a tab in the sidebar of the Rune desktop preview, two spots appear at its foot: one
+  bookmarks the page and keeps the tab open, the other moves the tab to the space you used last.
+  Both can be undone.
+- A WebKit page's right-click menu in the Rune desktop preview has Zap Element…, and always shows Back
+  and Forward beside Reload, greyed out while there is nowhere to go.
+- Questions of a site in the Rune desktop preview say what it wants in one line, without "https://", and
+  Allow Once is the button that stands out. Stop Asking shows from a site's second question on. Blocked
+  pop-ups, pages that hang and links to other apps are one slim line with a cross, and warnings about a
+  site stand in the middle of the window.
+- The bottom of the sidebar in the Rune desktop preview shows your spaces as small marks, the shown one
+  as a pill, with its name beside them. The name opens the menu of all spaces.
+- The Rune desktop preview shows All Tabs as large pictures of your pages over the blurred page you
+  came from. Private pages, pages at Lockdown and sleeping tabs show their icon, as does every tab
+  with Page previews off. The pictures are never stored.
+- In the Rune desktop preview the reader looks like a page of a book, with how long the article takes
+  to read, and a page's source shows its tags, attributes and values in colour. The buttons of both
+  float over the page.
+- The first launch of the Rune desktop preview is the one Tarn's other desktop apps have: an intro and
+  five scenes over the whole window, and "Set up every detail" goes through twelve steps beside a live
+  preview.
+- A private space in the Rune desktop preview is always dark, its start page too. Sites still see
+  the appearance you chose.
+- Easels in the Rune desktop preview hang on a wall, three in a row, the one you used last first, each with a
+  small picture of its notes and clips. An open easel is a dotted board across the page.
+- Snapshots in the Rune desktop preview look like hands of cards with the icons of their sites. The
+  system's screenshots, while you list them, run below as a film strip.
+- Memory in the Rune desktop preview is a map of the open pages in the colours of their sites: the
+  larger a tile, the more memory the page uses. Tabs that use none are listed below.
+- Import in the Rune desktop preview is one card over the lake: pick a browser, read what it brings
+  and choose.
+- The Rune desktop preview restores the last saved space and tab. You can undo closing a group of
+  tabs, edit spaces and profiles, set Shield and zoom per site, and open Keyboard Shortcuts with
+  ⌘/. Keeping Recently Closed across restarts is optional in Privacy settings.
+- The Rune desktop preview has a library of bookmarks with folders, history and downloads, which can
+  be paused, resumed and cancelled; import from other browsers; a reader, Picture in Picture,
+  screenshots of the page or a part of it, Save Page as PDF, Open File, a share menu with a QR code;
+  settings for sleeping and archiving tabs, the accent colour, row height and where the address
+  field sits; and setup on first launch, which can bring over what your browser has and asks for the
+  look, the tabs, the Shield level and the search engine. Search shortcuts such as !g are now off
+  until you turn them on, as in Tarn's other apps.
+- The Rune desktop preview opens several windows (⌘N), private and burner windows among them, and a
+  tab dragged out of the sidebar gets a window of its own; Chromium tabs work in every profile, each
+  with its own cookies; spaces have a colour of your own, a theme and a schedule, and can be shared as
+  a file; a profile can be exported, emptied or deleted; links from other apps open in Tarn, which can
+  be set as the default browser; F6 moves the keyboard between the page, the address and the sidebar;
+  folders are dragged, can be live, and tab cards show the page.
+- The Rune desktop preview's library also holds notes, snippets, easels, snapshots of a space and what
+  each tab costs in memory; bookmarks are reordered by dragging, and the start page has quick links.
+- The Rune desktop preview gets page tools: Zap Element, also on Chromium pages, with Undo; a link
+  peek (⇧-click), a player in the sidebar for what plays in another tab, with the chat of a Meet
+  call; Capture Element; Read Aloud and a wide column in the Reader; translation on the Mac itself;
+  Save Image, Insert Snippet and Inspect in a Chromium page's menu; two-finger swipes over pages, the
+  sidebar and the address; and Show All Tabs (⇧⌘\).
+- The Rune desktop preview has the assistant, off until you turn it on for a profile: ask about the
+  page, other tabs or a selection, with saved chats, your own commands, Ask by Voice, Browse for Me,
+  Group with Assistant and Tidy Tab Titles. Agent control is there too, off until you turn it on.
+- The Rune desktop preview's assistant can summarise a link preview (Summarise in its bar) and, on the
+  Mac, take one of today's calendar events with your question: its title, date, times and place,
+  without links or notes. Each has its own switch in Settings › AI, off until you turn it on.
+- The Rune desktop preview runs extensions in WebKit and Chromium tabs, with their toolbar buttons,
+  side panels, options, network rules and site questions. Their `cookies` calls cover both engines.
+  On Windows an extension's own pages cannot be allowed to read other servers yet.
+  A sign-in an extension asks for opens over the page. `downloads` needs a WebKit tab in front;
+  the extension that started a download hears how it goes on.
+- The Rune desktop preview takes Tarn's themes, start page backdrops and search bar effects, with
+  Frosted or Clear glass; a theme's fonts are not used yet.
+- The Rune desktop preview's Settings › Appearance sets how see-through glass is and a colour for the
+  glass alone, the corners, the frame around a page and, on the Mac, the original logo as the app's
+  icon. Text stays readable at every step, and the design stays as it is until you change one.
+- The Rune desktop preview on macOS 26 shows WebKit pages from edge to edge, with the sidebar and
+  the bar as Liquid Glass over their edges: a page's own content starts beside the open sidebar and
+  below the bar, and a sidebar that slides in lies over it without moving it. What shows around the
+  open sidebar goes on in the colours of the page's own edge. The address field, the
+  bar with the tabs on top and the command bar blur the page under them, so its colours come through
+  but none of its text. The Liquid Glass switch in Settings › Appearance and in the command palette
+  replaces Transparent Window and is on by default; off, before macOS 26 and with Reduce
+  Transparency, the same surfaces are solid. Its colours and corners are now those of Tarn's theme.
+- When the Rune desktop preview stops on an internal error, it keeps where in its code that happened
+  in `last-panic.txt` in its data folder, as today's app does. Nothing is sent, and a message that
+  could hold a page address is left out.
+- The Rune desktop preview's address field looks like the open tab: glass over a page, as
+  see-through as its text stays readable on, and the same colour without the see-through where glass
+  is off, the page is not secure or has no site of its own. Beside such a page, the open tab
+  in the sidebar takes the field's colour and follows it smoothly as the page changes. A page that
+  is not secure has a yellow shield with an exclamation mark and a yellow address; a click on the
+  shield says why and shows how much was blocked on the site. Above the page the field shows only
+  the site's name, and the page menu says which engine the page runs in.
+- The site card of the Rune desktop preview, which the shield opens, is glass over the page. It hides as
+  much of the page as its text, icons and warnings need to stay readable over any colour, and blurs it so
+  widely that not even letters as tall as the card can be made out. It is opaque while it opens, moves
+  or changes its size, where glass is off, where the system asks for less transparency or more
+  contrast, and while it asks for the second click that turns a site's script on. The question before
+  it clears a site's data has the fixed look of Tarn's other security questions.
+- The slim bars of the Rune desktop preview for a refused pop-up, a page that does not respond and a
+  link to another app are glass over a secure page, as the site card is. They are opaque on every
+  other page, while they move or a button on them still waits, and wherever the site card would be.
+  Every other message and question keeps its solid look.
+- In the Rune desktop preview's split view, a pane you are not using says why Tarn stopped its page,
+  where it was blank before. Click it for the full warning and its buttons.
+- On the Rune desktop preview's library pages the address field shows the page's own icon and no
+  shield; the shield is back with the website. The bar over these pages has a paler fill and marks
+  the open one with a clear pill, and the page menu offers the Shield level without an open tab too.
+- In the Rune desktop preview no page can keep the shortcuts that leave it: New Tab, Edit Address,
+  Close Tab, New Window, Private Space, Close Window and Quit, with the keys you gave them, and a
+  digit for a tab or a space. While you compose text with an input method the page still gets them. Every
+  other shortcut works again once you have clicked into a page that does not use it.
+- The Rune desktop preview's start page has a glass search field over the theme's backdrop, the
+  mountain drawn in ASCII in Tarn's own themes. The mountain lake is a choice in Settings › Appearance. The search
+  bar sits in the sidebar until you move it above the page.
+- The Rune desktop preview's command bar is glass over the page and lists open tabs and favourites
+  apart. The site settings open beside the sidebar, Tidy and Clear show when you point at their line,
+  and Settings › Appearance has Frosted or Clear glass and where the search bar sits.
+- The Rune desktop preview has tabs on top as one glass sheet with the address, downloads, profile and
+  spaces. In a split view the left page runs on under the sidebar, and pointing at a page not in use
+  shows its site. A tab you drag is a tilted piece of glass, and the place it will land lights up.
+  Tabs on top are dragged as in the sidebar: to a new place, onto Favorites and back, and onto the
+  page for a split view; over Favorites the tab shrinks to its icon. Space shows the tab, or folds
+  the folder, that has the keyboard.
+  The start page's Add tile shows when you point at its place or reach it with the keyboard.
+- The Rune desktop preview's glass keeps small text readable over a page of any colour: that text is a
+  little lighter, and the bar on top and small glass cards hide slightly more of a bright page.
+- In the Rune desktop preview on Windows and Linux a screen reader reads the page, the frames in it
+  included, and presses its links and buttons.
+- The Rune desktop preview says when a page stops answering, and offers to wait or to reload it in a
+  new view. A WebKit page that keeps computing after its tab was closed is ended after ten
+  seconds; a Chromium page is not yet.
+  Its Reload waits a moment like other guarded buttons, and the question says that typed text is lost.
+- The Rune desktop preview says which command has a shortcut you press for another one, and leaves
+  both as they were.
+- The Rune desktop preview lets you choose what ⌃Tab does in Settings › Shortcuts: the switcher of
+  recent tabs, as before, or one step down the tab list.
+- The Rune desktop preview has Favorites in Every Space as a switch in Settings › Tabs, off until you
+  turn it on, as in Tarn's other apps.
+- The Rune desktop preview can hide the sidebar automatically (Settings › Appearance); it slides in when
+  the pointer rests at the window's left edge.
+- The Rune desktop preview goes full screen with a command and its shortcut, a window that already was stays so when a video ends, and shortcut tips name the keys of commands run from the command bar.
+- The Rune desktop preview can hide the bar above the page until the pointer reaches the window's top edge, and has a compact bar.
+- The Rune desktop preview's sidebar can show the assistant's latest chats, the profile's bookmarks and, once you turn it on for a profile, today's events from this Mac's calendars. Favorites can be small, square or wide tiles, and a closed folder or group shows the icons of its first sites.
+- In the Rune desktop preview, a tab dragged to a window of its own or shown in another window keeps its live page, with its history and what you typed, instead of loading again.
+- The Rune desktop preview's search bar offers commands while you type plain words, also by other
+  words such as "incognito" or "devtools", and leaves out what cannot run now. It answers sums, unit
+  conversions and emoji (`:rocket`), goes to another space, moves the tab there and finds open tabs of
+  other spaces.
+- The Rune desktop preview has the last commands of today's app: Tabs on Top, Chats and Bookmarks in
+  Sidebar, Show Library, Reading List, Duplicate Tab (below the tab, in its group), Copy Link, Open
+  Live Source, Stop Live Folder and Notification Action. An easel's clips can stay live: Refresh Live
+  Clips takes their pictures again.
+- The Rune desktop preview has the Gestures layout: a bar under the page shows the open tab, swipes sideways to the next one, and opens every tab as cards with a swipe up or its button. Settings and the Gestures Bar command turn it on; Show Sidebar brings the sidebar back from any layout.
+- The Rune desktop preview's menu bar greys what cannot run, checks what is on and names entries as things stand; it lists spaces, recent bookmarks and folders, closed tabs and profiles, and opens a Chromium window. Chromium says what it asks Google for before you first choose it.
+- The Rune desktop preview has the shortcuts of today's app again: ⌘D pins, ⇧⌘D bookmarks, ⇧⌘A opens the library, ⇧⌘C copies the link, ⌃⇟, ⌥⌘→ and ⇧⌘] step to the next tab. Zap Element is now ⌥⌘K, Ask About This Page ⌥⌘A, and ⌥⌘↓ and ⌥⌘↑ switch spaces.
+- The Rune desktop preview has the right-click menus of today's app: the sidebar's own, each space's on its dot, the toolbar's and the address's with Paste and Go. A link opens in Split View from the page's menu, and a space is renamed in place.
+- In the Rune desktop preview a link from another app opens in a small window of its own instead of
+  over the page: Open in Tarn (⌘O) moves the page with its history into a tab of the space it belongs
+  to, Esc or ⌘W closes it. Settings › Browsing chooses between that window, the default, and a tab.
+- New tabs of the Rune desktop preview on the Mac open in WebKit until you choose Chromium, as in Tarn's
+  other desktop app. A choice you made stays.
+- The search bar of the Rune desktop preview says which engine it searches with for a single word or a
+  sum, instead of "Open".
+- The Rune desktop preview moves a bookmark or folder dragged in the sidebar: above or below another, into a folder, or to the top of the list on the Bookmarks header.
+- The Rune desktop preview has a Profiles page in Settings, also under Manage Profiles… in the Window menu, the profile menu and the command bar: every profile with Edit and Delete, New Profile, and the shown profile's data and sites.
+- In the Rune desktop preview, a tab moved to a window of its own is there again at the next launch,
+  as is a new window that has not opened a page yet. If Tarn stops before such a window is saved,
+  its tabs open in a window again instead of being deleted. Each window comes back with its own tab,
+  also beside an empty window.
+- In the Rune desktop preview, a typed address whose part after "?" differs from the open tab's opens
+  that page; Switch to Tab is the row below it.
+- The Rune desktop preview's lake no longer stays light in a dark window after the start.
+- The Rune desktop preview keeps the lake on the start page when Liquid Glass is off, with a solid
+  sidebar and search field. Show All Tabs no longer leaves the lake showing beside it.
+- The Rune desktop preview has site scripts, JavaScript of your own for one site. Settings › Privacy &
+  Shield turns them on, off until then; you write one in the site's card, where it starts off too.
+- The Rune desktop preview syncs a profile through a folder you pick, off until you turn it on, and
+  checks for updates in Settings › About. Settings › Privacy has the passkey switch and lists every
+  connection Tarn makes itself; Chromium's time check with Google can be turned on there and is off
+  until you do.
+- The Rune desktop preview gets developer tools, off until you turn them on in Settings › General: the
+  inspector, View Page Source, a JSON viewer, Measure, device sizes and the servers running on this
+  computer. On macOS, Move Inspector to Other Side puts Chromium's inspector window at the right or
+  the left edge of the screen.
+- The Rune desktop preview on Linux shows pages with WebKitGTK, as Tarn's Linux app does, in place of
+  Chromium. Extensions work there, with their popups, options and menu entries. A screen
+  reader finds what its pages show and can press their links. A certificate error has no way past it. Sign-in
+  windows can answer the page that opened them, pages print through the system's print dialog, and links
+  and pictures can be dragged out of a page.
+- On Linux each click in a page opens one pop-up, however quickly you click; a second one, or one you
+  did not click for, shows the blocked pop-up notice.
+- In the Rune desktop preview, Clear Site Data also forgets the certificates trusted for the site.
+- The Rune desktop preview opens one pop-up for each click in its offscreen Chromium pages, however
+  quickly you click; a second one, or one you did not click for, shows the blocked pop-up notice.
+- The Rune desktop preview's offscreen Chromium pages take input methods (Chinese, Japanese, Korean and
+  others) in text fields. A password field, a field in another site's frame and every field at Lockdown
+  get plain keys, so no input method reads along there.
+- The Rune desktop preview presses the focused button with Return as with Space, also in a page's
+  question, whose answers Tab now reaches; holding Return down answers nothing. A link no page may
+  open, such as a `file:` address, gives a notice in place of an empty tab.
+- The Rune desktop preview sorts downloads into folders by type, in both engines, once you turn that on
+  in Settings › General. A second switch there, also off at first, lists the system's screenshots
+  under the downloads in the library, never in a private space.
+- The Rune desktop preview shares the Shield card as an image on macOS and saves it to Downloads
+  everywhere. The image is drawn on your device; a private space's card cannot be shared.
+- The Rune desktop preview on Linux and Windows quits with Ctrl+Q and when its last window closes.
+- macOS, Windows: a page that asks for your location gets Tarn's question in place of a refusal. In
+  Chromium tabs the location comes only from the system's location service, never from Google. On the Mac
+  this now works in the installed app too; macOS asks once on top, and tabs in WebKit need macOS 27.
+- Android: a new interface, drawn with Android's own controls. On phones the bar, page menu, site card,
+  tab overview and search float over the page as glass in your theme's colours; tablets have the
+  sidebar, a command card and Settings in two columns, and Layout chooses between the sidebar and the
+  phone's bar. A wide New Tab button with the address above it is now the usual bar. Your tabs, profiles
+  and settings stay.
+- Android: with the Glass style, the address field is as see-through as the bar around it while the page is
+  secure. On a page that is not secure it is opaque, with a yellow shield and address in place of the words
+  "Not Secure", which the site card says when you tap the shield. A split's pages, link previews and the
+  mini window carry the same shield.
+  On tablets it has the same background as the open tab, also with the Solid style.
+- Android: TalkBack reads a question in full with the site that asks, and goes back to where it was when a
+  question, menu or list closes. Messages stay until you dismiss them, results are read out, and each tab
+  offers closing, pinning, favourites and moving as actions. Find in Page opens on its field and the tab
+  overview on the open tab, and the address comes before the other controls.
+- Android: split views on tablets come back after a restart, except those with a private tab.
+- Android: Summarize in a link preview hands its page to the assistant, once you switch it on in Settings ›
+  Extensions & AI, and Open File in the page menu shows a file from the phone in a new tab.
+- Android: the address shows that a tapped link or a sent form loads.
+- Android: a page's selected text can be searched with your search engine, in a new tab.
+- Android: the first start opens with the tour again, and every detail step shows what your choice looks like.
+- Android: the start page's backdrop runs on under the search bar, without a blur around it.
+- Android: the colours of two spaces with themes of their own blend while you swipe between them, a ring around
+  Downloads fills while files arrive and ends in a check mark, and a dragged tab taps lightly when it snaps in.
+  A private space never blends; with less motion the colours change once you let go.
+- iOS and Android: with eight downloads from known malware sites waiting for your answer, a page's further ones
+  are cancelled with a notice.
+- iOS: Tarn's icon follows the look you choose for the Home Screen: light, dark, clear or tinted.
+- iPhone: with the Glass style, the address bar, menu, site card, tabs and search float over the page
+  as Liquid Glass in your theme's colours, light or dark with the page beneath.
+- iPhone: Settings › Appearance › Backdrop offers a mountain lake in your theme's colours for the
+  start page.
+- iOS and Android: on phones your accent colour glows softly over the start page's backdrop and behind the tab overview.
+- iOS and Android: on phones the row for what you typed in the address field says whether Go opens an address or searches.
+- iPhone: Theme in the page menu changes theme and accent on the spot, and Settings › Appearance has
+  switches for a larger bar with its own New Tab button, wide tab cards, a bar that stays full size
+  and a left-handed bar.
+- iPhone: with VoiceOver, a question is read in full with the site that asks and a waiting answer says that it
+  waits. Messages stay until you dismiss them, tabs and favourites can be moved without dragging, and the number
+  of results and a closed tab are said. With more contrast in iOS Settings, the glass turns solid.
+- iOS and Android: the site card can pause ad and tracker blocking on one site and block its pop-ups; on iOS it can also allow them.
+- macOS 26: with the Glass style, the sidebar, address field and search float over WebKit pages as
+  Liquid Glass in your theme's colours, light or dark with the page, whose edge continues beneath them.
+- macOS 26: tabs on top share one glass panel with the toolbar, and each page of a split view
+  carries its address on a small floating pill.
+- macOS 26: a site card with blocking, level, pop-ups, zoom, dark mode and mute opens from the Shield
+  in the address field, and the start page shows your favourites, or your pinned tabs while you have
+  none. Settings › Appearance › Backdrop offers a mountain lake in your theme's colours.
+- macOS: Themes, which the start page shows when the pointer comes to its bottom right corner, and
+  Change Theme in the command palette change theme and accent on the spot.
+- Themes can set `--tarn-glass`, how much of the page shows through the floating glass.
+- A theme that sets only a few colours now looks of one piece: the sidebar, address field, panels and
+  the lake take their colours from the ones it sets.
+- macOS 26: installed backdrops fill the whole window behind the floating sidebar and search field, and
+  site names take a colour that reads on them. The glass shows and blurs them and turns dark over a dark one, also
+  with a light theme. The Aurora effect glows in the theme's colour.
+- Windows: with the Glass style, now the default there, the sidebar, tabs on top, gestures bar, search
+  and cards float as rounded glass, and the start page shows its backdrop, or the
+  mountain lake where you choose it, behind them. Beside a web page the glass is not see-through.
+- iPhone: Back, Forward and Reload or Stop are in the page menu, Close All with Undo in the tab
+  overview, a Burner Tab under a long press on New Tab, and a thin line shows a page loading. The
+  start page shows all your favourites, and an empty address field lists your open tabs and frequent sites.
+  Over a dark backdrop the bars, menu and address list turn dark, also with a light theme.
 - On macOS, Windows and Linux, ⌥⌘I (Ctrl+Shift+I on Windows and Linux) shows or hides Web Inspector
   where the current page allows inspection. On macOS and Windows, the command also appears in
   View › Show or Hide Inspector. Change the binding in the Keyboard Shortcuts sheet
@@ -42,9 +351,515 @@ All notable changes to Tarn are documented in this file. The format is based on
   (`tarn wait --changes`) returns at the page's next change, so an agent can follow a live page,
   and `screenshot` takes `small` (640 pixels wide) and `changes`, which sends no picture when the
   page looks as it did.
+- macOS, Windows, Linux: a toast says when a download starts.
+- macOS, Windows, Linux: Try Again on a failed download in the downloads list, and Chromium downloads
+  say why they stopped.
+- iOS, Android: Share on a finished download hands the file to another app, except in a private space.
+- Every question and warning (permissions, sign-in, page messages, opening another app, extension
+  access, unsafe certificates, malware, HTTPS only) is one clear card, beside the address on a
+  computer and above the bar on a phone.
+- This Time or Always on a site's camera, microphone or location question holds for Don't Allow too;
+  Site Settings lists the answer and changes it back. An answer for camera and microphone together
+  now covers each of them alone.
+- macOS, Windows: a bell on a background tab that waits for your answer, without saying what the
+  page asks.
+- macOS: files dropped on the start page or the sidebar open as Open File does, at most ten at once.
+- The Rune desktop preview takes over the shortcuts, tab layout, sidebar width, Reduce Motion and
+  suggestion setting you chose in Tarn's earlier app the first time it opens your data, and leaves
+  the earlier settings as they were.
+- The Rune desktop preview can find a visited page by what it said, once you turn on Search the
+  text of visited pages in Settings › Search; a tab dragged out opens in a temporary or a full
+  window, links to localhost from other apps can be refused, and on the Mac a haptic trackpad taps
+  for switches, closed tabs, Reload and copies, and once when a dragged tab snaps into the
+  Favorites, a folder, a group or a split.
+- The Rune desktop preview's Settings search also finds single settings and shortcuts, and opens
+  the page with the row marked.
+- On desktop, Settings › General lists every site the profile has something set for, once each,
+  and has Import and Set Up Again beside them.
+- On desktop, the site card has an editor for your own CSS for a site.
+- On desktop, the Shield card in Settings is drawn again: it leans under the pointer, turns over
+  and takes another design.
+- On desktop, pages in History and Memory and entries in Downloads have a menu, a finished
+  download can be dragged out as a file, and a failed one can be tried again.
+- The new desktop app shows a Reader button in the bar on pages that have an article, its reader
+  can save the page for later, and it has today's six text sizes.
+- The new desktop app can add a note to the assistant's chat from its menu and, on the Mac,
+  summarises a page when two fingers pinch it together. The assistant shows struck-out text and
+  the keys of its command menu.
+- Clips on an easel in the new desktop app show which site they came from.
+- The new desktop app has the "Give AI full access" switch in Settings › AI and asks before it
+  deletes a command.
+- Extensions in the new desktop app: an update says what it newly asks for, and one that does not
+  start gives way to the version before it. Settings › Extensions links to Tarn's extension store
+  and says when the official list is old, the command bar has Add Server for an extension that
+  connects to one, and its toolbar button says when it cannot run on the page or a request was
+  denied.
+- The Rune desktop preview opens files you drop on the sidebar or the start page.
+- A new profile in the Rune desktop preview can start with its own Shield level and search engine,
+  and can share logins, cookies and site data with another profile. The card says why a name
+  cannot be used.
+- In the Rune desktop preview a bell marks a tab out of sight that waits for your answer, and a
+  small ring the background tabs that use the most memory. Muting a site names it.
+- In the new desktop app, the sidebar says "Agent at work" while an agent controls the window, and
+  "Agent needs you" in every window while it waits for your answer.
+- In the redesigned desktop app, the search bar offers more for the highlighted row again: → or
+  its button lists what can be done with a tab, a page or a command (close, copy its link, move it
+  to another space, open it in a new tab, remove it from history), and Esc goes back to the rows.
+- In the redesigned desktop app, a mark beside Back and Forward shows that a space is private or a
+  tab a burner while the sidebar is hidden.
+- In the redesigned desktop app, the empty command bar goes on below open tabs and Favorites with
+  frequent pages, commands for this page and quick actions; the arrow keys scroll the list along.
+- Tarn has a new app icon on macOS and Windows. On macOS 26 it is drawn in layers of glass and follows
+  the light, dark, clear and tinted icon styles. The original icon is still a choice in Settings.
+- In the redesigned desktop app, history, bookmarks, downloads, snippets, import and the
+  library's empty pages lie on the backdrop you chose for the start page, or on a plain ground when you
+  chose none.
+- In the redesigned desktop app, everything that asks for a file or folder opens the system's panel
+  on macOS: Open File, sharing and importing a space, exporting notes, themes and extensions.
+- In the redesigned desktop app, history, bookmarks, notes and the other pages of the library have a
+  new look: a floating bar of glass with a sign and a name for each page, a large title, and a ground
+  of its own for every page.
+- In the redesigned desktop app, bookmark folders are cards that show the icons of what is inside,
+  over the pages in two lists; a folder or page is dragged to a new place in either.
+- In the redesigned desktop app, the downloads page lists files by day with a colour for each kind, and
+  a running download says about how long it still takes.
+- In the redesigned desktop app, the history runs a day at a time from evening to morning, with the
+  pages of one site together; a strip of the last seven days shows how much was read and picks a day.
+- In the redesigned desktop app, notes are a notebook: the open note lies on paper beside the list, and
+  a narrow window shows one of the two.
+- In the redesigned desktop app, snippets are cards that show the text each one types, over a key with
+  its short name. The import page shows the icon of each browser on your Mac.
+- In the redesigned desktop app on Windows and Linux, you can drag things inside a page and drop
+  files into it; files the page does not take open in Tarn.
+- The small window for a link from another app has one floating glass bar in the Rune desktop preview,
+  with the site's address in the middle and Open in Tarn as a filled button. The page runs on under
+  it. The link preview has the same bar. A link of its page that asks for a new window opens as a tab
+  in Tarn, and the small window says so.
+- Android phones: a small ring in the address shows that a page is loading, and TalkBack says so.
+- Android: holding a picture offers Open Image in New Tab, and a right click with a mouse opens the
+  menu of the link or picture beneath it.
+- Android tablets: holding or right-clicking Back or Forward shows the tab's page history.
+- Android tablets: the command card offers Clip to Easel.
+- iPad: the command card offers Clip to Easel and Capture Element.
+- Android tablets: swiping across the sidebar switches spaces.
+- Android tablets: a bookmark in the sidebar moves by dragging it or with Move Up and Move Down in its menu.
+- Android tablets: a folder can be made live from the address of a feed, a repository or an issue list, refreshed by
+  opening its source, and stopped again. Folders and groups have Change Icon….
+- Android tablets: the command card runs the commands of your extensions and more of Tarn's own, among them Close
+  Duplicate Tabs, Take Screenshot, Zap Element and the glass design. Hold or right-click a row, or press the right arrow
+  key, for its other actions.
+- Android tablets: resting the pointer on a tab shows its card, and at the window's edge a hidden sidebar slides in
+  while Hide sidebar automatically is on. A tab that plays sound and the downloads under way show in the sidebar.
+- Android: easels use the whole window, with a button wherever more of the board lies out of sight;
+  Refresh Live Clips and the delete commands are in the easel's "…" menu.
+- Android: a site without an icon shows its initial on a colour of its own, the same as on desktop.
+- iOS: Insert into Page and Insert Snippet write into the text field you just left when the keyboard is away.
+
+### Fixed
+
+- On Windows the installer asks you to quit Tarn while it still runs, and changes nothing. Before, it could
+  remove most of the program and then stop. Uninstalling also removes Tarn's empty file type entry. An
+  update no longer stops because an AI agent is still connected to Tarn.
+- In the Rune desktop preview on Linux, a window a page opened stops when you close its tab. It ran on
+  in the background.
+- On Linux, closing a private tab, a private space or a burner tab also ends the processes of its pages
+  within seconds, instead of keeping them for a few minutes.
+- On macOS a page no longer runs on after you close Tarn's only window.
+- A download in the Rune desktop preview on Windows goes on when you close its tab or change the Shield
+  level. Turning on Lockdown still stops it; Tarn now says so and lists it as failed.
+- On Linux the warning about a download from the malware list no longer calls your computer a Mac.
+- In the Rune desktop preview on Linux, New Private Window and New Burner Window in the launcher's menu
+  open one, and windows carry Tarn's name for the desktop, not Rune's. It asks you to quit another Tarn
+  that still runs, as after an update, and About leads to the open-source licences.
+- The Rune desktop preview on Linux no longer offers to pause a download, which did nothing: WebKitGTK
+  cannot pause one. Cancel stays.
+- A download in the Rune desktop preview on Windows that loses its connection is listed once as failed,
+  with Try Again. It no longer leaves a second entry that stays in progress.
+- In the Rune desktop preview on Windows, a space with sign-ins of its own opens pages again right after
+  you leave Lockdown. It needed a restart of Tarn.
+- The Rune desktop preview on Windows says so when the cookies and site data of a space could not be
+  deleted, and tries again at the next start.
+- In the Rune desktop preview, what a Lockdown session kept in memory goes when you leave Lockdown, or
+  when you quit if a download of it still runs.
+- In the Rune desktop preview, Try Again on a failed download uses the sign-ins of the space it came
+  from. Where it cannot, it says why and does not use another space's.
+- In the Rune desktop preview, a profile that shares its cookies and site data with another one at
+  Lockdown no longer loses them at every start. Sharing ends when you choose Lockdown, the question
+  names the profile that loses the shared data too, and that one goes on with data of its own.
+- In the Rune desktop preview on macOS and Linux, Lockdown also deletes the cookies and site data a
+  profile shared with one you have deleted since, once no other profile uses them.
+- In the Rune desktop preview, an extension's download no longer uses the sign-ins of a space that
+  keeps its own.
+- On macOS, preparing new filter lists can no longer hang for good and hold up later updates.
+- Short events late in the evening no longer run over the edge of Today in the Rune desktop preview.
+- The Rune desktop preview no longer stands still for about half a second while WebKit takes in new
+  filter lists: a short process of Tarn's own prepares them.
+- On Windows, Read Aloud starts without freezing the window and says when the PC cannot speak.
+- In the Rune desktop preview, an extension's question about servers keeps Tarn's own colours under every
+  theme and ends a page's full screen, and a card over a page stays glass while other windows are open.
+- In the Rune desktop preview, Install and Allow in an extension's question no longer stay grey until
+  something else in the window changes.
+- In the Rune desktop preview on Windows, a shutdown that is called off no longer leaves Tarn without its
+  tabs and unable to open a page. A window you closed in the meantime stays closed.
+- Closing the first window of the Rune desktop preview while another one is open no longer loads its tab again
+  out of sight, where it kept running and using the network.
+- In the Rune desktop preview on Windows and Linux, a dark page no longer flashes grey as it first shows, and
+  quick switching with Ctrl+Tab no longer stutters.
+- In the Rune desktop preview, a slow swipe over the address switches tabs too.
+- In the Rune desktop preview on Windows, a page no longer stays tiny in its top left corner after you
+  switch tabs with Ctrl+Tab.
+- In the Rune desktop preview, a closing link preview keeps its page's colour in place of a black or
+  white box, and the quick links end inside the smallest window.
+- In the Rune desktop preview, the window's own buttons no longer cover the buttons of a question in a
+  new, small window that was never moved.
+- On Windows and Linux the sidebar of the Rune desktop preview keeps the page's colour after you reload
+  a page that did not respond.
+- The Rune desktop preview on Windows uses far less of the processor while nothing moves and about a
+  third less on a moving page.
+- In the narrowest sidebar of the Rune desktop preview Reload is no longer cut off or missing. Beside the
+  window's buttons, Forward makes room for it there.
+- In the redesigned desktop app, closing Tarn while it prepares newer filter lists no longer makes the
+  next start wait for them. It goes on where it stopped and downloads nothing twice.
+- The redesigned desktop app says so when a filter list could not be prepared, once per start, and
+  Settings names the list until it works.
+- Taking back a server you allowed an extension, or raising the Shield level so far that it may no
+  longer reach it, also closes that extension's open pages.
+- On Linux Find in Page marks only the text you search for; the marks of the letters typed before it
+  stayed. A page that cannot load says why in plain words in the Rune desktop preview.
+- On Linux an extension's scripts also run on pages whose address has a query, such as a search. They
+  ran only on addresses without one.
+- On Linux an AI agent finds the elements of a page it has just read. On pages Tarn adds no style to,
+  it was told that they were gone.
+- In the Rune desktop preview, running downloads leave the list with their profile: when it or its data
+  is deleted, and when its private space or Tarn's last window closes, which also stops private
+  downloads.
+- An address you type on macOS opens even while the page on screen is still loading. If it cannot open,
+  the tab says so and keeps the address.
+- In Chromium tabs of the Rune desktop preview, the page under a warning card can no longer replace the
+  address you go to from there while that address still loads.
+- In the Rune desktop preview, Esc in a menu you opened with the keyboard goes back to the button it
+  came from.
+- In the redesigned desktop app, all buttons of an extension's question about a site are inside its card.
+  Always Allow stuck out at the side.
+- In the Rune desktop preview, the tab and the address field name the site of a link that a warning card
+  stopped, and the page's own address again after Go Back.
+- Show or Hide Inspector opens Web Inspector for normal WebKit pages on macOS, in a window of its own.
+  Nothing happened before. It stays closed in private windows.
+- Menus and the command bar of the Rune desktop preview on macOS no longer wait for the system's
+  calendar service. The window stood still while that service was slow to answer.
+- Cancelling a running download on macOS stops it and removes what was saved of it so far. It stayed in
+  the list as running.
+- Pasting or adding text that holds no theme no longer adds one called "Untitled"; Tarn says that
+  there is none.
+- In the redesigned desktop app on Windows, text typed into a page arrives in its fields, and a page
+  is told the right keys on a keyboard that is not a US one. The fields stayed empty.
+- On Windows and Linux the strip around the Rune desktop preview's sidebar has the colour of the page's
+  edge, not a mirror image of the page.
+- Workers and audio worklets of a page run again in Chromium tabs while an extension runs on it. The
+  page waited for them for ever.
+- On macOS with two windows open, a shortcut the page leaves to Tarn, such as ⌘K, works when each
+  window has a page. The two pages handed the key back and forth without end.
+- In the Rune desktop preview, a tab group without a picked colour keeps its colour when renamed, and
+  groups, spaces and profiles offer every colour of today's app: Graphite, which is grey, Indigo and
+  Vermilion, and No Colour for a space or profile. A new profile gets the colour you pick for it.
+- In the redesigned desktop app on Windows and Linux, a click beside an open menu only closes the menu.
+  It also followed a link under the pointer.
+- In the redesigned desktop app, an extension that needs your yes for a site asks for it again. The
+  question vanished before it showed, so the extension never ran there.
+- On Windows and Linux, a page in the redesigned desktop app starts at the top of the window, with the
+  window's buttons on a small sheet of glass over it, in place of a band above every page.
+- On Windows and Linux, the redesigned desktop app writes its own text in Inter, which it brings along.
+- On Windows and Linux, pages in the redesigned desktop app have thin scroll bars that show while you
+  scroll. A page's own scroll bars stay as they are.
+- In the redesigned desktop app on Windows and Linux, Esc leaves a video's full screen at once. Before,
+  you had to click the video first.
+- In the redesigned desktop app, the selected tab no longer turns dark grey while a page has drawn nothing
+  yet, nor takes the colour of a page the library or the reader covers.
+- In the Rune desktop preview, screen readers say which tab and which page of Settings is selected.
+- In the Rune desktop preview, an address typed in a WebKit tab opens when its site has another Shield
+  level or paused blocking, instead of the tab staying where it was.
+- In the Rune desktop preview, a localhost link from another app loads in the mini window too while
+  Open localhost links from other apps is on. In every window such a link may redirect within this
+  computer; a redirect to another device on the network is blocked, and Tarn offers to open it.
+- In the Rune desktop preview, Reload while a typed address is still loading loads that address again,
+  not the page it replaces.
+- In the Rune desktop preview, the sidebar and the tabs on top scroll to the tab that is selected, and
+  the button for a new tab stays in reach however many tabs and Favorites there are.
+- In the Rune desktop preview, Tab into Space Name selects the suggested name, so typing replaces it.
+- In the Rune desktop preview, a page loaded again keeps its name in History, and a page left for a site
+  with other page rules is not listed again.
+- In the Rune desktop preview, the search bar over a page of the library no longer shows the zoom, Reader
+  and Split View buttons of the page behind it.
+- In the Rune desktop preview, a file opened in a burner tab shows in that tab, which stays its only one.
+- In the Rune desktop preview, a drag on its edge resizes an extension's side panel.
+- In the Rune desktop preview, muting from a tab's menu or its speaker mutes the site for later visits
+  too, also of a sleeping tab, and Reload Without Cache loads an address still loading again.
+- In the Rune desktop preview on Windows and Linux, notes, the assistant's question and Tarn's other
+  fields for prose mark misspelled words, with the system's own checker or the installed Hunspell word
+  lists. Nothing is downloaded and the text stays on the device.
+- In the Rune desktop preview on Linux with Wayland, a two-finger swipe needs as much finger travel as on
+  a Mac to go back or forward or to change the tab or space, and there and on Windows a swipe over a
+  page that the system calls off goes nowhere.
+- In the Rune desktop preview on Linux, a page's or an extension's upload button opens your system's file
+  dialog in front of Tarn's window. Before, it could open where nobody saw it and block every page. A
+  colour field asks for a colour code. An extension's page that prints no longer stops Tarn.
+- The Rune desktop preview on Linux puts background tabs to sleep after ten minutes in the power saver
+  profile, as Tarn's Linux app does.
+- In the Rune desktop preview on Linux, Web Inspector stays docked in the page, and Tarn says so when the
+  window is too small for it. Its own window opened where nobody saw it.
+- In the Rune desktop preview on Linux, the Reader reads aloud with the installed voices, through
+  Speech Dispatcher's `spd-say`.
+- The first click on an extension's button after a start opens its side panel, where the extension asks
+  for that. Only the second did.
+- In the Rune desktop preview, a two-finger swipe the system calls off no longer changes the space or
+  opens the tab cards.
+- In the Rune desktop preview, a sleeping tab of a muted site shows the crossed-out speaker too.
+- On macOS, Undo and Redo in the Rune desktop preview's Edit menu work in a page's text fields; they
+  went to the browser instead.
+- On macOS with a keyboard that is not laid out like a US one, a click on Undo in the Rune desktop preview's
+  Edit menu undoes. On a German keyboard it pressed ⌘Y instead.
+- An extension's popup in the Rune desktop preview opens under its button instead of in the window's
+  top left corner. Extensions that find no room beside the address, as in a narrow sidebar, are
+  listed behind an arrow there.
+- Tabs on top in the Rune desktop preview show more of their titles when there are many: a tab makes
+  room for its close button only under the pointer, and the row scrolls before titles get too short.
+- In the Rune desktop preview, Make Live Folder says which addresses it takes.
+- In the Rune desktop preview, an address typed into the command bar counts its removed tracking
+  parameters once it is opened, and only then. It counted them, and kept its site, while being typed.
+- The Rune desktop preview's command bar and menu bar offer Move Inspector to Other Side only on pages
+  whose inspector may open.
+- On macOS, ⌘Z in a page's text field in the Rune desktop preview undoes typing. It brought back a
+  closed tab instead.
+- The Rune desktop preview's toolbar shows a crossed-out speaker while the page's site is muted, which
+  unmutes it. With the tabs on top nothing showed it.
+- In the Rune desktop preview, a link opened in a background tab loads at once, and so does every address
+  Tarn is started with. They waited until their tab was shown.
+- In the Rune desktop preview, the strip behind a search bar above the page takes the page's colour over the
+  whole width. It showed the top of the page mirrored when the page had loaded in a tab that was not shown, and
+  so did the edge around the sidebar.
+- In the Rune desktop preview, hiding the sidebar in dark no longer shows a black area at the window's right
+  edge for a moment.
+- On macOS, ⇧Esc opens and closes the assistant in the Rune desktop preview while a page has the
+  keyboard.
+- In the Rune desktop preview, closing a split view keeps the shown tab's row in sight at the end of a
+  full sidebar.
+- On macOS, ⇧Esc in a page's text field opens the assistant without typing an invisible character into
+  the field.
+- In the Rune desktop preview on Windows and Linux, a menu button beside Back, or F10, opens every command
+  as one menu, and Tarn says why it refuses a shortcut the system keeps for itself, such as Alt+F4.
+- In the Rune desktop preview on Linux, Esc stops a page that is loading, and Settings › AI names the
+  keyring your API key is kept in.
+- In the Rune desktop preview, a failed download is as readable as the others, and a saved file that can
+  run code says so in the list.
+- In the Rune desktop preview, the popup of an extension that runs in WebKit tabs only opens under its
+  toolbar button.
+- In the Rune desktop preview, the Bookmarks menu says Manage Bookmarks, the name the command bar finds.
+- In the Rune desktop preview, Tabs › Spaces shows the shortcut of each of the first nine spaces.
+- In the Rune desktop preview, the New Profile card stays clear of the window buttons in a low window.
+- macOS: Download Linked File and Download Image in a WebKit page's right-click menu save the file.
+  They did nothing before.
+- The Rune desktop preview loads its first pages only once the filter lists are ready, so none loads
+  with less protection than its Shield level promises. After two seconds the page's place says so.
+- Offscreen Chromium pages of the Rune desktop preview hide what your filter lists hide before the
+  page's first script runs, not just after it. Chromium pages also hide it where a site's own policy
+  refuses added styles.
+- In the Rune desktop preview, pages that change their address without loading are in history.
+- An address given to the Rune desktop preview at launch opens once, not twice.
+  The same address opened later by another app opens again.
+- macOS: moving the data of an earlier sandboxed Tarn goes on at the next start when it was cut short,
+  two starts at once no longer split it, and when it fails halfway Tarn says where the data is.
+- In the Rune desktop preview, a page that waited for its extensions opens without a click.
+- In the Rune desktop preview, an extension's sign-in stays open while you look at another tab, for
+  instance to fetch a code. A bar names the site it is on, also from another space, and brings it back
+  or cancels it. Esc goes to the page meanwhile, and Lockdown ends the sign-in.
+- Esc in the Rune desktop preview closes one thing at a time, the topmost first: a menu, then the
+  site's card or an extension's question under it, and a sign-in or link peek last.
+- In the Rune desktop preview, a site script you are writing waits while the tab goes to another site.
+  The site's card says that it is not saved and offers to save or discard it.
+- In the Rune desktop preview, a WebKit tab that was closed, slept or was open at quit comes back with
+  its way back and forward. A form's page asks before it is sent again. Clearing history also clears
+  what is stored of it, and the closed tabs of every window; removing one address clears it where that
+  address is in it.
+- macOS: Back and Forward inside a page that changes its address without loading update the address,
+  the title in the sidebar and the two buttons, also after a swipe or an extension's step.
+- The Rune desktop preview keeps the site's card inside a small window, where it scrolls, and screen
+  readers hear why a button waits, what a warning in the site's card says and what each extension
+  switch is for.
+- The error of a page you left no longer shows over the next one in the Rune desktop preview, a
+  certificate warning included, and a tab whose question about sound or camera is open is not put to
+  sleep.
+- The Rune desktop preview imports a long history from another browser without pausing between parts.
+- The Rune desktop preview says which extensions do not run in a Chromium tab, in the extension list
+  and in the site's card, which offers to reopen the page in WebKit.
+- While a new address loads in the Rune desktop preview, the page before it no longer takes clicks or
+  keys under that address, and a slow load covers it. A load that is stopped, is a download or brings
+  no page gives the tab its address and title back.
+  What a page said before you went on no longer ends the next page's load or brings back the old address.
+- In the Rune desktop preview, a page that is still on its way no longer gets the title of the page
+  before it, neither in its tab nor in history.
+- A tab in the Rune desktop preview whose kind of address Tarn does not open, such as `data:`, says so
+  instead of staying empty.
+- The Rune desktop preview says so when it cannot open your profile's data, instead of just looking
+  empty.
+- macOS, Windows: Tarn refuses to start when `TARN_DATA_DIR` is set but empty, instead of keeping its
+  data in the folder it was started from.
+- On a macOS version whose glass Tarn has not measured, the address field, the sidebar and the bars
+  hide more of the page, so they stay readable over any page.
+- The Rune desktop preview keeps a background tab awake while it holds text you typed, instead of
+  putting it to sleep and losing the text.
+- Text typed in a page's web components or in frames of its own site now keeps a background tab awake
+  too, on every client. The Rune desktop preview keeps at most four such tabs awake beyond your limit,
+  and a tab that wakes, also after Sleep Tab, is scrolled back to where it was.
+- The Rune desktop preview keeps a burner to its one tab when a page opens a pop-up, no longer opens
+  pop-ups while Enter or Space is held down, and says when it refuses a pop-up for its address.
+- The Rune desktop preview on Linux and Windows no longer opens data another running Tarn uses or a
+  drive cannot lock, and says why.
+- Chromium pages of the Rune desktop preview ask for a site's icon once per load or change of
+  address, only over https, from the site or a server it already uses, and never under Lockdown or a certificate exception.
+- The Rune desktop preview on Linux and Windows keeps the cookies of a page you just loaded when the
+  session ends before Tarn could quit.
+- The Rune desktop preview puts background tabs to sleep sooner while the computer is short of memory
+  or saves power, and the heaviest ones once background tabs together use too much memory, as Tarn's
+  other desktop app does. Tabs playing sound stay awake.
+- In the Rune desktop preview, a background tab stays awake while it plays any media, muted media
+  included, uses the camera or microphone, or an agent works in it. One that loads without end now
+  goes to sleep.
+- iOS and Android: while a certificate warning, the page for a site without HTTPS or a malware warning shows,
+  the address names the site that did not open instead of the page before it. Its "Not Secure" mark shows
+  as soon as the page is there, not before it or when it could not open.
+- iOS, Android: a site that offers only plain HTTP now shows a card that says why Tarn does not open it,
+  in place of a bare load error.
+- iOS and Android: when another app opens an address on your local network, Tarn's question about it stays until
+  you answer it instead of leaving an empty page after a few seconds.
+- iOS and Android: the message that a page could not be loaded goes away once Retry loads it.
+- iOS and Android: once you dismiss that message, the address names the page on screen.
+- iOS: when you stop a site that has a Shield level of its own, or it only starts a download, the page before comes
+  back instead of an empty one.
+- iOS: an address you type opens even when the page before stops working or starts a download at that moment, and
+  that page's open questions go with it.
+- iOS: when you stop a page that loads again after it stopped working, a card with Retry shows instead of an empty page.
+- iOS and Android: a download or a stopped load no longer changes the address of the page on screen.
+- Android: the address names the page on screen after quick steps from page to page.
+- Android: a page that just fits the screen moves up when you pull on past its end, so its last line and a footer
+  come clear of the buttons, and no page leaves a gap above the keyboard.
+- iOS and Android: Go Back on a certificate warning keeps a pinned tab or a favourite instead of closing it.
+- Android: Go Back brings the page before back when a site with another Shield level could not be opened;
+  its tab no longer closes.
+- Android: with a screen reader, a message that stays no longer covers an open menu, and the frame around a held
+  link's address covers its whole row.
+- Android: a file from the phone that Tarn cannot show is said to be that, not a failed download.
+- Android: a page that could not be loaded is no longer listed in History.
+- Android: a site's Dark mode, style, scripts and hidden elements also work when its address has a port.
+- Android: the Touch layout is gone. Gestures and, on tablets, Mac stay; who had Touch gets Gestures.
+- Android: when a page cannot be loaded, Android's own error page no longer shows behind Tarn's
+  message, and the tab keeps the site's name.
+- Names are written one way in every client: Colour, QR Code, Get Started. The Reading List has an
+  icon of its own instead of the one for Bookmarks.
+- iOS and Android: the bars and the status bar turn dark over a page that is dark only through its colour
+  scheme.
+- Android: Clear Browsing Data empties what websites stored at once, also while a page is open, and no
+  longer deletes at the next start what they stored since.
+- Android: Tarn no longer closes when a profile leaves Lockdown.
+- Android: closing the private space stops its downloads, after asking while one still runs. Closing a burner
+  tab stops that tab's downloads.
+- iOS: a download that goes on after its private space or burner tab closed is no longer listed in a later private space.
+- iOS: a new window is judged by the frame that opens it, through redirects too.
+- Android: a page on your own network that you open and stop just as it starts is no longer reported as blocked.
+- Android: closing a burner tab deletes what its sites stored at once, no longer only at the next start, and
+  the list of recent apps shows no picture of Tarn while a burner tab is open in front.
+- Android: a copy of a file you picked or opened no longer stays in Tarn's cache when Tarn is stopped while it reads it.
+- iOS and Android: after Go Back on a certificate warning the address bar names the page that is still
+  shown, with its "Not Secure" mark, not the address that failed.
+- Links to other apps (mail, Zoom, Teams) inside a page's frame ask to open the app after your click
+  instead of doing nothing (macOS, Windows, Android).
+- A download a frame inside the page starts (macOS, Linux, iOS), or one over the limit of 10 in
+  10 seconds (Linux), is still refused but now says so.
+- The fourth pop-up in 10 seconds is still refused but now shows the blocked pop-up notice.
+- A pop-up that closes itself, such as a sign-in window, returns to the tab that opened it, without a
+  "Tab closed" notice.
+- A new tab that only downloaded a file closes and returns to the page that opened it, instead of
+  staying blank (macOS with WebKit, Linux, iOS, Android).
+- Android tablets: the mini window for links from other apps says when its page is not secure.
+- Android: a download from a pop-up on the same host as the page that opened it is sent that host's
+  cookies, so signed-in downloads work, and the finished notice no longer names a Files folder other
+  apps cannot see.
+- macOS: a page's own Print button opens the print dialog.
+- macOS: ⌘-click and middle-click open a link in a background tab and ⌘⇧-click opens it in front,
+  instead of leaving the page. The page menu says "in New Tab" for images, video and audio, too.
+- macOS, Windows: Retry loads the address that failed instead of the page still shown.
+- macOS, Windows: a notice about a page goes away when the tab moves to the next page, and Esc puts
+  a notice or an error away.
+- macOS, Windows: a refused sign-in says "Wrong user name or password." and keeps the user name; after the
+  third attempt Tarn says why it stopped. On macOS, cancelling shows the site's own page instead of
+  nothing.
+- macOS, Windows: a link, pop-up or saved tab with an address Tarn does not open says so instead of
+  doing nothing.
+- macOS, Windows: Find in the JSON and source views says it does not search them instead of opening
+  a field that finds nothing.
+- The new desktop app draws the clear edges High Contrast promises around the sidebar, the command
+  bar, the site card, questions and notices.
+- A notice in the new desktop app shows only in the window it belongs to: what you do in a browser
+  window no longer shows in Settings, and what Settings has to say shows there.
+- The Rune desktop preview's search bar works while a Library page is open: ⌘L or a click opens
+  the field, and opening an address leaves the Library.
+- Right-clicking selected text in the Rune desktop preview offers "Search with" and the search
+  engine you chose, also in private windows, in place of macOS's own search with Google. The
+  search opens in a new tab of the same space; burner tabs and pages at Lockdown
+  do not offer it. An extension's sign-in page shows no entries that would do nothing there, and
+  macOS's search is gone from the windows extensions open.
+- The Rune desktop preview gives the page the keyboard back, so the space bar and the arrow keys
+  scroll it: after you open an address, close the command bar or the find bar, or pick a tab. A
+  click in the page also closes an open menu or card.
+- The command bar and the new tab page of the Rune desktop preview complete an address you visited
+  while you type it, as the address field does.
+- Insert Snippet in the Rune desktop preview, and Insert for an answer of the assistant, type into
+  the field the page has its caret in.
+- In the Rune desktop preview "Insert Snippet…" in a page's right-click menu opens your snippets.
+- The Rune desktop preview loads a crashed page again once by itself. A tab a page opened that
+  only started a download, or that closes itself, goes away and leads back to the page that opened
+  it.
+- The Rune desktop preview takes the back and forward buttons of a mouse over any page. An address
+  you type completes next time even if its site redirects it, such as to "www.".
+- The Rune desktop preview warns when its built-in protections could not load, gives unused memory
+  back when you leave it, and keeps no cached pages in the Developer profile.
+- The Rune desktop preview says when ad and tracker blocking is still off in a tab that left a
+  site where you paused it, and turns it on with one click.
+- Find and zoom in the Rune desktop preview say why they do nothing over the JSON and source views
+  and at a device size.
+- The Rune desktop preview says when Chromium could not start and a tab opened in WebKit instead.
+- In the Rune desktop preview, the notice that Tarn stopped asking after three sign-in attempts,
+  or that Chromium could not start, stays on the page it is about.
+- Deleting everything in a profile of the Rune desktop preview stops its extensions before what
+  they stored is removed, and starts them again afterwards.
+- Cards of the Rune desktop preview, such as Edit Space and a group's Colour and Icon, keep the
+  keyboard while they are open: Tab no longer leaves them for the page, Esc closes them from every
+  field, and the arrow keys reach their colours and icons. A page that had the keyboard before gets
+  it back.
+- An address you type on macOS loads again if its load does not begin, and Tarn says so if it did not
+  load.
+- Cancelling a download on macOS leaves a file alone that you put in its place, and one you wrote to
+  while the download was paused. A paused download stops instead of writing over such a file.
+- On macOS, and on Chromium pages elsewhere, Tarn asks about a page at Lockdown that no longer
+  responds, as on every other page.
+- In the Rune desktop preview, downloads that go on after their profile or its data was deleted are
+  finished properly when you quit: what is left of them is marked as downloaded or removed.
+- In the Rune desktop preview, Go Back on a warning page leads to the page you came from when that page
+  had already gone.
+- In the Rune desktop preview, Go Back on a warning over a Chromium page leads to the page as you left
+  it.
+- In the Rune desktop preview, a page no longer shows dark for a moment when its tab gets a new page.
+- In the Rune desktop preview, leaving a burner space or closing its window stops the downloads that still run in it.
+- In the Rune desktop preview, a Chromium download that leaves the list also stops: when its profile goes to
+  Lockdown, when its data is deleted, and when the profile whose data it shares goes to Lockdown. Lockdown
+  lists it as failed, so you can start it again. A closed page kept for its downloads goes once they end.
+- In the Rune desktop preview, a download that still runs when you quit is listed as failed, so you can start it again.
+- In the Rune desktop preview, a link you open from a small window goes to the space its site always opens in.
 
 ### Changed
 
+- On the Mac, the new desktop app deletes what sites stored in Chromium tabs of the app before it,
+  such as drafts and offline data, and sites opened in Chromium tabs ask you to sign in again. WebKit
+  tabs keep both.
 - Linux, iOS and Android: Tarn is built on Native Shell 0.11.0, up from 0.5.0.
 
 ### Security
@@ -56,6 +871,8 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
+- On the Mac, Delete Everything in a profile of the Rune desktop preview that shares its cookies and site
+  data with another also deletes them in Chromium tabs, for both, as it did in WebKit tabs.
 - A video playing with sound moves into Picture in Picture when you switch tabs also while the page
   holds another, paused video, on macOS and iOS; on macOS also on YouTube after a preview played in
   a list, and such a tab no longer goes to sleep while it plays (#244).
@@ -84,6 +901,10 @@ All notable changes to Tarn are documented in this file. The format is based on
   close then keeps its title under Reopen Closed Tab.
 - A tab moved to another space by sync or in another window no longer stays in the split view it
   left, and on iOS and Android another tab takes its place on screen.
+- Browse for Me reads the results of a search instead of the search engine's own promotions and adverts.
+- Android: an assistant command or an extension's entry chosen on selected text gets that text.
+- Android: a live clip taken again shows its page instead of a black picture.
+- The mini player's back and forward buttons show that they skip 15 seconds instead of plain arrows.
 
 ## [0.3.0] - 2026-12-08
 
@@ -171,6 +992,11 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Changed
 
+- A private space starts at the Shield level of the profile you open it from. In the Rune desktop
+  preview, opening it again from a stricter profile raises it; a level you set in it stays.
+- On phones and tablets, + opens the address field over the page instead of an empty tab, unless you chose otherwise. Settings › Tabs still offers both.
+- The empty command bar on every client starts with Switch To, your most recent other tabs, and Do,
+  what you can do with the page; then come Favorites, Frequent and Quick Actions.
 - With tabs in the sidebar, a tab opened from a link or pop-up now opens on top of the unpinned
   tabs, or of its group, like every other new tab, on every client; with tabs on top or the
   gestures bar it still opens after the tab it came from.
@@ -178,6 +1004,46 @@ All notable changes to Tarn are documented in this file. The format is based on
   macOS; Settings › Appearance › Design switches back to Classic.
 - On Linux a tab dragged to another window, or a link peek or mini window opened as a tab, keeps
   its live page and back history instead of loading it again.
+- **The new desktop app's command bar matches the final design.** Its hint, addresses and actions
+  are softer than the titles, the field is larger, and its rows sit closer together with more room
+  at the edge.
+- **The hint in the new desktop app's start page field is softer than what you type.** The glass
+  under it hides a little more in light themes, so the hint stays easy to read.
+- **The new desktop app's sidebar is calmer.** The profile button is a plain outline until you
+  have several profiles, which then show their letter and colour. The dot of the open space takes
+  the accent colour unless you gave the space one of its own, the space's name is softer, and the
+  bottom row sits lower.
+- **The new desktop app's site card has the size and place of the final design,** and the − and +
+  of its zoom are as dark as the number between them.
+- Buttons in the new desktop app's Settings are rounded rectangles.
+- Notes in the new desktop app's Settings are in regular weight.
+- The window buttons of the new desktop app's Settings sit a little further from the corner.
+- The themes in the new desktop app's Settings show the start page in their colours, four in a
+  row.
+- In the Rune desktop preview, closing tabs with the mouse is calmer: the next tab slides under
+  the pointer within a fifth of a second, and the tabs on top share their row anew only once the
+  pointer leaves it, so you can close several without moving your hand. With Reduce Motion they
+  move at once.
+- In the Rune desktop preview, the command bar grows out of the search bar and goes back into it,
+  within a fifth of a second and from wherever it is when you change your mind; you can type from
+  the first moment. With Reduce Motion it opens and closes at once.
+- In the Rune desktop preview, the colours of two spaces with themes of their own blend while you
+  swipe between them in the sidebar, following your fingers. Text stays readable all the way,
+  security prompts keep the colours of the space shown, and a private space never blends. With
+  Reduce Motion the colours change once you let go.
+- In the Rune desktop preview, a ring around the downloads' button fills while downloads run and
+  ends in a check mark for a moment once the last one is saved. It stays empty while a site does
+  not say how large a file is.
+- Submenus in the Rune desktop preview, such as Split View and Add to Group, open beside their
+  menu, which stays in sight: rest the pointer on the row, click it or press Return or →, and go
+  back with ← or Esc.
+- In the new desktop app, the Snippets shelf of the library has the switch that turns off writing
+  out `;name` in the address field and the command bar.
+- In the new desktop app, the sidebar says when a downloaded update is ready and restarts Tarn
+  into it.
+- In the redesigned desktop app, buttons say what they do and which keys do the same when the
+  pointer rests on them for half a second. A tip goes with a click, a key or a scroll, stays
+  inside the window and never shows while a security question waits.
 
 ### Fixed
 

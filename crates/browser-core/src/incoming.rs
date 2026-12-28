@@ -41,6 +41,17 @@ pub fn admit_links(seen: &mut Vec<Instant>, now: Instant, mut urls: Vec<String>)
     (urls, dropped)
 }
 
+/// The addresses among a starting app's arguments, and whether another app opened them. Windows
+/// passes such a link after `--single-argument`, where the rest of the line is one address; Linux
+/// passes it bare. Any other bare address is the user's own, from a command line.
+pub fn launch_links(args: impl IntoIterator<Item = String>) -> (Vec<String>, bool) {
+    let mut args: Vec<String> = args.into_iter().collect();
+    if args.first().is_some_and(|a| a == "--single-argument") {
+        return (vec![args.split_off(1).join(" ")], true);
+    }
+    (args, cfg!(target_os = "linux"))
+}
+
 pub fn dropped_notice(dropped: usize) -> String {
     format!("{dropped} more {} from another app not opened", if dropped == 1 { "link" } else { "links" })
 }
@@ -104,6 +115,16 @@ mod tests {
         assert!(!in_mini_window(false, 1));
         assert!(!in_mini_window(true, 2));
         assert!(!in_mini_window(true, 0));
+    }
+
+    #[test]
+    fn an_address_on_the_command_line_is_the_users_and_a_single_argument_another_apps() {
+        let links = |a: &[&str]| launch_links(a.iter().map(|s| (*s).to_owned()));
+        let own = !cfg!(target_os = "linux");
+        assert_eq!(links(&["https://a.test", "https://b.test"]), (vec!["https://a.test".into(), "https://b.test".into()], !own));
+        assert_eq!(links(&["--single-argument", "https://a.test/x", "--type=renderer"]), (vec!["https://a.test/x --type=renderer".into()], true));
+        assert_eq!(links(&["--single-argument"]), (vec![String::new()], true));
+        assert_eq!(links(&[]), (Vec::new(), !own));
     }
 
     #[test]

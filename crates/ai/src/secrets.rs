@@ -27,7 +27,7 @@ pub fn delete_token(secrets: &dyn Secrets, account: &str) -> Result<(), AiError>
 }
 
 /// The Keychain on macOS and iOS, the Credential Manager on Windows, the Secret Service on Linux.
-/// Android's store lives in its Java host (`tarn_mobile_android::Keystore`).
+/// Android's store lives in its Java host (`Keystore` in `mobile/android/rust`).
 #[cfg(any(target_os = "macos", target_os = "ios", windows, target_os = "linux"))]
 #[derive(Debug, Default)]
 pub struct Keyring;
@@ -196,6 +196,11 @@ pub(crate) mod tests {
 
     const ANTHROPIC: &str = "anthropic-api-token";
     const OPENAI: &str = "openai-api-key";
+
+    #[test]
+    fn the_installed_tarn_finds_its_secrets_under_the_name_they_were_stored_with() {
+        assert_eq!(SERVICE, "de.quavon.tarn");
+    }
 
     #[test]
     fn each_api_keeps_its_own_key() {

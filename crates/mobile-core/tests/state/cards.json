@@ -1,0 +1,905 @@
+{
+  "adult": {
+    "alarms": true,
+    "buttons": [
+      {
+        "call": {
+          "do": "leave",
+          "id": "blocked:n1:1"
+        },
+        "label": "Go Back",
+        "main": true,
+        "waits": 0
+      }
+    ],
+    "fields": [],
+    "glyph": "triangle-alert",
+    "id": "blocked:n1:1",
+    "kind": "blocked",
+    "lasts": false,
+    "lines": [
+      {
+        "style": "text",
+        "text": "This site is on a list of adult websites, and adult content blocking is on. Turn it off in Settings to visit such sites."
+      },
+      {
+        "style": "note",
+        "text": "Listed in Tarn's adult list. Lists are updated daily."
+      }
+    ],
+    "site": "https://adult.test",
+    "spoken": "Adult site blocked\nhttps://adult.test\nThis site is on a list of adult websites, and adult content blocking is on. Turn it off in Settings to visit such sites.\nListed in Tarn's adult list. Lists are updated daily.",
+    "tint": "warning",
+    "title": "Adult site blocked"
+  },
+  "alert": {
+    "alarms": false,
+    "buttons": [
+      {
+        "call": {
+          "accept": true,
+          "do": "answer",
+          "id": "prompt:n1:1"
+        },
+        "label": "OK",
+        "main": true,
+        "waits": 0
+      }
+    ],
+    "fields": [],
+    "glyph": "info",
+    "id": "prompt:n1:1",
+    "kind": "alert",
+    "lasts": false,
+    "lines": [
+      {
+        "style": "page",
+        "text": "Saved."
+      }
+    ],
+    "site": "https://a.test",
+    "spoken": "This page says\nhttps://a.test\nSaved.",
+    "tint": "accent",
+    "title": "This page says"
+  },
+  "camera": {
+    "alarms": false,
+    "buttons": [
+      {
+        "call": {
+          "accept": false,
+          "do": "answer",
+          "id": "prompt:n1:1"
+        },
+        "label": "Don’t Allow",
+        "main": false,
+        "waits": 0
+      },
+      {
+        "call": {
+          "accept": true,
+          "do": "answer",
+          "id": "prompt:n1:1"
+        },
+        "label": "Allow",
+        "main": true,
+        "waits": 700
+      }
+    ],
+    "fields": [],
+    "glyph": "camera",
+    "id": "prompt:n1:1",
+    "kind": "camera",
+    "lasts": true,
+    "lines": [
+      {
+        "style": "text",
+        "text": "The site sees your camera while this tab uses it."
+      }
+    ],
+    "site": "https://a.test",
+    "spoken": "Use your camera?\nhttps://a.test\nThe site sees your camera while this tab uses it.",
+    "tint": "accent",
+    "title": "Use your camera?"
+  },
+  "camera and microphone": {
+    "alarms": false,
+    "buttons": [
+      {
+        "call": {
+          "accept": false,
+          "do": "answer",
+          "id": "prompt:n1:1"
+        },
+        "label": "Don’t Allow",
+        "main": false,
+        "waits": 0
+      },
+      {
+        "call": {
+          "accept": true,
+          "do": "answer",
+          "id": "prompt:n1:1"
+        },
+        "label": "Allow",
+        "main": true,
+        "waits": 700
+      }
+    ],
+    "fields": [],
+    "glyph": "camera",
+    "id": "prompt:n1:1",
+    "kind": "camera+microphone",
+    "lasts": false,
+    "lines": [
+      {
+        "style": "text",
+        "text": "The site sees and hears you while this tab uses them."
+      }
+    ],
+    "site": "https://meet.test (embedded in https://a.test)",
+    "spoken": "Use camera and microphone?\nhttps://meet.test (embedded in https://a.test)\nThe site sees and hears you while this tab uses them.",
+    "tint": "accent",
+    "title": "Use camera and microphone?"
+  },
+  "certificate": {
+    "alarms": true,
+    "buttons": [
+      {
+        "call": {
+          "do": "cert",
+          "id": "cert:n1:Summary:1",
+          "step": "details"
+        },
+        "label": "Details",
+        "main": false,
+        "waits": 0
+      },
+      {
+        "call": {
+          "do": "leave",
+          "id": "cert:n1:Summary:1"
+        },
+        "label": "Go Back",
+        "main": true,
+        "waits": 0
+      }
+    ],
+    "fields": [],
+    "glyph": "triangle-alert",
+    "id": "cert:n1:Summary:1",
+    "kind": "certificate",
+    "lasts": false,
+    "lines": [
+      {
+        "style": "text",
+        "text": "nas.test uses a certificate issued by “Home CA”, which this phone does not trust."
+      },
+      {
+        "style": "text",
+        "text": "Someone may be pretending to be this site to read what you send, such as passwords. Your own router or server often uses a certificate like this."
+      }
+    ],
+    "site": "nas.test",
+    "spoken": "This connection is not private\nnas.test\nnas.test uses a certificate issued by “Home CA”, which this phone does not trust.\nSomeone may be pretending to be this site to read what you send, such as passwords. Your own router or server often uses a certificate like this.",
+    "tint": "warning",
+    "title": "This connection is not private"
+  },
+  "certificate confirm": {
+    "alarms": true,
+    "buttons": [
+      {
+        "call": {
+          "do": "trust",
+          "id": "cert:n1:Confirm:3"
+        },
+        "label": "Trust Certificate",
+        "main": false,
+        "waits": 700
+      },
+      {
+        "call": {
+          "do": "cert",
+          "id": "cert:n1:Confirm:3",
+          "step": "details"
+        },
+        "label": "Cancel",
+        "main": true,
+        "waits": 0
+      }
+    ],
+    "fields": [],
+    "glyph": "key-round",
+    "id": "cert:n1:Confirm:3",
+    "kind": "certificate",
+    "lasts": false,
+    "lines": [
+      {
+        "style": "text",
+        "text": "The connection to nas.test may be intercepted by someone who reads what you send. Trust it only for a site you control or know, such as a device on your own network. It then opens without asking again; you can remove it in Settings › Protection › Sites."
+      },
+      {
+        "style": "note",
+        "text": "Tarn then asks for your fingerprint, face or screen lock."
+      }
+    ],
+    "site": "In this profile only",
+    "spoken": "Trust the certificate of nas.test?\nIn this profile only\nThe connection to nas.test may be intercepted by someone who reads what you send. Trust it only for a site you control or know, such as a device on your own network. It then opens without asking again; you can remove it in Settings › Protection › Sites.\nTarn then asks for your fingerprint, face or screen lock.",
+    "tint": "warning",
+    "title": "Trust the certificate of nas.test?"
+  },
+  "certificate details": {
+    "alarms": true,
+    "buttons": [
+      {
+        "call": {
+          "do": "cert",
+          "id": "cert:n1:Details:2",
+          "step": "summary"
+        },
+        "label": "Hide Details",
+        "main": false,
+        "waits": 0
+      },
+      {
+        "call": {
+          "do": "leave",
+          "id": "cert:n1:Details:2"
+        },
+        "label": "Go Back",
+        "main": true,
+        "waits": 0
+      }
+    ],
+    "details": {
+      "certificates": [
+        {
+          "copy": {
+            "do": "copyFingerprint",
+            "fingerprint": "99:5C:4B:DA:FA:83:90:BD:83:8C:55:2E:37:28:A6:6E:B0:7B:29:64:33:0C:EE:CC:D8:EE:82:59:F8:6E:2B:5A"
+          },
+          "fingerprint": "99:5C:4B:DA:FA:83:90:BD:83:8C:55:2E:37:28:A6:6E:B0:7B:29:64:33:0C:EE:CC:D8:EE:82:59:F8:6E:2B:5A",
+          "issuer": "Home CA",
+          "names": [],
+          "organization": null,
+          "subject": "nas.test",
+          "valid": "2024-01-01 to 2034-01-01"
+        }
+      ],
+      "go": {
+        "call": {
+          "do": "cert",
+          "id": "cert:n1:Details:2",
+          "step": "confirm"
+        },
+        "label": "Continue to nas.test…",
+        "main": false,
+        "waits": 0
+      },
+      "title": "Certificate"
+    },
+    "fields": [],
+    "glyph": "triangle-alert",
+    "id": "cert:n1:Details:2",
+    "kind": "certificate",
+    "lasts": false,
+    "lines": [
+      {
+        "style": "text",
+        "text": "nas.test uses a certificate issued by “Home CA”, which this phone does not trust."
+      },
+      {
+        "style": "text",
+        "text": "Someone may be pretending to be this site to read what you send, such as passwords. Your own router or server often uses a certificate like this."
+      }
+    ],
+    "site": "nas.test",
+    "spoken": "This connection is not private\nnas.test\nnas.test uses a certificate issued by “Home CA”, which this phone does not trust.\nSomeone may be pretending to be this site to read what you send, such as passwords. Your own router or server often uses a certificate like this.",
+    "tint": "warning",
+    "title": "This connection is not private"
+  },
+  "certificate revoked": {
+    "alarms": true,
+    "buttons": [
+      {
+        "call": {
+          "do": "cert",
+          "id": "cert:n1:Summary:1",
+          "step": "details"
+        },
+        "label": "Details",
+        "main": false,
+        "waits": 0
+      },
+      {
+        "call": {
+          "do": "leave",
+          "id": "cert:n1:Summary:1"
+        },
+        "label": "Go Back",
+        "main": true,
+        "waits": 0
+      }
+    ],
+    "fields": [],
+    "glyph": "triangle-alert",
+    "id": "cert:n1:Summary:1",
+    "kind": "certificate",
+    "lasts": false,
+    "lines": [
+      {
+        "style": "text",
+        "text": "nas.test's certificate was withdrawn by its issuer, so Tarn will not open this site."
+      }
+    ],
+    "site": "nas.test",
+    "spoken": "This site's certificate was revoked\nnas.test\nnas.test's certificate was withdrawn by its issuer, so Tarn will not open this site.",
+    "tint": "danger",
+    "title": "This site's certificate was revoked"
+  },
+  "confirm": {
+    "alarms": false,
+    "buttons": [
+      {
+        "call": {
+          "accept": false,
+          "do": "answer",
+          "id": "prompt:n1:1"
+        },
+        "label": "Cancel",
+        "main": false,
+        "waits": 0
+      },
+      {
+        "call": {
+          "accept": true,
+          "do": "answer",
+          "id": "prompt:n1:1"
+        },
+        "label": "OK",
+        "main": true,
+        "waits": 0
+      }
+    ],
+    "fields": [],
+    "glyph": "info",
+    "id": "prompt:n1:1",
+    "kind": "confirm",
+    "lasts": false,
+    "lines": [
+      {
+        "style": "page",
+        "text": "Leave without saving?"
+      }
+    ],
+    "site": "https://a.test",
+    "spoken": "This page says\nhttps://a.test\nLeave without saving?",
+    "tint": "accent",
+    "title": "This page says"
+  },
+  "credentials": {
+    "alarms": false,
+    "buttons": [
+      {
+        "call": {
+          "accept": false,
+          "do": "answer",
+          "id": "prompt:n1:1"
+        },
+        "label": "Cancel",
+        "main": false,
+        "waits": 0
+      },
+      {
+        "call": {
+          "accept": true,
+          "do": "answer",
+          "id": "prompt:n1:1"
+        },
+        "label": "Sign In",
+        "main": true,
+        "waits": 0
+      }
+    ],
+    "fields": [
+      {
+        "label": "User name",
+        "name": "user",
+        "secret": false,
+        "value": ""
+      },
+      {
+        "label": "Password",
+        "name": "password",
+        "secret": true,
+        "value": ""
+      }
+    ],
+    "glyph": "key-round",
+    "id": "prompt:n1:1",
+    "kind": "credentials",
+    "lasts": false,
+    "lines": [
+      {
+        "style": "text",
+        "text": "The site calls this “Staff”."
+      },
+      {
+        "style": "text",
+        "text": "Your name and password go to this site only."
+      }
+    ],
+    "site": "https://a.test",
+    "spoken": "Sign in\nhttps://a.test\nThe site calls this “Staff”.\nYour name and password go to this site only.",
+    "tint": "accent",
+    "title": "Sign in"
+  },
+  "credentials insecure": {
+    "alarms": true,
+    "buttons": [
+      {
+        "call": {
+          "accept": false,
+          "do": "answer",
+          "id": "prompt:n1:1"
+        },
+        "label": "Cancel",
+        "main": false,
+        "waits": 0
+      },
+      {
+        "call": {
+          "accept": true,
+          "do": "answer",
+          "id": "prompt:n1:1"
+        },
+        "label": "Sign In",
+        "main": true,
+        "waits": 0
+      }
+    ],
+    "fields": [
+      {
+        "label": "User name",
+        "name": "user",
+        "secret": false,
+        "value": ""
+      },
+      {
+        "label": "Password",
+        "name": "password",
+        "secret": true,
+        "value": ""
+      }
+    ],
+    "glyph": "key-round",
+    "id": "prompt:n1:1",
+    "kind": "credentials",
+    "lasts": false,
+    "lines": [
+      {
+        "style": "warning",
+        "text": "This connection is not secure: the password would be sent unencrypted."
+      },
+      {
+        "style": "text",
+        "text": "Your name and password go to this site only."
+      }
+    ],
+    "site": "http://a.test",
+    "spoken": "Sign in\nhttp://a.test\nThis connection is not secure: the password would be sent unencrypted.\nYour name and password go to this site only.",
+    "tint": "accent",
+    "title": "Sign in"
+  },
+  "extension": {
+    "alarms": false,
+    "buttons": [
+      {
+        "call": {
+          "accept": false,
+          "do": "extension",
+          "id": "extension:x:a.test"
+        },
+        "label": "Don’t Allow",
+        "main": false,
+        "waits": 0
+      },
+      {
+        "call": {
+          "accept": true,
+          "do": "extension",
+          "id": "extension:x:a.test"
+        },
+        "label": "Allow",
+        "main": true,
+        "waits": 700
+      }
+    ],
+    "fields": [],
+    "glyph": "shield",
+    "id": "extension:x:a.test",
+    "kind": "extension",
+    "lasts": true,
+    "lines": [
+      {
+        "style": "text",
+        "text": "“This Time” lasts an hour or until you close this tab."
+      }
+    ],
+    "site": "a.test",
+    "spoken": "Let “Notes” () read and change this site?\na.test\n“This Time” lasts an hour or until you close this tab.",
+    "tint": "accent",
+    "title": "Let “Notes” () read and change this site?"
+  },
+  "external": {
+    "alarms": false,
+    "buttons": [
+      {
+        "call": {
+          "accept": false,
+          "do": "external",
+          "id": "external:mailto:ada@a.test"
+        },
+        "label": "Cancel",
+        "main": false,
+        "waits": 0
+      },
+      {
+        "call": {
+          "accept": true,
+          "do": "external",
+          "id": "external:mailto:ada@a.test"
+        },
+        "label": "Open",
+        "main": true,
+        "waits": 700
+      }
+    ],
+    "fields": [],
+    "glyph": "external-link",
+    "id": "external:mailto:ada@a.test",
+    "kind": "external",
+    "lasts": false,
+    "lines": [
+      {
+        "style": "page",
+        "text": "mailto:ada@a.test"
+      }
+    ],
+    "site": "https://a.test asks",
+    "spoken": "Open in another app?\nhttps://a.test asks\nmailto:ada@a.test",
+    "tint": "accent",
+    "title": "Open in another app?"
+  },
+  "https": {
+    "alarms": true,
+    "buttons": [
+      {
+        "call": {
+          "do": "leave",
+          "id": "https:n1:1"
+        },
+        "label": "Go Back",
+        "main": false,
+        "waits": 0
+      },
+      {
+        "call": {
+          "do": "https",
+          "id": "https:n1:1"
+        },
+        "label": "Try HTTPS",
+        "main": true,
+        "waits": 0
+      }
+    ],
+    "fields": [],
+    "glyph": "shield",
+    "id": "https:n1:1",
+    "kind": "https",
+    "lasts": false,
+    "lines": [
+      {
+        "style": "text",
+        "text": "plain.test is set to Strict, which opens sites only over a secure (HTTPS) connection. Tarn did not open the insecure address."
+      },
+      {
+        "style": "note",
+        "text": "You can change this site's Shield level in its site settings."
+      }
+    ],
+    "site": "plain.test",
+    "spoken": "This site needs a secure connection\nplain.test\nplain.test is set to Strict, which opens sites only over a secure (HTTPS) connection. Tarn did not open the insecure address.\nYou can change this site's Shield level in its site settings.",
+    "tint": "warning",
+    "title": "This site needs a secure connection"
+  },
+  "location": {
+    "alarms": false,
+    "buttons": [
+      {
+        "call": {
+          "accept": false,
+          "do": "answer",
+          "id": "prompt:n1:1"
+        },
+        "label": "Don’t Allow",
+        "main": false,
+        "waits": 0
+      },
+      {
+        "call": {
+          "accept": true,
+          "do": "answer",
+          "id": "prompt:n1:1"
+        },
+        "label": "Allow",
+        "main": true,
+        "waits": 700
+      }
+    ],
+    "fields": [],
+    "glyph": "map-pin",
+    "id": "prompt:n1:1",
+    "kind": "location",
+    "lasts": true,
+    "lines": [
+      {
+        "style": "text",
+        "text": "The site sees where you are while this tab is open."
+      }
+    ],
+    "site": "https://a.test",
+    "spoken": "Use your location?\nhttps://a.test\nThe site sees where you are while this tab is open.",
+    "tint": "accent",
+    "title": "Use your location?"
+  },
+  "malware": {
+    "alarms": true,
+    "buttons": [
+      {
+        "call": {
+          "do": "visit",
+          "id": "blocked:n1:1"
+        },
+        "label": "Visit Anyway",
+        "main": false,
+        "waits": 700
+      },
+      {
+        "call": {
+          "do": "leave",
+          "id": "blocked:n1:1"
+        },
+        "label": "Go Back",
+        "main": true,
+        "waits": 0
+      }
+    ],
+    "fields": [],
+    "glyph": "triangle-alert",
+    "id": "blocked:n1:1",
+    "kind": "blocked",
+    "lasts": false,
+    "lines": [
+      {
+        "style": "text",
+        "text": "This site is on a list of sites that spread malware, phishing or scams. Visiting it may put your passwords, payments or phone at risk."
+      },
+      {
+        "style": "note",
+        "text": "Listed in Tarn's malware list. Lists are updated daily."
+      }
+    ],
+    "site": "https://evil.test",
+    "spoken": "Dangerous site blocked\nhttps://evil.test\nThis site is on a list of sites that spread malware, phishing or scams. Visiting it may put your passwords, payments or phone at risk.\nListed in Tarn's malware list. Lists are updated daily.",
+    "tint": "danger",
+    "title": "Dangerous site blocked"
+  },
+  "microphone": {
+    "alarms": false,
+    "buttons": [
+      {
+        "call": {
+          "accept": false,
+          "do": "answer",
+          "id": "prompt:n1:1"
+        },
+        "label": "Don’t Allow",
+        "main": false,
+        "waits": 0
+      },
+      {
+        "call": {
+          "accept": true,
+          "do": "answer",
+          "id": "prompt:n1:1"
+        },
+        "label": "Allow",
+        "main": true,
+        "waits": 700
+      }
+    ],
+    "fields": [],
+    "glyph": "mic",
+    "id": "prompt:n1:1",
+    "kind": "microphone",
+    "lasts": true,
+    "lines": [
+      {
+        "style": "text",
+        "text": "The site hears your microphone while this tab uses it."
+      }
+    ],
+    "site": "https://a.test",
+    "spoken": "Use your microphone?\nhttps://a.test\nThe site hears your microphone while this tab uses it.",
+    "tint": "accent",
+    "title": "Use your microphone?"
+  },
+  "protected media": {
+    "alarms": false,
+    "buttons": [
+      {
+        "call": {
+          "accept": false,
+          "do": "answer",
+          "id": "prompt:n1:1"
+        },
+        "label": "Don’t Allow",
+        "main": false,
+        "waits": 0
+      },
+      {
+        "call": {
+          "accept": true,
+          "do": "answer",
+          "id": "prompt:n1:1"
+        },
+        "label": "Allow",
+        "main": true,
+        "waits": 700
+      }
+    ],
+    "fields": [],
+    "glyph": "play",
+    "id": "prompt:n1:1",
+    "kind": "protected media",
+    "lasts": true,
+    "lines": [
+      {
+        "style": "text",
+        "text": "The site may receive an identifier for this device."
+      }
+    ],
+    "site": "https://a.test",
+    "spoken": "Play protected content?\nhttps://a.test\nThe site may receive an identifier for this device.",
+    "tint": "accent",
+    "title": "Play protected content?"
+  },
+  "resend form": {
+    "alarms": true,
+    "buttons": [
+      {
+        "call": {
+          "accept": true,
+          "do": "answer",
+          "id": "prompt:n1:1"
+        },
+        "label": "Send Again",
+        "main": false,
+        "waits": 700
+      },
+      {
+        "call": {
+          "accept": false,
+          "do": "answer",
+          "id": "prompt:n1:1"
+        },
+        "label": "Cancel",
+        "main": true,
+        "waits": 0
+      }
+    ],
+    "fields": [],
+    "glyph": "triangle-alert",
+    "id": "prompt:n1:1",
+    "kind": "resend form",
+    "lasts": false,
+    "lines": [
+      {
+        "style": "text",
+        "text": "This page came from a form you sent, such as an order or a message. Showing it again sends the form again."
+      }
+    ],
+    "site": "https://a.test",
+    "spoken": "Send your form again?\nhttps://a.test\nThis page came from a form you sent, such as an order or a message. Showing it again sends the form again.",
+    "tint": "warning",
+    "title": "Send your form again?"
+  },
+  "servers": {
+    "alarms": false,
+    "buttons": [
+      {
+        "call": {
+          "accept": false,
+          "do": "servers",
+          "id": "servers:1:1"
+        },
+        "label": "Don’t Allow",
+        "main": false,
+        "waits": 0
+      },
+      {
+        "call": {
+          "accept": true,
+          "do": "servers",
+          "id": "servers:1:1"
+        },
+        "label": "Allow",
+        "main": true,
+        "waits": 700
+      }
+    ],
+    "fields": [],
+    "glyph": "shield",
+    "id": "servers:1:1",
+    "kind": "servers",
+    "lasts": false,
+    "lines": [
+      {
+        "style": "text",
+        "text": "It is on your own network."
+      }
+    ],
+    "site": "",
+    "spoken": "Let Notes reach nas.test?\nIt is on your own network.",
+    "tint": "accent",
+    "title": "Let Notes reach nas.test?"
+  },
+  "text": {
+    "alarms": false,
+    "buttons": [
+      {
+        "call": {
+          "accept": false,
+          "do": "answer",
+          "id": "prompt:n1:1"
+        },
+        "label": "Cancel",
+        "main": false,
+        "waits": 0
+      },
+      {
+        "call": {
+          "accept": true,
+          "do": "answer",
+          "id": "prompt:n1:1"
+        },
+        "label": "OK",
+        "main": true,
+        "waits": 0
+      }
+    ],
+    "fields": [
+      {
+        "label": "Answer",
+        "name": "text",
+        "secret": false,
+        "value": "Ada"
+      }
+    ],
+    "glyph": "info",
+    "id": "prompt:n1:1",
+    "kind": "text",
+    "lasts": false,
+    "lines": [
+      {
+        "style": "page",
+        "text": "Your name?"
+      }
+    ],
+    "site": "https://a.test",
+    "spoken": "This page says\nhttps://a.test\nYour name?",
+    "tint": "accent",
+    "title": "This page says"
+  }
+}

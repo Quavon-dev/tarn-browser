@@ -152,7 +152,7 @@ fn rebuild_reloads_and_other_blocks_show_a_notice() {
     b.on_event(key, "blocked", &json!({ "url": "http://x.test/", "reason": "https_only" }));
     assert!(matches!(b.notice, Some(Notice::Message(ref m)) if m.contains("HTTPS")));
     b.on_event(key, "external", &json!({ "url": "mailto:a@b.test", "origin": "https://x.test" }));
-    assert_eq!(b.notice, Some(Notice::External { url: "mailto:a@b.test".into(), origin: "https://x.test".into() }));
+    assert_eq!(b.notice, Some(Notice::External { url: "mailto:a@b.test".into(), origin: Some("https://x.test".into()) }));
 }
 
 #[test]
@@ -335,10 +335,15 @@ fn prompts_queue_and_remembered_permissions_answer_themselves() {
 fn a_site_prompt_answer_leaves_the_page_s_own_prompts_alone() {
     let (_dir, mut b) = browser();
     let key = active(&b);
-    b.on_event(key, "prompt", &json!({ "id": 1, "kind": "camera", "origin": "https://cam.test" }));
-    b.answer_site_prompt(1, true, true);
-    assert_eq!(b.pages[&key].prompts.len(), 1, "a page's prompt is not an extension's");
+    let camera = json!({ "id": 1, "kind": "camera", "origin": "https://cam.test" });
+    b.on_event(key, "prompt", &camera);
+    let site = browser_core::prompts::Prompt::from_event(&json!({ "id": 1u64 << 50, "kind": "extension", "origin": "cam.test" })).unwrap();
+    b.pages.get_mut(&key).unwrap().prompts.push_front(site);
+    b.answer(1 << 50, true, true, "", "", "");
+    assert_eq!(b.pages[&key].prompts.iter().map(|p| p.id).collect::<Vec<_>>(), [1], "a page's prompt is not an extension's");
     assert!(b.outbox.is_empty());
+    b.on_event(key, "prompt", &json!({ "id": 2, "kind": "camera", "origin": "https://cam.test" }));
+    assert_eq!(b.pages[&key].prompts.len(), 2, "Always on an extension's question remembers nothing for the page");
 }
 
 #[test]
@@ -871,4 +876,56 @@ fn a_blocking_switch_the_store_refuses_keeps_its_stored_value_and_warns() {
     assert_eq!(b.set_categories(), before);
     let toast = b.toast().unwrap();
     assert_eq!((toast.text.as_str(), toast.tone), ("Tarn could not save this setting.", browser_core::toast::Tone::Warning));
+}
+
+#[test]
+fn a_popup_that_closes_itself_or_only_downloads_returns_to_its_opener() {
+    let (_dir, mut b) = browser();
+    let opener = b.new_tab("https://a.test/").unwrap();
+    b.on_event(opener, "committed", &json!({ "url": "https://a.test/" }));
+    b.new_tab("https://b.test/").unwrap();
+    b.activate(opener);
+    let popup = |b: &mut Browser| {
+        b.on_event(opener, "popup", &json!({ "url": "https://login.test/" }));
+        b.model.active.filter(|k| *k != opener).expect("the pop-up is in front")
+    };
+    let login = popup(&mut b);
+    b.on_event(login, "closed", &json!({}));
+    assert_eq!((b.model.active, b.model.tab(login).is_none()), (Some(opener), true));
+    assert!(b.toast().is_none(), "no Undo for a window that closed itself");
+    let download = popup(&mut b);
+    b.open_link_peek(download, "https://login.test/a.zip");
+    let peek = crate::snapshot::peek_tab(&b).unwrap();
+    b.only_downloaded(&peek);
+    assert!(b.link_peek.is_none() && b.model.tab(download).is_some(), "the peek closes, not the tab it opened from");
+    b.only_downloaded(&peek);
+    assert!(b.model.tab(download).is_some(), "nor for a peek already closed");
+    assert!(b.open_mini_window(&Url::parse("https://a.test/a.zip").unwrap(), false));
+    b.only_downloaded(&crate::snapshot::peek_tab(&b).unwrap());
+    assert!(!b.mini_window());
+    b.only_downloaded(&crate::snapshot::view_tab(download));
+    b.only_downloaded(&crate::snapshot::view_tab(opener));
+    assert!(b.model.tab(download).is_none() && b.model.tab(opener).is_some(), "only a tab a page opened");
+    assert_eq!(b.model.active, Some(opener));
+}
+
+#[test]
+fn a_failed_download_keeps_its_address_until_try_again_saves() {
+    let (_dir, mut b) = browser();
+    let key = b.new_tab("https://a.test/").unwrap();
+    let failed = json!({ "id": "1", "state": "failed", "name": "a.zip", "message": "Network gone", "url": "https://d.test/a.zip" });
+    b.on_download(key, &json!({ "id": "1", "state": "started", "name": "a.zip", "path": "/d/a.zip" }), true);
+    assert!(b.toast().is_some_and(|t| t.text.contains("Downloading")), "a start is shown");
+    b.on_download(key, &failed, true);
+    let listed = |b: &Browser| b.model.profile().map(|(p, id)| b.core.store(p).downloads(id).unwrap()).unwrap();
+    let entry = listed(&b).remove(0);
+    assert_eq!((entry.url.as_str(), entry.state.as_str()), ("https://d.test/a.zip", "failed"));
+    b.retry_download(&entry);
+    assert_eq!(b.outbox.last(), Some(&(key, "download", json!({ "replaces": entry.id, "url": "https://d.test/a.zip" }))));
+    assert_eq!(listed(&b).len(), 1, "kept until the new download saves");
+    b.on_download(key, &json!({ "id": "2", "state": "started", "name": "a.zip", "path": "/d/a.zip", "replaces": entry.id }), true);
+    assert!(listed(&b).is_empty());
+    let rows = b.downloads.len();
+    b.on_download(key, &json!({ "id": "", "state": "failed", "message": "refused", "only": false }), true);
+    assert_eq!(b.downloads.len(), rows, "a refusal is said, not listed");
 }

@@ -64,7 +64,7 @@ fn swatches(ui: Ui, selected: Option<usize>, none: bool, pick: fn(&mut Form, Opt
     let swatch = move |ix: Option<usize>| {
         let (name, fill) = match ix {
             Some(ix) => (PROFILE_COLORS[ix].0, Theme::profile_color(PROFILE_COLORS[ix].0).unwrap_or(Theme::faint())),
-            None => ("No Color", Theme::control()),
+            None => ("No Colour", Theme::control()),
         };
         let on = selected == ix;
         crate::controls::pressable(name.to_owned(), move || update(ui, |f| pick(f, ix)))
@@ -108,7 +108,7 @@ fn profile_card(ui: Ui, editing: Option<Id>) -> View {
         .child(note(subtitle))
         .child(field(ui, "Name", ui.card_name))
         .child(name_note(move || ui.card_name.get(), others.iter().filter(|p| Some(p.id) != editing).map(|p| p.name.clone()).collect()))
-        .child(view().flex_col().gap_1().child(small("Color")).child(swatches(ui, form.color, editing.is_some(), |f, ix| f.color = ix)));
+        .child(view().flex_col().gap_1().child(small("Colour")).child(swatches(ui, form.color, editing.is_some(), |f, ix| f.color = ix)));
     if editing.is_none() {
         let engines: Vec<(usize, String)> = ENGINES.iter().enumerate().map(|(ix, e)| (ix, e.name.to_owned())).collect();
         body = body

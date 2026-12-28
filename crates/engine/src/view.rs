@@ -7,7 +7,7 @@ use shield::ShieldLevel;
 use url::Url;
 
 use crate::handover::Storage;
-use crate::nav_policy::SiteFor;
+use crate::nav_policy::{OpenedAnyway, SiteFor};
 use crate::webview::{self, Host, Popup};
 use crate::{DataStore, Event};
 
@@ -89,6 +89,16 @@ impl WebView {
         both!(self, v => v.load_file(url))
     }
 
+    /// Loads `url`, which `word` lets through; the Chromium view here has no such load
+    /// and takes it as a page's link.
+    pub fn load_anyway(&self, url: &Url, word: &OpenedAnyway) {
+        match self {
+            WebView::WebKit(v) => v.load_anyway(url, word),
+            #[cfg(feature = "chromium")]
+            WebView::Chromium(v) => v.load_link(url),
+        }
+    }
+
     /// A load the page, not the user, is credited with, so S10 applies to it in both engines.
     pub fn load_link(&self, url: &Url, opener: Option<&Url>) {
         match self {
@@ -106,6 +116,24 @@ impl WebView {
 
     pub fn set_frame(&self, x: f64, y: f64, width: f64, height: f64) {
         both!(self, v => v.set_frame(x, y, width, height))
+    }
+
+    /// `set_frame` for a page whose host view lies under the shell's drawing.
+    pub fn set_frame_within(&self, x: f64, y: f64, width: f64, height: f64, sheet: (f64, f64)) {
+        webkit_only!(self, v => v.set_frame_within(x, y, width, height, sheet), self.set_frame(x, y, width, height))
+    }
+
+    /// Whether the page can lie under the shell's glass (`set_frame_beneath`).
+    pub fn goes_beneath(&self) -> bool {
+        webkit_only!(self, _v => webview::extends_background(), false)
+    }
+
+    pub fn set_frame_beneath(&self, across: (f64, f64), height: f64, top: f64, bottom: f64) {
+        webkit_only!(self, v => v.set_frame_beneath(across, height, top, bottom), ())
+    }
+
+    pub fn set_pane_frame(&self, x: f64, y: f64, width: f64, height: f64, top: f64) {
+        webkit_only!(self, v => v.set_pane_frame(x, y, width, height, top), ())
     }
 
     pub fn set_corner_radius(&self, radius: f64) {
@@ -134,6 +162,36 @@ impl WebView {
 
     pub fn focus(&self) {
         both!(self, v => v.focus())
+    }
+
+    /// As `webview::WebView::keys_adrift`; a Chromium page's window is its own.
+    pub fn keys_adrift(&self) -> bool {
+        webkit_only!(self, v => v.keys_adrift(), false)
+    }
+
+    /// Hands the keyboard back to the window's own view, when this page or no view has it.
+    pub fn unfocus(&self) {
+        webkit_only!(self, v => v.unfocus(), ())
+    }
+
+    /// Whether this page has its window's keyboard. A Chromium page's window is its own.
+    pub fn focused(&self) -> bool {
+        webkit_only!(self, v => v.focused(), false)
+    }
+
+    /// Calls `pressed` for each click of the left or right button in the page, which still gets it.
+    pub fn on_press(&self, pressed: impl Fn() + 'static) -> Option<crate::menu::EventMonitor> {
+        webkit_only!(self, v => v.on_press(pressed), None)
+    }
+
+    /// Whether `focused`, the view with the keyboard, is in this page. A Chromium page's window is its own.
+    pub fn holds(&self, focused: &objc2_app_kit::NSView) -> bool {
+        webkit_only!(self, v => v.holds(focused), false)
+    }
+
+    /// Undoes typing if a field of this WebKit page has the keyboard; false when none has.
+    pub fn undo_typing(&self) -> bool {
+        webkit_only!(self, v => v.undo_typing(), false)
     }
 
     /// Turns the inspector on or off for the page now showing; a Lockdown view stays off.
@@ -173,6 +231,15 @@ impl WebView {
         both!(self, v => v.url())
     }
 
+    /// As `webview::WebView::take_refused_link`; the Chromium view here does not tell.
+    pub fn take_refused_link(&self, url: &Url) -> bool {
+        match self {
+            WebView::WebKit(v) => v.take_refused_link(url),
+            #[cfg(feature = "chromium")]
+            WebView::Chromium(_) => false,
+        }
+    }
+
     /// The page the view last committed, never one still loading or refused: Chromium's main frame
     /// reports its last committed address.
     pub fn committed_url(&self) -> Option<Url> {
@@ -203,6 +270,11 @@ impl WebView {
     /// page for `browser_core::capture::element_area`; empty when cancelled or under Lockdown.
     pub fn pick_rect(&self, done: impl Fn(String) + 'static) {
         both!(self, v => v.pick_rect(done))
+    }
+
+    /// Ends a pick that still waits for a click; its answer is the empty one.
+    pub fn stop_picking(&self) {
+        both!(self, v => v.stop_picking())
     }
 
     /// Types `text` into the page's focused text field for Insert Snippet; answers "1" when it did
@@ -311,8 +383,8 @@ impl WebView {
         both!(self, v => v.media_playing(done))
     }
 
-    /// What sleeping the page would lose: input the user typed and the scroll offset.
-    pub fn page_keep(&self, done: impl Fn(crate::page_scripts::PageKeep) + 'static) {
+    /// What sleeping the page would lose: input the user typed and the scroll offset; `None` when it could not say.
+    pub fn page_keep(&self, done: impl Fn(Option<crate::page_scripts::PageKeep>) + 'static) {
         both!(self, v => v.page_keep(done))
     }
 
@@ -348,6 +420,24 @@ impl WebView {
         webkit_only!(self, v => v.pdf(done), done(None))
     }
 
+    /// Names the search entry of a selection's menu, which then sends `Event::SearchSelection` in
+    /// place of WebKit's own search with the system's engine; `None` shows no search entry.
+    pub fn set_search_menu(&self, label: Option<String>) {
+        webkit_only!(self, v => v.set_search_menu(label), ())
+    }
+
+    /// Leaves search, snippet, assistant and extension entries out of the page's menu: for a page
+    /// whose shell takes none of them, as an extension's sign-in (`Event::auth_step`).
+    pub fn set_plain_menu(&self) {
+        webkit_only!(self, v => v.set_plain_menu(), ())
+    }
+
+    /// Offers Zap Element… in the page's menu, and Back and Forward on empty ground also where there
+    /// is nowhere to go; WebKit's own menu leaves them out then.
+    pub fn set_page_entries(&self, on: bool) {
+        webkit_only!(self, v => v.set_page_entries(on), ())
+    }
+
     /// What a selection's menu offers the assistant (`Event::AssistantSelection`): `None` shows no
     /// assistant entry, as where the assistant is not allowed for the page.
     pub fn set_assistant_menu(&self, commands: Option<Vec<String>>) {
@@ -370,6 +460,11 @@ impl WebView {
 
     pub fn picture_in_picture(&self, mode: crate::page_scripts::PipMode, done: impl Fn(String) + 'static) {
         webkit_only!(self, v => v.picture_in_picture(mode, done), done("refused".into()))
+    }
+
+    /// Whether a WebKit view has a load under way; a Chromium one reports its own.
+    pub fn is_loading(&self) -> bool {
+        webkit_only!(self, v => v.is_loading(), false)
     }
 
     pub fn title(&self) -> String {
@@ -444,8 +539,30 @@ impl WebView {
         webkit_only!(self, v => v.interaction_state(), None)
     }
 
-    pub fn restore_interaction_state(&self, bytes: &[u8]) {
-        webkit_only!(self, v => v.restore_interaction_state(bytes), ())
+    pub fn restore_interaction_state(&self, bytes: &[u8], address: Option<&Url>) {
+        webkit_only!(self, v => v.restore_interaction_state(bytes, address), ())
+    }
+
+    /// Calls `leave` with the address the user waits for when the page on screen keeps it back; the shell
+    /// then drops this view and has a new one `load_apart`. Without it the load only starts again here.
+    /// The page then also starts nothing from an event that `covers` it until the next load or `cover(false)`.
+    pub fn on_kept_back(&self, leave: impl Fn(Url) + 'static) {
+        webkit_only!(self, v => v.on_kept_back(leave), ())
+    }
+
+    /// Whether `on_kept_back` named `url` and the user loaded nothing else since.
+    pub fn kept_back(&self, url: &Url) -> bool {
+        webkit_only!(self, v => v.kept_back(url), false)
+    }
+
+    /// Whether a card of the shell's stands over the page, which then starts no load.
+    pub fn cover(&self, covered: bool) {
+        webkit_only!(self, v => v.cover(covered), ())
+    }
+
+    /// Loads `url` for the user in this new view, after `history`, the old view's `interaction_state`.
+    pub fn load_apart(&self, url: &Url, history: Option<&[u8]>, word: Option<&OpenedAnyway>) {
+        webkit_only!(self, v => v.load_apart(url, history, word), ())
     }
 }
 

@@ -20,8 +20,14 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SetParent, SetWindowPos, ShowWindow,
 };
 
+use super::shared::{
+    ADD_SCRIPT, CertFailure, InspectorRequests, NoDownloads, PAGE_COMMANDS, continues_past, decode, der_chain, event_method, forget_other_ports, forwarded,
+    history_entries, history_urls, lockdown, media_kind_of, menu_context, string, string_at, value_at,
+};
+use super::tarn;
 use crate::handover::{self, Storage, js_string};
 use crate::nav_policy::{self, Decision, GateAction, Source};
+use crate::page_scripts::new_document_script;
 use crate::tarn_ext::{ExtensionMenu, ExtensionView, FrameId, Gate, MenuContext, MenuGroup, MenuKind, PageSpec, ScriptRun, World, WorldScripts, has_children};
 use crate::{Event, Host, Protection};
 
@@ -29,13 +35,6 @@ type Found = Box<dyn Fn(usize, Option<usize>)>;
 type Reply = Box<dyn FnOnce(Option<Value>)>;
 #[cfg(windows)]
 type CreatedHook = Box<dyn FnOnce(Browser)>;
-
-const ADD_SCRIPT: &str = "Page.addScriptToEvaluateOnNewDocument";
-
-#[path = "tarn.rs"]
-mod tarn;
-
-type CertFailure = (Url, crate::cert::Problem, Vec<Vec<u8>>);
 
 struct Tab {
     id: u64,
@@ -82,6 +81,10 @@ struct Tab {
     /// Downloads this tab started lately; a popup is a tab of its own, and pages open few of them.
     recent_downloads: RefCell<std::collections::VecDeque<std::time::Instant>>,
     recent_prompts: RefCell<std::collections::VecDeque<std::time::Instant>>,
+    /// Notices of pop-ups over the limit, one per burst.
+    popup_notices: RefCell<std::collections::VecDeque<std::time::Instant>>,
+    /// The last GET Chromium turned into a download, which Try Again may repeat.
+    last_get: RefCell<String>,
     silenced: Rc<Cell<bool>>,
     /// The page and certificates of the last refused certificate, for the error page that follows.
     cert_failure: RefCell<Option<CertFailure>>,
@@ -96,6 +99,8 @@ struct Tab {
     /// before it commits, and how often credentials were asked for since a page last finished.
     navigating: RefCell<Option<String>>,
     auth_attempts: Cell<u32>,
+    /// The origin and realm last sent a name and password since then: asked again, they were wrong.
+    auth_sent: RefCell<Option<(String, String)>>,
     /// The shell is loading a page's link (`load_link`): the next main-frame load is not the
     /// user's, whatever URL Chromium reports for it.
     link_load: Cell<bool>,
@@ -176,70 +181,6 @@ pub(crate) fn any_visible() -> bool {
     VISIBLE.get() > 0
 }
 
-/// The store, profile, host and port of each certificate Chromium was told to continue past.
-/// Chromium remembers a Continue per store for the host and certificate on every port, so a page or
-/// frame of that host on another port, or in another profile sharing the store, first makes it
-/// forget, and the exception check decides there again.
-type Continued = std::collections::BTreeSet<(String, String, String, u16)>;
-static CONTINUED: std::sync::Mutex<Continued> = std::sync::Mutex::new(std::collections::BTreeSet::new());
-
-fn continued() -> std::sync::MutexGuard<'static, Continued> {
-    CONTINUED.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
-fn forget_other_ports(store: &str, profile: &str, url: &Url, browser: Option<&Browser>) {
-    let Some((host, port)) = crate::cert::host_port(url).filter(|_| url.scheme() == "https") else { return };
-    let mut continued = continued();
-    if !continued_elsewhere(&continued, store, profile, &host, port) {
-        return;
-    }
-    // Chromium forgets per store, not per host: every Continue of the store goes.
-    if let Some(context) = browser.and_then(|b| b.host()).and_then(|h| h.request_context()) {
-        context.clear_certificate_exceptions(None);
-        context.close_all_connections(Some(&mut super::runtime::ignored()));
-        continued.retain(|(s, ..)| s != store);
-    }
-}
-
-/// Another port of the host, or another profile of the same store, was continued: that
-/// certificate could pass here without the check.
-fn continued_elsewhere(continued: &Continued, store: &str, profile: &str, host: &str, port: u16) -> bool {
-    continued.iter().any(|(s, p, h, other)| s == store && h == host && (p != profile || *other != port))
-}
-
-/// A resource of a host continued elsewhere: Chromium would let its certificate through without
-/// asking, as it never asks about resources, so the request is refused instead.
-pub(crate) fn refused_elsewhere(store: &str, profile: &str, url: &Url) -> bool {
-    crate::cert::host_port(url)
-        .filter(|_| matches!(url.scheme(), "https" | "wss"))
-        .is_some_and(|(host, port)| continued_elsewhere(&continued(), store, profile, &host, port))
-}
-
-/// Chromium forgot the store's remembered decisions; so does the record of them.
-pub(crate) fn forget_continued(store: &str) {
-    continued().retain(|(s, ..)| s != store);
-}
-
-/// The certificate's DER bytes followed by its issuers bounded by `cert::bounded_chain`.
-fn der_chain(cert: &X509Certificate) -> Vec<Vec<u8>> {
-    let bytes = |value: Option<BinaryValue>| {
-        let value = value?;
-        let mut buffer = vec![0; value.size().min(crate::cert::MAX_CERT_BYTES + 1)];
-        let read = value.data(Some(&mut buffer), 0);
-        buffer.truncate(read);
-        Some(buffer)
-    };
-    let mut issuers = vec![None; cert.issuer_chain_size().min(crate::cert::MAX_CHAIN)];
-    cert.derencoded_issuer_chain(Some(&mut issuers));
-    crate::cert::bounded_chain(std::iter::once(cert.derencoded()).chain(issuers).map(|value| bytes(value).unwrap_or_default()))
-}
-
-/// Whether the owning profile's choices put `url` at `lockdown`; before the first snapshot every
-/// URL counts as one, as the request filter cancels everything until then.
-fn lockdown(profile: &str, url: &Url) -> bool {
-    super::filter::shield_for(profile).is_none_or(|s| (s.site_for)(url).level == shield::ShieldLevel::Lockdown)
-}
-
 /// The page a fresh view (about:blank) was opened from stands in for it; without one, about:blank
 /// stays and counts as public.
 #[cfg(windows)]
@@ -248,16 +189,6 @@ fn with_opener(tab: &Tab, page: Option<Url>) -> Option<Url> {
         (Some(p), Some(opener)) if p.as_str() == "about:blank" => Some(opener),
         (page, _) => page,
     }
-}
-
-/// Views rebuilt across the Lockdown boundary in the burst window, for all tabs: a page that keeps
-/// switching, or a decision the shell does not share, cannot rebuild views forever.
-#[cfg(windows)]
-const REBUILD_BURST: usize = 4;
-
-#[cfg(windows)]
-thread_local! {
-    static REBUILDS: RefCell<std::collections::VecDeque<std::time::Instant>> = RefCell::default();
 }
 
 /// The NSWindow of one of CEF's Views windows.
@@ -289,10 +220,6 @@ fn emit(tab: &Tab, event: Event) {
     sink(event);
 }
 
-fn string(s: Option<&CefString>) -> String {
-    s.map(|s| s.to_string()).unwrap_or_default()
-}
-
 pub(crate) fn open_count() -> usize {
     OPEN.get()
 }
@@ -308,6 +235,24 @@ pub(crate) fn close_all() {
         if let Some(host) = tab.browser.borrow().as_ref().and_then(|b| b.host()) {
             host.close_browser(1);
         }
+    }
+}
+
+impl tarn::Channel for Tab {
+    fn tarn(&self) -> &RefCell<tarn::TarnTab> {
+        &self.tarn
+    }
+
+    fn browser_host(&self) -> Option<BrowserHost> {
+        self.browser.borrow().as_ref()?.host()
+    }
+
+    fn event(&self, event: Event) {
+        emit(self, event);
+    }
+
+    fn send(&self, host: &BrowserHost, session: Option<&str>, method: &str, params: &str, reply: Reply) {
+        call_in(self, host, session, method, params, reply);
     }
 }
 
@@ -374,11 +319,6 @@ fn keep_page_script(tab: &Tab, hash: u64, identifier: Option<String>) {
     }
 }
 
-#[cfg(windows)]
-fn add_page_script(source: &str) -> String {
-    format!("{{\"source\":{}}}", js_string(source))
-}
-
 /// Gives every filtered view of the profile with this Shield key its current page script for the
 /// next document, replacing the one it had.
 #[cfg(windows)]
@@ -396,23 +336,12 @@ pub(crate) fn rescript(profile: &str) {
         }
         let Some(script) = script else { continue };
         let weak = Rc::downgrade(&tab);
-        call(&tab, &host, ADD_SCRIPT, &add_page_script(&script), move |result| {
+        call(&tab, &host, ADD_SCRIPT, &new_document_script(&script, None).to_string(), move |result| {
             if let Some(tab) = weak.upgrade() {
                 keep_page_script(&tab, hash, string_at(result, &["identifier"]));
             }
         });
     }
-}
-
-/// The value at `path` as a copy of its own: CEF's nested values refer into their parents, which
-/// are kept until it is copied.
-fn value_at(value: Option<Value>, path: &[&str]) -> Option<Value> {
-    let mut chain = vec![value?];
-    for key in path {
-        let next = chain.last()?.dictionary()?.value(Some(&CefString::from(*key)))?;
-        chain.push(next);
-    }
-    chain.last()?.copy()
 }
 
 /// Runs `body` as an async function in an isolated world of the tab's top frame; `done` gets the
@@ -479,19 +408,7 @@ pub(crate) fn restyle(profile: &str) {
     }
 }
 
-/// The bytes of a base64 answer of DevTools.
-fn decode(data: Option<String>) -> Option<Vec<u8>> {
-    let binary = base64_decode(Some(&CefString::from(data?.as_str())))?;
-    let mut bytes = vec![0; binary.size()];
-    (binary.data(Some(&mut bytes), 0) == bytes.len() && !bytes.is_empty()).then_some(bytes)
-}
-
-fn string_at(value: Option<Value>, path: &[&str]) -> Option<String> {
-    value_at(value, path).filter(|v| v.get_type() == ValueType::STRING).map(|v| CefString::from(&v.string()).to_string())
-}
-
 type Step = (&'static str, String, Option<String>);
-type HistoryEntry = Option<(Url, String)>;
 
 /// Each call names its host, which is recorded again if the clear fails.
 fn clear_storage_calls(host: &str, origins: &[String]) -> Vec<Step> {
@@ -538,13 +455,6 @@ pub(crate) fn clear_store_storage(store: &str) {
     for host in hosts {
         clear_site_storage(store, &host);
     }
-}
-
-/// The method of an event, read without parsing the message: DevTools writes it first. `None`
-/// for a reply or another layout, which is parsed.
-fn event_method(message: &[u8]) -> Option<&str> {
-    let rest = message.strip_prefix(b"{\"method\":\"")?;
-    std::str::from_utf8(&rest[..rest.iter().position(|b| *b == b'"')?]).ok()
 }
 
 wrap_dev_tools_message_observer! {
@@ -653,12 +563,8 @@ wrap_client! {
         }
 
         fn on_process_message_received(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, _source: ProcessId, message: Option<&mut ProcessMessage>) -> i32 {
-            let Some(message) = message.filter(|m| CefString::from(&m.name()).to_string() == super::runtime::RENDERER_PID) else { return 0 };
-            // Only the main frame's process counts, and a renderer is untrusted: the pid must name one of Tarn's own processes.
-            if frame.is_some_and(|f| f.is_main() == 1)
-                && let Some(tab) = tab(self.id)
-                && let Some(pid) = message.argument_list().and_then(|a| u32::try_from(a.int(0)).ok()).filter(|p| super::runtime::tarn_process(*p))
-            {
+            let Some(pid) = message.and_then(super::runtime::reported_renderer) else { return 0 };
+            if let Some(tab) = tab(self.id).filter(|_| frame.is_some_and(|f| f.is_main() == 1)) {
                 tab.renderer.set(Some(pid));
             }
             1
@@ -699,6 +605,7 @@ wrap_load_handler! {
         fn on_load_start(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, _transition_type: TransitionType) {
             let (Some(tab), Some(frame)) = (tab(self.id), frame) else { return };
             if frame.is_main() == 1 {
+                super::location::left(self.id);
                 tab.cert_failure.take();
             }
             // A subframe, often in a renderer of its own, gets its host's list hiding through CEF, which reaches any frame.
@@ -757,6 +664,7 @@ wrap_load_handler! {
             tab.loading.set(false);
             tab.history_step.take();
             tab.auth_attempts.set(0);
+            tab.auth_sent.take();
             super::cookies::changed_in_chromium();
             let Ok(url) = Url::parse(&CefString::from(&frame.url()).to_string()) else { return };
             let (can_go_back, can_go_forward) = history_flags(&tab);
@@ -822,8 +730,7 @@ wrap_display_handler! {
 
         fn on_status_message(&self, _browser: Option<&mut Browser>, value: Option<&CefString>) {
             if let Some(tab) = tab(self.id) {
-                let value: String = string(value).chars().take(crate::view_policy::MAX_HOVERED_LINK).collect();
-                emit(&tab, Event::LinkHovered((!value.is_empty()).then_some(value)));
+                emit(&tab, Event::LinkHovered(crate::view_policy::hovered_link(&string(value))));
             }
         }
 
@@ -868,10 +775,13 @@ wrap_request_handler! {
                 return i32::from(!allowed);
             }
             if frame.is_main() != 1 {
-                let own_file = url.scheme() == "file" && nav_policy::file_subresource_allowed(&url, page_url(browser.as_deref()).as_ref());
-                let refused = !(nav_policy::chromium_subframe_allowed(&url) || own_file) || (!self.lockdown_view && lockdown(&self.profile, &url));
+                let refused = !nav_policy::chromium_frame_allowed(&url, page_url(browser.as_deref()).as_ref()) || (!self.lockdown_view && lockdown(&self.profile, &url));
                 if !refused {
                     tarn::before_browse(&tab, &url, page_url(browser.as_deref()).as_ref(), false);
+                }
+                // Chromium does not name the frame that started it, so the question names none.
+                if refused && nav_policy::frame_external(&url, user_gesture == 1) && tab.agent_gate.borrow().is_none() && crate::page::within_burst(&tab.recent_prompts, crate::page::PROMPT_BURST) {
+                    emit(&tab, Event::ExternalScheme { url, origin: None });
                 }
                 return i32::from(refused);
             }
@@ -883,7 +793,7 @@ wrap_request_handler! {
             let (shell, user_started, link, step) = if is_redirect == 1 {
                 (false, tab.user_started.get(), false, false)
             } else {
-                let (shell, step) = (tab.shell_load.take().is_some_and(|u| u == url), tab.history_step.take().contains(&url));
+                let (shell, step) = (tab.shell_load.take().is_some_and(|u| nav_policy::same_load(&u, &url)), tab.history_step.take().contains(&url));
                 // CEF reports the shell's own LoadURL as a gesture; a link the shell loads for a page stays the page's.
                 let link = tab.link_load.take();
                 (shell, !link && (shell || user_gesture == 1 || step), link, step)
@@ -899,15 +809,8 @@ wrap_request_handler! {
                 emit(&tab, Event::AgentHeld(url));
                 return 1;
             }
-            let opened = tab.opened_files.borrow().contains(&url);
-            let source = if nav_policy::file_open(&url, opened && (shell || step)) {
-                Source::FileOpen
-            } else if shell {
-                Source::Typed
-            } else {
-                Source::Link
-            };
-            let decision = if source == Source::FileOpen { nav_policy::decide(&url, source) } else { nav_policy::decide_chromium(&url, source) };
+            let vouched = tab.opened_files.borrow().contains(&url) && (shell || step);
+            let (source, decision) = nav_policy::decide_chromium_tab(&url, shell, vouched);
             match decision {
                 #[cfg(target_os = "macos")]
                 Decision::Allow if lockdown(&self.profile, &url) => {
@@ -918,10 +821,9 @@ wrap_request_handler! {
                 }
                 Decision::Allow => {}
                 Decision::Prompt | Decision::Block if nav_policy::chromium_external(&url, source) => {
-                    // A redirect's prompt names no page: the one being left did not ask for it.
-                    let origin = (!shell && is_redirect == 0).then(|| page_url(browser.as_deref())).flatten().as_ref().and_then(crate::page::serialized_origin);
+                    // Chromium does not say which frame or window started it, so the question names none.
                     if shell || crate::page::within_burst(&tab.recent_prompts, crate::page::PROMPT_BURST) {
-                        emit(&tab, Event::ExternalScheme { url, origin });
+                        emit(&tab, Event::ExternalScheme { url, origin: None });
                     }
                     return 1;
                 }
@@ -980,18 +882,10 @@ wrap_request_handler! {
                 emit(&tab, if user_started { Event::HttpsRefused(url) } else { Event::Blocked { url, message: nav_policy::HTTPS_ONLY_BLOCKED.into(), category: None } });
                 return 1;
             }
-            // Windows has no WebKit: a Lockdown site gets a Chromium view of its own without JavaScript,
-            // and leaving Lockdown a normal one. The shell rebuilds the view and loads the URL again,
-            // as typed only when the user's own, so the new view judges a page's navigation as the page's.
+            // Windows has no WebKit for a site at Lockdown.
             #[cfg(windows)]
-            if matches!(url.scheme(), "http" | "https") && (site.level == shield::ShieldLevel::Lockdown) != self.lockdown_view {
-                // The user's own first step is not counted; its redirect hops are, so a redirect loop
-                // across the boundary cannot rebuild views forever.
-                if (own && is_redirect == 0) || REBUILDS.with(|r| crate::page::within_burst(r, REBUILD_BURST)) {
-                    emit(&tab, if own { Event::ShieldLevelChanged(url) } else { Event::RebuildForLink(url) });
-                } else {
-                    emit(&tab, Event::Blocked { url, message: "This page keeps switching in and out of Lockdown, so Tarn stopped it.".into(), category: None });
-                }
+            if let Some(event) = super::shared::across_lockdown(&url, site.level, self.lockdown_view, own, is_redirect == 1) {
+                emit(&tab, event);
                 return 1;
             }
             if (shell || user_gesture == 1) && is_redirect == 0 {
@@ -1077,15 +971,7 @@ wrap_request_handler! {
             let problem = crate::cert::Problem::from_chromium(sys::cef_errorcode_t::from(cert_error) as i64).unwrap_or(crate::cert::Problem::Refused);
             let chain = ssl_info.and_then(|info| info.x509_certificate()).map(|c| der_chain(&c)).unwrap_or_default();
             let url = Url::parse(&string(request_url)).ok();
-            let allowed = url.as_ref().is_some_and(|url| {
-                !lockdown(&self.profile, url)
-                    && crate::cert::host_port(url).zip(chain.first()).is_some_and(|((host, port), leaf)| {
-                        super::filter::cert_exceptions_for(&self.profile).is_some_and(|e| e.allows(&host, port, leaf, problem))
-                    })
-            });
-            if allowed && let (Some((host, port)), Some(tab)) = (url.as_ref().and_then(crate::cert::host_port), tab(self.id)) {
-                continued().insert((tab.store.clone(), self.profile.clone(), host, port));
-            }
+            let allowed = tab(self.id).is_some_and(|tab| continues_past(&tab.store, &self.profile, url.as_ref(), problem, &chain));
             if !allowed && let (Some(tab), Some(url)) = (tab(self.id), url) {
                 *tab.cert_failure.borrow_mut() = Some((url, problem, chain));
             }
@@ -1099,49 +985,6 @@ wrap_request_handler! {
             if let Some(tab) = tab(self.id) {
                 emit(&tab, Event::ContentProcessTerminated);
             }
-        }
-    }
-}
-
-// A browser Chrome makes on its own (its new tab and new window commands, a second launch) has no
-// Tarn host and would open as a Chrome window with Chrome's toolbar. It is closed as soon as it
-// exists and loads nothing; it is not adopted into a tab, since no page and no user asked for it.
-wrap_client! {
-    pub(super) struct ChromeMadeClient;
-
-    impl Client {
-        fn life_span_handler(&self) -> Option<LifeSpanHandler> {
-            Some(CloseAtOnce::new())
-        }
-
-        fn request_handler(&self) -> Option<RequestHandler> {
-            Some(NoBrowsing::new())
-        }
-
-        fn download_handler(&self) -> Option<DownloadHandler> {
-            Some(NoDownloads::new())
-        }
-    }
-}
-
-wrap_life_span_handler! {
-    struct CloseAtOnce;
-
-    impl LifeSpanHandler {
-        fn on_after_created(&self, browser: Option<&mut Browser>) {
-            if let Some(host) = browser.and_then(|b| b.host()) {
-                host.close_browser(1);
-            }
-        }
-    }
-}
-
-wrap_request_handler! {
-    struct NoBrowsing;
-
-    impl RequestHandler {
-        fn on_before_browse(&self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>, _request: Option<&mut Request>, _user_gesture: i32, _is_redirect: i32) -> i32 {
-            1
         }
     }
 }
@@ -1173,12 +1016,8 @@ wrap_client! {
     }
 }
 
-fn inspector_page(url: &str) -> bool {
-    url.starts_with("devtools://") || url == "about:blank"
-}
-
 /// A web link DevTools opens, offered in the inspected tab; the user's click there opens it.
-fn offer_from_inspector(id: u64, target_url: Option<&CefString>, user_gesture: i32) {
+pub(crate) fn offer_from_inspector(id: u64, target_url: Option<&CefString>, user_gesture: i32) {
     let Some(tab) = tab(id) else { return };
     if let Ok(url) = Url::parse(&string(target_url))
         && user_gesture == 1
@@ -1186,40 +1025,6 @@ fn offer_from_inspector(id: u64, target_url: Option<&CefString>, user_gesture: i
         && crate::page::within_burst(&tab.recent_popups, crate::page::POPUP_BURST)
     {
         emit(&tab, Event::PopupOffered(url));
-    }
-}
-
-wrap_request_handler! {
-    struct InspectorRequests {
-        id: u64,
-    }
-
-    impl RequestHandler {
-        fn on_before_browse(&self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>, request: Option<&mut Request>, _user_gesture: i32, _is_redirect: i32) -> i32 {
-            i32::from(!request.is_some_and(|r| inspector_page(&CefString::from(&r.url()).to_string())))
-        }
-
-        fn on_open_urlfrom_tab(&self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>, target_url: Option<&CefString>, _target_disposition: WindowOpenDisposition, user_gesture: i32) -> i32 {
-            offer_from_inspector(self.id, target_url, user_gesture);
-            1
-        }
-
-        fn resource_request_handler(&self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>, _request: Option<&mut Request>, _is_navigation: i32, _is_download: i32, _request_initiator: Option<&CefString>, _disable_default_handling: Option<&mut i32>) -> Option<ResourceRequestHandler> {
-            Some(InspectorNoWeb::new())
-        }
-    }
-}
-
-wrap_resource_request_handler! {
-    struct InspectorNoWeb;
-
-    impl ResourceRequestHandler {
-        // CEF's IO thread.
-        fn on_before_resource_load(&self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>, request: Option<&mut Request>, _callback: Option<&mut Callback>) -> ReturnValue {
-            let url = request.map(|r| CefString::from(&r.url()).to_string()).unwrap_or_default();
-            let scheme = url.split(':').next().unwrap_or_default().to_ascii_lowercase();
-            if matches!(scheme.as_str(), "devtools" | "data" | "blob") { ReturnValue::CONTINUE } else { ReturnValue::CANCEL }
-        }
     }
 }
 
@@ -1281,21 +1086,6 @@ fn place_inspector(page: windows_sys::Win32::Foundation::HWND, inspector: window
 fn menu_scheme(browser: Option<&Browser>, scheme: ColorVariant) {
     if let Some(context) = browser.and_then(Browser::host).and_then(|h| h.request_context()) {
         context.set_chrome_color_scheme(scheme, 0);
-    }
-}
-
-wrap_download_handler! {
-    struct NoDownloads;
-
-    impl DownloadHandler {
-        fn can_download(&self, _browser: Option<&mut Browser>, _url: Option<&CefString>, _request_method: Option<&CefString>) -> i32 {
-            0
-        }
-
-        // Returning 1 without running the callback cancels.
-        fn on_before_download(&self, _browser: Option<&mut Browser>, _download_item: Option<&mut DownloadItem>, _suggested_name: Option<&CefString>, _callback: Option<&mut BeforeDownloadCallback>) -> i32 {
-            1
-        }
     }
 }
 
@@ -1387,19 +1177,6 @@ wrap_life_span_handler! {
     }
 }
 
-/// Camera and microphone requests become Tarn's own prompt, as in WebKit tabs, and Chromium keeps
-/// no grant of its own; screen capture and every other permission Chrome would ask for is
-/// dismissed. DISMISS, unlike DENY, writes no content setting; Chromium only counts dismissals per
-/// origin.
-fn media_kind(camera: bool, microphone: bool) -> Option<crate::PromptKind> {
-    match (camera, microphone) {
-        (true, true) => Some(crate::PromptKind::CameraAndMicrophone),
-        (true, false) => Some(crate::PromptKind::Camera),
-        (false, true) => Some(crate::PromptKind::Microphone),
-        (false, false) => None,
-    }
-}
-
 /// Asks the shell about a media request of the tab `id`; `answer` gets whether it was allowed.
 fn ask_media(id: u64, browser: Option<&mut Browser>, origin: Option<&CefString>, kind: crate::PromptKind, answer: impl FnOnce(bool) + 'static) {
     let origin = Url::parse(&string(origin)).ok().as_ref().and_then(crate::page::serialized_origin);
@@ -1418,8 +1195,7 @@ wrap_permission_handler! {
     impl PermissionHandler {
         fn on_request_media_access_permission(&self, browser: Option<&mut Browser>, _frame: Option<&mut Frame>, requesting_origin: Option<&CefString>, requested_permissions: u32, callback: Option<&mut MediaAccessCallback>) -> i32 {
             let Some(callback) = callback else { return 1 };
-            let (audio, video) = (sys::cef_media_access_permission_types_t::CEF_MEDIA_PERMISSION_DEVICE_AUDIO_CAPTURE as u32, sys::cef_media_access_permission_types_t::CEF_MEDIA_PERMISSION_DEVICE_VIDEO_CAPTURE as u32);
-            let kind = (requested_permissions & !(audio | video) == 0).then(|| media_kind(requested_permissions & video != 0, requested_permissions & audio != 0)).flatten();
+            let kind = media_kind_of(requested_permissions);
             let Some(kind) = kind else {
                 callback.cancel();
                 return 1;
@@ -1429,10 +1205,16 @@ wrap_permission_handler! {
             1
         }
 
-        fn on_show_permission_prompt(&self, _browser: Option<&mut Browser>, _prompt_id: u64, _requesting_origin: Option<&CefString>, _requested_permissions: u32, callback: Option<&mut PermissionPromptCallback>) -> i32 {
-            if let Some(callback) = callback {
+        fn on_show_permission_prompt(&self, browser: Option<&mut Browser>, _prompt_id: u64, requesting_origin: Option<&CefString>, requested_permissions: u32, callback: Option<&mut PermissionPromptCallback>) -> i32 {
+            let Some(callback) = callback else { return 1 };
+            if !super::location::asked(requested_permissions) {
                 callback.cont(PermissionRequestResult::DISMISS);
+                return 1;
             }
+            let (id, shown, callback) = (self.id, browser.as_deref().cloned(), callback.clone());
+            let site = (string(requesting_origin), page_origin(browser).unwrap_or_default());
+            let mut asking = shown.clone();
+            ask_media(id, asking.as_mut(), requesting_origin, crate::PromptKind::Location, move |ok| super::location::answer(id, shown.as_ref(), site, ok, &callback));
             1
         }
     }
@@ -1445,12 +1227,18 @@ wrap_download_handler! {
     }
 
     impl DownloadHandler {
-        fn can_download(&self, _browser: Option<&mut Browser>, _url: Option<&CefString>, _request_method: Option<&CefString>) -> i32 {
+        fn can_download(&self, _browser: Option<&mut Browser>, url: Option<&CefString>, request_method: Option<&CefString>) -> i32 {
+            if let Some(tab) = tab(self.id) {
+                *tab.last_get.borrow_mut() = if string(request_method) == "GET" { string(url) } else { String::new() };
+            }
             i32::from(tab(self.id).is_none_or(|t| !t.no_downloads.get()))
         }
 
         // Returning 1 without running the callback cancels; 0 would hand the download to Chrome.
         fn on_before_download(&self, browser: Option<&mut Browser>, download_item: Option<&mut DownloadItem>, suggested_name: Option<&CefString>, callback: Option<&mut BeforeDownloadCallback>) -> i32 {
+            if download_item.as_deref().is_some_and(|item| super::downloads::resumed(&self.store, item)) {
+                return 1;
+            }
             if let (Some(tab), Some(item), Some(callback)) = (tab(self.id).filter(|t| !t.no_downloads.get()), download_item, callback) {
                 let page = browser.and_then(|b| b.main_frame()).and_then(|f| Url::parse(&CefString::from(&f.url()).to_string()).ok());
                 let sink = tab.downloads.get().cloned().unwrap_or_else(|| tab.sink.borrow().clone());
@@ -1466,16 +1254,19 @@ wrap_download_handler! {
                     return 1;
                 }
                 if !crate::page::within_burst(&tab.recent_downloads, crate::page::DOWNLOAD_BURST) {
-                    sink(Event::DownloadFailed { id: None, message: "Too many downloads from this page; blocked.".into() });
+                    sink(Event::DownloadFailed { id: None, message: crate::downloads::TOO_MANY.into() });
                     return 1;
                 }
                 if super::downloads::from_inner_frame(self.id, &CefString::from(&item.original_url()).to_string(), page.as_ref()) {
-                    sink(Event::DownloadFailed { id: None, message: "A frame inside this page loaded this file, so its download was blocked.".into() });
+                    sink(Event::DownloadFailed { id: None, message: nav_policy::FRAME_DOWNLOAD_BLOCKED.into() });
                     return 1;
                 }
                 #[cfg(windows)]
                 let page = with_opener(&tab, page);
-                let asker = super::downloads::Asker { sink: tab.sink.borrow().clone(), silenced: tab.silenced.clone(), profile: tab.profile.clone(), page };
+                let last_get = tab.last_get.take();
+                let get = requested.is_some() || (!last_get.is_empty() && [first, CefString::from(&item.url()).to_string()].contains(&last_get));
+                let method = if get { "GET" } else { "" };
+                let asker = super::downloads::Asker { tab: self.id, sink: tab.sink.borrow().clone(), silenced: tab.silenced.clone(), profile: tab.profile.clone(), page, method };
                 if requested.is_some() {
                     super::downloads::shell_item_began(self.id, item.id());
                 }
@@ -1522,10 +1313,10 @@ wrap_task! {
     impl Task {
         fn execute(&self) {
             super::downloads::shell_begun(self.id, &self.first);
-            let Some(tab) = tab(self.id) else { return };
+            let Some(tab) = tab(self.id) else { return crate::osr::shell_download_refused(self.id, &self.first) };
             if let Some(requested) = take_shell_download(&tab, &self.first) {
                 let sink = tab.downloads.get().cloned().unwrap_or_else(|| tab.sink.borrow().clone());
-                sink(Event::DownloadFailed { id: None, message: "The download was redirected to an address it may not reach, so it was stopped.".into() });
+                sink(Event::DownloadFailed { id: None, message: super::downloads::REDIRECT_REFUSED.into() });
                 drop(requested);
             }
         }
@@ -1533,14 +1324,10 @@ wrap_task! {
 }
 
 /// From CEF's IO thread: the request filter refused a request of the shell download that started at `first`.
-pub(super) fn refuse_shell_download(id: u64, first: &str) {
+pub(crate) fn refuse_shell_download(id: u64, first: &str) {
     let mut task = RefuseShellDownload::new(id, first.to_owned());
     post_task(ThreadId::UI, Some(&mut task));
 }
-
-/// Chrome commands that act on the page only and draw no Chrome UI; every other one is refused.
-const PAGE_COMMANDS: [i32; 8] =
-    [sys::IDC_BACK, sys::IDC_FORWARD, sys::IDC_RELOAD, sys::IDC_RELOAD_BYPASSING_CACHE, sys::IDC_STOP, sys::IDC_CUT, sys::IDC_COPY, sys::IDC_PASTE];
 
 wrap_task! {
     struct AskCredentials {
@@ -1564,19 +1351,28 @@ fn ask_credentials(id: u64, origin_url: &str, realm: &str, callback: &AuthCallba
     let origin = challenge.as_ref().and_then(crate::page::serialized_origin);
     let (Some(tab), Some(challenge), Some(origin)) = (tab(id), challenge, origin) else { return callback.cancel() };
     let (page, navigating) = (page_url(tab.browser.borrow().as_ref()), tab.navigating.borrow().as_deref().and_then(|o| Url::parse(o).ok()));
-    let failures = tab.auth_attempts.get();
-    let own = [page, navigating].iter().any(|p| crate::view_policy::may_ask_credentials(&challenge, p.as_ref(), failures));
+    let asks = |failures| [&page, &navigating].iter().any(|p| crate::view_policy::may_ask_credentials(&challenge, p.as_ref(), failures));
+    let own = asks(tab.auth_attempts.get());
+    if !own && asks(0) {
+        emit(&tab, Event::Blocked { url: challenge.clone(), message: crate::view_policy::SIGN_IN_STOPPED.to_owned(), category: None });
+    }
     if !own || tab.silenced.get() || !crate::page::within_burst(&tab.recent_prompts, crate::page::PROMPT_BURST) {
         return callback.cancel();
     }
     tab.auth_attempts.set(tab.auth_attempts.get() + 1);
-    let callback = callback.clone();
+    let (callback, sent, weak) = (callback.clone(), (origin.clone(), realm.to_owned()), Rc::downgrade(&tab));
+    let failed = tab.auth_sent.borrow().as_ref() == Some(&sent);
     let reply = Box::new(move |answer: Option<(String, Option<(String, String)>)>| match answer {
-        Some((_, Some((user, password)))) => callback.cont(Some(&CefString::from(user.as_str())), Some(&CefString::from(password.as_str()))),
+        Some((_, Some((user, password)))) => {
+            if let Some(tab) = weak.upgrade() {
+                tab.auth_sent.replace(Some(sent));
+            }
+            callback.cont(Some(&CefString::from(user.as_str())), Some(&CefString::from(password.as_str())));
+        }
         _ => callback.cancel(),
     });
     let insecure = !origin.starts_with("https:");
-    let kind = crate::PromptKind::Credentials { realm: crate::page::bounded(realm) };
+    let kind = crate::PromptKind::Credentials { realm: crate::page::bounded(realm), failed };
     emit(&tab, Event::Prompt(crate::Prompt::answered(origin, None, insecure, String::new(), kind, reply, tab.silenced.clone())));
 }
 
@@ -1644,7 +1440,8 @@ fn peek(id: u64, profile: &str, target_url: Option<&CefString>, page: Option<Url
     let Some(shield) = super::filter::shield_for(profile) else { return };
     let opener = (shield.site_for)(page.as_ref().unwrap_or(&Url::parse("about:blank").expect("about:blank parses")));
     let local = nav_policy::into_private_network(&url, page.as_ref(), false, opener.level.policy().block_private_network);
-    if crate::page::within_burst(&tab.recent_popups, crate::page::POPUP_BURST) && nav_policy::popup_allowed(opener, Some((shield.site_for)(&url))) && !local {
+    let within = crate::page::within_burst(&tab.recent_popups, crate::page::POPUP_BURST);
+    if within && nav_policy::popup_allowed(opener, Some((shield.site_for)(&url))) && !local {
         emit(
             &tab,
             match background {
@@ -1656,7 +1453,9 @@ fn peek(id: u64, profile: &str, target_url: Option<&CefString>, page: Option<Url
         if local {
             emit(&tab, Event::Protected(Protection::LocalNetwork, None));
         }
-        emit(&tab, Event::PopupBlocked(Some(url)));
+        if within || crate::page::within_burst(&tab.popup_notices, 1) {
+            emit(&tab, Event::PopupBlocked(Some(url)));
+        }
     }
 }
 
@@ -1665,28 +1464,35 @@ fn peek(id: u64, profile: &str, target_url: Option<&CefString>, page: Option<Url
 fn offer_popup(id: u64, frame: Option<&mut Frame>, target_url: Option<&CefString>, user_gesture: i32) {
     let Some(tab) = tab(id) else { return };
     let Ok(url) = Url::parse(&string(target_url)) else { return };
+    let main = frame.is_some_and(|f| f.is_main() == 1);
     if user_gesture == 1 && nav_policy::chromium_external(&url, Source::Popup) {
         if crate::page::within_burst(&tab.recent_prompts, crate::page::PROMPT_BURST) {
-            let origin = page_url(tab.browser.borrow().as_ref()).as_ref().and_then(crate::page::serialized_origin);
+            let origin = page_url(tab.browser.borrow().as_ref()).filter(|_| main).as_ref().and_then(crate::page::serialized_origin);
             emit(&tab, Event::ExternalScheme { url, origin });
         }
         return;
     }
-    match popup_verdict(&tab, frame.is_some_and(|f| f.is_main() == 1), &url, user_gesture) {
+    if user_gesture == 1 && nav_policy::decide_chromium(&url, Source::Popup) == Decision::Block {
+        if crate::page::within_burst(&tab.recent_prompts, crate::page::PROMPT_BURST) {
+            emit(&tab, Event::Blocked { message: nav_policy::scheme_blocked_notice(&url), url, category: None });
+        }
+        return;
+    }
+    match popup_verdict(&tab, main, &url, user_gesture) {
         Some(true) => emit(&tab, Event::PopupOffered(url)),
         Some(false) => emit(&tab, Event::PopupBlocked(Some(url))),
         None => {}
     }
 }
 
-/// Whether a pop-up to `url` passes the site's rule and the block lists; `None` when nothing
-/// opens at all: no click, not a web page, or too many lately.
+/// Whether a pop-up to `url` passes the site's rule, the block lists and the limit; `None` when
+/// nothing opens and nothing is said: no click, not a web page, or a notice of the limit is recent.
 fn popup_verdict(tab: &Tab, main_frame: bool, url: &Url, user_gesture: i32) -> Option<bool> {
-    if user_gesture != 1
-        || nav_policy::decide_chromium(url, Source::Popup) != Decision::Allow
-        || !crate::page::within_burst(&tab.recent_popups, crate::page::POPUP_BURST)
-    {
+    if user_gesture != 1 || nav_policy::decide_chromium(url, Source::Popup) != Decision::Allow {
         return None;
+    }
+    if !crate::page::within_burst(&tab.recent_popups, crate::page::POPUP_BURST) {
+        return crate::page::within_burst(&tab.popup_notices, 1).then_some(false);
     }
     let page = page_url(tab.browser.borrow().as_ref());
     Some(super::filter::shield_for(&tab.profile).is_some_and(|shield| {
@@ -1697,41 +1503,6 @@ fn popup_verdict(tab: &Tab, main_frame: bool, url: &Url, user_gesture: i32) -> O
         }
         nav_policy::popup_allowed(opener, Some((shield.site_for)(url)))
     }))
-}
-
-wrap_navigation_entry_visitor! {
-    struct HistoryUrls {
-        entries: Rc<RefCell<Vec<HistoryEntry>>>,
-        current: Rc<Cell<Option<usize>>>,
-    }
-
-    impl NavigationEntryVisitor {
-        fn visit(&self, entry: Option<&mut NavigationEntry>, current: i32, _index: i32, _total: i32) -> i32 {
-            if current == 1 {
-                self.current.set(Some(self.entries.borrow().len()));
-            }
-            let read = |e: &mut NavigationEntry| Some((Url::parse(&CefString::from(&e.url()).to_string()).ok()?, CefString::from(&e.title()).to_string()));
-            self.entries.borrow_mut().push(entry.and_then(read));
-            1
-        }
-    }
-}
-
-/// Chromium's own history list, each entry's address and title, and the index of the current one.
-fn history_entries(browser: &Browser) -> (Vec<HistoryEntry>, Option<usize>) {
-    let (entries, current) = (Rc::new(RefCell::new(Vec::new())), Rc::new(Cell::new(None)));
-    if let Some(host) = browser.host() {
-        host.navigation_entries(Some(&mut HistoryUrls::new(entries.clone(), current.clone())), 0);
-    }
-    (entries.take(), current.get())
-}
-
-/// The URLs of the history entries whose index `side` picks against the current one: where the
-/// shell's step may go, since Chromium's back skips entries a page added without a gesture. A step
-/// to any other URL, a same-document one included, is not the user's.
-fn history_urls(browser: &Browser, side: impl Fn(usize, usize) -> bool) -> Vec<Url> {
-    let (entries, Some(current)) = history_entries(browser) else { return Vec::new() };
-    entries.into_iter().enumerate().filter(|(i, _)| side(*i, current)).filter_map(|(_, entry)| entry.map(|(url, _)| url)).collect()
 }
 
 fn page_origin(browser: Option<&mut Browser>) -> Option<String> {
@@ -1861,24 +1632,6 @@ const MAX_EXTENSION_ENTRIES: usize = 1024;
 const MAX_EXTENSION_GROUPS: usize = 64;
 const EXTENSION_GROUPS: i32 = FIRST_EXTENSION + MAX_EXTENSION_ENTRIES as i32;
 const INSERT_SNIPPET: i32 = EXTENSION_GROUPS + MAX_EXTENSION_GROUPS as i32;
-
-/// Where the menu opened, as Chromium reports it; `frame_url` names a subframe only.
-fn menu_context(p: &ContextMenuParams) -> MenuContext {
-    let url = |s: CefStringUserfree| Url::parse(&CefString::from(&s).to_string()).ok();
-    let page = url(p.page_url());
-    let frame = url(p.frame_url()).filter(|f| Some(f) != page.as_ref());
-    let kind = match p.media_type() {
-        ContextMenuMediaType::IMAGE => Some("image"),
-        ContextMenuMediaType::VIDEO => Some("video"),
-        ContextMenuMediaType::AUDIO => Some("audio"),
-        _ => None,
-    };
-    let editable = p.is_editable() != 0;
-    // The text fills a title's `%s` only; never in an editable field, which may be a password's.
-    let selection = CefString::from(&p.selection_text()).to_string();
-    let selection = (!selection.is_empty()).then_some(if editable { "" } else { selection.as_str() });
-    MenuContext { page, frame, link: url(p.link_url()), src: url(p.source_url()).zip(kind), selection: None, editable }.with_selection(selection)
-}
 
 /// The installs' entries after a separator, a submenu per install; entries past the id range are left out.
 fn add_extension_items(model: &MenuModel, groups: &mut Vec<MenuGroup>) {
@@ -2140,7 +1893,7 @@ fn to_shell(event: &NSEvent) -> bool {
 /// reserved commands and the key handler may both pass one on. A modifier key arrives as a
 /// flags-changed event, whose characters AppKit raises on reading, so it never reaches `perform`.
 #[cfg(target_os = "macos")]
-fn once_per_key_press(event: &NSEvent, perform: impl FnOnce() -> bool) -> bool {
+pub(crate) fn once_per_key_press(event: &NSEvent, perform: impl FnOnce() -> bool) -> bool {
     thread_local! {
         static LAST: Cell<(f64, bool)> = const { Cell::new((-1., false)) };
     }
@@ -2171,50 +1924,6 @@ fn history_key(modifiers: u32, key: i32) -> bool {
     use sys::cef_event_flags_t as F;
     let others = F::EVENTFLAG_CONTROL_DOWN.0 | F::EVENTFLAG_SHIFT_DOWN.0 | F::EVENTFLAG_COMMAND_DOWN.0;
     u64::from(modifiers) & F::EVENTFLAG_ALT_DOWN.0 as u64 != 0 && u64::from(modifiers) & others as u64 == 0 && matches!(key, 0x25 | 0x27)
-}
-
-/// Whether a key press with these CEF modifiers and Windows virtual-key code also goes to the shell:
-/// on Windows Ctrl or Alt with a key, but not AltGr (Ctrl and Alt together types characters); on
-/// macOS ⌘ or ⌃ with a key. Never a modifier alone, nor the editing and caret keys pages use with
-/// the shortcut modifier.
-#[cfg(any(windows, target_os = "macos"))]
-fn forwarded(modifiers: u32, key: i32) -> bool {
-    use sys::cef_event_flags_t as F;
-    let has = |flag: F| u64::from(modifiers) & flag.0 as u64 != 0;
-    #[cfg(windows)]
-    return crate::windows_shortcuts::forwarded(
-        has(F::EVENTFLAG_CONTROL_DOWN),
-        has(F::EVENTFLAG_ALT_DOWN),
-        has(F::EVENTFLAG_SHIFT_DOWN),
-        has(F::EVENTFLAG_COMMAND_DOWN),
-        key,
-    );
-    #[cfg(target_os = "macos")]
-    {
-        use crate::windows_shortcuts::{MODIFIER_KEYS, PAGE_KEYS};
-        // F6 moves the keyboard out of the page.
-        if key == 0x75 {
-            return true;
-        }
-        // Shift, Ctrl, Alt, Caps Lock, the Windows and menu keys (Command and right Command on macOS),
-        // Num Lock, Scroll Lock and their left and right codes.
-        if MODIFIER_KEYS.contains(&key) {
-            return false;
-        }
-        // Ctrl+Page Up and Page Down are next and previous tab; the plain Page keys stay with the page.
-        if (key == 0x21 || key == 0x22)
-            && has(F::EVENTFLAG_CONTROL_DOWN)
-            && !has(F::EVENTFLAG_ALT_DOWN)
-            && !has(F::EVENTFLAG_COMMAND_DOWN)
-            && !has(F::EVENTFLAG_SHIFT_DOWN)
-        {
-            return true;
-        }
-        // Select all, copy, paste, cut and undo; with Shift only paste as text and redo.
-        let letters: &[u8] = if has(F::EVENTFLAG_SHIFT_DOWN) { b"VZ" } else { b"ACVXZ" };
-        let editing = u8::try_from(key).is_ok_and(|k| letters.contains(&k)) || PAGE_KEYS.contains(&key);
-        if has(F::EVENTFLAG_COMMAND_DOWN) { !editing } else { has(F::EVENTFLAG_CONTROL_DOWN) && !PAGE_KEYS.contains(&key) }
-    }
 }
 
 #[cfg(target_os = "macos")]
@@ -2531,6 +2240,8 @@ impl WebView {
             recent_popups: Rc::default(),
             recent_downloads: RefCell::default(),
             recent_prompts: RefCell::default(),
+            popup_notices: RefCell::default(),
+            last_get: RefCell::default(),
             silenced: Rc::default(),
             cert_failure: RefCell::default(),
             failed_load: RefCell::default(),
@@ -2538,6 +2249,7 @@ impl WebView {
             user_started: Cell::new(false),
             navigating: RefCell::new(None),
             auth_attempts: Cell::new(0),
+            auth_sent: RefCell::default(),
             link_load: Cell::new(false),
             downloads: std::cell::OnceCell::new(),
             shell_downloads: RefCell::default(),
@@ -2742,19 +2454,18 @@ impl WebView {
             }
             // The user's own scripts (S34), in a world of their own; never in a Lockdown view.
             for source in site_scripts {
-                let world = crate::page_scripts::SITE_SCRIPT_WORLD;
-                steps.push((ADD_SCRIPT, format!("{{\"source\":{},\"worldName\":\"{world}\"}}", js_string(&source)), None));
+                steps.push((ADD_SCRIPT, new_document_script(&source, Some(crate::page_scripts::SITE_SCRIPT_WORLD)).to_string(), None));
             }
             // Page-world scripts, as WebKit's: they must change what the page itself sees. Both are
             // compiled in and hold no bridge to the shell (S24).
             #[cfg(windows)]
             if page_world {
-                steps.push((ADD_SCRIPT, add_page_script(crate::page_scripts::ALWAYS_VISIBLE), None));
+                steps.push((ADD_SCRIPT, new_document_script(crate::page_scripts::ALWAYS_VISIBLE, None).to_string(), None));
                 if let Some(script) = page_script_for(&self.0.tab) {
                     let hash = style_hash(&script) | 1;
                     self.0.tab.page_hash.set(hash);
                     page_step = Some((steps.len(), hash));
-                    steps.push((ADD_SCRIPT, add_page_script(&script), None));
+                    steps.push((ADD_SCRIPT, new_document_script(&script, None).to_string(), None));
                 }
             }
         }
@@ -2872,6 +2583,10 @@ impl WebView {
         self.run_isolated_as_gesture(&crate::page_scripts::pick_rect_script(), true, done);
     }
 
+    pub fn stop_picking(&self) {
+        self.run_isolated(crate::page_scripts::STOP_PICKING, |_| {});
+    }
+
     pub fn insert_text(&self, text: &str, done: impl Fn(String) + 'static) {
         if self.lockdown_view() {
             return done(String::new());
@@ -2965,10 +2680,12 @@ impl WebView {
         self.run_isolated(body, done);
     }
 
-    /// One evaluation of a constant in the page's own world, so no isolated world is made per ping.
+    /// One evaluation of a constant in the page's own world, so no isolated world is made per ping; no
+    /// script at Lockdown.
     pub fn ping(&self, done: impl Fn() + 'static) {
-        let Some(host) = self.browser_host().filter(|_| !self.lockdown_view()) else { return done() };
-        call(&self.0.tab, &host, "Runtime.evaluate", "{\"expression\":\"0\"}", move |_| done());
+        let Some(host) = self.browser_host() else { return done() };
+        let (method, params) = if self.lockdown_view() { (super::PING_WITHOUT_SCRIPT, "{}") } else { ("Runtime.evaluate", "{\"expression\":\"0\"}") };
+        call(&self.0.tab, &host, method, params, move |_| done());
     }
 
     pub fn set_assistant_menu(&self, commands: Option<Vec<String>>) {
@@ -3427,6 +3144,11 @@ impl WebView {
         Url::parse(&CefString::from(&frame.url()).to_string()).ok()
     }
 
+    #[cfg(windows)]
+    pub fn is_loading(&self) -> bool {
+        self.browser().is_some_and(|b| b.is_loading() == 1)
+    }
+
     pub fn title(&self) -> String {
         self.0.tab.title.borrow().clone()
     }
@@ -3468,12 +3190,13 @@ impl WebView {
         self.0.tab.renderer.get().filter(|p| super::runtime::tarn_process(*p)).and_then(|p| i32::try_from(p).ok())
     }
 
-    /// What sleeping would lose; nothing to read in a Lockdown view, where no script of Tarn's runs on the page.
-    pub fn page_keep(&self, done: impl Fn(crate::page_scripts::PageKeep) + 'static) {
+    /// What sleeping would lose; nothing to read in a Lockdown view, where no script of Tarn's runs on the page,
+    /// and `None` when the page could not say.
+    pub fn page_keep(&self, done: impl Fn(Option<crate::page_scripts::PageKeep>) + 'static) {
         if self.lockdown_view() {
-            return done(Default::default());
+            return done(Some(Default::default()));
         }
-        self.run_isolated(crate::page_scripts::PAGE_KEEP, move |answer| done(crate::page_scripts::page_keep(&answer)));
+        self.run_isolated(crate::page_scripts::PAGE_KEEP, move |answer| done(crate::page_scripts::kept(&answer)));
     }
 
     pub fn scroll_to(&self, offset: (f64, f64)) {
@@ -3731,6 +3454,9 @@ impl Drop for WebView {
         }
         self.0.tab.released.set(true);
         super::downloads::forget_frames(self.0.tab.id);
+        if super::runtime::running() {
+            super::location::left(self.0.tab.id);
+        }
         if self.0.visible.get() {
             VISIBLE.set(VISIBLE.get().saturating_sub(1));
         }
@@ -3826,8 +3552,8 @@ mod mac_tests {
         assert!(super::kept_item(sys::IDC_RELOAD, false));
         assert!(!super::kept_item(sys::IDC_CONTENT_CONTEXT_INSPECTELEMENT, false));
         assert!(super::kept_item(sys::IDC_CONTENT_CONTEXT_INSPECTELEMENT, true));
-        assert!(!super::kept_item(sys::IDC_CONTENT_CONTEXT_SAVELINKAS, true));
-        assert!(!super::kept_item(sys::IDC_CONTENT_CONTEXT_OPENLINKNEWTAB, true));
+        assert!(super::kept_item(sys::IDC_CONTENT_CONTEXT_SAVELINKAS, false));
+        assert!(super::kept_item(sys::IDC_CONTENT_CONTEXT_OPENLINKNEWTAB, false));
     }
 }
 
@@ -3921,19 +3647,5 @@ impl ExtensionView for WebView {
 
     fn run_extension_script(&self, world: &World, run: &ScriptRun, request: u64) {
         tarn::run(&self.0.tab, world, run, request);
-    }
-}
-
-#[cfg(test)]
-mod cert_tests {
-    #[test]
-    fn a_continue_counts_elsewhere_for_other_ports_and_profiles_of_its_store_only() {
-        let continued: super::Continued = [("s1".to_owned(), "p1".to_owned(), "nas".to_owned(), 8006)].into();
-        let elsewhere = |store, profile, host, port| super::continued_elsewhere(&continued, store, profile, host, port);
-        assert!(!elsewhere("s1", "p1", "nas", 8006), "its own host and port");
-        assert!(elsewhere("s1", "p1", "nas", 443), "another port of the host");
-        assert!(elsewhere("s1", "p2", "nas", 8006), "another profile sharing the store");
-        assert!(!elsewhere("s2", "p2", "nas", 8006), "another store remembers nothing of it");
-        assert!(!elsewhere("s1", "p1", "other", 443), "another host");
     }
 }

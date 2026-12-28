@@ -1,0 +1,28 @@
+{
+  "backdrop": {
+    "every": 41,
+    "ground": "#0d1218ff",
+    "layers": 4,
+    "moves": true,
+    "strength": 1.0,
+    "touches": false
+  },
+  "canEditLinks": true,
+  "ink": "#e8eef5ff",
+  "lake": false,
+  "note": null,
+  "servers": null,
+  "shown": true,
+  "tiles": [
+    {
+      "call": {
+        "do": "link",
+        "url": "https://a.test/"
+      },
+      "host": "a.test",
+      "icon": "letter:A:#ff9f0aff:#0f1b28ff",
+      "label": "Alpha",
+      "link": 0
+    }
+  ]
+}

@@ -3,47 +3,65 @@
 
 package dev.tarn.android;
 
-import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.net.Uri;
-import android.util.Log;
+import android.os.Build;
+import android.os.Bundle;
+import android.view.KeyEvent;
+import android.view.WindowManager;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 
-import com.longbridge.nsh.NshView;
+import androidx.activity.ComponentActivity;
+import androidx.activity.EdgeToEdge;
 
-import java.io.File;
-
-abstract class ShellActivity extends Activity {
-    private static final String TAG = "tarn";
+abstract class ShellActivity extends ComponentActivity {
     private static final int CHOOSE_FILES = 1;
-    NshView nsh;
+    Browser browser;
     private ValueCallback<Uri[]> chosen;
 
-    void startShell(File storage, boolean noPersonalizedLearning) {
-        nsh = new NshView(this);
-        nsh.setErrorListener(message -> Log.e(TAG, message));
-        if (storage != null) nsh.setStorageDirectory(storage);
-        nsh.registerComponent("tarn.webview", context -> new TarnWebView(context, noPersonalizedLearning));
-        nsh.registerComponent("tarn.extpage", ExtensionPage::new);
-        nsh.registerComponent("tarn.miniwebview", MiniActivity::create);
-        setContentView(nsh);
-        nsh.runRustApp("nsh");
+    void startShell(boolean noPersonalizedLearning) {
+        EdgeToEdge.enable(this);
+        browser = new Browser(this, noPersonalizedLearning);
+    }
+
+    /** Whether the list of recent apps may show what is on screen. */
+    void picture(boolean on) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            setRecentsScreenshotEnabled(on);
+        } else {
+            getWindow().setFlags(on ? 0 : WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE);
+        }
     }
 
     void destroyShell() {
-        if (nsh == null) return;
-        nsh.destroy();
-        nsh = null;
+        if (browser == null) return;
+        browser.close();
+        browser = null;
     }
 
     @Override
-    @SuppressWarnings("deprecation")
-    public void onBackPressed() {
-        if (nsh == null || !nsh.handleBack()) super.onBackPressed();
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        return browser != null && browser.key(event) || super.dispatchKeyEvent(event);
+    }
+
+    /** Android keeps saved state outside Tarn's folder and the private session's: titles, addresses and typed text never go there. */
+    @Override
+    protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        state.clear();
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration configuration) {
+        super.onConfigurationChanged(configuration);
+        if (browser == null) return;
+        browser.tellAppearance(configuration);
+        browser.tellWindow(configuration);
     }
 
     @Override
@@ -51,6 +69,19 @@ abstract class ShellActivity extends Activity {
         super.onResume();
         Host.activity = this;
         Host.showWallpaper(this);
+        if (browser != null) browser.front(true);
+    }
+
+    @Override
+    protected void onPause() {
+        if (browser != null) browser.front(false);
+        super.onPause();
+    }
+
+    @Override
+    protected void onStop() {
+        if (browser != null) browser.away();
+        super.onStop();
     }
 
     @Override

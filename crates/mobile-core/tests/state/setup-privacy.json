@@ -1,0 +1,139 @@
+{
+  "at": 4,
+  "back": {
+    "call": {
+      "act": "back",
+      "do": "setup"
+    },
+    "label": "Back"
+  },
+  "card": null,
+  "colour": null,
+  "count": 7,
+  "groups": [
+    {
+      "rows": [
+        {
+          "call": {
+            "act": "pick",
+            "do": "setup",
+            "ix": 1
+          },
+          "chosen": false,
+          "label": "Update filter lists daily",
+          "logo": null,
+          "note": "GitHub sees your IP address. Every list is downloaded, so your blocking choices stay private."
+        },
+        {
+          "call": {
+            "act": "pick",
+            "do": "setup",
+            "ix": 2
+          },
+          "chosen": true,
+          "label": "Block dangerous sites",
+          "logo": null,
+          "note": "Warns before malware, phishing and scam sites. Where the system offers Safe Browsing, Apple or Google sees shortened hashes of the addresses you visit."
+        }
+      ],
+      "style": "switch",
+      "title": "What leaves this device"
+    },
+    {
+      "rows": [
+        {
+          "call": {
+            "act": "pick",
+            "do": "setup",
+            "ix": 3
+          },
+          "chosen": true,
+          "label": "Extensions use every site they list",
+          "logo": null,
+          "note": "App and Official extensions run on their sites without asking. Off: each site asks first."
+        }
+      ],
+      "style": "switch",
+      "title": "What can reach in"
+    },
+    {
+      "rows": [
+        {
+          "call": {
+            "act": "pick",
+            "do": "setup",
+            "ix": 6
+          },
+          "chosen": true,
+          "label": "Remember which sites Shield protected",
+          "logo": null,
+          "note": "Lists them on your Shield card and counts each site in the Shield button, on this device only. Off: only the totals are counted."
+        },
+        {
+          "call": {
+            "act": "pick",
+            "do": "setup",
+            "ix": 9
+          },
+          "chosen": true,
+          "label": "Suggest open tabs and history",
+          "logo": null,
+          "note": "Shown under the address field as you type. Nothing you type leaves this device before you open it."
+        }
+      ],
+      "style": "switch",
+      "title": "What is kept or shown"
+    }
+  ],
+  "id": "privacy",
+  "next": {
+    "label": "Up next",
+    "note": "Pin the apps you use most. They stay asleep until you open them.",
+    "title": "Keep your favorite apps handy"
+  },
+  "note": "Each switch starts as Tarn comes and stays a switch in Settings.",
+  "preview": "",
+  "primary": {
+    "call": {
+      "act": "next",
+      "do": "setup"
+    },
+    "label": "Continue"
+  },
+  "progress": "Step 5 of 7",
+  "skip": {
+    "call": {
+      "act": "skip",
+      "do": "setup"
+    },
+    "label": "Skip"
+  },
+  "stage": {
+    "kind": "checks",
+    "rows": [
+      {
+        "label": "Update filter lists daily",
+        "on": false
+      },
+      {
+        "label": "Block dangerous sites",
+        "on": true
+      },
+      {
+        "label": "Extensions use every site they list",
+        "on": true
+      },
+      {
+        "label": "Remember which sites Shield protected",
+        "on": true
+      },
+      {
+        "label": "Suggest open tabs and history",
+        "on": true
+      }
+    ],
+    "title": "What may Tarn do?"
+  },
+  "thickness": null,
+  "title": "What may Tarn do?"
+}

@@ -5,7 +5,7 @@ use std::path::Path;
 
 use cef::*;
 
-use super::{runtime, view};
+use super::{runtime, shared, view};
 use crate::chromium_owner;
 
 /// Deletes everything Chromium keeps when `profile` owns it, and moves ownership to `to`.
@@ -30,10 +30,10 @@ pub fn wipe(root: &Path, profile: &str, to: &str) {
         if let Some(cookies) = context.cookie_manager(None) {
             cookies.delete_cookies(None, None, None);
         }
-        context.clear_http_cache(Some(&mut runtime::ignored()));
-        context.clear_http_auth_credentials(Some(&mut runtime::ignored()));
+        context.clear_http_cache(Some(&mut shared::ignored()));
+        context.clear_http_auth_credentials(Some(&mut shared::ignored()));
         context.clear_certificate_exceptions(None);
-        context.close_all_connections(Some(&mut runtime::ignored()));
+        context.close_all_connections(Some(&mut shared::ignored()));
     });
 }
 
@@ -63,15 +63,15 @@ pub fn clear_cert_decisions() {
     if runtime::running() {
         runtime::with_context(|context| {
             context.clear_certificate_exceptions(None);
-            context.close_all_connections(Some(&mut runtime::ignored()));
-            view::forget_continued("");
+            context.close_all_connections(Some(&mut shared::ignored()));
+            shared::forget_continued("");
         });
     }
 }
 
 pub fn clear_cache(root: &Path, profile: &str) {
     if runtime::running() && chromium_owner::owns(root, profile) {
-        runtime::with_context(|context| context.clear_http_cache(Some(&mut runtime::ignored())));
+        runtime::with_context(|context| context.clear_http_cache(Some(&mut shared::ignored())));
     }
 }
 
@@ -98,7 +98,7 @@ fn clear_cookies(context: &RequestContext, hosts: Vec<String>) {
     if let Some(cookies) = context.cookie_manager(None) {
         cookies.visit_all_cookies(Some(&mut SiteCookies::new(hosts)));
     }
-    context.clear_http_cache(Some(&mut runtime::ignored()));
+    context.clear_http_cache(Some(&mut shared::ignored()));
 }
 
 wrap_cookie_visitor! {
@@ -111,7 +111,7 @@ wrap_cookie_visitor! {
             if let (Some(cookie), Some(delete)) = (cookie, delete_cookie) {
                 let domain = cookie.domain.to_string();
                 let domain = domain.trim_start_matches('.');
-                let matches = |host: &String| crate::page::site_matches(host, domain) || crate::page::site_matches(domain, host);
+                let matches = |host: &String| crate::view_policy::site_matches(host, domain) || crate::view_policy::site_matches(domain, host);
                 if self.hosts.iter().any(matches) {
                     *delete = 1;
                 }

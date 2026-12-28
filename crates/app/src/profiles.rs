@@ -375,6 +375,7 @@ impl Browser {
         }
         cx.defer(crate::sync::forget_stale_key);
         let own_store = deleted.own_store;
+        crate::tarn_ext::stop_all(&self.core, id, cx);
         Self::sync_other_windows(cx);
         crate::shared::others(cx, |b, _, _| {
             b.forget_history(false, id);
@@ -480,7 +481,7 @@ fn details(b: &Browser, editor: &ProfileEditor, window: &Window, cx: &mut Contex
             let message = browser_core::space_card::profile_name_note(editor.name.read(cx).text(), others.iter().map(|p| p.name.as_str()));
             d.when_some(message, |d, message| d.child(div().text_size(px(TEXT_SMALL)).text_color(Theme::warning()).child(message)))
         })
-        .child(div().pt_2().child(caption("Color")))
+        .child(div().pt_2().child(caption("Colour")))
         .child(color_row("profile-color", editor.color, editor.editing.is_some(), ring(1), cx, |e, ix| e.color = ix, None))
         .when(!candidates.is_empty(), |d| {
             d.child(
@@ -496,10 +497,7 @@ fn details(b: &Browser, editor: &ProfileEditor, window: &Window, cx: &mut Contex
                     .border_1()
                     .border_color(if ring(2) { Theme::accent() } else { Theme::hairline() })
                     .cursor_pointer()
-                    .child(text_block(
-                        "Share data with another profile",
-                        "Both profiles use the same logins, cookies and site data, so sites can link them. Deleting data in either, or choosing Lockdown in the one whose data is shared, clears it for both.",
-                    ))
+                    .child(text_block("Share data with another profile", browser_core::profiles::SHARE_NOTE))
                     .child(switch(share.is_some()))
                     .on_click(cx.listener(move |b, _, _, cx| b.update_editor(cx, |e| e.share = if share.is_some() { None } else { first }))),
             )

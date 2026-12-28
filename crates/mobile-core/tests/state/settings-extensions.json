@@ -1,0 +1,120 @@
+{
+  "blocks": [
+    {
+      "note": null,
+      "rows": [
+        {
+          "key": "none",
+          "kind": "text",
+          "label": "No extensions yet. An extension runs only on the sites you allow, never in private spaces, burner tabs or Lockdown.",
+          "note": null,
+          "tone": "muted"
+        }
+      ],
+      "title": "Installed"
+    },
+    {
+      "note": null,
+      "rows": [
+        {
+          "acts": [
+            {
+              "call": {
+                "act": "extensionStore",
+                "do": "setting"
+              },
+              "label": "Open"
+            }
+          ],
+          "key": "store",
+          "kind": "acts",
+          "label": "Tarn's extension store",
+          "note": "Official extensions with screenshots and search; Install in Tarn asks here first."
+        },
+        {
+          "acts": [
+            {
+              "call": {
+                "act": "extensionRepo",
+                "do": "setting"
+              },
+              "enabled": true,
+              "label": "Install"
+            }
+          ],
+          "draft": "repository",
+          "fields": [
+            {
+              "hint": "owner/repository",
+              "label": "GitHub repository",
+              "name": "repo",
+              "value": ""
+            }
+          ],
+          "key": "repository",
+          "kind": "form",
+          "label": "From GitHub",
+          "note": "An extension from a repository's release. Tarn asks GitHub only when you press Install. A Chrome Web Store link or extension id opens its store page."
+        },
+        {
+          "acts": [
+            {
+              "call": {
+                "act": "pickExtensionFolder",
+                "do": "setting"
+              },
+              "enabled": true,
+              "label": "Choose Folder…"
+            },
+            {
+              "call": {
+                "act": "extensionFile",
+                "do": "setting"
+              },
+              "enabled": true,
+              "label": "Choose File…",
+              "main": true,
+              "pick": {
+                "kind": "file",
+                "max": 67108864,
+                "types": [
+                  "*/*"
+                ]
+              }
+            }
+          ],
+          "key": "package",
+          "kind": "acts",
+          "label": "A folder or package file",
+          "note": "An unpacked extension folder, or a .zip, .crx or .xpi package. Nobody reviewed it."
+        }
+      ],
+      "title": "Add"
+    },
+    {
+      "note": null,
+      "rows": [
+        {
+          "key": "official",
+          "kind": "open",
+          "label": "Official extensions",
+          "note": "Reviewed and signed by Tarn, listed here to install.",
+          "opens": "official",
+          "value": null
+        },
+        {
+          "key": "access",
+          "kind": "open",
+          "label": "Access",
+          "note": "Where extensions run, which sites they may use without asking, and Bitwarden.",
+          "opens": "access",
+          "value": null
+        }
+      ],
+      "title": "More"
+    }
+  ],
+  "id": "extensions",
+  "message": null,
+  "title": "Extensions"
+}

@@ -215,7 +215,7 @@ fn column(narrow: bool, content: View) -> AnyElement {
 }
 
 /// The opening: the icon where the glide lands, "Tarn" assembling letter by letter, the tagline
-/// and Get started. After the glide it stands finished, as the glide left it.
+/// and Get Started. After the glide it stands finished, as the glide left it.
 fn hello(read: Read, hooks: &Rc<Hooks>, glided: bool, size: Signal<(f32, f32)>) -> AnyElement {
     let h = hooks.clone();
     let rising = !glided && !reduced();

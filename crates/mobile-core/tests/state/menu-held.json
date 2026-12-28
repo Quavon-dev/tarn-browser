@@ -1,0 +1,39 @@
+{
+  "acts": [
+    {
+      "call": {
+        "at": 1,
+        "do": "heldPick",
+        "id": 7,
+        "view": "n1"
+      },
+      "enabled": true,
+      "label": "Open Link in New Tab",
+      "on": null
+    },
+    {
+      "acts": [
+        {
+          "call": {
+            "at": 3,
+            "do": "heldPick",
+            "id": 7,
+            "view": "n1"
+          },
+          "enabled": true,
+          "label": "Keep it",
+          "on": true
+        }
+      ],
+      "label": "Notes"
+    }
+  ],
+  "close": {
+    "do": "heldClose"
+  },
+  "host": "https://b.test",
+  "link": "https://b.test/",
+  "view": "n1",
+  "x": 12.5,
+  "y": 40.0
+}

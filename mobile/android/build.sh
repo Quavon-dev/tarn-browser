@@ -5,25 +5,19 @@ set -eu
 
 cd "$(dirname "$0")"
 export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
-APP_DIR=../app
-EMBED_URL=https://github.com/longbridge/nsh/releases/download/v0.11.0/nsh-embed-android.zip
-EMBED_SHA256=b241c14a66efad45cc1ae0eab13db18245f201ba8e853934e26f4dd0cce7820b
-OUT=build/tarn
+NDK="${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/28.2.13676358}"
+OUT=build/tarn/jni/arm64-v8a
 
-mkdir -p "$OUT/jni/arm64-v8a" "$OUT/assets"
+BIN="$(echo "$NDK"/toolchains/llvm/prebuilt/*/bin)"
+[ -x "$BIN/llvm-ar" ] || { echo "no Android NDK at $NDK" >&2; exit 1; }
+export CC_aarch64_linux_android="$BIN/aarch64-linux-android28-clang"
+export AR_aarch64_linux_android="$BIN/llvm-ar"
+export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$CC_aarch64_linux_android"
 
-verify() { echo "$EMBED_SHA256  $OUT/nsh-embed-android.zip" | shasum -a 256 -c -; }
-verify >/dev/null 2>&1 || curl -fsSL -o "$OUT/nsh-embed-android.zip" "$EMBED_URL"
-verify
-unzip -p "$OUT/nsh-embed-android.zip" nsh-embed-android/nsh.aar > "$OUT/nsh.aar"
-unzip -p "$OUT/nsh.aar" classes.jar > "$OUT/nsh-classes.jar"
-
-(cd "$APP_DIR" && nsh package --target android --abi arm64-v8a)
-rm -rf "$OUT/apk" "$OUT/assets"
-unzip -o -q "$APP_DIR"/.nsh/out/*.apk 'lib/arm64-v8a/libnsh.so' 'assets/*' -d "$OUT/apk"
-cp "$OUT/apk/lib/arm64-v8a/libnsh.so" "$OUT/jni/arm64-v8a/"
-mkdir -p "$OUT/assets"
-cp -R "$OUT/apk/assets/." "$OUT/assets/"
+(cd rust && cargo build --release --locked --target aarch64-linux-android)
+rm -rf build/tarn
+mkdir -p "$OUT"
+"$BIN/llvm-strip" --strip-unneeded -o "$OUT/libtarn.so" "${CARGO_TARGET_DIR:-../target}/aarch64-linux-android/release/libtarn.so"
 
 ./gradle.sh --quiet clean ${GRADLE_TASK:-assembleDebug}
 ls -l host/build/outputs/apk/*/*.apk

@@ -95,6 +95,9 @@ jobs:
           toolchain: "1.99.1"
           components: clippy, rustfmt
       - run: for d in . nsh-shared mobile linux; do (cd "$d" && cargo fmt --all --check); done
+      # --all would also check the vendored crates of Rune.
+      - run: cargo fmt -p tarn-desktop -p tarn-page-display -p tarn-desktop-dll --check
+        working-directory: desktop
       - run: scripts/check-workflows.sh && scripts/check-workflows.test.sh && scripts/ci-changes.test.sh && scripts/check-dco.test.sh && scripts/attestation.test.sh
       - run: python3 scripts/mobile-store.test.py
       - run: scripts/third-party-licenses.sh --check
@@ -107,7 +110,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 45
     env:
-      CRATES: -p engine -p browser-core -p app -p ui -p sync -p ai -p platform
+      CRATES: -p engine -p browser-core -p mobile-core -p app -p ui -p sync -p ai -p platform
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -132,7 +135,7 @@ jobs:
           export PATH="$RUNNER_TEMP/ninja:$PATH"
           cef="$(scripts/fetch-cef.sh)"
           CEF_PATH="$cef" cargo clippy -p app -p engine -p chromium-helper --features app/chromium,chromium-helper/chromium --all-targets --locked -- -D warnings
-          CEF_PATH="$cef" cargo test -p engine --features chromium --test early_malloc_zone --locked
+          CEF_PATH="$cef" cargo test -p engine --features chromium --locked
 
   windows:
     needs: changes
@@ -163,6 +166,101 @@ jobs:
       - run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/sign-windows.test.ps1
       - run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-script.test.ps1
       - run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/set-exe-icon.test.ps1
+
+  # The Rune shell (desktop/), a workspace of its own on the shared crates.
+  desktop-macos:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.shared != 'false' }}
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: "1.99.1"
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: desktop
+          # scripts/fetch-cef.sh checks the cached archive's SHA-256 against packaging/cef.lock.
+          cache-directories: target/cef/downloads
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: |
+          scripts/fetch-ninja.sh "$RUNNER_TEMP/ninja"
+          echo "$RUNNER_TEMP/ninja" >> "$GITHUB_PATH"
+          echo "CEF_PATH=$(scripts/fetch-cef.sh)" >> "$GITHUB_ENV"
+      - run: cargo clippy -p tarn-desktop --all-targets --locked -- -D warnings
+        working-directory: desktop
+      - run: cargo test -p tarn-desktop --locked
+        working-directory: desktop
+
+  desktop-windows:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.shared != 'false' }}
+    runs-on: windows-2025
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: "1.99.1"
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: desktop
+          # scripts/fetch-cef.sh checks the cached archive's SHA-256 against packaging/cef.lock.
+          cache-directories: target/cef/downloads
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: echo "CEF_PATH=$(cygpath -w "$(scripts/fetch-cef.sh windows64)")" >> "$GITHUB_ENV"
+      - run: cargo clippy -p tarn-desktop -p tarn-desktop-dll --all-targets --locked -- -D warnings
+        working-directory: desktop
+      - run: cargo test -p tarn-desktop --locked
+        working-directory: desktop
+      # Links tarn.dll, whose delay-load flags apply only to the real cdylib.
+      - run: cargo build -p tarn-desktop-dll --locked
+        working-directory: desktop
+
+  desktop-linux:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.linux != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    container: fedora:43@sha256:f01112b9a1f1d0504ad962d9adfa401425033f8ab067e0a821904ebdde5b8ca5
+    steps:
+      - run: >-
+          dnf -y install git gcc gcc-c++ clang pkgconf-pkg-config perl openssl python3 procps-ng
+          gtk4-devel webkitgtk6.0-devel gstreamer1-devel gstreamer1-plugins-base-devel wayland-devel libxkbcommon-devel
+          libX11-devel libXcursor-devel libXi-devel libXrandr-devel libxcb-devel vulkan-loader mesa-vulkan-drivers
+          mesa-dri-drivers dbus-daemon
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: "1.99.1"
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: desktop
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # Rune's Vulkan shaders are built from their sources here; the tables that name their hashes are not to change.
+      - run: |
+          vendor/rune/scripts/precompile-spv-shaders.sh
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git diff --exit-code -- vendor/rune
+      - run: cargo clippy -p tarn-desktop -p tarn-page-display --all-targets --locked -- -D warnings
+        working-directory: desktop
+      - run: |
+          mkdir -m 700 "$RUNNER_TEMP/run"
+          XDG_RUNTIME_DIR="$RUNNER_TEMP/run" cargo test -p tarn-desktop -p tarn-page-display --locked
+        working-directory: desktop
 
   nsh-shared:
     needs: changes
@@ -224,7 +322,32 @@ jobs:
           tar -xzf "$RUNNER_TEMP/nsh.tar.gz" -C "$RUNNER_TEMP"
           PATH="$RUNNER_TEMP/nsh/bin:$PATH" nsh package --target ios -o "$RUNNER_TEMP/ios"
 
-  # Android needs no macOS: the NDK, Gradle and nsh all run on Linux, so it builds beside the iOS job.
+  # The SwiftUI app over the same core, unsigned: Xcode builds the core itself (mobile/ios/rust.sh).
+  ios-native:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.mobile != 'false' }}
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      # The app uses the iOS 26 SDK; macos-15 defaults to Xcode 16.
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: "1.99.1"
+          targets: aarch64-apple-ios
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: mobile -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: >-
+          xcodebuild build -quiet -project mobile/ios/Tarn.xcodeproj -scheme Tarn -configuration Release
+          -destination generic/platform=iOS -derivedDataPath "$RUNNER_TEMP/ios" CODE_SIGNING_ALLOWED=NO
+
+  # Android needs no macOS: the NDK and Gradle run on Linux, so it builds beside the iOS job.
   android:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.mobile != 'false' }}
@@ -233,10 +356,6 @@ jobs:
     defaults:
       run:
         working-directory: mobile
-    env:
-      NSH_RELEASE: https://github.com/longbridge/nsh/releases/download/v0.11.0
-      NSH_LINUX_SHA256: 518c8536ce9c4bbcf47b5827af70404027a2bb7d287c05f1537d0dbbdd4dc287
-      NSH_ANDROID_SHA256: 4684cd0e68c5d2620d7906829942a6c2854c7e9c6095bf5af72810ef7eb69fec
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -249,30 +368,20 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: mobile -> target
-          # nsh builds the apps as its own generated workspace into mobile/app/target; a workspace
-          # entry would prune that workspace's crates (nsh-platform-android, ...) before saving.
           cache-directories: |
-            mobile/app/target
             ~/.gradle/caches
             mobile/android/build/gradle-*
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Android
-        # nsh-testing's QuickJS bindings do not build for Android, so tests and dev-dependencies stay
-        # on the host, which the ios job covers.
+        # The tests run on the host, which the ios job covers.
         run: |
           bin="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
           export CC_aarch64_linux_android="$bin/aarch64-linux-android28-clang" AR_aarch64_linux_android="$bin/llvm-ar"
-          cargo clippy --target aarch64-linux-android --locked -- -D warnings
+          cargo clippy -p tarn-mobile-android --target aarch64-linux-android --locked -- -D warnings
       - name: Android debug APK
         run: |
-          curl -fsSL -o "$RUNNER_TEMP/nsh.tar.gz" "$NSH_RELEASE/nsh-linux-x86_64.tar.gz"
-          curl -fsSL -o "$RUNNER_TEMP/nsh-android.tar.gz" "$NSH_RELEASE/nsh-android.tar.gz"
-          echo "$NSH_LINUX_SHA256  $RUNNER_TEMP/nsh.tar.gz" | shasum -a 256 -c -
-          echo "$NSH_ANDROID_SHA256  $RUNNER_TEMP/nsh-android.tar.gz" | shasum -a 256 -c -
-          tar -xzf "$RUNNER_TEMP/nsh.tar.gz" -C "$RUNNER_TEMP"
-          tar -xzf "$RUNNER_TEMP/nsh-android.tar.gz" -C "$RUNNER_TEMP"
-          PATH="$RUNNER_TEMP/nsh/bin:$PATH" android/build.sh
-          android/gradle.sh --quiet testDebugUnitTest
+          android/build.sh
+          android/gradle.sh --quiet testDebugUnitTest assembleDebugAndroidTest
 
   linux:
     needs: changes
@@ -351,6 +460,10 @@ jobs:
       - uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
         with:
           manifest-path: linux/Cargo.toml
+          command: check advisories bans licenses sources
+      - uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
+        with:
+          manifest-path: desktop/Cargo.toml
           command: check advisories bans licenses sources
       - run: scripts/check-vex.sh
       - run: scripts/check-spdx.sh

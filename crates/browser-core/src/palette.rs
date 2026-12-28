@@ -79,6 +79,7 @@ pub enum Command {
     SidebarChats,
     SidebarBookmarks,
     FavoritesEverywhere,
+    ChangeTheme,
     GlassDesign,
     NextSearchEffect,
     NextBackdrop,
@@ -164,7 +165,7 @@ pub enum Command {
     FillPassword,
 }
 
-pub const COMMANDS: [(&str, &str, Command); 111] = [
+pub const COMMANDS: [(&str, &str, Command); 112] = [
     ("Settings", "preferences options", Command::Settings),
     ("Open File\u{2026}", "local disk html pdf image text document view", Command::OpenFile),
     ("New Tab Group", "group", Command::NewGroup),
@@ -193,6 +194,7 @@ pub const COMMANDS: [(&str, &str, Command); 111] = [
     ("Chats in Sidebar", "assistant ai conversations show hide", Command::SidebarChats),
     ("Bookmarks in Sidebar", "favorites favourites folders show hide panel", Command::SidebarBookmarks),
     ("Favorites in Every Space", "favourites tiles pinned sites profile spaces share show hide", Command::FavoritesEverywhere),
+    ("Change Theme", "appearance colours colors accent dark light look", Command::ChangeTheme),
     ("Glass Design", "liquid classic translucent transparent blur appearance look", Command::GlassDesign),
     ("Next Search Bar Effect", "effect glow flames aurora sparkle animation appearance", Command::NextSearchEffect),
     ("Next Backdrop", "backdrop fog background start page animation appearance", Command::NextBackdrop),
@@ -344,7 +346,8 @@ pub fn listing(query: &str) -> bool {
 }
 
 impl State {
-    fn shows(&self, command: Command) -> bool {
+    /// Whether `command` has something to act on.
+    pub fn shows(&self, command: Command) -> bool {
         use Command::*;
         let tab = !self.no_tab;
         match command {
@@ -456,8 +459,17 @@ pub struct Data<'a> {
 }
 
 pub const SECTION_ROWS: usize = 5;
-const NOW: [Command; 6] = [Command::CopyLink, Command::BookmarkTab, Command::TogglePin, Command::Reader, Command::ToggleSplitView, Command::Share];
-const NOW_ROWS: usize = 4;
+const NOW: [Command; 8] = [
+    Command::ChangeTheme,
+    Command::ToggleSplitView,
+    Command::SiteSettings,
+    Command::CopyLink,
+    Command::BookmarkTab,
+    Command::TogglePin,
+    Command::Reader,
+    Command::Share,
+];
+const NOW_ROWS: usize = 7;
 const QUICK: [Command; 7] =
     [Command::ReopenClosedTab, Command::ShowHistory, Command::ShowDownloads, Command::ManageBookmarks, Command::NewWindow, Command::Ask, Command::Settings];
 
@@ -465,18 +477,22 @@ fn page_detail(url: &str) -> String {
     crate::text::bounded_url(url.trim_start_matches("https://").trim_end_matches('/'))
 }
 
-/// The sections the empty command bar lists, each non-empty and in order: Now (commands for the
-/// current tab), Favorites (pinned tabs, then top-level bookmarks), Recent Tabs (the most recently used other
-/// tabs), Frequent (history by frecency) and Quick Actions. A private space lists no Recent Tabs
-/// and no Frequent rows. A page shows once, in its first section.
+/// The sections the empty command bar lists, each non-empty and in order: Switch To (the most recently
+/// used other tabs), Do (commands for the current tab), Favorites (pinned tabs left out above, then
+/// top-level bookmarks), Frequent (history by frecency) and Quick Actions. A private space lists only
+/// its pinned tabs and no Frequent rows. A page shows once, in its first section.
 pub fn sections(state: &State, offered: impl Fn(Command) -> bool, data: &Data) -> Vec<(Section, Vec<Entry>)> {
     let command = |c: Command| Entry { item: Item::Command(c), label: state.name(c), detail: String::new() };
     let usable = |c: &&Command| state.shows(**c) && offered(**c);
     let now: Vec<Entry> = NOW.iter().filter(|_| !state.no_page).filter(usable).take(NOW_ROWS).map(|c| command(*c)).collect();
-    let tab = |t: &Tab| Entry { item: Item::Tab(t.id), label: display_title(&t.custom_title, &t.title, &t.url), detail: "Switch to Tab".to_owned() };
+    let tab = |t: &Tab| Entry { item: Item::Tab(t.id), label: display_title(&t.custom_title, &t.title, &t.url), detail: "Tab".to_owned() };
     let mut shown: HashSet<&str> = HashSet::new();
+    let mut tabs: Vec<&Tab> = data.tabs.iter().filter(|t| Some(t.id) != data.active && !(state.private && t.kind == TabKind::Ephemeral)).collect();
+    tabs.sort_by_key(|t| std::cmp::Reverse(t.last_active));
+    let recent: Vec<Entry> = tabs.iter().take(SECTION_ROWS).map(|t| tab(t)).collect();
+    shown.extend(tabs.iter().take(SECTION_ROWS).map(|t| t.url.as_str()));
     let mut favorites: Vec<Entry> = Vec::new();
-    for t in data.tabs.iter().filter(|t| t.kind != TabKind::Ephemeral && Some(t.id) != data.active) {
+    for t in tabs.into_iter().skip(SECTION_ROWS).filter(|t| t.kind != TabKind::Ephemeral) {
         shown.insert(&t.url);
         favorites.push(tab(t));
     }
@@ -486,11 +502,8 @@ pub fn sections(state: &State, offered: impl Fn(Command) -> bool, data: &Data) -
         favorites.push(Entry { item: Item::Bookmark(url.to_owned()), label, detail: page_detail(url) });
     }
     favorites.truncate(SECTION_ROWS);
-    let (mut recent, mut frequent) = (Vec::new(), Vec::new());
+    let mut frequent = Vec::new();
     if !state.private {
-        let mut tabs: Vec<&Tab> = data.tabs.iter().filter(|t| t.kind == TabKind::Ephemeral && Some(t.id) != data.active).collect();
-        tabs.sort_by_key(|t| std::cmp::Reverse(t.last_active));
-        recent = tabs.into_iter().take(SECTION_ROWS).map(tab).collect();
         shown.extend(data.tabs.iter().map(|t| t.url.as_str()));
         let mut pages: Vec<&HistoryEntry> = data.history.iter().filter(|h| !shown.contains(h.url.as_str())).collect();
         pages.sort_by_key(|h| (std::cmp::Reverse(frecency(h.visits, h.visited_at, data.now)), std::cmp::Reverse(h.visited_at)));
@@ -504,7 +517,7 @@ pub fn sections(state: &State, offered: impl Fn(Command) -> bool, data: &Data) -
     }
     let ran: Vec<Command> = now.iter().filter_map(|e| if let Item::Command(c) = e.item { Some(c) } else { None }).collect();
     let quick: Vec<Entry> = QUICK.iter().filter(usable).filter(|c| !ran.contains(c)).take(SECTION_ROWS).map(|c| command(*c)).collect();
-    [(Section::Now, now), (Section::Favorites, favorites), (Section::RecentTabs, recent), (Section::Frequent, frequent), (Section::QuickActions, quick)]
+    [(Section::SwitchTo, recent), (Section::Do, now), (Section::Favorites, favorites), (Section::Frequent, frequent), (Section::QuickActions, quick)]
         .into_iter()
         .filter(|(_, rows)| !rows.is_empty())
         .collect()
@@ -783,12 +796,12 @@ mod tests {
         let data = Data { tabs: &tabs, active: Some(4), bookmarks: &bookmarks, history: &history, now };
         let found = sections(&State { reopenable: true, ..State::default() }, |_| true, &data);
         let heads: Vec<Section> = found.iter().map(|(s, _)| *s).collect();
-        assert_eq!(heads, [Section::Now, Section::Favorites, Section::RecentTabs, Section::Frequent, Section::QuickActions]);
+        assert_eq!(heads, [Section::SwitchTo, Section::Do, Section::Favorites, Section::Frequent, Section::QuickActions]);
         let items = |ix: usize| found[ix].1.iter().map(|e| e.item.clone()).collect::<Vec<_>>();
-        assert_eq!(found[0].1.len(), NOW_ROWS);
-        assert_eq!(items(1), [Item::Tab(1), Item::Bookmark("https://docs.test/".into())]);
-        assert_eq!(found[1].1[1].label, "Docs");
-        assert_eq!(items(2), [Item::Tab(3), Item::Tab(2)], "most recent first, without the active tab");
+        assert_eq!(items(0), [Item::Tab(3), Item::Tab(2), Item::Tab(1)], "most recent first, without the active tab");
+        assert_eq!(found[1].1.len(), NOW_ROWS);
+        assert_eq!(items(2), [Item::Bookmark("https://docs.test/".into())]);
+        assert_eq!(found[2].1[0].label, "Docs");
         assert_eq!(items(3), [Item::History("https://new.test/".into()), Item::History("https://old.test/".into())]);
         assert_eq!(found[4].1[0].item, Item::Command(Command::ReopenClosedTab));
         assert!(found[4].1.len() <= SECTION_ROWS);
@@ -800,7 +813,7 @@ mod tests {
         let history = [visit("https://c.test/", 4, 0)];
         let data = Data { tabs: &tabs, active: Some(1), bookmarks: &[], history: &history, now: 0 };
         let heads: Vec<Section> = sections(&State { private: true, ..State::default() }, |_| true, &data).into_iter().map(|(s, _)| s).collect();
-        assert_eq!(heads, [Section::Now, Section::QuickActions]);
+        assert_eq!(heads, [Section::Do, Section::QuickActions]);
     }
 
     #[test]
@@ -811,7 +824,7 @@ mod tests {
         assert_eq!(found[0].0, Section::QuickActions);
         assert!(found[0].1.iter().all(|e| !matches!(e.item, Item::Command(Command::Settings | Command::ReopenClosedTab | Command::Ask))));
         let blank = sections(&State { no_page: true, ..State::default() }, |_| true, &data);
-        assert!(blank.iter().all(|(s, _)| *s != Section::Now), "a blank new tab has no page to copy, bookmark, pin or read");
+        assert!(blank.iter().all(|(s, _)| *s != Section::Do), "a blank new tab has no page to copy, bookmark, pin or read");
         assert!(sectioned("  ") && !sectioned("a"));
     }
 

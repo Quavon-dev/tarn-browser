@@ -34,6 +34,14 @@
 /crates/app/src/extensions.rs @Quavon-dev/maintainers
 /mobile/deny.toml @Quavon-dev/maintainers
 /linux/deny.toml @Quavon-dev/maintainers
+/desktop/deny.toml @Quavon-dev/maintainers
+/desktop/Cargo.lock @Quavon-dev/maintainers
+/desktop/**/Cargo.toml @Quavon-dev/maintainers
+/desktop/rust-toolchain.toml @Quavon-dev/maintainers
+/desktop/scripts/ @Quavon-dev/maintainers
+/desktop/src/themes.rs @Quavon-dev/maintainers
+/desktop/src/themes/ @Quavon-dev/maintainers
+/desktop/src/extensions.rs @Quavon-dev/maintainers
 /nsh-shared/deny.toml @Quavon-dev/maintainers
 /LICENSE @Quavon-dev/maintainers
 /LICENSE-APP-STORE.md @Quavon-dev/maintainers

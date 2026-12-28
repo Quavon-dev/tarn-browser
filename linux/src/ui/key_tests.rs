@@ -72,10 +72,18 @@ static PASSED: Mutex<bool> = Mutex::new(false);
 
 fn run(scenario: Scenario) {
     SCENARIO.set(scenario).expect("one scenario a process");
-    crate::webview::display_tests::on_display_thread(|| {
-        nsh_platform_linux::run_app(nsh_platform_linux::AppSource::Rust(nsh_platform_linux::Root::of::<App>()), crate::app_options());
-        assert!(*PASSED.lock().unwrap(), "the scenario finished");
+    let (done, result) = std::sync::mpsc::channel();
+    // It never exits: WebKitGTK's run loop cleanup at thread exit can deadlock on a closing page.
+    std::thread::spawn(move || {
+        let ended = std::panic::catch_unwind(|| {
+            nsh_platform_linux::run_app(nsh_platform_linux::AppSource::Rust(nsh_platform_linux::Root::of::<App>()), crate::app_options());
+        });
+        done.send(ended.is_ok()).unwrap();
+        loop {
+            std::thread::park();
+        }
     });
+    assert!(result.recv().unwrap() && *PASSED.lock().unwrap(), "the scenario finished");
 }
 
 pub(super) fn start() {

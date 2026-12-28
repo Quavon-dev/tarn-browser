@@ -261,6 +261,7 @@ pub(crate) fn row(b: &Browser, typing: bool, cx: &mut Context<Browser>) -> Optio
 
 fn cell(id: impl Into<gpui::ElementId>, glyph: AnyElement, label: SharedString) -> gpui::Stateful<Div> {
     let radius = Theme::radius_tile();
+    let ink = if crate::themes::floating_start() { crate::float::start_ink() } else { Theme::muted() };
     let tile = div()
         .size(px(TILE))
         .flex_none()
@@ -270,7 +271,7 @@ fn cell(id: impl Into<gpui::ElementId>, glyph: AnyElement, label: SharedString) 
         .relative()
         .rounded(px(radius))
         .map(|d| ui::glass::control(d, radius))
-        .when(Theme::liquid().is_none(), |d| d.bg(Theme::surface()))
+        .when(!Theme::floats(), |d| d.bg(Theme::surface()))
         .border_1()
         .border_color(Theme::surface_edge())
         .child(hover_fill(radius))
@@ -285,7 +286,7 @@ fn cell(id: impl Into<gpui::ElementId>, glyph: AnyElement, label: SharedString) 
         .gap_1p5()
         .cursor_pointer()
         .child(tile)
-        .child(div().w_full().flex().justify_center().text_size(px(TEXT_SMALL)).text_color(Theme::muted()).child(div().min_w_0().flex_shrink().one_line(label)))
+        .child(div().w_full().flex().justify_center().text_size(px(TEXT_SMALL)).text_color(ink).child(div().min_w_0().flex_shrink().one_line(label)))
 }
 
 pub(crate) fn card(b: &Browser, window: &Window, cx: &mut Context<Browser>) -> Option<AnyElement> {

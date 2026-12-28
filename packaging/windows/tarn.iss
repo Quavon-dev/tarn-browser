@@ -69,8 +69,8 @@ Source: "tarn.ico"; DestDir: "{app}"; Flags: ignoreversion
 Name: "{autoprograms}\Tarn"; Filename: "{app}\tarn.exe"; IconFilename: "{app}\tarn.ico"
 
 [Registry]
-Root: HKCU; Subkey: "Software\Classes\.tarnspace"; ValueType: string; ValueName: ""; ValueData: "Tarn.Space"; Flags: uninsdeletevalue
-Root: HKCU; Subkey: "Software\Classes\.tarnspace\OpenWithProgids"; ValueType: string; ValueName: "Tarn.Space"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\.tarnspace"; ValueType: string; ValueName: ""; ValueData: "Tarn.Space"; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\Classes\.tarnspace\OpenWithProgids"; ValueType: string; ValueName: "Tarn.Space"; ValueData: ""; Flags: uninsdeletevalue uninsdeletekeyifempty
 Root: HKCU; Subkey: "Software\Classes\Tarn.Space"; ValueType: string; ValueName: ""; ValueData: "Tarn Space"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\Tarn.Space\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\tarn.ico"
 Root: HKCU; Subkey: "Software\Classes\Tarn.Space\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\tarn.exe"" --single-argument ""%1"""
@@ -93,29 +93,74 @@ begin
       Result := True;
 end;
 
-{ Restart Manager only sees processes holding files Setup replaces; this also finds a Tarn still shutting down. }
-function TarnRunning(const Dir: String): Boolean;
+{ `tarn.exe --mcp` relays for an agent and runs as long as the agent does, also without Tarn. }
+function IsRelay(const Exe: String; const CommandLine: Variant): Boolean;
 var
-  Path: String;
-  Locator, Service, Found: Variant;
+  Args: String;
 begin
   Result := False;
-  Path := AddBackslash(Dir) + 'tarn.exe';
+  if VarIsNull(CommandLine) then
+    exit;
+  Args := CommandLine;
+  if CompareText(Copy(Args, 1, Length(Exe) + 2), '"' + Exe + '"') = 0 then
+    Delete(Args, 1, Length(Exe) + 2)
+  else if CompareText(Copy(Args, 1, Length(Exe) + 1), Exe + ' ') = 0 then
+    Delete(Args, 1, Length(Exe))
+  else
+    exit;
+  Result := Trim(Args) = '--mcp';
+end;
+
+{ Restart Manager only sees processes holding files Setup replaces; this also finds a Tarn still shutting down.
+  Relays do not count, unless EndRelays: then they are ended and count until they are gone. }
+function TarnRunning(const Dir: String; const EndRelays: Boolean): Boolean;
+var
+  Exe, Path: String;
+  Locator, Service, Found, Process: Variant;
+  I: Integer;
+begin
+  Result := False;
+  Exe := AddBackslash(Dir) + 'tarn.exe';
+  Path := Exe;
   StringChangeEx(Path, '\', '\\', True);
   StringChangeEx(Path, '''', '\''', True);
   try
     Locator := CreateOleObject('WbemScripting.SWbemLocator');
     Service := Locator.ConnectServer('.', 'root\CIMV2');
-    Found := Service.ExecQuery('SELECT ProcessId FROM Win32_Process WHERE ExecutablePath = ''' + Path + '''');
-    Result := Found.Count > 0;
+    Found := Service.ExecQuery('SELECT * FROM Win32_Process WHERE ExecutablePath = ''' + Path + '''');
+    for I := 0 to Found.Count - 1 do
+    begin
+      Process := Found.ItemIndex(I);
+      if not IsRelay(Exe, Process.CommandLine) then
+        Result := True
+      else if EndRelays then
+      begin
+        Result := True;
+        Process.Terminate();
+      end;
+    end;
   except
     Log('Could not list processes: ' + GetExceptionMessage);
+  end;
+end;
+
+function RelaysEnded(const Dir: String): Boolean;
+var
+  I: Integer;
+begin
+  for I := 1 to 5 do
+  begin
+    Result := not TarnRunning(Dir, True);
+    if Result then
+      exit;
+    Sleep(1000);
   end;
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Waited: Integer;
+  Refuse: Boolean;
 begin
   { [InstallDelete] clears old runtime files by wildcard, so only Tarn's own folder may be used. }
   if CompareText(RemoveBackslashUnlessRoot(WizardDirValue), ExpandConstant('{localappdata}\Programs\Tarn')) <> 0 then
@@ -125,16 +170,21 @@ begin
   end;
   Result := '';
   Waited := 0;
-  while TarnRunning(WizardDirValue) and (Waited < 30) do
+  while TarnRunning(WizardDirValue, False) and (Waited < 30) do
   begin
     Sleep(1000);
     Waited := Waited + 1;
   end;
+  Refuse := TarnRunning(WizardDirValue, False);
+  if not Refuse then
+    Refuse := not RelaysEnded(WizardDirValue);
+  if Refuse then
+    Result := 'Quit Tarn, then install it again.';
 end;
 
 function InitializeUninstall: Boolean;
 begin
-  Result := not TarnRunning(ExpandConstant('{app}'));
+  Result := not TarnRunning(ExpandConstant('{app}'), False);
   if not Result then
     SuppressibleMsgBox('Quit Tarn, then uninstall it again.', mbError, MB_OK, IDOK);
 end;
@@ -146,6 +196,8 @@ begin
   Data := ExpandConstant('{localappdata}\Tarn');
   if (CurUninstallStep = usUninstall) and DirExists(Data) then
     DeleteData := SuppressibleMsgBox('Also delete your Tarn data (profiles, history, bookmarks, passwords, cookies and site data) in ' + Data + '?' + #13#10#13#10 + 'Choose No to keep it for a later install.', mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES;
+  if CurUninstallStep = usUninstall then
+    RelaysEnded(ExpandConstant('{app}'));
   if (CurUninstallStep = usPostUninstall) and DeleteData then
     DelTree(Data, True, True, True);
   { Make Default (crates/engine/src/host_windows.rs) registered Tarn as a browser for this user. }

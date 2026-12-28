@@ -4,15 +4,43 @@
 use std::cmp::Reverse;
 use std::collections::HashSet;
 use std::path::Path;
+use std::time::Duration;
 
 use store::{Bookmark, Download, HistoryEntry, Id, Store, Tab};
 
 use crate::command::fuzzy_score;
+use crate::space_share::plural;
 use crate::text::bounded_title;
 
 pub const HISTORY_LOAD: usize = 2000;
+pub(crate) const DAYS: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 pub const SECTION_ROWS: usize = 8;
 pub const LIST_ROWS: usize = 200;
+
+/// How long the downloads' button says that the last one is saved.
+pub const SAVED_FOR: Duration = Duration::from_millis(1300);
+
+/// What the ring around the downloads' button shows.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Ring {
+    /// Downloads run, this much of them saved, from 0 to 1.
+    Share(f32),
+    /// At least one that runs has not said how large it is.
+    Unknown,
+    /// The last one was saved a moment ago.
+    Saved,
+}
+
+/// The ring for the downloads that run, each with its saved and its whole size; `saved` is how long
+/// ago the last one that finished did.
+pub fn ring(running: impl IntoIterator<Item = (u64, Option<u64>)>, saved: Option<Duration>) -> Option<Ring> {
+    let mut running = running.into_iter().peekable();
+    if running.peek().is_none() {
+        return saved.filter(|ago| *ago < SAVED_FOR).map(|_| Ring::Saved);
+    }
+    let sum = running.try_fold((0u64, 0u64), |sum, (done, total)| Some((sum.0.saturating_add(done), sum.1.saturating_add(total?))));
+    Some(sum.filter(|(_, total)| *total > 0).map_or(Ring::Unknown, |(done, total)| Ring::Share((done as f64 / total as f64).min(1.0) as f32)))
+}
 
 pub fn matches(query: &str, title: &str, url: &str) -> bool {
     query.is_empty() || fuzzy_score(query, &format!("{title} {url}")).is_some()
@@ -56,13 +84,26 @@ impl HistoryRange {
     }
 }
 
+/// The Back and Forward lists kept for the profile's tabs tell no time, so any range drops them all.
 pub fn clear_history(store: &Store, profile_id: Id, range: HistoryRange, now: i64) -> Result<(), store::Error> {
+    store.clear_interaction_states(profile_id)?;
     match range {
         HistoryRange::LastHour => store.delete_history_since(profile_id, now - 3_600_000)?,
         HistoryRange::Today => store.delete_history_since(profile_id, store.local_day_start(now)?)?,
         HistoryRange::All => return store.clear_history(profile_id),
     }
     forget_unvisited_sites(store, profile_id)
+}
+
+/// Forgets the visits to one address, and the stored Back lists of the profile's tabs it is in.
+pub fn remove_visit(store: &Store, profile_id: Id, url: &str) -> Result<(), store::Error> {
+    store.delete_history_url(profile_id, url)?;
+    for (tab, state) in store.interaction_states(profile_id)? {
+        if crate::tabs::holds_address(&state, url) {
+            store.set_interaction_state(tab, None)?;
+        }
+    }
+    Ok(())
 }
 
 /// Drops the site icons and Shield site counts of hosts the profile's history no longer has.
@@ -108,6 +149,34 @@ pub fn history_day(visited_at: i64, (today, yesterday): (i64, i64)) -> &'static 
     }
 }
 
+/// When something under a `history_day` heading was: its local time today and yesterday, the weekday
+/// within a week, else the date.
+pub fn when(store: &Store, ms: i64, (today, yesterday): (i64, i64)) -> String {
+    if ms >= yesterday {
+        return store.local_clock(ms).unwrap_or_default();
+    }
+    let day = store.local_date(ms).unwrap_or_else(|_| crate::shield_card::date(ms));
+    match crate::shield_card::weekday(&day) {
+        Some(weekday) if today - ms < 6 * 86_400_000 => DAYS[weekday].into(),
+        _ => crate::shield_card::long_date(&day),
+    }
+}
+
+/// How long the `rest` of a download takes at the pace of the `moved` bytes that came in `over`;
+/// nothing until the pace is worth a guess.
+pub fn time_left(rest: u64, moved: u64, over: Duration) -> Option<String> {
+    if moved == 0 || over < Duration::from_secs(3) {
+        return None;
+    }
+    let minutes = rest as f64 * over.as_secs_f64() / moved as f64 / 60.;
+    Some(match minutes {
+        m if m < 0.75 => "less than a minute left".into(),
+        m if m < 90. => format!("about {} left", plural(m.round() as usize, "minute")),
+        m if m < 48. * 60. => format!("about {} left", plural((m / 60.).round() as usize, "hour")),
+        _ => "more than two days left".into(),
+    })
+}
+
 pub fn download_name(download: &Download) -> String {
     bounded_title(&Path::new(&download.path).file_name().map(|n| n.to_string_lossy()).unwrap_or_default())
 }
@@ -118,6 +187,38 @@ pub const MISSING: &str = "Missing · moved or deleted";
 /// Whether `download` finished but its file is gone, so it has nothing to reveal or open.
 pub fn download_missing(download: &Download) -> bool {
     download.state.starts_with("finished") && !std::fs::metadata(&download.path).is_ok_and(|m| m.is_file())
+}
+
+/// The line under a saved download's name and whether it warns: how it ended, else its `size` (or
+/// its type while the size is unknown) and the site it came from.
+pub fn download_note(d: &Download, size: Option<u64>) -> (String, bool) {
+    match d.state.as_str() {
+        "failed" => ("Failed".into(), true),
+        "cancelled" => ("Cancelled".into(), false),
+        "finished-unquarantined" => ("Not marked as downloaded · open only if you trust it".into(), true),
+        _ => {
+            let kind = || Path::new(&d.path).extension().map_or_else(|| "File".into(), |e| bounded_title(&e.to_string_lossy().to_lowercase()));
+            let what = size.map_or_else(kind, file_size);
+            (crate::command::host_of(&d.url).into_iter().fold(what, |line, host| format!("{line} · {host}")), false)
+        }
+    }
+}
+
+/// The warning under a finished download whose type can run code, which its toast gave as well.
+pub fn code_note(d: &Download) -> Option<String> {
+    (d.state == "finished" && engine::downloads::is_dangerous(&d.path)).then(|| {
+        let site = crate::command::host_of(&d.url).unwrap_or_else(|| "the site it came from".into());
+        format!("This file can run code. Open it only if you trust {site}.")
+    })
+}
+
+/// How much of a running download is saved.
+pub fn transfer_note(done: u64, total: Option<u64>, paused: bool) -> String {
+    let size = match total {
+        Some(total) => format!("{} of {}", file_size(done), file_size(total)),
+        None => file_size(done),
+    };
+    if paused { format!("Paused · {size}") } else { size }
 }
 
 pub fn downloads<'a>(downloads: &'a [Download], query: &'a str) -> impl Iterator<Item = &'a Download> {
@@ -215,6 +316,25 @@ pub fn file_size(bytes: u64) -> String {
     }
 }
 
+/// The address Try Again loads a failed download from, where it kept one (`engine::downloads::retry_url`).
+pub fn retry(download: &Download) -> Option<url::Url> {
+    (download.state == "failed").then(|| engine::downloads::retry_url("GET", url::Url::parse(&download.url).ok().as_ref())).flatten()
+}
+
+/// The space store whose sign-ins a failed download may be tried again with, none for the profile's
+/// own, or why it may not: never those of another space. `from` is the store it came from as far as
+/// this run knows, and `spaces` are the stores the profile's spaces keep now.
+pub fn retry_store(from: Option<&Option<String>>, spaces: &[String]) -> Result<Option<String>, &'static str> {
+    match from {
+        Some(Some(store)) if !spaces.contains(store) => {
+            Err("This download cannot be tried again: the sign-ins of the space it came from were deleted. Start it from its page.")
+        }
+        Some(store) => Ok(store.clone()),
+        None if spaces.is_empty() => Ok(None),
+        None => Err("Tarn does not know any more which space's sign-ins this download used, so it was not tried again. Start it from its page."),
+    }
+}
+
 /// Whether a download's row can be dragged out as a file: it finished with its quarantine mark
 /// (so the file is as safe to hand on as to open) and `size`, the file's size as last checked,
 /// says the file is still there.
@@ -252,6 +372,45 @@ pub fn footer_hints<'a>(remove_key: &'a str, row: Option<RowKind>, query: &str) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_download_is_tried_again_only_with_the_sign_ins_it_came_with() {
+        let (own, spaces) = (Some("a".to_owned()), ["a".to_owned(), "b".to_owned()]);
+        assert_eq!(retry_store(Some(&own), &spaces), Ok(own.clone()));
+        assert_eq!(retry_store(Some(&None), &spaces), Ok(None));
+        assert_eq!(retry_store(None, &[]), Ok(None), "only one store it can have come from");
+        assert!(retry_store(None, &spaces).is_err(), "it failed in an earlier run");
+        assert!(retry_store(Some(&own), &spaces[1..]).is_err() && retry_store(Some(&own), &[]).is_err(), "its sign-ins are gone");
+    }
+
+    #[test]
+    fn the_ring_shows_a_share_only_when_every_size_is_known() {
+        let just = Some(Duration::from_millis(200));
+        assert_eq!(ring([], None), None);
+        assert_eq!(ring([], just), Some(Ring::Saved));
+        assert_eq!(ring([], Some(SAVED_FOR)), None);
+        assert_eq!(ring([(1, Some(4))], just), Some(Ring::Share(0.25)), "a running one comes first");
+        assert_eq!(ring([(25, Some(100)), (75, Some(100))], None), Some(Ring::Share(0.5)));
+        assert_eq!(ring([(25, Some(100)), (75, None)], None), Some(Ring::Unknown));
+        assert_eq!(ring([(0, Some(0))], None), Some(Ring::Unknown));
+        assert_eq!(ring([(9, Some(4))], None), Some(Ring::Share(1.0)), "more than the server said");
+        assert_eq!(ring([(u64::MAX, Some(u64::MAX)), (1, Some(1))], None), Some(Ring::Share(1.0)));
+    }
+
+    #[test]
+    fn a_finished_file_that_can_run_code_says_so_and_names_its_site() {
+        let of = |name: &str, state: &str, url: &str| {
+            let (path, state, url) = (format!("/tmp/{name}"), state.into(), url.into());
+            code_note(&Download { id: 1, url, path, state, started_at: 0 })
+        };
+        let site = "https://files.test/x";
+        assert_eq!(of("tool.dmg", "finished", site).as_deref(), Some("This file can run code. Open it only if you trust files.test."));
+        assert!(of("photo.jpg.app", "finished", "").is_some_and(|n| n.ends_with("trust the site it came from.")));
+        assert_eq!(of("photo.jpg", "finished", site), None);
+        for state in ["failed", "cancelled", "finished-unquarantined"] {
+            assert_eq!(of("tool.dmg", state, site), None, "{state} has a line of its own");
+        }
+    }
 
     #[test]
     fn only_a_finished_download_with_its_file_is_dragged_out() {
@@ -322,6 +481,50 @@ mod tests {
     }
 
     #[test]
+    fn clearing_history_forgets_what_tabs_of_the_profile_keep_of_theirs() {
+        let store = Store::open_in_memory().unwrap();
+        let tab = |name: &str| {
+            let profile = store.create_profile(name, &format!("6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a{}", name), false).unwrap();
+            let space = store.create_space(profile.id, "Home", "").unwrap();
+            let tab = store.create_tab(space.id, store::TabKind::Ephemeral, None, "https://a.test/", "").unwrap();
+            store.set_interaction_state(tab.id, Some(b"state")).unwrap();
+            (profile.id, tab.id)
+        };
+        for range in HistoryRange::ALL {
+            let n = 10 + range as usize * 2;
+            let ((profile, own), (_, other)) = (tab(&n.to_string()), tab(&(n + 1).to_string()));
+            clear_history(&store, profile, range, 0).unwrap();
+            assert_eq!(store.interaction_state(own).unwrap(), None, "{range:?}");
+            assert!(store.interaction_state(other).unwrap().is_some(), "another profile's");
+        }
+    }
+
+    #[test]
+    fn a_removed_address_leaves_no_stored_back_list_behind() {
+        let store = Store::open_in_memory().unwrap();
+        let tab = |name: &str| {
+            let profile = store.create_profile(name, name, false).unwrap().id;
+            let space = store.create_space(profile, "S", "").unwrap().id;
+            (profile, space)
+        };
+        let ((p, space), (_, elsewhere)) = (tab("P"), tab("Q"));
+        let held = |space, state: &[u8]| {
+            let id = store.create_tab(space, store::TabKind::Ephemeral, None, "https://now.test/", "").unwrap().id;
+            store.set_interaction_state(id, Some(state)).unwrap();
+            id
+        };
+        let state = b"bplist00\x5f\x10\x1ahttps://gone.test/page?q=%7Cx\x08";
+        let (with, without, other) = (held(space, state), held(space, b"bplist00 https://kept.test/"), held(elsewhere, state));
+        for url in ["https://gone.test/page?q=|x", "https://kept.test/b"] {
+            store.add_history(p, url, "", 1, false).unwrap();
+        }
+        remove_visit(&store, p, "https://gone.test/page?q=|x").unwrap();
+        assert_eq!(store.history(p, 10).unwrap().into_iter().map(|h| h.url).collect::<Vec<_>>(), ["https://kept.test/b"]);
+        let kept = |id| store.interaction_state(id).unwrap().is_some();
+        assert_eq!((kept(with), kept(without), kept(other)), (false, true, true), "another profile's stays");
+    }
+
+    #[test]
     fn clear_history_removes_the_chosen_range_only() {
         let store = Store::open_in_memory().unwrap();
         let p = store.create_profile("P", "u", false).unwrap().id;
@@ -373,6 +576,33 @@ mod tests {
             [history_day(250, starts), history_day(200, starts), history_day(150, starts), history_day(99, starts)],
             ["Today", "Today", "Yesterday", "Earlier"]
         );
+    }
+
+    #[test]
+    fn only_a_failed_download_that_kept_its_address_can_be_tried_again() {
+        let failed = Download { state: "failed".into(), ..download(1, "/d/a.zip") };
+        assert_eq!(retry(&failed).map(String::from).as_deref(), Some("https://files.test/1"));
+        assert_eq!(retry(&Download { url: String::new(), ..failed.clone() }), None);
+        assert_eq!(retry(&Download { url: "a.zip".into(), ..failed.clone() }), None, "a client that lists the name there");
+        assert_eq!(retry(&Download { state: "cancelled".into(), ..failed }), None);
+        assert_eq!(retry(&download(2, "/d/b.zip")), None);
+    }
+
+    #[test]
+    fn a_download_says_when_it_was_and_how_long_it_still_takes() {
+        let store = Store::open_in_memory().unwrap();
+        let noon = 1_766_664_000_000;
+        let days = day_starts(&store, noon);
+        assert_eq!(when(&store, noon, days), store.local_clock(noon).unwrap());
+        assert_eq!(when(&store, days.1, days), "00:00");
+        assert_eq!(when(&store, days.1 - 1, days), "Tuesday", "two days before Thursday, 25 December 2025");
+        assert_eq!(when(&store, days.0 - 8 * 86_400_000, days), crate::shield_card::long_date("2025-12-17"));
+        let over = Duration::from_secs(10);
+        assert_eq!(time_left(600, 100, over).as_deref(), Some("about 1 minute left"));
+        assert_eq!(time_left(100, 100, over).as_deref(), Some("less than a minute left"));
+        assert_eq!(time_left(72_000, 100, over).as_deref(), Some("about 2 hours left"));
+        assert_eq!(time_left(u64::MAX, 1, over).as_deref(), Some("more than two days left"));
+        assert_eq!((time_left(600, 0, over), time_left(600, 100, Duration::from_secs(1))), (None, None));
     }
 
     #[test]

@@ -13,7 +13,6 @@ mod input;
 mod memory;
 mod shortcuts;
 mod snapshot;
-mod speech;
 mod ui;
 mod webview;
 
@@ -22,6 +21,7 @@ use std::rc::Rc;
 use tarn_nsh_shared::controls::{Density, set_density};
 use tarn_nsh_shared::{icons, theme};
 
+use nsh_core::prelude::{Owner, spawn};
 use nsh_platform_linux as platform;
 use nsh_platform_linux::{ComponentContext, Components, NativeComponent};
 
@@ -56,15 +56,16 @@ fn main() -> impl std::process::Termination {
         eprintln!("tarn: cannot create {}: {e}", root.display());
     }
     let code = platform::run_app(platform::AppSource::Rust(platform::Root::of::<ui::App>()), app_options());
-    speech::stop();
+    ui::VOICE.stop();
     code
 }
 
 fn app_options() -> platform::AppOptions {
     let root = data::root();
+    tarn_webkit::host::set_spawn(|future| Owner::detached().run(|| drop(spawn(future))));
     let components = Components::default();
     components.register(webview::NAME, Rc::new(|context: ComponentContext| -> Box<dyn NativeComponent> { Box::new(webview::TarnWebView::new(context)) }));
-    components.register(webview::browse::SLOT, Rc::new(|_: ComponentContext| -> Box<dyn NativeComponent> { Box::<webview::browse::Slot>::default() }));
+    components.register(webview::browse::SLOT, Rc::new(|_: ComponentContext| -> Box<dyn NativeComponent> { Box::<webview::Slot>::default() }));
     components.register(
         extensions::popup::NAME,
         Rc::new(|context: ComponentContext| -> Box<dyn NativeComponent> { Box::new(extensions::popup::Popup::new(context)) }),

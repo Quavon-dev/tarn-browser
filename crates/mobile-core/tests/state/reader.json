@@ -1,0 +1,55 @@
+{
+  "article": {
+    "blocks": [
+      {
+        "heading": true,
+        "text": "One"
+      },
+      {
+        "heading": false,
+        "text": "Two"
+      }
+    ],
+    "byline": "A. Writer",
+    "title": "Alpha"
+  },
+  "id": "reader",
+  "larger": {
+    "call": {
+      "act": "textSize",
+      "do": "panelAct",
+      "step": 1
+    },
+    "enabled": true,
+    "glyph": "",
+    "label": "Larger Text"
+  },
+  "save": {
+    "call": {
+      "do": "later"
+    },
+    "glyph": "bookmark",
+    "label": "Save for Later"
+  },
+  "size": 0,
+  "smaller": {
+    "call": {
+      "act": "textSize",
+      "do": "panelAct",
+      "step": -1
+    },
+    "enabled": true,
+    "glyph": "",
+    "label": "Smaller Text"
+  },
+  "speech": [
+    {
+      "call": {
+        "act": "speak",
+        "do": "panelAct"
+      },
+      "glyph": "",
+      "label": "Read Aloud"
+    }
+  ]
+}

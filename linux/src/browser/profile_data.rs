@@ -8,12 +8,7 @@ use store::Id;
 
 use super::{Browser, Notice};
 use crate::data::StoreKey;
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Wipe {
-    pub key: StoreKey,
-    pub remove: Option<String>,
-}
+pub use tarn_webkit::data::Wipe;
 
 impl Browser {
     fn on(&self, key: TabKey, private: bool, profile: Id, host: Option<&str>) -> bool {

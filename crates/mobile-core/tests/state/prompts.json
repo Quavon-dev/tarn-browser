@@ -1,0 +1,47 @@
+{
+  "card": {
+    "alarms": false,
+    "buttons": [
+      {
+        "call": {
+          "accept": false,
+          "do": "answer",
+          "id": "prompt:n1:7"
+        },
+        "label": "Don’t Allow",
+        "main": false,
+        "waits": 0
+      },
+      {
+        "call": {
+          "accept": true,
+          "do": "answer",
+          "id": "prompt:n1:7"
+        },
+        "label": "Allow",
+        "main": true,
+        "waits": 700
+      }
+    ],
+    "fields": [],
+    "glyph": "camera",
+    "id": "prompt:n1:7",
+    "kind": "camera",
+    "lasts": true,
+    "lines": [
+      {
+        "style": "text",
+        "text": "The site sees your camera while this tab uses it."
+      }
+    ],
+    "site": "https://a.test",
+    "spoken": "Use your camera?\nhttps://a.test\nThe site sees your camera while this tab uses it.",
+    "tint": "accent",
+    "title": "Use your camera?"
+  },
+  "covered": "Another app is drawn over Tarn. Close it to allow this.",
+  "held": [],
+  "notice": null,
+  "sheet": null,
+  "waiting": "Available in a moment, so you can read the question first."
+}

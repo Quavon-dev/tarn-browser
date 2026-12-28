@@ -11,16 +11,17 @@ foundation-models = ["engine/foundation-models"]
 translation = ["engine/translation"]
 
 [dependencies]
+ai.workspace = true
 browser-core.workspace = true
 devkit.workspace = true
 engine.workspace = true
+mobile-core.workspace = true
 shield.workspace = true
 serde_json.workspace = true
 url.workspace = true
 uuid.workspace = true
 
 [target.'cfg(target_os = "ios")'.dependencies]
-nsh-platform-ios.workspace = true
 block2 = "=0.6.2"
 objc2 = "0.6.5"
 objc2-core-foundation = "0.3.2"

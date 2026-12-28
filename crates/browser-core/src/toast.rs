@@ -3,6 +3,11 @@
 
 use std::time::{Duration, Instant};
 
+/// How long a passing message shows, the same on every client.
+pub const TOAST_TIME: Duration = Duration::from_secs(5);
+/// One with a button stays longer, so there is time to reach it.
+pub const ACTION_TIME: Duration = Duration::from_secs(10);
+
 /// How a toast reads, which sets its icon and tint on every client.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tone {
@@ -57,6 +62,15 @@ pub fn reading_list(saved: bool) -> (Tone, &'static str) {
     if saved { (Tone::Success, "Saved to Reading List") } else { (Tone::Warning, "Could not save to Reading List") }
 }
 
+/// The toast after copying a link, `removed` tracking parameters shorter.
+pub fn link_copied(removed: i64) -> String {
+    match removed {
+        0 => "Link copied".to_owned(),
+        1 => "Link copied, 1 tracking parameter removed".to_owned(),
+        n => format!("Link copied, {n} tracking parameters removed"),
+    }
+}
+
 /// The toast after closing tabs: a whole group, or `count` tabs.
 pub fn closed(group: bool, count: usize) -> String {
     match (group, count) {
@@ -75,6 +89,11 @@ pub fn download(name: &str, result: Result<(bool, bool), &str>, mark: &str) -> (
         Ok((true, false)) => (Tone::Success, format!("Downloaded “{name}”")),
         Err(message) => (Tone::Warning, format!("Download failed: {message}")),
     }
+}
+
+/// The toast for a download that started saving.
+pub fn started(name: &str) -> (Tone, String) {
+    (Tone::Info, format!("Downloading “{}”…", crate::text::bounded_title(name)))
 }
 
 /// The toast for a download that finished, `quarantined` or not: a warning when `mark` could not be
@@ -127,6 +146,10 @@ impl<T> Queue<T> {
         self.0.clear();
     }
 
+    pub fn iter_mut(&mut self) -> std::slice::IterMut<'_, T> {
+        self.0.iter_mut()
+    }
+
     pub fn iter(&self) -> std::slice::Iter<'_, T> {
         self.0.iter()
     }
@@ -135,6 +158,13 @@ impl<T> Queue<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_copied_link_says_what_was_taken_out() {
+        assert_eq!(link_copied(0), "Link copied");
+        assert_eq!(link_copied(1), "Link copied, 1 tracking parameter removed");
+        assert_eq!(link_copied(3), "Link copied, 3 tracking parameters removed");
+    }
 
     #[test]
     fn a_harmless_notice_never_replaces_a_warning() {
@@ -148,6 +178,11 @@ mod tests {
         assert!(queue.iter().eq(&["!unquarantined", "saved c"]));
         queue.push("!failed", warns);
         assert!(queue.iter().eq(&["!unquarantined", "!failed"]));
+    }
+
+    #[test]
+    fn a_started_download_is_named() {
+        assert_eq!(started("report.pdf"), (Tone::Info, "Downloading “report.pdf”…".to_owned()));
     }
 
     #[test]

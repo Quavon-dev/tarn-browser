@@ -1,35 +1,48 @@
-# Mobile apps: iOS and Android on Native Shell
+# Mobile apps: iOS and Android
 
-Status: in progress (nsh-plan P3/P4). This builds on `docs/nsh-plan.md` (decisions and P0 results) and
+Status: in progress (nsh-plan P3/P4 for iOS). iOS runs on Native Shell (NSH), Android on a native Kotlin and
+Compose shell; both sit on `crates/mobile-core`. A native SwiftUI app for iPhone and iPad (`mobile/ios/Tarn`) over the same
+commands as Android is being built and does not ship yet (`docs/port-backlog.md`). This builds on `docs/nsh-plan.md` (decisions and P0 results) and
 `docs/shared-core.md` (web-view contract, `browser-core`). macOS and Windows code is not changed by this work.
 
 ## 1. Layout
 
 ```
 mobile/                       own Cargo workspace (NSH stays out of the root workspace and Cargo.lock)
-  app/                        crate `tarn-mobile`: the NSH Rust app (phone and tablet), nsh.json; theme, icons
-                              and controls come from `../nsh-shared` (crate `tarn-nsh-shared`)
+  app/                        crate `tarn-mobile`: the NSH Rust app for iOS (phone and tablet), nsh.json; theme,
+                              icons and controls come from `../nsh-shared` (crate `tarn-nsh-shared`)
   ios/                        crate `tarn-mobile-ios`: `tarn.webview` for iOS (WKWebView, objc2) and
                               `WebsiteData` for iOS (WKWebsiteDataStore per profile, nonPersistent)
-  android/                    Gradle host app embedding the Rust app (`NshView.runRustApp`), the Java
-                              `tarn.webview` component, and crate `tarn-mobile-android` (JNI: policy,
-                              Shield verdicts, `WebsiteData` for Android)
+  android/host/               Gradle app: the Compose shell in Kotlin and, in Java, the activities, the web
+                              views (`TarnWebView` behind `PageHost`) and the platform services
+  android/rust/               crate `tarn-mobile-android`, built as `libtarn.so`: the shell's `mobile_core`
+                              session and the web views' policy and Shield verdicts over JNI, `WebsiteData`
+                              for Android
 ```
 
-`tarn-mobile` depends on `browser-core`, `store`, `shield`, `engine` (platform-neutral modules) by path. It
-picks the data type per target in `app/src/data.rs` (`tarn_mobile_ios::Data`, `tarn_mobile_android::Data`, and
-the in-memory `data::Memory` for host tests). Everything platform-specific the shell needs sits behind the
-`data::Platform` trait implemented for those three types: `store_id()` (the `profile` prop), `data_dir()` (Android:
-`files/`, or `private/<session>/files/` in the private process), `private_process()`, and
-`open_private_space()` / `close_private_space()` (Android: hand off to the `:private` process; iOS: `None`, the
-shell switches spaces in place). The rest of the shell and UI is one code path. The iOS component is registered
-with `#[native_components(ios)]` in `app/src/lib.rs`; on Android the host app registers it
-(`ShellActivity.registerComponent`). Build: `cd mobile/app && nsh package --target ios-simulator`,
-`mobile/android/build.sh`; tests: `cd mobile && cargo test`.
+`crates/mobile-core` holds the browser logic both shells share. What it needs from a platform sits behind its
+`Platform` trait: `store_id()` (the `profile` prop), `data_dir()` (Android: `files/`, or
+`private/<session>/files/` in the private process), `private_process()`, and `open_private_space()` /
+`close_private_space()` (Android: hand off to the `:private` process; iOS: `None`, the shell switches spaces in
+place). `tarn-mobile` implements it for iOS and, in memory, for host tests (`app/src/data.rs`), and registers the
+iOS component with `#[native_components(ios)]` in `app/src/lib.rs`.
+
+**Android.** The Kotlin shell decides nothing. `mobile_core::session` hands it the browser's state in parts
+(JSON, each with a golden file in `crates/mobile-core/tests/state/`) and takes commands, all on the main thread;
+the same answer lists the web views that should exist with their props, `level` and `profile` before `load`, and
+`Pages` carries that out. Three rules follow from what Android itself keeps: no title, address or typed text goes
+into saved instance state (`ShellActivity` empties it, and nothing uses `rememberSaveable`), because the system
+stores that outside Tarn's folder and the private session's; every text field sits in `NoLearning`, which asks the
+keyboard to learn nothing; and AndroidX's emoji initializer is removed from the manifest, because it would ask
+Google Play services for a font. What the shell does not draw yet is listed in `docs/port-backlog.md`.
+
+Build: `cd mobile/app && nsh package --target ios-simulator`, `mobile/android/build.sh`; tests:
+`cd mobile && cargo test`, `mobile/android/gradle.sh testDebugUnitTest`.
 
 ## 2. The `tarn.webview` component (contract v3)
 
-One contract for iOS, Android and Linux (`linux/src/webview/`); the pure policy all three share is
+One contract for iOS, Android (`TarnWebView`, whose props, commands and events `PageHost` carries) and Linux
+(`linux/webkit`); the pure policy all three share is
 `engine::view_policy` (site levels with `"*"`, bursts, the zoom range, the Linux navigation verdict). One component per tab. Every policy decision is made inside the component, synchronously: `engine::nav_policy`
 (`decide`, `level_action`) for main-frame navigations and new windows, and Shield's rules
 (`WKContentRuleList` on iOS, `engine::content_rules` or `shield::matcher` on Android) for requests. Events
@@ -44,13 +57,15 @@ after the device owner's check, and there is no remote debugging.
 | prop | `level` | `standard` / `strict` / `lockdown` | Shield level the view is built at (site overrides come as `levels`) |
 | prop | `levels` | object host→level | Per-site overrides, so the component can apply `level_action` itself; the key `"*"` is the profile's own level, used for hosts without an entry (`level` when it is absent). An unknown level counts as Lockdown |
 | prop | `lists` | array of `ads`, `trackers`, `cosmetic`, `malware`, `annoyances` | The switched-on filter-list groups (`shield::groups`) |
-| prop | `filtered` | bool | False when the user paused ad, tracker and cookie-banner blocking on the site of the shell's last load: the view is built without the groups `shield::groups::pausable` names, and a shell load whose site differs gets `blocked` `rebuild` (`nav_policy::level_action`). Linux only so far |
-| prop | `blocking` | `{paused, exceptions, popups, sets}` | The profile's per-site choices for `browser_core::site::site`: paused hosts, malware hosts let through with Visit Anyway (in memory), pop-up rules by origin (`allow` / `block`) and the switched-on domain-set categories (`malware`, `adult`, `popups`), whose sets the component reads from the installed bundle. Linux only so far; iOS and Android ignore the prop and judge each site with the domain sets of the switched-on categories the shell installs from the bundle, with no paused sites, pop-up rules or exceptions |
-| prop | `load` | `{url, seq, opener?}` | A shell load (typed, restored, new tab); a new `seq` loads again even for the same URL. `opener` is the committed URL of the tab that emitted `popup`: the load is then judged as a popup from that page (`nav_policy` source `Popup`, private network checked against the opener, redirects before commit too) |
+| prop | `filtered` | bool | False when the user paused ad, tracker and cookie-banner blocking on the site of the shell's last load: the view is built without the groups `shield::groups::pausable` names, and a shell load whose site differs gets `blocked` `rebuild` (`nav_policy::level_action`). Linux only; iOS detaches those groups itself on a site `blocking` pauses and attaches them again before a load of any other |
+| prop | `blocking` | `{paused, exceptions, popups, sets}` | The profile's per-site choices for `browser_core::site::site`: paused hosts, malware hosts let through with Visit Anyway (in memory), pop-up rules by origin (`allow` / `block`) and the switched-on domain-set categories (`malware`, `adult`, `popups`), whose sets the component reads from the installed bundle. Linux reads all of it, iOS all but `sets`: it judges each site with the domain sets of the switched-on categories the shell installs from the bundle. Android reads `paused` and `popups` and takes the exceptions from `siteExceptions`, with the same sets. A paused site is known by its page, so requests of its service workers, which name none, stay blocked; WebView does not say which frame opens a window, so `allow` counts as the default there and `block` refuses every window of the page |
+| prop | `load` | `{url, seq, opener?, anyway?}` | A shell load (typed, restored, new tab); a new `seq` loads again even for the same URL. `opener` is the committed URL of the tab that emitted `popup`: the load is then judged as a popup from that page (`nav_policy` source `Popup`, private network checked against the opener, redirects before commit too). `anyway` marks the load Open Anyway starts: the user's own on that address's host, a page's link from its first redirect to another host on (`nav_policy::OpenedAnyway`) |
+| prop | `covered` | number | How many points of the page's bottom lie under Tarn's floating bar: the page runs on beneath it while its content, scroll bars and fixed footers stay clear (`obscuredContentInsets`). iOS 26 and later only |
 | prop | `active` | bool | Foreground tab; background views may be suspended |
 | prop | `browse` | bool | A hidden view: Browse for Me's (S40) or the live clips' (S35). The component refuses, before the request, every main-frame navigation and redirect hop that `browser_core::browse::Browse::may_load` refuses with the site's level from `levels` (not http(s), credentials in the URL, a local or home-network target, a site at Lockdown), with `blocked` `nav_policy`; iOS in `decidePolicyForNavigationAction`, Android in `shouldOverrideUrlLoading` and the main-frame `shouldInterceptRequest`. It refuses every download before anything is written (iOS cancels the navigation or response, Android's download listener returns) and never carries another view's download events. Default false |
 | prop | `burstsOf` | string | The `tab` of the opener a popup tab came from: the view shares that tab's prompt and popup limits (S23). Linux only so far; iOS and Android still need it |
 | command | `back`, `forward`, `reload`, `stop` | none | |
+| command | `pageBefore` | none | Android only: the user left a warning. Where the view was built for another Shield level and has no page yet, it loads the page before again; otherwise nothing. iOS needs none: after its `emptied` the shell loads that page |
 | command | `readHistory` | `{back}` | Answered by `historyList` with the back (`true`) or forward list, read now and not kept (`browser_core::page_history`). iOS: `backForwardList`; Android: `copyBackForwardList` |
 | command | `goToHistory` | `{offset, url}` | Goes to the entry `offset` away as Back does, only while it still holds `url` (`page_history::go_args`). iOS: `goToBackForwardListItem:`; Android: the same checks as Back, then `goBackOrForward` |
 | command | `find` | `{text, backwards}` | Emits `found` |
@@ -60,23 +75,27 @@ after the device owner's check, and there is no remote debugging.
 | prop | `splitLinks` | bool | Whether a link's long-press menu offers Open Link in Split View next to Open Link in New Tab (both take the pop-up checks of `popup`): true while the layout is wide enough for splits. iOS adds both to WebKit's menu (`webView:contextMenuConfigurationForElement:completionHandler:`), Android shows them as the WebView's context menu. Default false |
 | command | `answer` | `{id, accept, text?, user?, password?, silence?}` | Answers a `prompt`; an unanswered prompt is declined when the component is destroyed. `silence: true` ("Block requests from this page") declines it and every other pending prompt, and the page's later dialogs and permission requests, until its next navigation (S23). Linux only so far; iOS and Android still need it |
 | command | `zoom` | `{factor}` | 0.5 to 3.0 (`engine::view_policy::zoom_factor`); 1.0 is the page's own size |
-| event | `committed` | `{url, title, canGoBack, canGoForward}` | Main frame committed |
+| event | `committed` | `{url, title, canGoBack, canGoForward, sameDocument?, loading?}` | Main frame committed. `sameDocument` is true for a move within the page. `loading` is true while a later load is still under way (Android): the tab names the page on screen and stays loading |
 | event | `finished` | `{url, title, canGoBack, canGoForward}` | Load finished |
+| event | `tone` | `{rgb}` | The page's own background colour as WebKit reports it (`underPageBackgroundColor`), on Android `engine::page_scripts::PAGE_COLOR`, once the page shows and once it has loaded, or null (JavaScript off): picks light or dark for the chrome over the page and fills the strip behind the status bar |
 | event | `title` | `{title}` | Title changed (pages often set it after `finished`) |
 | event | `failed` | `{url, message, domain?, code?}` | Load failed (not for cancellations). iOS adds the error's `domain` and `code`, Linux its `GError` `domain`; Android WebView names the net error in `message`. `browser_core::https_page::Failure::from_event` reads them |
-| event | `blocked` | `{url, reason, popup?, user?}` | `nav_policy`, `https_only` (`user` true for the user's own main-frame navigation: a shell load, a history step, or a link with a gesture where the engine reports one; that one gets the HTTPS page, any other a notice), `local_network` (S10 refused a main-frame navigation of this tab into the local network; with `listed` `popups`, the only reasons that may offer Open Anyway), `shield` (any other Shield block of the tab's own navigation: rules, filter lists; a blocked subresource or frame inside the page sends no event), `rebuild` (the level needs a new view) or `listed` (`nav_policy::gate` stopped it before the request; adds `category`; on Linux `malware` and `adult` get the shell's warning page, on iOS and Android a notice that says why, and `popups` a notice that offers to open it). `popup` is true when the page's pop-up was refused, also when iOS and Android refuse a page's window onto a listed site (`nav_policy::popup_allowed`) before a tab opens; the opener keeps loading and gets no Open Anyway |
-| event | `external` | `{url, origin}` | Another app's scheme; the shell asks before handing it off. `origin` is the page that asked, empty for the shell's own loads |
+| event | `blocked` | `{url, reason, popup?, user?}` | `nav_policy`, `https_only` (`user` true for the user's own main-frame navigation: a shell load, a history step, or a link with a gesture where the engine reports one; that one gets the HTTPS page, any other a notice), `local_network` (S10 refused a main-frame navigation of this tab into the local network; with `listed` `popups`, the only reasons that may offer Open Anyway), `shield` (any other Shield block of the tab's own navigation: rules, filter lists; a blocked subresource or frame inside the page sends no event), `rebuild` (the level needs a new view) `popup_limit` (a pop-up over `view_policy::POPUP_BURST`, sent at most once per burst; `url` is empty on Android, which does not know it yet) or `listed` (`nav_policy::gate` stopped it before the request; adds `category`; `malware` and `adult` get the shell's warning page, with Visit Anyway for `malware` only, or a notice that says why where the tab goes on with another load or a pop-up was refused, and `popups` a notice that offers to open it). `popup` is true when the page's pop-up was refused, also when iOS and Android refuse a page's window onto a listed site (`nav_policy::popup_allowed`) before a tab opens; the opener keeps loading and gets no Open Anyway |
+| event | `external` | `{url, origin}` | Another app's scheme; the shell asks before handing it off. `origin` is the page that asked on iOS, empty for the shell's own loads, while a load is in flight, for a redirect and for a link opened from its menu; always empty on Android, whose WebView does not say which frame or window asked. A frame's needs a user gesture (`nav_policy::frame_external`), at most `view_policy::PROMPT_BURST` per burst; iOS never sends one for a frame, as only private WebKit API tells the gesture there and an App Store app may not call it |
+| event | `signInRefused` | `{url}` | Android: a server asked for a sign-in or a certificate while a page of another scheme or port is on screen, so Tarn does not ask for it here. That tab says so (`mobile_core::events`) and, outside a burner tab, offers to open `url` in a new tab |
+| event | `onlyDownloaded` | `{}` | iOS and Android: the first load of a view that never showed a page became a download, sent after that download's `started` or `failed`; the shell closes the tab when a page opened it (`browser_core::tabs::Model::after_popup`). Linux marks the `download` event with `only` instead |
 | event | `popup` | `{url, link?, split?, page?}` | A user-gesture popup allowed by `nav_policy`; the shell opens it as a new tab, whose load counts as the user's for `nav_policy::gate`. `page` is true for a window the page asked for (not Open Link in New Tab): until the user loads something in that tab, a `listed` stop in it is a refused pop-up with no Open Anyway. `split` is true for Open Link in Split View, which puts the tab beside its opener while the layout shows splits. `link` (v3) is true for a link that opens a new window (iOS: `WKNavigationTypeLinkActivated`; Android: the tap's hit test is an anchor). As on macOS, only a link pop-up goes to the space a rule names, as a fresh tab without an opener; a script's `window.open` opens in the opener's space with `load.opener` |
 | event | `pinched` | `{scale}` | A two-finger pinch-in that began with a zoomable page at its minimum zoom; `scale` is the fingers' last spread over their first. A page that turns zoom off (a map) and a zoomed-in page never send it, so the page keeps its pinch. The shell opens the assistant with the page attached and `/Summarize` in the question field, sent only on Send, when `browser_core::gesture::summarises(scale)` and the assistant is on and may see the page (`Shell::pinch_summarises`). iOS: a `UIPinchGestureRecognizer` on the web view that recognises beside WebKit's own and never cancels its touches, armed when the scroll view's `zoomScale` is at `minimumZoomScale` below `maximumZoomScale`; Android: the touch listener measures the spread of two pointers from the second finger down to the first finger up, armed when the WebView `canZoomIn()` but not `canZoomOut()` (`ScaleGestureDetector` needs a wider start than a small pinch gives); Linux: a `GtkGestureZoom` in the capture phase on the page's container, armed when the page's `visualViewport.scale` is 1 (`browser_core::gesture::unzoomed`) |
 | event | `prompt` | `{id, kind, origin, topOrigin?, message?, default?, realm?, insecure?}` | `kind`: alert, confirm, text, camera, microphone, location, protected media (Android), credentials |
-| event | `download` | `{state, name, path?, message?, url?, quarantined?}` | `state`: started, finished, failed; `finished` carries the download's `url` (without user name and password; empty for `blob:` and `data:` on iOS and Linux, which Android sends unchanged) and whether the file was marked with its origin (`quarantined`). Names are sanitised (`engine::downloads`); downloads are never opened automatically |
+| event | `download` | `{state, name, path?, message?, url?, quarantined?, load?}` | `state`: started, finished, failed; `load`, with `started` and with `stopped` (iOS): the `seq` of the shell's load it is about, `null` for any other, so a download beside the load on its way does not end it; `finished` carries the download's `url` (without user name and password; empty for `blob:` and `data:` on iOS and Linux, which Android sends unchanged) and whether the file was marked with its origin (`quarantined`). Names are sanitised (`engine::downloads`); downloads are never opened automatically |
 | event | `found` | `{matched, current?}` | The number of matches, 0 for none; `current` (from 1) is the highlighted match, on iOS and Android (`browser_core::find::count_label` shows "1 of 2") |
 | event | `historyList` | `{back, entries}` | The list `readHistory` asked for, nearest page first, each `{url, title}`, at most `page_history::MAX_SHOWN`; an entry without an address ends it |
 | event | `history` | `{canGoBack, canGoForward}` | The back/forward list changed without a commit: a same-document navigation (`pushState`, a fragment). iOS observes `canGoBack`/`canGoForward`, Android sends it from `doUpdateVisitedHistory` |
 | event | `pressed` | none | A touch went down on the page; it still reaches the page. A split pane on a tablet takes the focus. iOS reports it from the component's view (`hitTest:withEvent:` for touches, not hover), Android from the web view's touch listener |
 | event | `pullReload` | none | The user pulled the page down from its top; the shell reloads the tab as its Reload button does, and the spinner stops when the load finishes, fails or stops. iOS: a `UIRefreshControl` on the web view's scroll view; Android: a `SwipeRefreshLayout` around the WebView that starts only for a touch beginning at the page's top that the page hands past it (`onOverScrolled`), so a page scrolling an element of its own, or one with `overscroll-behavior` off, keeps the gesture. Android plays Tarn's Refresh haptic when haptics are on; gap on iOS: `UIRefreshControl` plays the system's own haptic, which has no switch, even with Tarn's haptics off |
 | event | `scrolled` | `{y, end}` | The user scrolled the page: the offset of its top in points (iOS) or density-independent pixels (Android) and whether it reached its end, at most every `browser_core::gesture::SCROLL_EVERY_MS` and at once on reaching the top or the end (`gesture::scroll_due`). Read from the native scroll view, never from the page, so it works under Lockdown and the page sees nothing. iOS: key-value observing of the scroll view's `contentOffset` while it tracks a touch or decelerates; Android: `setOnScrollChangeListener` while a touch drags the page and through the fling after it, at most `FLING_MS` after the finger lifts (the rule of `gesture::by_user`, which the Java host repeats), so a fragment or find-in-page jump or a scroll the page makes itself sends none. The Gestures bar follows it (`gesture::Follow`) |
-| event | `crashed` | none | The content process ended; the shell reloads at most once per minute |
+| event | `emptied` | none | iOS, native app: the view no longer holds the page before, because it was made anew for a load (a site at another Shield level) or the page's process ended (then just before `crashed`). The view has declined what that page still asked, and the shell drops its questions. When the load on its way ends without a page, the shell loads the page before again, or shows a card with Retry when that load was stopped too |
+| event | `crashed` | none | The content process ended; the shell reloads once, and again only after a page finished or the user started a load. In a view that no longer holds the page before, it loads the address that waits instead of that page, or nothing while a card stands for that address |
 
 Store ids: an ephemeral store lives as long as the shell holds its `Data` (until the private space closes, Clear
 Data, a change of the profile's default level, or the end of the process). iOS keeps one non-persistent
@@ -118,7 +137,7 @@ Platform differences left in the contract, and why:
   gets no frame origin from WebKitGTK, so it sets the page's origin only when the page has no frames
   (`window.length` is 0 in the `tarn` world when the request arrives) and an empty one otherwise; the
   shells remember a permission only when `topOrigin` is absent or equals `origin`
-  (`browser_core::prompts`), so Linux offers Always Allow only on a page without frames;
+  (`browser_core::prompts`), so Linux offers Always only on a page without frames;
 - zoom is visible to the page on every platform (computed font sizes; on iOS also the inline
   `-webkit-text-size-adjust` on `<html>`, which replaces a value the page set there itself); iOS
   measures the autosizing boost once per document (capped at 4), so a rotation keeps the first value;
@@ -133,7 +152,8 @@ Platform differences left in the contract, and why:
   may run briefly before the stop takes effect. The component then stops the page, goes back to the form's
   page (or loads `about:blank` when it cannot) and emits `blocked` `listed`. iOS and Linux judge every
   redirect hop before its request;
-- `crashed`: iOS reloads in the same view, Android rebuilds the view on the tab's committed page;
+- `crashed`: iOS reloads in the same view, Android builds a new one, which goes on with a load the user or Tarn had
+  begun and otherwise reloads the tab's committed page;
 - all cap prompts at 10 per committed page (Linux: 8 pending, 5 dialogs in 10 s) and downloads at 3 per
   profile family in 10 s (all ephemeral stores are one family); Android additionally shows JavaScript
   dialogs one at a time and keeps at most 4 pending prompts;
@@ -193,6 +213,7 @@ its own text and a selector hiding part of itself.
 | prop | `safeBrowsing` | bool | The engine's own Safe Browsing check (`browser_core::onboarding::privacy::BLOCK_DANGEROUS`, `block_malware`): iOS sets `WKPreferences.fraudulentWebsiteWarningEnabled` and rebuilds the view when it changes, Android `WebSettings.setSafeBrowsingEnabled` on every view. Linux's WebKitGTK has no such check and ignores it. Default true |
 | prop | `inspectable` | bool | Web Inspector may attach (`devkit::SETTING` on, the Developer profile, or on iOS a loopback top page while `browser_core::devtools::LOCAL_PAGES` is on, decided per tab in `views_from`; Android leaves that out because its debugging switch covers every page): iOS sets `WKWebView.isInspectable`, never on a view built at Lockdown; Android's `WebView.setWebContentsDebuggingEnabled` is one switch for the process, so it is on only while some view asks for it and no live view is at Lockdown. Default false |
 | prop | `youtube` | string or null | The YouTube ad script (`shield::youtube::script` of the installed bundle's config, `Core::youtube_script`) while Block YouTube ads is on: a document-start script in the page world, never on a view at Lockdown. iOS adds a `WKUserScript` in `WKContentWorld.pageWorld` and rebuilds the view when it changes; Android `addDocumentStartJavaScript` limited to the YouTube origins. Default null |
+| prop | `lastField` | bool | iOS only: the main frame remembers the field the user last left (`engine::page_scripts::LAST_FIELD`, isolated world, nothing under Lockdown), as putting the keyboard away takes the focus off it. `mobile-core` sets it only where text can be inserted: the profile has snippets, or the assistant is offered for the page. Default false |
 | command | `pick` | `{seq}` | Element picker: runs `engine::page_scripts::PICKER` on the top document; hovering (a tap on touch screens) outlines an element, a click picks it, Escape cancels. A second `pick` ends the first with an empty selector. Emits `picked`. With `rect: true` (Capture Element) it runs `engine::page_scripts::pick_rect_script()` instead and answers `picked` `{seq, url, rect}`: the element's rectangle in the visible page as JSON `[x, y, width, height]` in CSS pixels, empty when cancelled or under Lockdown; the shell keeps only `browser_core::capture::element_area(rect, page)` |
 | command | `pickCancel` | none | Ends a running picker; it answers an empty selector |
 | event | `picked` | `{seq, url, selector}` | Empty when cancelled. The shell stores it only if `shield::lists::valid_zap(selector)`, the tab still shows `url`'s host, the space is not private or burner, and the host has fewer than `shield::lists::MAX_ZAPS_PER_SITE` |
@@ -234,7 +255,9 @@ its own text and a selector hiding part of itself.
 | command | `screenshot` | `{seq, name, copy}`, plus `fullPage: true` or `x, y, width, height` | Saves the visible page, or the area (`browser_core::capture::area_args`, checked with `page_ops::snapshot_area`; a refused area saves nothing), as a new PNG under the sanitised `name` in the component's Downloads folder (`capture::save_new`; on Android the private session's folder in a private space) and copies it to the clipboard when `copy` is true (Linux, iOS; not Android, see gaps). The shell sends `copy: browser_core::capture::copies(private)`, so a private space or burner tab never puts a capture on the clipboard or the pasteboard; a missing `copy` copies nothing |
 | command | `pdf` | `{seq, name}` | Saves the page as a new PDF under the sanitised `name` in the component's Downloads folder (iOS `createPDF`; not Android, see gaps). Emits `pdf` `{seq, path}` or `{seq, message}` |
 | command | `print` | `{title}` | Opens the system print dialog for the page with `title` as the job's name: iOS `UIPrintInteractionController` with the view's print formatter, Android `PrintManager` with `createPrintDocumentAdapter` |
-| command | `insertText` | `{seq, text}` | Insert Snippet: runs `engine::page_scripts::insert_text_script(text)` (client world on iOS, page world on Android), which types the text into the focused text field; the shell sends it only while the tab still shows the committed address Insert Snippet opened on (else `snippets::PAGE_CHANGED`); text over `browser_core::snippets::MAX_SNIPPET` bytes is refused, and nothing runs under Lockdown |
+| command | `clearSite` | `{host}` | Clear Site Data…: deletes what the host's site stored in the view's store, then `siteCleared`. Android only so far (`WebStorageCompat.deleteBrowsingDataForSite`, whole registrable site) |
+| event | `siteCleared` | `{host, cleared}` | The shell loads the host's pages again; `cleared` false when the WebView is too old for it |
+| command | `insertText` | `{seq, text}` | Insert Snippet: runs `engine::page_scripts::insert_text_script(text)` (client world on iOS, page world on Android), which types the text into the focused text field, or on iOS into the one the user last left while the `lastField` prop is true; the shell sends it only while the tab still shows the committed address Insert Snippet opened on (else `snippets::PAGE_CHANGED`); text over `browser_core::snippets::MAX_SNIPPET` bytes is refused, and nothing runs under Lockdown |
 | event | `textInserted` | `{seq, inserted}` | `browser_core::snippets::inserted` of the script's answer; false when no field had the focus |
 | event | `screenshot` | `{seq, path}` or `{seq, message}` | The shell lists `path` in the tab's own profile store only while `Core::keeps_record_since` allows it (in memory for a private space) |
 | command | `downloadKeep` | `{id, keep}` | Answers `flagged`; anything but `keep: true` cancels. An unanswered one waits, like a paused one, after its component is destroyed |
@@ -290,7 +313,8 @@ v3 platform differences:
   `local_network` (a page refused by the private-network rule); both report `popup` with the opener's URL
   for a pop-up over the burst limit (`view_policy::POPUP_BURST`), and Android also for one without a
   gesture; iOS cannot see those, because WebKit refuses them before any delegate is asked; both report
-  `listed` with `blocked` `listed`, for which the shell shows a notice (Open Anyway for pop-up sites only);
+  `listed` with `blocked` `listed`, for which the shell shows its warning page or a notice (Open Anyway for
+  pop-up sites only);
 - Android's `pausable` transfers resume with an HTTP `Range` request and start over when the server answers
   200; a file paused after its last byte finishes instead, and a resume answered 416 with the full length is
   finished too. A paused transfer keeps its `.part` file in the Downloads folder until it resumes or is
@@ -311,27 +335,31 @@ v3 platform differences:
 - the live clips' hidden view (S35) is the same, with `profile` the profile's own store and `opener` the
   clip's own address on each load, and takes a still with `snapshotRect` `{seq, fullPage: true}` once the
   page has finished. Both views are laid out at the page area's size off the screen, so the still shows
-  what a tab would;
+  what a tab would. Android draws nothing for a page out of sight, so the component sets
+  `setOffscreenPreRaster` there and takes the still only once the page's own frame is ready;
 - Gap: "Show system screenshots in the Library" (`browser_core::system_screenshots`) is not offered. The
   screenshots the system saves on iOS and Android live in the photo library, which Tarn has no permission
   to read and which a folder listing cannot reach, and Tarn will not ask for one for a list of other apps'
   files;
+- Gap in the native iOS app: `100vh` is the whole web view, also what lies under the floating bars, so such a page
+  scrolls further than in Safari (188 pt against 40 on an iPhone); WebKit lets only a private call change it. `svh`,
+  `lvh` and `dvh` are the part between the bars;
 - `burner:` is the shell's mapping of a burner profile's `private:<id>` store (same id, so a platform
   releases both forms when the `Data` drops); `burner:` on iOS is its own `nonPersistentDataStore` per id (v2 shared one per session for every non-UUID
   id; `private:` keeps that); on Linux its own ephemeral `NetworkSession` per id; on Android a throwaway
   `ProfileStore` profile in the main process, deleted when released and swept at the next launch, like a
   Lockdown store (the documented S8 deviation). Android tries to delete a released main-process ephemeral
   profile (burner or Lockdown) once no view uses it, but WebView keeps a profile it has rendered "in use"
-  for the rest of the process, so in practice it goes at the next launch's sweep of `tarn-burner-*` and
-  `tarn-private-*` (checked: `deleted=true` at relaunch); it offers no burner tab inside the `:private`
+  for the rest of the process, so in practice it is emptied at once and its folder goes at the next
+  launch's sweep of `tarn-burner-*` and `tarn-private-*` (checked: `deleted=true` at relaunch); it offers no burner tab inside the `:private`
   process, whose own store is already throwaway;
 - Linux runs the scripts in the world `tarn` and adds `styles` as a `UserScript` in that world.
 
 ### Tarn extensions on Android
 
-`tarn_mobile_android::tarn_ext` implements the engine hooks (`set_gate`, `set_scripts`, `set_rule_lists`,
+`mobile/android/rust/src/tarn_ext.rs` implements the engine hooks (`set_gate`, `set_scripts`, `set_rule_lists`,
 `serve`, `worlds_supported`, and on Android `frame_event`), `tarn.webview` the `extensionPost` command and the
-`extensionMessage` and `extensionFrame` events, and the `tarn.extpage` component the extension pages. All
+`extensionMessage` and `extensionFrame` events, and `ExtensionPage` shows the extension pages. All
 decisions come from `browser_core::tarn_ext`.
 
 - **Isolated worlds.** androidx.webkit 1.18.0 (pinned in `host/build.gradle.kts`) has named execution worlds
@@ -339,8 +367,7 @@ decisions come from `browser_core::tarn_ext`.
   `addJavaScriptOnEvent(..., world)` and `addWebMessageListener(..., world, ...)`. Each install's world
   `tarn-ext-<install id>` gets a document-start loader and a message port that exist only in that world, in
   every http and https frame. The loader takes the port off the world's globals and reports the document's
-  URL. NSH runs the shell on its own engine thread, not on the Android main thread of the WebView callbacks,
-  so the component asks with the `extensionFrame` event (`{request, tab, store, world, url, top, main,
+  URL. The component asks with the `extensionFrame` event (`{request, tab, store, world, url, top, main,
   origin}`, `origin` as WebView reports it for the frame); the shell passes it to `tarn_ext::frame_event`,
   which refuses a URL outside that origin, asks the gate (`frame_decision`) and hands the scripts back by
   JNI. The component runs only those, in that frame and world, through the frame's `JavaScriptReplyProxy`
@@ -356,7 +383,7 @@ decisions come from `browser_core::tarn_ext`.
   image or an editable field only, so `frame`, `video` and `audio` items never show; a selection's text is
   read once an entry is chosen, so `%s` in a title stays empty.
 - **Difference: when the gate is asked.** WebView has no synchronous per-frame hook before commit, so the
-  gate is asked when the frame's loader reports at document start (a round trip through the shell's
+  gate is asked when the frame's loader reports at document start (a round trip through the main
   thread). Scripts and CSS for `document_start` therefore run shortly after the document starts parsing; a
   page script that runs first can see the page before the extension's CSS applies.
 - **Gap: WebView without isolated worlds.** An Android System WebView that lacks
@@ -410,8 +437,10 @@ decisions come from `browser_core::tarn_ext`.
   reports when a page starts playing media, so the mini-player (`browser_core::media::Player`) asks a
   tab when the user leaves it, after a button press and while its media plays; media that starts later
   in a tab already left shows once the tab is asked again.
-- **On-device model.** iOS answers with Apple's on-device model (`engine::foundation_models`,
-  `tarn-mobile-ios` feature `foundation-models`, iOS 26 SDK), which never leaves the device.
+- **On-device model.** Built for iOS (`engine::foundation_models`, `tarn-mobile-ios` feature
+  `foundation-models`, iOS 26 SDK) but switched on in no app yet: with the feature on, every command and summary goes to it, and
+  where it says it is available and still cannot answer, as with a text too long for it, the command
+  fails instead of going to the provider the user chose.
 - **Gap: an on-device model on Android.** The Android SDK has no public on-device language model API
   (`android.jar` up to API 37 has none); Gemini Nano is reached only through Google's ML Kit GenAI or
   AI Edge libraries, new Gradle dependencies outside the platform. Ollama is not reachable either
@@ -423,6 +452,9 @@ decisions come from `browser_core::tarn_ext`.
 - **Gap: the Claude Code and Codex CLIs.** Neither iOS nor Android lets an app start a program the user
   installed, so there is no CLI for `tarn-cli-bridge` to run; `assistant::settings::Provider::offered`
   leaves both CLIs, and so all-access mode, out there.
+- **Gap: a page's request for the location on iOS.** `WKUIDelegate` has no public call that hands the
+  app this request, so Tarn's own question, a stored answer and the refusal at Lockdown cannot apply.
+  The app declares no location usage description, so WebKit denies every request without asking.
 - **Gap: agent control.** Hard rule 7 allows the agent socket only on desktop, and only for
   connections from the same OS user account. iOS runs no program the user installed and suspends an
   app in the background, so no agent on the device can reach a socket in Tarn's sandbox; Android
@@ -459,8 +491,8 @@ decisions come from `browser_core::tarn_ext`.
   or a `target=_blank` link opens in a tab instead; a download goes to Downloads. On Android the
   window closes once it is out of sight, so no page runs where the user cannot reach it. A private space never shows one: its pages stay in
   its own window (on Android, its own process). With several scenes allowed, any iPad scene other
-  than Tarn's window and the mini window's is closed as it connects, since NSH runs the app in
-  one window.
+  than Tarn's window and the mini window's is closed as it connects, since Tarn has one window
+  there, in the native app too.
 - **Gap: mini window on phones.** iOS gives an app on a phone one full-screen window, with no
   window of its own over other apps. Android allows one only with the Display over other apps
   permission (`SYSTEM_ALERT_WINDOW`), which lets an app draw over every app at any time; Tarn does
@@ -562,7 +594,7 @@ decisions come from `browser_core::tarn_ext`.
   popup or background page opens from that checked load, as on desktop and Linux. It hands the engine the worlds, the content rule
   lists (`rule_list` with the current `Session::scope`, sent again when a grant starts or a Once grant ends)
   and the profile's `Resolver`. The gate is `frame_decision`; a host it wants answered raises the per-site
-  prompt over the tab (Allow Once for an hour or until the tab closes, Always Allow, Deny, Never), and an
+  question over the tab (Allow or Don't Allow, This Time for an hour or until the tab closes, or Always), and an
   allow reloads the tab. Messages go through `router::Router::handle`; its `Out`s become `extensionPost`
   commands, page posts, background start/stop, new tabs. A 5 s timer runs `Router::tick` (an idle background
   page stops after 30 s). Closing a tab ends its Once grants and pending replies; a main-frame commit ends an
@@ -574,7 +606,7 @@ decisions come from `browser_core::tarn_ext`.
   answers, check for update, remove. A Chrome Manifest V3 package within the supported subset installs here, with or without the `tarn` key; one outside it is refused by the key it uses.
   Install folders are found from the extensions folder, not the stored absolute path, because iOS moves the
   app's data container on every update. "Forget Site Answers" drops the stored answers and this session's
-  (Allow Once and Deny), so it asks again on every site at once. Nothing runs in a private space, a burner tab
+  (This Time), so it asks again on every site at once. Nothing runs in a private space, a burner tab
   or at Lockdown; at profile Lockdown the action entry stays in the menu but opens no page, as on desktop.
 - **iOS engine** (`ios/src/tarn_ext.rs`, `ext_view.rs`, `ext_scripts.rs`, `extpage.rs`). NSH runs the shell on
   its own thread, so the hooks hand owned copies to the main queue. Each install gets
@@ -623,7 +655,7 @@ Extensions & AI); only an install that goes away loses its handler.
 |---|---|---|
 | persistent | `WKWebsiteDataStore(forIdentifier:)` per profile UUID (iOS 17+) | `androidx.webkit` `ProfileStore` profile per UUID |
 | ephemeral | `WKWebsiteDataStore.nonPersistent()` | Private space in a separate `:private` process with `ProcessGlobalConfig.setDirectoryBasePaths`, a fresh folder per session, deleted on close and swept at every launch |
-| remove all | `removeData(ofTypes: allWebsiteDataTypes, modifiedSince: .distantPast)` | `ProfileStore.deleteProfile` once no view uses it, otherwise at next launch |
+| remove all | `removeData(ofTypes: allWebsiteDataTypes, modifiedSince: .distantPast)` | `ProfileStore.deleteProfile`; a profile WebView has loaded is emptied with `WebStorageCompat.deleteBrowsingData`, and its folder goes at the next launch unless it is used again |
 
 The ephemeral store must never write website data to disk (S8), except on Android, where the documented
 deviation applies. Each implementation has a test for its guarantee.
@@ -649,7 +681,7 @@ only the imported cookies.
 
 State lives in `browser-core`; host tests run with an in-memory `WebsiteData` and NSH's testing crate.
 
-*Status M1:* built in `mobile/app` (`tarn-mobile`). `Shell<D>` (`shell.rs`, `events.rs`) holds
+*Status M1:* built in `crates/mobile-core` (the browser without its UI) and `mobile/app` (`tarn-mobile`, its NSH UI). `Shell<D>` (`shell.rs`, `events.rs`) holds
 `browser_core::Core` and `tabs::Model` and adds only what the contract needs: per-tab `load {url, seq}`, page
 state from events, the prompt queue, crash reloads (one per tab until a page finishes loading, as on macOS) and the data-store id per
 profile (`<uuid>` persistent, `private:<session>` and `lockdown:<id>:<session>` ephemeral; the private session
@@ -660,12 +692,12 @@ same buttons sit in the top bar; Share sits at the right end of the address caps
 search engine, filter-list switches, clear data), history, downloads, spaces and profiles, private space, reopen
 closed tab, find bar and zoom. Share copies the link (NSH has no share sheet). Filter lists: the switches are
 stored with the desktop keys, and while updates are on and the app is active the shell checks once a day for
-a newer signed bundle, which it downloads, verifies and installs as the desktop clients do (`ui/filters.rs`, Settings › Protection › Filter-list updates). Tests: `cargo test` in `mobile/` runs 14 shell tests on in-memory website data
-(`data::Memory`) and one headless NSH UI test (`tests/ui.rs`).
+a newer signed bundle, which it downloads, verifies and installs as the desktop clients do (`crates/mobile-core/src/lists.rs`, Settings › Protection › Filter-list updates). Tests: `cargo test -p mobile-core` in
+the root workspace runs the shell on in-memory website data (`data::Memory`), and `cargo test` in `mobile/` the headless NSH UI tests.
 
-**macOS features on mobile:** the shell (`app/src/features.rs`,
-`app/src/scripts.rs`, UI in `app/src/ui/sheets.rs`) implements the macOS features on contract
-v3, with host tests in `app/tests/features.rs` and `site_ui.rs`:
+**macOS features on mobile:** the shell (`crates/mobile-core/src/features.rs`,
+`crates/mobile-core/src/scripts.rs`, UI in `mobile/app/src/ui/sheets.rs`) implements the macOS features on contract
+v3, with host tests in `crates/mobile-core/tests/features.rs` and `mobile/app/tests/site_ui.rs`:
 - tabs: Close Duplicates (one reopen-stack entry, "N tabs closed" with Undo), toasts with Undo for closed
   tabs, Move to Space from a tab card, burner tab (Menu and the tab sheet; flame on the Shield button and
   tab cards; closing its tab or leaving its space burns it and returns to the space it came from; records
@@ -695,9 +727,9 @@ v3, with host tests in `app/tests/features.rs` and `site_ui.rs`:
   page attached and `/Summarize` in the question field, only where AI is on and the assistant may see
   the page; nothing is sent until Send (the `pinched` event above).
 Peek in a link's long-press menu opens the link in a sheet over the page with a view of the opener's
-profile, judged as its pop-up tab would be (`mobile/app/src/link_peek.rs`); its dialogs are declined,
+profile, judged as its pop-up tab would be (`crates/mobile-core/src/link_peek.rs`); its dialogs are declined,
 as in the mini window. Not on mobile: memory panel; the startup trace is not built yet
-(`docs/port-backlog.md`). Page translation (`mobile/app/src/translate.rs`) offers itself in the notice
+(`docs/port-backlog.md`). Page translation (`crates/mobile-core/src/translate.rs`) offers itself in the notice
 as on the Mac, with the `translationStep` command running `engine::translation::Step` in a world the
 page cannot see; iOS translates with Apple's Translation framework from iOS 26 in builds with the
 `translation` feature, Android with the system's on-device translator (`TranslationManager`, Android 12
@@ -1036,6 +1068,10 @@ Not run in this pass: `Medium_Phone_API_36.1` (the emulator had 344 MB free and 
 - Still open: a physical iPhone, iPad and Android device, VoiceOver and TalkBack, zoom on iPad (no
   effect, see the polish status), crash reload on the phone, camera, microphone and location capture,
   signing and store accounts.
+- **Native iOS app, on each iOS version:** type a local address that redirects to another local one while a public
+  page shows: it opens, as WebKit still keeps the shell's request through the redirect (`mobile/ios/src/loads.rs`).
+  Then tap into a page's text field and, with the on-screen keyboard and with a hardware one, open the address field,
+  Find in Page, the assistant and a sign-in card: each takes what is typed, and the page's field stays as it was.
 
 ### Themes and search bar effects
 
@@ -1088,6 +1124,16 @@ The nightly pre-release carries the unsigned iOS build and the signed Android AP
 after each nightly, `mobile-store.yml` uploads it to TestFlight's external `Nightly` group and to
 Google Play's open testing track (`docs/release.md`, "Store submission").
 
+### iOS as the default browser
+
+`mobile/ios/Info.plist` declares `http` and `https`, which Apple asks of a browser. The entitlement
+`com.apple.developer.web-browser` is not in the build: signing fails until Apple has approved it for the app's
+identifier. Once approved it goes into a `Tarn.entitlements` beside `Info.plist`, named in the target's
+`CODE_SIGN_ENTITLEMENTS`, and only then may Settings offer Make Default. Apple refuses a browser that declares
+`NSPhotoLibraryUsageDescription`, `NSLocationAlways*`, `NSHomeKitUsageDescription`, `NSBluetoothAlwaysUsageDescription`,
+`NSHealth*` or Universal Link domains, so none may be added
+([Apple](https://developer.apple.com/documentation/xcode/preparing-your-app-to-be-the-default-browser)).
+
 ## 5. Design
 
 The mobile app looks like the macOS app: dark appearance (`nsh.json` `"appearance": "dark"`), the built-in
@@ -1103,9 +1149,9 @@ Kept from the macOS design: a Safari-style address capsule that shows only the h
 in amber for http, long hosts cut from the start, S5) and the full URL selected while editing, with the
 shield button inside it naming the level only when it is not Standard (amber shield in the private space)
 and Share at its right end while a page is loaded (hidden on an empty tab and while editing); New Tab opens
-an empty tab showing the start page, as on desktop (`prefs::NEW_TAB_START_PAGE`, on by default). Settings ›
-New tab opens › Address bar instead opens the address field over the current page, the keyboard up and the
-empty bar's sections showing, and creates the tab only when a result is picked, so Cancel creates nothing;
+the address field over the current page, the keyboard up and the empty bar's sections showing, and creates
+the tab only when a result is picked, so Cancel creates nothing (`prefs::NEW_TAB_START_PAGE`, off by default
+here and on by default on desktop). Settings › New tab opens › Empty tab opens an empty tab showing the start page instead;
 unlike the desktop card, a tap outside it cancels, since without a hardware keyboard there is no Esc;
 surface cards for the prompt card, notices and the find bar; pill buttons with a pressed fill; segmented
 controls for the Shield level and search engine; switches with the accent track; tiles with radius 14 and an
@@ -1124,8 +1170,7 @@ Mobile conventions instead of desktop ones:
 Deviations: the page has no rounded frame (the web view fills the content area edge to edge);
 there is no motion yet, no tooltips (touch) and no accent picker (the stored macOS accent is not read). The
 macOS icon set has no share or ellipsis glyph, so Share uses `arrow-up-right` and Menu uses `sidebar`.
-Permission prompts offer Allow Once, Deny and Always Allow instead of the Mac's Allow and Deny with a Remember
-toggle, which would be a second tap target on a phone; Always Allow is what Remember saves.
+Questions and warnings are the Mac's card (`tarn_nsh_shared::question`) with larger type and buttons, above the bar on a phone.
 The Return hint on a prompt's or a confirmation's answer shows only in the Mac layout, where a keyboard is the main input.
 There is no Library pop-up: History, Downloads, the Reading List, Notes and Snippets are sheets pushed from the menu, and the
 menu's Downloads and Reading List rows carry the Library's quiet counts of downloads in progress and saved pages
@@ -1144,6 +1189,9 @@ least 600 pt) whose window is at least 700 pt wide. It switches the shared contr
 arranges the app like the macOS client: sidebar, toolbar and a Settings window (`mobile/app/src/ui/mac/`); the
 page area and its web views stay mounted across a switch. Phones and narrow multitasking windows offer Gestures
 and Touch; a stored Mac shows as Gestures there, and Settings marks Gestures, until the window is wide enough.
+
+The new Android app has Gestures and Mac only and opens a tablet with the sidebar until the user picks one. A stored
+Touch stays stored, for the Native Shell app, and shows as Gestures there (`mobile_core::tablet`).
 
 Gestures, offered on every size, replaces the top and bottom bars with one bar at the bottom and gives the
 page the rest of the screen. Its deck of cards is the Tabs screen; a long press on a card opens the Tabs list,

@@ -15,7 +15,7 @@ impl SettingsWindow {
         let body = if permissions.is_empty() {
             empty_state(
                 Icon::Camera,
-                "No site has asked yet. When a site asks for the camera, microphone or pop-ups and you choose Remember, the answer shows here.",
+                "No site has asked yet. When a site asks for the camera, microphone or pop-ups and you choose Always, the answer shows here.",
             )
         } else {
             let mut list = group();
@@ -180,23 +180,18 @@ impl SettingsWindow {
         let passwords = {
             let enabled = on(Pref::Passwords);
             let mut list = group().child(self.pref_row(true, Pref::Passwords, "AutoFill passwords", browser_core::passwords::NOTE, enabled, cx));
-            if let Some((false, id)) = target.filter(|_| s.profile.as_ref().is_some_and(|p| !p.is_dev && !p.is_private))
-                && (enabled || browser_core::passwords::vault(&crate::shared::core(cx).disk, id, false).is_some())
+            if let Some((private, id)) = target
+                && let Some(imports) = crate::shared::core(cx).manages_logins(private, id)
             {
-                let imports = enabled && crate::shared::core(cx).import_target(false, id).is_ok();
                 let action = |import: bool| {
                     cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, _, cx| {
                         if saved_profile(&this.browser, cx) != Some(id) {
                             return;
                         }
                         let core = crate::shared::core(cx);
-                        let Some(vault) = browser_core::passwords::vault(&core.disk, id, core.pref(Pref::Passwords)) else { return };
-                        let allowed = move |vault: &str| core.pref(Pref::Passwords) && core.imports_logins(vault);
-                        if !import {
-                            engine::passwords::manage(&vault, allowed);
-                        } else if allowed(&vault) {
-                            engine::passwords::import(&vault, allowed);
-                        }
+                        let Some(vault) = core.managed_vault(id, import) else { return };
+                        let open = if import { engine::passwords::import } else { engine::passwords::manage };
+                        open(&vault, move |vault: &str| core.takes_logins(vault));
                     })
                 };
                 list = list.child(last_row(

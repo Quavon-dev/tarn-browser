@@ -27,7 +27,6 @@ use crate::browser::{Browser, SpaceRef};
 use crate::library::SPACE_ROW;
 use crate::prefs::Pref;
 use crate::profiles::{Parts, ProfileEditor, choice_row, color_row, focus_ring, input, profile_dot};
-use crate::sidebar::SIDEBAR_MARGIN;
 
 actions!(spaces, [EditSpace, SeparateSignIns]);
 
@@ -95,7 +94,7 @@ impl Browser {
     /// Switches to the space scheduled for now, unless the private space, a card or the address
     /// field is open, or the user changed space within the last hour.
     pub(crate) fn follow_schedule(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.model.private() || self.overlay_open() || self.profile_editor.is_some() || self.command_mode.is_some() {
+        if self.model.private() || self.covered() || self.profile_editor.is_some() || self.command_mode.is_some() {
             return;
         }
         let Ok((weekday, hour)) = self.core.disk.local_time() else { return };
@@ -189,9 +188,10 @@ impl Browser {
         }
         let Some(main) = window.window_handle().downcast::<Browser>() else { return };
         let anchor = window.bounds();
-        let x = SIDEBAR_MARGIN + 4.;
-        let bottom = f32::from(anchor.size.height) - SIDEBAR_MARGIN - SPACE_ROW;
-        let width = POPOVER_WIDTH.min(f32::from(anchor.size.width) - x - SIDEBAR_MARGIN);
+        let inset = crate::sidebar::inset();
+        let x = inset + 4.;
+        let bottom = f32::from(anchor.size.height) - inset - SPACE_ROW;
+        let width = POPOVER_WIDTH.min(f32::from(anchor.size.width) - x - inset);
         let height = POPOVER_GUESS.min(bottom - TOOLBAR_HEIGHT);
         let bounds = Bounds::new(point(anchor.origin.x + px(x), anchor.origin.y + px(bottom - height)), size(px(width), px(height)));
         let display = window.display(cx).map(|d| d.id());
@@ -319,6 +319,9 @@ impl Browser {
             store: card.store.clone(),
             profile_name: editor.name.read(cx).text().to_owned(),
             profile_color: browser_core::space_card::profile_color_name(editor.color, &PROFILE_COLORS).into(),
+            level: shield::ShieldLevel::Standard,
+            engine: 0,
+            share: None,
         })
     }
 
@@ -605,7 +608,7 @@ pub(crate) fn parts(b: &Browser, editor: &ProfileEditor, card: &SpaceCard, windo
                 )
                 .child(div().pt_1().child(caption("Profile Name")))
                 .child(input(editor.name.focus_handle(cx).is_focused(window)).child(editor.name.clone()))
-                .child(div().pt_1().child(caption("Profile Color")))
+                .child(div().pt_1().child(caption("Profile Colour")))
                 .child(color_row("new-profile-color", editor.color, false, ring(Field::ProfileColor), cx, |e, ix| e.color = ix, None));
         }
         body = body.child(div().pt_1().child(caption("Space Name")));
@@ -636,7 +639,7 @@ pub(crate) fn parts(b: &Browser, editor: &ProfileEditor, card: &SpaceCard, windo
             }
         };
         let row = color_row("space-color", card.color, true, ring(Field::Color), cx, pick, Some(custom.into_any_element()));
-        body = body.child(div().pt_1().child(caption("Color"))).child(row);
+        body = body.child(div().pt_1().child(caption("Colour"))).child(row);
         if chosen {
             let focused = card.custom.focus_handle(cx).is_focused(window);
             body = body.child(

@@ -31,11 +31,13 @@ pub mod closed;
 pub mod command;
 #[cfg(target_os = "macos")]
 pub mod container;
+pub mod crash;
 pub mod creature;
 pub mod creature_file;
 pub mod creature_flock;
 pub mod creature_paint;
 pub mod data;
+pub mod deck;
 pub mod devtools;
 pub mod easel;
 pub mod effect_file;
@@ -43,6 +45,7 @@ pub mod effects;
 pub mod ext_package;
 pub mod extensions;
 pub mod find;
+pub mod floating;
 pub mod focus;
 pub mod fog;
 pub mod formula;
@@ -53,6 +56,7 @@ pub mod github;
 pub mod glyphs;
 pub mod haptics;
 pub mod hints;
+pub mod history_days;
 pub mod hover;
 pub mod https_page;
 pub mod icon;
@@ -63,8 +67,10 @@ pub mod library;
 pub mod licences;
 pub mod link_status;
 pub mod live_folder;
+pub mod load_error;
 pub mod measure;
 pub mod media;
+pub mod memory;
 pub mod menus;
 pub mod motion;
 pub mod notes;
@@ -72,6 +78,7 @@ pub mod onboarding;
 pub mod open_file;
 pub mod page_history;
 pub mod page_ops;
+pub mod pages;
 pub mod palette;
 pub mod passwords;
 pub mod permissions;
@@ -87,13 +94,14 @@ pub mod settings_layout;
 pub mod shield_card;
 pub mod shortcuts;
 pub mod sidebar;
+pub mod sidebar_lines;
 pub mod site;
 pub mod snapshot;
 pub mod snippets;
 pub mod space_card;
 pub mod space_share;
 pub mod split;
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub mod staleness;
 pub mod suggest;
 pub mod switcher;
@@ -136,11 +144,26 @@ pub fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
 }
 
+/// Whether this build is for release, as the release workflow marks it.
+pub fn release_build() -> bool {
+    option_env!("TARN_RELEASE_BUILD").is_some_and(|v| !v.is_empty())
+}
+
 /// Where Tarn keeps its data: `TARN_DATA_DIR`, else `base`, else a portable Tarn's folder, else
 /// the platform's default. iOS and Android have none, so their host passes `base`.
 pub fn data_dir(base: Option<&Path>) -> Option<PathBuf> {
     let platform = if cfg!(windows) { "LOCALAPPDATA" } else { "XDG_DATA_HOME" };
     resolve_data_dir(std::env::var_os("TARN_DATA_DIR"), base.map(Path::to_owned).or_else(portable_dir), std::env::home_dir(), std::env::var_os(platform))
+}
+
+/// Why Tarn must not start: `TARN_DATA_DIR` is set but empty, which would put the data into whatever
+/// folder Tarn was started from.
+pub fn data_dir_refused() -> Option<&'static str> {
+    refused_data_dir(std::env::var_os("TARN_DATA_DIR").as_deref())
+}
+
+fn refused_data_dir(tarn: Option<&std::ffi::OsStr>) -> Option<&'static str> {
+    tarn.is_some_and(|dir| dir.is_empty()).then_some("TARN_DATA_DIR is set but empty. Name a folder or unset it.")
 }
 
 /// Marks a portable Tarn: a file of this name beside the executable keeps its data in `Data` there.
@@ -151,6 +174,18 @@ const PORTABLE_MARKER: &str = "tarn-portable";
 pub fn portable_dir() -> Option<PathBuf> {
     static DIR: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
     DIR.get_or_init(|| if cfg!(any(windows, target_os = "linux")) { portable_dir_beside(&std::env::current_exe().ok()?) } else { None }).clone()
+}
+
+/// Limits a portable Tarn's data folder to the user with `restrict`, before anything is written into
+/// it. The warning to show when that fails; Tarn still starts.
+pub fn keep_portable_private(restrict: impl FnOnce(&Path) -> std::io::Result<()>) -> Option<String> {
+    limit_portable(portable_dir(), data_dir(None), restrict)
+}
+
+fn limit_portable(portable: Option<PathBuf>, data: Option<PathBuf>, restrict: impl FnOnce(&Path) -> std::io::Result<()>) -> Option<String> {
+    let dir = portable.filter(|dir| data.as_ref() == Some(dir))?;
+    let e = restrict(&dir).err()?;
+    Some(format!("Other accounts on this computer may read the portable data in {}: its permissions could not be limited to you ({e}).", dir.display()))
 }
 
 fn portable_dir_beside(exe: &Path) -> Option<PathBuf> {
@@ -232,6 +267,17 @@ impl<D: WebsiteData> ProfileRuntime<D> {
         std::iter::once(&self.data).chain(self.spaces.values())
     }
 
+    /// `tell` for the downloads of the pages of a space with a store of its own, where a shell hears
+    /// of them from the page, so that `download_store` knows them.
+    pub fn downloads_of(&self, space_store: &str, tell: Rc<dyn Fn(Event)>) -> Rc<dyn Fn(Event)> {
+        self.downloads.noting(space_store, tell)
+    }
+
+    /// The store of the space the download `id` came from; none where it was the profile's own.
+    pub fn download_store(&self, id: u64) -> Option<String> {
+        self.downloads.from.borrow().get(&id).filter(|store| **store != self.own_store).cloned()
+    }
+
     pub fn into_stores(self) -> impl Iterator<Item = D> {
         std::iter::once(self.data).chain(self.spaces.into_values())
     }
@@ -261,11 +307,13 @@ pub struct Retired<D> {
 struct Downloads {
     sink: Rc<dyn Fn(Event)>,
     active: Rc<RefCell<HashMap<String, usize>>>,
+    /// The store each download of this run is in, by its id.
+    from: Rc<RefCell<HashMap<u64, String>>>,
 }
 
 impl Downloads {
     fn of(&self, store: &str) -> Rc<dyn Fn(Event)> {
-        let (sink, active, store) = (self.sink.clone(), self.active.clone(), store.to_owned());
+        let (sink, active, store) = (self.noting(store, self.sink.clone()), self.active.clone(), store.to_owned());
         Rc::new(move |event| {
             let event = match event {
                 Event::DownloadsActive(count) => {
@@ -275,6 +323,16 @@ impl Downloads {
                 event => event,
             };
             sink(event);
+        })
+    }
+
+    fn noting(&self, store: &str, tell: Rc<dyn Fn(Event)>) -> Rc<dyn Fn(Event)> {
+        let (from, store) = (self.from.clone(), store.to_owned());
+        Rc::new(move |event| {
+            if let Event::DownloadProgress { id, .. } = &event {
+                from.borrow_mut().entry(*id).or_insert_with(|| store.clone());
+            }
+            tell(event);
         })
     }
 }
@@ -303,19 +361,21 @@ pub struct Core<D: WebsiteData> {
     pub chromium_profile: Cell<Option<Id>>,
     /// The `default_web_engine` setting.
     pub default_web_engine: Cell<WebEngine>,
-    #[cfg(any(target_os = "macos", windows))]
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     pub updates: Cell<staleness::Updates>,
     /// The result of the last `check_chromium`.
-    #[cfg(any(target_os = "macos", windows))]
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     pub chromium_staleness: Cell<staleness::Staleness>,
     /// The last judged time and the monotonic instant it was judged at.
-    #[cfg(any(target_os = "macos", windows))]
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     judged: Cell<Option<(i64, std::time::Instant)>>,
     /// Profiles of the private store that each hold one window's burner tab.
     pub burners: RefCell<HashSet<Id>>,
     snippets: RefCell<Option<(Id, Rc<Vec<store::Snippet>>)>>,
     quick_links: RefCell<Option<quick_links::Cached>>,
     store_link_at: Cell<Option<std::time::Instant>>,
+    /// The page behind each `tabs::link_opener`; only the fact that there is one is stored.
+    link_openers: RefCell<HashMap<tabs::TabKey, Option<Url>>>,
 }
 
 impl<D: WebsiteData> Core<D> {
@@ -335,12 +395,12 @@ impl<D: WebsiteData> Core<D> {
             Ok(store) => (store, None),
             Err(e) => (Store::open_in_memory().expect("in-memory store"), Some(format!("Profile data could not be opened ({e}); nothing will be saved."))),
         };
-        disk.delete_orphan_temporary_spaces().ok();
+        disk.settle_temporary_spaces().ok();
         if disk.profiles().map(|p| p.is_empty()).unwrap_or(false) {
             let uuid = uuid::Uuid::new_v4().to_string();
             disk.create_first_profile("Personal", &uuid, "Home", &onboarding::FRESH).ok();
         }
-        #[cfg(any(target_os = "macos", windows))]
+        #[cfg(any(target_os = "macos", target_os = "linux", windows))]
         let updates = staleness::Updates::at_launch(
             now(),
             disk.setting(staleness::FEED_VERIFIED).ok().flatten().and_then(|v| v.parse().ok()),
@@ -366,16 +426,17 @@ impl<D: WebsiteData> Core<D> {
             matcher: RefCell::default(),
             chromium_profile: Cell::new(None),
             default_web_engine: Cell::new(default_web_engine),
-            #[cfg(any(target_os = "macos", windows))]
+            #[cfg(any(target_os = "macos", target_os = "linux", windows))]
             updates: Cell::new(updates),
-            #[cfg(any(target_os = "macos", windows))]
+            #[cfg(any(target_os = "macos", target_os = "linux", windows))]
             chromium_staleness: Cell::new(staleness::Staleness::Unavailable(staleness::Reason::FeedNeverVerified)),
-            #[cfg(any(target_os = "macos", windows))]
+            #[cfg(any(target_os = "macos", target_os = "linux", windows))]
             judged: Cell::new(None),
             burners: RefCell::default(),
             snippets: RefCell::default(),
             quick_links: RefCell::default(),
             store_link_at: Cell::default(),
+            link_openers: RefCell::default(),
         }
     }
 
@@ -496,15 +557,18 @@ impl<D: WebsiteData> Core<D> {
         }
         let overrides = store.site_overrides(profile_id).unwrap_or_default().into_iter().collect();
         let rules = SiteRules::load(store, profile_id);
-        let downloads = Downloads { sink: downloads(), active: Rc::default() };
+        let downloads = Downloads { sink: downloads(), active: Rc::default(), from: Rc::default() };
         let sink = downloads.of(&own_store);
         // Lockdown keeps website data in memory only and empties the profile's own persistent
         // store, so nothing a Lockdown session stored survives a quit. A store shared from
-        // another profile stays with that profile.
+        // another profile stays while any other profile has it.
         let data = if private {
             D::ephemeral(sink)?
         } else if profile.shield_level == ShieldLevel::Lockdown {
             D::wipe_persistent(&own_store);
+            if profile.data_store_uuid != own_store && !profile_data::store_is_held(store, profile_id, &profile.data_store_uuid) {
+                D::wipe_persistent(&profile.data_store_uuid);
+            }
             D::ephemeral(sink)?
         } else {
             D::persistent(&profile.data_store_uuid, &own_store, sink)?
@@ -669,6 +733,13 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_data_dir_is_refused() {
+        assert_eq!(refused_data_dir(None), None);
+        assert_eq!(refused_data_dir(Some("/t".as_ref())), None);
+        assert!(refused_data_dir(Some("".as_ref())).is_some());
+    }
+
+    #[test]
     fn portable_dir_needs_the_marker_beside_the_executable() {
         let dir = tempfile::tempdir().unwrap();
         let exe = dir.path().join("tarn.exe");
@@ -687,6 +758,23 @@ mod tests {
                 assert_eq!(portable_dir_beside(&exe).is_some(), portable, "mode {mode:o}");
             }
         }
+    }
+
+    #[test]
+    fn only_the_portable_folder_in_use_is_limited_and_a_failure_is_told() {
+        let portable = PathBuf::from("/usb/tarn/Data");
+        let limited = std::cell::RefCell::new(Vec::new());
+        let ok = |dir: &Path| {
+            limited.borrow_mut().push(dir.to_owned());
+            Ok(())
+        };
+        assert_eq!(limit_portable(None, Some("/home/a/tarn".into()), ok), None);
+        assert_eq!(limit_portable(Some(portable.clone()), Some("/elsewhere".into()), ok), None, "a folder the user named is theirs to keep");
+        assert!(limited.borrow().is_empty());
+        assert_eq!(limit_portable(Some(portable.clone()), Some(portable.clone()), ok), None);
+        assert_eq!(*limited.borrow(), std::slice::from_ref(&portable));
+        let refused = limit_portable(Some(portable.clone()), Some(portable), |_| Err(std::io::ErrorKind::PermissionDenied.into())).unwrap();
+        assert!(refused.contains("tarn/Data") && refused.contains("could not be limited to you"), "{refused}");
     }
 
     fn downloads() -> Rc<dyn Fn(Event)> {
@@ -831,6 +919,24 @@ mod tests {
     }
 
     #[test]
+    fn a_download_is_known_by_the_store_of_its_space() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = TestCore::open(dir.path(), false);
+        let p = core.disk.profiles().unwrap().remove(0);
+        core.open_profile(false, p.id, downloads).unwrap();
+        let profiles = core.profiles.borrow();
+        let rt = &profiles[&(false, p.id)];
+        let progress = |id| Event::DownloadProgress { id, retry: None, path: "/tmp/a".into(), done: 1, total: None, paused: false };
+        let heard = Rc::new(Cell::new(0));
+        let hears = heard.clone();
+        rt.downloads.of(&p.data_store_uuid)(progress(1));
+        rt.downloads.of("own")(progress(2));
+        rt.downloads_of("page", Rc::new(move |_| hears.set(hears.get() + 1)))(progress(3));
+        assert_eq!([1, 2, 3, 4].map(|id| rt.download_store(id)), [None, Some("own".into()), Some("page".into()), None]);
+        assert_eq!(heard.get(), 1);
+    }
+
+    #[test]
     fn a_marked_space_whose_store_is_not_open_gets_none() {
         let dir = tempfile::tempdir().unwrap();
         let core = TestCore::open(dir.path(), false);
@@ -889,6 +995,7 @@ mod tests {
                 }
             }),
             active: Rc::default(),
+            from: Rc::default(),
         };
         let (a, b) = (downloads.of("a"), downloads.of("b"));
         a(Event::DownloadsActive(2));
@@ -909,6 +1016,46 @@ mod tests {
         let rt = &profiles[&(false, b.id)];
         assert_eq!(rt.data.persistent.as_deref(), Some(a.data_store_uuid.as_str()));
         assert_eq!(rt.own_store, "uuid-b");
+    }
+
+    #[test]
+    fn lockdown_empties_a_shared_store_once_no_other_profile_has_it() {
+        for third in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let core = TestCore::open(dir.path(), false);
+            let a = core.disk.profiles().unwrap().remove(0);
+            let b = core.disk.create_profile("B", "uuid-left", false).unwrap();
+            core.disk.set_setting(&shared_key(b.id), &a.data_store_uuid).unwrap();
+            if third {
+                let c = core.disk.create_profile("C", "uuid-third", false).unwrap();
+                core.disk.set_setting(&shared_key(c.id), &a.data_store_uuid).unwrap();
+            }
+            assert!(profiles::delete(&core.disk, a.id).unwrap().still_used);
+            assert_eq!(profile_data::store_is_held(&core.disk, b.id, &a.data_store_uuid), third);
+            assert_eq!(profiles::lockdown_wipe(&core.disk, b.id), profiles::LOCKDOWN_WIPE, "only what another profile shares stays");
+            core.disk.set_profile_shield_level(b.id, ShieldLevel::Lockdown).unwrap();
+            assert!(core.part_from_lockdown().is_empty());
+            core.open_profile(false, b.id, downloads).unwrap();
+            let wiped = data::fake::WIPED.with(|w| w.borrow().contains(&a.data_store_uuid));
+            assert_eq!(wiped, !third);
+        }
+    }
+
+    #[test]
+    fn the_last_to_go_to_lockdown_empties_a_shared_store_whose_owner_is_gone() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = TestCore::open(dir.path(), false);
+        let a = core.disk.profiles().unwrap().remove(0);
+        let borrowers = ["uuid-b", "uuid-c"].map(|uuid| core.disk.create_profile(uuid, uuid, false).unwrap().id);
+        for id in borrowers {
+            core.disk.set_setting(&shared_key(id), &a.data_store_uuid).unwrap();
+        }
+        assert!(profiles::delete(&core.disk, a.id).unwrap().still_used);
+        for (id, empties) in borrowers.into_iter().zip([false, true]) {
+            core.disk.set_profile_shield_level(id, ShieldLevel::Lockdown).unwrap();
+            core.open_profile(false, id, downloads).unwrap();
+            assert_eq!(data::fake::WIPED.with(|w| w.borrow().contains(&a.data_store_uuid)), empties);
+        }
     }
 
     #[test]

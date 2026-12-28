@@ -114,9 +114,15 @@ impl gpui::Render for StartBackdrop {
                         *cache = Some((key, prims));
                     }
                 }
-                let prims = cache.iter().flat_map(|(_, prims)| prims);
+                // The glass over it keeps its own text readable, so nothing behind it needs dimming.
+                let bare = crate::themes::floating_start();
+                let prims = cache.iter().flat_map(|(_, prims)| prims).filter(|p| !(bare && matches!(p, Prim::Scrim { .. })));
                 let mut alphabet = None;
-                window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| prims.for_each(|p| paint(p, bounds.origin, &mut alphabet, window, cx)));
+                let draw = |window: &mut Window| {
+                    window
+                        .with_content_mask(Some(gpui::ContentMask { bounds }), |window| prims.for_each(|p| paint(p, bounds.origin, &mut alphabet, window, cx)))
+                };
+                if bare && Theme::liquid().is_some() { window.paint_beneath(draw) } else { draw(window) }
             },
         )
         .absolute()

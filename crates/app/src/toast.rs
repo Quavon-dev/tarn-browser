@@ -7,7 +7,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use browser_core::motion::{STACK_SHOWN, stacked};
-use browser_core::toast::{Countdown, Tone};
+use browser_core::toast::{ACTION_TIME, Countdown, TOAST_TIME, Tone};
 use gpui::{
     Bounds, Context, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement, Render, Rgba, SharedString, StatefulInteractiveElement, Styled,
     Subscription, WeakEntity, Window, WindowHandle, actions, div, point, prelude::FluentBuilder, px, size,
@@ -21,15 +21,11 @@ use ui::theme::{Elevation, SYSTEM_FONT, Secure, TEXT, Theme};
 
 use crate::browser::Browser;
 use crate::prefs::Pref;
-use crate::sidebar::SIDEBAR_MARGIN;
 
 actions!(tarn, [ToastAction]);
 
-const TOAST_TIME: Duration = Duration::from_secs(5);
 /// How often a toast under the pointer checks whether the pointer left.
 const HOVER_CHECK: Duration = Duration::from_secs(1);
-/// A toast with a button stays longer, so the action is still there after a glance away.
-const ACTION_TIME: Duration = Duration::from_secs(10);
 /// The widest a toast grows before its message wraps to a second line.
 const MAX_WIDTH: f32 = 440.;
 const HEIGHT: f32 = 44.;
@@ -125,11 +121,13 @@ pub struct Toasts {
 }
 
 impl Toasts {
-    /// Replaces any passing toast, or with `held` adds one that waits until dismissed; returns its serial.
+    /// Replaces any passing toast, or with `held` adds one that waits until dismissed, in place of
+    /// one that says the same; returns its serial.
     fn show(&mut self, tone: Tone, text: SharedString, action: Option<Action>, place: (Option<TabKey>, Option<Owner>), held: bool) -> u64 {
         self.serial += 1;
         let toast = Toast { text, tone, action, serial: self.serial, closing: false, tab: place.0, owner: place.1, clock: None };
         if held {
+            self.held.retain(|t| (&t.text, t.tab, t.owner) != (&toast.text, toast.tab, toast.owner));
             self.held.push(toast)
         } else {
             self.current = Some(toast)
@@ -410,7 +408,7 @@ impl Browser {
             return;
         }
         let frame = window.bounds();
-        let left = (self.sidebar_width + SIDEBAR_MARGIN) * self.sidebar_shown();
+        let left = (self.sidebar_width + crate::sidebar::inset()) * self.sidebar_shown();
         let x = (left + (f32::from(frame.size.width) - left - width) / 2.).clamp(0., (f32::from(frame.size.width) - width).max(0.)) - POPOVER_INSET;
         let card = card_height(lines) + stacked(sizes.len() - 1, tallest, self.toast.over).0;
         let y = f32::from(frame.size.height) - card - MARGIN - POPOVER_INSET;

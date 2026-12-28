@@ -1,0 +1,43 @@
+{
+  "active": "n2",
+  "canReopen": false,
+  "count": 2,
+  "folders": [],
+  "groups": [],
+  "tabs": [
+    {
+      "asleep": false,
+      "closes": "Close Beta",
+      "folder": null,
+      "group": null,
+      "host": "b.test",
+      "icon": "letter:B:#e6b800ff:#0f1b28ff",
+      "id": "n2",
+      "kind": "tab",
+      "loading": false,
+      "muted": false,
+      "spoken": "Beta, b.test.",
+      "still": null,
+      "title": "Beta",
+      "unread": false
+    },
+    {
+      "asleep": false,
+      "closes": "Close Alpha",
+      "folder": null,
+      "group": null,
+      "host": "a.test",
+      "icon": "letter:A:#ff9f0aff:#0f1b28ff",
+      "id": "n1",
+      "kind": "tab",
+      "loading": false,
+      "muted": false,
+      "spoken": "Alpha, a.test.",
+      "still": null,
+      "title": "Alpha",
+      "unread": false
+    }
+  ],
+  "tiles": [],
+  "view": "cards"
+}

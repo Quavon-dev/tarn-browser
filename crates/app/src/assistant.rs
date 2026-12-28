@@ -967,6 +967,9 @@ impl Browser {
             }
             LinkAction::ConfirmMailto(url) => {
                 self.pending_external = Some(crate::browser::PendingExternal { tab: None, origin: None, url });
+                if self.reader.take().is_some() {
+                    self.close_command(window, cx);
+                }
                 self.layout_changed();
                 cx.notify();
             }
@@ -1216,7 +1219,7 @@ pub(crate) fn render(b: &mut Browser, window: &mut Window, cx: &mut Context<Brow
         Some(_) if b.assistant.chats => "Chats".to_owned(),
         Some(session) => chat_title(b, session),
     };
-    let margin = crate::sidebar::SIDEBAR_MARGIN;
+    let margin = crate::sidebar::inset();
     let header = div()
         .h(px(crate::sidebar::HEADER_HEIGHT))
         .flex_none()

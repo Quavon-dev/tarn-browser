@@ -38,6 +38,19 @@ pub fn onto_screen(frame: Frame, screens: &[Frame]) -> Frame {
     }
 }
 
+/// The largest mini window, for a link from another app, and the screen it leaves around itself.
+const MINI: (f64, f64) = (880., 640.);
+const MINI_MARGIN: (f64, f64) = (160., 80.);
+
+/// Where a mini window opens: in the middle of the screen the window `from` is on.
+pub fn mini_frame(from: Frame, screens: &[Frame]) -> Frame {
+    let (cx, cy) = (from[0] + from[2] / 2., from[1] + from[3] / 2.);
+    let on = |s: &&Frame| (s[0]..s[0] + s[2]).contains(&cx) && (s[1]..s[1] + s[3]).contains(&cy);
+    let [x, y, w, h] = screens.iter().find(on).or(screens.first()).copied().unwrap_or(from);
+    let (width, height) = (MINI.0.min(w - MINI_MARGIN.0).max(320.), MINI.1.min(h - MINI_MARGIN.1).max(240.));
+    [x + (w - width) / 2., y + (h - height) / 2., width, height]
+}
+
 /// The space and tab a saved window reopens on, each `None` when it is gone or the tab moved to
 /// another space; a `None` space means the default space.
 pub fn restore(window: &SavedWindow, store: &Store) -> (Option<Id>, Option<Id>) {
@@ -68,6 +81,14 @@ mod tests {
         assert_eq!(onto_screen([-790., 50., 800., 600.], &SCREENS), [320., 150., 800., 600.], "a sliver is not enough");
         assert_eq!(onto_screen([5000., 0., 3000., 2000.], &SCREENS), [0., 0., 1440., 900.], "shrunk to fit");
         assert_eq!(onto_screen([5000., 0., 800., 600.], &[]), [5000., 0., 800., 600.]);
+    }
+
+    #[test]
+    fn a_mini_window_opens_in_the_middle_of_its_screen_and_fits_a_small_one() {
+        assert_eq!(mini_frame([100., 100., 800., 600.], &SCREENS), [280., 130., 880., 640.]);
+        assert_eq!(mini_frame([1500., 0., 800., 600.], &SCREENS), [1960., 20., 880., 640.], "on the second screen");
+        assert_eq!(mini_frame([9000., 0., 800., 600.], &SCREENS), [280., 130., 880., 640.], "off every screen");
+        assert_eq!(mini_frame([0., 0., 800., 600.], &[[0., 0., 800., 600.]]), [80., 40., 640., 520.]);
     }
 
     #[test]

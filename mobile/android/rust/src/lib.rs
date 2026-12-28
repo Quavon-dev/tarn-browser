@@ -1,22 +1,25 @@
 // SPDX-FileCopyrightText: The Tarn contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Android pieces of the Tarn mobile app: the JNI calls `tarn.webview` makes for navigation and
-//! Shield decisions, the bridge back to the Java host, and `Data`, the `WebsiteData` for Android.
+//! `libtarn.so`, the browser core as the Android host loads it: the browser itself (`shell`), the JNI
+//! calls `TarnWebView` makes for navigation and Shield decisions, the bridge back to the host, and
+//! `Data`, the `WebsiteData` for Android.
 
 pub mod calendar;
 mod data;
+mod device;
 pub mod folders;
 mod host;
 mod policy;
 mod secrets;
+mod shell;
 pub mod system;
 pub mod tarn_ext;
 mod transport;
 
 use jni::JNIEnv;
 use jni::objects::{JByteArray, JClass, JObject, JObjectArray, JString};
-use jni::sys::{jboolean, jdouble, jdoubleArray, jint, jlong, jobjectArray, jstring};
+use jni::sys::{jboolean, jdouble, jdoubleArray, jfloatArray, jint, jlong, jobjectArray, jstring};
 
 pub use data::{Data, PRIVATE_PREFIX};
 pub use host::{Host, Space, close_private_space, host, open_private_space, space};
@@ -82,6 +85,27 @@ pub extern "system" fn Java_dev_tarn_android_Native_remadeLevel(_: JNIEnv, _: JC
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_tarn_android_Native_openedAnyway(mut env: JNIEnv, _: JClass, allowed: JString, hop: JString) -> jboolean {
+    let allowed = string(&mut env, &allowed);
+    let hop = string(&mut env, &hop);
+    allowed.zip(hop).is_some_and(|(allowed, hop)| policy::opened_anyway(&allowed, &hop)).into()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_tarn_android_Native_asked(
+    mut env: JNIEnv,
+    _: JClass,
+    target: JString,
+    get: jboolean,
+    under_way: JString,
+    user: jboolean,
+    displaced: JString,
+) -> jint {
+    let (target, under_way, displaced) = (string(&mut env, &target), string(&mut env, &under_way), string(&mut env, &displaced));
+    policy::asked(&target.unwrap_or_default(), get != 0, under_way.as_deref().map(|url| (url, user != 0)), displaced.as_deref())
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_tarn_android_Native_intoPrivateNetwork(
     mut env: JNIEnv,
     _: JClass,
@@ -95,9 +119,17 @@ pub extern "system" fn Java_dev_tarn_android_Native_intoPrivateNetwork(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_dev_tarn_android_Native_verdict(mut env: JNIEnv, _: JClass, url: JString, top: JString, kind: jint, level: jint) -> jint {
+pub extern "system" fn Java_dev_tarn_android_Native_verdict(
+    mut env: JNIEnv,
+    _: JClass,
+    url: JString,
+    top: JString,
+    kind: jint,
+    level: jint,
+    filtered: jboolean,
+) -> jint {
     let top = string(&mut env, &top);
-    string(&mut env, &url).map_or(policy::VERDICT_BLOCK, |url| policy::verdict(&url, top.as_deref(), kind, level))
+    string(&mut env, &url).map_or(policy::VERDICT_BLOCK, |url| policy::verdict(&url, top.as_deref(), kind, level, filtered != 0))
 }
 
 #[unsafe(no_mangle)]
@@ -105,6 +137,18 @@ pub extern "system" fn Java_dev_tarn_android_Native_listed(mut env: JNIEnv, _: J
     let exceptions = string(&mut env, &exceptions).unwrap_or_default();
     let category = string(&mut env, &url).and_then(|url| policy::listed(&url, from_shell != 0, &exceptions));
     java_string(&mut env, category.map(|c| c.as_str().to_owned()))
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_tarn_android_Native_filtered(mut env: JNIEnv, _: JClass, url: JString, rules: JString) -> jboolean {
+    let rules = string(&mut env, &rules).unwrap_or_default();
+    string(&mut env, &url).is_none_or(|url| policy::filtered(&url, &rules)).into()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_tarn_android_Native_popupAllowed(mut env: JNIEnv, _: JClass, opener: JString, rules: JString) -> jboolean {
+    let rules = string(&mut env, &rules).unwrap_or_default();
+    string(&mut env, &opener).is_none_or(|opener| policy::popup_allowed(&opener, &rules)).into()
 }
 
 #[unsafe(no_mangle)]
@@ -162,6 +206,17 @@ pub extern "system" fn Java_dev_tarn_android_Native_certAllowed(
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_tarn_android_Native_popupBurst(_: JNIEnv, _: JClass) -> jint {
     jint::try_from(engine::view_policy::POPUP_BURST).unwrap_or(0)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_tarn_android_Native_promptBurst(_: JNIEnv, _: JClass) -> jint {
+    jint::try_from(engine::view_policy::PROMPT_BURST).unwrap_or(0)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_tarn_android_Native_frameExternal(mut env: JNIEnv, _: JClass, url: JString, gesture: jboolean) -> jboolean {
+    let url = string(&mut env, &url).and_then(|u| url::Url::parse(&u).ok());
+    jboolean::from(url.is_some_and(|u| engine::nav_policy::frame_external(&u, gesture != 0)))
 }
 
 #[unsafe(no_mangle)]
@@ -461,6 +516,18 @@ pub extern "system" fn Java_dev_tarn_android_Native_alwaysVisibleScript(mut env:
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_tarn_android_Native_pageColorScript(mut env: JNIEnv, _: JClass) -> jstring {
+    java_string(&mut env, Some(engine::page_scripts::PAGE_COLOR.to_owned()))
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_tarn_android_Native_pageColor(mut env: JNIEnv, _: JClass, answer: JString) -> jfloatArray {
+    let color = string(&mut env, &answer).and_then(|answer| engine::page_scripts::page_color(&answer));
+    let array = color.and_then(|color| env.new_float_array(3).ok().filter(|a| env.set_float_array_region(a, 0, &color).is_ok()));
+    array.map_or(std::ptr::null_mut(), |a| a.into_raw())
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_tarn_android_Native_tarnPageScript(
     mut env: JNIEnv,
     _: JClass,
@@ -468,10 +535,13 @@ pub extern "system" fn Java_dev_tarn_android_Native_tarnPageScript(
     view: jint,
     levels: JString,
     fallback: jint,
+    rules: JString,
 ) -> jstring {
     let levels = string(&mut env, &levels).and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
     let levels = engine::view_policy::Levels::parse(&levels, policy::level(fallback));
-    let script = string(&mut env, &source).and_then(|source| engine::page_scripts::tarn_page_script(source, policy::level(view), &levels));
+    let paused = string(&mut env, &rules).map(|rules| policy::paused(&rules)).unwrap_or_default();
+    let script = string(&mut env, &source)
+        .and_then(|source| engine::page_scripts::tarn_page_script(engine::page_scripts::unless_paused(source, &paused), policy::level(view), &levels));
     java_string(&mut env, script)
 }
 
@@ -503,6 +573,12 @@ pub extern "system" fn Java_dev_tarn_android_Native_siteScriptWorld(mut env: JNI
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_tarn_android_Native_siteOrigins(mut env: JNIEnv, _: JClass, host: JString, page: JString) -> jobjectArray {
+    let (host, page) = (string(&mut env, &host).unwrap_or_default(), string(&mut env, &page).unwrap_or_default());
+    java_strings(&mut env, &site_origins(&host, &page))
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_tarn_android_Native_themeOrigins(mut env: JNIEnv, _: JClass, theme: JString) -> jobjectArray {
     let origins = theme_origins(&theme_sheets(&mut env, &theme));
     java_strings(&mut env, &origins)
@@ -516,11 +592,6 @@ fn java_strings(env: &mut JNIEnv, values: &[String]) -> jobjectArray {
         }
     }
     array.into_raw()
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_dev_tarn_android_Native_setWorldsSupported(_: JNIEnv, _: JClass, supported: jboolean) {
-    tarn_ext::set_worlds_supported(supported != 0);
 }
 
 #[unsafe(no_mangle)]
@@ -678,6 +749,13 @@ pub fn site_sheet(host: &str, css: &str, zaps: &[String], theme: &[(String, Stri
     engine::page_scripts::site_styles_script(&sheets)
 }
 
+/// Where what the user set for `host` applies. An origin without a port is the scheme's own alone, so the open
+/// `page` adds its port.
+pub fn site_origins(host: &str, page: &str) -> Vec<String> {
+    let port = url::Url::parse(page).ok().filter(|u| matches!(u.scheme(), "http" | "https") && u.port().is_some() && u.host_str() == Some(host));
+    [format!("https://{host}"), format!("http://{host}")].into_iter().chain(port.map(|u| u.origin().ascii_serialization())).collect()
+}
+
 pub fn theme_origins(theme: &[(String, String)]) -> Vec<String> {
     let mut origins = std::collections::BTreeSet::new();
     for pattern in theme.iter().flat_map(|(hosts, _)| hosts.split(',')) {
@@ -699,6 +777,26 @@ pub fn theme_origins(theme: &[(String, String)]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_hosts_page_on_a_port_of_its_own_counts_as_the_host() {
+        let usual = ["https://a.test", "http://a.test"];
+        for page in [
+            "",
+            "about:blank",
+            "https://a.test/x",
+            "http://a.test:80/",
+            "https://a.test:443/",
+            "http://b.test:8080/",
+            "http://x.a.test:8080/",
+            "ftp://a.test:8080/",
+        ] {
+            assert_eq!(site_origins("a.test", page), usual, "{page}");
+        }
+        assert_eq!(site_origins("a.test", "http://A.test:8080/x?y#z"), ["https://a.test", "http://a.test", "http://a.test:8080"]);
+        assert_eq!(site_origins("a.test", "https://user@a.test:8443/"), ["https://a.test", "http://a.test", "https://a.test:8443"]);
+        assert_eq!(site_origins("[::1]", "http://[::1]:8080/"), ["https://[::1]", "http://[::1]", "http://[::1]:8080"]);
+    }
 
     #[test]
     fn find_snippets_match_case_insensitively_with_context_and_count_all() {

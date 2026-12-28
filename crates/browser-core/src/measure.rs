@@ -5,8 +5,9 @@
 //! the page, so nothing runs on the page. Shells offer it only where they offer Web Inspector
 //! (`devkit::SETTING` or a Developer profile).
 
-/// What every client says while Measure is open.
+/// What a client says while Measure is open, with a pointer and by touch.
 pub const HINT: &str = "Drag to measure. Click or Esc closes.";
+pub const HINT_TOUCH: &str = "Drag to measure. A tap closes.";
 /// Ruler ticks every `MINOR` CSS pixels, labelled every `MAJOR`.
 pub const MINOR: f64 = 10.;
 pub const MAJOR: f64 = 100.;

@@ -84,7 +84,7 @@ Generate a new key as above, replace the secret, update `FILTER_BUNDLE_PUBLIC_KE
 
 `shield::update` checks once a day while the filter-list update switch in **Settings › Protection** is on (the
 default), on macOS, Windows (`app::filters`), Linux (`linux/src/filter_updates.rs`), iOS and Android
-(`mobile/app/src/ui/filters.rs`, only while the app is in the foreground; a day missed while it was
+(`crates/mobile-core/src/lists.rs`, only while the app is in the foreground; a day missed while it was
 closed is checked at the next launch). It downloads `manifest.json` and `manifest.sig`, verifies them, then downloads every list,
 refuses a bundle older than 30 days, and stores it under `<data dir>/filters/bundle` with
 `state.json`. Each rule-list group (`ads`, `trackers`, `cosmetic`, `annoyances`, `malware`, and the built-in
@@ -103,6 +103,14 @@ run. Domain sets are read, checked and kept
 in memory only for categories switched on; turning one on reads the cached bundle again, verified.
 A new bundle replaces the cached one only after every group compiled; a failed check or rebuild
 keeps the installed lists, the cached bundle and the version floor, and shows the error in Settings.
+The redesigned desktop app keeps the new bundle in `bundle.next` until then (`shield::keeper`), so a
+quit in between downloads nothing again; it is verified again, age and version floor included, when it
+is read back. Until that quit the running app already uses the newer domain sets and each group
+WebKit finished, also when the bundle is given up in the end; the next start is back on the installed
+one. A refused group gives a newer bundle up only if the installed one has that group. With no bundle
+installed the new one counts at once, even if WebKit refuses a group: pages then go without it, and
+every later start tries it again. Pages stop waiting for that try once the same rules were refused at
+two starts in a row.
 
 Debug builds accept a test signing key from `TARN_TEST_FILTER_KEY` (64 hex digits) so
 `app/tests/blocking.rs` can install a bundle it signed; release builds never read it.

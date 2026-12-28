@@ -13,7 +13,9 @@ use objc2::rc::Retained;
 use objc2::runtime::{NSObjectProtocol, ProtocolObject};
 use objc2::{MainThreadMarker, MainThreadOnly, Message, define_class, msg_send};
 use objc2_core_foundation::CGRect;
-use objc2_foundation::{NSData, NSError, NSHTTPURLResponse, NSObject, NSProgressReporting, NSString, NSTimer, NSURL, NSURLRequest, NSURLResponse};
+use objc2_foundation::{
+    NSData, NSError, NSHTTPURLResponse, NSObject, NSOperationQueue, NSProgressReporting, NSString, NSTimer, NSURL, NSURLRequest, NSURLResponse,
+};
 use objc2_web_kit::{WKDownload, WKDownloadDelegate, WKDownloadRedirectPolicy, WKWebViewConfiguration, WKWebpagePreferences};
 use serde_json::{Value, json};
 use url::Url;
@@ -23,12 +25,15 @@ use crate::webkit::WebView;
 
 const PROGRESS_SECONDS: f64 = 0.5;
 
+/// A download's tab, and the number of the shell's load that became it, if one did.
+type Origin = (Weak<Inner>, Option<u64>);
+
 type DestinationHandler = DynBlock<dyn Fn(*mut NSURL)>;
 
 thread_local! {
     static NEXT_ID: Cell<u64> = const { Cell::new(1) };
     static TRANSFERS: RefCell<Vec<Transfer>> = const { RefCell::new(Vec::new()) };
-    static ORIGINS: RefCell<Vec<(Retained<WKDownload>, Weak<Inner>)>> = const { RefCell::new(Vec::new()) };
+    static ORIGINS: RefCell<Vec<(Retained<WKDownload>, Origin)>> = const { RefCell::new(Vec::new()) };
     static VIEWS: RefCell<Vec<Weak<Inner>>> = const { RefCell::new(Vec::new()) };
     static UNSENT: RefCell<Vec<Value>> = const { RefCell::new(Vec::new()) };
     static DELEGATE: RefCell<Option<Retained<Downloads>>> = const { RefCell::new(None) };
@@ -209,8 +214,8 @@ pub(crate) fn flush(view: &Rc<Inner>) {
     }
 }
 
-pub(crate) fn adopt(download: &WKDownload, origin: Weak<Inner>, mtm: MainThreadMarker) {
-    ORIGINS.with(|o| o.borrow_mut().push((download.retain(), origin)));
+pub(crate) fn adopt(download: &WKDownload, origin: Weak<Inner>, load: Option<u64>, mtm: MainThreadMarker) {
+    ORIGINS.with(|o| o.borrow_mut().push((download.retain(), (origin, load))));
     let delegate = delegate(mtm);
     // SAFETY: main thread; the delegate lives for the app's run, so the download's weak reference stays valid.
     unsafe { download.setDelegate(Some(ProtocolObject::from_ref(&*delegate))) };
@@ -226,7 +231,7 @@ fn requested(download: &WKDownload, keep: bool) -> Option<Requested> {
 
 fn redirect_allowed(download: &WKDownload, request: &NSURLRequest) -> bool {
     let Some(asked) = requested(download, true) else { return true };
-    let origin = ORIGINS.with(|o| o.borrow().iter().find(|(d, _)| std::ptr::eq(Retained::as_ptr(d), download)).map(|(_, v)| v.clone()));
+    let origin = ORIGINS.with(|o| o.borrow().iter().find(|(d, _)| std::ptr::eq(Retained::as_ptr(d), download)).map(|(_, (v, _))| v.clone()));
     let url = request.URL().and_then(|u| u.absoluteString()).and_then(|s| Url::parse(&s.to_string()).ok());
     let props = origin.as_ref().and_then(live).map(|v| v.props.borrow().clone());
     url.zip(props).is_some_and(|(u, props)| engine::tarn_ext::download_hop_allowed(&u, asked.https_only, props.verdict(&u)))
@@ -258,12 +263,12 @@ pub(crate) fn start(view: &Rc<Inner>, args: &Value) {
         // SAFETY: WebKit passes a live download on the main thread for the duration of the call.
         let download = unsafe { download.as_ref() };
         REQUESTED.with(|r| r.borrow_mut().push((download.retain(), asked.clone())));
-        adopt(download, origin.clone(), mtm);
+        adopt(download, origin.clone(), None, mtm);
     });
     web.start_download(&NSURLRequest::requestWithURL(&ns_url), &adopted);
 }
 
-fn origin_of(download: &WKDownload) -> Weak<Inner> {
+fn origin_of(download: &WKDownload) -> Origin {
     ORIGINS.with(|o| {
         let mut origins = o.borrow_mut();
         let at = origins.iter().position(|(d, _)| std::ptr::eq(Retained::as_ptr(d), download));
@@ -290,10 +295,18 @@ fn refuse(download: &WKDownload, origin: Weak<Inner>, name: &str, message: &str,
         })
     });
     emit(&origin, json!({ "id": id, "state": "failed", "name": name, "message": message, "request": request }));
+    left_blank(&origin, request);
+}
+
+/// Told after the download's own event, so the shell has recorded it before it closes the tab.
+fn left_blank(origin: &Weak<Inner>, asked: Option<u64>) {
+    if let Some(view) = live(origin).filter(|v| asked.is_none() && !v.showed_page.get()) {
+        view.emit("onlyDownloaded", json!({}));
+    }
 }
 
 fn destination(download: &WKDownload, response: Option<Url>, suggested: &str, handler: &DestinationHandler) {
-    let origin = origin_of(download);
+    let (origin, load) = origin_of(download);
     let asked = requested(download, false);
     let ext_request = asked.as_ref().map(|a| a.request);
     let name = asked.and_then(|a| a.name).unwrap_or_else(|| sanitize_filename(suggested));
@@ -315,11 +328,11 @@ fn destination(download: &WKDownload, response: Option<Url>, suggested: &str, ha
     // SAFETY: WebKit hands over a live download on the main thread.
     let request = unsafe { download.originalRequest() };
     let url = request.and_then(|r| r.URL()).and_then(|u| u.absoluteString()).and_then(|s| Url::parse(&s.to_string()).ok());
-    let page = view.web().and_then(|w| w.current_url());
+    let page = view.web().and_then(|w| view.page_shown(&w));
     let props = view.props.borrow().clone();
     let source = flagged(&props, [url.clone(), response, page]);
     let path_text = path.to_string_lossy().into_owned();
-    emit(&origin, json!({ "id": id, "state": "started", "name": shown, "pausable": true, "request": ext_request }));
+    emit(&origin, json!({ "id": id, "state": "started", "name": shown, "pausable": true, "request": ext_request, "load": load }));
     let hold = source.as_ref().map(|_| handler.copy());
     TRANSFERS.with(|t| {
         t.borrow_mut().push(Transfer {
@@ -344,6 +357,7 @@ fn destination(download: &WKDownload, response: Option<Url>, suggested: &str, ha
             watch_progress();
         }
     }
+    left_blank(&origin, ext_request);
 }
 
 fn saving(path: &Path) -> bool {
@@ -378,7 +392,7 @@ fn failed(download: &WKDownload, message: String, cancelled: bool) {
         }
         None => {
             let request = requested(download, false).map(|a| a.request);
-            emit(&origin_of(download), json!({ "id": next_id(), "state": "failed", "name": "", "message": message, "request": request }));
+            emit(&origin_of(download).0, json!({ "id": next_id(), "state": "failed", "name": "", "message": message, "request": request }));
         }
     }
 }
@@ -470,7 +484,7 @@ fn resume(id: &str, mtm: MainThreadMarker) {
     .flatten() else {
         return;
     };
-    let page = live(&origin).and_then(|v| v.web()).and_then(|w| w.current_url());
+    let page = live(&origin).and_then(|v| v.web().and_then(|w| v.page_shown(&w)));
     if let Some(source) = flagged(&props, [url, None, page]) {
         let name = with(id, |t| {
             t.state = State::Flagged;
@@ -560,6 +574,14 @@ fn cancel(id: &str) {
             ended(id, &path);
         }
     }
+}
+
+/// Stops `id` once the shell, which calls this, is done with its command.
+pub(crate) fn end(id: &str) {
+    let id = id.to_owned();
+    let block = RcBlock::new(move || cancel(&id));
+    // SAFETY: the transfers live on the main thread, where the main queue runs the block; it captures only an owned string.
+    unsafe { NSOperationQueue::mainQueue().addOperationWithBlock(&block) };
 }
 
 fn stop(download: &WKDownload, id: String, path: String) {

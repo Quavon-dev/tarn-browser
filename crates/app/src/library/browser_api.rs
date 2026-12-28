@@ -161,7 +161,7 @@ impl Browser {
             return Err("Switch to a space of this snapshot's profile to restore it.");
         };
         let store = self.store(false);
-        let snapshot = SpaceSnapshot::load(store, saved.profile_id, saved.id).map_err(snapshot_error)?;
+        let snapshot = SpaceSnapshot::load(store, saved.profile_id, saved.id).map_err(|e| e.message())?;
         let target = if new_space {
             let names = std::iter::once(saved.name.clone()).chain((2..50).map(|n| format!("{} {n}", saved.name)));
             let name = names.filter_map(|n| crate::spaces::space_name(&n, &self.model.spaces, false, Some(saved.profile_id), None)).next();
@@ -234,7 +234,7 @@ impl Browser {
             return;
         }
         let Some(main) = window.window_handle().downcast::<Browser>().or(self.peek.main) else { return };
-        let inset = SIDEBAR_MARGIN;
+        let inset = crate::sidebar::inset();
         self.peek.owns[0] = self.peek.is_window(window);
         if !self.peek.owns[0] {
             self.close_peek(cx);

@@ -401,7 +401,7 @@ fn history_panel(ui: Ui) -> AnyElement {
         .collect();
     let closed = (!closed.is_empty())
         .then(|| view().flex_col().gap(px(1.)).child(section("Recently Closed".to_owned())).children(closed).child(section("History".to_owned())));
-    let clear = (count > 0).then(|| super::clear_history_choice(ui, "Clear history…"));
+    let clear = (count > 0).then(|| super::clear_history_choice(ui, "Clear History…"));
     popover()
         .flex_1()
         .child(heading(
@@ -461,7 +461,9 @@ pub(super) fn saved_download(ui: Ui, d: store::Download) -> AnyElement {
     let missing = browser_core::library::download_missing(&d);
     let note = if missing { browser_core::library::MISSING.to_owned() } else { [ended, size, host].into_iter().flatten().collect::<Vec<_>>().join(" · ") };
     let id = d.id;
+    let failed = browser_core::library::retry(&d).map(|_| d.clone());
     download_row(name, note, missing)
+        .children(failed.map(|d| icon_button(icons::RELOAD, "Try Again", move || act(ui, |b| b.retry_download(&d)))))
         .children((!missing).then(|| {
             icon_button(icons::FOLDER_OPEN, "Show in Folder", move || {
                 drop(reveal_path(std::path::PathBuf::from(&path)));

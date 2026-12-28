@@ -4,11 +4,9 @@
 package dev.tarn.android;
 
 import android.content.Intent;
-import android.os.Build;
 import android.os.Bundle;
 import android.os.Process;
 import android.util.Log;
-import android.view.WindowManager;
 
 import androidx.webkit.ProcessGlobalConfig;
 import androidx.webkit.WebViewFeature;
@@ -36,15 +34,8 @@ public final class PrivateActivity extends ShellActivity {
             return;
         }
         Host.privateActivity = this;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            setRecentsScreenshotEnabled(false);
-        } else {
-            getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-        }
-        startShell(new File(PrivateSpace.sessionDir(this, session), "nsh"), true);
-        nsh.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
-            if (nsh != null) PrivateSpace.noPersonalizedLearning(nsh);
-        });
+        picture(false);
+        startShell(true);
     }
 
     private boolean configure(String id) {
@@ -64,8 +55,7 @@ public final class PrivateActivity extends ShellActivity {
         Host.privateSession = id;
         if (!Native.start(Host.class, PrivateSpace.files(this, id).getPath(), id)) return false;
         TarnApp.warm();
-        TarnApp.interceptServiceWorkers();
-        Hooks.configure(this);
+        TarnApp.prepareEngine();
         return true;
     }
 

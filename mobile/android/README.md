@@ -1,21 +1,28 @@
 # Tarn for Android
 
-The Android host of the Tarn mobile app (`docs/mobile-plan.md` M3).
+Tarn's Android app: a Kotlin and Compose shell over `crates/mobile-core` (`docs/mobile-plan.md` §1 and M3).
 
 | Path | What it is |
 |---|---|
-| `host/` | Gradle app `de.quavon.tarn`: `BrowserActivity` (launched through the `MainActivity` and `LauncherOriginal` aliases) and `PrivateActivity` run the NSH Rust app with `NshView.runRustApp`, `TarnWebView` is the `tarn.webview` component (contract v2), `SweepService` deletes a closed private session |
-| `rust/` | Crate `tarn-mobile-android`: the JNI calls the component makes (`nav_policy`, Shield verdicts, download names), the bridge back to Java, and `Data`, the `browser_core::WebsiteData` for Android |
-| `build.sh` | NSH embed runtime (SHA-256 checked), `nsh package --target android` of the shared app `../app`, `libnsh.so` into the host, `gradle.sh clean assembleDebug` |
+| `host/` | Gradle app `de.quavon.tarn` (debug builds `de.quavon.tarn.debug`): `BrowserActivity` (launched through the `MainActivity` and `LauncherOriginal` aliases) and `PrivateActivity` each hold one `Browser`: the web views below, the Compose chrome above. `TarnWebView`, `ExtensionPage` and `MiniActivity` are the `PageHost`s (contract v3), `SweepService` deletes a closed private session |
+| `rust/` | Crate `tarn-mobile-android`, built as `libtarn.so`: `Shell` runs the `mobile_core` session, `Native` answers the web views (`nav_policy`, Shield verdicts, download names), `host` reaches back into Java, and `Data` is the `browser_core::WebsiteData` and `mobile_core` platform for Android |
+| `build.sh` | `cargo build` of `rust/` with the NDK, `libtarn.so` stripped into the host, `gradle.sh clean assembleDebug` |
 | `gradle.sh` | Runs Gradle 8.14.3 in `host/`, downloaded once into `build/` and checked against its pinned SHA-256; there is no wrapper jar, so point Android Studio's Gradle setting at `build/gradle-8.14.3` |
 | `server.py` | Logging test server and proxy for the exit checks |
 | `evidence/` | Results of the M3 exit checks on the emulator |
 
 ## How the pieces fit
 
-- `tarn-mobile-android` is linked into the app's `libnsh.so` as an rlib, so the JNI symbols, `Data` and the
-  Rust app share one copy of the state. Java's `Native` class loads `libnsh.so` and calls `Native.start`
-  before `runRustApp`; Rust reaches Java through the `Host` class it was given there.
+- `Native` loads `libtarn.so` and calls `Native.start` before `Shell.open`; Rust reaches Java through the
+  `Host` class it was given there. The shell's session lives on the main thread, and `Host.wake` brings
+  work from other threads back to it.
+- `Shell.call` takes a command and answers with the parts of the state that changed, the web views that
+  should exist and what else to do. `shell/Core.kt` hands the parts to Compose, `Pages` makes, updates and
+  destroys the `PageHost`s; neither decides anything.
+- **Start:** WebView starts on a thread of its own beside the first screen. What touches WebView during start
+  waits in `TarnApp.withEngine`, or Chromium starts on the main thread and holds the first frame back.
+  `TarnApp.prepareEngine` sets what holds for every page, such as the service-worker client, before the first
+  web view has a store.
 - **Profiles:** `Data::store_id()` is the component's `profile` prop. A persistent store is the
   `ProfileStore` profile `tarn-<uuid>`. `private:<session>` is the `:private` process's own WebView
   directory there, and a throwaway profile `tarn-private-<session>` in the main process (Lockdown), deleted
@@ -37,7 +44,7 @@ The Android host of the Tarn mobile app (`docs/mobile-plan.md` M3).
   included, so it can only block more. WebSocket requests are not visible to WebView clients.
 - **Tarn extensions:** `tarn_ext` holds what the shell registers (gate, worlds, rule lists,
   `tarn-extension://` handlers); `Extensions` runs content scripts in each install's WebView execution
-  world and `ExtensionPage` is the `tarn.extpage` component (`docs/mobile-plan.md`, "Tarn extensions on
+  world and `ExtensionPage` shows the extensions' pages (`docs/mobile-plan.md`, "Tarn extensions on
   Android"). `rust/tests/fixtures/tarn-ext` is a small extension the tests load.
 - **Downloads** go to `files/Downloads/`; in the private space to `private/<session>/Downloads/`, which
   is deleted with the session.
@@ -48,26 +55,32 @@ The Android host of the Tarn mobile app (`docs/mobile-plan.md` M3).
   from such a page to a JavaScript-on page rebuilds the view first, so that tab's history starts over.
   Links followed from it keep JavaScript off (a page-started load keeps the stricter level).
 
-## How `tarn-mobile` uses it
-
-`tarn-mobile-android` is a member of `mobile/Cargo.toml` and an Android-only dependency of `mobile/app`.
-The shell passes `Data::store_id()` as `profile`, takes its data directory from `host()`, and goes through
-the `data::Platform` trait for the private space: "Private Space" calls `open_private_space()`, and in the
-private process the shell shows only the private space and "Close Private Space" calls
-`close_private_space()`. A `popup` tab gets the opener's committed URL as `load.opener`.
-
 ## Build and run the checks
 
 ```sh
 cd mobile/android
-./build.sh                                   # nsh 0.11.0 on PATH, ANDROID_HOME, rustup with the Android targets
+./build.sh                                   # ANDROID_HOME, the NDK, rustup with the Android target
 adb install -r host/build/outputs/apk/debug/tarn-android-debug.apk
-adb shell "run-as de.quavon.tarn sh -c 'echo localhost:8771 > /data/user/0/de.quavon.tarn/debug-proxy'"
+adb shell "run-as de.quavon.tarn.debug sh -c 'echo localhost:8771 > /data/user/0/de.quavon.tarn.debug/debug-proxy'"
 openssl req -x509 -newkey rsa:2048 -nodes -days 7 -subj /CN=public.test \
   -addext subjectAltName=DNS:public.test -keyout key.pem -out cert.pem   # outside the repository
 python3 server.py 8771 server.log cert.pem key.pem &
 adb reverse tcp:8771 tcp:8771
 adb logcat -s tarn
+```
+
+Build the app with `build.sh`: Gradle alone packages the `libtarn.so` of the last run, which may be older than
+the Rust code.
+
+`./gradle.sh testDebugUnitTest` runs the unit tests. The instrumented tests need a device or an emulator,
+unlocked and with Tarn closed; CI only compiles them. Their own runner takes no filter and ends with
+how many of them passed:
+
+```sh
+./gradle.sh assembleDebugAndroidTest         # after build.sh, which builds the app
+adb install -r host/build/outputs/apk/debug/tarn-android-debug.apk
+adb install -r host/build/outputs/apk/androidTest/debug/tarn-android-debug-androidTest.apk
+adb shell am instrument -w de.quavon.tarn.debug.test/dev.tarn.android.cards.Runner
 ```
 
 The debug build only: cleartext is allowed for `localhost`, `127.0.0.1` and `*.test`, which also trust

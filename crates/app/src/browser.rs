@@ -43,8 +43,6 @@ type FaviconMemo = HashMap<String, Option<Arc<Image>>>;
 const MAX_TEXT_MATCHES: usize = 3;
 pub(crate) const IGNORED_LOAD_ERRORS: [isize; 2] = [-999, 102];
 const MAX_QUEUED_PROMPTS: usize = 8;
-const SAME_DOCUMENT_VISIT_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
-const MAX_SAME_DOCUMENT_URL: usize = 2048;
 const DEVELOPER_SETTING: &str = devkit::SETTING;
 const FILTER_SETTING_WARNING: &str = "The filter-list setting could not be saved";
 /// The page sits 1pt inside its frame, so its corners are 1pt tighter than the frame's.
@@ -73,9 +71,9 @@ fn spin_step(window: &Window, browser: gpui::WeakEntity<Browser>, drawn: Instant
 impl Browser {
     /// Gives open web views the page radius and colour scheme of a theme chosen after they were made.
     pub(crate) fn follow_theme(&mut self) {
-        let generation = ui::theme::Theme::generation();
-        if std::mem::replace(&mut self.theme_generation, generation) != generation {
-            let dark = !ui::theme::Theme::is_light();
+        let dark = crate::themes::pages_dark();
+        let applied = (ui::theme::Theme::generation(), dark);
+        if std::mem::replace(&mut self.theme_applied, applied) != applied {
             self.views.values().for_each(|v| {
                 v.set_corner_radius(page_corner());
                 v.set_dark(dark);
@@ -99,11 +97,14 @@ pub struct PageState {
     pub loading: bool,
     pub crashed: bool,
     pub error: Option<String>,
+    /// The address `error` is about, which Retry loads again.
+    pub failed: Option<Url>,
     pub notice: Option<String>,
+    /// The notice is about the page being loaded, so the next commit keeps it.
+    pub notice_ahead: bool,
     /// What the notice's second button does.
     pub offer: Option<Offer>,
-    /// When a same-document navigation was last recorded in history.
-    pub last_visit: Option<Instant>,
+    pub same_document: browser_core::page_history::SameDocument,
     /// The history row (id and URL) this tab recorded for the page it shows now, which a later
     /// title change renames; cleared whenever the tab moves on without recording.
     pub visit: Option<(Id, String)>,
@@ -122,6 +123,8 @@ pub struct PageState {
     /// The address the user last loaded in this tab, until a page commits; Reload loads it again
     /// while the view has no page.
     pub retry: Option<Url>,
+    /// Forced dark mode applies to the page shown now.
+    pub dark: bool,
     /// The page shown now has an article for the reader.
     pub article: bool,
     /// The address the user last opened in this tab from the address field or a bookmark, until a
@@ -133,6 +136,15 @@ pub struct PageState {
     pub store: Option<String>,
     /// The page and scroll offset the tab had when it went to sleep, restored when that page loads again.
     pub scroll_back: Option<(String, (f64, f64))>,
+}
+
+impl PageState {
+    /// A page took the last one's place: a notice about the last page goes with it.
+    fn turn_page(&mut self) {
+        if !std::mem::take(&mut self.notice_ahead) {
+            (self.notice, self.offer) = (None, None);
+        }
+    }
 }
 
 /// A request to hand a URL to another app; `tab` is `None` when the user typed it, `origin` is the
@@ -236,12 +248,7 @@ pub(crate) fn prepare_chromium(core: &Core) {
 }
 /// Records a finished download once and shows the outcome in every window.
 pub(crate) fn on_download(private: bool, profile_id: Id, event: Event, cx: &mut App) {
-    let change = match &event {
-        Event::DownloadProgress { id, .. } => Some((*id, "in_progress", None)),
-        Event::DownloadFinished { id, path, .. } => Some((*id, "complete", path.file_name().map(|n| n.to_string_lossy().into_owned()))),
-        Event::DownloadFailed { id: Some(id), .. } | Event::DownloadCancelled(id) => Some((*id, "interrupted", None)),
-        _ => None,
-    };
+    let change = browser_core::tarn_ext::runtime::download_change(&event);
     let core = crate::shared::core(cx);
     // Through the extensions' own channel, behind the download manager's answer with the id.
     if let Some((download, state, filename)) = change.filter(|_| !private) {
@@ -277,9 +284,17 @@ pub(crate) fn on_download(private: bool, profile_id: Id, event: Event, cx: &mut 
             });
         }
         Event::DownloadsActive(count) => return crate::shared::each(cx, |b, _, cx| b.set_active_downloads(private, profile_id, count, cx)),
-        Event::DownloadProgress { id, path, done, total, paused } => {
-            let transfer = crate::downloads::Transfer { path, done, total, paused, started: now() };
-            return crate::shared::each(cx, |b, _, cx| b.set_transfer((private, profile_id, id), Some(transfer.clone()), cx));
+        Event::DownloadProgress { id, retry, path, done, total, paused } => {
+            let transfer = crate::downloads::Transfer { path, retry, done, total, paused, started: now() };
+            let key = (private, profile_id, id);
+            let mut known = false;
+            crate::shared::each(cx, |b, _, _| known |= b.downloads_popover.transfers.contains_key(&key));
+            return crate::shared::each(cx, |b, window, cx| {
+                b.set_transfer(key, Some(transfer.clone()), cx);
+                if !known {
+                    b.notify_download_started((private, profile_id), &transfer.path, crate::shared::window_in_use(window), cx);
+                }
+            });
         }
         _ => return,
     };
@@ -293,17 +308,17 @@ pub(crate) fn on_download(private: bool, profile_id: Id, event: Event, cx: &mut 
     });
 }
 
-/// Lists a download that stopped before it finished under the file it was saving to.
+/// Lists a download that stopped before it finished under the file it was saving to; one that
+/// failed keeps the address Try Again loads.
 fn record_ended(core: &crate::shared::AppCore, private: bool, profile_id: Id, id: u64, state: &str, cx: &App) {
-    let path = cx
-        .windows()
-        .into_iter()
-        .filter_map(|w| w.downcast::<Browser>())
-        .find_map(|h| h.read(cx).ok().and_then(|b| b.downloads_popover.transfers.get(&(private, profile_id, id)).map(|t| (t.path.clone(), t.started))));
-    if let Some((path, started)) = path
+    let transfer = cx.windows().into_iter().filter_map(|w| w.downcast::<Browser>()).find_map(|h| {
+        h.read(cx).ok().and_then(|b| b.downloads_popover.transfers.get(&(private, profile_id, id)).map(|t| (t.path.clone(), t.retry.clone(), t.started)))
+    });
+    if let Some((path, retry, started)) = transfer
         && core.keeps_record_since(private, profile_id, started)
     {
-        core.store(private).add_download(profile_id, "", &path.to_string_lossy(), state, started).ok();
+        let url = retry.filter(|_| state == "failed").map(String::from).unwrap_or_default();
+        core.store(private).add_download(profile_id, &url, &path.to_string_lossy(), state, started).ok();
     }
 }
 
@@ -317,8 +332,8 @@ pub struct Browser {
     pub(crate) host: Option<Host>,
     pub model: browser_core::tabs::Model,
     pub(crate) views: HashMap<TabKey, Rc<WebView>>,
-    /// `Theme::generation` the views' corner radius was set for.
-    theme_generation: u32,
+    /// `Theme::generation` and the pages' scheme that the views' corner radius and scheme were set for.
+    theme_applied: (u32, bool),
     /// Every window redraws on the next frame for a new page colour.
     page_colour_redraw: bool,
     pub pages: HashMap<TabKey, PageState>,
@@ -344,7 +359,7 @@ pub struct Browser {
     /// The tab and committed address Insert Snippet opened on.
     pub(crate) snippet_page: Option<(TabKey, String)>,
     /// New tabs whose first load is a page's link, so S10 judges every redirect hop.
-    link_loads: HashMap<TabKey, Option<Url>>,
+    pub(crate) link_loads: HashMap<TabKey, Option<Url>>,
     pub suggestions: Vec<Suggestion>,
     pub selected: usize,
     pub(crate) suggestions_scroll: gpui::ScrollHandle,
@@ -367,6 +382,9 @@ pub struct Browser {
     pub auth_user: Entity<TextInput>,
     pub auth_pass: Entity<TextInput>,
     pub remember_permission: bool,
+    /// The user name last sent from a tab's sign-in card and the origin it went to, offered again
+    /// when the server refuses it; gone with the tab's page.
+    pub(crate) signed_in_as: Option<(TabKey, String, String)>,
     /// When a guarded control last appeared or moved, or the tab, window or overlay changed
     /// (`browser_core::site::BYPASS_DELAY`).
     pub layout_stable_since: Instant,
@@ -382,6 +400,8 @@ pub struct Browser {
     pub(crate) find_tabs: Option<Task<()>>,
     /// Set when prompt inputs vanish, so the next render returns keyboard focus to the shell.
     pub refocus: bool,
+    /// A card over the page closed since the last frame.
+    pub(crate) float_left: bool,
     /// When (`now()`, so time asleep counts) this window last changed space by hand, which keeps
     /// it off the schedules for an hour.
     pub space_switched_at: Option<i64>,
@@ -394,6 +414,8 @@ pub struct Browser {
     pub(crate) pane_hovered: Option<TabKey>,
     /// The tab in the tab strip under the pointer, which shows its Close button.
     pub(crate) strip_hovered: Option<TabKey>,
+    /// The pointer is in the start page's bottom right corner, which holds its buttons.
+    pub(crate) start_corner: bool,
     pub(crate) strip_scroll: gpui::ScrollHandle,
     pub(crate) strip_revealed: Option<TabKey>,
     /// The pointer is at the window's top edge, which shows the bar Hide Toolbar folds away.
@@ -446,7 +468,7 @@ pub struct Browser {
     pub(crate) library_closed: Option<std::time::Instant>,
     pub(crate) space_popover: Option<(WindowHandle<crate::spaces::SpacePopover>, WindowHandle<Browser>)>,
     pub(crate) space_closed: Option<std::time::Instant>,
-    pub(crate) samples: crate::memory::Samples,
+    pub(crate) samples: browser_core::memory::Samples,
     pub(crate) new_tab_group: Option<Id>,
     pub(crate) launcher_from: Option<TabKey>,
     pub(crate) quick_link_card: Option<crate::quick_links::LinkCard>,
@@ -482,6 +504,11 @@ pub struct Browser {
     pub(crate) address: crate::address::Address,
     pub(crate) hover_card: crate::hover_card::HoverCard,
     pub(crate) site_popover: crate::site_settings::SitePopover,
+    pub(crate) float: Option<crate::float::Card>,
+    /// The start page's empty field was asked for its list.
+    pub(crate) start_listed: bool,
+    pub(crate) lake_drawn: Cell<Option<(u32, u32, u32)>>,
+    pub(crate) lake: Option<std::sync::Arc<gpui::RenderImage>>,
     pub(crate) share_menu: crate::share::ShareMenu,
     /// The Windows menu button, as last painted, so its menu drops from it.
     pub(crate) app_menu_anchor: Rc<Cell<Bounds<Pixels>>>,
@@ -535,16 +562,6 @@ pub struct Browser {
 impl Focusable for Browser {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
-    }
-}
-
-/// The URLs among launch arguments. After `--single-argument`, which Windows passes before a link
-/// it hands over, the rest of the line is one URL.
-pub(crate) fn launch_urls(args: impl Iterator<Item = String>) -> Vec<String> {
-    let args: Vec<String> = args.collect();
-    match args.split_first() {
-        Some((first, rest)) if first == "--single-argument" => vec![rest.join(" ")],
-        _ => args,
     }
 }
 
@@ -636,7 +653,7 @@ impl Browser {
             host,
             model: browser_core::tabs::Model::new(live_tabs),
             views: HashMap::new(),
-            theme_generation: ui::theme::Theme::generation(),
+            theme_applied: (ui::theme::Theme::generation(), crate::themes::pages_dark()),
             page_colour_redraw: false,
             pages: HashMap::new(),
             command,
@@ -674,6 +691,7 @@ impl Browser {
             auth_user,
             auth_pass,
             remember_permission: false,
+            signed_in_as: None,
             layout_stable_since: Instant::now(),
             find_open: false,
             find_input,
@@ -684,12 +702,14 @@ impl Browser {
             find_after_load: None,
             find_tabs: None,
             refocus: false,
+            float_left: false,
             space_switched_at: None,
             reload_spin: None,
             bookmarked_at: None,
             address_hovered: None,
             pane_hovered: None,
             strip_hovered: None,
+            start_corner: false,
             strip_scroll: gpui::ScrollHandle::new(),
             strip_revealed: None,
             toolbar_peek: false,
@@ -761,6 +781,10 @@ impl Browser {
             address: Default::default(),
             hover_card: Default::default(),
             site_popover: Default::default(),
+            float: None,
+            start_listed: false,
+            lake_drawn: Default::default(),
+            lake: None,
             share_menu: Default::default(),
             app_menu_anchor: Default::default(),
             menu_at: None,
@@ -844,7 +868,7 @@ impl Browser {
             b.address.remove_windows(cx);
         });
         browser._subscriptions.extend([blur, appearance, deactivate, release]);
-        browser._subscriptions.extend(crate::shared::keep_window_buttons(crate::shared::WINDOW_BUTTONS, window, cx));
+        browser._subscriptions.extend(crate::shared::keep_window_buttons(crate::shared::window_buttons, window, cx));
         browser.watch_navigation_buttons(window, cx);
         browser.watch_split_clicks(window, cx);
         browser.watch_peek_pointer(window, cx);
@@ -896,10 +920,8 @@ impl Browser {
 
     /// Opens the URLs the app was launched with, as `open_urls` does.
     pub(crate) fn open_args(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let args: Vec<String> = std::env::args().skip(1).collect();
-        // Windows hands a link from another app to a starting Tarn as `--single-argument <url>`.
-        let from_app = args.first().is_some_and(|a| a == "--single-argument");
-        let (spaces, urls) = browser_core::space_share::split_opened(launch_urls(args.into_iter()));
+        let (args, from_app) = browser_core::incoming::launch_links(std::env::args().skip(1));
+        let (spaces, urls) = browser_core::space_share::split_opened(args);
         self.open_space_files(&spaces, window, cx);
         self.open_urls(urls, from_app, window, cx);
     }
@@ -957,12 +979,12 @@ impl Browser {
             return self.navigate(url, window, cx);
         }
         self.pages.entry(key).or_default().retry = Some(url.clone());
+        self.link_loads.insert(key, self.views.get(&key).and_then(|v| v.committed_url()));
         match self.views.get(&key) {
             Some(view) => view.load_link(url, None),
             None => {
                 self.store(key.private).update_tab_page(key.id, url.as_str(), "").ok();
                 self.store(key.private).set_interaction_state(key.id, None).ok();
-                self.link_loads.insert(key, None);
                 self.reload_space();
                 self.activate(key, window, cx);
             }
@@ -1008,6 +1030,20 @@ impl Browser {
         } else if let Some(view) = self.active_view() {
             view.load_file(&url);
         }
+    }
+
+    /// Files dropped on the start page or the sidebar open as Open File does; a page's own drags
+    /// never arrive here on macOS (`vendor/README.md`), which nothing shows for Windows yet.
+    pub(crate) fn drop_files(&mut self, dropped: &gpui::ExternalPaths, window: &mut Window, cx: &mut Context<Self>) {
+        const MOST: usize = 10;
+        if cfg!(windows) {
+            return;
+        }
+        let files: Vec<_> = dropped.paths().iter().filter(|p| p.is_file()).take(MOST).collect();
+        if files.is_empty() {
+            return self.show_toast("Tarn opens files, not folders.", None, cx);
+        }
+        files.into_iter().for_each(|path| self.open_file(path, window, cx));
     }
 
     /// A new tab showing a file the user opened, which `wake` loads with `load_file`.
@@ -1231,10 +1267,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_single_argument_link_stays_one_url() {
-        let args = |a: &[&str]| launch_urls(a.iter().map(|s| (*s).to_owned()));
-        assert_eq!(args(&["--single-argument", "https://a.test/x", "--type=renderer"]), ["https://a.test/x --type=renderer"]);
-        assert_eq!(args(&["https://a.test", "https://b.test"]), ["https://a.test", "https://b.test"]);
+    fn a_notice_goes_with_its_page_unless_it_is_about_the_next() {
+        let mut page = PageState { notice: Some("stopped".into()), offer: Some(Offer::Reload), ..Default::default() };
+        page.turn_page();
+        assert!(page.notice.is_none() && page.offer.is_none());
+        page = PageState { notice: Some("ahead".into()), notice_ahead: true, ..Default::default() };
+        page.turn_page();
+        assert!(page.notice.is_some(), "kept for the page it is about");
+        page.turn_page();
+        assert!(page.notice.is_none());
     }
 
     #[test]

@@ -5,6 +5,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use browser_core::https_page::{Failure, HttpsPage, Upgrade};
+use browser_core::tabs::Opened;
 use engine::{Event, Host, PromptKind, WebView};
 use futures::StreamExt;
 use futures::channel::mpsc;
@@ -22,14 +23,13 @@ use ui::text::bounded_title;
 use ui::theme::{Secure, TEXT, TEXT_SMALL, TOOLBAR_HEIGHT, Theme};
 use url::Url;
 
+use browser_core::assistant::commands::SUMMARIZE;
 use browser_core::assistant::{Origin, Pill};
 
 use crate::browser::{Browser, Home, SpaceRef, TabKey, page_corner};
 use crate::prefs::Pref;
 
 actions!(tarn, [OpenInTarn]);
-
-const SUMMARISE: &str = "Summarise";
 
 const MAX_WIDTH: f32 = 1100.;
 /// The mini window's card at most, for a link from another app.
@@ -68,6 +68,8 @@ pub struct LinkPeek {
     /// judged again on each of the peek's events.
     pub(crate) summary: bool,
     title: String,
+    /// Why the page's last request was refused, shown in place of its title until a page commits.
+    notice: Option<String>,
     /// The space a mini window's page moves to; `None` for a peek.
     space: Option<Id>,
     _escape: Option<engine::menu::EventMonitor>,
@@ -131,7 +133,7 @@ impl LinkPeek {
 
 impl Browser {
     fn sidebar_inset(&self) -> f32 {
-        (self.sidebar_width + crate::sidebar::SIDEBAR_MARGIN) * self.sidebar_shown()
+        (self.sidebar_width + crate::sidebar::inset()) * self.sidebar_shown()
     }
 
     pub fn open_link_peek(&mut self, opener: TabKey, url: Url, from: Option<Url>, window: &mut Window, cx: &mut Context<Self>) {
@@ -246,7 +248,7 @@ impl Browser {
         let (generation, sink) = self.peek_sink();
         let view = self.web_view(popup, home, url.as_str(), sink)?;
         view.set_corner_radius(page_corner());
-        view.set_dark(!ui::theme::Theme::is_light());
+        view.set_dark(crate::themes::pages_dark());
         view.set_passkeys(self.pref(Pref::Passkeys) && self.model.agent_profile.is_none());
         view.set_frame(x, y, w, h);
         view.set_visible(true);
@@ -285,6 +287,9 @@ impl Browser {
             self.on_auth_event(generation, &event, cx);
             return;
         }
+        if matches!(event, Event::Committed { .. }) {
+            self.link_peek.notice = None;
+        }
         match event {
             Event::Committed { url, title, .. } | Event::Finished { url, title, .. } => {
                 self.sync_peek_inspectable();
@@ -297,6 +302,12 @@ impl Browser {
             Event::TitleChanged(title) => self.link_peek.title = title,
             Event::UrlChanged { url, .. } => self.link_peek.url = Some(url),
             Event::Closed => self.close_link_peek(cx),
+            Event::OnlyDownloaded => {
+                if let Some(((private, profile), message)) = self.link_peek.profile.zip(self.link_peek.notice.take()) {
+                    self.core.downloads.unbounded_send((private, profile, Event::DownloadFailed { id: None, message })).ok();
+                }
+                self.close_link_peek(cx);
+            }
             // A page dialog needs the tab's prompt card and origin chip, so a peek over this
             // window's page moves into a tab first. A mini window or a burner would need the page to
             // raise a window or replace a tab on its own, so there the prompt declines when dropped.
@@ -309,7 +320,8 @@ impl Browser {
                     self.queue_prompt(key, prompt, window, cx);
                 }
             }
-            Event::PeekLink(url, from) => {
+            Event::OpenTab { url, from, .. } if !self.model.burner_shown() && self.model.agent_profile.is_none() => self.peek_link_tab(&url, from, cx),
+            Event::PeekLink(url, from) | Event::OpenTab { url, from, .. } => {
                 self.link_peek.opener = from;
                 if let Some(view) = &self.link_peek.view {
                     view.load_link(&url, None);
@@ -337,6 +349,8 @@ impl Browser {
                     self.peek_to_tab(&asked, window, cx);
                 }
             }
+            Event::Blocked { message, .. } | Event::DownloadFailed { id: None, message } if !message.is_empty() => self.link_peek.notice = Some(message),
+            Event::PopupBlocked(url) => self.link_peek.notice = Some(engine::nav_policy::popup_blocked_notice(url.as_ref())),
             Event::ShieldLevelChanged(url) | Event::RebuildForLink(url) => {
                 let store = self.link_peek.store.clone();
                 if let (Some(host), Some((private, profile_id))) = (self.link_peek.host.clone(), self.link_peek.profile)
@@ -350,6 +364,35 @@ impl Browser {
         }
         self.link_peek.summary = self.peek_summary_origin().is_some();
         cx.notify();
+    }
+
+    /// A link of the peeked page the user asked to open in a tab: behind the page the window shows,
+    /// or for a mini window in the space its page moves to.
+    fn peek_link_tab(&mut self, url: &Url, from: Option<Url>, cx: &mut Context<Self>) {
+        let current = self.model.current_space().filter(|s| Some((s.private, s.space.profile_id)) == self.link_peek.profile).map(|s| s.space.id);
+        let (engine, mini, active) = (self.link_peek.web_engine, self.link_peek.space, self.model.active);
+        let Some((private, _)) = self.link_peek.profile else { return };
+        let key = if let Some(space) = mini.filter(|space| current != Some(*space)) {
+            let Ok(tab) = self.store(private).create_tab(space, TabKind::Ephemeral, None, url.as_str(), "") else { return };
+            // A Chromium view of another profile would take the engine's filter and exceptions from the tabs on screen.
+            let engine = if current.is_none() { Some(store::WebEngine::WebKit) } else { engine };
+            self.store(private).set_tab_web_engine(tab.id, engine).ok();
+            Some(TabKey { private, id: tab.id })
+        } else {
+            let opened = active.filter(|_| mini.is_none()).map_or(Opened::Typed, Opened::Link);
+            current.and_then(|_| self.model.open_tab(&self.core, url.as_str(), engine, opened, self.tab_placement))
+        };
+        let Some(key) = key else { return };
+        if let Some(active) = active {
+            self.model.note_opener(key, active);
+        }
+        self.reload_space();
+        self.link_loads.insert(key, from.clone());
+        if let Some(view) = self.create_view(key, url.as_str(), cx) {
+            view.set_visible(false);
+            view.load_link(url, from.as_ref());
+        }
+        Self::sync_other_windows(cx);
     }
 
     /// The peek's profile and kind with its page's level, and that page, where its Summarise is
@@ -683,7 +726,7 @@ impl Render for LinkPeekWindow {
             let b = browser.read(cx);
             let crate::toolbar::Site { host, insecure, .. } = crate::toolbar::site_of(b.link_peek.url.clone());
             let insecure = insecure || b.link_peek.profile.zip(b.link_peek.url.as_ref()).is_some_and(|(profile, url)| b.cert_excepted_in(profile, url));
-            self.header = (host, insecure, bounded_title(&b.link_peek.title));
+            self.header = (host, insecure, bounded_title(b.link_peek.notice.as_ref().unwrap_or(&b.link_peek.title)));
             self.summary = b.link_peek.summary;
         }
         let (host, insecure, title) = self.header.clone();
@@ -698,8 +741,8 @@ impl Render for LinkPeekWindow {
             .child(drag_title(self.host.clone(), host, insecure, title))
             .when(self.summary, |d| {
                 d.child(
-                    button("peek-summarise", SUMMARISE, false)
-                        .tooltip(tooltip("Summarise this page with the assistant", None))
+                    button("peek-summarise", SUMMARIZE, false)
+                        .tooltip(tooltip("Summarize this page with the assistant", None))
                         .on_click(cx.listener(|this, _, _, cx| this.with_main(cx, |b, _, _| b.summarise_peek()))),
                 )
             })

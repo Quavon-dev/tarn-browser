@@ -71,19 +71,58 @@ pub fn pick_rect_script() -> String {
     format!("const pickRect = true;\n{PICKER}")
 }
 
+/// Ends a pick that `PICKER` waits for, as Escape does. An async function body for the same world.
+pub const STOP_PICKING: &str = "if (window.tarnPick) window.tarnPick(); return '';";
+
+/// Which way a two-finger sideways scroll may leave the page: "b" for back, "f" for forward, both or
+/// neither, from the first sideways wheel event. A page that handles the scroll itself, one with
+/// room left to scroll that way or one that turns overscroll off keeps it; so does a frame, whose
+/// events never arrive here. An async function body for the engine's isolated world.
+pub const SWIPE_PROBE: &str = r"return await new Promise(resolve => {
+    const finish = way => { clearTimeout(late); removeEventListener('wheel', wheel); resolve(way); };
+    const late = setTimeout(() => finish(''), 700);
+    const wheel = e => {
+        if (!e.isTrusted || Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return;
+        if (e.defaultPrevented) return finish('');
+        let back = true, forward = true;
+        const above = el => el.assignedSlot || el.parentElement || (el.getRootNode() instanceof ShadowRoot ? el.getRootNode().host : null);
+        for (let el = e.composedPath()[0]; el; el = above(el)) {
+            const style = getComputedStyle(el), over = el.scrollWidth - el.clientWidth;
+            if (over > 1 && (el === document.scrollingElement ? style.overflowX !== 'hidden' : /auto|scroll/.test(style.overflowX))) {
+                const left = style.direction === 'rtl' ? over + el.scrollLeft : el.scrollLeft;
+                if (left > 1) back = false;
+                if (left < over - 1) forward = false;
+            }
+            if (style.overscrollBehaviorX !== 'auto') back = forward = false;
+        }
+        finish((back ? 'b' : '') + (forward ? 'f' : ''));
+    };
+    addEventListener('wheel', wheel, { passive: true });
+});";
+
 /// Types `text` into the focused text field of the top document with the editing command the
 /// page's own undo knows, as the user's explicit Insert Snippet; answers "1" when a field had the
-/// focus and "" otherwise (none, read only, or a password field). It listens for nothing. An async
+/// focus and "" otherwise (none, read only, or a password field). With no field in focus it takes
+/// the one `LAST_FIELD` remembers, where a client has that. It listens for nothing. An async
 /// function body for the engine's isolated world, run as the user's gesture.
 pub fn insert_text_script(text: &str) -> String {
     let text = handover::js_string(text);
     format!(
-        r"const el = document.activeElement;
+        r"const now = document.activeElement;
+            const left = !now || now === document.body && !now.isContentEditable;
+            const el = left ? globalThis.tarnField?.deref() : now;
             const typed = el && el.localName === 'input' && /^(text|search|email|url|tel)$/.test(el.type);
-            if (!el || !(el.isContentEditable || el.localName === 'textarea' || typed) || el.readOnly || el.disabled) return '';
-            return document.execCommand('insertText', false, {text}) ? '1' : '';"
+            if (!el?.isConnected || !(el.isContentEditable || el.localName === 'textarea' || typed) || el.readOnly || el.disabled) return '';
+            if (left) el.focus();
+            const done = document.execCommand('insertText', false, {text});
+            if (left) el.blur();
+            return done ? '1' : '';"
     )
 }
+
+/// Remembers, in the shell's isolated world, the element the user last left: on a phone the
+/// keyboard covers the shell, and putting it away takes the focus off the field.
+pub const LAST_FIELD: &str = "addEventListener('focusout', e => { if (e.isTrusted) globalThis.tarnField = new WeakRef(e.target); }, true);";
 
 /// Most snippets a page gives Find in Tabs, the characters of context on each side of a match, the
 /// longest query passed on, and how much of the page's text is searched.
@@ -165,8 +204,9 @@ pub fn find_count(found: bool, answer: &str) -> usize {
 }
 
 /// Reads the declared icons of the page at `origin` as `href<TAB>sizes` lines, then an empty
-/// line and the hosts (default https port) the page has loaded resources from, at most 64; empty
-/// once the tab shows another origin. An async function body for the engine's isolated world.
+/// line and the hosts (default https port) the page has loaded resources from, at most 64, without
+/// Chromium's own requests for the icon, which are of type `other` and refused; empty once the tab
+/// shows another origin. An async function body for the engine's isolated world.
 pub fn icon_links_script(origin: &Url) -> Option<String> {
     let origin = script_string(&origin.origin().ascii_serialization())?;
     Some(format!(
@@ -178,6 +218,7 @@ pub fn icon_links_script(origin: &Url) -> Option<String> {
         const hosts = new Set();
         for (const entry of performance.getEntriesByType('resource').slice(0, 2000)) {{
             if (hosts.size >= 64) break;
+            if (entry.initiatorType === 'other') continue;
             try {{
                 const url = new URL(entry.name);
                 if (url.protocol === 'https:' && !url.port && url.hostname.length <= 253) hosts.add(url.hostname);
@@ -219,20 +260,23 @@ pub fn page_text_script(origin: &Url, max_chars: usize) -> Option<String> {
     ))
 }
 
-/// The addresses a search page at `origin` links from its main part (the whole body where it marks
-/// none), one per line in document order, at most 200; empty once the view shows another origin.
-/// Waits up to 5 s for the page's script to draw at least 5 links off its own host. An async
-/// function body for the engine's isolated world.
+/// The addresses a search page at `origin` gives as results, one per line in document order, at
+/// most 200; empty once the view shows another origin. A result's link is in or around a heading;
+/// where the page has none, its marked main part's links count. Menus and footers, where engines
+/// promote their own apps and pages, never do. Waits up to 5 s for the page's script to draw at
+/// least 5 results off its own host. An async function body for the engine's isolated world.
 pub fn result_links_script(origin: &Url) -> Option<String> {
     let origin = script_string(&origin.origin().ascii_serialization())?;
     Some(format!(
-        r"const links = () => {{
+        r"const heading = 'h1, h2, h3, h4, [role=heading]';
+        const chrome = 'nav, footer, dialog, [role=navigation], [role=contentinfo], [role=dialog]';
+        const links = () => {{
             if (location.origin !== {origin} || !document.body) return [];
-            const root = document.querySelector('main, [role=main]') || document.body;
-            return Array.from(root.querySelectorAll('a[href]'))
-                .map(a => a.href)
-                .filter(h => /^https?:/i.test(h) && h.length <= 2048 && !/[\r\n]/.test(h))
-                .slice(0, 200);
+            const main = document.querySelector('main, [role=main]');
+            const web = Array.from((main || document.body).querySelectorAll('a[href]'))
+                .filter(a => /^https?:/i.test(a.href) && a.href.length <= 2048 && !/[\r\n]/.test(a.href) && !a.closest(chrome));
+            const titled = web.filter(a => a.closest(heading) || a.querySelector(heading));
+            return (titled.length || !main ? titled : web).map(a => a.href).slice(0, 200);
         }};
         const off = () => links().filter(h => {{ try {{ return new URL(h).hostname !== location.hostname; }} catch (e) {{ return false; }} }}).length;
         for (let i = 0; i < 10 && off() < 5; i++) await new Promise(r => setTimeout(r, 500));
@@ -310,6 +354,22 @@ pub fn script_string(text: &str) -> Option<String> {
     (!text.contains(['"', '\\', '\n', '\r'])).then(|| format!("\"{text}\""))
 }
 
+/// The colour behind the page as `r,g,b`: its body's background over its root's, over white or,
+/// where the page's own colour scheme is dark, over the engines' dark canvas.
+pub const PAGE_COLOR: &str = "(() => { \
+    const canvas = document.createElement('canvas').getContext('2d'); if (!canvas) return ''; \
+    const lay = color => { canvas.fillStyle = color; canvas.fillRect(0, 0, 1, 1); }; \
+    const root = document.documentElement, scheme = (root ? getComputedStyle(root).colorScheme : '') + ' ' + (document.querySelector('meta[name=color-scheme]')?.content ?? ''); \
+    lay(scheme.includes('dark') && (!scheme.includes('light') || matchMedia('(prefers-color-scheme: dark)').matches) ? '#121212' : '#fff'); \
+    for (const e of [root, document.body]) if (e) lay(getComputedStyle(e).backgroundColor); \
+    return [...canvas.getImageData(0, 0, 1, 1).data].slice(0, 3).join(','); })()";
+
+/// `PAGE_COLOR`'s answer, 0 to 1 each.
+pub fn page_color(answer: &str) -> Option<[f32; 3]> {
+    let rgb: Vec<f32> = answer.split(',').map(|v| v.parse::<u8>().ok().map(|v| f32::from(v) / 255.)).collect::<Option<_>>()?;
+    rgb.try_into().ok()
+}
+
 /// Netflix pauses or stops playback once its tab is hidden or the window loses focus, so on its
 /// pages the document always reports itself visible and focused.
 pub const ALWAYS_VISIBLE: &str = "(() => { if (!/(^|\\.)netflix\\.com$/.test(location.hostname)) return; \
@@ -366,6 +426,17 @@ pub fn site_styles_script(styles: &[(String, String)]) -> Option<String> {
     ))
 }
 
+/// What `Page.addScriptToEvaluateOnNewDocument` takes to run `source` in the isolated `world` or,
+/// without one, in the page's own.
+#[cfg(any(windows, feature = "chromium"))]
+pub(crate) fn new_document_script(source: &str, world: Option<&str>) -> serde_json::Value {
+    let mut params = serde_json::json!({ "source": source });
+    if let Some(world) = world {
+        params["worldName"] = world.into();
+    }
+    params
+}
+
 /// The isolated world the user's site scripts run in, apart from the page's and Tarn's own.
 pub const SITE_SCRIPT_WORLD: &str = "tarn-site";
 
@@ -413,20 +484,46 @@ pub fn site_scripts(scripts: &[(String, String)], levels: &crate::view_policy::L
         .collect()
 }
 
-/// A script that gives a frame on `host` the filter lists' element hiding `css` as a `<style>`
-/// element; it does nothing in a document of another host.
+/// Changes of a document looked at in a second before the rest of that second is left alone.
+const MAX_WATCHED_CHANGES: u32 = 500;
+
+/// An expression that gives a frame on `host` the filter lists' element hiding `css`, and is false in
+/// a document of another host, where it does nothing. It is a constructed sheet, which no policy of
+/// the page refuses or reports, and comes back when the page puts its own sheets in its place: with
+/// the next change of the document, or within a second when there is none or the page changes too
+/// much to be watched. An engine without those gets a `<style>` element.
 pub fn frame_hiding_script(host: &str, css: &str) -> String {
     format!(
-        "(() => {{ if (location.hostname.replace(/\\.$/, '').toLowerCase() !== {}) return; \
-        const s = document.createElement('style'); s.textContent = {}; \
-        const add = () => {{ const r = document.documentElement; if (r) r.append(s); return !!r; }}; \
-        if (!add()) new MutationObserver((_, o) => {{ if (add()) o.disconnect(); }}).observe(document, {{ childList: true }}); }})();",
+        "(() => {{ if (location.hostname.replace(/\\.$/, '').toLowerCase() !== {}) return false; \
+        const css = {}; let add; \
+        try {{ const c = new CSSStyleSheet(); c.replaceSync(css); \
+        add = () => {{ const all = document.adoptedStyleSheets; if (!all.includes(c)) all.push(c); }}; add(); }} \
+        catch {{ const s = document.createElement('style'); s.textContent = css; \
+        add = () => {{ const r = document.documentElement; if (r) {{ r.append(s); add = () => {{}}; }} }}; add(); }} \
+        let seen = 0; const watch = new MutationObserver((changes) => {{ add(); if ((seen += changes.length) > {MAX_WATCHED_CHANGES}) watch.disconnect(); }}); \
+        const look = () => {{ seen = 0; add(); watch.observe(document, {{ childList: true, subtree: true }}); }}; \
+        look(); setInterval(look, 1000); return true; }})()",
         handover::js_string(&host.trim_end_matches('.').to_ascii_lowercase()),
         handover::js_string(css)
     )
 }
 
 pub const MAX_THEME_SHEETS: usize = 64 * 1024;
+
+/// `script`, kept from every frame of a page whose site is one of `paused`. A frame that cannot name
+/// the page it is in runs it.
+pub fn unless_paused(script: String, paused: &[String]) -> String {
+    if paused.is_empty() {
+        return script;
+    }
+    let hosts: Vec<String> = paused.iter().map(|h| handover::js_string(h)).collect();
+    format!(
+        "(() => {{ let top = location.hostname; const above = location.ancestorOrigins; \
+        if (above?.length) try {{ top = new URL(above[above.length - 1]).hostname; }} catch {{ top = ''; }} \
+        if ([{}].includes(top.replace(/\\.$/, '').toLowerCase())) return; {script} }})();",
+        hosts.join(",")
+    )
+}
 
 pub fn outside_lockdown(script: String, levels: &crate::view_policy::Levels) -> String {
     let locked = levels.default == shield::ShieldLevel::Lockdown;
@@ -700,6 +797,17 @@ const MEDIA_PICK: &str = r"const all = [...document.querySelectorAll('video, aud
             const m = all.find(m => floats(m) && audible(m)) || media.find(m => audible(m) && !m.paused) || media.find(m => audible(m) && m.currentTime > 0);
             ";
 
+/// Whether a video or an audio of the document plays, a muted one or one in an open shadow root
+/// included. An expression for the engine's isolated world.
+pub const MEDIA_PLAYING: &str = r"(() => {
+            const roots = [document];
+            for (const root of roots) {
+                for (const m of root.querySelectorAll('video, audio')) if (!m.paused && !m.ended) return true;
+                for (const e of root.querySelectorAll('*')) if (e.shadowRoot) roots.push(e.shadowRoot);
+            }
+            return false;
+        })()";
+
 /// Answers the page's media as JSON `{playing, title, duration, position, audible, pip, back}`: the
 /// element `MEDIA_PICK` finds, not `audible` without one, with the media session's title, else the
 /// document's; `pip` while any element is in Picture in Picture, muted, ended or loading ones too;
@@ -820,24 +928,52 @@ pub struct PageKeep {
 
 /// Answers `PageKeep` as JSON. A field counts once the user has interacted with it (`:user-valid`
 /// or `:user-invalid`), or while it has focus on a page the user has used, so values a page script
-/// fills in do not keep a tab awake. Only the verdict leaves the page, never a value. An async function body for the engine's
-/// isolated world.
+/// fills in do not keep a tab awake. Open shadow roots and frames of the page's own origin count too, and a page with more
+/// fields than the script looks at counts as edited; a closed shadow root and another origin's frame cannot be read. Only the
+/// verdict leaves the page, never a value. An async function body for the engine's isolated world.
 pub const PAGE_KEEP: &str = r"const first = e => { const o = [...e.options], d = o.findIndex(o => o.defaultSelected); return d >= 0 ? d : e.size > 1 ? -1 : o.findIndex(o => !o.disabled); };
             const used = typeof navigator === 'undefined' || !navigator.userActivation || navigator.userActivation.hasBeenActive;
             const user = e => { try { return e.matches(':user-valid, :user-invalid'); } catch { return true; } };
             const changed = e => e.type === 'checkbox' || e.type === 'radio' ? e.checked !== e.defaultChecked
                 : e.localName === 'select' ? (e.multiple ? [...e.options].some(o => o.selected !== o.defaultSelected) : e.selectedIndex !== first(e))
                 : e.type === 'file' ? e.files.length > 0 : e.value !== e.defaultValue;
-            const skip = /^(hidden|submit|button|reset|image)$/, active = document.activeElement;
-            const fields = [...document.querySelectorAll('input, textarea, select')].slice(0, 2000);
-            const edited = fields.some(e => !skip.test(e.type) && !e.disabled && (used && e === active || user(e)) && changed(e))
-                || !!(used && active && active.isContentEditable && active.textContent.trim());
+            const skip = /^(hidden|submit|button|reset|image)$/, field = /^(input|textarea|select)$/, roots = [document];
+            let edited = false, seen = 0;
+            for (const root of roots) {
+                const active = root.activeElement, design = root.designMode === 'on', editor = design ? root.body : active;
+                edited ||= !!(used && editor && (design || editor.isContentEditable) && editor.textContent.trim());
+                for (const e of root.querySelectorAll('*')) {
+                    if (edited) break;
+                    const inner = e.shadowRoot || e.contentDocument;
+                    if (inner) roots.push(inner);
+                    if (!field.test(e.localName) || skip.test(e.type) || e.disabled) continue;
+                    edited = ++seen >= 2000 || (used && e === active || user(e)) && changed(e);
+                }
+            }
             return JSON.stringify({ edited, x: scrollX, y: scrollY });";
 
+/// Whether an input method may take what is typed: a field of the page has the keyboard and it is
+/// neither a password nor masked. A field of another site's frame gives no answer.
+pub const OPEN_FIELD: &str = r"const text = /^(text|search|url|email|tel|number)$/;
+            let root = document, e = null;
+            while (root && (e = root.designMode === 'on' ? root.body : root.activeElement)) {
+                const inner = e.shadowRoot || e.contentDocument;
+                if (!inner) break;
+                root = inner;
+            }
+            const takes = e && (e.localName === 'input' ? text.test(e.type) : e.localName === 'textarea' || e.isContentEditable || root.designMode === 'on');
+            return takes && (getComputedStyle(e).webkitTextSecurity || 'none') === 'none' ? 'open' : '';";
+
+/// As `kept`, for a shell that lets a page without an answer sleep.
 pub fn page_keep(answer: &str) -> PageKeep {
-    let Ok(value) = serde_json::from_str::<serde_json::Value>(answer) else { return PageKeep::default() };
+    kept(answer).unwrap_or_default()
+}
+
+/// What a page answered to `PAGE_KEEP`; `None` when it gave no verdict.
+pub fn kept(answer: &str) -> Option<PageKeep> {
+    let value: serde_json::Value = serde_json::from_str(answer).ok()?;
     let offset = |key: &str| value[key].as_f64().filter(|v| v.is_finite() && *v > 0.).unwrap_or(0.);
-    PageKeep { edited: value["edited"].as_bool().unwrap_or(false), scroll: (offset("x"), offset("y")) }
+    Some(PageKeep { edited: value["edited"].as_bool()?, scroll: (offset("x"), offset("y")) })
 }
 
 /// Mutes or unmutes the page's media elements, and those that start playing later, for engines
@@ -929,6 +1065,7 @@ mod tests {
         assert_eq!(page_keep(r#"{"edited":true,"x":0,"y":1200.5}"#), PageKeep { edited: true, scroll: (0., 1200.5) });
         assert_eq!(page_keep(r#"{"edited":"yes","x":-4,"y":null}"#), PageKeep::default());
         assert_eq!(page_keep(""), PageKeep::default(), "Lockdown and failed scripts answer empty");
+        assert_eq!(["", "undefined", "{}", r#"{"edited":"yes"}"#].map(kept), [None; 4], "no verdict");
         assert!(scroll_script((f64::NAN, -3.)).contains("left: 0, top: 0,"));
         assert!(scroll_script((0., 640.)).contains("left: 0, top: 640,"));
         assert!(reveal_script((28, 1573, 28, 17), 1.).contains("out(1573, 1590, innerHeight)"));
@@ -943,6 +1080,33 @@ mod tests {
         assert!(script.contains(&format!("execCommand('insertText', false, {})", handover::js_string(HOSTILE_CSS))));
         assert!(!script.contains("</script>"), "{script}");
         assert!(!script.contains("addEventListener"), "it listens for nothing");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn inserted_text_goes_to_the_field_in_focus_or_the_one_just_left() {
+        let typed = |now: &str, left: &str| {
+            let js = format!(
+                "const field = (name, more) => ({{ localName: 'input', type: 'text', isConnected: true, name, focus() {{ document.activeElement = this; }}, blur() {{ document.activeElement = body; }}, ...more }});
+                const body = field('body', {{ localName: 'body' }}), into = []; const document = {{ body, execCommand: (_, __, text) => into.push(document.activeElement.name + ':' + text) }};
+                document.activeElement = body; let gone; const addEventListener = (_, f) => {{ gone = f; }};
+                class WeakRef {{ constructor(e) {{ this.e = e; }} deref() {{ return this.e; }} }}
+                {LAST_FIELD}
+                const left = {left}, now = {now}; if (left) gone({{ isTrusted: true, target: left }}); if (now) now.focus();
+                const said = (() => {{ {} }})(); [said, into, document.activeElement.name].join()",
+                insert_text_script("Hi")
+            );
+            let out = std::process::Command::new("osascript").args(["-l", "JavaScript", "-e", &js]).output().unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            String::from_utf8_lossy(&out.stdout).trim().to_owned()
+        };
+        assert_eq!(typed("field('a')", "null"), "1,a:Hi,a");
+        assert_eq!(typed("field('a')", "field('b')"), "1,a:Hi,a", "the field in focus goes first");
+        assert_eq!(typed("null", "field('b')"), "1,b:Hi,body", "the keyboard stays away");
+        assert_eq!(typed("null", "null"), ",,body");
+        assert_eq!(typed("null", "field('b', { type: 'password' })"), ",,body");
+        assert_eq!(typed("null", "field('b', { isConnected: false })"), ",,body");
+        assert_eq!(typed("field('a', { type: 'password' })", "field('b')"), ",,a", "a password field in focus takes nothing for another");
     }
 
     #[test]
@@ -1072,8 +1236,8 @@ mod tests {
     fn frame_hiding_names_its_host_and_quotes_the_sheet() {
         let css = ".ad{display:none}\"'";
         let script = frame_hiding_script("Ads.Example.", css);
-        assert!(script.contains(&format!("!== {}) return;", handover::js_string("ads.example"))), "{script}");
-        assert!(script.contains(&format!("s.textContent = {};", handover::js_string(css))), "{script}");
+        assert!(script.contains(&format!("!== {}) return false;", handover::js_string("ads.example"))), "{script}");
+        assert!(script.contains(&format!("const css = {};", handover::js_string(css))), "{script}");
     }
 
     #[test]
@@ -1099,6 +1263,21 @@ mod tests {
         assert_eq!(tarn_page_script(ALWAYS_VISIBLE.into(), shield::ShieldLevel::Lockdown, &levels), None);
         let script = tarn_page_script(ALWAYS_VISIBLE.into(), shield::ShieldLevel::Strict, &levels).unwrap();
         assert!(script.contains("[\"www.netflix.com\"].includes(") && script.contains(ALWAYS_VISIBLE), "{script}");
+    }
+
+    #[test]
+    fn a_page_color_is_three_bytes_or_none() {
+        assert_eq!(page_color("255,0,51"), Some([1., 0., 0.2]));
+        for bad in ["", "1,2", "1,2,3,4", "256,0,0", "-1,0,0", "a,b,c"] {
+            assert_eq!(page_color(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_script_stays_out_of_paused_sites() {
+        assert_eq!(unless_paused("run();".into(), &[]), "run();");
+        let script = unless_paused("run();".into(), &["video.test".into(), "a\"b".into()]);
+        assert!(script.contains(r#"["video.test","a\"b"].includes("#) && script.ends_with("return; run(); })();"), "{script}");
     }
 
     /// `cargo test -p engine site_styles -- --ignored`.
@@ -1290,10 +1469,12 @@ mod javascript_core_tests {
     fn keep_after(fields: &str, used: bool) -> PageKeep {
         let script = format!(
             "const navigator = {{ userActivation: {{ hasBeenActive: {used} }} }};
-            const fields = [{fields}].map(f => ({{ localName: 'input', type: 'text', disabled: false, defaultValue: '', value: '', ...f,
-                matches: () => !!f.user }}));
-            const document = {{ activeElement: fields.find(f => f.focus) || null, querySelectorAll: () => fields }};
-            fields.filter(f => f.options).forEach(f => f.options = f.options.map(o => ({{ disabled: false, defaultSelected: false, ...o }})));
+            const tree = list => {{
+                const fields = list.map(f => ({{ localName: 'input', type: 'text', disabled: false, defaultValue: '', value: '', ...f, matches: () => !!f.user }}));
+                fields.filter(f => f.options).forEach(f => f.options = f.options.map(o => ({{ disabled: false, defaultSelected: false, ...o }})));
+                return {{ activeElement: fields.find(f => f.focus) || null, querySelectorAll: () => fields }};
+            }};
+            const document = tree([{fields}]);
             const scrollX = 0, scrollY = 300;
             (function () {{ {PAGE_KEEP} }})()"
         );
@@ -1321,6 +1502,46 @@ mod javascript_core_tests {
             !keep_of("{ localName: 'select', type: 'select-one', size: 4, options: [{}, {}], selectedIndex: -1, focus: true }").edited,
             "an untouched list box"
         );
+    }
+
+    #[test]
+    fn an_input_method_reads_along_only_in_a_field_that_is_known_to_show_its_text() {
+        let open = |document: &str| {
+            let script = format!(
+                "const getComputedStyle = e => ({{ webkitTextSecurity: e.masked ? 'disc' : 'none' }});
+                const document = {document};
+                (function () {{ {OPEN_FIELD} }})()"
+            );
+            let out = std::process::Command::new("osascript").args(["-l", "JavaScript", "-e", &script]).output().unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            String::from_utf8_lossy(&out.stdout).trim() == "open"
+        };
+        let on = |field: &str| format!("{{ activeElement: {field} }}");
+        assert!(open(&on("{ localName: 'input', type: 'text' }")) && open(&on("{ localName: 'textarea' }")));
+        assert!(open(&on("{ localName: 'div', isContentEditable: true }")) && open("{ designMode: 'on', body: { localName: 'body' } }"));
+        for hidden in ["{ localName: 'input', type: 'password' }", "{ localName: 'input', type: 'text', masked: true }", "{ localName: 'x-login' }", "null"] {
+            assert!(!open(&on(hidden)), "{hidden}");
+        }
+        for part in ["shadowRoot", "contentDocument"] {
+            let within = |field: &str| on(&format!("{{ localName: 'iframe', {part}: {} }}", on(field)));
+            assert!(open(&within("{ localName: 'textarea' }")) && !open(&within("{ localName: 'input', type: 'password' }")));
+        }
+        assert!(!open(&on("{ localName: 'iframe', contentDocument: null }")), "another site's frame");
+    }
+
+    #[test]
+    fn typed_input_is_seen_in_shadow_roots_and_own_frames_and_past_the_limit() {
+        let typed = "{ value: 'typed', user: true }";
+        let shadow = |inner: &str| format!("{{ localName: 'x-form', shadowRoot: tree([{inner}]) }}");
+        let frame = |inner: &str| format!("{{ localName: 'iframe', contentDocument: tree([{inner}]) }}");
+        assert!(keep_of(&shadow(typed)).edited);
+        assert!(keep_of(&frame(&shadow("{ value: 'typing', focus: true }"))).edited);
+        assert!(!keep_of(&frame(&shadow("{ value: 'filled by the page' }"))).edited);
+        assert!(keep_of("{ localName: 'iframe', contentDocument: { designMode: 'on', body: { textContent: 'draft' }, querySelectorAll: () => [] } }").edited);
+        assert!(!keep_of("{ localName: 'iframe', contentDocument: null }").edited, "another origin's frame");
+        assert!(!keep_of("...Array(1999).fill({})").edited);
+        assert!(keep_of("...Array(2000).fill({})").edited, "more fields than it looks at");
+        assert!(!keep_of("...Array(2000).fill({ type: 'hidden' })").edited);
     }
 
     #[test]
@@ -1392,6 +1613,33 @@ mod javascript_core_tests {
         let out = std::process::Command::new("osascript").args(["-l", "JavaScript", "-e", &format!("{state}\n{script}\n{change}\nreport()")]).output().unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_page_without_a_background_has_the_canvas_of_its_colour_scheme() {
+        const NO_ROOT: &str = "";
+        let color = |body: &str, scheme: &str, meta: Option<&str>, prefers_dark: bool| {
+            let js = format!(
+                "const matchMedia = () => ({{ matches: {prefers_dark} }}); const body = {{ bg: {body} }}, laid = [];
+                const context = {{ fillRect() {{ if (this.fillStyle) laid.push(this.fillStyle); }}, getImageData: () => ({{ data: laid.at(-1) === '#121212' ? [18, 18, 18, 255] : laid.at(-1) === '#fff' ? [255, 255, 255, 255] : [1, 2, 3, 255] }}) }};
+                const document = {{ documentElement: {scheme} ? {{ bg: '' }} : null, body, createElement: () => ({{ getContext: () => context }}), querySelector: () => {meta} }};
+                const getComputedStyle = e => ({{ backgroundColor: e.bg, colorScheme: {scheme} }});
+                {PAGE_COLOR}",
+                body = handover::js_string(body),
+                scheme = handover::js_string(scheme),
+                meta = meta.map_or("null".to_owned(), |m| format!("({{ content: {} }})", handover::js_string(m))),
+            );
+            let out = std::process::Command::new("osascript").args(["-l", "JavaScript", "-e", &js]).output().unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            String::from_utf8_lossy(&out.stdout).trim().to_owned()
+        };
+        assert_eq!(color("", "normal", None, true), "255,255,255", "a page that names no scheme is light");
+        assert_eq!(color("", "light dark", None, true), "18,18,18");
+        assert_eq!(color("", "light dark", None, false), "255,255,255");
+        assert_eq!(color("", "normal", Some("dark"), false), "18,18,18");
+        assert_eq!(color("red", "dark", None, true), "1,2,3", "its own background covers it");
+        assert_eq!(color("red", NO_ROOT, None, true), "1,2,3", "a page still opening has no root for a moment");
     }
 
     #[test]

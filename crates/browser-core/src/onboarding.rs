@@ -8,6 +8,7 @@
 pub mod glide;
 pub mod import_step;
 pub mod lake;
+pub mod opening;
 pub mod privacy;
 pub mod tour;
 
@@ -103,7 +104,7 @@ impl Step {
             Step::Search => "Search with",
             Step::Shield => "How strict?",
             Step::Privacy => "What may Tarn do?",
-            Step::Apps => "Keep your favourite apps handy",
+            Step::Apps => "Keep your favorite apps handy",
             Step::Ready => "You're all set",
         }
     }
@@ -439,6 +440,8 @@ pub struct Choices {
     pub tint: Option<Tint>,
     /// The look the tour picked; `None` keeps the current theme.
     pub look: Option<Look>,
+    /// Whether the user's first own colours are light, as the look in front is.
+    pub light: bool,
     pub glass: bool,
     pub ctrl_tab: CtrlTab,
     pub margin: u8,
@@ -448,8 +451,23 @@ pub struct Choices {
     glass_chosen: bool,
 }
 
+/// What Ctrl+Tab does, where the shell keeps its shortcuts.
+pub trait TabKeys {
+    fn mode(&self, store: &Store) -> CtrlTab;
+    fn set_mode(&self, store: &Store, mode: CtrlTab) -> Result<(), String>;
+}
+
+impl<K: Keystrokes> TabKeys for K {
+    fn mode(&self, store: &Store) -> CtrlTab {
+        ctrl_tab(self, store)
+    }
+    fn set_mode(&self, store: &Store, mode: CtrlTab) -> Result<(), String> {
+        set_ctrl_tab(self, store, mode)
+    }
+}
+
 /// What setup writes into: the store, the shell's key syntax and the profile and space it shows.
-pub struct Target<'a, K: Keystrokes> {
+pub struct Target<'a, K: TabKeys> {
     pub store: &'a Store,
     pub keys: &'a K,
     pub profile: Id,
@@ -458,7 +476,18 @@ pub struct Target<'a, K: Keystrokes> {
 }
 
 impl Choices {
-    pub fn current<K: Keystrokes>(t: &Target<K>) -> Choices {
+    /// The colours to show for the choice: the picked ones, or what a first pick starts from, which
+    /// is as light as the look in front.
+    pub fn shown_tint(&self) -> Tint {
+        self.tint.clone().unwrap_or_else(|| Tint { light: self.look.map_or(self.light, |look| look == Look::Daylight), ..Tint::default() })
+    }
+
+    pub fn tint_mut(&mut self) -> &mut Tint {
+        let shown = self.shown_tint();
+        self.tint.get_or_insert(shown)
+    }
+
+    pub fn current<K: TabKeys>(t: &Target<K>) -> Choices {
         let engine = t.store.setting(&engine_key(false, t.profile)).ok().flatten();
         let shield = t.store.profile(t.profile).map_or(ShieldLevel::default(), |p| p.shield_level);
         Choices {
@@ -471,8 +500,9 @@ impl Choices {
             privacy: privacy::CHOICES.each_ref().map(|c| c.switch.on(t.store)),
             tint: theme_library::your_colours(t.store).filter(|_| theme_library::your_colours_active(t.store)),
             look: Look::current(t.store),
+            light: Look::current(t.store) == Some(Look::Daylight),
             glass: theme_library::glass_on(t.store),
-            ctrl_tab: ctrl_tab(t.keys, t.store),
+            ctrl_tab: t.keys.mode(t.store),
             margin: crate::frame::margin(t.store),
             engine: ENGINES.iter().position(|e| Some(e.name) == engine.as_deref()).unwrap_or(0),
             shield,
@@ -488,7 +518,7 @@ impl Choices {
         if !self.glass_chosen {
             self.glass = p.glass;
         }
-        (self.address_in_sidebar, self.start_page, self.archive) = (p.address_in_sidebar, true, p.archive);
+        (self.address_in_sidebar, self.start_page, self.archive) = (p.address_in_sidebar, crate::prefs::NEW_TAB_START_PAGE.default, p.archive);
     }
 
     pub fn toggle_app(&mut self, ix: usize) {
@@ -503,7 +533,7 @@ impl Choices {
 
     /// Writes what `step` chose into the store and says what the shell must refresh. Shield is
     /// left to the shell, whose path asks before Lockdown wipes site data.
-    fn write<K: Keystrokes>(&self, t: &Target<K>, step: Step, client: Client, follow: &mut Follow) -> Result<(), String> {
+    fn write<K: TabKeys>(&self, t: &Target<K>, step: Step, client: Client, follow: &mut Follow) -> Result<(), String> {
         let err = |e: store::Error| e.to_string();
         let switch = |s: crate::prefs::Switch, on: bool| if s.set(t.store, on) { Ok(()) } else { Err(format!("Couldn't save the {} setting", s.key)) };
         match step {
@@ -554,8 +584,8 @@ impl Choices {
                 follow.theme = true;
             }
             Step::CtrlTab => {
-                if ctrl_tab(t.keys, t.store) != self.ctrl_tab {
-                    set_ctrl_tab(t.keys, t.store, self.ctrl_tab)?;
+                if t.keys.mode(t.store) != self.ctrl_tab {
+                    t.keys.set_mode(t.store, self.ctrl_tab)?;
                     follow.keys = true;
                 }
             }
@@ -563,7 +593,11 @@ impl Choices {
                 crate::frame::set_margin(t.store, self.margin)?;
                 follow.theme = true;
             }
-            Step::Search => t.store.set_setting(&engine_key(false, t.profile), ENGINES.get(self.engine).unwrap_or(&ENGINES[0]).name).map_err(err)?,
+            Step::Search => {
+                if Choices::current(t).engine != self.engine {
+                    t.store.set_setting(&engine_key(false, t.profile), ENGINES.get(self.engine).unwrap_or(&ENGINES[0]).name).map_err(err)?;
+                }
+            }
             Step::Privacy => {
                 let mut written: Vec<(&privacy::Choice, bool)> = Vec::new();
                 for group in privacy::Group::ALL {
@@ -589,7 +623,8 @@ impl Choices {
                 for &ix in &self.apps {
                     let Some((name, url, _)) = APPS.get(ix) else { continue };
                     if !pinned.iter().any(|p| p == url) {
-                        t.store.create_tab(t.space, TabKind::Tile, None, url, name).map_err(err)?;
+                        let tile = t.store.create_tab(t.space, TabKind::Tile, None, url, name).map_err(err)?;
+                        t.store.set_opened_by_link(tile.id, false).map_err(err)?;
                         follow.space = true;
                     }
                 }
@@ -642,6 +677,8 @@ impl Choices {
 
 /// The gradient directions the colour step offers: degrees and an arrow for each.
 pub const ANGLES: [(u16, &str); 8] = [(0, "↑"), (45, "↗"), (90, "→"), (135, "↘"), (180, "↓"), (225, "↙"), (270, "←"), (315, "↖")];
+/// The names of `ANGLES`, for a screen reader.
+pub const DIRECTIONS: [&str; ANGLES.len()] = ["Up", "Up and right", "Right", "Down and right", "Down", "Down and left", "Left", "Up and left"];
 /// The tabs the previews show, with the `APPS` entry whose icon each carries.
 pub const SAMPLE_TABS: [(&str, usize); 3] = [("Inbox", 0), ("Weekend trip", 7), ("Q4 roadmap", 6)];
 
@@ -718,6 +755,8 @@ pub struct Flow {
     pub profile: Id,
     pub space: Id,
     found: Vec<import::Source>,
+    /// The one browser picked where its source stands for several.
+    only: Option<import::Browser>,
     importable: bool,
     bring: tour::Bring,
     /// The theme and accent as the current step or scene found them, which Skip puts back.
@@ -726,7 +765,7 @@ pub struct Flow {
 
 impl Flow {
     /// `found` lists the browser profiles import could read; empty where import is not offered.
-    pub fn new<K: Keystrokes>(t: &Target<K>, client: Client, found: Vec<import::Source>, importable: bool) -> Flow {
+    pub fn new<K: TabKeys>(t: &Target<K>, client: Client, found: Vec<import::Source>, importable: bool) -> Flow {
         let choices = Choices::current(t);
         let picker = std::array::from_fn(|ix| choices.tint.as_ref().and_then(|t| t.colours.get(ix)).map_or((200., 0.5), |c| hue_shade(*c)));
         Flow {
@@ -739,6 +778,7 @@ impl Flow {
             entered: choices.clone(),
             choices,
             found,
+            only: None,
             importable,
             bring: tour::Bring::Unasked,
             colours_before: (crate::theme::Selection::load(t.store), crate::prefs::accent_choice(t.store)),
@@ -755,7 +795,7 @@ impl Flow {
         self.at + 1 >= self.steps.len()
     }
 
-    fn write_step<K: Keystrokes>(&self, t: &Target<K>, step: Step) -> Follow {
+    fn write_step<K: TabKeys>(&self, t: &Target<K>, step: Step) -> Follow {
         let mut follow = Follow::default();
         if let Err(e) = self.choices.write(t, step, self.client, &mut follow) {
             follow.error = Some(e);
@@ -787,13 +827,13 @@ impl Flow {
         }
     }
 
-    pub fn set_bar<K: Keystrokes>(&mut self, t: &Target<K>, bar: Bar, value: f32) -> Follow {
+    pub fn set_bar<K: TabKeys>(&mut self, t: &Target<K>, bar: Bar, value: f32) -> Follow {
         let value = value.clamp(0., 1.);
         if bar == Bar::Thickness {
             return self.choose(t, |c| c.margin = crate::frame::snap((value * f32::from(crate::frame::MAX)).round() as u8));
         }
         if bar == Bar::Intensity {
-            return self.choose(t, |c| c.tint.get_or_insert_with(Tint::default).intensity = (value * 100.).round() as u8);
+            return self.choose(t, |c| c.tint_mut().intensity = (value * 100.).round() as u8);
         }
         let ix = self.editing();
         let (hue, shade) = &mut self.picker[ix];
@@ -804,7 +844,7 @@ impl Flow {
         }
         let colour = colour(*hue, *shade);
         self.choose(t, |c| {
-            let tint = c.tint.get_or_insert_with(Tint::default);
+            let tint = c.tint_mut();
             match tint.colours.get_mut(ix) {
                 Some(slot) => *slot = colour,
                 None => tint.colours.push(colour),
@@ -812,11 +852,11 @@ impl Flow {
         })
     }
 
-    pub fn pick_swatch<K: Keystrokes>(&mut self, t: &Target<K>, colour: u32) -> Follow {
+    pub fn pick_swatch<K: TabKeys>(&mut self, t: &Target<K>, colour: u32) -> Follow {
         let ix = self.editing();
         self.picker[ix] = hue_shade(colour);
         self.choose(t, |c| {
-            let tint = c.tint.get_or_insert_with(Tint::default);
+            let tint = c.tint_mut();
             match tint.colours.get_mut(ix) {
                 Some(slot) => *slot = colour,
                 None => tint.colours.push(colour),
@@ -832,7 +872,7 @@ impl Flow {
     }
 
     /// A second colour next to the first, for a gradient.
-    pub fn add_colour<K: Keystrokes>(&mut self, t: &Target<K>) -> Follow {
+    pub fn add_colour<K: TabKeys>(&mut self, t: &Target<K>) -> Follow {
         let (hue, shade) = self.picker[0];
         if self.choices.tint.as_ref().is_none_or(|t| t.colours.len() != 1) {
             return Follow::default();
@@ -842,7 +882,7 @@ impl Flow {
         self.choose(t, |c| c.tint.iter_mut().for_each(|tint| tint.colours.push(colour(hue + 40., shade))))
     }
 
-    pub fn remove_colour<K: Keystrokes>(&mut self, t: &Target<K>) -> Follow {
+    pub fn remove_colour<K: TabKeys>(&mut self, t: &Target<K>) -> Follow {
         self.editing = 0;
         self.choose(t, |c| c.tint.iter_mut().for_each(|tint| tint.colours.truncate(1)))
     }
@@ -857,7 +897,7 @@ impl Flow {
     }
 
     /// Changes the current step's choice; a live step is written at once.
-    pub fn choose<K: Keystrokes>(&mut self, t: &Target<K>, change: impl FnOnce(&mut Choices)) -> Follow {
+    pub fn choose<K: TabKeys>(&mut self, t: &Target<K>, change: impl FnOnce(&mut Choices)) -> Follow {
         let before = self.choices.clone();
         change(&mut self.choices);
         self.keep_chosen_style(t, &before);
@@ -878,7 +918,7 @@ impl Flow {
         follow
     }
 
-    fn keep_chosen_style<K: Keystrokes>(&mut self, t: &Target<K>, before: &Choices) {
+    fn keep_chosen_style<K: TabKeys>(&mut self, t: &Target<K>, before: &Choices) {
         if self.choices.source == before.source && self.choices.glass != before.glass {
             self.choices.glass_chosen = true;
             return;
@@ -886,7 +926,7 @@ impl Flow {
         self.take_outside_style(t, before.glass);
     }
 
-    fn take_outside_style<K: Keystrokes>(&mut self, t: &Target<K>, known: bool) {
+    fn take_outside_style<K: TabKeys>(&mut self, t: &Target<K>, known: bool) {
         let stored = theme_library::glass_on(t.store);
         if stored != known {
             for c in [&mut self.choices, &mut self.entered] {
@@ -896,13 +936,13 @@ impl Flow {
     }
 
     /// After a write failed, shows what the store holds, so picking the same choice tries again.
-    fn reload<K: Keystrokes>(&mut self, t: &Target<K>) {
+    fn reload<K: TabKeys>(&mut self, t: &Target<K>) {
         let kept = self.choices.clone();
         self.choices = Choices { source: kept.source, apps: kept.apps, glass_chosen: kept.glass_chosen, ..Choices::current(t) };
         self.sync_picker();
     }
 
-    fn moved<K: Keystrokes>(&mut self, t: &Target<K>, at: usize) {
+    fn moved<K: TabKeys>(&mut self, t: &Target<K>, at: usize) {
         self.at = at;
         self.sync_picker();
         self.take_outside_style(t, self.choices.glass);
@@ -910,13 +950,13 @@ impl Flow {
         self.colours_before = (crate::theme::Selection::load(t.store), crate::prefs::accent_choice(t.store));
     }
 
-    fn moved_on<K: Keystrokes>(&mut self, t: &Target<K>, at: usize) {
+    fn moved_on<K: TabKeys>(&mut self, t: &Target<K>, at: usize) {
         self.sync_shield(t);
         self.moved(t, at);
     }
 
     /// Shows the level the profile really has; the shell calls it when Lockdown was not confirmed.
-    pub fn sync_shield<K: Keystrokes>(&mut self, t: &Target<K>) {
+    pub fn sync_shield<K: TabKeys>(&mut self, t: &Target<K>) {
         if let Ok(profile) = t.store.profile(t.profile) {
             self.choices.shield = profile.shield_level;
         }
@@ -924,14 +964,14 @@ impl Flow {
 
     /// Leaving the privacy step without Continue shows what the store holds, whatever a failed
     /// write or its undo left there.
-    fn sync_privacy<K: Keystrokes>(&mut self, t: &Target<K>) {
+    fn sync_privacy<K: TabKeys>(&mut self, t: &Target<K>) {
         if self.step() == Step::Privacy {
             self.entered.privacy = privacy::CHOICES.each_ref().map(|c| c.switch.on(t.store));
         }
     }
 
     /// Continue: writes a waiting step, then moves on or ends setup after the last.
-    pub fn next<K: Keystrokes>(&mut self, t: &Target<K>) -> Follow {
+    pub fn next<K: TabKeys>(&mut self, t: &Target<K>) -> Follow {
         if let Some(scene) = self.scene {
             return self.next_scene(t, scene);
         }
@@ -949,7 +989,7 @@ impl Flow {
     }
 
     /// Back: a waiting choice that was never written is dropped.
-    pub fn back<K: Keystrokes>(&mut self, t: &Target<K>) {
+    pub fn back<K: TabKeys>(&mut self, t: &Target<K>) {
         if let Some(scene) = self.scene {
             return self.go(t, Scene::ALL[scene.index().saturating_sub(1)]);
         }
@@ -965,7 +1005,7 @@ impl Flow {
     }
 
     /// Skip: the step goes back to how it was when it opened, then setup moves on.
-    pub fn skip<K: Keystrokes>(&mut self, t: &Target<K>) -> Follow {
+    pub fn skip<K: TabKeys>(&mut self, t: &Target<K>) -> Follow {
         self.take_outside_style(t, self.choices.glass);
         if self.scene.is_some() {
             return self.skip_tour(t);
@@ -1004,7 +1044,7 @@ impl Flow {
     }
 
     /// Ends setup, keeping everything written so far.
-    pub fn close<K: Keystrokes>(&mut self, t: &Target<K>) -> Follow {
+    pub fn close<K: TabKeys>(&mut self, t: &Target<K>) -> Follow {
         match finish(t.store) {
             Ok(()) => Follow { finished: true, ..Follow::default() },
             Err(e) => Follow { error: Some(e), ..Follow::default() },
@@ -1164,6 +1204,19 @@ mod tests {
         let (t, mut flow) = flow(store);
         flow.every_detail(&t);
         (t, flow)
+    }
+
+    #[test]
+    fn a_first_colour_is_as_light_as_the_look_picked_before() {
+        for (look, light) in [(None, false), (Some(Look::Night), false), (Some(Look::Daylight), true)] {
+            let store = Store::open_in_memory().unwrap();
+            let (t, mut flow) = detail(&store);
+            flow.choices.look = look;
+            assert_eq!(flow.choices.shown_tint().light, light);
+            assert!(flow.choices.tint.is_none(), "showing it picks nothing");
+            flow.pick_swatch(&t, 0xa550a7);
+            assert_eq!(flow.choices.tint.as_ref().map(|t| t.light), Some(light));
+        }
     }
 
     #[test]

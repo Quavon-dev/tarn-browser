@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use browser_core::theme::{Active, Selection, ThemeRef};
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::cell::Cell;
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::time::{Duration, Instant};
 
 use gpui::{App, WindowAppearance, WindowBackgroundAppearance};
 use ui::theme::Theme;
@@ -30,19 +32,95 @@ pub(crate) fn merge_revocations(core: &AppCore, list: &shield::revocations::Revo
     browser_core::theme_library::merge_revocations(&core.disk, list)
 }
 
+/// 0 while the system decides, else what the page in front calls for (1 light, 2 dark) or the start
+/// page's backdrop (3 light, 4 dark), which also turns a theme picked for every system look.
+static PAGE: AtomicU8 = AtomicU8::new(0);
+static PAGES_DARK: AtomicBool = AtomicBool::new(false);
+static LAKE: AtomicBool = AtomicBool::new(false);
+/// Whether an installed backdrop is light (1) or dark (2), 0 for any other.
+static BACKDROP: AtomicU8 = AtomicU8::new(0);
+
+/// Whether the start page is the lake: while the chrome floats, unless another backdrop is chosen
+/// or the theme has no glass.
+pub(crate) fn lake() -> bool {
+    Theme::floats() && LAKE.load(Ordering::Relaxed)
+}
+
+pub(crate) fn backdrop_tone() -> Option<bool> {
+    match BACKDROP.load(Ordering::Relaxed) {
+        0 => None,
+        tone => Some(tone == 1),
+    }
+}
+
+/// Whether the start page floats its search field and sites over the backdrop.
+pub(crate) fn floating_start() -> bool {
+    Theme::floats() && Theme::tokens().glass > 0
+}
+
+/// The scheme pages are told: the user's or the space's, never the one the glass took from a page.
+pub(crate) fn pages_dark() -> bool {
+    PAGES_DARK.load(Ordering::Relaxed)
+}
+
+/// How long the glass keeps a page's scheme at least, so a flashing page cannot flash the shell.
+const KEPT: Duration = Duration::from_millis(500);
+
+thread_local! {
+    static FOLLOWED: Cell<Option<Instant>> = const { Cell::new(None) };
+    static WAITING: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Glass is light over light pages and dark over dark ones; `None` gives the choice back to the system.
+pub(crate) fn follow_page(light: Option<bool>, start: bool, cx: &mut App) {
+    let wanted = light.map_or(0, |light| u8::from(!light) + if start { 3 } else { 1 });
+    if PAGE.load(Ordering::Relaxed) == wanted {
+        return;
+    }
+    let wait = FOLLOWED.get().map_or(Duration::ZERO, |at| KEPT.saturating_sub(at.elapsed()));
+    if !wait.is_zero() {
+        if !WAITING.replace(true) {
+            cx.spawn(async move |cx| {
+                cx.background_executor().timer(wait).await;
+                WAITING.set(false);
+                cx.update(|cx| cx.refresh_windows()).ok();
+            })
+            .detach();
+        }
+        return;
+    }
+    FOLLOWED.set(Some(Instant::now()));
+    PAGE.store(wanted, Ordering::Relaxed);
+    cx.defer(|cx| {
+        apply(&crate::shared::core(cx), system_light(cx));
+        refresh(cx);
+    });
+}
+
 pub(crate) fn system_light(cx: &App) -> bool {
     matches!(cx.window_appearance(), WindowAppearance::Light | WindowAppearance::VibrantLight)
 }
 
 /// Loads the theme of the space in front, else the chosen one (or the built-in one in safe mode),
 /// into `ui::theme`, then the user's accent on top; the caller refreshes the windows. Website
-/// styles stay those of the chosen theme.
+/// styles and the scheme pages are told stay those the system calls for, whatever a page did to the glass.
 pub(crate) fn apply(core: &AppCore, system_light: bool) {
     let mut state = core.themes.borrow_mut();
     state.system_light = system_light;
     let active = browser_core::theme_library::current(&core.disk, system_light, state.safe);
     let shown = browser_core::theme_library::for_space(&core.disk, state.space.as_ref(), state.safe);
-    let shown = shown.as_ref().unwrap_or(&active);
+    PAGES_DARK.store(shown.as_ref().unwrap_or(&active).parsed.meta.scheme == browser_core::theme::Scheme::Dark, Ordering::Relaxed);
+    let (light, faced) = match PAGE.load(Ordering::Relaxed) {
+        page @ 1..=2 => (page == 1, None),
+        start @ 3.. => (system_light, Some(start == 3)),
+        0 => (system_light, None),
+    };
+    let over_page = (light != system_light).then(|| browser_core::theme_library::current(&core.disk, light, state.safe));
+    let shown = shown.as_ref().or(over_page.as_ref()).unwrap_or(&active);
+    let effect = browser_core::theme_library::search_effect(&core.disk, shown);
+    LAKE.store(browser_core::theme_library::draws_lake(&core.disk, shown), Ordering::Relaxed);
+    let facing = faced.and_then(|light| browser_core::theme_library::facing(&core.disk, shown, light, state.safe));
+    let shown = facing.as_ref().unwrap_or(shown);
     let p = &shown.parsed;
     let can = if cfg!(target_os = "macos") { browser_core::theme::Backing::Blurred } else { browser_core::theme::Backing::Opaque };
     let look = browser_core::theme_library::look(&core.disk, shown, state.safe, can);
@@ -61,7 +139,8 @@ pub(crate) fn apply(core: &AppCore, system_light: bool) {
     BACKING.store(backing, Ordering::Relaxed);
     state.reached = look.transparency;
     state.glass = browser_core::theme_library::glass_on(&core.disk);
-    let effect = browser_core::theme_library::search_effect(&core.disk, shown);
+    let tone = browser_core::theme_library::backdrop_tone(&core.disk);
+    BACKDROP.store(tone.map_or(0, |light| if light { 1 } else { 2 }), Ordering::Relaxed);
     Theme::set_search_effect(effect.style);
     Theme::set_scene(browser_core::theme_library::scene(&core.disk, shown));
     state.backdrop_notice = browser_core::theme_library::backdrop_notice(&core.disk);
@@ -115,7 +194,15 @@ fn refresh(cx: &mut App) {
         let shells =
             cx.windows().into_iter().filter(|w| w.downcast::<crate::browser::Browser>().is_some() || w.downcast::<crate::settings::SettingsWindow>().is_some());
         for handle in shells.collect::<Vec<_>>() {
-            handle.update(cx, |_, window, _| window.set_background_appearance(window_background())).ok();
+            handle
+                .update(cx, |_, window, _| {
+                    window.set_background_appearance(window_background());
+                    if let Some(host) = engine::Host::from_window(window).filter(|_| handle.downcast::<crate::browser::Browser>().is_some()) {
+                        let (x, y) = crate::shared::window_buttons();
+                        host.place_window_buttons(x, y);
+                    }
+                })
+                .ok();
         }
         cx.refresh_windows();
     });

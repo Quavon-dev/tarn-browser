@@ -17,6 +17,9 @@ pub enum Preset {
     Edge,
 }
 
+/// What the frame does where a page lies beneath the glass.
+pub const GLASS_NOTE: &str = "With Liquid Glass a page on its own fills the window; the frame shows around split pages.";
+
 impl Preset {
     pub const ALL: [Preset; 3] = [Preset::Framed, Preset::Thin, Preset::Edge];
 
@@ -30,9 +33,9 @@ impl Preset {
 
     pub fn note(self) -> &'static str {
         match self {
-            Preset::Framed => "Rounded corners with a little room around the page",
-            Preset::Thin => "A slim frame and softer corners",
-            Preset::Edge => "No frame: the page meets the window and the sidebar",
+            Preset::Framed => "Rounded corners with a little room around the page.",
+            Preset::Thin => "A slim frame and softer corners.",
+            Preset::Edge => "No frame: the page meets the window and the sidebar.",
         }
     }
 
@@ -54,7 +57,16 @@ impl Preset {
 }
 
 pub fn margin(store: &Store) -> u8 {
-    store.setting(SETTING).ok().flatten().and_then(|v| v.parse::<u8>().ok()).map_or(DEFAULT, |m| m.min(MAX))
+    chosen(store).unwrap_or(DEFAULT)
+}
+
+/// The margin the user picked, for a shell whose own design has another one than `DEFAULT`.
+pub fn chosen(store: &Store) -> Option<u8> {
+    store.setting(SETTING).ok().flatten().and_then(|v| v.parse::<u8>().ok()).map(|m| m.min(MAX))
+}
+
+pub fn choose(store: &Store, margin: Option<u8>) -> Result<(), String> {
+    margin.map_or_else(|| store.delete_setting(SETTING).map_err(|e| e.to_string()), |m| set_margin(store, m))
 }
 
 pub fn set_margin(store: &Store, margin: u8) -> Result<(), String> {
@@ -88,6 +100,16 @@ mod tests {
     }
 
     #[test]
+    fn a_shell_can_tell_a_picked_margin_from_the_default() {
+        let store = Store::open_in_memory().unwrap();
+        assert_eq!(chosen(&store), None);
+        choose(&store, Some(DEFAULT)).unwrap();
+        assert_eq!((chosen(&store), margin(&store)), (Some(DEFAULT), DEFAULT));
+        choose(&store, None).unwrap();
+        assert_eq!((chosen(&store), margin(&store)), (None, DEFAULT));
+    }
+
+    #[test]
     fn presets_and_thickness_round_trip() {
         let store = Store::open_in_memory().unwrap();
         for preset in Preset::ALL {
@@ -99,7 +121,7 @@ mod tests {
         set_margin(&store, 200).unwrap();
         assert_eq!(margin(&store), MAX);
         store.set_setting(SETTING, "wide").unwrap();
-        assert_eq!(margin(&store), DEFAULT, "an unknown value reads as the default");
+        assert_eq!((margin(&store), chosen(&store)), (DEFAULT, None), "an unknown value reads as the default");
         assert_eq!((snap(7), snap(1), snap(12), snap(0)), (6, 2, 12, 2), "a thickness lands on an offered step");
     }
 }

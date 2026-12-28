@@ -1,0 +1,114 @@
+{
+  "cover": null,
+  "dark": false,
+  "empty": false,
+  "error": null,
+  "held": null,
+  "hung": null,
+  "icon": "letter:N:#40c8e0ff:#0f1b28ff",
+  "level": "standard",
+  "levels": [
+    {
+      "id": "standard",
+      "name": "Standard"
+    },
+    {
+      "id": "strict",
+      "name": "Strict"
+    },
+    {
+      "id": "lockdown",
+      "name": "Lockdown"
+    }
+  ],
+  "loading": false,
+  "mode": null,
+  "muted": false,
+  "picking": null,
+  "private": false,
+  "reader": false,
+  "secure": true,
+  "shareable": true,
+  "site": {
+    "about": "n1:news.a.test:443",
+    "blocking": true,
+    "choices": [
+      {
+        "call": {
+          "about": "n1:news.a.test:443",
+          "do": "siteLevel",
+          "level": null
+        },
+        "chosen": true,
+        "label": "Default"
+      },
+      {
+        "call": {
+          "about": "n1:news.a.test:443",
+          "do": "siteLevel",
+          "level": "standard"
+        },
+        "chosen": false,
+        "label": "Standard"
+      },
+      {
+        "call": {
+          "about": "n1:news.a.test:443",
+          "do": "siteLevel",
+          "level": "strict"
+        },
+        "chosen": false,
+        "label": "Strict"
+      },
+      {
+        "call": {
+          "about": "n1:news.a.test:443",
+          "do": "siteLevel",
+          "level": "lockdown"
+        },
+        "chosen": false,
+        "label": "Lockdown"
+      }
+    ],
+    "clear": {
+      "call": {
+        "about": "n1:news.a.test:443",
+        "do": "siteClear"
+      },
+      "label": "Clear Site Data…"
+    },
+    "connection": {
+      "note": "Others on the network cannot read what you see and send.",
+      "text": "Connection is secure",
+      "tone": "muted"
+    },
+    "host": "news.a.test",
+    "line": "Follows the profile: Standard. Trackers blocked, links cleaned.",
+    "note": "trackers and ads stopped here",
+    "permissions": [],
+    "popupRules": [
+      "Default",
+      "Allow",
+      "Block"
+    ],
+    "popups": "Default",
+    "privacy": {
+      "label": "Privacy Settings…",
+      "opens": "settings:privacy"
+    },
+    "settings": {
+      "label": "Site Settings…",
+      "opens": "settings:site:news.a.test"
+    },
+    "stopped": "0"
+  },
+  "size": null,
+  "split": null,
+  "tab": "n1",
+  "title": "A story",
+  "tone": "#ff8000ff",
+  "trusted": null,
+  "url": "https://news.a.test/story",
+  "warning": null,
+  "zoom": 1.0
+}

@@ -87,70 +87,20 @@ fn each_except(cx: &mut App, skip: Option<gpui::EntityId>, mut f: impl FnMut(&mu
     }
 }
 
-/// Moves the sandboxed app's data out of its container on the first unsandboxed start of a
-/// release build; development bundles carry the same bundle ID and must not take an installed
-/// app's data. `Ok` carries what kept it there; an error means nothing may start.
-#[cfg(target_os = "macos")]
-fn move_container() -> Result<Option<String>, std::io::Error> {
-    use browser_core::container::{BUNDLE_ID, Outcome, SANDBOXED_ID, move_out};
-    if option_env!("TARN_RELEASE_BUILD").is_none_or(str::is_empty)
-        || std::env::var_os("TARN_DATA_DIR").is_some()
-        || platform::xpc::sandboxed()
-        || engine::bundle_identifier().as_deref() != Some(BUNDLE_ID)
-    {
-        return Ok(None);
-    }
-    let Some(home) = std::env::home_dir() else { return Ok(None) };
-    browser_core::container::move_renamed(&home)?;
-    Ok(match move_out(&home)? {
-        Outcome::TargetExists(target) => {
-            Some(format!("Data of the sandboxed Tarn is still in ~/Library/Containers/{SANDBOXED_ID}: nothing was moved because {} exists.", target.display()))
-        }
-        Outcome::Moved(skipped) if !skipped.is_empty() => {
-            let names: Vec<String> = skipped.iter().map(|p| p.display().to_string()).collect();
-            Some(format!("Some data of the sandboxed Tarn stayed in its container because it is a symbolic link: {}.", names.join(", ")))
-        }
-        Outcome::Nothing | Outcome::Moved(_) => None,
-    })
-}
-
-/// Only the macOS App Sandbox ever kept Tarn's data elsewhere.
-#[cfg(not(target_os = "macos"))]
-fn move_container() -> Result<Option<String>, std::io::Error> {
-    Ok(None)
-}
-
 /// Opens the app-level state and starts what runs once per app: extension discovery, the
 /// filter-list task and the archive timer. False when the app quits instead.
 pub(crate) fn start(cx: &mut App) -> bool {
-    let kept = match move_container() {
+    #[cfg(target_os = "macos")]
+    let kept = match browser_core::container::at_start(engine::bundle_identifier().as_deref(), platform::xpc::sandboxed()) {
         Ok(kept) => kept,
-        // Starting would create the targets, so a later launch could never move the data.
-        #[cfg(target_os = "macos")]
-        Err(e) => {
-            let detail = format!(
-                "{e}\n\nYour data is unchanged in ~/Library/Containers/{}. Fix the cause (a symbolic link or a folder Tarn cannot write) and open Tarn again; it quits without opening anything until then.",
-                browser_core::container::SANDBOXED_ID
-            );
-            engine::alert("Tarn could not move its data out of the App Sandbox container.", &detail);
-            cx.quit();
-            return false;
-        }
-        #[cfg(not(target_os = "macos"))]
-        Err(e) => {
-            engine::alert("Tarn could not start.", &e.to_string());
+        Err(detail) => {
+            engine::alert(browser_core::container::MOVE_FAILED, &detail);
             cx.quit();
             return false;
         }
     };
     #[cfg(windows)]
-    let kept = browser_core::portable_dir()
-        .filter(|dir| *dir == data_dir())
-        .and_then(|dir| {
-            let e = engine::restrict_to_user(&dir).err()?;
-            Some(format!("Other accounts on this computer may read the portable data in {}: its permissions could not be limited to you ({e}).", dir.display()))
-        })
-        .or(kept);
+    let kept = browser_core::keep_portable_private(engine::restrict_to_user);
     let mut core = crate::browser::Core::open(&data_dir(), cfg!(feature = "chromium"));
     engine::startup::mark("store open");
     core.storage_warning = core.storage_warning.or(kept);
@@ -186,7 +136,9 @@ pub(crate) fn start(cx: &mut App) -> bool {
     });
     browser_core::theme_fetch::merge_cached_catalog(&core.disk, &crate::themes::catalog_dir());
     crate::themes::remember_withdrawn_repos(&core);
-    browser_core::theme_library::set_system_glass(crate::themes::liquid_available());
+    let floats = cfg!(windows) || crate::themes::liquid_available();
+    browser_core::theme_library::set_system_glass(floats);
+    browser_core::theme_library::set_lake(floats);
     crate::themes::apply(&core, crate::themes::system_light(cx));
     if !core.chromium_allowed() {
         core.default_web_engine.set(store::WebEngine::WebKit);
@@ -502,7 +454,7 @@ pub(crate) fn open_windows(cx: &mut App) {
     if engine::shift_held() {
         crate::themes::enter_safe_mode(&core(cx), cx);
     }
-    let links = !crate::browser::launch_urls(std::env::args().skip(1)).is_empty();
+    let links = !browser_core::incoming::launch_links(std::env::args().skip(1)).0.is_empty();
     let target = if links { link_window(cx).unwrap_or(first) } else { first };
     target.update(cx, |b, window, cx| b.open_args(window, cx)).ok();
 }
@@ -657,17 +609,20 @@ pub(crate) fn window_in_use(window: &gpui::Window) -> bool {
 }
 
 /// The main window's own close, minimise and zoom buttons, from its top left corner, in points.
-pub(crate) const WINDOW_BUTTONS: (f64, f64) = (20., 20.);
+pub(crate) fn window_buttons() -> (f64, f64) {
+    if ui::theme::Theme::liquid().is_some() { (24., 26.) } else { (20., 20.) }
+}
 
 /// Keeps the window's own buttons at `at`: AppKit lays its title bar out again when the window
 /// resizes, becomes active or leaves full screen, at times after the change is reported, so the
 /// buttons are placed again on the next frame. The last bounds change of leaving full screen
 /// arrives while the window still counts as full screen, so the buttons are placed again once
 /// the transition is over.
-pub(crate) fn keep_window_buttons<T: 'static>(at: (f64, f64), window: &mut gpui::Window, cx: &mut gpui::Context<T>) -> [gpui::Subscription; 2] {
+pub(crate) fn keep_window_buttons<T: 'static>(at: fn() -> (f64, f64), window: &mut gpui::Window, cx: &mut gpui::Context<T>) -> [gpui::Subscription; 2] {
     let now = move |window: &mut gpui::Window| {
         if let Some(host) = engine::Host::from_window(window) {
-            host.place_window_buttons(at.0, at.1);
+            let (x, y) = at();
+            host.place_window_buttons(x, y);
         }
     };
     let place = move |window: &mut gpui::Window| {

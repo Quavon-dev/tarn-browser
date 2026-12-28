@@ -1,0 +1,121 @@
+{
+  "about": "n1:a.test:443",
+  "blocking": true,
+  "choices": [
+    {
+      "call": {
+        "about": "n1:a.test:443",
+        "do": "siteLevel",
+        "level": null
+      },
+      "chosen": true,
+      "label": "Default"
+    },
+    {
+      "call": {
+        "about": "n1:a.test:443",
+        "do": "siteLevel",
+        "level": "standard"
+      },
+      "chosen": false,
+      "label": "Standard"
+    },
+    {
+      "call": {
+        "about": "n1:a.test:443",
+        "do": "siteLevel",
+        "level": "strict"
+      },
+      "chosen": false,
+      "label": "Strict"
+    },
+    {
+      "call": {
+        "about": "n1:a.test:443",
+        "do": "siteLevel",
+        "level": "lockdown"
+      },
+      "chosen": false,
+      "label": "Lockdown"
+    }
+  ],
+  "clear": {
+    "call": {
+      "about": "n1:a.test:443",
+      "do": "siteClear"
+    },
+    "label": "Clear Site Data…"
+  },
+  "connection": {
+    "note": "Others on the network cannot read what you see and send.",
+    "text": "Connection is secure",
+    "tone": "muted"
+  },
+  "host": "a.test",
+  "line": "Follows the profile: Standard. Trackers blocked, links cleaned.",
+  "note": "trackers and ads stopped here",
+  "permissions": [
+    {
+      "label": "Camera",
+      "options": [
+        {
+          "call": {
+            "about": "n1:a.test:443",
+            "decision": "allow",
+            "do": "sitePermission",
+            "kind": "camera",
+            "origin": "https://a.test"
+          },
+          "chosen": true,
+          "label": "Allow"
+        },
+        {
+          "call": {
+            "about": "n1:a.test:443",
+            "decision": "ask",
+            "do": "sitePermission",
+            "kind": "camera",
+            "origin": "https://a.test"
+          },
+          "chosen": false,
+          "label": "Ask"
+        },
+        {
+          "call": {
+            "about": "n1:a.test:443",
+            "decision": "deny",
+            "do": "sitePermission",
+            "kind": "camera",
+            "origin": "https://a.test"
+          },
+          "chosen": false,
+          "label": "Deny"
+        }
+      ],
+      "origin": "https://a.test",
+      "remove": {
+        "about": "n1:a.test:443",
+        "decision": null,
+        "do": "sitePermission",
+        "kind": "camera",
+        "origin": "https://a.test"
+      },
+      "removes": "Remove Camera"
+    }
+  ],
+  "popupRules": [
+    "Default",
+    "Allow",
+    "Block"
+  ],
+  "popups": "Default",
+  "privacy": {
+    "label": "Privacy Settings…",
+    "opens": "settings:privacy"
+  },
+  "settings": {
+    "label": "Site Settings…",
+    "opens": "settings:site:a.test"
+  },
+  "stopped": "0"
+}

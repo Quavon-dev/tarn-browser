@@ -7,7 +7,6 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Instant;
 
-use browser_core::extensions::install::access_title;
 use browser_core::tabs::TabKey;
 use browser_core::tarn_ext::runtime::Reason;
 use engine::tarn_ext::PageKind;
@@ -16,7 +15,6 @@ use nsh_core::prelude::*;
 use serde_json::{Value, json};
 use shield::ShieldLevel;
 use store::{Id, Store};
-use tarn_nsh_shared::controls::{secure_button, secure_surface};
 use tarn_nsh_shared::extensions::{CommandRow, Host, extensions};
 use tarn_nsh_shared::motion::Grows;
 use tarn_nsh_shared::theme::Secure;
@@ -55,7 +53,7 @@ struct Exts(Ui);
 impl Host for Exts {
     type Transport = crate::platform::Transport;
     fn transport() -> crate::platform::Transport {
-        crate::platform::Transport
+        Default::default()
     }
     fn with_store<R>(self, f: impl FnOnce(&Store) -> R) -> R {
         SHELL.with(|s| f(&s.borrow().as_ref().expect("the shell opens with the app").core.disk))
@@ -137,15 +135,9 @@ impl Host for Exts {
     const PACKS_FOLDERS: bool = true;
     async fn pick_packed_folder(self) -> Result<Option<Vec<u8>>, String> {
         let Some(grant) = crate::platform::pick_folder().await else { return Ok(None) };
-        let synced = super::sync::picked(&grant) || self.0.read_data(|s| browser_core::sync::config(&s.core.disk)).is_some_and(|c| c.folder == grant);
-        let packed = blocking(move || {
-            let packed = folders::Dir::new(&grant).and_then(|d| d.packed());
-            if !synced {
-                folders::release(&grant);
-            }
-            packed
-        })
-        .await;
+        let folder = grant.clone();
+        let packed = blocking(move || folders::Dir::new(&folder).and_then(|d| d.packed())).await;
+        self.0.read(|s| s.release_folder(&grant));
         packed.map_err(|e| e.to_string())?.map(Some).map_err(|e| e.to_string())
     }
     fn open_link(self, url: &str) {
@@ -387,7 +379,7 @@ fn sign_in_sheet(ui: Ui, profile: Id) -> View {
         .prop("levels", move || json!(props.get().map(|p| p.levels)))
         .prop("lists", move || json!(props.get().map(|p| p.lists).unwrap_or_default()))
         .prop("safeBrowsing", move || json!(props.get().is_none_or(|p| p.safe_browsing)))
-        .prop("dark", move || json!(!Theme::is_light()))
+        .prop("dark", move || json!(ui.pages_dark()))
         .prop("authRedirect", move || json!(auth.get().map(|a| a.redirect)))
         .prop("load", move || auth.get().map_or(Value::Null, |a| json!({ "url": a.load.url, "seq": a.load.seq, "opener": a.load.opener })))
         .prop("active", json!(true))
@@ -468,30 +460,4 @@ pub(super) fn actions(ui: Ui) -> impl IntoElement {
             tarn_nsh_shared::controls::group().overflow_hidden().child(view().mb(px(-1.)).children(rows)).into_element()
         })
     })
-}
-
-/// The per-site question over its tab: Allow Once, Always Allow, Deny, Never.
-pub(super) fn ask(ui: Ui) -> Option<View> {
-    let ask = ui.read(|s| s.active_ask().cloned())?;
-    let answer = move |allow: bool, remember: bool| move || ui.act(|s| s.answer_ask(allow, remember, Instant::now()));
-    Some(
-        secure_surface(Theme::radius_panel())
-            .flex_col()
-            .gap_3()
-            .p_4()
-            .m_3()
-            .shadow(Theme::elevation(4., 14.))
-            .child(text(access_title(&ask.name, &ask.badge, &ask.host)).font_weight(FontWeight::SEMIBOLD).text_color(Secure::text))
-            .child(text("Allow Once lasts an hour or until you close this tab.").text_color(Secure::muted))
-            .child(
-                view()
-                    .flex_row()
-                    .flex_wrap()
-                    .gap_2()
-                    .child(secure_button("Allow Once", answer(true, false), true))
-                    .child(secure_button("Always Allow", answer(true, true), false))
-                    .child(secure_button("Deny", answer(false, false), false))
-                    .child(secure_button("Never", answer(false, true), false)),
-            ),
-    )
 }

@@ -73,9 +73,15 @@ const DELAYLOAD: &[&str] = &[
 
 fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        let desktop = std::env::var("CARGO_PKG_NAME").as_deref() == Ok("tarn-desktop-dll");
         println!("cargo::rustc-link-arg-cdylib=/IGNORE:4199");
-        for dll in DELAYLOAD {
+        // ws2_32 is imported in two spellings, whose delay-load tables the linker mixes up; libcef loads it at start anyway.
+        for dll in DELAYLOAD.iter().filter(|dll| !desktop || **dll != "ws2_32.dll") {
             println!("cargo::rustc-link-arg-cdylib=/DELAYLOAD:{dll}");
+        }
+        // The new shell's DLL also imports what the winrt API sets above stand for by its own name.
+        if desktop {
+            println!("cargo::rustc-link-arg-cdylib=/DELAYLOAD:combase.dll");
         }
     }
 }

@@ -10,25 +10,17 @@ use browser_core::settings::{self, Pressure};
 use browser_core::tabs::TabKey;
 use engine::page_scripts;
 use store::TabKind;
+pub use tarn_webkit::processes::Usage;
+use tarn_webkit::processes::usage;
 use webkit6::gio::{self, prelude::*};
 
 use crate::browser::Browser;
 use crate::browser::pages::Request;
 
 const WINDOW: Duration = Duration::from_secs(60);
-const TICK_NS: u64 = 10_000_000;
-const WEB_PROCESS: &str = "WebKitWebProces";
 const HEAVY_TABS: usize = 3;
 const KEEP_WAIT: Duration = Duration::from_secs(5);
 const EXPLICIT_KEEP_WAIT: Duration = Duration::from_secs(2);
-const WARNING_SHARE: u64 = 10;
-const CRITICAL_SHARE: u64 = 20;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Usage {
-    pub footprint: u64,
-    pub cpu_ns: u64,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Cost {
@@ -86,56 +78,6 @@ pub fn detail(cost: Option<Cost>, asleep: bool) -> String {
     parts.join(" · ")
 }
 
-fn stat_fields(stat: &str) -> Option<Vec<&str>> {
-    let (_, rest) = stat.rsplit_once(')')?;
-    Some(rest.split_whitespace().collect())
-}
-
-fn kilobytes(text: &str, field: &str) -> Option<u64> {
-    text.lines().find_map(|l| l.strip_prefix(field))?.split_whitespace().next()?.parse().ok()
-}
-
-pub fn parse_usage(stat: &str, status: &str, smaps_rollup: Option<&str>) -> Option<Usage> {
-    let fields = stat_fields(stat)?;
-    let ticks = fields.get(11)?.parse::<u64>().ok()? + fields.get(12)?.parse::<u64>().ok()?;
-    let kb = smaps_rollup.and_then(|s| kilobytes(s, "Pss:")).or_else(|| kilobytes(status, "VmRSS:"))?;
-    Some(Usage { footprint: kb * 1024, cpu_ns: ticks * TICK_NS })
-}
-
-fn web_process_stat(root: &Path, pid: i32, ancestor: i32) -> Option<String> {
-    let stat = std::fs::read_to_string(root.join(pid.to_string()).join("stat")).ok()?;
-    let (mut parent, name) = parent_and_name(&stat)?;
-    if name != WEB_PROCESS {
-        return None;
-    }
-    for _ in 0..64 {
-        if parent == ancestor {
-            return Some(stat);
-        }
-        if parent <= 1 {
-            return None;
-        }
-        parent = parent_and_name(&std::fs::read_to_string(root.join(parent.to_string()).join("stat")).ok()?)?.0;
-    }
-    None
-}
-
-pub fn usage(root: &Path, pid: i32, ancestor: i32) -> Option<Usage> {
-    let stat = web_process_stat(root, pid, ancestor)?;
-    let dir = root.join(pid.to_string());
-    let smaps = std::fs::read_to_string(dir.join("smaps_rollup")).ok();
-    parse_usage(&stat, &std::fs::read_to_string(dir.join("status")).ok()?, smaps.as_deref())
-}
-
-pub fn pressure(meminfo: &str) -> Pressure {
-    let field = |name: &str| meminfo.lines().find_map(|l| l.strip_prefix(name)?.split_whitespace().next()?.parse::<u64>().ok());
-    match field("MemAvailable:").zip(field("MemTotal:")) {
-        Some((available, total)) if available * CRITICAL_SHARE < total => Pressure::Critical,
-        Some((available, total)) if available * WARNING_SHARE < total => Pressure::Warning,
-        _ => Pressure::Normal,
-    }
-}
-
 pub fn warning_level(level: gio::MemoryMonitorWarningLevel) -> Pressure {
     match level {
         gio::MemoryMonitorWarningLevel::Critical => Pressure::Critical,
@@ -168,40 +110,6 @@ pub fn on_critical(window: u64, act: impl Fn() + 'static) {
 
 pub fn forget_critical(window: u64) {
     ON_CRITICAL.with_borrow_mut(|acts| acts.remove(&window));
-}
-
-fn saving_power() -> bool {
-    gio::PowerProfileMonitor::get_default().is_power_saver_enabled()
-}
-
-fn parent_and_name(stat: &str) -> Option<(i32, &str)> {
-    let name = stat.split_once('(')?.1.rsplit_once(')')?.0;
-    Some((stat_fields(stat)?.get(1)?.parse().ok()?, name))
-}
-
-pub fn web_processes(root: &Path, ancestor: i32) -> HashSet<i32> {
-    let mut parents = HashMap::new();
-    let mut web = Vec::new();
-    for entry in std::fs::read_dir(root).into_iter().flatten().flatten() {
-        let Some(pid) = entry.file_name().to_str().and_then(|n| n.parse::<i32>().ok()) else { continue };
-        let Ok(stat) = std::fs::read_to_string(entry.path().join("stat")) else { continue };
-        let Some((parent, name)) = parent_and_name(&stat) else { continue };
-        parents.insert(pid, parent);
-        if name == WEB_PROCESS {
-            web.push(pid);
-        }
-    }
-    let descends = |mut pid: i32| {
-        for _ in 0..64 {
-            match parents.get(&pid) {
-                Some(&parent) if parent == ancestor => return true,
-                Some(&parent) if parent > 1 => pid = parent,
-                _ => return false,
-            }
-        }
-        false
-    };
-    web.into_iter().filter(|pid| descends(*pid)).collect()
 }
 
 impl Browser {
@@ -324,9 +232,9 @@ impl Browser {
     }
 
     pub fn idle_tick(&mut self, windows: usize, reported: Pressure) {
-        let measured = std::fs::read_to_string("/proc/meminfo").map_or(Pressure::Normal, |m| pressure(&m));
+        let measured = std::fs::read_to_string("/proc/meminfo").map_or(Pressure::Normal, |m| settings::linux_pressure(&m));
         let now = Instant::now();
-        self.sleep_idle_tabs(now, measured.max(reported), saving_power());
+        self.sleep_idle_tabs(now, measured.max(reported), tarn_webkit::power::saving());
         if settings::sleep_after(&self.core.disk).is_some() {
             self.sleep_over_budget(now, engine::lifecycle::BACKGROUND_BUDGET / windows.max(1) as u64);
         }
@@ -413,42 +321,6 @@ mod tests {
     }
 
     #[test]
-    fn proc_files_parse_into_memory_and_cpu_time() {
-        let stat = "4242 (WebKitWebProces) S 4200 4242 4200 0 -1 4194560 100 0 0 0 250 50 0 0 20 0 30 0";
-        let status = "Name:\tWebKitWebProcess\nVmRSS:\t  204800 kB\nThreads:\t30\n";
-        let smaps = "55d0-7ffc ---p 00000000 00:00 0 [rollup]\nRss:\t  204800 kB\nPss:\t  51200 kB\nPss_Anon:\t 1 kB\n";
-        assert_eq!(parse_usage(stat, status, None), Some(usage_of(204_800 * 1024, 300 * TICK_NS)));
-        assert_eq!(parse_usage(stat, status, Some(smaps)), Some(usage_of(51_200 * 1024, 300 * TICK_NS)));
-        assert_eq!(parse_usage(stat, status, Some("Rss: 1 kB\n")), Some(usage_of(204_800 * 1024, 300 * TICK_NS)), "a rollup without Pss");
-        assert_eq!(parent_and_name(stat), Some((4200, "WebKitWebProces")));
-        assert_eq!(parent_and_name("7 (a) b)) S 1 7"), Some((1, "a) b)")));
-        assert_eq!(parse_usage("garbage", status, None), None);
-    }
-
-    #[test]
-    fn web_processes_are_the_named_descendants_of_the_app() {
-        let dir = tempfile::tempdir().unwrap();
-        let proc = |pid: i32, name: &str, parent: i32| {
-            let d = dir.path().join(pid.to_string());
-            std::fs::create_dir(&d).unwrap();
-            std::fs::write(d.join("stat"), format!("{pid} ({name}) S {parent} 0 0 0 0 0 0 0 0 0 1 1")).unwrap();
-        };
-        proc(10, "tarn", 1);
-        proc(11, "bwrap", 10);
-        proc(12, WEB_PROCESS, 11);
-        proc(13, WEB_PROCESS, 10);
-        proc(20, WEB_PROCESS, 1);
-        assert_eq!(web_processes(dir.path(), 10), HashSet::from([12, 13]));
-        let status = "VmRSS:\t1 kB\n";
-        for pid in [11, 12, 20] {
-            std::fs::write(dir.path().join(pid.to_string()).join("status"), status).unwrap();
-        }
-        assert!(usage(dir.path(), 12, 10).is_some());
-        assert_eq!(usage(dir.path(), 20, 10), None, "a web process of another app");
-        assert_eq!(usage(dir.path(), 11, 10), None, "a reused pid that is no web process");
-    }
-
-    #[test]
     fn cpu_is_measured_over_the_last_minute_and_tabs_share_a_process() {
         let (mut s, t) = (Samples::default(), Instant::now());
         s.record(HashMap::from([(7, usage_of(100, 0))]), t);
@@ -461,15 +333,6 @@ mod tests {
         assert_eq!(detail(Some(costs[&'a']), false), "0 MB · 10.0% CPU · Process shared by 2 tabs");
         assert_eq!(detail(None, true), "Sleeping");
         assert_eq!(size(3 << 30), "3.0 GB");
-    }
-
-    #[test]
-    fn memory_is_short_below_a_tenth_available_and_critical_below_a_twentieth() {
-        let meminfo = |available: u64| format!("MemTotal:       16000000 kB\nMemFree: 1 kB\nMemAvailable:    {available} kB\n");
-        assert_eq!(pressure(&meminfo(1_700_000)), Pressure::Normal);
-        assert_eq!(pressure(&meminfo(1_500_000)), Pressure::Warning);
-        assert_eq!(pressure(&meminfo(700_000)), Pressure::Critical);
-        assert_eq!(pressure("MemTotal: 16000000 kB\n"), Pressure::Normal, "an old kernel without MemAvailable");
     }
 
     #[test]

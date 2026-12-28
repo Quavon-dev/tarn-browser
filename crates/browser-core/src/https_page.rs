@@ -3,7 +3,8 @@
 
 //! The page a tab shows when a Shield level that opens sites only over HTTPS kept a plain-HTTP
 //! load from showing (threat model S7). It offers Go Back and Try HTTPS and never a way to the
-//! insecure address; the site's level changes only in its site settings.
+//! insecure address; the site's level changes only in its site settings. Phones, whose system loads
+//! no plain HTTP at all, show it at every level.
 
 use shield::ShieldLevel;
 use url::Url;
@@ -27,6 +28,8 @@ pub enum Failure {
     Offline,
     /// A content rule or request filter stopped the load.
     Blocked,
+    /// The system refused a plain-HTTP load.
+    PlainHttp,
     /// Tarn failed the load itself.
     Tarn,
 }
@@ -38,6 +41,7 @@ impl Failure {
     pub fn from_code(code: i64) -> Self {
         match code {
             0 | -1 => Self::Tarn,
+            -1022 => Self::PlainHttp,
             1.. | -20 | -22 | -27 => Self::Blocked,
             -105 | -106 | -137 | -1003 | -1006 | -1009 | -1018 | -1020 => Self::Offline,
             _ => Self::Unreachable,
@@ -62,6 +66,7 @@ impl Failure {
             None => Self::Tarn,
             Some("ERR_BLOCKED_BY_CLIENT" | "ERR_BLOCKED_BY_ADMINISTRATOR" | "ERR_BLOCKED_BY_RESPONSE") => Self::Blocked,
             Some("ERR_INTERNET_DISCONNECTED" | "ERR_NAME_NOT_RESOLVED" | "ERR_NAME_RESOLUTION_FAILED") => Self::Offline,
+            Some("ERR_CLEARTEXT_NOT_PERMITTED") => Self::PlainHttp,
             Some(_) => Self::Unreachable,
         }
     }
@@ -99,7 +104,14 @@ impl Upgrade {
     /// its own page.
     pub fn failed(&mut self, url: &Url, level: ShieldLevel, failure: Failure, message: &str) -> Option<HttpsPage> {
         let upgraded = self.0.take();
-        if failure != Failure::Unreachable || !level.policy().https_only || upgraded.is_none() || url.host_str().map(host_key) != upgraded {
+        if failure == Failure::PlainHttp && !level.policy().https_only && url.scheme() == "http" {
+            return Some(HttpsPage { url: engine::view_policy::https(url)?, level, failure: None });
+        }
+        if !matches!(failure, Failure::Unreachable | Failure::PlainHttp)
+            || !level.policy().https_only
+            || upgraded.is_none()
+            || url.host_str().map(host_key) != upgraded
+        {
             return None;
         }
         let url = match url.scheme() {
@@ -119,7 +131,7 @@ impl HttpsPage {
     pub const HEADING: &'static str = "This site needs a secure connection";
     pub const GO_BACK: &'static str = "Go Back";
     pub const TRY_HTTPS: &'static str = "Try HTTPS";
-    pub const SETTINGS_HINT: &'static str = "You can change this site's Shield level in its site settings.";
+    const SETTINGS_HINT: &'static str = "You can change this site's Shield level in its site settings.";
 
     /// The user's own plain-HTTP main-frame navigation that Shield refused (`https_only`) for a
     /// site at `level`; a page's own refused navigation gets a notice instead.
@@ -140,11 +152,22 @@ impl HttpsPage {
     }
 
     pub fn reason(&self) -> String {
+        if !self.level.policy().https_only {
+            return format!(
+                "{} uses plain HTTP, so others on the network could read and change what you see and send. On this device Tarn opens only secure (HTTPS) pages.",
+                self.site()
+            );
+        }
         let rule = format!("{} is set to {}, which opens sites only over a secure (HTTPS) connection.", self.site(), self.level.label());
         match self.failure {
             Some(_) => format!("{rule} The secure connection did not load, so Tarn did not open the insecure address."),
             None => format!("{rule} Tarn did not open the insecure address."),
         }
+    }
+
+    /// Where the rule that stopped the load can be changed.
+    pub fn hint(&self) -> Option<&'static str> {
+        self.level.policy().https_only.then_some(Self::SETTINGS_HINT)
     }
 
     pub fn detail(&self) -> Option<String> {
@@ -246,6 +269,21 @@ mod tests {
             (None, None, "This profile's data store is not available here", Failure::Tarn),
         ] {
             assert_eq!(Failure::from_event(domain, code, message), failure, "{domain:?} {code:?} {message}");
+        }
+    }
+
+    #[test]
+    fn a_system_that_refuses_plain_http_shows_the_page_at_every_level() {
+        let plain = u("http://news.test:8080/a");
+        for (domain, code, message) in [(Some("NSURLErrorDomain"), Some(-1022), ""), (None, None, "net::ERR_CLEARTEXT_NOT_PERMITTED")] {
+            let failure = Failure::from_event(domain, code, message);
+            assert_eq!(failure, Failure::PlainHttp);
+            let page = Upgrade::default().failed(&plain, ShieldLevel::Standard, failure, "policy").unwrap();
+            assert_eq!((page.url.as_str(), page.detail(), page.hint()), ("https://news.test:8080/a", None, None));
+            assert!(page.reason().starts_with("news.test:8080 uses plain HTTP"));
+            assert_eq!(Upgrade::default().failed(&u("https://news.test/"), ShieldLevel::Standard, failure, ""), None);
+            let strict = upgraded("news.test").failed(&plain, ShieldLevel::Strict, failure, "policy").unwrap();
+            assert!(strict.reason().contains("set to Strict") && strict.hint().is_some());
         }
     }
 

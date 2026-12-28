@@ -31,6 +31,7 @@ struct Installable<C> {
     key: &'static str,
     title: &'static str,
     noun: &'static str,
+    first: Option<(C, &'static str, &'static str)>,
     theme: (C, &'static str),
     none: (C, &'static str),
     installed: fn(Id) -> C,
@@ -695,8 +696,12 @@ impl SettingsWindow {
         let margin = frame::margin(disk);
         let presets = Preset::ALL.map(|p| (p.label(), p.margin()));
         let mut rows = vec![
-            wide_row(false, text_block("Frame", Preset::of(margin).note()), Self::picks("frame", Preset::of(margin).margin(), presets, frame::set_margin, cx))
-                .into_any_element(),
+            wide_row(
+                false,
+                text_block("Frame", if Theme::liquid().is_some() { frame::GLASS_NOTE } else { Preset::of(margin).note() }),
+                Self::picks("frame", Preset::of(margin).margin(), presets, frame::set_margin, cx),
+            )
+            .into_any_element(),
         ];
         if margin > 0 {
             let steps = frame::STEPS.map(|m| (format!("{m} pt"), m));
@@ -751,6 +756,7 @@ impl SettingsWindow {
             key: "search-effect",
             title: "Search Bar Effect",
             noun: "effect",
+            first: None,
             theme: (EffectChoice::Theme, "The theme's own effect, if it has one."),
             none: (EffectChoice::None, "No effect around the search field."),
             installed: EffectChoice::Installed,
@@ -770,6 +776,7 @@ impl SettingsWindow {
             key: "backdrop",
             title: "Backdrop",
             noun: "backdrop",
+            first: library::lake_offered(&core.disk).then_some((BackdropChoice::Lake, "Lake", "A mountain lake in the theme's colours.")),
             theme: (BackdropChoice::Theme, "The theme's own backdrop, or its fog."),
             none: (BackdropChoice::None, "Nothing behind the start card."),
             installed: BackdropChoice::Installed,
@@ -784,9 +791,10 @@ impl SettingsWindow {
     }
 
     fn installable_section<C: Copy + PartialEq + 'static>(&self, s: Installable<C>, cx: &mut Context<Self>) -> AnyElement {
-        let mut choices = vec![(s.theme.0, text_block("From theme", s.theme.1)), (s.none.0, text_block("None", s.none.1))];
-        let mut removable = vec![None, None];
-        let mut usable = vec![true, true];
+        let mut choices: Vec<_> = s.first.map(|(choice, name, text)| (choice, text_block(name, text))).into_iter().collect();
+        choices.extend([(s.theme.0, text_block("From theme", s.theme.1)), (s.none.0, text_block("None", s.none.1))]);
+        let mut removable: Vec<_> = choices.iter().map(|_| None).collect();
+        let mut usable = vec![true; choices.len()];
         for item in s.rows {
             let body = div().flex_1().min_w_0().flex().flex_col().child(div().one_line(item.name.clone())).child(badge_line(item.badge));
             choices.push(((s.installed)(item.id), body));

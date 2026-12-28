@@ -189,7 +189,7 @@ fn swatches(ui: Ui, chosen: &str, none: bool, set: fn(&mut SpaceDraft, String)) 
         .into_iter()
         .chain(PROFILE_COLORS.iter().map(|(name, _)| *name))
         .map(|name| {
-            let label = if name.is_empty() { "No Color".to_owned() } else { capitalised(name) };
+            let label = if name.is_empty() { "No Colour".to_owned() } else { capitalised(name) };
             pressable(label, move || edit_draft(ui, |d| set(d, name.to_owned())))
                 .w(px(22.))
                 .h(px(22.))
@@ -206,7 +206,7 @@ fn swatches(ui: Ui, chosen: &str, none: bool, set: fn(&mut SpaceDraft, String)) 
         .collect();
     let custom = chosen.starts_with('#');
     view().flex_row().flex_wrap().gap_2().children(dots).children(none.then(|| {
-        pressable("Custom Color", move || edit_draft(ui, |d| set(d, if d.color.starts_with('#') { d.color.clone() } else { "#".to_owned() })))
+        pressable("Custom Colour", move || edit_draft(ui, |d| set(d, if d.color.starts_with('#') { d.color.clone() } else { "#".to_owned() })))
             .w(px(22.))
             .h(px(22.))
             .rounded_full()
@@ -227,7 +227,7 @@ fn custom_color(ui: Ui) -> AnyElement {
             super::bound_field(
                 move || draft(ui, |d| d.color.clone()).unwrap_or_default(),
                 move |v| edit_draft(ui, |d| d.color = format!("#{}", v.trim().trim_start_matches('#'))),
-                "Custom color, such as #3a7bd5",
+                "Custom colour, such as #3a7bd5",
                 FIELD_WIDTH,
             )
             .on_submit(move |_: &str| confirm(ui))
@@ -346,7 +346,7 @@ pub fn new_space_panel(ui: Ui) -> AnyElement {
             .child(section("Profile Name"))
             .child(field(ui, "Profile Name", |d| d.profile_name.clone(), |d, v| d.profile_name = v))
             .child(super::profiles::name_note(move || draft(ui, |d| d.profile_name.clone()).unwrap_or_default(), names.clone()))
-            .child(section("Profile Color"))
+            .child(section("Profile Colour"))
             .child(dynamic(move || draft(ui, |d| swatches(ui, &d.profile_color, false, |d, c| d.profile_color = c))))
     };
     popover()
@@ -357,7 +357,7 @@ pub fn new_space_panel(ui: Ui) -> AnyElement {
         .child(when(move || draft(ui, |d| d.profile.is_none()) == Some(true), new_profile))
         .child(section("Space Name"))
         .child(field(ui, "Space Name", |d| d.name.clone(), |d, v| d.name = v))
-        .child(section("Color"))
+        .child(section("Colour"))
         .child(dynamic(move || draft(ui, |d| swatches(ui, &d.color, true, |d, c| d.color = c))))
         .child(custom_color(ui))
         .child(section("Icon"))
@@ -406,7 +406,7 @@ fn space_form(ui: Ui) -> AnyElement {
         .child(section("Name"))
         .child(field(ui, "Name", |d| d.name.clone(), |d, v| d.name = v));
     if !private {
-        body = body.child(section("Color")).child(dynamic(move || draft(ui, |d| swatches(ui, &d.color, true, |d, c| d.color = c)))).child(custom_color(ui));
+        body = body.child(section("Colour")).child(dynamic(move || draft(ui, |d| swatches(ui, &d.color, true, |d, c| d.color = c)))).child(custom_color(ui));
     }
     body = body.child(section("Icon")).child(dynamic(move || draft(ui, |d| icon_grid(ui, d))));
     if !private {
@@ -501,7 +501,7 @@ fn library_links(ui: Ui, reading_list: bool, private: bool, counts: Counts, quer
     let links = [
         link("history", "History", Shelf::History, Panel::History),
         link("bookmark", "Bookmarks", Shelf::Bookmarks, Panel::Bookmarks(None)),
-        reading_list.then(|| link("bookmark", "Reading List", Shelf::ReadingList, Panel::ReadingList)).flatten(),
+        reading_list.then(|| link("book-open", "Reading List", Shelf::ReadingList, Panel::ReadingList)).flatten(),
         link("circle-arrow-down", "Downloads", Shelf::Downloads, Panel::Downloads),
         (!private).then(|| link("group", "Snapshots", Shelf::Snapshots, Panel::Space)).flatten(),
         link("gauge", "Memory", Shelf::Memory, Panel::Memory),
@@ -990,7 +990,7 @@ pub fn bookmarks_panel(ui: Ui, folder: Option<store::Id>) -> AnyElement {
                 .child(pill("Bookmark All Tabs", move || bookmark_all_tabs(ui)))
                 .child(pill("History", move || super::show(ui, Panel::History))),
         ))
-        .child(grouped::well(super::text_field(ui.mark_query, "Search Bookmarks", 260.)))
+        .child(grouped::well(super::text_field(ui.mark_query, "Search bookmarks", 260.)))
         .child({
             bind_row_keys(ui, ui.mark_query);
             mark_list(ui, folder)

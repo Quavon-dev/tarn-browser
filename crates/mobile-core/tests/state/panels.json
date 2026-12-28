@@ -1,0 +1,1287 @@
+{
+  "bookmarks": {
+    "acts": [
+      {
+        "call": {
+          "act": "newFolder",
+          "do": "panelAct"
+        },
+        "glyph": "plus",
+        "label": "New Folder"
+      },
+      {
+        "call": {
+          "act": "bookmarkAll",
+          "do": "panelAct"
+        },
+        "glyph": "bookmark",
+        "label": "Bookmark All Tabs"
+      }
+    ],
+    "empty": null,
+    "id": "bookmarks",
+    "note": null,
+    "search": {
+      "hint": "Search bookmarks",
+      "text": ""
+    },
+    "sections": [
+      {
+        "rows": [
+          {
+            "acts": [],
+            "call": {
+              "do": "link",
+              "url": "https://b.test/x"
+            },
+            "detail": "https://b.test/x",
+            "glyph": "bookmark",
+            "icon": "letter:B:#e6b800ff:#0f1b28ff",
+            "key": "3",
+            "label": "Beta",
+            "more": "More for Beta",
+            "renaming": false
+          },
+          {
+            "acts": [],
+            "call": {
+              "do": "link",
+              "url": "https://a.test/"
+            },
+            "detail": "https://a.test/",
+            "glyph": "bookmark",
+            "icon": "letter:A:#ff9f0aff:#0f1b28ff",
+            "key": "2",
+            "label": "Alpha",
+            "more": "More for Alpha",
+            "renaming": false
+          }
+        ],
+        "title": "Recent"
+      },
+      {
+        "rows": [
+          {
+            "acts": [
+              {
+                "call": {
+                  "act": "renameBookmark",
+                  "do": "panelAct",
+                  "id": 1
+                },
+                "form": {
+                  "label": "Bookmark name",
+                  "value": "Reading List"
+                },
+                "glyph": "pencil",
+                "label": "Rename"
+              },
+              {
+                "call": {
+                  "act": "stepBookmark",
+                  "do": "panelAct",
+                  "id": 1,
+                  "up": false
+                },
+                "glyph": "chevron-down",
+                "label": "Move Down"
+              },
+              {
+                "call": {
+                  "act": "deleteBookmark",
+                  "do": "panelAct",
+                  "id": 1
+                },
+                "danger": true,
+                "glyph": "trash",
+                "label": "Delete"
+              }
+            ],
+            "call": {
+              "do": "panel",
+              "folder": 1,
+              "id": "bookmarks"
+            },
+            "detail": "",
+            "glyph": "folder-open",
+            "icon": null,
+            "key": "1",
+            "label": "Reading List",
+            "more": "More for Reading List",
+            "renaming": false
+          },
+          {
+            "acts": [
+              {
+                "call": {
+                  "act": "renameBookmark",
+                  "do": "panelAct",
+                  "id": 3
+                },
+                "form": {
+                  "label": "Bookmark name",
+                  "value": "Beta"
+                },
+                "glyph": "pencil",
+                "label": "Rename"
+              },
+              {
+                "glyph": "folder-open",
+                "label": "Move…",
+                "menu": {
+                  "acts": [
+                    {
+                      "call": {
+                        "act": "moveBookmark",
+                        "do": "panelAct",
+                        "folder": 1,
+                        "id": 3
+                      },
+                      "glyph": "folder-open",
+                      "label": "Reading List"
+                    }
+                  ],
+                  "detail": null,
+                  "title": "Move to"
+                }
+              },
+              {
+                "call": {
+                  "act": "stepBookmark",
+                  "do": "panelAct",
+                  "id": 3,
+                  "up": true
+                },
+                "glyph": "chevron-up",
+                "label": "Move Up"
+              },
+              {
+                "call": {
+                  "act": "deleteBookmark",
+                  "do": "panelAct",
+                  "id": 3
+                },
+                "danger": true,
+                "glyph": "trash",
+                "label": "Delete"
+              }
+            ],
+            "call": {
+              "do": "link",
+              "url": "https://b.test/x"
+            },
+            "detail": "https://b.test/x",
+            "glyph": "bookmark",
+            "icon": "letter:B:#e6b800ff:#0f1b28ff",
+            "key": "3",
+            "label": "Beta",
+            "more": "More for Beta",
+            "renaming": false
+          }
+        ],
+        "title": "All Bookmarks"
+      }
+    ],
+    "title": "Bookmarks",
+    "up": null
+  },
+  "bookmarks, empty": {
+    "acts": [
+      {
+        "call": {
+          "act": "newFolder",
+          "do": "panelAct"
+        },
+        "glyph": "plus",
+        "label": "New Folder"
+      },
+      {
+        "call": {
+          "act": "bookmarkAll",
+          "do": "panelAct"
+        },
+        "glyph": "bookmark",
+        "label": "Bookmark All Tabs"
+      }
+    ],
+    "empty": "No bookmarks yet",
+    "id": "bookmarks",
+    "note": null,
+    "search": {
+      "hint": "Search bookmarks",
+      "text": ""
+    },
+    "sections": [],
+    "title": "Bookmarks",
+    "up": null
+  },
+  "downloads": {
+    "acts": [],
+    "empty": null,
+    "id": "downloads",
+    "note": "Downloads are kept in Tarn's own storage on this device and are never opened automatically.",
+    "search": null,
+    "sections": [
+      {
+        "rows": [
+          {
+            "acts": [
+              {
+                "call": {
+                  "act": "pause",
+                  "do": "transfer",
+                  "id": "d1"
+                },
+                "glyph": "pause",
+                "label": "Pause"
+              },
+              {
+                "call": {
+                  "act": "cancel",
+                  "do": "transfer",
+                  "id": "d1"
+                },
+                "danger": true,
+                "glyph": "close",
+                "label": "Cancel Download"
+              }
+            ],
+            "call": null,
+            "detail": "0 bytes of 2.0 MB",
+            "glyph": "file-video",
+            "held": false,
+            "icon": null,
+            "key": "d1",
+            "label": "film.mp4",
+            "more": "More for film.mp4",
+            "share": 0.0
+          }
+        ],
+        "title": ""
+      },
+      {
+        "acts": [
+          {
+            "call": {
+              "act": "clearDownloads",
+              "do": "panelAct"
+            },
+            "glyph": "trash",
+            "label": "Clear"
+          }
+        ],
+        "rows": [
+          {
+            "acts": [],
+            "call": null,
+            "detail": "",
+            "failed": true,
+            "glyph": "file-image",
+            "icon": null,
+            "key": "2",
+            "label": "photo.png",
+            "more": "More for photo.png",
+            "status": "Failed"
+          },
+          {
+            "acts": [
+              {
+                "call": {
+                  "act": "shareDownload",
+                  "do": "panelAct",
+                  "id": 1
+                },
+                "glyph": "share",
+                "label": "Share"
+              }
+            ],
+            "call": null,
+            "detail": "b.test",
+            "failed": false,
+            "glyph": "file-text",
+            "icon": null,
+            "key": "1",
+            "label": "report.pdf",
+            "more": "More for report.pdf",
+            "status": "Saved"
+          }
+        ],
+        "title": "Finished"
+      }
+    ],
+    "title": "Downloads"
+  },
+  "downloads, empty": {
+    "acts": [],
+    "empty": "No downloads yet",
+    "id": "downloads",
+    "note": "Downloads are kept in Tarn's own storage on this device and are never opened automatically.",
+    "search": null,
+    "sections": [],
+    "title": "Downloads"
+  },
+  "find, empty": {
+    "count": "",
+    "hint": "Find in page",
+    "id": "find",
+    "next": {
+      "call": {
+        "act": "find",
+        "backwards": false,
+        "do": "panelAct"
+      },
+      "glyph": "chevron-down",
+      "label": "Next"
+    },
+    "none": false,
+    "previous": {
+      "call": {
+        "act": "find",
+        "backwards": true,
+        "do": "panelAct"
+      },
+      "glyph": "chevron-up",
+      "label": "Previous"
+    },
+    "text": ""
+  },
+  "findTabs, empty": {
+    "acts": [],
+    "empty": "",
+    "id": "findTabs",
+    "note": null,
+    "search": {
+      "hint": "Find in this space's tabs",
+      "text": ""
+    },
+    "sections": [],
+    "title": "Find in Tabs"
+  },
+  "history": {
+    "acts": [
+      {
+        "danger": true,
+        "glyph": "trash",
+        "label": "Clear History…",
+        "menu": {
+          "acts": [
+            {
+              "call": {
+                "act": "clearHistory",
+                "confirmed": true,
+                "do": "panelAct",
+                "range": 0
+              },
+              "danger": true,
+              "glyph": "",
+              "label": "Last Hour"
+            },
+            {
+              "call": {
+                "act": "clearHistory",
+                "confirmed": true,
+                "do": "panelAct",
+                "range": 1
+              },
+              "danger": true,
+              "glyph": "",
+              "label": "Today"
+            },
+            {
+              "call": {
+                "act": "clearHistory",
+                "confirmed": true,
+                "do": "panelAct",
+                "range": 2
+              },
+              "danger": true,
+              "glyph": "",
+              "label": "Everything"
+            }
+          ],
+          "detail": "Visits in the chosen range are removed from this profile's history.",
+          "title": "Clear history?"
+        }
+      }
+    ],
+    "empty": null,
+    "id": "history",
+    "note": "2 pages",
+    "search": {
+      "hint": "Search history",
+      "text": ""
+    },
+    "sections": [
+      {
+        "rows": [
+          {
+            "acts": [
+              {
+                "call": {
+                  "act": "removeHistory",
+                  "do": "panelAct",
+                  "url": "https://b.test/x"
+                },
+                "glyph": "trash",
+                "label": "Remove from History"
+              }
+            ],
+            "call": {
+              "do": "link",
+              "url": "https://b.test/x"
+            },
+            "detail": "now",
+            "glyph": "globe",
+            "icon": "letter:B:#e6b800ff:#0f1b28ff",
+            "key": "https://b.test/x",
+            "label": "Beta",
+            "more": "More for Beta"
+          },
+          {
+            "acts": [
+              {
+                "call": {
+                  "act": "removeHistory",
+                  "do": "panelAct",
+                  "url": "https://a.test/"
+                },
+                "glyph": "trash",
+                "label": "Remove from History"
+              }
+            ],
+            "call": {
+              "do": "link",
+              "url": "https://a.test/"
+            },
+            "detail": "now",
+            "glyph": "globe",
+            "icon": "letter:A:#ff9f0aff:#0f1b28ff",
+            "key": "https://a.test/",
+            "label": "Alpha",
+            "more": "More for Alpha"
+          }
+        ],
+        "title": "Today"
+      }
+    ],
+    "title": "History"
+  },
+  "history, empty": {
+    "acts": [],
+    "empty": "No history yet",
+    "id": "history",
+    "note": null,
+    "search": {
+      "hint": "Search history",
+      "text": ""
+    },
+    "sections": [],
+    "title": "History"
+  },
+  "menu": {
+    "acts": [
+      {
+        "call": {
+          "do": "burner"
+        },
+        "glyph": "flame",
+        "label": "New Burner Tab"
+      },
+      {
+        "call": {
+          "about": "n1:b.test:443",
+          "do": "siteMute"
+        },
+        "glyph": "volume-x",
+        "label": "Mute Site"
+      },
+      {
+        "call": {
+          "do": "private",
+          "on": true
+        },
+        "glyph": "eye-off",
+        "label": "Private Space"
+      }
+    ],
+    "capture": [
+      {
+        "call": {
+          "act": "screenshot",
+          "do": "panelAct"
+        },
+        "glyph": "camera",
+        "label": "Take Screenshot"
+      },
+      {
+        "glyph": "camera",
+        "label": "Capture Area",
+        "opens": "area"
+      },
+      {
+        "call": {
+          "do": "captureElement"
+        },
+        "glyph": "camera",
+        "label": "Capture Element"
+      },
+      {
+        "call": {
+          "act": "fullPage",
+          "do": "panelAct"
+        },
+        "glyph": "camera",
+        "label": "Capture Full Page"
+      },
+      {
+        "call": {
+          "act": "pdf",
+          "do": "panelAct"
+        },
+        "glyph": "file-text",
+        "label": "Save as PDF"
+      },
+      {
+        "call": {
+          "do": "insertSnippet"
+        },
+        "glyph": "file-text",
+        "label": "Insert Snippet…"
+      },
+      {
+        "call": {
+          "do": "clipToEasel"
+        },
+        "glyph": "layout-grid",
+        "label": "Clip to Easel"
+      },
+      {
+        "call": {
+          "act": "print",
+          "do": "panelAct"
+        },
+        "glyph": "printer",
+        "label": "Print"
+      },
+      {
+        "call": {
+          "act": "zap",
+          "do": "panelAct"
+        },
+        "glyph": "zap",
+        "label": "Zap Element"
+      }
+    ],
+    "dark": {
+      "call": {
+        "about": "n1:b.test:443",
+        "do": "siteDark",
+        "on": true
+      },
+      "glyph": "moon",
+      "label": "Dark mode",
+      "on": false
+    },
+    "edits": "Edit the address of Beta",
+    "extensions": [],
+    "favorite": {
+      "call": {
+        "do": "drop",
+        "kind": "tile",
+        "tab": "n2"
+      },
+      "enabled": true,
+      "glyph": "star",
+      "label": "Favorite",
+      "on": false
+    },
+    "host": "b.test",
+    "icon": "letter:B:#e6b800ff:#0f1b28ff",
+    "id": "menu",
+    "library": [
+      {
+        "count": "1",
+        "glyph": "book-open",
+        "label": "Reading List",
+        "opens": "readingList"
+      },
+      {
+        "count": "2",
+        "glyph": "star",
+        "label": "Bookmarks",
+        "opens": "bookmarks"
+      },
+      {
+        "count": null,
+        "glyph": "history",
+        "label": "History",
+        "opens": "history"
+      },
+      {
+        "count": "1 in progress",
+        "glyph": "circle-arrow-down",
+        "label": "Downloads",
+        "opens": "downloads",
+        "ring": {
+          "label": "Downloads, 1 running",
+          "share": 0.02
+        }
+      },
+      {
+        "glyph": "pencil",
+        "label": "Notes",
+        "opens": "settings:notes"
+      },
+      {
+        "glyph": "file-text",
+        "label": "Snippets",
+        "opens": "settings:snippets"
+      },
+      {
+        "glyph": "layout-grid",
+        "label": "Easels",
+        "opens": "easels"
+      }
+    ],
+    "more": [
+      {
+        "glyph": "search",
+        "label": "Find in Tabs",
+        "opens": "findTabs"
+      },
+      {
+        "call": {
+          "clean": false,
+          "do": "copyLink"
+        },
+        "glyph": "copy",
+        "label": "Copy Full Link"
+      },
+      {
+        "call": {
+          "do": "bookmark"
+        },
+        "glyph": "star",
+        "label": "Bookmark Tab…"
+      },
+      {
+        "glyph": "qr-code",
+        "label": "Show QR Code",
+        "opens": "qr"
+      },
+      {
+        "call": {
+          "do": "source"
+        },
+        "glyph": "code",
+        "label": "View Page Source"
+      },
+      {
+        "call": {
+          "do": "openFile"
+        },
+        "glyph": "folder-open",
+        "label": "Open File…",
+        "pick": {
+          "kind": "file",
+          "max": 1073741824,
+          "types": [
+            "*/*"
+          ]
+        }
+      },
+      {
+        "glyph": "person",
+        "label": "Spaces and Profiles",
+        "opens": "spaces"
+      },
+      {
+        "glyph": "braces",
+        "label": "Extensions",
+        "opens": "settings:extensions"
+      },
+      {
+        "glyph": "palette",
+        "label": "Themes",
+        "opens": "settings:appearance"
+      },
+      {
+        "glyph": "gear",
+        "label": "Settings",
+        "opens": "settings"
+      }
+    ],
+    "pin": {
+      "call": {
+        "do": "drop",
+        "kind": "pinned",
+        "tab": "n2"
+      },
+      "enabled": true,
+      "glyph": "pin",
+      "label": "Pin",
+      "on": false
+    },
+    "responsive": null,
+    "save": {
+      "call": {
+        "do": "later"
+      },
+      "glyph": "bookmark",
+      "label": "Save to Reading List"
+    },
+    "steps": [
+      {
+        "call": {
+          "do": "pageBack"
+        },
+        "enabled": false,
+        "glyph": "back",
+        "held": null,
+        "label": "Back"
+      },
+      {
+        "call": {
+          "do": "forward"
+        },
+        "enabled": true,
+        "glyph": "forward",
+        "held": {
+          "opens": "pageHistory"
+        },
+        "label": "Forward"
+      },
+      {
+        "call": {
+          "do": "reload"
+        },
+        "enabled": true,
+        "glyph": "reload",
+        "label": "Reload"
+      }
+    ],
+    "tiles": [
+      {
+        "call": {
+          "do": "share"
+        },
+        "enabled": true,
+        "glyph": "share",
+        "id": "share",
+        "label": "Share"
+      },
+      {
+        "call": {
+          "clean": true,
+          "do": "copyLink"
+        },
+        "enabled": true,
+        "glyph": "copy",
+        "id": "copyLink",
+        "label": "Copy link"
+      },
+      {
+        "call": {
+          "do": "reader"
+        },
+        "enabled": false,
+        "glyph": "book-open",
+        "id": "reader",
+        "label": "Reader"
+      },
+      {
+        "enabled": true,
+        "glyph": "search",
+        "id": "find",
+        "label": "Find",
+        "opens": "find"
+      }
+    ],
+    "title": "Beta",
+    "zoom": {
+      "in": {
+        "call": {
+          "do": "zoom",
+          "step": 0.1
+        },
+        "label": "Zoom In"
+      },
+      "label": "Zoom",
+      "out": {
+        "call": {
+          "do": "zoom",
+          "step": -0.1
+        },
+        "label": "Zoom Out"
+      },
+      "reset": {
+        "call": {
+          "do": "zoom",
+          "step": 0.0
+        },
+        "label": "Actual Size"
+      },
+      "value": "100%"
+    }
+  },
+  "menu, empty": {
+    "acts": [
+      {
+        "call": {
+          "do": "burner"
+        },
+        "glyph": "flame",
+        "label": "New Burner Tab"
+      },
+      {
+        "call": {
+          "do": "private",
+          "on": true
+        },
+        "glyph": "eye-off",
+        "label": "Private Space"
+      }
+    ],
+    "capture": [],
+    "dark": {
+      "call": {
+        "about": null,
+        "do": "siteDark",
+        "on": true
+      },
+      "glyph": "moon",
+      "label": "Dark mode",
+      "on": false
+    },
+    "edits": "Edit the address of New Tab",
+    "extensions": [],
+    "favorite": {
+      "call": {
+        "do": "drop",
+        "kind": "tile",
+        "tab": "n1"
+      },
+      "enabled": true,
+      "glyph": "star",
+      "label": "Favorite",
+      "on": false
+    },
+    "host": null,
+    "icon": null,
+    "id": "menu",
+    "library": [
+      {
+        "count": null,
+        "glyph": "book-open",
+        "label": "Reading List",
+        "opens": "readingList"
+      },
+      {
+        "count": null,
+        "glyph": "star",
+        "label": "Bookmarks",
+        "opens": "bookmarks"
+      },
+      {
+        "count": null,
+        "glyph": "history",
+        "label": "History",
+        "opens": "history"
+      },
+      {
+        "count": null,
+        "glyph": "circle-arrow-down",
+        "label": "Downloads",
+        "opens": "downloads"
+      },
+      {
+        "glyph": "pencil",
+        "label": "Notes",
+        "opens": "settings:notes"
+      },
+      {
+        "glyph": "file-text",
+        "label": "Snippets",
+        "opens": "settings:snippets"
+      },
+      {
+        "glyph": "layout-grid",
+        "label": "Easels",
+        "opens": "easels"
+      }
+    ],
+    "more": [
+      {
+        "glyph": "search",
+        "label": "Find in Tabs",
+        "opens": "findTabs"
+      },
+      {
+        "call": {
+          "do": "openFile"
+        },
+        "glyph": "folder-open",
+        "label": "Open File…",
+        "pick": {
+          "kind": "file",
+          "max": 1073741824,
+          "types": [
+            "*/*"
+          ]
+        }
+      },
+      {
+        "glyph": "person",
+        "label": "Spaces and Profiles",
+        "opens": "spaces"
+      },
+      {
+        "glyph": "braces",
+        "label": "Extensions",
+        "opens": "settings:extensions"
+      },
+      {
+        "glyph": "palette",
+        "label": "Themes",
+        "opens": "settings:appearance"
+      },
+      {
+        "glyph": "gear",
+        "label": "Settings",
+        "opens": "settings"
+      }
+    ],
+    "pin": {
+      "call": {
+        "do": "drop",
+        "kind": "pinned",
+        "tab": "n1"
+      },
+      "enabled": true,
+      "glyph": "pin",
+      "label": "Pin",
+      "on": false
+    },
+    "responsive": null,
+    "save": null,
+    "steps": null,
+    "tiles": [
+      {
+        "call": {
+          "do": "share"
+        },
+        "enabled": false,
+        "glyph": "share",
+        "id": "share",
+        "label": "Share"
+      },
+      {
+        "call": {
+          "clean": true,
+          "do": "copyLink"
+        },
+        "enabled": false,
+        "glyph": "copy",
+        "id": "copyLink",
+        "label": "Copy link"
+      },
+      {
+        "call": {
+          "do": "reader"
+        },
+        "enabled": false,
+        "glyph": "book-open",
+        "id": "reader",
+        "label": "Reader"
+      },
+      {
+        "enabled": true,
+        "glyph": "search",
+        "id": "find",
+        "label": "Find",
+        "opens": "find"
+      }
+    ],
+    "title": "New Tab",
+    "zoom": {
+      "in": {
+        "call": {
+          "do": "zoom",
+          "step": 0.1
+        },
+        "label": "Zoom In"
+      },
+      "label": "Zoom",
+      "out": {
+        "call": {
+          "do": "zoom",
+          "step": -0.1
+        },
+        "label": "Zoom Out"
+      },
+      "reset": {
+        "call": {
+          "do": "zoom",
+          "step": 0.0
+        },
+        "label": "Actual Size"
+      },
+      "value": "100%"
+    }
+  },
+  "qr": {
+    "host": "b.test",
+    "id": "qr",
+    "modules": 27,
+    "note": "Scan with another device's camera to open this page.",
+    "spoken": "QR code for b.test",
+    "title": "QR Code"
+  },
+  "qr, empty": {
+    "host": null,
+    "id": "qr",
+    "modules": null,
+    "note": "Open a web page to show its QR code.",
+    "spoken": null,
+    "title": "QR Code"
+  },
+  "reader, empty": null,
+  "readingList": {
+    "acts": [],
+    "empty": null,
+    "id": "readingList",
+    "note": "Pages you saved for later, kept as bookmarks in the Reading List folder.",
+    "search": null,
+    "sections": [
+      {
+        "rows": [
+          {
+            "acts": [
+              {
+                "call": {
+                  "act": "removeRead",
+                  "do": "panelAct",
+                  "id": 2
+                },
+                "danger": true,
+                "glyph": "trash",
+                "label": "Remove"
+              }
+            ],
+            "call": {
+              "do": "link",
+              "url": "https://a.test/"
+            },
+            "detail": "https://a.test/",
+            "glyph": "bookmark",
+            "icon": "letter:A:#ff9f0aff:#0f1b28ff",
+            "key": "2",
+            "label": "Alpha",
+            "more": "More for Alpha"
+          }
+        ],
+        "title": ""
+      }
+    ],
+    "title": "Reading List"
+  },
+  "readingList, empty": {
+    "acts": [],
+    "empty": "Nothing saved yet. Pages you save for later show here.",
+    "id": "readingList",
+    "note": "Pages you saved for later, kept as bookmarks in the Reading List folder.",
+    "search": null,
+    "sections": [],
+    "title": "Reading List"
+  },
+  "tabs": {
+    "acts": [
+      {
+        "call": {
+          "act": "closeAll",
+          "do": "panelAct"
+        },
+        "danger": true,
+        "glyph": "close",
+        "label": "Close All"
+      },
+      {
+        "call": {
+          "act": "sleepInactive",
+          "do": "panelAct"
+        },
+        "glyph": "moon",
+        "label": "Sleep Inactive Tabs"
+      },
+      {
+        "call": {
+          "act": "cleanUp",
+          "do": "panelAct"
+        },
+        "glyph": "sparkles",
+        "label": "Clean Up"
+      }
+    ],
+    "closed": [],
+    "empty": null,
+    "found": null,
+    "id": "tabs",
+    "library": [
+      {
+        "count": "1",
+        "glyph": "book-open",
+        "label": "Reading List",
+        "opens": "readingList"
+      },
+      {
+        "count": "2",
+        "glyph": "star",
+        "label": "Bookmarks",
+        "opens": "bookmarks"
+      },
+      {
+        "count": null,
+        "glyph": "history",
+        "label": "History",
+        "opens": "history"
+      },
+      {
+        "count": "1 in progress",
+        "glyph": "circle-arrow-down",
+        "label": "Downloads",
+        "opens": "downloads",
+        "ring": {
+          "label": "Downloads, 1 running",
+          "share": 0.02
+        }
+      },
+      {
+        "glyph": "pencil",
+        "label": "Notes",
+        "opens": "settings:notes"
+      },
+      {
+        "glyph": "file-text",
+        "label": "Snippets",
+        "opens": "settings:snippets"
+      },
+      {
+        "glyph": "layout-grid",
+        "label": "Easels",
+        "opens": "easels"
+      }
+    ],
+    "search": {
+      "hint": "Search tabs",
+      "text": ""
+    },
+    "symbols": [
+      "briefcase",
+      "code",
+      "sparkles",
+      "bell",
+      "heart",
+      "play",
+      "music",
+      "shopping-cart",
+      "globe",
+      "book-open",
+      "plane",
+      "wallet",
+      "house",
+      "graduation-cap",
+      "flask-conical",
+      "palette",
+      "gamepad-2",
+      "star",
+      "coffee",
+      "camera"
+    ],
+    "title": "Home"
+  },
+  "tabs, empty": {
+    "acts": [
+      {
+        "call": {
+          "act": "closeAll",
+          "do": "panelAct"
+        },
+        "danger": true,
+        "glyph": "close",
+        "label": "Close All"
+      }
+    ],
+    "closed": [],
+    "empty": null,
+    "found": null,
+    "id": "tabs",
+    "library": [
+      {
+        "count": null,
+        "glyph": "book-open",
+        "label": "Reading List",
+        "opens": "readingList"
+      },
+      {
+        "count": null,
+        "glyph": "star",
+        "label": "Bookmarks",
+        "opens": "bookmarks"
+      },
+      {
+        "count": null,
+        "glyph": "history",
+        "label": "History",
+        "opens": "history"
+      },
+      {
+        "count": null,
+        "glyph": "circle-arrow-down",
+        "label": "Downloads",
+        "opens": "downloads"
+      },
+      {
+        "glyph": "pencil",
+        "label": "Notes",
+        "opens": "settings:notes"
+      },
+      {
+        "glyph": "file-text",
+        "label": "Snippets",
+        "opens": "settings:snippets"
+      },
+      {
+        "glyph": "layout-grid",
+        "label": "Easels",
+        "opens": "easels"
+      }
+    ],
+    "search": {
+      "hint": "Search tabs",
+      "text": ""
+    },
+    "symbols": [
+      "briefcase",
+      "code",
+      "sparkles",
+      "bell",
+      "heart",
+      "play",
+      "music",
+      "shopping-cart",
+      "globe",
+      "book-open",
+      "plane",
+      "wallet",
+      "house",
+      "graduation-cap",
+      "flask-conical",
+      "palette",
+      "gamepad-2",
+      "star",
+      "coffee",
+      "camera"
+    ],
+    "title": "Home"
+  }
+}

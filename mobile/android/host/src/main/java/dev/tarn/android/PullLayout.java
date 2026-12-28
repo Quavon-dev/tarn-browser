@@ -32,7 +32,7 @@ final class PullLayout extends SwipeRefreshLayout {
     @Override
     public boolean onInterceptTouchEvent(MotionEvent event) {
         if (event.getActionMasked() != MotionEvent.ACTION_DOWN || page == null) return super.onInterceptTouchEvent(event);
-        fromTop = !page.canScrollVertically(-1);
+        fromTop = !page.canScrollVertically(-1) && !page.raised();
         page.forgetTop();
         pressing = fromTop;
         try {

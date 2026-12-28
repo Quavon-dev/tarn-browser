@@ -13,6 +13,17 @@ pub const SHOW: Switch = Switch { key: "library_system_screenshots", default: fa
 
 pub const MAX: usize = 50;
 
+/// The switch's words, and what turning it on lets Tarn read.
+pub const TITLE: &str = "Show system screenshots in the Library";
+pub const NOTE: &str = "Lists the screenshots the system saved, newest first, on the Downloads page.";
+pub const FOLDER_NOTE: &str = if cfg!(target_os = "macos") {
+    "Tarn reads the folder macOS saves screenshots in, only the names and dates of files named like a screenshot, and never opens or changes them. macOS may ask to allow access to that folder."
+} else if cfg!(windows) {
+    "Tarn reads the folder Windows saves screenshots in, only the names and dates of files named like a screenshot, and never opens or changes them."
+} else {
+    "Tarn reads Pictures/Screenshots, only the names and dates of files named like a screenshot, and never opens or changes them."
+};
+
 const PREFIXES: [&str; 3] = ["Screenshot", "Screen Shot", "Bildschirmfoto"];
 const EXTENSIONS: [&str; 7] = ["png", "jpg", "jpeg", "heic", "tif", "tiff", "webp"];
 

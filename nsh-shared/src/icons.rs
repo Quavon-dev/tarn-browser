@@ -106,6 +106,8 @@ pub const ARROW_UP: &str = include_str!("../../crates/ui/icons/arrow-up.svg");
 pub const SQUARE: &str = include_str!("../../crates/ui/icons/square.svg");
 pub const MESSAGE_CIRCLE: &str = include_str!("../../crates/ui/icons/message-circle.svg");
 pub const SQUARE_PEN: &str = include_str!("../../crates/ui/icons/square-pen.svg");
+pub const BACK_15: &str = include_str!("../../crates/ui/icons/back-15.svg");
+pub const FORWARD_15: &str = include_str!("../../crates/ui/icons/forward-15.svg");
 pub const MARK: &str = include_str!("../../crates/ui/brand/mark.svg");
 pub const MARK_ORIGINAL: &str = include_str!("../../crates/ui/brand/mark-original.svg");
 
@@ -212,6 +214,8 @@ pub const NAMED: &[(&str, &str)] = &[
     ("square", SQUARE),
     ("message-circle", MESSAGE_CIRCLE),
     ("square-pen", SQUARE_PEN),
+    ("back-15", BACK_15),
+    ("forward-15", FORWARD_15),
 ];
 
 pub fn named(name: &str) -> Option<&'static str> {

@@ -1,0 +1,91 @@
+{
+  "at": 0,
+  "back": {
+    "call": {
+      "act": "back",
+      "do": "setup"
+    },
+    "label": "Back"
+  },
+  "card": null,
+  "colour": null,
+  "count": 7,
+  "groups": [
+    {
+      "rows": [
+        {
+          "call": {
+            "act": "pick",
+            "do": "setup",
+            "ix": 0
+          },
+          "chosen": false,
+          "label": "Straight to typing",
+          "logo": null,
+          "note": "The command bar opens, ready for a search or an address"
+        },
+        {
+          "call": {
+            "act": "pick",
+            "do": "setup",
+            "ix": 1
+          },
+          "chosen": true,
+          "label": "The start page",
+          "logo": null,
+          "note": "Your pinned apps and recent pages first"
+        }
+      ],
+      "style": "choice",
+      "title": ""
+    }
+  ],
+  "id": "newtab",
+  "next": {
+    "label": "Up next",
+    "note": "It tints Tarn around the page.",
+    "title": "Pick a colour"
+  },
+  "note": "What you see the moment you open one.",
+  "preview": "The start page",
+  "primary": {
+    "call": {
+      "act": "next",
+      "do": "setup"
+    },
+    "label": "Continue"
+  },
+  "progress": "Step 1 of 7",
+  "skip": {
+    "call": {
+      "act": "skip",
+      "do": "setup"
+    },
+    "label": "Skip"
+  },
+  "stage": {
+    "kind": "start",
+    "pins": [
+      {
+        "brand": "gmail",
+        "color": "#ea4335ff",
+        "icon": "letter:M:#8e8e93ff:#f4f9fdff",
+        "letter": "G"
+      },
+      {
+        "brand": "googlecalendar",
+        "color": "#4285f4ff",
+        "icon": "letter:C:#5e5ce6ff:#f4f9fdff",
+        "letter": "C"
+      },
+      {
+        "brand": "github",
+        "color": "#6e5494ff",
+        "icon": "letter:G:#40c8e0ff:#0f1b28ff",
+        "letter": "G"
+      }
+    ]
+  },
+  "thickness": null,
+  "title": "What does a new tab show?"
+}

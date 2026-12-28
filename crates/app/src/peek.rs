@@ -58,6 +58,17 @@ impl Browser {
         crate::shared::window_in_use(window)
     }
 
+    /// Whether `window` decides what every window's glass follows: the one last in use, so two
+    /// windows with a light and a dark page do not take turns.
+    pub(crate) fn in_front(&self, window: &Window) -> bool {
+        thread_local!(static LAST: std::cell::Cell<Option<gpui::WindowId>> = const { std::cell::Cell::new(None) });
+        let own = window.window_handle().window_id();
+        if self.shell_active(window) || LAST.get().is_none() {
+            LAST.set(Some(own));
+        }
+        LAST.get() == Some(own)
+    }
+
     /// Hands `f` to the main window when `window` is the floating sidebar's: what it shows, focuses
     /// or subscribes to lives there, and the sidebar's window is gone a moment later.
     pub(crate) fn in_main(&self, window: &Window, cx: &mut Context<Self>, f: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static) -> bool {
@@ -112,9 +123,9 @@ impl Browser {
 
     fn toolbar_pointer(&mut self, x: f32, y: f32, cx: &mut Context<Self>) {
         self.toolbar_pointer_at = Some((x, y));
-        let left = (self.sidebar_width + SIDEBAR_MARGIN) * self.sidebar_shown();
+        let left = (self.sidebar_width + crate::sidebar::inset()) * self.sidebar_shown();
         let shown = !self.toolbar_hidden();
-        let bar = if shown { TOOLBAR_HEIGHT } else { self.toolbar_strip() };
+        let bar = if shown { crate::toolbar::bar_height() } else { self.toolbar_strip() };
         let peek = self.toolbar_hides() && browser_core::hover::top_bar(shown, (x, y), left, bar);
         if peek != self.toolbar_peek {
             self.toolbar_peek = peek;
@@ -126,7 +137,8 @@ impl Browser {
     /// guarded controls' wait when the bar folds or unfolds and moves the page.
     pub(crate) fn settle_toolbar(&mut self) {
         let folded = self.toolbar_hidden();
-        if folded && !self.toolbar_folded && self.toolbar_pointer_at.is_some_and(|at| browser_core::hover::top_bar(true, at, 0., TOOLBAR_HEIGHT)) {
+        if folded && !self.toolbar_folded && self.toolbar_pointer_at.is_some_and(|at| browser_core::hover::top_bar(true, at, 0., crate::toolbar::bar_height()))
+        {
             self.toolbar_peek = true;
             return;
         }

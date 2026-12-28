@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use engine::Event;
 use engine::tarn_ext::{FrameId, FrameNav, PageKind, World, WorldScripts};
 use shield::ShieldLevel;
 use store::{Id, InstalledExtension, Store};
@@ -235,6 +236,8 @@ struct Profile<P, I> {
     pages: HashMap<(String, PageKind), P>,
     rules: Option<BTreeMap<String, String>>,
     last: Option<Policy>,
+    /// What decided the servers its pages reach at the last `level_changed`; `None` counts as no limit.
+    reach: Option<Policy>,
     /// The tab last listed as active, and its window.
     last_active: Option<(u64, u64, usize)>,
 }
@@ -320,6 +323,7 @@ impl<P, I: Clone> Runtime<P, I> {
             pages: HashMap::new(),
             rules: None,
             last: None,
+            reach: None,
             last_active: None,
         })
     }
@@ -481,6 +485,15 @@ impl<P, I: Clone> Runtime<P, I> {
         self.expected.insert((profile, install_id.to_owned()), reason);
     }
 
+    /// Stops every install of a profile that is emptied or deleted and closes its pages. Gives their
+    /// paths too: a profile that goes on reads them again.
+    pub fn stop_all(&mut self, profile: Id, store: &Store) -> (Vec<Effect<P>>, Vec<String>) {
+        let Some(p) = self.profiles.get_mut(&profile) else { return Default::default() };
+        p.reach = None;
+        let paths = p.loaded.values().map(|l| l.row.path.clone()).collect();
+        (self.retain(profile, &[], store), paths)
+    }
+
     /// The profile's running installs become `results`: a changed tree turns its install off and
     /// drops its site answers. Returns the effects and the installs that did not load.
     pub fn replace(
@@ -491,7 +504,9 @@ impl<P, I: Clone> Runtime<P, I> {
         icon: impl Fn(&Package) -> Option<I>,
         call: &Call,
     ) -> (Vec<Effect<P>>, Vec<(InstalledExtension, LoadError)>) {
-        self.profile(profile).last = Some(call.policy.clone());
+        let p = self.profile(profile);
+        p.last = Some(call.policy.clone());
+        p.reach = None;
         let (ok, failed): (Vec<_>, Vec<_>) = results.into_iter().partition(|(_, r)| r.is_ok());
         let rows: Vec<InstalledExtension> = ok.iter().map(|(row, _)| row.clone()).collect();
         let mut effects = self.retain(profile, &rows, store);
@@ -791,7 +806,8 @@ impl<P, I: Clone> Runtime<P, I> {
     }
 
     /// Grants or removes a server (stored form) from Settings › Extensions; only one the
-    /// install's `host_permissions` reach may be granted.
+    /// install's `host_permissions` reach may be granted. Removing one closes the install's open
+    /// pages that reach servers.
     pub fn set_server(&mut self, profile: Id, install_id: &str, server: &str, grant: bool, store: &Store) -> Result<Vec<Effect<P>>, String> {
         let loaded = self.profiles.get(&profile).and_then(|p| p.loaded.get(install_id)).ok_or("The extension is not loaded.")?;
         let server =
@@ -801,8 +817,18 @@ impl<P, I: Clone> Runtime<P, I> {
         }
         let changed = store.set_extension_page_origin(profile, install_id, &server, grant).map_err(|e| e.to_string())?;
         let changed: Vec<String> = changed.then_some(server).into_iter().collect();
+        let mut effects = Vec::new();
+        if !grant && !changed.is_empty() {
+            let open: Vec<PageKind> = self
+                .pages()
+                .filter(|(p, i, kind, _)| (*p, *i) == (profile, install_id) && super::servers::reaches_servers(*kind))
+                .map(|(_, _, kind, _)| kind)
+                .collect();
+            effects.extend(open.into_iter().flat_map(|kind| self.page_closed(profile, install_id, kind)));
+        }
         let outs = self.profiles.get(&profile).map(|p| p.router.servers_event(install_id, grant, &changed)).unwrap_or_default();
-        Ok(self.effects(profile, outs))
+        effects.extend(self.effects(profile, outs));
+        Ok(effects)
     }
 
     /// The shell cannot carry out a request on this client: the call fails with `why`.
@@ -867,16 +893,21 @@ impl<P, I: Clone> Runtime<P, I> {
         Ok(())
     }
 
-    /// The profile's Shield level changed: at Lockdown its open pages close, since no extension
-    /// page runs there.
-    pub fn level_changed(&mut self, profile: Id, policy: &Policy) -> Vec<Effect<P>> {
+    /// The profile's or a site's Shield level changed: at Lockdown the profile's open pages close,
+    /// since no extension page runs there; otherwise those that lose a server they could reach before.
+    pub fn level_changed(&mut self, profile: Id, policy: &Policy, store: &Store) -> Vec<Effect<P>> {
         if let Some(p) = self.profiles.get_mut(&profile) {
             p.last = Some(policy.clone());
         }
+        let before = self.profiles.get_mut(&profile).and_then(|p| p.reach.replace(policy.clone()));
+        let before = before.unwrap_or_else(|| Policy { lockdown_hosts: Vec::new(), level: ShieldLevel::Standard, ..policy.clone() });
+        let mut open: Vec<(String, PageKind)> = self.profiles.get(&profile).map(|p| p.pages.keys().cloned().collect()).unwrap_or_default();
         if policy.level != ShieldLevel::Lockdown {
-            return Vec::new();
+            open.retain(|(i, kind)| {
+                let reach = |policy| self.page_servers(profile, i, *kind, store, policy);
+                reach(&before).zip(reach(policy)).is_some_and(|(before, now)| before.loses(&now))
+            });
         }
-        let open: Vec<(String, PageKind)> = self.profiles.get(&profile).map(|p| p.pages.keys().cloned().collect()).unwrap_or_default();
         open.into_iter().flat_map(|(install_id, kind)| self.page_closed(profile, &install_id, kind)).collect()
     }
 
@@ -957,6 +988,17 @@ impl<P, I: Clone> Runtime<P, I> {
                 icon: l.icon.clone(),
             })
             .collect()
+    }
+}
+
+/// What an event of the shell's download manager says of a download, for `Runtime::download_changed`:
+/// its id, its state and, once complete, its file's name.
+pub fn download_change(event: &Event) -> Option<(u64, &'static str, Option<String>)> {
+    match event {
+        Event::DownloadProgress { id, .. } => Some((*id, "in_progress", None)),
+        Event::DownloadFinished { id, path, .. } => Some((*id, "complete", path.file_name().map(|n| n.to_string_lossy().into_owned()))),
+        Event::DownloadFailed { id: Some(id), .. } | Event::DownloadCancelled(id) => Some((*id, "interrupted", None)),
+        _ => None,
     }
 }
 
@@ -1116,9 +1158,98 @@ mod tests {
         assert!(matches!(removed.as_slice(), [Effect::ServersChanged { install_id, .. }] if install_id == "vv"), "an every-site grant can be removed");
         assert!(!store.extension_page_origins(profile, "vv").unwrap().contains(&"*".to_owned()));
         assert!(rt.set_server(profile, "vv", "*", false, &store).unwrap().is_empty(), "nothing changed, nothing to tell");
-        rt.set_server(profile, "vv", "https://vault.test:8443", false, &store).unwrap();
+        for (kind, page) in [(PageKind::Background, "background"), (PageKind::Popup, "popup"), (PageKind::Offscreen, "offscreen")] {
+            assert!(rt.page_opened(profile, "vv", kind, page, Instant::now()).is_none());
+        }
+        let closes = |effects: Vec<Effect<&'static str>>| {
+            let mut closed: Vec<&str> = effects.into_iter().filter_map(|e| if let Effect::Close(p) = e { Some(p) } else { None }).collect();
+            closed.sort_unstable();
+            closed
+        };
+        assert!(closes(rt.set_server(profile, "vv", "https://vault.test:9443", true, &store).unwrap()).is_empty(), "a grant closes nothing");
+        assert!(closes(rt.set_server(profile, "vv", "https://vault.test:7443", false, &store).unwrap()).is_empty(), "nor does removing what was not granted");
+        rt.set_server(profile, "vv", "https://vault.test:9443", false, &store).unwrap();
+        assert!(rt.page(profile, "vv", PageKind::Popup).is_none() && rt.page(profile, "vv", PageKind::Offscreen).is_some());
+        assert!(rt.page_opened(profile, "vv", PageKind::Background, "background", Instant::now()).is_none());
+        assert_eq!(closes(rt.set_server(profile, "vv", "https://vault.test:8443", false, &store).unwrap()), ["background"], "its connections end with it");
         assert!(rt.page_servers(profile, "vv", PageKind::Background, &store, &policy()).unwrap().granted.is_empty());
+        let host = |h: &str| Policy { lockdown_hosts: vec![h.to_owned()], ..policy() };
+        let server = "https://vault.test:8443";
+        store.set_extension_page_origin(profile, "vv", server, true).unwrap();
+        rt.page_opened(profile, "vv", PageKind::Background, "background", Instant::now());
+        assert!(closes(rt.level_changed(profile, &host("other.test"), &store)).is_empty(), "no granted server is at Lockdown");
+        assert_eq!(closes(rt.level_changed(profile, &host("vault.test"), &store)), ["background"], "its connections end at Lockdown");
+        rt.page_opened(profile, "vv", PageKind::Background, "background", Instant::now());
+        let more = Policy { lockdown_hosts: vec!["vault.test".to_owned(), "other.test".to_owned()], ..policy() };
+        assert!(closes(rt.level_changed(profile, &more, &store)).is_empty(), "another change while it stays there closes nothing");
+        rt.level_changed(profile, &policy(), &store);
+        assert_eq!(closes(rt.level_changed(profile, &host("vault.test"), &store)), ["background"], "but its next Lockdown does");
+        store.set_extension_page_origin(profile, "vv", server, false).unwrap();
+        rt.level_changed(profile, &policy(), &store);
+        assert!(rt.page_opened(profile, "vv", PageKind::Background, "background", Instant::now()).is_none());
+        assert!(closes(rt.level_changed(profile, &host("vault.test"), &store)).is_empty(), "a page without a grant stays");
         assert!(rt.page_servers(profile, "gone", PageKind::Background, &store, &policy()).is_none());
+    }
+
+    #[test]
+    fn an_install_stopped_and_read_again_leaves_no_page_on_the_old_store() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open_in_memory().unwrap();
+        let mut rt = Rt::default();
+        let load = |rt: &mut Rt| rt.insert(row("aa", dir.path()), package(dir.path(), "aa", false), Vec::new(), None, Reason::Load, &call());
+        load(&mut rt);
+        for kind in [PageKind::Background, PageKind::Offscreen, PageKind::Popup] {
+            rt.page_opened(1, "aa", kind, "on the old store", Instant::now());
+        }
+        rt.stop_all(1, &store);
+        load(&mut rt);
+        assert!(rt.loaded(1, "aa").is_some() && rt.pages().count() == 0);
+    }
+
+    #[test]
+    fn stopping_all_of_a_profile_closes_its_pages_and_forgets_its_last_level() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open_in_memory().unwrap();
+        let mut rt = Rt::default();
+        let load = |rt: &mut Rt| rt.insert(row("aa", dir.path()), package(dir.path(), "aa", false), Vec::new(), None, Reason::Load, &call());
+        load(&mut rt);
+        for (kind, page) in [(PageKind::Background, "background"), (PageKind::Offscreen, "offscreen")] {
+            rt.page_opened(1, "aa", kind, page, Instant::now());
+        }
+        rt.level_changed(1, &Policy { lockdown_hosts: vec!["a.test".to_owned()], ..policy() }, &store);
+        let (effects, paths) = rt.stop_all(1, &store);
+        assert_eq!(effects.iter().filter(|e| matches!(e, Effect::Close(_))).count(), 2);
+        assert_eq!(paths, [row("aa", dir.path()).path]);
+        assert!(rt.loaded(1, "aa").is_none() && rt.pages().count() == 0 && rt.profiles[&1].reach.is_none());
+        load(&mut rt);
+        assert!(rt.loaded(1, "aa").is_some(), "a profile that goes on reads it again");
+        assert!(rt.stop_all(2, &store).1.is_empty(), "a profile it does not know");
+    }
+
+    #[test]
+    fn a_page_closes_once_when_the_level_ends_its_plain_http_server() {
+        let dir = tempfile::tempdir().unwrap();
+        let manifest =
+            json!({"manifest_version": 3, "name": "Vault", "version": "1", "host_permissions": ["<all_urls>"], "background": {"service_worker": "bg.js"}});
+        std::fs::write(dir.path().join("manifest.json"), manifest.to_string()).unwrap();
+        std::fs::write(dir.path().join("bg.js"), "").unwrap();
+        let package = super::super::load(dir.path(), None, "vv", "SEED", &[]).unwrap();
+        let store = Store::open_in_memory().unwrap();
+        let profile = store.create_profile("P", "SEED", false).unwrap().id;
+        let mut rt = Rt::default();
+        rt.insert(InstalledExtension { profile_id: profile, ..row("vv", dir.path()) }, package, Vec::new(), None, Reason::Load, &call());
+        let strict = Policy { level: ShieldLevel::Strict, ..policy() };
+        let apart = Policy { lockdown_hosts: vec!["other.test".to_owned()], ..strict.clone() };
+        for (server, ends) in [("http://vault.test", true), ("https://vault.test", false), ("*", true)] {
+            store.set_extension_page_origin(profile, "vv", server, true).unwrap();
+            rt.level_changed(profile, &policy(), &store);
+            rt.page_opened(profile, "vv", PageKind::Popup, "popup", Instant::now());
+            assert_eq!(!rt.level_changed(profile, &strict, &store).is_empty(), ends, "{server}: at a level of HTTPS only");
+            rt.page_opened(profile, "vv", PageKind::Popup, "popup", Instant::now());
+            assert!(rt.level_changed(profile, &strict, &store).is_empty(), "{server}: nothing more ends");
+            assert_eq!(rt.level_changed(profile, &apart, &store).is_empty(), server != "*", "{server}: another host at Lockdown");
+            store.set_extension_page_origin(profile, "vv", server, false).unwrap();
+        }
     }
 
     #[test]
@@ -1349,8 +1480,12 @@ mod tests {
             ..TabInfo::default()
         };
         assert!(rt.clicked(1, "aa", &tab, &Call { tabs: &[], store: None, policy: &locked, now }).is_empty());
-        assert!(rt.level_changed(1, &policy()).is_empty());
-        let mut closed: Vec<&str> = rt.level_changed(1, &locked).into_iter().filter_map(|e| if let Effect::Close(p) = e { Some(p) } else { None }).collect();
+        assert!(rt.level_changed(1, &policy(), &Store::open_in_memory().unwrap()).is_empty());
+        let mut closed: Vec<&str> = rt
+            .level_changed(1, &locked, &Store::open_in_memory().unwrap())
+            .into_iter()
+            .filter_map(|e| if let Effect::Close(p) = e { Some(p) } else { None })
+            .collect();
         closed.sort_unstable();
         assert_eq!(closed, ["background", "popup"]);
         assert!(rt.pages().next().is_none());
@@ -1450,9 +1585,9 @@ mod tests {
         let starts = |effects: Vec<Effect<&'static str>>| effects.iter().filter(|e| matches!(e, Effect::StartBackground { .. })).count();
         let due = now + std::time::Duration::from_secs(31);
         let locked = Policy { level: ShieldLevel::Lockdown, ..policy() };
-        assert!(rt.level_changed(1, &locked).len() == 1, "the background page closes");
+        assert!(rt.level_changed(1, &locked, &Store::open_in_memory().unwrap()).len() == 1, "the background page closes");
         assert_eq!(starts(rt.tick(due).0), 0, "no alarm fires at Lockdown");
-        rt.level_changed(1, &policy());
+        rt.level_changed(1, &policy(), &Store::open_in_memory().unwrap());
         assert_eq!(starts(rt.tick(due).0), 1, "it fires once Lockdown is over");
         assert_eq!(starts(rt.tick(due + std::time::Duration::from_secs(31)).0), 0, "and only once");
     }
@@ -1559,7 +1694,7 @@ mod tests {
 
         let mut rt = with_port(dir.path(), &tabs);
         let locked = Policy { level: ShieldLevel::Lockdown, ..policy() };
-        assert_eq!(to_frame(&rt.level_changed(1, &locked)), 0, "a profile at Lockdown reaches no tab");
+        assert_eq!(to_frame(&rt.level_changed(1, &locked, &Store::open_in_memory().unwrap())), 0, "a profile at Lockdown reaches no tab");
     }
 
     #[test]
