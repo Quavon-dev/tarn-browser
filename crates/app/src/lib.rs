@@ -59,6 +59,7 @@ mod sync;
 mod tab_deck;
 mod tab_strip;
 mod tabs;
+mod ytdlp;
 mod tarn_ext;
 mod tear_off;
 mod themes;
@@ -184,6 +185,8 @@ pub(crate) fn command_action(command: browser_core::palette::Command) -> Option<
         C::SaveSnapshot => &library::SaveSnapshot,
         C::Snapshots => &library::RestoreSnapshot,
         C::ShowDownloads => &ToggleDownloads,
+        C::DownloadMedia => &ytdlp::DownloadMedia,
+        C::DownloadAudio => &ytdlp::DownloadAudio,
         C::DuplicateTab => &DuplicateTab,
         C::ReloadInChromium => &tabs::ReloadInChromium,
         C::ReloadInWebKit => &tabs::ReloadInWebKit,
@@ -551,6 +554,7 @@ impl Browser {
         let page = self.model.active.is_some();
         root = toast::listen(root.when(page, |r| qr::listen(reader::listen(r, cx), cx)), cx);
         root = passwords::listen(calendar::listen(easel::listen(root, cx), cx), cx);
+        root = ytdlp::listen(root, cx);
         root = shortcuts::listen(root, cx).when(page, |r| snippets::listen(capture::listen(split::listen(r, cx), cx), cx));
         root = capture::listen_inspector(root, self.inspector_target(cx).is_some(), cx);
         root = find_tabs::listen(root, cx);

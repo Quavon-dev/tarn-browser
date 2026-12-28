@@ -113,6 +113,7 @@ pub mod type_scale;
 pub mod undo;
 pub mod voice;
 pub mod windows;
+pub mod ytdlp;
 
 pub use data::WebsiteData;
 

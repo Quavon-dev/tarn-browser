@@ -64,10 +64,12 @@ pub enum Pref {
     SiteScripts,
     LocalDevtools,
     SystemScreenshots,
+    YtDlp,
+    YtDlpAudioOnly,
 }
 
 impl Pref {
-    pub const ALL: [Pref; 53] = [
+    pub const ALL: [Pref; 55] = [
         Pref::CompactToolbar,
         Pref::SidebarToolbar,
         Pref::SidebarChats,
@@ -121,6 +123,8 @@ impl Pref {
         Pref::SiteScripts,
         Pref::LocalDevtools,
         Pref::SystemScreenshots,
+        Pref::YtDlp,
+        Pref::YtDlpAudioOnly,
     ];
 
     pub(crate) fn key(self) -> &'static str {
@@ -178,6 +182,8 @@ impl Pref {
             Pref::SiteScripts => browser_core::settings::SITE_SCRIPTS,
             Pref::LocalDevtools => browser_core::devtools::LOCAL_PAGES.key,
             Pref::SystemScreenshots => browser_core::system_screenshots::SHOW.key,
+            Pref::YtDlp => browser_core::ytdlp::ENABLED.key,
+            Pref::YtDlpAudioOnly => browser_core::ytdlp::AUDIO_ONLY.key,
         }
     }
 
@@ -696,6 +702,8 @@ mod tests {
             (Pref::Haptics, prefs::HAPTICS),
             (Pref::LocalDevtools, browser_core::devtools::LOCAL_PAGES),
             (Pref::SystemScreenshots, browser_core::system_screenshots::SHOW),
+            (Pref::YtDlp, browser_core::ytdlp::ENABLED),
+            (Pref::YtDlpAudioOnly, browser_core::ytdlp::AUDIO_ONLY),
         ] {
             assert_eq!((pref.key(), pref.default()), (switch.key, switch.default), "{pref:?}");
         }

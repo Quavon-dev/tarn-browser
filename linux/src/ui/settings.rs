@@ -1076,6 +1076,22 @@ fn pane_body(ui: Ui, pane: Pane, head: View) -> Option<View> {
                                 ))
                         })
                         .fold(ui.settings_folds, Fold::Downloads, icons::FILE_DOWN, None, move || {
+                            let ytdlp_on = read(ui, |b| b.pref(browser_core::ytdlp::ENABLED)).unwrap_or(browser_core::ytdlp::ENABLED.default);
+                            let ytdlp_audio = read(ui, |b| b.pref(browser_core::ytdlp::AUDIO_ONLY)).unwrap_or(browser_core::ytdlp::AUDIO_ONLY.default);
+                            let ytdlp_current = read(ui, |b| browser_core::ytdlp::binary_path(&b.core.disk)).flatten();
+                            let save_ytdlp = move || {
+                                let value = ui.ytdlp_path.get_untracked();
+                                let mut saved = false;
+                                act(ui, |b| {
+                                    saved = browser_core::ytdlp::set_binary_path(&b.core.disk, &value);
+                                    if !saved {
+                                        b.show_toast_as(browser_core::toast::Tone::Warning, browser_core::ytdlp::BAD_PATH_MESSAGE, None);
+                                    }
+                                });
+                                if saved {
+                                    ui.ytdlp_path.set(String::new());
+                                }
+                            };
                             group()
                                 .child(described(
                                     switch(sort, "Sort downloads into folders", toggle_off(SORT_DOWNLOADS)),
@@ -1089,6 +1105,38 @@ fn pane_body(ui: Ui, pane: Pane, head: View) -> Option<View> {
                                         super::panels::refresh_screenshots(ui);
                                     }),
                                     "Lists the files in Pictures/Screenshots named like a screenshot on the Downloads page, newest first. Tarn reads only their names and dates and never opens or changes them.",
+                                ))
+                                .child(described_more(
+                                    switch(ytdlp_on, "Enable yt-dlp downloads", move || {
+                                        act(ui, move |b| {
+                                            b.set_pref(browser_core::ytdlp::ENABLED, !ytdlp_on);
+                                        });
+                                    }),
+                                    "Uses your own yt-dlp program without cookies. Off by default.",
+                                    "yt-dlp contacts the target site outside Tarn's Shield rules. Unavailable in private spaces, burner tabs and Lockdown pages.",
+                                ))
+                                .child(described(
+                                    switch(ytdlp_audio, "Download audio only with yt-dlp", move || {
+                                        act(ui, move |b| {
+                                            b.set_pref(browser_core::ytdlp::AUDIO_ONLY, !ytdlp_audio);
+                                        });
+                                    }),
+                                    "Saves an audio stream (m4a when available) instead of video.",
+                                ))
+                                .child(described(
+                                    setting_row(
+                                        "yt-dlp path",
+                                        view()
+                                            .flex_row()
+                                            .items_center()
+                                            .gap_2()
+                                            .child(super::text_field(ui.ytdlp_path, "/usr/bin/yt-dlp", 220.).on_submit(move |_: &str| save_ytdlp()))
+                                            .child(pill("Save", save_ytdlp)),
+                                    ),
+                                    match ytdlp_current {
+                                        Some(path) => format!("Using {path}"),
+                                        None => "Enter the full path to the yt-dlp program you installed.".to_owned(),
+                                    },
                                 ))
                         }),
                 ))

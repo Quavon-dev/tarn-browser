@@ -62,6 +62,8 @@ pub enum Command {
     ImportSpace,
     ShowQrCode,
     SavePdf,
+    DownloadMedia,
+    DownloadAudio,
     Print,
     BookmarkAllTabs,
     SaveSnapshot,
@@ -146,6 +148,8 @@ fn command_for(command: palette::Command) -> Option<Command> {
         C::SaveSnapshot => Command::SaveSnapshot,
         C::Snapshots => Command::Snapshots,
         C::ShowDownloads => Command::Key(Action::ToggleDownloads),
+        C::DownloadMedia => Command::DownloadMedia,
+        C::DownloadAudio => Command::DownloadAudio,
         C::DuplicateTab => Command::DuplicateTab,
         C::CopyLink => Command::CopyLink,
         C::CopyCleanLink => Command::CopyCleanLink,
@@ -394,6 +398,8 @@ pub fn run(ui: Ui, command: Command) {
         Command::ImportSpace => super::profiles::import_space(ui),
         Command::ShowQrCode => show_qr(ui),
         Command::SavePdf => save_pdf(ui),
+        Command::DownloadMedia => download_with_ytdlp(ui, Some(browser_core::ytdlp::Format::Video)),
+        Command::DownloadAudio => download_with_ytdlp(ui, Some(browser_core::ytdlp::Format::Audio)),
         Command::Print => act(ui, Browser::print),
         Command::BookmarkAllTabs => super::library::bookmark_all_tabs(ui),
         Command::SaveSnapshot => act(ui, Browser::save_snapshot),
@@ -608,6 +614,89 @@ pub fn show_qr(ui: Ui) {
         ui.panel.set(Panel::Qr);
         act(ui, |_| {});
     }
+}
+
+fn download_with_ytdlp(ui: Ui, forced: Option<browser_core::ytdlp::Format>) {
+    use browser_core::toast::Tone;
+    use browser_core::ytdlp;
+    let state = read(ui, |b| {
+        let Some(key) = b.model.active else {
+            return Err("No active tab to download.");
+        };
+        let Some((_, profile_id)) = b.model.profile() else {
+            return Err("No active profile.");
+        };
+        let raw_url = b.page_url(key).map(|u| u.to_string()).unwrap_or_default();
+        let lockdown = b.level_for(key, &raw_url) == shield::ShieldLevel::Lockdown;
+        let enabled = b.pref(ytdlp::ENABLED);
+        let format = forced.unwrap_or_else(|| if b.pref(ytdlp::AUDIO_ONLY) { ytdlp::Format::Audio } else { ytdlp::Format::Video });
+        let binary = ytdlp::binary_path(&b.core.disk);
+        Ok((key.private, profile_id, raw_url, b.model.burner_shown(), lockdown, enabled, format, binary))
+    });
+    let (private, profile_id, raw_url, burner, lockdown, enabled, format, binary) = match state {
+        Some(Ok(values)) => values,
+        Some(Err(message)) => {
+            act(ui, |b| b.show_toast_as(Tone::Warning, message, None));
+            return;
+        }
+        None => return,
+    };
+    if !ytdlp::may_use(enabled, private, burner, lockdown) {
+        let message = if !enabled { ytdlp::DISABLED_MESSAGE } else { ytdlp::NOT_HERE_MESSAGE };
+        act(ui, |b| b.show_toast_as(Tone::Warning, message, None));
+        return;
+    }
+    let Some(binary) = binary else {
+        act(ui, |b| b.show_toast_as(Tone::Warning, ytdlp::DISABLED_MESSAGE, None));
+        return;
+    };
+    let url = match ytdlp::valid_url(&raw_url) {
+        Ok(u) => u,
+        Err(message) => {
+            act(ui, |b| b.show_toast_as(Tone::Warning, message, None));
+            return;
+        }
+    };
+    let dir = crate::webview::session::downloads_dir();
+    if let Err(e) = std::fs::create_dir_all(&dir) {
+        act(ui, |b| b.show_toast_as(Tone::Warning, format!("Cannot access Downloads folder: {e}"), None));
+        return;
+    }
+    act(ui, |b| b.show_toast_as(Tone::Success, "Starting yt-dlp download…", None));
+    let url_str = url.to_string();
+    let bin_path = std::path::PathBuf::from(binary);
+    let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (tx, rx) = futures_channel::mpsc::unbounded::<Result<(std::path::PathBuf, bool), String>>();
+    std::thread::spawn(move || {
+        let res = ytdlp::run(&bin_path, &url_str, format, &dir, cancel, |_| {}).map(|path| {
+            let quarantined = crate::webview::session::mark_origin(&path, &url_str);
+            (path, quarantined)
+        });
+        let _ = tx.unbounded_send(res);
+    });
+    ui.root.run(|| {
+        drop(spawn(async move {
+            use futures_util::StreamExt;
+            let mut rx = rx;
+            if let Some(result) = rx.next().await {
+                match result {
+                    Ok((path, quarantined)) => {
+                        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                        let state = if quarantined { "finished" } else { "finished-unquarantined" };
+                        let started = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs() as i64;
+                        act(ui, |b| {
+                            b.core.store(private).add_download(profile_id, url.as_str(), &path.to_string_lossy(), state, started).ok();
+                            let (tone, message) = browser_core::toast::finished(&name, quarantined, "origin metadata");
+                            b.show_toast_as(tone, message, None);
+                        });
+                    }
+                    Err(message) => {
+                        act(ui, |b| b.show_toast_as(Tone::Warning, format!("Download failed: {message}"), None));
+                    }
+                }
+            }
+        }))
+    });
 }
 
 fn save_pdf(ui: Ui) {

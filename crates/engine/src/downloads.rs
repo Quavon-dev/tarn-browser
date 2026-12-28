@@ -444,6 +444,20 @@ impl<D, R> Transfer<D, R> {
     }
 }
 
+/// Marks a file downloaded outside the engine (for example by `yt-dlp`) so the OS treats it as a
+/// web download (Gatekeeper quarantine on macOS, Mark of the Web on Windows).
+#[cfg(target_os = "macos")]
+pub fn mark_downloaded(path: &Path, from: Option<&url::Url>) -> bool {
+    crate::delegates::quarantine(path, from)
+}
+
+/// Marks a file downloaded outside the engine (for example by `yt-dlp`) so the OS treats it as a
+/// web download (Gatekeeper quarantine on macOS, Mark of the Web on Windows).
+#[cfg(windows)]
+pub fn mark_downloaded(path: &Path, from: Option<&url::Url>) -> bool {
+    crate::chromium::downloads::mark_of_the_web(path, from)
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

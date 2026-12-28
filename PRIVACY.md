@@ -211,6 +211,16 @@ type. No affiliate or tracking parameters are added. With Settings › Browsing 
 (off by default), a `!key` such as `!yt` sends what you type to the site it names instead of your
 search engine, in every space including the private space, again only when you press Enter.
 
+## `yt-dlp` downloads
+
+Off by default. On macOS, Windows and Linux, if you turn on Settings › Downloads › Enable yt-dlp
+downloads and enter the full path to a `yt-dlp` program you installed yourself, running Download
+Video (yt-dlp) or Download Audio (yt-dlp) from the command bar starts that program for the open
+page. Tarn never bundles, downloads or updates `yt-dlp`, passes no cookies from any profile or
+browser, and refuses to run it in a private space, a burner tab, a Lockdown page or for local and
+home-network addresses. `yt-dlp` connects to the target site directly, outside Tarn's Shield rules;
+the saved file stays in your Downloads folder and is never opened automatically.
+
 ## Crash reports
 
 Crash reports are kept locally. Nothing is sent unless you send it yourself. On macOS and Windows,

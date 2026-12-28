@@ -223,6 +223,7 @@ struct Snapshot {
     ollama_model: String,
     model: usize,
     cli_path: Option<String>,
+    ytdlp_path: Option<String>,
     all_access: bool,
     ai_commands: Vec<store::AiCommand>,
     chats: usize,
@@ -264,6 +265,8 @@ pub struct SettingsWindow {
     focus: FocusHandle,
     stored: Option<(StoredKey, Stored)>,
     repo_input: gpui::Entity<TextInput>,
+    ytdlp_input: gpui::Entity<TextInput>,
+    ytdlp_message: Option<String>,
     server_input: gpui::Entity<TextInput>,
     /// The install whose field for adding a server is open.
     server_for: Option<String>,
@@ -288,7 +291,7 @@ pub struct SettingsWindow {
     appearance: appearance::Pane,
     ai: ai::Pane,
     sync: sync::Pane,
-    _inputs: [Subscription; 3],
+    _inputs: [Subscription; 4],
     _observe: Option<Subscription>,
     _activation: Subscription,
     _window_buttons: [Subscription; 2],
@@ -337,12 +340,18 @@ impl SettingsWindow {
                 let focus = cx.focus_handle().tab_stop(true);
                 window.focus(&focus);
                 let repo_input = cx.new(|cx| TextInput::new("owner/repository, a github.com or Chrome Web Store address", cx).tab_stop());
+                let ytdlp_input = cx.new(|cx| TextInput::new("/opt/homebrew/bin/yt-dlp", cx).tab_stop());
                 let search = cx.new(|cx| TextInput::new("Search", cx).tab_stop());
                 let server_input = cx.new(|cx| TextInput::new("https://vault.example or http://192.168.1.10:8080", cx).tab_stop());
                 let inputs = [
                     cx.subscribe(&repo_input, |this: &mut SettingsWindow, _, event, cx| {
                         if matches!(event, TextInputEvent::Submit) {
                             this.install_from_github(cx);
+                        }
+                    }),
+                    cx.subscribe(&ytdlp_input, |this: &mut SettingsWindow, _, event, cx| {
+                        if matches!(event, TextInputEvent::Submit) {
+                            this.save_ytdlp_path(cx);
                         }
                     }),
                     cx.subscribe(&search, |this: &mut SettingsWindow, _, event, cx| this.on_search(event, cx)),
@@ -359,6 +368,8 @@ impl SettingsWindow {
                     focus,
                     stored: None,
                     repo_input,
+                    ytdlp_input,
+                    ytdlp_message: None,
                     server_input,
                     server_for: None,
                     search,
@@ -474,6 +485,7 @@ impl SettingsWindow {
             } else {
                 None
             },
+            ytdlp_path: if self.shows(SettingsPane::General) { browser_core::ytdlp::binary_path(&b.core.disk) } else { None },
             all_access: self.shows(SettingsPane::Ai) && {
                 let disk = &b.core.disk;
                 browser_core::assistant::settings::all_access(disk, browser_core::assistant::settings::provider(disk))
@@ -551,6 +563,17 @@ impl SettingsWindow {
                 cx.defer_in(window, f);
             })
             .ok();
+    }
+
+    fn save_ytdlp_path(&mut self, cx: &mut Context<Self>) {
+        let path = self.ytdlp_input.read(cx).text().trim().to_owned();
+        let mut saved = false;
+        self.with_browser(cx, |b, _, _| saved = browser_core::ytdlp::set_binary_path(&b.core.disk, &path));
+        if saved {
+            self.ytdlp_input.update(cx, |t, cx| t.set_text("", cx));
+        }
+        self.ytdlp_message = (!saved).then(|| browser_core::ytdlp::BAD_PATH_MESSAGE.to_owned());
+        cx.notify();
     }
 
     fn pref_row(
@@ -1747,14 +1770,52 @@ impl SettingsWindow {
                                     s.prefs.get(Pref::SortDownloads),
                                     cx,
                                 ))
-                                .child(last_row(self.pref_row(
+                                .child(self.pref_row(
                                     false,
                                     Pref::SystemScreenshots,
                                     "Show system screenshots in the Library",
                                     ("Lists the screenshots the system saved, newest first, on the Downloads page.", SCREENSHOT_FOLDER),
                                     s.prefs.get(Pref::SystemScreenshots),
                                     cx,
+                                ))
+                                .child(self.pref_row(
+                                    false,
+                                    Pref::YtDlp,
+                                    "Enable yt-dlp downloads",
+                                    (
+                                        "Uses your own yt-dlp program without cookies. Off by default.",
+                                        "yt-dlp contacts the target site outside Tarn's Shield rules. Unavailable in private spaces, burner tabs and Lockdown pages.",
+                                    ),
+                                    s.prefs.get(Pref::YtDlp),
+                                    cx,
+                                ))
+                                .child(self.pref_row(
+                                    false,
+                                    Pref::YtDlpAudioOnly,
+                                    "Download audio only with yt-dlp",
+                                    "Saves an audio stream (m4a when available) instead of video.",
+                                    s.prefs.get(Pref::YtDlpAudioOnly),
+                                    cx,
+                                ))
+                                .child(last_row(wide_row(
+                                    false,
+                                    self.described(
+                                        "yt-dlp path",
+                                        match &s.ytdlp_path {
+                                            Some(path) => format!("Using {path}"),
+                                            None => "Enter the full path to the yt-dlp program you installed.".to_owned(),
+                                        },
+                                        cx,
+                                    ),
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .child(field(self.ytdlp_input.clone(), px(260.)))
+                                        .child(button("ytdlp-save", "Save", Depth::Flat).on_click(cx.listener(|this, _, _, cx| this.save_ytdlp_path(cx))))
+                                        .into_any_element(),
                                 )))
+                                .children(self.ytdlp_message.clone().map(|m| div().px_3().pb_2().text_size(px(TEXT_SMALL)).text_color(Theme::warning()).child(m)))
                                 .into_any_element()
                         }),
                     ),

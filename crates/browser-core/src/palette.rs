@@ -162,9 +162,11 @@ pub enum Command {
     OpenSnippets,
     SeparateSignIns,
     FillPassword,
+    DownloadMedia,
+    DownloadAudio,
 }
 
-pub const COMMANDS: [(&str, &str, Command); 111] = [
+pub const COMMANDS: [(&str, &str, Command); 113] = [
     ("Settings", "preferences options", Command::Settings),
     ("Open File\u{2026}", "local disk html pdf image text document view", Command::OpenFile),
     ("New Tab Group", "group", Command::NewGroup),
@@ -276,6 +278,8 @@ pub const COMMANDS: [(&str, &str, Command); 111] = [
     ("Open Snippets", "library text expansion templates signature edit", Command::OpenSnippets),
     ("Keep This Space's Sign-Ins Separate", "space cookies site data account login container isolate share with its profile", Command::SeparateSignIns),
     ("Fill Password\u{2026}", "autofill login username sign in saved key", Command::FillPassword),
+    ("Download Video (yt-dlp)", "yt-dlp media save mp4 video", Command::DownloadMedia),
+    ("Download Audio (yt-dlp)", "yt-dlp media save m4a mp3 audio", Command::DownloadAudio),
 ];
 
 impl Command {
@@ -378,6 +382,7 @@ impl State {
             SiteSettings | ReloadFromOrigin => tab && !self.no_page,
             EditSiteScript => tab && !self.no_page && !self.private,
             ReloadInChromium | ReloadInWebKit => tab,
+            DownloadMedia | DownloadAudio => tab && !self.no_page && !self.private,
             Reader | SaveForLater | CopyLink | CopyCleanLink | CopyMarkdownLink | CopyTitle | ShowQrCode | Share | SavePdf | ZapElement | BookmarkTab
             | TakeScreenshot | DuplicateTab | PictureInPicture => tab,
             CaptureArea | CaptureElement | CaptureFullPage | InsertSnippet | ViewSource => tab && !self.no_page,

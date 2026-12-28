@@ -265,6 +265,7 @@ pub struct Ui {
     confirm: Signal<Option<String>>,
     /// The name field of the space or folder panel; empty until it shows the current name.
     rename: Signal<String>,
+    ytdlp_path: Signal<String>,
     /// What `rename` names, so a panel that changes target starts from the new name.
     rename_for: Signal<String>,
     mark_query: Signal<String>,
@@ -3756,6 +3757,7 @@ fn ui_for(window: u64, mut browser: Browser) -> Ui {
         tab_menu: signal(None),
         confirm: signal(None),
         rename: signal(String::new()),
+        ytdlp_path: signal(String::new()),
         rename_for: signal(String::new()),
         mark_query: signal(String::new()),
         mark_edit: signal(None),

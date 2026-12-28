@@ -8,6 +8,10 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Added
 
+- macOS, Windows, Linux: opt-in media downloads with a user-installed `yt-dlp` (off by default,
+  Settings › Downloads). Runs without cookies, refuses private spaces, burner tabs and Lockdown
+  pages, and is started from the command palette as Download Video (yt-dlp) or Download Audio
+  (yt-dlp).
 - On macOS, Windows and Linux, ⌥⌘I (Ctrl+Shift+I on Windows and Linux) shows or hides Web Inspector
   where the current page allows inspection. On macOS and Windows, the command also appears in
   View › Show or Hide Inspector. Change the binding in the Keyboard Shortcuts sheet

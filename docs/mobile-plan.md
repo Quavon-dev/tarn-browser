@@ -423,6 +423,8 @@ decisions come from `browser_core::tarn_ext`.
 - **Gap: the Claude Code and Codex CLIs.** Neither iOS nor Android lets an app start a program the user
   installed, so there is no CLI for `tarn-cli-bridge` to run; `assistant::settings::Provider::offered`
   leaves both CLIs, and so all-access mode, out there.
+- **Gap: `yt-dlp` media downloads.** Neither iOS nor Android lets an app start a user-installed `yt-dlp`
+  binary, so `browser_core::ytdlp::run` is desktop-only.
 - **Gap: agent control.** Hard rule 7 allows the agent socket only on desktop, and only for
   connections from the same OS user account. iOS runs no program the user installed and suspends an
   app in the background, so no agent on the device can reach a socket in Tarn's sandbox; Android
