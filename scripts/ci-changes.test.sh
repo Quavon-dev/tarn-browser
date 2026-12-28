@@ -52,7 +52,12 @@ case "$2" in
   */commits/"$SHA") echo tree-main ;;
   */commits/*) echo "${FAKE_HEAD_TREE:-tree-main}" ;;
   *event=merge_group) echo "${FAKE_QUEUE_RUN:-}" ;;
-  */runs*) echo "${FAKE_RUN:-completed success}" ;;
+  */compare/*...*) base="${2##*/}" && git rev-list --count "${base#*...}..${base%...*}" ;;
+  *"/ci.yml/runs?head_sha=${FAKE_PR_HEAD:-none}&event=pull_request")
+    read -r state result <<<"${FAKE_RUN:-completed success}"
+    jq -n --arg s "$state" --arg c "$result" --arg t "${FAKE_TITLE:-[main] fix: x}" \
+      '{workflow_runs: (if $s == "none" then [] else [{created_at: "2", status: $s, conclusion: $c, display_title: $t}, {created_at: "1", status: "completed", conclusion: "success", display_title: "[main] x"}] end)}' | jq -r "$4" ;;
+  *) exit 1 ;;
 esac
 GH
 chmod +x "$fake/gh"
@@ -61,9 +66,26 @@ push() { env PATH="$fake:$PATH" EVENT=push GH_REPO=o/r SHA=012345678901234567890
 [[ "$(push FAKE_PR_HEAD=abc FAKE_RUN='completed failure')" == 5 ]] || { echo "ci-changes: a failed pull request run must not be reused" >&2; status=1; }
 [[ "$(push FAKE_PR_HEAD=abc FAKE_RUN='in_progress null')" == 5 ]] || { echo "ci-changes: an unfinished pull request run must not be reused" >&2; status=1; }
 [[ "$(push FAKE_PR_HEAD=abc FAKE_HEAD_TREE=tree-other)" == 5 ]] || { echo "ci-changes: another tree must run every job" >&2; status=1; }
+[[ "$(push FAKE_PR_HEAD=abc FAKE_TITLE='[other] x')" == 5 ]] || { echo "ci-changes: a run into another branch must not be reused" >&2; status=1; }
 [[ "$(push FAKE_PR_HEAD=)" == 5 ]] || { echo "ci-changes: a push without a merged pull request must run every job" >&2; status=1; }
 [[ "$(push FAKE_PR_HEAD=abc FAKE_FAIL=1)" == 5 ]] || { echo "ci-changes: an API error must run every job" >&2; status=1; }
 [[ "$(push FAKE_PR_HEAD= FAKE_QUEUE_RUN='completed success')" == 0 ]] || { echo "ci-changes: a push of a commit that passed the merge queue must skip" >&2; status=1; }
 [[ "$(push FAKE_PR_HEAD= FAKE_QUEUE_RUN='completed failure')" == 5 ]] || { echo "ci-changes: a failed merge queue run must not be reused" >&2; status=1; }
 [[ "$(push FAKE_PR_HEAD= FAKE_QUEUE_RUN='in_progress null')" == 5 ]] || { echo "ci-changes: an unfinished merge queue run must not be reused" >&2; status=1; }
+# A merge queue entry reuses its pull request's CI only while main adds nothing to the head that passed.
+queue() { (cd "$repo" && env PATH="$fake:$PATH" EVENT=merge_group BASE=main GH_REPO=o/r SHA=queue FAKE_PR_HEAD="$(git rev-parse pr)" "$@" "$script" 2>/dev/null | grep -c '=true') || true; }
+merge() { git -C "$repo" checkout -q --detach main && git -C "$repo" -c commit.gpgsign=false -c user.name=t -c user.email=t@t merge -q --no-ff -m merge pr; }
+git -C "$repo" branch -M main && git -C "$repo" checkout -q -b pr
+echo code > "$repo/crates-new.rs" && git -C "$repo" add . && commit d
+merge
+[[ "$(queue)" == 0 ]] || { echo "ci-changes: a queue entry whose pull request holds all of main and passed must skip" >&2; status=1; }
+[[ "$(queue FAKE_RUN='completed failure')" == 5 ]] || { echo "ci-changes: a queue entry must not reuse a failed run" >&2; status=1; }
+[[ "$(queue FAKE_RUN='in_progress null')" == 5 ]] || { echo "ci-changes: a queue entry must not reuse an unfinished run" >&2; status=1; }
+[[ "$(queue FAKE_RUN=none)" == 5 ]] || { echo "ci-changes: a queue entry must not reuse a missing run" >&2; status=1; }
+[[ "$(queue FAKE_TITLE='[other] [main] x')" == 5 ]] || { echo "ci-changes: a queue entry must not reuse a run into another branch" >&2; status=1; }
+[[ "$(queue FAKE_PR_HEAD=other)" == 5 ]] || { echo "ci-changes: a queue entry must not reuse another commit's run" >&2; status=1; }
+[[ "$(queue FAKE_FAIL=1)" == 5 ]] || { echo "ci-changes: a queue entry must run every job after an API error" >&2; status=1; }
+git -C "$repo" checkout -q main && echo more > "$repo/docs/more.md" && git -C "$repo" add . && commit e
+merge
+[[ "$(queue)" == 5 ]] || { echo "ci-changes: a queue entry that main adds to must run every job" >&2; status=1; }
 exit "$status"
