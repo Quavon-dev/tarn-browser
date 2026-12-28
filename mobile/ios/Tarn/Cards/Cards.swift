@@ -166,15 +166,17 @@ private struct Notice: View {
 
     /// The downloads that wait their turn peek out above it, and stand clear of it under a finger.
     private var waiting: some View {
-        ForEach(Array((notice["behind"] as? [String] ?? []).prefix(2).enumerated().reversed()), id: \.offset) { at, text in
+        let behind = notice["behind"] as? [String] ?? []
+        let step: CGFloat = touched ? high + 8 : 9
+        return ForEach((0 ..< min(2, behind.count)).reversed(), id: \.self) { at in
             let deep = CGFloat(at + 1)
-            Text(text).font(.subheadline).foregroundStyle(look.secure.text).lineLimit(2)
+            Text(behind[at]).font(.subheadline).foregroundStyle(look.secure.text).lineLimit(2)
                 .padding(.horizontal, 20)
                 .frame(maxWidth: .infinity, minHeight: high, maxHeight: high, alignment: .leading)
                 .surface(look, look.secure.question, in: .rect(cornerRadius: fit(32)), solid: true)
                 .scaleEffect(touched ? 1 : 1 - 0.05 * deep)
                 .opacity(touched ? 1 : 1 - 0.18 * deep)
-                .offset(y: -deep * (touched ? high + 8 : 9))
+                .offset(y: -deep * step)
         }
         .accessibilityHidden(true)
     }

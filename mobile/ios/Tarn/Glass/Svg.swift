@@ -9,7 +9,7 @@ nonisolated final class Svg: NSObject, XMLParserDelegate {
     let values: [String: String]
     private(set) var children: [Svg] = []
     private var words = ""
-    private lazy var open: [Svg] = [self]
+    private var open: [Svg] = []
 
     private init(_ name: String, _ values: [String: String]) {
         (self.name, self.values) = (name, values)
@@ -24,11 +24,11 @@ nonisolated final class Svg: NSObject, XMLParserDelegate {
 
     func parser(_: XMLParser, didStartElement name: String, namespaceURI _: String?, qualifiedName _: String?, attributes: [String: String]) {
         let next = Svg(name, attributes)
-        open.last?.children.append(next)
+        (open.last ?? self).children.append(next)
         open.append(next)
     }
 
-    func parser(_: XMLParser, foundCharacters text: String) { open.last?.words += text }
+    func parser(_: XMLParser, foundCharacters text: String) { (open.last ?? self).words += text }
 
     func parser(_: XMLParser, didEndElement _: String, namespaceURI _: String?, qualifiedName _: String?) {
         open.removeLast()

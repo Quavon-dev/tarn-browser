@@ -71,10 +71,10 @@ struct Overview: View {
         let cards = view != "grid" && view != "list"
         let clusters = clusters
         let active = state.tab
-        let high = max(120, size.height - top - (tiles.isEmpty ? 0 : 56) - 48 - 46 - 32 - 48 - 40)
+        let above: CGFloat = top + 48 + (tiles.isEmpty ? 0 : 56)
+        let high: CGFloat = max(120, size.height - above - 166)
         let card = CGSize(width: min(size.width - 112, high * 0.56), height: min(high, (size.width - 112) * 1.9))
-        let above = top + 48 + (tiles.isEmpty ? 0 : 56)
-        let gap = max(0, size.height - above - 46 - card.height - Measure.below - Measure.button) / 2
+        let gap: CGFloat = max(0, size.height - above - 46 - card.height - Measure.below - Measure.button) / 2
         ZStack(alignment: .top) {
             ground.opacity(presence)
             VStack(spacing: 0) {
@@ -85,39 +85,14 @@ struct Overview: View {
                 } else if !cards {
                     ScrollView { runs(tabs, clusters, list: view == "list").padding(.horizontal, 18 + side).padding(.top, 8).padding(.bottom, Measure.covered + 16) }.scrollIndicators(.hidden)
                 } else {
-                    ScrollView(.horizontal) {
-                        LazyHStack(spacing: 16) {
-                            ForEach(tabs) { tab in
-                                Leaf(tab: tab, look: look, size: card, chosen: tab.id == active, still: still, gone: moving && tab.id == active && !still, flung: true)
-                                    .overlay(alignment: .bottomLeading) { if let cluster = clusters.first(where: { $0.place == tab.place }) { head(cluster).surface(look, look.chip, in: .capsule, solid: true).padding(12) } }
-                                    .scrollTransition(.interactive, axis: .horizontal) { leaf, phase in leaf.scaleEffect(1 - 0.06 * min(1, abs(phase.value))) }
-                            }
-                        }
-                        .scrollTargetLayout()
-                    }
-                    .scrollClipDisabled()
-                    .scrollIndicators(.hidden)
-                    .contentMargins(.horizontal, (size.width - card.width) / 2, for: .scrollContent)
-                    .scrollTargetBehavior(.viewAligned)
-                    .scrollPosition(id: $front, anchor: .center)
-                    .frame(height: 46 + card.height)
-                    .padding(.top, gap)
-                    .frame(maxHeight: .infinity, alignment: .top)
+                    row(tabs, clusters, card).padding(.top, gap).frame(maxHeight: .infinity, alignment: .top)
                 }
             }
             .padding(.top, top)
             .opacity(presence)
             foot.frame(maxHeight: .infinity, alignment: .bottom).opacity(presence)
             if cards, moving, !still, !searching, let tab = tabs.first(where: { $0.id == active }) {
-                let rest = CGRect(x: (size.width - card.width) / 2, y: above + gap + 46, width: card.width, height: card.height)
-                let mix = { (a: CGFloat, b: CGFloat) in a + (b - a) * presence }
-                Picture(tab: tab, look: look)
-                    .frame(width: mix(size.width, rest.width), height: mix(size.height, rest.height))
-                    .clipShape(.rect(cornerRadius: mix(44, 26)))
-                    .shadow(color: .black.opacity(0.2 * presence), radius: 14, y: 8)
-                    .position(x: mix(size.width / 2, rest.midX), y: mix(size.height / 2, rest.midY))
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
+                travelling(tab, CGRect(x: (size.width - card.width) / 2, y: above + gap + 46, width: card.width, height: card.height))
             }
         }
         .frame(width: size.width, height: size.height)
@@ -127,6 +102,38 @@ struct Overview: View {
         .accessibilityLabel("Tabs")
         .accessibilityAddTraits(.isModal)
         .accessibilityAction(.escape) { Core.shared.go("page") }
+    }
+
+    private func row(_ tabs: [Tab], _ clusters: [Cluster], _ card: CGSize) -> some View {
+        ScrollView(.horizontal) {
+            LazyHStack(spacing: 16) {
+                ForEach(tabs) { tab in
+                    let active = tab.id == state.tab
+                    Leaf(tab: tab, look: state.look, size: card, chosen: active, still: still, gone: moving && active && !still, flung: true)
+                        .overlay(alignment: .bottomLeading) { if let cluster = clusters.first(where: { $0.place == tab.place }) { head(cluster).surface(state.look, state.look.chip, in: .capsule, solid: true).padding(12) } }
+                        .scrollTransition(.interactive, axis: .horizontal) { leaf, phase in leaf.scaleEffect(1 - 0.06 * min(1, abs(phase.value))) }
+                }
+            }
+            .scrollTargetLayout()
+        }
+        .scrollClipDisabled()
+        .scrollIndicators(.hidden)
+        .contentMargins(.horizontal, (size.width - card.width) / 2, for: .scrollContent)
+        .scrollTargetBehavior(.viewAligned)
+        .scrollPosition(id: $front, anchor: .center)
+        .frame(height: 46 + card.height)
+    }
+
+    /// The page between the whole screen and its card.
+    private func travelling(_ tab: Tab, _ rest: CGRect) -> some View {
+        func mix(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a + (b - a) * presence }
+        return Picture(tab: tab, look: state.look)
+            .frame(width: mix(size.width, rest.width), height: mix(size.height, rest.height))
+            .clipShape(.rect(cornerRadius: mix(44, 26)))
+            .shadow(color: .black.opacity(0.2 * presence), radius: 14, y: 8)
+            .position(x: mix(size.width / 2, rest.midX), y: mix(size.height / 2, rest.midY))
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 
     private var ground: some View {
