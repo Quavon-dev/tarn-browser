@@ -204,10 +204,7 @@ fn timer(wake: Wake) -> mpsc::Sender<Instant> {
                 Ok(at) => due.push(Reverse(at)),
                 Err(mpsc::RecvTimeoutError::Disconnected) => return,
                 Err(mpsc::RecvTimeoutError::Timeout) => {
-                    let now = Instant::now();
-                    while due.peek().is_some_and(|Reverse(at)| *at <= now) {
-                        due.pop();
-                    }
+                    due.pop();
                     wake();
                 }
             }
