@@ -214,10 +214,7 @@ jobs:
           [[ "$VERSION" =~ ^[0-9]+(\.[0-9]+){3}$ ]] || { echo "nightly version '$VERSION' is not 1.2.3.4" >&2; exit 1; }
           echo "TARN_BUILD_VERSION=$VERSION" >> "$GITHUB_ENV"
       - run: echo "CEF_PATH=$(cygpath -w "$(scripts/fetch-cef.sh windows64)")" >> "$GITHUB_ENV"
-      - run: |
-          cargo build --release --locked -p cli-bridge
-          cd "$(tr -d '\r' < packaging/windows/app.conf | sed -n 's/^dll_crate=//p')"
-          cargo build --release --locked
+      - run: cargo build --release --locked -p app-dll -p cli-bridge
         env:
           TARN_RELEASE_BUILD: "1"
       - run: |
