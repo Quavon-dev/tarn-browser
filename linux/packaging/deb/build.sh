@@ -10,6 +10,7 @@ apt-get install -y -qq --no-install-recommends ca-certificates curl build-essent
   libgtk-4-dev libwebkitgtk-6.0-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev >/dev/null
 sh /work/linux/packaging/rustup.sh
 export PATH="$HOME/.cargo/bin:$PATH"
+export TARN_APPS="${TARN_APPS:-$(/work/scripts/shipped-apps.sh)}"
 cd /work/linux
 sh packaging/build.sh
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)

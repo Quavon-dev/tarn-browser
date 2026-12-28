@@ -7,6 +7,7 @@ dnf -y -q install rpm-build gcc pkgconf-pkg-config gtk4-devel webkitgtk6.0-devel
   gstreamer1-plugins-base-devel curl tar >/dev/null
 command -v cargo >/dev/null || sh /work/linux/packaging/rustup.sh
 export PATH="$HOME/.cargo/bin:$PATH"
+export TARN_APPS="${TARN_APPS:-$(/work/scripts/shipped-apps.sh)}"
 top=$(mktemp -d)
 mkdir -p "$top/SOURCES"
 cp /work/linux/dist/src/tarn-*.tar.gz "$top/SOURCES/"

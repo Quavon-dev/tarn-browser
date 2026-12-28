@@ -17,7 +17,10 @@ git -C "$root" show "refs/tags/$tag:linux/packaging/arch/PKGBUILD" > "$work/PKGB
 grep -qx "pkgver=${tag#v}" "$work/PKGBUILD" || { echo "the PKGBUILD of $tag is not version ${tag#v}" >&2; exit 1; }
 curl -fsSL -o "$work/source.tar.gz" "https://github.com/Quavon-dev/tarn-browser/archive/refs/tags/$tag.tar.gz"
 sum=$(sha256sum "$work/source.tar.gz" | cut -d' ' -f1)
-apps=$(git -C "$root" show "refs/tags/$tag:packaging/apps.conf" | sed -n 's/^release=//p')
+apps=current
+if git -C "$root" cat-file -e "refs/tags/$tag:packaging/apps.conf" 2>/dev/null; then
+  apps=$(git -C "$root" show "refs/tags/$tag:packaging/apps.conf" | sed -n 's/^release=//p')
+fi
 case $apps in current|next) ;; *) echo "packaging/apps.conf of $tag names no app" >&2; exit 1 ;; esac
 sed -e "s/^sha256sums=.*/sha256sums=('$sum')/" -e "s/^_apps=.*/_apps=$apps/" "$work/PKGBUILD" > "$work/aur/PKGBUILD"
 docker run --rm --platform linux/amd64 -v "$work/aur":/pkg archlinux:latest@sha256:d4594bb2300cba11f41c2f27923eb56f63d9988909c402f9c95517d1e362c899 \

@@ -11,6 +11,7 @@ build() { cargo build --release --locked --target-dir "$target" --manifest-path 
 case $apps in
   next)
     licences=third-party-licenses-desktop-linux.txt
+    cargo metadata --locked --format-version 1 --manifest-path vendor/rune/tools/shader-precompile/Cargo.toml >/dev/null
     sh vendor/rune/scripts/precompile-spv-shaders.sh
     TARN_RELEASE_BUILD=1 build desktop/Cargo.toml -p tarn-desktop
     cp "$target/release/tarn-desktop" "$target/release/tarn" ;;

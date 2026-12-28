@@ -78,7 +78,8 @@ forbid it.
 ### On-device translation
 
 On-device translation is behind the `translation` feature (`cargo run -p app --features
-translation`; `TARN_EXTRA_FEATURES=app/translation scripts/bundle.sh` for a bundle); it needs a
+translation`; `TARN_EXTRA_FEATURES=app/translation scripts/bundle.sh` for a bundle of `crates/app`; `desktop/` has it on
+by default); it needs a
 Swift toolchain with the macOS 26 SDK. Its build script reads `MACOSX_DEPLOYMENT_TARGET`
 (`14.0`, set in `.cargo/config.toml` for every macOS build) for the Swift shim, which weak-links the Translation framework, and Cargo's own `OUT_DIR`
 and `CARGO_CFG_TARGET_ARCH`. `TARN_TEST_TRANSLATION=1` runs its integration test, which needs an

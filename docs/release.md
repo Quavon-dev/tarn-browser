@@ -111,7 +111,8 @@ whitespace or commas (`scripts/bundle.sh` refuses such paths). For a release bui
 Cargo's home, the Rust sysroot and CEF, `-ffile-prefix-map` for the C code that crates build, and
 the linker's `-oso_prefix` for the object paths that otherwise feed the Mach-O UUID.
 `.github/workflows/reproducible.yml` builds them weekly from two checkouts at different paths, the
-second with its own Cargo home, and fails if they differ. The rest of the bundle and the zip are not
+second with its own Cargo home, and fails if they differ. It compares the apps a release ships, not
+a nightly's (`packaging/apps.conf`). The rest of the bundle and the zip are not
 compared.
 
 To rebuild a release yourself (one built since `scripts/bundle.sh` sets these flags), check out its
@@ -146,10 +147,13 @@ the Nightly channel ("Update channels" below).
 (`scripts/shipped-apps.sh`). Nightlies ship the next ones: `desktop/` on macOS, Windows and Linux and
 `mobile/ios/Tarn.xcodeproj` on iPhone and iPad, under the same names, app IDs, data folders and
 feeds, so they install as updates; releases ship them once its `release` line says `next`. The AUR
-package and the Flatpak follow the `release` line. A nightly Linux package has the version of the
+package and the Flatpak follow the `release` line; the Flathub manifest needs
+`linux/packaging/build.sh`, so its tag must name a release that contains it. A nightly Linux package has the version of the
 release before it, so a package manager reinstalls rather than updates it. Android has one app. On macOS the next app keeps the site data of Chromium tabs in
 a folder of its own (`Chromium-OSR`) and deletes the old one at its first start, so sign-ins there are
-asked for again and what sites stored there is lost; WebKit tabs keep both.
+asked for again and what sites stored there is lost; WebKit tabs keep both. Going back from a nightly to
+a release that ships `crates/app` leaves `Chromium-OSR` behind: that app does not know the folder, so
+neither Delete Website Data nor deleting a profile reaches it.
 
 The release notes open with an install line naming
 the macOS, Windows and Linux files and, while a sideload certificate is pinned, the Android APK;
@@ -309,7 +313,7 @@ new install and loses it seven days after the last verified check on an updated 
 
 ### Update channels
 
-Settings › Advanced › Nightly builds (macOS and Windows, setting `nightly_updates`) switches the
+Settings › Advanced › Nightly builds (in `desktop/` Settings › About; macOS and Windows, setting `nightly_updates`) switches the
 updater to the same feed files in the `nightly` release (`platform::updater::nightly_feed`).
 Nightly builds have the version `<latest release>.<nightly run number>`, so each nightly is newer
 than the release it follows and older than the next one. The nightly feeds carry their channel

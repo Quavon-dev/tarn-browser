@@ -1,6 +1,7 @@
 Third-party software in Tarn
 
-Chromium and the Chromium Embedded Framework: Chromium-CREDITS.html and CEF-LICENSE.txt. Rust crates:
+Chromium and the Chromium Embedded Framework: Chromium-CREDITS.html and CEF-LICENSE.txt.
+Sparkle: Sparkle-LICENSE.txt. Rust crates:
 
 =====
 adblock 0.13.5

@@ -260,7 +260,11 @@ jobs:
         run: scripts/check-version.sh "$TAG"
       - env:
           TARN_BUILD_VERSION: ${{ inputs.nightly && inputs.version || '' }}
-        run: for package in deb-debian deb-ubuntu rpm arch portable; do TARN_PKG_PLATFORM=linux/amd64 linux/packaging/build-all.sh "$package"; done
+        run: |
+          for package in deb-debian portable deb-ubuntu rpm arch; do
+            TARN_PKG_PLATFORM=linux/amd64 linux/packaging/build-all.sh "$package"
+            [[ "$package" == deb-debian ]] || docker volume prune -af
+          done
       - run: |
           mkdir dist
           find linux/dist -maxdepth 1 -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.pkg.tar.zst' -o -name '*.tar.gz' \) -exec cp {} dist/ \;
