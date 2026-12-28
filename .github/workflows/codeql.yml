@@ -20,7 +20,7 @@ jobs:
   analyze:
     name: Analyze (${{ matrix.language }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 300
+    timeout-minutes: 120
     permissions:
       contents: read
       actions: read
@@ -39,6 +39,10 @@ jobs:
         with:
           languages: ${{ matrix.language }}
           build-mode: none
+          # Rune is a dependency nine times the size of Tarn's own code; with it the Rust analysis takes hours.
+          config: |
+            paths-ignore:
+              - vendor/rune
       - uses: github/codeql-action/analyze@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
         with:
           category: /language:${{ matrix.language }}
