@@ -173,6 +173,9 @@ jobs:
     if: ${{ !cancelled() && needs.changes.outputs.shared != 'false' }}
     runs-on: macos-15
     timeout-minutes: 90
+    env:
+      # Translation uses the macOS 26 SDK; macos-15 defaults to Xcode 16.
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
