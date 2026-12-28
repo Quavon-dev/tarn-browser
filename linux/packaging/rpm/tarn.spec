@@ -28,6 +28,7 @@ Tarn with Shield levels, profiles and a private space, on the distribution's Web
 %autosetup -n tarn-browser-%{version}
 
 %build
+export RUSTFLAGS="$RUSTFLAGS -Cdebuginfo=0"
 sh linux/packaging/build.sh
 
 %install
